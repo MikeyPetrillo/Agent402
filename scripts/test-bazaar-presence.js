@@ -18,9 +18,10 @@ import {
   decide, run, issueBody, logLines, catalogRows, missingFromEveryPass, presenceExemption, issueListedKeys, ISSUE_TITLE,
   DEFAULT_MAX_ROUTES, DEFAULT_MAX_SPEND_USD, UNREADABLE_PAGE_AFTER, PAGE_TIMEOUT_MS, DEFAULT_READ_DEADLINE_MS,
   feedPendingRoutes, indexedRecently, VALIDATE_MAX_PER_RUN, FEED_LAG_GRACE_MS,
+  DEFAULT_ABOVE_MAX_ROUTES, DEFAULT_ABOVE_MAX_SPEND_USD, mcpCatalogRows, mcpCapUsd, mcpBuyableSlugs,
 } from "./bazaar-presence.js";
 import { validateOne } from "./bazaar-validate.js";
-import { aboveCeilingRoutes } from "./lib/keepalive-plan.js";
+import { aboveCeilingRoutes, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD, PRESENCE_MAX_SPEND_USD } from "./lib/keepalive-plan.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -78,13 +79,12 @@ const slugsOf = (list) => list.map((r) => r.slug).sort();
   ok(why["memory-write"] === "lasting-effect", "a route whose effect outlives the answer is exempt");
   ok(why["route-execute-max"] === "route-execute", "a route-execute tier is exempt");
   ok(why["unpriced"] === "unpriced", "an unpriced route is exempt");
-  ok(why["report"] === "above the ceiling", "a route the pass above the ceiling buys is exempt here");
-  ok(d.state.missing["POST /api/report"] === "above the ceiling", "an exempt route is still remembered, so a repeat miss pages");
-  // The tail exemption holds only where the tail pass covers the route.
+  ok(!why.report && slugsOf(d.aboveBuy).join() === "report", "a route above the ceiling is not exempt: it is planned for the buy above the ceiling");
+  ok(d.state.missing["POST /api/quoted-one"] === "quoted", "an exempt route is still remembered, so a repeat miss pages");
   const tail = new Set(aboveCeilingRoutes(PRICING).map((r) => r.slug));
   ok(tail.has("report") && !tail.has("route-execute-max"), "control: the tail pass covers the report and not the route-execute tier");
   const entry = catalogRows(PRICING).find((c) => c.slug === "report");
-  ok(presenceExemption(entry, new Set()) === null, "a route above the ceiling the tail does not cover is bought here, under the caps");
+  ok(presenceExemption(entry) === null, "presenceExemption never exempts a route for its price alone");
   const atCeiling = decide({ reading: reading([without("at-ceiling"), without("at-ceiling")]), prev: null });
   ok(slugsOf(atCeiling.buy).join() === "at-ceiling", "a route at the ceiling is bought here");
 }
@@ -217,6 +217,89 @@ const slugsOf = (list) => list.map((r) => r.slug).sort();
   ok(d.state.missing["GET /api/memory"] === "bought" && d.state.missing["POST /api/memory"] === "lasting-effect", "the state keys each by method and path");
 }
 
+// --- routes above the ceiling: bought once per absence under caps of their own ---
+{
+  const dear = { endpoints: [row("cheap-a", "$0.010"), row("r1", "$0.85"), row("r2", "$0.85"), row("r3", "$1.10"), row("r4", "$0.60"), row("big", "$2.00"),
+    row("quoted-dear", "$0.90", { quoted: true }), row("model-dear", "$0.90", { pricedByModel: true }), row("route-execute-dear", "$0.55"), row("keep", "$0.001")] };
+  const paths = dear.endpoints.map((r) => r.path);
+  const minus = (...s) => paths.filter((p) => !s.some((x) => p === `/api/${x}`));
+  const rd = (...s) => reading([minus(...s), minus(...s)], dear);
+  const one = decide({ reading: rd("r1", "cheap-a"), prev: null });
+  ok(slugsOf(one.aboveBuy).join() === "r1" && slugsOf(one.buy).join() === "cheap-a" && !one.aboveRefused, "a route above the ceiling missing from every pass is planned for its own buy; one under it stays in the route buy");
+  ok(!one.buy.some((r) => one.aboveBuy.includes(r)), "the two buys never share a route");
+  ok(one.state.missing["POST /api/r1"] === "bought" && one.action === "none", "it is remembered as bought, and the first miss does not page");
+  const onePass = decide({ reading: reading([minus("r1"), paths], dear), prev: null });
+  ok(onePass.aboveBuy.length === 0 && onePass.newlyMissing.length === 0, "missing from one pass only: not planned");
+  const again = decide({ reading: rd("r1"), prev: one.state });
+  ok(again.aboveBuy.length === 0 && again.repeat.some((m) => m.slug === "r1") && again.action === "open", "still missing on the next check: not bought again, and the issue opens");
+  const back = decide({ reading: rd(), prev: again.state, openIssue: true });
+  const gone = decide({ reading: rd("r1"), prev: back.state });
+  ok(back.action === "close" && slugsOf(gone.aboveBuy).join() === "r1", "seen listed again, then missing: a new absence, bought once more");
+  const three = decide({ reading: rd("r1", "r2", "r4"), prev: null });
+  ok(three.aboveBuy.length === 3 && !three.aboveRefused, "three routes above the ceiling within the cap are bought");
+  const four = decide({ reading: rd("r1", "r2", "r3", "r4"), prev: null });
+  ok(four.aboveBuy.length === 0 && /route-count/.test(four.aboveRefused || "") && ["r1", "r2", "r3", "r4"].every((x) => four.state.missing[`POST /api/${x}`] === "refused"), "a fourth route refuses the whole buy above the ceiling, remembered as refused");
+  const overCap = decide({ reading: rd("r1", "r3", "big"), prev: null });
+  ok(overCap.aboveBuy.length === 0 && /over the cap/.test(overCap.aboveRefused || ""), "list prices together over the cap above the ceiling refuse that buy");
+  const lowCap = decide({ reading: rd("r1", "cheap-a"), prev: null, aboveMaxSpendUsd: "0.5" });
+  ok(lowCap.aboveBuy.length === 0 && lowCap.aboveRefused && slugsOf(lowCap.buy).join() === "cheap-a" && !lowCap.refused, "the cap above the ceiling is its own: refusing it leaves the route buy as it is");
+  const lowRouteCap = decide({ reading: rd("r1", "cheap-a"), prev: null, maxSpendUsd: "0.001" });
+  ok(lowRouteCap.buy.length === 0 && lowRouteCap.refused && slugsOf(lowRouteCap.aboveBuy).join() === "r1", "and refusing the route buy leaves the buy above the ceiling as it is");
+  ok(decide({ reading: rd("r1"), prev: null, aboveMaxSpendUsd: "" }).aboveBuy.length === 0 && decide({ reading: rd("r1"), prev: null, aboveMaxRoutes: 0 }).aboveBuy.length === 0, "a cap that is not a positive number refuses the buy above the ceiling");
+  const ex = decide({ reading: rd("quoted-dear", "model-dear", "route-execute-dear"), prev: null });
+  ok(ex.aboveBuy.length === 0 && ex.buy.length === 0 && ex.exempt.length === 3, "exempt kinds above the ceiling are never planned");
+  const held = decide({ reading: rd("r1"), prev: null, hold: true });
+  ok(held.aboveBuy.length === 0 && !Object.hasOwn(held.state.missing, "POST /api/r1"), "a held check buys nothing above the ceiling and remembers nothing");
+  const legacy = decide({ reading: rd("r1"), prev: { missing: { "POST /api/r1": "above the ceiling" }, unreadable: 0 } });
+  ok(slugsOf(legacy.aboveBuy).join() === "r1" && legacy.repeat.length === 1 && legacy.state.missing["POST /api/r1"] === "bought", "a route an older check left unbought above the ceiling is bought once now, and still pages");
+  const legacy2 = decide({ reading: rd("r1"), prev: legacy.state });
+  ok(legacy2.aboveBuy.length === 0, "and not again on the check after");
+  ok(DEFAULT_ABOVE_MAX_ROUTES === 3 && DEFAULT_ABOVE_MAX_SPEND_USD === PRESENCE_ABOVE_CEILING_MAX_SPEND_USD && DEFAULT_MAX_SPEND_USD === PRESENCE_MAX_SPEND_USD, "the defaults are the shared plan's");
+  const lines = logLines(one);
+  ok(lines.some((l) => l === "  missing POST /api/r1 (above the ceiling)") && lines.includes("Routes above the ceiling to buy: 1.") && !lines.some((l) => DOLLAR_FIGURE.test(l)), `the log names the route and the count, never a figure (${lines.join(" | ")})`);
+  ok(logLines(four).some((l) => /^Refusing the buy above the ceiling: over the route-count cap\./.test(l)), "a refusal above the ceiling is logged in words");
+}
+
+// --- MCP tool listings: bought once per absence under their own cap --------------
+{
+  const mcpPricing = { endpoints: [row("cheap-a", "$0.010"), row("pdf-to-markdown", "$0.02"), row("weather-current", "$0.003"), row("render", "$0.01"), { slug: "memory-read", path: "/api/memory", method: "GET", price: "$0.001" }, row("us-macro-series", "$0.004")] };
+  const http = mcpPricing.endpoints.map((r) => r.path);
+  const all = [...http, ...mcpCatalogRows(mcpPricing).map((m) => m.path)];
+  ok(mcpCatalogRows(mcpPricing).length === 5, "control: five MCP listings are live in this catalog (the stock listing is not)");
+  const r2 = (keys) => reading([keys, keys], mcpPricing);
+  const seen = decide({ reading: r2(all), prev: { missing: {}, unreadable: 0 } }).state;
+  const noWeather = all.filter((k) => k !== "/mcp#weather.current");
+  const first = decide({ reading: r2(noWeather), prev: seen });
+  ok(first.mcpBuy.map((m) => m.slug).join() === "weather-current" && !first.mcpRefused && first.buy.length === 0, "a listing seen and now missing from every pass is planned for one buy, apart from the routes");
+  const onePass = decide({ reading: reading([noWeather, all], mcpPricing), prev: seen });
+  ok(onePass.mcpBuy.length === 0 && onePass.mcpMissing.length === 0, "missing from one pass only: not planned");
+  const second = decide({ reading: r2(noWeather), prev: first.state });
+  ok(second.mcpBuy.length === 0 && second.mcpAction === "open", "still missing on the next check: not bought again, and its issue opens");
+  const back = decide({ reading: r2(all), prev: second.state, mcpOpenIssue: true });
+  const gone = decide({ reading: r2(noWeather), prev: back.state });
+  ok(back.mcpAction === "close" && gone.mcpBuy.map((m) => m.slug).join() === "weather-current", "seen listed again, then missing: bought once more");
+  const never = decide({ reading: r2(http), prev: { missing: {}, unreadable: 0 } });
+  ok(never.mcpBuy.length === 0 && never.notYetListed.length === 5, "a listing never seen in the feed is not planned");
+  const held = decide({ reading: r2(noWeather), prev: seen, hold: true });
+  ok(held.mcpBuy.length === 0 && held.mcpHeld.length === 1 && !held.state.mcpMissing.includes("MCP /mcp#weather.current"), "a held check buys no listing and does not remember it as missing");
+  ok(decide({ reading: r2(noWeather), prev: held.state }).mcpBuy.length === 1, "so the check after buys it as new");
+  const allGone = decide({ reading: r2(http), prev: seen });
+  ok(allGone.mcpBuy.length === 5 && !allGone.mcpRefused, "every listing gone at once: each is bought once, under the derived cap (their list prices together)");
+  ok(mcpCapUsd(mcpPricing, "") === 0.038 && mcpCapUsd(mcpPricing, undefined) === 0.038 && mcpCapUsd(mcpPricing, "0.5") === "0.5", "unset, the MCP cap is the live listings' list prices together");
+  const lowCap = decide({ reading: r2(http), prev: seen, mcpMaxSpendUsd: "0.01" });
+  ok(lowCap.mcpBuy.length === 0 && /over the cap/.test(lowCap.mcpRefused || "") && lowCap.state.mcpMissing.length === 5, "list prices together over the MCP cap refuse the whole MCP buy; the listings stay remembered, so they page");
+  ok(decide({ reading: r2(noWeather), prev: seen, mcpMaxSpendUsd: "nope" }).mcpBuy.length === 0, "an MCP cap that is not a positive number refuses the buy");
+  const exPricing = { endpoints: mcpPricing.endpoints.map((r) => (r.slug === "render" ? { ...r, pricedByModel: true } : r)) };
+  const exSeen = decide({ reading: reading([all, all], exPricing), prev: { missing: {}, unreadable: 0 } }).state;
+  const noRender = all.filter((k) => k !== "/mcp#browser.render");
+  const ex = decide({ reading: reading([noRender, noRender], exPricing), prev: exSeen });
+  ok(ex.mcpBuy.length === 0 && ex.mcpExempt.length === 1 && ex.mcpMissing.length === 1, "an exempt kind of listing is missing but never planned");
+  ok(mcpBuyableSlugs(exPricing).has("weather-current") && !mcpBuyableSlugs(exPricing).has("render"), "mcpBuyableSlugs leaves the exempt listing out");
+  const lines = logLines(first);
+  ok(lines.includes("MCP tool listings to buy: 1 (weather.current).") && !lines.some((l) => DOLLAR_FIGURE.test(l)), `the log names the listing to buy, never a figure (${lines.filter((l) => /MCP/.test(l)).join(" | ")})`);
+  ok(logLines(lowCap).some((l) => /^Refusing the MCP listing buy: estimate over the cap\./.test(l)), "a refused MCP buy is logged in words");
+}
+
 // --- run(): reads, logs, outputs; no figure anywhere -----------------------------
 const pagesOf = (paths, extra = []) => {
   const items = paths.map((p) => ({ resource: `${TARGET}${p}`, accepts: [{ network: "eip155:8453" }] })).concat(extra);
@@ -232,6 +315,8 @@ const fetchFor = ({ pricing = PRICING, walks, failRegistry = false, failPricing 
   };
 };
 const dir = mkdtempSync(join(tmpdir(), "bazaar-presence-"));
+// The outputs one run wrote: a reused output file holds every earlier run's too.
+const lastRun = (out) => `slugs=${String(out).split(/^slugs=/m).at(-1)}`;
 // The default validator stub: every read fails, so a route the feed lacks stays missing.
 const unreadableValidator = async () => ({ ok: false, error: "stub" });
 const runOnce = async (name, fetchJson, extraEnv = {}, validate = unreadableValidator) => {
@@ -248,7 +333,7 @@ const runOnce = async (name, fetchJson, extraEnv = {}, validate = unreadableVali
   ok(a.code === 0 && /^slugs=cheap-a$/m.test(a.out) && /^max_price=0\.01$/m.test(a.out) && /^action=none$/m.test(a.out), "run(): the missing route goes to slugs=, another host's row does not count as ours");
   ok(a.lines.some((l) => l.includes("/api/quoted-one") && l.includes("quoted")), "run(): an exempt missing route is named in the log with its reason");
   const b = await runOnce("a", fetchFor({ walks: [pagesOf(without("cheap-a", "quoted-one")), pagesOf(without("cheap-a", "quoted-one"))] }), { OPEN_ISSUE: "" });
-  ok(/^slugs=$/m.test(b.out.split("\n").slice(-5).join("\n")) && /^action=open$/m.test(b.out), "run(): the next check buys nothing and opens the issue");
+  ok(/^slugs=$/m.test(lastRun(b.out)) && /^action=open$/m.test(b.out), "run(): the next check buys nothing and opens the issue");
   ok(b.body.includes("/api/cheap-a") && b.body.includes("/api/quoted-one"), "run(): the issue names both repeat misses");
   const u = await runOnce("u", fetchFor({ walks: [], failRegistry: true }));
   ok(u.code === 0 && /^slugs=$/m.test(u.out) && /^action=none$/m.test(u.out), "run(): an unreadable listing writes no slugs and does not page");
@@ -268,7 +353,7 @@ const runOnce = async (name, fetchJson, extraEnv = {}, validate = unreadableVali
   ok(Date.now() - t0 < 5000, "run(): a reading that never completes ends at the deadline");
   ok(dl.every((x) => x.code === 0 && /^slugs=$/m.test(x.out)) && dl[0].lines.some((l) => /deadline/.test(l)), "run(): a slow listing counts as unreadable and buys nothing");
   ok(JSON.parse(readFileSync(dl[0].env.STATE_FILE, "utf8")).unreadable === UNREADABLE_PAGE_AFTER, "run(): the state is saved and the unreadable streak grows on each slow check");
-  ok(/^action=none$/m.test(dl[0].out) && /^action=open$/m.test(dl.at(-1).out.split("\n").slice(-4).join("\n")), "run(): the third slow check in a row pages");
+  ok(/^action=none$/m.test(dl[0].out) && /^action=open$/m.test(lastRun(dl.at(-1).out)), "run(): the third slow check in a row pages");
   const st = await runOnce("st", async (url) => { if (url.endsWith("/api/pricing")) return PRICING; throw new Error("https://x.example/ answered 503"); });
   ok(!st.lines.some((l) => /\b[45]\d\d\b|answered|x\.example/.test(l)), "run(): no log line carries an HTTP status or an upstream message");
   // Lost state, an issue open listing cheap-a: no rebuy, update, never close.
@@ -280,7 +365,15 @@ const runOnce = async (name, fetchJson, extraEnv = {}, validate = unreadableVali
   ok(/^slugs=$/m.test(noBody.out) && /^action=none$/m.test(noBody.out), "run(): lost state with an unreadable issue body buys nothing and closes nothing");
   const holdRun = await runOnce("hold", fetchFor({ walks: [pagesOf(without("cheap-a")), pagesOf(without("cheap-a"))] }), { HOLD_BUY: "1" });
   ok(/^slugs=$/m.test(holdRun.out), "run(): HOLD_BUY=1 writes no slugs");
-  const all = [a, b, u, p, e, sw, cap, st, lost, noBody, holdRun, ...dl];
+  const ab = await runOnce("ab", fetchFor({ walks: [pagesOf(without("report", "cheap-a")), pagesOf(without("report", "cheap-a"))] }));
+  ok(/^slugs=cheap-a$/m.test(ab.out) && /^above_slugs=report$/m.test(ab.out) && /^above_max_price=0\.85$/m.test(ab.out) && new RegExp(`^above_cap=${DEFAULT_ABOVE_MAX_SPEND_USD}$`, "m").test(ab.out) && /^mcp_slugs=$/m.test(ab.out) && /^mcp_cap=$/m.test(ab.out),
+    `run(): the route above the ceiling goes to above_slugs= with its own cap, apart from slugs= (${ab.out.replace(/\n/g, " ")})`);
+  ok(/^above_slugs=$/m.test(a.out) && /^above_cap=$/m.test(a.out), "run(): with nothing above the ceiling to buy, no cap is written");
+  const abSet = await runOnce("abset", fetchFor({ walks: [pagesOf(without("report")), pagesOf(without("report"))] }), { ABOVE_MAX_SPEND_USD: "0.5" });
+  ok(/^above_slugs=$/m.test(abSet.out) && abSet.lines.some((l) => /^Refusing the buy above the ceiling/.test(l)), "run(): ABOVE_MAX_SPEND_USD under the route's price refuses it");
+  const offMain = await runOnce("offmain", fetchFor({ walks: [pagesOf(without("report")), pagesOf(without("report"))] }), { HOLD_BUY: "1" });
+  ok(/^above_slugs=$/m.test(offMain.out) && /^mcp_slugs=$/m.test(offMain.out), "run(): HOLD_BUY=1 (a run off main, or a pass queued) writes no list for any buy");
+  const all = [a, b, u, p, e, sw, cap, st, lost, noBody, holdRun, ab, abSet, offMain, ...dl];
   const leaks = all.flatMap((r) => r.lines.concat(r.body.split("\n"))).filter((l) => DOLLAR_FIGURE.test(l));
   ok(leaks.length === 0, `no log line or issue body carries a dollar figure${leaks.length ? `: ${leaks.join(" | ")}` : ""}`);
   ok(!logLines(decide({ reading: reading([without("cheap-a"), without("cheap-a")]), prev: null })).some((l) => /0\.0\d/.test(l)), "no log line carries a price");
@@ -332,7 +425,7 @@ const runOnce = async (name, fetchJson, extraEnv = {}, validate = unreadableVali
   ok(!f1.lines.some((l) => /^  missing POST \/api\/cheap-a/.test(l)) && f1.lines.some((l) => /^  missing POST \/api\/cheap-b/.test(l)) && f1.lines.some((l) => /^  missing POST \/api\/at-ceiling/.test(l)), "the log names the real misses as missing, never the indexed route");
   ok(v.calls.every((c) => c.url === "https://api.cdp.coinbase.com/platform/v2/x402/validate" && c.method === "POST") && v.calls.length === 6 && new Set(v.calls.map((c) => c.path)).size === 3, `only the routes the feed lacks are asked (${v.calls.length} calls)`);
   ok(/^action=open$/m.test(f2.out) && f2.body.includes("/api/cheap-b") && f2.body.includes("/api/at-ceiling") && !f2.body.includes("/api/cheap-a"), "two checks in a row page on the real misses only, never on the indexed route");
-  ok(/^slugs=$/m.test(f2.out.split("\n").slice(-5).join("\n")), "a real miss is bought once per absence, not again on the next check");
+  ok(/^slugs=$/m.test(lastRun(f2.out)), "a real miss is bought once per absence, not again on the next check");
   ok(![...f1.lines, ...f2.lines, ...f2.body.split("\n")].some((l) => /\b[45]\d\d\b|upstream busy|\$\s?\d/.test(l)), "no log line carries the validator's status, its message or a dollar figure");
 
   // The grace end to end: 2 h ago pending, 7 h ago and a future crawl missing and bought.
@@ -453,14 +546,35 @@ const runOnce = async (name, fetchJson, extraEnv = {}, validate = unreadableVali
   const jobs = Object.entries(wf.jobs || {});
   ok(jobs.every(([, j]) => !j.strategy), "no job has a strategy or matrix");
   ok(!/\$\{\{\s*matrix\./.test(src) && !/^\s*matrix:/m.test(src), "the workflow uses no matrix");
-  ok(jobs.every(([, j]) => Number.isInteger(j["timeout-minutes"]) && j["timeout-minutes"] <= 60), "every job is bounded");
+  ok(jobs.every(([, j]) => Number.isInteger(j["timeout-minutes"]) && j["timeout-minutes"] <= 120), "every job is bounded");
   const buyers = jobs.filter(([, j]) => (j.steps || []).some((s) => /refresh-bazaar\.js/.test(s.run || "")));
   ok(buyers.length === 1, "exactly one job buys");
   const [, job] = buyers[0] || [null, {}];
   const buySteps = (job.steps || []).filter((s) => /refresh-bazaar\.js/.test(s.run || ""));
-  ok(buySteps.length === 1, "exactly one step buys, in one process");
-  const buy = buySteps[0] || {};
+  ok(buySteps.length === 3, "three steps buy, each in one process: the routes, the routes above the ceiling, the MCP listings");
+  const buy = buySteps.find((s) => s.id === "buy") || {};
+  const buyAbove = buySteps.find((s) => s.id === "buy_above") || {};
+  const buyMcp = buySteps.find((s) => s.id === "buy_mcp") || {};
+  ok(buySteps.every((s) => (s.run.match(/node scripts\/refresh-bazaar\.js/g) || []).length === 1), "each buy step runs refresh-bazaar.js once");
+  // Each takes its own list from the check, so no route or listing is in two buys.
+  ok(/^\$\{\{\s*steps\.check\.outputs\.slugs\s*\}\}$/.test(buy.env?.SLUGS || "") && /^\$\{\{\s*steps\.check\.outputs\.above_slugs\s*\}\}$/.test(buyAbove.env?.SLUGS || "") && /^\$\{\{\s*steps\.check\.outputs\.mcp_slugs\s*\}\}$/.test(buyMcp.env?.SLUGS || ""), "each buy takes its own explicit list from the check");
+  ok(buyAbove.env?.MODE === "missing" && buyAbove.env?.REQUIRE_SLUGS === "1" && buyAbove.env?.BATCH_COUNT === "1" && buyAbove.env?.PAY_NETWORK === "base" && /steps\.check\.outputs\.above_max_price/.test(buyAbove.env?.MAX_PRICE_USD || ""), "the buy above the ceiling is MODE=missing with REQUIRE_SLUGS=1 in one batch, each signature held to its dearest planned route");
+  ok(/^\$\{\{\s*steps\.check\.outputs\.above_cap\s*\}\}$/.test(buyAbove.env?.MAX_SPEND_USD || "") && /\[ -n "\$MAX_SPEND_USD" \] \|\| \{[^}]*exit 1; \}/.test(buyAbove.run || ""), "the buy above the ceiling signs no more than its own cap, and refuses to run with no cap (refresh-bazaar.js would fall back to its own)");
+  ok(buyMcp.env?.MODE === "mcp" && buyMcp.env?.PAY_NETWORK === "base" && /^\$\{\{\s*steps\.check\.outputs\.mcp_cap\s*\}\}$/.test(buyMcp.env?.MAX_SPEND_USD || "") && /\[ -n "\$MAX_SPEND_USD" \] \|\| \{[^}]*exit 1; \}/.test(buyMcp.run || ""), "the MCP listing buy is MODE=mcp on Base under the check's MCP cap, refused with none");
+  ok(!buy.env?.MAX_SPEND_USD && /vars\.BAZAAR_PRESENCE_MAX_USD/.test(job.env?.MAX_SPEND_USD || ""), "the route buy signs no more than the per-run cap (the job's MAX_SPEND_USD)");
+  ok(/vars\.BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD\s*\}\}$/.test(job.env?.ABOVE_MAX_SPEND_USD || "") && job.env?.ABOVE_MAX_ROUTES === String(DEFAULT_ABOVE_MAX_ROUTES) && /vars\.BAZAAR_PRESENCE_MCP_MAX_USD\s*\}\}$/.test(job.env?.MCP_MAX_SPEND_USD || ""), "the caps above the ceiling and for the MCP listings are their repo variables as given (empty: the script's default) and the fixed route count");
+  for (const [name, s] of [["the buy above the ceiling", buyAbove], ["the MCP listing buy", buyMcp]]) {
+    ok(/!cancelled\(\)/.test(s.if || "") && /steps\.check\.outcome == 'success'/.test(s.if || "") && /steps\.install\.outcome == 'success'/.test(s.if || "") && !/always\(\)/.test(s.if || ""), `${name} runs after a failed route buy, never after a failed check or install or a cancel`);
+    ok(s.env?.BURNER_KEY === "${{ secrets.BURNER_KEY }}", `${name} holds the key in its own step`);
+    ok(Number.isInteger(s["timeout-minutes"]), `${name} is bounded`);
+  }
+  // Only the buy steps meet the key.
+  ok((job.steps || []).filter((s) => JSON.stringify(s).includes("secrets.BURNER_KEY")).length === 3 && !JSON.stringify(job.env || {}).includes("secrets."), "only the three buy steps hold the burner key");
   ok(job.concurrency?.group === "bazaar-keepalive" && job.concurrency?.["cancel-in-progress"] === false, "the buying job shares the keep-alive concurrency group and never cancels");
+  // Two overlapping checks never buy at once: the one job that buys holds the
+  // group for all three buys, and no other job of this workflow joins it or holds the key.
+  ok(jobs.filter(([, j]) => j.concurrency).length === 1 && jobs.filter(([, j]) => JSON.stringify(j).includes("secrets.BURNER_KEY")).length === 1 && !wf.concurrency, "only the buying job holds a place in the group and the key; the workflow holds none of its own");
+  ok(load(read(".github/workflows/bazaar-mcp-listings.yml")).jobs.buy.concurrency?.group === "bazaar-keepalive", "the MCP listings pass buys in the same group");
   for (const f of ["bazaar-keepalive.yml", "bazaar-keepalive-tail.yml"]) {
     ok(load(read(`.github/workflows/${f}`)).concurrency?.group === "bazaar-keepalive", `${f} is in the same group`);
   }
@@ -490,16 +604,22 @@ const runOnce = async (name, fetchJson, extraEnv = {}, validate = unreadableVali
   ok(wf.permissions?.issues === "write" && wf.permissions?.contents === "read", "permissions are read plus issues");
   // Only main buys.
   const install = (job.steps || []).find((s) => /npm ci/.test(s.run || "")) || {};
-  for (const [name, s] of [["the buy", buy], ["the client install", install]]) {
-    ok(/steps\.check\.outputs\.slugs != ''/.test(s.if || "") && /github\.ref == 'refs\/heads\/main'/.test(s.if || "") && !/\|\|/.test(s.if || ""), `${name} runs only on refs/heads/main`);
-  }
+  ok(/steps\.check\.outputs\.slugs != ''/.test(buy.if || "") && /github\.ref == 'refs\/heads\/main'/.test(buy.if || "") && !/\|\|/.test(buy.if || ""), "the buy runs only on refs/heads/main");
+  // Every step that holds the key or installs the client ends its condition
+  // in "&& github.ref == 'refs/heads/main'" at the top level: an "||" may sit
+  // only inside the parenthesized list test before it.
+  const mainOnly = (cond) => { const c = String(cond || "").replace(/\([^()]*\)/g, "X"); return /&& github\.ref == 'refs\/heads\/main'$/.test(c.trim()) && !/\|\|/.test(c); };
+  for (const [name, s] of [["the buy", buy], ["the buy above the ceiling", buyAbove], ["the MCP listing buy", buyMcp], ["the client install", install]]) ok(mainOnly(s.if), `${name} runs only on refs/heads/main (${s.if})`);
+  ok(/steps\.check\.outputs\.slugs != '' \|\| steps\.check\.outputs\.above_slugs != '' \|\| steps\.check\.outputs\.mcp_slugs != ''/.test(install.if || "") && install.id === "install", "the client is installed when any of the three buys has a list");
+  ok(!mainOnly("steps.check.outputs.slugs != '' || github.ref == 'refs/heads/main'") && !mainOnly("github.ref == 'refs/heads/main' || always()"), "control: a condition that can run off main fails the main-only check");
   ok(/\[ "\$GITHUB_REF" = "refs\/heads\/main" \] \|\| HOLD=1/.test(check.run || ""), "a check off main holds its buy, so its state never records one");
   ok(/HOLD_BUY="\$HOLD"/.test(check.run || "") && /gh run list[^\n]*--workflow "\$WF"/.test(check.run || "") && /bazaar-keepalive\.yml bazaar-keepalive-tail\.yml/.test(check.run || ""), "the check reads the keep-alive runs again and holds the buy when one is queued");
   ok(/OPEN_ISSUE_BODY_FILE=open-issue\.md/.test(check.run || "") && /gh issue view "\$OPEN"[^\n]*--json body/.test(check.run || ""), "the check reads the open issue's body");
   // Timeouts: the reading's deadline sits inside the check step, and the job holds both steps.
-  const checkMin = check["timeout-minutes"], buyMin = buy["timeout-minutes"], jobMin = job["timeout-minutes"];
+  const checkMin = check["timeout-minutes"], jobMin = job["timeout-minutes"];
+  const buyMin = buySteps.reduce((t, s) => t + (Number.isInteger(s["timeout-minutes"]) ? s["timeout-minutes"] : Infinity), 0);
   ok(Number.isInteger(checkMin) && DEFAULT_READ_DEADLINE_MS + 3 * PAGE_TIMEOUT_MS <= checkMin * 60_000, `the reading's deadline ends well inside the check step (${checkMin} min)`);
-  ok(Number.isInteger(buyMin) && jobMin >= checkMin + buyMin + 5, `the job's timeout holds the check and the buy (${jobMin} >= ${checkMin} + ${buyMin} + 5)`);
+  ok(Number.isInteger(buyMin) && jobMin >= checkMin + buyMin + 5, `the job's timeout holds the check and the three buys (${jobMin} >= ${checkMin} + ${buyMin} + 5)`);
   ok(PAGE_TIMEOUT_MS * 10 <= DEFAULT_READ_DEADLINE_MS, "one page's wait is a small part of the reading's deadline");
   // The close comment carries no figure.
   const issueStep = (job.steps || []).find((s) => /gh issue close/.test(s.run || "")) || {};
@@ -518,6 +638,9 @@ const runOnce = async (name, fetchJson, extraEnv = {}, validate = unreadableVali
   ok(docDefault && docDefault === wfDefault && Number(docDefault) === DEFAULT_MAX_SPEND_USD, `CLAUDE.md's default cap matches the workflow's and the script's (${docDefault}, ${wfDefault}, ${DEFAULT_MAX_SPEND_USD})`);
   const docRoutes = doc.match(/more than (\d+) routes also refuses/)?.[1];
   ok(docRoutes && Number(docRoutes) === DEFAULT_MAX_ROUTES && load(wfSrc).jobs.presence.env.MAX_ROUTES === docRoutes, "CLAUDE.md's route cap matches the workflow's and the script's");
+  const flat = doc.replace(/\s*\n\s*/g, " ");
+  ok(/A route priced above the ceiling is a second buy in a process of its own, refused whole over three routes or over the repo variable `BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD`/.test(flat) && DEFAULT_ABOVE_MAX_ROUTES === 3, "CLAUDE.md documents the buy above the ceiling, its route count and its repo variable");
+  ok(/buys one that was listed and left once per absence through MODE=mcp[^.]*`BAZAAR_PRESENCE_MCP_MAX_USD`/.test(flat) && !/never buys one/.test(flat), "CLAUDE.md documents the MCP listing buy and its repo variable, and no longer says the check never buys one");
   const lanes = ["test-unit-c2"].map((l) => read(`scripts/ci/lanes/${l}.sh`)).join("\n");
   ok(/node scripts\/test-bazaar-presence\.js/.test(lanes), "this suite runs in a CI lane");
 }

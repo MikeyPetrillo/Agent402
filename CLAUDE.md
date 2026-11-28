@@ -341,13 +341,17 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   of each route whose fixed price changed (default 5), and
   `BAZAAR_PRICE_CHANGE_MAX_ROUTES` its route count (default 25; raised for one repricing
   deploy, then unset). `CANARY_BURNER_LOW_USD` (default 1) is now a floor: the heartbeat's burner low-water
-  mark is one above-ceiling keep-alive pass plus a margin, read from the live catalog
+  mark is one above-ceiling keep-alive pass plus the most one presence check may sign (its three
+  buys at their caps, read from the same repo variables) plus a margin, read from the live catalog
   (`scripts/keepalive-plan.js low-water`), never under it, and the variable alone when the
   catalog cannot be read.
 - `bazaar-presence.yml` reads the CDP listing every four hours (`scripts/bazaar-presence.js`, two
   full passes at least) and buys each route missing from every pass once per absence through
   `refresh-bazaar.js` MODE=missing with an explicit slug list (`REQUIRE_SLUGS=1`); exempt kinds
-  and routes above the ceiling are never bought there. A route the feed lacks that CDP's validator
+  are never bought there. A route priced above the ceiling is a second buy in a process of its own,
+  refused whole over three routes or over the repo variable `BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD`
+  (unset: the default in `scripts/lib/keepalive-plan.js`), which is also the most that process may
+  sign. A route the feed lacks that CDP's validator
   reports valid and indexed, with a crawl at most 6 hours before the check and the route first found
   absent at most 6 hours before it (`FEED_LAG_GRACE_MS`: the feed lags a fresh crawl), is not
   missing, bought or paged, and the log names it; an invalid route, an older or future crawl, a
@@ -368,7 +372,10 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   and closes when a run buys them (`scripts/mcp-listings-issue.js`). The presence check reads the
   listings (`/mcp#<tool>`), names in its log each one that was listed and left, pages on one
   missing two checks in a row under its own issue (fixed text, never the route issue) whatever
-  that switch says, and never buys one;
+  that switch says, and buys one that was listed and left once per absence through MODE=mcp with
+  an explicit list, refused whole over the repo variable `BAZAAR_PRESENCE_MCP_MAX_USD` (unset: the
+  live listings' list prices together). The three presence buys run in the one job that holds
+  the keep-alive concurrency group, each only on main;
   `bazaar-validate.js --mcp` checks the offers. A listing retired by a deliberate flagship change
   (`RETIRED_MCP_LISTING_TOOLS`) is logged as expected while it stays in the feed and never counted.
 - The heartbeat also pages (one issue) on a security advisory in triage longer than the repo
