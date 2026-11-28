@@ -497,6 +497,9 @@ document.addEventListener('DOMContentLoaded',function(){
     ok(pending.length === 0, `GA: with consent pending, no event goes out (${pending.length})`);
     const denied = await run(1440, [(p) => p.evaluate(() => window.__deny()), look, copies]);
     ok(denied.length === 0, `GA: with consent refused, no event goes out (${denied.length})`);
+    // Withdrawn after a grant: Google's tag stays defined, and still nothing more goes out.
+    const withdrawn = await run(375, [grant, (p) => p.evaluate(() => window.__deny()), look, copies]);
+    ok(withdrawn.length === 0, `GA: after consent is withdrawn, no event goes out though the tag is loaded (${withdrawn.map((e) => e[1]).join(", ") || "none"})`);
     const later = await run(1440, [look, copies, grant, copies]);
     const names = later.map((e) => e[1]).sort();
     ok(names.join() === "connector_qr_view,connector_url_copy,phone_path_view,test_prompt_copy", `GA: once granted, the views seen before go out and each copy goes out (${names.join(", ")})`);
