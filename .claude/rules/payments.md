@@ -1195,6 +1195,13 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   `/llms.txt`, `/api/pricing` (`payment.otherAssetsByNetwork`) and `/openapi.json` (`x-guidance`).
   Suites: `scripts/test-cashcat-accept.js` (offline), `scripts/test-cashcat-paid.js` (paid boot, stub
   chain, a Permit2 payload signed by a random key with the installed client).
+  **The paid canary's CASHCAT leg** (`scripts/canary-cashcat-leg.js`, after the USDG leg, same burner):
+  runs only when the live 402 of `/api/hash` carries the CASHCAT accept; prices it from the pools itself
+  and refuses to sign above `CASHCAT_LEG_MAX_USD`; skips (nothing recorded, no page) when the burner is
+  short of CASHCAT or of ETH for an approve, and that funding joins the low-water sweep (exit 4); approves
+  the canonical Permit2 only, once, for `CASHCAT_APPROVE_PAYMENTS` payments at the quote, when the
+  allowance is short; proves the Transfer to the `/.well-known/x402` treasury on chain; failures follow
+  the USDG leg's rules (`scripts/test-canary-cashcat.js`).
 - **Listing icon:** every 402 names `${BASE_URL}/favicon.png` (`BAZAAR_ICON_PATH`); a build before it has no such route, so a rollback serves the icon as a 404 until a build that has it deploys again: an icon fault is fixed forward.
 
 ## Sanctions: geo block and events store

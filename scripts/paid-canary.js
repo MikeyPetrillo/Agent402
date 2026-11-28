@@ -25,6 +25,7 @@ import { disableVendorSpendControls } from "../src/x402-spend-controls.js";
 import { assertOwnPaidTarget, guardCappedSigning, capFromEnv, KNOWN_EVM_NETWORKS, tempoCappedChargeOptions } from "./lib/buyer-guard.js";
 import { isSponsorshipRowEvidence, sponsorshipRowMonth, sponsorshipRowUpdatedAt } from "../src/avm-sponsorship.js";
 import { subcentAcceptVerdict } from "./avm-canary-classify.js";
+import { runCashcatLeg, cashcatFundingLow, CASHCAT_LEG_PATH } from "./canary-cashcat-leg.js";
 import { readFileSync, existsSync, appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createHmac } from "node:crypto";
@@ -1218,6 +1219,32 @@ async function main() {
     }
   })();
 
+  // CASHCAT on Robinhood Chain (scripts/canary-cashcat-leg.js): the same
+  // burner pays one call in CASHCAT through Permit2, only while production's
+  // 402 offers a CASHCAT accept. A skip (not offered, not priceable, burner
+  // short of CASHCAT or ETH) records nothing and never pages; the funding it
+  // read joins the low-water sweep below. Once offered with the
+  // preconditions held, a failure is graded by the USDG leg's rules.
+  let cashcatFunding = null;
+  await (async () => {
+    try {
+      const out = await runCashcatLeg({ target: TARGET, account, synthFetch, rpcUrl: CHAIN_FUNDING.find((c) => c.key === "robinhood").rpcs[0] });
+      cashcatFunding = out.funding || null;
+      if (out.kind === "skip") console.log(`\nSKIP  robinhood-cashcat  ${CASHCAT_LEG_PATH}  (skipped: ${out.detail})`);
+      else if (out.kind === "ok") {
+        console.log(`\nOK    robinhood-cashcat ${CASHCAT_LEG_PATH}  → ${out.detail}${out.payTx ? `\n      tx: https://robinhoodchain.blockscout.com/tx/${out.payTx}` : ""}`);
+        noteRail("robinhood-cashcat", true);
+      } else if (out.kind === "page") railFail("robinhood-cashcat", out.detail);
+      else {
+        noteRail("robinhood-cashcat", false, out.detail);
+        console.warn(`\nWARN  robinhood-cashcat leg: ${out.detail}`);
+      }
+    } catch (e) {
+      noteRail("robinhood-cashcat", false, `errored: ${errText(e)}`);
+      console.warn(`\nWARN  robinhood-cashcat leg errored: ${errText(e)}`);
+    }
+  })();
+
   // MPP dual-stack legs — prove the NATIVE MPP wire end to end on prod: the
   // live 402 must carry WWW-Authenticate: Payment (src/mpp-shim.js minted it,
   // so MPP_SECRET_KEY is live), a stock mppx client must sign that challenge
@@ -1995,10 +2022,12 @@ async function main() {
   );
   const { low, unreadable } = chainLowWaterReport(chainBalances, { chainLowWater });
   if (unreadable.length) console.warn(`WARN  chain balance sweep: unreadable on ${unreadable.join(", ")} (all RPCs failed) — not treated as low`);
-  if (baseLow || low.length) {
+  const cashcatLow = cashcatFundingLow(cashcatFunding, { chainLowWater });
+  if (baseLow || low.length || cashcatLow.length) {
     const parts = [];
     if (baseLow) parts.push("Base under its low-water mark");
     for (const c of low) parts.push(`${c.label} under its low-water mark`);
+    parts.push(...cashcatLow);
     console.warn(
       `\nCANARY BURNER LOW — ${parts.join(" · ")}. ` +
         `Top up ${account.address} before the leg(s) starve. Exiting 4 (green, funding warning).`
