@@ -85,9 +85,12 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   peer or a crawl it runs anyway after `MAX_DEFER_MS` (45 minutes); held back by the heap it gives
   the attempt up with an error line and tries again every hour (`GIVEN_UP_RETRY_MS`) until it runs.
   A rebuild holds the gate at most `BOARD_REFRESH_RUN_MAX_MS` (default two hours): past it the gate
-  is released and the run's `signal` is aborted. `boardRefresh` on `/api/gateway-status` reads
+  is released and the run's `signal` is aborted: each board stops at its scan's next yield point
+  (a Solana payTo, an MPP feed page or RPC range, a Base log range or funding read), saves its cursors,
+  keeps its published board and answers `{ aborted: true }`, which is not a finish; a run asked for
+  while a cut one winds down waits for it, then rebuilds (`scripts/test-board-run-abort.js`). `boardRefresh` on `/api/gateway-status` reads
   `held` after a give-up and `stalled` after three in a row or a run past its bound with none
-  finished since; the heartbeat and the status Worker page on `stalled` under the `containedTurns`
+  finished since (that run's own late finish counts: it clears the word without taking the gate back); the heartbeat and the status Worker page on `stalled` under the `containedTurns`
   issue, which clears only when both words read ok. A boot rebuilds a board only when
   its snapshot is older than its last slot. `LEADERBOARD_REFRESH_MS` puts the Base board on a
   plain interval of that length. Suite: `scripts/test-board-refresh-slots.js`.
