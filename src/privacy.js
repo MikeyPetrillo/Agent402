@@ -30,6 +30,7 @@ import { upstreamKeyPrivacyItem, withUpstreamKeyDate } from "./upstream-key.js";
 import { lifetimeMs as priceWebhookLifetimeMs } from "./price-webhooks.js";
 import { directUpstreamPrivacyText, directUpstreamThirdPartyText, directUpstreamLocationText, withDirectUpstreamDate } from "./gateway-direct-upstream.js";
 import { taskRetentionPublic } from "./mcp-tasks.js";
+import { jobNotifyEnabled } from "./job-notify.js";
 import { solanaActivityStoreEnabled, solanaActivityMaxWallets, SOLANA_ACTIVITY_KEEP_DAYS } from "./solana-activity-store.js";
 import { evmActivityStoreEnabled, evmActivityMaxWallets, EVM_ACTIVITY_KEEP_DAYS } from "./evm-activity-store.js";
 import { oneHopPublicBounds } from "./sanctions-screen.js";
@@ -199,7 +200,18 @@ so every claim below is verifiable in code.</p>
     for the run that the sales ledger also books on the sale made for it, so a run a restart cut off can be checked
     against its own sale; the record is deleted ${jobs.keptFor} after the job was created. It is stored in the state database, so a nightly backup
     made inside that time copies it (see Backups below);</li>
-    <li>for a decision bought on <code>/api/decide</code>, we keep the task you describe, the plan we
+${jobNotifyEnabled() ? `    <li>a job or task you start with a job-done notice keeps what the notice needs in the server's memory only,
+    never in the job record, the state database or a backup: a notify URL (the <code>X-Agent402-Notify-Url</code>
+    header, or the connector's <code>org.agent402/notify-url</code>), or one email address
+    (<code>notifyEmail</code>, the <code>X-Agent402-Notify-Email</code> header, or the connector's
+    <code>org.agent402/notify-email</code>). Both are optional and used only to send that one notice. Each is
+    deleted once its notice is sent or given up, the job is canceled, or the job's record expires (${jobs.keptFor}
+    after it was created), whichever comes first. The notice names the job's id and final status (and, for an email,
+    the link to a completed result), never the result itself or who asked. An email notice is sent through the same
+    transactional email provider as our other mail (ZeptoMail, with Resend as a fallback); to keep it from reaching
+    an inbox that did not ask, the server counts recent notices per address and per client address under a keyed
+    hash (never the address itself) for one day;</li>
+` : ""}    <li>for a decision bought on <code>/api/decide</code>, we keep the task you describe, the plan we
     returned, the paying wallet and any feedback you report on its steps, for 30 days;</li>
     <li>a registration on <code>/api/price-webhook</code> keeps the URL you register, the tools it watches
     and a keyed digest of the registrant (the paying wallet or key, or the client address on a server that

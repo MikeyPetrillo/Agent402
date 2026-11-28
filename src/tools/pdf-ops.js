@@ -103,7 +103,7 @@ async function imagesToPdf(buffers) {
       else if (head.startsWith("ffd8")) img = await out.embedJpg(buf); // JPEG magic
       else throw new Error("unsupported");
     } catch {
-      throw bad(`urls[${idx}] is not a PNG or JPEG image`);
+      throw bad(`image ${idx + 1} (urls, then images) is not a PNG or JPEG image`);
     }
     const page = out.addPage([img.width, img.height]);
     page.drawImage(img, { x: 0, y: 0, width: img.width, height: img.height });

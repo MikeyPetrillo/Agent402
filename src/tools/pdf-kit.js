@@ -8,11 +8,16 @@ import { safeFetch } from "./fetch-guard.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { bad, parsePages } from "./pdf-ops.js";
 import { runPdfOp } from "./pdf-offthread.js";
+import { readInlineImage, isDataUrl, inlineImageSchemaText } from "../inline-image.js";
+import { MAX_SRC_PIXELS } from "./image-ops.js";
 
 export { parsePages };
 
 const MAX_PDF_BYTES = 20 * 1024 * 1024;
 const MAX_INPUTS = 20;
+// An inline page image: the shared reader (src/inline-image.js), at the caps
+// the image tools use; the body limit (13 MB) bounds all of them together.
+const PDF_INLINE = { formats: ["png", "jpeg"], maxBytes: 9_000_000, maxPixels: MAX_SRC_PIXELS };
 
 function need(input, field) {
   const v = input[field];
@@ -113,20 +118,34 @@ export const PDF_TOOLS = [
   {
     route: "POST /api/images-to-pdf", name: "Images to PDF", slug: "images-to-pdf", category: "web", price: "$0.004",
     description:
-      "Combine PNG/JPEG images into a single PDF, one image per page. Body: {\"urls\":[\"https://…/1.png\",\"https://…/2.jpg\"]}. Returns the PDF as base64.",
+      "Combine PNG/JPEG images into a single PDF, one image per page. Body: {\"urls\":[\"https://…/1.png\",\"https://…/2.jpg\"]}, or {\"images\":[...]} with inline images (data: URLs or base64), read as sent and never fetched. Returns the PDF as base64.",
     tags: ["pdf", "images", "convert", "convert-pdf", "documents"],
     discovery: {
       bodyType: "json",
       input: { urls: ["https://agent402.tools/fixtures/sample-image.png", "https://agent402.tools/fixtures/sample-image.png"] },
-      inputSchema: { properties: { urls: { type: "array", description: "1–20 public PNG/JPEG image URLs" } }, required: ["urls"] },
+      inputSchema: {
+        properties: {
+          urls: { type: "array", description: "1–20 public PNG/JPEG image URLs (a data: URL in the list is read inline and never fetched)" },
+          images: { type: "array", items: { type: "string" }, description: `Instead of (or after) urls: inline images, one per page. ${inlineImageSchemaText(PDF_INLINE)} Up to 20 images in all; a direct HTTP call takes a 13 MB body.` },
+        },
+      },
       output: { example: { pages: 2, bytes: 16753, pdfBase64: "JVBERi0xLjcK…" } },
     },
     handler: async (i) => {
-      const urls = i.urls;
-      if (!Array.isArray(urls) || urls.length < 1) throw bad('"urls" must be a non-empty array of image URLs');
-      if (urls.length > MAX_INPUTS) throw bad(`At most ${MAX_INPUTS} images`);
+      const urls = i.urls === undefined ? [] : i.urls;
+      const images = i.images === undefined ? [] : i.images;
+      if (!Array.isArray(urls) || !Array.isArray(images)) throw bad('"urls" and "images" are arrays');
+      if (urls.length + images.length < 1) throw bad('"urls" must be a non-empty array of image URLs (or send "images", inline images)');
+      if (urls.length + images.length > MAX_INPUTS) throw bad(`At most ${MAX_INPUTS} images`);
+      // Inline images (and data: URLs in "urls") are checked whole before any
+      // fetch starts, so a refused one costs no outbound read.
+      const inline = (v, label) => readInlineImage(v, { field: label, tool: "images-to-pdf", ...PDF_INLINE }).buffer;
+      const plan = [
+        ...urls.map((u, idx) => (isDataUrl(u) ? { buf: inline(u, `urls[${idx}]`) } : { url: u, label: `urls[${idx}]` })),
+        ...images.map((v, idx) => ({ buf: inline(v, `images[${idx}]`) })),
+      ];
       const buffers = [];
-      for (const [idx, u] of urls.entries()) buffers.push(await fetchBuf(u, `urls[${idx}]`));
+      for (const p of plan) buffers.push(p.buf || await fetchBuf(p.url, p.label));
       return imagesToPdf(buffers);
     },
   },

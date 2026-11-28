@@ -6,6 +6,8 @@ import { mtaStsPolicy } from "./mta-sts.js";
 import { securityHeaders, answerClientError, addApiHeaderPrefix } from "./security-headers.js";
 import { operatorRoutesOf } from "./operator-routes.js";
 import { createLargeBodyGate, largeBodyInflightMaxBytes, unlessBodyUnread, UNPAID_LIMITS as LARGE_BODY_UNPAID_LIMITS } from "./large-body-gate.js";
+import { createMcpLargeJson } from "./mcp-large-body.js";
+import { MCP_MAX_TOOL_INPUT_ELEMENTS } from "./mcp-flagship.js";
 import { carriesPaymentAttempt, registerOfferedNetworks } from "./payment-attempt.js";
 import { retiredEntryFor, retiredEntryForSlug, assertRetiredRegistryConsistent, retirementHeaders, RETIRED_CONVERTERS_AT, goneSuggestions } from "./retired-tools.js";
 import { createTrafficStore, trafficMiddleware } from "./traffic-classifier.js";
@@ -4278,6 +4280,10 @@ if (UNPAID_BUDGET) app.use(UNPAID_BUDGET.middleware);
 // budget for every parse. The parsers run with inflate off and skip a body
 // the gate left unread.
 const MB = 1024 * 1024;
+const INLINE_IMAGE_ROUTES = ["/api/image-ocr", "/api/image-exif", "/api/image-dominant-color", "/api/image-crop", "/api/images-to-pdf"];
+const INLINE_IMAGE_BODY_BYTES = 13 * MB;
+const MCP_LARGE_BODY_BYTES = 13 * MB;
+const isMcpBodyPath = (path) => { const p = String(path || "").toLowerCase().replace(/\/+$/, ""); return p === "/mcp" || p.startsWith("/mcp/"); };
 const LARGE_BODY_ROUTES = [
   ["/v1/audio/transcriptions", 26 * MB], ["/v1/pro/audio/transcriptions", 26 * MB],
   ["/api/html-frames", 12 * MB], ["/v1/images/edits", 34 * MB], ["/api/image-animate", 9 * MB],
@@ -4289,6 +4295,15 @@ const LARGE_BODY_ROUTES = [
   ["/api/xlsx-create", 2 * MB], ["/api/docx-create", 2 * MB], ["/api/pptx-create", 2 * MB],
   // name-records takes an optional image of up to 4 MB as base64 (NAME_RECORDS_IMAGE_MAX_BYTES).
   ["/api/name-records", 6 * MB],
+  // The wallet-only image tools take an inline image (src/inline-image.js) of
+  // up to 12,000,000 base64 characters; the proof-of-work image tools keep the
+  // global 100 KB body, so an unpaid body there is never read past it.
+  ...INLINE_IMAGE_ROUTES.map((p) => [p, INLINE_IMAGE_BODY_BYTES]),
+  // The hosted connector: a tools/call carrying an inline image. Its payment
+  // rides in the body, so every large message is read under the unpaid rules
+  // (the limiter, the unpaid share) and its structure is bounded before the
+  // parse (src/mcp-large-body.js).
+  ["/mcp", MCP_LARGE_BODY_BYTES],
 ];
 // A referral copy takes the body its direct route takes: the same limit, the
 // same gate, and (below) a parser of the same size on its own path.
@@ -4304,7 +4319,9 @@ const largeBodyUnpaidLimiter = createRateLimiter("large-body-unpaid", { perMin: 
 app.use(createLargeBodyGate({
   routes: LARGE_BODY_ROUTES,
   isPaid: (req) => looksLikePayment(req.headers),
-  bodyQuoted: (req) => Boolean(priceFnOf(CATALOG[`POST ${String(req.path).toLowerCase().replace(/\/+$/, "")}`])),
+  // The connector's body is read to know what it asks (bodyQuoted), so a
+  // large unpaid message meets the limiter instead of being left unread.
+  bodyQuoted: (req) => isMcpBodyPath(req.path) || Boolean(priceFnOf(CATALOG[`POST ${String(req.path).toLowerCase().replace(/\/+$/, "")}`])),
   freeMode: FREE_MODE,
   pushException: (req, message) => withPushException(req, message),
   unpaidLimiter: largeBodyUnpaidLimiter,
@@ -4346,6 +4363,12 @@ app.use("/v1/images/edits", unlessBodyUnread(express.raw({ type: "multipart/form
 // Image to video: one picture up to 6 MB as base64 in JSON (about 8 MB on the
 // wire); the handler checks its size and header again.
 app.use("/api/image-animate", unlessBodyUnread(express.json({ limit: "9mb", inflate: false })));
+// Inline images on the wallet-only image tools; each handler holds the decoded
+// size, format and pixel header again (src/inline-image.js).
+app.use(INLINE_IMAGE_ROUTES, unlessBodyUnread(express.json({ limit: INLINE_IMAGE_BODY_BYTES, inflate: false })));
+// The connector's large messages: buffered, their structure counted, then
+// parsed; a message at or under 100 KB keeps the global parser.
+app.use("/mcp", unlessBodyUnread(createMcpLargeJson({ limitBytes: MCP_LARGE_BODY_BYTES, maxTokens: MCP_MAX_TOOL_INPUT_ELEMENTS })));
 // The seller sweep posts its observations here (up to 8 MB). The operator
 // check runs before a byte of the body is read, and ahead of the global
 // parser, which would otherwise refuse the body at 100 KB.
