@@ -153,6 +153,8 @@ t node scripts/test-pending-settle.js
 t node scripts/test-own-relayer.js
 # CASHCAT on Robinhood Chain (off by default): amount math from the chain's pools, no quote means no CASHCAT accept (USDG stays), boot refuses a missing Permit2 proxy, our relayer submits only the proxy settle for the exact sale, list-price booking, no surface names it while off
 t node scripts/test-cashcat-accept.js
+# CASHCAT on a paid boot (stub chain): the accept last, surfaces name it only while on, a Permit2 payload signed by a random key with the installed client settles through our relayer with the exact proxy calldata, the sale books USD with token columns, a lost receipt is booked for the late read
+t node scripts/test-cashcat-paid.js
 # Our own Ink settler (INK_RELAYER_KEY): listed facilitators first, ours last and only after a refusal that moved nothing; minimum, payer screen, compliance finality, gas row, own key
 t node scripts/test-ink-relayer.js
 t node scripts/test-settle-compliance.js

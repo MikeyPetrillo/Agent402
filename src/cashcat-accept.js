@@ -102,6 +102,27 @@ export function robinhoodAssetsNow() { return state ? ["USDG", CASHCAT.symbol] :
 /** "USDG", or "USDG or CASHCAT" while the accept is on. */
 export function robinhoodAssetText(base = "USDG") { return state ? `${base} or ${CASHCAT.symbol}` : base; }
 
+/**
+ * The other token a chain's 402 may carry, for /api/pricing
+ * (`payment.otherAssetsByNetwork`) and /openapi.json: CASHCAT on Robinhood
+ * Chain while the accept is on, else null (the field is absent).
+ */
+export function otherAssetsByNetwork() {
+  if (!state) return null;
+  return {
+    robinhood: [{
+      symbol: CASHCAT.symbol, asset: CASHCAT.address, decimals: CASHCAT.decimals, network: ROBINHOOD_CAIP2,
+      transferMethod: "permit2", permit2: PERMIT2_ADDRESS, spender: X402_EXACT_PERMIT2_PROXY,
+      amount: "per request: the route's price converted at the chain's own pool prices; read the route's 402",
+    }],
+  };
+}
+/** One sentence for /openapi.json while the accept is on, else "". */
+export function cashcatGuidanceSentence() {
+  if (!state) return "";
+  return ` On Robinhood Chain (${ROBINHOOD_CAIP2}) the 402 of a flat-priced route may also carry an accept in ${CASHCAT.symbol} (${CASHCAT.address}), paid through Permit2: the wallet approves Permit2 once, then signs each payment; the amount is the route's price converted at the chain's own pool prices, stated in that 402.`;
+}
+
 /** Whether a route may carry the CASHCAT accept: plain flat-priced routes to
  *  the treasury only. Pure apart from the switch. */
 export function cashcatRouteEligible(item, { payTo, lastingEffect = false } = {}) {
@@ -156,6 +177,9 @@ export function cashcatOptionFor(item, { payTo, basePrice, lastingEffect = false
     const quote = req?.__cashcatQuote;
     const usd = typeof basePrice === "function" ? await basePrice(ctx) : basePrice;
     const usdStr = typeof usd === "string" ? usd : typeof usd === "number" ? String(usd) : null;
+    // The USD price this request is sold at: what a debt for it is owed in
+    // (src/late-settlements.js), never a figure read from the token amount.
+    if (req && typeof req === "object" && usdStr) req.__cashcatUsd = usdStr;
     // The option filter below never lets this run without a quote; the
     // guard keeps an amount from ever being read from nothing.
     const amount = quote && usdMicrosOf(usdStr) !== null

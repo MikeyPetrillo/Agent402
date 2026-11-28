@@ -78,7 +78,8 @@ import {
   PERSISTENT as memoryPersistent,
 } from "./tools/memory.js";
 import { payerFromRequest, payerFromPaymentResponse, paymentHeaderOf, identityPayerOf, FREE_MODE_IDENTITY_NOTE, normalizePayerAddress } from "./payer.js";
-import { paidPriceUsd, quotedOnNetworkUsd, ticketPriceUsd } from "./paid-price.js";
+import { paidPriceUsd, quotedOnNetworkUsd, ticketPriceUsd, paidTokenOf } from "./paid-price.js";
+import { otherAssetsByNetwork } from "./cashcat-accept.js";
 import { runInAbortableScope, abortInFlightComposites, installDrainAwareFetch, isDrainAbort, drainSignal } from "./drain-abort.js";
 import { sharedClaimRequired, markListening } from "./replay-topology.js";
 import { startSolanaLeaderboard, getSolanaLeaderboardSnapshot, solanaEvidenceByOrigin, SOLANA_WINDOWS, checkpointSolanaLeaderboard } from "./solana-leaderboard.js";
@@ -205,6 +206,8 @@ function settledPriceUsd(def, req, res) {
 // gated price above raised by that network's premium and floor, or the amount
 // the buyer signed on an EVM rail (src/paid-price.js). Books and debts read
 // this, so a chain priced above the list records what moved.
+/** The sales ledger's token columns from paidTokenOf's answer. */
+function tokenColumnsOf(t) { return t ? { asset: t.asset, tokenAmount: t.amount } : {}; }
 function paidUsdOf(def, req, res, caip2) {
   return paidPriceUsd({ basePriceUsd: settledPriceUsd(def, req, res), caip2: caip2 || null, meteredUsd: meteredUsdOf(req, res), paymentHeader: paymentHeaderOf(req) });
 }
@@ -12056,6 +12059,9 @@ app.get("/api/pricing", (_req, res) => {
       // price is refused there otherwise. The same helper feeds openapi,
       // llms.txt and the connector's payment.info.
       ...(() => { const offered = publicPremiumUsdByNetwork(); return Object.keys(offered).length ? { premiumUsdByNetwork: offered } : {}; })(),
+      // A token beside a chain's stablecoin (CASHCAT on Robinhood Chain, only
+      // while its accept is on: src/cashcat-accept.js). Absent while off.
+      ...(otherAssetsByNetwork() ? { otherAssetsByNetwork: otherAssetsByNetwork() } : {}),
       // The accept kinds each network's 402 carries, read from the live offer
       // (exact everywhere; upto where it is on; the Circle Gateway batched
       // kind where that option is on). Absent before the paywall is built.
@@ -13086,7 +13092,7 @@ app.use(createIdempotency({
       // evidence before a later owed insert can land.
       ledgerShared: refundLedgerBackend === "pg",
       book: ({ tx, network, payer, priceUsd }) => bookCappedServe({
-        slug: def.slug, tx, network, payer, priceUsd, wire: x402WireOf(req),
+        slug: def.slug, tx, network, payer, priceUsd, wire: x402WireOf(req), ...tokenColumnsOf(paidTokenOf(paymentHeaderOf(req))),
         synthetic: isSyntheticRequest(req), internal: isSyntheticRequest(req) || isOwnWallet(payer), ownWallet: isOwnWallet(payer),
         clientUa: String(req.headers["user-agent"] || "").trim().split(/\s+/)[0].slice(0, 40) || null,
       }, {
@@ -14036,6 +14042,9 @@ app.use((req, res, next) => {
             // The task or job run this sale was made for (our own loopback
             // only), so a run a restart cut off reads its own sale.
             runKey: saleRunKeyOf(req),
+            // The token paid in and its base-unit amount (x402 only; card,
+            // credits and Tempo carry none here). Never a USD figure.
+            ...(rail === "usdc" && !req.tempoSettled && !req.stripeSettled ? tokenColumnsOf(paidTokenOf(paymentHeaderOf(req), settleReceipt)) : {}),
           });
           // A Tempo push transfer booked as owed when its first request was
           // refused on input is now claimed and served: void that debt.

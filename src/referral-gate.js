@@ -2191,6 +2191,8 @@ export function createReferralGate({
       recordSale({
         slug, priceUsd: money.netUsd, quoteUsd: money.grossUsd, rail: "referral", wire: "referral", network: "base",
         payer, tx, synthetic: req ? !!isSynthetic(req) : false, responseSha256: sha, via: req ? salePathOf(req) : null,
+        // The buyer's gross in USDC base units (the price_usd above is our net).
+        asset: REFERRAL_ASSET, tokenAmount: String(money.grossUnits),
       });
     } catch { return false; }
     if (entry) entry.saleBooked = true;

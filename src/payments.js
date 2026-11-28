@@ -194,7 +194,7 @@ async function enableCashcatAccept({ primary, relayer, treasury, rpcUrl, env = p
  *  while the accept is on. */
 let cashcatGuard = null;
 function cashcatGuardedFallbacks(list) {
-  if (!cashcatAcceptOn()) return list;
+  // Set only once the accept is on (enableCashcatAccept).
   return cashcatGuard ? cashcatGuard(list) : list;
 }
 
@@ -952,9 +952,9 @@ export function acceptsForItem(item, rails) {
 }
 
 /** The CASHCAT accept for a route, as a list (empty while it is off or the
- *  route is not eligible). */
+ *  route is not eligible: cashcatOptionFor reads the switch). */
 function cashcatAcceptsFor(item, evmCaip2, allowed, payToFor, priceOf, rails) {
-  if (!cashcatAcceptOn() || rails.cashcatWithheld || !evmCaip2.includes("eip155:4663") || (allowed && !allowed.has("eip155:4663"))) return [];
+  if (rails.cashcatWithheld || !evmCaip2.includes("eip155:4663") || (allowed && !allowed.has("eip155:4663"))) return [];
   const payTo = payToFor("eip155:4663");
   if (!rails.walletAddress || String(payTo).toLowerCase() !== String(rails.walletAddress).toLowerCase()) return [];
   const opt = cashcatOptionFor(item, { payTo, basePrice: priceOf("eip155:4663", { exactEvm: true }), lastingEffect: defHasLastingEffect(item) });
@@ -4773,8 +4773,13 @@ export function registerFacilitatorFailureHooks(server, payAiClient, solvadorCli
     // transaction it sent: no other settler, outage read or recovery is
     // asked, and its answer stands (a 402, not served).
     if (isCashcatRequirement(ctx?.requirements)) {
+      // A failure naming a transaction (our relayer's receipt wait ran out)
+      // is booked by the late-settlement hook registered after these
+      // (src/late-settlements.js): its sweep reads the receipt and books the
+      // payment owed at its USD price if the transfer landed and nothing was
+      // served, which reads refundsOwed.
       const tx = String(ctx?.error?.transaction || "");
-      if (tx) console.warn(`[cashcat] settlement not confirmed for a CASHCAT payment; transaction ${tx} is to be read on chain by a person`);
+      if (tx) console.warn(`[cashcat] settlement not confirmed for a CASHCAT payment; transaction ${tx} is booked for the late-settlement read`);
       return;
     }
     // Ended by the settle deadlines (src/settle-deadlines.js): nothing

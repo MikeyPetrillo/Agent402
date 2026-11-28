@@ -32,6 +32,7 @@ import { decodePaymentHeader } from "./payment-header.js";
 import { nextStepForRefusal } from "./next-step.js";
 import { RAILS, GATED_RAILS } from "./rails.js";
 import { ALGORAND_MAINNET_LEGACY_CAIP2 } from "./avm-network.js";
+import { isNonDollarAsset } from "./non-dollar-assets.js";
 const decodeB64Json = (v) => { try { return JSON.parse(Buffer.from(String(v), "base64").toString("utf8")); } catch { return null; } };
 const USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const BALANCE_TTL_MS = 60_000;
@@ -204,7 +205,7 @@ export const assetDecimalsFor = (network) => (/^stellar:/.test(typeof network ==
 /** True for an accepted asset whose base units are not dollars (CASHCAT on
  *  Robinhood Chain, src/cashcat-accept.js): no dollar figure is derived from
  *  its amount. Pure. */
-export const isNonDollarAsset = (network, asset) => network === "eip155:4663" && String(asset || "").toLowerCase() === "0x020bfc650a365f8bb26819deaabf3e21291018b4";
+export { isNonDollarAsset } from "./non-dollar-assets.js";
 
 const FUNDING_CLASSES = new Set(["insufficient-funds", "no-token-account"]);
 /**

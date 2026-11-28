@@ -100,6 +100,10 @@ export async function correctFile(path, { apply = false, expect = null, now = Da
       const plan = read();
       if (plan.rows !== expect) return { plan, applied: false, refused: true, moved: 0 };
       db.exec(`CREATE TABLE IF NOT EXISTS sales_repeats (${all.join(", ")}, moved_at INTEGER NOT NULL)`);
+      // A repeats table made before a column was added to sales gains it, so
+      // the copy below names only columns both tables hold.
+      const kept = new Set(db.prepare("SELECT name FROM pragma_table_info('sales_repeats')").all().map((r) => r.name));
+      for (const c of all) if (!kept.has(c) && /^[a-z_][a-z0-9_]*$/.test(c)) db.exec(`ALTER TABLE sales_repeats ADD COLUMN ${c}`);
       const copy = db.prepare(`INSERT INTO sales_repeats (${all.join(", ")}, moved_at) SELECT ${all.join(", ")}, ? FROM sales WHERE id = ?`);
       const drop = db.prepare("DELETE FROM sales WHERE id = ?");
       const at = now();
@@ -129,7 +133,15 @@ export async function correctPgInTx(client, { schema, apply = false, expect = nu
   // A table created in this schema takes the schema-change lock every store takes.
   if (schemaLockKey != null) await client.query("SELECT pg_advisory_xact_lock($1, hashtext($2))", [schemaLockKey, schema]);
   await client.query(`CREATE TABLE IF NOT EXISTS ${T("sales_repeats")} (LIKE ${T("sales")}, moved_at BIGINT NOT NULL)`);
-  const moved = await client.query(`WITH gone AS (DELETE FROM ${T("sales")} WHERE id = ANY($1::bigint[]) RETURNING *) INSERT INTO ${T("sales_repeats")} SELECT gone.*, $2::bigint FROM gone`, [plan.move, now()]);
+  // A repeats table made before a column was added to sales gains it (same
+  // type), and the copy names every column, so the order of the two tables'
+  // columns never matters.
+  const colsOf = async (t) => (await client.query("SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position", [schema, t])).rows;
+  const salesCols = (await colsOf("sales")).filter((c) => /^[a-z_][a-z0-9_]*$/.test(c.column_name) && /^[a-z ]{1,40}$/.test(c.data_type));
+  const kept = new Set((await colsOf("sales_repeats")).map((c) => c.column_name));
+  for (const c of salesCols) if (!kept.has(c.column_name)) await client.query(`ALTER TABLE ${T("sales_repeats")} ADD COLUMN IF NOT EXISTS ${c.column_name} ${c.data_type}`);
+  const list = salesCols.map((c) => c.column_name).join(", ");
+  const moved = await client.query(`WITH gone AS (DELETE FROM ${T("sales")} WHERE id = ANY($1::bigint[]) RETURNING *) INSERT INTO ${T("sales_repeats")} (${list}, moved_at) SELECT ${list}, $2::bigint FROM gone`, [plan.move, now()]);
   if (moved.rowCount !== plan.move.length) throw new Error(`moved ${moved.rowCount} of ${plan.move.length}: rolled back`);
   return { plan, applied: true, refused: false, moved: plan.move.length };
 }

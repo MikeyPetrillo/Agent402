@@ -353,6 +353,137 @@ const plain = { slug: "uuid", price: "$0.01" };
 }
 
 // ---------------------------------------------------------------------------
+// 6b. The token columns of a sale (src/paid-price.js paidTokenOf).
+{
+  const { paidTokenOf } = await import("../src/paid-price.js");
+  const cc = encodePaymentHeader({ x402Version: 2, accepted: { scheme: "exact", network: RH, asset: CC, amount: "250000000000000000", payTo: TREASURY }, payload: { permit2Authorization: { from: SPEND, permitted: { token: CC, amount: "250000000000000000" } } } });
+  ok(JSON.stringify(paidTokenOf(cc)) === JSON.stringify({ asset: CC, amount: "250000000000000000" }), "a CASHCAT payment's token columns: the token and its signed base units");
+  const usdg = encodePaymentHeader({ x402Version: 2, accepted: { scheme: "exact", network: RH, asset: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168", amount: "5000", payTo: TREASURY }, payload: { authorization: { from: SPEND, value: "5000" } } });
+  ok(paidTokenOf(usdg)?.amount === "5000", "a USDG payment's columns carry its EIP-3009 value too");
+  const upto = encodePaymentHeader({ x402Version: 2, accepted: { scheme: "upto", network: "eip155:8453", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", amount: "90000", payTo: TREASURY }, payload: { permit2Authorization: { from: SPEND } } });
+  ok(paidTokenOf(upto) === null, "an upto payment with no settled amount stores none (never its ceiling)");
+  ok(paidTokenOf(upto, Buffer.from(JSON.stringify({ success: true, amount: "41000" })).toString("base64"))?.amount === "41000", "an upto payment stores the amount its settle names");
+  ok(paidTokenOf("not base64 json") === null && paidTokenOf(null) === null, "an unreadable header stores none");
+  // The ledger file a build before the columns wrote: old rows read NULL, a new sale stores them.
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { execFileSync } = await import("node:child_process");
+  const { childJson } = await import("./lib/child-json.js");
+  const Database = (await import("better-sqlite3")).default;
+  const dir = mkdtempSync(join(tmpdir(), "cashcat-sales-"));
+  const file = join(dir, "sales.db");
+  const f = new Database(file);
+  f.exec("CREATE TABLE sales (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, slug TEXT NOT NULL, price_usd REAL NOT NULL, rail TEXT NOT NULL, network TEXT, payer TEXT, tx TEXT, internal INTEGER NOT NULL, wire TEXT)");
+  f.prepare("INSERT INTO sales (ts, slug, price_usd, rail, network, payer, tx, internal, wire) VALUES (?,?,?,?,?,?,?,?,?)").run(Date.now() - 1000, "hash", 0.001, "usdc", "base", null, "0xold", 0, "x402");
+  f.close();
+  const src = `
+    import "./scripts/lib/offline-stores.js";
+    const sl = await import("./src/sales-ledger.js");
+    sl.recordSale({ slug: "uuid", priceUsd: 0.01, rail: "usdc", network: "robinhood", payer: "${SPEND}", tx: "0xnew", wire: "x402", asset: "${CC}", tokenAmount: "250000000000000000" });
+    sl.recordSale({ slug: "uuid", priceUsd: 0.01, rail: "usdc", network: "robinhood", payer: "${SPEND}", tx: "0xbad", wire: "x402", asset: "x y", tokenAmount: "-1" });
+    console.log(JSON.stringify({ ok: true, summary: sl.salesSummary({ detailed: false }).totals }));
+    process.exit(0);`;
+  const out = childJson(execFileSync(process.execPath, ["--input-type=module", "-e", src], { env: { ...process.env, SALES_LEDGER_DB: file, STATE_DATABASE_URL: "" }, cwd: new URL("..", import.meta.url).pathname, encoding: "utf8" }));
+  const d = new Database(file, { readonly: true });
+  const rows = Object.fromEntries(d.prepare("SELECT tx, asset, token_amount, price_usd FROM sales").all().map((r) => [r.tx, r]));
+  d.close();
+  ok(out.ok && rows["0xold"] && rows["0xold"].asset === null && rows["0xold"].token_amount === null, "a ledger file from before the columns gains them; its old rows read NULL");
+  ok(rows["0xnew"]?.asset === CC && rows["0xnew"]?.token_amount === "250000000000000000" && rows["0xnew"]?.price_usd === 0.01, "a new sale stores the token and base units beside its USD price");
+  ok(rows["0xbad"] && rows["0xbad"].asset === null && rows["0xbad"].token_amount === null, "unreadable token fields store NULL");
+  // No public reader selects the columns.
+  const { readFileSync } = await import("node:fs");
+  const ledgerSrc = readFileSync(new URL("../src/sales-ledger.js", import.meta.url), "utf8");
+  const selects = ledgerSrc.match(/SELECT[^;`"]*\b(asset|token_amount)\b[^;`"]*FROM/g) || [];
+  ok(selects.length === 0, `no reader of the ledger selects asset or token_amount (${selects.length})`);
+}
+
+// ---------------------------------------------------------------------------
+// 6c. A CASHCAT transfer that landed after a 402 is owed at its USD price.
+{
+  const { lateSettleCandidate, createLateSettleBook } = await import("../src/late-settlements.js");
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const TX = `0x${"7".repeat(64)}`;
+  const requirements = { scheme: "exact", network: RH, asset: CC, amount: "250000000000000000", payTo: TREASURY, extra: { assetTransferMethod: "permit2" } };
+  const ctx = { requirements, error: { transaction: TX }, paymentPayload: { resource: { url: "https://example.test/api/uuid" }, payload: { permit2Authorization: { from: SPEND, deadline: String(Math.floor(Date.now() / 1000) + 300) } } }, transportContext: { request: { adapter: { req: { __cashcatUsd: "$0.01" } } } } };
+  const c = lateSettleCandidate(ctx);
+  ok(c && c.tx === TX && c.usd === 0.01 && c.amount === "250000000000000000", "the late-settlement entry carries the USD price the request was sold at");
+  const transferLog = { address: CC, topics: ["0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef", `0x${"0".repeat(24)}${SPEND.slice(2)}`, `0x${"0".repeat(24)}${TREASURY.slice(2)}`], data: `0x${(250_000_000_000_000_000n).toString(16).padStart(64, "0")}` };
+  let clock = Date.now();
+  const fetchImpl = async (_u, o) => {
+    const { method } = JSON.parse(o.body);
+    const answer = (result) => ({ ok: true, status: 200, json: async () => ({ jsonrpc: "2.0", id: 1, result }) });
+    if (method === "eth_getTransactionReceipt") return answer({ status: "0x1", logs: [transferLog] });
+    if (method === "eth_call") return answer("0x12");
+    if (method === "eth_blockNumber") return answer("0x10");
+    return answer(null);
+  };
+  const owed = [];
+  const book = createLateSettleBook({ file: join(mkdtempSync(join(tmpdir(), "cashcat-late-")), "late.json"), now: () => clock, log: () => {}, fetchImpl, rpcFor: () => "http://stub", recordOwed: async (r) => { owed.push(r); }, owedRecorded: async () => owed.length > 0 });
+  ok((await book.book(c)) === true, "booked");
+  clock += 60 * 60_000;
+  await book.reconcile();
+  ok(owed.length === 1 && owed[0].priceUsd === 0.01 && owed[0].tx === TX && /250000000000000000 base units/.test(owed[0].note), `the landed transfer is owed at $0.01, never 0.25 read from its token amount (${owed[0]?.priceUsd})`);
+  const owed2 = [];
+  const book2 = createLateSettleBook({ file: join(mkdtempSync(join(tmpdir(), "cashcat-late-")), "late.json"), now: () => clock, log: () => {}, fetchImpl, rpcFor: () => "http://stub", recordOwed: async (r) => { owed2.push(r); }, owedRecorded: async () => owed2.length > 0 });
+  await book2.book({ ...c, usd: undefined });
+  clock += 60 * 60_000;
+  await book2.reconcile();
+  ok(owed2.length === 0 && book2.list().length === 1, "with no USD price recorded it is never owed from the token amount: the entry stays for a person");
+}
+
+// ---------------------------------------------------------------------------
+// 6d. Refunds: a CASHCAT row repaid in CASHCAT, the exact units it moved, or held.
+{
+  process.env.AGENT402_OPERATOR_TOKEN ||= "test-operator-token";
+  const rr = await import("./refund-run.js");
+  const TX = `0x${"8".repeat(64)}`;
+  const row = { id: 7, slug: "uuid", network: RH, payer: SPEND, priceUsd: 0.01, evidence: TX, status: "owed", synthetic: 0, createdAt: Date.now() - 60_000, httpStatus: 402 };
+  const transferLog = (token, units) => ({ address: token, topics: ["0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef", `0x${"0".repeat(24)}${SPEND.slice(2)}`, `0x${"0".repeat(24)}${TREASURY.slice(2)}`], data: `0x${units.toString(16).padStart(64, "0")}` });
+  const receiptOf = async () => ({ status: "0x1", logs: [transferLog(CC, 250_000_000_000_000_000n)] });
+  const usdgFail = { verified: false, reason: "no USDG transfer" };
+  const held = await rr.withCashcatProof(row, usdgFail, { payToSet: [TREASURY], receiptOf, env: {} });
+  ok(held.verified === false && held.reason === rr.CASHCAT_HELD_REASON, "REFUND_CASHCAT off: a CASHCAT row is held with the reason, never repaid in USDG");
+  const on = await rr.withCashcatProof(row, usdgFail, { payToSet: [TREASURY], receiptOf, env: { REFUND_CASHCAT: "on" } });
+  ok(on.verified === true && on.cashcat === true && on.units === 250_000_000_000_000_000n, "REFUND_CASHCAT=on: proven by the CASHCAT transfer, the units it moved");
+  ok((await rr.withCashcatProof(row, usdgFail, { payToSet: [TREASURY], receiptOf: async () => ({ status: "0x1", logs: [] }), env: { REFUND_CASHCAT: "on" } })) === usdgFail, "no CASHCAT transfer either: the USDG check's answer stands (held unverified)");
+  const usdgOk = { verified: true };
+  ok((await rr.withCashcatProof(row, usdgOk, { payToSet: [TREASURY], receiptOf, env: { REFUND_CASHCAT: "on" } })) === usdgOk, "a row the USDG check proves is untouched");
+  ok((await rr.withCashcatProof({ ...row, network: "eip155:8453" }, usdgFail, { payToSet: [TREASURY], receiptOf, env: { REFUND_CASHCAT: "on" } })) === usdgFail, "another chain is never read for CASHCAT");
+  // prepareEvm in CASHCAT: the token, the exact units, and the wallet's CASHCAT balance first.
+  const mkClient = (held) => async () => ({
+    account: { address: "0x00000000000000000000000000000000000000fe" },
+    client: {
+      readContract: async ({ functionName }) => (functionName === "decimals" ? 18 : held),
+      estimateGas: async () => 60_000n, estimateFeesPerGas: async () => ({ maxFeePerGas: 1n }), getBalance: async () => 10n ** 18n,
+    },
+  });
+  const prep = await rr.prepareEvm(row, { asset: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168" }, { clientFor: mkClient(10n ** 21n), tokenUnits: on.units });
+  const { decodeFunctionData: dfd } = await import("viem");
+  const call = dfd({ abi: [{ type: "function", name: "transfer", inputs: [{ type: "address" }, { type: "uint256" }], outputs: [{ type: "bool" }] }], data: prep.data.slice(0, 138) });
+  ok(getAddress(prep.token) === getAddress(CC) && prep.amount === 250_000_000_000_000_000n && call.args[1] === 250_000_000_000_000_000n && String(call.args[0]).toLowerCase() === SPEND.toLowerCase(), "the refund is a CASHCAT transfer of exactly the units the payment moved, to the payer");
+  let short = null;
+  try { await rr.prepareEvm(row, { asset: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168" }, { clientFor: mkClient(1n), tokenUnits: on.units }); } catch (e) { short = e.message; }
+  ok(/too little CASHCAT/.test(short || ""), "a refund wallet short of the CASHCAT refuses before the claim (nothing claimed or sent)");
+  // Through the executor: verify, prepare, claim, send in CASHCAT, paid.
+  const sent = [];
+  const status = new Map([[7, "owed"]]);
+  const r = await rr.executeRefunds([row], {
+    verifyInbound: (x) => rr.withCashcatProof(x, usdgFail, { payToSet: [TREASURY], receiptOf, env: { REFUND_CASHCAT: "on" } }),
+    prepare: (x, proof) => rr.prepareEvm(x, { asset: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168" }, proof?.cashcat ? { tokenUnits: proof.units, clientFor: mkClient(10n ** 21n) } : { clientFor: mkClient(10n ** 21n) }),
+    claim: async (id) => { if (status.get(id) !== "owed") return false; status.set(id, "sending"); return true; },
+    release: async (id) => { status.set(id, "owed"); return true; },
+    send: async (x, proof, p) => { sent.push(p); return `0x${"9".repeat(64)}`; },
+    markPaid: async (id) => { status.set(id, "paid"); },
+    pause: async () => {},
+    log: { log: () => {}, warn: () => {}, error: () => {} },
+  });
+  ok(r.ok === 1 && sent.length === 1 && getAddress(sent[0].token) === getAddress(CC) && sent[0].amount === 250_000_000_000_000_000n && status.get(7) === "paid", "the run repays the CASHCAT row in CASHCAT and marks it paid");
+}
+
+// ---------------------------------------------------------------------------
 // 7. Public surfaces with the switch off (FREE_MODE boot).
 {
   const { bootServer } = await import("./lib/boot-server.js");
