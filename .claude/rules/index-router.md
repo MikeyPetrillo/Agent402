@@ -121,8 +121,12 @@ Loaded when an index, discovery, router or buyer file is read.
   (`crawlReadUnchanged`). The rows stand only when a derivation would give them back: checked when the
   entry is derived (`reuseCheckSteps`: the carry, gone-mark drop, hold and ask carries replayed on a copy of
   the document rows) and on each reuse for the clock (`reuseLapsed`). A capped listing, an unscheduled read,
-  an entry stored by anything else, and the read after a probe wrote a row derive in full. Counts:
-  `crawlDerivations` in the `index` block of `/__operator/heap.json` (`scripts/test-crawl-unchanged-reuse.js`).
+  an entry stored by anything else, and the read after a probe wrote a row derive in full. The fallback
+  branch does the same for an OpenAPI or /agents.json seller (same bytes by hash: its reads are
+  unconditional; `fallbackReadUnchanged`, checked against the fallback's own passes). In the route index a
+  row the store kept, under the same decoration context, keeps its decorated copy with no copy built to
+  compare (`decoratesSame`; a row written in place is decorated again). Counts: `crawlDerivations` in the
+  `index` block of `/__operator/heap.json` (`scripts/test-crawl-unchanged-reuse.js`).
 - **Our User-Agents:** `src/user-agents.js` is the one list of what each component sends to a
   seller, rendered on /crawler: `Agent402-Crawler` (document and registry reads; robots.txt is
   matched on it, and an `Agent402` group still applies), `Agent402-Probe` (paywall, quote and

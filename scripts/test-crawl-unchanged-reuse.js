@@ -364,5 +364,21 @@ async function settle(o) {
   probeStatus = 402;
 }
 
+{
+  // The derivation-time check on the fallback branch: a row a gone mark
+  // dropped comes back once the mark ends.
+  const O = "https://gone-fallback.example";
+  docs.set(`${O}/openapi.json`, { body: JSON.stringify(openapi(O)), etag: null });
+  routeStatus.set("/api/other", 410);
+  await read(O);
+  offset += 60_000;
+  await read(O);
+  ok(cache.get(O)?.source === "openapi-fallback" && !cache.get(O).tools.some((t) => t.route === "/api/other"), "a fallback route that answered 410 is dropped");
+  routeStatus.delete("/api/other");
+  offset += 31 * DAY;
+  await read(O);
+  ok(cache.get(O).tools.some((t) => t.route === "/api/other"), "after its gone mark ends the fallback route is listed again");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
