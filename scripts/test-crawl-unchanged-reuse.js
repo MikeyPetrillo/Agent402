@@ -9,7 +9,9 @@
 //   * a changed body parses and derives once; a seller that changed between
 //     two reads is updated while its unchanged neighbor is not derived;
 //   * the router's view of an unchanged seller (sellerDetail's rows and
-//     labels) is the same before and after;
+//     labels) is the same before and after, and the route index keeps each
+//     kept row's decorated copy without building one (a row written in place
+//     is decorated again);
 //   * new registry rows, an unscheduled read,
 //     a refusal hold past the longest hold, a row a gone mark dropped and a
 //     read whose probe wrote a row each derive in full, and a probe on a kept read writes a copy, never a
@@ -246,6 +248,44 @@ async function settle(o) {
   offset += 31 * DAY;
   await read(O);
   ok(cache.get(O).tools.some((t) => t.route === "/api/other"), "after its gone mark ends the route is listed again");
+}
+
+{
+  // The route index on a kept read: each row the store kept (the same
+  // object) keeps its decorated copy, with no fresh copy built to compare;
+  // a row written in place since is decorated again and served as written.
+  const O = "https://decorated.example";
+  serve(O);
+  await read(O);
+  ok(await settle(O), "settled");
+  const ctx = { baseUrl: "https://agent402.tools", catalog: {}, prices: {}, network: "base", toolCount: 0, walletName: "w" };
+  const query = () => idx.routeQuery({ query: "thing", top: 20, include: "external", ...ctx }).results.filter((r) => r.seller === O);
+  const drain = async () => {
+    for (let i = 0; i < 20000; i++) {
+      await new Promise((r) => setImmediate(r));
+      const st = idx._routeIndexStatsForTest();
+      if (!st.pending && !st.partial && !st.rebuilding) return;
+    }
+  };
+  query(); await drain();
+  const paid = cache.get(O).tools.filter((t) => t.paid !== false).length;
+  offset += 30 * 60_000;
+  const r0 = idx._rowReuseStatsForTest(), s0 = stats();
+  await read(O);
+  ok(stats().reused === s0.reused + 1, "a kept read");
+  const hits = query(); await drain();
+  const r1 = idx._rowReuseStatsForTest();
+  ok(hits.length > 0, "the seller is found by a route query");
+  ok(r1.decorationsKeptUnbuilt - r0.decorationsKeptUnbuilt === paid && r1.rowsDecorated === r0.rowsDecorated,
+    `every kept row keeps its decorated copy with none built (${r1.decorationsKeptUnbuilt - r0.decorationsKeptUnbuilt} of ${paid}, ${r1.rowsDecorated - r0.rowsDecorated} built)`);
+  // A row written in place (as a re-price writes the stored rows), then a new entry.
+  const row = cache.get(O).tools.find((t) => t.route === "/api/thing");
+  row.description = "A thing rewritten in place.";
+  cache.set(O, { ...cache.get(O) });
+  const after = query(); await drain();
+  const r2 = idx._rowReuseStatsForTest();
+  ok(r2.rowsDecorated > r1.rowsDecorated, "a row written in place is decorated again");
+  ok(idx.routeQuery({ query: "rewritten", top: 20, include: "external", ...ctx }).results.some((r) => r.seller === O && /rewritten/.test(String(r.description || ""))) || after.some((r) => /rewritten/.test(String(r.description || ""))), "and served as written");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

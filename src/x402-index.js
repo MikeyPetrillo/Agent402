@@ -11860,13 +11860,56 @@ function sameDecorationCtx(a, b) {
 // What a row's statics read (computeToolStatics, routeExcludedCategory): a
 // decorated copy that holds the same values here has the same statics.
 const STATICS_INPUTS = ["name", "slug", "tags", "aliases", "description", "category", "seller", "route", "path", "url", "price"];
-let rowsDecorated = 0, decorationsKept = 0, staticsCarried = 0; // test counters
+let rowsDecorated = 0, decorationsKept = 0, staticsCarried = 0, decorationsKeptUnbuilt = 0; // test counters
+// The row each decorated copy was built from (or last found equal to). A row
+// the store kept (the same object) under the same context object keeps its
+// copy with no fresh copy built to compare: decoratesSame reads what
+// decorateRow would write, field by field, so a row written in place since
+// (a re-price) is decorated again as before.
+const decoratedFrom = new WeakMap();
+const DECORATION_KEYS = ["networks", "networksInferred", "evmDomainByNetwork", "sellerHome", "sellerName", "health"];
+/** Would decorateRow(t, c) give a copy equal to `was` in every field? Built
+ *  from `t` (decoratedFrom) and compared without building one. */
+function decoratesSame(t, c, was) {
+  if (decoratedFrom.get(was) !== t) return false;
+  const inferNets = !(Array.isArray(t.networks) && t.networks.length) && c.sellerNets.length > 0;
+  const inferDomains = !t.evmDomainByNetwork && c.hasDomains;
+  const decorated = (k) => {
+    if (k === "networks" && inferNets) return { v: c.sellerNets };
+    if (k === "networksInferred" && inferNets) return { v: true };
+    if (k === "evmDomainByNetwork" && inferDomains) return { v: c.sellerDomains };
+    if (k === "sellerHome") return { v: c.home || t.seller };
+    if (k === "sellerName") return { v: c.name || t.seller };
+    if (k === "health") return { v: c.health };
+    return null;
+  };
+  let n = 0;
+  for (const k in t) {
+    if (!Object.hasOwn(t, k)) continue;
+    n++;
+    const d = decorated(k);
+    if (!Object.hasOwn(was, k) || !Object.is(was[k], d ? d.v : t[k])) return false;
+  }
+  for (const k of DECORATION_KEYS) {
+    if (Object.hasOwn(t, k)) continue;
+    const d = decorated(k);
+    if (!d) continue;
+    n++;
+    if (!Object.hasOwn(was, k) || !Object.is(was[k], d.v)) return false;
+  }
+  let m = 0;
+  for (const k in was) if (Object.hasOwn(was, k)) m++;
+  return m === n;
+}
 function decorateRowKept(t, c, was, origin, pos) {
-  const fresh = decorateRow(t, c);
-  if (!was) { rowsDecorated++; return fresh; }
   // A copy whose statics threw is never kept: kept, it would stay unserved
   // for as long as its seller's rows stay equal.
-  if (!(was[TOOL_STATICS] || toolStaticsMemo.get(was))?.broken && sameShallow(was, fresh) && routeIndexCanMove(was, origin, pos)) { decorationsKept++; return was; }
+  const keepable = was && !(was[TOOL_STATICS] || toolStaticsMemo.get(was))?.broken;
+  if (keepable && decoratesSame(t, c, was) && routeIndexCanMove(was, origin, pos)) { decorationsKept++; decorationsKeptUnbuilt++; return was; }
+  const fresh = decorateRow(t, c);
+  decoratedFrom.set(fresh, t);
+  if (!was) { rowsDecorated++; return fresh; }
+  if (keepable && sameShallow(was, fresh) && routeIndexCanMove(was, origin, pos)) { decorationsKept++; decoratedFrom.set(was, t); return was; }
   rowsDecorated++;
   // A new copy (its context changed, or a field the statics do not read):
   // the statics carry over when every field they read is the same value.
@@ -12732,7 +12775,7 @@ export function _routeIndexAuditForTest() {
 }
 /** Test hook: what the layers built and kept (counters since boot). */
 export function _rowReuseStatsForTest() {
-  return { flatRowsKept, serviceKeysKept, rowsKept, rowsCompareCut, rowsDecorated, decorationsKept, staticsCarried, staticsBuilt, rowsPosted: routeIdx.rowsPosted, rowsMoved: routeIdx.rowsMoved, rowsCopied: routeIdx.rowsCopied };
+  return { flatRowsKept, serviceKeysKept, rowsKept, rowsCompareCut, rowsDecorated, decorationsKept, decorationsKeptUnbuilt, staticsCarried, staticsBuilt, rowsPosted: routeIdx.rowsPosted, rowsMoved: routeIdx.rowsMoved, rowsCopied: routeIdx.rowsCopied };
 }
 
 // The local pool is rebuilt from the catalog on every query (buildLocalEntry
