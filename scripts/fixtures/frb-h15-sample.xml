@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<message:MessageGroup xmlns:message="http://www.SDMX.org/resources/SDMXML/schemas/v1_0/message" xmlns:common="http://www.SDMX.org/resources/SDMXML/schemas/v1_0/common" xmlns:frb="http://www.federalreserve.gov/structure/compact/common" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.SDMX.org/resources/SDMXML/schemas/v1_0/message SDMXMessage.xsd http://www.federalreserve.gov/structure/compact/common frb_common.xsd">
+  <message:Header xmlns:message="http://www.SDMX.org/resources/SDMXML/schemas/v1_0/message">
+    <message:ID>H15</message:ID>
+    <message:Test>false</message:Test>
+    <message:Name>H.15 Selected Interest Rates</message:Name>
+    <message:Prepared>2026-11-27T16:40:02</message:Prepared>
+    <message:Sender id="FRB">
+      <message:Name>Federal Reserve Board</message:Name>
+      <message:Contact>
+        <message:Name>Banking Analysis Section</message:Name>
+        <message:Email>MA-BA-Releases@frb.gov</message:Email>
+      </message:Contact>
+    </message:Sender>
+    <message:Source>The Data Download Program (DDP) application is being retired. The “Build Your Package” function in the Data Download Program has been retired. On March 31, 2027, the preformatted data package feature in the Data Download Program (DDP) will be retired in preparation for the July 1, 2027, DDP page removal. For complete release data, please refer to data release pages. For customized data retrieval, please use the tools available through Federal Reserve Economic Data (FRED).</message:Source>
+  </message:Header>
+  <frb:DataSet id="H15" xmlns:kf="http://www.federalreserve.gov/structure/compact/H15_H15" xsi:schemaLocation="http://www.federalreserve.gov/structure/compact/H15_H15 H15_H15.xsd">
+    <kf:Series CURRENCY="NA" FREQ="9" INSTRUMENT="FF" MATURITY="O" SERIES_NAME="RIFSPFF_N.B" UNIT="Percent:_Per_Year" UNIT_MULT="1">
+      <frb:Annotations>
+        <common:Annotation>
+          <common:AnnotationType>Short Description</common:AnnotationType>
+          <common:AnnotationText>Federal funds</common:AnnotationText>
+        </common:Annotation>
+        <common:Annotation>
+          <common:AnnotationType>Long Description</common:AnnotationType>
+          <common:AnnotationText>Federal funds effective rate</common:AnnotationText>
+        </common:Annotation>
+      </frb:Annotations>
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.88" TIME_PERIOD="2026-11-02" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.88" TIME_PERIOD="2026-11-03" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.88" TIME_PERIOD="2026-11-04" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.88" TIME_PERIOD="2026-11-05" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.88" TIME_PERIOD="2026-11-06" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.88" TIME_PERIOD="2026-11-09" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.88" TIME_PERIOD="2026-11-10" />
+      <frb:Obs OBS_STATUS="ND" OBS_VALUE="-9999" TIME_PERIOD="2026-11-11" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.88" TIME_PERIOD="2026-11-12" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.88" TIME_PERIOD="2026-11-13" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.88" TIME_PERIOD="2026-11-16" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.88" TIME_PERIOD="2026-11-17" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.88" TIME_PERIOD="2026-11-18" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.88" TIME_PERIOD="2026-11-19" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.88" TIME_PERIOD="2026-11-20" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.88" TIME_PERIOD="2026-11-23" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.88" TIME_PERIOD="2026-11-24" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.88" TIME_PERIOD="2026-11-25" />
+      <frb:Obs OBS_STATUS="ND" OBS_VALUE="-9999" TIME_PERIOD="2026-11-26" />
+    </kf:Series>
+    <kf:Series CURRENCY="NA" FREQ="129" INSTRUMENT="PRIME" MATURITY="NA" SERIES_NAME="RIFSPBLP_N.M" UNIT="Percent:_Per_Year" UNIT_MULT="1">
+      <frb:Annotations>
+        <common:Annotation>
+          <common:AnnotationType>Short Description</common:AnnotationType>
+          <common:AnnotationText>Prime rate</common:AnnotationText>
+        </common:Annotation>
+        <common:Annotation>
+          <common:AnnotationType>Long Description</common:AnnotationType>
+          <common:AnnotationText>Average majority prime rate charged by banks  on short-term loans to business,  quoted on an investment basis</common:AnnotationText>
+        </common:Annotation>
+      </frb:Annotations>
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="7.81" TIME_PERIOD="2024-11-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="7.65" TIME_PERIOD="2024-12-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="7.50" TIME_PERIOD="2025-01-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="7.50" TIME_PERIOD="2025-02-28" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="7.50" TIME_PERIOD="2025-03-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="7.50" TIME_PERIOD="2025-04-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="7.50" TIME_PERIOD="2025-05-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="7.50" TIME_PERIOD="2025-06-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="7.50" TIME_PERIOD="2025-07-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="7.50" TIME_PERIOD="2025-08-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="7.38" TIME_PERIOD="2025-09-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="7.23" TIME_PERIOD="2025-10-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="7.00" TIME_PERIOD="2025-11-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="6.83" TIME_PERIOD="2025-12-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="6.75" TIME_PERIOD="2026-01-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="6.75" TIME_PERIOD="2026-02-28" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="6.75" TIME_PERIOD="2026-03-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="6.75" TIME_PERIOD="2026-04-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="6.75" TIME_PERIOD="2026-05-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="6.75" TIME_PERIOD="2026-06-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="6.75" TIME_PERIOD="2026-07-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="6.75" TIME_PERIOD="2026-08-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="6.87" TIME_PERIOD="2026-09-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="7.00" TIME_PERIOD="2026-10-31" />
+    </kf:Series>
+    <kf:Series CURRENCY="NA" FREQ="129" INSTRUMENT="TB" MATURITY="M3" SERIES_NAME="RIFSGFSM03_N.M" UNIT="Percent:_Per_Year" UNIT_MULT="1">
+      <frb:Annotations>
+        <common:Annotation>
+          <common:AnnotationType>Short Description</common:AnnotationType>
+          <common:AnnotationText>3-month Treasury bill</common:AnnotationText>
+        </common:Annotation>
+        <common:Annotation>
+          <common:AnnotationType>Long Description</common:AnnotationType>
+          <common:AnnotationText>3-month Treasury bill secondary market rate  discount basis</common:AnnotationText>
+        </common:Annotation>
+      </frb:Annotations>
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.42" TIME_PERIOD="2024-11-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.27" TIME_PERIOD="2024-12-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.21" TIME_PERIOD="2025-01-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.22" TIME_PERIOD="2025-02-28" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.20" TIME_PERIOD="2025-03-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.21" TIME_PERIOD="2025-04-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.25" TIME_PERIOD="2025-05-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.23" TIME_PERIOD="2025-06-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.25" TIME_PERIOD="2025-07-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.12" TIME_PERIOD="2025-08-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.92" TIME_PERIOD="2025-09-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.82" TIME_PERIOD="2025-10-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.78" TIME_PERIOD="2025-11-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.59" TIME_PERIOD="2025-12-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.57" TIME_PERIOD="2026-01-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.60" TIME_PERIOD="2026-02-28" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.61" TIME_PERIOD="2026-03-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.61" TIME_PERIOD="2026-04-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.60" TIME_PERIOD="2026-05-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.66" TIME_PERIOD="2026-06-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.73" TIME_PERIOD="2026-07-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.72" TIME_PERIOD="2026-08-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="3.94" TIME_PERIOD="2026-09-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.05" TIME_PERIOD="2026-10-31" />
+    </kf:Series>
+    <kf:Series CURRENCY="NA" FREQ="129" INSTRUMENT="TCMNOM" MATURITY="Y10" SERIES_NAME="RIFLGFCY10_N.M" UNIT="Percent:_Per_Year" UNIT_MULT="1">
+      <frb:Annotations>
+        <common:Annotation>
+          <common:AnnotationType>Short Description</common:AnnotationType>
+          <common:AnnotationText>10-year Treasury constant maturity</common:AnnotationText>
+        </common:Annotation>
+        <common:Annotation>
+          <common:AnnotationType>Long Description</common:AnnotationType>
+          <common:AnnotationText>Market yield on U.S. Treasury securities at 10-year  constant maturity, quoted on investment basis</common:AnnotationText>
+        </common:Annotation>
+      </frb:Annotations>
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.36" TIME_PERIOD="2024-11-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.39" TIME_PERIOD="2024-12-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.63" TIME_PERIOD="2025-01-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.45" TIME_PERIOD="2025-02-28" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.28" TIME_PERIOD="2025-03-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.28" TIME_PERIOD="2025-04-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.42" TIME_PERIOD="2025-05-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.38" TIME_PERIOD="2025-06-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.39" TIME_PERIOD="2025-07-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.26" TIME_PERIOD="2025-08-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.12" TIME_PERIOD="2025-09-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.06" TIME_PERIOD="2025-10-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.09" TIME_PERIOD="2025-11-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.14" TIME_PERIOD="2025-12-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.21" TIME_PERIOD="2026-01-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.13" TIME_PERIOD="2026-02-28" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.25" TIME_PERIOD="2026-03-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.32" TIME_PERIOD="2026-04-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.48" TIME_PERIOD="2026-05-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.47" TIME_PERIOD="2026-06-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.60" TIME_PERIOD="2026-07-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.68" TIME_PERIOD="2026-08-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="4.99" TIME_PERIOD="2026-09-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="5.13" TIME_PERIOD="2026-10-31" />
+    </kf:Series>
+  </frb:DataSet>
+  <frb:DataSet id="discontinued" xmlns:kf="http://www.federalreserve.gov/structure/compact/H15_discontinued" xsi:schemaLocation="http://www.federalreserve.gov/structure/compact/H15_discontinued H15_discontinued.xsd">
+  </frb:DataSet>
+</message:MessageGroup>

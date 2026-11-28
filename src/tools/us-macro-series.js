@@ -37,10 +37,10 @@
 //     copied and distributed without permission. Please cite to the Board as
 //     the source of the information" (https://www.federalreserve.gov/disclaimer.htm);
 //     nothing here implies membership in or endorsement by the Federal
-//     Reserve. The Board retires the Data Download Program's preformatted
+//     Reserve. The Board removes the Data Download Program's preformatted
 //     packages on 2027-03-31 (the program on 2027-07-01) and names the XML
-//     file on each release's page as the file that stays: H.6 is read from
-//     it; FED_DDP_PACKAGE_READS below (H.10 and H.15) move before then.
+//     file on each release's page as the file that stays: H.6, H.10 and
+//     H.15 are each read from that file (FRB_RELEASES below).
 //   - U.S. Bureau of Economic Analysis, National Income and Product Accounts
 //     (apps.bea.gov flat file of quarterly NIPA series, keyless): GDP
 //     (A191RC) and GDPC1 (A191RX), millions in the file, billions here as
@@ -52,10 +52,10 @@
 //     saving rate.
 //   - Board of Governors of the Federal Reserve System, H.10 Foreign Exchange
 //     Rates (daily noon buying rates and the nominal dollar indexes) and H.15
-//     Selected Interest Rates (the monthly package: prime rate, Treasury bill
-//     and constant-maturity rates), from the same Data Download Program and
-//     under the same Board policy as H.6 (public domain, cite the Board), and
-//     on the same package retirement date (FED_DDP_PACKAGES_RETIRE_ON).
+//     Selected Interest Rates (the monthly series: prime rate, Treasury bill
+//     and constant-maturity rates), each from its release's own XML file on
+//     www.federalreserve.gov and under the same Board policy as H.6 (public
+//     domain, cite the Board).
 //   - U.S. Treasury Daily Treasury Par Real Yield Curve Rates (the TIPS real
 //     yields, DFII5 ... DFII30, from 2003), and the breakeven inflation rates
 //     T5YIE and T10YIE computed here as the nominal less the real yield, the
@@ -70,10 +70,8 @@ import { safeFetch, retryTransient } from "./fetch-guard.js";
 import { CAP_NAMES } from "../upstream-cap-refusals.js";
 import { notChargedHere } from "../not-charged.js";
 import zlib from "node:zlib";
-import { promisify } from "node:util";
+import { StringDecoder } from "node:string_decoder";
 import { parseCentralDirectory } from "./edgar-13f-datasets.js";
-
-const inflateRawAsync = promisify(zlib.inflateRaw);
 
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
@@ -112,7 +110,7 @@ const H6 = (col, title) => ({ source: "frb", col, freq: "m", title });
 const NIPA = (code, title) => ({ source: "bea", code, freq: "q", title });
 // BEA's monthly flat file: `divisor` 1000 turns its millions into FRED's billions.
 const NIPAM = (code, title, divisor = 1) => ({ source: "beaM", code, freq: "m", title, divisor });
-const H10 = (pkg, col, title) => ({ source: "h10", pkg, col, freq: "d", title });
+const H10 = (col, title) => ({ source: "h10", col, freq: "d", title });
 const H15M = (col, title) => ({ source: "h15", col, freq: "m", title });
 const REAL = (col, title) => ({ source: "yields", real: true, col, freq: "d", title: `Market Yield on U.S. Treasury Securities at ${title} Constant Maturity, Quoted on an Investment Basis, Inflation-Indexed (percent, business days)` });
 const BREAKEVEN = ([nominal, real], title) => ({ source: "yields", breakeven: [nominal, real], freq: "d", title });
@@ -180,20 +178,20 @@ export const SERIES = Object.freeze({
   DSPI: NIPAM("A067RC", "Disposable Personal Income (billions of dollars, seasonally adjusted annual rate)", 1000),
   PSAVERT: NIPAM("A072RC", "Personal Saving Rate (percent, seasonally adjusted annual rate)"),
   // Federal Reserve Board H.10: noon buying rates in New York, and the dollar indexes.
-  DEXUSEU: H10("rates", "RXI$US_N.B.EU", "U.S. Dollars to One Euro Spot Exchange Rate (business days)"),
-  DEXUSUK: H10("rates", "RXI$US_N.B.UK", "U.S. Dollars to One U.K. Pound Sterling Spot Exchange Rate (business days)"),
-  DEXUSAL: H10("rates", "RXI$US_N.B.AL", "U.S. Dollars to One Australian Dollar Spot Exchange Rate (business days)"),
-  DEXJPUS: H10("rates", "RXI_N.B.JA", "Japanese Yen to One U.S. Dollar Spot Exchange Rate (business days)"),
-  DEXCHUS: H10("rates", "RXI_N.B.CH", "Chinese Yuan Renminbi to One U.S. Dollar Spot Exchange Rate (business days)"),
-  DEXCAUS: H10("rates", "RXI_N.B.CA", "Canadian Dollars to One U.S. Dollar Spot Exchange Rate (business days)"),
-  DEXMXUS: H10("rates", "RXI_N.B.MX", "Mexican Pesos to One U.S. Dollar Spot Exchange Rate (business days)"),
-  DEXSZUS: H10("rates", "RXI_N.B.SZ", "Swiss Francs to One U.S. Dollar Spot Exchange Rate (business days)"),
-  DEXKOUS: H10("rates", "RXI_N.B.KO", "South Korean Won to One U.S. Dollar Spot Exchange Rate (business days)"),
-  DEXINUS: H10("rates", "RXI_N.B.IN", "Indian Rupees to One U.S. Dollar Spot Exchange Rate (business days)"),
-  DEXBZUS: H10("rates", "RXI_N.B.BZ", "Brazilian Reals to One U.S. Dollar Spot Exchange Rate (business days)"),
-  DTWEXBGS: H10("indexes", "JRXWTFB_N.B", "Nominal Broad U.S. Dollar Index (index, business days)"),
-  DTWEXAFEGS: H10("indexes", "JRXWTFN_N.B", "Nominal Advanced Foreign Economies U.S. Dollar Index (index, business days)"),
-  DTWEXEMEGS: H10("indexes", "JRXWTFO_N.B", "Nominal Emerging Market Economies U.S. Dollar Index (index, business days)"),
+  DEXUSEU: H10("RXI$US_N.B.EU", "U.S. Dollars to One Euro Spot Exchange Rate (business days)"),
+  DEXUSUK: H10("RXI$US_N.B.UK", "U.S. Dollars to One U.K. Pound Sterling Spot Exchange Rate (business days)"),
+  DEXUSAL: H10("RXI$US_N.B.AL", "U.S. Dollars to One Australian Dollar Spot Exchange Rate (business days)"),
+  DEXJPUS: H10("RXI_N.B.JA", "Japanese Yen to One U.S. Dollar Spot Exchange Rate (business days)"),
+  DEXCHUS: H10("RXI_N.B.CH", "Chinese Yuan Renminbi to One U.S. Dollar Spot Exchange Rate (business days)"),
+  DEXCAUS: H10("RXI_N.B.CA", "Canadian Dollars to One U.S. Dollar Spot Exchange Rate (business days)"),
+  DEXMXUS: H10("RXI_N.B.MX", "Mexican Pesos to One U.S. Dollar Spot Exchange Rate (business days)"),
+  DEXSZUS: H10("RXI_N.B.SZ", "Swiss Francs to One U.S. Dollar Spot Exchange Rate (business days)"),
+  DEXKOUS: H10("RXI_N.B.KO", "South Korean Won to One U.S. Dollar Spot Exchange Rate (business days)"),
+  DEXINUS: H10("RXI_N.B.IN", "Indian Rupees to One U.S. Dollar Spot Exchange Rate (business days)"),
+  DEXBZUS: H10("RXI_N.B.BZ", "Brazilian Reals to One U.S. Dollar Spot Exchange Rate (business days)"),
+  DTWEXBGS: H10("JRXWTFB_N.B", "Nominal Broad U.S. Dollar Index (index, business days)"),
+  DTWEXAFEGS: H10("JRXWTFN_N.B", "Nominal Advanced Foreign Economies U.S. Dollar Index (index, business days)"),
+  DTWEXEMEGS: H10("JRXWTFO_N.B", "Nominal Emerging Market Economies U.S. Dollar Index (index, business days)"),
   // Federal Reserve Board H.15, monthly averages.
   MPRIME: H15M("RIFSPBLP_N.M", "Bank Prime Loan Rate (percent, monthly)"),
   TB3MS: H15M("RIFSGFSM03_N.M", "3-Month Treasury Bill Secondary Market Rate, Discount Basis (percent, monthly)"),
@@ -486,142 +484,205 @@ async function treasuryYields(s, fromYear, toYear) {
   return { rows, retrievedAt: parts.map((p) => p.retrievedAt).sort()[0] };
 }
 
-// ---- Federal Reserve Board H.6 -----------------------------------------------------
-// The release's own XML file (an SDMX zip on the H.6 page), its monthly series.
-/** The Board's Data Download Program retires its preformatted packages on
- *  this date (the program itself on 2027-07-01). Every package read here
- *  (FED_DDP_PACKAGE_READS) moves to the release's own files before it;
- *  scripts/test-fred-series-sources.js fails from FED_DDP_MOVE_BY while any
- *  package read remains. */
+// ---- Federal Reserve Board releases: H.6, H.10, H.15 -------------------------------
+// Each release's own XML file (an SDMX zip linked on the release's page), read
+// for the series the SERIES entries name.
+/** The Board removes the Data Download Program's preformatted packages and
+ *  bookmarked URLs on this date (the program's pages on 2027-07-01) and keeps
+ *  the XML file on each release's page
+ *  (https://www.federalreserve.gov/data/ddp-retirement-frequently-asked-questions.htm).
+ *  Every release here reads that file; FED_DDP_PACKAGE_READS names any read
+ *  that leaves the release pages, and scripts/test-fred-series-sources.js
+ *  fails from FED_DDP_MOVE_BY while one remains. */
 export const FED_DDP_PACKAGES_RETIRE_ON = "2027-03-31";
 export const FED_DDP_MOVE_BY = "2027-03-01";
-/** The XML file the Board keeps on the H.6 release page past the program's
- *  retirement (https://www.federalreserve.gov/data/ddp-retirement-frequently-asked-questions.htm). */
-export const H6_XML_URL = "https://www.federalreserve.gov/releases/h6/data/FRB_h6_xml.zip";
-export const H6_XML_MEMBER = "H6_data.xml";
-/** The zip is read under H6_ZIP_MAX_BYTES and its data member inflated under
- *  H6_XML_MAX_BYTES (the member is several times the zip). */
-export const H6_ZIP_MAX_BYTES = 4 * 1024 * 1024;
-export const H6_XML_MAX_BYTES = 64 * 1024 * 1024;
-/** A Data Download Program package -> { "<column>": [{ date, value }], ... },
- *  by the header row; monthly periods (YYYY-MM) are dated the 1st, daily
- *  ones (YYYY-MM-DD) as they are. Cells such as ND (no data) are skipped. */
-export function parseFrbCsv(text, what = "The Federal Reserve Board file") {
-  const lines = String(text || "").split(/\r?\n/).filter((l) => l.trim());
-  const at = lines.findIndex((l) => /^"?Time Period"?,/.test(l));
-  if (at < 0) throw busy(what);
-  const head = csvCells(lines[at]);
-  const out = {};
-  for (let j = 1; j < head.length; j++) out[head[j]] = [];
-  for (let i = at + 1; i < lines.length; i++) {
-    const c = csvCells(lines[i]);
-    if (!/^\d{4}-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?$/.test(c[0])) continue;
-    const date = c[0].length === 7 ? `${c[0]}-01` : c[0];
-    for (let j = 1; j < head.length; j++) { if (c[j] === "" || c[j] == null) continue; const v = Number(c[j]); if (Number.isFinite(v)) out[head[j]].push({ date, value: v }); }
+const MB = 1024 * 1024;
+/** Each release's file: its address, its data member, the bound on the zip's
+ *  bytes (`zipMax`) and on the member's inflated bytes (`xmlMax`), each a few
+ *  times the file's size, the wait for the read and how long it is held. */
+export const FRB_RELEASES = Object.freeze({
+  H6: Object.freeze({ url: "https://www.federalreserve.gov/releases/h6/data/FRB_h6_xml.zip", member: "H6_data.xml", zipMax: 4 * MB, xmlMax: 64 * MB, timeoutMs: 20_000, ttl: 6 * HOUR, what: "The Federal Reserve Board H.6 file" }),
+  H10: Object.freeze({ url: "https://www.federalreserve.gov/releases/h10/data/FRB_h10_xml.zip", member: "H10_data.xml", zipMax: 16 * MB, xmlMax: 160 * MB, timeoutMs: 30_000, ttl: 2 * HOUR, what: "The Federal Reserve Board H.10 file" }),
+  H15: Object.freeze({ url: "https://www.federalreserve.gov/releases/h15/data/FRB_h15_xml.zip", member: "H15_data.xml", zipMax: 32 * MB, xmlMax: 384 * MB, timeoutMs: 30_000, ttl: 6 * HOUR, what: "The Federal Reserve Board H.15 file" }),
+});
+export const H6_XML_URL = FRB_RELEASES.H6.url;
+export const H6_XML_MEMBER = FRB_RELEASES.H6.member;
+export const H6_ZIP_MAX_BYTES = FRB_RELEASES.H6.zipMax;
+export const H6_XML_MAX_BYTES = FRB_RELEASES.H6.xmlMax;
+/** The releases read from anywhere but their own page's file (none). */
+export const FED_DDP_PACKAGE_READS = Object.freeze(Object.entries(FRB_RELEASES).filter(([, r]) => !new URL(r.url).pathname.startsWith("/releases/")).map(([rel]) => rel));
+/** The largest single series element the reader holds (H.15's longest daily
+ *  series is about 2 MB); past it the file is refused. */
+export const FRB_SERIES_MAX_BYTES = 8 * MB;
+const ATTR = Object.fromEntries(["SERIES_NAME", "OBS_STATUS", "OBS_VALUE", "TIME_PERIOD"].map((n) => [n, new RegExp(`\\b${n}="([^"]*)"`)]));
+const xmlAttr = (attrs, name) => { const m = ATTR[name].exec(attrs); return m ? m[1] : null; };
+const FRB_OPEN = /<([A-Za-z_][\w.-]{0,63}):Series\s([^<>]{0,4096})>/g;
+const FRB_OBS = /<[A-Za-z_][\w.-]{0,63}:Obs\s([^<>]{0,1024}?)\/?>/g;
+// A document type declaration is where entities are defined: the file has
+// none, and one is refused, so no entity is ever expanded.
+const FRB_DTD = /<!(?:DOCTYPE|ENTITY)/i;
+/** The columns the SERIES entries of `source` read: the only ones parsed and held. */
+const readCols = (source) => Object.freeze([...new Set(Object.values(SERIES).filter((x) => x.source === source).map((x) => x.col))]);
+/** H.6: M1 and M2, adjusted and not (four series, not the release's whole table). */
+export const H6_READ_COLS = readCols("frb");
+export const H10_READ_COLS = readCols("h10");
+export const H15_READ_COLS = readCols("h15");
+/** One series element's observations, oldest first: a monthly series
+ *  (SERIES_NAME ending ".M") dated the 1st (the file dates the month's last
+ *  day), a daily one as dated, none before `since`. Only a reported value
+ *  (status A) is read: the file marks no data (ND), not available (NA) and
+ *  not calculated (NC) with -9999. */
+function frbSeriesRows(block, name, since) {
+  const monthly = /\.M$/.test(name);
+  const rows = [];
+  FRB_OBS.lastIndex = 0;
+  let o;
+  while ((o = FRB_OBS.exec(block))) {
+    const status = xmlAttr(o[1], "OBS_STATUS");
+    if (status != null && status !== "A") continue;
+    const period = xmlAttr(o[1], "TIME_PERIOD") || "";
+    const raw = xmlAttr(o[1], "OBS_VALUE");
+    const pm = /^(\d{4})-(0[1-9]|1[0-2])(?:-(0[1-9]|[12]\d|3[01]))?$/.exec(period);
+    if (!pm || (!monthly && !pm[3]) || raw == null || raw.trim() === "") continue;
+    const v = Number(raw);
+    const date = monthly ? `${pm[1]}-${pm[2]}-01` : period;
+    if (Number.isFinite(v) && !(since && date < since)) rows.push({ date, value: v });
   }
-  return out;
+  return rows;
 }
-const xmlAttr = (attrs, name) => { const m = new RegExp(`\\b${name}="([^"]*)"`).exec(attrs); return m ? m[1] : null; };
-/** The H.6 columns a SERIES entry reads (M1 and M2, adjusted and not): the
- *  only ones parsed and cached, so the held file is four series, not the
- *  release's whole monthly table. */
-export const H6_READ_COLS = Object.freeze([...new Set(Object.values(SERIES).filter((x) => x.source === "frb").map((x) => x.col))]);
-/** The release's SDMX data file -> { "M2.M": [{ date, value }], ... }: each
- *  monthly series (SERIES_NAME ending ".M", the columns the monthly package
- *  carried) named in `only` (default H6_READ_COLS; null reads every monthly
- *  one), each month dated the 1st (the file dates it the month's last
- *  day). A series the file lists twice (M1 sits in both the M1 and M2 data
- *  sets) is read once. Other series are stepped over unread. */
-export function parseH6Xml(text, what = "The Federal Reserve Board H.6 file", { only = H6_READ_COLS } = {}) {
+/** Reads a release's data file as it arrives: `push(text)` each piece, then
+ *  `end()` -> { "<SERIES_NAME>": [{ date, value }], ... } for each series
+ *  named in `only` (null: every one). One series element is held at a time,
+ *  and only one that is read; a name the file lists twice (M1 sits in both
+ *  H.6 data sets) is read once. A document type declaration, a series
+ *  element past FRB_SERIES_MAX_BYTES or left open at the file's end, and a
+ *  file with no observation of a series asked for are refused (503). */
+export function frbXmlScanner(what, { only = null, since = null } = {}) {
   const want = only == null ? null : new Set(only);
-  const xml = String(text || "");
   const out = {};
-  const open = /<([A-Za-z_][\w.-]*):Series\s([^>]*)>/g;
-  let m;
-  while ((m = open.exec(xml))) {
-    const close = `</${m[1]}:Series>`;
-    const end = xml.indexOf(close, open.lastIndex);
-    if (end < 0) break;
-    const name = xmlAttr(m[2], "SERIES_NAME");
-    if (name && /\.M$/.test(name) && !(name in out) && (!want || want.has(name))) {
-      const rows = [];
-      const obs = /<[A-Za-z_][\w.-]*:Obs\s([^>]*?)\/?>/g;
-      obs.lastIndex = open.lastIndex;
-      let o;
-      while ((o = obs.exec(xml)) && o.index < end) {
-        const period = xmlAttr(o[1], "TIME_PERIOD") || "";
-        const raw = xmlAttr(o[1], "OBS_VALUE");
-        const pm = /^(\d{4})-(0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?$/.exec(period);
-        if (!pm || raw == null || raw.trim() === "") continue;
-        const v = Number(raw);
-        if (Number.isFinite(v)) rows.push({ date: `${pm[1]}-${pm[2]}-01`, value: v });
+  let head = ""; // text outside a series element not yet read: from the last "<"
+  let cur = null; // the open series element
+  let last = ""; // the previous piece's end, so a declaration split across pieces is seen
+  function push(text) {
+    let t = String(text || "");
+    if (FRB_DTD.test(last + t)) throw busy(what);
+    last = t.slice(-9);
+    while (t) {
+      if (!cur) {
+        const s = head + t;
+        t = "";
+        FRB_OPEN.lastIndex = 0;
+        const m = FRB_OPEN.exec(s);
+        if (!m) {
+          const lt = s.lastIndexOf("<");
+          head = lt >= 0 ? s.slice(lt) : "";
+          if (head.length > 8192) throw busy(what);
+          return;
+        }
+        head = "";
+        const name = xmlAttr(m[2], "SERIES_NAME");
+        cur = { name, close: `</${m[1]}:Series>`, keep: !!name && !(name in out) && (!want || want.has(name)), parts: [], held: 0, tail: "" };
+        t = s.slice(FRB_OPEN.lastIndex);
+        continue;
       }
-      out[name] = rows;
+      const s = cur.tail + t;
+      t = "";
+      const end = s.indexOf(cur.close);
+      if (end < 0) {
+        const cut = Math.max(0, s.length - cur.close.length + 1);
+        if (cur.keep) cur.parts.push(s.slice(0, cut));
+        cur.held += cut;
+        if (cur.held > FRB_SERIES_MAX_BYTES) throw busy(what);
+        cur.tail = s.slice(cut);
+        return;
+      }
+      if (cur.keep) { cur.parts.push(s.slice(0, end)); out[cur.name] = frbSeriesRows(cur.parts.join(""), cur.name, since); }
+      t = s.slice(end + cur.close.length);
+      cur = null;
     }
-    open.lastIndex = end + close.length;
   }
-  if (!Object.values(out).some((r) => r.length)) throw busy(what);
-  return out;
+  function end() {
+    if (cur) throw busy(what);
+    const asked = want ? [...want] : Object.keys(out);
+    if (!asked.some((n) => out[n]?.length)) throw busy(what);
+    return out;
+  }
+  return { push, end };
 }
-/** The zip's bytes -> the named member's text, inflated under `maxBytes`. */
-export async function zipMemberText(buf, member, maxBytes = H6_XML_MAX_BYTES, what = "The Federal Reserve Board H.6 file") {
+/** The release's SDMX data file, whole -> { "M2.M": [{ date, value }], ... }:
+ *  each monthly series (SERIES_NAME ending ".M") named in `only` (default
+ *  H6_READ_COLS; null reads every monthly one). */
+export function parseH6Xml(text, what = FRB_RELEASES.H6.what, { only = H6_READ_COLS } = {}) {
+  const sc = frbXmlScanner(what, { only });
+  sc.push(text);
+  const out = sc.end();
+  if (only != null) return out;
+  const monthly = Object.fromEntries(Object.entries(out).filter(([n]) => /\.M$/.test(n)));
+  if (!Object.values(monthly).some((r) => r.length)) throw busy(what);
+  return monthly;
+}
+const ZIP_PIECE = 64 * 1024;
+/** The zip's bytes -> the named member streamed through `scanner` (a
+ *  frbXmlScanner), inflated under `maxBytes` whatever the directory says. */
+export async function readZipMember(buf, member, scanner, maxBytes, what) {
   let entry;
   try { entry = parseCentralDirectory(buf, buf.length).entries.find((e) => e.name === member); } catch { throw busy(what); }
   if (!entry || entry.size > maxBytes || entry.offset + 30 > buf.length || buf.readUInt32LE(entry.offset) !== 0x04034b50) throw busy(what);
   const start = entry.offset + 30 + buf.readUInt16LE(entry.offset + 26) + buf.readUInt16LE(entry.offset + 28);
   const data = buf.subarray(start, start + entry.compressedSize);
-  if (entry.method === 0) return data.toString("utf8");
+  const dec = new StringDecoder("utf8");
+  if (entry.method === 0) {
+    if (data.length > maxBytes) throw busy(what);
+    for (let i = 0; i < data.length; i += ZIP_PIECE) {
+      scanner.push(dec.write(data.subarray(i, i + ZIP_PIECE)));
+      await new Promise((r) => setImmediate(r));
+    }
+    scanner.push(dec.end());
+    return scanner.end();
+  }
   if (entry.method !== 8) throw busy(what);
-  try { return (await inflateRawAsync(data, { maxOutputLength: maxBytes })).toString("utf8"); } catch { throw busy(what); }
+  await new Promise((resolve, reject) => {
+    const z = zlib.createInflateRaw({ chunkSize: ZIP_PIECE });
+    let n = 0, done = false;
+    const fail = (e) => { if (done) return; done = true; z.destroy(); reject(e?.statusCode ? e : busy(what)); };
+    z.on("data", (c) => {
+      if (done) return;
+      n += c.length;
+      if (n > maxBytes) return fail(busy(what));
+      try { scanner.push(dec.write(c)); } catch (e) { fail(e); }
+    });
+    z.on("error", () => fail(busy(what)));
+    z.on("end", () => {
+      if (done) return;
+      try { scanner.push(dec.end()); done = true; resolve(); } catch (e) { fail(e); }
+    });
+    z.end(data);
+  });
+  return scanner.end();
 }
-function h6Package() {
-  const k = "frb:h6";
+/** A release's file, read for `only`, held for its ttl under `frb:<rel>`. */
+function frbRelease(rel, only, since = null) {
+  const r = FRB_RELEASES[rel];
+  const k = `frb:${rel.toLowerCase()}`;
   const hit = cached(k);
   if (hit) return Promise.resolve(hit);
   return once(k, async () => {
     let buffer;
     try {
-      ({ buffer } = await retryTransient(() => safeFetch(H6_XML_URL, { binary: true, timeoutMs: 20_000, maxBytes: H6_ZIP_MAX_BYTES, ownUpstream: true })));
+      ({ buffer } = await retryTransient(() => safeFetch(r.url, { binary: true, timeoutMs: r.timeoutMs, maxBytes: r.zipMax, ownUpstream: true })));
     } catch {
-      throw busy("The Federal Reserve Board H.6 file");
+      throw busy(r.what);
     }
-    return keep(k, parseH6Xml(await zipMemberText(buffer, H6_XML_MEMBER)), 6 * HOUR);
+    return keep(k, await readZipMember(buffer, r.member, frbXmlScanner(r.what, { only, since }), r.xmlMax, r.what), r.ttl);
   });
 }
-
-// ---- Federal Reserve Board H.10 and H.15 ---------------------------------------------
-// H.10: the daily rates and the daily dollar indexes, read for the last
-// H10_YEARS calendar years (the program does not serve the whole daily history
-// in one file). H.15: the monthly package, whole history.
+const h6Release = () => frbRelease("H6", H6_READ_COLS);
+// H.10: the daily rates and dollar indexes, served for the last H10_YEARS
+// calendar years. H.15: the monthly series, whole history.
 export const H10_YEARS = 10;
-const H10_PACKAGES = Object.freeze({ rates: "60f32914ab61dfab590e0e470153e3ae", indexes: "122e3bcb627e8e53f1bf72a1a09cfb81" });
-export const H15_MONTHLY_URL = "https://www.federalreserve.gov/datadownload/Output.aspx?rel=H15&series=d7e27b7b09a3a7feae95b9c61781fcd8&lastobs=&from=&to=&filetype=csv&label=include&layout=seriescolumn&type=package";
 export const h10FirstYear = (nowYear = new Date().getUTCFullYear()) => nowYear - H10_YEARS;
-export const h10Url = (pkg, nowYear = new Date().getUTCFullYear()) => `https://www.federalreserve.gov/datadownload/Output.aspx?rel=H10&series=${H10_PACKAGES[pkg]}&lastobs=&from=01/01/${h10FirstYear(nowYear)}&to=12/31/${nowYear}&filetype=csv&label=include&layout=seriescolumn&type=package`;
-/** The package reads that the 2027-03-31 retirement ends: H.10, H.15 (H.6 reads its release file). */
-export const FED_DDP_PACKAGE_READS = Object.freeze(["H6", "H10", "H15"].filter((rel) => [H15_MONTHLY_URL, h10Url(Object.keys(H10_PACKAGES)[0])].some((u) => u.includes(`rel=${rel}&`) && u.includes("type=package"))));
-function frbPackage(k, url, what, ttl) {
-  const hit = cached(k);
-  if (hit) return Promise.resolve(hit);
-  return once(k, async () => {
-    // The program sometimes answers an empty 200 for a package it is still
-    // building: one more read before the call is answered busy.
-    for (let attempt = 0; ; attempt++) {
-      let html;
-      try {
-        ({ html } = await retryTransient(() => safeFetch(url, { timeoutMs: 30_000, maxBytes: 8 * 1024 * 1024, ownUpstream: true })));
-      } catch {
-        throw busy(what);
-      }
-      let parsed = null;
-      try { parsed = parseFrbCsv(html, what); } catch (e) { if (attempt >= 1) throw e; }
-      if (parsed && Object.values(parsed).some((r) => r.length)) return keep(k, parsed, ttl);
-      if (attempt >= 1) throw busy(what);
-    }
-  });
-}
-const h10Package = (pkg) => frbPackage(`frb:h10:${pkg}`, h10Url(pkg), "The Federal Reserve Board H.10 file", 2 * HOUR);
-const h15Monthly = () => frbPackage("frb:h15:m", H15_MONTHLY_URL, "The Federal Reserve Board H.15 file", 6 * HOUR);
+const h10Release = () => frbRelease("H10", H10_READ_COLS, `${h10FirstYear()}-01-01`);
+const h15Release = () => frbRelease("H15", H15_READ_COLS);
 
 // ---- BEA NIPA monthly flat file ------------------------------------------------------
 export const BEA_NIPA_M_URL = "https://apps.bea.gov/national/Release/TXT/NipaDataM.txt";
@@ -832,7 +893,7 @@ export async function usMacroSeries({ seriesId, startDate, endDate, limit = 1000
     credit = s.real ? TREASURY_REAL_YIELDS_CREDIT : s.breakeven ? `${TREASURY_YIELDS_CREDIT} ${TREASURY_REAL_YIELDS_CREDIT}` : TREASURY_YIELDS_CREDIT;
     if (defaultedStart) windowNote = `With no startDate, this series answers its last 2 calendar years; pass startDate for earlier years (from ${s.real || s.breakeven ? TREASURY_REAL_YIELDS_FIRST_YEAR : TREASURY_YIELDS_FIRST_YEAR}, up to ${TREASURY_YIELDS_MAX_YEARS} calendar years per call).`;
   } else if (s.source === "frb") {
-    const got = await withinWait(h6Package(), "The Federal Reserve Board H.6 file");
+    const got = await withinWait(h6Release(), "The Federal Reserve Board H.6 file");
     rows = got.value[s.col] || [];
     if (!rows.length) throw busy("The Federal Reserve Board H.6 file");
     retrievedAt = got.retrievedAt;
@@ -841,7 +902,7 @@ export async function usMacroSeries({ seriesId, startDate, endDate, limit = 1000
   } else if (s.source === "h10") {
     const first = h10FirstYear(nowYear);
     if (startDate && yearOf(startDate) < first) throw bad(`This series is served from ${first}-01-01 (the last ${H10_YEARS} calendar years); pass a later startDate.`);
-    const got = await withinWait(h10Package(s.pkg), "The Federal Reserve Board H.10 file");
+    const got = await withinWait(h10Release(), "The Federal Reserve Board H.10 file");
     rows = got.value[s.col] || [];
     if (!rows.length) throw busy("The Federal Reserve Board H.10 file");
     retrievedAt = got.retrievedAt;
@@ -850,7 +911,7 @@ export async function usMacroSeries({ seriesId, startDate, endDate, limit = 1000
     credit = FRB_H10_CREDIT;
     if (defaultedStart) windowNote = `With no startDate, this series answers its last 2 calendar years; pass startDate for earlier years (from ${first}).`;
   } else if (s.source === "h15") {
-    const got = await withinWait(h15Monthly(), "The Federal Reserve Board H.15 file");
+    const got = await withinWait(h15Release(), "The Federal Reserve Board H.15 file");
     rows = got.value[s.col] || [];
     if (!rows.length) throw busy("The Federal Reserve Board H.15 file");
     retrievedAt = got.retrievedAt;
