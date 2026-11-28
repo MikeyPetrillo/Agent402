@@ -529,6 +529,7 @@ import { cdnSyncDeadlineMiddleware, cdnSyncWindowMiddleware, followsJobAnswer, c
 import { slowSyncWindowMiddleware } from "./slow-sync-window.js";
 import { asyncProfileOf, estimateBasisSeconds, asyncAdvice, asyncAdviceMiddleware } from "./slow-routes.js";
 import { progressMiddleware, reportHandlerStarted } from "./job-progress.js";
+import { jobNotifyStops, STOP_PATH as JOB_NOTIFY_STOP_PATH } from "./job-notify-stops.js";
 import { createTaskStore, taskDataDir } from "./mcp-tasks.js";
 import { admitCoveredRun, inflightCoverStatus, coverageReadsVerdict } from "./inflight-cover.js";
 import { answerHeadersGuard, setAnswerHeader } from "./answer-headers.js";
@@ -3657,6 +3658,17 @@ app.get("/followups/stop", async (req, res) => {
   if (!r.ok) return res.status(400).send(alertPage("That link did not work", `<p>The link is invalid. <a href="/company#contact">Contact us</a> and we will stop the emails by hand.</p>`));
   res.send(alertPage("Done", `<p>No more follow-up emails about that purchase. Your report link keeps working.</p><p><a href="/reports">Back to reports</a></p>`));
 });
+// Stop job-done email to an address (src/job-notify-stops.js): the link's
+// token is the address's keyed hash, so only the mail's recipient holds it.
+// GET records it and shows a page; POST is the one-click form (RFC 8058).
+app.get(JOB_NOTIFY_STOP_PATH, async (req, res) => {
+  const r = await jobNotifyStops().stop(String(req.query.t || ""));
+  res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow").type("html");
+  if (r.reason === "unavailable" || r.reason === "full") return emailLinkUnavailable(res, true);
+  if (!r.ok) return res.status(400).send(alertPage("That link did not work", `<p>The link is invalid. <a href="/company#contact">Contact us</a> and we will stop the emails by hand.</p>`));
+  res.send(alertPage("Done", `<p>No more job-done emails will be sent to this address.</p>`));
+});
+app.post(JOB_NOTIFY_STOP_PATH, async (req, res) => { const r = await jobNotifyStops().stop(String(req.query.t || "")); res.set("Cache-Control", "no-store"); if (r.reason === "unavailable" || r.reason === "full") return emailLinkUnavailable(res, false); res.status(r.ok ? 200 : 400).json({ ok: r.ok }); });
 app.post("/followups/stop", async (req, res) => { const r = await _followups.stopAsync(String(req.query.id || ""), String(req.query.k || "")); if (r.reason === "unavailable") return emailLinkUnavailable(res, false); res.status(r.ok ? 200 : 400).json({ ok: r.ok }); });
 // Every /__operator answer: no-store (operator pages carry lead PII, revenue
 // figures and session state; no browser-history cache, shared proxy or CDN may

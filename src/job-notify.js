@@ -28,10 +28,22 @@
 // ends (the id, the final status, the result's link when there is one; never
 // the result), sent through the server's transactional mail path
 // (src/email.js), retried on MAIL_RETRY_DELAYS_MS. Sending is bounded per
-// address and per client address (MAIL_LIMITS) so a third party's inbox cannot
-// be flooded: past a bound the call still runs and is never refused, only the
-// mail is not sent, and the answer says so. A mail that fails never fails the
-// job and charges nothing.
+// address and per client address (MAIL_LIMITS; an IPv6 client by its /64, the
+// key every per-address bound uses, src/rate-limit.js limiterKey) so a third
+// party's inbox is not flooded: past a bound the call still runs and is never
+// refused, only the mail is not sent, and the answer says so. A mail that
+// fails never fails the job and charges nothing. Each mail carries a "stop
+// emails to this address" link (src/job-notify-stops.js): the address's keyed
+// hash goes on a stop list that is read before every send, and a list that
+// cannot be read sends nothing.
+//
+// ONLY A RUN THAT PASSED ITS GATE: a URL or an address is held from the job's
+// creation, but nothing is sent unless the run was admitted: its paid handler
+// started (the payment, or the proof of work, was verified by the gate:
+// src/job-progress.js reportHandlerStarted), or its loopback answered a served
+// 200. A job made from a payment header that the gate then refused (a forged
+// or undecodable one) ends with no notice and no mail. The runners call
+// admit(id) (src/async-jobs.js, src/mcp-http.js).
 //
 // RETENTION: the URL (and an address) is held in this process's memory only, never in the job
 // record or the state database, and is deleted when its delivery ends (sent,
@@ -41,6 +53,8 @@
 import { createHmac } from "node:crypto";
 import { assertPublicUrl, probePublicUrl } from "./tools/fetch-guard.js";
 import { parseTarget, signatureFor, signingKeyOf, isDocumentationHost, SIGNATURE_HEADER, SIGNATURE_SCHEME, EVENT_HEADER, DELIVERY_HEADER } from "./price-webhooks.js";
+import { limiterKey } from "./rate-limit.js";
+import { stopTokenFor, STOP_PATH } from "./job-notify-stops.js";
 
 export const NOTIFY_HEADER = "x-agent402-notify-url";
 export const NOTIFY_META = "org.agent402/notify-url";
@@ -96,6 +110,7 @@ export function createJobNotices({
   sendMail = async (msg) => (await import("./email.js")).sendEmail(msg),
   mailRetryDelaysMs = MAIL_RETRY_DELAYS_MS,
   mailLimits = MAIL_LIMITS,
+  isStopped = async (token) => (await import("./job-notify-stops.js")).jobNotifyStops().isStopped(token),
 } = {}) {
   // id -> { to, kind, statusUrl, expiresAt, timer, delivering }: the address
   // lives here only, until its one message is sent or given up.
@@ -123,6 +138,13 @@ export function createJobNotices({
     const t = now();
     for (const [id, e] of pending) if (t >= e.expiresAt) drop(id);
     for (const [id, m] of mails) if (t >= m.expiresAt) dropMail(id);
+    // A counter lasts one day: a key with no send inside it is deleted.
+    for (const [key, list] of sendTimes) if (!list.some((x) => t - x < DAY_MS)) sendTimes.delete(key);
+  }
+  /** The run passed its gate (its handler started, or it answered a served 200). */
+  function admit(id) {
+    const e = pending.get(id); if (e) e.admitted = true;
+    const m = mails.get(id); if (m) m.admitted = true;
   }
   function dropMail(id) {
     const m = mails.get(id);
@@ -156,13 +178,13 @@ export function createJobNotices({
   /** Hold a checked URL for a job; returns what the caller is told. */
   function register(id, target, { kind = "job", statusUrl = null, ttlMs } = {}) {
     drop(id);
-    pending.set(id, { url: target.url, host: target.host, kind, statusUrl, expiresAt: now() + Math.max(0, Number(ttlMs) || 0), timer: null, delivering: false });
+    pending.set(id, { url: target.url, host: target.host, kind, statusUrl, expiresAt: now() + Math.max(0, Number(ttlMs) || 0), timer: null, delivering: false, admitted: false });
     return {
       url: target.url,
       event: EVENT_JOB_FINISHED,
       secret: notifySecretFor(signingKey, id),
       signature: { header: SIGNATURE_HEADER, scheme: SIGNATURE_SCHEME },
-      note: "One signed POST when the run reaches a final state (completed, failed); the result itself stays behind the job id.",
+      note: "One signed POST when the run reaches a final state (completed, failed), sent only once the payment or proof of work is accepted; the result itself stays behind the job id.",
     };
   }
 
@@ -182,24 +204,28 @@ export function createJobNotices({
     dropMail(id);
     let can = false;
     try { can = Boolean(await mailEnabled()); } catch { can = false; }
-    if (!can) return { email: "not-sent", reason: "Email notices are not available on this server right now; poll the job instead." };
+    if (!can || !signingKey) return { email: "not-sent", reason: "Email notices are not available on this server right now; poll the job instead." };
     sweep();
-    const a = limitKey("address", to), c = limitKey("client", String(client || ""));
+    const a = limitKey("address", to), c = limitKey("client", limiterKey(String(client || "").trim()));
     const ra = recent(a), rc = recent(c);
     if (ra.hour >= mailLimits.perAddressHour || ra.day >= mailLimits.perAddressDay || rc.hour >= mailLimits.perClientHour || rc.day >= mailLimits.perClientDay || mails.size >= maxPending) {
       return { email: "not-sent", reason: "This address, or this client, has had as many job-done emails as it may for now; the call runs as usual, so poll the job instead." };
     }
     count(a); count(c);
-    mails.set(id, { to, kind, statusUrl, expiresAt: now() + Math.max(0, Number(ttlMs) || 0), timer: null, delivering: false });
-    return { email: "will-send", note: "One email when the run reaches a final state, with its id, status and, when completed, the link to its result; the address is deleted once it is sent." };
+    mails.set(id, { to, kind, statusUrl, expiresAt: now() + Math.max(0, Number(ttlMs) || 0), timer: null, delivering: false, admitted: false });
+    return { email: "will-send", note: "One email when the run reaches a final state, sent only once the payment or proof of work is accepted, with its id, status and, when completed, the link to its result, and a link that stops all job-done email to the address; the address is deleted once it is sent." };
   }
 
   /** The run reached `status`: the email, when one was asked for. Resolves
-   *  "sent" | "dropped" | "expired" | "none"; never rejects. */
+   *  "sent" | "dropped" | "expired" | "unadmitted" | "stopped" | "none"; never rejects. */
   function finishedMail(id, status) {
     const m = mails.get(id);
     if (!m || m.delivering) return Promise.resolve("none");
     m.delivering = true;
+    if (!m.admitted) { dropMail(id); return Promise.resolve("unadmitted"); }
+    const token = stopTokenFor(signingKey, m.to);
+    if (!token) { dropMail(id); return Promise.resolve("stopped"); }
+    const stopUrl = `${baseUrl}${STOP_PATH}?t=${token}`;
     const st = String(status || "");
     const link = m.statusUrl && st === "completed" ? `${baseUrl}${m.statusUrl}` : null;
     const what = m.kind === "mcp-task" ? "task" : "job";
@@ -208,6 +234,7 @@ export function createJobNotices({
       link ? `Its result: ${link}` : m.kind === "mcp-task" ? "Fetch its result from the connector with tasks/get and this task id." : `Its status: ${baseUrl}${m.statusUrl || ""}`,
       "",
       `You are receiving this one message because a call to Agent402 asked to be told at this address when this ${what} finished. No other mail will be sent about it, and the address has been deleted.`,
+      `To stop all job-done email to this address: ${stopUrl}`,
     ];
     const text = lines.join("\n");
     const esc = (v) => String(v).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
@@ -218,8 +245,12 @@ export function createJobNotices({
       const tryOnce = async () => {
         m.timer = null;
         if (now() >= m.expiresAt) return end("expired");
+        // The stop list is read before every attempt; an unread list sends nothing.
+        let stopped = true;
+        try { stopped = (await isStopped(token)) !== false; } catch { stopped = true; }
+        if (stopped) return end("stopped");
         let sent = false;
-        try { sent = (await sendMail({ to: m.to, subject: `Agent402 ${what} finished: ${st}`, text, html })) === true; } catch { sent = false; }
+        try { sent = (await sendMail({ to: m.to, subject: `Agent402 ${what} finished: ${st}`, text, html, headers: { "List-Unsubscribe": `<${stopUrl}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } })) === true; } catch { sent = false; }
         if (sent) return end("sent");
         if (attempt >= mailRetryDelaysMs.length) {
           log(`[job-notify] a ${m.kind} email notice was dropped after ${attempt + 1} attempts`);
@@ -233,11 +264,12 @@ export function createJobNotices({
   }
 
   /** The run reached `status`. Resolves the delivery's outcome
-   *  ("sent" | "gone" | "dropped" | "expired" | "none"); never rejects. */
+   *  ("sent" | "gone" | "dropped" | "expired" | "unadmitted" | "none"); never rejects. */
   function finished(id, status) {
     const e = pending.get(id);
     if (!e || e.delivering) return Promise.resolve("none");
     e.delivering = true;
+    if (!e.admitted) { drop(id); return Promise.resolve("unadmitted"); }
     const finishedAt = new Date(now()).toISOString();
     const body = JSON.stringify({ event: EVENT_JOB_FINISHED, kind: e.kind, id, status: String(status || ""), ...(e.statusUrl ? { statusUrl: e.statusUrl } : {}), finishedAt });
     const secret = notifySecretFor(signingKey, id);
@@ -272,11 +304,13 @@ export function createJobNotices({
   }
 
   return {
-    validate, register, finished, validateEmail, registerEmail, finishedMail,
+    validate, register, finished, validateEmail, registerEmail, finishedMail, admit,
     forget: (id) => { drop(id); dropMail(id); }, sweep,
     has: (id) => { sweep(); return pending.has(id); },
     hasEmail: (id) => { sweep(); return mails.has(id); },
     size: () => { sweep(); return pending.size + mails.size; },
+    /** How many keyed send counters are held (after a sweep). */
+    counterKeys: () => { sweep(); return sendTimes.size; },
     enabled: () => enabled,
   };
 }

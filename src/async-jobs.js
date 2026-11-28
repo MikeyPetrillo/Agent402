@@ -241,7 +241,11 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
     // on the loopback (src/job-progress.js); writes are throttled and never
     // reopen a terminal record.
     const progressWriter = throttledProgressWriter((patch) => store.update?.(rec.taskId, patch));
-    const progressSink = registerProgressSink(progressWriter);
+    // The handler's start (the gate verified the payment or the proof of
+    // work) admits the job's notices (src/job-notify.js): a job whose replay
+    // the gate refuses sends none.
+    const admitNotices = () => { if (notify || notifyMail) { try { (notices || defaultJobNotices()).admit(rec.taskId); } catch { /* notices never fail a run */ } } };
+    const progressSink = registerProgressSink((patch) => { if (patch?.phase === "running") admitNotices(); return progressWriter(patch); });
     headers[PROGRESS_HEADER] = progressSink.key;
     const { [NOTIFY_EMAIL_FIELD]: _notifyEmail, ...toolInput } = bodyObj || {};
     const body = JSON.stringify(bodyObj ? toolInput : (req.body ?? {}));
@@ -270,6 +274,7 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
         for (const h of KEEP) { const v = r.headers.get(h); if (v) kept[h] = v; }
         endProgress();
         if (r.status === 200) {
+          admitNotices();
           const receipt = decodeReceipt(kept["payment-response"]);
           await store.complete(rec.taskId, { httpStatus: 200, headers: kept, body: payload }, { receipt, priceUsd: paidUsd(receipt, kept["x-metered-usd"]) });
         } else {

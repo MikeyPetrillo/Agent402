@@ -1554,7 +1554,13 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         if (!progressTaskId) { progressHeld = patch; return undefined; }
         return tasks.update?.(progressTaskId, withMessage(patch));
       });
-      const progressSink = registerProgressSink(progressWriter);
+      // The handler's start (the gate verified the payment) admits the
+      // task's notices (src/job-notify.js); a run the gate refuses after the
+      // window sends none. The task id exists only after the window, so the
+      // start is held until then.
+      let handlerStarted = false;
+      const admitNotices = () => { if (progressTaskId) { try { jobNotices().admit(progressTaskId); } catch { /* notices never fail a run */ } } };
+      const progressSink = registerProgressSink((patch) => { if (patch?.phase === "running") { handlerStarted = true; admitNotices(); } return progressWriter(patch); });
       const endProgress = () => { progressWriter.cancel(); progressSink.release(); };
       // The run's key: sent on the loopback (the route books it on the sale it
       // makes for this run) and kept on the task record, so a run a restart
@@ -1643,6 +1649,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         // proves (src/mcp-mpp.js tempoSettleProof).
         const mppReceipt = receiptFromHeader(r.headers?.get?.("payment-receipt"));
         const settle = settleReceiptFromHeader(r.headers?.get?.("payment-response")) || tempoSettleProof(mppReceipt, credentialHeader);
+        // A served 200 passed the gate whatever its progress said.
+        if (Number(r?.status) === 200) admitNotices();
         await tasks.complete(rec.taskId, out, { receipt: settle || mppReceipt, priceUsd: taskPaidUsd(entry.def, credentialHeader, settle) });
       }).catch(async (err) => {
         // `settled` never rejects, so this is a throw inside the completion
@@ -1659,6 +1667,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       const notify = notifyTarget ? jobNotices().register(rec.taskId, notifyTarget, { kind: "mcp-task", ttlMs: tasks.TTL_MS }) : null;
       const notifyMail = notifyEmail ? await jobNotices().registerEmail(rec.taskId, notifyEmail, { kind: "mcp-task", ttlMs: tasks.TTL_MS, client: ip }) : null;
       notifyEmail = null;
+      if (handlerStarted) admitNotices();
       const created = createTaskResult(rec);
       return notify || notifyMail ? { ...created, _meta: { [NOTIFY_RESULT_META]: { ...(notify || {}), ...(notifyMail || {}) } } } : created;
     }
