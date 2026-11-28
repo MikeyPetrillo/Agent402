@@ -122,7 +122,8 @@ Loaded when an index, discovery, router or buyer file is read.
   entry is derived (`reuseCheckSteps`: the carry, gone-mark drop, hold and ask carries replayed on a copy of
   the document rows) and on each reuse for the clock (`reuseLapsed`). A capped listing, an unscheduled read,
   an entry stored by anything else, and the read after a probe wrote a row derive in full. The fallback
-  branch does the same for an OpenAPI or /agents.json seller (same bytes by hash: its reads are
+  branch does the same for an OpenAPI, /agents.json or /llms.txt seller (same bytes by hash, each surface
+  read before it as it was when derived, no read of ours left incomplete: its reads are
   unconditional; `fallbackReadUnchanged`, checked against the fallback's own passes), and for a
   registry-only seller whose every read was the seller's own answer and whose registry rows hash the same
   (its entry still reads `bazaar-fallback`, `originResponded: false`, this read's `fallbackErrors`). In the route index a
