@@ -182,6 +182,7 @@ for (const [name, rpc] of [
   ["every lane refused (502)", async (m) => { if (m === "eth_getBlockByNumber") return FIX.head; throw Object.assign(new Error("RPC upstream unavailable for robinhood"), { statusCode: 502 }); }],
   ["empty eth_call answer", async (m) => (m === "eth_getBlockByNumber" ? FIX.head : "0x")],
   ["no head block", async (m) => (m === "eth_getBlockByNumber" ? null : "0x")],
+  ["uiMultiplier read times out (transport, not a revert)", stubRpc({ override: (to, data) => { if (data === "0xa60bf13d") throw Object.assign(new Error("Chain RPC did not respond"), { statusCode: 503 }); return undefined; } })],
   ["slot0 fails mid-read", stubRpc({ override: (to, data) => { if (data === V3_SELECTORS.slot0) throw Object.assign(new Error("timeout"), { statusCode: 504 }); return undefined; } })],
 ]) {
   let err = null, out = null;
