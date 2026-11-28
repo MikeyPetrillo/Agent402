@@ -30,7 +30,7 @@ const tick = () => new Promise((r) => setImmediate(r));
 
 const SOL_FILE = join(mkdtempSync(join(tmpdir(), "board-abort-sol-")), "lb.json");
 process.env.SOLANA_LB_CACHE_FILE = SOL_FILE;
-process.env.SOLANA_LB_CHECKPOINT_MS = "0";
+process.env.SOLANA_LB_CHECKPOINT_MS = "3600000"; // only the stop at the bound saves mid-scan
 process.env.SOLANA_LB_RETRY_PAUSE_MS = "0";
 process.env.SOLANA_LB_CONCURRENCY = "1";
 
