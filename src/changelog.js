@@ -91,7 +91,7 @@ const ENTRIES = [
     title: "Job-done notices",
     shownWhen: jobNotifyEnabled,
     items: [
-      "API: On a server that sets `JOB_NOTIFY=on`, an async job or a connector task can name an https URL for one signed POST, or one email address for one plain message, sent when it ends; the notice names the job and its final status, never the result, and the URL or address is kept in memory only until it is sent or the job expires.",
+      "API: On a server that sets `JOB_NOTIFY=on`, an async job or a connector task can name an https URL for one signed POST, or one email address for one plain message, sent when it ends; the notice names the job and its final status, never the result, and the URL or address is kept in memory only until it is sent or the job expires. A notice is sent only for a run whose payment or proof of work was accepted, and each email carries a link that stops all job-done email to that address.",
     ],
   },
   {
