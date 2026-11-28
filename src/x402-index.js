@@ -11987,12 +11987,14 @@ let rowsDecorated = 0, decorationsKept = 0, staticsCarried = 0, decorationsKeptU
 // copy with no fresh copy built to compare: decoratesSame reads what
 // decorateRow would write, field by field, so a row written in place since
 // (a re-price) is decorated again as before.
-const decoratedFrom = new WeakMap();
+// Held on the copy as a hidden property (as its statics and home are), not in
+// a WeakMap: a weak table of every decorated row is costly for the collector.
+const TOOL_SOURCE = Symbol("decorated-from");
 const DECORATION_KEYS = ["networks", "networksInferred", "evmDomainByNetwork", "sellerHome", "sellerName", "health"];
 /** Would decorateRow(t, c) give a copy equal to `was` in every field? Built
- *  from `t` (decoratedFrom) and compared without building one. */
+ *  from `t` (its TOOL_SOURCE) and compared without building one. */
 function decoratesSame(t, c, was) {
-  if (decoratedFrom.get(was) !== t) return false;
+  if (was[TOOL_SOURCE] !== t) return false;
   const inferNets = !(Array.isArray(t.networks) && t.networks.length) && c.sellerNets.length > 0;
   const inferDomains = !t.evmDomainByNetwork && c.hasDomains;
   const decorated = (k) => {
@@ -12028,9 +12030,9 @@ function decorateRowKept(t, c, was, origin, pos) {
   const keepable = was && !(was[TOOL_STATICS] || toolStaticsMemo.get(was))?.broken;
   if (keepable && decoratesSame(t, c, was) && routeIndexCanMove(was, origin, pos)) { decorationsKept++; decorationsKeptUnbuilt++; return was; }
   const fresh = decorateRow(t, c);
-  decoratedFrom.set(fresh, t);
+  setHidden(fresh, TOOL_SOURCE, t);
   if (!was) { rowsDecorated++; return fresh; }
-  if (keepable && sameShallow(was, fresh) && routeIndexCanMove(was, origin, pos)) { decorationsKept++; decoratedFrom.set(was, t); return was; }
+  if (keepable && sameShallow(was, fresh) && routeIndexCanMove(was, origin, pos)) { decorationsKept++; setHidden(was, TOOL_SOURCE, t); return was; }
   rowsDecorated++;
   // A new copy (its context changed, or a field the statics do not read):
   // the statics carry over when every field they read is the same value.
