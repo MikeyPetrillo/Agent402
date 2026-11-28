@@ -262,12 +262,21 @@ ok(cad.cadenceWords(cad.LEADERBOARD_DEFAULT_REFRESH_MS) === "every 12 hours" && 
   await c.runTo(slot + 35 * MIN);
   const st = S.boardRefreshStatus({ full: true });
   ok(st.status === "ok" && st.boards.solana.pastItsBound === false && st.boards.solana.pastItsBoundTotal === 1 && Date.parse(st.boards.solana.lastFinishedAt) > slot + 30 * MIN && S.boardRefreshRunning() === null && warns.some((m) => /finished after its bound/.test(m)), `the late finish clears stalled before the next slot and is recorded (${JSON.stringify(st.boards.solana)})`);
-  // Next slot: a second run passes its bound too; a late settle of a stale token never clears it.
+  s.stop();
+}
+{
+  S.__resetBoardRefresh();
+  const slot = DAY0 + cad.BOARD_SLOT_HOURS_UTC.mpp[0] * H;
+  const c = clock(slot - 5 * MIN);
+  const settle = [];
+  const s = S.scheduleBoardRefresh({ board: "mpp", now: c.now, setTimer: c.setTimer, clearTimer: c.clearTimer, heapHigh: () => false, runMaxMs: 30 * MIN, log: quiet,
+    run: () => new Promise((res) => settle.push(res)) });
+  // The first run never settles before the next slot's run also passes its bound.
   await c.runTo(slot + 12 * H + 31 * MIN);
   ok(settle.length === 2 && S.boardRefreshStatus().status === "stalled", "the next slot's run past its bound reads stalled again");
   settle[0]();
   await c.runTo(slot + 12 * H + 32 * MIN);
-  ok(S.boardRefreshStatus().status === "stalled", "a settle of an earlier run never clears a later run's stalled");
+  ok(S.boardRefreshStatus().status === "stalled", "a late settle of an earlier run never clears a later run's stalled");
   settle[1]();
   await c.runTo(slot + 12 * H + 33 * MIN);
   ok(S.boardRefreshStatus().status === "ok", "the later run's own late finish clears it");
