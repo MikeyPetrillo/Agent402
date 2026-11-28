@@ -1127,6 +1127,7 @@ import { createReferralLegs } from "./referral-legs.js";
 import { createReferralAnswerStore, ANSWER_DIR_NAME as REFERRAL_ANSWER_DIR_NAME } from "./referral-answers.js";
 import { referralReconciliation, reconcileDays } from "./referral-reconcile.js";
 import { join as joinPath, dirname as dirnamePath } from "node:path";
+import { fileURLToPath as fileUrlToPath } from "node:url";
 import { presentRunWindow } from "./evm-validity.js";
 import { withBudgetCeiling } from "./upstream-deadline.js";
 import { settleBreakerOtherLane } from "./gateway-settle-breaker.js";
@@ -11138,6 +11139,28 @@ app.get("/js/:file", (req, res) => {
   res.type("application/javascript").send(buf);
 });
 
+// Page media (assets/media/): the /start phone walkthrough, its poster and
+// captions, each made by scripts/build-phone-walkthrough.js from this
+// server's own pages. A closed allowlist like /fixtures/:file; sendFile
+// answers byte ranges, which a phone's video player asks for. The page's
+// URLs carry ?v=<build> (jsSrc's rule): that exact version is immutable.
+const MEDIA_FILES = {
+  "phone-walkthrough.webm": "video/webm",
+  "phone-walkthrough.mp4": "video/mp4",
+  "phone-walkthrough.jpg": "image/jpeg",
+  "phone-walkthrough.vtt": "text/vtt; charset=utf-8",
+};
+const MEDIA_DIR = fileUrlToPath(new URL("../assets/media/", import.meta.url));
+app.get("/media/:file", (req, res) => {
+  const file = String(req.params.file || "");
+  const type = Object.hasOwn(MEDIA_FILES, file) ? MEDIA_FILES[file] : null;
+  if (!type) return res.status(404).end();
+  res.sendFile(file, {
+    root: MEDIA_DIR, dotfiles: "deny", acceptRanges: true, cacheControl: false,
+    headers: { "Content-Type": type, "Cache-Control": req.query?.v === ASSET_VERSION ? "public, max-age=31536000, immutable" : "public, max-age=300" },
+  }, (err) => { if (err && !res.headersSent) res.status(err.statusCode === 416 ? 416 : 404).end(); });
+});
+
 // Isolated eval sandbox for the SDK playground's "Run" button (2026-08-16,
 // found while converting /sdk-playground off inline scripts). A code
 // playground genuinely needs the Function constructor and dynamic evaluation to run what a visitor
@@ -11484,7 +11507,7 @@ app.get("/openapi.json", (req, res) => {
   if (String(req.headers["if-none-match"] || "").includes(etag)) return res.status(304).end();
   res.type("application/json").send(json);
 });
-app.get("/tools", (_req, res) => htmlCache(res, 300, 900).send(ledgerCatalogPage(BASE_URL, CATALOG, SKILL_PACKS)));
+app.get("/tools", (req, res) => htmlCache(res, 300, 900).send(ledgerCatalogPage(BASE_URL, CATALOG, SKILL_PACKS, { pay: typeof req.query.pay === "string" ? req.query.pay : undefined, phone: typeof req.query.phone === "string" ? req.query.phone : undefined })));
 // One markdown catalog per category (/tools/<category>.md): each tool's route,
 // price, description and page, small enough to load whole. /tools.md is the
 // index of them. Registered before /tools/:slug so the .md name is never read

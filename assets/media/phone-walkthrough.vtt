@@ -1,0 +1,25 @@
+WEBVTT
+
+1
+00:00:00.071 --> 00:00:03.106
+Open the Start here page on your phone.
+
+2
+00:00:03.106 --> 00:00:07.214
+Tap Add to Claude to open the connector dialog in claude.ai, then choose Continue and Add.
+
+3
+00:00:07.214 --> 00:00:10.759
+Or tap Copy address and paste it under Customize, then Connectors.
+
+4
+00:00:10.759 --> 00:00:13.391
+In the Claude app, copy and ask the test prompt.
+
+5
+00:00:13.391 --> 00:00:16.397
+It works when Claude answers with a hash that starts with 2cf24dba.
+
+6
+00:00:16.397 --> 00:00:22.237
+On the tools page, tap Works on phone to list the tools that run from your phone.

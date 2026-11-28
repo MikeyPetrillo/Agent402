@@ -9,6 +9,24 @@ import { ledgerShell, ledgerFooterCompact, esc, fmtNum, codeBlock } from "./ledg
 import { toolList, CATEGORIES } from "./pages.js";
 import { isComputePayable, powCostPhrase } from "./pow.js";
 import { RAILS_OR } from "./rails.js";
+import { isPhoneReady, PHONE_READY_DEFINITION } from "./phone-ready.js";
+
+/**
+ * The tool filters a /tools query asks for, read strictly: `pay` is free or
+ * paid (anything else is all), `phone` is on only as "1". Nothing else in the
+ * query reaches the page.
+ */
+export function parseToolFilter(query = {}) {
+  const pay = query && (query.pay === "free" || query.pay === "paid") ? query.pay : "all";
+  const phone = Boolean(query && query.phone === "1");
+  return { pay, phone };
+}
+
+/** The sets the filters select, from the same predicates the page shows. */
+export function toolFilterSets(tools) {
+  const free = tools.filter(isComputePayable);
+  return { all: tools, free, paid: tools.filter((t) => !isComputePayable(t)), phone: tools.filter(isPhoneReady) };
+}
 
 
 const TABS = [
@@ -19,8 +37,9 @@ const TABS = [
   ["Integrations", "/integrations"],
 ];
 
-export function ledgerCatalogPage(baseUrl, catalog, skillPacks) {
+export function ledgerCatalogPage(baseUrl, catalog, skillPacks, query = {}) {
   const tools = toolList(catalog);
+  const filter = parseToolFilter(query);
   const count = tools.length;
   const freeCount = tools.filter(isComputePayable).length;
   // The cheapest price the catalog charges, read from the catalog (the stat
@@ -50,6 +69,35 @@ export function ledgerCatalogPage(baseUrl, catalog, skillPacks) {
     const payLabel = pays === "mixed" ? "cpu + usdc" : pays;
     return { key, label, blurb, count: inCat.length, href: key === "skill-pack" ? "/skills" : `/tools/category/${key}`, pays, payLabel, payColor };
   }).filter(Boolean);
+
+
+  // ---- filters: free or paid, and works on phone (server-rendered from the
+  // query, so they work with no script; catalog-search.js applies them in
+  // place). The list shows once a filter is chosen.
+  const sets = toolFilterSets(tools);
+  const phoneSlugs = new Set(sets.phone.map((t) => t.slug));
+  const matches = (t) => (filter.pay === "all" || (filter.pay === "free") === isComputePayable(t)) && (!filter.phone || phoneSlugs.has(t.slug));
+  const active = filter.pay !== "all" || filter.phone;
+  const shown = tools.filter(matches).length;
+  const countText = (n) => (n ? `${fmtNum(n)} ${n === 1 ? "tool" : "tools"}` : "No tool matches these filters.");
+  const rowsHtml = [...tools].sort((a, b) => String(a.name || a.slug).localeCompare(String(b.name || b.slug))).map((t) => {
+    const free = isComputePayable(t);
+    return `<li class="tl-row" data-pay="${free ? "free" : "paid"}" data-phone="${phoneSlugs.has(t.slug) ? "1" : "0"}"${active && matches(t) ? "" : " hidden"}><a href="/tools/${esc(t.slug)}">${esc(t.name || t.slug)}</a><span class="tl-price">${free ? "free" : esc(t.price || "")}</span></li>`;
+  }).join("");
+  const chip = (type, name, value, label, n, checked) => `<label class="tl-chip"><input type="${type}" name="${name}" value="${value}"${checked ? " checked" : ""}><span>${esc(label)}</span><span class="tl-n">${fmtNum(n)}</span></label>`;
+  const filterHtml = `<section id="filter" style="max-width:1180px;margin:0 auto;padding:52px 30px 0;">
+  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 18px;color:var(--ink);">Filter the tools.</h2>
+  <form class="tl-filter" method="get" action="/tools#filter">
+    <fieldset class="tl-group"><legend class="tl-sr">Price</legend>${chip("radio", "pay", "all", "All", sets.all.length, filter.pay === "all")}${chip("radio", "pay", "free", "Free", sets.free.length, filter.pay === "free")}${chip("radio", "pay", "paid", "Paid", sets.paid.length, filter.pay === "paid")}</fieldset>
+    ${chip("checkbox", "phone", "1", "Works on phone", sets.phone.length, filter.phone)}
+    <button type="submit" class="btn btn-secondary" data-tl-submit>Show tools</button>
+  </form>
+  <p class="tl-def">${esc(PHONE_READY_DEFINITION)}</p>
+  <div id="tl-results"${active ? "" : " hidden"}>
+    <p id="tl-count" role="status" aria-live="polite">${esc(countText(shown))}</p>
+    <ul class="tl-list">${rowsHtml}</ul>
+  </div>
+</section>`;
 
   // ---- SEO ----
   const canonical = baseUrl + "/tools";
@@ -85,6 +133,25 @@ table{border-collapse:collapse;width:100%}
 }
 @media (max-width:900px){.cat-2col{grid-template-columns:minmax(0,1fr)!important}}
 .cat-search-wrap{border:1px solid var(--control)}
+.tl-filter{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.tl-group{display:flex;flex-wrap:wrap;gap:10px;border:0;margin:0;padding:0;min-width:0}
+.tl-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.tl-chip{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;border:1px solid var(--control);border-radius:var(--radius);background:var(--card);color:var(--ink);font-size:var(--fs-md);white-space:nowrap;cursor:pointer}
+.tl-chip:has(input:checked){border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.tl-chip input{accent-color:var(--accent);margin:0;width:18px;height:18px}
+.tl-n{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);font-variant-numeric:tabular-nums}
+.tl-def{color:var(--muted);font-size:var(--fs-md);line-height:1.5;margin:12px 0 0;max-width:76ch}
+#tl-count{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);margin:22px 0 10px}
+.tl-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:28px;border-top:1px solid var(--hairline)}
+.tl-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;border-bottom:1px solid var(--hairline)}
+.tl-row[hidden],.tl-filter [data-tl-submit][hidden]{display:none}
+.tl-row a{color:var(--ink);text-decoration:none;font-size:var(--fs-md);min-width:0;padding:10px 0}
+.tl-row a:hover{color:var(--accent)}
+.tl-price{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);white-space:nowrap}
+.tl-row[data-pay="free"] .tl-price{color:var(--ok)}
+@media (max-width:900px){.tl-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:600px){.tl-list{grid-template-columns:minmax(0,1fr)}.tl-filter>.tl-chip,.tl-group{width:100%}.tl-group .tl-chip{flex:1 1 0;justify-content:center;padding:0 10px}}
+
 .cat-search-wrap:focus-within{border-color:var(--accent)}
 `;
 
@@ -129,6 +196,8 @@ table{border-collapse:collapse;width:100%}
     </div>
   </div>
 </header>
+
+${filterHtml}
 
 <section style="max-width:1180px;margin:0 auto;padding:52px 30px 0;">
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ GET /api/pricing</div>

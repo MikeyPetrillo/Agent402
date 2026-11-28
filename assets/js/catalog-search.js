@@ -110,3 +110,37 @@
     if (q0) { search.value = q0; applyFilter(); fetchTools(); }
   } catch (e) {}
 })();
+// Tool filters (src/ledger-catalog.js): Free or Paid, and Works on phone.
+// The server renders the same choice from the query, so the form works with
+// no script; here a change applies it in place and keeps the address in step.
+(function() {
+  var form = document.querySelector('.tl-filter');
+  var box = document.getElementById('tl-results');
+  var count = document.getElementById('tl-count');
+  if (!form || !box || !count) return;
+  var rows = box.querySelectorAll('.tl-row');
+  var submit = form.querySelector('[data-tl-submit]');
+  if (submit) submit.hidden = true;
+  function apply() {
+    var payEl = form.querySelector('input[name="pay"]:checked');
+    var pay = payEl ? payEl.value : 'all';
+    var phone = !!form.querySelector('input[name="phone"]:checked');
+    var active = pay !== 'all' || phone, n = 0;
+    rows.forEach(function(r) {
+      var hit = active && (pay === 'all' || r.getAttribute('data-pay') === pay) && (!phone || r.getAttribute('data-phone') === '1');
+      r.hidden = !hit;
+      if (hit) n++;
+    });
+    box.hidden = !active;
+    count.textContent = n ? n.toLocaleString('en-US') + (n === 1 ? ' tool' : ' tools') : 'No tool matches these filters.';
+    try {
+      var q = new URLSearchParams();
+      if (pay !== 'all') q.set('pay', pay);
+      if (phone) q.set('phone', '1');
+      var s = q.toString();
+      history.replaceState(null, '', location.pathname + (s ? '?' + s : '') + location.hash);
+    } catch (e) { /* the list is right whatever the address says */ }
+  }
+  form.addEventListener('change', apply);
+  form.addEventListener('submit', function(e) { e.preventDefault(); apply(); });
+})();
