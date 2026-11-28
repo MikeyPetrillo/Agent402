@@ -4273,7 +4273,7 @@ if (UNPAID_BUDGET) app.use(UNPAID_BUDGET.middleware);
 // budget for every parse. The parsers run with inflate off and skip a body
 // the gate left unread.
 const MB = 1024 * 1024;
-const INLINE_IMAGE_ROUTES = ["/api/image-ocr", "/api/image-exif", "/api/image-dominant-color", "/api/image-crop"];
+const INLINE_IMAGE_ROUTES = ["/api/image-ocr", "/api/image-exif", "/api/image-dominant-color", "/api/image-crop", "/api/images-to-pdf"];
 const INLINE_IMAGE_BODY_BYTES = 13 * MB;
 const MCP_LARGE_BODY_BYTES = 13 * MB;
 const isMcpBodyPath = (path) => { const p = String(path || "").toLowerCase().replace(/\/+$/, ""); return p === "/mcp" || p.startsWith("/mcp/"); };

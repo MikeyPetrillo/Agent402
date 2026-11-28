@@ -120,6 +120,22 @@ await throwsWith(() => readInlineImage("!!!!" + png.toString("base64"), OPTS), 4
     await throwsWith(() => qr.handler({ image: dataUrl("image/jpeg", png) }), 415, /type-mismatch|says image\/jpeg/, "barcode-decode refuses a data: type that names another format");
     const { OCR_TOOLS } = await import("../src/tools/ocr-kit.js");
     await throwsWith(() => OCR_TOOLS[0].handler({ url: dataUrl("image/png", (() => { const b = Buffer.from(png); b.writeUInt32BE(30000, 16); b.writeUInt32BE(30000, 20); return b; })()) }, { headers: {} }), 422, /30000x30000/, "image-ocr reads a data: URL in \"url\" inline and refuses its pixel bomb from its header, as it always has (422)");
+    // images-to-pdf: inline pages through the same reader and caps.
+    const { PDF_TOOLS } = await import("../src/tools/pdf-kit.js");
+    const toPdf = PDF_TOOLS.find((t) => t.slug === "images-to-pdf");
+    const pdf = await toPdf.handler({ images: [dataUrl("image/png", png), jpg.toString("base64")] });
+    ok(pdf?.pages === 2 && typeof pdf.pdfBase64 === "string", `images-to-pdf builds a PDF from two inline images (${pdf?.pages} pages)`);
+    const { imagesToPdf } = await import("../src/tools/pdf-kit.js");
+    const offsetView = Buffer.concat([Buffer.alloc(100, 7), jpg]).subarray(100);
+    const viewPdf = await imagesToPdf([offsetView]).catch((e) => ({ error: e.message }));
+    ok(viewPdf?.pages === 1, `a JPEG held in a view at a nonzero offset (a small decoded Buffer) embeds (${JSON.stringify(viewPdf).slice(0, 80)})`);
+    const pdf2 = await toPdf.handler({ urls: [dataUrl("image/jpeg", jpg)] });
+    ok(pdf2?.pages === 1, "images-to-pdf reads a data: URL in \"urls\" inline");
+    const bombPng = (() => { const b = Buffer.from(png); b.writeUInt32BE(30000, 16); b.writeUInt32BE(30000, 20); return b; })();
+    await throwsWith(() => toPdf.handler({ images: [dataUrl("image/png", png), dataUrl("image/png", bombPng)] }), 413, /images\[1\].*30000x30000/, "images-to-pdf refuses an inline pixel bomb by its header (413)");
+    await throwsWith(() => toPdf.handler({ images: [dataUrl("image/png", jpg)] }), 415, /says image\/png but its bytes are JPEG/, "images-to-pdf refuses a mismatched data: type (415)");
+    await throwsWith(() => toPdf.handler({ images: ["A".repeat(12_500_000)] }), 413, /at most/, "images-to-pdf refuses an inline image past its decoded cap (413)");
+    await throwsWith(() => toPdf.handler({ images: [Buffer.from("GIF89a" + "x".repeat(40)).toString("base64")] }), 415, /images-to-pdf reads PNG or JPEG/, "images-to-pdf refuses a format it does not embed (415)");
   } finally { r1(); r2(); globalThis.fetch = realFetch; }
   ok(lookups === 0 && fetches === 0, `no name lookup and no fetch for inline images (lookups ${lookups}, fetches ${fetches})`);
 }
@@ -149,6 +165,9 @@ await throwsWith(() => readInlineImage("!!!!" + png.toString("base64"), OPTS), 4
     const rest = await fetch(`${srv.url}/api/image-exif`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ image: dataUrl("image/png", big) }) });
     const rj = await rest.json().catch(() => null);
     ok(rest.status === 200 && rj?.format === "png", `POST /api/image-exif takes a ${Math.round(big.length / 1024)} KB inline image (HTTP ${rest.status})`);
+    const restPdf = await fetch(`${srv.url}/api/images-to-pdf`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ images: [dataUrl("image/png", big)] }) });
+    const pj = await restPdf.json().catch(() => null);
+    ok(restPdf.status === 200 && pj?.pages === 1, `POST /api/images-to-pdf takes a ${Math.round(big.length / 1024)} KB inline image (HTTP ${restPdf.status})`);
     const mismatch = await fetch(`${srv.url}/api/image-exif`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ image: dataUrl("image/jpeg", png) }) });
     ok(mismatch.status === 415, `POST /api/image-exif answers 415 for a mismatched data: type (HTTP ${mismatch.status})`);
   } finally { await srv.stop(); }
