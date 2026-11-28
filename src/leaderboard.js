@@ -1119,10 +1119,20 @@ export async function runLeaderboard(overrides = {}) {
   };
   opts.chain = chain;
   const onProgress = overrides.onProgress || (() => {});
+  // The run's signal (src/board-refresh-slots.js): past its bound every
+  // eth_getLogs range not yet read fails at once (recorded as a failed range,
+  // so the log cache's cursors and the funding pass's through-blocks hold
+  // there), the funding readers stop as on a transport stop (their queues
+  // kept), and the scan answers { aborted: true } with its log cache and
+  // funding state for the caller to save. The caller publishes nothing.
+  const signal = overrides.signal || null;
+  const cut = () => signal?.aborted === true;
+  const cutError = () => Object.assign(new Error("board rebuild stopped at its bound"), { boardRunCut: true });
 
   // 1. Bazaar discovery (paginated) → per-item payTo for Base-mainnet USDC.
   onProgress(`[1/3] Fetching Bazaar discovery (${opts.bazaarUrl})…`);
   const { items, total } = await fetchAllBazaarItems(opts.bazaarUrl, opts);
+  if (cut()) return { aborted: true };
   let sellers = await extractWalletsFromBazaarAsync({ items }, chain);
   onProgress(`      ${items.length}/${total ?? "?"} listings → ${sellers.length} unique ${chain.label}-mainnet wallets`);
   // Our own crawl's payTo wallets, folded in so a self-registered seller can
@@ -1206,6 +1216,7 @@ export async function runLeaderboard(overrides = {}) {
     const r = await opts.logCache.scan({
       wallets, start, latest, chunkBlocks: opts.chunkBlocks, walletChunk: opts.walletChunk, pad,
       readLogs: async (from, to, chunk) => {
+        if (cut()) throw cutError();
         const part = await rpcCall(opts.rpcs, "eth_getLogs", [{ fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16), address: chain.token, topics: [TRANSFER, null, chunk] }]);
         // A kept range must be a real answer: anything but an array is a failed read.
         if (!Array.isArray(part)) throw new Error("eth_getLogs answered without a log list");
@@ -1226,6 +1237,7 @@ export async function runLeaderboard(overrides = {}) {
     for (const [from, to] of blockChunks) {
       for (const [chunkIdx, chunk] of walletChunks.entries()) {
         try {
+          if (cut()) throw cutError();
           const part = await rpcCall(opts.rpcs, "eth_getLogs", [{
             fromBlock: "0x" + from.toString(16),
             toBlock: "0x" + to.toString(16),
@@ -1251,6 +1263,7 @@ export async function runLeaderboard(overrides = {}) {
     }
   }
   if (callCount > 0 && failedChunks === callCount) {
+    if (cut()) return { aborted: true };
     throw new Error(`All ${callCount} eth_getLogs chunk(s) failed - RPC outage, aborting scan`);
   }
   const partial = failedChunks > 0;
@@ -1291,6 +1304,9 @@ export async function runLeaderboard(overrides = {}) {
       // One control for the whole scan: its timeouts, its stop, and each
       // wallet's share of the history and gap reads (src/seller-funding.js).
       const ctl = newFundingReadControl();
+      // Stopped as a transport stop is: each reader requeues its job and halts.
+      const stopFunding = () => { if (!ctl.stop) ctl.stop = "board-run-bound"; };
+      if (cut()) stopFunding(); else signal?.addEventListener?.("abort", stopFunding, { once: true });
       const held = Number.isFinite(opts.fundingMaxPartialLogsPerWallet) ? { maxPartialLogsPerWallet: opts.fundingMaxPartialLogsPerWallet } : {};
       const share = { ctl, scanMaxCalls: maxCalls, now: nowMs, ...held, ...(Number.isFinite(opts.fundingWalletMaxCalls) ? { walletMaxCalls: opts.fundingWalletMaxCalls } : {}), ...(Number.isFinite(opts.fundingDayMaxCalls) ? { dayMaxCalls: opts.fundingDayMaxCalls } : {}) };
       const facts = await readSellerFunding({
@@ -1379,6 +1395,9 @@ export async function runLeaderboard(overrides = {}) {
   }
   const windowLabel = windowLabelFromSeconds(win.windowSeconds);
 
+  // Cut short: the log cache and the funding state (both the caller's) carry
+  // what this run read; the half-built board is not returned.
+  if (cut()) return { aborted: true, ...(fundingScan ? { routerFundingScan: fundingScan } : {}) };
   return {
     spec: "x402-leaderboard/1",
     asOf: new Date().toISOString(),
@@ -1760,6 +1779,10 @@ const refreshOnceLeased = leased("leaderboard-refresh", { ttlMs: 30 * 60_000, fa
 // scan reads only the blocks since its cursor. Without a state database
 // nothing changes.
 async function refreshOnce(opts) {
+  // A scan whose signal fired is winding down, not current: wait for it to
+  // stop, then rebuild afresh (the lease would read busy, and the cut-short
+  // scan would stand in for this run).
+  while (warmingRun?.cut) await warmingRun.done;
   const base = !opts.chain || opts.chain === "base";
   const peerFreshMs = base ? (Number.isFinite(opts.peerFreshMs) ? opts.peerFreshMs : (cached.refreshIntervalMs || REFRESH_INTERVAL_MS) / 2) : 0;
   if (await adoptFreshPeerLeaderboardSnapshot({ peerFreshMs }).catch(() => false)) return { adopted: true };
@@ -1792,11 +1815,20 @@ async function adoptFreshPeerLeaderboardSnapshot({ peerFreshMs, now = Date.now()
   cached.snapshot = { ...s, adoptedFromPeer: true };
   return true;
 }
+// The scan in flight: { cut, done } (cut once its signal fired; done settles when it ends).
+let warmingRun = null;
 async function refreshOnceUnleased({ peerFreshMs = 0, ...opts } = {}) {
   if (cached.warming) return; // overlapping refreshes would just rate-limit each other
   if (await adoptFreshPeerLeaderboardSnapshot({ peerFreshMs }).catch(() => false)) return { adopted: true };
+  if (cached.warming) return;
   cached.warming = true;
   cached.lastTriedAt = new Date().toISOString();
+  const signal = opts.signal || null;
+  let release;
+  const run = { cut: signal?.aborted === true, done: new Promise((r) => { release = r; }) };
+  const onAbort = () => { run.cut = true; };
+  signal?.addEventListener?.("abort", onAbort, { once: true });
+  warmingRun = run;
   try {
     // The persisted seller-funding state (cursors and pools) rides in and out
     // of every Base scan; the previous scan's per-wallet evidence rides in too,
@@ -1808,8 +1840,14 @@ async function refreshOnceUnleased({ peerFreshMs = 0, ...opts } = {}) {
     const logCache = opts.logCache === undefined && scanChain ? logCacheFor(scanChain.key, scanChain.token) : (opts.logCache || null);
     const snap = await runLeaderboard({ ...opts, logCache, fundingState, fundingSkip: fundingConfig.skip, previousWalletEvidence: cached.snapshot?.walletEvidence || null });
     // Kept only after a scan that produced a board (a failed scan keeps the
-    // last stored copy as it is).
+    // last stored copy as it is), or one cut short at its bound: its ranges
+    // not read are failed ranges, so the cursors hold there.
     if (logCache) await logCache.persist().catch(() => false);
+    if (snap?.aborted) {
+      if (fundingState && snap.routerFundingScan) await persistSellerFundingState(fundingState);
+      console.warn("[leaderboard] scan stopped at its bound: board kept, log cache and funding state saved");
+      return { aborted: true };
+    }
     if (snap?.routerFundingScan) {
       const f = snap.routerFundingScan;
       console.log(`[leaderboard] seller-funding read: ${f.calls ?? 0} call(s) over ${f.wallets ?? 0} wallet(s) (${f.historyCalls ?? 0} for ${f.historyPayers ?? 0} new payer(s)), ${f.walletsCaughtUp ?? 0} caught up${f.walletsBehind ? `, ${f.walletsBehind} behind` : ""}${f.historyWalletsFailed ? `, ${f.historyWalletsFailed} with history pending` : ""}${fundingReadNotes(f)}${f.error ? ` (failed: ${f.error})` : ""}`);
@@ -1825,11 +1863,15 @@ async function refreshOnceUnleased({ peerFreshMs = 0, ...opts } = {}) {
     // data before its own scan lands (closes the post-deploy cold window).
     persistLeaderboardSnapshot(snap);
   } catch (e) {
+    if (run.cut) return { aborted: true };
     cached.lastError = redactSecrets(String(e?.message || e)).slice(0, 300);
     // Keep the previous snapshot — a transient RPC outage shouldn't wipe a
     // perfectly good ranking from the last refresh from the public endpoint.
   } finally {
     cached.warming = false;
+    signal?.removeEventListener?.("abort", onAbort);
+    if (warmingRun === run) warmingRun = null;
+    release();
   }
 }
 
@@ -1874,7 +1916,7 @@ export function startLeaderboardRefresh(opts = {}) {
   if (opts.intervalMs == null && !(Number(process.env.LEADERBOARD_REFRESH_MS) > 0)) {
     slotSchedule = scheduleBoardRefresh({
       board: "base",
-      run: ({ slot }) => refreshOnce(slot ? { ...opts, peerFreshMs: SLOT_PEER_FRESH_MS } : opts),
+      run: ({ slot, signal }) => refreshOnce(slot ? { ...opts, signal, peerFreshMs: SLOT_PEER_FRESH_MS } : { ...opts, signal }),
       snapshotAt: () => Date.parse(cached.snapshot?.asOf || "") || 0,
       bootDelayMs: bootKick ? Math.max(0, firstDelayMs) : null,
     });

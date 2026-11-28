@@ -114,7 +114,7 @@ export function pruneFeedState(state, now = Date.now(), { track = null } = {}) {
 /** One incremental sync. Injectable fetch/clock. Throws on a hard failure
  *  (no key, first page unreadable); a failure mid-pagination keeps what was
  *  folded and records lastError. */
-export async function syncTempoTransfers(state, { apiKey = tempoDataKey(), token, track = null, fetchImpl = fetch, now = Date.now(), maxPages = 240, backfillMs = DEFAULT_BACKFILL_MS } = {}) {
+export async function syncTempoTransfers(state, { apiKey = tempoDataKey(), token, track = null, fetchImpl = fetch, now = Date.now(), maxPages = 240, backfillMs = DEFAULT_BACKFILL_MS, signal = null } = {}) {
   if (!apiKey) throw new Error("tempo transfers: TEMPO_DATA_API_KEY unset");
   const fromMs = state.cursorTs ? Date.parse(state.cursorTs) - OVERLAP_MS : now - backfillMs;
   // Where continuous coverage WILL start once this backfill completes; only
@@ -123,7 +123,11 @@ export async function syncTempoTransfers(state, { apiKey = tempoDataKey(), token
   if (!state.coverageFromTs && !state.pendingFromTs) state.pendingFromTs = new Date(fromMs).toISOString();
   const base = `${TEMPO_TRANSFERS_API}?${token ? `token=${encodeURIComponent(token)}&` : ""}timestamp.from=${encodeURIComponent(new Date(fromMs).toISOString())}&limit=${PAGE}&order=asc`;
   let cursor = null, pages = 0, added = 0;
+  let aborted = false;
   while (pages < maxPages) {
+    // A rebuild past its bound (src/board-refresh-slots.js) stops before its
+    // next page; the pages folded so far stay in the state with their cursor.
+    if (signal?.aborted) { aborted = true; break; }
     const url = cursor ? `${base}&cursor=${encodeURIComponent(cursor)}` : base;
     let res, body;
     try {
@@ -154,7 +158,7 @@ export async function syncTempoTransfers(state, { apiKey = tempoDataKey(), token
   }
   pruneFeedState(state, now, { track });
   state.syncs += 1; state.lastSyncAt = now; state.lastPages = pages; state.lastNew = added;
-  return { pages, added, complete: !cursor };
+  return { pages, added, complete: !cursor && !aborted, ...(aborted ? { aborted: true } : {}) };
 }
 
 /** Stats per recipient (lowercase) over the last `windowMs`: transfers,

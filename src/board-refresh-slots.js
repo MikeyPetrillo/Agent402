@@ -21,9 +21,12 @@
 // default) the gate is released with an error line and the run's signal is
 // aborted, so a rebuild that never settles cannot hold its own board's later
 // slots (a board whose rebuild "is still running" spends its tick) or make
-// every peer wait out MAX_DEFER_MS. A run that settles after that releases
-// nothing (a later run may hold the gate by then), but it has finished: the
-// board's word leaves stalled when that run settles.
+// every peer wait out MAX_DEFER_MS. Each board reads the signal at its scan's
+// yield points and stops there, keeping its cursors and its published board,
+// and answers { aborted: true }. A run that settles after its bound releases
+// nothing (a later run may hold the gate by then); one that finished its work
+// all the same takes the board's word off stalled, one that was cut short
+// does not (the board did not rebuild).
 //
 // boardRefreshStatus() is the word /api/gateway-status publishes: ok; held
 // while a board has given an attempt up and not yet run; stalled once a
@@ -199,9 +202,12 @@ export function scheduleBoardRefresh({ board, run, snapshotAt = () => 0, bootDel
       try { abort.abort(); } catch { /* a listener's throw is not ours */ }
     }, Math.max(0, runMaxMs));
     bound?.unref?.();
+    // What the run answered: a board cut short by its signal answers
+    // { aborted: true } (it published nothing), which is not a finish.
+    let result;
     Promise.resolve()
       .then(() => run({ slot: label === "slot", signal: abort.signal }))
-      .catch(() => {})
+      .then((r) => { result = r; }, () => {})
       .finally(() => {
         clearTimer(bound);
         // Released at its bound already: a later run may hold the gate, so
@@ -211,9 +217,11 @@ export function scheduleBoardRefresh({ board, run, snapshotAt = () => 0, bootDel
         // finish is recorded; without this the word held until the board's
         // next slot finished, up to twelve hours after the work was done.
         if (runningToken !== token) {
-          if (st.overranToken === token) {
+          if (st.overranToken === token && result?.aborted !== true) {
             st.overran = false; st.overranToken = null; st.lastFinishedAt = now();
             log.warn(`[board-refresh] ${board}: ${label} finished after its bound`);
+          } else if (result?.aborted === true) {
+            log.warn(`[board-refresh] ${board}: ${label} stopped at its bound; its published board and cursors are kept`);
           }
           return;
         }
