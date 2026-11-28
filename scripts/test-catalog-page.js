@@ -123,5 +123,36 @@ ok(!html.includes("—"), "no em dashes anywhere in the page copy");
   ok(!strong.querySelector('a[href^="/marketplace/"]'), "control: a strong answer carries no seller link");
 }
 
+// --- filters: Free / Paid / Works on phone, derived from the predicates ------
+{
+  const { isPhoneReady, takesFileBytes, PHONE_READY_DEFINITION } = await import("../src/phone-ready.js");
+  const { parseToolFilter, toolFilterSets } = await import("../src/ledger-catalog.js");
+  const free = [...FREE_TIER_SLUGS].filter((x) => !WALLET_ONLY_SLUGS.has(x));
+  const fx = {
+    "POST /a": { slug: free[0], category: "text", price: "$0.001", name: "Text tool", discovery: { inputSchema: { properties: { text: { type: "string", description: "Text" } }, required: ["text"] } } },
+    "POST /b": { slug: free[1], category: "text", price: "$0.001", name: "Image tool", discovery: { inputSchema: { properties: { image: { type: "string", description: "base64-encoded PNG" } }, required: ["image"] } } },
+    "POST /c": { slug: free[2], category: "text", price: "$0.001", name: "Bytes out", mimeType: "image/png", discovery: { inputSchema: { properties: { text: { type: "string" } }, required: ["text"] } } },
+    "POST /d": { slug: free[3], category: "text", price: "$0.001", name: "Optional bytes", discovery: { inputSchema: { properties: { input: { type: "string" }, inputFormat: { type: "string", description: "base64 or hex" } }, required: ["input"] } } },
+    "POST /e": { slug: PAID_SLUG, category: "web", price: "$0.01", name: "Paid tool", discovery: { inputSchema: { properties: { q: { type: "string" } }, required: ["q"] } } },
+  };
+  const page = (q) => ledgerCatalogPage("https://agent402.tools", fx, skillPacks, q);
+  const tools = Object.values(fx);
+  ok(isPhoneReady(fx["POST /a"]) && isPhoneReady(fx["POST /d"]), "works on phone: a free tool with text in and text out (an optional base64 field does not count)");
+  ok(takesFileBytes(fx["POST /b"]) && !isPhoneReady(fx["POST /b"]), "works on phone: a free tool whose required input is base64 file bytes is not");
+  ok(!isPhoneReady(fx["POST /c"]), "works on phone: a free tool that answers raw bytes is not");
+  ok(!isPhoneReady(fx["POST /e"]), "works on phone: a paid tool is not (the hosted connector runs it only with a wallet)");
+  const sets = toolFilterSets(tools.map((t) => ({ ...t })));
+  ok(sets.free.length === 4 && sets.paid.length === 1 && sets.phone.length === 2, `filter sets: ${sets.free.length} free, ${sets.paid.length} paid, ${sets.phone.length} phone`);
+  const all = page({});
+  const n = (h, v) => Number((h.match(new RegExp(`value="${v}"[^>]*><span>[^<]+</span><span class="tl-n">([0-9,]+)<`)) || [])[1]);
+  ok(n(all, "all") === 5 && n(all, "free") === 4 && n(all, "paid") === 1 && n(all, "1") === 2, "the page's filter counts are the derived sets");
+  ok(/<div id="tl-results" hidden>/.test(all) && all.includes(PHONE_READY_DEFINITION), "no filter chosen: the list waits, and the page states what Works on phone means");
+  const both = page({ pay: "free", phone: "1" });
+  const shown = [...both.matchAll(/<li class="tl-row"([^>]*)>/g)].filter((m) => !/ hidden/.test(m[1]));
+  ok(/<div id="tl-results">/.test(both) && shown.length === 2 && shown.every((m) => /data-pay="free" data-phone="1"/.test(m[1])) && both.includes(">2 tools<"), "?pay=free&phone=1: the server renders the two phone tools, no script needed");
+  ok(page({ pay: "paid", phone: "1" }).includes("No tool matches these filters."), "?pay=paid&phone=1: says no tool matches");
+  ok(JSON.stringify(parseToolFilter({ pay: "<script>", phone: "yes" })) === '{"pay":"all","phone":false}' && JSON.stringify(parseToolFilter({ pay: ["free"], phone: ["1"] })) === '{"pay":"all","phone":false}' && !page({ pay: "<x>" }).includes("<x>"), "a filter value other than free, paid or 1 is ignored and never echoed");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

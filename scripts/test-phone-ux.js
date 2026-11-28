@@ -21,6 +21,17 @@
 //   - /start at 1024, 1280 and 1440 px: every app card's code block follows its
 //     sentence (no hollow block between them), no card ends on more than a
 //     line of empty space, and the prompt's label is one line of its own.
+//   - /start phone card: a Copy address button of 44 px or more that reads
+//     Copied after a tap (no dialog) and puts the address on the clipboard;
+//     its QR code (desktop width only) decodes to the documented install link
+//     for the address the card prints; the free path names no payment word
+//     before its pay step; the four GA events go out only while consent is
+//     granted, a view seen before consent goes out once it is granted, and no
+//     event carries a parameter.
+//   - /tools filters: the Free, Paid and Works on phone counts equal the sets
+//     derived from /api/pricing and the phone rows; a filter works with no
+//     script (query) and in place with one (no reload).
+//   - every HTML page class in the sitemap has a footer contact link.
 //   - /recipes at 1024, 1280, 1440 and 375 px: every card's prompt follows the
 //     text above it, no card ends on more than a line of empty space, and no
 //     card note breaks raggedly (a short last line, or an inner line cut short).
@@ -29,6 +40,8 @@
 //   TARGET_URL=http://127.0.0.1:3000 node scripts/test-phone-ux.js
 import { chromium } from "playwright";
 import { readFileSync } from "node:fs";
+import jsQR from "jsqr";
+import { PNG } from "pngjs";
 
 const BASE = process.env.TARGET_URL || "http://127.0.0.1:3000";
 let pass = 0, fail = 0;
@@ -399,20 +412,141 @@ document.addEventListener('DOMContentLoaded',function(){
     await p.waitForSelector("#phone .ml-code-copy", { timeout: 8000 }).catch(() => {});
     const r = await p.evaluate(() => {
       const box = (e) => { const b = e.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, w: b.width, h: b.height }; };
+      const textOf = (e) => { const rng = document.createRange(); rng.selectNodeContents(e); return [...rng.getClientRects()].filter((x) => x.width > 0).map((x) => ({ left: x.left, right: x.right, top: x.top, bottom: x.bottom })); };
       const cards = [...document.querySelectorAll("#apps .st-card")].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
-      const blocks = [...document.querySelectorAll("#phone .ml-code")].map((b) => {
-        const btn = b.querySelector(".ml-code-copy"), code = b.querySelector("code");
-        const rng = document.createRange(); rng.selectNodeContents(code);
-        return { name: b.getAttribute("data-name"), label: btn?.getAttribute("aria-label"), btn: btn && box(btn), text: [...rng.getClientRects()].filter((x) => x.width > 0).map((x) => ({ left: x.left, right: x.right, top: x.top, bottom: x.bottom })) };
-      });
-      return { first: cards[0]?.id, blocks, sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+      const addr = document.getElementById("st-connector-url"), abtn = document.querySelector("#phone .st-copy");
+      const blocks = [{ label: abtn?.textContent.trim(), btn: abtn && !abtn.hidden ? box(abtn) : null, text: addr ? textOf(addr) : [] }, ...[...document.querySelectorAll("#phone .ml-code")].map((b) => {
+        const btn = b.querySelector(".ml-code-copy");
+        return { label: btn?.getAttribute("aria-label"), btn: btn && box(btn), text: textOf(b.querySelector("code")) };
+      })];
+      const install = document.querySelector("#phone [data-st-install]");
+      return { first: cards[0]?.id, blocks, install: install && box(install), qr: Boolean(document.querySelector("#phone [data-st-qr]")?.offsetParent), sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth };
     });
     ok(r.first === "phone", `/start at 375 px: the phone card is the first app card (${r.first})`);
-    ok(r.blocks.length === 2 && r.blocks.every((b) => b.btn && b.btn.w >= 44 && b.btn.h >= 44), `/start at 375 px: the phone card's copy buttons are 44 px targets (${r.blocks.map((b) => b.btn && `${Math.round(b.btn.w)}x${Math.round(b.btn.h)}`).join(", ")})`);
+    ok(r.blocks.length === 2 && r.blocks.every((b) => b.btn && b.btn.w >= 44 && b.btn.h >= 44) && r.install && r.install.h >= 44, `/start at 375 px: the phone card's copy buttons and Add to Claude are 44 px targets (${r.blocks.map((b) => b.btn && `${Math.round(b.btn.w)}x${Math.round(b.btn.h)}`).join(", ")}, ${r.install && Math.round(r.install.h)})`);
     ok(r.blocks.length === 2 && r.blocks.every((b) => b.btn && b.text.length && !b.text.some((t) => overlap(t, b.btn))), "/start at 375 px: neither copy button sits on the text it copies");
-    ok(r.blocks.map((b) => b.label).join() === "Copy the connector address,Copy the first prompt", `/start: each copy button is named for what it copies (${r.blocks.map((b) => b.label).join(", ")})`);
+    ok(r.blocks.map((b) => b.label).join() === "Copy address,Copy the first prompt", `/start: each copy button is named for what it copies (${r.blocks.map((b) => b.label).join(", ")})`);
+    ok(!r.qr, "/start at 375 px: the QR code (for a desktop screen) is not shown on a phone");
     ok(r.sideways <= 0, `/start at 375 px: the page does not scroll sideways (${r.sideways})`);
     await p.close();
+  }
+  {
+    // A tap on Copy address: the clipboard holds the address, the button reads Copied, and no dialog opens.
+    const ctx = await browser.newContext({ viewport: { width: 375, height: 900 }, hasTouch: true, permissions: ["clipboard-read", "clipboard-write"] });
+    const p = await ctx.newPage();
+    let dialogs = 0; p.on("dialog", (d) => { dialogs++; d.dismiss().catch(() => {}); });
+    await p.goto(`${BASE}/start`, { waitUntil: "load" });
+    const btn = p.locator("#phone .st-copy");
+    await btn.waitFor({ state: "visible", timeout: 8000 }).catch(() => {});
+    await btn.tap();
+    await p.waitForFunction(() => document.querySelector("#phone .st-copy")?.textContent === "Copied", null, { timeout: 4000 }).catch(() => {});
+    const got = await p.evaluate(async () => ({ label: document.querySelector("#phone .st-copy").textContent, clip: await navigator.clipboard.readText().catch(() => null), addr: document.getElementById("st-connector-url").textContent.trim(), said: document.getElementById("st-copy-say").textContent }));
+    ok(got.label === "Copied" && got.clip === got.addr && /\/mcp$/.test(got.addr) && got.said === "Address copied" && dialogs === 0, `/start: Copy address puts ${got.addr} on the clipboard and reads Copied, with no dialog (${got.label}, ${got.clip})`);
+    await ctx.close();
+  }
+  {
+    // The QR code decodes to the documented install link for the address the card prints.
+    const p = await open("/start", 1440);
+    const qr = p.locator("#phone [data-st-qr] svg");
+    await qr.scrollIntoViewIfNeeded();
+    const png = PNG.sync.read(await qr.screenshot());
+    const code = jsQR(new Uint8ClampedArray(png.data), png.width, png.height);
+    const addr = (await p.textContent("#st-connector-url")).trim();
+    const href = await p.getAttribute("#phone [data-st-install]", "href");
+    let u = null; try { u = new URL(code?.data || ""); } catch { /* not a URL */ }
+    ok(u && code.data === href && u.origin + u.pathname === "https://claude.ai/customize/connectors" && u.searchParams.get("modal") === "add-custom-connector" && u.searchParams.get("connectorName") === "Agent402" && u.searchParams.get("connectorUrl") === addr, `/start at 1440 px: the QR code decodes to the install link for ${addr} (${code?.data})`);
+    await p.close();
+  }
+  {
+    // The free path names no payment word before the one step where a person pays.
+    const p = await open("/start");
+    const r = await p.evaluate(() => {
+      const pay = document.querySelector("#phone [data-pay-step]"), main = document.querySelector("main");
+      if (!pay || !main) return null;
+      const rng = document.createRange(); rng.setStart(main, 0); rng.setEndBefore(pay);
+      return { before: rng.toString(), pay: pay.textContent };
+    });
+    const WORDS = /\b(wallet|usdc|x402|mpp|crypto|stablecoins?|blockchain|on-?chain|tokens?|gas|base network)\b/i;
+    ok(r && !WORDS.test(r.before) && r.before.includes("Add to Claude") && r.before.includes("free tools"), `/start: the free path reads with no payment word before the pay step (${r && (r.before.match(WORDS) || ["none"])[0]})`);
+    ok(r && /crypto wallet/.test(r.pay) && /USDC/.test(r.pay), "/start: the pay step introduces the wallet and USDC");
+    await p.close();
+  }
+  {
+    // GA events: a stand-in consent module and gtag record what the page sends.
+    const run = async (width, steps) => {
+      const ctx = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width < 500, permissions: ["clipboard-read", "clipboard-write"] });
+      await ctx.addInitScript(() => {
+        let state = "pending"; const fns = [];
+        window.__ga = [];
+        window.a402Consent = { gpc: false, state: () => state, whenGranted: (f) => { fns.push(f); if (state === "granted") f(); }, onWithdrawn: () => {} };
+        window.__grant = () => { state = "granted"; window.gtag = function () { window.__ga.push([...arguments]); }; fns.forEach((f) => f()); };
+        window.__deny = () => { state = "denied"; };
+      });
+      const p = await ctx.newPage();
+      await p.goto(`${BASE}/start`, { waitUntil: "load" });
+      await p.waitForSelector("#phone .ml-code-copy", { timeout: 8000 }).catch(() => {});
+      for (const s of steps) await s(p);
+      const events = await p.evaluate(() => window.__ga);
+      await ctx.close();
+      return events;
+    };
+    const look = async (p) => { await p.locator("#phone").scrollIntoViewIfNeeded(); await p.waitForTimeout(300); };
+    const copies = async (p) => { await p.locator("#phone .st-copy").click(); await p.locator('#phone .ml-code[data-name="the first prompt"] .ml-code-copy').click(); await p.waitForTimeout(300); };
+    const grant = (p) => p.evaluate(() => window.__grant());
+    const pending = await run(1440, [look, copies]);
+    ok(pending.length === 0, `GA: with consent pending, no event goes out (${pending.length})`);
+    const denied = await run(1440, [(p) => p.evaluate(() => window.__deny()), look, copies]);
+    ok(denied.length === 0, `GA: with consent refused, no event goes out (${denied.length})`);
+    const later = await run(1440, [look, copies, grant, copies]);
+    const names = later.map((e) => e[1]).sort();
+    ok(names.join() === "connector_qr_view,connector_url_copy,phone_path_view,test_prompt_copy", `GA: once granted, the views seen before go out and each copy goes out (${names.join(", ")})`);
+    ok(later.every((e) => e[0] === "event" && JSON.stringify(e[2]) === '{"transport_type":"beacon"}'), "GA: every event carries its name only, no text, URL or parameter");
+    const phone = await run(375, [grant, look, copies]);
+    ok(!phone.some((e) => e[1] === "connector_qr_view") && phone.some((e) => e[1] === "phone_path_view"), `GA at 375 px: no QR view is sent where the QR is not shown (${phone.map((e) => e[1]).join(", ")})`);
+  }
+  {
+    // /tools filters: counts equal the derived sets, with and without script.
+    const pricing = await (await fetch(`${BASE}/api/pricing`)).json();
+    const all = pricing.endpoints.length, free = pricing.endpoints.filter((e) => e.computePayable).length;
+    const noJs = await browser.newContext({ viewport: { width: 375, height: 900 }, javaScriptEnabled: false });
+    const q = await noJs.newPage();
+    await q.goto(`${BASE}/tools?pay=free&phone=1`, { waitUntil: "load" });
+    const r = await q.evaluate(() => {
+      const n = (v) => Number(document.querySelector(`.tl-filter input[value="${v}"]`).closest("label").querySelector(".tl-n").textContent.replace(/,/g, ""));
+      const rows = [...document.querySelectorAll(".tl-row")];
+      const shown = rows.filter((x) => !x.hidden && x.offsetParent);
+      return { counts: { all: n("all"), free: n("free"), paid: n("paid"), phone: n("1") }, rows: rows.length, freeRows: rows.filter((x) => x.dataset.pay === "free").length, phoneRows: rows.filter((x) => x.dataset.phone === "1"), shown: shown.length, shownOk: shown.every((x) => x.dataset.pay === "free" && x.dataset.phone === "1"), phoneFree: rows.filter((x) => x.dataset.phone === "1").every((x) => x.dataset.pay === "free"), count: document.getElementById("tl-count").textContent, checked: [...document.querySelectorAll(".tl-filter input:checked")].map((i) => i.value).join() , submit: !document.querySelector("[data-tl-submit]").hidden };
+    });
+    ok(r.counts.all === all && r.counts.free === free && r.counts.paid === all - free && r.rows === all && r.freeRows === free, `/tools: All, Free and Paid count the catalog and its proof-of-work set (${JSON.stringify(r.counts)}; pricing ${all}/${free})`);
+    ok(r.counts.phone === r.phoneRows.length && r.phoneFree && r.counts.phone > 0 && r.counts.phone < free, `/tools: Works on phone counts its rows, all of them free (${r.counts.phone})`);
+    ok(r.shown === r.counts.phone && r.shownOk && r.count === `${r.counts.phone} tools` && r.checked === "free,1" && r.submit, `/tools?pay=free&phone=1 with no script: the list shows the ${r.shown} phone tools and the form a Show tools button`);
+    await noJs.close();
+    const p = await open("/tools", 375);
+    await p.evaluate(() => { window.__same = 1; });
+    await p.locator('.tl-filter input[value="paid"]').check();
+    const paid = await p.evaluate(() => ({ shown: [...document.querySelectorAll(".tl-row")].filter((x) => !x.hidden).length, count: document.getElementById("tl-count").textContent, url: location.search, same: window.__same, submit: document.querySelector("[data-tl-submit]").hidden }));
+    await p.locator('.tl-filter input[name="phone"]').check();
+    const none = await p.evaluate(() => ({ shown: [...document.querySelectorAll(".tl-row")].filter((x) => !x.hidden).length, count: document.getElementById("tl-count").textContent, same: window.__same }));
+    ok(paid.shown === all - free && paid.count === `${(all - free).toLocaleString("en-US")} tools` && paid.url === "?pay=paid" && paid.same === 1 && paid.submit, `/tools with script: Paid filters in place with no reload (${paid.shown}, ${paid.url})`);
+    ok(none.shown === 0 && none.count === "No tool matches these filters." && none.same === 1, "/tools with script: Paid and Works on phone together say no tool matches");
+    const tap = await p.evaluate(() => [...document.querySelectorAll(".tl-chip")].map((c) => Math.round(c.getBoundingClientRect().height)));
+    ok(tap.every((h) => h >= 44), `/tools at 375 px: every filter is a 44 px target (${tap.join(",")})`);
+    await p.close();
+  }
+  {
+    // A contact link on every HTML page class in the sitemap.
+    const xml = await (await fetch(`${BASE}/sitemap.xml`)).text();
+    const paths = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]).pathname);
+    const seen = new Set(), pick = [];
+    for (const path of paths) { const seg = path.split("/").filter(Boolean); const k = seg.length <= 1 ? path : `/${seg[0]}/*${seg.length > 2 ? "/*" : ""}`; if (!seen.has(k)) { seen.add(k); pick.push(path); } }
+    const missing = []; let html = 0;
+    for (const path of pick) {
+      const res = await fetch(`${BASE}${path}`); const body = await res.text();
+      if (!/html/.test(res.headers.get("content-type") || "")) continue;
+      html++;
+      if (!/<footer[\s\S]*<a [^>]*href="(mailto:[^"@]+@[^"]+|\/company#contact)"[^>]*>\s*contact\s*<\/a>/i.test(body)) missing.push(path);
+    }
+    ok(html >= 20 && missing.length === 0, `every HTML page class in the sitemap has a footer contact link (${html} classes${missing.length ? `; missing: ${missing.join(", ")}` : ""})`);
   }
   for (const width of [1024, 1280, 1440, 375]) {
     const p = await open("/start", width);

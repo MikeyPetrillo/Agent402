@@ -11475,7 +11475,7 @@ app.get("/openapi.json", (req, res) => {
   if (String(req.headers["if-none-match"] || "").includes(etag)) return res.status(304).end();
   res.type("application/json").send(json);
 });
-app.get("/tools", (_req, res) => htmlCache(res, 300, 900).send(ledgerCatalogPage(BASE_URL, CATALOG, SKILL_PACKS)));
+app.get("/tools", (req, res) => htmlCache(res, 300, 900).send(ledgerCatalogPage(BASE_URL, CATALOG, SKILL_PACKS, { pay: typeof req.query.pay === "string" ? req.query.pay : undefined, phone: typeof req.query.phone === "string" ? req.query.phone : undefined })));
 // One markdown catalog per category (/tools/<category>.md): each tool's route,
 // price, description and page, small enough to load whole. /tools.md is the
 // index of them. Registered before /tools/:slug so the .md name is never read
