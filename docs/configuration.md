@@ -1688,7 +1688,7 @@ holds it.
 | `JEV_DAILY_MAX_TOKENS` | Jev daily maximum tokens. |  | `src/tool-judge.js` |
 | `JEV_MODEL` | Jev model. | `jev-1.14.0` | `src/discovery-rerank.js`, `src/tool-judge.js`, `src/tools/judge-kit.js` and 1 more |
 | `JOB_NOTIFY` | Job-done notices (on, exactly; off by default): an async job or MCP task may name an optional https URL for one signed POST, or one optional email address for one plain message, when it ends (src/job-notify.js); either is held in memory until sent or the job expires. |  | `src/job-notify.js` |
-| `JOB_NOTIFY_STOPS_FILE` | File for the job-done email stop list (keyed hashes of addresses whose owners followed the stop link, never an address) when no state database is configured; memory when unset (src/job-notify-stops.js). |  | `src/job-notify-stops.js` |
+| `JOB_NOTIFY_STOPS_DIR` | Directory for the job-done email stop list, one file per stopped address's keyed hash (never an address), when no state database is configured; memory when unset (src/job-notify-stops.js). With a state database each stop is one row in its records table. |  | `src/job-notify-stops.js` |
 | `JUPITER_API_BASE` | Jupiter API base. |  | `src/tools/solana-intel-kit.js` |
 | `JUPITER_API_KEY` | Jupiter API key (a credential, set on the host). |  | `src/tools/solana-intel-kit.js` |
 | `KALSHI_TOOLS` | on lists the prediction-market tools that read the Kalshi API; unset or any other value leaves them unlisted and their routes answer a free 503. |  | `src/kalshi-switch.js` |

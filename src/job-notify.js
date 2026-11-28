@@ -54,7 +54,7 @@ import { createHmac } from "node:crypto";
 import { assertPublicUrl, probePublicUrl } from "./tools/fetch-guard.js";
 import { parseTarget, signatureFor, signingKeyOf, isDocumentationHost, SIGNATURE_HEADER, SIGNATURE_SCHEME, EVENT_HEADER, DELIVERY_HEADER } from "./price-webhooks.js";
 import { limiterKey } from "./rate-limit.js";
-import { stopTokenFor, STOP_PATH } from "./job-notify-stops.js";
+import { stopLinkParts, STOP_PATH } from "./job-notify-stops.js";
 
 export const NOTIFY_HEADER = "x-agent402-notify-url";
 export const NOTIFY_META = "org.agent402/notify-url";
@@ -223,9 +223,10 @@ export function createJobNotices({
     if (!m || m.delivering) return Promise.resolve("none");
     m.delivering = true;
     if (!m.admitted) { dropMail(id); return Promise.resolve("unadmitted"); }
-    const token = stopTokenFor(signingKey, m.to);
-    if (!token) { dropMail(id); return Promise.resolve("stopped"); }
-    const stopUrl = `${baseUrl}${STOP_PATH}?t=${token}`;
+    const parts = stopLinkParts(signingKey, m.to);
+    if (!parts) { dropMail(id); return Promise.resolve("stopped"); }
+    const token = parts.t;
+    const stopUrl = `${baseUrl}${STOP_PATH}?t=${parts.t}&s=${parts.s}`;
     const st = String(status || "");
     const link = m.statusUrl && st === "completed" ? `${baseUrl}${m.statusUrl}` : null;
     const what = m.kind === "mcp-task" ? "task" : "job";

@@ -315,7 +315,7 @@ function recorder(status = 200) {
 // 10. Only a run that passed its gate is told about; the per-client bound
 // reads an IPv6 client by its /64; the stop link; the counters last a day.
 {
-  const { createJobNotifyStops, __setJobNotifyStopsForTest, stopTokenFor, STOP_PATH } = await import("../src/job-notify-stops.js");
+  const { createJobNotifyStops, __setJobNotifyStopsForTest, stopTokenFor, stopMacFor, stopLinkParts, STOP_PATH } = await import("../src/job-notify-stops.js");
   const { progressMiddleware, reportHandlerStarted } = await import("../src/job-progress.js");
   const ADDR = "victim@inbox.receiver.test";
   const mails = [];
@@ -366,25 +366,30 @@ function recorder(status = 200) {
   } finally { await new Promise((r) => server.close(r)); __setJobNoticesForTest(null); rmSync(dir, { recursive: true, force: true }); }
 
   // The stop link: in the text and the List-Unsubscribe header, keyed on the
-  // address; once followed no mail goes to that address; a list that cannot
-  // be read sends nothing; a made-up token stops nobody.
-  const stops = createJobNotifyStops({ log: () => {} });
+  // address and signed; once followed no mail goes to that address; a list
+  // that cannot be read sends nothing; a made-up or unsigned token writes
+  // nothing.
+  const rowsLog = { puts: 0, gets: 0 };
+  const memRows = new Map();
+  const rows = { backend: "memory", async get(t) { rowsLog.gets++; return memRows.has(t); }, async put(t, at) { rowsLog.puts++; memRows.set(t, at); return true; } };
+  const stops = createJobNotifyStops({ rows, signingKey: KEY, log: () => {} });
   __setJobNotifyStopsForTest(stops);
   try {
     const m0 = mails[0];
-    const token = stopTokenFor(KEY, ADDR);
-    const link = `https://agent402.tools${STOP_PATH}?t=${token}`;
-    ok(m0.text.includes(link) && m0.html.includes(token) && m0.headers?.["List-Unsubscribe"] === `<${link}>` && m0.headers?.["List-Unsubscribe-Post"] === "List-Unsubscribe=One-Click", "each mail carries the stop link, in the text and as a one-click List-Unsubscribe header");
+    const { t: token, s: sig } = stopLinkParts(KEY, ADDR);
+    const link = `https://agent402.tools${STOP_PATH}?t=${token}&s=${sig}`;
+    ok(token === stopTokenFor(KEY, ADDR) && sig === stopMacFor(KEY, token) && m0.text.includes(link) && m0.html.includes(sig) && m0.headers?.["List-Unsubscribe"] === `<${link}>` && m0.headers?.["List-Unsubscribe-Post"] === "List-Unsubscribe=One-Click", "each mail carries the signed stop link, in the text and as a one-click List-Unsubscribe header");
     ok(token !== stopTokenFor("another-key", ADDR) && token !== stopTokenFor(KEY, "other@inbox.receiver.test") && !m0.text.includes(ADDR.split("@")[0] + "%40"), "the token is keyed on the server's key and the address, and never spells the address");
-    ok((await stops.stop("f".repeat(63))).reason === "invalid" && (await stops.stop("<script>")).reason === "invalid", "a malformed token is refused");
-    ok((await stops.stop(stopTokenFor(KEY, "someone-else@inbox.receiver.test"))).ok, "a made-up but well-formed token is recorded and matches only its own address");
+    ok((await stops.stop("f".repeat(63), sig)).reason === "invalid" && (await stops.stop("<script>", sig)).reason === "invalid", "a malformed token is refused");
+    const other = stopTokenFor(KEY, "someone-else@inbox.receiver.test");
+    ok((await stops.stop(other)).reason === "invalid" && (await stops.stop(other, "0".repeat(64))).reason === "invalid" && (await stops.stop(other, sig)).reason === "invalid" && (await stops.stop(token, stopMacFor("another-key", token))).reason === "invalid" && rowsLog.puts === 0, "a token with no signature, a made-up one or another link's is refused and nothing is written");
     const ns = mk({ isStopped: (t) => stops.isStopped(t) });
     const sid = "8".repeat(48);
     await ns.registerEmail(sid, ADDR, { ttlMs: 60_000, client: "198.51.100.41" });
     ns.admit(sid);
     const before = mails.length;
     ok((await ns.finishedMail(sid, "completed")) === "sent" && mails.length === before + 1, "before a stop, the address is mailed");
-    ok((await stops.stop(token)).ok, "following the link records the stop");
+    ok((await stops.stop(token, sig)).ok && rowsLog.puts === 1 && memRows.size === 1, "following the signed link writes one row, for that token");
     const sid2 = "9".repeat(48);
     await ns.registerEmail(sid2, ADDR, { ttlMs: 60_000, client: "198.51.100.42" });
     ns.admit(sid2);
@@ -398,17 +403,64 @@ function recorder(status = 200) {
     unread.admit(sid3);
     const b2 = mails.length;
     ok((await unread.finishedMail(sid3, "completed")) === "stopped" && mails.length === b2, "a stop list that cannot be read sends nothing");
-    const brokenDoc = createJobNotifyStops({ doc: { read: async () => ({ ok: false }), update: async () => ({ ok: false }) }, log: () => {} });
-    ok((await brokenDoc.isStopped(token)) === true && (await brokenDoc.stop(token)).reason === "unavailable", "an unread list reads as stopped, and a stop it cannot write says so");
+    const broken = createJobNotifyStops({ rows: { get: async () => { throw new Error("down"); }, put: async () => { throw new Error("down"); } }, signingKey: KEY, log: () => {} });
+    ok((await broken.isStopped(token)) === true && (await broken.stop(token, sig)).reason === "unavailable", "an unread list reads as stopped, and a stop it cannot write says so");
     const nokey = createJobNotices({ env: { JOB_NOTIFY: "on" }, signingKey: "", mailEnabled: async () => true, sendMail: async () => true });
     ok((await nokey.registerEmail(sid3, ADDR, { ttlMs: 60_000 })).email === "not-sent", "with no signing key (no stop link can be made) no mail is held");
+    // One row per stop: a write touches one row whatever the list holds.
+    for (let i = 0; i < 2000; i++) { const p2 = stopLinkParts(KEY, `bulk${i}@inbox.receiver.test`); await stops.stop(p2.t, p2.s); }
+    const p3 = stopLinkParts(KEY, "late@inbox.receiver.test");
+    const g0 = rowsLog.gets, w0 = rowsLog.puts;
+    ok((await stops.stop(p3.t, p3.s)).ok && rowsLog.puts - w0 === 1 && rowsLog.gets - g0 === 0 && (await stops.isStopped(p3.t)) && rowsLog.gets - g0 === 1, "with 2,000 stops held, a stop writes one row and a lookup reads one");
   } finally { __setJobNotifyStopsForTest(null); }
+
+  // The keyed file store: one file per token, a lookup reads its own file.
+  {
+    const { defaultStopRows } = await import("../src/job-notify-stops.js");
+    const sdir = mkdtempSync(join(tmpdir(), "job-notify-stops-"));
+    try {
+      const fr = defaultStopRows({ JOB_NOTIFY_STOPS_DIR: sdir });
+      const fs = createJobNotifyStops({ rows: fr, signingKey: KEY, log: () => {} });
+      const p = stopLinkParts(KEY, ADDR);
+      const okStop = await fs.stop(p.t, p.s);
+      const forged = await fs.stop("a".repeat(64), "b".repeat(64));
+      ok(fr.backend === "file" && okStop.ok && forged.reason === "invalid" && readdirSync(sdir).join(",") === `${p.t}.json` && (await fs.isStopped(p.t)) && !(await fs.isStopped("a".repeat(64))), "the file store keeps one file per verified token and none for a forged one");
+    } finally { rmSync(sdir, { recursive: true, force: true }); }
+  }
+
+  // The stop route on the real server: a forged link is a 400 with nothing
+  // written, the signed one stops, and a client address is limited.
+  {
+    const { bootServer } = await import("./lib/boot-server.js");
+    const sdir = mkdtempSync(join(tmpdir(), "job-notify-stops-srv-"));
+    const SK = "route-test-signing-key";
+    const srv = await bootServer({ env: { FREE_MODE: "true", PRICE_WEBHOOK_SIGNING_KEY: SK, JOB_NOTIFY_STOPS_DIR: sdir } });
+    try {
+      const at = (q, method = "GET", ip = "198.51.100.90") => fetch(`${srv.url}${STOP_PATH}?${q}`, { method, headers: { "X-Forwarded-For": ip } });
+      const forged = await at(`t=${"c".repeat(64)}&s=${"d".repeat(64)}`);
+      const bare = await at(`t=${"c".repeat(64)}`, "POST");
+      ok(forged.status === 400 && bare.status === 400 && readdirSync(sdir).length === 0, `a forged or unsigned link is a 400 and writes nothing (${forged.status}, ${bare.status})`);
+      const p = stopLinkParts(SK, ADDR);
+      const real = await at(`t=${p.t}&s=${p.s}`, "POST");
+      ok(real.status === 200 && (await real.json()).ok === true && readdirSync(sdir).join(",") === `${p.t}.json`, "the signed link stops the address (one row)");
+      // Three requests above came from this client; three more are answered, then 429 on GET and POST.
+      const codes = [];
+      for (let i = 0; i < 4; i++) codes.push((await at(`t=${"e".repeat(64)}&s=${"f".repeat(64)}`)).status);
+      codes.push((await at(`t=${p.t}&s=${p.s}`, "POST")).status);
+      ok(codes.join(",") === "400,400,400,429,429", `one client gets six stop requests a minute, then 429 on GET and POST (${codes.join(",")})`);
+      // The limiter counts an IPv6 client by its /64 (the key every per-address bound uses).
+      const { createLimiter } = await import("../src/rate-limit.js");
+      const lim = createLimiter("notify-stop-test", { perMin: 6, perHour: 40 });
+      const v6 = Array.from({ length: 7 }, (_, i) => lim.check(`2001:db8:7:7::${i + 1}`).limited);
+      ok(v6.slice(0, 6).every((x) => !x) && v6[6] === true, "seven addresses in one IPv6 /64 are one client: the seventh is limited");
+    } finally { await srv.stop(); rmSync(sdir, { recursive: true, force: true }); }
+  }
 
   // The stop route on the real server: GET records and shows a page, POST
   // answers JSON, a bad token is a 400.
   {
     const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
-    ok(/app\.get\(JOB_NOTIFY_STOP_PATH,[\s\S]{0,200}jobNotifyStops\(\)\.stop\(/.test(src) && /app\.post\(JOB_NOTIFY_STOP_PATH,[\s\S]{0,120}jobNotifyStops\(\)\.stop\(/.test(src), "server.js serves the stop link on GET and on the one-click POST");
+    ok(/app\.get\(JOB_NOTIFY_STOP_PATH,[\s\S]{0,400}jobNotifyStops\(\)\.stop\(/.test(src) && /app\.post\(JOB_NOTIFY_STOP_PATH,[\s\S]{0,400}jobNotifyStops\(\)\.stop\(/.test(src), "server.js serves the stop link on GET and on the one-click POST");
   }
 
   // The keyed counters last one day: a sweep deletes a key with no send in it.
