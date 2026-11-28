@@ -464,6 +464,129 @@ try {
         "(pack fields) the pack runner's entries declare their hosts as literal lists, and a pack with no source declares none");
       ok(upstreamHostsForSlug("cert-transparency").size === 1 && upstreamHostsForSlug("us-macro-series").has("api.bls.gov") && upstreamHostsForSlug("stats-summary").size === 0, "(pack fields) a pack's host list is never read as a tool's own");
     }
+    // ---- the server's own failure log is one more input (serverLogStepVerdict):
+    // crt.sh answered the server 502 during the call and the runner 200 a
+    // minute later (a flap). Excused only by a row in the call's window, to a
+    // host the step's tool names and the pack declares, of the upstream class.
+    {
+      const flapLog = join(work, "pack-flap.jsonl");
+      const ctUrl = "https://crt.sh/?q=%25.agent402.tools&output=json&exclude=expired";
+      const row = (o = {}) => ({ t: 1000, host: "crt.sh", method: "GET", keyed: false, status: 502, url: ctUrl, ...o });
+      const setLog = (...rows) => writeFileSync(flapLog, rows.map((r) => `${JSON.stringify(r)}\n`).join(""));
+      const win = { pack: "ct-pack", t0: 900, t1: 1100, logPath: flapLog };
+      const ct502 = { slug: "ct-stub", ok: false, statusCode: 502, error: "crt.sh returned HTTP 502" };
+      const sweep = async (step, window = win, read = byHost(crtAnswers)) => {
+        const logged = [];
+        const g = createPackGrader({ read, root: packRoot, log: (l) => logged.push(l) });
+        const json = { summary: "1/2 steps succeeded", steps: [{ slug: "calc-tool", ok: true }, step] };
+        await g.judge(json, ["calc-tool", "ct-stub"], window);
+        return { ...g.grade({ slug: "security-audit", status: 200, json, toolSlugs: ["calc-tool", "ct-stub"], notOurs: { test: () => false } }), logged, clean: g.isClean({ status: 200, json, notOurs: { test: () => false } }) };
+      };
+      // (a) the CI shape: server log holds crt.sh's 502, the runner reads 200.
+      setLog(row());
+      let r = await sweep(ct502);
+      ok(!r.failed && r.clean && r.lines.some((l) => /^report - security-audit: 1 step\(s\) blocked by a key\/upstream, not ours: ct-stub$/.test(l)) && r.logged.some((l) => /^report - ct-stub: upstream failure excused: server log: crt\.sh answered the server HTTP 502 during the step/.test(l)),
+        `(pack log) crt.sh 502 in the server log during the call, runner read 200: excused, evidence "server log" (${r.lines.join(" | ")} || ${r.logged.join(" | ")})`);
+      setLog(row({ status: undefined, error: "AbortError" }));
+      r = await sweep({ ...ct502, error: "The upstream cert transparency log did not respond within 18 s; try again later" });
+      ok(!r.failed && r.logged.some((l) => /server log: crt\.sh answered the server AbortError/.test(l)), `(pack log) a recorded timeout during the call excuses the step's deadline answer (${r.logged.join(" | ")})`);
+      setLog(row({ status: 429 }));
+      r = await sweep({ ...ct502, error: "crt.sh returned HTTP 429" });
+      ok(!r.failed, `(pack log) crt.sh's 429 to the server during the call excuses its 429 answer (${r.lines.join(" | ")})`);
+      // (b) empty log, runner 200.
+      setLog();
+      r = await sweep(ct502);
+      ok(r.failed && r.logged.some((l) => /upstream failure not excused: server log: no failed upstream request recorded during the call/.test(l)), `(pack log) empty log, runner 200: FAILS, the reason named (${r.logged.join(" | ")})`);
+      // (c) another host failing in the window.
+      setLog(row({ host: "other.example", url: "https://other.example/x" }));
+      r = await sweep(ct502);
+      ok(r.failed, `(pack log) another host's failure in the window: FAILS (${r.lines[0]})`);
+      // (d) our own 500 with no upstream entry, and with crt.sh's row beside it.
+      setLog();
+      r = await sweep({ slug: "ct-stub", ok: false, statusCode: 500, error: "Internal error" });
+      ok(r.failed, `(pack log) our own 500, no upstream entry: FAILS (${r.lines[0]})`);
+      setLog(row());
+      r = await sweep({ slug: "ct-stub", ok: false, statusCode: 500, error: "Internal error" });
+      ok(r.failed, `(pack log) our own 500 FAILS though crt.sh failed in the window (${r.lines[0]})`);
+      r = await sweep({ slug: "ct-stub", ok: false, statusCode: 502, error: "crt.sh returned non-JSON - try again later" });
+      ok(r.failed, `(pack log) our parse 502 FAILS though crt.sh failed in the window (${r.lines[0]})`);
+      // (e) the row outside the step's window.
+      setLog(row({ t: 2000 }), row({ t: 100 }));
+      r = await sweep(ct502);
+      ok(r.failed, `(pack log) crt.sh's 502 outside the call's window: FAILS (${r.lines[0]})`);
+      // (f) a 4xx the upstream gave our request is a caller mistake, never upstream class.
+      for (const st of [400, 404, 403, 401]) {
+        setLog(row({ status: st }));
+        r = await sweep(ct502);
+        ok(r.failed, `(pack log) a recorded crt.sh ${st} does not excuse a 5xx answer (${r.lines[0]})`);
+      }
+      setLog(row({ status: 503 }));
+      r = await sweep({ slug: "ct-stub", ok: false, statusCode: 422, error: "crt.sh returned HTTP 400" });
+      ok(r.failed, `(pack log) a 4xx the tool relays FAILS though crt.sh failed in the window (${r.lines[0]})`);
+      setLog(row({ status: 502 }));
+      r = await sweep({ ...ct502, error: "crt.sh returned HTTP 429" });
+      ok(r.failed, `(pack log) a 429 answer needs a recorded 429, not a 5xx (${r.lines[0]})`);
+      // The row must be a keyless GET of the request the definition builds.
+      for (const o of [{ keyed: true, url: undefined }, { method: "POST" }, { url: "https://crt.sh/undefined?q=x" }]) {
+        setLog(row(o));
+        r = await sweep(ct502);
+        ok(r.failed, `(pack log) a keyed, non-GET or wrongly built recorded request excuses nothing (${JSON.stringify(o)})`);
+      }
+      // No window (the sweep named no log) reads nothing; a pack that does not declare the host excuses nothing.
+      setLog(row());
+      r = await sweep(ct502, null);
+      ok(r.failed && !r.logged.some((l) => /server log/.test(l)), "(pack log) without a window the log is not read and the runner's read stands");
+      r = await sweep(ct502, { ...win, pack: "bls-pack" });
+      ok(r.failed, `(pack log) a host the pack does not declare (it declares another) excuses nothing (${r.lines[0]})`);
+      // One answer's log excuse is not remembered for the next answer.
+      {
+        const g = createPackGrader({ read: byHost(crtAnswers), root: packRoot, log: () => {} });
+        const first = { summary: "1/2 steps succeeded", steps: [{ slug: "calc-tool", ok: true }, { ...ct502 }] };
+        await g.judge(first, ["calc-tool", "ct-stub"], win);
+        const second = { summary: "1/2 steps succeeded", steps: [{ slug: "calc-tool", ok: true }, { ...ct502 }] };
+        await g.judge(second, ["calc-tool", "ct-stub"], { ...win, t0: 5000, t1: 6000 });
+        const a = g.grade({ slug: "p1", status: 200, json: first, toolSlugs: [], notOurs: { test: () => false } });
+        const b = g.grade({ slug: "p2", status: 200, json: second, toolSlugs: [], notOurs: { test: () => false } });
+        ok(!a.failed && b.failed, `(pack log) the excuse holds for its own answer only: a later answer outside any recorded failure FAILS (${a.lines[0]} | ${b.lines[0]})`);
+      }
+      // A no-step answer's first step, read from the answer's fields.
+      {
+        const g = createPackGrader({ read: byHost(crtAnswers), root: packRoot, log: () => {} });
+        const json = { error: `No step in the "ct-pack" pack succeeded, so there is nothing to return. ct-stub: crt.sh returned HTTP 502; calc-tool: nothing to read`, pack: "ct-pack", failedSteps: [{ slug: "ct-stub", statusCode: 502, error: "crt.sh returned HTTP 502" }] };
+        await g.judge(json, ["ct-stub", "calc-tool"], win);
+        const gr = g.grade({ slug: "ct-pack", status: 502, json, toolSlugs: ["ct-stub", "calc-tool"], notOurs: { test: () => false } });
+        ok(!gr.failed && /the server log holds its source failing during the call/.test(gr.lines[0]), `(pack log) a no-step answer whose first step's failure the log holds is reported, the evidence named (${gr.lines[0]})`);
+      }
+      // The catalog sweep's reading of a pack's all-steps-failed answer (packOutageVerdict).
+      const fieldsAnswer = { error: `No step in the "ct-pack" pack succeeded, so there is nothing to return.`, pack: "ct-pack", failedSteps: [{ slug: "ct-stub", statusCode: 502, error: "crt.sh returned HTTP 502" }] };
+      const pov = (o) => packOutageVerdict({ pack: "ct-pack", status: 502, body: fieldsAnswer, read: byHost(crtAnswers), root: packRoot, logPath: flapLog, t0: 900, t1: 1100, ...o });
+      setLog(row());
+      let pv = await pov();
+      ok(pv?.verdict === "upstream" && /ct-stub: server log: crt\.sh answered the server HTTP 502/.test(pv.evidence), `(pack fields log) the runner reads 200, the server log holds crt.sh's 502: excused, evidence "server log" (${pv?.evidence || pv?.reason})`);
+      pv = await pov({ t0: undefined, t1: undefined });
+      ok(pv?.verdict === "fail", `(pack fields log) no window: the runner's read stands (${pv?.reason})`);
+      setLog();
+      pv = await pov();
+      ok(pv?.verdict === "fail" && /server log: no failed upstream request/.test(pv.reason), `(pack fields log) empty log: FAILS, both inputs named (${pv?.reason})`);
+      setLog(row({ t: 2000 }));
+      pv = await pov();
+      ok(pv?.verdict === "fail", "(pack fields log) a row outside the window: FAILS");
+      setLog(row({ status: 404 }));
+      pv = await pov();
+      ok(pv?.verdict === "fail", "(pack fields log) a recorded 4xx: FAILS");
+      setLog(row());
+      pv = await packOutageVerdict({ pack: "ct-pack", status: 502, body: { ...fieldsAnswer, failedSteps: [{ slug: "ct-stub", statusCode: 500, error: "Internal error" }] }, read: byHost(crtAnswers), root: packRoot, logPath: flapLog, t0: 900, t1: 1100 });
+      ok(pv?.verdict === "fail", `(pack fields log) our own 500 FAILS though crt.sh failed in the window (${pv?.reason})`);
+      // Wiring: the pack sweep's server writes its own log and the sweep reads each call's window.
+      const ymlText = readFileSync(join(ROOT, ".github/workflows/deploy.yml"), "utf8");
+      const packStep = ymlText.slice(ymlText.indexOf("- name: Skill packs answer their own published example"), ymlText.indexOf("node scripts/test-pack-examples.js"));
+      ok(/export UPSTREAM_FAILURE_LOG="\$RUNNER_TEMP\/pack-upstream-failures\.jsonl"/.test(packStep) && /PORT=3097 node --import \.\/scripts\/lib\/upstream-failure-log-preload\.js src\/server\.js/.test(packStep),
+        "(pack log) the pack sweep's server loads the failure-log preload and writes its own log");
+      const packSrc = readFileSync(join(ROOT, "scripts/test-pack-examples.js"), "utf8");
+      ok(/grader\.judge\(json, pack\.toolSlugs, FAILURE_LOG \? \{ pack: pack\.slug, t0, t1: Date\.now\(\), logPath: FAILURE_LOG \}/.test(packSrc), "(pack log) the pack sweep gives the grader each call's window and the log");
+      const nmSrc = readFileSync(join(ROOT, "scripts/test-non-metered-examples.js"), "utf8");
+      ok(nmSrc.includes("packOutageVerdict({ pack, status: r.status, body: r.body, read, t0: r.t0, t1: r.t1"), "(pack log) the catalog sweep gives the pack rule each call's window");
+    }
     const packSweep = readFileSync(join(ROOT, "scripts/test-pack-examples.js"), "utf8");
     ok(packSweep.includes("createPackGrader(") && packSweep.includes("grader.judge(") && packSweep.includes("grader.grade("), "(pack) the skill-pack sweep grades every pack through the shared grader");
   }
