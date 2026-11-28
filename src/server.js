@@ -501,6 +501,7 @@ import { mailboxKey } from "./mailbox-key.js";
 import { refuseCreditsKeyInUrl } from "./credits-key-url.js";
 import { createJsonDocument as createCreditsAccountStore } from "./json-document.js";
 import { creditsAccountPage, creditsVerifyPage, creditsNoticePage, creditsNoticeOffPage } from "./credits-account-page.js";
+import { mountCreditsSpend } from "./credits-spend.js";
 import { sendMonitorEmail, emailSendStatus, subscriptionPriceText } from "./email.js";
 import { probeDomain, normDomain } from "./tools/domain-audit-kit.js";
 import { latest13fFiling, resolveManager as edgarResolveManager } from "./tools/edgar-kit.js";
@@ -6035,6 +6036,11 @@ if (_credits) {
     if (!b) return res.status(401).json({ error: "Send your credits key as Authorization: Bearer a402_…", ...creditsTopupFields(BASE_URL) });
     res.json(b);
   });
+  // The key holder's spend view (src/credits-spend.js): /credits/spend and
+  // GET /api/credits/spend, read only, private to the key presented. Served
+  // whenever credits are configured, as the balance read is.
+  mountCreditsSpend(app, { credits: _credits, salesOn: creditsSalesEnabled, baseUrl: BASE_URL,
+    grantsForKey: (keyId) => (_mcpOAuth && _mcpOAuth.enabled() ? _mcpOAuth.grantsForKey(keyId) : []) });
   // Refund on request (src/credits.js requestRefund): the holder presents the
   // key and its whole unspent balance goes back to the card that bought it,
   // with no fee, and the key is disabled. Served only while credits are on

@@ -117,6 +117,8 @@ t node scripts/test-credits-purchase-checks.js
 t node scripts/test-credits-guards.js
 # Credits for people: top-ups within the cap, refunds across payments, email sign-in, history and CSV, a new key, receipts and the low-balance email; absent with sales off.
 t node scripts/test-credits-account.js
+# A key holder's spend view (/credits/spend, GET /api/credits/spend): only the key presented, 401 with no data without one, private and no-store varying on Authorization, values equal to the ledger's (balance, today, limits, reset, activity, connected apps), no credits offer while sales are off (offline, one FREE_MODE boot)
+t node scripts/test-credits-spend.js
 # The credits figures (sign-in link life, session life, low-balance threshold) are read by every sentence that states them: changing one changes the copy (offline)
 t node scripts/test-credits-figures.js
 # CAN-SPAM: every outbound email carries the physical postal address

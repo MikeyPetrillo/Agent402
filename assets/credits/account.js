@@ -72,6 +72,17 @@
     fetch(API + "/history.json?key=" + encodeURIComponent(keyId), { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (hist) {
       if (!hist) return;
       wrap.textContent = "";
+      // Today against the balance's own limits, and when they reset (hist.today, src/credits.js todayOf).
+      var t = hist.today;
+      if (t) wrap.appendChild(h("div", { class: "acct-section" }, [
+        h("h3", { text: "Today" }),
+        h("div", { class: "acct-meta" }, [
+          h("span", { text: "Spent today " + usdFine(t.spentUsd) }),
+          t.heldUsd > 0 ? h("span", { text: "Held " + usdFine(t.heldUsd) }) : null,
+          t.dailyLimitUsd != null ? h("span", { text: "Left today " + usdFine(t.leftTodayUsd) + " of " + usd(t.dailyLimitUsd) }) : null,
+          h("span", { text: "Resets 00:00 UTC" }),
+        ]),
+      ]));
       var byTool = hist.byTool || [];
       wrap.appendChild(h("div", { class: "acct-section" }, [
         h("h3", { text: "Spent by tool" }),
