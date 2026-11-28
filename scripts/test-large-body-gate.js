@@ -125,6 +125,59 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     held.res.emit("finish");
     ok(g.inFlightBytes() === 0 && run(g, asMethod("GET", {})).nexted && g.inFlightBytes() === 0, "a GET with no body passes and reserves nothing");
   }
+  {
+    // A route with its own unpaid pool (the connector's messages) never spends
+    // the other routes' unpaid share, and reserves its multiple of the size.
+    const g = createLargeBodyGate({
+      routes: [["/img", 10_000_000], ["/mcp", 10_000_000, { unpaidPool: "mcp", reserveFactor: 4 }]],
+      isPaid: (req) => req.headers["x-paid"] === "1", bodyQuoted: () => true, clientKey: (req) => req.headers.ip,
+      maxInflightBytes: 200_000_000, maxUnpaidBytes: 20_000_000, unpaidPools: { mcp: 90_000_000 },
+    });
+    const m1 = run(g, fakeReq({ "content-length": "10000000", ip: "3.0.0.1" }, "/mcp"));
+    const m2 = run(g, fakeReq({ "content-length": "10000000", ip: "3.0.0.2" }, "/mcp"));
+    ok(m1.nexted && m2.nexted && g.unpaidBytes("mcp") === 80_000_000 && g.inFlightBytes() === 80_000_000, "a connector message reserves four times its size, in its own pool");
+    const m3 = run(g, fakeReq({ "content-length": "10000000", ip: "3.0.0.3" }, "/mcp"));
+    ok(!m3.nexted && m3.res.statusCode === 503, "the connector's pool is bounded on its own");
+    const i1 = run(g, fakeReq({ "content-length": "10000000", ip: "3.0.0.4" }, "/img"));
+    const i2 = run(g, fakeReq({ "content-length": "10000000", ip: "3.0.0.5" }, "/img"));
+    ok(i1.nexted && i2.nexted && g.unpaidBytes("default") === 20_000_000 && g.unpaidBytes("mcp") === 80_000_000, "the image routes' unpaid share is untouched while the connector's pool is full");
+    m1.res.emit("finish");
+    ok(g.unpaidBytes("mcp") === 40_000_000 && g.inFlightBytes() === 60_000_000, "releasing a connector message frees its whole reservation");
+  }
+  {
+    // The read floor: an unpaid body read slower than the floor after the
+    // grace gives its place up (408, Retry-After, connection closed); a body
+    // read at a normal rate and a paid body are left alone.
+    let t = 1_000_000;
+    const reqWith = (headers, path = "/mcp") => { const q = fakeReq(headers, path); q.read = 0; q.complete = false; q.socket = { destroyed: false, destroy() { this.destroyed = true; } }; return q; };
+    const g = createLargeBodyGate({
+      routes: [["/mcp", 10_000_000, { unpaidPool: "mcp" }]], isPaid: (req) => req.headers["x-paid"] === "1", bodyQuoted: () => true,
+      clientKey: (req) => req.headers.ip, maxInflightBytes: 100_000_000, unpaidPools: { mcp: 20_000_000 },
+      now: () => t, bytesReadOf: (req) => req.read, readGraceMs: 5000, minReadBytesPerSec: 64 * 1024,
+    });
+    const slow1 = run(g, reqWith({ "content-length": "10000000", ip: "4.0.0.1" }));
+    const slow2 = run(g, reqWith({ "content-length": "10000000", ip: "4.0.0.2" }));
+    const paid = run(g, reqWith({ "content-length": "10000000", ip: "4.0.0.3", "x-paid": "1" }));
+    ok(slow1.nexted && slow2.nexted && paid.nexted && g.watchedCount() === 2, "unpaid reservations are held to the read floor, a paid one is not");
+    const early = run(g, reqWith({ "content-length": "10000000", ip: "4.0.0.4" }));
+    ok(!early.nexted && early.res.statusCode === 503, "inside the grace a full pool still answers busy");
+    t += 8000; slow1.req.read = 100; slow2.req.read = 100;
+    const third = run(g, reqWith({ "content-length": "10000000", ip: "4.0.0.5" }));
+    ok(third.nexted && slow1.res.statusCode === 408 && slow2.res.statusCode === 408 && slow1.res.headers["retry-after"] === "1" && slow1.res.body?.retryable === true && slow1.res.headers.connection === "close", "past the grace, two trickling senders are cut 408 (retryable) before a newcomer is refused, and the newcomer gets in");
+    slow1.res.emit("finish");
+    ok(slow1.req.socket.destroyed && g.clientBytes("4.0.0.1") === 0 && g.unpaidBytes("mcp") === 10_000_000, "a cut sender's connection is closed and its place freed");
+    t += 2000; third.req.read = 2000 * 64; // a steady sender at the floor's rate over its first seconds
+    const fast = run(g, reqWith({ "content-length": "5000000", ip: "4.0.0.6" }));
+    fast.req.read = 0;
+    t += 6000; third.req.read = 10_000_000; third.req.complete = true; fast.req.read = 64 * 1024 * 2;
+    g.checkReadFloor();
+    ok(third.res.statusCode === 200 && fast.res.statusCode === 200 && g.watchedCount() === 1, "a body read in full, or at the floor's rate, is never cut; a complete one leaves the watch");
+    t += 60_000; fast.req.read = 64 * 1024 * 70;
+    g.checkReadFloor();
+    ok(fast.res.statusCode === 200 && paid.res.statusCode === 200, "a sender keeping up with the floor stays (it meets the server's request timeout, as before); a paid body is never cut by the floor");
+    t += 20_000; g.checkReadFloor();
+    ok(fast.res.statusCode === 408, "a sender that falls under the floor later is cut then");
+  }
   const free = createLargeBodyGate({ routes: [["/big", 10_000_000]], isPaid: () => false, freeMode: true });
   r = run(free, fakeReq({ "content-length": big }));
   ok(r.nexted && !r.req.__bodyUnread, "FREE_MODE reads every body");
@@ -276,6 +329,34 @@ try {
   for (const path of ["/api/xlsx-create", "/api/docx-create", "/api/pptx-create"]) {
     const code = await stalled(path);
     ok(code === 402, `${path}: an unpaid 1.5 MB body that stalls after 100 KB is answered 402 from its headers, unread (got ${code})`);
+  }
+
+  // 6d. The connector's large messages: two senders that trickle a declared
+  // 240 KB message hold the connector's unpaid pool (2 MB on this boot, four
+  // times each body reserved), and past the read floor's grace they are cut
+  // with a retryable 408, so a third, normal message gets in instead of a 503.
+  {
+    const u = new URL(B + "/mcp");
+    const SIZE = 240 * 1024;
+    const msg = (n) => { const head = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _pad: "" } }); return head.replace('"_pad":""', `"_pad":"${"a".repeat(n - head.length)}"`); };
+    const full = msg(SIZE);
+    const trickle = () => {
+      const rq = httpRequest({ host: u.hostname, port: u.port, path: u.pathname, method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "content-length": String(SIZE) } });
+      const done = new Promise((resolve) => { rq.on("response", (rs) => { let t = ""; rs.on("data", (c) => (t += c)); rs.on("end", () => resolve({ status: rs.statusCode, text: t, retryAfter: rs.headers["retry-after"] })); rs.on("error", () => resolve({ status: rs.statusCode, text: t })); }); rq.on("error", () => resolve({ status: 0, text: "" })); });
+      rq.write(full.slice(0, 40));
+      return { rq, done };
+    };
+    const send = () => fetch(B + "/mcp", { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: full }).then(async (r) => ({ status: r.status, text: await r.text() }));
+    const s1 = trickle(), s2 = trickle();
+    await sleep(500);
+    const before = await send();
+    ok(before.status === 503, `inside the grace, two trickling senders hold the connector's pool (a newcomer gets ${before.status})`);
+    await sleep(6000);
+    const after = await send();
+    const [c1, c2] = await Promise.all([s1.done, s2.done].map((p) => Promise.race([p, sleep(5000).then(() => ({ status: -1, text: "" }))])));
+    ok(after.status === 200, `past the grace, a normal connector message gets in (got ${after.status} ${after.text.slice(0, 80)})`);
+    ok(c1.status === 408 && c2.status === 408 && /body-read-too-slow/.test(c1.text) && c1.retryAfter === "1", `the trickling senders are cut 408, retryable (got ${c1.status}/${c2.status})`);
+    s1.rq.destroy(); s2.rq.destroy();
   }
 
   // 7. The operator route checks the token before reading its body.
