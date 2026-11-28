@@ -155,6 +155,8 @@ t node scripts/test-own-relayer.js
 t node scripts/test-cashcat-accept.js
 # CASHCAT on a paid boot (stub chain): the accept last, surfaces name it only while on, a Permit2 payload signed by a random key with the installed client settles through our relayer with the exact proxy calldata, the sale books USD with token columns, a lost receipt is booked for the late read
 t node scripts/test-cashcat-paid.js
+# The paid canary's CASHCAT leg (stub service and chain, random key): skips when not offered or the burner is short, one bounded approve to Permit2 only when the allowance is short, a Permit2 payment under the right domain and amount, refused above the cap, failures graded like the USDG leg
+t node scripts/test-canary-cashcat.js
 # Our own Ink settler (INK_RELAYER_KEY): listed facilitators first, ours last and only after a refusal that moved nothing; minimum, payer screen, compliance finality, gas row, own key
 t node scripts/test-ink-relayer.js
 t node scripts/test-settle-compliance.js
