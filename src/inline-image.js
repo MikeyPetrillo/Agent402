@@ -38,10 +38,24 @@ const MIME_FORMAT = {
 // What a data: header may hold: a type, optional parameters, then ;base64.
 const DATA_HEADER = /^data:([a-z0-9.+-]+\/[a-z0-9.+-]+)((?:;[a-z0-9._+-]+=[a-z0-9._+-]+)*);base64$/i;
 const HEADER_MAX = 256;
-const BASE64_BODY = /^[A-Za-z0-9+/]*={0,2}$/;
-const BASE64URL_BODY = /^[A-Za-z0-9_-]*={0,2}$/;
+// The alphabets with whitespace admitted where a line break may fall (the
+// native decoder skips it), so a MIME-wrapped text is never copied to strip it.
+const BASE64_BODY = /^[A-Za-z0-9+/\s]*(?:=\s*){0,2}$/;
+const BASE64URL_BODY = /^[A-Za-z0-9_\s-]*(?:=\s*){0,2}$/;
 const WS = /\s/;
 const WS_ALL = /\s+/g;
+// Line breaks are a small share of a wrapped text (76 columns with CRLF is
+// under 3%); a text with more whitespace than this share is refused before
+// it is read further, so counting it stays a bounded number of native searches.
+export const INLINE_WHITESPACE_MAX_SHARE = 1 / 20;
+const WS_ALLOWANCE_MIN = 64;
+/** Whitespace characters in `text`, counted up to `max` (returns more once past it). */
+function whitespaceWithin(text, max) {
+  const re = new RegExp(WS_ALL.source, "g");
+  let n = 0, m;
+  while ((m = re.exec(text))) { n += m[0].length; if (n > max) return n; }
+  return n;
+}
 
 function refuse(message, statusCode, hint) {
   return Object.assign(new Error(message), { statusCode, ...(hint ? { hint } : {}) });
@@ -144,13 +158,21 @@ export function readInlineImage(value, { field = "image", tool = "this tool", fo
     declared = m[1].toLowerCase();
     text = text.slice(comma + 1);
   }
-  if (WS.test(text)) text = text.replace(WS_ALL, "");
+  // Whitespace is counted, never stripped: the decoder skips it.
+  let ws = 0;
+  if (WS.test(text)) {
+    const allowed = Math.max(WS_ALLOWANCE_MIN, Math.floor(text.length * INLINE_WHITESPACE_MAX_SHARE));
+    ws = whitespaceWithin(text, allowed);
+    if (ws > allowed) throw refuse(`"${field}" is not valid base64 (it holds more whitespace than line breaks would)`, 400, "base64-invalid");
+  }
   const urlSafe = !BASE64_BODY.test(text);
   if (urlSafe && !BASE64URL_BODY.test(text)) throw refuse(`"${field}" is not valid base64`, 400, "base64-invalid");
-  if (text.length % 4 === 1) throw refuse(`"${field}" is not valid base64 (its length cannot end a base64 text)`, 400, "base64-invalid");
-  // 3. The decoded size, from the length alone.
-  const padding = text.endsWith("==") ? 2 : text.endsWith("=") ? 1 : 0;
-  const bytes = decodedBytesOf(text.length, padding);
+  const chars = text.length - ws;
+  if (chars % 4 === 1) throw refuse(`"${field}" is not valid base64 (its length cannot end a base64 text)`, 400, "base64-invalid");
+  // 3. The decoded size, from the length of the base64 characters alone.
+  const tail = ws ? text.slice(-16).replace(WS_ALL, "") : text;
+  const padding = tail.endsWith("==") ? 2 : tail.endsWith("=") ? 1 : 0;
+  const bytes = decodedBytesOf(chars, padding);
   if (bytes > maxBytes) throw refuse(`"${field}" decodes to ${bytes.toLocaleString("en-US")} bytes; ${tool} takes at most ${mb(maxBytes)} of image data`, 413, "image-too-large");
   if (bytes < 8) throw refuse(`"${field}" is too small to be an image`, 400);
   // A data: type that is no image is refused before the decode.
