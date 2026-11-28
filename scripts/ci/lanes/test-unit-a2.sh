@@ -303,7 +303,7 @@ t node scripts/test-programmatic-gate-wait.js
 # Seller registration conversion/churn table (first_seen immutable, last_settled_seen sticky — offline)
 t node scripts/test-seller-registrations.js
 
-# @step 6: Offline suites (44 scripts, one process each)
+# @step 6: Offline suites (45 scripts, one process each)
 # Composite-spend guard (research/dossier upstream-drain protection)
 t node scripts/test-composite-guard.js
 t node scripts/test-run-time-note.js
@@ -376,6 +376,8 @@ t node scripts/test-signing-halt.js
 t node scripts/test-buyer-rejection-diagnostics.js
 # A paid request with no answer keeps its hold and ends the request
 t node scripts/test-router-paid-outcomes.js
+# The upstream buyer attaches one x402 payment-identifier id per purchase, resends a lost answer under it, and refuses a requirement it cannot fill before signing
+t node scripts/test-payment-identifier-buyer.js
 # Seller-written and caller-chosen bodies are read as capped streams: reading stops at the cap instead of buffering the whole body first (offline, pull-counted streams)
 t node scripts/test-capped-body-reads.js
 # Hidden page content (comments, display:none, white-on-white, zero-width text) is reported by every HTML-to-text tool and quoted when it reads as an instruction to an AI; the

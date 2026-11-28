@@ -126,7 +126,7 @@ function hostOf(u) {
  * Best-effort by construction: bookkeeping must never throw into a payment path
  * that has already committed money.
  */
-export function recordOutbound({ chain, payTo, amountAtomic, asset, usd, slug, origin, result, tx } = {}) {
+export function recordOutbound({ chain, payTo, amountAtomic, asset, usd, slug, origin, result, tx, paymentId } = {}) {
   if (DISABLED) return;
   // The new-destination watch (src/outbound-destinations.js) learns every
   // recipient money actually went to: delivered or not, the wallet paid. A
@@ -147,6 +147,10 @@ export function recordOutbound({ chain, payTo, amountAtomic, asset, usd, slug, o
       origin: hostOf(origin) || origin || null,
       result: result || "unknown",
       tx: tx || null,
+      // The x402 payment-identifier id this purchase was sent with, present
+      // only for a seller that declared the extension: the key a resend of
+      // the same payment is answered under.
+      ...(typeof paymentId === "string" && paymentId ? { paymentId: paymentId.slice(0, 128) } : {}),
       ref: randomBytes(9).toString("hex"),
     }) + "\n";
     if (journal) {
