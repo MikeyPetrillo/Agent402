@@ -195,6 +195,8 @@ t node scripts/test-seller-load.js
 t node scripts/test-crawl-revisit.js
 # A scheduled read of unchanged documents parses and derives nothing, keeps its rows and labels, and writes no stored row (offline)
 t node scripts/test-crawl-unchanged-reuse.js
+# The document and price cadences stated to sellers keep their defaults: 30-minute cycle, back-off to 12 h, slow origins 6 h, prices weekly (offline)
+t node scripts/test-seller-cadence-defaults.js
 # A registration never spends a domain's day, a turn we skipped moves the listing hold, a held probe notes nothing, the slow cycle is by the clock (offline)
 t node scripts/test-crawl-own-limits.js
 # Live price reads keep their weekly clock across crawls; a route above every router tier is read weekly at most; the paywall probe asks the cheapest route (offline)

@@ -659,6 +659,12 @@ if (ONLY_PART !== "2") {
 
 // --- the gate, mounted on a small app --------------------------------------------
 const runs = { echo: 0, slow: 0, boom: 0, busy: 0 };
+// The run deadline of the mounts that test a buyer who leaves. The suite's
+// 1000 ms deadline leaves a 500 ms handler ceiling (budget - 500): a loaded
+// host that holds this process off the CPU that long turns a hang-up into a
+// ceiling cut (504, neither settled nor forgiven), which is another case's
+// outcome. The hang-up cases are about the close, so their ceiling is far off.
+const LEAVE_ENV = { REFERRAL_DEADLINE_MS: "8000" };
 // A stub that answers a source's figures beside what it computes, and
 // declares the resale trim that drops them (src/resale-terms.js markRefAnswer):
 // the generic mechanism, held here now that no market-data tool needs it.
@@ -2494,27 +2500,29 @@ try {
   // --- a buyer who leaves ---------------------------------------------------------
   hangupMod._resetHangupForgiveness();
   const directBudgetBefore = JSON.stringify(hangupMod.hangupForgivenessStatus());
-  const forgivenBefore = { usd: app1.gate.stats().forgivenUsd, records: app1.book.forgiven().length };
-  {
+  const appL = await mount(LEAVE_ENV);
+  const RL = (slug) => `${appL.url}/ref/${slug}`;
+  const forgivenBefore = { usd: appL.gate.stats().forgivenUsd, records: appL.book.forgiven().length };
+  try {
     // With a forgiveness ticket: not settled, the authorization held.
     const acct = newAccount();
     const p = await signPayment(accept, { account: acct });
-    const outcome = await rawPost(R("busy"), { text: "gone" }, { "payment-signature": p.header, "x-test-ip": "5.5.5.5" }, whenBusyRuns());
-    await until(() => app1.gate.stats().inflight === 0 && logLines.some((l) => /client gone before settlement \(busy/.test(l)));
+    const outcome = await rawPost(RL("busy"), { text: "gone" }, { "payment-signature": p.header, "x-test-ip": "5.5.5.5" }, whenBusyRuns());
+    await until(() => appL.gate.stats().inflight === 0 && logLines.some((l) => /client gone before settlement \(busy/.test(l)));
     ok(outcome === "aborted" && settles() === 0 && sales.length === 0 && logLines.some((l) => /client gone before settlement \(busy/.test(l)), `a connection closed before settlement starts, inside the forgiveness budget, is not settled (${settles()} settle, ${sales.length} sale)`);
-    const again = await send(R("echo"), { body: { text: "back" }, headers: { "payment-signature": p.header, "x-test-ip": "5.5.5.5" } });
+    const again = await send(RL("echo"), { body: { text: "back" }, headers: { "payment-signature": p.header, "x-test-ip": "5.5.5.5" } });
     ok(again.status === 409, `its claim is HELD: the same authorization buys nothing more (${again.status})`);
-    ok(Math.abs(app1.gate.stats().forgivenUsd - forgivenBefore.usd - 0.03) < 1e-9 && JSON.stringify(hangupMod.hangupForgivenessStatus()) === directBudgetBefore && app1.book.forgiven().length === forgivenBefore.records + 1, `the forgiven run is spent from this route's own budget and recorded in the book; the direct routes' forgiveness budget is untouched (${app1.gate.stats().forgivenUsd} forgiven here)`);
+    ok(Math.abs(appL.gate.stats().forgivenUsd - forgivenBefore.usd - 0.03) < 1e-9 && JSON.stringify(hangupMod.hangupForgivenessStatus()) === directBudgetBefore && appL.book.forgiven().length === forgivenBefore.records + 1, `the forgiven run is spent from this route's own budget and recorded in the book; the direct routes' forgiveness budget is untouched (${appL.gate.stats().forgivenUsd} forgiven here)`);
     // The budget is spent: the next hang-up by this payer is settled, and its answer kept.
     const q = await signPayment(accept, { account: acct });
     const key = gateMod.referralReplayKey(q.authorization);
     const ran = runs.busy;
-    const second = await rawPost(R("busy"), { text: "gone again" }, { "payment-signature": q.header, "x-test-ip": "5.5.5.5" }, whenBusyRuns());
-    await until(() => app1.gate.stats().inflight === 0 && app1.book.get(key)?.state === "charged-undelivered" && logLines.some((l) => /CHARGED-BUT-NOT-SERVED: the buyer's connection closed before the answer could be sent \(busy/.test(l)));
-    ok(second === "aborted" && settles() === 1 && sales.length === 1 && runs.busy === ran + 1 && app1.book.get(key)?.state === "charged-undelivered" && logLines.some((l) => /CHARGED-BUT-NOT-SERVED: the buyer's connection closed before the answer could be sent \(busy/.test(l)), `past the forgiveness budget a hang-up is settled as for any run: one sale, the case in the book, logged CHARGED-BUT-NOT-SERVED (${settles()} settle, ${sales.length} sale, book ${app1.book.get(key)?.state})`);
-    const fetched = await send(R("busy"), { body: { text: "gone again" }, headers: { "payment-signature": q.header, "x-test-ip": "5.5.5.5" } });
-    ok(fetched.status === 200 && fetched.json?.echo === "gone again" && /^0x[0-9a-f]{64}$/.test(fetched.json.transaction || "") && runs.busy === ran + 1 && sales.length === 1 && settles() === 1 && app1.book.get(key) === null, `the buyer's re-send of that payment returns the kept answer: no second run, settle or sale, and the book entry is closed (${fetched.status})`);
-  }
+    const second = await rawPost(RL("busy"), { text: "gone again" }, { "payment-signature": q.header, "x-test-ip": "5.5.5.5" }, whenBusyRuns());
+    await until(() => appL.gate.stats().inflight === 0 && appL.book.get(key)?.state === "charged-undelivered" && logLines.some((l) => /CHARGED-BUT-NOT-SERVED: the buyer's connection closed before the answer could be sent \(busy/.test(l)));
+    ok(second === "aborted" && settles() === 1 && sales.length === 1 && runs.busy === ran + 1 && appL.book.get(key)?.state === "charged-undelivered" && logLines.some((l) => /CHARGED-BUT-NOT-SERVED: the buyer's connection closed before the answer could be sent \(busy/.test(l)), `past the forgiveness budget a hang-up is settled as for any run: one sale, the case in the book, logged CHARGED-BUT-NOT-SERVED (${settles()} settle, ${sales.length} sale, book ${appL.book.get(key)?.state})`);
+    const fetched = await send(RL("busy"), { body: { text: "gone again" }, headers: { "payment-signature": q.header, "x-test-ip": "5.5.5.5" } });
+    ok(fetched.status === 200 && fetched.json?.echo === "gone again" && /^0x[0-9a-f]{64}$/.test(fetched.json.transaction || "") && runs.busy === ran + 1 && sales.length === 1 && settles() === 1 && appL.book.get(key) === null, `the buyer's re-send of that payment returns the kept answer: no second run, settle or sale, and the book entry is closed (${fetched.status})`);
+  } finally { await appL.close(); }
   fac.reset(); sales.length = 0;
   {
     fac.mode.settleDelayMs = 400;
@@ -2533,7 +2541,7 @@ try {
 
   {
     // Ten hang-ups in a row by one payer on one address: the per-payer and per-address budget binds after the first.
-    const app8 = await mount();
+    const app8 = await mount(LEAVE_ENV);
     try {
       const acct = newAccount();
       const before = settles();
@@ -2740,13 +2748,13 @@ try {
   {
     // The forgiveness budget is this route's own and outlives a restart: a new gate on the same book has it spent.
     const acct = newAccount();
-    const first = await mount();
+    const first = await mount(LEAVE_ENV);
     const p1 = await signPayment(accept, { account: acct });
     await rawPost(`${first.url}/ref/busy`, { text: "gone" }, { "payment-signature": p1.header, "x-test-ip": "6.6.6.6" }, whenBusyRuns());
     await until(() => first.gate.stats().inflight === 0 && first.gate.stats().forgivenUsd > 0);
     const spent = first.gate.stats().forgivenUsd;
     await first.close();
-    const second = await mount({}, { book: first.book });
+    const second = await mount(LEAVE_ENV, { book: first.book });
     try {
       await wait(50);
       const p2 = await signPayment(accept, { account: acct });
