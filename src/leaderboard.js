@@ -38,7 +38,7 @@ import { createLogWindowCache, createLogCacheStore, logCacheEnabled, decodeTrans
 
 import { createBlockClock, rpcHeaderReader } from "./block-clock.js";
 import { LEADERBOARD_REFRESH_MS } from "./refresh-cadence.js";
-import { scheduleBoardRefresh, SLOT_PEER_FRESH_MS } from "./board-refresh-slots.js";
+import { scheduleBoardRefresh, SLOT_PEER_FRESH_MS, windDownUnlessAborted } from "./board-refresh-slots.js";
 import { registerMemoryStore } from "./memory-stores.js";
 // The board's window is a span of TIME (24h by default, 7d in production),
 // and the scan finds the block where it starts by BLOCK TIMESTAMP
@@ -1781,8 +1781,9 @@ const refreshOnceLeased = leased("leaderboard-refresh", { ttlMs: 30 * 60_000, fa
 async function refreshOnce(opts) {
   // A scan whose signal fired is winding down, not current: wait for it to
   // stop, then rebuild afresh (the lease would read busy, and the cut-short
-  // scan would stand in for this run).
-  while (warmingRun?.cut) await warmingRun.done;
+  // scan would stand in for this run). This run's own signal ends the wait:
+  // a cut scan that never settles is not waited on past this run's bound.
+  while (warmingRun?.cut) if (!(await windDownUnlessAborted(warmingRun.done, opts.signal))) return { aborted: true };
   const base = !opts.chain || opts.chain === "base";
   const peerFreshMs = base ? (Number.isFinite(opts.peerFreshMs) ? opts.peerFreshMs : (cached.refreshIntervalMs || REFRESH_INTERVAL_MS) / 2) : 0;
   if (await adoptFreshPeerLeaderboardSnapshot({ peerFreshMs }).catch(() => false)) return { adopted: true };
@@ -2097,6 +2098,7 @@ export function _resetLeaderboardCacheForTests() {
 // Test seams: a scan's save, and one refresh tick through the lease.
 export const __persistLeaderboardSnapshotForTest = (snap) => persistLeaderboardSnapshot(snap);
 export const __refreshTickForTest = (opts = {}) => refreshOnce(opts);
+export const __warmingRunForTest = () => warmingRun;
 
 // Operator heap read (/__operator/heap.json `stores`).
 registerMemoryStore("leaderboard.snapshot", () => cached, { note: "seller leaderboard snapshot" });

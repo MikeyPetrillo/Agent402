@@ -48,7 +48,7 @@ import { trackStoreReady, leased, leaseStillHeld } from "./state-db.js";
 const { docs, docFor } = createDocumentCache();
 import { scanCoverage } from "./partial-answer.js";
 import { registerMemoryStore } from "./memory-stores.js";
-import { scheduleBoardRefresh, SLOT_PEER_FRESH_MS, BOARD_REFRESH_MS } from "./board-refresh-slots.js";
+import { scheduleBoardRefresh, SLOT_PEER_FRESH_MS, BOARD_REFRESH_MS, windDownUnlessAborted } from "./board-refresh-slots.js";
 
 export const SOLANA_LB_CACHE_FILE = process.env.SOLANA_LB_CACHE_FILE || "/data/solana-leaderboard.json";
 // Twice a day at the board's fixed slots (src/board-refresh-slots.js): the
@@ -478,7 +478,8 @@ export async function refreshSolanaLeaderboard(opts = {}) {
   // A scan whose signal fired is winding down, not current: wait for it to
   // stop, then rebuild afresh from the cursors it kept. Without the wait the
   // lease reads busy and the cut-short scan stood in for this run.
-  while (inFlight && inFlightRun?.cut) await inFlight.catch(() => {});
+  // This run's own signal ends the wait (a cut run that never settles).
+  while (inFlight && inFlightRun?.cut) if (!(await windDownUnlessAborted(inFlight, opts.signal))) return { aborted: true };
   if (!inFlight && await adoptFreshStoredSolanaLeaderboard({ prime: opts.prime, peerFreshMs }).catch(() => false)) return { adopted: true };
   const r = await refreshSolanaLeaderboardLeased({ ...opts, peerFreshMs });
   if (r && r.skipped) await adoptPeerSolanaLeaderboard({ prime: opts.prime }).catch(() => {});
