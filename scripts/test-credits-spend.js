@@ -64,8 +64,20 @@ const g1 = await cr.authorizeGrant(A.keyId, 0.3, GRANT);
 cr.settle(g1.hash, g1.heldMicro, "web-search", null, g1.holdId);
 const g2 = await cr.authorizeGrant(A.keyId, 0.2, GRANT);
 ok(g1.ok && g2.ok, "two calls are held under a connected app's cap on key A");
+// The grants document as src/mcp-oauth.js keeps it: A's live grant, a revoked
+// one on A, and B's own grant under another email. The real grantsForKey reads it.
+const { createMcpOAuth } = await import("../src/mcp-oauth.js");
+const { createMemoryLimits } = await import("../src/shared-limits.js");
+const memStore = (body) => { const s = { body }; s.read = async () => ({ ok: true, body: structuredClone(s.body) }); s.update = async (fn) => { const r = fn(structuredClone(s.body)); if (r && typeof r === "object") s.body = r; return { ok: true }; }; return s; };
+const grantDoc = { codes: {}, tokens: {}, grants: {
+  [GRANT.id]: { keyId: A.keyId, email: "alice@example.com", clientName: "Phone app", capUsd: GRANT.capUsd, createdAt: "2026-11-18T10:00:00.000Z", lastNetwork: "203.0" },
+  g_alice_old: { keyId: A.keyId, email: "alice@example.com", clientName: "Old app", capUsd: 1, createdAt: "2026-11-17T10:00:00.000Z", revokedAt: "2026-11-18T09:00:00.000Z" },
+  g_bob_1: { keyId: Bk.keyId, email: "bob@example.com", clientName: "Bob tablet", capUsd: 9, createdAt: "2026-11-18T11:00:00.000Z" },
+} };
+const oa = createMcpOAuth({ credits: cr, store: memStore(grantDoc), clientStore: memStore({ clients: {} }), requestStore: memStore({ reqs: {} }), secret: "s".repeat(32), baseUrl: "https://agent402.tools", limits: createMemoryLimits(), now: () => clock, sendEmail: async () => true, log: () => {} });
 const grantsSeen = [];
-const grantsForKey = async (keyId) => { grantsSeen.push(keyId); return keyId === A.keyId ? [{ id: GRANT.id, app: "Phone app", capUsd: GRANT.capUsd, createdAt: "2026-11-18T10:00:00.000Z", lastUsedAt: null }] : []; };
+const grantsForKey = async (keyId) => { grantsSeen.push(keyId); return oa.grantsForKey(keyId); };
+ok((await oa.grantsForKey(A.keyId)).map((g) => g.id).join() === GRANT.id && (await oa.grantsForKey("0".repeat(12))).length === 0 && (await oa.grantsForKey("not-an-id")).length === 0, "grantsForKey names only the key id's live grants");
 
 // ---- the routes on a bare app ------------------------------------------------
 let salesOn = false;
@@ -109,10 +121,10 @@ ok(va.apps[0].spentTodayUsd === await cr.grantSpentToday(A.keyId, GRANT.id) && v
 ok(va.apps[0].resetsAt === "2026-11-19T00:00:00.000Z" && !("id" in va.apps[0]) && !/g_alice_1/.test(ra.text), "key A: the app's cap resets at 00:00 UTC; no grant id is answered");
 ok(!("manage" in va), "sales off: the answer points at no balance page");
 // (4) isolation: A never sees B or C (C is on A's own email)
-ok(!/bob-only-tool|carol-tool/.test(ra.text) && !ra.text.includes(Bk.keyId) && !ra.text.includes(C.keyId) && !/alice@|bob@/.test(ra.text), "key A's answer holds nothing of key B, nor of key C on the same email, nor an email");
+ok(!/bob-only-tool|carol-tool|Bob tablet|Old app|203\.0/.test(ra.text) && !ra.text.includes(Bk.keyId) && !ra.text.includes(C.keyId) && !/alice@|bob@/.test(ra.text), "key A's answer holds nothing of key B, nor of key C on the same email, nor an email");
 const rb = await get(SPEND_API, Bk.key);
 ok(rb.status === 200 && rb.json.keyId === Bk.keyId && rb.json.rows.every((r) => r.tool === null || r.tool === "bob-only-tool"), "key B reads only key B");
-ok(!/whois|dns-lookup|web-search|carol-tool/.test(rb.text) && !rb.text.includes(A.keyId) && rb.json.apps.length === 0, "key B's answer holds nothing of key A (no tool, key id or app)");
+ok(!/whois|dns-lookup|web-search|carol-tool/.test(rb.text) && !rb.text.includes(A.keyId) && rb.json.apps.length === 1 && rb.json.apps[0].app === "Bob tablet" && !/Phone app|Old app/.test(rb.text), "key B's answer holds nothing of key A (no tool, key id or app); its own app only");
 ok(rb.json.today.dailyLimitUsd === null && rb.json.today.leftTodayUsd === null && rb.json.today.spentUsd === 3, "key B: no limit set reads null, its own spend only");
 ok(grantsSeen.every((k) => k === A.keyId || k === Bk.keyId), "the grant lookup is asked only for the key id presented");
 // (5) the newest entries only, and a note that there are more
