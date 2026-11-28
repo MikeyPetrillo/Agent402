@@ -31,7 +31,7 @@
 // refund token and proves the paid transfer in that token, never reads a
 // CASHCAT sale as a USDG one (a CASHCAT debt is held unverified for a person).
 
-import { CASHCAT, usdMicrosOf, cashcatUnitsFor } from "./cashcat-quote.js";
+import { CASHCAT, usdMicrosOf, cashcatUnitsFor, cashcatCodeMatches, CASHCAT_TOKEN_CODE_HASH } from "./cashcat-quote.js";
 import { decodePaymentHeader, PAYMENT_HEADER_NAMES } from "./payment-header.js";
 
 export const ROBINHOOD_CAIP2 = "eip155:4663";
@@ -65,9 +65,9 @@ const UNPAYABLE = ((1n << 256n) - 1n).toString();
  * `codeOf(address) -> hex` and `call(to, data) -> hex` read 4663. Answers
  * { on, why }; every refusal is logged with its reason, never a crash.
  */
-export async function cashcatBootGate({ env = process.env, robinhoodOffered, relayerReady, codeOf, call, log = console.warn } = {}) {
-  if (!cashcatAcceptRequested(env)) return { on: false, why: "switch off" };
-  const refuse = (why) => { log(`WARNING: ROBINHOOD_CASHCAT_ACCEPT=on refused: ${why}; the CASHCAT accept stays off (USDG is unchanged)`); return { on: false, why }; };
+export async function cashcatBootGate({ env = process.env, robinhoodOffered, relayerReady, codeOf, call, log = console.warn, tokenCodeHash = CASHCAT_TOKEN_CODE_HASH } = {}) {
+  if (!cashcatAcceptRequested(env)) return noteGate({ on: false, why: "switch off" });
+  const refuse = (why) => { log(`WARNING: ROBINHOOD_CASHCAT_ACCEPT=on refused: ${why}; the CASHCAT accept stays off (USDG is unchanged)`); return noteGate({ on: false, why }); };
   if (!robinhoodOffered) return refuse("Robinhood Chain is not offered");
   if (!relayerReady) return refuse("our own Robinhood relayer is not on (ROBINHOOD_RELAYER_KEY), and it is the only CASHCAT settler");
   if (typeof codeOf !== "function" || typeof call !== "function") return refuse("no chain reader");
@@ -75,6 +75,9 @@ export async function cashcatBootGate({ env = process.env, robinhoodOffered, rel
     let code;
     try { code = await codeOf(address); } catch (e) { return refuse(`the code of ${label} (${address}) could not be read (${String(e?.message || e).slice(0, 80)})`); }
     if (typeof code !== "string" || !/^0x[0-9a-fA-F]+$/.test(code) || code.length <= 2) return refuse(`${label} (${address}) has no code on ${ROBINHOOD_CAIP2}`);
+    // The token must still be the code it was when it was cleared (not a
+    // proxy, no owner powers): any other code is refused (src/cashcat-quote.js).
+    if (address === CASHCAT.address && !cashcatCodeMatches(code, tokenCodeHash)) return refuse(`the CASHCAT token's code (${address}) is not the pinned code`);
   }
   // The proxy must name the canonical Permit2 (PERMIT2() = 0x6afdd850).
   try {
@@ -86,7 +89,36 @@ export async function cashcatBootGate({ env = process.env, robinhoodOffered, rel
     const hex = await call(CASHCAT.address, "0x313ce567");
     if (BigInt(hex) !== BigInt(CASHCAT.decimals)) return refuse("the CASHCAT token no longer answers 18 decimals");
   } catch (e) { return refuse(`the CASHCAT token could not be read (${String(e?.message || e).slice(0, 80)})`); }
-  return { on: true, why: null };
+  return noteGate({ on: true, why: null });
+}
+let gateResult = null; // the last boot gate's answer, for the status word
+function noteGate(r) { gateResult = r; return r; }
+
+/**
+ * The cashcatQuote word on /api/gateway-status: off (the switch is off),
+ * refused (the switch is on and the boot gate refused it, or it has not
+ * run where it should have), ok (on, with a current quote), stale (on and
+ * no current quote for longer than STALE_MS: the accept is out of every 402
+ * meanwhile; USDG is unchanged), unknown (on, no quote yet inside the
+ * window). Reading it starts a refresh when one is due (never waited for),
+ * so the word tracks the pools with no buyer traffic. Words only publicly;
+ * the reason for the operator.
+ */
+export const CASHCAT_STALE_MS = 15 * 60_000;
+let noQuoteSince = null;
+export function cashcatQuoteStatus({ full = false, env = process.env, now = Date.now() } = {}) {
+  if (!cashcatAcceptRequested(env)) return { status: "off" };
+  if (!state) {
+    const why = gateResult && !gateResult.on ? gateResult.why : "the boot gate has not turned the accept on";
+    return full ? { status: "refused", why } : { status: "refused" };
+  }
+  state.quoter.kick?.();
+  const q = state.quoter.current?.() || null;
+  if (q) { noQuoteSince = null; return { status: "ok" }; }
+  if (noQuoteSince === null) noQuoteSince = now;
+  const word = now - noQuoteSince > CASHCAT_STALE_MS ? "stale" : "unknown";
+  if (!full) return { status: word };
+  return { status: word, why: state.quoter.status?.().why || null, noQuoteSince: new Date(noQuoteSince).toISOString() };
 }
 
 /** Turn the accept on (after the gate) or off (no arguments). */
@@ -241,4 +273,4 @@ export function isCashcatRequirement(requirements) {
 }
 
 /** For tests. */
-export function __resetCashcat() { state = null; }
+export function __resetCashcat() { state = null; gateResult = null; noQuoteSince = null; }

@@ -923,6 +923,21 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   window is shorter than its lock wait plus receipt wait. A read failure (an unreadable receipt
   included) is a 402 with the authorization booked in the late-settlement book, which never
   closes a used authorization as not landed (`scripts/test-rh-outage.js`).
+- **CASHCAT parity and hardening (Robinhood Chain, off unless `ROBINHOOD_CASHCAT_ACCEPT=on`):** a
+  CASHCAT payment gets what a USDG one gets there: the payer screen before our relayer reads or
+  sends, the in-flight cover judged on the lower of the payer's CASHCAT balance and its Permit2
+  allowance (`PERMIT2_ONLY_ASSETS`, `src/non-dollar-assets.js`), the nonce identity for a resend,
+  signed receipts that name the token (`asset`, only for a token whose units are not dollars), and
+  a status word, `cashcatQuote` (off, refused, ok, unknown, stale after `CASHCAT_STALE_MS`), that
+  the heartbeat and the status Worker page on (stale, refused) under one fixed-text issue. The
+  quote reads three PINNED pools (`CASHCAT_POOLS`, confirmed by the factory at each discovery; a
+  pool made later is never read) and checks the token's PINNED runtime code
+  (`CASHCAT_TOKEN_CODE_HASH`) at boot and at each discovery: other code withdraws the quote at once,
+  USDG unchanged. Our relayer's verify checks a Permit2 payload's token, amount, spender,
+  recipient, network and window with no chain read before the package's verify. `/status` shows
+  the canary's `rail_robinhood-cashcat` row only while the accept is on (`railComponentsNow`).
+  Liquidity moving to another pool, or a token redeploy, is a code change to the pins (`scripts/test-cashcat-parity.js`,
+  `scripts/test-cashcat-accept.js`).
   An EVM exact settle failure (not 4663, Arc, Tempo or Gateway batched) whose answers named a
   pending tx is read on chain first (`src/pending-settle.js`): every pending answer's tx is noted
   on the payment (the library's one retry can name another), and a receipt within

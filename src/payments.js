@@ -182,7 +182,9 @@ async function enableCashcatAccept({ primary, relayer, treasury, rpcUrl, env = p
     const { withCashcatRouting } = await import("./robinhood-cashcat-routing.js");
     withCashcatRouting(primary, relayer);
     cashcatGuard = (await import("./robinhood-cashcat-routing.js")).guardCashcatFallbacks;
-    setCashcatAccept({ quoter: createCashcatQuoter({ reader: createPoolReader(call) }), treasury });
+    // The reader confirms the pinned pools and the token's pinned code at
+    // every discovery (src/cashcat-quote.js); a changed code withdraws the quote.
+    setCashcatAccept({ quoter: createCashcatQuoter({ reader: createPoolReader(call, { codeOf }) }), treasury });
     console.log("Robinhood Chain: CASHCAT accepted beside USDG (Permit2, settled by our own relayer; priced from the chain's own pools; left out of any 402 with no current quote)");
     return true;
   } catch (e) {
