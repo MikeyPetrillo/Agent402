@@ -11,7 +11,8 @@ import { createHash } from "node:crypto";
 // The date follows the text a reader sees with every optional switch off: a
 // paragraph shown only while a switch is on (the Circle Gateway batched
 // option, the public settlement index, the direct inference upstream's
-// sentence, Third parties item and location exception) moves the sha, not
+// sentence, Third parties item and location exception, the job-done notice
+// item, JOB_NOTIFY) moves the sha, not
 // the date, until that switch ships on. The prepaid credits sales text
 // (CREDITS_SALES) carries its own date instead, CREDITS_SALES_TERMS_DATE in
 // src/credits-sales.js, which both pages print while sales are on and a
@@ -25,7 +26,7 @@ const PINS = {
   // conformance document reads them too), so that file is hashed with it.
   // Both print the credits figures (src/credits-figures.js), so it is hashed with them.
   "src/terms.js": { date: "2026-11-28", sha: "43239dbd657dacfd", with: ["src/refund-terms.js", "src/credits-figures.js", "src/aws-unanswered-copy.js"] },
-  "src/privacy.js": { date: "2026-11-28", sha: "ad51fb73b28599d6", with: ["src/credits-figures.js"] },
+  "src/privacy.js": { date: "2026-11-28", sha: "6ab7f9525369feb1", with: ["src/credits-figures.js"] },
 };
 let pass = 0, fail = 0;
 const TODAY = new Date().toISOString().slice(0, 10);

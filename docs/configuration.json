@@ -527,6 +527,7 @@
     "INK_RELAYER_RECEIPT_MS": "Ink relayer receipt, in milliseconds.",
     "JEV_DAILY_MAX_TOKENS": "Jev daily maximum tokens.",
     "JEV_MODEL": "Jev model.",
+    "JOB_NOTIFY": "Job-done notices (on, exactly; off by default): an async job or MCP task may name an optional https URL for one signed POST, or one optional email address for one plain message, when it ends (src/job-notify.js); either is held in memory until sent or the job expires.",
     "JUDGE_MAX_BODY_BYTES": "Judge maximum body bytes.",
     "JUDGE_MAX_QUESTIONS": "Judge maximum questions.",
     "JUDGE_MAX_STATE_CHARS": "Judge maximum state chars.",

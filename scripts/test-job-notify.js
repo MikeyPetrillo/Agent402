@@ -1,0 +1,308 @@
+// Job-done notices (src/job-notify.js): one signed POST when an async job or
+// an MCP task reaches a final state.
+//   - off unless JOB_NOTIFY=on; refused without a signing key;
+//   - a URL that is not https, carries credentials, or names a private address
+//     (127.0.0.1, 10.x, 169.254.x, or a name resolving to one) is refused
+//     before the job is made;
+//   - a final transition in the task store sends exactly one POST, signed with
+//     the secret handed back at registration; a cancel sends none;
+//   - a redirect is never followed (3xx is a failed attempt, retried, then
+//     dropped), and the delivery path refuses a loopback target on its own;
+//   - the URL is gone once the delivery ends, and once the job's record
+//     expires; the job record never holds it;
+//   - an async job (Prefer: respond-async + X-Agent402-Notify-Url) answers the
+//     secret in its 202 and the notice names the job's final status;
+//   - an email notice: one syntax-checked address, never in an answer, a log,
+//     the job record or the tool's input; one message on the final state, with
+//     the result's link only when completed and why it was sent; the address
+//     is gone after the send and on expiry; per-address and per-client send
+//     bounds that never refuse the call; a mail that fails never fails the job.
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { mkdtempSync, rmSync, readdirSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import express from "express";
+import { stubGuardResolver } from "./lib/guard-resolver-stub.js";
+
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.error("FAIL -", m); } };
+const refusedWith = async (p, status, m) => {
+  try { await p; ok(false, `${m} (accepted)`); } catch (e) { ok(e?.statusCode === status, `${m} (got ${e?.statusCode}: ${String(e?.message).slice(0, 120)})`); }
+};
+
+const { createJobNotices, notifySecretFor, __setJobNoticesForTest, EVENT_JOB_FINISHED } = await import("../src/job-notify.js");
+const { verifySignature, SIGNATURE_HEADER } = await import("../src/price-webhooks.js");
+const { createTaskStore } = await import("../src/mcp-tasks.js");
+const { createAsyncJobs } = await import("../src/async-jobs.js");
+
+const KEY = "test-signing-key";
+const restoreResolver = stubGuardResolver((host, family) => {
+  if (family === 6) return [];
+  if (host === "hooks.receiver.test") return ["93.184.216.34"];
+  if (host === "inside.receiver.test") return ["10.1.2.3"];
+  if (host === "meta.receiver.test") return ["169.254.169.254"];
+  if (host === "loop.receiver.test") return ["127.0.0.1"];
+  return Promise.reject(Object.assign(new Error("not found"), { code: "ENOTFOUND" }));
+});
+
+function recorder(status = 200) {
+  const calls = [];
+  const send = async (url, init) => { calls.push({ url, ...init }); return { status: typeof status === "function" ? status(calls.length) : status, body: null }; };
+  return { calls, send };
+}
+
+// 1. Switch and key.
+{
+  const off = createJobNotices({ env: {}, signingKey: KEY });
+  await refusedWith(off.validate("https://hooks.receiver.test/done"), 400, "JOB_NOTIFY unset: a notify URL is refused (400), not silently dropped");
+  const nokey = createJobNotices({ env: { JOB_NOTIFY: "on" }, signingKey: "" });
+  await refusedWith(nokey.validate("https://hooks.receiver.test/done"), 503, "no signing key: a notify URL is refused (503)");
+}
+
+// 2. URL rules, with the real address guard.
+{
+  const n = createJobNotices({ env: { JOB_NOTIFY: "on" }, signingKey: KEY });
+  ok((await n.validate("https://hooks.receiver.test/done")).url === "https://hooks.receiver.test/done", "a public https URL is accepted");
+  for (const [url, why] of [
+    ["http://hooks.receiver.test/done", "plain http"],
+    ["https://user:pw@hooks.receiver.test/done", "credentials"],
+    ["https://127.0.0.1/done", "127.0.0.1"],
+    ["https://10.0.0.7/done", "10.x"],
+    ["https://169.254.169.254/latest/meta-data", "169.254.x"],
+    ["https://[::1]/done", "::1"],
+    ["https://inside.receiver.test/done", "a name resolving to 10.x"],
+    ["https://meta.receiver.test/done", "a name resolving to 169.254.x"],
+    ["https://loop.receiver.test/done", "a name resolving to 127.0.0.1"],
+    ["https://nowhere.receiver.test/done", "a name that does not resolve"],
+  ]) await refusedWith(n.validate(url), 400, `refused: ${why}`);
+}
+
+// 3. One signed POST on a final state; the URL is then gone.
+{
+  const rec = recorder(200);
+  const n = createJobNotices({ env: { JOB_NOTIFY: "on" }, signingKey: KEY, send: rec.send });
+  const id = "a".repeat(48);
+  const target = await n.validate("https://hooks.receiver.test/done");
+  const told = n.register(id, target, { kind: "job", statusUrl: `/api/jobs/${id}`, ttlMs: 60_000 });
+  ok(told.secret === notifySecretFor(KEY, id) && told.signature.header === SIGNATURE_HEADER, "registration hands back the signing secret and header");
+  const outcome = await n.finished(id, "completed");
+  const again = await n.finished(id, "completed");
+  ok(outcome === "sent" && again === "none" && rec.calls.length === 1, `exactly one POST for the final state (${rec.calls.length})`);
+  const c = rec.calls[0];
+  const body = JSON.parse(c.body);
+  ok(c.method === "POST" && c.url === "https://hooks.receiver.test/done" && body.event === EVENT_JOB_FINISHED && body.id === id && body.status === "completed" && !("result" in body), "the notice names the job and its status, never its result");
+  ok(verifySignature(told.secret, c.headers[SIGNATURE_HEADER], c.body), "the signature verifies with the handed-back secret");
+  ok(!verifySignature(notifySecretFor(KEY, "b".repeat(48)), c.headers[SIGNATURE_HEADER], c.body), "another job's secret does not verify it");
+  ok(!n.has(id), "the URL is gone once the notice is sent");
+}
+
+// 4. Redirects are not followed; retries are bounded; the URL is then gone.
+{
+  const rec = recorder(() => 302);
+  const n = createJobNotices({ env: { JOB_NOTIFY: "on" }, signingKey: KEY, send: rec.send, retryDelaysMs: [5, 5, 5], setTimer: (f, ms) => setTimeout(f, ms), log: () => {} });
+  const id = "c".repeat(48);
+  n.register(id, await n.validate("https://hooks.receiver.test/done"), { ttlMs: 60_000 });
+  const outcome = await n.finished(id, "failed");
+  ok(outcome === "dropped" && rec.calls.length === 4 && rec.calls.every((x) => x.url === "https://hooks.receiver.test/done"), `a 302 is a failed attempt: four tries to the registered URL only, then dropped (${rec.calls.length})`);
+  ok(!n.has(id), "the URL is gone once the notice is dropped");
+  const gone = recorder(410);
+  const n2 = createJobNotices({ env: { JOB_NOTIFY: "on" }, signingKey: KEY, send: gone.send, retryDelaysMs: [5, 5, 5], setTimer: (f, ms) => setTimeout(f, ms) });
+  n2.register(id, await n2.validate("https://hooks.receiver.test/done"), { ttlMs: 60_000 });
+  ok((await n2.finished(id, "failed")) === "gone" && gone.calls.length === 1, "a 410 ends the delivery after one attempt");
+}
+
+// 5. The real delivery path refuses a loopback target and follows no redirect.
+{
+  let hits = 0;
+  const local = createServer((req, res) => { hits++; res.writeHead(302, { Location: "http://127.0.0.1:1/" }); res.end(); });
+  await new Promise((r) => local.listen(0, "127.0.0.1", r));
+  const port = local.address().port;
+  const n = createJobNotices({ env: { JOB_NOTIFY: "on" }, signingKey: KEY, retryDelaysMs: [5], setTimer: (f, ms) => setTimeout(f, ms), log: () => {} });
+  const id = "d".repeat(48);
+  // Registered without validate (as if the name later moved to 127.0.0.1): the send path checks again.
+  n.register(id, { url: `https://loop.receiver.test:${port}/done`, host: "loop.receiver.test" }, { ttlMs: 60_000 });
+  const outcome = await n.finished(id, "completed");
+  n.register(id, { url: `http://127.0.0.1:${port}/done`, host: "127.0.0.1" }, { ttlMs: 60_000 });
+  const outcome2 = await n.finished(id, "completed");
+  await new Promise((r) => local.close(r));
+  ok(outcome === "dropped" && outcome2 === "dropped" && hits === 0, `the delivery path sends nothing to a loopback address, by name or literal (hits ${hits})`);
+  const guard = readFileSync(new URL("../src/tools/fetch-guard.js", import.meta.url), "utf8");
+  const probe = guard.slice(guard.indexOf("export async function probePublicUrl"), guard.indexOf("export async function probePublicUrl") + 1200);
+  ok(/redirect: "manual"/.test(probe) && /dispatcher: ssrfDispatcher/.test(probe), "the delivery fetch follows no redirect and re-checks the address at connect");
+}
+
+// 6. Expiry: the URL goes with the job's record.
+{
+  let t = 1_000_000;
+  const rec = recorder(200);
+  const n = createJobNotices({ env: { JOB_NOTIFY: "on" }, signingKey: KEY, send: rec.send, now: () => t });
+  const id = "e".repeat(48);
+  n.register(id, await n.validate("https://hooks.receiver.test/done"), { ttlMs: 60_000 });
+  ok(n.has(id), "held while the job lives");
+  t += 60_001;
+  ok(!n.has(id) && n.size() === 0, "gone once the job's record has expired");
+  ok((await n.finished(id, "completed")) === "none" && rec.calls.length === 0, "nothing is sent for an expired job");
+}
+
+// 7. The task store sends on a final transition, never on a cancel, and never keeps the URL.
+{
+  const dir = mkdtempSync(join(tmpdir(), "job-notify-store-"));
+  const rec = recorder(200);
+  const n = createJobNotices({ env: { JOB_NOTIFY: "on" }, signingKey: KEY, send: rec.send });
+  __setJobNoticesForTest(n);
+  try {
+    const store = createTaskStore({ dir, log: () => {}, label: "job-notify-test" });
+    const a = await store.create({ slug: "report" });
+    n.register(a.taskId, await n.validate("https://hooks.receiver.test/a"), { ttlMs: store.TTL_MS });
+    await store.complete(a.taskId, { content: [] });
+    await new Promise((r) => setTimeout(r, 20));
+    ok(rec.calls.length === 1 && JSON.parse(rec.calls[0].body).status === "completed", "a completed task sends one notice");
+    const b = await store.create({ slug: "report" });
+    n.register(b.taskId, await n.validate("https://hooks.receiver.test/b"), { ttlMs: store.TTL_MS });
+    await store.cancel(b.taskId);
+    await store.fail(b.taskId, { code: -1, message: "x" }, "x");
+    await new Promise((r) => setTimeout(r, 20));
+    ok(rec.calls.length === 1 && !n.has(b.taskId), "a canceled task sends nothing and its URL is gone");
+    const files = readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => readFileSync(join(dir, f), "utf8"));
+    ok(files.length === 2 && files.every((s) => !s.includes("receiver.test")), "no task record holds the notify URL");
+  } finally { __setJobNoticesForTest(null); rmSync(dir, { recursive: true, force: true }); }
+}
+
+// 8. An async job: the header, the 202, the notice.
+{
+  const dir = mkdtempSync(join(tmpdir(), "job-notify-jobs-"));
+  const rec = recorder(200);
+  const n = createJobNotices({ env: { JOB_NOTIFY: "on" }, signingKey: KEY, send: rec.send });
+  __setJobNoticesForTest(n);
+  const store = createTaskStore({ dir, log: () => {}, label: "job-notify-jobs" });
+  const app = express();
+  app.use(express.json());
+  let port = 0;
+  const jobs = createAsyncJobs({ port: () => port, asyncRouteOf: (req) => (req.path === "/slow" ? { slug: "slow-tool", price: "$0.01" } : null), store, notices: n, log: () => {} });
+  app.use(jobs.middleware);
+  app.post("/slow", (req, res) => setTimeout(() => res.json({ done: true }), 30));
+  const server = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
+  port = server.address().port;
+  try {
+    const post = (headers) => fetch(`http://127.0.0.1:${port}/slow`, { method: "POST", headers: { "Content-Type": "application/json", Prefer: "respond-async", "X-Pow-Solution": "x", ...headers }, body: "{}" });
+    const bad = await post({ "X-Agent402-Notify-Url": "https://10.0.0.1/hook" });
+    const badBody = await bad.json();
+    ok(bad.status === 400 && badBody.error === "notify_url_refused" && readdirSync(dir).filter((f) => f.endsWith(".json")).length === 0, `a private notify URL is a 400 and no job is made (HTTP ${bad.status})`);
+    const r = await post({ "X-Agent402-Notify-Url": "https://hooks.receiver.test/jobs" });
+    const j = await r.json();
+    ok(r.status === 202 && j.notify?.secret === notifySecretFor(KEY, j.jobId), `the 202 hands back the notice's secret (HTTP ${r.status})`);
+    for (let i = 0; i < 100 && rec.calls.length === 0; i++) await new Promise((res) => setTimeout(res, 20));
+    const body = rec.calls[0] ? JSON.parse(rec.calls[0].body) : {};
+    ok(rec.calls.length === 1 && body.id === j.jobId && body.status === "completed" && body.statusUrl === `/api/jobs/${j.jobId}` && verifySignature(j.notify.secret, rec.calls[0].headers[SIGNATURE_HEADER], rec.calls[0].body), "the job's notice is sent once, signed, naming its status link");
+    const plain = await post({});
+    const pj = await plain.json();
+    ok(plain.status === 202 && !("notify" in pj), "a job without the header has no notice");
+  } finally { await new Promise((r) => server.close(r)); __setJobNoticesForTest(null); rmSync(dir, { recursive: true, force: true }); }
+}
+
+// 9. Email notices.
+{
+  const ADDR = "someone@inbox.receiver.test";
+  const logs = [];
+  const realLog = console.log, realErr = console.error, realWarn = console.warn;
+  const capture = (...a) => logs.push(a.map(String).join(" "));
+  const mails = [];
+  const mk = (o = {}) => createJobNotices({ env: { JOB_NOTIFY: "on" }, signingKey: KEY, mailEnabled: async () => true, sendMail: async (m) => { mails.push(m); return true; }, log: capture, ...o });
+  const n = mk();
+  for (const [raw, why] of [["a@x.test,b@y.test", "two addresses"], ["not an address", "no @"], ["a@b", "no domain dot"], [{ toString() { return ADDR; } }, "not a string"], ["x".repeat(250) + "@inbox.test", "too long"]]) {
+    let status = 0; try { n.validateEmail(raw); } catch (e) { status = e.statusCode; }
+    ok(status === 400, `an address refused: ${why}`);
+  }
+  let offStatus = 0; try { createJobNotices({ env: {}, signingKey: KEY }).validateEmail(ADDR); } catch (e) { offStatus = e.statusCode; }
+  ok(offStatus === 400, "JOB_NOTIFY unset: an address is refused (400)");
+  const id = "f".repeat(48);
+  const told = await n.registerEmail(id, n.validateEmail(` ${ADDR.toUpperCase()} `), { kind: "job", statusUrl: `/api/jobs/${id}`, ttlMs: 60_000, client: "198.51.100.7" });
+  ok(told.email === "will-send" && !JSON.stringify(told).toLowerCase().includes(ADDR), "registration says a mail will be sent and never echoes the address");
+  ok((await n.finishedMail(id, "completed")) === "sent" && (await n.finishedMail(id, "completed")) === "none" && mails.length === 1, `one message on the final state (${mails.length})`);
+  const m = mails[0];
+  ok(m.to === ADDR && m.text.includes(id) && m.text.includes("completed") && m.text.includes(`https://agent402.tools/api/jobs/${id}`) && /asked to be told at this address/.test(m.text), "the message names the job, its status, its result link and why it was sent");
+  ok(!n.hasEmail(id), "the address is gone once the message is sent");
+  const id2 = "1".repeat(48);
+  await n.registerEmail(id2, ADDR, { kind: "mcp-task", ttlMs: 60_000, client: "198.51.100.8" });
+  await n.finishedMail(id2, "failed");
+  ok(!mails[1].text.includes("http") && /tasks\/get/.test(mails[1].text), "a failed task's message carries no result link");
+
+  // Expiry.
+  let t = 5_000_000;
+  const ne = mk({ now: () => t });
+  const id3 = "2".repeat(48);
+  await ne.registerEmail(id3, ADDR, { ttlMs: 60_000, client: "198.51.100.9" });
+  t += 60_001;
+  const before = mails.length;
+  ok(!ne.hasEmail(id3) && (await ne.finishedMail(id3, "completed")) === "none" && mails.length === before, "the address is gone once the job's record expires, and nothing is sent");
+
+  // Send bounds: never a refusal, only no mail.
+  const nl = mk();
+  const outs = [];
+  for (let i = 0; i < 3; i++) outs.push((await nl.registerEmail(`${i}`.padStart(48, "3"), ADDR, { ttlMs: 60_000, client: `203.0.113.${i}` })).email);
+  ok(outs.join(",") === "will-send,will-send,not-sent", `per address: two an hour, the third is not sent (${outs})`);
+  const outsC = [];
+  for (let i = 0; i < 11; i++) outsC.push((await nl.registerEmail(`${i}`.padStart(48, "4"), `p${i}@inbox.receiver.test`, { ttlMs: 60_000, client: "203.0.113.200" })).email);
+  ok(outsC.slice(0, 10).every((x) => x === "will-send") && outsC[10] === "not-sent", "per client: ten an hour, the eleventh is not sent");
+  const noMail = createJobNotices({ env: { JOB_NOTIFY: "on" }, signingKey: KEY, mailEnabled: async () => false });
+  ok((await noMail.registerEmail("5".repeat(48), ADDR, { ttlMs: 60_000 })).email === "not-sent", "with no mail path the call goes on and says no mail is sent");
+
+  // A mail that fails never fails the job; the address is in no log or record.
+  const dir = mkdtempSync(join(tmpdir(), "job-notify-mail-"));
+  let tries = 0;
+  const nf = mk({ sendMail: async () => { tries++; throw new Error(`provider refused ${ADDR}`); }, mailRetryDelaysMs: [5], setTimer: (f, ms) => setTimeout(f, ms) });
+  __setJobNoticesForTest(nf);
+  console.log = capture; console.error = capture; console.warn = capture;
+  try {
+    const store = createTaskStore({ dir, log: capture, label: "job-notify-mail" });
+    const a = await store.create({ slug: "report" });
+    await nf.registerEmail(a.taskId, ADDR, { ttlMs: store.TTL_MS, client: "192.0.2.1" });
+    const done = await store.complete(a.taskId, { content: [{ type: "text", text: "the result" }] });
+    for (let i = 0; i < 50 && nf.hasEmail(a.taskId); i++) await new Promise((r) => setTimeout(r, 10));
+    const recd = await store.get(a.taskId);
+    ok(done === true && recd?.status === "completed" && tries === 2 && !nf.hasEmail(a.taskId), `a failing mail (two tries) leaves the job completed and the address gone (tries ${tries})`);
+    const files = readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => readFileSync(join(dir, f), "utf8"));
+    ok(files.every((x) => !x.toLowerCase().includes("inbox.receiver.test")), "no task record holds the address");
+
+    // The async job: the body field is taken out of the tool's input.
+    const jdir = mkdtempSync(join(tmpdir(), "job-notify-mail-jobs-"));
+    const sent = [];
+    const nj = mk({ sendMail: async (msg) => { sent.push(msg); return true; } });
+    __setJobNoticesForTest(nj);
+    const jstore = createTaskStore({ dir: jdir, log: capture, label: "job-notify-mail-jobs" });
+    const app = express();
+    app.use(express.json());
+    let port = 0;
+    const seen = [];
+    const jobs = createAsyncJobs({ port: () => port, asyncRouteOf: (req) => (req.path === "/slow" ? { slug: "slow-tool", price: "$0.01" } : null), store: jstore, notices: nj, log: capture });
+    app.use(jobs.middleware);
+    app.post("/slow", (req, res) => { seen.push(JSON.stringify(req.body)); setTimeout(() => res.json({ done: true }), 20); });
+    const server = await new Promise((r) => { const sv = app.listen(0, "127.0.0.1", () => r(sv)); });
+    port = server.address().port;
+    try {
+      const post = (body, headers = {}) => fetch(`http://127.0.0.1:${port}/slow`, { method: "POST", headers: { "Content-Type": "application/json", Prefer: "respond-async", "X-Pow-Solution": "x", ...headers }, body: JSON.stringify(body) });
+      const badMail = await post({ q: 1, notifyEmail: "a@x.test, b@y.test" });
+      ok(badMail.status === 400 && !(await badMail.text()).includes("y.test"), `two addresses are a 400 that does not echo them (HTTP ${badMail.status})`);
+      const r = await post({ q: 1, notifyEmail: ADDR });
+      const text = await r.text();
+      const j = JSON.parse(text);
+      ok(r.status === 202 && j.notify?.email === "will-send" && !text.toLowerCase().includes("inbox.receiver.test"), "the 202 says a mail will be sent and never shows the address");
+      for (let i = 0; i < 100 && sent.length === 0; i++) await new Promise((res) => setTimeout(res, 20));
+      ok(sent.length === 1 && sent[0].to === ADDR && sent[0].text.includes(j.jobId), "the job's message is sent once to the address");
+      ok(seen.length === 1 && seen[0] === JSON.stringify({ q: 1 }), `the tool's input never carries the address (${seen[0]})`);
+      const status = await (await fetch(`http://127.0.0.1:${port}/api/jobs/${j.jobId}`)).text().catch(() => "");
+      ok(!status.toLowerCase().includes("inbox.receiver.test"), "the job's status answer never shows the address");
+      const r2 = await post({ q: 2 }, { "X-Agent402-Notify-Email": ADDR.replace("someone", "other") });
+      ok(r2.status === 202 && (await r2.json()).notify?.email === "will-send", "the header form is accepted too");
+    } finally { await new Promise((r) => server.close(r)); rmSync(jdir, { recursive: true, force: true }); }
+  } finally {
+    console.log = realLog; console.error = realErr; console.warn = realWarn;
+    __setJobNoticesForTest(null); rmSync(dir, { recursive: true, force: true });
+  }
+  ok(logs.length > 0 && logs.every((l) => !l.toLowerCase().includes("receiver.test")), `no log line names the address (${logs.length} lines read)`);
+}
+
+restoreResolver();
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

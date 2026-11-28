@@ -69,6 +69,7 @@ import { basename, join, resolve, sep } from "node:path";
 import { stateDbEnabled, stateDbSchema, stateQuery, records, leases, importOnce, trackStoreReady } from "./state-db.js";
 import { retryingLoad } from "./store-retry.js";
 import { positiveNum as num } from "./env-num.js";
+import { noticeFinished, noticeForget } from "./job-notify.js";
 
 export const TASKS_EXTENSION = "io.modelcontextprotocol/tasks";
 export const CLIENT_CAPABILITIES_META = "io.modelcontextprotocol/clientCapabilities";
@@ -566,13 +567,14 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       const t = transition(rec, { status, result, error, statusMessage });
       if (status === "completed") {
         const retained = t.fits && write(rec);
-        if (retained) return true;
-        markUnretained(rec);
-        write(rec);
-        reportCharged(rec, t.bytes, receipt, priceUsd);
-        return true;
-      }
-      write(rec);
+        if (!retained) {
+          markUnretained(rec);
+          write(rec);
+          reportCharged(rec, t.bytes, receipt, priceUsd);
+        }
+      } else write(rec);
+      // A job-done notice, when the caller asked for one (src/job-notify.js).
+      void noticeFinished(id, rec.status);
       return true;
     }
 
@@ -600,6 +602,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       const ctl = runs.get(id);
       if (ctl) { try { ctl.abort(); } catch { /* already aborted */ } }
       runs.delete(id);
+      noticeForget(id);
       if (isTerminal(rec.status)) return true;   // ack anyway; terminal states are immutable
       rec.status = "cancelled";
       // The paid request has already cleared the paywall. Cancelling closes its
@@ -836,6 +839,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
         if (!stored) log(`[${label}] could not store the ${status} state of a ${rec.slug} task`);
       }
       mine.set(id, rec);
+      void noticeFinished(id, rec.status);
       return true;
     }
     const complete = (id, result, opts = {}) => settle(id, { status: "completed", result, ...opts });
@@ -860,6 +864,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       try { rec = await rowOf(String(id || "")); } catch { rec = mine.get(id) || null; }
       if (!rec) return false;
       abortRun(id);
+      noticeForget(id);
       if (isTerminal(rec.status)) return true;
       rec.status = "cancelled";
       rec.statusMessage = CANCEL_MESSAGE;

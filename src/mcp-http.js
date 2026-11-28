@@ -1,3 +1,4 @@
+import { jobNotices, NOTIFY_META, NOTIFY_RESULT_META, NOTIFY_EMAIL_META, NOTIFY_EMAIL_FIELD } from "./job-notify.js";
 import { frontDoorJson } from "./front-door.js";
 import { emptyWalletGuide } from "./next-step.js";
 import { stripHiddenCharacters, quotedCallerText } from "./hidden-chars.js";
@@ -1111,6 +1112,10 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       let params = isNamed ? args : args.params;
       if (typeof params === "string") { try { params = JSON.parse(params); } catch { params = {}; } }
       if (!params || typeof params !== "object" || Array.isArray(params)) { const { slug: _drop, ...rest } = args || {}; params = rest && Object.keys(rest).length ? rest : {}; }
+      // A job-done email address (src/job-notify.js) is no tool input: it is
+      // taken out here, before any loopback carries the input.
+      let notifyEmailArg;
+      if (Object.hasOwn(params, NOTIFY_EMAIL_FIELD)) { const { [NOTIFY_EMAIL_FIELD]: e, ...rest } = params; notifyEmailArg = e; params = rest; }
       const startedAt = Date.now();
       const idempotencyKey = meta?.["org.agent402/idempotency-key"];
 
@@ -1118,7 +1123,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       // (src/slow-routes.js: the slow ones and the async-capable ones).
       const taskEligible = Boolean(tasks) && (EXPENSIVE_COMPOSITE_SLUGS.has(entry.def.slug) || Boolean(entry.def.asyncProfile)) && clientDeclaresTasks({ _meta: { [CLIENT_CAPABILITIES_META]: declaredCapabilities } });
       if (taskEligible) {
-        const handle = await runAsTask(entry, meta, params, credentialHeader, ip, isNamed, startedAt, idempotencyKey);
+        const handle = await runAsTask(entry, meta, params, credentialHeader, ip, isNamed, startedAt, idempotencyKey, notifyEmailArg);
         if (handle) return handle;
         // Fell through: the run finished (or was refused) inside the gate window,
         // so answer synchronously exactly as a blocking call would.
@@ -1507,7 +1512,22 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
      * A task is never minted for a call that has not cleared the paywall, and no
      * work is started twice: the SAME in-flight request becomes the task's run.
      */
-    async function runAsTask(entry, meta, params, credentialHeader, ip, isNamed, startedAt, idempotencyKey) {
+    async function runAsTask(entry, meta, params, credentialHeader, ip, isNamed, startedAt, idempotencyKey, notifyEmailArg) {
+      // A job-done notice (src/job-notify.js): its URL is checked before
+      // anything runs, so a refused one refuses the call unpaid.
+      let notifyTarget = null;
+      if (meta && typeof meta === "object" && meta[NOTIFY_META] !== undefined) {
+        try { notifyTarget = await jobNotices().validate(String(meta[NOTIFY_META]), `_meta["${NOTIFY_META}"]`); }
+        catch (e) { return { content: [{ type: "text", text: `${e.message} Nothing was started and no payment was claimed.` }], isError: true }; }
+      }
+      // An email notice: the tool argument (taken out of the tool's input) or
+      // _meta; one address, never echoed in a result or a log.
+      let notifyEmail = null;
+      const emailRaw = notifyEmailArg !== undefined ? notifyEmailArg : meta?.[NOTIFY_EMAIL_META];
+      if (emailRaw !== undefined) {
+        try { notifyEmail = jobNotices().validateEmail(emailRaw, NOTIFY_EMAIL_FIELD); }
+        catch (e) { return { content: [{ type: "text", text: `${e.message} Nothing was started and no payment was claimed.` }], isError: true }; }
+      }
       // Capacity is checked BEFORE anything is spent. Over the ceiling we refuse
       // cheaply rather than starting a run we cannot hand back.
       if (tasks.atCapacity()) {
@@ -1636,7 +1656,11 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         } catch { /* a terminal record is never rewritten */ }
       });
 
-      return createTaskResult(rec);
+      const notify = notifyTarget ? jobNotices().register(rec.taskId, notifyTarget, { kind: "mcp-task", ttlMs: tasks.TTL_MS }) : null;
+      const notifyMail = notifyEmail ? await jobNotices().registerEmail(rec.taskId, notifyEmail, { kind: "mcp-task", ttlMs: tasks.TTL_MS, client: ip }) : null;
+      notifyEmail = null;
+      const created = createTaskResult(rec);
+      return notify || notifyMail ? { ...created, _meta: { [NOTIFY_RESULT_META]: { ...(notify || {}), ...(notifyMail || {}) } } } : created;
     }
 
     server.setRequestHandler("tools/call", async (req, ctx) => {

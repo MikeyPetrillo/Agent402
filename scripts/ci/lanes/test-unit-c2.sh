@@ -57,6 +57,8 @@ t node scripts/test-check-issue-reopen.js
 t node scripts/test-router-benchmarks.js
 # Price webhooks: input rules, the registrant's cap (never the host's), renewal, expiry and the store's bound, a registration kept only when its call settles, one change set stored once, signed delivery, retries, a delivery turn fair across receivers that never runs beside itself, the fetch guard, the served tool and its removal route (offline, port 0)
 t node scripts/test-price-webhooks.js
+# Job-done notices: JOB_NOTIFY switch, URL rules (https, public address, name re-checked at send), one signed POST on a final state, none on cancel, no redirect followed, URL gone on send and on expiry and never in the record, the async job's 202 and notice; the email notice: one address never in an answer, log, record or tool input, gone after send and on expiry, per-address and per-client send bounds that never refuse a call, a failing mail never fails the job (offline, port 0)
+t node scripts/test-job-notify.js
 # Named speech and transcription models: served and listed only with a cost row inside the margin bound at the model's own cap where it declares one (offline, stubbed upstream)
 t node scripts/test-speech-additions.js
 # Speech answers name the model that spoke (X-Agent402-Model, X-Agent402-Model-Fallback on a named model that fell back) and log it; a named model's own character cap (FREE_MODE boot, stubbed upstream, port 0)
