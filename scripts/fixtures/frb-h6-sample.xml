@@ -1,0 +1,243 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<message:MessageGroup xmlns:message="http://www.SDMX.org/resources/SDMXML/schemas/v1_0/message" xmlns:common="http://www.SDMX.org/resources/SDMXML/schemas/v1_0/common" xmlns:frb="http://www.federalreserve.gov/structure/compact/common" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.SDMX.org/resources/SDMXML/schemas/v1_0/message SDMXMessage.xsd http://www.federalreserve.gov/structure/compact/common frb_common.xsd">
+  <message:Header xmlns:message="http://www.SDMX.org/resources/SDMXML/schemas/v1_0/message">
+    <message:ID>H6</message:ID>
+    <message:Test>false</message:Test>
+    <message:Name>H.6 Statistical Release</message:Name>
+    <message:Prepared>2026-11-17T19:36:43</message:Prepared>
+    <message:Sender id="FRB">
+      <message:Name>Federal Reserve Board</message:Name>
+      <message:Contact>
+        <message:Name>Monetary Policy Operations and Analysis (MPOA)</message:Name>
+        <message:Email>https://www.federalreserve.gov/apps/ContactUs/feedback.aspx?refurl=/releases/h6/%25</message:Email>
+      </message:Contact>
+    </message:Sender>
+    <message:Source>The Data Download Program (DDP) application is being retired. The “Build Your Package” function in the Data Download Program has been retired. On March 31, 2027, the preformatted data package feature in the Data Download Program (DDP) will be retired in preparation for the July 1, 2027, DDP page removal. For complete release data, please refer to data release pages. For customized data retrieval, please use the tools available through Federal Reserve Economic Data (FRED).</message:Source>
+  </message:Header>
+  <frb:DataSet id="H6_M1" xmlns:kf="http://www.federalreserve.gov/structure/compact/H6_H6_M1" xsi:schemaLocation="http://www.federalreserve.gov/structure/compact/H6_H6_M1 H6_H6_M1.xsd">
+    <kf:Series ADJUSTED="SA" CURRENCY="USD" FREQ="129" SERIES_NAME="M1.M" UNIT="Currency" UNIT_MULT="1e+09">
+      <frb:Annotations>
+        <common:Annotation>
+          <common:AnnotationType>Short Description</common:AnnotationType>
+          <common:AnnotationText>M1; Seasonally adjusted</common:AnnotationText>
+        </common:Annotation>
+        <common:Annotation>
+          <common:AnnotationType>Long Description</common:AnnotationType>
+          <common:AnnotationText>M1; Seasonally adjusted</common:AnnotationText>
+        </common:Annotation>
+      </frb:Annotations>
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18336.2" TIME_PERIOD="2024-11-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18373.7" TIME_PERIOD="2024-12-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18442.4" TIME_PERIOD="2025-01-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18491.2" TIME_PERIOD="2025-02-28" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18535.0" TIME_PERIOD="2025-03-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18600.6" TIME_PERIOD="2025-04-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18641.7" TIME_PERIOD="2025-05-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18726.2" TIME_PERIOD="2025-06-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18782.7" TIME_PERIOD="2025-07-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18820.1" TIME_PERIOD="2025-08-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18883.8" TIME_PERIOD="2025-09-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18964.7" TIME_PERIOD="2025-10-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18998.1" TIME_PERIOD="2025-11-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="19072.5" TIME_PERIOD="2025-12-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="19165.1" TIME_PERIOD="2026-01-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="19346.0" TIME_PERIOD="2026-02-28" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="19381.2" TIME_PERIOD="2026-03-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="19469.0" TIME_PERIOD="2026-04-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="19689.1" TIME_PERIOD="2026-05-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="19771.0" TIME_PERIOD="2026-06-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="19863.5" TIME_PERIOD="2026-07-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="19967.1" TIME_PERIOD="2026-08-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="20061.7" TIME_PERIOD="2026-09-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="20166.9" TIME_PERIOD="2026-10-31" />
+    </kf:Series>
+    <kf:Series ADJUSTED="SA" CURRENCY="USD" FREQ="129" SERIES_NAME="MCU.M" UNIT="Currency" UNIT_MULT="1e+09">
+      <frb:Annotations>
+        <common:Annotation>
+          <common:AnnotationType>Short Description</common:AnnotationType>
+          <common:AnnotationText>Currency; Seasonally adjusted</common:AnnotationText>
+        </common:Annotation>
+        <common:Annotation>
+          <common:AnnotationType>Long Description</common:AnnotationType>
+          <common:AnnotationText>Currency; Seasonally adjusted</common:AnnotationText>
+        </common:Annotation>
+      </frb:Annotations>
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2273.3" TIME_PERIOD="2024-11-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2274.4" TIME_PERIOD="2024-12-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2275.0" TIME_PERIOD="2025-01-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2276.9" TIME_PERIOD="2025-02-28" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2282.4" TIME_PERIOD="2025-03-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2288.1" TIME_PERIOD="2025-04-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2293.8" TIME_PERIOD="2025-05-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2301.0" TIME_PERIOD="2025-06-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2310.4" TIME_PERIOD="2025-07-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2318.2" TIME_PERIOD="2025-08-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2324.6" TIME_PERIOD="2025-09-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2331.6" TIME_PERIOD="2025-10-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2336.8" TIME_PERIOD="2025-11-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2342.3" TIME_PERIOD="2025-12-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2351.5" TIME_PERIOD="2026-01-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2356.4" TIME_PERIOD="2026-02-28" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2358.9" TIME_PERIOD="2026-03-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2363.8" TIME_PERIOD="2026-04-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2368.0" TIME_PERIOD="2026-05-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2376.6" TIME_PERIOD="2026-06-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2383.1" TIME_PERIOD="2026-07-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2389.5" TIME_PERIOD="2026-08-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2397.2" TIME_PERIOD="2026-09-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2400.7" TIME_PERIOD="2026-10-31" />
+    </kf:Series>
+  </frb:DataSet>
+  <frb:DataSet id="H6_M2" xmlns:kf="http://www.federalreserve.gov/structure/compact/H6_H6_M2" xsi:schemaLocation="http://www.federalreserve.gov/structure/compact/H6_H6_M2 H6_H6_M2.xsd">
+    <kf:Series ADJUSTED="SA" CURRENCY="USD" FREQ="129" SERIES_NAME="M1.M" UNIT="Currency" UNIT_MULT="1e+09">
+      <frb:Annotations>
+        <common:Annotation>
+          <common:AnnotationType>Short Description</common:AnnotationType>
+          <common:AnnotationText>M1; Seasonally adjusted</common:AnnotationText>
+        </common:Annotation>
+        <common:Annotation>
+          <common:AnnotationType>Long Description</common:AnnotationType>
+          <common:AnnotationText>M1; Seasonally adjusted</common:AnnotationText>
+        </common:Annotation>
+      </frb:Annotations>
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18336.2" TIME_PERIOD="2024-11-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18373.7" TIME_PERIOD="2024-12-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18442.4" TIME_PERIOD="2025-01-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18491.2" TIME_PERIOD="2025-02-28" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18535.0" TIME_PERIOD="2025-03-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18600.6" TIME_PERIOD="2025-04-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18641.7" TIME_PERIOD="2025-05-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18726.2" TIME_PERIOD="2025-06-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18782.7" TIME_PERIOD="2025-07-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18820.1" TIME_PERIOD="2025-08-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18883.8" TIME_PERIOD="2025-09-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18964.7" TIME_PERIOD="2025-10-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="18998.1" TIME_PERIOD="2025-11-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="19072.5" TIME_PERIOD="2025-12-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="19165.1" TIME_PERIOD="2026-01-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="19346.0" TIME_PERIOD="2026-02-28" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="19381.2" TIME_PERIOD="2026-03-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="19469.0" TIME_PERIOD="2026-04-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="19689.1" TIME_PERIOD="2026-05-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="19771.0" TIME_PERIOD="2026-06-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="19863.5" TIME_PERIOD="2026-07-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="19967.1" TIME_PERIOD="2026-08-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="20061.7" TIME_PERIOD="2026-09-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="20166.9" TIME_PERIOD="2026-10-31" />
+    </kf:Series>
+    <kf:Series ADJUSTED="SA" CURRENCY="USD" FREQ="129" SERIES_NAME="M2.M" UNIT="Currency" UNIT_MULT="1e+09">
+      <frb:Annotations>
+        <common:Annotation>
+          <common:AnnotationType>Short Description</common:AnnotationType>
+          <common:AnnotationText>M2; Seasonally adjusted</common:AnnotationText>
+        </common:Annotation>
+        <common:Annotation>
+          <common:AnnotationType>Long Description</common:AnnotationType>
+          <common:AnnotationText>M2; Seasonally adjusted</common:AnnotationText>
+        </common:Annotation>
+      </frb:Annotations>
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="21429.3" TIME_PERIOD="2024-11-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="21462.0" TIME_PERIOD="2024-12-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="21513.6" TIME_PERIOD="2025-01-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="21581.1" TIME_PERIOD="2025-02-28" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="21657.4" TIME_PERIOD="2025-03-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="21743.3" TIME_PERIOD="2025-04-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="21808.8" TIME_PERIOD="2025-05-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="21916.1" TIME_PERIOD="2025-06-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="21998.1" TIME_PERIOD="2025-07-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="22065.9" TIME_PERIOD="2025-08-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="22149.2" TIME_PERIOD="2025-09-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="22223.1" TIME_PERIOD="2025-10-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="22253.2" TIME_PERIOD="2025-11-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="22328.8" TIME_PERIOD="2025-12-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="22386.7" TIME_PERIOD="2026-01-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="22572.3" TIME_PERIOD="2026-02-28" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="22613.9" TIME_PERIOD="2026-03-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="22728.0" TIME_PERIOD="2026-04-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="22980.8" TIME_PERIOD="2026-05-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="23077.6" TIME_PERIOD="2026-06-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="23177.3" TIME_PERIOD="2026-07-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="23300.8" TIME_PERIOD="2026-08-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="23414.3" TIME_PERIOD="2026-09-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="23532.8" TIME_PERIOD="2026-10-31" />
+    </kf:Series>
+    <kf:Series ADJUSTED="NSA" CURRENCY="USD" FREQ="129" SERIES_NAME="M2_N.M" UNIT="Currency" UNIT_MULT="1e+09">
+      <frb:Annotations>
+        <common:Annotation>
+          <common:AnnotationType>Short Description</common:AnnotationType>
+          <common:AnnotationText>M2; Not seasonally adjusted</common:AnnotationText>
+        </common:Annotation>
+        <common:Annotation>
+          <common:AnnotationType>Long Description</common:AnnotationType>
+          <common:AnnotationText>M2; Not seasonally adjusted</common:AnnotationText>
+        </common:Annotation>
+      </frb:Annotations>
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="21425.0" TIME_PERIOD="2024-11-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="21592.7" TIME_PERIOD="2024-12-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="21558.7" TIME_PERIOD="2025-01-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="21505.7" TIME_PERIOD="2025-02-28" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="21792.3" TIME_PERIOD="2025-03-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="21869.1" TIME_PERIOD="2025-04-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="21726.4" TIME_PERIOD="2025-05-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="21881.3" TIME_PERIOD="2025-06-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="21938.2" TIME_PERIOD="2025-07-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="22006.4" TIME_PERIOD="2025-08-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="22084.6" TIME_PERIOD="2025-09-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="22152.3" TIME_PERIOD="2025-10-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="22242.5" TIME_PERIOD="2025-11-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="22476.6" TIME_PERIOD="2025-12-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="22432.8" TIME_PERIOD="2026-01-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="22484.3" TIME_PERIOD="2026-02-28" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="22753.2" TIME_PERIOD="2026-03-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="22864.0" TIME_PERIOD="2026-04-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="22897.3" TIME_PERIOD="2026-05-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="23046.9" TIME_PERIOD="2026-06-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="23116.9" TIME_PERIOD="2026-07-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="23242.3" TIME_PERIOD="2026-08-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="23340.0" TIME_PERIOD="2026-09-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="23459.7" TIME_PERIOD="2026-10-31" />
+    </kf:Series>
+    <kf:Series ADJUSTED="SA" CURRENCY="USD" FREQ="129" SERIES_NAME="MCU.M" UNIT="Currency" UNIT_MULT="1e+09">
+      <frb:Annotations>
+        <common:Annotation>
+          <common:AnnotationType>Short Description</common:AnnotationType>
+          <common:AnnotationText>Currency; Seasonally adjusted</common:AnnotationText>
+        </common:Annotation>
+        <common:Annotation>
+          <common:AnnotationType>Long Description</common:AnnotationType>
+          <common:AnnotationText>Currency; Seasonally adjusted</common:AnnotationText>
+        </common:Annotation>
+      </frb:Annotations>
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2273.3" TIME_PERIOD="2024-11-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2274.4" TIME_PERIOD="2024-12-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2275.0" TIME_PERIOD="2025-01-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2276.9" TIME_PERIOD="2025-02-28" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2282.4" TIME_PERIOD="2025-03-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2288.1" TIME_PERIOD="2025-04-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2293.8" TIME_PERIOD="2025-05-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2301.0" TIME_PERIOD="2025-06-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2310.4" TIME_PERIOD="2025-07-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2318.2" TIME_PERIOD="2025-08-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2324.6" TIME_PERIOD="2025-09-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2331.6" TIME_PERIOD="2025-10-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2336.8" TIME_PERIOD="2025-11-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2342.3" TIME_PERIOD="2025-12-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2351.5" TIME_PERIOD="2026-01-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2356.4" TIME_PERIOD="2026-02-28" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2358.9" TIME_PERIOD="2026-03-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2363.8" TIME_PERIOD="2026-04-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2368.0" TIME_PERIOD="2026-05-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2376.6" TIME_PERIOD="2026-06-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2383.1" TIME_PERIOD="2026-07-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2389.5" TIME_PERIOD="2026-08-31" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2397.2" TIME_PERIOD="2026-09-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="2400.7" TIME_PERIOD="2026-10-31" />
+    </kf:Series>
+  </frb:DataSet>
+  <frb:DataSet id="H6_MBASE" xmlns:kf="http://www.federalreserve.gov/structure/compact/H6_H6_MBASE" xsi:schemaLocation="http://www.federalreserve.gov/structure/compact/H6_H6_MBASE H6_H6_MBASE.xsd">
+  </frb:DataSet>
+  <frb:DataSet id="H6_MEMO" xmlns:kf="http://www.federalreserve.gov/structure/compact/H6_H6_MEMO" xsi:schemaLocation="http://www.federalreserve.gov/structure/compact/H6_H6_MEMO H6_H6_MEMO.xsd">
+  </frb:DataSet>
+  <frb:DataSet id="H6M3_DISCONTINUED" xmlns:kf="http://www.federalreserve.gov/structure/compact/H6_H6M3_DISCONTINUED" xsi:schemaLocation="http://www.federalreserve.gov/structure/compact/H6_H6M3_DISCONTINUED H6_H6M3_DISCONTINUED.xsd">
+  </frb:DataSet>
+</message:MessageGroup>

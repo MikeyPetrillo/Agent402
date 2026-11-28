@@ -11,48 +11,24 @@
 //   5. BLS reads are cached by decade and held under a daily budget below
 //      the API's own limit; a window wider than three decades is refused;
 //   6. FEDFUNDS is the calendar-day average of the daily rate, whole months;
-//   7. the money stock (H.6) is read from the release's own XML file, never
-//      from the Data Download Program link the Board retires on 2027-03-31.
+//   7. the money stock (H.6), the exchange rates (H.10) and the selected
+//      interest rates (H.15) are each read from the release's own XML file,
+//      never from the Data Download Program links the Board removes on
+//      2027-03-31.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { stubGuardResolver, offlineGuardAnswer } from "./lib/guard-resolver-stub.js";
 import { MACRO_TOOLS } from "../src/tools/macro-kit.js";
 import { SUPPORTED_IDS, SERIES, BLS_VOUCH, monthlyCalendarAverage, transform, aggregate, blsDailyBudget, _resetUsMacroForTest } from "../src/tools/us-macro-series.js";
 import { ATTRIBUTIONS, US_AGENCIES_ATTRIBUTION } from "../src/data-attribution.js";
 import { METERED_SLUGS } from "../src/metered-slugs.js";
-import zlib from "node:zlib";
+import { buildZip } from "./lib/zip-build.js";
 
-// A zip of the members given ({ name, text, stored, claimSize }), as the
-// Board serves the H.6 XML file; the reader takes sizes from the central directory.
-function crc32(buf) {
-  let crc = 0xffffffff;
-  for (const b of buf) { crc ^= b; for (let k = 0; k < 8; k++) crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1; }
-  return (crc ^ 0xffffffff) >>> 0;
-}
-function buildZip(members) {
-  const locals = [], centrals = [];
-  let offset = 0;
-  for (const m of members) {
-    const name = Buffer.from(m.name), raw = Buffer.from(m.text), method = m.stored ? 0 : 8;
-    const data = m.stored ? raw : zlib.deflateRawSync(raw);
-    const loc = Buffer.alloc(30);
-    loc.writeUInt32LE(0x04034b50, 0); loc.writeUInt16LE(20, 4); loc.writeUInt16LE(method, 8); loc.writeUInt32LE(crc32(raw), 14);
-    loc.writeUInt32LE(data.length, 18); loc.writeUInt32LE(raw.length, 22); loc.writeUInt16LE(name.length, 26);
-    const cen = Buffer.alloc(46);
-    cen.writeUInt32LE(0x02014b50, 0); cen.writeUInt16LE(20, 4); cen.writeUInt16LE(20, 6); cen.writeUInt16LE(method, 10); cen.writeUInt32LE(crc32(raw), 16);
-    cen.writeUInt32LE(data.length, 20); cen.writeUInt32LE(m.claimSize ?? raw.length, 24); cen.writeUInt16LE(name.length, 28); cen.writeUInt32LE(offset, 42);
-    locals.push(Buffer.concat([loc, name, data])); centrals.push(Buffer.concat([cen, name]));
-    offset += locals.at(-1).length;
-  }
-  const cd = Buffer.concat(centrals), end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(members.length, 8); end.writeUInt16LE(members.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...locals, cd, end]);
-}
 // The H.6 data file's shape: data sets of series, each observation's fields
 // as attributes, a monthly period dated the month's last day.
 const h6Series = (name, adj, obs, freq = "129") => [
   `    <kf:Series ADJUSTED="${adj}" CURRENCY="USD" FREQ="${freq}" SERIES_NAME="${name}" UNIT="Currency" UNIT_MULT="1e+09">`,
   `      <frb:Annotations><common:Annotation><common:AnnotationType>Short Description</common:AnnotationType><common:AnnotationText>${name}; a &lt;note&gt;</common:AnnotationText></common:Annotation></frb:Annotations>`,
-  ...obs.map(([d, v]) => `      <frb:Obs OBS_STATUS="A" OBS_VALUE="${v}" TIME_PERIOD="${d}" />`),
+  ...obs.map(([d, v, status = "A"]) => `      <frb:Obs OBS_STATUS="${status}" OBS_VALUE="${v}" TIME_PERIOD="${d}" />`),
   "    </kf:Series>",
 ].join("\n");
 const H6_XML = [
@@ -74,7 +50,33 @@ const H6_XML = [
   "</message:MessageGroup>",
 ].join("\n");
 let h6Zip = () => buildZip([{ name: "H6_H6_M1.xsd", text: "<xs:schema/>", stored: true }, { name: "H6_data.xml", text: H6_XML }]);
-const ddpH6Asks = [];
+// H.10 and H.15 in the same shape: a day the file has no rate for carries
+// status ND and -9999, as the Board's file does.
+const frbFile = (id, series) => [
+  '<?xml version="1.0" encoding="UTF-8" standalone="no"?>',
+  '<message:MessageGroup xmlns:message="http://www.SDMX.org/resources/SDMXML/schemas/v1_0/message" xmlns:frb="http://www.federalreserve.gov/structure/compact/common">',
+  `  <message:Header><message:ID>${id}</message:ID></message:Header>`,
+  `  <frb:DataSet id="${id}" xmlns:kf="http://www.federalreserve.gov/structure/compact/${id}_${id}">`,
+  ...series,
+  "  </frb:DataSet>",
+  "</message:MessageGroup>",
+].join("\n");
+const H10_XML = frbFile("H10", [
+  h6Series("RXI$US_N.B.EU", "NSA", [["2015-12-31", 1.0859], ["2026-11-19", 1.1012], ["2026-11-20", -9999, "ND"]], "9"),
+  h6Series("RXI_N.B.JA", "NSA", [["2026-11-19", 159.76], ["2026-11-20", 158.76]], "9"),
+  h6Series("JRXWTFB_N.B", "NSA", [["2026-11-19", 123.5253], ["2026-11-20", 123.5978]], "9"),
+  h6Series("V0.JRXWTFB_N.B", "NSA", [["2026-11-19", 1], ["2026-11-20", 2]], "9"),
+  h6Series("JRXWTFN_N.B", "NSA", [["2026-11-19", 116.7735], ["2026-11-20", 116.7217]], "9"),
+  h6Series("JRXWTFO_N.B", "NSA", [["2026-11-19", 132.1409], ["2026-11-20", 132.3508]], "9"),
+]);
+const H15_XML = frbFile("H15", [
+  h6Series("RIFSPFF_N.B", "NSA", [["2026-10-30", 3.87]], "9"),
+  h6Series("RIFSPBLP_N.M", "NSA", [["2026-09-30", 6.87], ["2026-10-31", 7.00]]),
+  h6Series("RIFSGFSM03_N.M", "NSA", [["2026-09-30", 3.94], ["2026-10-31", 4.05]]),
+  h6Series("RIFLGFCY10_N.M", "NSA", [["2026-09-30", 4.99], ["2026-10-31", 5.13], ["2026-11-30", -9999, "NC"]]),
+]);
+const ddpAsks = [];
+const releaseAsks = { h6: 0, h10: 0, h15: 0 };
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -119,8 +121,6 @@ for (const id of ["UNRATE", "CPIAUCSL", "FEDFUNDS", "DFF"]) ok(SUPPORTED_IDS.inc
 const realFetch = globalThis.fetch;
 const undoDns = stubGuardResolver(offlineGuardAnswer);
 const hosts = [];
-const frbAsks = [];
-let frbEmptyOnce = false;
 const blsBodies = [];
 const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
 const blsData = (startyear, endyear) => {
@@ -166,23 +166,15 @@ globalThis.fetch = async (url, opts = {}) => {
     const rows = year < 2000 ? ["12/31/1999,5.33,5.78,5.98,6.24,6.30,6.36,6.45,6.45,6.48"] : [`12/31/${year},3.74,3.75,3.67,3.67,3.63,3.59,3.48,3.47,3.55,3.73,3.94,4.18,4.79,4.84`, `01/02/${year},4.40,4.41,4.39,4.36,4.33,4.25,4.17,4.25,4.29,4.38,4.47,4.57,4.86,4.79`];
     return new Response([head, ...rows].join("\n"), { status: 200, headers: { "content-type": "text/csv" } });
   }
-  if (u.hostname === "www.federalreserve.gov" && u.searchParams.get("rel") === "H10") {
-    frbAsks.push(u.searchParams.get("series"));
-    if (frbEmptyOnce) { frbEmptyOnce = false; return new Response("", { status: 200 }); }
-    const rates = u.searchParams.get("series") === "60f32914ab61dfab590e0e470153e3ae";
-    const head = rates ? '"Time Period","RXI$US_N.B.EU","RXI_N.B.JA"' : '"Time Period","JRXWTFB_N.B","JRXWTFN_N.B","JRXWTFO_N.B"';
-    const rows = rates ? ["2026-11-19,1.1012,159.76", "2026-11-20,ND,158.76"] : ["2026-11-19,123.5253,116.7735,132.1409", "2026-11-20,123.5978,116.7217,132.3508"];
-    return new Response(['"Series Description","a","b"', '"Unit:","x","x"', head, ...rows].join("\n"), { status: 200, headers: { "content-type": "text/csv" } });
-  }
-  if (u.hostname === "www.federalreserve.gov" && u.searchParams.get("rel") === "H15") {
-    return new Response(['"Series Description","Prime","3-month bill","10-year"', '"Time Period","RIFSPBLP_N.M","RIFSGFSM03_N.M","RIFLGFCY10_N.M"', "2026-09,6.87,3.94,4.99", "2026-10,7.00,4.05,5.13"].join("\n"), { status: 200, headers: { "content-type": "text/csv" } });
-  }
-  if (u.hostname === "www.federalreserve.gov" && /\/datadownload\//i.test(u.pathname) && /^H\.?6$/i.test(u.searchParams.get("rel") || "")) {
-    ddpH6Asks.push(String(u));
+  if (u.hostname === "www.federalreserve.gov" && /\/datadownload\//i.test(u.pathname)) {
+    ddpAsks.push(String(u));
     return new Response("retired", { status: 404 });
   }
-  if (u.hostname === "www.federalreserve.gov" && u.pathname === "/releases/h6/data/FRB_h6_xml.zip") {
-    return new Response(h6Zip(), { status: 200, headers: { "content-type": "application/x-zip-compressed" } });
+  const rel = u.hostname === "www.federalreserve.gov" && /^\/releases\/(h6|h10|h15)\/data\/FRB_\1_xml\.zip$/.exec(u.pathname)?.[1];
+  if (rel) {
+    releaseAsks[rel]++;
+    const zip = rel === "h6" ? h6Zip() : buildZip([{ name: `${rel.toUpperCase()}_data.xml`, text: rel === "h10" ? H10_XML : H15_XML }]);
+    return new Response(zip, { status: 200, headers: { "content-type": "application/x-zip-compressed" } });
   }
   if (u.hostname === "apps.bea.gov" && u.pathname.endsWith("NipaDataM.txt")) {
     return new Response([
@@ -281,7 +273,7 @@ try {
     const held = (await import("../src/tools/us-macro-series.js"))._cachedValueForTest("frb:h6");
     ok(held && JSON.stringify(Object.keys(held).sort()) === JSON.stringify(["M1.M", "M1_N.M", "M2.M", "M2_N.M"]), `the held H.6 file keeps only the four series the IDs read (${held ? Object.keys(held).join(",") : "none"})`);
   }
-  ok(hosts.some((h) => h === "www.federalreserve.gov") && ddpH6Asks.length === 0, `the money stock is read from the release's XML file, never the Data Download Program (${ddpH6Asks.length} program reads)`);
+  ok(hosts.some((h) => h === "www.federalreserve.gov") && ddpAsks.length === 0, `the money stock is read from the release's XML file, never the Data Download Program (${ddpAsks.length} program reads)`);
   {
     const M = await import("../src/tools/us-macro-series.js");
     ok(M.H6_XML_URL === "https://www.federalreserve.gov/releases/h6/data/FRB_h6_xml.zip" && !M.FED_DDP_PACKAGE_READS.includes("H6") && !("H6_PACKAGE_URL" in M), `H.6 reads the release page's XML file and is off the package list (${M.FED_DDP_PACKAGE_READS.join(", ")})`);
@@ -295,7 +287,7 @@ try {
     ok(noMember?.statusCode === 503, `a zip without the data file answers 503 (${noMember?.statusCode})`);
     const tooBig = await ask(buildZip([{ name: "H6_data.xml", text: H6_XML, claimSize: M.H6_XML_MAX_BYTES + 1 }]));
     ok(tooBig?.statusCode === 503, `a data file its directory lists over the inflate bound answers 503 (${tooBig?.statusCode})`);
-    const bomb = await caught(M.zipMemberText(buildZip([{ name: "H6_data.xml", text: "x".repeat(4096), claimSize: 10 }]), "H6_data.xml", 1024));
+    const bomb = await caught(M.readZipMember(buildZip([{ name: "H6_data.xml", text: H6_XML + " ".repeat(4096), claimSize: 10 }]), "H6_data.xml", M.frbXmlScanner("H.6"), 1024, "H.6"));
     ok(bomb?.statusCode === 503, `a member that inflates past the bound whatever its directory says answers 503 (${bomb?.statusCode})`);
     const notZip = await ask(Buffer.from('"Time Period","M2.M"\n2026-09,1\n'));
     ok(notZip?.statusCode === 503, `an answer that is not a zip answers 503 (${notZip?.statusCode})`);
@@ -303,7 +295,7 @@ try {
     ok(stored === null, `a stored (uncompressed) data file is read too (${stored?.message || "read"})`);
     const empty = await ask(buildZip([{ name: "H6_data.xml", text: "<message:MessageGroup/>" }]));
     ok(empty?.statusCode === 503, `a data file with no monthly series answers 503 (${empty?.statusCode})`);
-    ok(ddpH6Asks.length === 0, "no H.6 read reached the Data Download Program");
+    ok(ddpAsks.length === 0, "no H.6 read reached the Data Download Program");
     _resetUsMacroForTest();
   }
   // GDP (BEA NIPA)
@@ -322,19 +314,24 @@ try {
   const sav = await run({ seriesId: "PSAVERT", startDate: "2026-01-01" });
   ok(sav.observations[1].value === 3.8 && (await run({ seriesId: "DSPI", startDate: "2026-01-01" })).observations[0].value === 24289.049, "a rate is read as published, a level in billions");
   // FRB H.10 and H.15
-  _resetUsMacroForTest(); frbAsks.length = 0; frbEmptyOnce = true;
+  _resetUsMacroForTest(); releaseAsks.h10 = 0; releaseAsks.h15 = 0;
   const eu = await run({ seriesId: "DEXUSEU", startDate: "2026-11-01" });
-  ok(eu.count === 1 && eu.observations[0].value === 1.1012 && /Board of Governors/.test(eu.source) && /H\.10/.test(eu.sourceSeries) && /not affiliated with the Federal Reserve/.test(eu.credit) && /federalreserve\.gov\/disclaimer/.test(eu.terms), `DEXUSEU is the H.10 noon buying rate, a no-data day skipped (${JSON.stringify(eu.observations)})`);
-  ok(frbAsks.length === 2, `an empty answer from the download program is read once more (${frbAsks.length} reads)`);
+  ok(eu.count === 1 && eu.observations[0].value === 1.1012 && /Board of Governors/.test(eu.source) && /H\.10/.test(eu.sourceSeries) && /not affiliated with the Federal Reserve/.test(eu.credit) && /federalreserve\.gov\/disclaimer/.test(eu.terms), `DEXUSEU is the H.10 noon buying rate, a no-data (ND) day skipped (${JSON.stringify(eu.observations)})`);
+  ok(releaseAsks.h10 === 1, `H.10 is one read of the release's XML file (${releaseAsks.h10} reads)`);
   const jp = await run({ seriesId: "DEXJPUS" });
-  ok(jp.count === 2 && jp.window && frbAsks.length === 2, "a second series of the same file is served from the cache, the last two years by default");
+  ok(jp.count === 2 && jp.window && releaseAsks.h10 === 1, "a second series of the same file is served from the cache, the last two years by default");
+  {
+    const held = (await import("../src/tools/us-macro-series.js"))._cachedValueForTest("frb:h10");
+    ok(held && !("V0.JRXWTFB_N.B" in held) && held["RXI$US_N.B.EU"].every((r) => r.date >= "2016-01-01"), `the held H.10 file keeps only the series the IDs read, from the years served (${held ? Object.keys(held).join(",") : "none"})`);
+  }
   const broad = await run({ seriesId: "DTWEXBGS", startDate: "2026-11-01" });
   ok(broad.observations[1].value === 123.5978, "DTWEXBGS is the nominal broad dollar index");
   const early = await caught(run({ seriesId: "DEXUSEU", startDate: "1999-01-01" }));
   ok(early?.statusCode === 400 && /served from/.test(early.message), "an H.10 window before the years held is refused, naming the first date served");
   const prime = await run({ seriesId: "MPRIME", startDate: "2026-01-01" });
   const gs10 = await run({ seriesId: "GS10", startDate: "2026-01-01" });
-  ok(prime.observations[1].value === 7 && gs10.observations[0].value === 4.99 && /H\.15/.test(gs10.sourceSeries) && /H\.15 Selected Interest Rates/.test(gs10.credit), "MPRIME and GS10 are H.15's monthly columns, credited to the Board");
+  ok(prime.observations[1].value === 7 && gs10.observations[0].value === 4.99 && gs10.count === 2 && prime.observations[0].date === "2026-09-01" && /H\.15/.test(gs10.sourceSeries) && /H\.15 Selected Interest Rates/.test(gs10.credit), `MPRIME and GS10 are H.15's monthly series, a month dated the 1st, a not-calculated (NC) month skipped, credited to the Board (${JSON.stringify(gs10.observations)})`);
+  ok(releaseAsks.h15 === 1 && ddpAsks.length === 0, `H.10 and H.15 are read from the release files, never the Data Download Program (${ddpAsks.length} program reads)`);
   // Treasury real yields and breakeven inflation
   const dfii = await run({ seriesId: "DFII10", startDate: "2025-01-01", endDate: "2025-12-31" });
   ok(dfii.count === 2 && dfii.observations[0].value === 2.10 && /Real Yield Curve/.test(dfii.sourceSeries) && !dfii.derived, `DFII10 is the 10-year real par yield (${JSON.stringify(dfii.observations)})`);
@@ -362,10 +359,10 @@ try {
     ok(typed.length >= 2, `the typed series counts are found (${typed.map((t) => t.at).join(", ")})`);
     const wrong = typed.filter((t) => t.n !== SUPPORTED_IDS.length);
     ok(wrong.length === 0, `every typed series count is the supported list's length, ${SUPPORTED_IDS.length} (${wrong.map((t) => `${t.at} says ${t.n}`).join("; ") || "all match"})`);
-    // No module builds the H.6 Data Download Program link the Board retires.
-    const walk = (d) => readdirSync(root + d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(`${d}/${e.name}`) : /\.(m?js)$/.test(e.name) ? [`${d}/${e.name}`] : []);
-    const ddpH6 = walk("src").filter((f) => /datadownload\/[^"'`\s]*rel=H\.?6\b/i.test(readFileSync(root + f, "utf8")));
-    ok(ddpH6.length === 0, `no module builds the retired H.6 Data Download Program link (${ddpH6.join(", ") || "none"})`);
+    // No module names the Data Download Program's download path the Board removes.
+    const walk = (d) => readdirSync(root + d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(`${d}/${e.name}`) : /\.(m?js|json)$/.test(e.name) ? [`${d}/${e.name}`] : []);
+    const ddp = walk("src").filter((f) => /datadownload\/(?:Output|Choose)\.aspx/i.test(readFileSync(root + f, "utf8")));
+    ok(ddp.length === 0, `no module names the Data Download Program's Output.aspx or Choose.aspx path (${ddp.join(", ") || "none"})`);
   }
 
   // 3: not served

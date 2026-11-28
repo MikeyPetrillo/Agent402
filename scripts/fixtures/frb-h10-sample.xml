@@ -1,0 +1,243 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<message:MessageGroup xmlns:message="http://www.SDMX.org/resources/SDMXML/schemas/v1_0/message" xmlns:common="http://www.SDMX.org/resources/SDMXML/schemas/v1_0/common" xmlns:frb="http://www.federalreserve.gov/structure/compact/common" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.SDMX.org/resources/SDMXML/schemas/v1_0/message SDMXMessage.xsd http://www.federalreserve.gov/structure/compact/common frb_common.xsd">
+  <message:Header xmlns:message="http://www.SDMX.org/resources/SDMXML/schemas/v1_0/message">
+    <message:ID>H10</message:ID>
+    <message:Test>false</message:Test>
+    <message:Name>G.5/H.10 - Foreign Exchange Rates</message:Name>
+    <message:Prepared>2026-11-23T19:40:58</message:Prepared>
+    <message:Sender id="FRB">
+      <message:Name>Federal Reserve Board</message:Name>
+      <message:Contact>
+        <message:Email>https://www.federalreserve.gov/apps/ContactUs/feedback.aspx?refurl=/releases/h10/%25</message:Email>
+      </message:Contact>
+    </message:Sender>
+    <message:Source>The Data Download Program (DDP) application is being retired. The “Build Your Package” function in the Data Download Program has been retired. On March 31, 2027, the preformatted data package feature in the Data Download Program (DDP) will be retired in preparation for the July 1, 2027, DDP page removal. For complete release data, please refer to data release pages. For customized data retrieval, please use the tools available through Federal Reserve Economic Data (FRED).</message:Source>
+  </message:Header>
+  <frb:DataSet id="H10" xmlns:kf="http://www.federalreserve.gov/structure/compact/H10_H10" xsi:schemaLocation="http://www.federalreserve.gov/structure/compact/H10_H10 H10_H10.xsd">
+    <kf:Series CURRENCY="NA" FREQ="9" FX="BRD" SERIES_NAME="JRXWTFB_N.B" UNIT="Index:_1997_Jan_100" UNIT_MULT="1">
+      <frb:Annotations>
+        <common:Annotation>
+          <common:AnnotationType>Short Description</common:AnnotationType>
+          <common:AnnotationText>Nominal Broad Dollar Index</common:AnnotationText>
+        </common:Annotation>
+        <common:Annotation>
+          <common:AnnotationType>Long Description</common:AnnotationType>
+          <common:AnnotationText>Nominal Broad Dollar Index</common:AnnotationText>
+        </common:Annotation>
+      </frb:Annotations>
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="118.6568" TIME_PERIOD="2026-09-01" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="118.5296" TIME_PERIOD="2026-09-02" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="118.1270" TIME_PERIOD="2026-09-03" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="118.0732" TIME_PERIOD="2026-09-04" />
+      <frb:Obs OBS_STATUS="ND" OBS_VALUE="-9999" TIME_PERIOD="2026-09-07" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="117.9127" TIME_PERIOD="2026-09-08" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="117.8834" TIME_PERIOD="2026-09-09" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="118.0787" TIME_PERIOD="2026-09-10" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="118.2126" TIME_PERIOD="2026-09-11" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="118.6923" TIME_PERIOD="2026-09-14" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="118.8822" TIME_PERIOD="2026-09-15" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="118.9206" TIME_PERIOD="2026-09-16" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="119.3489" TIME_PERIOD="2026-09-17" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="119.5133" TIME_PERIOD="2026-09-18" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="119.4014" TIME_PERIOD="2026-09-21" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="119.5933" TIME_PERIOD="2026-09-22" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="120.1169" TIME_PERIOD="2026-09-23" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="120.5521" TIME_PERIOD="2026-09-24" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="120.3300" TIME_PERIOD="2026-09-25" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="120.6958" TIME_PERIOD="2026-09-28" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.0296" TIME_PERIOD="2026-09-29" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="120.9693" TIME_PERIOD="2026-09-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.7882" TIME_PERIOD="2026-10-01" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.3848" TIME_PERIOD="2026-10-02" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.2708" TIME_PERIOD="2026-10-05" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="120.8976" TIME_PERIOD="2026-10-06" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.2558" TIME_PERIOD="2026-10-07" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.4469" TIME_PERIOD="2026-10-08" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.6023" TIME_PERIOD="2026-10-09" />
+      <frb:Obs OBS_STATUS="ND" OBS_VALUE="-9999" TIME_PERIOD="2026-10-12" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.4433" TIME_PERIOD="2026-10-13" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="122.0037" TIME_PERIOD="2026-10-14" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.5693" TIME_PERIOD="2026-10-15" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.4048" TIME_PERIOD="2026-10-16" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.3248" TIME_PERIOD="2026-10-19" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.1160" TIME_PERIOD="2026-10-20" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.3422" TIME_PERIOD="2026-10-21" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.3531" TIME_PERIOD="2026-10-22" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.3202" TIME_PERIOD="2026-10-23" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.6042" TIME_PERIOD="2026-10-26" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.6622" TIME_PERIOD="2026-10-27" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.8491" TIME_PERIOD="2026-10-28" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.7361" TIME_PERIOD="2026-10-29" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.6656" TIME_PERIOD="2026-10-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.3702" TIME_PERIOD="2026-11-02" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.8084" TIME_PERIOD="2026-11-03" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.3983" TIME_PERIOD="2026-11-04" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.5061" TIME_PERIOD="2026-11-05" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.8803" TIME_PERIOD="2026-11-06" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="121.6623" TIME_PERIOD="2026-11-09" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="122.1143" TIME_PERIOD="2026-11-10" />
+      <frb:Obs OBS_STATUS="ND" OBS_VALUE="-9999" TIME_PERIOD="2026-11-11" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="122.5433" TIME_PERIOD="2026-11-12" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="122.6503" TIME_PERIOD="2026-11-13" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="122.8617" TIME_PERIOD="2026-11-16" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="122.6097" TIME_PERIOD="2026-11-17" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="123.1376" TIME_PERIOD="2026-11-18" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="123.5253" TIME_PERIOD="2026-11-19" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="123.5978" TIME_PERIOD="2026-11-20" />
+    </kf:Series>
+    <kf:Series CURRENCY="NA" FREQ="9" FX="BRDG" SERIES_NAME="V0.JRXWTFB_N.B" UNIT="Index:_1997_Jan_100" UNIT_MULT="1">
+      <frb:Annotations>
+        <common:Annotation>
+          <common:AnnotationType>Short Description</common:AnnotationType>
+          <common:AnnotationText>Nominal Broad Dollar Index (Goods Only)</common:AnnotationText>
+        </common:Annotation>
+        <common:Annotation>
+          <common:AnnotationType>Long Description</common:AnnotationType>
+          <common:AnnotationText>Nominal Broad Dollar Index (Goods Only)</common:AnnotationText>
+        </common:Annotation>
+      </frb:Annotations>
+    </kf:Series>
+    <kf:Series CURRENCY="EUR" FREQ="9" FX="EUR" SERIES_NAME="RXI$US_N.B.EU" UNIT="Currency" UNIT_MULT="1">
+      <frb:Annotations>
+        <common:Annotation>
+          <common:AnnotationType>Short Description</common:AnnotationType>
+          <common:AnnotationText>EMU Members Euro (USD per EUR)</common:AnnotationText>
+        </common:Annotation>
+        <common:Annotation>
+          <common:AnnotationType>Long Description</common:AnnotationType>
+          <common:AnnotationText>Euro-Area Euro</common:AnnotationText>
+        </common:Annotation>
+      </frb:Annotations>
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1593" TIME_PERIOD="2026-09-01" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1592" TIME_PERIOD="2026-09-02" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1623" TIME_PERIOD="2026-09-03" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1618" TIME_PERIOD="2026-09-04" />
+      <frb:Obs OBS_STATUS="ND" OBS_VALUE="-9999" TIME_PERIOD="2026-09-07" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1627" TIME_PERIOD="2026-09-08" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1627" TIME_PERIOD="2026-09-09" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1629" TIME_PERIOD="2026-09-10" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1604" TIME_PERIOD="2026-09-11" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1549" TIME_PERIOD="2026-09-14" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1542" TIME_PERIOD="2026-09-15" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1538" TIME_PERIOD="2026-09-16" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1479" TIME_PERIOD="2026-09-17" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1464" TIME_PERIOD="2026-09-18" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1469" TIME_PERIOD="2026-09-21" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1432" TIME_PERIOD="2026-09-22" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1394" TIME_PERIOD="2026-09-23" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1373" TIME_PERIOD="2026-09-24" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1400" TIME_PERIOD="2026-09-25" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1367" TIME_PERIOD="2026-09-28" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1336" TIME_PERIOD="2026-09-29" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1345" TIME_PERIOD="2026-09-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1232" TIME_PERIOD="2026-10-01" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1259" TIME_PERIOD="2026-10-02" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1211" TIME_PERIOD="2026-10-05" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1262" TIME_PERIOD="2026-10-06" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1187" TIME_PERIOD="2026-10-07" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1192" TIME_PERIOD="2026-10-08" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1193" TIME_PERIOD="2026-10-09" />
+      <frb:Obs OBS_STATUS="ND" OBS_VALUE="-9999" TIME_PERIOD="2026-10-12" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1196" TIME_PERIOD="2026-10-13" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1123" TIME_PERIOD="2026-10-14" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1204" TIME_PERIOD="2026-10-15" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1231" TIME_PERIOD="2026-10-16" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1209" TIME_PERIOD="2026-10-19" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1232" TIME_PERIOD="2026-10-20" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1219" TIME_PERIOD="2026-10-21" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1212" TIME_PERIOD="2026-10-22" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1199" TIME_PERIOD="2026-10-23" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1178" TIME_PERIOD="2026-10-26" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1144" TIME_PERIOD="2026-10-27" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1140" TIME_PERIOD="2026-10-28" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1165" TIME_PERIOD="2026-10-29" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1163" TIME_PERIOD="2026-10-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1204" TIME_PERIOD="2026-11-02" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1192" TIME_PERIOD="2026-11-03" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1217" TIME_PERIOD="2026-11-04" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1235" TIME_PERIOD="2026-11-05" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1154" TIME_PERIOD="2026-11-06" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1204" TIME_PERIOD="2026-11-09" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1153" TIME_PERIOD="2026-11-10" />
+      <frb:Obs OBS_STATUS="ND" OBS_VALUE="-9999" TIME_PERIOD="2026-11-11" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1056" TIME_PERIOD="2026-11-12" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1034" TIME_PERIOD="2026-11-13" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1004" TIME_PERIOD="2026-11-16" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.1016" TIME_PERIOD="2026-11-17" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.0968" TIME_PERIOD="2026-11-18" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.0981" TIME_PERIOD="2026-11-19" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="1.0981" TIME_PERIOD="2026-11-20" />
+    </kf:Series>
+    <kf:Series CURRENCY="JPY" FREQ="9" FX="JPY" SERIES_NAME="RXI_N.B.JA" UNIT="Currency" UNIT_MULT="1">
+      <frb:Annotations>
+        <common:Annotation>
+          <common:AnnotationType>Short Description</common:AnnotationType>
+          <common:AnnotationText>Japan Yen</common:AnnotationText>
+        </common:Annotation>
+        <common:Annotation>
+          <common:AnnotationType>Long Description</common:AnnotationType>
+          <common:AnnotationText>Japanese Yen</common:AnnotationText>
+        </common:Annotation>
+      </frb:Annotations>
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="160.0300" TIME_PERIOD="2026-09-01" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="158.7900" TIME_PERIOD="2026-09-02" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="155.3900" TIME_PERIOD="2026-09-03" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="156.1100" TIME_PERIOD="2026-09-04" />
+      <frb:Obs OBS_STATUS="ND" OBS_VALUE="-9999" TIME_PERIOD="2026-09-07" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="154.2400" TIME_PERIOD="2026-09-08" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="153.5000" TIME_PERIOD="2026-09-09" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="154.0600" TIME_PERIOD="2026-09-10" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="153.7100" TIME_PERIOD="2026-09-11" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="154.4200" TIME_PERIOD="2026-09-14" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="155.1100" TIME_PERIOD="2026-09-15" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="155.0800" TIME_PERIOD="2026-09-16" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="155.8500" TIME_PERIOD="2026-09-17" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="156.8700" TIME_PERIOD="2026-09-18" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="157.4600" TIME_PERIOD="2026-09-21" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="157.5500" TIME_PERIOD="2026-09-22" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="158.3000" TIME_PERIOD="2026-09-23" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="158.9200" TIME_PERIOD="2026-09-24" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="157.1800" TIME_PERIOD="2026-09-25" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="157.4400" TIME_PERIOD="2026-09-28" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="157.5000" TIME_PERIOD="2026-09-29" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="157.2500" TIME_PERIOD="2026-09-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="157.6300" TIME_PERIOD="2026-10-01" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="157.8100" TIME_PERIOD="2026-10-02" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="157.9700" TIME_PERIOD="2026-10-05" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="158.1200" TIME_PERIOD="2026-10-06" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="158.1100" TIME_PERIOD="2026-10-07" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="158.3300" TIME_PERIOD="2026-10-08" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="158.3400" TIME_PERIOD="2026-10-09" />
+      <frb:Obs OBS_STATUS="ND" OBS_VALUE="-9999" TIME_PERIOD="2026-10-12" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="158.3600" TIME_PERIOD="2026-10-13" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="158.8400" TIME_PERIOD="2026-10-14" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="158.1800" TIME_PERIOD="2026-10-15" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="158.0000" TIME_PERIOD="2026-10-16" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="158.4900" TIME_PERIOD="2026-10-19" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="158.2000" TIME_PERIOD="2026-10-20" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="158.1300" TIME_PERIOD="2026-10-21" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="157.1100" TIME_PERIOD="2026-10-22" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="156.8700" TIME_PERIOD="2026-10-23" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="157.5800" TIME_PERIOD="2026-10-26" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="157.8600" TIME_PERIOD="2026-10-27" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="158.2400" TIME_PERIOD="2026-10-28" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="157.8300" TIME_PERIOD="2026-10-29" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="157.4700" TIME_PERIOD="2026-10-30" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="157.8100" TIME_PERIOD="2026-11-02" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="158.5000" TIME_PERIOD="2026-11-03" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="158.4400" TIME_PERIOD="2026-11-04" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="157.7600" TIME_PERIOD="2026-11-05" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="158.2300" TIME_PERIOD="2026-11-06" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="157.9900" TIME_PERIOD="2026-11-09" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="158.7600" TIME_PERIOD="2026-11-10" />
+      <frb:Obs OBS_STATUS="ND" OBS_VALUE="-9999" TIME_PERIOD="2026-11-11" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="159.6000" TIME_PERIOD="2026-11-12" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="159.9300" TIME_PERIOD="2026-11-13" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="159.6500" TIME_PERIOD="2026-11-16" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="159.2700" TIME_PERIOD="2026-11-17" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="159.2500" TIME_PERIOD="2026-11-18" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="159.7600" TIME_PERIOD="2026-11-19" />
+      <frb:Obs OBS_STATUS="A" OBS_VALUE="158.7600" TIME_PERIOD="2026-11-20" />
+    </kf:Series>
+  </frb:DataSet>
+</message:MessageGroup>
