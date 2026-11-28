@@ -123,7 +123,9 @@ Loaded when an index, discovery, router or buyer file is read.
   the document rows) and on each reuse for the clock (`reuseLapsed`). A capped listing, an unscheduled read,
   an entry stored by anything else, and the read after a probe wrote a row derive in full. The fallback
   branch does the same for an OpenAPI or /agents.json seller (same bytes by hash: its reads are
-  unconditional; `fallbackReadUnchanged`, checked against the fallback's own passes). In the route index a
+  unconditional; `fallbackReadUnchanged`, checked against the fallback's own passes), and for a
+  registry-only seller whose every read was the seller's own answer and whose registry rows hash the same
+  (its entry still reads `bazaar-fallback`, `originResponded: false`, this read's `fallbackErrors`). In the route index a
   row the store kept, under the same decoration context, keeps its decorated copy with no copy built to
   compare (`decoratesSame`; a row written in place is decorated again). Counts: `crawlDerivations` in the
   `index` block of `/__operator/heap.json` (`scripts/test-crawl-unchanged-reuse.js`).
