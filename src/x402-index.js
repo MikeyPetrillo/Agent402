@@ -7616,8 +7616,9 @@ async function fallbackReadUnchanged({ originUrl, prev, reuse, deadlineAt, force
   if (!changed) tools = was;
   const paywall = await paywallForCrawl(prev, tools, { redirectedTo: prev?.redirectedTo ?? null, force: forcePaywall, pastDeadline, gated: scheduled });
   await crawlLaneTurn();
+  const listBase = freshListBase(prev); // the stored list is not capped (reusableFallback)
   cache.set(originUrl, {
-    ...freshListBase(prev),
+    ...listBase,
     readIncomplete: undefined,
     holdFromAt: undefined,
     manifest: prev.manifest,
