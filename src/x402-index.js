@@ -7512,7 +7512,7 @@ function* reuseCheckSteps(base, stored, originUrl) {
 /** The derivation `prev` may stand on, or null. */
 function reusableDerivation(prev) {
   const memo = prev && typeof prev === "object" ? derivedFrom.get(prev) : null;
-  if (!memo?.reusable) return null;
+  if (!memo?.reusable || memo.kind) return null;
   if (prev.discoveryPath !== WELL_KNOWN_PATH || prev.error || prev.readIncomplete || prev.toolsCapped || !Array.isArray(prev.tools)) return null;
   return memo;
 }
@@ -7577,6 +7577,66 @@ async function crawlReadUnchanged({ originUrl, prev, reuse, manifestRes, manifes
   return { done: true };
 }
 
+/** The fallback derivation (an OpenAPI or /agents.json seller with no
+ *  manifest) `prev` may stand on, or null. */
+function reusableFallback(prev) {
+  const memo = prev && typeof prev === "object" ? derivedFrom.get(prev) : null;
+  if (!memo?.reusable || memo.kind !== "fallback") return null;
+  if (prev.source !== "openapi-fallback" || prev.discoveryPath !== memo.path || prev.error || prev.readIncomplete || prev.toolsCapped || !Array.isArray(prev.tools)) return null;
+  return memo;
+}
+/** After a fallback store: record whether the stored rows are what the next
+ *  derivation of the same documents gives (reuseCheckSteps). */
+async function noteFallbackDerivation(originUrl, base, { path, openapiKey, docKey, registryHash, examples }) {
+  const stored = cache.get(originUrl);
+  if (!base || !stored || stored.toolsCapped || stored.source !== "openapi-fallback" || stored.discoveryPath !== path || docKey == null) return;
+  const gen = reuseCheckSteps(base, stored, originUrl);
+  const reusable = base.length > FALLBACK_PASS_TURN_ROWS
+    ? await crawlWalkLaned("reuse-check", { origin: originUrl, doc: `${base.length}-rows` }, gen)
+    : (await crawlLaneTurn(), runSteps(gen));
+  derivedFrom.set(stored, {
+    kind: "fallback", path, openapiKey, docKey, registryHash, examples,
+    reusable: reusable === true && (!examples.openapi || probeExampleMemo.get(originUrl, "openapi") != null),
+  });
+}
+/** The scheduled read of a fallback seller whose documents and registry rows
+ *  are the derived ones (checked by the caller): unless the clock or the
+ *  probe-example memo says otherwise, the stored rows stand and the read is
+ *  recorded on them, as crawlReadUnchanged does for a manifest seller. */
+async function fallbackReadUnchanged({ originUrl, prev, reuse, deadlineAt, forcePaywall, pastDeadline, scheduled }) {
+  if (reuse.examples?.openapi && probeExampleMemo.get(originUrl, "openapi") == null) return { done: false };
+  if (reuseLapsed(prev.tools)) return { done: false };
+  crawlDerivations.reused++;
+  const was = prev.tools;
+  const candidatePass = was.length > FALLBACK_PASS_TURN_ROWS
+    ? (gen) => crawlWalkLaned("quote-pick", { origin: originUrl, doc: `${was.length}-rows` }, gen)
+    : null;
+  let tools = await enrichLiveQuotes(was, originUrl, { deadlineAt, redirectedTo: prev?.redirectedTo ?? null, probeExamples: probeExampleMemo.get(originUrl, "openapi"), gated: scheduled, laneTurn: crawlLaneTurn, candidatePass, copyOnWrite: true });
+  const changed = tools.length !== was.length || tools.some((t, i) => t !== was[i]);
+  if (!changed) tools = was;
+  const paywall = await paywallForCrawl(prev, tools, { redirectedTo: prev?.redirectedTo ?? null, force: forcePaywall, pastDeadline, gated: scheduled });
+  await crawlLaneTurn();
+  cache.set(originUrl, {
+    ...freshListBase(prev),
+    readIncomplete: undefined,
+    holdFromAt: undefined,
+    manifest: prev.manifest,
+    openapiSummary: prev.openapiSummary ?? null,
+    tools,
+    fetchedAt: Date.now(),
+    error: null,
+    source: "openapi-fallback",
+    discoveryPath: reuse.path,
+    fallbackErrors: undefined,
+    history: rollHistory(prev, true),
+    originResponded: true,
+    paywall,
+  });
+  const stored = cache.get(originUrl);
+  if (stored) derivedFrom.set(stored, { ...reuse, reusable: !changed });
+  return { done: true };
+}
+
 /** One crawl of an origin. A crawl one of whose reads was not sent because
  *  its redirect lands on a host past its landed allowance (LandingHeld) is not
  *  a read at all: the entry, its history and its revisit wait stay as they
@@ -7626,7 +7686,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     // asking a question we already know the answer to.
     // The derivation the entry was built on, when this scheduled read may
     // stand on it (see "unchanged documents" above crawlSeller).
-    const priorMemo = prev && typeof prev === "object" ? derivedFrom.get(prev) || null : null;
+    const priorMemo = (() => { const m = prev && typeof prev === "object" ? derivedFrom.get(prev) : null; return m && !m.kind ? m : null; })();
     const reuse = scheduled ? reusableDerivation(prev) : null;
     const manifestRes = await probePath(originUrl, WELL_KNOWN_PATH, { maxBytes: MAX_MANIFEST_BYTES });
     // The same manifest as the derivation's: a 304 (its validator is the
@@ -7908,9 +7968,40 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
       cache.set(originUrl, { ...heldEntry(prev, e?.message || e), ...(holdFromAt > 0 ? { holdFromAt } : {}) });
       return true;
     };
+    // The OpenAPI read before its parse: a document listing the same bytes as
+    // the one the entry was derived from may need none (fallbackReadUnchanged).
+    let openapiText, openapiReadError = null;
     try {
       const openapiRes = await fetchOpenapi({ conditional: false });
-      const text = await fallbackBody(originUrl, "/openapi.json", openapiRes, { maxBytes: MAX_OPENAPI_BYTES });
+      openapiText = await fallbackBody(originUrl, "/openapi.json", openapiRes, { maxBytes: MAX_OPENAPI_BYTES });
+    } catch (err) {
+      if (err?.landingHeld || err?.keptPrevious) throw err;
+      openapiReadError = err;
+    }
+    const fallbackOpenapiKey = openapiReadError ? "none" : (bodyHash(openapiText) ?? "none");
+    // /agents.json read for the reuse check, kept for the pass below.
+    let agentsRead = null;
+    const fallbackReuse = scheduled ? reusableFallback(prev) : null;
+    if (fallbackReuse && fallbackOpenapiKey === fallbackReuse.openapiKey
+      && await registryRowsHashOf(bazaarTools, originUrl) === fallbackReuse.registryHash) {
+      if (fallbackReuse.path === "/agents.json") {
+        try {
+          const agentsRes = await probePath(originUrl, "/agents.json", { maxBytes: MAX_OPENAPI_BYTES, conditional: false });
+          agentsRead = { text: await fallbackBody(originUrl, "/agents.json", agentsRes, { maxBytes: MAX_OPENAPI_BYTES }) };
+        } catch (err) {
+          if (err?.landingHeld || err?.keptPrevious) throw err;
+          agentsRead = { error: err };
+        }
+      }
+      const docKey = fallbackReuse.path === "/agents.json" ? (agentsRead.error ? null : bodyHash(agentsRead.text)) : fallbackOpenapiKey;
+      if (docKey != null && docKey === fallbackReuse.docKey
+        && (await fallbackReadUnchanged({ originUrl, prev, reuse: fallbackReuse, deadlineAt, forcePaywall, pastDeadline, scheduled })).done) return;
+    }
+    let agentsKey = null;
+    crawlDerivations.derived++;
+    try {
+      if (openapiReadError) throw openapiReadError;
+      const text = openapiText;
       const from = { origin: originUrl, doc: "/openapi.json", chars: typeof text === "string" ? text.length : 0 };
       const parsed = await parseInCrawlLane(text, from);
       if (bazaarTools.length || await crawlWalkLaned("signal", from, openapiHasPaymentSignalSteps(parsed))) {
@@ -7935,8 +8026,15 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     //    carries a payment signal. A plain JSON file is not an x402 seller.
     if (!openapiTools.length) {
       try {
-        const agentsRes = await probePath(originUrl, "/agents.json", { maxBytes: MAX_OPENAPI_BYTES, conditional: false });
-        const text = await fallbackBody(originUrl, "/agents.json", agentsRes, { maxBytes: MAX_OPENAPI_BYTES });
+        let text;
+        if (agentsRead) {
+          if (agentsRead.error) throw agentsRead.error;
+          text = agentsRead.text;
+        } else {
+          const agentsRes = await probePath(originUrl, "/agents.json", { maxBytes: MAX_OPENAPI_BYTES, conditional: false });
+          text = await fallbackBody(originUrl, "/agents.json", agentsRes, { maxBytes: MAX_OPENAPI_BYTES });
+        }
+        agentsKey = bodyHash(text);
         const from = { origin: originUrl, doc: "/agents.json", chars: typeof text === "string" ? text.length : 0 };
         const parsed = await parseInCrawlLane(text, from);
         if (bazaarTools.length || await crawlWalkLaned("signal", from, openapiHasPaymentSignalSteps(parsed))) {
@@ -7999,10 +8097,17 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
       const vouchSteps = dropUnvouchedNonProductRoutesSteps(merged, bazaarTools, (t) => t.route);
       tools = laned ? await meter.lane("vouch", vouchSteps) : meter.sync("vouch", vouchSteps);
     }
+    let fallbackBase = null, fallbackRegistryHash = null;
     if (underCap || tools.length) {
       if (!underCap) {
         const stampSteps = stampDeclaredSteps(tools, [...openapiTools, ...allRoutes]);
         if (laned) await meter.lane("stamp", stampSteps); else meter.sync("stamp", stampSteps);
+        // The document rows as the next read would derive them, kept (a copy)
+        // for the reuse check after the store (see the manifest path).
+        if ((openapiPath === "/openapi.json" || openapiPath === "/agents.json") && tools.length <= SELLER_TOOL_CAP) {
+          fallbackBase = tools.map((t) => (t && typeof t === "object" ? { ...t } : t));
+          fallbackRegistryHash = await registryRowsHashOf(bazaarTools, originUrl);
+        }
         // Same enrichment as the manifest path. A seller discovered through the
         // FALLBACK surfaces is even less likely to have published a price, so
         // skipping it here would leave the worst-served sellers unpriced.
@@ -8096,6 +8201,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
         originResponded: openapiTools.length > 0,
         paywall,
       });
+      await noteFallbackDerivation(originUrl, fallbackBase, { path: openapiPath, openapiKey: fallbackOpenapiKey, docKey: openapiPath === "/agents.json" ? agentsKey : fallbackOpenapiKey, registryHash: fallbackRegistryHash, examples: { openapi: (probeExamples?.size || 0) > 0 } });
       return;
     }
     // A read of ours did not complete and the last good entry is recent: it

@@ -288,5 +288,81 @@ async function settle(o) {
   ok(idx.routeQuery({ query: "rewritten", top: 20, include: "external", ...ctx }).results.some((r) => r.seller === O && /rewritten/.test(String(r.description || ""))) || after.some((r) => /rewritten/.test(String(r.description || ""))), "and served as written");
 }
 
+// ---- the fallback branch: an OpenAPI or /agents.json seller with no manifest --
+{
+  for (const [O, path] of [["https://openapi-only.example", "/openapi.json"], ["https://agents-only.example", "/agents.json"]]) {
+    docs.set(`${O}${path}`, { body: JSON.stringify(openapi(O)), etag: null });
+    await read(O);
+    const e0 = cache.get(O);
+    ok(e0?.source === "openapi-fallback" && e0.discoveryPath === path && e0.tools.length === 2, `${path} seller is listed from its document`);
+    ok(await settle(O), `${path} seller stands on its derivation when its document repeats`);
+    const rows = cache.get(O).tools, labels = view(O), at = cache.get(O).fetchedAt;
+    offset += 30 * 60_000;
+    const s0 = stats();
+    await read(O);
+    const s1 = stats();
+    ok(s1.parses === s0.parses && s1.derived === s0.derived && s1.reused === s0.reused + 1, `${path}: the same bytes parse nothing and derive nothing`);
+    ok(cache.get(O).tools === rows && view(O) === labels && cache.get(O).fetchedAt > at, `${path}: rows and labels kept, the read's time advanced`);
+    ok(cache.get(O).source === "openapi-fallback" && cache.get(O).discoveryPath === path, `${path}: the entry still names the surface it was read from`);
+  }
+  // One request per document per read: the reuse check's /agents.json read is the read.
+  const A = "https://agents-only.example";
+  let agentsReads = 0;
+  idx.__setCrawlFetchForTest(async (url, opts) => {
+    if (url === `${A}/agents.json`) agentsReads++;
+    const d = docs.get(url);
+    if (!d) throw Object.assign(new Error(`Upstream returned HTTP 404 for ${url}`), { statusCode: 422, upstreamStatus: 404 });
+    if (d.etag && opts?.allowNotModified && opts?.validators?.etag === d.etag) return { notModified: true, finalUrl: url, validators: { etag: d.etag } };
+    return { html: d.body, finalUrl: url, validators: d.etag ? { etag: d.etag } : null };
+  });
+  offset += 30 * 60_000;
+  await read(A);
+  ok(agentsReads === 1, `a kept /agents.json read requests the document once (${agentsReads})`);
+  // A changed document derives once and lists the change.
+  const changedApi = openapi(A);
+  changedApi.paths["/api/thing"].get.summary = "A changed fallback thing";
+  docs.set(`${A}/agents.json`, { body: JSON.stringify(changedApi), etag: null });
+  agentsReads = 0;
+  const s2 = stats();
+  await read(A);
+  ok(stats().derived === s2.derived + 1 && stats().parses > s2.parses && agentsReads === 1, `a changed /agents.json is parsed and derived once (${agentsReads} read)`);
+  ok(cache.get(A).tools.some((t) => /changed fallback thing/i.test(JSON.stringify(t))), "the change is listed");
+  // New registry rows derive the OpenAPI seller again.
+  const O = "https://openapi-only.example";
+  idx.__testSetBazaarTools(O, [{ seller: O, route: "/api/thing", method: "GET", name: "thing", slug: "thing", description: "Listed by a registry.", price: "0.005", paid: true, networks: ["eip155:8453"], provenance: "bazaar" }]);
+  const s3 = stats();
+  await read(O);
+  ok(stats().derived === s3.derived + 1, "new registry rows derive a fallback seller again");
+  // A hold past the longest hold derives in full; a probe on a kept read writes a copy.
+  ok(await settle(O), "settled on the registry rows");
+  probeStatus = 400;
+  let held = false;
+  for (let i = 0; i < 4 && !held; i++) { offset += 4 * DAY; await read(O); held = cache.get(O).tools.some((t) => Number(t.quoteRefusedUntil) > 0); }
+  ok(held, "a fallback row carries a refusal hold");
+  let wroteOnKept = false;
+  for (let i = 0; i < 10 && !wroteOnKept; i++) {
+    offset += DAY;
+    const entry = cache.get(O);
+    const snap = JSON.stringify(entry.tools);
+    const before = stats();
+    await read(O);
+    if (stats().reused > before.reused && cache.get(O).tools !== entry.tools) {
+      wroteOnKept = true;
+      ok(JSON.stringify(entry.tools) === snap, "a fallback kept read's probe writes a copy, never a stored row");
+      const s = stats();
+      offset += 60_000;
+      await read(O);
+      ok(stats().derived === s.derived + 1, "and the next fallback read derives in full");
+    }
+  }
+  ok(wroteOnKept, "a probe on a fallback kept read wrote a row");
+  ok(await settle(O), "settled after the probe's write");
+  offset += 20 * DAY;
+  const s4 = stats();
+  await read(O);
+  ok(stats().derived === s4.derived + 1, "a fallback hold past the longest hold derives in full");
+  probeStatus = 402;
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
