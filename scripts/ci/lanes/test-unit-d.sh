@@ -59,6 +59,8 @@ t node scripts/test-glossary.js
 t node scripts/test-x402-leaderboard.js
 # x402-kit tests (transfer-auth typed data + live Base RPC reads)
 t node scripts/test-x402-kit.js
+# Stock token pool price (sqrtPriceX96 both orders, label and flags, thin pools, 400/5xx, curated list against recorded chain answers - offline)
+t node scripts/test-stock-token-price.js
 # Algorand marketplace page tests (offline, fixture snapshot)
 t node scripts/test-algorand-page.js
 # Homepage tests (offline, fixture snapshot)
