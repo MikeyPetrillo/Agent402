@@ -333,8 +333,23 @@ for (const file of ["spend.yml", "algorand-rail-canary.yml"]) {
 {
   const { readdirSync } = await import("node:fs");
   const dir = new URL("../.github/workflows/", import.meta.url);
-  const holders = readdirSync(dir).filter((f) => /\.ya?ml$/.test(f)).filter((f) => readFileSync(new URL(f, dir), "utf8").split("\n").some((l) => !/^\s*#/.test(l) && /secrets\.NPM_TOKEN\b|NODE_AUTH_TOKEN\s*:/.test(l)));
-  ok(holders.length === 0, `no workflow reads secrets.NPM_TOKEN or sets NODE_AUTH_TOKEN (${holders.join(", ") || "none"})`);
+  const files = readdirSync(dir).filter((f) => /\.ya?ml$/.test(f));
+  const liveLines = (f) => readFileSync(new URL(f, dir), "utf8").split("\n").filter((l) => !/^\s*#/.test(l));
+  // Secret names are case-insensitive in Actions, and an index reads one as
+  // well as a dot: secrets.npm_token and secrets['NPM_TOKEN'] are the same
+  // secret. toJSON(secrets) hands a step every secret at once.
+  const SECRET_REF = /\bsecrets\s*(?:\.\s*([A-Za-z_][A-Za-z0-9_-]*)|\[\s*['"]([^'"]+)['"]\s*\])/gi;
+  const npmSecrets = (l) => [...l.matchAll(SECRET_REF)].map((m) => m[1] || m[2]).filter((n) => /npm/i.test(n));
+  const holders = files.filter((f) => liveLines(f).some((l) => npmSecrets(l).length || /^\s*NODE_AUTH_TOKEN\s*:/i.test(l) || /^\s*NPM_CONFIG_[A-Z0-9_]*AUTH[A-Z0-9_]*\s*:/i.test(l)));
+  ok(holders.length === 0, `no workflow reads an npm secret (any case, dot or index) or binds NODE_AUTH_TOKEN or an npm_config auth variable (${holders.join(", ") || "none"})`);
+  const dumps = files.filter((f) => liveLines(f).some((l) => /toJSON\(\s*secrets\s*\)/i.test(l)));
+  ok(dumps.length === 0, `no workflow hands a step every secret through toJSON(secrets) (${dumps.join(", ") || "none"})`);
+  // A token can reach npm without an env binding: a run line that sets the
+  // registry auth key, writes it to an npmrc, or logs in. The one auth line a
+  // step may touch is the publish preflight's deletion of an empty one.
+  const AUTH_WRITE = /npm\s+(?:config\s+set|set|login|adduser)\b[^\n]*(?:_auth|registry)|_authToken\s*=|\bnpm\s+(?:login|adduser)\b/;
+  const writers = files.flatMap((f) => liveLines(f).filter((l) => AUTH_WRITE.test(l) && !/sed -i\.bak '\/_authToken\/d'/.test(l)).map((l) => `${f}: ${l.trim().slice(0, 60)}`));
+  ok(writers.length === 0, `no workflow step sets, writes or logs in with an npm auth token (${writers.join("; ") || "none"})`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
