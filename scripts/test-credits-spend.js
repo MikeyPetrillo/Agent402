@@ -52,11 +52,11 @@ ok(A.key && Bk.key && C.key && A.keyId !== Bk.keyId, "three keys are minted (A a
 // Yesterday's spend on A does not count today.
 clock = Date.parse("2026-11-17T22:00:00Z");
 spend(A.key, 0.4, "whois");
+spend(C.key, 2, "carol-tool"); // C's last spend was yesterday
 clock = Date.parse("2026-11-18T15:30:00Z");
 spend(A.key, 1.5, "whois");
 spend(A.key, 0.25, "dns-lookup");
 spend(Bk.key, 3, "bob-only-tool");
-spend(C.key, 2, "carol-tool");
 await cr.setLimits(A.keyId, "alice@example.com", { dailyUsd: 5, perCallUsd: 2 });
 // A connected app on A: a grant hold settled (0.30) and one still held (0.20).
 const GRANT = { id: "g_alice_1", capUsd: 4 };
@@ -126,7 +126,11 @@ const rb = await get(SPEND_API, Bk.key);
 ok(rb.status === 200 && rb.json.keyId === Bk.keyId && rb.json.rows.every((r) => r.tool === null || r.tool === "bob-only-tool"), "key B reads only key B");
 ok(!/whois|dns-lookup|web-search|carol-tool/.test(rb.text) && !rb.text.includes(A.keyId) && rb.json.apps.length === 1 && rb.json.apps[0].app === "Bob tablet" && !/Phone app|Old app/.test(rb.text), "key B's answer holds nothing of key A (no tool, key id or app); its own app only");
 ok(rb.json.today.dailyLimitUsd === null && rb.json.today.leftTodayUsd === null && rb.json.today.spentUsd === 3, "key B: no limit set reads null, its own spend only");
-ok(grantsSeen.every((k) => k === A.keyId || k === Bk.keyId), "the grant lookup is asked only for the key id presented");
+{
+  const rc = await get(SPEND_API, C.key);
+  ok(rc.status === 200 && rc.json.today.spentUsd === 0 && rc.json.balance.spentUsd === 2 && rc.json.today.leftTodayUsd === null, "key C: a spend made yesterday is not today's (its day record is from another UTC day)");
+}
+ok(grantsSeen.every((k) => [A.keyId, Bk.keyId, C.keyId].includes(k)) && grantsSeen.length === 3, "the grant lookup is asked only for the key id presented");
 // (5) the newest entries only, and a note that there are more
 for (let i = 0; i < SPEND_ROWS + 5; i++) spend(Bk.key, 0.01, "bob-only-tool");
 const rb2 = await get(SPEND_API, Bk.key);
