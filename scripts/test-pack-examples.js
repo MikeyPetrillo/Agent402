@@ -110,6 +110,11 @@ const BLS_REFUSED = "The U.S. Bureau of Labor Statistics API did not answer or r
   if (process.argv.includes("--controls")) { console.log(`ok - ${checks.length} pack-sweep controls (the grading itself: scripts/test-upstream-outage.js)`); process.exit(0); }
 }
 const grader = createPackGrader();
+// The booted server's upstream failure log (scripts/lib/upstream-failure-log-preload.js),
+// read only when the run names it: a step whose source failed the server
+// inside the call is excused by that record (scripts/lib/pack-sweep-grade.js).
+const FAILURE_LOG = process.env.UPSTREAM_FAILURE_LOG || "";
+console.log(FAILURE_LOG ? "server failure log: read for each pack call's window" : "server failure log: not named (UPSTREAM_FAILURE_LOG unset), runner reads only");
 let NOT_OURS = { test: baseNotOurs };
 const notOursFor = (body) => {
   const ours = /agent402\.tools/i.test(JSON.stringify(body));
@@ -139,11 +144,14 @@ for (const pack of SKILL_PACKS) {
   // publisher hiccups, and an excuse list that grows to cover everything is how
   // a guard stops meaning anything.
   const drive = async () => {
+    const t0 = Date.now();
     const r = await fetch(`${BASE}/api/skill/${pack.slug}`, {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
     });
     const json = await r.json();
-    await grader.judge(json, pack.toolSlugs);
+    // The call's window, read against the server's own failure log when the
+    // server was booted with the preload writing it (UPSTREAM_FAILURE_LOG).
+    await grader.judge(json, pack.toolSlugs, FAILURE_LOG ? { pack: pack.slug, t0, t1: Date.now(), logPath: FAILURE_LOG } : null);
     return { res: r, json };
   };
   const isClean = (r, j) => grader.isClean({ status: r.status, json: j, expectedMisses: EXPECTED_MISSES[pack.slug] || [], notOurs: NOT_OURS });

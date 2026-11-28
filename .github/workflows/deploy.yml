@@ -2979,7 +2979,12 @@ jobs:
           OPENROUTER_API_KEY: ""
           OPENAI_API_KEY: ""
         run: |
-          X402_SYNC_ON_START=false X402_INDEX_CRAWL=off FREE_MODE=true PORT=3097 node src/server.js > /tmp/a402-packs.log 2>&1 &
+          # This server's own upstream failure log (its own file, so no other
+          # server's rows are read): a pack step whose source failed this
+          # server during the call is excused by that record
+          # (scripts/lib/pack-sweep-grade.js, serverLogStepVerdict).
+          export UPSTREAM_FAILURE_LOG="$RUNNER_TEMP/pack-upstream-failures.jsonl"
+          X402_SYNC_ON_START=false X402_INDEX_CRAWL=off FREE_MODE=true PORT=3097 node --import ./scripts/lib/upstream-failure-log-preload.js src/server.js > /tmp/a402-packs.log 2>&1 &
           PACK_PID=$!
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:3097/health >/dev/null && break || sleep 1; done
           curl -sf http://127.0.0.1:3097/health >/dev/null || { echo "keyless server failed to boot"; cat /tmp/a402-packs.log; kill $PACK_PID; exit 1; }

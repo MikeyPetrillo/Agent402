@@ -606,13 +606,14 @@ export async function sourceRefusalGrade(t, r, read = sourceReadOnce, root) {
 // steps in fields (`pack`, `failedSteps`). It is graded as its steps', by the
 // shared rule (scripts/lib/upstream-outage.js packOutageVerdict): excused, and
 // named, only when every failed step that ran is excused by the single-tool
-// rules above against a host the pack itself declares, and every other failed
-// step never ran. One step that failed for a reason of ours fails the pack.
+// rules above against a host the pack itself declares (or the server's own
+// failure log holds its upstream failure inside the call: serverLogStepVerdict),
+// and every other failed step never ran. One step that failed for a reason of ours fails the pack.
 // Resolves null for any other answer.
 export async function packFailureGrade(t, r, read = sourceReadOnce, root) {
   const pack = String(t.path || "").startsWith("/api/skill/") ? t.path.slice("/api/skill/".length) : null;
   if (!pack) return null;
-  const v = await packOutageVerdict({ pack, status: r.status, body: r.body, read, ...(root ? { root } : {}) });
+  const v = await packOutageVerdict({ pack, status: r.status, body: r.body, read, t0: r.t0, t1: r.t1, ...(root ? { root } : {}) });
   if (!v) return null;
   if (v.verdict === "upstream") return { skip: `${t.slug}: answered ${r.status} with no step served, and ${v.evidence} (upstream, not our defect)` };
   return { fail: `${String(t.method).toUpperCase()} ${t.path} (${t.slug}) → ${r.status} ${errText(r.body, r.threw).slice(0, 160)} [not excused: ${v.reason}]` };
