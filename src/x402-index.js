@@ -3108,6 +3108,7 @@ function crawlLanePump() {
 // registry pass, discoverOneSource), with one line naming the document by hash.
 // `docRef` ({ origin, doc }) names the document in the log lines only.
 async function parseInCrawlLane(text, docRef = null) {
+  crawlDerivations.parses++;
   let mode = "in place", longest = 0, total = 0, pieces = 1;
   try {
     if (parsesOffLoop(text)) {
@@ -5895,11 +5896,20 @@ function stampRouteAsk(t, now = Date.now()) {
   return !wasRetry;
 }
 
-export async function enrichLiveQuotes(tools, originUrl, { ignoreBudget = false, maxProbes = null, onProbed = null, deadlineAt = 0, redirectedTo = cache.get(originUrl)?.redirectedTo ?? null, probeExamples = null, candidatePass = null, gated = false, x402Listed = null, laneTurn = null } = {}) {
+export async function enrichLiveQuotes(tools, originUrl, { ignoreBudget = false, maxProbes = null, onProbed = null, deadlineAt = 0, redirectedTo = cache.get(originUrl)?.redirectedTo ?? null, probeExamples = null, candidatePass = null, gated = false, x402Listed = null, laneTurn = null, copyOnWrite = false } = {}) {
   // Requests go to the origin the manifest was redirected to, when the crawl
   // recorded one; every key, mark and log line below stays on the stored key.
   const probeOrigin = probeOriginOf(originUrl, redirectedTo);
   if (!Array.isArray(tools) || !tools.length) return tools;
+  // copyOnWrite: `tools` are rows a stored entry holds (a read that keeps its
+  // rows). The list is a new array, and a row a pass or probe would write is
+  // replaced by a copy first, so the stored entry is never written.
+  if (copyOnWrite) {
+    const held = cache.get(originUrl)?.tools;
+    // The carries below write only rows that are not the stored ones; a list
+    // that is not the stored one is copied whole.
+    tools = held === tools ? tools.slice() : tools.map((t) => (t && typeof t === "object" ? { ...t } : t));
+  }
   // The passes over every row before the probes (the gone-route drop, the
   // hold and ask carries, the POST marks and, with no pass runner handed in,
   // the candidate pick) are one stretch, timed as the span `crawl-quote-prep`
@@ -6022,6 +6032,16 @@ export async function enrichLiveQuotes(tools, originUrl, { ignoreBudget = false,
   if (typeof onProbed === "function") { try { onProbed(rotated.length); } catch { /* accounting only */ } }
   if (!rotated.length) return tools;
   if (!ignoreBudget) liveQuoteBudget -= rotated.length;
+  if (copyOnWrite) {
+    // A probe writes its row and a declared sibling on the same route.
+    const routes = new Set(rotated.map((t) => t.route));
+    const copies = new Map();
+    for (let i = 0; i < tools.length; i++) {
+      const t = tools[i];
+      if (t && typeof t === "object" && routes.has(t.route)) { const c = { ...t }; copies.set(t, c); tools[i] = c; }
+    }
+    for (let i = 0; i < rotated.length; i++) rotated[i] = copies.get(rotated[i]) || rotated[i];
+  }
 
   const dropped = new Set();
   // Past the caller's deadline (a registration answering in bounded time) no
@@ -7250,7 +7270,10 @@ async function fallbackBody(originUrl, path, res, opts) {
 }
 
 async function probeDoc(originUrl, path, opts, prevParsed) {
-  const res = await probePath(originUrl, path, opts);
+  return probeDocFrom(await probePath(originUrl, path, opts), originUrl, path, opts, prevParsed);
+}
+/** probeDoc's reading of an answer already in hand (`res`, from probePath). */
+async function probeDocFrom(res, originUrl, path, opts, prevParsed) {
   const from = { origin: originUrl, doc: path };
   if (!res.notModified) return { parsed: await parseInCrawlLane(res.html, from), body: res.html, reused: false, finalUrl: res.finalUrl || null };
   // The previous document may be held packed; it is read only on a 304.
@@ -7384,6 +7407,176 @@ function oncePerCrawl() {
   };
 }
 
+// ---- unchanged documents: the last derivation stands ------------------------
+// A scheduled crawl whose manifest and OpenAPI are the documents its seller's
+// entry was derived from (a 304, or the same bytes by hash), with the same
+// registry rows, derives nothing: no document is parsed or unpacked and the
+// merge, vouch, stamp and carry passes do not run. The entry's rows are the
+// ones the last read stored, and what is decided by the clock or by a probe
+// still runs on them: the quote probes and their holds and gone marks
+// (enrichLiveQuotes, writing a copy of any row it changes), the paywall
+// verdict, the read's freshness (fetchedAt, history) and the revisit wait.
+//
+// The rows stand for a fresh derivation only when one would give them back.
+// That is checked when the entry is derived (reuseCheckSteps): the document
+// rows, carried from the stored entry as the next crawl would carry them, must
+// equal the stored rows, with no row taken out by a gone mark. And it is
+// checked again on each reuse for what the clock changes (reuseLapsed): a
+// free reading, a refusal hold or a route's ask stamp that a derivation would
+// no longer carry sends the crawl through the full derivation. A capped
+// listing, an unscheduled read (a registration), an entry stored by anything
+// but such a derivation, or probes that changed a row are derived in full.
+// Keyed by the entry object, so any other store of the origin ends it.
+const derivedFrom = new WeakMap(); // entry -> { manifestHash, openapiKey, registryHash, x402Listed, hintMs, examples, reusable }
+const crawlDerivations = { derived: 0, reused: 0, parses: 0 };
+/** Counts of document derivations run and passed over, and document parses. */
+export function crawlDerivationStats() { return { ...crawlDerivations }; }
+// The registry rows' hash, per list object (a registry pass swaps in new
+// lists, so a list is hashed once per pass at most).
+const registryRowsHashes = new WeakMap();
+function* registryRowsHashSteps(rows) {
+  const h = createHash("sha256");
+  for (let i = 0; i < rows.length; i++) {
+    if (i && i % FALLBACK_STEP_ROWS === 0) yield;
+    h.update(JSON.stringify(rows[i]) ?? "null");
+    h.update("\n");
+  }
+  return h.digest("hex").slice(0, 16);
+}
+async function registryRowsHashOf(rows, originUrl) {
+  if (!rows.length) return "none";
+  const held = registryRowsHashes.get(rows);
+  if (held) return held;
+  const gen = registryRowsHashSteps(rows);
+  const hash = rows.length > FALLBACK_PASS_TURN_ROWS
+    ? await crawlWalkLaned("registry-hash", { origin: originUrl, doc: `${rows.length}-rows` }, gen)
+    : runSteps(gen);
+  registryRowsHashes.set(rows, hash);
+  return hash;
+}
+/** Equal as served: the same keys (a key holding undefined reads as absent),
+ *  equal values all the way down, key order aside. */
+function sameFields(a, b, depth = 0) {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || depth >= SAME_DEPTH_MAX) return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!sameFields(a[i], b[i], depth + 1)) return false;
+    return true;
+  }
+  if (Array.isArray(b) || !plainProto(a) || !plainProto(b)) return false;
+  let na = 0;
+  for (const k in a) {
+    if (!Object.hasOwn(a, k) || a[k] === undefined) continue;
+    na++;
+    if (!Object.hasOwn(b, k) || !sameFields(a[k], b[k], depth + 1)) return false;
+  }
+  let nb = 0;
+  for (const k in b) if (Object.hasOwn(b, k) && b[k] !== undefined) nb++;
+  return na === nb;
+}
+/** Would a derivation now carry less than these rows hold? A free reading
+ *  past the quote window, a refusal hold past the longest hold, or an ask
+ *  stamp past the route interval is not carried onto a derived row. */
+function reuseLapsed(rows, now = Date.now()) {
+  for (const t of rows) {
+    if (!t || typeof t !== "object") continue;
+    if (t.quoteSource === "live-200") {
+      const stamps = [t.quoteRetiredAt, t.freeObservedAt].map(Number).filter((x) => x > 0);
+      if (!stamps.length || stamps.some((x) => now - x >= QUOTE_MAX_AGE_MS)) return true;
+    }
+    if (Number(t.quoteRefusedUntil) > 0 && !(Number(t.quoteRefusedUntil) > now - QUOTE_REFUSED_BACKOFF_MAX_MS)) return true;
+    if (Number(t.unpaidAskedAt) > 0 && !insideRouteInterval(t, now)) return true;
+  }
+  return false;
+}
+/** The next crawl's derivation, run now on a copy of this crawl's document
+ *  rows (`base`, taken before the carry): the carry from the stored entry,
+ *  the gone-mark drop, the hold and ask carries and the store's cleaning, in
+ *  the crawl's order. True when it gives back the stored rows. */
+function* reuseCheckSteps(base, stored, originUrl) {
+  yield* carryForwardLearnedQuotesSteps(base, stored);
+  if (dropGoneRoutes(base, originUrl)) return false;
+  carryQuoteHolds(base, stored.tools);
+  carryRouteAsks(base, stored.tools);
+  yield;
+  const cleaned = cleanSellerEntry({ tools: base }).tools;
+  const rows = stored.tools;
+  if (!Array.isArray(rows) || cleaned.length !== rows.length) return false;
+  for (let i = 0; i < rows.length; i++) {
+    if (i && i % FALLBACK_STEP_ROWS === 0) yield;
+    if (!sameFields(cleaned[i], rows[i])) return false;
+  }
+  return true;
+}
+/** The derivation `prev` may stand on, or null. */
+function reusableDerivation(prev) {
+  const memo = prev && typeof prev === "object" ? derivedFrom.get(prev) : null;
+  if (!memo?.reusable) return null;
+  if (prev.discoveryPath !== WELL_KNOWN_PATH || prev.error || prev.readIncomplete || prev.toolsCapped || !Array.isArray(prev.tools)) return null;
+  return memo;
+}
+
+/** The scheduled read of a seller whose manifest is the derived one: when its
+ *  OpenAPI and registry rows are too and nothing the clock decides has moved,
+ *  the stored rows stand (no parse, no derivation) and the read is recorded
+ *  on them; `{ done: true }`. Otherwise `{ done: false }` and the crawl derives
+ *  in full from the reads already made. */
+async function crawlReadUnchanged({ originUrl, prev, reuse, manifestRes, manifestBodyHash, fetchOpenapi, deadlineAt, forcePaywall, pastDeadline, scheduled }) {
+  let openapiRes = null;
+  try { openapiRes = await fetchOpenapi({ manifestPublished: true }); }
+  catch (e) { if (e?.landingHeld || e?.keptPrevious) throw e; openapiRes = null; }
+  // null = no OpenAPI read; undefined = a 304; else the body's hash.
+  const openapiHash = openapiRes == null ? null : openapiRes.notModified ? undefined : bodyHash(openapiRes.html);
+  const openapiSame = openapiRes == null
+    ? reuse.openapiKey === "none"
+    : openapiRes.notModified ? reuse.openapiKey !== "none" : (openapiHash != null && openapiHash === reuse.openapiKey);
+  if (!openapiSame) return { done: false };
+  await crawlLaneTurn();
+  const registryHash = await registryRowsHashOf(bazaarToolsByOrigin.get(originUrl) || [], originUrl);
+  if (registryHash !== reuse.registryHash) return { done: false };
+  if (reuse.examples?.manifest && probeExampleMemo.get(originUrl, "manifest") == null) return { done: false };
+  if (reuse.examples?.openapi && probeExampleMemo.get(originUrl, "openapi") == null) return { done: false };
+  if (reuseLapsed(prev.tools)) return { done: false };
+  crawlDerivations.reused++;
+  const redirectedTo = redirectedOriginOf(originUrl, manifestRes.finalUrl || null);
+  if (redirectedTo && redirectedTo !== prev?.redirectedTo) console.log(`[x402-index] ${originUrl}: manifest is served from ${redirectedTo} (permanent redirect) - live probes are sent there`);
+  const was = prev.tools;
+  const candidatePass = was.length > FALLBACK_PASS_TURN_ROWS
+    ? (gen) => crawlWalkLaned("quote-pick", { origin: originUrl, doc: `${was.length}-rows` }, gen)
+    : null;
+  let tools = await enrichLiveQuotes(was, originUrl, { deadlineAt, redirectedTo, probeExamples: probeExampleMemo.merged(originUrl), gated: scheduled, x402Listed: reuse.x402Listed, candidatePass, laneTurn: crawlLaneTurn, copyOnWrite: true });
+  const changed = tools.length !== was.length || tools.some((t, i) => t !== was[i]);
+  if (!changed) tools = was;
+  const paywall = await paywallForCrawl(prev, tools, { redirectedTo, force: forcePaywall, pastDeadline, gated: scheduled });
+  // The packed manifest for a later 304: the one held (the same bytes), or
+  // packed now when the origin has just started sending a validator.
+  const manifestBody = manifestRes.notModified
+    ? (prev.manifestBody ?? null)
+    : (validatorFor(originUrl, WELL_KNOWN_PATH) ? (prev.manifestBody ?? await packManifestBody(manifestRes.html)) : null);
+  await crawlLaneTurn();
+  laneSpan(`crawl-manifest-passes ${hostOfOriginForSpan(originUrl)}`, () => cache.set(originUrl, {
+    manifest: prev.manifest,
+    manifestBody,
+    openapiPacked: prev.openapiPacked ?? null,
+    openapiSummary: prev.openapiSummary ?? null,
+    tools,
+    fetchedAt: Date.now(),
+    error: null,
+    history: rollHistory(prev, true),
+    originResponded: true,
+    ...(redirectedTo ? { redirectedTo } : {}),
+    discoveryPath: WELL_KNOWN_PATH,
+    fallbackErrors: undefined,
+    paywall,
+  }));
+  // Rows a probe wrote are this read's: the next read derives in full.
+  const stored = cache.get(originUrl);
+  if (stored) derivedFrom.set(stored, { ...reuse, reusable: !changed });
+  await sellerLoad.noteDiscoveryRead(originUrl, { manifestHash: manifestBodyHash, openapiHash, advance: scheduled, hintMs: reuse.hintMs });
+  return { done: true };
+}
+
 /** One crawl of an origin. A crawl one of whose reads was not sent because
  *  its redirect lands on a host past its landed allowance (LandingHeld) is not
  *  a read at all: the entry, its history and its revisit wait stay as they
@@ -7431,8 +7624,21 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     // Throwing here drops straight into the fallback chain below, which is the
     // same path a genuine 404 takes - so coverage is identical, we just stop
     // asking a question we already know the answer to.
-    const manifestDoc = await probeDoc(originUrl, WELL_KNOWN_PATH, { maxBytes: MAX_MANIFEST_BYTES }, () => previousManifestDoc(prev, originUrl));
+    // The derivation the entry was built on, when this scheduled read may
+    // stand on it (see "unchanged documents" above crawlSeller).
+    const priorMemo = prev && typeof prev === "object" ? derivedFrom.get(prev) || null : null;
+    const reuse = scheduled ? reusableDerivation(prev) : null;
+    const manifestRes = await probePath(originUrl, WELL_KNOWN_PATH, { maxBytes: MAX_MANIFEST_BYTES });
+    // The same manifest as the derivation's: a 304 (its validator is the
+    // derived document's), or the same bytes. Its parse waits for a need.
+    const manifestBodyHash = manifestRes.notModified ? undefined : bodyHash(manifestRes.html);
+    const manifestSame = Boolean(reuse) && (manifestRes.notModified || (manifestBodyHash != null && manifestBodyHash === reuse.manifestHash));
+    const readManifest = () => probeDocFrom(manifestRes, originUrl, WELL_KNOWN_PATH, { maxBytes: MAX_MANIFEST_BYTES }, () => previousManifestDoc(prev, originUrl));
+    const sameRead = manifestSame ? await crawlReadUnchanged({ originUrl, prev, reuse, manifestRes, manifestBodyHash, fetchOpenapi, deadlineAt, forcePaywall, pastDeadline, scheduled }) : null;
+    if (sameRead?.done) return;
+    const manifestDoc = await readManifest();
     const manifest = manifestDoc.parsed;
+    crawlDerivations.derived++;
     // Kept for the next crawl's 304 only when the origin can send one; a 304
     // confirms the document the previous crawl kept.
     const manifestBody = manifestDoc.reused
@@ -7467,6 +7673,9 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     let openapiExamples = null;
     // null = no OpenAPI read; undefined = a 304; else the body's hash.
     let openapiHash = null;
+    // What the derivation records of the OpenAPI read: "none" (no rows from
+    // it), the body's hash, or for a 304 the derived document's key.
+    let openapiKey = "none";
     try {
       const res = await fetchOpenapi({ manifestPublished: true });
       const prevRows = res.notModified ? await previousOpenapiRows(prev, originUrl) : null;
@@ -7478,6 +7687,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
         openapiHash = undefined;
         openapi = prev.openapiSummary ? { paths: {} } : null; // presence only; summary carried forward below
         openapiExamples = probeExampleMemo.get(originUrl, "openapi") || new Map();
+        openapiKey = priorMemo && priorMemo.openapiKey !== "none" ? priorMemo.openapiKey : "validated";
       } else {
         let text = res.html;
         if (res.notModified) {
@@ -7493,10 +7703,12 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
         openapiPacked = await packOpenapiRows(openapiTools, openapiRoutes, originUrl);
         tools = openapiTools;
         openapiExamples = await crawlWalkLaned("examples", from, openapiProbeExamplesSteps(openapi, originUrl, new Map()));
+        openapiKey = openapiHash;
       }
     } catch (e) {
       if (e?.landingHeld || e?.keptPrevious) throw e;
       /* manifest-only seller — fine */
+      openapiKey = "none";
     }
 
     // Same Bazaar merge as the fallback path below: a manifest seller whose
@@ -7539,6 +7751,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     tools = await manifestPass(() => mergeManifestIntoTools(manifestRows, tools));
     // Kept per origin in memory only, for the next 304 and a re-price.
     probeExampleMemo.set(originUrl, "manifest", probeExamples);
+    const manifestHadExamples = probeExamples.size > 0;
     mergeProbeExamples(probeExamples, openapiExamples);
     probeExampleMemo.set(originUrl, "openapi", openapiExamples);
     tools = await stepsPass("vouch", tools.length,
@@ -7550,6 +7763,11 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     await stepsPass("stamp", tools.length,
       () => stampDeclaredSteps(tools, [...declaredRows, ...(openapiRoutes || []), ...(openapiTools || [])]),
       () => stampDeclared(tools, [...declaredRows, ...(openapiRoutes || []), ...(openapiTools || [])]));
+    // The document rows as the next crawl would derive them, kept (a copy)
+    // for the reuse check after the store; a listing past the cap is never
+    // reused, so it keeps none.
+    const reuseBase = tools.length <= SELLER_TOOL_CAP ? tools.map((t) => (t && typeof t === "object" ? { ...t } : t)) : null;
+    const registryHash = reuseBase ? await registryRowsHashOf(registryRows, originUrl) : null;
     // Keep what earlier crawls already learned, THEN spend the probe budget on
     // routes we still know nothing about.
     tools = await stepsPass("carry", tools.length,
@@ -7599,6 +7817,28 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     // as the last read doubles the wait before the next crawl; a change resets it.
     // The seller's own cadence hint (`revisitAfterSeconds` in its manifest)
     // may lengthen that wait up to the cap, never shorten it.
+    // Recorded for the next read: whether the stored rows are what a fresh
+    // derivation of these documents would give (reuseCheckSteps).
+    const stored = cache.get(originUrl);
+    if (reuseBase && stored && !stored.toolsCapped && stored.discoveryPath === WELL_KNOWN_PATH) {
+      const gen = reuseCheckSteps(reuseBase, stored, originUrl);
+      const reusable = reuseBase.length > FALLBACK_PASS_TURN_ROWS
+        ? await crawlWalkLaned("reuse-check", { origin: originUrl, doc: `${reuseBase.length}-rows` }, gen)
+        : await manifestPass(() => runSteps(gen));
+      const hadExamples = { manifest: manifestHadExamples, openapi: (openapiExamples?.size || 0) > 0 };
+      derivedFrom.set(stored, {
+        manifestHash: manifestDoc.reused ? (priorMemo?.manifestHash ?? null) : manifestHash,
+        openapiKey,
+        registryHash,
+        x402Listed,
+        hintMs: revisitHintMsOf(manifest),
+        examples: hadExamples,
+        // Examples the memo could not keep are read from the documents alone.
+        reusable: reusable === true
+          && (!hadExamples.manifest || probeExampleMemo.get(originUrl, "manifest") != null)
+          && (!hadExamples.openapi || probeExampleMemo.get(originUrl, "openapi") != null),
+      });
+    }
     await sellerLoad.noteDiscoveryRead(originUrl, { manifestHash, openapiHash, advance: scheduled, hintMs: revisitHintMsOf(manifest) });
   } catch (e) {
     // No /.well-known/x402 — two fallback surfaces, richest metadata wins:
@@ -13344,7 +13584,7 @@ export function indexMemoryFigures({ sampleBytes = false } = {}) {
       if (Array.isArray(r)) manifestResources += r.length;
     }
   }
-  const out = { entries, tools, toolCap: SELLER_TOOL_CAP, cappedSellers, toolsDropped, openapiTools, openapiRoutes, openapiPacked, openapiPackedBytes, fullManifests, slimManifests, manifestResources, manifestBodies, manifestBodyBytes, internedTokens: tokenIntern.size, routeIndexedTools: routeIdx.indexedTools };
+  const out = { entries, tools, toolCap: SELLER_TOOL_CAP, cappedSellers, toolsDropped, crawlDerivations: crawlDerivationStats(), openapiTools, openapiRoutes, openapiPacked, openapiPackedBytes, fullManifests, slimManifests, manifestResources, manifestBodies, manifestBodyBytes, internedTokens: tokenIntern.size, routeIndexedTools: routeIdx.indexedTools };
   if (!sampleBytes) return out;
   // Serialized size from the sample: a floor on what the heap holds (object
   // headers and hidden classes come on top), comparable across fields. Row

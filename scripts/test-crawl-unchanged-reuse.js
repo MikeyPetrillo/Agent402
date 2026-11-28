@@ -1,0 +1,232 @@
+#!/usr/bin/env node
+// A scheduled read of a seller whose documents did not change derives nothing
+// (src/x402-index.js, "unchanged documents"), driven through the real crawl
+// (crawlSeller -> probePath -> the manifest branch) with stub documents:
+//   * a manifest and OpenAPI answering 304 parse no document and run no
+//     derivation, keep the stored rows (the same row objects) and still
+//     advance the read's time and history;
+//   * the same bodies answered 200 (no validator) do the same;
+//   * a changed body parses and derives once; a seller that changed between
+//     two reads is updated while its unchanged neighbor is not derived;
+//   * the router's view of an unchanged seller (sellerDetail's rows and
+//     labels) is the same before and after;
+//   * new registry rows, an unscheduled read,
+//     a refusal hold past the longest hold and a read whose probe wrote a row
+//     each derive in full, and a probe on a kept read writes a copy, never a
+//     stored row.
+// Mutation-checked: the reuse removed (parses on 304), the registry hash
+// left out of the check, the clock guard removed and the copy-on-write
+// removed each fail it. Offline: no network, no server.
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { ownStoreEnv } from "./lib/own-stores.js";
+Object.assign(process.env, ownStoreEnv("crawl-unchanged-reuse"));
+process.env.X402_INDEX_CRAWL = "off";
+process.env.SELLER_PROBE_DAILY_BUDGET = "off";
+// No per-route interval: a route a probe may ask is asked on each read, so a
+// kept read meets a probe (the hold below is the clock this suite moves).
+process.env.ROUTE_PROBE_MIN_INTERVAL_DAYS = "off";
+{
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  process.env.REMOVED_ORIGINS_FILE = join(mkdtempSync(join(tmpdir(), "crawl-unchanged-reuse-")), "removed-origins.json");
+}
+const idx = await import("../src/x402-index.js");
+
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
+const realNow = Date.now;
+let offset = 0;
+Date.now = () => realNow() + offset;
+const DAY = 86_400_000;
+
+const PAY = "0x000000000000000000000000000000000000dEaD";
+const accepts = [{ scheme: "exact", network: "eip155:8453", amount: "5000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: PAY, maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } }];
+const manifest = (o, desc = "A thing.") => ({ x402Version: 2, name: "Seller", resources: [
+  { resource: `${o}/api/thing`, method: "GET", description: desc, price: "$0.005", accepts },
+  { resource: `${o}/api/other`, method: "GET", description: "Another thing.", price: "$0.01", accepts },
+] });
+const openapi = (o) => ({ openapi: "3.1.0", info: { title: "Seller" }, servers: [{ url: o }], paths: {
+  "/api/thing": { get: { operationId: "thing", summary: "A thing", "x-payment-info": { price: { mode: "fixed", currency: "USD", amount: "0.005" } } } },
+  "/api/other": { get: { operationId: "other", summary: "Another thing", "x-payment-info": { price: { mode: "fixed", currency: "USD", amount: "0.01" } } } },
+} });
+
+// Documents per URL; `etag` null = the origin sends no validator (every read is a 200).
+const docs = new Map();
+idx.__setCrawlFetchForTest(async (url, opts) => {
+  const d = docs.get(url);
+  if (!d) throw Object.assign(new Error(`Upstream returned HTTP 404 for ${url}`), { statusCode: 422, upstreamStatus: 404 });
+  if (d.etag && opts?.allowNotModified && opts?.validators?.etag === d.etag) return { notModified: true, finalUrl: url, validators: { etag: d.etag } };
+  return { html: d.body, finalUrl: url, validators: d.etag ? { etag: d.etag } : null };
+});
+let probeStatus = 402;
+const probed = [];
+idx.__setProbeFetchForTest(async (url) => {
+  probed.push(url);
+  if (probeStatus !== 402) return new Response("oops", { status: probeStatus });
+  return new Response("{}", { status: 402, headers: { "payment-required": Buffer.from(JSON.stringify({ x402Version: 2, accepts })).toString("base64") } });
+});
+let etagN = 0;
+function serve(o, { m = manifest(o), api = openapi(o), validators = true } = {}) {
+  docs.set(`${o}/.well-known/x402`, { body: JSON.stringify(m), etag: validators ? `"m${++etagN}"` : null });
+  docs.set(`${o}/openapi.json`, { body: JSON.stringify(api), etag: validators ? `"o${++etagN}"` : null });
+}
+const cache = idx._cacheForTests();
+const stats = () => idx.crawlDerivationStats();
+const read = (o, opts = {}) => idx.__crawlSellerForTest(o, { scheduled: true, ...opts });
+// What the router and /api/index read of a seller: its served rows and labels,
+// without the read's own record (its time, its history and the paywall probe's
+// time, which every read writes).
+const view = (o) => {
+  const d = idx.sellerDetail(o);
+  if (!Array.isArray(d?.tools) || !d.tools.length) return `no rows for ${o}`;
+  return JSON.stringify(d, (k, v) => (/^(fetchedAt|lastCrawled|lastCrawledAt|crawledAt|lastSeen|lastSeenAt|ageSeconds|checkedAt|history|at)$/.test(k) ? undefined : v));
+};
+// Reads until the entry stands on a derivation it may reuse (a probe's
+// first write is followed by one more full derivation).
+async function settle(o) {
+  for (let i = 0; i < 4; i++) {
+    const before = stats();
+    await read(o);
+    if (stats().reused > before.reused) return true;
+    offset += 60_000;
+  }
+  return false;
+}
+
+// ---- 304s: no parse, no derivation, rows kept, time advanced -----------------
+{
+  const O = "https://steady.example";
+  serve(O);
+  const s0 = stats();
+  await read(O);
+  const s1 = stats();
+  ok(s1.derived === s0.derived + 1 && s1.parses >= s0.parses + 2, `the first read parses and derives (${s1.parses - s0.parses} parses)`);
+  ok(cache.get(O)?.tools?.length === 2 && !cache.get(O).error, "the seller is listed with both routes");
+  ok(await settle(O), "a later read of the same documents stands on the derivation");
+  const entry = cache.get(O);
+  const rows = entry.tools;
+  const labels = view(O);
+  offset += 30 * 60_000;
+  const s2 = stats();
+  await read(O);
+  const s3 = stats();
+  const after = cache.get(O);
+  ok(s3.parses === s2.parses, `a 304 read parses no document (${s3.parses - s2.parses})`);
+  ok(s3.derived === s2.derived && s3.reused === s2.reused + 1, "a 304 read runs no derivation");
+  ok(after !== entry && after.tools === rows, "the stored row list is kept as it was (the same rows)");
+  ok(after.fetchedAt > entry.fetchedAt, "the read's time advances");
+  ok((after.history?.length || 0) >= (entry.history?.length || 0) && after.history !== entry.history, "the read is recorded in the seller's history");
+  ok(view(O) === labels, "the router's view of the seller is the same before and after");
+  ok(Buffer.isBuffer(after.manifestBody) && after.manifestBody === entry.manifestBody, "the packed manifest is kept for a later 304");
+}
+
+// ---- the same bodies answered 200 --------------------------------------------
+{
+  const O = "https://novalidators.example";
+  serve(O, { validators: false });
+  await read(O);
+  ok(await settle(O), "a seller with no validators stands on its derivation when its bodies repeat");
+  const rows = cache.get(O).tools;
+  const labels = view(O);
+  offset += 30 * 60_000;
+  const s0 = stats();
+  await read(O);
+  const s1 = stats();
+  ok(s1.parses === s0.parses && s1.derived === s0.derived && s1.reused === s0.reused + 1, "identical 200 bodies parse nothing and derive nothing");
+  ok(cache.get(O).tools === rows && view(O) === labels, "its rows and labels are the same");
+  // A changed body: parsed and derived once.
+  serve(O, { m: manifest(O, "A changed thing."), validators: false });
+  const s2 = stats();
+  await read(O);
+  const s3 = stats();
+  ok(s3.derived === s2.derived + 1 && s3.parses > s2.parses, "a changed body is parsed and derived");
+  ok(cache.get(O).tools.some((t) => /changed thing/i.test(String(t.description || ""))), "the changed description is listed");
+}
+
+// ---- a seller that changed between two reads beside one that did not ---------
+{
+  const A = "https://same-a.example", B = "https://moves-b.example";
+  serve(A); serve(B);
+  await read(A); await read(B);
+  ok(await settle(A) && await settle(B), "both sellers stand on their derivations");
+  const aRows = cache.get(A).tools, aLabels = view(A);
+  serve(B, { m: manifest(B, "Moved on.") });
+  const s0 = stats();
+  await read(A); await read(B);
+  const s1 = stats();
+  ok(s1.derived === s0.derived + 1 && s1.reused === s0.reused + 1, "only the changed seller is derived");
+  ok(cache.get(A).tools === aRows && view(A) === aLabels, "the unchanged seller keeps its rows and labels");
+  ok(cache.get(B).tools.some((t) => /moved on/i.test(String(t.description || ""))), "the changed seller is updated");
+}
+
+// ---- what still derives in full ----------------------------------------------
+{
+  const O = "https://registry.example";
+  serve(O);
+  await read(O);
+  ok(await settle(O), "settled");
+  idx.__testSetBazaarTools(O, [{ seller: O, route: "/api/registry-only", method: "GET", name: "registry-only", slug: "registry-only", description: "Listed by a registry.", price: "0.005", paid: true, networks: ["eip155:8453"], provenance: "bazaar" }]);
+  const s0 = stats();
+  await read(O);
+  ok(stats().derived === s0.derived + 1, "new registry rows derive the listing again");
+  // The same registry rows in a new list (a registry pass swaps lists in).
+  ok(await settle(O), "settled on the registry rows");
+  idx.__testSetBazaarTools(O, [{ seller: O, route: "/api/registry-only", method: "GET", name: "registry-only", slug: "registry-only", description: "Listed by a registry.", price: "0.005", paid: true, networks: ["eip155:8453"], provenance: "bazaar" }]);
+  const s1 = stats();
+  await read(O);
+  ok(stats().reused === s1.reused + 1, "the same registry rows in a new list derive nothing");
+  const s2 = stats();
+  await read(O, { scheduled: false });
+  ok(stats().derived === s2.derived + 1, "an unscheduled read (a registration) derives in full");
+}
+{
+  // A route that refused the probe (a 400 of its own) is held; past the
+  // longest hold a derivation no longer carries it, so the read derives.
+  const O = "https://clock.example";
+  serve(O);
+  probeStatus = 400;
+  await read(O);
+  ok(await settle(O), "settled");
+  const held = cache.get(O).tools.filter((t) => Number(t.quoteRefusedUntil) > 0).length;
+  ok(held > 0, `the fixture's rows carry a refusal hold (${held})`);
+  offset += 20 * DAY;
+  const s0 = stats();
+  await read(O);
+  ok(stats().derived === s0.derived + 1, "a hold past the longest hold derives in full");
+  probeStatus = 402;
+}
+{
+  // A held route is asked again once its hold ends: that probe on a kept
+  // read writes a copy of its row (the stored rows are frozen here, so a
+  // write to one throws), and the next read derives.
+  const O = "https://probed.example";
+  serve(O);
+  probeStatus = 400;
+  await read(O);
+  ok(await settle(O), "settled");
+  let wroteOnKept = false;
+  for (let i = 0; i < 8 && !wroteOnKept; i++) {
+    offset += DAY;
+    const entry = cache.get(O);
+    for (const t of entry.tools) Object.freeze(t);
+    Object.freeze(entry.tools);
+    const before = stats();
+    let threw = null;
+    try { await read(O); } catch (e) { threw = e; }
+    if (threw) { ok(false, `a read wrote a stored row (${threw.message})`); break; }
+    if (stats().reused > before.reused && cache.get(O).tools !== entry.tools) {
+      wroteOnKept = true;
+      ok(cache.get(O).tools.some((t, j) => t !== entry.tools[j] && Number(t.quoteRefusals) > Number(entry.tools[j]?.quoteRefusals || 0)), "the probe's write is on a copy that carries the new hold");
+      const s = stats();
+      offset += 60_000;
+      await read(O);
+      ok(stats().derived === s.derived + 1, "a read whose probe wrote a row is followed by a full derivation");
+    }
+  }
+  ok(wroteOnKept, "a probe on a kept read wrote a copy of its row, never a stored row");
+  probeStatus = 402;
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
