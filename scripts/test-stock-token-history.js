@@ -111,7 +111,8 @@ const HEAD = 2_000_000;
 const tsOf = (n) => NOW_TS - (HEAD - n) * SPB;
 const blockAt = (ts) => HEAD - Math.ceil((NOW_TS - ts) / SPB);
 const QUIET_DAY = dayKeyOf(NOW_TS - 5 * 86_400);
-function makeSwaps(maxBlock = HEAD) {
+const AHEAD = 25_000; // blocks the head moves on in the forward-walk check
+function makeSwaps(maxBlock = HEAD + AHEAD) {
   const out = [];
   const lo = blockAt(NOW_TS - (BACKFILL_DAYS + 3) * 86_400);
   for (let n = lo; n <= maxBlock; n++) {
@@ -120,14 +121,17 @@ function makeSwaps(maxBlock = HEAD) {
     const sec = tsOf(n) % 86_400;
     const edge = sec === 0 || sec === 86_400 - SPB; // the last block before midnight and the first after
     if (n % 997 === 0 || edge) out.push({ pool: POOLS[0].pool, baseIsToken0: false, block: n, logIndex: 1, ts: tsOf(n), price: 100 + (n % 50), quote: 10 + (n % 7), base: 1 });
+    // A swap in the very block the first run stops at: a forward walk that read it again would count it twice.
+    if (n === HEAD - SAFE_LAG_BLOCKS) out.push({ pool: POOLS[0].pool, baseIsToken0: false, block: n, logIndex: 3, ts: tsOf(n), price: 321, quote: 7, base: 1 });
     if (n % 1499 === 0) out.push({ pool: POOLS[1].pool, baseIsToken0: true, block: n, logIndex: 2, ts: tsOf(n), price: 200 + (n % 30), quote: 20 + (n % 5), base: 2 });
   }
   return out;
 }
 const ALL = makeSwaps();
 
-function stubChain({ withTs = true, failAt = null, head = HEAD } = {}) {
-  const calls = { total: 0, logs: 0, headers: 0 };
+function stubChain({ withTs = true, failAt = null } = {}) {
+  let head = HEAD;
+  const calls = { total: 0, logs: 0, headers: 0, setHead: (n) => { head = n; } };
   const logsByBlock = ALL.map((s) => swapLog({ ...s, withTs }));
   const rpc = async (method, params) => {
     calls.total++;
@@ -201,6 +205,23 @@ async function runToDone({ file, chain, maxTicks = 400, nowMs = NOW_MS, restartE
   ok(body.budget.calls <= MAX_CALLS_PER_DAY, "the day's reads are counted in the stored body");
   globalThis.__fullBody = body;
   globalThis.__fullCalls = chain.calls;
+}
+
+// ---- the head moves on: the forward walk from the stored newest block --------
+{
+  const chain = stubChain();
+  const file = freshDocFile();
+  await runToDone({ file, chain });
+  chain.calls.setHead(HEAD + AHEAD);
+  let body = null;
+  for (let i = 0; i < 20; i++) {
+    await createStockSwapReader({ pools: POOLS, rpc: chain.rpc, logsRead: chain.logsRead, doc: docAt(file), now: () => NOW_MS }).tick();
+    body = (await docAt(file).read()).body;
+    if (body.hi.block >= HEAD + AHEAD - SAFE_LAG_BLOCKS) break;
+  }
+  ok(body.hi.block === HEAD + AHEAD - SAFE_LAG_BLOCKS, `the forward walk reaches the new head less its lag (${body.hi.block})`);
+  const ref = referenceBars(body.floorTs, body.hi.block);
+  ok(same(sortKeys(body.days[POOLS[0].pool]), sortKeys(ref.days[POOLS[0].pool])) && same(sortKeys(body.days[POOLS[1].pool]), sortKeys(ref.days[POOLS[1].pool])), "after the forward walk the bars still equal one pass (the block the first run stopped at is counted once)");
 }
 
 // ---- without blockTimestamp: header reads classify, same bars -------------------
