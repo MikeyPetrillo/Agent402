@@ -22,12 +22,13 @@
 // aborted, so a rebuild that never settles cannot hold its own board's later
 // slots (a board whose rebuild "is still running" spends its tick) or make
 // every peer wait out MAX_DEFER_MS. A run that settles after that releases
-// nothing: a later run may hold the gate by then.
+// nothing (a later run may hold the gate by then), but it has finished: the
+// board's word leaves stalled when that run settles.
 //
 // boardRefreshStatus() is the word /api/gateway-status publishes: ok; held
 // while a board has given an attempt up and not yet run; stalled once a
-// board has given up STALLED_AFTER_GIVEN_UP attempts in a row, or its last
-// run passed the bound and none has finished since. The pagers read stalled.
+// board has given up STALLED_AFTER_GIVEN_UP attempts in a row, or a run passed
+// the bound and neither it nor a later run has finished since. The pagers read stalled.
 //
 // A boot does not rebuild a board that is already current: the boot kick runs
 // only when the board has no snapshot newer than its last slot (a first boot,
@@ -98,7 +99,7 @@ export function boardRefreshRunning() { return running; }
 const boardState = new Map();
 const stateOf = (board) => {
   let st = boardState.get(board);
-  if (!st) { st = { givenUp: 0, givenUpSince: 0, givenUpTotal: 0, overran: false, overranTotal: 0, lastStartedAt: 0, lastFinishedAt: 0 }; boardState.set(board, st); }
+  if (!st) { st = { givenUp: 0, givenUpSince: 0, givenUpTotal: 0, overran: false, overranToken: null, overranTotal: 0, lastStartedAt: 0, lastFinishedAt: 0 }; boardState.set(board, st); }
   return st;
 };
 const wordOf = (st) => (st.overran || st.givenUp >= STALLED_AFTER_GIVEN_UP ? "stalled" : st.givenUp > 0 ? "held" : "ok");
@@ -193,7 +194,7 @@ export function scheduleBoardRefresh({ board, run, snapshotAt = () => 0, bootDel
     const bound = setTimer(() => {
       if (runningToken !== token) return;
       running = null; runningToken = null;
-      st.overran = true; st.overranTotal++;
+      st.overran = true; st.overranTotal++; st.overranToken = token;
       log.error(`[board-refresh] ${board}: ${label} still running after ${Math.round(runMaxMs / 60_000)} min; the gate is released and the next slot tries again`);
       try { abort.abort(); } catch { /* a listener's throw is not ours */ }
     }, Math.max(0, runMaxMs));
@@ -204,10 +205,20 @@ export function scheduleBoardRefresh({ board, run, snapshotAt = () => 0, bootDel
       .finally(() => {
         clearTimer(bound);
         // Released at its bound already: a later run may hold the gate, so
-        // this one releases nothing, clears no flag and starts no second pass.
-        if (runningToken !== token) return;
+        // this one releases nothing and starts no second pass. It did finish,
+        // though: when it is the run whose bound fired, the board's word
+        // leaves stalled (none finished since is no longer true), and the
+        // finish is recorded; without this the word held until the board's
+        // next slot finished, up to twelve hours after the work was done.
+        if (runningToken !== token) {
+          if (st.overranToken === token) {
+            st.overran = false; st.overranToken = null; st.lastFinishedAt = now();
+            log.warn(`[board-refresh] ${board}: ${label} finished after its bound`);
+          }
+          return;
+        }
         running = null; runningToken = null;
-        st.overran = false; st.lastFinishedAt = now();
+        st.overran = false; st.overranToken = null; st.lastFinishedAt = now();
         if (after) after();
       });
   };
