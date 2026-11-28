@@ -171,7 +171,11 @@ const rails = { evmCaip2: ["eip155:8453", RH], svmCaip2: [], stellarCaip2: [], a
 const plain = { slug: "uuid", price: "$0.01" };
 {
   A.__resetCashcat();
-  const off = acceptsForItem(plain, rails);
+  let eligibleOff;
+  try { eligibleOff = A.cashcatRouteEligible(plain, { payTo: TREASURY }); } catch (e) { eligibleOff = `threw: ${e.message}`; }
+  ok(eligibleOff === false, `switch off: no route is eligible for the CASHCAT accept (${eligibleOff})`);
+  let off;
+  try { off = acceptsForItem(plain, rails); } catch { off = []; }
   ok(off.length === 2 && !off.some(A.isCashcatOption), "switch off: the accepts are exactly what they were (no CASHCAT)");
   ok(A.robinhoodAssetText("USDG") === "USDG" && JSON.stringify(A.robinhoodAssetsNow()) === '["USDG"]', "switch off: the surfaces' asset text names USDG only");
 
