@@ -102,6 +102,22 @@ for (const [label, hdr] of [["no header", {}], ["a non-credits bearer", { author
   ok(r.status === 401 && !("balance" in (r.json || {})) && privateHeaders(r), "an unknown key: 401, no data, private");
 }
 
+// (2b) a client held for failed lookups is answered 429 before any key's record is read
+{
+  let reads = 0, held = true;
+  const counted = { ...cr, spendView: async (...a) => { reads++; return cr.spendView(...a); }, badKeyHeld: async () => held, badKeyRetryAfter: () => 30, noteBadKey: () => {} };
+  const app2 = express();
+  mountCreditsSpend(app2, { credits: counted, grantsForKey: async () => [], salesOn: () => false, baseUrl: "https://agent402.tools", log: () => {} });
+  const s2 = await new Promise((r) => { const s = app2.listen(0, "127.0.0.1", () => r(s)); });
+  const at = (key) => fetch(`http://127.0.0.1:${s2.address().port}${SPEND_API}`, { headers: { authorization: `Bearer ${key}` } });
+  const r1 = await at("a402_ck_" + "y".repeat(43));
+  ok(r1.status === 429 && r1.headers.get("retry-after") === "30" && reads === 0, `a held client is answered 429 with Retry-After and no store read (${r1.status}, ${reads} read(s))`);
+  held = false;
+  const r2 = await at(A.key);
+  ok(r2.status === 200 && reads === 1, `a client not held is read and answered (${r2.status}, ${reads} read(s))`);
+  s2.close();
+}
+
 // (3) key A: its own values, equal to the ledger's
 const ra = await get(SPEND_API, A.key);
 ok(ra.status === 200 && privateHeaders(ra), "key A: 200, private, no-store, Vary: Authorization");
