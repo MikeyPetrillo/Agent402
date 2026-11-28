@@ -51,7 +51,7 @@ const block = (text, name, style = "margin:auto 0 0") => codeBlock(`<code>${esc(
 export const START_FIRST_PROMPT = { slug: "hash", input: { text: "hello" }, text: "Use Agent402 to get the SHA-256 hash of the word hello." };
 export const START_PHONE_ID = "phone";
 // The phone walkthrough (assets/media/, made by scripts/build-phone-walkthrough.js at this size).
-export const START_VIDEO = { width: 390, height: 844, label: "Video of the phone steps on the Start here and tools pages" };
+export const START_VIDEO = { width: 390, height: 844, label: "Video of the phone steps on the Start here page" };
 // The menu path in the Claude desktop app and on claude.ai, as the app's own
 // connector documentation gives it; /docs prints this step for both.
 export const CONNECTOR_MENU_STEP = "In the sidebar, open Customize, then Connectors. Choose Add, then Add custom connector, name it Agent402 and paste this address:";
