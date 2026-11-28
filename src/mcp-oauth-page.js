@@ -111,7 +111,7 @@ export function consentPage(baseUrl, v) {
           <li>The app pays for Agent402 tool calls from this balance, at list price, only when a call succeeds.</li>
           <li>It cannot spend more than the cap in one day, or more than the balance holds.</li>
           <li>It cannot read or move the balance, or buy from outside sellers.</li>
-          <li>You can change the cap or disconnect it on your <a href="${ACCOUNT_PATH}">balance page</a> at any time (up to ${esc(usd(capMaxUsd))} a day).</li>
+          <li>You can see what it spent today, change the cap or disconnect it on your <a href="${ACCOUNT_PATH}">balance page</a> at any time (up to ${esc(usd(capMaxUsd))} a day).</li>
         </ul>
         <div class="oc-row"><button class="btn btn-primary" type="submit" name="action" value="approve">Allow</button><button class="btn btn-secondary" type="submit" name="action" value="deny" formnovalidate>Deny</button></div>
       </form>`;
