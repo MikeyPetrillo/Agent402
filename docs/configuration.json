@@ -1259,6 +1259,8 @@
     "AWS_MARKETPLACE_QUOTES_PER_MIN": "Unpaid requests (quotes and refusals) one client address (an IPv6 /64) may make under /aws per minute before a 429 (1 to 100000).",
     "AWS_MARKETPLACE_PAID_PER_MIN": "Paid requests with a payment not yet accepted for a run, per AWS buyer and per client address, per minute under /aws before a 429 that leaves the payment usable (1 to 100000); an accepted payment is never refused.",
     "AWS_MARKETPLACE_PAYMENT_JWKS_URL": "Base URL of the payment service's signing keys (an https AWS host, or loopback for a local test); unset reads AWS's own.",
-    "AWS_MARKETPLACE_JWKS_EXTRA": "JSON public key (or list) published beside the quote key, for a key rotation."
+    "AWS_MARKETPLACE_JWKS_EXTRA": "JSON public key (or list) published beside the quote key, for a key rotation.",
+    "STOCK_TOKEN_HISTORY_READER": "on runs the background stock token swap reader (the bars behind stock-token-history and the 24-hour fields of stock-token-price); off stops it. Unset follows the crawl switch rules: on in a production boot, off under CI and elsewhere. It also needs a lane that serves historical logs on Robinhood Chain (the keyed lane or EVM_RPC_4663).",
+    "STOCK_TOKEN_BARS_FILE": "File holding the stock token swap bars without a state database (default /data/stock-token-swap-bars.json, the temp directory without a volume)."
   }
 }

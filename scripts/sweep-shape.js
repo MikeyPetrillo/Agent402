@@ -39,6 +39,12 @@ export const EMPTY_ARRAY_OK = new Map([
   ["/api/demand-radar", "radar"],
   ["/api/bestsellers", "bestsellers"],        // reads OUR sales ledger: empty on a fresh CI boot, populated in production
   ["/api/feedback/summary", "tools"],         // reads OUR feedback table: a fresh CI boot has no verdicts, production does
+  // Reads OUR stored swap bars (src/stock-swap-reader.js), which the background
+  // reader builds only where its switch is on (a production boot) and a lane
+  // serves historical logs; a CI boot runs neither, so the answer is empty and
+  // says so (coverageStart null, partial with the reason). In production a
+  // window with no coverage yet is a 503, never an empty charged answer.
+  ["/api/stock-token-history", "bars"],
   // Legitimately empty for the example's own subject, not a defect:
   ["/api/weather-alerts", "alerts"],          // a state with no active NWS alert at that minute (CA read 0 on 2026-09-17 13:48Z); count 0 is the honest answer
   ["/api/nft-metadata", "attributes"],        // a token whose collection publishes no traits

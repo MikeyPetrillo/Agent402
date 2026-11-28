@@ -1268,6 +1268,7 @@
     "stats-summary": "src/tools/stats-kit.js",
     "stock-history": "src/tools/finance-kit.js",
     "stock-quote": "src/tools/finance-kit.js",
+    "stock-token-history": "src/tools/stock-token-kit.js",
     "stock-token-price": "src/tools/stock-token-kit.js",
     "summarize": "src/tools/summarize-kit.js",
     "sun-times": "src/tools/weather-calc-kit.js",

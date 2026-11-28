@@ -96,7 +96,7 @@ function bigSqrt(n) {
 // ---------------------------------------------------------------------------
 for (const t of STOCK_TOKENS) {
   const seen = [];
-  const a = await stockTokenPrice({ symbol: t.symbol.toLowerCase() }, { rpc: stubRpc({ seen }) });
+  const a = await stockTokenPrice({ symbol: t.symbol.toLowerCase() }, { rpc: stubRpc({ seen }), bars: async () => null });
   const tag = `${t.symbol}:`;
   ok(a.symbol === t.symbol && a.token === t.token, `${tag} symbol and token`);
   ok(a.chain === "eip155:4663" && a.chainName === "Robinhood Chain" && a.venue === "uniswap-v3", `${tag} chain and venue`);
@@ -118,7 +118,7 @@ for (const t of STOCK_TOKENS) {
   const text = JSON.stringify(a);
   ok(!/https?:|www\.|\b(buy|mint|purchase|trade now|recommended|safe|fair value)\b/i.test(text), `${tag} answer holds no link and no offer words`);
   ok(!/\b(stock price|real-time|tracks)\b/i.test(text), `${tag} answer never calls itself the stock's price`);
-  ok(!("change24h" in a) && !("volume24h" in a), `${tag} no 24-hour figures are invented`);
+  ok(a.change24h === null && a.volume24h === null && a.high24h === null && a.low24h === null && typeof a.stats24hReason === "string" && a.stats24hReason.length > 0, `${tag} with no stored swap bars the 24-hour figures are null with the reason, never invented`);
 }
 {
   const nvda = await stockTokenPrice({ symbol: "NVDA" }, { rpc: stubRpc() });

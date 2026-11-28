@@ -14,14 +14,19 @@
 // (scripts/test-stock-token-price.js) checks every entry against the recorded
 // answers in scripts/fixtures/stock-pool-reads.json.
 //
-// 24-hour change, volume, high and low are not returned: at this chain's
-// block rate a day of Swap events is far more getLogs ranges than one call
-// should make, and the public lane serves no historical eth_call.
+// 24-hour change, volume, high and low, and stock-token-history's daily bars,
+// come from the stored swap bars of the background reader
+// (src/stock-swap-reader.js): at this chain's block rate a day of Swap events
+// is far more getLogs ranges than one call should make, and the public lane
+// serves no historical eth_call, so no call walks logs itself. A field the
+// stored coverage cannot answer is null with its reason, never estimated.
 
 import { underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 import { publicJsonRpc } from "./chain-kit.js";
 import { evmRpcLanesFor } from "../evm-rpcs.js";
 import { readHeadBlock, readBestV3PoolPrice } from "../onchain-pool-price.js";
+import { readStockSwapBody, historyFromBody, stats24hFromBody, stockSwapReaderState, startStockSwapReader } from "../stock-swap-reader.js";
+import { partialFields, clampFields } from "../partial-answer.js";
 
 export const STOCK_TOKEN_CHAIN = "eip155:4663";
 export const STOCK_TOKEN_CHAIN_NAME = "Robinhood Chain";
@@ -57,6 +62,17 @@ export const STOCK_TOKENS = Object.freeze([
   { symbol: "NFLX", token: "0xE0444EF8BF4eD74f74FD73686e2ddF4C1c5591E8", pools: [{ fee: 3000, pool: "0x59895C0302F41aEaa129D2fa2442CEc01E7eF45E", baseIsToken0: false }, { fee: 10000, pool: "0xeA75eA625d83aE276b9ae8B0A3dC205916EE65cF", baseIsToken0: false }] },
   { symbol: "MSTR", token: "0xec262a75e413fAfD0dF80480274532C79D42da09", pools: [{ fee: 10000, pool: "0x17578C0e0D15da44f31677263114F71aE76653EA", baseIsToken0: false }] },
 ].map((t) => Object.freeze({ ...t, pools: Object.freeze(t.pools.map((p) => Object.freeze(p))) })));
+
+// Every listed pool as the swap reader walks it.
+export const STOCK_TOKEN_READER_POOLS = Object.freeze(STOCK_TOKENS.flatMap((t) => t.pools.map((p) => Object.freeze({ pool: p.pool, baseIsToken0: p.baseIsToken0, baseDecimals: BASE_DECIMALS, quoteDecimals: STOCK_TOKEN_QUOTE.decimals }))));
+/** Start the background swap reader for the listed pools (its switch decides). */
+export function startStockTokenHistory(opts = {}) { return startStockSwapReader({ pools: STOCK_TOKEN_READER_POOLS, ...opts }); }
+
+export const HISTORY_DEFAULT_DAYS = 30;
+export const HISTORY_MAX_DAYS = 90;
+export const HISTORY_BARS_BASIS = "Daily bars built from on-chain swaps in UTC days; a day with no swaps has no bar.";
+export const HISTORY_POOL_RULE = "the listed pool with the most USDG swap volume over the returned days";
+export const STATS_24H_BASIS = "From our stored swap bars for the answer's pool: the window starts at the UTC hour 24 hours before the answer's hour (24 to 25 hours); change compares the pool price now with the last swap price before the window. Null fields carry the reason in stats24hReason.";
 
 const BY_SYMBOL = new Map(STOCK_TOKENS.map((t) => [t.symbol, t]));
 export const STOCK_TOKEN_SYMBOLS = Object.freeze(STOCK_TOKENS.map((t) => t.symbol).sort());
@@ -103,9 +119,10 @@ async function readTokenFlags(rpc, token, blockTag) {
 }
 
 /** The answer for one symbol. `rpc` is injectable for the offline suite. */
-export async function stockTokenPrice(input, { rpc = chainRpc() } = {}) {
+export async function stockTokenPrice(input, { rpc = chainRpc(), bars = readStockSwapBody, nowMs = Date.now } = {}) {
   const t = pickSymbol(input?.symbol);
   const q = STOCK_TOKEN_QUOTE;
+  const stored = Promise.resolve().then(() => bars()).catch(() => null);
   const head = await readHeadBlock(rpc);
   const pools = t.pools.map((p) => ({
     pool: p.pool, fee: p.fee,
@@ -125,6 +142,7 @@ export async function stockTokenPrice(input, { rpc = chainRpc() } = {}) {
   // Answer the listed (checksummed) spelling of each pool address.
   const listed = (a) => t.pools.find((p) => p.pool.toLowerCase() === a)?.pool || a;
   const shareEquivalentPrice = flags.uiMultiplier ? Number((best.price / flags.uiMultiplier).toPrecision(10)) : null;
+  const s24 = stats24hFromBody(await stored, best.pool, { asOfTs: Math.floor(Date.parse(read.asOf) / 1000), price: best.price, nowTs: Math.floor(nowMs() / 1000) });
   return {
     symbol: t.symbol,
     token: t.token,
@@ -148,9 +166,79 @@ export async function stockTokenPrice(input, { rpc = chainRpc() } = {}) {
     thinLiquidity: best.liquidityUsd < THIN_LIQUIDITY_USD,
     thinLiquidityFloorUsd: THIN_LIQUIDITY_USD,
     pools: read.pools.map((p) => ({ pool: listed(p.pool), feeTier: p.fee, price: p.price, liquidityUsd: p.liquidityUsd, inRangeLiquidity: p.usable })),
+    change24h: s24.change24h,
+    change24hPct: s24.change24hPct,
+    volume24h: s24.volume24h,
+    volume24hUnit: q.symbol,
+    high24h: s24.high24h,
+    low24h: s24.low24h,
+    swaps24h: s24.swaps24h,
+    window24hStart: s24.windowStart,
+    stats24hBasis: STATS_24H_BASIS,
+    stats24hReason: s24.reason,
     block: read.block,
     asOf: read.asOf,
     source: "onchain",
+    isExchangePrice: false,
+    consolidated: false,
+    tokenIssuer: STOCK_TOKEN_ISSUER,
+    holderRestriction: HOLDER_RESTRICTION,
+    label: stockTokenLabel(t.symbol),
+  };
+}
+
+
+/** Days asked: an integer from 1; above the maximum it is clamped and said so. */
+function pickDays(raw) {
+  if (raw == null || raw === "") return { days: HISTORY_DEFAULT_DAYS, clamp: {} };
+  const s = String(raw).trim();
+  if (!/^\d{1,6}$/.test(s) || Number(s) < 1) throw bad(`"days" must be a whole number from 1 to ${HISTORY_MAX_DAYS}`);
+  const n = Number(s);
+  return { days: Math.min(n, HISTORY_MAX_DAYS), clamp: clampFields(n, HISTORY_MAX_DAYS, "days") };
+}
+const iso = (ts) => (ts == null ? null : new Date(ts * 1000).toISOString());
+
+/** Daily bars for one symbol from the stored swap bars. Injectable for the offline suite. */
+export async function stockTokenHistory(input, { bars = readStockSwapBody, readerOn = () => stockSwapReaderState().on, nowMs = Date.now } = {}) {
+  const t = pickSymbol(input?.symbol);
+  const { days, clamp } = pickDays(input?.days);
+  const q = STOCK_TOKEN_QUOTE;
+  const body = await Promise.resolve().then(() => bars()).catch(() => null);
+  const h = historyFromBody(body, t.pools, { days, nowTs: Math.floor(nowMs() / 1000) });
+  if (!h.coveredDays && readerOn()) {
+    throw bad(`The ${t.symbol} swap bars for the last ${days} UTC days are still being built from the chain on this server, so there is nothing to answer yet; nothing was charged. Retry in a few minutes.`, 503);
+  }
+  const short = h.coveredDays < days;
+  return {
+    symbol: t.symbol,
+    token: t.token,
+    chain: STOCK_TOKEN_CHAIN,
+    chainName: STOCK_TOKEN_CHAIN_NAME,
+    venue: "uniswap-v3",
+    pool: h.pool ? h.pool.pool : null,
+    feeTier: h.pool ? h.pool.fee : null,
+    poolRule: HISTORY_POOL_RULE,
+    quoteAsset: q.symbol,
+    quoteToken: q.address,
+    priceUnit: `${q.symbol} per ${t.symbol} token`,
+    interval: "1d",
+    timezone: "UTC",
+    days,
+    ...clamp,
+    bars: h.bars,
+    barsBasis: HISTORY_BARS_BASIS,
+    pools: h.pools,
+    coverageStart: iso(h.coverageStart),
+    coverageEnd: iso(h.coverageEnd),
+    coverageStartBlock: h.coverageStartBlock,
+    coverageEndBlock: h.coverageEndBlock,
+    coveredDays: h.coveredDays,
+    ...partialFields(days, h.coveredDays),
+    partial: short,
+    partialReason: !short ? null
+      : h.coverageStart == null ? "the swap reader has stored no coverage on this server, so no day is covered"
+        : "the stored swap coverage starts after the first asked day: days before coverageStart are not covered, which is not the same as no swaps",
+    source: "onchain-swaps",
     isExchangePrice: false,
     consolidated: false,
     tokenIssuer: STOCK_TOKEN_ISSUER,
@@ -167,7 +255,7 @@ export const STOCK_TOKEN_TOOLS = [
     category: "crypto",
     price: "$0.002",
     description:
-      `Price of a listed tokenized-stock token on ${STOCK_TOKEN_CHAIN_NAME} (${STOCK_TOKEN_CHAIN}), read from our own eth_call reads of its Uniswap v3 USDG pools at one block: the deepest pool's price in USDG, a derived share-equivalent price (price divided by the token's uiMultiplier), the token's oraclePaused flag, the pool's balances valued at its price, and a thin-liquidity flag. A token price, not an exchange price or the consolidated tape; it trades around the clock and can differ from the share price. No 24-hour figures. Information only, not investment advice. ?symbol=NVDA`,
+      `Price of a listed tokenized-stock token on ${STOCK_TOKEN_CHAIN_NAME} (${STOCK_TOKEN_CHAIN}), read from our own eth_call reads of its Uniswap v3 USDG pools at one block: the deepest pool's price in USDG, a derived share-equivalent price (price divided by the token's uiMultiplier), the token's oraclePaused flag, the pool's balances valued at its price, and a thin-liquidity flag. 24-hour change, USDG volume, high and low come from our stored swap bars when they span the window; otherwise each is null and stats24hReason says why. A token price, not an exchange price or the consolidated tape; it trades around the clock and can differ from the share price. Information only, not investment advice. ?symbol=NVDA`,
     tags: ["crypto", "onchain", "tokenized-stocks", "stock-token", "uniswap", "dex", "pool", "price", "evm", "usdg"],
     upstreamHosts: ["robinhood-rpc.publicnode.com"],
     discovery: {
@@ -204,6 +292,16 @@ export const STOCK_TOKEN_TOOLS = [
             { pool: "0xB944cec30Bd4175855215D767ADC81F39e5f7E2B", feeTier: 3000, price: 147.9617801, liquidityUsd: 205558.32, inRangeLiquidity: true },
             { pool: "0xc277560DF3689A401bA7deDd7626168b234Ceb5e", feeTier: 10000, price: 148.1627908, liquidityUsd: 121926.33, inRangeLiquidity: true },
           ],
+          change24h: null,
+          change24hPct: null,
+          volume24h: null,
+          volume24hUnit: "USDG",
+          high24h: null,
+          low24h: null,
+          swaps24h: null,
+          window24hStart: null,
+          stats24hBasis: STATS_24H_BASIS,
+          stats24hReason: "the stored swap coverage starts inside the last 24 hours",
           block: 125260074,
           asOf: "2026-11-28T20:04:40.000Z",
           source: "onchain",
@@ -216,6 +314,72 @@ export const STOCK_TOKEN_TOOLS = [
       },
     },
     handler: (i) => stockTokenPrice(i),
+  },
+  {
+    route: "GET /api/stock-token-history",
+    name: "Tokenized stock token daily bars",
+    slug: "stock-token-history",
+    category: "crypto",
+    price: "$0.002",
+    description:
+      `Daily UTC open, high, low, close and volume for a listed tokenized-stock token on ${STOCK_TOKEN_CHAIN_NAME} (${STOCK_TOKEN_CHAIN}), built from our own reads of its Uniswap v3 USDG pools' Swap events by a background reader. Bars are for ${HISTORY_POOL_RULE}, in USDG per token, with USDG and token volume, swap count and first and last block. ${HISTORY_BARS_BASIS} coverageStart says how far back the stored bars go; when coverage is shorter than the days asked, partial is true with the reason. A token price, not an exchange price or the consolidated tape. Information only, not investment advice. ?symbol=NVDA&days=7`,
+    tags: ["crypto", "onchain", "tokenized-stocks", "stock-token", "uniswap", "dex", "ohlc", "history", "candles", "usdg"],
+    discovery: {
+      input: { symbol: "NVDA", days: 7 },
+      inputSchema: {
+        properties: {
+          symbol: { type: "string", enum: [...STOCK_TOKEN_SYMBOLS], description: "The token's symbol, one of the listed tokens." },
+          days: { type: "integer", minimum: 1, maximum: HISTORY_MAX_DAYS, default: HISTORY_DEFAULT_DAYS, description: `UTC days back from today, today included (default ${HISTORY_DEFAULT_DAYS}, at most ${HISTORY_MAX_DAYS}).` },
+        },
+        required: ["symbol"],
+      },
+      output: {
+        example: {
+          symbol: "NVDA",
+          token: "0xd0601CE157Db5bdC3162BbaC2a2C8aF5320D9EEC",
+          chain: STOCK_TOKEN_CHAIN,
+          chainName: STOCK_TOKEN_CHAIN_NAME,
+          venue: "uniswap-v3",
+          pool: "0xd4EB21209C4D6093f80B5b84f5C45cc093EA14a3",
+          feeTier: 500,
+          poolRule: HISTORY_POOL_RULE,
+          quoteAsset: "USDG",
+          quoteToken: STOCK_TOKEN_QUOTE.address,
+          priceUnit: "USDG per NVDA token",
+          interval: "1d",
+          timezone: "UTC",
+          days: 7,
+          bars: [
+            { date: "2026-11-27", open: 147.41, high: 148.9, low: 146.88, close: 148.12, volumeQuote: 18250.4, volumeBase: 123.31, swaps: 41, firstBlock: 124412310, lastBlock: 125205530, complete: true },
+            { date: "2026-11-28", open: 148.12, high: 148.61, low: 147.7, close: 148.2953993, volumeQuote: 9120.75, volumeBase: 61.5, swaps: 19, firstBlock: 125215044, lastBlock: 125259120, complete: false },
+          ],
+          barsBasis: HISTORY_BARS_BASIS,
+          pools: [
+            { pool: "0xd4EB21209C4D6093f80B5b84f5C45cc093EA14a3", feeTier: 500, volumeQuote: 27371.15, swaps: 60 },
+            { pool: "0xB944cec30Bd4175855215D767ADC81F39e5f7E2B", feeTier: 3000, volumeQuote: 4102.2, swaps: 12 },
+            { pool: "0xc277560DF3689A401bA7deDd7626168b234Ceb5e", feeTier: 10000, volumeQuote: 0, swaps: 0 },
+          ],
+          coverageStart: "2026-11-27T00:00:00.000Z",
+          coverageEnd: "2026-11-28T20:02:16.000Z",
+          coverageStartBlock: 124406872,
+          coverageEndBlock: 125259472,
+          coveredDays: 2,
+          returned: 2,
+          matched: 7,
+          complete: false,
+          truncated: true,
+          partial: true,
+          partialReason: "the stored swap coverage starts after the first asked day: days before coverageStart are not covered, which is not the same as no swaps",
+          source: "onchain-swaps",
+          isExchangePrice: false,
+          consolidated: false,
+          tokenIssuer: STOCK_TOKEN_ISSUER,
+          holderRestriction: HOLDER_RESTRICTION,
+          label: stockTokenLabel("NVDA"),
+        },
+      },
+    },
+    handler: (i) => stockTokenHistory(i),
   },
 ];
 

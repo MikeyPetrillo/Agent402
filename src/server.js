@@ -761,7 +761,8 @@ import { PAGE_CHANGE_TOOLS } from "./tools/page-change-kit.js";
 import { EMAIL_GUARD_TOOLS } from "./tools/email-guard-kit.js";
 import { PRICE_FEED_TOOLS } from "./tools/price-feed-kit.js";
 import { DEX_TOOLS } from "./tools/dex-kit.js";
-import { STOCK_TOKEN_TOOLS } from "./tools/stock-token-kit.js";
+import { STOCK_TOKEN_TOOLS, startStockTokenHistory } from "./tools/stock-token-kit.js";
+import { stockSwapReaderStatus } from "./stock-swap-reader.js";
 // Listed only with KALSHI_TOOLS=on (src/kalshi-switch.js).
 import { predictionMarketToolsEnabled } from "./tools/prediction-market-kit.js";
 import { KALSHI_SLUGS, kalshiToolsEnabled, kalshiNotOffered } from "./kalshi-switch.js";
@@ -4946,6 +4947,10 @@ app.get("/api/gateway-status", async (req, res) => {
     // (past its period or missing a newly offered rail, inside the grace a
     // refresh needs) / stale (the refresh is not landing) / cold. One word.
     revenueLive: (() => { try { return revenueLiveStatus(); } catch { return { status: "unknown" }; } })(),
+    // The stock token swap reader (src/stock-swap-reader.js): off, ok, behind
+    // (backfilling, or its newest stored block is past its lag), stalled (no
+    // advance for a long while). Words only.
+    stockTokenHistory: (() => { try { return stockSwapReaderStatus({ full }); } catch { return { status: "unknown" }; } })(),
     // The first-call allowance, only while it is switched on: on / spent
     // (today's cap is used) / unavailable (the shared store did not answer,
     // so nothing is granted). One word, never a figure; the figures are on
@@ -15575,6 +15580,10 @@ else console.log(`[posthog] disabled (${posthogInit.reason || "unknown"})`);
 // default): configured before the warm start, so every origin it loads is
 // written as it lands and this server's own origin is never listed.
 if (configureListingsStore({ excludeOrigin: BASE_URL })) console.log("[index] tool directory served from the state database (INDEX_LISTINGS_STORE=pg)");
+// The stock token swap reader (src/stock-swap-reader.js): its switch
+// STOCK_TOKEN_HISTORY_READER follows the crawl switch rules (on in a
+// production boot, off under CI), and it needs a lane that serves history.
+startStockTokenHistory();
 const x402Crawl = crawlSwitch("X402_INDEX_CRAWL");
 if (!x402Crawl.on) {
   console.log(`[index] crawler off (${x402Crawl.reason})`);
