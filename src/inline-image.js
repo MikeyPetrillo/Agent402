@@ -120,9 +120,11 @@ export const decodedBytesOf = (chars, padding = 0) => Math.max(0, Math.floor((ch
  * @param {number} o.maxBytes     the decoded-size cap
  * @param {number} [o.maxPixels]  width x height cap
  * @param {number} [o.maxSide]    cap on either side
+ * @param {boolean} [o.toolReadsHeader]  the tool reads the format and the header's size itself, before
+ *                                  any decoder; this reader then stops after the size and type checks
  * @returns {{ buffer: Buffer, format: string, width: number|null, height: number|null, bytes: number }}
  */
-export function readInlineImage(value, { field = "image", tool = "this tool", formats, maxBytes, maxPixels = Infinity, maxSide = Infinity } = {}) {
+export function readInlineImage(value, { field = "image", tool = "this tool", formats, maxBytes, maxPixels = Infinity, maxSide = Infinity, toolReadsHeader = false } = {}) {
   const accepted = NAMES_OF(formats);
   if (typeof value !== "string" || !value.trim()) throw refuse(`"${field}" must be a base64 image or a data: URL (${accepted})`, 400);
   // 1. The string's own length first: base64 holds 3 bytes in 4 characters,
@@ -157,10 +159,14 @@ export function readInlineImage(value, { field = "image", tool = "this tool", fo
   // 4. Decode (native, linear) and read the magic bytes.
   const buffer = Buffer.from(text, urlSafe ? "base64url" : "base64");
   const format = sniffImageFormat(buffer);
-  if (!format) throw refuse(`"${field}" is not an image ${tool} reads (${accepted}): its first bytes match none of them`, 415, "unsupported-image-format");
-  if (declaredFormat && declaredFormat !== format) {
+  if (declaredFormat && format && declaredFormat !== format) {
     throw refuse(`"${field}" data URL says ${declared} but its bytes are ${NAMES[format]}; send the image's own type`, 415, "image-type-mismatch");
   }
+  // A tool with its own header reader (image-ocr: its format words, its
+  // pixel caps and their charge sentence) takes the bytes from here; that
+  // reader runs before its engine does.
+  if (toolReadsHeader) return { buffer, format, width: null, height: null, bytes: buffer.length };
+  if (!format) throw refuse(`"${field}" is not an image ${tool} reads (${accepted}): its first bytes match none of them`, 415, "unsupported-image-format");
   if (!formats.includes(format)) {
     const more = format === "heic" ? " Convert the photo to JPEG first (most phones and AI apps can share a photo as JPEG)." : "";
     throw refuse(`"${field}" is ${NAMES[format]}; ${tool} reads ${accepted}.${more}`, 415, "unsupported-image-format");

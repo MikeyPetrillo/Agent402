@@ -11,7 +11,7 @@ import jpeg from "jpeg-js";
 // @zxing/library 0.23 ships CJS only, so a named import stops resolving there.
 // The default export carries every symbol on both 0.21 and 0.23.
 import { loadZxing, loadJsQR } from "./lazy-deps.js";
-import { assertInflateWithinDeclared } from "./image-ops.js";
+import { declaredDimensions, assertInflateWithinDeclared } from "./image-ops.js";
 import { runImageOffThread } from "./image-pool.js";
 import { readInlineImage, inlineImageSchemaText } from "../inline-image.js";
 
@@ -33,7 +33,12 @@ const MAX_PIXELS = 4096 * 4096;
 const BARCODE_INLINE = { formats: ["png", "jpeg"], maxBytes: Math.floor((MAX_B64 * 3) / 4) };
 function toImageBuffer(imageField) {
   if (typeof imageField !== "string" || !imageField.trim()) throw bad('Missing "image" (base64 PNG or JPEG, optionally a data: URL)');
-  return readInlineImage(imageField, { tool: "barcode-decode", ...BARCODE_INLINE, maxPixels: MAX_PIXELS }).buffer;
+  const { buffer: buf, format } = readInlineImage(imageField, { tool: "barcode-decode", ...BARCODE_INLINE });
+  // The header's size, before any decoder (400s, as this tool always answered).
+  const dims = declaredDimensions(buf);
+  if (!dims || !(dims.width > 0) || !(dims.height > 0)) throw bad(`could not decode ${format === "png" ? "PNG" : "JPEG"} image: unreadable header`);
+  if (dims.width * dims.height > MAX_PIXELS) throw bad(`image too large (${dims.width}x${dims.height}; max ${MAX_PIXELS} px)`);
+  return buf;
 }
 
 // Decode PNG/JPEG bytes to { data: RGBA, width, height }. Called inside the

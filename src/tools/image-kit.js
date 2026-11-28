@@ -36,9 +36,10 @@ const IMAGE_OUT_TYPES = [...new Set(Object.values(MIME))];
 export { declaredDimensions, sniffFormat };
 
 // An inline image: the shared reader (src/inline-image.js) holds the decoded
-// size (the 12,000,000 base64 characters this field always took), the format
-// and the header's size to the caps before any decoder, and fetches nothing.
+// size (the 12,000,000 base64 characters this field always took) and the
+// declared type to the bytes before any decode, and fetches nothing.
 export const IMAGE_INLINE_MAX_BYTES = 9_000_000;
+const MAX_B64 = 12_000_000; // the largest base64 answer turned into a data URI
 const IMAGE_INLINE_FORMATS = ["png", "jpeg", "bmp", "gif", "tiff"];
 const INLINE_TEXT = inlineImageSchemaText({ formats: IMAGE_INLINE_FORMATS, maxBytes: IMAGE_INLINE_MAX_BYTES });
 // The proof-of-work tools (resize, convert, thumbnail) keep the global 100 KB
@@ -51,7 +52,9 @@ const EXIF_INLINE = { formats: ["png", "jpeg", "tiff", "bmp", "gif", "webp", "he
 
 function decodeB64(field, { name = "image", tool, maxPixels = MAX_SRC_PIXELS, formats = IMAGE_INLINE_FORMATS } = {}) {
   if (typeof field !== "string" || !field.trim()) throw bad('Missing "image" (base64 PNG/JPEG/BMP, optionally a data: URL)');
-  return readInlineImage(field, { field: name, tool: tool || "this tool", formats, maxBytes: IMAGE_INLINE_MAX_BYTES, maxPixels }).buffer;
+  // The format and the header's size are read by the pool's own header check
+  // (image-headers.js, before any decoder), whose refusals this tool always gave.
+  return readInlineImage(field, { field: name, tool: tool || "this tool", formats, maxBytes: IMAGE_INLINE_MAX_BYTES, maxPixels, toolReadsHeader: true }).buffer;
 }
 
 // The base64-only path for the three compute-payable tools. The bytes are decoded

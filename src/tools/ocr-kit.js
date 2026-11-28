@@ -230,12 +230,14 @@ export const __ocrTest = {
 };
 
 // An inline image ("image", or a data: URL in "url"): the shared reader
-// (src/inline-image.js) holds the decoded size, the format and the header's
-// size to the caps before the engine sees a byte, and fetches nothing.
+// (src/inline-image.js) holds the decoded size and the declared type to the
+// bytes before any decode, and fetches nothing; the format and the header's
+// size are then read by imageFormatOf and checkImageHeader below, before the
+// engine sees a byte.
 export const OCR_INLINE_MAX_BYTES = 9_000_000; // the 12,000,000 base64 characters this field always took
 const OCR_INLINE_FORMATS = ["png", "jpeg", "gif", "bmp", "tiff", "webp", "pnm"];
 function decodeImageInput(input, field = "image") {
-  return readInlineImage(input, { field, tool: "image-ocr", formats: OCR_INLINE_FORMATS, maxBytes: OCR_INLINE_MAX_BYTES, maxPixels: OCR_MAX_PIXELS, maxSide: OCR_MAX_SIDE }).buffer;
+  return readInlineImage(input, { field, tool: "image-ocr", formats: OCR_INLINE_FORMATS, maxBytes: OCR_INLINE_MAX_BYTES, toolReadsHeader: true }).buffer;
 }
 
 // Tesseract supports a long list of languages by 3-letter ISO 639-2 code.

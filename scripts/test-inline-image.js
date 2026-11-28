@@ -113,13 +113,13 @@ await throwsWith(() => readInlineImage("!!!!" + png.toString("base64"), OPTS), 4
     ok(c1 && (Buffer.isBuffer(c1.__binary) || Buffer.isBuffer(c1.buffer) || typeof c1 === "object"), "image-crop crops a data: URL sent in \"url\"");
     const r = await resize.handler({ image: dataUrl("image/png", png), width: 20 });
     ok(r && typeof r === "object", "image-resize (proof-of-work) resizes an inline PNG");
-    await throwsWith(() => crop.handler({ url: dataUrl("image/png", (() => { const b = Buffer.from(png); b.writeUInt32BE(30000, 16); b.writeUInt32BE(30000, 20); return b; })()), x: 0, y: 0, width: 1, height: 1 }), 413, /30000x30000/, "image-crop refuses an inline pixel bomb with a 413");
+    await throwsWith(() => crop.handler({ url: dataUrl("image/png", (() => { const b = Buffer.from(png); b.writeUInt32BE(30000, 16); b.writeUInt32BE(30000, 20); return b; })()), x: 0, y: 0, width: 1, height: 1 }), 400, /30000x30000/, "image-crop refuses an inline pixel bomb from its header, as its pool always has (400)");
     const qr = BARCODE_TOOLS[0];
     const q = await qr.handler({ image: qr.discovery.input.image });
     ok(q?.found === true && q.text === "AGENT402", "barcode-decode still decodes its published example");
     await throwsWith(() => qr.handler({ image: dataUrl("image/jpeg", png) }), 415, /type-mismatch|says image\/jpeg/, "barcode-decode refuses a data: type that names another format");
     const { OCR_TOOLS } = await import("../src/tools/ocr-kit.js");
-    await throwsWith(() => OCR_TOOLS[0].handler({ url: dataUrl("image/png", (() => { const b = Buffer.from(png); b.writeUInt32BE(30000, 16); b.writeUInt32BE(30000, 20); return b; })()) }, { headers: {} }), 413, /30000x30000/, "image-ocr reads a data: URL in \"url\" inline and refuses its pixel bomb");
+    await throwsWith(() => OCR_TOOLS[0].handler({ url: dataUrl("image/png", (() => { const b = Buffer.from(png); b.writeUInt32BE(30000, 16); b.writeUInt32BE(30000, 20); return b; })()) }, { headers: {} }), 422, /30000x30000/, "image-ocr reads a data: URL in \"url\" inline and refuses its pixel bomb from its header, as it always has (422)");
   } finally { r1(); r2(); globalThis.fetch = realFetch; }
   ok(lookups === 0 && fetches === 0, `no name lookup and no fetch for inline images (lookups ${lookups}, fetches ${fetches})`);
 }
