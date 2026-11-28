@@ -480,7 +480,7 @@ document.addEventListener('DOMContentLoaded',function(){
         window.__ga = [];
         window.a402Consent = { gpc: false, state: () => state, whenGranted: (f) => { fns.push(f); if (state === "granted") f(); }, onWithdrawn: () => {} };
         window.__grant = () => { state = "granted"; window.gtag = function () { window.__ga.push([...arguments]); }; fns.forEach((f) => f()); };
-        window.__deny = () => { state = "denied"; };
+        window.__deny = () => { state = "denied"; window.__ga.push(["withdrawn"]); };
       });
       const p = await ctx.newPage();
       await p.goto(`${BASE}/start`, { waitUntil: "load" });
@@ -496,10 +496,11 @@ document.addEventListener('DOMContentLoaded',function(){
     const pending = await run(1440, [look, copies]);
     ok(pending.length === 0, `GA: with consent pending, no event goes out (${pending.length})`);
     const denied = await run(1440, [(p) => p.evaluate(() => window.__deny()), look, copies]);
-    ok(denied.length === 0, `GA: with consent refused, no event goes out (${denied.length})`);
+    ok(denied.length === 1 && denied[0][0] === "withdrawn", `GA: with consent refused, no event goes out (${denied.length})`);
     // Withdrawn after a grant: Google's tag stays defined, and still nothing more goes out.
-    const withdrawn = await run(375, [grant, (p) => p.evaluate(() => window.__deny()), look, copies]);
-    ok(withdrawn.length === 0, `GA: after consent is withdrawn, no event goes out though the tag is loaded (${withdrawn.map((e) => e[1]).join(", ") || "none"})`);
+    const withdrawnAll = await run(375, [grant, (p) => p.evaluate(() => window.__deny()), look, copies]);
+    const withdrawn = withdrawnAll.slice(withdrawnAll.findIndex((e) => e[0] === "withdrawn") + 1);
+    ok(withdrawnAll.some((e) => e[0] === "withdrawn") && withdrawn.length === 0, `GA: after consent is withdrawn, no event goes out though the tag is loaded (${withdrawn.map((e) => e[1]).join(", ") || "none"})`);
     const later = await run(1440, [look, copies, grant, copies]);
     const names = later.map((e) => e[1]).sort();
     ok(names.join() === "connector_qr_view,connector_url_copy,phone_path_view,test_prompt_copy", `GA: once granted, the views seen before go out and each copy goes out (${names.join(", ")})`);
