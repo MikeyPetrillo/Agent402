@@ -39,9 +39,8 @@ for (const rel of ["H6", "H10", "H15"]) {
   for (const c of cols) ok(want[c].length > 0 && same(got[c], want[c]), `${rel} ${c}: the release file gives the package's ${want[c].length} rows, same dates and values (${got[c]?.length} read)`);
   const stored = await M.readZipMember(buildZip([{ name: r.member, text: xml, stored: true }]), r.member, M.frbXmlScanner(r.what, { only: cols }), r.xmlMax, r.what);
   ok(same(stored, got), `${rel}: a stored (uncompressed) member reads the same`);
-  const sc = M.frbXmlScanner(r.what, { only: cols });
-  for (let i = 0; i < xml.length; i += 7) sc.push(xml.slice(i, i + 7));
-  ok(same(sc.end(), got), `${rel}: the file read seven characters at a time reads the same (tags split across pieces)`);
+  const pieces = await caught((async () => { const sc = M.frbXmlScanner(r.what, { only: cols }); for (let i = 0; i < xml.length; i += 7) sc.push(xml.slice(i, i + 7)); const v = sc.end(); if (!same(v, got)) throw new Error("differs"); })());
+  ok(pieces === null, `${rel}: the file read seven characters at a time reads the same (tags split across pieces) (${pieces?.message || "same"})`);
   ok(Object.values(got).flat().every((o) => o.value !== -9999 && Number.isFinite(o.value)), `${rel}: no -9999 placeholder is read as a value`);
 }
 {
@@ -82,11 +81,18 @@ const refused = (e) => e?.statusCode === 503;
   ok(refused(claimed), `a member its directory lists past the bound is refused unread (${claimed?.statusCode})`);
   const storedBig = await caught(M.readZipMember(buildZip([{ name: H6.member, text: h6Xml, stored: true, claimSize: 10 }]), H6.member, M.frbXmlScanner(H6.what), 4096, H6.what));
   ok(refused(storedBig), `a stored member past the bound is refused (${storedBig?.statusCode})`);
-  const big = M.frbXmlScanner(H6.what, { only: ["M2.M"] });
   const obs = '      <frb:Obs OBS_STATUS="A" OBS_VALUE="1" TIME_PERIOD="2026-01-31" />\n';
   const piece = obs.repeat(Math.ceil((1024 * 1024) / obs.length));
-  const e3 = await caught((async () => { big.push('<frb:DataSet>\n<kf:Series SERIES_NAME="RIFSPFF_N.B">\n'); for (let n = 0; n <= M.FRB_SERIES_MAX_BYTES / piece.length + 1; n++) big.push(piece); return big.end(); })());
-  ok(refused(e3), `a series element past FRB_SERIES_MAX_BYTES is refused, read or not (${e3?.statusCode})`);
+  const oversize = (name) => caught((async () => {
+    const s = M.frbXmlScanner(H6.what, { only: ["M2.M"] });
+    s.push(`<frb:DataSet>\n<kf:Series SERIES_NAME="${name}">\n`);
+    for (let n = 0; n <= M.FRB_SERIES_MAX_BYTES / piece.length + 1; n++) s.push(piece);
+    s.push("</kf:Series>\n");
+    s.push(h6Xml);
+    return s.end();
+  })());
+  const e3 = await oversize("M2.M"), e4 = await oversize("RIFSPFF_N.B");
+  ok(refused(e3) && refused(e4), `a series element past FRB_SERIES_MAX_BYTES is refused, read or not (${e3?.statusCode}, ${e4?.statusCode})`);
   const open = await caught((async () => { const s = M.frbXmlScanner(H6.what); s.push(h6Xml.slice(0, h6Xml.lastIndexOf("</kf:Series>"))); return s.end(); })());
   ok(refused(open), `a file that ends inside a series element is refused (${open?.statusCode})`);
   const longTag = await caught((async () => { const s = M.frbXmlScanner(H6.what); s.push(`<kf:Series ${"A".repeat(20000)}`); return s.end(); })());
