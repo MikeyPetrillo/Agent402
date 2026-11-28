@@ -85,6 +85,7 @@ function recorder(status = 200) {
   const id = "a".repeat(48);
   const target = await n.validate("https://hooks.receiver.test/done");
   const told = n.register(id, target, { kind: "job", statusUrl: `/api/jobs/${id}`, ttlMs: 60_000 });
+  n.admit(id);
   ok(told.secret === notifySecretFor(KEY, id) && told.signature.header === SIGNATURE_HEADER, "registration hands back the signing secret and header");
   const outcome = await n.finished(id, "completed");
   const again = await n.finished(id, "completed");
@@ -103,12 +104,14 @@ function recorder(status = 200) {
   const n = createJobNotices({ env: { JOB_NOTIFY: "on" }, signingKey: KEY, send: rec.send, retryDelaysMs: [5, 5, 5], setTimer: (f, ms) => setTimeout(f, ms), log: () => {} });
   const id = "c".repeat(48);
   n.register(id, await n.validate("https://hooks.receiver.test/done"), { ttlMs: 60_000 });
+  n.admit(id);
   const outcome = await n.finished(id, "failed");
   ok(outcome === "dropped" && rec.calls.length === 4 && rec.calls.every((x) => x.url === "https://hooks.receiver.test/done"), `a 302 is a failed attempt: four tries to the registered URL only, then dropped (${rec.calls.length})`);
   ok(!n.has(id), "the URL is gone once the notice is dropped");
   const gone = recorder(410);
   const n2 = createJobNotices({ env: { JOB_NOTIFY: "on" }, signingKey: KEY, send: gone.send, retryDelaysMs: [5, 5, 5], setTimer: (f, ms) => setTimeout(f, ms) });
   n2.register(id, await n2.validate("https://hooks.receiver.test/done"), { ttlMs: 60_000 });
+  n2.admit(id);
   ok((await n2.finished(id, "failed")) === "gone" && gone.calls.length === 1, "a 410 ends the delivery after one attempt");
 }
 
@@ -122,8 +125,10 @@ function recorder(status = 200) {
   const id = "d".repeat(48);
   // Registered without validate (as if the name later moved to 127.0.0.1): the send path checks again.
   n.register(id, { url: `https://loop.receiver.test:${port}/done`, host: "loop.receiver.test" }, { ttlMs: 60_000 });
+  n.admit(id);
   const outcome = await n.finished(id, "completed");
   n.register(id, { url: `http://127.0.0.1:${port}/done`, host: "127.0.0.1" }, { ttlMs: 60_000 });
+  n.admit(id);
   const outcome2 = await n.finished(id, "completed");
   await new Promise((r) => local.close(r));
   ok(outcome === "dropped" && outcome2 === "dropped" && hits === 0, `the delivery path sends nothing to a loopback address, by name or literal (hits ${hits})`);
@@ -155,6 +160,7 @@ function recorder(status = 200) {
     const store = createTaskStore({ dir, log: () => {}, label: "job-notify-test" });
     const a = await store.create({ slug: "report" });
     n.register(a.taskId, await n.validate("https://hooks.receiver.test/a"), { ttlMs: store.TTL_MS });
+    n.admit(a.taskId);
     await store.complete(a.taskId, { content: [] });
     await new Promise((r) => setTimeout(r, 20));
     ok(rec.calls.length === 1 && JSON.parse(rec.calls[0].body).status === "completed", "a completed task sends one notice");
@@ -219,14 +225,16 @@ function recorder(status = 200) {
   const id = "f".repeat(48);
   const told = await n.registerEmail(id, n.validateEmail(` ${ADDR.toUpperCase()} `), { kind: "job", statusUrl: `/api/jobs/${id}`, ttlMs: 60_000, client: "198.51.100.7" });
   ok(told.email === "will-send" && !JSON.stringify(told).toLowerCase().includes(ADDR), "registration says a mail will be sent and never echoes the address");
+  n.admit(id);
   ok((await n.finishedMail(id, "completed")) === "sent" && (await n.finishedMail(id, "completed")) === "none" && mails.length === 1, `one message on the final state (${mails.length})`);
   const m = mails[0];
   ok(m.to === ADDR && m.text.includes(id) && m.text.includes("completed") && m.text.includes(`https://agent402.tools/api/jobs/${id}`) && /asked to be told at this address/.test(m.text), "the message names the job, its status, its result link and why it was sent");
   ok(!n.hasEmail(id), "the address is gone once the message is sent");
   const id2 = "1".repeat(48);
   await n.registerEmail(id2, ADDR, { kind: "mcp-task", ttlMs: 60_000, client: "198.51.100.8" });
+  n.admit(id2);
   await n.finishedMail(id2, "failed");
-  ok(!mails[1].text.includes("http") && /tasks\/get/.test(mails[1].text), "a failed task's message carries no result link");
+  ok(!/Its result/.test(mails[1].text) && !mails[1].text.includes("/api/jobs/") && /tasks\/get/.test(mails[1].text), "a failed task's message carries no result link");
 
   // Expiry.
   let t = 5_000_000;
@@ -258,6 +266,7 @@ function recorder(status = 200) {
     const store = createTaskStore({ dir, log: capture, label: "job-notify-mail" });
     const a = await store.create({ slug: "report" });
     await nf.registerEmail(a.taskId, ADDR, { ttlMs: store.TTL_MS, client: "192.0.2.1" });
+    nf.admit(a.taskId);
     const done = await store.complete(a.taskId, { content: [{ type: "text", text: "the result" }] });
     for (let i = 0; i < 50 && nf.hasEmail(a.taskId); i++) await new Promise((r) => setTimeout(r, 10));
     const recd = await store.get(a.taskId);
@@ -301,6 +310,114 @@ function recorder(status = 200) {
     __setJobNoticesForTest(null); rmSync(dir, { recursive: true, force: true });
   }
   ok(logs.length > 0 && logs.every((l) => !l.toLowerCase().includes("receiver.test")), `no log line names the address (${logs.length} lines read)`);
+}
+
+// 10. Only a run that passed its gate is told about; the per-client bound
+// reads an IPv6 client by its /64; the stop link; the counters last a day.
+{
+  const { createJobNotifyStops, __setJobNotifyStopsForTest, stopTokenFor, STOP_PATH } = await import("../src/job-notify-stops.js");
+  const { progressMiddleware, reportHandlerStarted } = await import("../src/job-progress.js");
+  const ADDR = "victim@inbox.receiver.test";
+  const mails = [];
+  const hooks = recorder(200);
+  const mk = (o = {}) => createJobNotices({ env: { JOB_NOTIFY: "on" }, signingKey: KEY, send: hooks.send, mailEnabled: async () => true, sendMail: async (m) => { mails.push(m); return true; }, log: () => {}, ...o });
+
+  // A job the gate refuses (a forged or undecodable payment header): its
+  // loopback answers 402 and nothing is sent, mail or POST.
+  const dir = mkdtempSync(join(tmpdir(), "job-notify-gate-"));
+  const n = mk();
+  __setJobNoticesForTest(n);
+  const store = createTaskStore({ dir, log: () => {}, label: "job-notify-gate" });
+  const app = express();
+  app.set("trust proxy", true);
+  app.use(express.json());
+  app.use(progressMiddleware());
+  let port = 0;
+  const jobs = createAsyncJobs({ port: () => port, asyncRouteOf: (req) => (/^\/(refused|ran-failed)$/.test(req.path) ? { slug: "slow-tool", price: "$0.01" } : null), store, notices: n, log: () => {} });
+  app.use(jobs.middleware);
+  app.post("/refused", (req, res) => res.status(402).json({ error: "payment_invalid" }));
+  // The gate passed (the handler started), then the run failed.
+  app.post("/ran-failed", (req, res) => { reportHandlerStarted(req); setTimeout(() => res.status(502).json({ error: "upstream" }), 10); });
+  const server = await new Promise((r) => { const sv = app.listen(0, "127.0.0.1", () => r(sv)); });
+  port = server.address().port;
+  const post = (path, body, headers = {}) => fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Prefer: "respond-async", "X-Pow-Solution": "bogus", ...headers }, body: JSON.stringify(body) });
+  const waitDone = async (id) => { for (let i = 0; i < 100; i++) { const j = await (await fetch(`http://127.0.0.1:${port}/api/jobs/${id}`).catch(() => null))?.json?.().catch(() => null); if (!j || j.status !== "working") break; await new Promise((r) => setTimeout(r, 20)); } await new Promise((r) => setTimeout(r, 30)); };
+  app.get("/api/jobs/:id", jobs.statusHandler);
+  try {
+    let accepted = 0;
+    for (let i = 0; i < 6; i++) {
+      const r = await post("/refused", { notifyEmail: `v${i}@inbox.receiver.test` }, { "X-Agent402-Notify-Url": "https://hooks.receiver.test/forged", "X-Forwarded-For": `2001:db8:1:2::${i + 1}` });
+      const j = await r.json();
+      if (r.status === 202 && j.notify?.email === "will-send") accepted++;
+      await waitDone(j.jobId);
+    }
+    ok(accepted >= 1 && mails.length === 0 && hooks.calls.length === 0, `a job the gate refused sends no mail and no POST (${mails.length} mails, ${hooks.calls.length} posts, ${accepted} held)`);
+    // One /64 is one client: the eleventh address from it within the hour is not held.
+    const nc = mk();
+    const outs = [];
+    for (let i = 0; i < 11; i++) outs.push((await nc.registerEmail(`${i}`.padStart(48, "7"), `q${i}@inbox.receiver.test`, { ttlMs: 60_000, client: `2001:db8:5:6::${(i + 1).toString(16)}` })).email);
+    ok(outs.slice(0, 10).every((x) => x === "will-send") && outs[10] === "not-sent", `the per-client bound counts an IPv6 /64 as one client (${outs.filter((x) => x === "not-sent").length} not sent)`);
+    // The gate passed and the run failed: the mail is sent.
+    const r = await post("/ran-failed", { notifyEmail: ADDR }, { "X-Forwarded-For": "198.51.100.40" });
+    const j = await r.json();
+    await waitDone(j.jobId);
+    for (let i = 0; i < 50 && mails.length === 0; i++) await new Promise((res) => setTimeout(res, 20));
+    ok(r.status === 202 && mails.length === 1 && mails[0].to === ADDR && /status: failed/.test(mails[0].text), `a run whose handler started and then failed is mailed (${mails.length})`);
+  } finally { await new Promise((r) => server.close(r)); __setJobNoticesForTest(null); rmSync(dir, { recursive: true, force: true }); }
+
+  // The stop link: in the text and the List-Unsubscribe header, keyed on the
+  // address; once followed no mail goes to that address; a list that cannot
+  // be read sends nothing; a made-up token stops nobody.
+  const stops = createJobNotifyStops({ log: () => {} });
+  __setJobNotifyStopsForTest(stops);
+  try {
+    const m0 = mails[0];
+    const token = stopTokenFor(KEY, ADDR);
+    const link = `https://agent402.tools${STOP_PATH}?t=${token}`;
+    ok(m0.text.includes(link) && m0.html.includes(token) && m0.headers?.["List-Unsubscribe"] === `<${link}>` && m0.headers?.["List-Unsubscribe-Post"] === "List-Unsubscribe=One-Click", "each mail carries the stop link, in the text and as a one-click List-Unsubscribe header");
+    ok(token !== stopTokenFor("another-key", ADDR) && token !== stopTokenFor(KEY, "other@inbox.receiver.test") && !m0.text.includes(ADDR.split("@")[0] + "%40"), "the token is keyed on the server's key and the address, and never spells the address");
+    ok((await stops.stop("f".repeat(63))).reason === "invalid" && (await stops.stop("<script>")).reason === "invalid", "a malformed token is refused");
+    ok((await stops.stop(stopTokenFor(KEY, "someone-else@inbox.receiver.test"))).ok, "a made-up but well-formed token is recorded and matches only its own address");
+    const ns = mk({ isStopped: (t) => stops.isStopped(t) });
+    const sid = "8".repeat(48);
+    await ns.registerEmail(sid, ADDR, { ttlMs: 60_000, client: "198.51.100.41" });
+    ns.admit(sid);
+    const before = mails.length;
+    ok((await ns.finishedMail(sid, "completed")) === "sent" && mails.length === before + 1, "before a stop, the address is mailed");
+    ok((await stops.stop(token)).ok, "following the link records the stop");
+    const sid2 = "9".repeat(48);
+    await ns.registerEmail(sid2, ADDR, { ttlMs: 60_000, client: "198.51.100.42" });
+    ns.admit(sid2);
+    ok((await ns.finishedMail(sid2, "completed")) === "stopped" && mails.length === before + 1 && !ns.hasEmail(sid2), "after the stop, no mail goes to that address and it is dropped");
+    const sid3 = "6".repeat(48);
+    await ns.registerEmail(sid3, "other@inbox.receiver.test", { ttlMs: 60_000, client: "198.51.100.43" });
+    ns.admit(sid3);
+    ok((await ns.finishedMail(sid3, "completed")) === "sent", "another address is still mailed");
+    const unread = mk({ isStopped: async () => { throw new Error("db down"); } });
+    await unread.registerEmail(sid3, "other@inbox.receiver.test", { ttlMs: 60_000, client: "198.51.100.44" });
+    unread.admit(sid3);
+    const b2 = mails.length;
+    ok((await unread.finishedMail(sid3, "completed")) === "stopped" && mails.length === b2, "a stop list that cannot be read sends nothing");
+    const brokenDoc = createJobNotifyStops({ doc: { read: async () => ({ ok: false }), update: async () => ({ ok: false }) }, log: () => {} });
+    ok((await brokenDoc.isStopped(token)) === true && (await brokenDoc.stop(token)).reason === "unavailable", "an unread list reads as stopped, and a stop it cannot write says so");
+    const nokey = createJobNotices({ env: { JOB_NOTIFY: "on" }, signingKey: "", mailEnabled: async () => true, sendMail: async () => true });
+    ok((await nokey.registerEmail(sid3, ADDR, { ttlMs: 60_000 })).email === "not-sent", "with no signing key (no stop link can be made) no mail is held");
+  } finally { __setJobNotifyStopsForTest(null); }
+
+  // The stop route on the real server: GET records and shows a page, POST
+  // answers JSON, a bad token is a 400.
+  {
+    const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+    ok(/app\.get\(JOB_NOTIFY_STOP_PATH,[\s\S]{0,200}jobNotifyStops\(\)\.stop\(/.test(src) && /app\.post\(JOB_NOTIFY_STOP_PATH,[\s\S]{0,120}jobNotifyStops\(\)\.stop\(/.test(src), "server.js serves the stop link on GET and on the one-click POST");
+  }
+
+  // The keyed counters last one day: a sweep deletes a key with no send in it.
+  let t = 9_000_000;
+  const nd = mk({ now: () => t });
+  await nd.registerEmail("5".repeat(48), ADDR, { ttlMs: 60_000, client: "198.51.100.50" });
+  ok(nd.counterKeys() === 2, `a send holds one key per address and per client (${nd.counterKeys()})`);
+  t += 24 * 3600_000 + 1;
+  ok(nd.counterKeys() === 0, `a day later the sweep has deleted both counters (${nd.counterKeys()})`);
 }
 
 restoreResolver();

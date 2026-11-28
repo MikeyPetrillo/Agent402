@@ -72,6 +72,31 @@ export const PERMITTED_RPC_SOURCES = Object.freeze([
   }),
 ]);
 
+/** What the stock token tools (stock-token-price's reads and the swap reader
+ *  behind stock-token-history, src/tools/stock-token-kit.js and
+ *  src/stock-swap-reader.js) rest on. They sell answers derived from chain
+ *  reads (a price, daily bars), which sits close to PublicNode's bar on resale
+ *  "as a standalone product, such as an RPC or data API service". So with
+ *  ALCHEMY_API_KEY set (our hosted service) they read only the keyed lane (and
+ *  an operator's own EVM_RPC_4663 / REFUND_RPC_4663), never a PublicNode host,
+ *  and the public lane only on a server with no key (self-hosters, CI). The
+ *  keyed lane's reads count against the "alchemy" daily ceiling like every
+ *  call to that host (src/upstream-hard-caps.js, the fetch hook). */
+export const STOCK_TOKEN_RPC_BASIS = Object.freeze({
+  keyed: Object.freeze({
+    operator: "Alchemy (keyed lane, the account's plan)",
+    terms: "https://legal.alchemy.com/",
+    clause: "Terms of Service v3.0 (effective 2026-11-12): section 1.5 defines End Users as those who use applications you provide or create using the Services; section 2.2(v) bars selling, reselling or leasing use of the Services themselves to a third party and section 2.2(ix) bars a product that competes with the Services. A token price and daily bars computed by our own code are an application's answers, not access to the Services or an RPC or node product.",
+    read: "2026-11-28",
+  }),
+  public: Object.freeze({
+    operator: "PublicNode (Allnodes), only on a server with no keyed lane",
+    terms: "https://www.publicnode.com/terms",
+    clause: "Automated Access permits automated production use; no resale of access to the Endpoints or such data as a standalone product, such as an RPC or data API service, without prior written consent",
+    read: "2026-11-28",
+  }),
+});
+
 /** The permitted source a URL's host rests on, or null. */
 export function permittedRpcSource(url) {
   let host;

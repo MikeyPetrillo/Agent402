@@ -28,13 +28,23 @@
 // A getLogs range the lane refuses for its size ("Log response size
 // exceeded ... up to a 5,000 block range") is halved and read again, down to
 // MIN_SPLIT_BLOCKS; below that the chunk fails whole. Every getLogs request
-// to the keyed lane passes keyedReadGate: it takes a unit of the reader's own
-// share of the lane's shared daily ceiling (src/upstream-hard-caps.js), and
-// the reader makes no keyed read once that ceiling's day is at
-// CEILING_YIELD_FRACTION, so paid tools keep the rest.
+// passes keyedReadGate for the lane it is about to be sent to (each lane in
+// turn, so a fallback to the keyed lane behind an operator's EVM_RPC_4663 is
+// gated too): a lane with a shared daily ceiling (src/upstream-hard-caps.js)
+// takes a unit of the reader's own share of it, and the reader makes no read
+// on it once that ceiling's day is at CEILING_YIELD_FRACTION, so paid tools
+// keep the rest.
+//
+// Lanes (src/rpc-terms.js STOCK_TOKEN_RPC_BASIS): with ALCHEMY_API_KEY set,
+// the keyed lane (and an operator's EVM_RPC_4663) only, never the public lane;
+// with no key, the public lane for head reads and an operator's lane for logs.
 //
 // Bounds: at most MAX_CALLS_PER_TICK RPC reads a tick and MAX_CALLS_PER_DAY a
 // UTC day (counted in the stored body, so a restart does not reset the day).
+// The backfill stops for the day once the day's reads leave only the forward
+// walk's reserve (a whole day of forward ticks, forwardReserveOf), so a
+// backfill after a deploy or a pool-list change never starves the forward
+// walk.
 // Every read is one JSON-RPC request; a chunk is POOL_GROUPS getLogs reads
 // plus one header read (plus about log2(n) header reads per hour boundary
 // when a lane's logs name no block time). The chunks run one at a time with a
@@ -45,7 +55,9 @@
 // production boot, off under CI and in any other boot unless set on). Without
 // a lane that serves historical logs the reader does not start.
 // stockSwapReaderStatus() is the one-word `stockTokenHistory` on
-// /api/gateway-status: off, ok, behind or stalled.
+// /api/gateway-status: off, ok, behind or stalled. A reader that is holding on
+// purpose (the day's reads are spent, or it yielded at the keyed ceiling, a
+// day the upstream-caps word covers) reads behind, never stalled.
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -53,7 +65,7 @@ import { createJsonDocument } from "./json-document.js";
 import { withLease } from "./state-db.js";
 import { contained } from "./contained-turn.js";
 import { crawlSwitch } from "./crawl-switch.js";
-import { evmRpcLanesFor } from "./evm-rpcs.js";
+import { keyedOnlyRpcLanesFor } from "./evm-rpcs.js";
 import { PUBLICNODE_RPCS } from "./rpc-terms.js";
 import { hardCapNameForHost, hardCapNear, takeHardCapShare } from "./upstream-hard-caps.js";
 import {
@@ -89,12 +101,18 @@ export const STALLED_AFTER_MS = 45 * 60_000; // no advance for this long while o
 export const READ_REUSE_MS = 60_000;         // a serving process re-reads the body at most this often
 export const STATS_MAX_LAG_SECONDS = 15 * 60; // 24-hour fields need coverage this close to the answer's block
 
+/** Reads kept for the forward walk each day: one day of ticks at `perTick` reads. */
+export function forwardReserveOf(perTick) {
+  return Math.min(Math.floor(MAX_CALLS_PER_DAY / 2), Math.ceil((86_400 * 1000) / TICK_MS) * Math.max(1, perTick));
+}
+
 const BODY_VERSION = 1;
 const DAY_S = 86_400;
 const HOUR_S = 3_600;
 
 class BudgetSpent extends Error {}
 class ReaderStop extends Error {}
+class BackfillHeld extends Error {}
 
 // A lane's refusal of a getLogs range or of its response size (the keyed
 // lane on this chain: "Log response size exceeded. You can make eth_getLogs
@@ -147,15 +165,23 @@ export function coverageStartOf(body, nowTs) {
   return Math.max(body.backfillDone ? body.floorTs : body.lo.ts + 1, retention);
 }
 
-function makeBudget(stored, nowTs) {
+function makeBudget(stored, nowTs, { backfillMax = MAX_CALLS_PER_DAY } = {}) {
   const day = dayKeyOf(nowTs);
   const usedToday = stored && stored.day === day && Number.isFinite(stored.calls) ? stored.calls : 0;
   const limit = Math.max(0, Math.min(MAX_CALLS_PER_TICK, MAX_CALLS_PER_DAY - usedToday));
   let used = 0;
+  let backward = false;
   return {
     get used() { return used; },
     get left() { return limit - used; },
-    take(n = 1) { if (used + n > limit) throw new BudgetSpent("read budget spent"); used += n; },
+    /** The backfill's reads stop at `backfillMax` for the day (the forward reserve). */
+    set backward(v) { backward = !!v; },
+    get backfillLeft() { return backfillMax - (usedToday + used); },
+    take(n = 1) {
+      if (backward && usedToday + used + n > backfillMax) throw new BackfillHeld("the backfill waits: the rest of the day's reads are the forward walk's");
+      if (used + n > limit) throw new BudgetSpent("read budget spent");
+      used += n;
+    },
     stored: () => ({ day, calls: usedToday + used }),
   };
 }
@@ -178,6 +204,8 @@ export function createStockSwapReader({ pools, rpc, logsRead, doc, now = () => D
   const groups = [];
   for (let i = 0; i < pools.length; i += ADDRESSES_PER_READ) groups.push(pools.slice(i, i + ADDRESSES_PER_READ).map((p) => p.pool));
   const key = poolsKeyOf(pools);
+  // A forward tick reads each group once, the head and one header.
+  const backfillMax = MAX_CALLS_PER_DAY - forwardReserveOf(groups.length + 2);
   let last = null; // the last tick's summary (operator view)
 
   async function readHead(budget) {
@@ -210,6 +238,7 @@ export function createStockSwapReader({ pools, rpc, logsRead, doc, now = () => D
       try {
         got = await logsRead({ address: group.length === 1 ? group[0] : group, topics: [V3_SWAP_TOPIC], fromBlock: hexBlock(from), toBlock: hexBlock(to) }, { head: head.block });
       } catch (e) {
+        if (e?.readerStop) throw new ReaderStop(e.readerStop);
         if (!isRangeRefusal(e) || to - from + 1 <= MIN_SPLIT_BLOCKS) throw e;
         const mid = from + Math.floor((to - from) / 2);
         await readRange(group, from, mid);
@@ -256,7 +285,7 @@ export function createStockSwapReader({ pools, rpc, logsRead, doc, now = () => D
     const r = await doc.read({ quiet: true });
     if (!r?.ok) { out.stopped = "store unreadable"; return (last = out); }
     let body = r.exists && validBody(r.body, key) ? r.body : null;
-    const budget = makeBudget(r.exists ? r.body?.budget : null, nowTs);
+    const budget = makeBudget(r.exists ? r.body?.budget : null, nowTs, { backfillMax });
     if (budget.left <= 0) { out.stopped = "daily read budget spent"; return (last = out); }
     let moved = false;
     try {
@@ -272,8 +301,11 @@ export function createStockSwapReader({ pools, rpc, logsRead, doc, now = () => D
         out.forwardChunks++; out.swaps += chunk.swaps.length; moved = true;
         await yieldTurn();
       }
+      budget.backward = true;
       while (!body.backfillDone && !out.stopped) {
         if (ctx.signal?.aborted) { out.stopped = "lease lost or shutting down"; break; }
+        // A chunk is all or nothing: one is started only with its reads left.
+        if (budget.backfillLeft < groups.length + 2) { out.backfillHeld = true; break; }
         const b = body.lo.block - 1;
         if (b < 1) { body.backfillDone = true; break; }
         const a = Math.max(1, b - CHUNK_BLOCKS + 1);
@@ -288,7 +320,8 @@ export function createStockSwapReader({ pools, rpc, logsRead, doc, now = () => D
         await yieldTurn();
       }
     } catch (e) {
-      if (e instanceof ReaderStop) out.stopped = e.message;
+      if (e instanceof BackfillHeld) out.backfillHeld = true;
+      else if (e instanceof ReaderStop) { out.stopped = e.message; out.held = "ceiling"; }
       else if (!(e instanceof BudgetSpent)) out.stopped = String(e?.message || e).replace(/https?:\/\/\S+/g, "[lane]").slice(0, 160);
       else out.stopped ||= "tick read budget spent";
     }
@@ -297,6 +330,9 @@ export function createStockSwapReader({ pools, rpc, logsRead, doc, now = () => D
     pruneBody(body, nowTs);
     body.budget = budget.stored();
     if (moved) body.advancedAt = now();
+    // A deliberate hold (the keyed ceiling's yield) is recorded, so the word
+    // reads behind, not stalled, while it lasts.
+    if (out.held) body.heldAt = now(); else if (moved) delete body.heldAt;
     if (ctx.stillHeld && !ctx.stillHeld()) { out.stopped = "lease lost before the save"; return (last = out); }
     const saved = await doc.saveIfVersion(body, r.exists ? r.version : 0);
     out.saved = !!saved?.ok;
@@ -347,16 +383,31 @@ export function stockSwapReaderState() {
   return started ? { on: started.on, reason: started.reason } : { on: false, reason: "not started" };
 }
 
+/** True when a stored body says the reader is holding on purpose: the day's
+ *  reads are spent (the stored budget), or a recent tick yielded at the keyed
+ *  ceiling (heldAt). */
+export function readerHolding(body, nowMs = Date.now()) {
+  if (!body) return false;
+  const b = body.budget;
+  if (b && b.day === dayKeyOf(Math.floor(nowMs / 1000)) && Number(b.calls) >= MAX_CALLS_PER_DAY) return true;
+  return Number.isFinite(body.heldAt) && nowMs - body.heldAt <= STALLED_AFTER_MS;
+}
+
+/** The word for a running reader's stored body (pure): ok | behind | stalled. */
+export function bodyStatus(body, nowMs = Date.now(), { uptimeMs = Infinity } = {}) {
+  if (!body) return uptimeMs > STALLED_AFTER_MS ? "stalled" : "behind";
+  if (!Number.isFinite(body.advancedAt) || nowMs - body.advancedAt > STALLED_AFTER_MS) return readerHolding(body, nowMs) ? "behind" : "stalled";
+  if (!body.backfillDone || nowMs / 1000 - body.hi.ts > OK_LAG_SECONDS) return "behind";
+  return "ok";
+}
+
 /** The one word: off | ok | behind | stalled. */
 export function stockSwapReaderStatus({ full = false, nowMs = Date.now() } = {}) {
   const st = stockSwapReaderState();
   let status = "off";
   const body = cachedBody?.body || null;
   if (st.on) {
-    if (!body) status = (process.uptime() * 1000 > STALLED_AFTER_MS) ? "stalled" : "behind";
-    else if (!Number.isFinite(body.advancedAt) || nowMs - body.advancedAt > STALLED_AFTER_MS) status = "stalled";
-    else if (!body.backfillDone || nowMs / 1000 - body.hi.ts > OK_LAG_SECONDS) status = "behind";
-    else status = "ok";
+    status = bodyStatus(body, nowMs, { uptimeMs: process.uptime() * 1000 });
     if (!cachedBody || nowMs - cachedBody.at >= READ_REUSE_MS) void readStockSwapBody({ nowMs });
   }
   if (!full) return { status };
@@ -366,14 +417,18 @@ export function stockSwapReaderStatus({ full = false, nowMs = Date.now() } = {})
 /** Start the reader when its switch is on and a lane serves historical logs. Returns a stop function. */
 export function startStockSwapReader({ pools, env = process.env, log = console.log, logsRead = null, rpc = null } = {}) {
   const sw = crawlSwitch(SWITCH, env);
-  const lanes = evmRpcLanesFor(STOCK_SWAP_CHAIN, env);
+  // The keyed lane when one is set, never the public lane then (src/rpc-terms.js STOCK_TOKEN_RPC_BASIS).
+  const lanes = keyedOnlyRpcLanesFor(STOCK_SWAP_CHAIN, env);
   const history = lanes.filter((u) => u !== PUBLICNODE_RPCS.robinhood);
   if (!sw.on) { started = { on: false, reason: sw.reason }; log(`[stock-swap-reader] off (${sw.reason})`); return () => {}; }
   if (!history.length) { started = { on: false, reason: "no lane that serves historical logs (the keyed lane or EVM_RPC_4663)" }; log(`[stock-swap-reader] off (${started.reason})`); return () => {}; }
-  const defaults = defaultIo(lanes, history);
+  const gate = keyedReadGate(history);
+  const defaults = defaultIo(lanes, history, gate);
   const reader = createStockSwapReader({
     pools: readerPools(pools), rpc: rpc || defaults.rpc, logsRead: logsRead || defaults.logsRead, doc: stockSwapDoc(env),
-    log: (m) => console.warn(m), keyedGate: keyedReadGate(history),
+    // The default logs reader gates each lane as it is tried; an injected
+    // one is gated on the first history lane.
+    log: (m) => console.warn(m), keyedGate: logsRead ? () => gate(history[0]) : () => null,
   });
   lastTickRef = reader.lastTick;
   const run = contained(LEASE_NAME, () => reader.tick().catch((e) => console.warn(`[stock-swap-reader] tick failed: ${String(e?.message || e).replace(/https?:\/\/\S+/g, "[lane]").slice(0, 160)}`)));
@@ -385,17 +440,22 @@ export function startStockSwapReader({ pools, env = process.env, log = console.l
 }
 
 /**
- * The gate every getLogs request passes (logs go to the history lanes): null
- * to go on, or the reason the tick stops. When the first history lane is a
- * host with a shared daily ceiling, the reader stops once the day's count is
- * at CEILING_YIELD_FRACTION of it, and takes a unit of its own share
- * (KEYED_SHARE) for each request; the ceiling itself counts the call when it
- * is made, like every other call to that host.
+ * The gate every getLogs request passes, for the lane it is sent to
+ * (`gate(url)`, the first history lane when none is named): null to go on,
+ * or the reason. When the lane is a host with a shared daily ceiling, the
+ * reader stops once the day's count is at CEILING_YIELD_FRACTION of it, and
+ * takes a unit of its own share (KEYED_SHARE) for each request; the ceiling
+ * itself counts the call when it is made, like every other call to that host.
  */
 export function keyedReadGate(history, now = () => Date.now()) {
-  let capName = null;
-  try { capName = history?.[0] ? hardCapNameForHost(new URL(history[0]).host) : null; } catch { capName = null; }
-  return () => {
+  const caps = new Map();
+  const capOf = (url) => {
+    if (!url) return null;
+    if (!caps.has(url)) { let c = null; try { c = hardCapNameForHost(new URL(url).host); } catch { c = null; } caps.set(url, c); }
+    return caps.get(url);
+  };
+  return (url = history?.[0]) => {
+    const capName = capOf(url);
     if (!capName) return null;
     if (hardCapNear(capName, CEILING_YIELD_FRACTION, now())) return "the keyed lane's shared daily ceiling is near: the rest of the day is left to paid calls";
     if (!takeHardCapShare(KEYED_SHARE, capName, now())) return "the reader's share of the keyed lane's daily ceiling is spent";
@@ -403,14 +463,33 @@ export function keyedReadGate(history, now = () => Date.now()) {
   };
 }
 
-function defaultIo(lanes, history) {
+/** The default reads. `lanes` are the permitted lanes (keyedOnlyRpcLanesFor:
+ *  no public lane when a key is set), `history` those that serve logs, and
+ *  `gate(url)` the per-lane gate. Each history lane is tried in turn, gated
+ *  for itself; a range refusal is answered (split) by the caller, any other
+ *  failure moves to the next lane. The public logs lane is tried only when it
+ *  is a permitted lane (no key). Exported for tests. */
+export function defaultIo(lanes, history, gate = () => null, { load: loadImpl = null } = {}) {
   // Loaded lazily: the logs reader pulls in the revenue module's transport.
   let mod = null;
-  const load = async () => (mod ||= await import("./evm-logs-rpc.js").then(async (m) => ({ evmLogsRead: m.evmLogsRead, rpcCall: (await import("./revenue-live.js")).rpcCall })));
+  const load = loadImpl || (async () => (mod ||= await import("./evm-logs-rpc.js").then(async (m) => ({ evmLogsRead: m.evmLogsRead, rpcCall: (await import("./revenue-live.js")).rpcCall }))));
   const ordered = [PUBLICNODE_RPCS.robinhood, ...history].filter((u, i, a) => lanes.includes(u) && a.indexOf(u) === i);
+  const publicAllowed = lanes.includes(PUBLICNODE_RPCS.robinhood);
   return {
     rpc: async (method, params) => (await load()).rpcCall(ordered, method, params, 8000),
-    logsRead: async (filter, { head }) => (await load()).evmLogsRead(filter, { caller: "stock-swap-reader", chain: "robinhood", rpcs: history, head, maxDepthBlocks: PUBLIC_LOG_DEPTH_BLOCKS }),
+    logsRead: async (filter, { head }) => {
+      const m = await load();
+      let lastErr = null, stop = null;
+      for (let i = 0; i < history.length; i++) {
+        const why = gate(history[i]);
+        if (why) { stop ||= why; continue; }
+        try {
+          return await m.evmLogsRead(filter, { caller: "stock-swap-reader", chain: "robinhood", rpcs: [history[i]], head, maxDepthBlocks: PUBLIC_LOG_DEPTH_BLOCKS, ...(publicAllowed && i === 0 ? {} : { lanes: [] }) });
+        } catch (e) { if (isRangeRefusal(e)) throw e; lastErr = e; }
+      }
+      if (lastErr) throw lastErr;
+      throw Object.assign(new Error(stop || "no lane serves historical logs"), { readerStop: stop || "no lane serves historical logs" });
+    },
   };
 }
 
@@ -495,4 +574,4 @@ export function stats24hFromBody(body, pool, { asOfTs, price, nowTs = asOfTs }) 
   return out;
 }
 
-export const __test = { BudgetSpent, ReaderStop, makeBudget, validBody, poolsKeyOf, resetServing: () => { cachedBody = null; reading = null; docRef = null; started = null; lastTickRef = null; }, noteBody };
+export const __test = { BudgetSpent, ReaderStop, BackfillHeld, makeBudget, validBody, poolsKeyOf, resetServing: () => { cachedBody = null; reading = null; docRef = null; started = null; lastTickRef = null; }, noteBody };

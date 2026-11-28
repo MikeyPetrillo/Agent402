@@ -23,7 +23,7 @@
 
 import { underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 import { publicJsonRpc } from "./chain-kit.js";
-import { evmRpcLanesFor } from "../evm-rpcs.js";
+import { keyedOnlyRpcLanesFor } from "../evm-rpcs.js";
 import { readHeadBlock, readBestV3PoolPrice } from "../onchain-pool-price.js";
 import { readStockSwapBody, historyFromBody, stats24hFromBody, stockSwapReaderState, startStockSwapReader } from "../stock-swap-reader.js";
 import { partialFields, clampFields } from "../partial-answer.js";
@@ -40,9 +40,17 @@ const BASE_DECIMALS = 18;
 // A pool whose balances are worth less than this (in USDG) is flagged thin.
 export const THIN_LIQUIDITY_USD = 100_000;
 
-export const HOLDER_RESTRICTION = "Issuer states this token is not offered to US persons.";
+// The issuer's own statements (docs.robinhood.com/chain/stock-tokens and its
+// restricted-jurisdictions page, docs.robinhood.com/rhj/restricted-jurisdictions,
+// read 2026-11-28), restated as what the issuer says, not as our finding.
+export const HOLDER_RESTRICTION = "Issuer states this token may not be offered, sold or delivered in the United States or to US persons; that offers and sales are restricted in other jurisdictions, including Canada, the United Kingdom and Switzerland; and that its prohibited investors currently include investors in Cuba, Belarus, Iran, North Korea, Russia, Syria, Ukraine, South Sudan, Sudan, Myanmar and Venezuela.";
+const LABEL_TAIL = "A token price, not an exchange price or the consolidated tape; it trades around the clock and can differ from the share price. Information only, not investment advice.";
+/** stock-token-price's label: the pool's state at one block (slot0), not its swaps. */
 export const stockTokenLabel = (symbol) =>
-  `Price of the ${symbol} token on ${STOCK_TOKEN_CHAIN_NAME}, from Uniswap v3 pool swaps. A token price, not an exchange price or the consolidated tape; it trades around the clock and can differ from the share price. Information only, not investment advice.`;
+  `Price of the ${symbol} token on ${STOCK_TOKEN_CHAIN_NAME}, from Uniswap v3 pool state at one block. ${LABEL_TAIL}`;
+/** stock-token-history's label: bars built from the pools' swaps. */
+export const stockTokenHistoryLabel = (symbol) =>
+  `Prices of the ${symbol} token on ${STOCK_TOKEN_CHAIN_NAME}, built from on-chain Uniswap v3 pool swaps. ${LABEL_TAIL}`;
 
 // symbol -> token and its USDG pools (fee tier, pool, which side the token is).
 // Pools holding under about a thousand USDG at listing were left out.
@@ -94,10 +102,12 @@ function pickSymbol(raw) {
   return t;
 }
 
-/** The chain's RPC as `rpc(method, params)`: the permitted lanes, public first. */
-function chainRpc(env = process.env) {
+/** The chain's RPC as `rpc(method, params)`: the keyed lane when one is set,
+ *  never the public lane then; the public lane only with no key
+ *  (src/rpc-terms.js STOCK_TOKEN_RPC_BASIS). */
+export function chainRpc(env = process.env, { jsonRpc = publicJsonRpc } = {}) {
   const network = { name: "robinhood", subdomain: "robinhood-mainnet" };
-  return (method, params) => publicJsonRpc(network, method, params, { urls: evmRpcLanesFor(STOCK_TOKEN_CHAIN, env) });
+  return (method, params) => jsonRpc(network, method, params, { urls: keyedOnlyRpcLanesFor(STOCK_TOKEN_CHAIN, env) });
 }
 
 const word = (hex) => {
@@ -159,7 +169,7 @@ export async function stockTokenPrice(input, { rpc = chainRpc(), bars = readStoc
     shareEquivalentPrice,
     shareEquivalentBasis: shareEquivalentPrice == null
       ? "not derived: the token contract answered no uiMultiplier"
-      : "derived: price divided by uiMultiplier, the token contract's shares-per-token value",
+      : "derived: price divided by uiMultiplier, the token contract's shares-per-token value; not a quote for the share",
     oraclePaused: flags.oraclePaused,
     liquidityUsd: best.liquidityUsd,
     liquidityBasis: `the pool's ${q.symbol} balance plus its token balance valued at the pool price, in ${q.symbol}; it includes positions outside the current price, so it is not the depth available at this price`,
@@ -243,7 +253,7 @@ export async function stockTokenHistory(input, { bars = readStockSwapBody, reade
     consolidated: false,
     tokenIssuer: STOCK_TOKEN_ISSUER,
     holderRestriction: HOLDER_RESTRICTION,
-    label: stockTokenLabel(t.symbol),
+    label: stockTokenHistoryLabel(t.symbol),
   };
 }
 
@@ -281,7 +291,7 @@ export const STOCK_TOKEN_TOOLS = [
           priceUnit: "USDG per NVDA token",
           uiMultiplier: 1.0007751591646306,
           shareEquivalentPrice: 148.1805358,
-          shareEquivalentBasis: "derived: price divided by uiMultiplier, the token contract's shares-per-token value",
+          shareEquivalentBasis: "derived: price divided by uiMultiplier, the token contract's shares-per-token value; not a quote for the share",
           oraclePaused: false,
           liquidityUsd: 1841818.77,
           liquidityBasis: "the pool's USDG balance plus its token balance valued at the pool price, in USDG; it includes positions outside the current price, so it is not the depth available at this price",
@@ -375,7 +385,7 @@ export const STOCK_TOKEN_TOOLS = [
           consolidated: false,
           tokenIssuer: STOCK_TOKEN_ISSUER,
           holderRestriction: HOLDER_RESTRICTION,
-          label: stockTokenLabel("NVDA"),
+          label: stockTokenHistoryLabel("NVDA"),
         },
       },
     },

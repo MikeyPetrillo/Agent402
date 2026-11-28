@@ -53,12 +53,14 @@ const def = (slug, route, price) => ({ route, slug, name: slug, category: "test"
 const CATALOG = { "POST /v1/research": def("research", "POST /v1/research", "$1.00") };
 const seen = [];
 let delayMs = 400;
+let answerStatus = 200;
 async function stubLoopback({ def: d, params, signal }) {
   seen.push(JSON.stringify(params));
   await new Promise((resolve, reject) => {
     const t = setTimeout(resolve, delayMs);
     signal?.addEventListener("abort", () => { clearTimeout(t); reject(Object.assign(new Error("aborted"), { name: "AbortError" })); }, { once: true });
   });
+  if (answerStatus === 402) return { status: 402, headers: new Headers({ "content-type": "application/json" }), contentType: "application/json", json: { x402Version: 2, error: "payment_invalid", accepts: [] } };
   return { status: 200, headers: new Headers({ "content-type": "application/json" }), contentType: "application/json", json: { report: "done", slug: d.slug } };
 }
 const app = express();
@@ -119,6 +121,15 @@ try {
   await rpc("tasks/cancel", { taskId: c.json.result.taskId, _meta: CAPS });
   await sleep(300);
   ok(posts.length === 1 && mails.length === 1 && !notices.has(c.json.result.taskId) && !notices.hasEmail(c.json.result.taskId), "a canceled task sends nothing and holds nothing");
+
+  // 4. A payment the gate refuses after the window (a slow verify of a forged
+  // header): the task ends (failed, or completed carrying the 402 as an error) and nothing is sent, POST or mail.
+  delayMs = 400; answerStatus = 402;
+  const forged = await call({ [NOTIFY_META]: "https://hooks.receiver.test/forged" }, { q: "f", notifyEmail: "victim@inbox.receiver.test" });
+  const fdone = forged.json.result?.taskId ? await untilDone(forged.json.result.taskId) : null;
+  await sleep(100);
+  ok(["failed", "completed"].includes(fdone?.json.result?.status) && posts.length === 1 && mails.length === 1, `a task the gate refused sends no POST and no mail (${posts.length} posts, ${mails.length} mails)`);
+  answerStatus = 200;
   ok(logs.every((l) => !l.toLowerCase().includes("receiver.test")), "no notice log names the URL or the address");
 } finally {
   await new Promise((r) => server.close(r));

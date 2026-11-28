@@ -51,7 +51,7 @@ const block = (text, name, style = "margin:auto 0 0") => codeBlock(`<code>${esc(
 export const START_FIRST_PROMPT = { slug: "hash", input: { text: "hello" }, text: "Use Agent402 to get the SHA-256 hash of the word hello." };
 export const START_PHONE_ID = "phone";
 // The phone walkthrough (assets/media/, made by scripts/build-phone-walkthrough.js at this size).
-export const START_VIDEO = { width: 390, height: 844, label: "Video of the phone steps on the Start here and tools pages" };
+export const START_VIDEO = { width: 390, height: 844, label: "Video of the phone steps on the Start here page" };
 // The menu path in the Claude desktop app and on claude.ai, as the app's own
 // connector documentation gives it; /docs prints this step for both.
 export const CONNECTOR_MENU_STEP = "In the sidebar, open Customize, then Connectors. Choose Add, then Add custom connector, name it Agent402 and paste this address:";
@@ -67,10 +67,16 @@ export const CONNECTOR_MENU_STEP = "In the sidebar, open Customize, then Connect
 // Claude's Team and Enterprise plans: an Owner adds a custom connector for the
 // organization (Organization settings, Connectors), and members connect to it.
 export const START_TEAM_NOTE = "On Team and Enterprise plans, an Owner adds the connector.";
+// The app publisher's own page on adding a connector by URL
+// (https://claude.com/docs/connectors/custom/add-unlisted, read 2026-11-28):
+// "On the Free plan, you can add one custom connector."
+export const START_FREE_PLAN_NOTE = "Claude's Free plan allows one custom connector.";
 
-// The app publisher's documented install link for a custom connector: it
-// opens the Add custom connector dialog with the name and address filled in,
-// and the person still reviews both and chooses Add.
+// The app publisher's documented install link for a custom connector
+// (https://claude.com/docs/connectors/building/directory-vs-custom, "Custom
+// connector install link", read 2026-11-28): it opens the Add custom
+// connector dialog with the name and address filled in, and the person still
+// reviews both and chooses Add.
 export const CONNECTOR_INSTALL_BASE = "https://claude.ai/customize/connectors";
 export function connectorInstallLink(url, name = "Agent402") {
   return `${CONNECTOR_INSTALL_BASE}?modal=add-custom-connector&connectorName=${encodeURIComponent(name)}&connectorUrl=${encodeURIComponent(url)}`;
@@ -95,6 +101,7 @@ export function startApps(baseUrl, { connector = false, creditsOnSale = false } 
       id: START_PHONE_ID, name: "On your phone", copyName: "the connector address",
       step: "In your phone's browser, tap Add to Claude, sign in at claude.ai if asked, then choose Continue and Add.",
       install: connectorInstallLink(url),
+      plan: START_FREE_PLAN_NOTE,
       manual: "Or open Customize, then Connectors in claude.ai. Choose Add, then Add custom connector, name it Agent402 and paste this address:",
       copy: url,
       after: connector ? "Sign in with your email when Claude asks." : null,
@@ -168,6 +175,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
               <div>
                 <p ${P}>${esc(a.step)}</p>
                 <p class="st-act" style="margin:0 0 16px;"><a class="btn btn-primary" href="${esc(a.install)}" rel="noopener" data-st-install>Add to Claude</a></p>
+                ${a.plan ? `<p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:0 0 16px;">${esc(a.plan)}</p>` : ""}
               </div>
               <figure class="st-qr" data-st-qr>${qrSvg(a.install, { label: "QR code that opens Add to Claude with the Agent402 address filled in" })}<figcaption>${esc(a.qr)}</figcaption></figure>
             </div>

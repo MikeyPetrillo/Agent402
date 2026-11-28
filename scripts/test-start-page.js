@@ -33,7 +33,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { bootServer } from "./lib/boot-server.js";
 
-const { startPage, startApps, START_PATH, START_FIRST_PROMPT, START_PHONE_ID, START_TEAM_NOTE } = await import("../src/start-page.js");
+const { startPage, startApps, START_PATH, START_FIRST_PROMPT, START_PHONE_ID, START_TEAM_NOTE, START_FREE_PLAN_NOTE } = await import("../src/start-page.js");
 const { FREE_TIER_SLUGS } = await import("../src/free-tier.js");
 const { createHash } = await import("node:crypto");
 const { BASE_NO_GAS_SENTENCE, BASE_NO_GAS_SHORT, BASE_NO_GAS_PLAIN } = await import("../src/base-no-gas.js");
@@ -96,9 +96,22 @@ ok(apps.map((a) => a.name).join() === "On your phone,Claude desktop,Cursor,Claud
       const dir = join(ROOT, "assets/media");
       ok(["webm", "mp4"].every((f) => existsSync(join(dir, `phone-walkthrough.${f}`)) && statSync(join(dir, `phone-walkthrough.${f}`)).size < 1_000_000) && existsSync(join(dir, "phone-walkthrough.jpg")), "the video files are committed and each under 1 MB");
       const vtt = readFileSync(join(dir, "phone-walkthrough.vtt"), "utf8");
+      // No figure in a frame: the recording stays on /start's phone card, every step reads the viewport's text
+      // and stops the build on a count, a price or a floor figure, and the page is never changed for it.
+      const builder = readFileSync(join(ROOT, "scripts/build-phone-walkthrough.js"), "utf8");
+      const gotos = [...builder.matchAll(/page\.goto\(`\$\{BASE\}([^`]*)`/g)].map((m) => m[1]);
+      const steps = (builder.match(/^cue\(/gm) || []).length, guarded = (builder.match(/await noFigure\(/g) || []).length;
+      ok(gotos.length === 1 && gotos[0] === "/start#phone" && steps >= 5 && guarded >= steps && !/addStyleTag|addInitScript|\.evaluate\([^)]*style/.test(builder), `the walkthrough records only /start's phone card and checks every step's frame for figures (${guarded} checks, ${steps} steps), never restyling the page`);
+      const figure = /\$\s?\d|\b\d[\d,]*\+?\s+(?:tools?|routes?|packs?|sellers?)\b|\bfloor\b/i;
+      ok(!figure.test(vtt) && !/tools page|Works on phone/i.test(vtt) && START_VIDEO.label === "Video of the phone steps on the Start here page", "the captions and the label name no count, price or floor figure and no other page");
       ok(/^WEBVTT\n/.test(vtt) && (vtt.match(/-->/g) || []).length >= 5 && !/\u2014/.test(vtt) && vtt.includes("Copy address") && vtt.includes(START_FIRST_ANSWER_PREFIX), "the captions describe each step (Copy address, the answer's prefix) with no em dash");
     }
     ok(/<figure class="st-qr" data-st-qr><svg [^>]*role="img"/.test(offHtml) && !/<img[^>]+qr/i.test(offHtml), "the QR code is inline SVG drawn on the server, no image request");
+  }
+  {
+    const phoneOf = (h) => { const i = h.indexOf(`id="${START_PHONE_ID}"`); return i < 0 ? "" : h.slice(i, h.indexOf(`id="${START_PHONE_ID}-video"`, i)); };
+    const src = readFileSync(join(ROOT, "src/start-page.js"), "utf8");
+    ok([offHtml, onHtml].every((h) => plain(phoneOf(h)).includes(START_FREE_PLAN_NOTE)) && /claude\.com\/docs\/connectors\/custom\/add-unlisted/.test(src) && /claude\.com\/docs\/connectors\/building\/directory-vs-custom/.test(src), "the phone card says Claude's Free plan allows one custom connector, and the source cites the publisher's pages for it and the install link");
   }
   ok([offHtml, onHtml].every((h) => plain(h).includes(START_TEAM_NOTE)) && readFileSync(join(ROOT, "wiki/MCP-Connector.md"), "utf8").includes("an Owner adds it under Organization settings → Connectors → Add → Custom → *Web*"), "both switch states: /start says an Owner adds the connector on Team and Enterprise plans, and the wiki gives that path");
   // The meta description offers card payment only while a card offer is on the page.

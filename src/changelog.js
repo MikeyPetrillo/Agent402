@@ -68,8 +68,7 @@ const ENTRIES = [
       "Site: /start's phone card has an Add to Claude install link, a copy button for the connector address, a QR code of the install link for a desktop screen and the first prompt that checks the connection, followed by a captioned video of the phone steps that loads only its poster until it is played.",
       "Site: /tools filters for free tools, paid tools and tools that work on a phone; the filters work from the page address with no script.",
       "Site: Google Analytics counts the steps of the phone setup on /start (that a step was shown or a copy button was used, never what was copied), and sends nothing after analytics consent is withdrawn.",
-      "Site: /credits/spend links a wallet payer to the my-usage tool, which reads that wallet's own paid calls, receipts and refunds.",
-      "Tools: New: stock-token-price returns a listed tokenized-stock token's price on Robinhood Chain from this server's own reads of its USDG pools at one block, with the token's own multiplier and pause flag and the pool's depth; 24-hour change, volume, high and low come from stored swap bars and are null with a reason when the bars do not span the window. A token price, not an exchange price; information only, not investment advice.",
+      "Tools: New: stock-token-price returns a listed tokenized-stock token's price on Robinhood Chain from this server's own reads of its USDG pools at one block, with the token's own multiplier and pause flag and the pool's balances; 24-hour change, volume, high and low come from stored swap bars and are null with a reason when the bars do not span the window. A token price, not an exchange price; information only, not investment advice.",
       "Tools: New: stock-token-history returns daily UTC open, high, low, close and volume for a listed tokenized-stock token, built from its pools' swaps by a background reader; when the stored bars cover fewer days than asked, the answer says partial with the reason. A token price, not an exchange price.",
       "Tools: Image, OCR and barcode tools take an image inline, as a data: URL or base64, as well as by URL, and images-to-pdf takes a list of inline images; an inline image's size, format and pixel header are checked before it is decoded, and nothing is fetched for it.",
       "Tools: us-macro-series reads its Federal Reserve Board H.10 exchange-rate and H.15 interest-rate series from each release's own XML file, read as a stream, as it reads H.6.",
@@ -84,7 +83,7 @@ const ENTRIES = [
     title: "Pay in CASHCAT on Robinhood Chain",
     shownWhen: cashcatAcceptOn,
     items: [
-      "Payments: On a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`, the 402 of a flat-priced route on Robinhood Chain can also carry an accept in CASHCAT, paid through Permit2 and settled by this server's own relayer, at the route's price converted at the chain's own pool prices. A pool whose spot price strays from its ten-minute average or that holds less than a depth floor is not used, two price paths that disagree give no price, and with no price that 402 leaves the CASHCAT accept out while every other accept stays offered.",
+      "Payments: On a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`, the 402 of a flat-priced route on Robinhood Chain can also carry an accept in CASHCAT, paid through Permit2 and settled by this server's own relayer, at the route's price converted at the chain's own pool prices. A pool whose spot price strays from its ten-minute average or that holds balances worth less than a floor is not used, two price paths that disagree give no price, and with no price that 402 leaves the CASHCAT accept out while every other accept stays offered.",
     ],
   },
   {
@@ -92,7 +91,7 @@ const ENTRIES = [
     title: "Job-done notices",
     shownWhen: jobNotifyEnabled,
     items: [
-      "API: On a server that sets `JOB_NOTIFY=on`, an async job or a connector task can name an https URL for one signed POST, or one email address for one plain message, sent when it ends; the notice names the job and its final status, never the result, and the URL or address is kept in memory only until it is sent or the job expires.",
+      "API: On a server that sets `JOB_NOTIFY=on`, an async job or a connector task can name an https URL for one signed POST, or one email address for one plain message, sent when it ends; the notice names the job and its final status, never the result, and the URL or address is kept in memory only until it is sent or the job expires. A notice is sent only for a run whose payment or proof of work was accepted, and each email carries a link that stops all job-done email to that address.",
     ],
   },
   {
@@ -101,6 +100,7 @@ const ENTRIES = [
     shownWhen: creditsSalesEnabled,
     items: [
       "Site: On a server that sets `CREDITS_SALES=on`, a credits key holder can read the key's balance, today's spend against its limits and when they reset, its latest activity and each connected app's day at /credits/spend, and /start's phone card links there.",
+      "Site: On a server that sets `CREDITS_SALES=on`, /credits/spend links a wallet payer to the my-usage tool, which reads that wallet's own paid calls, receipts and refunds.",
     ],
   },
   {

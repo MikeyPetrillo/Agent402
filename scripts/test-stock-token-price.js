@@ -105,10 +105,10 @@ for (const t of STOCK_TOKENS) {
   ok(t.pools.some((p) => p.pool === a.pool), `${tag} pool is a listed one`);
   ok(a.source === "onchain" && a.isExchangePrice === false && a.consolidated === false, `${tag} source onchain, not an exchange price, not consolidated`);
   ok(a.tokenIssuer === "Robinhood Assets (Jersey) Limited", `${tag} token issuer`);
-  ok(a.holderRestriction === HOLDER_RESTRICTION && HOLDER_RESTRICTION === "Issuer states this token is not offered to US persons.", `${tag} holder restriction`);
-  ok(a.label === stockTokenLabel(t.symbol) && a.label.startsWith(`Price of the ${t.symbol} token on Robinhood Chain, from Uniswap v3 pool swaps.`) && a.label.includes("not an exchange price or the consolidated tape") && a.label.endsWith("Information only, not investment advice."), `${tag} label sentence`);
+  ok(a.holderRestriction === HOLDER_RESTRICTION && HOLDER_RESTRICTION.startsWith("Issuer states ") && ["United States", "US persons", "Canada", "United Kingdom", "Switzerland", "Cuba", "Belarus", "Iran", "North Korea", "Russia", "Syria", "Ukraine", "South Sudan", "Sudan", "Myanmar", "Venezuela"].every((j) => HOLDER_RESTRICTION.includes(j)), `${tag} holder restriction names every jurisdiction the issuer lists`);
+  ok(a.label === stockTokenLabel(t.symbol) && a.label.startsWith(`Price of the ${t.symbol} token on Robinhood Chain, from Uniswap v3 pool state at one block.`) && !/\bswaps?\b/i.test(a.label) && a.label.includes("not an exchange price or the consolidated tape") && a.label.endsWith("Information only, not investment advice."), `${tag} label sentence`);
   ok(typeof a.uiMultiplier === "number" && a.uiMultiplier >= 1 && a.shareEquivalentPrice != null && near(a.shareEquivalentPrice, a.price / a.uiMultiplier, 1e-8), `${tag} share-equivalent price = price / uiMultiplier`);
-  ok(/^derived: /.test(a.shareEquivalentBasis), `${tag} share-equivalent price labeled derived`);
+  ok(/^derived: /.test(a.shareEquivalentBasis) && /not a quote for the share$/.test(a.shareEquivalentBasis), `${tag} share-equivalent price labeled derived and not a quote for the share`);
   ok(a.oraclePaused === false, `${tag} oraclePaused read`);
   ok(typeof a.liquidityUsd === "number" && a.liquidityUsd > 0 && a.thinLiquidity === (a.liquidityUsd < THIN_LIQUIDITY_USD) && a.thinLiquidityFloorUsd === THIN_LIQUIDITY_USD, `${tag} liquidity and thin flag agree`);
   ok(a.pools.length === t.pools.length && a.pools.every((p) => p.liquidityUsd <= a.liquidityUsd || !p.inRangeLiquidity), `${tag} best pool is the deepest usable`);
