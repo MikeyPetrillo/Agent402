@@ -301,6 +301,8 @@ const plain = { slug: "uuid", price: "$0.01" };
   await refusedNothingSent("a different owner", () => { const a = goodArgs(); a[1] = SPEND; return { ...goodCall(), args: a }; });
   await refusedNothingSent("a different nonce", () => { const a = goodArgs(); a[0].nonce = NONCE + 1n; return { ...goodCall(), args: a }; });
   await refusedNothingSent("a different function (settleWithPermit)", () => ({ address: RELAYER_PERMIT2_PROXY, abi: PROXY_ABI, functionName: "settleWithPermit", args: [{ value: 1n, deadline: 1n, r: `0x${"1".repeat(64)}`, s: `0x${"1".repeat(64)}`, v: 27 }, ...goodArgs()] }));
+  // The same argument layout under another name: only the function check refuses it.
+  await refusedNothingSent("another proxy function with the settle layout", () => ({ address: RELAYER_PERMIT2_PROXY, abi: parseAbi(["function settleFor(((address token,uint256 amount) permitted,uint256 nonce,uint256 deadline) permit,address owner,(address to,uint256 validAfter) witness,bytes signature)"]), functionName: "settleFor", args: goodArgs() }));
   await refusedNothingSent("a different contract (the token's own transfer)", () => ({ address: CC, abi: parseAbi(["function transfer(address,uint256)"]), functionName: "transfer", args: [SPEND, AMOUNT] }));
   await refusedNothingSent("a Permit2 nonce already used", goodCall, { pubOpts: { used: true } });
   await refusedNothingSent("requirements to another payTo", goodCall, { req: { ...requirements, payTo: SPEND } });

@@ -1893,6 +1893,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // can't pay anything). Degrading robinhood to "not offered" keeps the rest
   // of the gateway serving; it returns the moment ROBINHOOD_FACILITATOR_URL is set.
   const robinhoodEnabled = evmCaip2.includes(ROBINHOOD_CAIP2) && !!ROBINHOOD_FACILITATOR_URL;
+  if (cashcatAcceptRequested() && !robinhoodEnabled) console.warn("WARNING: ROBINHOOD_CASHCAT_ACCEPT=on refused: Robinhood Chain is not offered; the CASHCAT accept stays off");
   if (evmCaip2.includes(ROBINHOOD_CAIP2) && !ROBINHOOD_FACILITATOR_URL) {
     console.warn(
       "WARNING: PAYMENT_NETWORKS enables `robinhood` but ROBINHOOD_FACILITATOR_URL is unset - " +
@@ -1946,6 +1947,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
         console.warn(`WARNING: own Robinhood relayer not enabled (${String(e?.message || e).slice(0, 120)})`);
       }
     }
+    if (cashcatAcceptRequested() && !cashcatAcceptOn() && !ownRelayer) console.warn("WARNING: ROBINHOOD_CASHCAT_ACCEPT=on refused: our own Robinhood relayer is not on (ROBINHOOD_RELAYER_KEY), and it is the only CASHCAT settler; the CASHCAT accept stays off (USDG is unchanged)");
     // Gas runway of every listed facilitator's settlement signer, so an empty
     // gas wallet reads on facilitatorFunds before settlements start failing.
     if (process.env.X402_SYNC_ON_START !== "false" && !/^off$/i.test(String(process.env.FACILITATOR_GAS_CHECK || "").trim())) {
