@@ -20,6 +20,7 @@ import {
   bad, MAX_SRC_PIXELS, declaredDimensions, sniffFormat, MIME,
 } from "./image-ops.js";
 import { runImageOffThread, LARGE_JOB_TIMEOUT_MS } from "./image-pool.js";
+import { readInlineImage, isDataUrl, inlineImageSchemaText } from "../inline-image.js";
 
 // The content types resize/convert/thumbnail answer with (raw bytes through
 // the route binder's __binary sentinel, chosen by `format`). Declared on each
@@ -34,18 +35,23 @@ const IMAGE_OUT_TYPES = [...new Set(Object.values(MIME))];
 // this module.
 export { declaredDimensions, sniffFormat };
 
-const MAX_B64 = 12_000_000; // ~9 MB encoded
+// An inline image: the shared reader (src/inline-image.js) holds the decoded
+// size (the 12,000,000 base64 characters this field always took), the format
+// and the header's size to the caps before any decoder, and fetches nothing.
+export const IMAGE_INLINE_MAX_BYTES = 9_000_000;
+const IMAGE_INLINE_FORMATS = ["png", "jpeg", "bmp", "gif", "tiff"];
+const INLINE_TEXT = inlineImageSchemaText({ formats: IMAGE_INLINE_FORMATS, maxBytes: IMAGE_INLINE_MAX_BYTES });
+// The proof-of-work tools (resize, convert, thumbnail) keep the global 100 KB
+// body on their HTTP routes: an unpaid body is not read past it there.
+const INLINE_TEXT_FREE = inlineImageSchemaText({ formats: IMAGE_INLINE_FORMATS, maxBytes: IMAGE_INLINE_MAX_BYTES, restBodyBytes: 100 * 1024 });
 
-function decodeB64(field) {
+// image-exif reads metadata and decodes no pixels, so it takes every format
+// the reader knows and no pixel cap (a stripped or unknown container answers empty).
+const EXIF_INLINE = { formats: ["png", "jpeg", "tiff", "bmp", "gif", "webp", "heic"], maxPixels: Infinity };
+
+function decodeB64(field, { name = "image", tool, maxPixels = MAX_SRC_PIXELS, formats = IMAGE_INLINE_FORMATS } = {}) {
   if (typeof field !== "string" || !field.trim()) throw bad('Missing "image" (base64 PNG/JPEG/BMP, optionally a data: URL)');
-  let b64 = field.trim();
-  const m = b64.match(/^data:image\/[a-z+]+;base64,(.*)$/is);
-  if (m) b64 = m[1];
-  b64 = b64.replace(/\s+/g, "");
-  if (b64.length > MAX_B64) throw bad(`image too large (${b64.length} base64 chars; max ${MAX_B64})`);
-  const buf = Buffer.from(b64, "base64");
-  if (buf.length < 8) throw bad("image data too small");
-  return buf;
+  return readInlineImage(field, { field: name, tool: tool || "this tool", formats, maxBytes: IMAGE_INLINE_MAX_BYTES, maxPixels }).buffer;
 }
 
 // The base64-only path for the three compute-payable tools. The bytes are decoded
@@ -53,13 +59,15 @@ function decodeB64(field) {
 // pool applies FREE_MAX_SRC_PIXELS and re-runs the header pre-check before a
 // worker is even handed the job.
 function transformOffThread(op, image, params) {
-  return runImageOffThread({ op, buffer: decodeB64(image), params });
+  return runImageOffThread({ op, buffer: decodeB64(image, { tool: `image-${op}` }), params });
 }
 
 // Newer tools accept EITHER a public image URL (fetched via safeFetch — SSRF
 // guard, 5MB cap, 15s timeout) OR the same base64 "image" field as the
 // original tools. URL capability = egress, so these slugs are wallet-only.
-async function inputBuffer(i) {
+async function inputBuffer(i, tool, inline = {}) {
+  // A data: URL where a URL is expected is an inline image: read, never fetched.
+  if (isDataUrl(i.url)) return decodeB64(i.url, { name: "url", tool, ...inline });
   if (typeof i.url === "string" && i.url.trim()) {
     await assertRobotsAllow(i.url.trim());
     const { buffer } = await safeFetch(i.url.trim(), { binary: true });
@@ -69,7 +77,7 @@ async function inputBuffer(i) {
   if (typeof i.image !== "string" || !i.image.trim()) {
     throw bad('Provide "url" (public image URL) or "image" (base64 PNG/JPEG/BMP)');
   }
-  return decodeB64(i.image);
+  return decodeB64(i.image, { tool, ...inline });
 }
 
 // --- minimal EXIF (TIFF IFD) parser -----------------------------------------
@@ -229,7 +237,7 @@ export const IMAGE_TOOLS = [
       input: { image: "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAJUlEQVR4AYXBAQEAIAyAMKSSnUxrJ99AtrXPfXxIkCBBggQJEgZ5JwJ01a+JcwAAAABJRU5ErkJggg==", width: 256 },
       inputSchema: {
         properties: {
-          image: { type: "string", description: "base64 image (PNG/JPEG/BMP), optionally a data: URL" },
+          image: { type: "string", description: `base64 image (PNG/JPEG/BMP), optionally a data: URL. ${INLINE_TEXT_FREE}` },
           width: { type: "number", description: "target width in px (1-4096)" },
           height: { type: "number", description: "target height in px (1-4096)" },
           format: { type: "string", description: "output format: png (default), jpeg, bmp" },
@@ -254,7 +262,7 @@ export const IMAGE_TOOLS = [
       input: { image: "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAJUlEQVR4AYXBAQEAIAyAMKSSnUxrJ99AtrXPfXxIkCBBggQJEgZ5JwJ01a+JcwAAAABJRU5ErkJggg==", format: "jpeg", quality: 80 },
       inputSchema: {
         properties: {
-          image: { type: "string", description: "base64 image, optionally a data: URL" },
+          image: { type: "string", description: `base64 image, optionally a data: URL. ${INLINE_TEXT_FREE}` },
           format: { type: "string", description: "png | jpeg | bmp" },
           quality: { type: "number", description: "jpeg quality 1-100 (default 80)" },
         },
@@ -280,7 +288,7 @@ export const IMAGE_TOOLS = [
       input: { image: "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAJUlEQVR4AYXBAQEAIAyAMKSSnUxrJ99AtrXPfXxIkCBBggQJEgZ5JwJ01a+JcwAAAABJRU5ErkJggg==", size: 128 },
       inputSchema: {
         properties: {
-          image: { type: "string", description: "base64 image, optionally a data: URL" },
+          image: { type: "string", description: `base64 image, optionally a data: URL. ${INLINE_TEXT_FREE}` },
           size: { type: "number", description: "square edge in px, 1-1024 (default 128)" },
           format: { type: "string", description: "output format: png (default), jpeg, bmp" },
         },
@@ -301,14 +309,14 @@ export const IMAGE_TOOLS = [
       input: { url: EXAMPLE_IMAGE_URL },
       inputSchema: {
         properties: {
-          url: { type: "string", description: "public http(s) image URL (fetched server-side, 5MB cap)" },
-          image: { type: "string", description: "alternative: base64 image, optionally a data: URL" },
+          url: { type: "string", description: "public http(s) image URL (fetched server-side, 5MB cap), or a data: URL, read inline and never fetched" },
+          image: { type: "string", description: `alternative: base64 image, optionally a data: URL. ${INLINE_TEXT}` },
         },
       },
       output: { example: { format: "jpeg", width: 120, height: 80, bytes: 1654, hasExif: true, exif: { Make: "Agent402", Model: "Fixture Camera", Orientation: 1, DateTime: "2026:10:07 12:00:00", DateTimeOriginal: "2026:10:07 12:00:00" }, gps: { latitude: 51.477222, longitude: -0.0005 } } },
     },
     handler: async (i) => {
-      const buf = await inputBuffer(i);
+      const buf = await inputBuffer(i, "image-exif", EXIF_INLINE);
       const format = sniffFormat(buf);
       // Size comes from the container header, never a decode: this tool reports
       // metadata, so it has no reason to allocate the pixel canvas.
@@ -331,8 +339,8 @@ export const IMAGE_TOOLS = [
       input: { url: EXAMPLE_IMAGE_URL, colors: 3 },
       inputSchema: {
         properties: {
-          url: { type: "string", description: "public http(s) image URL (fetched server-side, 5MB cap)" },
-          image: { type: "string", description: "alternative: base64 image, optionally a data: URL" },
+          url: { type: "string", description: "public http(s) image URL (fetched server-side, 5MB cap), or a data: URL, read inline and never fetched" },
+          image: { type: "string", description: `alternative: base64 image, optionally a data: URL. ${INLINE_TEXT}` },
           colors: { type: "number", description: "palette size, 1-10 (default 5)" },
         },
       },
@@ -341,7 +349,7 @@ export const IMAGE_TOOLS = [
     handler: async (i) => {
       // Decode and sampling run in the image worker: the decode is synchronous
       // CPU, and this tool admits the larger wallet-only source cap.
-      return runImageOffThread({ op: "dominant-color", buffer: await inputBuffer(i), params: { colors: i.colors }, maxPixels: MAX_SRC_PIXELS, timeoutMs: LARGE_JOB_TIMEOUT_MS });
+      return runImageOffThread({ op: "dominant-color", buffer: await inputBuffer(i, "image-dominant-color"), params: { colors: i.colors }, maxPixels: MAX_SRC_PIXELS, timeoutMs: LARGE_JOB_TIMEOUT_MS });
     },
   },
   {
@@ -354,8 +362,8 @@ export const IMAGE_TOOLS = [
       input: { url: EXAMPLE_IMAGE_URL, left: 10, top: 10, width: 60, height: 40, dataUri: true },
       inputSchema: {
         properties: {
-          url: { type: "string", description: "public http(s) image URL (fetched server-side, 5MB cap)" },
-          image: { type: "string", description: "alternative: base64 image, optionally a data: URL" },
+          url: { type: "string", description: "public http(s) image URL (fetched server-side, 5MB cap), or a data: URL, read inline and never fetched" },
+          image: { type: "string", description: `alternative: base64 image, optionally a data: URL. ${INLINE_TEXT}` },
           left: { type: "number", description: "crop box left edge in px (default 0)" },
           top: { type: "number", description: "crop box top edge in px (default 0)" },
           width: { type: "number", description: "crop box width in px (required with height for a crop)" },
@@ -372,7 +380,7 @@ export const IMAGE_TOOLS = [
     handler: async (i) => {
       // Decode, crop and encode run in the image worker (synchronous CPU).
       const { width, height, ...out } = await runImageOffThread({
-        op: "crop", buffer: await inputBuffer(i), maxPixels: MAX_SRC_PIXELS, timeoutMs: LARGE_JOB_TIMEOUT_MS,
+        op: "crop", buffer: await inputBuffer(i, "image-crop"), maxPixels: MAX_SRC_PIXELS, timeoutMs: LARGE_JOB_TIMEOUT_MS,
         params: { width: i.width, height: i.height, left: i.left, top: i.top, x: i.x, y: i.y, rotate: i.rotate, flip: i.flip, format: i.format, quality: i.quality },
       });
       if (!i.dataUri) return out;
