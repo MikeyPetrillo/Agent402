@@ -61,6 +61,7 @@ import { markNotSellerBody } from "./response-observation.js";
 import { spendRefusalFields } from "./refusal-reason.js";
 import { noteSellerDeliveryOutcome } from "./seller-reputation.js";
 import { noteFundingReading } from "./funding-runway.js";
+import { paymentIdentifierPlan, withPaymentIdentifier, paymentIdentifierOf, newPaymentId } from "./payment-identifier-buyer.js";
 
 /** The buyer-visible 409 when a Base unproven daily cap refuses: every figure
  *  through usdFigure, as the lane's other sentences print them. */
@@ -1295,6 +1296,24 @@ export async function payX402(url, { maxAtomic, method = "GET", body, headers = 
       }
     }
   }
+  // THE PAYMENT-IDENTIFIER EXTENSION (src/payment-identifier-buyer.js). A
+  // seller that declares it gets one fresh id for this purchase, attached to
+  // the payload as the spec says; a seller that REQUIRES it in a shape this
+  // buyer cannot fill is refused here, before any hold or signature, since
+  // its answer to any payload of ours would be a 400. That refusal is about
+  // what this buyer can make, not about the seller: no memo, no strike, and
+  // the router moves on to its next candidate (nothing was signed).
+  const paymentIdPlan = paymentIdentifierPlan(paymentRequired);
+  if (paymentIdPlan.kind === "unsupported") {
+    const e = bad(`Seller's 402 requires the x402 payment-identifier extension, and ${paymentIdPlan.reason}, so this buyer cannot attach one it would accept. Nothing was signed.`, 502);
+    e.unsupportedExtension = "payment-identifier";
+    throw e;
+  }
+  // One id per purchase, never reused: every send of this payment (the
+  // header-name resend, the transport fallback, the recovery resend) carries
+  // the same signed payload and so the same id, and the purchase's records
+  // keep it.
+  const paymentId = paymentIdPlan.kind === "attach" ? newPaymentId() : null;
   // x402 v1 signs `maxAmountRequired` and v2 signs `amount`. An accept that
   // carries both with different values could pass the cap on one figure and be
   // signed for the other, so it is refused before anything is held or signed.
@@ -1498,9 +1517,13 @@ export async function payX402(url, { maxAtomic, method = "GET", body, headers = 
     if (callLeftMs() < legFloorMs) throw bad("Too little of this call's time budget is left to pay this seller and read its answer. Nothing was signed.", 504);
     const signAccept = isEvm ? capEvmValidity(signable) : signable;
     validityShortened = isEvm && Number(signable?.maxTimeoutSeconds) > Number(signAccept?.maxTimeoutSeconds);
+    // The challenge the signer sees: the seller's own, with this purchase's
+    // id attached only when the seller declared the extension. A seller that
+    // did not is signed exactly as before.
+    const signRequired = paymentId ? withPaymentIdentifier(paymentRequired, paymentId) : paymentRequired;
     const payload = chain === "solana"
-      ? await (await import("./solana-buyer.js")).createSvmPaymentPayload(buyer.signer, { ...paymentRequired, accepts: [signable] })
-      : await client.createPaymentPayload({ ...paymentRequired, accepts: [signAccept] });
+      ? await (await import("./solana-buyer.js")).createSvmPaymentPayload(buyer.signer, { ...signRequired, accepts: [signable] })
+      : await client.createPaymentPayload({ ...signRequired, accepts: [signAccept] });
     if (isEvm && payload && typeof payload === "object" && payload.accepted && signAccept !== signable) {
       const accepted = { ...payload.accepted };
       if (signable.maxTimeoutSeconds === undefined) delete accepted.maxTimeoutSeconds;
@@ -1515,6 +1538,13 @@ export async function payX402(url, { maxAtomic, method = "GET", body, headers = 
       e.refused = true;
       throw e;
     }
+    // The built payload must carry this purchase's id, or a seller that
+    // asked for one answers 400 to a payment we would then hold for.
+    if (paymentId && paymentIdentifierOf(payload) !== paymentId) {
+      const e = bad("The built payment does not carry the payment identifier the seller declared; refusing to pay. Nothing was sent.", 502);
+      e.unsupportedExtension = "payment-identifier";
+      throw e;
+    }
     // OUR OWN PURCHASE, RECORDED AS IT IS SIGNED. From here a credential
     // exists that can move our wallet's money to this accept's payTo, so the
     // purchase is written down now, under the address actually signed for:
@@ -1523,7 +1553,7 @@ export async function payX402(url, { maxAtomic, method = "GET", body, headers = 
     // payment.
     if (typeof onSigned === "function") {
       try {
-        const undo = onSigned({ url, payTo: payable.payTo, chain, amountAtomic: String(quotedAtomic), asset: payable.asset ?? null });
+        const undo = onSigned({ url, payTo: payable.payTo, chain, amountAtomic: String(quotedAtomic), asset: payable.asset ?? null, ...(paymentId ? { paymentId } : {}) });
         if (typeof undo === "function") retractOwnPurchase = undo;
       } catch { /* best effort */ }
     }
@@ -1631,7 +1661,7 @@ export async function payX402(url, { maxAtomic, method = "GET", body, headers = 
           recordOutbound({
             chain, payTo: payable?.payTo ?? null, amountAtomic: quotedAtomic,
             asset: payable?.asset ?? null, usd: Number(quotedAtomic) / 1e6,
-            slug: slug || null, origin: sellerOrigin, result: unused ? "refused" : "unknown", tx: null,
+            slug: slug || null, origin: sellerOrigin, result: unused ? "refused" : "unknown", tx: null, paymentId,
           });
         } catch { /* bookkeeping never throws into the payment path */ }
       }
@@ -1644,8 +1674,34 @@ export async function payX402(url, { maxAtomic, method = "GET", body, headers = 
       e.committed = committed;
       e.signedUsd = signedUsd;
       e.paidTo = payable.payTo;
+      if (paymentId) e.paymentId = paymentId;
       e.cause = err;
       return e;
+    };
+    // RECOVERY UNDER THE PAYMENT IDENTIFIER. A seller that declared the
+    // extension answers the same id from its first answer, so a paid request
+    // that got no answer (a timeout, a reset: the header may have reached it)
+    // is sent once more with the IDENTICAL header: the same signed payment and
+    // the same id, never a new authorization, so it can settle at most once
+    // whatever the seller does. Only while the call's deadline leaves a leg
+    // and the signed credential is still valid; a connect-phase failure sent
+    // nothing and takes the ordinary path. A seller without the extension is
+    // never resent to.
+    const resendUnderPaymentId = async (err) => {
+      if (!paymentId || neverLeftUs(err) || callLeftMs() < legFloorMs) return null;
+      if (evmAuth && Math.floor(Date.now() / 1000) >= Number(evmAuth.validBefore) - REFUSAL_EXPIRY_SLACK_S) return null;
+      const host = (() => { try { return new URL(url).host; } catch { return "seller"; } })();
+      console.warn(`[x402-buyer] ${host} did not answer the paid request; resending the same payment under its payment identifier (once)`);
+      const again = sellerDispatcher(true);
+      try {
+        noteHostRequest(url, "router-buy");
+        return await fetch(url, { ...reqInit, dispatcher: again, signal: AbortSignal.timeout(legTimeoutMs()), headers: paidHeaders });
+      } catch (e2) {
+        console.warn(`[x402-buyer] ${host}: the resend under the payment identifier got no answer either (${String(e2?.name === "TimeoutError" ? "timeout" : (e2?.cause?.code || e2?.code || e2?.message || e2)).slice(0, 80)})`);
+        return null;
+      } finally {
+        again.close().catch(() => {});
+      }
     };
     let paid;
     try {
@@ -1675,38 +1731,41 @@ export async function payX402(url, { maxAtomic, method = "GET", body, headers = 
         // being slow produces the identical error. Neither is the seller's
         // fault, and there is no way to tell those apart from here.
         // (It is still evidence about OUR money: see unansweredPaidLeg.)
-        throw await unansweredPaidLeg(fetchErr);
-      }
-      // The same credential again is still a send: not past the deadline.
-      if (callLeftMs() <= 0) throw await unansweredPaidLeg(fetchErr, { delivered: true });
-      console.warn(`[x402-buyer] paid leg fell back to undici.request for ${(() => { try { return new URL(url).host; } catch { return "seller"; } })()} (fetch rejected: ${cause.slice(0, 80)})`);
-      try {
-        const { request } = await import("undici");
-        const r = await request(url, {
-          dispatcher: paidDispatcher,
-          method,
-          headers: paidHeaders,
-          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-          signal: AbortSignal.timeout(legTimeoutMs()),
-          maxRedirections: 0,
-        });
-        const chunks = []; let total = 0;
-        for await (const c of r.body) {
-          total += c.length;
-          if (total > maxBytes) { r.body.destroy?.(); break; }
-          chunks.push(c);
+        const resent = await resendUnderPaymentId(fetchErr);
+        if (!resent) throw await unansweredPaidLeg(fetchErr);
+        paid = resent;
+      } else {
+        // The same credential again is still a send: not past the deadline.
+        if (callLeftMs() <= 0) throw await unansweredPaidLeg(fetchErr, { delivered: true });
+        console.warn(`[x402-buyer] paid leg fell back to undici.request for ${(() => { try { return new URL(url).host; } catch { return "seller"; } })()} (fetch rejected: ${cause.slice(0, 80)})`);
+        try {
+          const { request } = await import("undici");
+          const r = await request(url, {
+            dispatcher: paidDispatcher,
+            method,
+            headers: paidHeaders,
+            ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+            signal: AbortSignal.timeout(legTimeoutMs()),
+            maxRedirections: 0,
+          });
+          const chunks = []; let total = 0;
+          for await (const c of r.body) {
+            total += c.length;
+            if (total > maxBytes) { r.body.destroy?.(); break; }
+            chunks.push(c);
+          }
+          const flat = {};
+          for (const [k, v] of Object.entries(r.headers)) flat[k] = Array.isArray(v) ? v.join(", ") : String(v);
+          // Response refuses bodies on 204/304 and any status < 200; none of
+          // those carries a deliverable paid result anyway.
+          const bodyBuf = Buffer.concat(chunks);
+          paid = new Response(r.statusCode >= 200 && ![204, 304].includes(r.statusCode) ? bodyBuf : null, { status: r.statusCode, headers: flat });
+        } catch (fallbackErr) {
+          // The retry carried the same payment header, so the same rule holds,
+          // and the first attempt already got response headers back: the
+          // credential was delivered, so a connect-phase error here proves nothing.
+          throw await unansweredPaidLeg(fallbackErr, { delivered: true });
         }
-        const flat = {};
-        for (const [k, v] of Object.entries(r.headers)) flat[k] = Array.isArray(v) ? v.join(", ") : String(v);
-        // Response refuses bodies on 204/304 and any status < 200; none of
-        // those carries a deliverable paid result anyway.
-        const bodyBuf = Buffer.concat(chunks);
-        paid = new Response(r.statusCode >= 200 && ![204, 304].includes(r.statusCode) ? bodyBuf : null, { status: r.statusCode, headers: flat });
-      } catch (fallbackErr) {
-        // The retry carried the same payment header, so the same rule holds,
-        // and the first attempt already got response headers back: the
-        // credential was delivered, so a connect-phase error here proves nothing.
-        throw await unansweredPaidLeg(fallbackErr, { delivered: true });
       }
     } finally {
       // close() waits for in-flight bodies; never block the buy on teardown.
@@ -1786,7 +1845,7 @@ export async function payX402(url, { maxAtomic, method = "GET", body, headers = 
         outboundRecorded = true; recordOutbound({
           chain, payTo: payable?.payTo ?? null, amountAtomic: quotedAtomic,
           asset: payable?.asset ?? null, usd: Number(quotedAtomic) / 1e6,
-          slug: slug || null, origin: sellerOrigin, result: "undelivered", tx: null,
+          slug: slug || null, origin: sellerOrigin, result: "undelivered", tx: null, paymentId,
         });
       }
       if (memoizeDelivery && paid.status >= 500 && !(paid.headers.get("payment-response") || paid.headers.get("x-payment-response"))) {
@@ -1828,7 +1887,7 @@ export async function payX402(url, { maxAtomic, method = "GET", body, headers = 
         outboundRecorded = true; recordOutbound({
           chain, payTo: payable?.payTo ?? null, amountAtomic: quotedAtomic,
           asset: payable?.asset ?? null, usd: Number(quotedAtomic) / 1e6,
-          slug: slug || null, origin: sellerOrigin, result: "undelivered", tx: null,
+          slug: slug || null, origin: sellerOrigin, result: "undelivered", tx: null, paymentId,
         });
         if (!memoizeDelivery) return;
         noteSellerDeliveryFailure(memoSeller, chain, { status: paid.status, ms: Date.now() - sentAtMs, input: deliveryInput, payer, url, method });
@@ -1917,7 +1976,7 @@ export async function payX402(url, { maxAtomic, method = "GET", body, headers = 
       // every other post-commit throw carries true, as before. (Stamping a
       // literal here let a mutation that never flipped the variable pass the
       // suite - the error said "not committed" while the hold stood.)
-      if (postCommitErr && typeof postCommitErr === "object") { postCommitErr.committed = committed; postCommitErr.signedUsd = signedUsd; postCommitErr.paidTo = payable.payTo; }
+      if (postCommitErr && typeof postCommitErr === "object") { postCommitErr.committed = committed; postCommitErr.signedUsd = signedUsd; postCommitErr.paidTo = payable.payTo; if (paymentId) postCommitErr.paymentId = paymentId; }
       // Every signed payment gets one outbound line: a paid request that got
       // no answer, or a refusal, is recorded here unless a path above already
       // recorded it ("refused" once the chain proved the credential unused,
@@ -1928,7 +1987,7 @@ export async function payX402(url, { maxAtomic, method = "GET", body, headers = 
           recordOutbound({
             chain, payTo: payable?.payTo ?? null, amountAtomic: quotedAtomic,
             asset: payable?.asset ?? null, usd: Number(quotedAtomic) / 1e6,
-            slug: slug || null, origin: (() => { try { return new URL(url).origin; } catch { return null; } })(), result: committed ? "unknown" : "refused", tx: null,
+            slug: slug || null, origin: (() => { try { return new URL(url).origin; } catch { return null; } })(), result: committed ? "unknown" : "refused", tx: null, paymentId,
           });
         } catch { /* bookkeeping never throws into the payment path */ }
       }
@@ -1958,7 +2017,7 @@ export async function payX402(url, { maxAtomic, method = "GET", body, headers = 
     recordOutbound({
       chain, payTo: payable?.payTo ?? null, amountAtomic: quotedAtomic,
       asset: payable?.asset ?? null, usd: Number(quotedAtomic) / 1e6,
-      slug: slug || null, origin: sellerOrigin, result: "delivered", tx: tx,
+      slug: slug || null, origin: sellerOrigin, result: "delivered", tx: tx, paymentId,
     });
     return {
       // F3: post-spend read never throws — the buyer must be charged (we paid).
@@ -1967,6 +2026,8 @@ export async function payX402(url, { maxAtomic, method = "GET", body, headers = 
       receipt: { transaction: tx, network: net },
       // The address the signed payment names, for the caller's own records.
       paidTo: payable.payTo,
+      // The payment-identifier id it was sent with, when the seller declared one.
+      ...(paymentId ? { paymentId } : {}),
     };
   } finally {
     // Refund the hold ONLY when no payment could have been taken:
