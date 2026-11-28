@@ -28,6 +28,7 @@ const { mountMcp } = await import("../src/mcp-http.js");
 const { TASKS_EXTENSION } = await import("../src/mcp-tasks.js");
 const { createJobNotices, __setJobNoticesForTest, NOTIFY_META, NOTIFY_RESULT_META } = await import("../src/job-notify.js");
 const { verifySignature, SIGNATURE_HEADER } = await import("../src/price-webhooks.js");
+const { progressMiddleware, reportHandlerStarted, PROGRESS_HEADER } = await import("../src/job-progress.js");
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.error("FAIL -", m); } };
@@ -54,12 +55,20 @@ const CATALOG = { "POST /v1/research": def("research", "POST /v1/research", "$1.
 const seen = [];
 let delayMs = 400;
 let answerStatus = 200;
-async function stubLoopback({ def: d, params, signal }) {
+async function stubLoopback({ def: d, params, signal, progressKey }) {
   seen.push(JSON.stringify(params));
+  // A run whose paid handler starts at once (inside the gate window), as the
+  // route does once the gate verified the payment, then fails.
+  if (answerStatus === "started-fail") {
+    const req = { headers: { [PROGRESS_HEADER]: progressKey } };
+    progressMiddleware()(req, null, () => {});
+    reportHandlerStarted(req);
+  }
   await new Promise((resolve, reject) => {
     const t = setTimeout(resolve, delayMs);
     signal?.addEventListener("abort", () => { clearTimeout(t); reject(Object.assign(new Error("aborted"), { name: "AbortError" })); }, { once: true });
   });
+  if (answerStatus === "started-fail") return { status: 502, headers: new Headers({ "content-type": "application/json" }), contentType: "application/json", json: { error: "upstream_failed", charged: false } };
   if (answerStatus === 402) return { status: 402, headers: new Headers({ "content-type": "application/json" }), contentType: "application/json", json: { x402Version: 2, error: "payment_invalid", accepts: [] } };
   return { status: 200, headers: new Headers({ "content-type": "application/json" }), contentType: "application/json", json: { report: "done", slug: d.slug } };
 }
@@ -129,6 +138,14 @@ try {
   const fdone = forged.json.result?.taskId ? await untilDone(forged.json.result.taskId) : null;
   await sleep(100);
   ok(["failed", "completed"].includes(fdone?.json.result?.status) && posts.length === 1 && mails.length === 1, `a task the gate refused sends no POST and no mail (${posts.length} posts, ${mails.length} mails)`);
+  // 5. The handler started inside the gate window (payment verified), then
+  // the run failed after the task was made: its notice and mail are sent.
+  answerStatus = "started-fail";
+  const p0 = posts.length, m0 = mails.length;
+  const sf = await call({ [NOTIFY_META]: "https://hooks.receiver.test/started" }, { q: "s", notifyEmail: "starter@inbox.receiver.test" });
+  const sdone = sf.json.result?.taskId ? await untilDone(sf.json.result.taskId) : null;
+  for (let i = 0; i < 50 && (posts.length === p0 || mails.length === m0); i++) await sleep(20);
+  ok(sf.json.result?.resultType === "task" && sdone && posts.length === p0 + 1 && mails.length === m0 + 1 && mails[mails.length - 1].to === "starter@inbox.receiver.test", `a task whose handler started inside the window and then failed sends its notice and its mail (${posts.length - p0} posts, ${mails.length - m0} mails)`);
   answerStatus = 200;
   ok(logs.every((l) => !l.toLowerCase().includes("receiver.test")), "no notice log names the URL or the address");
 } finally {

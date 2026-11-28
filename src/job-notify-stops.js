@@ -2,25 +2,29 @@
 // owner followed the "stop emails to this address" link in a notice gets no
 // further job-done email, whoever asks for one.
 //
-// WHAT IS KEPT: never the address. The link carries a token that is a keyed
-// hash of the address (HMAC-SHA256 under the server's signing key, the key the
-// notices are signed with), and the list holds that token with the time it was
-// added. Only a holder of the link (the mail's recipient) can add an address,
-// since the token cannot be made without the key; a random token matches no
-// address. With no signing key there is no token, and no email is sent.
+// WHAT IS KEPT: never the address. The link carries a token t, a keyed hash
+// of the address (HMAC-SHA256 under the server's signing key, the key the
+// notices are signed with), and a signature s = HMAC(key, "stop-mac|" + t).
+// A stop is recorded only when s verifies, so only a holder of the link (the
+// mail's recipient) can add a token, and a made-up token is refused with no
+// write at all. With no signing key there is no link, and no email is sent.
 //
-// WHERE: the state database document JOB_NOTIFY_STOPS_DOC, or the file
-// JOB_NOTIFY_STOPS_FILE without one (memory when neither). A read that fails
-// is treated as "stopped" by the sender: no mail goes out on an unread list.
-import { createHmac } from "node:crypto";
-import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
+// WHERE: one keyed row per token, never one document holding the list: the
+// state database's records table (collection STOPS_COLLECTION, id = t) when
+// one is configured, else one file per token under JOB_NOTIFY_STOPS_DIR, else
+// this process's memory. A write and a lookup each touch one row, and the
+// list has no size cap: it grows by one row per verified stop link. A read
+// that fails is treated as "stopped" by the sender: no mail goes out on an
+// unread list.
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { mkdir, readFile, writeFile, rename } from "node:fs/promises";
+import { join } from "node:path";
+import { records, stateDbEnabled } from "./state-db.js";
+import { signingKeyOf } from "./price-webhooks.js";
 
-export const JOB_NOTIFY_STOPS_DOC = "job-notify-stops";
+export const STOPS_COLLECTION = "job-notify-stops";
 export const STOP_PATH = "/notify/stop";
-/** Entries kept at most; past it a new stop is refused (and logged), never an old one dropped. */
-export const STOPS_MAX = 200_000;
 export const STOP_TOKEN_RE = /^[0-9a-f]{64}$/;
-const EMPTY = Object.freeze({ stops: {} });
 
 /** The stop token for an address: HMAC of the lowercased address. Null with no key. */
 export function stopTokenFor(signingKey, address) {
@@ -28,41 +32,77 @@ export function stopTokenFor(signingKey, address) {
   if (!key) return null;
   return createHmac("sha256", key).update(`job-notify-stop|${String(address || "").trim().toLowerCase()}`).digest("hex");
 }
+/** The link's signature over a token. Null with no key. */
+export function stopMacFor(signingKey, token) {
+  const key = String(signingKey || "");
+  if (!key) return null;
+  return createHmac("sha256", key).update(`stop-mac|${String(token || "")}`).digest("hex");
+}
+/** The stop link's query for an address ({ t, s }), or null with no key. */
+export function stopLinkParts(signingKey, address) {
+  const t = stopTokenFor(signingKey, address);
+  return t ? { t, s: stopMacFor(signingKey, t) } : null;
+}
+function macOk(signingKey, t, s) {
+  const want = stopMacFor(signingKey, t);
+  if (!want || typeof s !== "string" || !/^[0-9a-f]{64}$/.test(s)) return false;
+  return timingSafeEqual(Buffer.from(want), Buffer.from(s));
+}
+
+/** The keyed row store: { get(t) -> bool (throws when unreadable), put(t) }. */
+export function defaultStopRows(env = process.env) {
+  if (stateDbEnabled(env)) {
+    return {
+      backend: "pg",
+      async get(t) { return (await records.get(STOPS_COLLECTION, t)) != null; },
+      async put(t, at) { return records.put(STOPS_COLLECTION, t, { at }); },
+    };
+  }
+  const dir = String(env.JOB_NOTIFY_STOPS_DIR || "").trim();
+  if (dir) {
+    const path = (t) => join(dir, `${t}.json`);
+    return {
+      backend: "file",
+      async get(t) {
+        try { await readFile(path(t), "utf8"); return true; } catch (e) { if (e?.code === "ENOENT") return false; throw e; }
+      },
+      async put(t, at) {
+        await mkdir(dir, { recursive: true });
+        const tmp = `${path(t)}.${process.pid}.tmp`;
+        await writeFile(tmp, JSON.stringify({ at }));
+        await rename(tmp, path(t));
+        return true;
+      },
+    };
+  }
+  const mem = new Map();
+  return { backend: "memory", async get(t) { return mem.has(t); }, async put(t, at) { mem.set(t, at); return true; } };
+}
 
 export function createJobNotifyStops({
-  doc = createJsonDocument({ name: JOB_NOTIFY_STOPS_DOC, file: process.env.JOB_NOTIFY_STOPS_FILE || null, log: () => {} }),
+  rows = defaultStopRows(),
+  signingKey = signingKeyOf(),
   now = Date.now,
   log = console.warn,
-  maxEntries = STOPS_MAX,
 } = {}) {
   /** True when the token is on the list, or when the list cannot be read. */
   async function isStopped(token) {
     if (!STOP_TOKEN_RE.test(String(token || ""))) return true;
-    let r;
-    try { r = await doc.read(); } catch { return true; }
-    if (!r?.ok) return true;
-    return Object.hasOwn((r.body && r.body.stops) || {}, token);
+    try { return (await rows.get(token)) !== false; } catch { return true; }
   }
-  /** Add a token. Resolves { ok, reason? }: "invalid" for a malformed token, "full" or "unavailable". */
-  async function stop(token) {
+  /** Record a stop from a link. Resolves { ok, reason? }: "invalid" (a
+   *  malformed token or a signature that does not verify: nothing is
+   *  written) or "unavailable" (the row could not be written). */
+  async function stop(token, sig) {
     const t = String(token || "");
-    if (!STOP_TOKEN_RE.test(t)) return { ok: false, reason: "invalid" };
-    let full = false;
-    let r = null;
-    try {
-      r = await doc.update((b) => {
-        full = false;
-        const stops = (b && b.stops) || {};
-        if (Object.hasOwn(stops, t)) return SKIP_UPDATE;
-        if (Object.keys(stops).length >= maxEntries) { full = true; return SKIP_UPDATE; }
-        return { ...(b || {}), stops: { ...stops, [t]: now() } };
-      }, { fallback: EMPTY });
-    } catch { r = null; }
-    if (!r?.ok) { log("[job-notify] a stop could not be recorded (the list could not be written)"); return { ok: false, reason: "unavailable" }; }
-    if (full) { log(`[job-notify] ERROR the job-done email stop list is full (${maxEntries}); a stop was not recorded`); return { ok: false, reason: "full" }; }
+    if (!STOP_TOKEN_RE.test(t) || !macOk(signingKey, t, sig)) return { ok: false, reason: "invalid" };
+    try { await rows.put(t, now()); } catch {
+      log("[job-notify] a stop could not be recorded (the row could not be written)");
+      return { ok: false, reason: "unavailable" };
+    }
     return { ok: true };
   }
-  return { isStopped, stop };
+  return { isStopped, stop, backend: rows.backend };
 }
 
 let instance = null;
