@@ -23,6 +23,7 @@
 // never makes the caller wait. A 402 reads the last quote synchronously.
 
 import { encodeFunctionData, decodeFunctionResult, parseAbi, getAddress } from "viem";
+import { V3_FEE_TIERS, priceFromSqrtPriceX96, findV3Pools } from "./onchain-pool-price.js";
 
 export const CASHCAT = Object.freeze({
   // Read on chain 2026-11-28: name "Cash Cat", symbol "CASHCAT", 18 decimals,
@@ -34,7 +35,10 @@ export const CASHCAT = Object.freeze({
 export const ROBINHOOD_USDG = "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168";
 export const ROBINHOOD_WETH = "0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73";
 export const ROBINHOOD_V3_FACTORY = "0x1F7D7550B1b028f7571e69a784071F0205FD2EFa";
-export const V3_FEES = Object.freeze([100, 500, 3000, 10000]);
+// The pool lookup, the fee tiers and the spot price math are the shared V3
+// reader's (src/onchain-pool-price.js); the TWAP, the depth floor and the
+// two-path agreement below are this quote's own rules.
+export const V3_FEES = V3_FEE_TIERS;
 const DECIMALS = Object.freeze({ [CASHCAT.address.toLowerCase()]: 18, [ROBINHOOD_USDG.toLowerCase()]: 6, [ROBINHOOD_WETH.toLowerCase()]: 18 });
 
 const num = (v, d, { min = 0, max = Infinity } = {}) => {
@@ -61,12 +65,6 @@ export function cashcatQuoteSettings(env = process.env) {
 
 // ---- pure math --------------------------------------------------------------
 
-const Q96 = 2 ** 96;
-/** token1 per token0 in whole units from sqrtPriceX96. Pure. */
-export function priceFromSqrtX96(sqrtPriceX96, decimals0, decimals1) {
-  const s = Number(BigInt(sqrtPriceX96)) / Q96;
-  return s * s * 10 ** (Number(decimals0) - Number(decimals1));
-}
 /** token1 per token0 in whole units at a tick. Pure. */
 export function priceFromTick(tick, decimals0, decimals1) {
   return 1.0001 ** Number(tick) * 10 ** (Number(decimals0) - Number(decimals1));
@@ -181,12 +179,16 @@ const ZERO = /^0x0{40}$/i;
  */
 export function createPoolReader(call) {
   const c = async (to, functionName, args = []) => decodeFunctionResult({ abi: ABI, functionName, data: await call(to, encodeFunctionData({ abi: ABI, functionName, args })) });
+  // The shared reader's JSON-RPC shape over this reader's eth_call (always "latest").
+  const rpc = async (method, params) => {
+    if (method !== "eth_call") throw new Error(`unexpected ${method}`);
+    return call(params[0].to, params[0].data);
+  };
   const decOf = (a) => DECIMALS[String(a).toLowerCase()];
 
   async function deepest(base, counter) {
     let best = null;
-    for (const fee of V3_FEES) {
-      const pool = await c(ROBINHOOD_V3_FACTORY, "getPool", [base, counter, fee]);
+    for (const { fee, pool } of await findV3Pools({ rpc, factory: ROBINHOOD_V3_FACTORY, tokenA: base, tokenB: counter, fees: V3_FEES })) {
       if (!pool || ZERO.test(pool)) continue;
       const bal = await c(counter, "balanceOf", [pool]);
       if (!best || bal > best.counterBalance) best = { pool: getAddress(pool), fee, counterBalance: bal };
@@ -208,7 +210,7 @@ export function createPoolReader(call) {
     const baseIs0 = String(token0).toLowerCase() === String(p.base).toLowerCase();
     const d0 = baseIs0 ? decOf(p.base) : decOf(p.counter);
     const d1 = baseIs0 ? decOf(p.counter) : decOf(p.base);
-    const spot = basePrice(priceFromSqrtX96(s0[0], d0, d1), baseIs0);
+    const spot = priceFromSqrtPriceX96(s0[0], { decimals0: d0, decimals1: d1, baseIsToken0: baseIs0 });
     const twap = basePrice(priceFromTick(twapTick(obs[0], twapSeconds), d0, d1), baseIs0);
     const counterHuman = Number(bal) / 10 ** decOf(p.counter);
     return { spot, twap, liquidity, counterHuman };
