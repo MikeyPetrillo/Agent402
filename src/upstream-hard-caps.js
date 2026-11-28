@@ -71,9 +71,15 @@ export const HARD_CAPS = [
 // src/solana-history-rpc.js). Those reads go to the public lane first; past
 // this budget the keyed lane is not tried for them, and the views serve what
 // they hold with its age.
+//
+// `stock-swap-reader`: the stock token swap reader's getLogs on the keyed lane
+// (src/stock-swap-reader.js). Past this budget, or once the day's ceiling count
+// reaches nine tenths of the ceiling (hardCapNear), the reader stops for the
+// tick and resumes from its stored range later.
 export const HARD_CAP_SHARES = [
   { name: "cover-reads", of: "alchemy", env: "INFLIGHT_COVER_READS_DAILY_MAX", fraction: 0.2 },
   { name: "history-background", of: "alchemy", env: "SOLANA_HISTORY_BACKGROUND_KEYED_DAILY_MAX", fraction: 0.05 },
+  { name: "stock-swap-reader", of: "alchemy", env: "STOCK_SWAP_READER_KEYED_DAILY_MAX", fraction: 0.03 },
 ];
 
 const SYNC_MS = () => Math.max(1_000, Number(process.env.HARDCAP_SYNC_MS) || 5_000);
@@ -108,6 +114,21 @@ export function hardCapShareOf(sh, env = process.env) {
   const own = Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
   if (ceiling === null) return own;
   return own === null ? Math.floor(ceiling * sh.fraction) : Math.min(own, Math.floor(ceiling / 2));
+}
+
+/**
+ * True when `name`'s day has reached `fraction` of its ceiling (nothing is
+ * taken or counted): a background reader that yields before paid calls would
+ * meet the ceiling. False with the ceiling off or unknown.
+ */
+export function hardCapNear(name, fraction, now = Date.now()) {
+  try {
+    const c = byName.get(name);
+    if (!c) return false;
+    const cap = hardCapOf(c);
+    if (cap === null) return false;
+    return seenToday(rowOf(c, now)) >= Math.floor(cap * Math.min(1, Math.max(0, Number(fraction) || 0)));
+  } catch { return false; }
 }
 
 /**

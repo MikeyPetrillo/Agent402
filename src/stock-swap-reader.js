@@ -25,6 +25,14 @@
 // version read at the tick's start), so a restart resumes from the stored
 // range with no double count and no gap.
 //
+// A getLogs range the lane refuses for its size ("Log response size
+// exceeded ... up to a 5,000 block range") is halved and read again, down to
+// MIN_SPLIT_BLOCKS; below that the chunk fails whole. Every getLogs request
+// to the keyed lane passes keyedReadGate: it takes a unit of the reader's own
+// share of the lane's shared daily ceiling (src/upstream-hard-caps.js), and
+// the reader makes no keyed read once that ceiling's day is at
+// CEILING_YIELD_FRACTION, so paid tools keep the rest.
+//
 // Bounds: at most MAX_CALLS_PER_TICK RPC reads a tick and MAX_CALLS_PER_DAY a
 // UTC day (counted in the stored body, so a restart does not reset the day).
 // Every read is one JSON-RPC request; a chunk is POOL_GROUPS getLogs reads
@@ -47,6 +55,7 @@ import { contained } from "./contained-turn.js";
 import { crawlSwitch } from "./crawl-switch.js";
 import { evmRpcLanesFor } from "./evm-rpcs.js";
 import { PUBLICNODE_RPCS } from "./rpc-terms.js";
+import { hardCapNameForHost, hardCapNear, takeHardCapShare } from "./upstream-hard-caps.js";
 import {
   V3_SWAP_TOPIC, decodeSwapLog, barsOfSwaps, foldBars, chainOrder, hoursOfBlocks,
   hourKeyOf, dayKeyOf, hourStartOf, dayStartOf, barView, BAR,
@@ -64,6 +73,12 @@ export const CHUNK_BLOCKS = 9_000;           // the keyed lane's getLogs range c
 export const ADDRESSES_PER_READ = 10;        // the public lane takes at most 10 addresses a filter
 export const SAFE_LAG_BLOCKS = 600;          // about a minute under the head: a lane a little behind it never reads as "no swaps"
 export const PUBLIC_LOG_DEPTH_BLOCKS = 100;  // the public lane serves logs only this close to its head
+export const MIN_SPLIT_BLOCKS = 500;         // a refused range is halved down to this, then the chunk fails
+// The keyed lane's share of the shared daily ceiling (src/upstream-hard-caps.js
+// HARD_CAP_SHARES), and the fraction of the ceiling past which the reader
+// makes no keyed read at all, so paid tools keep the rest of the day.
+export const KEYED_SHARE = "stock-swap-reader";
+export const CEILING_YIELD_FRACTION = 0.9;
 export const MAX_CALLS_PER_TICK = 40;
 export const MAX_CALLS_PER_DAY = 8_000;
 export const BACKFILL_DAYS = 30;
@@ -79,6 +94,13 @@ const DAY_S = 86_400;
 const HOUR_S = 3_600;
 
 class BudgetSpent extends Error {}
+class ReaderStop extends Error {}
+
+// A lane's refusal of a getLogs range or of its response size (the keyed
+// lane on this chain: "Log response size exceeded. You can make eth_getLogs
+// requests with up to a 5,000 block range ..."), answered by splitting.
+const RANGE_REFUSAL_RE = /response size exceeded|up to an? [\d,]+ block range|block range (?:is )?too (?:large|wide)|range too large|query returned more than|exceeds? (?:max )?(?:range|results)|too many blocks|limited to a \d+ range/i;
+export const isRangeRefusal = (e) => RANGE_REFUSAL_RE.test(String(e?.message || e || ""));
 
 const yieldTurn = () => new Promise((r) => setImmediate(r));
 const lc = (s) => String(s || "").toLowerCase();
@@ -151,7 +173,7 @@ const hexBlock = (n) => "0x" + n.toString(16);
  *   lease        (name, opts, fn) -> withLease's answer
  *   leaseOwner   the lease owner (tests run two readers in one process)
  */
-export function createStockSwapReader({ pools, rpc, logsRead, doc, now = () => Date.now(), lease = withLease, leaseOwner, log = () => {} }) {
+export function createStockSwapReader({ pools, rpc, logsRead, doc, now = () => Date.now(), lease = withLease, leaseOwner, log = () => {}, keyedGate = () => null }) {
   const meta = new Map(pools.map((p) => [p.pool, p]));
   const groups = [];
   for (let i = 0; i < pools.length; i += ADDRESSES_PER_READ) groups.push(pools.slice(i, i + ADDRESSES_PER_READ).map((p) => p.pool));
@@ -176,17 +198,33 @@ export function createStockSwapReader({ pools, rpc, logsRead, doc, now = () => D
   /** One chunk [a, b]: every pool's swaps bucketed, or a throw (nothing applied). */
   async function readChunk(budget, head, a, b, lowTs, highTsKnown) {
     const logs = [];
-    for (const group of groups) {
+    // One group's range; a lane that refuses the range or the response size
+    // gets the two halves instead, down to MIN_SPLIT_BLOCKS. Every request
+    // counts against the budget and passes the keyed gate; nothing read here
+    // is applied unless the whole chunk answers.
+    async function readRange(group, from, to) {
       budget.take();
-      const got = await logsRead({ address: group.length === 1 ? group[0] : group, topics: [V3_SWAP_TOPIC], fromBlock: hexBlock(a), toBlock: hexBlock(b) }, { head: head.block });
+      const stop = keyedGate();
+      if (stop) throw new ReaderStop(stop);
+      let got;
+      try {
+        got = await logsRead({ address: group.length === 1 ? group[0] : group, topics: [V3_SWAP_TOPIC], fromBlock: hexBlock(from), toBlock: hexBlock(to) }, { head: head.block });
+      } catch (e) {
+        if (!isRangeRefusal(e) || to - from + 1 <= MIN_SPLIT_BLOCKS) throw e;
+        const mid = from + Math.floor((to - from) / 2);
+        await readRange(group, from, mid);
+        await readRange(group, mid + 1, to);
+        return;
+      }
       if (!Array.isArray(got)) throw new Error("getLogs answered no list");
       const inGroup = new Set(group);
       for (const l of got) {
         const bn = Number.parseInt(l?.blockNumber, 16);
-        if (!inGroup.has(lc(l?.address)) || lc(l?.topics?.[0]) !== V3_SWAP_TOPIC || !(bn >= a && bn <= b)) throw new Error("getLogs answered a log outside the filter");
+        if (!inGroup.has(lc(l?.address)) || lc(l?.topics?.[0]) !== V3_SWAP_TOPIC || !(bn >= from && bn <= to)) throw new Error("getLogs answered a log outside the filter");
         logs.push(l);
       }
     }
+    for (const group of groups) await readRange(group, a, b);
     const highTs = highTsKnown ?? await blockTs(budget, b);
     const swaps = [];
     for (const l of logs) {
@@ -250,7 +288,8 @@ export function createStockSwapReader({ pools, rpc, logsRead, doc, now = () => D
         await yieldTurn();
       }
     } catch (e) {
-      if (!(e instanceof BudgetSpent)) out.stopped = String(e?.message || e).replace(/https?:\/\/\S+/g, "[lane]").slice(0, 160);
+      if (e instanceof ReaderStop) out.stopped = e.message;
+      else if (!(e instanceof BudgetSpent)) out.stopped = String(e?.message || e).replace(/https?:\/\/\S+/g, "[lane]").slice(0, 160);
       else out.stopped ||= "tick read budget spent";
     }
     out.calls = budget.used;
@@ -334,7 +373,7 @@ export function startStockSwapReader({ pools, env = process.env, log = console.l
   const defaults = defaultIo(lanes, history);
   const reader = createStockSwapReader({
     pools: readerPools(pools), rpc: rpc || defaults.rpc, logsRead: logsRead || defaults.logsRead, doc: stockSwapDoc(env),
-    log: (m) => console.warn(m),
+    log: (m) => console.warn(m), keyedGate: keyedReadGate(history),
   });
   lastTickRef = reader.lastTick;
   const run = contained(LEASE_NAME, () => reader.tick().catch((e) => console.warn(`[stock-swap-reader] tick failed: ${String(e?.message || e).replace(/https?:\/\/\S+/g, "[lane]").slice(0, 160)}`)));
@@ -343,6 +382,25 @@ export function startStockSwapReader({ pools, env = process.env, log = console.l
   started = { on: true, reason: sw.reason, stop: () => { clearTimeout(first); clearInterval(timer); } };
   log(`[stock-swap-reader] on (${sw.reason}): every ${TICK_MS / 60_000} min, at most ${MAX_CALLS_PER_TICK} reads a tick and ${MAX_CALLS_PER_DAY} a UTC day`);
   return started.stop;
+}
+
+/**
+ * The gate every getLogs request passes (logs go to the history lanes): null
+ * to go on, or the reason the tick stops. When the first history lane is a
+ * host with a shared daily ceiling, the reader stops once the day's count is
+ * at CEILING_YIELD_FRACTION of it, and takes a unit of its own share
+ * (KEYED_SHARE) for each request; the ceiling itself counts the call when it
+ * is made, like every other call to that host.
+ */
+export function keyedReadGate(history, now = () => Date.now()) {
+  let capName = null;
+  try { capName = history?.[0] ? hardCapNameForHost(new URL(history[0]).host) : null; } catch { capName = null; }
+  return () => {
+    if (!capName) return null;
+    if (hardCapNear(capName, CEILING_YIELD_FRACTION, now())) return "the keyed lane's shared daily ceiling is near: the rest of the day is left to paid calls";
+    if (!takeHardCapShare(KEYED_SHARE, capName, now())) return "the reader's share of the keyed lane's daily ceiling is spent";
+    return null;
+  };
 }
 
 function defaultIo(lanes, history) {
@@ -437,4 +495,4 @@ export function stats24hFromBody(body, pool, { asOfTs, price, nowTs = asOfTs }) 
   return out;
 }
 
-export const __test = { BudgetSpent, makeBudget, validBody, poolsKeyOf, resetServing: () => { cachedBody = null; reading = null; docRef = null; started = null; lastTickRef = null; }, noteBody };
+export const __test = { BudgetSpent, ReaderStop, makeBudget, validBody, poolsKeyOf, resetServing: () => { cachedBody = null; reading = null; docRef = null; started = null; lastTickRef = null; }, noteBody };

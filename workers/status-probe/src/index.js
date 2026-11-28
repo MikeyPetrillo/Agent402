@@ -670,6 +670,19 @@ The server log carries a [tweet-queue] line for every outcome (ids and status co
     body: () => "/api/gateway-status reports revenueLive.status=stale: the live revenue snapshot (/api/revenue asOf) is past its refresh period and grace, or misses a rail that is offered. Read /api/revenue freshness and the server log for the scan; a failed scan retries after a short backoff. Auto-closes when the word reads fresh or due.",
   },
   {
+    // The stock token swap reader (stockTokenHistory on /api/gateway-status,
+    // src/stock-swap-reader.js): stalled (no advance for a long while while
+    // it is on) pages; ok and behind (backfilling, or a little past its lag,
+    // still advancing) clear; off, unknown or absent do neither.
+    title: "Scheduled check needs review: stock-history-reader",
+    verdict: ({ gateway: b }) => {
+      const w = b.stockTokenHistory?.status;
+      if (w === "stalled") return "bad";
+      return w === "ok" || w === "behind" ? "good" : "quiet";
+    },
+    body: () => "/api/gateway-status reports stockTokenHistory.status=stalled: the stock token swap reader has stored no advance for a long while. Read the server log for its [stock-swap-reader] lines (a lane refusal, the keyed lane's daily ceiling, the day's read budget, the lease). It resumes from its stored range. Auto-closes when the word reads ok or behind.",
+  },
+  {
     // A prepaid credits purchase refused by the daily limit or the EU/UK tax
     // ID rule issues no key and is refunded by card; a refund that failed is
     // owed by hand (creditsRefunds on /api/gateway-status), as is a refund a

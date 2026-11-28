@@ -33,12 +33,13 @@ import {
 } from "../src/stock-swap-bars.js";
 import {
   createStockSwapReader, readerPools, MAX_CALLS_PER_TICK, MAX_CALLS_PER_DAY, CHUNK_BLOCKS, BACKFILL_DAYS,
-  SAFE_LAG_BLOCKS, historyFromBody, stats24hFromBody, coverageStartOf, stockSwapReaderStatus, __test as readerTest,
+  SAFE_LAG_BLOCKS, MIN_SPLIT_BLOCKS, isRangeRefusal, keyedReadGate, KEYED_SHARE, CEILING_YIELD_FRACTION, historyFromBody, stats24hFromBody, coverageStartOf, stockSwapReaderStatus, __test as readerTest,
 } from "../src/stock-swap-reader.js";
 import {
   STOCK_TOKENS, STOCK_TOKEN_TOOLS, STOCK_TOKEN_READER_POOLS, stockTokenHistory, stockTokenPrice, HISTORY_BARS_BASIS, HISTORY_MAX_DAYS,
 } from "../src/tools/stock-token-kit.js";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
+import { takeHardCap, hardCapShareStatus, _resetHardCaps } from "../src/upstream-hard-caps.js";
 
 let fail = 0, pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`ASSERT FAIL - ${m}`); } };
@@ -129,7 +130,10 @@ function makeSwaps(maxBlock = HEAD + AHEAD) {
 }
 const ALL = makeSwaps();
 
-function stubChain({ withTs = true, failAt = null } = {}) {
+// The keyed lane's refusal of a wide address-filtered range, as rpcCall
+// relays it (the JSON-RPC error, cut at 120 characters).
+const SIZE_REFUSAL = JSON.stringify({ code: -32602, message: "Log response size exceeded. You can make eth_getLogs requests with up to a 5,000 block range and no limit on the response size." }).slice(0, 120);
+function stubChain({ withTs = true, failAt = null, refuseOver = null, refuseAt = null } = {}) {
   let head = HEAD;
   const calls = { total: 0, logs: 0, headers: 0, setHead: (n) => { head = n; } };
   const logsByBlock = ALL.map((s) => swapLog({ ...s, withTs }));
@@ -144,6 +148,8 @@ function stubChain({ withTs = true, failAt = null } = {}) {
     calls.total++; calls.logs++;
     const from = Number.parseInt(filter.fromBlock, 16), to = Number.parseInt(filter.toBlock, 16);
     if (to - from + 1 > CHUNK_BLOCKS) throw new Error("range over the lane's cap");
+    if (refuseOver != null && to - from + 1 > refuseOver) throw new Error(SIZE_REFUSAL);
+    if (refuseAt != null && from <= refuseAt && refuseAt <= to) throw new Error(SIZE_REFUSAL);
     if (failAt && from <= failAt && failAt <= to) { failAt = null; throw new Error("lane timed out"); }
     const addrs = new Set([].concat(filter.address).map((a) => a.toLowerCase()));
     return logsByBlock.filter((l) => addrs.has(l.address) && Number.parseInt(l.blockNumber, 16) >= from && Number.parseInt(l.blockNumber, 16) <= to);
@@ -231,6 +237,53 @@ async function runToDone({ file, chain, maxTicks = 400, nowMs = NOW_MS, restartE
   const r = await runToDone({ file, chain });
   ok(r.body?.backfillDone && same(r.body.days, globalThis.__fullBody.days) && same(r.body.hours, globalThis.__fullBody.hours), "logs without the lane's blockTimestamp give the same days and hours (classified by header reads)");
   ok(chain.calls.headers > globalThis.__fullCalls.headers, `those header reads are made (${chain.calls.headers} against ${globalThis.__fullCalls.headers} with times on the logs)`);
+}
+
+// ---- a lane that refuses the range size: halves, same bars, never a partial chunk ----
+{
+  ok(isRangeRefusal(new Error(SIZE_REFUSAL)) && isRangeRefusal("Log response size exceeded.") && !isRangeRefusal(new Error("lane timed out")) && !isRangeRefusal(new Error("execution reverted")), "the keyed lane's size refusal (as relayed, cut short) reads as a range refusal; a timeout or a revert does not");
+  const chain = stubChain({ refuseOver: 5_000 });
+  const file = freshDocFile();
+  let maxTick = 0;
+  const r = await runToDone({ file, chain, perTick: (n) => { maxTick = Math.max(maxTick, n); } });
+  ok(r.body?.backfillDone && same(r.body.days, globalThis.__fullBody.days) && same(r.body.hours, globalThis.__fullBody.hours), "a lane that refuses 9,000-block ranges gets halves, and the bars equal the clean walk's");
+  ok(maxTick <= MAX_CALLS_PER_TICK && chain.calls.logs > globalThis.__fullCalls.logs, `the halves count against the tick bound (most ${maxTick} a tick, ${chain.calls.logs} getLogs against ${globalThis.__fullCalls.logs})`);
+  // A lane that refuses everything down to the floor: the chunk fails whole.
+  const hard = stubChain({ refuseAt: HEAD - SAFE_LAG_BLOCKS - 100 }); // the chunk's lower half answers, its upper part never does
+  const hf = freshDocFile();
+  const t = await createStockSwapReader({ pools: POOLS, rpc: hard.rpc, logsRead: hard.logsRead, doc: docAt(hf), now: () => NOW_MS }).tick();
+  const hb = (await docAt(hf).read()).body;
+  ok(/response size exceeded/i.test(t.result.stopped) && hb.lo.block === hb.hi.block + 1 && t.result.backwardChunks === 0, `refused at every size around one block: halved down to ${MIN_SPLIT_BLOCKS} blocks, then the tick stops with the reason and applies nothing (${t.result.stopped?.slice(0, 50)})`);
+  ok(hard.calls.logs > 6 && Object.values(hb.days).every((m) => !Object.keys(m).length), `no bar from the refused chunk's halves that did answer (${hard.calls.logs} getLogs made)`);
+  ok(t.result.calls <= MAX_CALLS_PER_TICK, `every halving request is counted (${t.result.calls} reads)`);
+}
+
+// ---- the keyed gate: a stop before any further getLogs ----------------------------
+{
+  const chain = stubChain();
+  let n = 0;
+  const gated = createStockSwapReader({ pools: POOLS, rpc: chain.rpc, logsRead: chain.logsRead, doc: docAt(freshDocFile()), now: () => NOW_MS, keyedGate: () => (++n > 3 ? "ceiling near" : null) });
+  const t = await gated.tick();
+  ok(t.result.stopped === "ceiling near" && chain.calls.logs === 3, `the gate's stop ends the tick before the next getLogs (${chain.calls.logs} made)`);
+  // The real gate over the shared ceiling and the reader's share.
+  const saved = { cap: process.env.HARDCAP_ALCHEMY_CALLS, share: process.env.STOCK_SWAP_READER_KEYED_DAILY_MAX };
+  process.env.HARDCAP_ALCHEMY_CALLS = "100";
+  process.env.STOCK_SWAP_READER_KEYED_DAILY_MAX = "5";
+  _resetHardCaps();
+  const keyed = ["https://robinhood-mainnet.g.alchemy.com/v2/k"];
+  const g = keyedReadGate(keyed);
+  ok(keyedReadGate(["https://robinhood-rpc.publicnode.com"])() === null, "a lane with no shared ceiling is not gated");
+  ok(g() === null && hardCapShareStatus()[KEYED_SHARE].usedToday === 1, "a keyed read takes a unit of the reader's own share");
+  for (let i = 0; i < 4; i++) g();
+  ok(/share .* is spent/.test(g() || ""), "past its share the reader makes no keyed read");
+  _resetHardCaps();
+  process.env.STOCK_SWAP_READER_KEYED_DAILY_MAX = "50";
+  for (let i = 0; i < Math.floor(100 * CEILING_YIELD_FRACTION) - 1; i++) takeHardCap("alchemy");
+  ok(g() === null, "under nine tenths of the ceiling the reader reads");
+  takeHardCap("alchemy");
+  ok(/ceiling is near/.test(g() || ""), "at nine tenths of the shared ceiling (paid calls included) the reader yields");
+  for (const [k, v] of [["HARDCAP_ALCHEMY_CALLS", saved.cap], ["STOCK_SWAP_READER_KEYED_DAILY_MAX", saved.share]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  _resetHardCaps();
 }
 
 // ---- a failed read mid-walk: the chunk is not applied, the next tick resumes ----

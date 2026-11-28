@@ -65,6 +65,11 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   the stored body), and keeps daily and hourly bars per pool in the document `stock-token-swap-bars`
   (`STOCK_TOKEN_BARS_FILE` without a database); a chunk folds in only once all its reads answered and
   the save is conditional on the version read, so a restart neither double counts nor skips.
+  A range the lane refuses for its size is halved down to `MIN_SPLIT_BLOCKS`, every request counted.
+  Each getLogs to the keyed lane takes a unit of the share `stock-swap-reader` (`HARD_CAP_SHARES`,
+  `STOCK_SWAP_READER_KEYED_DAILY_MAX`), and the reader stops for the tick once the shared ceiling's day
+  is at nine tenths (`hardCapNear`). The status Worker and the heartbeat page on `stalled` only, under
+  `Scheduled check needs review: stock-history-reader`.
   `STOCK_TOKEN_HISTORY_READER` follows the crawl switch rules and the reader needs a lane serving
   historical logs (the keyed lane or `EVM_RPC_4663`). `stockTokenHistory` on `/api/gateway-status`:
   off, ok, behind, stalled (`scripts/test-stock-token-history.js`, `scripts/test-stock-swap-reader-pg.js`).
