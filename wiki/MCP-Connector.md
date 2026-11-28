@@ -47,6 +47,10 @@ The connector is also read every 6 hours by an independent client (the reference
 
 Without an MPP or x402 client, flagship tools that need egress or durable state (`pdf.markdown`, `weather.current`, `browser.render`, memory, …) return paid-path setup instead: run the npm server with `AGENT_KEY` or a prepaid credits key, or call over HTTP with any x402 client. Pure-CPU long-tail tools via `catalog.call` still run free and rate-limited.
 
+**Photos and other inline images.** A tool call can carry an image inline: a `data:` URL or base64 in the tool's `image` argument (or a `data:` URL where it takes `url`), up to the tool's own size cap, in a message of up to 13 MB. Nothing is fetched for it, and its size, format and pixel header are checked before it is decoded (see [[API Reference|API-Reference]], Inline images). This works when the host hands the image's bytes to the tool call. A model that only sees a picture cannot type its bytes out.
+
+**Job-done notices on tasks.** A call that runs as an MCP task can name `_meta["org.agent402/notify-url"]` (an https URL for one signed `POST`) or one email address (`notifyEmail` among the tool's arguments, or `_meta["org.agent402/notify-email"]`) to be told when the task ends. The `CreateTaskResult` carries `_meta["org.agent402/notify"]` with the webhook's signing secret, and whether an email will be sent, never the address. A refused URL or address ends the call before anything runs. The rules are those of the HTTP jobs (see [[API Reference|API-Reference]], Job-done notices).
+
 ## 2. `agent402-mcp` (npm) - the full catalog, payment underneath
 
 ```json
