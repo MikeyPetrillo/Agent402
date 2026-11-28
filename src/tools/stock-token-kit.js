@@ -169,7 +169,7 @@ export async function stockTokenPrice(input, { rpc = chainRpc(), bars = readStoc
     shareEquivalentPrice,
     shareEquivalentBasis: shareEquivalentPrice == null
       ? "not derived: the token contract answered no uiMultiplier"
-      : "derived: price divided by uiMultiplier, the token contract's shares-per-token value",
+      : "derived: price divided by uiMultiplier, the token contract's shares-per-token value; not a quote for the share",
     oraclePaused: flags.oraclePaused,
     liquidityUsd: best.liquidityUsd,
     liquidityBasis: `the pool's ${q.symbol} balance plus its token balance valued at the pool price, in ${q.symbol}; it includes positions outside the current price, so it is not the depth available at this price`,
@@ -291,7 +291,7 @@ export const STOCK_TOKEN_TOOLS = [
           priceUnit: "USDG per NVDA token",
           uiMultiplier: 1.0007751591646306,
           shareEquivalentPrice: 148.1805358,
-          shareEquivalentBasis: "derived: price divided by uiMultiplier, the token contract's shares-per-token value",
+          shareEquivalentBasis: "derived: price divided by uiMultiplier, the token contract's shares-per-token value; not a quote for the share",
           oraclePaused: false,
           liquidityUsd: 1841818.77,
           liquidityBasis: "the pool's USDG balance plus its token balance valued at the pool price, in USDG; it includes positions outside the current price, so it is not the depth available at this price",

@@ -382,6 +382,7 @@ t node scripts/test-mcp-x402-routes.js
 t node scripts/test-first-call-allowance-returned.js
 # The seller boards rebuild at fixed slots, one at a time, never beside a crawl or under a high heap; a boot rebuilds only a missed slot (offline, simulated clock)
 t node scripts/test-board-refresh-slots.js
+# A board rebuild past its bound stops at its next checkpoint, keeps its cursors and its published board, and the next run resumes (offline, in-memory chains)
 t node scripts/test-board-run-abort.js
 t node scripts/test-attest-kit.js
 # One mirror pull in flight; a fresh lookup during a running pull waits and pulls again (offline)
