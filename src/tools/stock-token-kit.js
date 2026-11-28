@@ -23,7 +23,7 @@
 
 import { underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 import { publicJsonRpc } from "./chain-kit.js";
-import { evmRpcLanesFor } from "../evm-rpcs.js";
+import { keyedOnlyRpcLanesFor } from "../evm-rpcs.js";
 import { readHeadBlock, readBestV3PoolPrice } from "../onchain-pool-price.js";
 import { readStockSwapBody, historyFromBody, stats24hFromBody, stockSwapReaderState, startStockSwapReader } from "../stock-swap-reader.js";
 import { partialFields, clampFields } from "../partial-answer.js";
@@ -102,10 +102,12 @@ function pickSymbol(raw) {
   return t;
 }
 
-/** The chain's RPC as `rpc(method, params)`: the permitted lanes, public first. */
-function chainRpc(env = process.env) {
+/** The chain's RPC as `rpc(method, params)`: the keyed lane when one is set,
+ *  never the public lane then; the public lane only with no key
+ *  (src/rpc-terms.js STOCK_TOKEN_RPC_BASIS). */
+export function chainRpc(env = process.env, { jsonRpc = publicJsonRpc } = {}) {
   const network = { name: "robinhood", subdomain: "robinhood-mainnet" };
-  return (method, params) => publicJsonRpc(network, method, params, { urls: evmRpcLanesFor(STOCK_TOKEN_CHAIN, env) });
+  return (method, params) => jsonRpc(network, method, params, { urls: keyedOnlyRpcLanesFor(STOCK_TOKEN_CHAIN, env) });
 }
 
 const word = (hex) => {

@@ -306,7 +306,13 @@ async function runToDone({ file, chain, maxTicks = 400, nowMs = NOW_MS, restartE
   const r = await reader.tick();
   ok(chain.calls.total <= 5, `with ${MAX_CALLS_PER_DAY - 5} reads already spent today the tick makes at most 5 (${chain.calls.total})`);
   const again = await createStockSwapReader({ pools: POOLS, rpc: chain.rpc, logsRead: chain.logsRead, doc: docAt(file), now: () => NOW_MS }).tick();
-  ok(again.result?.stopped === "daily read budget spent" && chain.calls.total <= 5, "a restarted reader reads the spent day back and makes no read");
+  ok(chain.calls.total <= 5 && (await docAt(file).read()).body.budget.calls <= MAX_CALLS_PER_DAY, `a restarted reader reads the day's count back: both ticks together stay inside the day (${chain.calls.total})`);
+  const spentFile = freshDocFile();
+  await docAt(spentFile).save({ budget: { day: dayKeyOf(NOW_TS), calls: MAX_CALLS_PER_DAY } });
+  const before = chain.calls.total;
+  const spent = await createStockSwapReader({ pools: POOLS, rpc: chain.rpc, logsRead: chain.logsRead, doc: docAt(spentFile), now: () => NOW_MS }).tick();
+  ok(spent.result?.stopped === "daily read budget spent" && chain.calls.total === before, "a reader whose stored day is spent makes no read");
+  void again;
   const tomorrow = await createStockSwapReader({ pools: POOLS, rpc: chain.rpc, logsRead: chain.logsRead, doc: docAt(file), now: () => NOW_MS + 86_400_000 }).tick();
   ok(chain.calls.total > 5 && tomorrow.result?.calls <= MAX_CALLS_PER_TICK, "the next UTC day reads again");
   void r;
@@ -407,6 +413,99 @@ const kitPools = [{ pool: POOLS[0].pool, fee: 500 }, { pool: POOLS[1].pool, fee:
 {
   ok(stockSwapReaderStatus().status === "off", "not started: the word reads off");
   ok(!Object.values(stockSwapReaderStatus()).some((v) => typeof v === "number"), "the public word carries no number");
+}
+
+// ---- a deploy at 00:05 UTC on a fresh store: the backfill never starves the forward walk ----
+// A chain at the real block rate (about 0.11 s) with three address groups:
+// the 30-day backfill needs more reads than a day allows, so a reader that
+// let it spend the whole day would stop its forward walk and read stalled.
+{
+  const { forwardReserveOf, bodyStatus, TICK_MS: TICK } = await import("../src/stock-swap-reader.js");
+  const BT = 0.11;
+  const dayStart = Date.parse("2026-11-28T00:00:00Z");
+  const many = Array.from({ length: 25 }, (_, i) => ({ pool: "0x" + (i + 1).toString(16).padStart(40, "c"), baseIsToken0: false, baseDecimals: 18, quoteDecimals: 6 }));
+  let t = dayStart + 5 * 60_000;
+  const headAt = (ms) => Math.floor(ms / 1000 / BT);
+  const tsOfB = (n) => Math.floor(n * BT);
+  let reads = 0;
+  const rpc = async (method, params) => { reads++; const n = params[0] === "latest" ? headAt(t) : Number.parseInt(params[0], 16); return { number: "0x" + n.toString(16), timestamp: "0x" + tsOfB(n).toString(16) }; };
+  const logsRead = async () => { reads++; return []; };
+  const file = freshDocFile();
+  const reader = createStockSwapReader({ pools: many, rpc, logsRead, doc: docAt(file), now: () => t });
+  const words = [];
+  let held = 0, lastBody = null;
+  for (; t < dayStart + 86_400_000; t += TICK) {
+    const r = await reader.tick();
+    if (r.result?.backfillHeld) held++;
+    lastBody = (await docAt(file).read()).body;
+    words.push(bodyStatus(lastBody, t + TICK - 1));
+  }
+  const reserve = forwardReserveOf(3 + 2);
+  ok(reserve === Math.ceil(86_400_000 / TICK) * 5, `the forward reserve is a whole day of forward ticks (${reserve})`);
+  ok(held > 0 && !lastBody.backfillDone, `the 30-day backfill needs more than a day's reads and waits for the next day (held on ${held} ticks)`);
+  ok(!words.includes("stalled"), `a deploy at 00:05 UTC never reads stalled through the day (${[...new Set(words)].join(",")})`);
+  ok(Math.floor(t / 1000) - lastBody.hi.ts < 20 * 60 && lastBody.budget.calls <= MAX_CALLS_PER_DAY, `the forward walk keeps up until midnight inside the day's reads (${lastBody.budget.calls})`);
+}
+
+// ---- a reader holding on purpose reads behind, never stalled ----------------------
+{
+  const { bodyStatus, readerHolding, STALLED_AFTER_MS: STALL } = await import("../src/stock-swap-reader.js");
+  const chain = stubChain();
+  const file = freshDocFile();
+  let t = NOW_MS;
+  const first = createStockSwapReader({ pools: POOLS, rpc: chain.rpc, logsRead: chain.logsRead, doc: docAt(file), now: () => t });
+  await first.tick();
+  const yielding = createStockSwapReader({ pools: POOLS, rpc: chain.rpc, logsRead: chain.logsRead, doc: docAt(file), now: () => t, keyedGate: () => "the keyed lane's shared daily ceiling is near: the rest of the day is left to paid calls" });
+  for (let i = 0; i < 12; i++) { t += 5 * 60_000; chain.calls.setHead(HEAD + Math.floor((t - NOW_MS) / 1000 / SPB)); await yielding.tick(); }
+  const b = (await docAt(file).read()).body;
+  ok(t - b.advancedAt > STALL && readerHolding(b, t) && bodyStatus(b, t) === "behind", "an hour yielding at the keyed ceiling reads behind, not stalled");
+  const quiet = { ...b, heldAt: undefined };
+  ok(bodyStatus(quiet, t) === "stalled", "control: the same stale body with no hold reads stalled");
+  const spent = { ...quiet, budget: { day: dayKeyOf(Math.floor(t / 1000)), calls: MAX_CALLS_PER_DAY } };
+  ok(bodyStatus(spent, t) === "behind", "a day whose reads are spent reads behind");
+}
+
+// ---- the gate is per lane: a fallback to the keyed lane is gated too ---------------
+{
+  const { defaultIo } = await import("../src/stock-swap-reader.js");
+  const saved = { cap: process.env.HARDCAP_ALCHEMY_CALLS, share: process.env.STOCK_SWAP_READER_KEYED_DAILY_MAX };
+  process.env.HARDCAP_ALCHEMY_CALLS = "100";
+  process.env.STOCK_SWAP_READER_KEYED_DAILY_MAX = "2";
+  _resetHardCaps();
+  const op = "https://rpc.operator.example/robinhood", keyed = "https://robinhood-mainnet.g.alchemy.com/v2/k";
+  const tried = [];
+  const load = async () => ({ evmLogsRead: async (_f, o) => { tried.push({ url: o.rpcs[0], lanes: o.lanes }); if (o.rpcs[0] === op) throw new Error("operator lane down"); return []; }, rpcCall: async () => ({}) });
+  const io = defaultIo([op, keyed], [op, keyed], keyedReadGate([op, keyed]), { load });
+  await io.logsRead({}, { head: 1 });
+  await io.logsRead({}, { head: 1 });
+  ok(tried.filter((x) => x.url === keyed).length === 2 && hardCapShareStatus()[KEYED_SHARE].usedToday === 2, "the operator lane first; each fallback to the keyed lane takes a unit of the reader's share");
+  let err = null; try { await io.logsRead({}, { head: 1 }); } catch (e) { err = e; }
+  ok(tried.filter((x) => x.url === keyed).length === 2 && err, `past its share the keyed fallback is not read (${String(err?.message).slice(0, 60)})`);
+  ok(tried.every((x) => Array.isArray(x.lanes) && x.lanes.length === 0), "with no public lane permitted the logs reader is never handed it");
+  for (const [k, v] of [["HARDCAP_ALCHEMY_CALLS", saved.cap], ["STOCK_SWAP_READER_KEYED_DAILY_MAX", saved.share]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  _resetHardCaps();
+}
+
+// ---- with a key, the stock tools never read the public lane ------------------------
+{
+  const { keyedOnlyRpcLanesFor } = await import("../src/evm-rpcs.js");
+  const { chainRpc } = await import("../src/tools/stock-token-kit.js");
+  const { STOCK_TOKEN_RPC_BASIS } = await import("../src/rpc-terms.js");
+  const { hardCapNameForHost } = await import("../src/upstream-hard-caps.js");
+  const keyedEnv = { ALCHEMY_API_KEY: "test-key" };
+  const lanesK = keyedOnlyRpcLanesFor("eip155:4663", keyedEnv);
+  ok(lanesK.length === 1 && /robinhood-mainnet\.g\.alchemy\.com/.test(lanesK[0]) && !lanesK.some((u) => /publicnode/.test(u)), "with ALCHEMY_API_KEY the lanes are the keyed lane only");
+  ok(keyedOnlyRpcLanesFor("eip155:4663", {}).some((u) => /publicnode/.test(u)), "with no key the public lane serves (CI, self-hosters)");
+  ok(!keyedOnlyRpcLanesFor("eip155:4663", { ...keyedEnv, EVM_RPC_4663: "https://robinhood-rpc.publicnode.com" }).some((u) => /publicnode/.test(u)), "an override naming the public host is not read while a key is set");
+  const hosts = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { hosts.push(new URL(String(url)).host); const body = JSON.parse(init.body); return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: "0x" + "0".repeat(64) }), { status: 200, headers: { "content-type": "application/json" } }); };
+  try { await chainRpc(keyedEnv)("eth_blockNumber", []); await chainRpc(keyedEnv)("eth_call", [{ to: "0x" + "1".repeat(40), data: "0x" }, "latest"]); } catch { /* the hosts are what this reads */ } finally { globalThis.fetch = realFetch; }
+  ok(hosts.length > 0 && hosts.every((h) => h === "robinhood-mainnet.g.alchemy.com"), `stock-token-price's reads go to the keyed host only (${[...new Set(hosts)].join(",")})`);
+  ok(hardCapNameForHost("robinhood-mainnet.g.alchemy.com") === "alchemy", "the keyed host's reads count against the alchemy daily ceiling");
+  ok(/section 1\.5/.test(STOCK_TOKEN_RPC_BASIS.keyed.clause) && /standalone product/.test(STOCK_TOKEN_RPC_BASIS.public.clause), "rpc-terms records the clause each lane rests on for these tools");
+  const src = readFileSync(new URL("../src/stock-swap-reader.js", import.meta.url), "utf8");
+  ok(/const lanes = keyedOnlyRpcLanesFor\(STOCK_SWAP_CHAIN, env\)/.test(src), "the swap reader takes its lanes from the keyed-only rule");
 }
 
 // ---- merge order is chain order ----------------------------------------------------
