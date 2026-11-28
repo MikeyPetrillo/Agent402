@@ -11,6 +11,7 @@ import { scheduleBazaarRouteCheck, withBazaarHidden } from "./bazaar-route-check
 import { HTTPFacilitatorClient, x402ResourceServer, FacilitatorResponseError } from "@x402/core/server";
 import { settledFirstOf } from "./settle-first.js";
 import { installAcceptOutputSchema, withOutputSchemaOnFirstAccept, outputSchemaFromExtensions, acceptOutputSchemaEnabled } from "./accept-output-schema.js";
+import { isCashcatRequirement, cashcatOptionFor, installCashcatOptionFilter, cashcatBootGate, setCashcatAccept, cashcatAcceptRequested, cashcatAcceptOn, isCashcatOption, CASHCAT_ACCEPT_JSON_BYTES } from "./cashcat-accept.js";
 import { avmSubcentGateEnabled, installAvmSubcentGate, noteAvmSettleRefusal, startAvmSponsorshipRefresher, REFRESH_MS as AVM_SPONSORSHIP_REFRESH_MS } from "./avm-sponsorship.js";
 import { isBillingRefusalReceipt, pendingSettleRefusal, withPendingSettleRefusal, unconfirmedSettleRefusal, unconfirmedSettleReceipt, railTxOf } from "./payment-reject.js";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
@@ -158,6 +159,44 @@ const AVM_NETWORKS = {
 // Exported for scripts/test-rails.js: the copy layer (src/rails.js) must
 // advertise every mainnet rail this file can settle — the test cross-checks.
 export const NETWORKS = { ...EVM_NETWORKS, ...SVM_NETWORKS, ...STELLAR_NETWORKS, ...AVM_NETWORKS };
+
+/**
+ * ROBINHOOD_CASHCAT_ACCEPT=on (src/cashcat-accept.js): the boot gate reads the
+ * Permit2 contract, the x402 Permit2 proxy and the token on chain; on, the
+ * quote starts, CASHCAT payments are routed to our own relayer only and the
+ * accept joins eligible routes. A refusal is logged with its reason and
+ * changes nothing else.
+ */
+async function enableCashcatAccept({ primary, relayer, treasury, rpcUrl, env = process.env } = {}) {
+  try {
+    const { jsonRpcCaller, createPoolReader, createCashcatQuoter } = await import("./cashcat-quote.js");
+    const call = rpcUrl ? jsonRpcCaller(rpcUrl) : null;
+    const codeOf = rpcUrl ? async (address) => {
+      const r = await fetch(rpcUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getCode", params: [address, "latest"] }), signal: AbortSignal.timeout(5000) });
+      const j = await r.json();
+      if (j?.error) throw new Error(String(j.error.message || "rpc error").slice(0, 80));
+      return j?.result;
+    } : null;
+    const gate = await cashcatBootGate({ env, robinhoodOffered: true, relayerReady: !!relayer, codeOf, call });
+    if (!gate.on) return false;
+    const { withCashcatRouting } = await import("./robinhood-cashcat-routing.js");
+    withCashcatRouting(primary, relayer);
+    cashcatGuard = (await import("./robinhood-cashcat-routing.js")).guardCashcatFallbacks;
+    setCashcatAccept({ quoter: createCashcatQuoter({ reader: createPoolReader(call) }), treasury });
+    console.log("Robinhood Chain: CASHCAT accepted beside USDG (Permit2, settled by our own relayer; priced from the chain's own pools; left out of any 402 with no current quote)");
+    return true;
+  } catch (e) {
+    console.warn(`WARNING: ROBINHOOD_CASHCAT_ACCEPT=on refused: ${String(e?.message || e).slice(0, 120)}; the CASHCAT accept stays off`);
+    return false;
+  }
+}
+/** The Robinhood fallback list, with CASHCAT payments kept to our relayer
+ *  while the accept is on. */
+let cashcatGuard = null;
+function cashcatGuardedFallbacks(list) {
+  // Set only once the accept is on (enableCashcatAccept).
+  return cashcatGuard ? cashcatGuard(list) : list;
+}
 
 /** An ordered facilitator URL list from a comma-separated variable: trimmed,
  *  http(s) only, duplicates dropped (the first occurrence keeps its place). */
@@ -904,7 +943,22 @@ export function acceptsForItem(item, rails) {
     ...(algorandWallet ? avmCaip2.map((caip2) => ({ scheme: "exact", payTo: payToFor(caip2), price: priceOf(caip2), network: caip2, extra: { tag: "x402-global-challenge" } })) : []),
     ...batched,
     ...channel,
+    // CASHCAT on Robinhood Chain (src/cashcat-accept.js, off unless its boot
+    // gate turned it on): LAST of all, so every stock client and the refund
+    // run's first-accept read keep the USDG accept. Priced from that accept's
+    // own price on 4663; flat routes to the treasury only.
+    ...cashcatAcceptsFor(item, evmCaip2, allowed, payToFor, priceOf, rails),
   ];
+}
+
+/** The CASHCAT accept for a route, as a list (empty while it is off or the
+ *  route is not eligible: cashcatOptionFor reads the switch). */
+function cashcatAcceptsFor(item, evmCaip2, allowed, payToFor, priceOf, rails) {
+  if (rails.cashcatWithheld || !evmCaip2.includes("eip155:4663") || (allowed && !allowed.has("eip155:4663"))) return [];
+  const payTo = payToFor("eip155:4663");
+  if (!rails.walletAddress || String(payTo).toLowerCase() !== String(rails.walletAddress).toLowerCase()) return [];
+  const opt = cashcatOptionFor(item, { payTo, basePrice: priceOf("eip155:4663", { exactEvm: true }), lastingEffect: defHasLastingEffect(item) });
+  return opt ? [opt] : [];
 }
 
 /**
@@ -1839,6 +1893,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // can't pay anything). Degrading robinhood to "not offered" keeps the rest
   // of the gateway serving; it returns the moment ROBINHOOD_FACILITATOR_URL is set.
   const robinhoodEnabled = evmCaip2.includes(ROBINHOOD_CAIP2) && !!ROBINHOOD_FACILITATOR_URL;
+  if (cashcatAcceptRequested() && !robinhoodEnabled) console.warn("WARNING: ROBINHOOD_CASHCAT_ACCEPT=on refused: Robinhood Chain is not offered; the CASHCAT accept stays off");
   if (evmCaip2.includes(ROBINHOOD_CAIP2) && !ROBINHOOD_FACILITATOR_URL) {
     console.warn(
       "WARNING: PAYMENT_NETWORKS enables `robinhood` but ROBINHOOD_FACILITATOR_URL is unset - " +
@@ -1871,7 +1926,10 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
         const { evmRpcFor } = await import("./evm-rpcs.js");
         // One client everywhere (the gas order, the fallback list, the outage
         // path): a payment it refused with nothing sent is never re-asked.
-        const client = withOwnRefusalMemo(createOwnRelayerClient({ key: robinhoodRelayerKeySafe(), network: ROBINHOOD_CAIP2, asset: USDG.asset, payTo: walletAddress, rpcUrl: evmRpcFor(ROBINHOOD_CAIP2) }));
+        // CASHCAT (src/cashcat-accept.js): the relayer takes its Permit2 path
+        // only when the switch asks for it; the boot gate below decides.
+        const { CASHCAT } = await import("./cashcat-quote.js");
+        const client = withOwnRefusalMemo(createOwnRelayerClient({ key: robinhoodRelayerKeySafe(), network: ROBINHOOD_CAIP2, asset: USDG.asset, payTo: walletAddress, rpcUrl: evmRpcFor(ROBINHOOD_CAIP2), permit2Tokens: cashcatAcceptRequested() ? [CASHCAT.address] : [] }));
         ownRelayer = { name: client.name, client, url: null, revertRetry: true, confirmed: true, own: true };
         const { createRobinhoodOutage } = await import("./robinhood-outage.js");
         robinhoodOutage = createRobinhoodOutage({ network: ROBINHOOD_CAIP2, token: USDG.asset, treasury: walletAddress, rpcUrl: evmRpcFor(ROBINHOOD_CAIP2), relayer: client });
@@ -1884,10 +1942,12 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
         await Promise.race([robinhoodOrder.synced(), new Promise((r) => setTimeout(r, 3000).unref?.())]);
         withRobinhoodGasOrder(robinhoodPrimary, { order: robinhoodOrder, relayer: client });
         startRobinhoodOrderRefresh(robinhoodOrder);
+        if (cashcatAcceptRequested()) await enableCashcatAccept({ primary: robinhoodPrimary, relayer: client, treasury: walletAddress, rpcUrl: evmRpcFor(ROBINHOOD_CAIP2) });
       } catch (e) {
         console.warn(`WARNING: own Robinhood relayer not enabled (${String(e?.message || e).slice(0, 120)})`);
       }
     }
+    if (cashcatAcceptRequested() && !cashcatAcceptOn() && !ownRelayer) console.warn("WARNING: ROBINHOOD_CASHCAT_ACCEPT=on refused: our own Robinhood relayer is not on (ROBINHOOD_RELAYER_KEY), and it is the only CASHCAT settler; the CASHCAT accept stays off (USDG is unchanged)");
     // Gas runway of every listed facilitator's settlement signer, so an empty
     // gas wallet reads on facilitatorFunds before settlements start failing.
     if (process.env.X402_SYNC_ON_START !== "false" && !/^off$/i.test(String(process.env.FACILITATOR_GAS_CHECK || "").trim())) {
@@ -2693,6 +2753,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // declares it, this patch carries it onto the requirement the core builds -
   // the one object that is both the 402 and what verify matches against.
   installAcceptOutputSchema(x402ResourceServer);
+  // The CASHCAT accept leaves a 402 that has no current quote for it
+  // (src/cashcat-accept.js); with the accept off no option carries it.
+  installCashcatOptionFilter(x402ResourceServer);
   // While the Algorand facilitator's sponsored sub-cent allowance for our
   // payTo is spent, a sub-cent route stops offering Algorand (it would be
   // served and then refused at settle) - src/avm-sponsorship.js. Installed
@@ -2849,7 +2912,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     // our own relayer when INK_RELAYER_KEY is set; no default-chain
     // facilitator settles Ink.
     ...(inkEnabled ? { [INK_CAIP2]: () => [...inkFallbacks.filter((f) => f.confirmed), ...(inkOwnRelayer ? [inkOwnRelayer] : [])] } : {}),
-    ...(robinhoodFallbacks.length || ownRelayer ? { [ROBINHOOD_CAIP2]: () => [...robinhoodFallbacks.filter((f) => f.confirmed), ...(ownRelayer ? [ownRelayer] : []), ...fallbackCandidatesFor(ROBINHOOD_CAIP2, payAiClient, solvadorClient)] } : {}),
+    ...(robinhoodFallbacks.length || ownRelayer ? { [ROBINHOOD_CAIP2]: () => cashcatGuardedFallbacks([...robinhoodFallbacks.filter((f) => f.confirmed), ...(ownRelayer ? [ownRelayer] : []), ...fallbackCandidatesFor(ROBINHOOD_CAIP2, payAiClient, solvadorClient)]) } : {}),
     // Base and Polygon: the chain they always had, then the issuer's
     // facilitator last, once its /supported listed the network.
     ...(circleEvm ? lastResortFallbackOverrides({ networks: circleEvmWanted, payAiClient, solvadorClient, last: { name: CIRCLE_EVM_LABEL, client: circleEvm }, confirmed: circleEvmConfirmed }) : {}),
@@ -3004,9 +3067,12 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // Routes whose 402 leaves no room for the channel accept beside their
   // listing (batch-settlement): offered everything else, never the channel.
   const batchWithheld = new WeakSet();
+  // Routes whose 402 leaves no room for the CASHCAT accept beside their listing.
+  const cashcatWithheld = new WeakSet();
   const acceptsFor = (item) => {
     let rails = railsNow();
     if (batchWithheld.has(item)) { const { batchCaip2: _withheld, ...rest } = rails; rails = rest; }
+    if (cashcatWithheld.has(item)) rails = { ...rails, cashcatWithheld: true };
     if (!uptoWithheld.has(item)) return acceptsForItem(item, rails);
     const kept = uptoNetworkKept(rails.uptoCaip2);
     return acceptsForItem(item, { ...rails, uptoCaip2: kept ? [kept] : [] });
@@ -3130,6 +3196,12 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       if (channelNets > 0) {
         const spent = fitted.bytes + (uptoWithheld.has(item) ? 0 : uptoBytes);
         if (spent + channelNets * BATCH_ACCEPT_JSON_BYTES > CHALLENGE_VARIABLE_MAX_BYTES) batchWithheld.add(item);
+      }
+      // The CASHCAT accept (src/cashcat-accept.js) the same way: it fits
+      // beside the listing as fitted, or this route does not offer it.
+      if (acceptsFor(item).some(isCashcatOption)) {
+        const spent = fitted.bytes + (uptoWithheld.has(item) ? 0 : uptoBytes) + (channelNets > 0 && !batchWithheld.has(item) ? channelNets * BATCH_ACCEPT_JSON_BYTES : 0);
+        if (spent + CASHCAT_ACCEPT_JSON_BYTES > CHALLENGE_VARIABLE_MAX_BYTES) cashcatWithheld.add(item);
       }
       if (fitted.slim) Object.assign(ext, declareFor(fitted.slim));
       if (ext.bazaar) LISTED_BAZAAR.set(route, ext.bazaar);
@@ -4187,7 +4259,9 @@ export function railStatus() {
     const then = outcome === "pending"
       ? "; it is read again in the background and the rail rejoins the offer when the facilitator lists it"
       : word === "probe-timeout" || word === "read-failed" ? "; it rejoins the offer at the next restart where the facilitator lists it" : "";
-    return { network: n, caip2, offered, reason: offered ? null : `${RAIL_REASON_TEXT[word]}${then}`, reasonWord: word };
+    // CASHCAT beside USDG on Robinhood Chain, only while its accept is on
+    // (src/cashcat-accept.js).
+    return { network: n, caip2, offered, reason: offered ? null : `${RAIL_REASON_TEXT[word]}${then}`, reasonWord: word, ...(caip2 === ROBINHOOD_CAIP2 && offered && cashcatAcceptOn() ? { alsoAccepts: ["CASHCAT"] } : {}) };
   });
 }
 /** The Circle Gateway batched option on /api/rails: null while it is off;
@@ -4258,9 +4332,9 @@ export async function verifyFailurePayerKey(ctx, { idSecret: secret } = {}) {
 async function recordVerifyFailure(ctx, reason, { detail = "" } = {}) {
   let bucket = "unknown";
   try {
-    const { noteVerifyFailure, assetDecimalsFor } = await import("./verify-hint.js");
+    const { noteVerifyFailure, assetDecimalsFor, isNonDollarAsset } = await import("./verify-hint.js");
     const amount = Number(ctx?.requirements?.amount);
-    const priceUsd = Number.isFinite(amount) ? amount / 10 ** assetDecimalsFor(ctx?.requirements?.network) : null;
+    const priceUsd = Number.isFinite(amount) && !isNonDollarAsset(ctx?.requirements?.network, ctx?.requirements?.asset) ? amount / 10 ** assetDecimalsFor(ctx?.requirements?.network) : null;
     const noted = await noteVerifyFailure({ paymentPayload: ctx?.paymentPayload, network: ctx?.requirements?.network, reason, priceUsd, detail, feePayer: ctx?.requirements?.extra?.feePayer, requirements: ctx?.requirements });
     if (noted) bucket = noted.bucket;
     // A Solana facilitator that refused at verify (before anything was
@@ -4694,6 +4768,20 @@ export function registerFacilitatorFailureHooks(server, payAiClient, solvadorCli
       `[payments] facilitator SETTLE failed${ctx?.error?.__a402Facilitator ? "" : ` at ${via}`} on ${ctx?.requirements?.network} ` +
         `${ctx?.requirements?.scheme}: ${failure}`
     );
+    // A CASHCAT payment (src/cashcat-accept.js) was verified and settled by
+    // our own relayer only, which answers after the receipt or with the
+    // transaction it sent: no other settler, outage read or recovery is
+    // asked, and its answer stands (a 402, not served).
+    if (isCashcatRequirement(ctx?.requirements)) {
+      // A failure naming a transaction (our relayer's receipt wait ran out)
+      // is booked by the late-settlement hook registered after these
+      // (src/late-settlements.js): its sweep reads the receipt and books the
+      // payment owed at its USD price if the transfer landed and nothing was
+      // served, which reads refundsOwed.
+      const tx = String(ctx?.error?.transaction || "");
+      if (tx) console.warn(`[cashcat] settlement not confirmed for a CASHCAT payment; transaction ${tx} is booked for the late-settlement read`);
+      return;
+    }
     // Ended by the settle deadlines (src/settle-deadlines.js): nothing
     // answered by the network's cap, or a fallback asked first while the
     // primary was slow failed without proving nothing was sent. The transfer

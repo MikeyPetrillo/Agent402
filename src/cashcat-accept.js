@@ -1,0 +1,236 @@
+// The CASHCAT accept on Robinhood Chain (eip155:4663), off unless
+// ROBINHOOD_CASHCAT_ACCEPT=on and the boot gate below confirms everything it
+// needs. USDG is offered exactly as before whatever this module decides.
+//
+// CASHCAT has no EIP-3009 and no EIP-2612, so it is paid the x402 Permit2 way:
+// the buyer approves Permit2 once, then signs a PermitWitnessTransferFrom whose
+// spender is the x402 exact Permit2 proxy and whose witness names our treasury;
+// the proxy's settle() moves the signed amount from the payer to the treasury.
+// Our own relayer (src/robinhood-relayer.js) verifies and submits it, and only
+// that call (src/robinhood-cashcat-routing.js); the listed facilitator is never
+// asked for a CASHCAT payment. We keep the CASHCAT received.
+//
+// THE AMOUNT. The route's price on 4663 (list, or its per-request price, with
+// the chain's premium and floor, exactly as the USDG accept prices it) divided
+// by CASHCAT's USD price from the chain's own pools (src/cashcat-quote.js),
+// rounded UP in base units. The 402 reads the last quote (never waits for a
+// read); a quote older than its bound, a failed read, a pool under the
+// liquidity floor or prices that disagree leave the CASHCAT accept OUT of that
+// 402. Nobody is refused: every other accept stays.
+//
+// BETWEEN QUOTE AND PAYMENT. The paid request rebuilds its accepts from the
+// quote as it is then. A payment that signed a CASHCAT amount inside the band
+// [current x (1 - PRICE_MOVE_BELOW), current x (1 + PRICE_MOVE_ABOVE)] is
+// matched at the amount it signed, which is what is charged; outside the band
+// (or with no current quote) nothing matches and the buyer gets a fresh 402,
+// not charged.
+//
+// LIST ORDER. The CASHCAT accept is LAST in a route's accepts, after every
+// USDG and USDC accept: a stock client keeps taking the first accept it can
+// sign, and the refund run, which reads the first accept per network for the
+// refund token and proves the paid transfer in that token, never reads a
+// CASHCAT sale as a USDG one (a CASHCAT debt is held unverified for a person).
+
+import { CASHCAT, usdMicrosOf, cashcatUnitsFor } from "./cashcat-quote.js";
+import { decodePaymentHeader, PAYMENT_HEADER_NAMES } from "./payment-header.js";
+
+export const ROBINHOOD_CAIP2 = "eip155:4663";
+export const PERMIT2_ADDRESS = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
+// @x402/evm's x402ExactPermit2Proxy (the same address on every chain it is
+// deployed on; on 4663 its code hash matched Base's on 2026-11-28).
+export const X402_EXACT_PERMIT2_PROXY = "0x402085c248EeA27D92E8b30b2C58ed07f9E20001";
+/** The JSON one CASHCAT accept adds to a 402, charged to the route's budget. */
+export const CASHCAT_ACCEPT_JSON_BYTES = 260;
+
+const lc = (s) => String(s || "").toLowerCase();
+const bps = (v, d, max) => { const n = Number(v); return Number.isInteger(n) && n >= 0 && n <= max ? n : d; };
+
+/** The operator's switch: on only for the exact word `on`. */
+export function cashcatAcceptRequested(env = process.env) {
+  return /^on$/i.test(String(env.ROBINHOOD_CASHCAT_ACCEPT || "").trim());
+}
+export function cashcatPriceBand(env = process.env) {
+  return {
+    belowBps: bps(env.ROBINHOOD_CASHCAT_PRICE_MOVE_BELOW_BPS, 200, 1000),
+    aboveBps: bps(env.ROBINHOOD_CASHCAT_PRICE_MOVE_ABOVE_BPS, 500, 2000),
+  };
+}
+
+let state = null; // { quoter, treasury, band } while the accept is on
+const CASHCAT_PRICES = new WeakSet();
+const UNPAYABLE = ((1n << 256n) - 1n).toString();
+
+/**
+ * The boot gate: the switch, the rail, our relayer and the contracts on chain.
+ * `codeOf(address) -> hex` and `call(to, data) -> hex` read 4663. Answers
+ * { on, why }; every refusal is logged with its reason, never a crash.
+ */
+export async function cashcatBootGate({ env = process.env, robinhoodOffered, relayerReady, codeOf, call, log = console.warn } = {}) {
+  if (!cashcatAcceptRequested(env)) return { on: false, why: "switch off" };
+  const refuse = (why) => { log(`WARNING: ROBINHOOD_CASHCAT_ACCEPT=on refused: ${why}; the CASHCAT accept stays off (USDG is unchanged)`); return { on: false, why }; };
+  if (!robinhoodOffered) return refuse("Robinhood Chain is not offered");
+  if (!relayerReady) return refuse("our own Robinhood relayer is not on (ROBINHOOD_RELAYER_KEY), and it is the only CASHCAT settler");
+  if (typeof codeOf !== "function" || typeof call !== "function") return refuse("no chain reader");
+  for (const [label, address] of [["the Permit2 contract", PERMIT2_ADDRESS], ["the x402 exact Permit2 proxy", X402_EXACT_PERMIT2_PROXY], ["the CASHCAT token", CASHCAT.address]]) {
+    let code;
+    try { code = await codeOf(address); } catch (e) { return refuse(`the code of ${label} (${address}) could not be read (${String(e?.message || e).slice(0, 80)})`); }
+    if (typeof code !== "string" || !/^0x[0-9a-fA-F]+$/.test(code) || code.length <= 2) return refuse(`${label} (${address}) has no code on ${ROBINHOOD_CAIP2}`);
+  }
+  // The proxy must name the canonical Permit2 (PERMIT2() = 0x6afdd850).
+  try {
+    const hex = await call(X402_EXACT_PERMIT2_PROXY, "0x6afdd850");
+    if (lc(`0x${String(hex).slice(-40)}`) !== lc(PERMIT2_ADDRESS)) return refuse("the Permit2 proxy names another Permit2 contract");
+  } catch (e) { return refuse(`the Permit2 proxy could not be read (${String(e?.message || e).slice(0, 80)})`); }
+  // CASHCAT must still be an 18-decimal token (decimals() = 0x313ce567).
+  try {
+    const hex = await call(CASHCAT.address, "0x313ce567");
+    if (BigInt(hex) !== BigInt(CASHCAT.decimals)) return refuse("the CASHCAT token no longer answers 18 decimals");
+  } catch (e) { return refuse(`the CASHCAT token could not be read (${String(e?.message || e).slice(0, 80)})`); }
+  return { on: true, why: null };
+}
+
+/** Turn the accept on (after the gate) or off (no arguments). */
+export function setCashcatAccept(next = null) {
+  state = next && next.quoter && next.treasury ? { quoter: next.quoter, treasury: lc(next.treasury), band: next.band || cashcatPriceBand() } : null;
+  if (state) state.quoter.kick?.();
+}
+export function cashcatAcceptOn() { return !!state; }
+
+/** The assets a surface names for Robinhood Chain: USDG, plus CASHCAT only
+ *  while the accept is on. */
+export function robinhoodAssetsNow() { return state ? ["USDG", CASHCAT.symbol] : ["USDG"]; }
+/** "USDG", or "USDG or CASHCAT" while the accept is on. */
+export function robinhoodAssetText(base = "USDG") { return state ? `${base} or ${CASHCAT.symbol}` : base; }
+
+/**
+ * The other token a chain's 402 may carry, for /api/pricing
+ * (`payment.otherAssetsByNetwork`) and /openapi.json: CASHCAT on Robinhood
+ * Chain while the accept is on, else null (the field is absent).
+ */
+export function otherAssetsByNetwork() {
+  if (!state) return null;
+  return {
+    robinhood: [{
+      symbol: CASHCAT.symbol, asset: CASHCAT.address, decimals: CASHCAT.decimals, network: ROBINHOOD_CAIP2,
+      transferMethod: "permit2", permit2: PERMIT2_ADDRESS, spender: X402_EXACT_PERMIT2_PROXY,
+      amount: "per request: the route's price converted at the chain's own pool prices; read the route's 402",
+    }],
+  };
+}
+/** One sentence for /openapi.json while the accept is on, else "". */
+export function cashcatGuidanceSentence() {
+  if (!state) return "";
+  return ` On Robinhood Chain (${ROBINHOOD_CAIP2}) the 402 of a flat-priced route may also carry an accept in ${CASHCAT.symbol} (${CASHCAT.address}), paid through Permit2: the wallet approves Permit2 once, then signs each payment; the amount is the route's price converted at the chain's own pool prices, stated in that 402.`;
+}
+
+/** Whether a route may carry the CASHCAT accept: plain flat-priced routes to
+ *  the treasury only. Pure apart from the switch. */
+export function cashcatRouteEligible(item, { payTo, lastingEffect = false } = {}) {
+  if (!state || !item || typeof item !== "object") return false;
+  if (item.identityBound) return false;                       // keyed on the EIP-3009 payer
+  if (typeof item.quote === "function" || typeof item.tierQuote === "function") return false; // metered and settle-first tiers
+  if (lastingEffect) return false;                            // an effect that outlives the answer
+  if (Array.isArray(item.onlyNetworks) && item.onlyNetworks.length && !item.onlyNetworks.includes(ROBINHOOD_CAIP2)) return false;
+  return lc(payTo) === state.treasury;
+}
+
+/** The CASHCAT amount a payment header signed for on 4663, or null. */
+function signedCashcatAmount(req) {
+  for (const name of PAYMENT_HEADER_NAMES) {
+    const v = req?.headers?.[name];
+    if (typeof v !== "string" || !v) continue;
+    try {
+      const p = decodePaymentHeader(v);
+      const a = p?.accepted;
+      if (a?.network !== ROBINHOOD_CAIP2 || lc(a?.asset) !== lc(CASHCAT.address)) return null;
+      const amt = String(a?.amount ?? "");
+      return /^[0-9]{1,40}$/.test(amt) ? BigInt(amt) : null;
+    } catch { return null; }
+  }
+  return null;
+}
+
+/**
+ * The amount a request is asked for: the quote's units, or the signed amount
+ * when it lies inside the band around them. Pure; exported for the test.
+ */
+export function cashcatAmountFor({ priceUsd, usdPerToken, signed = null, band = cashcatPriceBand() }) {
+  const units = cashcatUnitsFor(priceUsd, usdPerToken);
+  if (units === null) return null;
+  if (typeof signed === "bigint" && signed > 0n) {
+    const lower = (units * BigInt(10_000 - band.belowBps) + 9_999n) / 10_000n;
+    const upper = (units * BigInt(10_000 + band.aboveBps)) / 10_000n;
+    if (signed >= lower && signed <= upper) return signed;
+  }
+  return units;
+}
+
+/**
+ * The CASHCAT payment option for a route, or null. `basePrice` is the USDG
+ * accept's own price on 4663 (a "$" string or a price function), so the
+ * CASHCAT amount follows every rule that prices the USDG one.
+ */
+export function cashcatOptionFor(item, { payTo, basePrice, lastingEffect = false }) {
+  if (!cashcatRouteEligible(item, { payTo, lastingEffect })) return null;
+  const price = async (ctx) => {
+    const req = ctx?.adapter?.req;
+    const quote = req?.__cashcatQuote;
+    const usd = typeof basePrice === "function" ? await basePrice(ctx) : basePrice;
+    const usdStr = typeof usd === "string" ? usd : typeof usd === "number" ? String(usd) : null;
+    // The USD price this request is sold at: what a debt for it is owed in
+    // (src/late-settlements.js), never a figure read from the token amount.
+    if (req && typeof req === "object" && usdStr) req.__cashcatUsd = usdStr;
+    // The option filter below never lets this run without a quote; the
+    // guard keeps an amount from ever being read from nothing.
+    const amount = quote && usdMicrosOf(usdStr) !== null
+      ? cashcatAmountFor({ priceUsd: usdStr, usdPerToken: quote.usdPerToken, signed: signedCashcatAmount(req), band: state?.band })
+      : null;
+    // No amount: an amount no wallet holds, so no payment can settle it (the
+    // CASHCAT settler also refuses anything but a positive amount it was asked).
+    return { amount: amount === null ? UNPAYABLE : String(amount), asset: CASHCAT.address, extra: { assetTransferMethod: "permit2" } };
+  };
+  CASHCAT_PRICES.add(price);
+  return { scheme: "exact", payTo, price, network: ROBINHOOD_CAIP2 };
+}
+export function isCashcatOption(option) { return !!option && typeof option.price === "function" && CASHCAT_PRICES.has(option.price); }
+
+/**
+ * Keep or drop the CASHCAT options of one build: kept, with the quote stashed
+ * on the request, only while the accept is on, the request is at hand and a
+ * quote is current. Starts a refresh when one is due (never waited for). Pure
+ * apart from the quoter.
+ */
+export function filterCashcatOptions(options, req) {
+  if (!Array.isArray(options) || !options.some(isCashcatOption)) return options;
+  const quote = state?.quoter?.current?.() || null;
+  state?.quoter?.kick?.();
+  if (!quote || !req || typeof req !== "object") return options.filter((o) => !isCashcatOption(o));
+  if (!req.__cashcatQuote) req.__cashcatQuote = quote;
+  return options;
+}
+
+const PATCHED = Symbol.for("agent402.cashcatOptionFilter");
+/** Wrap the resource server's option builder once with the filter above. */
+export function installCashcatOptionFilter(ResourceServerClass) {
+  const proto = ResourceServerClass?.prototype;
+  if (!proto || typeof proto.buildPaymentRequirementsFromOptions !== "function") return false;
+  if (proto.buildPaymentRequirementsFromOptions[PATCHED]) return false;
+  const orig = proto.buildPaymentRequirementsFromOptions;
+  const build = async function buildPaymentRequirementsFromOptions(paymentOptions, context) {
+    let opts = paymentOptions;
+    try { opts = filterCashcatOptions(paymentOptions, context?.adapter?.req); } catch { opts = (paymentOptions || []).filter((o) => !isCashcatOption(o)); }
+    return orig.call(this, opts, context);
+  };
+  for (const sym of Object.getOwnPropertySymbols(orig)) build[sym] = orig[sym];
+  build[PATCHED] = true;
+  proto.buildPaymentRequirementsFromOptions = build;
+  return true;
+}
+
+/** Whether settlement requirements name the CASHCAT Permit2 accept. */
+export function isCashcatRequirement(requirements) {
+  return requirements?.network === ROBINHOOD_CAIP2 && requirements?.scheme === "exact" && lc(requirements?.asset) === lc(CASHCAT.address);
+}
+
+/** For tests. */
+export function __resetCashcat() { state = null; }

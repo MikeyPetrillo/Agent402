@@ -181,6 +181,20 @@ try {
   const wrongExpect = run(["--db", dirty, "--apply", "--expect", "7"]);
   ok(noExpect.status === 2 && wrongExpect.status === 3 && sha(dirty) === before, `--apply refuses without the count the dry run printed, and with another count (${noExpect.status}, ${wrongExpect.status}); the file is unchanged`);
   {
+    // A repeats table an earlier build made, with fewer columns than sales
+    // holds now: the move adds the missing ones and lands every row.
+    const older = join(dir, "older-repeats.db");
+    copyFileSync(dirty, older);
+    const db = new Database(older);
+    db.exec("CREATE TABLE sales_repeats (id, ts, slug, price_usd, rail, network, payer, tx, internal, moved_at INTEGER NOT NULL)");
+    db.close();
+    const r = run(["--db", older, "--apply", "--expect", "8"]);
+    const after = new Database(older, { readonly: true });
+    const moved = after.prepare("SELECT COUNT(*) FROM sales_repeats").pluck().get();
+    after.close();
+    ok(r.status === 0 && moved === 8, `an older repeats table takes the move (${r.status}, ${moved} moved; ${r.stderr.slice(0, 160)})`);
+  }
+  {
     // A copy, with one repeat row an attestation names: that row is held back.
     const applied = join(dir, "applied.db");
     copyFileSync(dirty, applied);

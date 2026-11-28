@@ -59,6 +59,16 @@
 //     the amount. A send that cannot be proven yet stays `sending` for a
 //     human; it is never re-sent.
 //
+// CASHCAT (Robinhood Chain, src/cashcat-accept.js): a row whose payment the
+// chain shows in CASHCAT (no USDG moved; the CASHCAT Transfer from the payer
+// to our payTo in that transaction) is repaid IN CASHCAT, the exact base
+// units that transaction moved, only while REFUND_CASHCAT=on and the refund
+// wallet (REFUND_EVM_KEY) holds that much CASHCAT: the sale's CASHCAT is held
+// by the treasury, whose key is never in this process, so a person moves
+// CASHCAT to the refund wallet first. Off (the default), such a row is held
+// unverified with that reason, still owed, never repaid in USDG. The caps
+// read the row's priceUsd, the USD price the sale was made at.
+//
 // Chain support: EVM rails (one key, REFUND_EVM_KEY), Stellar
 // (REFUND_STELLAR_SECRET, classic payment + "agent402 refund" memo), Algorand
 // (REFUND_ALGORAND_MNEMONIC, ASA transfer + note), Tempo (REFUND_TEMPO_KEY, a
@@ -74,7 +84,7 @@ import { EVM_RPCS } from "../src/evm-rpcs.js";
 import { alchemyRpcFor } from "../src/rpc-terms.js";
 import { isGatewayWire } from "../src/gateway-wire.js";
 import { ALGORAND_MAINNET_CAIP2, canonicalAvmNetwork } from "../src/avm-network.js";
-import { withoutUrls } from "../src/payment-verify.js";
+import { withoutUrls, rpc as verifyRpc, evmTransferredInReceipt } from "../src/payment-verify.js";
 import { installPublicLog, isPublicLog } from "./lib/public-log.js";
 // Under PUBLIC_LOG=1 (set by the workflow: its log is public) dollar figures print as words.
 installPublicLog();
@@ -557,8 +567,31 @@ const ERC20 = [
  *  and the chain's own coin only where someone put it there, so a chain with
  *  no gas refused the send after the claim and left the row `sending` for a
  *  human. A refusal here leaves the row owed. */
-export async function prepareEvm(row, accepts, { clientFor = evmClientFor } = {}) {
-  const token = accepts?.asset;
+export const CASHCAT_REFUND_ASSET = "0x020bfC650A365f8BB26819deAAbF3E21291018b4";
+export const CASHCAT_REFUND_NETWORK = "eip155:4663";
+/** REFUND_CASHCAT=on repays CASHCAT rows in CASHCAT; anything else holds them. */
+export const cashcatRefundsEnabled = (env = process.env) => /^on$/i.test(String(env.REFUND_CASHCAT || "").trim());
+export const CASHCAT_HELD_REASON = "paid in CASHCAT (the chain shows the CASHCAT transfer, no USDG); CASHCAT refunds are off: a person moves the CASHCAT to the refund wallet and sets REFUND_CASHCAT=on. Held, still owed, never repaid in USDG";
+
+/**
+ * A Robinhood Chain row the USDG check could not prove, read again for a
+ * CASHCAT payment: the receipt's CASHCAT Transfer logs from the payer to our
+ * payTo set, summed. { verified: true, cashcat: true, units } when it moved
+ * any, else { verified: false, reason }. `receiptOf(tx)` reads the receipt.
+ */
+export async function verifyCashcatInbound(row, { payToSet = [], receiptOf }) {
+  if (row?.network !== CASHCAT_REFUND_NETWORK) return { verified: false, reason: "not a Robinhood Chain row" };
+  const tx = String(row?.evidence || "").split("#")[0];
+  if (!/^0x[0-9a-fA-F]{64}$/.test(tx)) return { verified: false, reason: "no transaction to read" };
+  let receipt;
+  try { receipt = await receiptOf(tx); } catch (e) { return { verified: false, reason: `receipt unreadable (${String(e?.message || e).slice(0, 60)})` }; }
+  if (!receipt || !(receipt.status === "0x1" || receipt.status === 1 || receipt.status === "success")) return { verified: false, reason: "no successful receipt" };
+  const units = evmTransferredInReceipt(receipt, { token: CASHCAT_REFUND_ASSET, from: row.payer, toSet: payToSet });
+  return units > 0n ? { verified: true, cashcat: true, units } : { verified: false, reason: "no CASHCAT transfer from the payer to our payTo" };
+}
+
+export async function prepareEvm(row, accepts, { clientFor = evmClientFor, tokenUnits = null } = {}) {
+  const token = tokenUnits !== null ? CASHCAT_REFUND_ASSET : accepts?.asset;
   if (!/^0x[0-9a-fA-F]{40}$/.test(String(token))) throw new Error(`no ERC-20 asset in live accepts for ${row.network} (nothing was claimed or sent)`);
   if (!/^0x[0-9a-fA-F]{40}$/.test(String(row.payer))) throw new Error(`payer is not an EVM address (${tag(row.payer)}; nothing was claimed or sent)`);
   const { client, account } = await clientFor(row);
@@ -567,7 +600,14 @@ export async function prepareEvm(row, accepts, { clientFor = evmClientFor } = {}
   const decKey = `${row.network}:${String(token).toLowerCase()}`;
   if (!decimalsCache.has(decKey)) decimalsCache.set(decKey, await client.readContract({ address: token, abi: ERC20, functionName: "decimals" }));
   const decimals = decimalsCache.get(decKey);
-  const amount = BigInt(Math.round(row.priceUsd * 10 ** Number(decimals)));
+  // A CASHCAT row repays the exact units its payment moved, from CASHCAT the
+  // refund wallet holds; short of it, nothing is claimed or sent.
+  const amount = tokenUnits !== null ? BigInt(tokenUnits) : BigInt(Math.round(row.priceUsd * 10 ** Number(decimals)));
+  if (tokenUnits !== null) {
+    if (!(amount > 0n)) throw new Error("no CASHCAT amount to repay (nothing was claimed or sent)");
+    const held = await client.readContract({ address: token, abi: [{ type: "function", name: "balanceOf", stateMutability: "view", inputs: [{ type: "address" }], outputs: [{ type: "uint256" }] }], functionName: "balanceOf", args: [account.address] });
+    if (BigInt(held) < amount) throw new Error("the refund wallet holds too little CASHCAT for this refund (nothing was claimed or sent)");
+  }
   const { encodeFunctionData, concat } = await import("viem");
   // The payer is encoded lowercased: the ledger records addresses as the
   // credential spelled them, and a mixed-case spelling that is not a checksum
@@ -1059,6 +1099,18 @@ export async function blockListedRefund(row, { fetchImpl = fetch } = {}) {
   return BLOCK_UNRECORDED;
 }
 
+/**
+ * The inbound proof for a row: the rail's own check, and on Robinhood Chain a
+ * row it could not prove read again for a CASHCAT payment. A CASHCAT payment
+ * is repaid only with REFUND_CASHCAT=on; otherwise it is held with the reason.
+ */
+export async function withCashcatProof(row, proof, { payToSet, receiptOf, env = process.env } = {}) {
+  if (proof?.verified || row?.network !== CASHCAT_REFUND_NETWORK) return proof;
+  const c = await verifyCashcatInbound(row, { payToSet, receiptOf });
+  if (!c.verified) return proof;
+  return cashcatRefundsEnabled(env) ? c : { verified: false, reason: CASHCAT_HELD_REASON };
+}
+
 async function main() {
   if (!TOKEN) { console.error("AGENT402_OPERATOR_TOKEN is required"); process.exit(2); }
   // Parsed before anything is read: a malformed filter refuses the run.
@@ -1085,7 +1137,7 @@ async function main() {
     const rpcFor = (n) => proofRpcsFor(n);
     return {
       deadlineAt: STARTED_AT + TIME_BUDGET_SECONDS * 1000,
-      verifyInbound: (row) => verifyInboundPayment({
+      verifyInbound: async (row) => withCashcatProof(row, await verifyInboundPayment({
         network: row.network, payer: row.payer, amountUsd: row.priceUsd,
         tx: row.evidence, createdAt: row.createdAt,
         // gateway-batched rows are proven by Gateway's transfer record.
@@ -1101,7 +1153,11 @@ async function main() {
         rpcFor,
         receiptRetryDelaysMs: RECEIPT_RETRY_DELAYS_MS,
         stellarConfirm: confirmStellarTransfer,
-      }),
+      }), { payToSet: payToSets.get(row.network) || [], receiptOf: async (tx) => {
+        let last = null;
+        for (const url of [rpcFor(row.network)].flat().filter(Boolean)) { try { return await verifyRpc(url, "eth_getTransactionReceipt", [tx], fetch, 10_000); } catch (e) { last = e; } }
+        throw last || new Error("no RPC");
+      } }),
       claim: claimForSend,
       release: releaseClaim,
       // record: false - this process holds no store; a listed payee is
@@ -1116,7 +1172,7 @@ async function main() {
         const family = familyOf(row.network);
         if (family === "tempo") return prepareTempo(row, proof, accepts[row.network]);
         if (family === "solana") return prepareSolana(row, proof, accepts[row.network]);
-        if (family === "evm") return prepareEvm(row, accepts[row.network]);
+        if (family === "evm") return prepareEvm(row, accepts[row.network], proof?.cashcat ? { tokenUnits: proof.units } : {});
         if (family === "stellar") return prepareStellar(row);
         if (family === "algorand") return prepareAlgorand(row);
         return null;

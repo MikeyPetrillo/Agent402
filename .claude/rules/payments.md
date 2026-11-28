@@ -17,6 +17,8 @@ paths:
   - "src/composite-spend-guard.js"
   - "src/circle-*.js"
   - "src/robinhood-*.js"
+  - "src/cashcat-*.js"
+  - "src/non-dollar-assets.js"
   - "src/referral-*.js"
   - "src/aws-marketplace-gate.js"
   - "src/run-ceiling.js"
@@ -1155,6 +1157,44 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   **Two processes on one book.** An answer is delivered or owed back, never both, and the store decides: the delivered mark is a conditional write that refuses an entry already recorded as owed (`resolve(..., { unless })`), and a debt is CLAIMED on the entry as the store has it (`debtPendingAt`, 60 s) before its row is written, refused for an entry that is delivered, sending or in a request's hands (`inCallUntil`, set when a request records the charge). The sweep leaves such entries to their request. An entry that keeps the delivered mark past its send bound in a process that did not send it (the sender ended first) gets a debt at the gross with the reason the refund run holds for review (`oweUnconfirmedSend`), behind the receipt, once; where this process sent it, it is closed as served.
   **The store.** Book changes queue per process and the ones waiting are written together (one read, one write; compare-and-swap arbitrates between processes only). An intent write is given up at `REFERRAL_STORE_WRITE_MS` (3 s): 503, nothing settled. THE STORE RULE (`storeHold`, `src/referral-gate.js`), one rule: (1) a sliding window (`REFERRAL_STORE_WINDOW_MS`, 5 minutes) holds the failures of intent writes, a failure being a write the store refused or one that missed its deadline (a late write that later stands is still late), counted once per write however many intents it carried; (2) two or more failures in the window hold paid calls, 503 `settlement_store_down` BEFORE anything is claimed or run, whatever was stored in between: a stored intent erases nothing, failures leave only by aging out; (3) one failure alone is followed at once by one small write, and when that stands nobody is held; (4) a hold lasts its cool-down (`REFERRAL_STORE_COOLDOWN_MS`, 15 s) and ends only when the cool-down has passed AND a probe stands (one small write, or two in a row while the window still holds two or more failures, so a store that takes every other write does not pass it); a failed probe starts the hold again; each hold entered while the window holds two or more failures doubles the cool-down, up to `REFERRAL_STORE_COOLDOWN_MAX_MS` (10 minutes), and it is the default again once the window holds no failure and no hold is active (a later incident never starts from where an earlier one ended); (5) the word reads attention while a hold is active, while the window holds two or more failures, and while it holds any late write; one refused write the store recovers from stays ok; (6) a full book or the payer's own share refusing an intent is not a store failure; the sweep makes the probe too, so a hold ends with no traffic; there is no timer. A store that refuses every other write gives away two tool runs per window.
   **Service-wide unsettled runs, the cost.** Payers whose runs do not settle are counted for 15 minutes; `REFERRAL_UNSETTLED_GLOBAL_MAX` (12) of them raise attention ("unsettled runs came from N payers ...") and limit payers with no paid sale to a quarter of the run slots. Each such payer's run is one unpaid tool run, so the rule is reached only by that many of them in a window; a payer with a paid sale is never refused by it. **Oversized answers from one address.** A 413 is an unpaid tool run, and a payer is never refused for other wallets' runs, so one client address rotating fresh wallets is refused by nothing here: the gate counts 413 runs per client address (the gate's address key, an IPv6 /64 as one) in the unsettled-run window, and `REFERRAL_OVERSIZE_ALERT` (30) of them from one address raise attention ("oversized answers from one address", the first characters of the address on the operator view only) for as long as the count stays at or above it. An alarm only: no call is refused for it.
+- **CASHCAT on Robinhood Chain (off unless `ROBINHOOD_CASHCAT_ACCEPT=on`):** `src/cashcat-accept.js`,
+  `src/cashcat-quote.js`, `src/robinhood-cashcat-routing.js`, the Permit2 path of `src/robinhood-relayer.js`.
+  **Boot gate** (`cashcatBootGate`, refusal logged with its reason, USDG unchanged): Robinhood offered,
+  our relayer on (`ROBINHOOD_RELAYER_KEY`), code at Permit2, the x402 exact Permit2 proxy and the token,
+  the proxy's `PERMIT2()` canonical, the token's decimals 18. **The accept** is LAST in a route's accepts
+  (after every USDG and USDC accept, so a stock client and the refund run's first-accept read keep USDG),
+  `extra.assetTransferMethod` `permit2`, payTo the treasury, on flat routes only (never identity-bound,
+  metered or priced per request, or a lasting-effect route), and withheld on a route whose 402 has no room
+  beside its listing (`cashcatWithheld`: it never shrinks a listing). **The amount** is the USDG accept's
+  own price on 4663 over CASHCAT's USD price, rounded UP in base units; the price is the lower of spot
+  and the ten-minute TWAP of the deepest CASHCAT/USDG pool and of CASHCAT/WETH times WETH/USDG, each pool
+  holding `ROBINHOOD_CASHCAT_MIN_POOL_USD` (5000) on its counter side, spot within
+  `ROBINHOOD_CASHCAT_MAX_DRIFT` of TWAP, the two paths within `ROBINHOOD_CASHCAT_MAX_SPREAD`. Reads are
+  on demand and never waited for (`ROBINHOOD_CASHCAT_QUOTE_REFRESH_SECONDS`, 60); a quote older than
+  `ROBINHOOD_CASHCAT_QUOTE_MAX_AGE_SECONDS` (180), a failed read, a thin pool or a disagreement leaves
+  the CASHCAT option out of that 402 (`installCashcatOptionFilter`): nobody is refused. **The paid
+  request** matches a signed amount inside [current x (1 - `ROBINHOOD_CASHCAT_PRICE_MOVE_BELOW_BPS`, 200),
+  current x (1 + `ROBINHOOD_CASHCAT_PRICE_MOVE_ABOVE_BPS`, 500)] as signed; anything else is a fresh x402 402
+  with nothing settled. **Settlement:** our relayer verifies and settles a CASHCAT payment (`withCashcatRouting`;
+  the listed facilitator never sees it, and no other settle fallback may take it), submitting only the
+  proxy's `settle()` with the sale's token, owner, nonce and amount and the witness recipient our
+  treasury, after reading the Permit2 nonce unused; success is a receipt carrying the token's Transfer
+  of exactly that amount to the treasury. The settle-failure hook asks nobody else for a CASHCAT
+  payment; a failure naming a transaction (the receipt wait ran out) is booked by the late-settlement
+  hook with the USD price the request was sold at (`__cashcatUsd`), and its sweep owes a landed transfer
+  at that price, never one read from the token amount (`src/non-dollar-assets.js`; no USD price: the
+  entry stays for a person). **Books:** the sale's `price_usd` is the route's USD price on that chain
+  (`paidPriceUsd` reads no Permit2 amount); the ledger's `asset` and `token_amount` columns (every x402
+  sale, NULL on older rows, Tempo, card and credits) hold the token and its base units and are never
+  read into a USD figure. A verify hint names no dollars for it. **Refunds:** `scripts/refund-run.js`
+  proves a Robinhood row the USDG check cannot by the receipt's CASHCAT Transfer and, only with
+  `REFUND_CASHCAT=on`, repays the exact units that transaction moved in CASHCAT from the refund wallet
+  (which a person funds from the treasury: its key is never in the job), under the same caps on the
+  row's USD price; off, the row is held unverified with that reason, never repaid in USDG.
+  **Surfaces** name CASHCAT only while on: the 402, `/api/rails` (`alsoAccepts`), `/.well-known/x402`,
+  `/llms.txt`, `/api/pricing` (`payment.otherAssetsByNetwork`) and `/openapi.json` (`x-guidance`).
+  Suites: `scripts/test-cashcat-accept.js` (offline), `scripts/test-cashcat-paid.js` (paid boot, stub
+  chain, a Permit2 payload signed by a random key with the installed client).
 - **Listing icon:** every 402 names `${BASE_URL}/favicon.png` (`BAZAAR_ICON_PATH`); a build before it has no such route, so a rollback serves the icon as a 404 until a build that has it deploys again: an icon fault is fixed forward.
 
 ## Sanctions: geo block and events store

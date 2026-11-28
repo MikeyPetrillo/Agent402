@@ -35,10 +35,30 @@
 //     The EIP-3009 nonce also means at most one transfer can ever land.
 // Success is only a mined receipt with status 1 and the token Transfer the
 // authorization names (the package checks the event).
+//
+// PERMIT2 TOKENS (Robinhood Chain only, `permit2Tokens`; CASHCAT while
+// ROBINHOOD_CASHCAT_ACCEPT is on, src/cashcat-accept.js). A token with no
+// EIP-3009 is paid through Permit2: the buyer's PermitWitnessTransferFrom names
+// the x402 exact Permit2 proxy as spender and our treasury in its witness, and
+// the one call this client then submits is that proxy's settle() with exactly
+// the token, owner, nonce and amount the requirements and payload name, the
+// witness recipient our treasury. settleWithPermit, any other function, any
+// other contract, token, recipient or amount is refused with nothing sent; a
+// Permit2 nonce already used is read under the lock and refused the same way.
+// Success is a receipt with status 1 that carries the token's Transfer of
+// exactly that amount from the owner to the treasury; a mined receipt without
+// it answers failed WITH the transaction, so nothing is served.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createPublicClient, http, keccak256, encodeFunctionData, getAddress, isAddressEqual, parseAbi, serializeTransaction, verifyTypedData as verifyTypedDataLocal } from "viem";
 import { paysL1DataFee, readL1Fee } from "./op-stack-l1-fee.js";
 const AUTH_STATE_ABI = parseAbi(["function authorizationState(address authorizer, bytes32 nonce) view returns (bool)"]);
+const PERMIT2_NONCE_ABI = parseAbi(["function nonceBitmap(address owner, uint256 wordPos) view returns (uint256)"]);
+// Permit2 and the x402 exact Permit2 proxy (@x402/evm's addresses).
+export const RELAYER_PERMIT2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
+export const RELAYER_PERMIT2_PROXY = "0x402085c248EeA27D92E8b30b2C58ed07f9E20001";
+const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+const topicAddr = (t) => `0x${String(t || "").slice(-40)}`.toLowerCase();
 import { privateKeyToAccount } from "viem/accounts";
 import { ExactEvmScheme } from "@x402/evm/exact/facilitator";
 import { positiveNum as num } from "./env-num.js";
@@ -134,7 +154,7 @@ const alreadyKnown = (e) => /already known|known transaction|already imported/i.
  * @param {bigint} [o.minUnits] - the least amount (token base units) a sale must
  *   carry for this relayer to settle it; under it nothing is sent
  */
-export function createOwnRelayerClient({ key, network, asset, payTo, rpcUrl, settings = relayerSettings(process.env, network), minUnits = Object.hasOwn(OWN_RELAYER_NETWORKS, String(network)) ? OWN_RELAYER_NETWORKS[network].minUnits() : 0n, leaseImpl = null, log = console.warn, screen = null } = {}) {
+export function createOwnRelayerClient({ key, network, asset, payTo, rpcUrl, settings = relayerSettings(process.env, network), minUnits = Object.hasOwn(OWN_RELAYER_NETWORKS, String(network)) ? OWN_RELAYER_NETWORKS[network].minUnits() : 0n, leaseImpl = null, log = console.warn, screen = null, permit2Tokens = [], publicClient = null, schemeFor = null } = {}) {
   // The payer screen before any submission (src/own-settler-screen.js),
   // loaded on first use; a test passes its own.
   const ownScreen = () => import("./own-settler-screen.js");
@@ -146,8 +166,17 @@ export function createOwnRelayerClient({ key, network, asset, payTo, rpcUrl, set
   const chainId = Number(network.split(":")[1]);
   const token = getAddress(asset);
   const treasury = getAddress(payTo);
-  const pub = createPublicClient({ transport: http(rpcUrl, { timeout: 15_000, retryCount: 0 }) });
+  const pub = publicClient || createPublicClient({ transport: http(rpcUrl, { timeout: 15_000, retryCount: 0 }) });
   const receipts = new Map(); // hash -> receipt mined under the lock
+  // Permit2 tokens: Robinhood Chain only. The minimum (USDG base units) does
+  // not apply to them: their amount is in the token's own units, so a Permit2
+  // sale is taken at any price (the relayer's gas per call is the same).
+  const p2Tokens = network === "eip155:4663" ? (permit2Tokens || []).map((t) => getAddress(t)) : [];
+  const isP2Token = (t) => { try { return p2Tokens.some((x) => isAddressEqual(x, String(t || ""))); } catch { return false; } };
+  const proxy = getAddress(RELAYER_PERMIT2_PROXY);
+  // The one Permit2 settle a settle() call expects: { token, owner, nonce, amount }.
+  const expectedP2 = new AsyncLocalStorage();
+  const p2Receipts = new Map(); // hash -> receipt, for the Transfer check after the package answers
   // Authorizations (payer|nonce) this relayer refused before sending
   // anything (a relayerRefusal thrown inside writeContract): settle() marks
   // its answer `nothingSent`, so the settle chain may move on to another
@@ -183,7 +212,10 @@ export function createOwnRelayerClient({ key, network, asset, payTo, rpcUrl, set
     },
     async writeContract(call) {
       try { return await writeContractInner(call); } catch (e) {
-        if (e?.relayerRefusal) refusedAuth.add(authKey(call?.args?.[0], call?.args?.[5]));
+        if (e?.relayerRefusal) {
+          const want = expectedP2.getStore();
+          refusedAuth.add(want ? authKey(want.owner, want.nonce) : authKey(call?.args?.[0], call?.args?.[5]));
+        }
         throw e;
       }
     },
@@ -195,10 +227,34 @@ export function createOwnRelayerClient({ key, network, asset, payTo, rpcUrl, set
     },
   };
 
+  const refusal = (m, extra = {}) => Object.assign(new Error(m), { relayerRefusal: true, ...extra });
+  /** The Permit2 settle call checked against what this settle() expects;
+   *  throws a refusal (nothing sent) for anything else. Pure apart from the store. */
+  function checkPermit2Call({ address, functionName, args }) {
+    const want = expectedP2.getStore();
+    if (!want) throw refusal("own relayer refuses a Permit2 call it was not asked to settle");
+    if (!isAddressEqual(String(address || ""), proxy) || functionName !== "settle") throw refusal("own relayer refuses any Permit2 call but the x402 exact proxy's settle");
+    const [permit, owner, witness] = Array.isArray(args) ? args : [];
+    const t = String(permit?.permitted?.token || "");
+    if (!isP2Token(t) || !isAddressEqual(t, want.token)) throw refusal("own relayer refuses a Permit2 transfer of any token but the one this sale names");
+    if (!isAddressEqual(String(witness?.to || "0x0000000000000000000000000000000000000000"), treasury)) throw refusal("own relayer refuses a transfer to any recipient but our treasury");
+    if (!isAddressEqual(String(owner || "0x0000000000000000000000000000000000000000"), want.owner)) throw refusal("own relayer refuses a Permit2 transfer from any owner but the payer");
+    let amount, nonce;
+    try { amount = BigInt(permit?.permitted?.amount); nonce = BigInt(permit?.nonce); } catch { throw refusal("own relayer refuses an unreadable Permit2 amount or nonce"); }
+    if (amount <= 0n || amount !== want.amount) throw refusal("own relayer refuses a Permit2 amount other than the sale's");
+    if (nonce !== want.nonce) throw refusal("own relayer refuses a Permit2 nonce other than the payment's");
+    return { owner: getAddress(owner), nonce };
+  }
+
   async function writeContractInner({ address, abi, functionName, args, dataSuffix }) {
       // Our sales only: the token, the call and the recipient are fixed.
-      if (!isAddressEqual(address, token) || functionName !== "transferWithAuthorization") throw Object.assign(new Error(`own relayer refuses any call but ${chain.token} transferWithAuthorization`), { relayerRefusal: true });
-      if (!isAddressEqual(String(args?.[1] || "0x0000000000000000000000000000000000000000"), treasury)) throw Object.assign(new Error("own relayer refuses a transfer to any recipient but our treasury"), { relayerRefusal: true });
+      let p2 = null;
+      if (expectedP2.getStore() || (p2Tokens.length && isAddressEqual(String(address || "0x0000000000000000000000000000000000000000"), proxy))) p2 = checkPermit2Call({ address, functionName, args });
+      else {
+        if (!isAddressEqual(address, token) || functionName !== "transferWithAuthorization") throw Object.assign(new Error(`own relayer refuses any call but ${chain.token} transferWithAuthorization`), { relayerRefusal: true });
+        if (!isAddressEqual(String(args?.[1] || "0x0000000000000000000000000000000000000000"), treasury)) throw Object.assign(new Error("own relayer refuses a transfer to any recipient but our treasury"), { relayerRefusal: true });
+      }
+      const target = p2 ? proxy : token;
       let data = encodeFunctionData({ abi, functionName, args });
       if (dataSuffix && /^0x[0-9a-fA-F]*$/.test(dataSuffix)) data = `${data}${dataSuffix.slice(2)}`;
       return withRelayerLock(account.address, { lockWaitMs: settings.lockWaitMs, leaseImpl, leasePrefix: chain.leasePrefix }, async (ctx) => {
@@ -206,13 +262,19 @@ export function createOwnRelayerClient({ key, network, asset, payTo, rpcUrl, set
         // treat a replayed nonce as a successful no-op (no revert in the
         // simulation), which would spend our gas for nothing. Read under the
         // lock, so a submission this relayer just mined is seen.
-        const used = await pub.readContract({ address: token, abi: AUTH_STATE_ABI, functionName: "authorizationState", args: [args[0], args[5]] });
-        if (used === true) throw Object.assign(new Error("authorization already used on chain; nothing sent"), { relayerRefusal: true, authorizationUsed: true });
+        if (p2) {
+          // Permit2's unordered nonces: bit (nonce & 255) of word (nonce >> 8).
+          const word = await pub.readContract({ address: RELAYER_PERMIT2, abi: PERMIT2_NONCE_ABI, functionName: "nonceBitmap", args: [p2.owner, p2.nonce >> 8n] });
+          if ((BigInt(word) >> (p2.nonce & 255n)) & 1n) throw refusal("Permit2 nonce already used on chain; nothing sent", { authorizationUsed: true });
+        } else {
+          const used = await pub.readContract({ address: token, abi: AUTH_STATE_ABI, functionName: "authorizationState", args: [args[0], args[5]] });
+          if (used === true) throw Object.assign(new Error("authorization already used on chain; nothing sent"), { relayerRefusal: true, authorizationUsed: true });
+        }
         const [nonce, gasPrice, balance, estimate] = await Promise.all([
           pub.getTransactionCount({ address: account.address, blockTag: "pending" }),
           pub.getGasPrice(),
           pub.getBalance({ address: account.address }),
-          pub.estimateGas({ account: account.address, to: token, data }),
+          pub.estimateGas({ account: account.address, to: target, data }),
         ]);
         const cap = BigInt(Math.round(settings.maxFeeGwei * 1e9));
         if (gasPrice > cap) throw Object.assign(new Error(`gas price ${gasPrice} wei is over the relayer cap (${settings.maxFeeGwei} gwei)`), { relayerRefusal: true });
@@ -226,11 +288,11 @@ export function createOwnRelayerClient({ key, network, asset, payTo, rpcUrl, set
         // on the unsigned transaction; a fee that cannot be read sends nothing.
         let l1Fee = 0n;
         if (paysL1DataFee(network)) {
-          try { l1Fee = await readL1Fee(pub, serializeTransaction({ type: "eip1559", chainId, to: token, data, value: 0n, nonce, gas, maxFeePerGas, maxPriorityFeePerGas })); } catch (e) { throw Object.assign(new Error(`the L1 data fee could not be read (${String(e?.shortMessage || e?.message || e).slice(0, 80)}); nothing sent`), { relayerRefusal: true }); }
+          try { l1Fee = await readL1Fee(pub, serializeTransaction({ type: "eip1559", chainId, to: target, data, value: 0n, nonce, gas, maxFeePerGas, maxPriorityFeePerGas })); } catch (e) { throw Object.assign(new Error(`the L1 data fee could not be read (${String(e?.shortMessage || e?.message || e).slice(0, 80)}); nothing sent`), { relayerRefusal: true }); }
         }
         if (balance < gas * maxFeePerGas + l1Fee) throw Object.assign(new Error("own relayer balance cannot pay this settlement's gas"), { relayerRefusal: true, relayerFunds: true });
         if (!ctx.stillHeld()) throw Object.assign(new Error("relayer lock lost before signing"), { relayerRefusal: true });
-        const raw = await account.signTransaction({ type: "eip1559", chainId, to: token, data, value: 0n, nonce, gas, maxFeePerGas, maxPriorityFeePerGas });
+        const raw = await account.signTransaction({ type: "eip1559", chainId, to: target, data, value: 0n, nonce, gas, maxFeePerGas, maxPriorityFeePerGas });
         const hash = keccak256(raw);
         try {
           await pub.request({ method: "eth_sendRawTransaction", params: [raw] });
@@ -243,20 +305,23 @@ export function createOwnRelayerClient({ key, network, asset, payTo, rpcUrl, set
         }
         // Hold the lock until the transaction is mined (or the wait runs out),
         // so the next submission reads the next nonce.
-        try { receipts.set(hash, await waitReceipt(hash, settings.receiptTimeoutMs)); } catch { /* the package's wait reports it pending, with the hash */ }
+        try { const rc = await waitReceipt(hash, settings.receiptTimeoutMs); receipts.set(hash, rc); if (p2) p2Receipts.set(hash, rc); } catch { /* the package's wait reports it pending, with the hash */ }
         return hash;
       });
   }
 
   // Only EOA signatures: no ERC-6492 factory deployments from our wallet.
-  const scheme = new ExactEvmScheme(signer, { simulateInSettle: true, eip6492AllowedFactories: [] });
+  // (`schemeFor`: a test's own scheme over this signer, to drive its guards.)
+  const scheme = typeof schemeFor === "function" ? schemeFor(signer) : new ExactEvmScheme(signer, { simulateInSettle: true, eip6492AllowedFactories: [] });
   const refuse = (reason, message, payer) => ({ success: false, errorReason: reason, errorMessage: message, transaction: "", network, payer, nothingSent: true });
 
   /** Our sale on this chain in its token to our treasury, or nothing. */
   function ours(requirements) {
     if (requirements?.network !== network || requirements?.scheme !== "exact") return `not an exact payment on ${network}`;
     try {
-      if (!isAddressEqual(String(requirements.asset || ""), token)) return `not ${chain.token}`;
+      const p2 = isP2Token(requirements.asset);
+      if (p2 && requirements?.extra?.assetTransferMethod !== "permit2") return "a Permit2 token named without the Permit2 method";
+      if (!p2 && !isAddressEqual(String(requirements.asset || ""), token)) return `not ${chain.token}`;
       if (!isAddressEqual(String(requirements.payTo || ""), treasury)) return "not our treasury";
     } catch { return "unreadable requirements"; }
     return null;
@@ -268,6 +333,8 @@ export function createOwnRelayerClient({ key, network, asset, payTo, rpcUrl, set
   function covers(requirements) {
     const amount = String(requirements?.amount ?? "");
     if (!/^[0-9]{1,30}$/.test(amount)) return false;
+    // A Permit2 token's amount is in its own units: any positive amount.
+    if (isP2Token(requirements?.asset)) return BigInt(amount) > 0n;
     return BigInt(amount) >= minAmount;
   }
 
@@ -305,6 +372,11 @@ export function createOwnRelayerClient({ key, network, asset, payTo, rpcUrl, set
         noteComplianceRefusal({ network, via: OWN_RELAYER_NAME, kind: "own-screen", log });
         return refuse(OWN_SETTLER_SCREEN_REFUSED, OWN_SETTLER_SCREEN_REFUSED_TEXT, payer);
       }
+      // A Permit2 token: the payload must be a Permit2 one for exactly this
+      // token and amount (nothing else is read or sent), and the call that
+      // follows is held to it (checkPermit2Call).
+      if (isP2Token(requirements.asset)) return settlePermit2(paymentPayload, requirements, payer);
+      if (paymentPayload?.payload?.permit2Authorization) return refuse("own_relayer_refused", `a Permit2 payload for ${chain.token}`, payer);
       const key = authKey(paymentPayload?.payload?.authorization?.from, paymentPayload?.payload?.authorization?.nonce);
       refusedAuth.delete(key);
       const result = await scheme.settle(paymentPayload, requirements);
@@ -314,4 +386,47 @@ export function createOwnRelayerClient({ key, network, asset, payTo, rpcUrl, set
       return result;
     },
   };
+
+  async function settlePermit2(paymentPayload, requirements, payer) {
+    const p2 = paymentPayload?.payload?.permit2Authorization;
+    if (!p2 || typeof p2 !== "object" || paymentPayload?.payload?.authorization) return refuse("own_relayer_refused", "not a Permit2 payload", payer);
+    let want;
+    try {
+      want = { token: getAddress(String(requirements.asset)), owner: getAddress(String(p2.from)), nonce: BigInt(p2.nonce), amount: BigInt(String(requirements.amount)) };
+    } catch { return refuse("own_relayer_refused", "unreadable Permit2 payload", payer); }
+    if (want.amount <= 0n) return refuse("own_relayer_refused", "a Permit2 amount that is not positive", payer);
+    try {
+      if (!isAddressEqual(String(p2.permitted?.token || ""), want.token) || BigInt(p2.permitted?.amount) !== want.amount) return refuse("own_relayer_refused", "the Permit2 payload names another token or amount", payer);
+      if (!isAddressEqual(String(p2.spender || ""), proxy) || !isAddressEqual(String(p2.witness?.to || ""), treasury)) return refuse("own_relayer_refused", "the Permit2 payload names another spender or recipient", payer);
+    } catch { return refuse("own_relayer_refused", "unreadable Permit2 payload", payer); }
+    const key = authKey(want.owner, want.nonce);
+    refusedAuth.delete(key);
+    const result = await expectedP2.run(want, () => scheme.settle(paymentPayload, requirements));
+    if (refusedAuth.delete(key) && result?.success !== true && !String(result?.transaction || "")) return { ...result, nothingSent: true };
+    if (result?.success !== true) return result;
+    // Paid means the token moved: the receipt this relayer mined must carry
+    // the token's Transfer of exactly the amount from the owner to the treasury.
+    const tx = String(result.transaction || "");
+    let rc = p2Receipts.get(tx);
+    p2Receipts.delete(tx);
+    if (!rc) { try { rc = await pub.getTransactionReceipt({ hash: tx }); } catch { rc = null; } }
+    if (!permit2TransferProven(rc, want, treasury)) return { success: false, errorReason: "own_relayer_transfer_unproven", errorMessage: "the settlement receipt does not show the token moving to our treasury", transaction: tx, network, payer: want.owner };
+    return result;
+  }
+}
+
+/** True when a mined receipt (status success) carries `token`'s Transfer of
+ *  exactly `amount` from `owner` to `treasury`. Pure; exported for the test. */
+export function permit2TransferProven(receipt, { token, owner, amount }, treasury) {
+  if (!receipt || (receipt.status !== "success" && receipt.status !== 1 && receipt.status !== "0x1")) return false;
+  for (const l of receipt.logs || []) {
+    try {
+      if (!isAddressEqual(String(l.address || ""), token)) continue;
+      const t = l.topics || [];
+      if (String(t[0] || "").toLowerCase() !== TRANSFER_TOPIC || t.length !== 3) continue;
+      if (topicAddr(t[1]) !== String(owner).toLowerCase() || topicAddr(t[2]) !== String(treasury).toLowerCase()) continue;
+      if (BigInt(l.data) === BigInt(amount)) return true;
+    } catch { /* a malformed log proves nothing */ }
+  }
+  return false;
 }

@@ -305,7 +305,7 @@ const planOptions = { senders: ALL_SENDERS, maxEachUsd: 0.25, maxTotalUsd: 2, ma
   const prep = await prepareEvm(row, accepts, { clientFor: async () => ({ client: fakeClient(10n ** 18n), account: { address: "0x" + "11".repeat(20) } }) });
   ok(prep.gas === 60_000n && prep.need === 60_000n * 25_000_000_000n && prep.amount === 10_000n && typeof prep.data === "string", `a funded wallet prepares the transfer (gas ${prep.gas}, amount ${prep.amount} at six decimals)`);
   const src = readFileSync(new URL("./refund-run.js", import.meta.url), "utf8");
-  ok(/if \(family === "evm"\) return prepareEvm\(row, accepts\[row\.network\]\);/.test(src) && /release: releaseClaim,/.test(src) && /return sendEvm\(row, accepts\[row\.network\], prep\);/.test(src), "main wires the EVM prepare, the release step and the prepared send");
+  ok(/if \(family === "evm"\) return prepareEvm\(row, accepts\[row\.network\], proof\?\.cashcat \? \{ tokenUnits: proof\.units \} : \{\}\);/.test(src) && /release: releaseClaim,/.test(src) && /return sendEvm\(row, accepts\[row\.network\], prep\);/.test(src), "main wires the EVM prepare, the release step and the prepared send");
   ok(/signTransaction\(request\)/.test(src) && /sendRawTransaction\(\{ serializedTransaction: serialized \}\)/.test(src) && /throw markPreBroadcast\(e\)/.test(src), "the EVM sender signs first (tagged pre-broadcast) and broadcasts the signed bytes separately");
 }
 

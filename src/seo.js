@@ -26,6 +26,7 @@ import { IDEM_MAX_BODY_LABEL } from "./idempotency-limits.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { batchOfferPublic } from "./batch-settlement.js";
 import { CHAIN_PAGES } from "./market-page.js";
+import { robinhoodAssetText } from "./cashcat-accept.js";
 import { EXEC_TIERS } from "./tools/route-execute.js";
 import { stripeEnabled } from "./mpp-stripe.js";
 import { mppMethodsProse, mppMethodsSummary, visaCliMppSentence } from "./mpp-offers.js";
@@ -602,7 +603,7 @@ function llmsFullBody(baseUrl, catalog) {
   // public index (FACILITATOR_PUBLIC_INDEX_CHAINS) says so on its line.
   const indexed = new Set(publicIndexChains());
   const chainItems = Object.entries(CHAIN_PAGES)
-    .map(([key, c]) => `- [${c.chainName}](${baseUrl}/${key}): ${c.asset} (\`${c.caip2}\`)${indexed.has(key) ? `; the facilitator that settles it publishes each settlement on its public index (${baseUrl}/privacy#${PUBLIC_INDEX_ANCHOR})` : ""}`)
+    .map(([key, c]) => `- [${c.chainName}](${baseUrl}/${key}): ${c.caip2 === "eip155:4663" ? robinhoodAssetText(c.asset) : c.asset} (\`${c.caip2}\`)${indexed.has(key) ? `; the facilitator that settles it publishes each settlement on its public index (${baseUrl}/privacy#${PUBLIC_INDEX_ANCHOR})` : ""}`)
     .join("\n");
 
   return `# Agent402.Tools

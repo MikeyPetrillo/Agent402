@@ -58,6 +58,9 @@ try {
   ok(await count() === 5, "the dry run changes nothing");
   const refused = run(["--apply", "--expect", "5"]);
   ok(refused.status === 3 && await count() === 5, "--apply with another count than the dry run printed is refused");
+  // A repeats table an earlier build made, before sales gained its newest
+  // columns (asset, token_amount): the move still lands, column for column.
+  await client.query(`CREATE TABLE "${schema}".sales_repeats (LIKE "${schema}".sales); ALTER TABLE "${schema}".sales_repeats DROP COLUMN asset, DROP COLUMN token_amount; ALTER TABLE "${schema}".sales_repeats ADD COLUMN moved_at BIGINT NOT NULL`);
   const applied = run(["--apply", "--expect", "1"]);
   const moved = (await client.query(`SELECT count(*)::int AS n FROM "${schema}".sales_repeats`).catch(() => ({ rows: [{ n: -1 }] }))).rows[0].n;
   ok(applied.status === 0 && await count("tx = $1", [SIG1]) === 1 && moved === 1 && await count() === 4, `the correction moves the repeat row to sales_repeats and keeps the first (${applied.stdout.trim().split("\n").pop()}${applied.stderr.slice(0, 200)})`);

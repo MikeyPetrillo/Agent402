@@ -55,6 +55,34 @@ export function paidPriceUsd({ basePriceUsd, caip2 = null, meteredUsd = null, pa
   return Number.isFinite(priced) && priced > 0 ? priced : base;
 }
 
+/**
+ * The token an x402 payment paid in and its amount in base units, for the
+ * sales ledger's asset and token_amount columns: an `exact` payment's
+ * accepted asset and the amount it signed (EIP-3009 value or Permit2
+ * permitted amount, which verify holds equal to the accepted amount); any
+ * other scheme (upto, a channel) only when the settle receipt names the
+ * amount settled. Null when unreadable. Never read into a USD figure. Pure.
+ */
+export function paidTokenOf(paymentHeader, settleReceipt = null) {
+  if (typeof paymentHeader !== "string" || !paymentHeader || paymentHeader.length > 65536) return null;
+  try {
+    const p = decodePaymentHeader(paymentHeader);
+    const a = p?.accepted;
+    const asset = typeof a?.asset === "string" && /^[A-Za-z0-9:_\-]{1,128}$/.test(a.asset) ? a.asset : null;
+    if (!asset) return null;
+    const uint = (v) => (/^[0-9]{1,78}$/.test(String(v ?? "")) ? String(v) : null);
+    if (a?.scheme === "exact") {
+      const signed = uint(p?.payload?.authorization?.value) ?? uint(p?.payload?.permit2Authorization?.permitted?.amount) ?? uint(a?.amount);
+      return signed ? { asset, amount: signed } : null;
+    }
+    let settled = null;
+    if (typeof settleReceipt === "string" && settleReceipt) {
+      try { settled = uint(JSON.parse(Buffer.from(settleReceipt, "base64").toString("utf8"))?.amount); } catch { settled = null; }
+    }
+    return settled ? { asset, amount: settled } : null;
+  } catch { return null; }
+}
+
 /** The network a payment header pays on (v2 `accepted.network`, v1
  *  `network`), lowercased, or null. Read after the gate verified the header,
  *  so it is the network the facilitator verified. */

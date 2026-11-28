@@ -559,13 +559,13 @@ export async function cappedResendVerdict(p, deps) {
  * the sale (saleExists) and books nothing more. `networkName(caip2)` names
  * the chain as the books do. Answers whether it booked.
  */
-export async function bookCappedServe({ slug, tx, network, payer, priceUsd, wire, internal = false, synthetic = false, clientUa = null, ownWallet = false }, sinks) {
+export async function bookCappedServe({ slug, tx, network, payer, priceUsd, wire, internal = false, synthetic = false, clientUa = null, ownWallet = false, asset = null, tokenAmount = null }, sinks) {
   let exists = false;
   try { exists = !!(await sinks.saleExists(tx)); } catch { exists = false; }
   if (exists) return false;
   const net = sinks.networkName(network) || network;
   const w = wire === "mpp" ? "mpp" : "x402";
-  try { await sinks.recordSale({ slug, priceUsd, rail: "usdc", network: net, payer, tx, synthetic, wire: w }); } catch { /* never break serving for accounting */ }
+  try { await sinks.recordSale({ slug, priceUsd, rail: "usdc", network: net, payer, tx, synthetic, wire: w, asset, tokenAmount }); } catch { /* never break serving for accounting */ }
   try { sinks.recordServedCall(slug, "usdc", net, w === "mpp" ? "mpp" : null, { internal }); } catch { /* counting only */ }
   try { sinks.capturePostHogSettlement({ slug, rail: "usdc", network: net, priceUsd, synthetic, payer, clientUa, wire: w, ownWallet }); } catch { /* telemetry only */ }
   return true;
