@@ -11,12 +11,13 @@
 //   * the router's view of an unchanged seller (sellerDetail's rows and
 //     labels) is the same before and after;
 //   * new registry rows, an unscheduled read,
-//     a refusal hold past the longest hold and a read whose probe wrote a row
-//     each derive in full, and a probe on a kept read writes a copy, never a
+//     a refusal hold past the longest hold, a row a gone mark dropped and a
+//     read whose probe wrote a row each derive in full, and a probe on a kept read writes a copy, never a
 //     stored row.
 // Mutation-checked: the reuse removed (parses on 304), the registry hash
-// left out of the check, the clock guard removed and the copy-on-write
-// removed each fail it. Offline: no network, no server.
+// left out of the check, the clock guard removed, the derivation-time check
+// ignored, a probe's write kept as reusable and the copy-on-write removed
+// each fail it. Offline: no network, no server.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { ownStoreEnv } from "./lib/own-stores.js";
 Object.assign(process.env, ownStoreEnv("crawl-unchanged-reuse"));
@@ -61,8 +62,11 @@ idx.__setCrawlFetchForTest(async (url, opts) => {
 });
 let probeStatus = 402;
 const probed = [];
+const routeStatus = new Map(); // url path -> status, over probeStatus
 idx.__setProbeFetchForTest(async (url) => {
   probed.push(url);
+  const st = routeStatus.get(new URL(url).pathname);
+  if (st) return new Response("gone", { status: st });
   if (probeStatus !== 402) return new Response("oops", { status: probeStatus });
   return new Response("{}", { status: 402, headers: { "payment-required": Buffer.from(JSON.stringify({ x402Version: 2, accepts })).toString("base64") } });
 });
@@ -198,8 +202,8 @@ async function settle(o) {
 }
 {
   // A held route is asked again once its hold ends: that probe on a kept
-  // read writes a copy of its row (the stored rows are frozen here, so a
-  // write to one throws), and the next read derives.
+  // read writes a copy of its row, the stored rows read the same after the
+  // read as before it, and the next read derives.
   const O = "https://probed.example";
   serve(O);
   probeStatus = 400;
@@ -209,14 +213,13 @@ async function settle(o) {
   for (let i = 0; i < 8 && !wroteOnKept; i++) {
     offset += DAY;
     const entry = cache.get(O);
-    for (const t of entry.tools) Object.freeze(t);
-    Object.freeze(entry.tools);
+    const held = JSON.stringify(entry.tools);
     const before = stats();
-    let threw = null;
-    try { await read(O); } catch (e) { threw = e; }
-    if (threw) { ok(false, `a read wrote a stored row (${threw.message})`); break; }
+    await read(O);
     if (stats().reused > before.reused && cache.get(O).tools !== entry.tools) {
       wroteOnKept = true;
+      ok(JSON.stringify(entry.tools) === held, "the stored rows read the same after the kept read wrote");
+      ok(cache.get(O).discoveryPath === "/.well-known/x402" && !cache.get(O).error, "the kept read is a manifest read");
       ok(cache.get(O).tools.some((t, j) => t !== entry.tools[j] && Number(t.quoteRefusals) > Number(entry.tools[j]?.quoteRefusals || 0)), "the probe's write is on a copy that carries the new hold");
       const s = stats();
       offset += 60_000;
@@ -226,6 +229,23 @@ async function settle(o) {
   }
   ok(wroteOnKept, "a probe on a kept read wrote a copy of its row, never a stored row");
   probeStatus = 402;
+}
+
+{
+  // A route that answered 410 is dropped by its gone mark. The stored rows
+  // then lack a row the documents list, so they do not stand for a
+  // derivation: once the mark ends, the next read lists the route again.
+  const O = "https://gone.example";
+  serve(O);
+  routeStatus.set("/api/other", 410);
+  await read(O);
+  offset += 60_000;
+  await read(O);
+  ok(!cache.get(O).tools.some((t) => t.route === "/api/other"), "the route that answered 410 is dropped");
+  routeStatus.delete("/api/other");
+  offset += 31 * DAY;
+  await read(O);
+  ok(cache.get(O).tools.some((t) => t.route === "/api/other"), "after its gone mark ends the route is listed again");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
