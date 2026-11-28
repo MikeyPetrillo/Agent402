@@ -670,10 +670,15 @@ export function createLateSettleBook({
       if (outcome === "booked_owed") {
         evidence = e.tx || given;
         if (!evidence) return { ok: false, error: "booked_owed needs tx: the transfer that landed (the entry names none)" };
-        let dec = decimals == null || decimals === "" ? null : Number(decimals);
+        // A token whose base units are not dollars is owed at the USD price
+        // recorded when it was sold (the reconcile pass's rule), never a
+        // figure derived from its amount and decimals.
+        const nonDollar = isNonDollarAsset(e.network, e.asset);
+        if (nonDollar && !(Number(e.usd) > 0)) return { ok: false, error: "no USD price recorded for this non-dollar token payment; the entry is kept for a person to repay by hand" };
+        let dec = nonDollar || decimals == null || decimals === "" ? null : Number(decimals);
         if (dec != null && !(Number.isInteger(dec) && dec >= 0 && dec <= 36)) return { ok: false, error: "decimals must be an integer from 0 to 36" };
-        if (dec == null && railOf(e.network) !== "evm") return { ok: false, error: "pass decimals for a transfer on this network" };
-        if (dec == null) {
+        if (!nonDollar && dec == null && railOf(e.network) !== "evm") return { ok: false, error: "pass decimals for a transfer on this network" };
+        if (!nonDollar && dec == null) {
           try {
             const url = rpcFor(e.network);
             dec = Number(BigInt(await call(url, "eth_call", [{ to: e.asset, data: "0x313ce567" }, "latest"]) || "0x0"));
@@ -681,9 +686,9 @@ export function createLateSettleBook({
           if (!(Number.isInteger(dec) && dec >= 0 && dec <= 36)) return { ok: false, error: "the token's decimals could not be read; pass decimals" };
         }
         await recordOwed({
-          slug: e.slug, network: e.network, payer: e.payer, priceUsd: Number(e.amount) / 10 ** dec,
+          slug: e.slug, network: e.network, payer: e.payer, priceUsd: nonDollar ? Number(e.usd) : Number(e.amount) / 10 ** dec,
           tx: evidence, httpStatus: 402, wire: "x402",
-          note: `${SETTLED_AFTER_402}: booked by an operator: ${note.trim().slice(0, 120)}`,
+          note: `${SETTLED_AFTER_402}: booked by an operator${nonDollar ? `; paid in token ${e.asset}, ${e.amount} base units` : ""}: ${note.trim().slice(0, 120)}`,
         });
         if (!(await owedRecorded(evidence).catch(() => false))) return { ok: false, error: "the refund ledger did not take the debt; the entry is kept" };
       }

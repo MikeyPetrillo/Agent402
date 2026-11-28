@@ -598,6 +598,26 @@ await check("an operator resolves an unresolved entry (dismissed, paid, booked_o
   for (let i = 700; i < 703; i++) receipts.delete(txh(i));
 });
 
+await check("an operator's booked_owed on a non-dollar token (CASHCAT) books the recorded USD price, never its amount over its decimals; with no USD price it refuses and keeps the entry", async () => {
+  const CASHCAT = "0x020bfC650A365f8BB26819deAAbF3E21291018b4";
+  const book = makeBook({ recordOwed: recordRefundOwed, owedRecorded: async (tx) => !!(await refundByEvidenceFresh(tx)) });
+  receipts.set(txh(730), "fail"); receipts.set(txh(731), "fail");
+  await book.book(entry(730, { asset: CASHCAT, amount: "25000000000000000000", usd: 0.01 }));
+  await book.book(entry(731, { asset: CASHCAT, amount: "25000000000000000000" }));
+  clock += 2 * 60_000; await book.reconcile(); clock += MAX_AGE_MS + 60_000; await book.reconcile();
+  const key = (i) => book.list().find((e) => e.tx === txh(i))?.key;
+  assert.ok(key(730) && key(731), "both aged out to unresolved");
+  assert.equal((await book.resolve(key(730), { outcome: "booked_owed", note: "explorer: landed", decimals: 6 })).ok, true);
+  const row = await refundByEvidenceFresh(txh(730));
+  assert.ok(row && row.status === "owed" && Math.abs(row.priceUsd - 0.01) < 1e-12, `booked at the sale's USD price: ${JSON.stringify(row)}`);
+  const r = await book.resolve(key(731), { outcome: "booked_owed", note: "explorer: landed", decimals: 18 });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /no USD price recorded/);
+  assert.equal(await refundByEvidenceFresh(txh(731)), null, "no debt is derived from the token amount");
+  assert.ok(key(731), "the entry is kept for a person");
+  receipts.delete(txh(730)); receipts.delete(txh(731));
+});
+
 await check("a pending entry is the reconcile pass's: an operator cannot resolve it, and booked_owed keeps the entry when the ledger does not take the debt", async () => {
   const book = makeBook({ recordOwed: async () => false, owedRecorded: async () => false });
   await book.book(entry(710));
