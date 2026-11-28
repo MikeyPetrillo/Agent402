@@ -15,7 +15,7 @@
     "src/credits-page.js": "2026-11-28",
     "src/decide-page.js": "2026-11-24",
     "src/glossary.js": "2026-11-24",
-    "src/guides.js": "2026-11-27",
+    "src/guides.js": "2026-11-28",
     "src/how-to-pay.js": "2026-11-27",
     "src/human-reports-page.js": "2026-11-27",
     "src/index-tools-page.js": "2026-11-23",
@@ -359,7 +359,7 @@
     },
     "/guides/buying-at-volume": {
       "published": "2026-11-07",
-      "modified": "2026-11-26"
+      "modified": "2026-11-28"
     },
     "/guides/coinbase-business-get-paid-by-agents": {
       "published": "2026-08-26",

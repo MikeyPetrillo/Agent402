@@ -593,6 +593,7 @@ curl -s https://agent402.tools/v1/models \\
 |---|---|---|
 | 400 | the input was refused before the tool ran; the body carries \`expected\`, \`required\`, \`example\` and \`howToCall\` (method, URL and a ready body) | fix the request from \`howToCall\`; not charged on x402 |
 | 402 | the quote, or a refused payment; the first-contact 402 body carries the offer, \`howToCall\` and, on a job route, \`async\` | pay, or fund the wallet the refusal names |
+| 408 | an unpaid request body arrived too slowly (\`body-read-too-slow\`); a paid body is never cut this way | resend at a normal upload speed after \`Retry-After\`; nothing ran and nothing was charged |
 | 409 | the same keyed call is still running | wait \`Retry-After\`, then resend the same key with the same payment header to get its answer |
 | 422 | the tool cannot serve this input (an image too large to read, a body that is not an image), or a URL you supplied answered with a 4xx (\`attribution: "caller"\`) or refused this server's access (\`attribution: "upstream-access"\`) | read \`error\` and the \`howToCall\` note; not charged on x402 |
 | 429 | one of the limits above, or a wallet whose balance does not cover its paid calls in flight (below); the input is fine | wait \`Retry-After\` and retry the same call, or add funds when \`fix\` says so; not charged on x402 |

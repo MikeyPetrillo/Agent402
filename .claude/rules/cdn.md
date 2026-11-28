@@ -28,8 +28,13 @@ Loaded when an edge, job or fetch-guard file is read.
   body whose price does not read it without reading it, rate-limits the unpaid ones that are
   parsed, and reserves each parse against one in-flight budget (`LARGE_BODY_INFLIGHT_MAX_MB`,
   default 256; 503 with Retry-After when spent), of which one client address holds at most a
-  quarter (never less than two of the largest route's bodies). A slow body is bounded by the
-  server's `HTTP_REQUEST_TIMEOUT_MS`.
+  quarter (never less than two of the largest route's bodies). `/mcp` draws its unpaid parses
+  from its own pool (half the budget; a connector payment rides in the body, so every large
+  `/mcp` message is unpaid at the gate) and reserves four times its body size, the memory one
+  message measured; the image routes keep their own pool. An unpaid body must keep up with
+  `UNPAID_MIN_READ_BYTES_PER_SEC` after `UNPAID_READ_GRACE_MS`, or it is answered 408
+  `body-read-too-slow` with Retry-After 1 and its place is freed; a paid body is bounded only by
+  the server's `HTTP_REQUEST_TIMEOUT_MS`.
 - **Outbound fetches:** every buyer-supplied URL goes through `src/tools/fetch-guard.js`. A name
   that does not resolve and a private address get one neutral 400 (a host a kit reads on its own passes `ownUpstream: true` to `safeFetch` or `assertPublicUrl`, and the same refusal is our 503, `attribution: "ours"`, `hint: "our-egress"`, Retry-After 5: `ownUpstreamUnresolved`); a resolver that cannot answer
   (EAI_AGAIN and the other transient codes, or a lookup past `DNS_LOOKUP_TIMEOUT_MS`, default 10 s)
