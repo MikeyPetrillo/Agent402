@@ -206,7 +206,7 @@ export async function stockTokenHistory(input, { bars = readStockSwapBody, reade
   const body = await Promise.resolve().then(() => bars()).catch(() => null);
   const h = historyFromBody(body, t.pools, { days, nowTs: Math.floor(nowMs() / 1000) });
   if (!h.coveredDays && readerOn()) {
-    throw bad(`The ${t.symbol} swap bars for the last ${days} UTC days are still being built from the chain on this server, so there is nothing to answer yet; nothing was charged. Retry in a few minutes.`, 503);
+    throw bad(`The ${t.symbol} swap bars for the last ${days} UTC days are still being built from the chain on this server, so there is nothing to answer yet. Retry in a few minutes.`, 503);
   }
   const short = h.coveredDays < days;
   return {

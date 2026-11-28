@@ -316,7 +316,7 @@ const kitPools = [{ pool: POOLS[0].pool, fee: 500 }, { pool: POOLS[1].pool, fee:
   let e400 = null; try { await stockTokenHistory({ symbol: "NVDA", days: "2.5" }, { bars: async () => body }); } catch (e) { e400 = e; }
   ok(e400?.statusCode === 400 && /days/.test(e400.message), "a fractional days is a 400 naming the field");
   let e503 = null; try { await stockTokenHistory({ symbol: "NVDA", days: 7 }, { bars: async () => null, readerOn: () => true, nowMs: () => NOW_MS }); } catch (e) { e503 = e; }
-  ok(e503?.statusCode === 503 && /nothing was charged/.test(e503.message), "nothing covered while the reader is on: 503, never a charged empty answer");
+  ok(e503?.statusCode === 503 && /still being built/.test(e503.message), "nothing covered while the reader is on: 503, never a charged empty answer");
   const off = await stockTokenHistory({ symbol: "NVDA", days: 7 }, { bars: async () => null, readerOn: () => false, nowMs: () => NOW_MS });
   ok(off.bars.length === 0 && off.coverageStart === null && off.partial === true && /no coverage/.test(off.partialReason), "reader off and nothing stored: an empty answer that says so");
   const quiet = await stockTokenHistory({ symbol: "TSLA", days: 7 }, { bars: async () => body, readerOn: () => true, nowMs: () => NOW_MS });
