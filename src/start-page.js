@@ -21,6 +21,7 @@ import { siteOrgRef } from "./site-org.js";
 import { mcpInstallHints } from "./mcp-flagship.js";
 import { isComputePayable } from "./pow.js";
 import { creditsSalesEnabled, creditsConnectorOn, CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
+import { SPEND_PATH } from "./credits-spend.js";
 import { HUMAN_PRODUCTS, humanCheckoutEnabled } from "./human-checkout.js";
 import { cardReportPriceRange } from "./report-tiers.js";
 import { BASE_NO_GAS_PLAIN } from "./base-no-gas.js";
@@ -79,7 +80,11 @@ export function connectorInstallLink(url, name = "Agent402") {
 // SHA-256 hash of its input, computed here so the page and the tool agree.
 export const START_FIRST_ANSWER_PREFIX = createHash("sha256").update(START_FIRST_PROMPT.input.text).digest("hex").slice(0, 8);
 
-export function startApps(baseUrl, { connector = false } = {}) {
+// The phone path's pointer to a credits key's spend view, shown only while
+// credits are on sale (the view's balance and limits exist only then).
+export const START_SPEND_SENTENCE = "See what your credits key spent today, against its limits, at";
+
+export function startApps(baseUrl, { connector = false, creditsOnSale = false } = {}) {
   const install = mcpInstallHints(baseUrl);
   const credits = `${baseUrl}${CREDITS_CONNECTOR_PATH}`;
   const url = connector ? credits : install.hostedUrl;
@@ -101,6 +106,7 @@ export function startApps(baseUrl, { connector = false } = {}) {
       prompt: START_FIRST_PROMPT.text,
       success: `It works when Claude answers with a hash that starts with ${START_FIRST_ANSWER_PREFIX}.`,
       pay: connector ? null : "Paid tools are paid per call in USDC from a crypto wallet that you set up once on a computer.",
+      spend: creditsOnSale ? `${START_SPEND_SENTENCE} ${SPEND_PATH}.` : null,
     },
     { id: "claude-desktop", name: "Claude desktop", step: CONNECTOR_MENU_STEP, copy: url },
     { id: "cursor", name: "Cursor", step: "In ~/.cursor/mcp.json, add this agent402 entry under mcpServers:", copy: entry(connector ? { url: credits } : install.cursorMcpJson.mcpServers.agent402) },
@@ -143,7 +149,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
   const powCount = tools.filter(isComputePayable).length;
   const reportRange = storefront ? cardReportPriceRange(HUMAN_PRODUCTS) : null;
   const viaCredits = Boolean(credits && connector);
-  const apps = startApps(baseUrl, { connector: viaCredits });
+  const apps = startApps(baseUrl, { connector: viaCredits, creditsOnSale: Boolean(credits) });
   const wallet = walletSetup(baseUrl);
   const explorer = CHAIN_PAGES.base.explorerUrl;
   const hosted = mcpInstallHints(baseUrl).hostedUrl;
@@ -176,6 +182,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
             ${block(a.prompt, "the first prompt", "margin:0 0 12px")}
             <p ${P} data-st-success>${esc(a.success)}</p>
             ${a.pay ? `<p ${P} data-pay-step>${esc(a.pay).replace("crypto wallet", `<a href="#fund" ${A}>crypto wallet</a>`)}</p>` : ""}
+            ${a.spend ? `<p ${P} data-st-spend>${esc(START_SPEND_SENTENCE)} <a href="${SPEND_PATH}" ${A}>${SPEND_PATH}</a>.</p>` : ""}
           </div>
         </div>
       </div>` : `<div id="${esc(a.id)}" ${CARD}>
@@ -225,7 +232,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
     </section>`;
 
   const pageLd = { "@context": "https://schema.org", "@type": "HowTo", name: title, description, url: canonical, author: siteOrgRef(baseUrl),
-    step: [...apps, ...wallet.apps].map((a) => ({ "@type": "HowToStep", name: a.name, text: (a.prompt ? [a.step, a.manual, a.copy, a.after, a.then, a.promptLabel, a.prompt, a.success, a.pay] : [a.step, a.copy]).filter(Boolean).join(" ") })) };
+    step: [...apps, ...wallet.apps].map((a) => ({ "@type": "HowToStep", name: a.name, text: (a.prompt ? [a.step, a.manual, a.copy, a.after, a.then, a.promptLabel, a.prompt, a.success, a.pay, a.spend] : [a.step, a.copy]).filter(Boolean).join(" ") })) };
 
   const body = `
   <div style="max-width:1180px;margin:0 auto;padding:50px 30px 64px;">

@@ -148,6 +148,12 @@ const pageText = (html) => html.replace(/<style[\s\S]*?<\/style>/g, "").replace(
 ok(!OFFER.test(pageText(pOff.text)), "sales off: the page body offers no credits and links no balance page");
 ok(OFFER.test(pageText(creditsSpendPage("https://agent402.tools", { salesOn: true }))), "sales on: the page links the balance page");
 ok(/<template id="sp-form-tpl">[\s\S]*<form[\s\S]*<\/template>/.test(pOff.text) && (pOff.text.match(/<form/g) || []).length === 1, "the key form exists only inside a template (no form can submit the key without the script)");
+{
+  // A wallet (x402) payer is pointed at its own history: the my-usage tool, sales on or off.
+  const { WALLET_USAGE_PATH } = await import("../src/credits-spend.js");
+  const mu = /<p class="sp-note" data-sp-wallet>[^<]*<a href="([^"]+)">my-usage<\/a>/;
+  ok(WALLET_USAGE_PATH === "/tools/my-usage" && mu.exec(pOff.text)?.[1] === WALLET_USAGE_PATH && mu.exec(creditsSpendPage("https://agent402.tools", { salesOn: true }))?.[1] === WALLET_USAGE_PATH, "a wallet payer is linked to the my-usage tool page");
+}
 const js = readFileSync(new URL("../assets/credits/spend.js", import.meta.url), "utf8");
 ok(!/localStorage|sessionStorage|indexedDB|document\.cookie|location\.|history\.(?:push|replace)State|innerHTML/.test(js), "the script never writes the key to storage, a cookie or the URL, and draws no markup");
 ok(/authorization: "Bearer " \+ k/.test(js) && /credentials: "omit"/.test(js), "the script sends the key only as the Authorization header, without cookies");

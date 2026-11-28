@@ -25,6 +25,8 @@ export const SPEND_PATH = "/credits/spend";
 export const SPEND_API = "/api/credits/spend";
 /** Entries the view lists, newest first (the balance page's CSV keeps the rest). */
 export const SPEND_ROWS = 50;
+// A wallet (x402) payer's own history: the my-usage tool's page, keyed to the paying wallet.
+export const WALLET_USAGE_PATH = "/tools/my-usage";
 
 // Private to the one credential: never kept by a shared cache, and a cache
 // that keys answers must key them on the Authorization header.
@@ -84,6 +86,7 @@ export function creditsSpendPage(baseUrl, { salesOn = false } = {}) {
     </form>
   </template>
   ${manage}
+  <p class="sp-note" data-sp-wallet>Paying from a wallet over x402 instead? The <a href="${WALLET_USAGE_PATH}">my-usage</a> tool reads your wallet's own paid calls, receipts and refunds.</p>
   <noscript><div class="status"><h2>This page needs JavaScript</h2><p>The same view as JSON: <span style="font-family:var(--font-mono)">GET ${SPEND_API}</span> with <span style="font-family:var(--font-mono)">Authorization: Bearer a402_...</span>.</p></div></noscript>
 </div>
 ${ledgerFooterCompact()}

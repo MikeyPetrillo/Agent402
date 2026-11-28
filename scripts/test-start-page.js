@@ -332,5 +332,20 @@ try {
   await srv2.stop();
 }
 
+// The phone path links the credits spend view only while credits are on sale.
+{
+  const { SPEND_PATH } = await import("../src/credits-spend.js");
+  const phoneCard = (html) => html.slice(html.indexOf(`id="${START_PHONE_ID}"`), html.indexOf(`id="${START_PHONE_ID}-video"`));
+  const spendLink = new RegExp(`<p [^>]*data-st-spend>[^<]*<a href="${SPEND_PATH}"`);
+  const cases = [
+    [{ credits: true, connector: true, storefront: true }, true],
+    [{ credits: true, connector: false, storefront: false }, true],
+    [{ credits: false, connector: false, storefront: true }, false],
+    [{ credits: false, connector: true, storefront: false }, false],
+  ];
+  ok(cases.every(([o, want]) => spendLink.test(phoneCard(startPage(ORIGIN, catalog, o))) === want), "the phone card links /credits/spend only while credits are on sale");
+  ok(cases.every(([o, want]) => startPage(ORIGIN, catalog, o).includes(`href="${SPEND_PATH}"`) === want), "no other part of /start links /credits/spend while credits are off");
+}
+
 console.log(`\n${pass} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
