@@ -4,6 +4,82 @@ All notable user-facing changes to the Agent402 server and site. Package
 releases are listed under the server version they shipped with; each package
 carries its own version on npm.
 
+## v2.19.0 - 2026-11-29
+
+### 2026-11-29 (Stock token prices, inline images, phone filters)
+Site:
+- /start's phone card has an Add to Claude install link, a copy button for
+  the connector address, a QR code of the install link for a desktop screen
+  and the first prompt that checks the connection, followed by a captioned
+  video of the phone steps that loads only its poster until it is played.
+- /tools filters for free tools, paid tools and tools that work on a phone;
+  the filters work from the page address with no script.
+- Google Analytics counts the steps of the phone setup on /start (that a
+  step was shown or a copy button was used, never what was copied), and
+  sends nothing after analytics consent is withdrawn.
+- /credits/spend links a wallet payer to the my-usage tool, which reads that
+  wallet's own paid calls, receipts and refunds.
+Tools:
+- New: stock-token-price returns a listed tokenized-stock token's price on
+  Robinhood Chain from this server's own reads of its USDG pools at one
+  block, with the token's own multiplier and pause flag and the pool's
+  depth; 24-hour change, volume, high and low come from stored swap bars and
+  are null with a reason when the bars do not span the window. A token
+  price, not an exchange price; information only, not investment advice.
+- New: stock-token-history returns daily UTC open, high, low, close and
+  volume for a listed tokenized-stock token, built from its pools' swaps by
+  a background reader; when the stored bars cover fewer days than asked, the
+  answer says partial with the reason. A token price, not an exchange price.
+- Image, OCR and barcode tools take an image inline, as a data: URL or
+  base64, as well as by URL, and images-to-pdf takes a list of inline
+  images; an inline image's size, format and pixel header are checked before
+  it is decoded, and nothing is fetched for it.
+- Us-macro-series reads its Federal Reserve Board H.10 exchange-rate and
+  H.15 interest-rate series from each release's own XML file, read as a
+  stream, as it reads H.6.
+Index:
+- A seller whose documents are unchanged since the last crawl, its llms.txt,
+  a registry-only listing and a fallback document included, keeps its listed
+  routes and labels without a new parse or a new stored row.
+Router:
+- A purchase from an outside seller whose 402 declares the x402
+  payment-identifier extension carries one id of its own, sent with every
+  resend of that payment; a declaration this buyer cannot satisfy is refused
+  before anything is signed.
+Operations:
+- A seller board rebuild that reaches its time bound stops at its next
+  checkpoint and keeps its cursors and its published board; a run that
+  finishes past its bound takes the board's word off stalled.
+- The scheduled marketplace presence check also buys, once per absence and
+  under a run cap of its own, a listed route priced above the keep-alive
+  ceiling and a hosted connector listing that dropped out.
+
+### 2026-11-29 (Pay in CASHCAT on Robinhood Chain)
+Payments:
+- On a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`, the 402 of a
+  flat-priced route on Robinhood Chain can also carry an accept in CASHCAT,
+  paid through Permit2 and settled by this server's own relayer, at the
+  route's price converted at the chain's own pool prices. A pool whose spot
+  price strays from its ten-minute average or that holds less than a depth
+  floor is not used, two price paths that disagree give no price, and with
+  no price that 402 leaves the CASHCAT accept out while every other accept
+  stays offered.
+
+### 2026-11-29 (Job-done notices)
+API:
+- On a server that sets `JOB_NOTIFY=on`, an async job or a connector task
+  can name an https URL for one signed POST, or one email address for one
+  plain message, sent when it ends; the notice names the job and its final
+  status, never the result, and the URL or address is kept in memory only
+  until it is sent or the job expires.
+
+### 2026-11-29 (Credits spend view)
+Site:
+- On a server that sets `CREDITS_SALES=on`, a credits key holder can read
+  the key's balance, today's spend against its limits and when they reset,
+  its latest activity and each connected app's day at /credits/spend, and
+  /start's phone card links there.
+
 ## v2.18.0 - 2026-11-28
 
 ### 2026-11-28 (Shorter pages, clearer answers)
