@@ -490,6 +490,8 @@
     "stock-dividends",
     "stock-history",
     "stock-quote",
+    "stock-token-history",
+    "stock-token-price",
     "string-similarity",
     "summarize",
     "sun-times",

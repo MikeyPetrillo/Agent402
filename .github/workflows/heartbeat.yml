@@ -1656,6 +1656,32 @@ jobs:
               ;;
           esac
 
+      # Stock token swap reader (src/stock-swap-reader.js): one word on
+      # /api/gateway-status. stalled pages; ok and behind close; off and
+      # unknown do neither. The status Worker runs the same check under the
+      # same title.
+      - name: Stock token swap reader check (alarm when the reader is stalled)
+        if: always()
+        continue-on-error: true
+        run: |
+          WORD=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.stockTokenHistory.status // "unknown"' 2>/dev/null || echo unknown)
+          case "$WORD" in off|ok|behind|stalled|unknown) ;; *) WORD=unknown ;; esac
+          echo "stock token swap reader: $WORD"
+          TITLE="Scheduled check needs review: stock-history-reader"
+          OPEN=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty' 2>/dev/null || echo "")
+          case "$WORD" in
+            stalled)
+              if [ -z "$OPEN" ]; then
+                node scripts/check-issue.js --title "$TITLE" --trust-owner >/dev/null 2>&1 || echo "issue create failed"
+              fi
+              ;;
+            ok|behind)
+              if [ -n "$OPEN" ]; then
+                gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null 2>&1 || true
+              fi
+              ;;
+          esac
+
       # Refunds owed (src/refund-ledger.js): one word on /api/gateway-status.
       # owed (any buyer's debt past a 15 min grace) / aging / stuck page; ok
       # closes; unknown does neither. The status Worker runs the same check

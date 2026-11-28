@@ -30,6 +30,10 @@ const V3_FACTORY = {
   arbitrum: "0x1F98431c8aD98523631AE4a59f267346ea31F984",
   optimism: "0x1F98431c8aD98523631AE4a59f267346ea31F984",
   base:     "0x33128a8fC17869897dcE68Ed026d694621f6FDfD",
+  // Robinhood Chain (eip155:4663): read on chain, every USDG pool the stock
+  // token kit lists answers factory() with it and it answers getPool for each
+  // (scripts/fixtures/stock-pool-reads.json). Not a canonical deployment.
+  robinhood: "0x1f7d7550B1b028f7571E69A784071F0205FD2EfA",
 };
 
 const ADDR_RE = /^0x[a-fA-F0-9]{40}$/;

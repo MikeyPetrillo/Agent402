@@ -104,6 +104,7 @@ export const PREVIOUS_TITLES = Object.freeze({
   "sanctions-report": [],
   "replay-store-marks": ["Replay store marks PENDING (Redis)"],
   "upstream-caps": [],
+  "stock-history-reader": [],
   "report-quality": ["Paid report quality REGRESSED"],
   "revenue-read": ["Live revenue read is stale"],
   "robinhood-settler": ["robinhoodSettler: our own relayer has been settling Robinhood sales for hours"],

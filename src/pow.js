@@ -363,7 +363,7 @@ export const WALLET_ONLY_SLUGS = new Set([
   // Dex-kit: 3 on-chain RPC readers (dex-pair, dex-pool, dex-quote read
   // through chain-kit's transport and share its quota). All wallet-only for
   // the same reasons as their underlying upstream.
-  "dex-pair", "dex-pool", "dex-quote",
+  "dex-pair", "dex-pool", "dex-quote", "stock-token-price",
   // Prediction-market-kit: Kalshi. Keyless but external HTTP; PoW would let
   // one client farm the per-IP rate limits we share with everyone else.
   "kalshi-markets", "kalshi-event", "kalshi-live-data", "kalshi-weather-index",
