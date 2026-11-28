@@ -380,5 +380,99 @@ async function settle(o) {
   ok(cache.get(O).tools.some((t) => t.route === "/api/other"), "after its gone mark ends the fallback route is listed again");
 }
 
+// ---- a registry-only seller: no document, rows from the registry alone ---------
+{
+  const O = "https://registry-only.example";
+  const rows = (desc = "Listed by a registry.") => [
+    { seller: O, route: "/api/a", method: "GET", name: "a", slug: "a", description: desc, price: "0.005", paid: true, networks: ["eip155:8453"], provenance: "bazaar" },
+    { seller: O, route: "/api/b", method: "GET", name: "b", slug: "b", description: "Another registry row.", price: "0.005", paid: true, networks: ["eip155:8453"], provenance: "bazaar" },
+  ];
+  idx.__testSetBazaarTools(O, rows());
+  await read(O);
+  const e0 = cache.get(O);
+  ok(e0?.source === "bazaar-fallback" && e0.tools.length === 2 && e0.originResponded === false, "a registry-only seller is listed from its registry rows");
+  ok(await settle(O), "a registry-only seller stands on its derivation when its rows repeat");
+  // The same rows in a new list, as a registry pass swaps lists in.
+  idx.__testSetBazaarTools(O, rows());
+  const kept = cache.get(O), labels = view(O);
+  offset += 30 * 60_000;
+  const s0 = stats();
+  await read(O);
+  const s1 = stats();
+  const now = cache.get(O);
+  ok(s1.derived === s0.derived && s1.reused === s0.reused + 1, "the same registry rows run no pass");
+  ok(now.tools === kept.tools && view(O) === labels && now.fetchedAt > kept.fetchedAt, "rows and labels kept, the read's time advanced");
+  ok(now.source === "bazaar-fallback" && now.originResponded === false && Array.isArray(now.fallbackErrors) && now.fallbackErrors.length > 0
+    && now.history.length >= kept.history.length && now.history.at(-1) === kept.history.at(-1), "the entry still says the origin served nothing, with this read's reasons and a failed read in its history");
+  // Changed rows derive once and list the change.
+  idx.__testSetBazaarTools(O, rows("A changed registry row."));
+  const s2 = stats();
+  await read(O);
+  ok(stats().derived === s2.derived + 1 && cache.get(O).tools.some((t) => /changed registry row/i.test(t.description)), "changed registry rows derive once and list the change");
+  // An unscheduled read derives in full.
+  ok(await settle(O), "settled on the changed rows");
+  const s3 = stats();
+  await read(O, { scheduled: false });
+  ok(stats().derived === s3.derived + 1, "an unscheduled read of a registry-only seller derives in full");
+  // A document appearing ends the reuse: the seller is read from it.
+  ok(await settle(O), "settled again");
+  docs.set(`${O}/openapi.json`, { body: JSON.stringify(openapi(O)), etag: null });
+  // Past the per-path back-off its 404s earned, so the document is asked for.
+  offset += 7 * 3_600_000;
+  await read(O);
+  ok(cache.get(O).source === "openapi-fallback", "a document that appears is read, not passed over");
+  docs.delete(`${O}/openapi.json`);
+}
+{
+  // Probes on a kept registry-only read write copies; a hold past the
+  // longest hold and a gone mark that ended derive in full.
+  const O = "https://registry-probed.example";
+  const rows = () => [
+    { seller: O, route: "/api/a", method: "GET", name: "a", slug: "a", description: "Row a.", price: "0.005", paid: true, networks: ["eip155:8453"], provenance: "bazaar" },
+    { seller: O, route: "/api/b", method: "GET", name: "b", slug: "b", description: "Row b.", price: "0.005", paid: true, networks: ["eip155:8453"], provenance: "bazaar" },
+  ];
+  idx.__testSetBazaarTools(O, rows());
+  probeStatus = 400;
+  await read(O);
+  ok(await settle(O), "settled");
+  let wroteOnKept = false;
+  for (let i = 0; i < 10 && !wroteOnKept; i++) {
+    offset += DAY;
+    const entry = cache.get(O);
+    const snap = JSON.stringify(entry.tools);
+    const before = stats();
+    await read(O);
+    if (stats().reused > before.reused && cache.get(O).tools !== entry.tools) {
+      wroteOnKept = true;
+      ok(JSON.stringify(entry.tools) === snap, "a registry-only kept read's probe writes a copy, never a stored row");
+      const s = stats();
+      offset += 60_000;
+      await read(O);
+      ok(stats().derived === s.derived + 1, "and the next registry-only read derives in full");
+    }
+  }
+  ok(wroteOnKept, "a probe on a registry-only kept read wrote a row");
+  ok(await settle(O), "settled after the probe's write");
+  offset += 20 * DAY;
+  const s4 = stats();
+  await read(O);
+  ok(stats().derived === s4.derived + 1, "a registry-only hold past the longest hold derives in full");
+  probeStatus = 402;
+  const G = "https://registry-gone.example";
+  idx.__testSetBazaarTools(G, [
+    { seller: G, route: "/api/a", method: "GET", name: "a", slug: "a", description: "Row a.", price: "0.005", paid: true, networks: ["eip155:8453"], provenance: "bazaar" },
+    { seller: G, route: "/api/other", method: "GET", name: "o", slug: "o", description: "Row o.", price: "0.005", paid: true, networks: ["eip155:8453"], provenance: "bazaar", declared: false },
+  ]);
+  routeStatus.set("/api/other", 410);
+  await read(G);
+  offset += 60_000;
+  await read(G);
+  ok(cache.get(G)?.source === "bazaar-fallback" && !cache.get(G).tools.some((t) => t.route === "/api/other"), "a registry route that answered 410 is dropped");
+  routeStatus.delete("/api/other");
+  offset += 31 * DAY;
+  await read(G);
+  ok(cache.get(G).tools.some((t) => t.route === "/api/other"), "after its gone mark ends the registry route is listed again");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

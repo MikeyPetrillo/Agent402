@@ -7577,33 +7577,38 @@ async function crawlReadUnchanged({ originUrl, prev, reuse, manifestRes, manifes
   return { done: true };
 }
 
-/** The fallback derivation (an OpenAPI or /agents.json seller with no
- *  manifest) `prev` may stand on, or null. */
-function reusableFallback(prev) {
+/** The fallback derivation `prev` may stand on, or null: `kind` "fallback"
+ *  (an OpenAPI or /agents.json seller with no manifest) or "registry" (a
+ *  seller listed from registry rows alone). */
+function reusableFallback(prev, kind = "fallback") {
   const memo = prev && typeof prev === "object" ? derivedFrom.get(prev) : null;
-  if (!memo?.reusable || memo.kind !== "fallback") return null;
-  if (prev.source !== "openapi-fallback" || prev.discoveryPath !== memo.path || prev.error || prev.readIncomplete || prev.toolsCapped || !Array.isArray(prev.tools)) return null;
+  if (!memo?.reusable || memo.kind !== kind) return null;
+  if (prev.source !== FALLBACK_SOURCE[kind] || (prev.discoveryPath ?? null) !== memo.path || prev.error || prev.readIncomplete || prev.toolsCapped || !Array.isArray(prev.tools) || !prev.tools.length) return null;
   return memo;
 }
+// The source each fallback kind's entry names.
+const FALLBACK_SOURCE = { fallback: "openapi-fallback", registry: "bazaar-fallback" };
 /** After a fallback store: record whether the stored rows are what the next
  *  derivation of the same documents gives (reuseCheckSteps). */
-async function noteFallbackDerivation(originUrl, base, { path, openapiKey, docKey, registryHash, examples }) {
+async function noteFallbackDerivation(originUrl, base, { kind, path, openapiKey, docKey, registryHash, examples }) {
   const stored = cache.get(originUrl);
-  if (!base || !stored || stored.toolsCapped || stored.source !== "openapi-fallback" || stored.discoveryPath !== path || docKey == null) return;
+  if (!base || !stored || stored.toolsCapped || stored.source !== FALLBACK_SOURCE[kind] || (stored.discoveryPath ?? null) !== path || docKey == null) return;
   const gen = reuseCheckSteps(base, stored, originUrl);
   const reusable = base.length > FALLBACK_PASS_TURN_ROWS
     ? await crawlWalkLaned("reuse-check", { origin: originUrl, doc: `${base.length}-rows` }, gen)
     : (await crawlLaneTurn(), runSteps(gen));
   derivedFrom.set(stored, {
-    kind: "fallback", path, openapiKey, docKey, registryHash, examples,
+    kind, path, openapiKey, docKey, registryHash, examples,
     reusable: reusable === true && (!examples.openapi || probeExampleMemo.get(originUrl, "openapi") != null),
   });
 }
-/** The scheduled read of a fallback seller whose documents and registry rows
- *  are the derived ones (checked by the caller): unless the clock or the
+/** The scheduled read of a fallback seller whose documents (none, for a
+ *  registry-only seller) and registry rows are the derived ones (checked by
+ *  the caller): unless the clock or the
  *  probe-example memo says otherwise, the stored rows stand and the read is
  *  recorded on them, as crawlReadUnchanged does for a manifest seller. */
-async function fallbackReadUnchanged({ originUrl, prev, reuse, deadlineAt, forcePaywall, pastDeadline, scheduled }) {
+async function fallbackReadUnchanged({ originUrl, prev, reuse, deadlineAt, forcePaywall, pastDeadline, scheduled, fallbackErrors = [] }) {
+  const registryOnly = reuse.kind === "registry";
   if (reuse.examples?.openapi && probeExampleMemo.get(originUrl, "openapi") == null) return { done: false };
   if (reuseLapsed(prev.tools)) return { done: false };
   crawlDerivations.reused++;
@@ -7626,11 +7631,12 @@ async function fallbackReadUnchanged({ originUrl, prev, reuse, deadlineAt, force
     tools,
     fetchedAt: Date.now(),
     error: null,
-    source: "openapi-fallback",
+    source: FALLBACK_SOURCE[reuse.kind],
     discoveryPath: reuse.path,
-    fallbackErrors: undefined,
-    history: rollHistory(prev, true),
-    originResponded: true,
+    // A registry-only entry says why each surface gave nothing, as read now.
+    fallbackErrors: registryOnly ? fallbackErrors : undefined,
+    history: rollHistory(prev, !registryOnly),
+    originResponded: !registryOnly,
     paywall,
   });
   const stored = cache.get(originUrl);
@@ -7999,7 +8005,6 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
         && (await fallbackReadUnchanged({ originUrl, prev, reuse: fallbackReuse, deadlineAt, forcePaywall, pastDeadline, scheduled })).done) return;
     }
     let agentsKey = null;
-    crawlDerivations.derived++;
     try {
       if (openapiReadError) throw openapiReadError;
       const text = openapiText;
@@ -8074,6 +8079,14 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     // FALLBACK_PASS_TURN_ROWS runs each pass in the crawl lane, a slice at a
     // time; the passes, their inputs and order are as before. A small list
     // runs them in this turn.
+    // A registry-only seller (no document accepted, every read the seller's
+    // own answer) whose registry rows hash as the derived ones: the stored
+    // rows stand (fallbackReadUnchanged), as for a seller with documents.
+    const registryReuse = scheduled && !openapiTools.length && !openapi && !oursFailed && bazaarTools.length && bazaarTools.length <= SELLER_TOOL_CAP
+      ? reusableFallback(prev, "registry") : null;
+    if (registryReuse && await registryRowsHashOf(bazaarTools, originUrl) === registryReuse.registryHash
+      && (await fallbackReadUnchanged({ originUrl, prev, reuse: registryReuse, deadlineAt, forcePaywall, pastDeadline, scheduled, fallbackErrors })).done) return;
+    crawlDerivations.derived++;
     const allRoutes = openapi ? await openapiAllOperationRoutesSliced(openapi, originUrl, { origin: originUrl, doc: openapiPath || "/openapi.json" }) : [];
     const listed = bazaarTools.length + openapiTools.length;
     const laned = listed > FALLBACK_PASS_TURN_ROWS;
@@ -8105,7 +8118,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
         if (laned) await meter.lane("stamp", stampSteps); else meter.sync("stamp", stampSteps);
         // The document rows as the next read would derive them, kept (a copy)
         // for the reuse check after the store (see the manifest path).
-        if ((openapiPath === "/openapi.json" || openapiPath === "/agents.json") && tools.length <= SELLER_TOOL_CAP) {
+        if ((openapiPath === "/openapi.json" || openapiPath === "/agents.json" || (!openapiTools.length && !openapi && !oursFailed)) && tools.length <= SELLER_TOOL_CAP) {
           fallbackBase = tools.map((t) => (t && typeof t === "object" ? { ...t } : t));
           fallbackRegistryHash = await registryRowsHashOf(bazaarTools, originUrl);
         }
@@ -8202,7 +8215,8 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
         originResponded: openapiTools.length > 0,
         paywall,
       });
-      await noteFallbackDerivation(originUrl, fallbackBase, { path: openapiPath, openapiKey: fallbackOpenapiKey, docKey: openapiPath === "/agents.json" ? agentsKey : fallbackOpenapiKey, registryHash: fallbackRegistryHash, examples: { openapi: (probeExamples?.size || 0) > 0 } });
+      if (openapiTools.length) await noteFallbackDerivation(originUrl, fallbackBase, { kind: "fallback", path: openapiPath, openapiKey: fallbackOpenapiKey, docKey: openapiPath === "/agents.json" ? agentsKey : fallbackOpenapiKey, registryHash: fallbackRegistryHash, examples: { openapi: (probeExamples?.size || 0) > 0 } });
+      else if (!openapi && !oursFailed) await noteFallbackDerivation(originUrl, fallbackBase, { kind: "registry", path: null, openapiKey: "none", docKey: "registry", registryHash: fallbackRegistryHash, examples: { openapi: false } });
       return;
     }
     // A read of ours did not complete and the last good entry is recent: it
