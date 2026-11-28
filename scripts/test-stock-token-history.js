@@ -361,7 +361,7 @@ const kitPools = [{ pool: POOLS[0].pool, fee: 500 }, { pool: POOLS[1].pool, fee:
   ok(a.partial === true && a.complete === false && a.truncated === true && a.matched === 7 && a.returned === 2 && a.coveredDays === 2, `coverage shorter than asked: partial with the shared fields (${a.returned} of ${a.matched} days)`);
   ok(/not covered, which is not the same as no swaps/.test(a.partialReason) && a.coverageStart === new Date((day(yest)) * 1000).toISOString(), `the reason and coverageStart are stated (${a.coverageStart})`);
   ok(a.bars.length === 2 && a.bars[0].date === yest && a.bars[0].complete === true && a.bars[1].complete === false, "the two covered days' bars, yesterday complete, today in progress");
-  ok(a.isExchangePrice === false && a.consolidated === false && /not investment advice/.test(a.label) && a.barsBasis === HISTORY_BARS_BASIS && a.holderRestriction, "the label, flags and the bars basis ride on the answer");
+  ok(a.isExchangePrice === false && a.consolidated === false && /not investment advice/.test(a.label) && /built from on-chain Uniswap v3 pool swaps/.test(a.label) && a.barsBasis === HISTORY_BARS_BASIS && a.holderRestriction, "the label, flags and the bars basis ride on the answer");
   const exKeys = Object.keys(def.discovery.output.example).sort();
   ok(same(Object.keys(a).filter((k) => !["requestedExceededMax", "requestedMax", "maxNote"].includes(k)).sort(), exKeys), "the answer's keys are the published example's keys");
   const clamped = await stockTokenHistory({ symbol: "NVDA", days: 500 }, { bars: async () => body, readerOn: () => true, nowMs: () => NOW_MS });

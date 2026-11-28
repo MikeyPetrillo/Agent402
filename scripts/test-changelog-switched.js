@@ -31,6 +31,8 @@ const { creditsSalesEnabled, creditsConnectorOn } = await import("../src/credits
 const { webBotAuthEnabled } = await import("../src/web-bot-auth.js");
 const { tempoOusdShown } = await import("../src/changelog.js");
 const { upstreamKeyEnabled } = await import("../src/upstream-key.js");
+const { jobNotifyEnabled } = await import("../src/job-notify.js");
+const cashcat = await import("../src/cashcat-accept.js");
 // `offs`: values that leave the switch off (default: unset, empty, off, yes);
 // `also`: settings the switch needs beside it, set for every render.
 const SWITCHED = [
@@ -42,6 +44,10 @@ const SWITCHED = [
   { route: "Visa CLI", env: "WEB_BOT_AUTH", on: "on", fn: webBotAuthEnabled },
   // Bring your own key (src/upstream-key.js): off by default.
   { route: "X-Agent402-Upstream-Key", env: "UPSTREAM_KEY", on: "on", fn: upstreamKeyEnabled, offs: [undefined, "", "off", "no"] },
+  // Job-done notices (src/job-notify.js): off unless JOB_NOTIFY=on exactly.
+  { route: "one signed POST", env: "JOB_NOTIFY", on: "on", fn: jobNotifyEnabled, offs: [undefined, "", "off", "yes", "ON"] },
+  // The credits spend view, sold with credits.
+  { route: "/credits/spend", env: "CREDITS_SALES", on: "on", fn: creditsSalesEnabled, offs: [undefined, "", "off", "no"] },
 ];
 
 for (const s of SWITCHED) {
@@ -63,6 +69,26 @@ for (const s of SWITCHED) {
   ok(page.includes(s.route) && rss.includes(s.route), `${s.env}=${s.on}: /changelog and /changelog.xml name ${s.route}`);
   delete process.env[s.env];
   for (const [k, v] of Object.entries(prior)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+}
+
+// The CASHCAT accept is a boot-gated state (src/cashcat-accept.js), not a
+// bare variable: every entry that names CASHCAT reads cashcatAcceptOn, the
+// page and feed name it only while the accept is on, and the markdown item
+// names ROBINHOOD_CASHCAT_ACCEPT=on.
+{
+  const entries = CHANGELOG_ENTRIES.filter((e) => e.items.some((i) => i.includes("CASHCAT")));
+  ok(entries.length > 0 && entries.every((e) => e.shownWhen === cashcat.cashcatAcceptOn), `every entry that names CASHCAT is shown only while the accept is on (${entries.length})`);
+  cashcat.setCashcatAccept();
+  const offPage = changelogPage("https://example.test"), offRss = changelogRss("https://example.test");
+  ok(!offPage.includes("CASHCAT") && !offRss.includes("CASHCAT"), "accept off: /changelog and /changelog.xml do not name CASHCAT");
+  cashcat.setCashcatAccept({ quoter: { quote: async () => null }, treasury: "0x000000000000000000000000000000000000dEaD" });
+  const onPage = changelogPage("https://example.test"), onRss = changelogRss("https://example.test");
+  ok(onPage.includes("CASHCAT") && onRss.includes("CASHCAT"), "accept on: /changelog and /changelog.xml name CASHCAT");
+  cashcat.setCashcatAccept();
+  const mdText = readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8");
+  const at = mdText.indexOf("accept in CASHCAT");
+  const para = at >= 0 ? mdText.slice(mdText.lastIndexOf("\n- ", at), mdText.indexOf("\n- ", at + 1)) : "";
+  ok(para.replace(/\s+/g, " ").includes("ROBINHOOD_CASHCAT_ACCEPT=on"), "the CHANGELOG.md CASHCAT item names ROBINHOOD_CASHCAT_ACCEPT=on");
 }
 
 // The markdown carries the same item, scoped to the switch.

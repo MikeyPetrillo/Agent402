@@ -17,13 +17,11 @@ Site:
 - Google Analytics counts the steps of the phone setup on /start (that a
   step was shown or a copy button was used, never what was copied), and
   sends nothing after analytics consent is withdrawn.
-- /credits/spend links a wallet payer to the my-usage tool, which reads that
-  wallet's own paid calls, receipts and refunds.
 Tools:
 - New: stock-token-price returns a listed tokenized-stock token's price on
   Robinhood Chain from this server's own reads of its USDG pools at one
   block, with the token's own multiplier and pause flag and the pool's
-  depth; 24-hour change, volume, high and low come from stored swap bars and
+  balances; 24-hour change, volume, high and low come from stored swap bars and
   are null with a reason when the bars do not span the window. A token
   price, not an exchange price; information only, not investment advice.
 - New: stock-token-history returns daily UTC open, high, low, close and
@@ -34,7 +32,7 @@ Tools:
   base64, as well as by URL, and images-to-pdf takes a list of inline
   images; an inline image's size, format and pixel header are checked before
   it is decoded, and nothing is fetched for it.
-- Us-macro-series reads its Federal Reserve Board H.10 exchange-rate and
+- us-macro-series reads its Federal Reserve Board H.10 exchange-rate and
   H.15 interest-rate series from each release's own XML file, read as a
   stream, as it reads H.6.
 Index:
@@ -60,8 +58,8 @@ Payments:
   flat-priced route on Robinhood Chain can also carry an accept in CASHCAT,
   paid through Permit2 and settled by this server's own relayer, at the
   route's price converted at the chain's own pool prices. A pool whose spot
-  price strays from its ten-minute average or that holds less than a depth
-  floor is not used, two price paths that disagree give no price, and with
+  price strays from its ten-minute average or that holds balances worth less
+  than a floor is not used, two price paths that disagree give no price, and with
   no price that 402 leaves the CASHCAT accept out while every other accept
   stays offered.
 
@@ -79,6 +77,9 @@ Site:
   the key's balance, today's spend against its limits and when they reset,
   its latest activity and each connected app's day at /credits/spend, and
   /start's phone card links there.
+- On a server that sets `CREDITS_SALES=on`, /credits/spend links a wallet
+  payer to the my-usage tool, which reads that wallet's own paid calls,
+  receipts and refunds.
 
 ## v2.18.0 - 2026-11-28
 

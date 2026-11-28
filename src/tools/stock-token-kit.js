@@ -40,9 +40,17 @@ const BASE_DECIMALS = 18;
 // A pool whose balances are worth less than this (in USDG) is flagged thin.
 export const THIN_LIQUIDITY_USD = 100_000;
 
-export const HOLDER_RESTRICTION = "Issuer states this token is not offered to US persons.";
+// The issuer's own statements (docs.robinhood.com/chain/stock-tokens and its
+// restricted-jurisdictions page, docs.robinhood.com/rhj/restricted-jurisdictions,
+// read 2026-11-28), restated as what the issuer says, not as our finding.
+export const HOLDER_RESTRICTION = "Issuer states this token may not be offered, sold or delivered in the United States or to US persons; that offers and sales are restricted in other jurisdictions, including Canada, the United Kingdom and Switzerland; and that its prohibited investors currently include investors in Cuba, Belarus, Iran, North Korea, Russia, Syria, Ukraine, South Sudan, Sudan, Myanmar and Venezuela.";
+const LABEL_TAIL = "A token price, not an exchange price or the consolidated tape; it trades around the clock and can differ from the share price. Information only, not investment advice.";
+/** stock-token-price's label: the pool's state at one block (slot0), not its swaps. */
 export const stockTokenLabel = (symbol) =>
-  `Price of the ${symbol} token on ${STOCK_TOKEN_CHAIN_NAME}, from Uniswap v3 pool swaps. A token price, not an exchange price or the consolidated tape; it trades around the clock and can differ from the share price. Information only, not investment advice.`;
+  `Price of the ${symbol} token on ${STOCK_TOKEN_CHAIN_NAME}, from Uniswap v3 pool state at one block. ${LABEL_TAIL}`;
+/** stock-token-history's label: bars built from the pools' swaps. */
+export const stockTokenHistoryLabel = (symbol) =>
+  `Prices of the ${symbol} token on ${STOCK_TOKEN_CHAIN_NAME}, built from on-chain Uniswap v3 pool swaps. ${LABEL_TAIL}`;
 
 // symbol -> token and its USDG pools (fee tier, pool, which side the token is).
 // Pools holding under about a thousand USDG at listing were left out.
@@ -243,7 +251,7 @@ export async function stockTokenHistory(input, { bars = readStockSwapBody, reade
     consolidated: false,
     tokenIssuer: STOCK_TOKEN_ISSUER,
     holderRestriction: HOLDER_RESTRICTION,
-    label: stockTokenLabel(t.symbol),
+    label: stockTokenHistoryLabel(t.symbol),
   };
 }
 
@@ -375,7 +383,7 @@ export const STOCK_TOKEN_TOOLS = [
           consolidated: false,
           tokenIssuer: STOCK_TOKEN_ISSUER,
           holderRestriction: HOLDER_RESTRICTION,
-          label: stockTokenLabel("NVDA"),
+          label: stockTokenHistoryLabel("NVDA"),
         },
       },
     },
