@@ -659,18 +659,6 @@ if (ONLY_PART !== "2") {
 
 // --- the gate, mounted on a small app --------------------------------------------
 const runs = { echo: 0, slow: 0, boom: 0, busy: 0 };
-// The busy stub's run: `ms`, or until this server has seen the client's
-// connection close, whichever is first. A hang-up case then reaches the gate's
-// "client gone" check after the close is read, never on a timer racing it; a
-// client that stays holds the run the full `ms` (the in-flight cases).
-const heldUntilGone = (req, ms) => new Promise((resolve) => {
-  const sock = req?.socket;
-  let timer = null;
-  const done = () => { clearTimeout(timer); sock?.off?.("close", done); resolve(); };
-  if (!sock || sock.destroyed) return done();
-  timer = setTimeout(done, ms);
-  sock.once("close", done);
-});
 // The run deadline of the mounts that test a buyer who leaves. The suite's
 // 1000 ms deadline leaves a 500 ms handler ceiling (budget - 500): a loaded
 // host that holds this process off the CPU that long turns a hang-up into a
@@ -689,7 +677,7 @@ const PEG_DEF = { refAnswer: (a) => ({ ...a, coins: a.coins.map((c) => Object.fr
 const seen = { chat: null, budgeted: null, breaker: null, exa: null, chatx: null };
 const TOOLS = {
   echo: { slug: "echo", name: "Echo", category: "test", price: "$0.03", route: "POST /api/echo", handler: async (i) => { runs.echo++; return { echo: i.text ?? null, run: runs.echo }; } },
-  busy: { slug: "busy", name: "Busy", category: "test", price: "$0.03", handler: async (i, req) => { runs.busy++; await heldUntilGone(req, 300); return { echo: i.text ?? null }; } },
+  busy: { slug: "busy", name: "Busy", category: "test", price: "$0.03", handler: async (i) => { runs.busy++; await wait(300); return { echo: i.text ?? null }; } },
   slow: { slug: "slow", name: "Slow", category: "test", price: "$0.03", handler: async () => { runs.slow++; await wait(2500); return { late: true }; } },
   boom: { slug: "boom", name: "Boom", category: "test", price: "$0.03", route: "POST /api/boom", handler: async () => { runs.boom++; throw Object.assign(new Error(`that input cannot be served${routeHint("; see POST /api/boom")}`), { statusCode: 422 }); } },
   bytes: { slug: "bytes", name: "Bytes", category: "test", price: "$0.03", handler: async () => ({ __binary: Buffer.from("png"), contentType: "image/png" }) },
