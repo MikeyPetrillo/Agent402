@@ -347,6 +347,14 @@ export function createOwnRelayerClient({ key, network, asset, payTo, rpcUrl, set
     async verify(paymentPayload, requirements) {
       const why = ours(requirements);
       if (why) return { isValid: false, invalidReason: "own_relayer_refused", invalidMessage: why };
+      // A Permit2 payment's fields are checked here first, with no read: a
+      // payload for another token, amount, spender or recipient, or one past
+      // its deadline, costs this server no chain read (the package's verify
+      // reads the token's code and simulates before it answers).
+      if (isP2Token(requirements.asset)) {
+        const p2why = permit2PayloadWhy(paymentPayload, requirements);
+        if (p2why) return { isValid: false, invalidReason: "own_relayer_refused", invalidMessage: p2why };
+      }
       return scheme.verify(paymentPayload, requirements);
     },
     async settle(paymentPayload, requirements) {
@@ -386,6 +394,25 @@ export function createOwnRelayerClient({ key, network, asset, payTo, rpcUrl, set
       return result;
     },
   };
+
+  /** Why a Permit2 payload is not exactly this sale's (token, amount,
+   *  spender, recipient, an open window, the network), or null. Pure. */
+  function permit2PayloadWhy(paymentPayload, requirements, nowSec = Math.floor(Date.now() / 1000)) {
+    const p2 = paymentPayload?.payload?.permit2Authorization;
+    if (!p2 || typeof p2 !== "object" || paymentPayload?.payload?.authorization) return "not a Permit2 payload";
+    if (paymentPayload?.accepted?.network && paymentPayload.accepted.network !== network) return "payload names another network";
+    try {
+      const amount = BigInt(String(requirements.amount));
+      if (amount <= 0n) return "a Permit2 amount that is not positive";
+      getAddress(String(p2.from)); BigInt(p2.nonce);
+      if (!isAddressEqual(String(p2.permitted?.token || ""), getAddress(String(requirements.asset))) || BigInt(p2.permitted?.amount) !== amount) return "the Permit2 payload names another token or amount";
+      if (!isAddressEqual(String(p2.spender || ""), proxy) || !isAddressEqual(String(p2.witness?.to || ""), treasury)) return "the Permit2 payload names another spender or recipient";
+      // The package refuses a deadline under now + 6 s and a validAfter ahead.
+      if (BigInt(p2.deadline) < BigInt(nowSec + 6)) return "the Permit2 deadline has passed";
+      if (BigInt(p2.witness?.validAfter ?? 0) > BigInt(nowSec)) return "the Permit2 payment is not valid yet";
+    } catch { return "unreadable Permit2 payload"; }
+    return null;
+  }
 
   async function settlePermit2(paymentPayload, requirements, payer) {
     const p2 = paymentPayload?.payload?.permit2Authorization;

@@ -31,6 +31,7 @@ import { keccak256, toHex, pad, parseAbi, decodeFunctionData, encodeFunctionResu
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { ExactEvmScheme as ExactEvmClient } from "@x402/evm/exact/client";
 import { bootServer } from "./lib/boot-server.js";
+import { generateKeyPairSync } from "node:crypto";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -45,7 +46,10 @@ const FACTORY = "0x1F7D7550B1b028f7571e69a784071F0205FD2EFa";
 const PERMIT2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
 const PROXY = "0x402085c248EeA27D92E8b30b2C58ed07f9E20001";
 const TREASURY = "0x00000000000000000000000000000000000ab0de";
-const POOL_D = "0x00000000000000000000000000000000000000d1";
+// The pinned CASHCAT/USDG pool (src/cashcat-quote.js CASHCAT_POOLS) and the
+// token's pinned runtime code, read from the fixture.
+const POOL_D = "0x4B0c312fFbB068F6a0bEa128759E35d94B94D0E1";
+const TOKEN_CODE = readFileSync(new URL("./fixtures/cashcat-token-code.hex", import.meta.url), "utf8").trim();
 const ABI = parseAbi([
   "function getPool(address,address,uint24) view returns (address)",
   "function slot0() view returns (uint160,int24,uint16,uint16,uint16,uint8,bool)",
@@ -103,7 +107,7 @@ function stubChain() {
       case "eth_getBalance": return toHex(10n ** 18n);
       case "eth_getTransactionCount": return toHex(st.nonces.get(lc(params[0])) || 0);
       case "eth_estimateGas": return toHex(120_000);
-      case "eth_getCode": return [PERMIT2, PROXY, CC, USDG].some((a) => isAddressEqual(params[0], a)) ? "0x6080" : "0x";
+      case "eth_getCode": return isAddressEqual(params[0], CC) ? TOKEN_CODE : [PERMIT2, PROXY, USDG].some((a) => isAddressEqual(params[0], a)) ? "0x6080" : "0x";
       case "eth_call": return call(params[0]);
       case "eth_sendRawTransaction": {
         const tx = parseTransaction(params[0]);
@@ -167,6 +171,8 @@ async function boot({ withKey = true, env = {} } = {}) {
       CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", PAYAI_API_KEY_ID: "", PAYAI_API_KEY_SECRET: "", PAYAI_FACILITATOR_URL: `http://127.0.0.1:${BASE_FAC}`, MPP_SECRET_KEY: "", PAYMENT_NETWORKS: "base,robinhood",
       ROBINHOOD_FACILITATOR_URL: `http://127.0.0.1:${RH1}`, EVM_RPC_4663: `http://127.0.0.1:${RPCP}`, ...(withKey ? { ROBINHOOD_RELAYER_KEY: generatePrivateKey() } : {}),
       ROBINHOOD_CASHCAT_ACCEPT: "on", ROBINHOOD_RELAYER_MIN_PRICE_USD: "0",
+      // Signed receipts on, with a key made here (a CASHCAT receipt names its token).
+      RECEIPT_SIGNING_KEY: Buffer.from(generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" })).toString("base64"), RECEIPT_SIGNING_KEY_ID: "t1",
       PAYMENT_SETTLE_FALLBACK: "true", SALES_LEDGER_DB: join(tmp, "sales.db"), REFUND_DB_DIR: tmp, FACILITATOR_GAS_CHECK: "off", INFLIGHT_COVER: "off",
       LATE_SETTLE_FILE: join(tmp, "late.json"),
       X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off", ...env } });
@@ -208,6 +214,10 @@ async function signedHeader(offer, accept) {
       ok(offer.accepts[offer.accepts.length - 1] === accept || lc(offer.accepts.at(-1).asset) === lc(CC), "it is the LAST accept");
       ok(offer.accepts.some((a) => a.network === RH && lc(a.asset) === lc(USDG)), "USDG on 4663 is still offered");
       ok(accept.extra?.assetTransferMethod === "permit2" && lc(accept.payTo) === lc(TREASURY), "a Permit2 accept to the treasury");
+      // The challenge budget charges the CASHCAT accept CASHCAT_ACCEPT_JSON_BYTES
+      // (src/payments.js): the accept as served must fit inside it.
+      const { CASHCAT_ACCEPT_JSON_BYTES } = await import("../src/cashcat-accept.js");
+      ok(Buffer.byteLength(JSON.stringify(accept)) + 1 <= CASHCAT_ACCEPT_JSON_BYTES, `the served CASHCAT accept fits the bytes the challenge budget charges it (${Buffer.byteLength(JSON.stringify(accept))} + 1 of ${CASHCAT_ACCEPT_JSON_BYTES})`);
       // $0.04 per CASHCAT: the amount is the route's 4663 price / 0.04, rounded up.
       const usdg = offer.accepts.find((a) => a.network === RH && lc(a.asset) === lc(USDG));
       const usd = Number(usdg.amount) / 1e6;
@@ -215,6 +225,8 @@ async function signedHeader(offer, accept) {
       const got = BigInt(accept.amount);
       ok(got >= want * 9999n / 10000n && got <= want * 10001n / 10000n, `the amount is the USDG price over the pool price (${got} for $${usd})`);
     }
+    const gs = await (await fetch(`${B.srv.url}/api/gateway-status`)).json();
+    ok(gs?.cashcatQuote?.status === "ok" && Object.keys(gs.cashcatQuote).length === 1, `switch on with a quote: cashcatQuote reads ok, one word publicly (${JSON.stringify(gs?.cashcatQuote)})`);
     for (const [path, test] of [["/api/pricing", (t) => /"otherAssetsByNetwork"/.test(t) && /CASHCAT/.test(t)], ["/openapi.json", (t) => /CASHCAT/.test(t) && /Permit2/.test(t)], ["/api/rails", (t) => /"alsoAccepts":\["CASHCAT"\]/.test(t)], ["/llms.txt", (t) => /USDG or CASHCAT/.test(t)], ["/.well-known/x402", (t) => /CASHCAT/.test(t)]]) {
       const t = await (await fetch(`${B.srv.url}${path}`)).text();
       ok(test(t), `switch on: ${path} names CASHCAT`);
@@ -227,6 +239,15 @@ async function signedHeader(offer, accept) {
       ok(p2 && isAddressEqual(p2.spender, PROXY) && isAddressEqual(p2.witness.to, TREASURY) && p2.permitted.amount === accept.amount, "the client signed a Permit2 witness transfer to the proxy for the treasury");
       const r = await fetch(`${B.srv.url}${PATH}`, { headers: { "payment-signature": header } });
       ok(r.status === 200, `the paid call is served (${r.status})`);
+      // The signed receipt names the network and the token that moved.
+      const jws = r.headers.get("agent402-receipt") || "";
+      let rec = null;
+      try { rec = JSON.parse(Buffer.from(jws.split(".")[1], "base64url").toString("utf8")); } catch { rec = null; }
+      ok(rec && rec.network === RH && lc(rec.asset) === lc(CC) && rec.rail === "x402" && Number(rec.priceUsd) > 0, `the signed receipt names CASHCAT and the network, at the USD price (${JSON.stringify(rec && { network: rec.network, asset: rec.asset, priceUsd: rec.priceUsd })})`);
+      // The same payment sent again is answered from the kept answer: nothing more is sent on chain.
+      const again = await fetch(`${B.srv.url}${PATH}`, { headers: { "payment-signature": header } });
+      await again.text();
+      ok(B.chain.st.sends.length === 1, `the same CASHCAT payment sent again sends nothing more on chain (${again.status}, ${B.chain.st.sends.length} sends)`);
       ok(B.asked.cashcat === 0, "the listed facilitator never saw the CASHCAT payment (verify or settle)");
       const sends = B.chain.st.sends;
       ok(sends.length === 1 && isAddressEqual(sends[0].to, PROXY), "our relayer sent exactly one transaction, to the Permit2 proxy");
@@ -266,6 +287,8 @@ async function signedHeader(offer, accept) {
     const r = await fetch(`${B.srv.url}${PATH}`);
     const offer = r.status === 402 ? decode402(r) : { accepts: [] };
     ok(r.status === 402 && !offer.accepts.some((a) => lc(a.asset) === lc(CC)), "no CASHCAT accept");
+    const gs = await (await fetch(`${B.srv.url}/api/gateway-status`)).json();
+    ok(gs?.cashcatQuote?.status === "refused" && !("why" in gs.cashcatQuote), `switch on but refused at boot: cashcatQuote reads refused, no reason publicly (${JSON.stringify(gs?.cashcatQuote)})`);
     for (const path of ["/api/pricing", "/openapi.json", "/api/rails", "/llms.txt", "/.well-known/x402"]) {
       const t = await (await fetch(`${B.srv.url}${path}`)).text();
       ok(!/cashcat/i.test(t), `refused: ${path} names no CASHCAT`);

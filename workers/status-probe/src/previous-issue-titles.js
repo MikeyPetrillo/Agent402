@@ -108,6 +108,7 @@ export const PREVIOUS_TITLES = Object.freeze({
   "report-quality": ["Paid report quality REGRESSED"],
   "revenue-read": ["Live revenue read is stale"],
   "robinhood-settler": ["robinhoodSettler: our own relayer has been settling Robinhood sales for hours"],
+  "cashcat-quote": [],
   "route-judgment-budget": ["Route judgment token ceiling CAPPED for the day"],
   "router-spend": ["Router spend per minute OVER its ceiling"],
   "screening-lists": ["Sanctions lists STALE or UNLOADED (OFAC SDN)"],

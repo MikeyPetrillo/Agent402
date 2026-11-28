@@ -827,6 +827,14 @@ Auto-closes when nothing is owed.`,
     body: () => `${failureWordBody("robinhoodSettler", "relayer")} relayer means the listed Robinhood Chain facilitator's settlement signer has read dry for longer than ROBINHOOD_RELAYER_FIRST_ALERT_HOURS (default 6), so our own relayer settles every Robinhood sale first and pays its gas; the operator detail (robinhoodOrder) names the facilitator and since when.`,
   },
   {
+    // The CASHCAT accept on Robinhood Chain (cashcatQuote,
+    // src/cashcat-accept.js): stale and refused page, ok and off clear,
+    // unknown does neither. Title matches heartbeat.yml's.
+    title: "Scheduled check needs review: cashcat-quote",
+    verdict: ({ gateway: b }) => wordVerdict(b.cashcatQuote?.status, ["stale", "refused"], ["ok", "off"]),
+    body: ({ gateway: b } = {}) => `/api/gateway-status reports cashcatQuote.status=${b?.cashcatQuote?.status === "refused" ? "refused" : "stale"}. The detail is on the operator read of /api/gateway-status (operator token). Auto-closes when the word is ok or off. stale means ROBINHOOD_CASHCAT_ACCEPT is on and no current pool quote has held for 15 minutes, so the CASHCAT accept is out of every 402 (USDG is unchanged); refused means the switch is on and the boot gate refused it. The server log has the [cashcat] line.`,
+  },
+  {
     // A wallet-billed monitor renewal unconfirmed (its send's landing
     // undecided by the chain read, so nothing is signed again) for longer
     // than MPP_SUB_UNCONFIRMED_ALERT_HOURS (subscriptionRenewals,

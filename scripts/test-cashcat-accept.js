@@ -61,11 +61,15 @@ const settings = { ...Q.cashcatQuoteSettings({}), refreshMs: 0 };
 }
 
 // The stub chain: a factory and three pools whose prices and depths a case sets.
+// The pinned pools (src/cashcat-quote.js CASHCAT_POOLS), at their pinned fees.
 const POOLS = {
-  direct: "0x00000000000000000000000000000000000000d1",
-  cw: "0x00000000000000000000000000000000000000d2",
-  wu: "0x00000000000000000000000000000000000000d3",
+  direct: Q.CASHCAT_POOLS.direct.pool,
+  cw: Q.CASHCAT_POOLS.cashcatWeth.pool,
+  wu: Q.CASHCAT_POOLS.wethUsdg.pool,
 };
+const FEES = { direct: Q.CASHCAT_POOLS.direct.fee, cw: Q.CASHCAT_POOLS.cashcatWeth.fee, wu: Q.CASHCAT_POOLS.wethUsdg.fee };
+// A pool someone made later at another fee tier, deeper than every pinned one.
+const ROGUE = "0x00000000000000000000000000000000000000e9";
 const ABI = parseAbi([
   "function getPool(address,address,uint24) view returns (address)",
   "function slot0() view returns (uint160,int24,uint16,uint16,uint16,uint8,bool)",
@@ -81,11 +85,17 @@ function world(over = {}) {
     cw: { token0: CC, raw: 0.0000255, twapRaw: null, liquidity: 10n ** 20n, counter: Q.ROBINHOOD_WETH, counterBal: 120n * 10n ** 18n, exists: true },
     wu: { token0: Q.ROBINHOOD_WETH, raw: 1646 * 1e6 / 1e18, twapRaw: null, liquidity: 10n ** 18n, counter: Q.ROBINHOOD_USDG, counterBal: 1_000_000n * 10n ** 6n, exists: true },
     fail: false,
+    // rogue: a deeper CASHCAT/USDG pool at the 3000 tier, priced 10x.
+    rogue: false,
+    // moved: the factory answers another address for a pinned pair and fee.
+    moved: null,
   };
   for (const [k, v] of Object.entries(over)) w[k] = typeof v === "object" && v && !Array.isArray(v) ? { ...w[k], ...v } : v;
-  const keyOf = { [POOLS.direct]: "direct", [POOLS.cw]: "cw", [POOLS.wu]: "wu" };
   const lc = (a) => String(a).toLowerCase();
+  const keyOf = { [lc(POOLS.direct)]: "direct", [lc(POOLS.cw)]: "cw", [lc(POOLS.wu)]: "wu", [ROGUE]: "rogue" };
+  w.rogueState = { token0: CC, raw: 0.42 * 1e6 / 1e18, twapRaw: null, liquidity: 10n ** 22n, counter: Q.ROBINHOOD_USDG, counterBal: 900_000_000n * 10n ** 6n };
   let calls = 0;
+  const read = [];
   const call = async (to, data) => {
     calls++;
     if (w.fail) throw new Error("rpc down");
@@ -95,19 +105,23 @@ function world(over = {}) {
       const [a, b, fee] = args.map((x) => (typeof x === "string" ? lc(x) : x));
       const pair = [a, b].sort().join("|");
       const want = (x, y) => [lc(x), lc(y)].sort().join("|");
-      // One pool per pair, at the 3000 tier.
-      if (fee !== 3000) return r("0x0000000000000000000000000000000000000000");
-      if (pair === want(CC, Q.ROBINHOOD_USDG) && w.direct.exists) return r(POOLS.direct);
-      if (pair === want(CC, Q.ROBINHOOD_WETH) && w.cw.exists) return r(POOLS.cw);
-      if (pair === want(Q.ROBINHOOD_WETH, Q.ROBINHOOD_USDG) && w.wu.exists) return r(POOLS.wu);
+      // One pool per pair, at its pinned tier; the rogue at 3000.
+      if (w.rogue && fee === 3000 && pair === want(CC, Q.ROBINHOOD_USDG)) return r(ROGUE);
+      const pairOf = { direct: want(CC, Q.ROBINHOOD_USDG), cw: want(CC, Q.ROBINHOOD_WETH), wu: want(Q.ROBINHOOD_WETH, Q.ROBINHOOD_USDG) };
+      if (w.moved && fee === FEES[w.moved] && pair === pairOf[w.moved]) return r(ROGUE);
+      if (pair === want(CC, Q.ROBINHOOD_USDG) && fee === FEES.direct && w.direct.exists) return r(POOLS.direct);
+      if (pair === want(CC, Q.ROBINHOOD_WETH) && fee === FEES.cw && w.cw.exists) return r(POOLS.cw);
+      if (pair === want(Q.ROBINHOOD_WETH, Q.ROBINHOOD_USDG) && fee === FEES.wu && w.wu.exists) return r(POOLS.wu);
       return r("0x0000000000000000000000000000000000000000");
     }
     if (functionName === "balanceOf") {
       const k = keyOf[lc(args[0])];
-      return r(k && lc(w[k].counter) === lc(to) ? w[k].counterBal : 0n);
+      const P = k === "rogue" ? w.rogueState : w[k];
+      return r(k && lc(P.counter) === lc(to) ? P.counterBal : 0n);
     }
     const k = keyOf[lc(to)];
-    const P = w[k];
+    read.push(k);
+    const P = k === "rogue" ? w.rogueState : w[k];
     if (functionName === "slot0") return r([BigInt(Math.floor(Math.sqrt(P.raw) * 2 ** 96)), Math.floor(Math.log(P.raw) / Math.log(1.0001)), 1, 100, 100, 0, true]);
     if (functionName === "liquidity") return r(P.liquidity);
     if (functionName === "token0") return r(P.token0);
@@ -117,11 +131,11 @@ function world(over = {}) {
     }
     throw new Error(`unexpected ${functionName}`);
   };
-  return { call, calls: () => calls, w };
+  return { call, calls: () => calls, w, read };
 }
 const quoteOf = async (over, s = settings) => {
   const W = world(over);
-  const q = Q.createCashcatQuoter({ reader: Q.createPoolReader(W.call), settings: s, log: () => {} });
+  const q = Q.createCashcatQuoter({ reader: Q.createPoolReader(W.call), settings: s, log: (process.env.CC_DEBUG ? console.log : () => {}) });
   await q.kick();
   return q.current();
 };
@@ -163,6 +177,39 @@ const quoteOf = async (over, s = settings) => {
   const before = W.calls();
   q.kick(); q.kick();
   ok(W.calls() - before <= 20, "refreshes are bounded by the refresh interval (one per kick window)");
+}
+
+// ---------------------------------------------------------------------------
+// 2b. Hardening: pinned pools, pinned token code.
+{
+  // A deeper pool made at another fee tier is never read, so it cannot set the price.
+  const W = world({ rogue: true });
+  const q = Q.createCashcatQuoter({ reader: Q.createPoolReader(W.call), settings, log: () => {} });
+  await q.kick();
+  const cur = q.current();
+  ok(cur && cur.usdPerToken < 0.043 && !W.read.includes("rogue"), "pinned pools: a deeper pool someone made at another fee tier is never read (the quote stays at the pinned pools' price)");
+  // The factory answering another address for a pinned pair: that path is out.
+  ok((await quoteOf({ moved: "direct", cw: { exists: false } })) === null, "pinned pools: a pair whose factory answer is not the pinned address gives no quote from it");
+  const hopStill = await quoteOf({ moved: "direct" });
+  ok(hopStill?.path === "hop", "pinned pools: the other pinned path still prices CASHCAT");
+  ok(Object.isFrozen(Q.CASHCAT_POOLS) && Object.values(Q.CASHCAT_POOLS).every((p) => /^0x[0-9a-fA-F]{40}$/.test(p.pool) && Q.V3_FEES.includes(p.fee)), "the pins are frozen addresses at standard fee tiers");
+
+  // The token's code: the pinned code passes, any other code withdraws the quote at once.
+  const { readFileSync } = await import("node:fs");
+  const realCode = readFileSync(new URL("./fixtures/cashcat-token-code.hex", import.meta.url), "utf8").trim();
+  ok(Q.cashcatCodeMatches(realCode) && !Q.cashcatCodeMatches("0x6080") && !Q.cashcatCodeMatches("0x") && !Q.cashcatCodeMatches(null), "the token code check: the pinned code matches, anything else does not");
+  let code = realCode, t = 5_000_000;
+  const W2 = world({});
+  const q2 = Q.createCashcatQuoter({ reader: Q.createPoolReader(W2.call, { codeOf: async () => code }), settings: { ...settings, refreshMs: 1000, discoverMs: 1000 }, now: () => t, log: () => {} });
+  await q2.kick();
+  ok(!!q2.current(), "the pinned token code: quoted");
+  code = "0x6080604052";
+  t += 2000;
+  await q2.kick();
+  ok(q2.current() === null, "changed token code: the quote is withdrawn at once, not left to age out");
+  code = realCode; t += 2000;
+  await q2.kick();
+  ok(!!q2.current(), "the pinned code again: quoted again");
 }
 
 // ---------------------------------------------------------------------------
@@ -228,7 +275,9 @@ const plain = { slug: "uuid", price: "$0.01" };
 // ---------------------------------------------------------------------------
 // 4. The boot gate.
 {
-  const code = (missing = null) => async (a) => (missing && a.toLowerCase() === missing.toLowerCase() ? "0x" : "0x6080");
+  const { readFileSync: rfs } = await import("node:fs");
+  const tokenCode = rfs(new URL("./fixtures/cashcat-token-code.hex", import.meta.url), "utf8").trim();
+  const code = (missing = null, tokenAs = tokenCode) => async (a) => (missing && a.toLowerCase() === missing.toLowerCase() ? "0x" : a.toLowerCase() === CC.toLowerCase() ? tokenAs : "0x6080");
   const goodCall = async (to, data) => (data === "0x6afdd850" ? `0x${"0".repeat(24)}${A.PERMIT2_ADDRESS.slice(2).toLowerCase()}` : "0x12");
   const logs = [];
   const log = (m) => logs.push(m);
@@ -244,6 +293,8 @@ const plain = { slug: "uuid", price: "$0.01" };
   ok((await A.cashcatBootGate({ env, robinhoodOffered: true, relayerReady: true, codeOf: code(), call: async (to, d) => (d === "0x6afdd850" ? goodCall(to, d) : "0x06"), log })).on === false, "a token that no longer answers 18 decimals: refused");
   ok((await A.cashcatBootGate({ env, robinhoodOffered: true, relayerReady: false, codeOf: code(), call: goodCall, log })).on === false, "no own relayer: refused");
   ok((await A.cashcatBootGate({ env, robinhoodOffered: false, relayerReady: true, codeOf: code(), call: goodCall, log })).on === false, "no Robinhood rail: refused");
+  const swapped = await A.cashcatBootGate({ env, robinhoodOffered: true, relayerReady: true, codeOf: code(null, "0x6080604052"), call: goodCall, log });
+  ok(swapped.on === false && /not the pinned code/.test(swapped.why), "a token whose code is not the pinned code (a proxy, owner powers, a redeploy): refused at boot");
   ok((await A.cashcatBootGate({ env, robinhoodOffered: true, relayerReady: true, codeOf: code(), call: goodCall, log })).on === true, "control: everything present turns it on");
 }
 

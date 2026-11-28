@@ -7,3 +7,13 @@ export const NON_DOLLAR_ASSETS = Object.freeze({
 });
 /** True when `asset` on `network` is a token whose base units are not dollars. Pure. */
 export const isNonDollarAsset = (network, asset) => (NON_DOLLAR_ASSETS[String(network || "")] || []).includes(String(asset || "").toLowerCase());
+
+// The accepted tokens a buyer can pay only through Permit2 (no EIP-3009, no
+// EIP-2612): CASHCAT on Robinhood Chain. Every payment in such a token draws
+// on the payer's Permit2 allowance as well as its balance, so the in-flight
+// cover (src/inflight-cover.js) judges such a ledger on the lower of the two.
+export const PERMIT2_ONLY_ASSETS = NON_DOLLAR_ASSETS;
+/** The canonical Permit2 contract (the same address on every chain). */
+export const PERMIT2_CONTRACT = "0x000000000022d473030f116ddee9f6b43ac78ba3";
+/** True when `asset` on `network` is paid only through Permit2. Pure. */
+export const isPermit2OnlyAsset = (network, asset) => (PERMIT2_ONLY_ASSETS[String(network || "")] || []).includes(String(asset || "").toLowerCase());

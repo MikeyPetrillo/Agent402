@@ -155,6 +155,8 @@ t node scripts/test-own-relayer.js
 t node scripts/test-cashcat-accept.js
 # CASHCAT on a paid boot (stub chain): the accept last, surfaces name it only while on, a Permit2 payload signed by a random key with the installed client settles through our relayer with the exact proxy calldata, the sale books USD with token columns, a lost receipt is booked for the late read
 t node scripts/test-cashcat-paid.js
+# CASHCAT parity with the stablecoin rails: the payer screen first, cover on balance and Permit2 allowance, receipts name the token, Permit2 fields checked with no read, the cashcatQuote word and its paging, the /status CASHCAT rail row while on, Permit2-only approval copy
+t node scripts/test-cashcat-parity.js
 # Our own Ink settler (INK_RELAYER_KEY): listed facilitators first, ours last and only after a refusal that moved nothing; minimum, payer screen, compliance finality, gas row, own key
 t node scripts/test-ink-relayer.js
 t node scripts/test-settle-compliance.js

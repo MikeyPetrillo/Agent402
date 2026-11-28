@@ -22,7 +22,7 @@
 // when the quote is older than the refresh interval and none is running, and
 // never makes the caller wait. A 402 reads the last quote synchronously.
 
-import { encodeFunctionData, decodeFunctionResult, parseAbi, getAddress } from "viem";
+import { encodeFunctionData, decodeFunctionResult, parseAbi, getAddress, isAddressEqual, keccak256 } from "viem";
 import { V3_FEE_TIERS, priceFromSqrtPriceX96, findV3Pools } from "./onchain-pool-price.js";
 
 export const CASHCAT = Object.freeze({
@@ -58,7 +58,7 @@ export function cashcatQuoteSettings(env = process.env) {
     maxDrift: num(env.ROBINHOOD_CASHCAT_MAX_DRIFT, 0.05, { min: 0.001, max: 0.5 }),
     maxSpread: num(env.ROBINHOOD_CASHCAT_MAX_SPREAD, 0.05, { min: 0.001, max: 0.5 }),
     twapSeconds: 600,
-    // Pools are looked up again this often (a new deeper pool is found).
+    // The pinned pools and the token's code are checked again this often.
     discoverMs: 3_600_000,
   };
 }
@@ -173,11 +173,37 @@ export function jsonRpcCaller(rpcUrl, { timeoutMs = 4000, fetchImpl = globalThis
 
 const ZERO = /^0x0{40}$/i;
 
+// THE POOLS ARE PINNED. Each path reads one fixed pool (read from the factory
+// on 2026-11-28, the deepest of its pair; the CASHCAT/WETH one is also the
+// pool the token itself names as its liquidityPool()). A pool someone creates
+// later at another fee tier, however deep, is never read: discover() only
+// confirms that the factory still answers each pinned address for its pair
+// and fee, so the address is the canonical pool and not a look-alike. A path
+// whose pin the factory does not confirm is left out (no quote from it).
+export const CASHCAT_POOLS = Object.freeze({
+  direct: Object.freeze({ pool: "0x4B0c312fFbB068F6a0bEa128759E35d94B94D0E1", fee: 10000 }),
+  cashcatWeth: Object.freeze({ pool: "0xA70fc67C9F69da90B63a0e4C05D229954574E313", fee: 10000 }),
+  wethUsdg: Object.freeze({ pool: "0x52e65B17fB6E5BA00Ed806f37Afcd2DaA50271Ca", fee: 100 }),
+});
+// THE TOKEN'S CODE IS PINNED. keccak256 of the CASHCAT runtime code read on
+// 2026-11-28: not a proxy (no EIP-1967 slot), no owner, mint, pause, list or
+// fee function (its only extra functions are views: launch limits that ended
+// at its restrictionEndBlock, pool and metadata getters). Code that reads
+// otherwise withdraws the quote at once, so the accept leaves every 402 and
+// USDG stays (src/cashcat-accept.js). Read at boot and at every discovery.
+export const CASHCAT_TOKEN_CODE_HASH = "0x725781ccca82a0bf9b1f8920b2fe58ea1e4facf46d0db9f50226d6409de890fe";
+/** True when `code` (hex) is the pinned CASHCAT runtime code. Pure. */
+export function cashcatCodeMatches(code, want = CASHCAT_TOKEN_CODE_HASH) {
+  if (typeof code !== "string" || !/^0x[0-9a-fA-F]{2,}$/.test(code) || code.length % 2) return false;
+  return keccak256(code).toLowerCase() === String(want).toLowerCase();
+}
+
 /**
- * The pool reader over `call(to, data) -> hex`. `discover()` finds the deepest
- * pool of each pair by its counter-side balance; `read(pools)` reads them.
+ * The pool reader over `call(to, data) -> hex`. `discover()` confirms each
+ * pinned pool with the factory (and, with `codeOf`, the token's pinned code);
+ * `read(pools)` reads them. `pools` and `codeHash` are test seams.
  */
-export function createPoolReader(call) {
+export function createPoolReader(call, { pools: pinned = CASHCAT_POOLS, codeOf = null, codeHash = CASHCAT_TOKEN_CODE_HASH } = {}) {
   const c = async (to, functionName, args = []) => decodeFunctionResult({ abi: ABI, functionName, data: await call(to, encodeFunctionData({ abi: ABI, functionName, args })) });
   // The shared reader's JSON-RPC shape over this reader's eth_call (always "latest").
   const rpc = async (method, params) => {
@@ -186,20 +212,25 @@ export function createPoolReader(call) {
   };
   const decOf = (a) => DECIMALS[String(a).toLowerCase()];
 
-  async function deepest(base, counter) {
-    let best = null;
-    for (const { fee, pool } of await findV3Pools({ rpc, factory: ROBINHOOD_V3_FACTORY, tokenA: base, tokenB: counter, fees: V3_FEES })) {
-      if (!pool || ZERO.test(pool)) continue;
-      const bal = await c(counter, "balanceOf", [pool]);
-      if (!best || bal > best.counterBalance) best = { pool: getAddress(pool), fee, counterBalance: bal };
-    }
-    return best ? { pool: best.pool, fee: best.fee, base, counter } : null;
+  // The pinned pool of a pair, when the factory answers that same address
+  // for the pair and fee; otherwise null (that path gives no quote).
+  async function confirmed(base, counter, pin) {
+    if (!pin || !pin.pool) return null;
+    const [got] = await findV3Pools({ rpc, factory: ROBINHOOD_V3_FACTORY, tokenA: base, tokenB: counter, fees: [pin.fee] });
+    if (!got?.pool || ZERO.test(got.pool) || !isAddressEqual(got.pool, pin.pool)) return null;
+    return { pool: getAddress(pin.pool), fee: pin.fee, base, counter };
   }
   async function discover() {
+    // The token's code first: code other than the pinned code withdraws the
+    // quote (the error carries withdraw: true), whatever the pools say.
+    if (typeof codeOf === "function") {
+      const code = await codeOf(CASHCAT.address);
+      if (!cashcatCodeMatches(code, codeHash)) throw Object.assign(new Error("the CASHCAT token's code is not the pinned code"), { withdraw: true });
+    }
     return {
-      direct: await deepest(CASHCAT.address, ROBINHOOD_USDG),
-      cashcatWeth: await deepest(CASHCAT.address, ROBINHOOD_WETH),
-      wethUsdg: await deepest(ROBINHOOD_WETH, ROBINHOOD_USDG),
+      direct: await confirmed(CASHCAT.address, ROBINHOOD_USDG, pinned.direct),
+      cashcatWeth: await confirmed(CASHCAT.address, ROBINHOOD_WETH, pinned.cashcatWeth),
+      wethUsdg: await confirmed(ROBINHOOD_WETH, ROBINHOOD_USDG, pinned.wethUsdg),
     };
   }
   async function readPool(p, twapSeconds) {
@@ -268,6 +299,9 @@ export function createCashcatQuoter({ reader, settings = cashcatQuoteSettings(),
       const why = `read failed (${String(e?.message || e).slice(0, 80)})`;
       if (why !== lastWhy) log(`[cashcat] no quote: ${why}`);
       lastWhy = why;
+      // A changed token code withdraws the quote at once (no ageing out),
+      // and the pools are confirmed again on the next refresh.
+      if (e?.withdraw) { quote = null; pools = null; }
       // A failed read keeps the last quote only until it ages out.
       return null;
     }).finally(() => { running = null; });

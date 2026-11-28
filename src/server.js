@@ -81,7 +81,8 @@ import {
 } from "./tools/memory.js";
 import { payerFromRequest, payerFromPaymentResponse, paymentHeaderOf, identityPayerOf, FREE_MODE_IDENTITY_NOTE, normalizePayerAddress } from "./payer.js";
 import { paidPriceUsd, quotedOnNetworkUsd, ticketPriceUsd, paidTokenOf } from "./paid-price.js";
-import { otherAssetsByNetwork } from "./cashcat-accept.js";
+import { otherAssetsByNetwork, cashcatQuoteStatus } from "./cashcat-accept.js";
+import { isNonDollarAsset } from "./non-dollar-assets.js";
 import { runInAbortableScope, abortInFlightComposites, installDrainAwareFetch, isDrainAbort, drainSignal } from "./drain-abort.js";
 import { sharedClaimRequired, markListening } from "./replay-topology.js";
 import { startSolanaLeaderboard, getSolanaLeaderboardSnapshot, solanaEvidenceByOrigin, SOLANA_WINDOWS, checkpointSolanaLeaderboard } from "./solana-leaderboard.js";
@@ -307,9 +308,14 @@ function receiptFieldsOf(req, res) {
   const r = decodeSettleReceipt(typeof h === "string" ? h : null);
   if (!receiptProvesCharge(r)) return null;
   const wire = x402WireOf(req);
+  // A payment in a token whose units are not dollars (CASHCAT) names that
+  // token on its receipt (src/receipt-signing.js); a stablecoin's never does.
+  const paidToken = typeof r.network === "string" ? paidTokenOf(paymentHeaderOf(req)) : null;
+  const asset = paidToken && isNonDollarAsset(r.network, paidToken.asset) ? paidToken.asset : null;
   return {
     rail: wire === GATEWAY_WIRE ? "gateway-batched" : wire === "mpp" ? "mpp-evm" : "x402",
     network: typeof r.network === "string" ? r.network : null,
+    ...(asset ? { asset } : {}),
     payer: payerFromRequest(req) || payerFromPaymentResponse(h),
     settlement: typeof r.transaction === "string" && r.transaction ? r.transaction : null,
     priceUsd: paidUsdOf(def, req, res, r.network),
@@ -5251,6 +5257,13 @@ app.get("/api/gateway-status", async (req, res) => {
     // publicly; the clock for the operator, the order on
     // /__operator/tool-failures.json (robinhoodOrder).
     robinhoodSettler: (() => { try { return robinhoodSettlerStatus({ full }); } catch { return { status: "unknown" }; } })(),
+    // cashcatQuote (src/cashcat-accept.js): off with ROBINHOOD_CASHCAT_ACCEPT
+    // unset, refused when it is on and the boot gate refused it, ok while a
+    // current pool quote keeps the CASHCAT accept in 402s, stale after
+    // CASHCAT_STALE_MS (15 minutes) with none (the accept is out of every 402
+    // meanwhile; USDG is unchanged), unknown before that. One word publicly;
+    // the reason for the operator. An alarm only: nobody is refused for it.
+    cashcatQuote: (() => { try { return cashcatQuoteStatus({ full }); } catch { return { status: "unknown" }; } })(),
     // replayStore reads pending while a settled payment's consumed mark that
     // the shared store missed is held on this process only and written again
     // by the replay guard's retry loop (src/replay-guard.js), ok otherwise.
