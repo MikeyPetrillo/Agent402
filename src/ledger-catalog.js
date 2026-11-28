@@ -144,7 +144,7 @@ table{border-collapse:collapse;width:100%}
 #tl-count{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);margin:22px 0 10px}
 .tl-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:28px;border-top:1px solid var(--hairline)}
 .tl-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;border-bottom:1px solid var(--hairline)}
-.tl-row[hidden]{display:none}
+.tl-row[hidden],.tl-filter [data-tl-submit][hidden]{display:none}
 .tl-row a{color:var(--ink);text-decoration:none;font-size:var(--fs-md);min-width:0;padding:10px 0}
 .tl-row a:hover{color:var(--accent)}
 .tl-price{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);white-space:nowrap}

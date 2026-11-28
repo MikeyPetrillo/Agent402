@@ -519,16 +519,20 @@ document.addEventListener('DOMContentLoaded',function(){
       const n = (v) => Number(document.querySelector(`.tl-filter input[value="${v}"]`).closest("label").querySelector(".tl-n").textContent.replace(/,/g, ""));
       const rows = [...document.querySelectorAll(".tl-row")];
       const shown = rows.filter((x) => !x.hidden && x.offsetParent);
-      return { counts: { all: n("all"), free: n("free"), paid: n("paid"), phone: n("1") }, rows: rows.length, freeRows: rows.filter((x) => x.dataset.pay === "free").length, phoneRows: rows.filter((x) => x.dataset.phone === "1"), shown: shown.length, shownOk: shown.every((x) => x.dataset.pay === "free" && x.dataset.phone === "1"), phoneFree: rows.filter((x) => x.dataset.phone === "1").every((x) => x.dataset.pay === "free"), count: document.getElementById("tl-count").textContent, checked: [...document.querySelectorAll(".tl-filter input:checked")].map((i) => i.value).join() , submit: !document.querySelector("[data-tl-submit]").hidden };
+      return { counts: { all: n("all"), free: n("free"), paid: n("paid"), phone: n("1") }, rows: rows.length, freeRows: rows.filter((x) => x.dataset.pay === "free").length, phoneRows: rows.filter((x) => x.dataset.phone === "1"), shown: shown.length, shownOk: shown.every((x) => x.dataset.pay === "free" && x.dataset.phone === "1"), phoneFree: rows.filter((x) => x.dataset.phone === "1").every((x) => x.dataset.pay === "free"), count: document.getElementById("tl-count").textContent, checked: [...document.querySelectorAll(".tl-filter input:checked")].map((i) => i.value).join() , submit: Boolean(document.querySelector("[data-tl-submit]").offsetParent) };
     });
     ok(r.counts.all === all && r.counts.free === free && r.counts.paid === all - free && r.rows === all && r.freeRows === free, `/tools: All, Free and Paid count the catalog and its proof-of-work set (${JSON.stringify(r.counts)}; pricing ${all}/${free})`);
     ok(r.counts.phone === r.phoneRows.length && r.phoneFree && r.counts.phone > 0 && r.counts.phone < free, `/tools: Works on phone counts its rows, all of them free (${r.counts.phone})`);
     ok(r.shown === r.counts.phone && r.shownOk && r.count === `${r.counts.phone} tools` && r.checked === "free,1" && r.submit, `/tools?pay=free&phone=1 with no script: the list shows the ${r.shown} phone tools and the form a Show tools button`);
+    // With no script, the address's copy button (which needs one) is not shown.
+    const st = await noJs.newPage();
+    await st.goto(`${BASE}/start`, { waitUntil: "load" });
+    ok(await st.evaluate(() => { const b = document.querySelector("#phone .st-copy"); return Boolean(b) && b.offsetParent === null && Boolean(document.getElementById("st-connector-url").offsetParent); }), "/start with no script: the address shows as text and no dead Copy address button");
     await noJs.close();
     const p = await open("/tools", 375);
     await p.evaluate(() => { window.__same = 1; });
     await p.locator('.tl-filter input[value="paid"]').check();
-    const paid = await p.evaluate(() => ({ shown: [...document.querySelectorAll(".tl-row")].filter((x) => !x.hidden).length, count: document.getElementById("tl-count").textContent, url: location.search, same: window.__same, submit: document.querySelector("[data-tl-submit]").hidden }));
+    const paid = await p.evaluate(() => ({ shown: [...document.querySelectorAll(".tl-row")].filter((x) => !x.hidden).length, count: document.getElementById("tl-count").textContent, url: location.search, same: window.__same, submit: document.querySelector("[data-tl-submit]").offsetParent === null }));
     await p.locator('.tl-filter input[name="phone"]').check();
     const none = await p.evaluate(() => ({ shown: [...document.querySelectorAll(".tl-row")].filter((x) => !x.hidden).length, count: document.getElementById("tl-count").textContent, same: window.__same }));
     ok(paid.shown === all - free && paid.count === `${(all - free).toLocaleString("en-US")} tools` && paid.url === "?pay=paid" && paid.same === 1 && paid.submit, `/tools with script: Paid filters in place with no reload (${paid.shown}, ${paid.url})`);
