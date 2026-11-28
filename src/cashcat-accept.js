@@ -96,6 +96,14 @@ export function setCashcatAccept(next = null) {
 }
 export function cashcatAcceptOn() { return !!state; }
 
+/** The /terms sentence on a CASHCAT payment's refund, printed only while the
+ *  accept is on (src/terms.js). It says what scripts/refund-run.js does: a
+ *  row paid in CASHCAT is repaid in CASHCAT, the base units that payment
+ *  moved, never in USDG, and waits, still owed, until it can be sent in
+ *  that token. */
+export const CASHCAT_REFUND_TERMS = "A payment made in CASHCAT on Robinhood Chain is refunded in CASHCAT, in the same token units that payment moved, never converted to USDG or dollars; until it can be sent in CASHCAT it stays owed.";
+
+
 /** The assets a surface names for Robinhood Chain: USDG, plus CASHCAT only
  *  while the accept is on. */
 export function robinhoodAssetsNow() { return state ? ["USDG", CASHCAT.symbol] : ["USDG"]; }

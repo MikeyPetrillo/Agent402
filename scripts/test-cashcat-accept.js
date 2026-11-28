@@ -488,6 +488,23 @@ const plain = { slug: "uuid", price: "$0.01" };
 }
 
 // ---------------------------------------------------------------------------
+// 6b. /terms says a CASHCAT payment is refunded in CASHCAT, only while the
+// accept is on, and the refund runner does what it says.
+{
+  const { termsPage } = await import("../src/terms.js");
+  const { readFileSync } = await import("node:fs");
+  A.setCashcatAccept();
+  const off = termsPage("https://agent402.tools");
+  ok(!off.includes(A.CASHCAT_REFUND_TERMS) && !/CASHCAT/.test(off), "accept off: /terms names no CASHCAT refund");
+  A.setCashcatAccept({ quoter: { quote: async () => null }, treasury: "0x000000000000000000000000000000000000dEaD" });
+  const on = termsPage("https://agent402.tools");
+  A.setCashcatAccept();
+  const refunds = on.slice(on.indexOf('id="refunds"'));
+  ok(refunds.includes(A.CASHCAT_REFUND_TERMS), "accept on: /terms Refunds says a CASHCAT payment is refunded in CASHCAT, in the units it moved");
+  const runner = readFileSync(new URL("./refund-run.js", import.meta.url), "utf8");
+  ok(/repaid IN CASHCAT, the exact base\s+\/\/\s+units that transaction moved/.test(runner) && /never repaid in USDG/.test(runner), "the refund runner repays CASHCAT in CASHCAT units and never in USDG, as the sentence says");
+}
+
 // 7. Public surfaces with the switch off (FREE_MODE boot).
 {
   const { bootServer } = await import("./lib/boot-server.js");

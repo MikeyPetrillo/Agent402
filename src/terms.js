@@ -17,6 +17,7 @@ import { AWS_UNANSWERED_SENTENCE } from "./aws-unanswered-copy.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
 import { ROBOTS_UNGATED_READS } from "./tools/robots-gate.js";
 import { refundClauseText } from "./refund-terms.js";
+import { cashcatAcceptOn, CASHCAT_REFUND_TERMS } from "./cashcat-accept.js";
 import { upstreamKeyTermsItem, withUpstreamKeyDate } from "./upstream-key.js";
 import { CONFORMANCE_PATH } from "./conformance-path.js";
 import { connectorWires } from "./connector-pay.js";
@@ -311,7 +312,7 @@ On <code>/api/decide/execute</code> you pay only for what a run spent: on an x40
 <p><b>Refunds on-chain.</b> ${clause("ordinary-failure")} ${clause("charged-but-failed")}
 ${clause("repayment-process")} ${clause("repayment-proof")}
 ${clause("connection-closed-review")} ${clause("unidentified-payer")}
-${clause("sanctions-before-repayment")} ${clause("compliance-refusal-final")} ${clause("rights-by-law")}
+${clause("sanctions-before-repayment")} ${clause("compliance-refusal-final")} ${clause("rights-by-law")}${cashcatAcceptOn() ? ` ${esc(CASHCAT_REFUND_TERMS)}` : ""}
 A machine-readable copy of these refund terms is published at <a href="${CONFORMANCE_PATH}"><code>${CONFORMANCE_PATH}</code></a>
 (its <code>refundTerms</code>); where the two differ, these terms govern.</p>
 <p><b>By card.</b> Card payments for reports and monitors, for pay-per-call purchases made with a card over MPP, and for prepaid credits are processed by
