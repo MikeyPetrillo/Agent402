@@ -16,7 +16,7 @@
 // only while credits are on sale and the connector sign-in is on
 // (creditsConnectorOn). Counts and prices come from the
 // catalog and the product table at render time.
-import { ledgerShell, ledgerFooterCompact, esc, codeBlock, jsSrc } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, codeBlock, jsSrc, ASSET_VERSION } from "./ledger-chrome.js";
 import { siteOrgRef } from "./site-org.js";
 import { mcpInstallHints } from "./mcp-flagship.js";
 import { isComputePayable } from "./pow.js";
@@ -49,6 +49,8 @@ const block = (text, name, style = "margin:auto 0 0") => codeBlock(`<code>${esc(
 // scripts/test-start-page.js runs it through a local /mcp).
 export const START_FIRST_PROMPT = { slug: "hash", input: { text: "hello" }, text: "Use Agent402 to get the SHA-256 hash of the word hello." };
 export const START_PHONE_ID = "phone";
+// The phone walkthrough (assets/media/, made by scripts/build-phone-walkthrough.js at this size).
+export const START_VIDEO = { width: 390, height: 844, label: "Video of the phone steps on the Start here and tools pages" };
 // The menu path in the Claude desktop app and on claude.ai, as the app's own
 // connector documentation gives it; /docs prints this step for both.
 export const CONNECTOR_MENU_STEP = "In the sidebar, open Customize, then Connectors. Choose Add, then Add custom connector, name it Agent402 and paste this address:";
@@ -181,7 +183,14 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
         <p ${P}>${stepHtml(a)}</p>
         ${block(a.copy, `${a.name} setup`, blockStyle)}
       </div>`;
-  const appCards = apps.map((a) => card(a, "margin:0")).join("\n      ");
+  // The phone steps on video, under the phone card: no autoplay and
+  // preload="none", so nothing but the poster loads before a tap. The
+  // captions track is not marked default (a browser fetches a default track
+  // with the page); start-phone.js shows it on the first play. Width and
+  // height reserve the box before the poster loads.
+  const media = (f) => `/media/${f}?v=${ASSET_VERSION}`;
+  const phoneVideo = `<div id="${START_PHONE_ID}-video" class="st-video"><video controls muted playsinline preload="none" width="${START_VIDEO.width}" height="${START_VIDEO.height}" poster="${media("phone-walkthrough.jpg")}" aria-label="${esc(START_VIDEO.label)}"><source src="${media("phone-walkthrough.webm")}" type="video/webm"><source src="${media("phone-walkthrough.mp4")}" type="video/mp4"><track kind="captions" src="${media("phone-walkthrough.vtt")}" srclang="en" label="English"></video></div>`;
+  const appCards = apps.map((a) => card(a, "margin:0") + (a.id === START_PHONE_ID ? `\n      ${phoneVideo}` : "")).join("\n      ");
   const walletCards = wallet.apps.map((a) => card(a)).join("\n      ");
 
   const appsLead = (viaCredits
@@ -247,10 +256,10 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
   // browser steps beside its app steps; the one-line terminal command has the
   // last row to itself, so no card is stretched to a taller neighbor. At phone
   // width everything stacks.
-  const extraCss = `main .ml-code-copy{min-height:44px;min-width:44px}.st-tok{white-space:nowrap}#${START_PHONE_ID},#claude-code{grid-column:1/-1}.st-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px}@media (max-width:900px){.st-grid,.st-cols{grid-template-columns:minmax(0,1fr)!important}}`
+  const extraCss = `main .ml-code-copy{min-height:44px;min-width:44px}.st-tok{white-space:nowrap}#${START_PHONE_ID},#${START_PHONE_ID}-video,#claude-code{grid-column:1/-1}.st-video video{display:block;width:100%;max-width:280px;height:auto;aspect-ratio:390/844;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card-zebra)}.st-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px}@media (max-width:900px){.st-grid,.st-cols{grid-template-columns:minmax(0,1fr)!important}}`
     // The address and its copy button: one row, the button a 48px thumb
     // target that reads Copied after a copy; stacked full width on a phone.
     // The QR code is for a desktop screen, so a phone does not show it.
-    + `.st-url{display:flex;align-items:stretch;gap:8px;margin:0}.st-url code{flex:1 1 auto;min-width:0;display:flex;align-items:center;font-family:var(--font-mono);font-size:var(--fs-md);color:var(--ink);background:var(--card-zebra);border:1px solid var(--hairline);border-radius:var(--radius);padding:10px 12px;overflow-wrap:anywhere}.st-copy{min-height:48px;min-width:132px}.st-copy[hidden]{display:none}.st-copy.is-done{border-color:var(--accent);color:var(--accent)}.st-act .btn{min-height:48px}.st-say{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.st-head{display:flex;align-items:flex-start;gap:20px}.st-head>div{flex:1 1 auto;min-width:0}.st-qr{flex:0 0 132px;margin:0 0 16px}.st-qr svg{display:block;width:132px;height:132px;border-radius:var(--radius)}.st-qr figcaption{color:var(--muted);font-size:var(--fs-sm);line-height:1.4;margin-top:6px;white-space:nowrap}@media (max-width:900px){.st-qr{display:none}}@media (max-width:600px){.st-url{flex-direction:column}.st-copy{width:100%}.st-act .btn{width:100%}}`;
+    + `.st-url{display:flex;align-items:stretch;gap:8px;margin:0}.st-url code{flex:1 1 auto;min-width:0;display:flex;align-items:center;font-family:var(--font-mono);font-size:var(--fs-md);color:var(--ink);background:var(--card-zebra);border:1px solid var(--hairline);border-radius:var(--radius);padding:10px 12px;overflow-wrap:anywhere}.st-copy{min-height:48px;min-width:132px}.st-copy[hidden]{display:none}.st-copy.is-done{border-color:var(--accent);color:var(--accent)}.st-act .btn{min-height:48px}.st-say{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.st-head{display:flex;align-items:flex-start;gap:20px}.st-head>div{flex:1 1 auto;min-width:0}.st-qr{flex:0 0 132px;margin:0 0 16px}.st-qr svg{display:block;width:132px;height:132px;border-radius:var(--radius)}.st-qr figcaption{color:var(--muted);font-size:var(--fs-sm);line-height:1.4;margin-top:6px;white-space:nowrap}@media (max-width:900px){.st-qr{display:none}.st-url{margin-bottom:12px}}@media (max-width:600px){.st-url{flex-direction:column}.st-copy{width:100%}.st-act .btn{width:100%}}`;
   return ledgerShell({ title, description, canonical, baseUrl, activePath: START_PATH, jsonLd: [pageLd], extraCss, body });
 }

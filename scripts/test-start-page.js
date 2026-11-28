@@ -85,6 +85,19 @@ ok(apps.map((a) => a.name).join() === "On your phone,Claude desktop,Cursor,Claud
     ok(phoneOff.install === want && connectorInstallLink(install.hostedUrl) === want && u.searchParams.get("connectorUrl") === install.hostedUrl && offHtml.includes(`href="${want.replace(/&/g, "&amp;")}"`) && />Add to Claude</.test(offHtml), `the phone card's Add to Claude opens the documented install link for the hosted address (${phoneOff.install})`);
     ok(new URL(phoneOn.install).searchParams.get("connectorUrl") === CONNECTOR_URL, "credits and the sign-in on: the install link carries the credits connector address");
     ok(START_FIRST_ANSWER_PREFIX === createHash("sha256").update(START_FIRST_PROMPT.input.text).digest("hex").slice(0, 8) && phoneOff.success.includes(START_FIRST_ANSWER_PREFIX) && cardOf(offHtml).includes(START_FIRST_ANSWER_PREFIX), `the phone card says what a working answer starts with (${START_FIRST_ANSWER_PREFIX})`);
+    {
+      // The phone walkthrough: right after the phone card, preload none, no autoplay, captions track, files on disk.
+      const { START_VIDEO } = await import("../src/start-page.js");
+      const { existsSync, statSync } = await import("node:fs");
+      const tag = (offHtml.match(/<div id="phone-video" class="st-video"><video ([^>]*)>([\s\S]*?)<\/video><\/div>/) || []);
+      const after = offHtml.indexOf('id="phone-video"') > offHtml.indexOf(`id="${START_PHONE_ID}"`) && offHtml.indexOf('id="phone-video"') < offHtml.indexOf('id="claude-desktop"');
+      ok(tag[1] && after && /\bcontrols\b/.test(tag[1]) && /\bmuted\b/.test(tag[1]) && /\bplaysinline\b/.test(tag[1]) && /preload="none"/.test(tag[1]) && !/autoplay/i.test(tag[1]) && tag[1].includes(`width="${START_VIDEO.width}" height="${START_VIDEO.height}"`) && /poster="\/media\/phone-walkthrough\.jpg\?v=/.test(tag[1]), "the walkthrough video follows the phone card: controls, muted, inline, preload none, no autoplay, sized, with a poster");
+      ok(tag[2] && /<track kind="captions" src="\/media\/phone-walkthrough\.vtt\?v=[^"]+" srclang="en" label="English">/.test(tag[2]) && /type="video\/webm"/.test(tag[2]) && /type="video\/mp4"/.test(tag[2]), "it carries a WebM, an MP4 fallback and an English captions track");
+      const dir = join(ROOT, "assets/media");
+      ok(["webm", "mp4"].every((f) => existsSync(join(dir, `phone-walkthrough.${f}`)) && statSync(join(dir, `phone-walkthrough.${f}`)).size < 1_000_000) && existsSync(join(dir, "phone-walkthrough.jpg")), "the video files are committed and each under 1 MB");
+      const vtt = readFileSync(join(dir, "phone-walkthrough.vtt"), "utf8");
+      ok(/^WEBVTT\n/.test(vtt) && (vtt.match(/-->/g) || []).length >= 5 && !/\u2014/.test(vtt) && vtt.includes("Copy address") && vtt.includes(START_FIRST_ANSWER_PREFIX), "the captions describe each step (Copy address, the answer's prefix) with no em dash");
+    }
     ok(/<figure class="st-qr" data-st-qr><svg [^>]*role="img"/.test(offHtml) && !/<img[^>]+qr/i.test(offHtml), "the QR code is inline SVG drawn on the server, no image request");
   }
   ok([offHtml, onHtml].every((h) => plain(h).includes(START_TEAM_NOTE)) && readFileSync(join(ROOT, "wiki/MCP-Connector.md"), "utf8").includes("an Owner adds it under Organization settings → Connectors → Add → Custom → *Web*"), "both switch states: /start says an Owner adds the connector on Team and Enterprise plans, and the wiki gives that path");

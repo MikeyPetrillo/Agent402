@@ -31,6 +31,9 @@
 //   - /tools filters: the Free, Paid and Works on phone counts equal the sets
 //     derived from /api/pricing and the phone rows; a filter works with no
 //     script (query) and in place with one (no reload).
+//   - the /start walkthrough video: under the phone card, preload none, no
+//     autoplay, captions, nothing loaded before a tap, plays under the CSP;
+//     its files answer 200 with their types and a long cache.
 //   - every HTML page class in the sitemap has a footer contact link.
 //   - /recipes at 1024, 1280, 1440 and 375 px: every card's prompt follows the
 //     text above it, no card ends on more than a line of empty space, and no
@@ -429,6 +432,41 @@ document.addEventListener('DOMContentLoaded',function(){
     ok(!r.qr, "/start at 375 px: the QR code (for a desktop screen) is not shown on a phone");
     ok(r.sideways <= 0, `/start at 375 px: the page does not scroll sideways (${r.sideways})`);
     await p.close();
+  }
+  {
+    // The phone walkthrough video: under the phone card, nothing but its poster
+    // loads before a tap, captions on, never autoplays (reduced motion too).
+    const ctx = await browser.newContext({ viewport: { width: 375, height: 900 }, hasTouch: true, reducedMotion: "reduce" });
+    const p = await ctx.newPage();
+    const media = [], csp = [];
+    p.on("request", (q) => { if (/\/media\/phone-walkthrough\.(webm|mp4|vtt)/.test(q.url())) media.push(q.url()); });
+    p.on("console", (m) => { if (/Content Security Policy|Refused to/i.test(m.text())) csp.push(m.text()); });
+    await p.goto(`${BASE}/start`, { waitUntil: "load" });
+    await p.locator("#phone-video video").scrollIntoViewIfNeeded(); await p.waitForTimeout(800);
+    const v = await p.evaluate(() => {
+      const el = document.querySelector("#phone-video video"), t = el && el.querySelector("track");
+      const card = document.getElementById("phone");
+      return el && { after: card.nextElementSibling?.id, preload: el.getAttribute("preload"), autoplay: el.hasAttribute("autoplay"), muted: el.hasAttribute("muted"), inline: el.hasAttribute("playsinline"), controls: el.hasAttribute("controls"), w: el.getAttribute("width"), h: el.getAttribute("height"), poster: el.getAttribute("poster"), paused: el.paused, track: t && { kind: t.kind, def: t.default, lang: t.srclang, src: t.getAttribute("src") }, sources: [...el.querySelectorAll("source")].map((x) => x.type), box: Math.round(el.getBoundingClientRect().height), sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+    });
+    ok(v && v.after === "phone-video" && v.preload === "none" && !v.autoplay && v.muted && v.inline && v.controls && v.paused && v.w === "390" && v.h === "844" && /^\/media\/phone-walkthrough\.jpg\?v=/.test(v.poster) && v.sources.join() === "video/webm,video/mp4", `/start: the walkthrough video sits under the phone card, preload none, no autoplay, muted, inline, with a poster (${JSON.stringify(v && { preload: v.preload, autoplay: v.autoplay, paused: v.paused })})`);
+    ok(v && v.track && v.track.kind === "captions" && !v.track.def && v.track.lang === "en" && /\.vtt\?v=/.test(v.track.src), "/start: the video has an English captions track (not default, so it does not load with the page)");
+    ok(v && v.box > 400 && v.sideways <= 0, `/start at 375 px: the video's box is reserved and nothing scrolls sideways (${v && v.box} px)`);
+    ok(media.length === 0, `/start: no video or caption bytes load before a tap (${media.join(", ") || 0})`);
+    await p.locator("#phone-video video").evaluate((el) => el.play());
+    await p.waitForFunction(() => { const el = document.querySelector("#phone-video video"); return el.currentTime > 0.3 && el.textTracks[0] && el.textTracks[0].cues && el.textTracks[0].cues.length > 0; }, null, { timeout: 10000 }).catch(() => {});
+    const played = await p.evaluate(() => { const el = document.querySelector("#phone-video video"); return { t: el.currentTime, cues: el.textTracks[0]?.cues?.length || 0, mode: el.textTracks[0]?.mode, src: el.currentSrc }; });
+    ok(played.t > 0.3 && played.cues >= 5 && played.mode === "showing" && csp.length === 0, `/start: after a tap the video plays under the CSP with its captions (${played.t.toFixed(1)} s, ${played.cues} cues, ${played.src.replace(/^.*\//, "")}${csp.length ? `; ${csp[0]}` : ""})`);
+    await ctx.close();
+    const vtt = await (await fetch(`${BASE}${v.track.src}`)).text();
+    ok(/^WEBVTT\n/.test(vtt) && !/\u2014/.test(vtt) && !/colour|favour|centre/i.test(vtt), "the captions are WebVTT with no em dash and US spelling");
+    for (const [f, type] of [["webm", "video/webm"], ["mp4", "video/mp4"], ["jpg", "image/jpeg"], ["vtt", "text/vtt"]]) {
+      const url = f === "jpg" ? v.poster : f === "vtt" ? v.track.src : v.poster.replace(".jpg", `.${f}`);
+      const r = await fetch(`${BASE}${url}`); const body = await r.arrayBuffer();
+      ok(r.status === 200 && (r.headers.get("content-type") || "").startsWith(type) && /max-age=31536000, immutable/.test(r.headers.get("cache-control") || "") && body.byteLength > 0 && (f === "vtt" || f === "jpg" || body.byteLength < 1_000_000), `${url.replace(/\?.*/, "")}: 200 ${r.headers.get("content-type")}, ${r.headers.get("cache-control")}, ${body.byteLength} bytes`);
+    }
+    const ranged = await fetch(`${BASE}/media/phone-walkthrough.webm`, { headers: { Range: "bytes=0-99" } });
+    ok(ranged.status === 206 && (await ranged.arrayBuffer()).byteLength === 100, "/media: a byte range answers 206 (a phone's player asks for ranges)");
+    ok((await fetch(`${BASE}/media/..%2Fjs%2Fstart-phone.js`)).status === 404 && (await fetch(`${BASE}/media/other.webm`)).status === 404, "/media: only the listed files are served");
   }
   {
     // A tap on Copy address: the clipboard holds the address, the button reads Copied, and no dialog opens.

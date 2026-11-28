@@ -78,6 +78,13 @@
       });
     });
   });
+  // The walkthrough video's captions: shown on its first play (the track is
+  // not marked default, so nothing loads before a tap); a later choice in
+  // the player's own captions menu stands.
+  var video = document.querySelector("#phone-video video");
+  if (video) video.addEventListener("play", function () {
+    for (var i = 0; i < video.textTracks.length; i++) if (video.textTracks[i].kind === "captions" && video.textTracks[i].mode === "disabled") video.textTracks[i].mode = "showing";
+  }, { once: true });
   // The first prompt's copy button is added by site-chrome.js to its code block.
   card.addEventListener("click", function (e) {
     var b = e.target && e.target.closest && e.target.closest(".ml-code-copy");

@@ -1122,6 +1122,7 @@ import { createReferralLegs } from "./referral-legs.js";
 import { createReferralAnswerStore, ANSWER_DIR_NAME as REFERRAL_ANSWER_DIR_NAME } from "./referral-answers.js";
 import { referralReconciliation, reconcileDays } from "./referral-reconcile.js";
 import { join as joinPath, dirname as dirnamePath } from "node:path";
+import { fileURLToPath as fileUrlToPath } from "node:url";
 import { presentRunWindow } from "./evm-validity.js";
 import { withBudgetCeiling } from "./upstream-deadline.js";
 import { settleBreakerOtherLane } from "./gateway-settle-breaker.js";
@@ -11127,6 +11128,28 @@ app.get("/js/:file", (req, res) => {
   // immutable; anything else keeps the short cache.
   res.setHeader("Cache-Control", req.query?.v === ASSET_VERSION ? "public, max-age=31536000, immutable" : "public, max-age=300");
   res.type("application/javascript").send(buf);
+});
+
+// Page media (assets/media/): the /start phone walkthrough, its poster and
+// captions, each made by scripts/build-phone-walkthrough.js from this
+// server's own pages. A closed allowlist like /fixtures/:file; sendFile
+// answers byte ranges, which a phone's video player asks for. The page's
+// URLs carry ?v=<build> (jsSrc's rule): that exact version is immutable.
+const MEDIA_FILES = {
+  "phone-walkthrough.webm": "video/webm",
+  "phone-walkthrough.mp4": "video/mp4",
+  "phone-walkthrough.jpg": "image/jpeg",
+  "phone-walkthrough.vtt": "text/vtt; charset=utf-8",
+};
+const MEDIA_DIR = fileUrlToPath(new URL("../assets/media/", import.meta.url));
+app.get("/media/:file", (req, res) => {
+  const file = String(req.params.file || "");
+  const type = Object.hasOwn(MEDIA_FILES, file) ? MEDIA_FILES[file] : null;
+  if (!type) return res.status(404).end();
+  res.sendFile(file, {
+    root: MEDIA_DIR, dotfiles: "deny", acceptRanges: true, cacheControl: false,
+    headers: { "Content-Type": type, "Cache-Control": req.query?.v === ASSET_VERSION ? "public, max-age=31536000, immutable" : "public, max-age=300" },
+  }, (err) => { if (err && !res.headersSent) res.status(err.statusCode === 416 ? 416 : 404).end(); });
 });
 
 // Isolated eval sandbox for the SDK playground's "Run" button (2026-08-16,
