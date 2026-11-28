@@ -59,6 +59,8 @@ t node scripts/test-router-benchmarks.js
 t node scripts/test-price-webhooks.js
 # Job-done notices: JOB_NOTIFY switch, URL rules (https, public address, name re-checked at send), one signed POST on a final state, none on cancel, no redirect followed, URL gone on send and on expiry and never in the record, the async job's 202 and notice; the email notice: one address never in an answer, log, record or tool input, gone after send and on expiry, per-address and per-client send bounds that never refuse a call, a failing mail never fails the job (offline, port 0)
 t node scripts/test-job-notify.js
+# Job-done notices on MCP tasks over HTTP /mcp (the real connector on port 0, injected paid loopback): secret and mail status in the CreateTaskResult, address out of the answer and the tool input, one signed POST and one email on completion, refusals before the run, nothing on cancel (offline)
+t node scripts/test-mcp-task-notify.js
 # Named speech and transcription models: served and listed only with a cost row inside the margin bound at the model's own cap where it declares one (offline, stubbed upstream)
 t node scripts/test-speech-additions.js
 # Speech answers name the model that spoke (X-Agent402-Model, X-Agent402-Model-Fallback on a named model that fell back) and log it; a named model's own character cap (FREE_MODE boot, stubbed upstream, port 0)
