@@ -4295,6 +4295,7 @@ const MB = 1024 * 1024;
 const INLINE_IMAGE_ROUTES = ["/api/image-ocr", "/api/image-exif", "/api/image-dominant-color", "/api/image-crop", "/api/images-to-pdf"];
 const INLINE_IMAGE_BODY_BYTES = 13 * MB;
 const MCP_LARGE_BODY_BYTES = 13 * MB;
+const MCP_LARGE_BODY_RESERVE_FACTOR = 4;
 const isMcpBodyPath = (path) => { const p = String(path || "").toLowerCase().replace(/\/+$/, ""); return p === "/mcp" || p.startsWith("/mcp/"); };
 const LARGE_BODY_ROUTES = [
   ["/v1/audio/transcriptions", 26 * MB], ["/v1/pro/audio/transcriptions", 26 * MB],
@@ -4313,9 +4314,13 @@ const LARGE_BODY_ROUTES = [
   ...INLINE_IMAGE_ROUTES.map((p) => [p, INLINE_IMAGE_BODY_BYTES]),
   // The hosted connector: a tools/call carrying an inline image. Its payment
   // rides in the body, so every large message is read under the unpaid rules
-  // (the limiter, the unpaid share) and its structure is bounded before the
-  // parse (src/mcp-large-body.js).
-  ["/mcp", MCP_LARGE_BODY_BYTES],
+  // (the limiter, the read floor) and its structure is bounded before the
+  // parse (src/mcp-large-body.js). It draws on its own unpaid pool, so the
+  // connector's messages never spend the image routes' unpaid share, and it
+  // reserves four times its size: a 12.5 MB message measured about 41 MB of
+  // resident memory while it is parsed and served (the raw buffer, its string
+  // and the parsed message).
+  ["/mcp", MCP_LARGE_BODY_BYTES, { unpaidPool: "mcp", reserveFactor: MCP_LARGE_BODY_RESERVE_FACTOR }],
 ];
 // A referral copy takes the body its direct route takes: the same limit, the
 // same gate, and (below) a parser of the same size on its own path.
@@ -4339,6 +4344,9 @@ app.use(createLargeBodyGate({
   unpaidLimiter: largeBodyUnpaidLimiter,
   clientKey: clientIp,
   maxInflightBytes: largeBodyInflightMaxBytes(),
+  // Half the budget for the connector's large messages, the image routes'
+  // unpaid share (an eighth) apart from it.
+  unpaidPools: { mcp: Math.floor(largeBodyInflightMaxBytes() / 2) },
 }));
 // The metered tier prices every request from its body, so a big body is a big
 // quote, never an unpriced cost - it can take real agent-host turns. A Claude

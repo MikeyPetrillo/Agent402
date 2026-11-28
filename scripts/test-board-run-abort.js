@@ -210,8 +210,8 @@ const C = await import("../src/leaderboard-log-cache.js");
   for (let block = 1; block <= 20_000; block += 7) {
     LOGS.push({ address: USDC, topics: [TRANSFER, topic(PAYERS[block % PAYERS.length]), topic(SELLERS[block % SELLERS.length])], data: "0x" + (10_000).toString(16).padStart(64, "0"), blockNumber: hex(block), logIndex: "0x0" });
   }
-  let HEAD = 12_000, hook = null;
-  const calls = [];
+  let HEAD = 12_000, hook = null, holdLogs = false;
+  const calls = [], held = [];
   const srv = createServer((req, res) => {
     let body = ""; req.on("data", (c) => (body += c)); req.on("end", () => {
       const send = (o) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
@@ -225,6 +225,7 @@ const C = await import("../src/leaderboard-log-cache.js");
         const p = j.params[0];
         calls.push("logs");
         if (hook) hook("logs");
+        if (holdLogs) { held.push(() => send({ jsonrpc: "2.0", id: j.id, result: [] })); return; }
         const from = parseInt(p.fromBlock, 16), to = parseInt(p.toBlock, 16);
         const tos = new Set((p.topics[2] || []).map((t) => t.toLowerCase()));
         return send({ jsonrpc: "2.0", id: j.id, result: LOGS.filter((l) => { const b = parseInt(l.blockNumber, 16); return b >= from && b <= to && b <= HEAD && tos.has(l.topics[2]); }) });
@@ -274,6 +275,31 @@ const C = await import("../src/leaderboard-log-cache.js");
   await second;
   hook = null;
   ok(LB.getLeaderboardSnapshot().asOf !== prev.asOf && secondSawSettled === true, `a tick asked for during the wind-down waited for the cut scan, then rebuilt (${LB.getLeaderboardSnapshot().asOf}, waited ${secondSawSettled})`);
+
+  // A cut scan that does not settle (its read held open): a tick waiting on
+  // it stops when its own signal fires, and leaves no waiter behind.
+  HEAD = 19_500;
+  const ac3 = new AbortController();
+  hook = (k) => { if (k === "logs" && !ac3.signal.aborted) { ac3.abort(); holdLogs = true; } };
+  const stuck = LB.__refreshTickForTest({ ...opts, logCache: cache, signal: ac3.signal });
+  for (let i = 0; i < 200 && !held.length; i++) await new Promise((r) => setTimeout(r, 10));
+  hook = null;
+  const waits = [];
+  for (let slot = 0; slot < 3; slot++) {
+    const ac = new AbortController();
+    const t = LB.__refreshTickForTest({ ...opts, logCache: cache, signal: ac.signal });
+    await tick(); await tick();
+    ac.abort();
+    waits.push(await Promise.race([t, new Promise((r) => setTimeout(() => r("still waiting"), 2000))]));
+  }
+  ok(held.length === 1 && waits.every((w) => w?.aborted === true), `ticks waiting on a cut scan that has not settled stop at their own signal (${JSON.stringify(waits)})`);
+  const SL = await import("../src/board-refresh-slots.js");
+  const lingering = LB.__warmingRunForTest?.() ? SL.__windDownWaiters(LB.__warmingRunForTest().done) : 0;
+  ok(lingering === 0, `no waiter is left on the cut scan (${lingering})`);
+  holdLogs = false;
+  for (const f of held.splice(0)) f();
+  const stuckEnd = await Promise.race([stuck, new Promise((r) => setTimeout(() => r("still running"), 30_000))]);
+  ok(stuckEnd?.aborted === true, `the held scan ends once its read returns (${JSON.stringify(stuckEnd)})`);
   srv.close();
 }
 

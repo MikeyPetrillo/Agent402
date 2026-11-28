@@ -96,6 +96,34 @@ export function lastSlotAt(hoursUtc, now = Date.now()) {
 let running = null;
 let runningToken = null;
 /** The board whose rebuild is running now, or null. */
+// The waits on a cut run's end, one handler per run: a waiter whose own
+// signal fires leaves the set, so a run that never settles holds no waiter
+// for each slot that gave up on it.
+const windDownWaiters = new WeakMap();
+/**
+ * Wait for `done` (a cut run's end) unless `signal` fires first. Resolves
+ * true once `done` settles, false once the signal has fired (at once when it
+ * already has). With no signal it waits for `done`.
+ */
+export function windDownUnlessAborted(done, signal = null) {
+  if (signal?.aborted) return Promise.resolve(false);
+  if (!signal?.addEventListener) return Promise.resolve(done).then(() => true, () => true);
+  let set = windDownWaiters.get(done);
+  if (!set) {
+    set = new Set();
+    windDownWaiters.set(done, set);
+    const wake = () => { for (const w of set) w(true); set.clear(); };
+    Promise.resolve(done).then(wake, wake);
+  }
+  return new Promise((resolve) => {
+    const finish = (v) => { set.delete(finish); signal.removeEventListener("abort", onAbort); resolve(v); };
+    const onAbort = () => finish(false);
+    set.add(finish);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+/** Waiters on a cut run's end (for the test). */
+export const __windDownWaiters = (done) => windDownWaiters.get(done)?.size || 0;
 export function boardRefreshRunning() { return running; }
 // Per board: attempts given up in a row (zero again when a rebuild starts),
 // and whether the last run passed its bound with none finished since.

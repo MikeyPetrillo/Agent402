@@ -58,6 +58,41 @@ const OPTS = { tool: "test", formats: ["png", "jpeg"], maxBytes: 64 * 1024, maxP
   const wd = webpDimensions(vp8x);
   ok(wd?.width === 2000 && wd?.height === 1000, "a WebP VP8X header gives its canvas size");
   ok(decodedBytesOf(8, 2) === 4 && decodedBytesOf(4, 0) === 3, "the decoded size is computed from the base64 length");
+  // Whitespace is counted, never stripped: the native decoder skips it.
+  const wrapped = (b, cols = 76, eol = "\r\n") => b.toString("base64").replace(new RegExp(`(.{${cols}})`, "g"), `$1${eol}`);
+  const e = readInlineImage(wrapped(png), OPTS);
+  ok(e.buffer.equals(png) && e.bytes === png.length, "a CRLF-wrapped base64 text decodes to the same bytes");
+  const f = readInlineImage(wrapped(png, 64).replace(/=$/, "\n=").replace(/==$/, "=\n="), OPTS);
+  ok(f.buffer.equals(png), "a 64-column wrap with a break inside the padding decodes to the same bytes");
+  // The size bound counts base64 characters, not the whitespace between them:
+  // a wrapped image of exactly the cap is read, one byte more is refused.
+  const atCap = pngOf(10, 10, 64 * 1024 - pngOf(10, 10).length - 12);
+  ok(atCap.length === 64 * 1024 && readInlineImage(wrapped(atCap), OPTS).bytes === 64 * 1024, "a wrapped image of exactly the decoded cap is read (whitespace is not counted as data)");
+}
+{
+  // The size checks still come before the decode, with whitespace present.
+  const realFrom = Buffer.from;
+  let decodes = 0;
+  Buffer.from = function (v, enc, ...rest) { if (enc === "base64" || enc === "base64url") decodes++; return realFrom.call(Buffer, v, enc, ...rest); };
+  try {
+    const over = pngOf(10, 10, 64 * 1024 + 3 - pngOf(10, 10).length - 12).toString("base64").replace(/(.{76})/g, "$1\n");
+    await throwsWith(() => readInlineImage(over, OPTS), 413, /decodes to/, "a wrapped text past the decoded cap is a 413");
+    ok(decodes === 0, "...refused before any base64 decode");
+  } finally { Buffer.from = realFrom; }
+}
+{
+  // A text that is mostly whitespace is refused in a bounded time: no copy
+  // of the string, at most a share of it searched.
+  const alt = "A ".repeat(5_900_000);
+  const big = { ...OPTS, maxBytes: 9_000_000 };
+  let best = Infinity, err = null;
+  for (let i = 0; i < 3; i++) {
+    const t = performance.now();
+    try { readInlineImage(alt, big); } catch (e) { err = e; }
+    best = Math.min(best, performance.now() - t);
+  }
+  ok(err?.statusCode === 400 && /whitespace/.test(err.message), `a text that is half whitespace is refused 400 (got ${err?.statusCode}: ${String(err?.message).slice(0, 80)})`);
+  ok(best < 30, `...within one short loop turn (${best.toFixed(1)} ms on 11.8 MB, under 30)`);
 }
 
 // 2. Oversize: refused 413 before any decode.

@@ -50,7 +50,7 @@ export function evidencePayerCount(payerSet, recipient, ours = OUR_EVM_WALLETS) 
 }
 import { tempoFeedEnabled, emptyFeedState, syncTempoTransfers, feedStats, feedHistoryDays, persistFeedStateAsync, loadFeedState, feedCovers, loadFeedStateAsync, feedStateUnread } from "./tempo-transfers.js";
 import { registerMemoryStore } from "./memory-stores.js";
-import { scheduleBoardRefresh, SLOT_PEER_FRESH_MS, BOARD_REFRESH_MS } from "./board-refresh-slots.js";
+import { scheduleBoardRefresh, SLOT_PEER_FRESH_MS, BOARD_REFRESH_MS, windDownUnlessAborted } from "./board-refresh-slots.js";
 
 // Transfer-feed window when the Tempo data API is the source (a time window,
 // not a block window): 24h. The RPC path keeps its ~15h block window.
@@ -355,7 +355,8 @@ export async function refreshMppLeaderboard(opts = {}) {
   const peerFreshMs = Number.isFinite(opts.peerFreshMs) ? opts.peerFreshMs : MPP_LB_REFRESH_MS / 2;
   // A rebuild whose signal fired is winding down, not current: wait for it to
   // stop, then rebuild afresh (one at a time; the lease would read busy).
-  while (inFlight && inFlightRun?.cut) await inFlight.catch(() => {});
+  // This run's own signal ends the wait (a cut run that never settles).
+  while (inFlight && inFlightRun?.cut) if (!(await windDownUnlessAborted(inFlight, opts.signal))) return { aborted: true };
   if (!inFlight && await adoptFreshPeerMppLeaderboard({ peerFreshMs }).catch(() => false)) return { adopted: true };
   const r = await refreshMppLeaderboardLeased({ ...opts, peerFreshMs });
   if (r && r.skipped) await adoptPeerMppLeaderboard().catch(() => {});
