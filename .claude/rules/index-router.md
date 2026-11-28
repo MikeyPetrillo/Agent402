@@ -114,6 +114,15 @@ Loaded when an index, discovery, router or buyer file is read.
   slice ends them (`scripts/test-crawl-cycle-heap-turns.js` lists them apart and bounds the rest);
   a stall inside such a window carries `gc-marking` among its turns (`markingDuring`, `src/loop-lag.js`;
   the stall ring keeps it beside three named turns).
+- **Unchanged documents:** a scheduled manifest-branch read whose manifest and OpenAPI are the ones
+  the entry was derived from (a 304, or the same body hash) and whose registry rows hash the same parses
+  nothing and runs no derivation pass: the stored rows stand, and the quote probes (writing a copy of any
+  row they change, `copyOnWrite`), the paywall verdict, `fetchedAt`, history and the revisit wait still run
+  (`crawlReadUnchanged`). The rows stand only when a derivation would give them back: checked when the
+  entry is derived (`reuseCheckSteps`: the carry, gone-mark drop, hold and ask carries replayed on a copy of
+  the document rows) and on each reuse for the clock (`reuseLapsed`). A capped listing, an unscheduled read,
+  an entry stored by anything else, and the read after a probe wrote a row derive in full. Counts:
+  `crawlDerivations` in the `index` block of `/__operator/heap.json` (`scripts/test-crawl-unchanged-reuse.js`).
 - **Our User-Agents:** `src/user-agents.js` is the one list of what each component sends to a
   seller, rendered on /crawler: `Agent402-Crawler` (document and registry reads; robots.txt is
   matched on it, and an `Agent402` group still applies), `Agent402-Probe` (paywall, quote and
