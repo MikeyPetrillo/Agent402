@@ -16,14 +16,16 @@
 //                         while it stays missing. Exempt kinds are never
 //                         bought (scripts/lib/keepalive-plan.js exemptKind:
 //                         quoted with no fromInput, model-priced, the route-execute tiers and
-//                         every route whose effect outlives the answer), nor
-//                         is a route the twice-monthly pass above the ceiling
-//                         owns (aboveCeilingRoutes: report products and
-//                         premium tiers; their price, and the upstream work
-//                         behind it, does not belong in a pass every few
-//                         hours). The whole buy is refused when it holds more
-//                         than MAX_ROUTES routes or its list prices together
-//                         are over MAX_SPEND_USD. HOLD_BUY=1 (a keep-alive
+//                         every route whose effect outlives the answer). A
+//                         route at or under the ceiling is bought under one
+//                         pair of caps: the whole buy is refused when it holds
+//                         more than MAX_ROUTES routes or its list prices
+//                         together are over MAX_SPEND_USD. A route above it
+//                         (aboveCeilingRoutes: report products and premium
+//                         tiers, which the twice-monthly pass also buys) is
+//                         bought apart, under its own pair: refused whole over
+//                         ABOVE_MAX_ROUTES routes or over ABOVE_MAX_SPEND_USD.
+//                         HOLD_BUY=1 (a keep-alive
 //                         pass is running or queued) buys nothing and
 //                         remembers no buyable route, so the next check
 //                         treats it as new again. Catalog rows are keyed by
@@ -54,11 +56,18 @@
 //                         route issue never lists a listing), whether or not
 //                         the scheduled MCP listings pass is on
 //                         (BAZAAR_MCP_KEEPALIVE). It closes on a readable check
-//                         with no listing missing twice in a row. A listing is
-//                         never bought here (a payment on the HTTP route does
-//                         not restore it; scripts/refresh-bazaar.js MODE=mcp
-//                         does, through the connector, on its schedule only
-//                         while that switch is on).
+//                         with no listing missing twice in a row. A listing
+//                         that was seen and left is bought once per absence,
+//                         like a route: on the first check that finds it
+//                         missing from every pass, never again while it stays
+//                         missing (a payment on the HTTP route does not
+//                         restore it; scripts/refresh-bazaar.js MODE=mcp does,
+//                         through the connector, with the explicit list this
+//                         writes). Exempt kinds and unpriced listings are not
+//                         bought; the whole MCP buy is refused when its list
+//                         prices together are over MCP_MAX_SPEND_USD (unset:
+//                         the live listings' list prices together). HOLD_BUY
+//                         holds it as it holds the routes.
 //   retired listings      An MCP tool listing the server no longer offers
 //                         (RETIRED_MCP_LISTING_TOOLS: a deliberate flagship
 //                         change) is expected to leave: it is never a catalog
@@ -94,9 +103,11 @@
 //                         records no absent listing as seen or missing; only a
 //                         listing observed in the reading becomes seen.
 //
-// Reads only: /api/pricing and the listing. The buy is scripts/refresh-bazaar.js
-// MODE=missing with the slugs this writes (REQUIRE_SLUGS=1), which reads the
-// listing again and buys only what is still missing then.
+// Reads only: /api/pricing and the listing. The buys are scripts/refresh-bazaar.js:
+// MODE=missing with the slugs this writes (REQUIRE_SLUGS=1), once for the
+// routes at or under the ceiling and once for those above it, each reading the
+// listing again and buying only what is still missing then; and MODE=mcp with
+// the MCP listings this writes.
 //
 // The run logs and the issue are public: nothing here prints a price, a total
 // or a cap, and the issue carries route paths of ours and fixed words only.
@@ -105,23 +116,29 @@
 // STATE_FILE (read and rewritten), OUT_DIR (body.md), OPEN_ISSUE (the number
 // of the open issue, empty when none), OPEN_ISSUE_BODY_FILE (its body),
 // MCP_OPEN_ISSUE (the open MCP listing issue's number), HOLD_BUY,
-// MAX_SPEND_USD, MAX_ROUTES, UNREADABLE_PAGE_AFTER, READ_DEADLINE_MS,
-// BAZAAR_MCP_KEEPALIVE ("on": the scheduled MCP listings pass runs; the log
-// says so). Writes out/body.md and out/mcp-body.md, and slugs=, max_price=,
-// action=, mcp_action= to $GITHUB_OUTPUT.
+// MAX_SPEND_USD, MAX_ROUTES, ABOVE_MAX_SPEND_USD, ABOVE_MAX_ROUTES,
+// MCP_MAX_SPEND_USD (each empty: its default), UNREADABLE_PAGE_AFTER,
+// READ_DEADLINE_MS, BAZAAR_MCP_KEEPALIVE ("on": the scheduled MCP listings
+// pass runs; the log says so). Writes out/body.md and out/mcp-body.md, and
+// slugs=, max_price=, above_slugs=, above_max_price=, above_cap=, mcp_slugs=,
+// mcp_cap=, action=, mcp_action= to $GITHUB_OUTPUT (a cap goes only to the
+// buy step's own setting, never to a log line).
 // Exit: 0 (a refusal and an unreadable listing included), 2 bad usage.
 import { readFileSync, writeFileSync, appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { walkAgreed, BAZAAR_REGISTRY_URL } from "./listing-coverage.js";
 import {
-  exemptKind, aboveCeilingRoutes, usdMicros, microsToUsd, spendCapVerdict, routeCountVerdict,
+  exemptKind, aboveCeilingRoutes, usdMicros, microsToUsd, passMicros, spendCapVerdict, routeCountVerdict, capOr,
+  PRESENCE_MAX_SPEND_USD, PRESENCE_MAX_ROUTES, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD, PRESENCE_ABOVE_CEILING_MAX_ROUTES,
 } from "./lib/keepalive-plan.js";
 import { validateOne } from "./bazaar-validate.js";
 import { mcpListingRoutes, mcpToolOfResource, mcpListingKey, mcpListingSlugOf, RETIRED_MCP_LISTING_TOOLS } from "./lib/mcp-listings.js";
 
-export const DEFAULT_MAX_ROUTES = 10;
-export const DEFAULT_MAX_SPEND_USD = 2;
+export const DEFAULT_MAX_ROUTES = PRESENCE_MAX_ROUTES;
+export const DEFAULT_MAX_SPEND_USD = PRESENCE_MAX_SPEND_USD;
+export const DEFAULT_ABOVE_MAX_ROUTES = PRESENCE_ABOVE_CEILING_MAX_ROUTES;
+export const DEFAULT_ABOVE_MAX_SPEND_USD = PRESENCE_ABOVE_CEILING_MAX_SPEND_USD;
 export const UNREADABLE_PAGE_AFTER = 3;
 export const ISSUE_TITLE = "Scheduled check needs review: listing-presence";
 // The MCP tool listings page under their own issue, never the route issue.
@@ -190,15 +207,37 @@ export function issueListedKeys(body) {
   return out;
 }
 
-/** Why the presence check does not buy a route, or null when it may. */
-export function presenceExemption(entry, tailSlugs) {
+/** Why the presence check does not buy a route, or null when it may. A route
+ *  above the ceiling may be bought: under its own caps (decide). */
+export function presenceExemption(entry) {
   if (entry.mcp) return "mcp listing";
   if (!SLUG_RE.test(entry.slug)) return "unreadable slug";
   if (!(entry.micros > 0)) return "unpriced";
   const kind = exemptKind(entry.row);
   if (kind) return kind;
-  if (tailSlugs.has(entry.slug)) return "above the ceiling";
   return null;
+}
+
+/** The MCP tool listings a presence check may buy, by catalog slug: priced,
+ *  live, not an exempt kind (what refresh-bazaar.js MODE=mcp accepts). */
+export function mcpBuyableSlugs(pricing) {
+  return new Set(mcpListingRoutes(pricing).filter((r) => !r.exempt && r.micros > 0).map((r) => r.slug));
+}
+
+/** The MCP buy's cap: the given one, or, unset, the buyable listings' list
+ *  prices together (one buy of each). */
+export function mcpCapUsd(pricing, given) {
+  const pool = mcpListingRoutes(pricing).filter((r) => !r.exempt && r.micros > 0);
+  return capOr(given, microsToUsd(passMicros(pool)));
+}
+
+/** A held, capped buy list: { buy, refused }. The whole list is refused over
+ *  either cap (a cap that is not a positive number refuses everything). */
+function capped(list, { maxRoutes = null, maxSpendUsd }) {
+  if (!list.length) return { buy: [], refused: null };
+  if (maxRoutes !== null) { const c = routeCountVerdict(list, maxRoutes); if (!c.ok) return { buy: [], refused: c.reason }; }
+  const s = spendCapVerdict(list, maxSpendUsd);
+  return s.ok ? { buy: list, refused: null } : { buy: [], refused: s.reason };
 }
 
 /** Pure: the catalog's routes absent from every pass of the listing. `passes`
@@ -259,7 +298,7 @@ export async function feedPendingRoutes({ reading, prev = null, target, validate
  *  their own issue, `mcpOpenIssue` whether it is open); `mcpKeepalive` (the
  *  scheduled MCP pass is on) changes only what the log says, never whether a
  *  listing counts. */
-export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(), openIssue = false, issueListed = new Set(), mcpOpenIssue = false, hold = false, mcpKeepalive = false, maxSpendUsd = DEFAULT_MAX_SPEND_USD, maxRoutes = DEFAULT_MAX_ROUTES, unreadablePageAfter = UNREADABLE_PAGE_AFTER }) {
+export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(), openIssue = false, issueListed = new Set(), mcpOpenIssue = false, hold = false, mcpKeepalive = false, maxSpendUsd = DEFAULT_MAX_SPEND_USD, maxRoutes = DEFAULT_MAX_ROUTES, aboveMaxSpendUsd = DEFAULT_ABOVE_MAX_SPEND_USD, aboveMaxRoutes = DEFAULT_ABOVE_MAX_ROUTES, mcpMaxSpendUsd = "", unreadablePageAfter = UNREADABLE_PAGE_AFTER }) {
   const lost = !prev || typeof prev !== "object";
   const prevMissing = prev && prev.missing && typeof prev.missing === "object" ? prev.missing : {};
   const prevStreak = Number.isInteger(prev?.unreadable) && prev.unreadable > 0 ? prev.unreadable : 0;
@@ -275,7 +314,7 @@ export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(
     const streak = prevStreak + 1;
     const page = streak >= unreadablePageAfter;
     return {
-      readable: false, buy: [], refused: null, repeat: [], pendingFeed: [], exempt: [], newlyMissing: [], notYetListed: [], mcpMissing: [], mcpRepeat: [], mcpRetiredListed: [], mcpAction: "none", mcpKeepalive,
+      readable: false, buy: [], refused: null, aboveBuy: [], aboveRefused: null, aboveAsked: [], mcpBuy: [], mcpRefused: null, mcpHeld: [], mcpExempt: [], repeat: [], pendingFeed: [], exempt: [], newlyMissing: [], notYetListed: [], mcpMissing: [], mcpRepeat: [], mcpRetiredListed: [], mcpAction: "none", mcpKeepalive,
       state: { missing: prevMissing, unreadable: streak, mcpSeen: prevSeen, mcpMissing: prevMcpMissing, absentSince: prevSince },
       action: page && !openIssue ? "open" : "none", cause: page ? "unreadable" : null,
     };
@@ -312,6 +351,10 @@ export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(
   const mcpMissing = mcpAbsent.filter((m) => !notYetListed.includes(m));
   for (const m of mcpMissing) seen.add(m.mcp);
   const mcpRepeat = mcpMissing.filter(mcpWasMissing);
+  // Bought once per absence: a listing newly missing from every pass now.
+  const mcpBuyable = mcpBuyableSlugs(reading.pricing);
+  const mcpNew = mcpMissing.filter((m) => !mcpWasMissing(m));
+  const mcpExempt = mcpNew.filter((m) => !mcpBuyable.has(m.slug));
   // Retired listings still in the feed: named in the log, never counted.
   const feedKeys = new Set((reading.passes || []).flatMap((p) => [...(p.keys || [])]));
   const mcpRetiredListed = RETIRED_MCP_LISTING_TOOLS.filter((t) => feedKeys.has(mcpListingKey(t)));
@@ -325,30 +368,34 @@ export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(
   // State lost and the open issue unreadable: no way to tell a repeat, so no buy.
   const held = hold || (lost && openIssue && !(issueListed instanceof Set));
   const exempt = [];
-  let buy = [];
+  let wantLow = [], wantAbove = [];
   for (const m of newlyMissing) {
-    const why = presenceExemption(m, tailSlugs);
-    if (why) exempt.push({ ...m, why }); else buy.push(m);
+    const why = presenceExemption(m);
+    if (why) exempt.push({ ...m, why }); else (tailSlugs.has(m.slug) ? wantAbove : wantLow).push(m);
   }
-  const heldBuy = held ? buy : [];
-  if (held) buy = [];
-  let refused = null;
-  if (buy.length) {
-    const count = routeCountVerdict(buy, maxRoutes);
-    const spend = spendCapVerdict(buy, maxSpendUsd);
-    if (!count.ok) refused = count.reason;
-    else if (!spend.ok) refused = spend.reason;
-    if (refused) buy = [];
-  }
-  const state = { missing: {}, unreadable: 0, mcpSeen: [...seen].sort(), mcpMissing: mcpMissing.map((m) => m.key).sort(), absentSince };
+  // A route an older check left unbought as above the ceiling (that note is
+  // no longer written) is bought now, once: it still pages as a repeat.
+  for (const m of repeat) if (prevMissing[m.key] === "above the ceiling" && !presenceExemption(m) && tailSlugs.has(m.slug)) wantAbove.push(m);
+  let wantMcp = mcpNew.filter((m) => mcpBuyable.has(m.slug));
+  const aboveAsked = [...wantAbove];
+  const heldBuy = held ? [...wantLow, ...wantAbove] : [];
+  const mcpHeld = held ? wantMcp : [];
+  if (held) { wantLow = []; wantAbove = []; wantMcp = []; }
+  const low = capped(wantLow, { maxRoutes, maxSpendUsd });
+  const above = capped(wantAbove, { maxRoutes: aboveMaxRoutes, maxSpendUsd: aboveMaxSpendUsd });
+  const mcp = capped(wantMcp, { maxSpendUsd: mcpCapUsd(reading.pricing, mcpMaxSpendUsd) });
+  const buy = low.buy, refused = low.refused;
+  // A held listing is not remembered as missing: the next check sees it as new and may buy it.
+  const state = { missing: {}, unreadable: 0, mcpSeen: [...seen].sort(), mcpMissing: mcpMissing.filter((m) => !mcpHeld.includes(m)).map((m) => m.key).sort(), absentSince };
   for (const m of repeat) state.missing[m.key] = Object.hasOwn(prevMissing, m.key) ? prevMissing[m.key] : "listed";
   for (const m of exempt) state.missing[m.key] = m.why;
   // A held route is not remembered: the next check sees it as new and may buy it.
-  for (const m of buy) state.missing[m.key] = "bought";
-  if (refused) for (const m of newlyMissing) if (!Object.hasOwn(state.missing, m.key) && !heldBuy.includes(m)) state.missing[m.key] = "refused";
+  for (const m of [...buy, ...above.buy]) state.missing[m.key] = "bought";
+  if (low.refused) for (const m of wantLow) state.missing[m.key] = "refused";
+  if (above.refused) for (const m of wantAbove) state.missing[m.key] = "refused";
   // Never close on lost state while a route is missing: the issue may be about it.
   const action = repeat.length ? (openIssue ? "update" : "open") : !openIssue ? "none" : lost && missing.length ? "none" : "close";
-  return { readable: true, buy, refused, held: heldBuy, repeat, pendingFeed: pendingRoutes, exempt, newlyMissing, notYetListed, mcpMissing, mcpRepeat, mcpRetiredListed, mcpAction, mcpKeepalive, state, action, cause: repeat.length ? "missing" : null };
+  return { readable: true, buy, refused, aboveBuy: above.buy, aboveRefused: above.refused, aboveAsked, mcpBuy: mcp.buy, mcpRefused: mcp.refused, mcpHeld, mcpExempt, held: heldBuy, repeat, pendingFeed: pendingRoutes, exempt, newlyMissing, notYetListed, mcpMissing, mcpRepeat, mcpRetiredListed, mcpAction, mcpKeepalive, state, action, cause: repeat.length ? "missing" : null };
 }
 
 const NOTE = {
@@ -359,7 +406,8 @@ const NOTE = {
   "model-priced": "not bought here: model-priced route",
   "route-execute": "not bought here: route-execute tier",
   "lasting-effect": "not bought here: its effect outlives the answer",
-  "above the ceiling": "not bought here: the pass above the ceiling buys it",
+  // Written by an older check only; such a route is bought once now.
+  "above the ceiling": "not bought on the check before: the pass above the ceiling buys it",
   unpriced: "not bought here: unpriced",
   "unreadable slug": "not bought here: unreadable slug",
 };
@@ -386,7 +434,7 @@ export function issueBody(decision, runUrl = "") {
     "",
     ...lines,
     "",
-    "A route the check may buy is bought once per absence (scripts/bazaar-presence.js, then scripts/refresh-bazaar.js MODE=missing). A route still missing after that, or one of a kind the check never buys, needs a hand pass: `gh workflow run bazaar-keepalive.yml --ref main -f slugs=<slug>` for a route at or under the ceiling, `gh workflow run bazaar-keepalive-tail.yml --ref main` for one above it. A quoted route is bought by these passes with its fromInput (on /api/pricing), a body quoted inside its list price; one without a fromInput is refused by every pass, since the keep-alive never pays over the list price, and returns once its tool declares a fromInput. MCP tool listings page under their own issue. This issue closes on the next readable check with no route missing twice in a row.",
+    "A route the check may buy is bought once per absence (scripts/bazaar-presence.js, then scripts/refresh-bazaar.js MODE=missing), a route above the ceiling under caps of its own. A route still missing after that, or one of a kind the check never buys, needs a hand pass: `gh workflow run bazaar-keepalive.yml --ref main -f slugs=<slug>` for a route at or under the ceiling, `gh workflow run bazaar-keepalive-tail.yml --ref main` for one above it. A quoted route is bought by these passes with its fromInput (on /api/pricing), a body quoted inside its list price; one without a fromInput is refused by every pass, since the keep-alive never pays over the list price, and returns once its tool declares a fromInput. MCP tool listings page under their own issue. This issue closes on the next readable check with no route missing twice in a row.",
   ].join("\n") + run;
 }
 
@@ -397,7 +445,7 @@ export function mcpIssueBody(runUrl = "") {
   return [
     "An MCP tool listing of ours (`MCP /mcp#<tool>`) that was seen in the Bazaar discovery listing was missing on two checks in a row (each check reads the listing in two full passes at least, and a listing counts as missing only when every pass lacks it).",
     "",
-    "Every presence check's log names each missing MCP tool listing and its catalog slug. The presence check never buys one: `gh workflow run bazaar-mcp-listings.yml --ref main -f slugs=<slug>` buys it through the connector, and that workflow's schedule does while the repo variable `BAZAAR_MCP_KEEPALIVE` is on. This issue closes on the next readable check with no MCP tool listing missing twice in a row.",
+    "Every presence check's log names each missing MCP tool listing and its catalog slug. The presence check buys a listing once per absence, on the first check that finds it missing, through the connector (scripts/refresh-bazaar.js MODE=mcp), and never again while it stays missing. One still missing after that needs a hand pass: `gh workflow run bazaar-mcp-listings.yml --ref main -f slugs=<slug>` buys it, and that workflow's schedule does while the repo variable `BAZAAR_MCP_KEEPALIVE` is on. This issue closes on the next readable check with no MCP tool listing missing twice in a row.",
   ].join("\n") + run;
 }
 
@@ -408,7 +456,8 @@ export function logLines(d) {
   for (const m of d.newlyMissing) {
     if (!PATH_RE.test(m.path)) continue;
     const ex = d.exempt.find((e) => e.key === m.key);
-    out.push(`  missing ${m.method} ${m.path}${ex ? ` (not bought: ${ex.why})` : (d.held || []).includes(m) ? " (held: a keep-alive pass is running or queued, or the open issue could not be read)" : ""}`);
+    const above = (d.aboveAsked || []).includes(m);
+    out.push(`  missing ${m.method} ${m.path}${ex ? ` (not bought: ${ex.why})` : (d.held || []).includes(m) ? " (held: a keep-alive pass is running or queued, or the open issue could not be read)" : above ? " (above the ceiling)" : ""}`);
   }
   for (const m of d.repeat) if (PATH_RE.test(m.path)) out.push(`  still missing ${m.method} ${m.path}`);
   const pend = d.pendingFeed || [];
@@ -422,11 +471,12 @@ export function logLines(d) {
   }
   const mcpMissing = d.mcpMissing || [];
   if (mcpMissing.length) {
-    out.push(`MCP tool listings missing from every pass: ${mcpMissing.length} (missing on the check before too ${(d.mcpRepeat || []).length}); never bought here, ${d.mcpKeepalive ? "the scheduled MCP listings pass is on" : "and the scheduled MCP listings pass is off (BAZAAR_MCP_KEEPALIVE), so nothing re-buys them"}.`);
+    out.push(`MCP tool listings missing from every pass: ${mcpMissing.length} (missing on the check before too ${(d.mcpRepeat || []).length}); one newly missing is bought once here, one still missing is not; ${d.mcpKeepalive ? "the scheduled MCP listings pass is on" : "the scheduled MCP listings pass is off (BAZAAR_MCP_KEEPALIVE)"}.`);
     for (const m of mcpMissing) {
       if (!PATH_RE.test(m.path)) continue;
       const slug = mcpRerunSlug(m);
-      out.push(`${(d.mcpRepeat || []).includes(m) ? "  still missing" : "  missing"} ${m.method} ${m.path}${slug ? ` (catalog slug ${slug})` : ""}`);
+      const note = (d.mcpExempt || []).includes(m) ? " (not bought: exempt kind or unpriced)" : (d.mcpHeld || []).includes(m) ? " (held: a keep-alive pass is running or queued, or the run is off main)" : "";
+      out.push(`${(d.mcpRepeat || []).includes(m) ? "  still missing" : "  missing"} ${m.method} ${m.path}${slug ? ` (catalog slug ${slug})` : ""}${note}`);
     }
     out.push(`::warning::MCP tool listings missing from the Bazaar listing: ${mcpMissing.filter((m) => PATH_RE.test(m.path)).map((m) => m.path).join(", ")}`);
   }
@@ -434,6 +484,10 @@ export function logLines(d) {
   if ((d.notYetListed || []).length) out.push(`MCP tool listings not yet listed (never seen in the listing, so not counted as missing): ${d.notYetListed.length}.`);
   if (d.refused) out.push(`Refusing the buy: ${d.refused}. Nothing bought.`);
   else out.push(`Routes to buy: ${d.buy.length}.`);
+  if (d.aboveRefused) out.push(`Refusing the buy above the ceiling: ${d.aboveRefused}. Nothing above the ceiling bought.`);
+  else out.push(`Routes above the ceiling to buy: ${(d.aboveBuy || []).length}.`);
+  if (d.mcpRefused) out.push(`Refusing the MCP listing buy: ${d.mcpRefused}. No listing bought.`);
+  else out.push(`MCP tool listings to buy: ${(d.mcpBuy || []).length}${(d.mcpBuy || []).length ? ` (${d.mcpBuy.map((m) => m.mcp).join(", ")})` : ""}.`);
   return out;
 }
 
@@ -495,7 +549,10 @@ export async function run({ env = process.env, log = console.log, fetchJson = ge
   const target = env.TARGET_URL || "https://agent402.tools";
   try { new URL(target); } catch { log("bazaar-presence: TARGET_URL is not a URL"); return 2; }
   const maxRoutes = env.MAX_ROUTES === undefined || env.MAX_ROUTES === "" ? DEFAULT_MAX_ROUTES : Number(env.MAX_ROUTES);
-  const maxSpendUsd = env.MAX_SPEND_USD === undefined || env.MAX_SPEND_USD === "" ? DEFAULT_MAX_SPEND_USD : env.MAX_SPEND_USD;
+  const maxSpendUsd = capOr(env.MAX_SPEND_USD, DEFAULT_MAX_SPEND_USD);
+  const aboveMaxRoutes = capOr(env.ABOVE_MAX_ROUTES, DEFAULT_ABOVE_MAX_ROUTES);
+  const aboveMaxSpendUsd = capOr(env.ABOVE_MAX_SPEND_USD, DEFAULT_ABOVE_MAX_SPEND_USD);
+  const mcpMaxSpendUsd = env.MCP_MAX_SPEND_USD ?? "";
   const pageAfter = Math.max(1, parseInt(env.UNREADABLE_PAGE_AFTER || "", 10) || UNREADABLE_PAGE_AFTER);
   const deadlineMs = Math.max(1, parseInt(env.READ_DEADLINE_MS || "", 10) || DEFAULT_READ_DEADLINE_MS);
   const prev = readState(env.STATE_FILE);
@@ -516,7 +573,7 @@ export async function run({ env = process.env, log = console.log, fetchJson = ge
   if (asked.asked || asked.skipped) log(`Asked CDP's validator about ${asked.asked} route(s) the feed lacks: ${asked.pending.size} indexed, ${asked.unreadable} not read (counted missing)${asked.skipped ? `; ${asked.skipped} not asked (per-run cap ${VALIDATE_MAX_PER_RUN}, counted missing)` : ""}.`);
   const pendingFeed = asked.pending;
   const mcpKeepalive = String(env.BAZAAR_MCP_KEEPALIVE || "").trim() === "on";
-  const d = decide({ reading, prev, pendingFeed, openIssue, issueListed, mcpOpenIssue, hold, mcpKeepalive, maxSpendUsd, maxRoutes, unreadablePageAfter: pageAfter });
+  const d = decide({ reading, prev, pendingFeed, openIssue, issueListed, mcpOpenIssue, hold, mcpKeepalive, maxSpendUsd, maxRoutes, aboveMaxSpendUsd, aboveMaxRoutes, mcpMaxSpendUsd, unreadablePageAfter: pageAfter });
   for (const l of logLines(d)) log(l);
   log(`Issue: ${d.action}.`);
   log(`MCP listing issue: ${d.mcpAction}.`);
@@ -527,8 +584,24 @@ export async function run({ env = process.env, log = console.log, fetchJson = ge
     writeFileSync(join(env.OUT_DIR, "mcp-body.md"), mcpIssueBody(env.RUN_URL || ""));
   }
   if (env.GITHUB_OUTPUT) {
-    const max = d.buy.reduce((m, r) => Math.max(m, r.micros), 0);
-    appendFileSync(env.GITHUB_OUTPUT, `slugs=${d.buy.map((r) => r.slug).join(",")}\nmax_price=${d.buy.length ? microsToUsd(max) : ""}\naction=${d.action}\nmcp_action=${d.mcpAction}\n`);
+    const max = (list) => list.reduce((m, r) => Math.max(m, r.micros), 0);
+    const above = d.aboveBuy || [], mcp = d.mcpBuy || [];
+    // A buy step signs no more than its cap: the effective one, written only
+    // when that step runs (refresh-bazaar.js falls back to its own default
+    // when MAX_SPEND_USD is empty, so an empty cap is never handed over).
+    const aboveCap = above.length ? microsToUsd(usdMicros(aboveMaxSpendUsd)) : "";
+    const mcpCap = mcp.length ? microsToUsd(Math.min(usdMicros(mcpCapUsd(reading?.pricing, mcpMaxSpendUsd)), passMicros(mcp))) : "";
+    appendFileSync(env.GITHUB_OUTPUT, [
+      `slugs=${d.buy.map((r) => r.slug).join(",")}`,
+      `max_price=${d.buy.length ? microsToUsd(max(d.buy)) : ""}`,
+      `above_slugs=${above.map((r) => r.slug).join(",")}`,
+      `above_max_price=${above.length ? microsToUsd(max(above)) : ""}`,
+      `above_cap=${aboveCap}`,
+      `mcp_slugs=${mcp.map((r) => r.slug).join(",")}`,
+      `mcp_cap=${mcpCap}`,
+      `action=${d.action}`,
+      `mcp_action=${d.mcpAction}`,
+    ].join("\n") + "\n");
   }
   return 0;
 }

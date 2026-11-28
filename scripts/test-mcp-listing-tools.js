@@ -45,7 +45,7 @@ import {
 import { buyMcpListing, askMcpOffer, signedPaymentProblems, X402_PAYMENT_META, X402_PAYMENT_RESPONSE_META } from "./lib/mcp-x402-client.js";
 import { staleCandidates, buyMcpListings, buildPayClient, signedSpendBudget } from "./refresh-bazaar.js";
 import { decide, issueBody, mcpIssueBody, ISSUE_TITLE, MCP_ISSUE_TITLE, issueListedKeys, logLines, listingKeyOnHost, mcpCatalogRows, readListing, run as runPresence } from "./bazaar-presence.js";
-import { run as planRun, mcpPassRoutes } from "./keepalive-plan.js";
+import { run as planRun, mcpPassRoutes, presenceCheckMicros } from "./keepalive-plan.js";
 import { aboveCeilingRoutes, passMicros, burnerLowWaterUsd, microsToUsd } from "./lib/keepalive-plan.js";
 import { runMcpValidation, mcpListingOfferProblems } from "./bazaar-validate.js";
 import { decide as decideIssue, issueBody as issueOf, recordedSlugs } from "./mcp-listings-issue.js";
@@ -334,14 +334,15 @@ const offerFor = (toolName, micros, over = {}) => ({
     const without = [...httpKeys, ...mcpKeys.filter((k) => k !== "/mcp#weather.current")];
     d = dec({ reading: reading(without), prev: seenState });
     ok(d.mcpMissing.map((m) => m.key).join() === "MCP /mcp#weather.current" && d.newlyMissing.length === 0 && d.buy.length === 0 && d.mcpAction === "none" && d.action === "none" && d.state.mcpMissing.join() === "MCP /mcp#weather.current" && !Object.hasOwn(d.state.missing, "MCP /mcp#weather.current"),
-      `${tag}: a listing that was seen and leaves is missing apart from the routes, never bought, no page on the first check`);
+      `${tag}: a listing that was seen and leaves is missing apart from the routes, never in the route buy, no page on the first check`);
+    ok(d.mcpBuy.map((m) => m.slug).join() === "weather-current" && !d.mcpRefused, `${tag}: it is planned for one MCP listing buy, whatever the switch says`);
     const lines1 = logLines(d);
-    ok(lines1.some((l) => /^  missing MCP \/mcp#weather\.current \(catalog slug weather-current\)$/.test(l)) && lines1.some((l) => /^::warning::[^\n]*\/mcp#weather\.current/.test(l)) && lines1.some((l) => (sw ? /pass is on/ : /pass is off \(BAZAAR_MCP_KEEPALIVE\), so nothing re-buys/).test(l)),
+    ok(lines1.some((l) => /^  missing MCP \/mcp#weather\.current \(catalog slug weather-current\)$/.test(l)) && lines1.some((l) => /^::warning::[^\n]*\/mcp#weather\.current/.test(l)) && lines1.some((l) => (sw ? /pass is on/ : /pass is off \(BAZAAR_MCP_KEEPALIVE\)/).test(l)),
       `${tag}: the log names the missing listing and its slug, warns, and says whether the scheduled pass runs (${lines1.filter((l) => /MCP/.test(l)).join(" | ")})`);
     ok(d.state.mcpSeen.includes("weather.current"), `${tag}: it stays remembered as seen`);
     // Still missing: its own issue opens; the route issue does not.
     const d2 = dec({ reading: reading(without), prev: d.state });
-    ok(d2.mcpRepeat.length === 1 && d2.mcpAction === "open" && d2.action === "none" && d2.repeat.length === 0 && d2.buy.length === 0, `${tag}: still missing on the next check: the MCP listing issue opens, the route issue does not, nothing bought`);
+    ok(d2.mcpRepeat.length === 1 && d2.mcpAction === "open" && d2.action === "none" && d2.repeat.length === 0 && d2.buy.length === 0 && d2.mcpBuy.length === 0, `${tag}: still missing on the next check: the MCP listing issue opens, the route issue does not, nothing bought`);
     ok(logLines(d2).some((l) => /^  still missing MCP \/mcp#weather\.current \(catalog slug weather-current\)$/.test(l)), `${tag}: the log names it as still missing`);
     // Open and still missing: never edited.
     const d3 = dec({ reading: reading(without), prev: d2.state, mcpOpenIssue: true });
@@ -442,6 +443,9 @@ const offerFor = (toolName, micros, over = {}) => ({
         `run() BAZAAR_MCP_KEEPALIVE=${sw}: the absent listing is named in the log and remembered apart from the routes`);
       ok(/mcp_action=open/.test(r.second.gho) && /(^|\n)action=none/.test(r.second.gho) && r.second.lines.includes("MCP listing issue: open.") && r.body === mcpIssueBody(""),
         `run() BAZAAR_MCP_KEEPALIVE=${sw}: on the second check the MCP listing issue opens with its fixed body, the route issue does not`);
+      const want = selectMcpListings(pricing, ["weather-current"]).routes[0];
+      ok(/(^|\n)mcp_slugs=weather-current\n/.test(r.first.gho) && new RegExp(`(^|\\n)mcp_cap=${microsToUsd(want.micros)}\\n`).test(r.first.gho) && /(^|\n)mcp_slugs=\n/.test(r.second.gho) && /(^|\n)mcp_cap=\n/.test(r.second.gho),
+        `run() BAZAAR_MCP_KEEPALIVE=${sw}: the first check writes the listing for one buy, capped at its list price; the second writes none (${r.first.gho.match(/mcp_\w+=.*/g)?.join(" ")})`);
     }
     const kept = await outOf("off", { MCP_OPEN_ISSUE: "12" });
     ok(/mcp_action=none/.test(kept.second.gho), "run(): with the MCP issue open (MCP_OPEN_ISSUE) and the listing still missing, nothing is edited");
@@ -485,16 +489,18 @@ const offerFor = (toolName, micros, over = {}) => ({
   const low = [];
   await planRun(["low-water"], { env: { BAZAAR_MCP_KEEPALIVE: "on" }, log: (l) => low.push(l), err: () => {}, fetchPricing });
   const tail = microsToUsd(passMicros(aboveCeilingRoutes(PRICING)));
+  // One presence check's most counts whatever the switch says (its MCP buy runs on every check).
+  const presence = microsToUsd(presenceCheckMicros(PRICING, {}));
   const lowOff = [];
   await planRun(["low-water"], { env: {}, log: (l) => lowOff.push(l), err: () => {}, fetchPricing });
   const lowOff2 = [];
   await planRun(["low-water"], { env: { BAZAAR_MCP_KEEPALIVE: "off" }, log: (l) => lowOff2.push(l), err: () => {}, fetchPricing });
-  ok(Number(lowOff[0]) === burnerLowWaterUsd(tail) && lowOff2[0] === lowOff[0] && /BAZAAR_MCP_KEEPALIVE: \$\{\{ vars\.BAZAAR_MCP_KEEPALIVE \}\}/.test(read(".github/workflows/heartbeat.yml")), `with the scheduled pass off, the figure counts no MCP listings pass, and the heartbeat hands the switch to the plan (${lowOff[0]})`);
-  ok(Number(low[0]) === burnerLowWaterUsd(tail + 0.112) && tail === 0.85, `the burner low-water figure covers one pass above the ceiling and one MCP listings pass (${low[0]})`);
+  ok(Number(lowOff[0]) === burnerLowWaterUsd(tail + presence) && lowOff2[0] === lowOff[0] && /BAZAAR_MCP_KEEPALIVE: \$\{\{ vars\.BAZAAR_MCP_KEEPALIVE \}\}/.test(read(".github/workflows/heartbeat.yml")), `with the scheduled pass off, the figure counts no MCP listings pass, and the heartbeat hands the switch to the plan (${lowOff[0]})`);
+  ok(Number(low[0]) === burnerLowWaterUsd(tail + 0.112 + presence) && tail === 0.85, `the burner low-water figure covers one pass above the ceiling and one MCP listings pass (${low[0]})`);
   const big = { endpoints: [...PRICING.endpoints.filter((e) => e.slug !== "weather-current"), { slug: "weather-current", method: "GET", path: "/api/weather-current", price: "$19.50" }, { slug: "pack", method: "POST", path: "/api/pack", price: "$0.60" }] };
   const lowBig = [];
   await planRun(["low-water"], { env: { BAZAAR_MCP_KEEPALIVE: "on" }, log: (l) => lowBig.push(l), err: () => {}, fetchPricing: async () => big });
-  const tailBig = microsToUsd(passMicros(aboveCeilingRoutes(big)));
+  const tailBig = microsToUsd(passMicros(aboveCeilingRoutes(big))) + microsToUsd(presenceCheckMicros(big, {}));
   ok(Number(lowBig[0]) === burnerLowWaterUsd(tailBig + microsToUsd(passMicros(mcpPassRoutes(big)))) && Number(lowBig[0]) > burnerLowWaterUsd(tailBig), `a dearer MCP pass raises the figure (${lowBig[0]} over ${burnerLowWaterUsd(tailBig)})`);
   const lowBigOff = [];
   await planRun(["low-water"], { env: { BAZAAR_MCP_KEEPALIVE: "" }, log: (l) => lowBigOff.push(l), err: () => {}, fetchPricing: async () => big });
