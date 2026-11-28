@@ -201,6 +201,10 @@ function noAssetAccountOf(net, words, payTo) {
 
 /** Decimals of the asset a network's accept is priced in: 7 on Stellar, 6 elsewhere. */
 export const assetDecimalsFor = (network) => (/^stellar:/.test(typeof network === "string" ? network : "") ? 7 : 6);
+/** True for an accepted asset whose base units are not dollars (CASHCAT on
+ *  Robinhood Chain, src/cashcat-accept.js): no dollar figure is derived from
+ *  its amount. Pure. */
+export const isNonDollarAsset = (network, asset) => network === "eip155:4663" && String(asset || "").toLowerCase() === "0x020bfc650a365f8bb26819deaabf3e21291018b4";
 
 const FUNDING_CLASSES = new Set(["insufficient-funds", "no-token-account"]);
 /**
@@ -214,6 +218,7 @@ export function needsOf(requirements) {
     if (typeof network !== "string" || !/^[a-z0-9]{1,16}:[A-Za-z0-9_\-=+/]{1,64}$/.test(network)) return null;
     if (typeof asset !== "string" || !/^[A-Za-z0-9:_\-]{1,128}$/.test(asset)) return null;
     if (typeof amount !== "string" || !/^\d{1,30}$/.test(amount)) return null;
+    if (isNonDollarAsset(network, asset)) return { network, asset, amount };
     const usd = Number(amount) / 10 ** assetDecimalsFor(network);
     return { network, asset, amount, ...(Number.isFinite(usd) ? { usd: Number(usd.toFixed(7)) } : {}) };
   } catch { return null; }

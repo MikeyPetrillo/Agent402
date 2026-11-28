@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1155 variables in 116 groups.
+1163 variables in 116 groups.
 
 ## Contents
 
@@ -1089,6 +1089,14 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `ROBINHOOD_AMBIGUOUS_WAIT_MS` | Robinhood ambiguous wait, in milliseconds. |  | `src/robinhood-outage.js` |
+| `ROBINHOOD_CASHCAT_ACCEPT` | on offers CASHCAT beside USDG on Robinhood Chain (Permit2, settled by our own relayer) once the boot gate confirms the contracts on chain; anything else: off. |  | `src/cashcat-accept.js` |
+| `ROBINHOOD_CASHCAT_MAX_DRIFT` | Largest spot against ten-minute TWAP gap (fraction) a pool may show and still price CASHCAT. |  | `src/cashcat-quote.js` |
+| `ROBINHOOD_CASHCAT_MAX_SPREAD` | Largest gap (fraction) between the direct and WETH-hop CASHCAT prices before no quote is given. |  | `src/cashcat-quote.js` |
+| `ROBINHOOD_CASHCAT_MIN_POOL_USD` | Counter-side balance, in USD, a pool must hold to price CASHCAT. |  | `src/cashcat-quote.js` |
+| `ROBINHOOD_CASHCAT_PRICE_MOVE_ABOVE_BPS` | How far over the current CASHCAT amount (basis points) a signed payment may be and still match. |  | `src/cashcat-accept.js` |
+| `ROBINHOOD_CASHCAT_PRICE_MOVE_BELOW_BPS` | How far under the current CASHCAT amount (basis points) a signed payment may be and still match. |  | `src/cashcat-accept.js` |
+| `ROBINHOOD_CASHCAT_QUOTE_MAX_AGE_SECONDS` | Oldest CASHCAT price quote a 402 uses; older, the CASHCAT accept is left out. |  | `src/cashcat-quote.js` |
+| `ROBINHOOD_CASHCAT_QUOTE_REFRESH_SECONDS` | Least time between CASHCAT price reads (made on demand, never waited for). |  | `src/cashcat-quote.js` |
 | `ROBINHOOD_FACILITATOR_URL` | Robinhood Chain facilitator URL. |  | `src/facilitator-public-index.js`, `src/payments.js` |
 | `ROBINHOOD_FALLBACK_RECHECK_MS` | Robinhood fallback recheck, in milliseconds. |  | `src/payments.js` |
 | `ROBINHOOD_MIN_PRICE_USD` | Price floor on Robinhood Chain, in USD (unset or 0: none, the list price is quoted). |  | `src/changelog.js`, `src/network-floors.js` |
