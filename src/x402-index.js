@@ -7590,7 +7590,7 @@ function reusableFallback(prev, kind = "fallback") {
 const FALLBACK_SOURCE = { fallback: "openapi-fallback", registry: "bazaar-fallback" };
 /** After a fallback store: record whether the stored rows are what the next
  *  derivation of the same documents gives (reuseCheckSteps). */
-async function noteFallbackDerivation(originUrl, base, { kind, path, openapiKey, docKey, registryHash, examples }) {
+async function noteFallbackDerivation(originUrl, base, { kind, path, openapiKey, agentsKey = null, docKey, registryHash, examples }) {
   const stored = cache.get(originUrl);
   if (!base || !stored || stored.toolsCapped || stored.source !== FALLBACK_SOURCE[kind] || (stored.discoveryPath ?? null) !== path || docKey == null) return;
   const gen = reuseCheckSteps(base, stored, originUrl);
@@ -7598,7 +7598,7 @@ async function noteFallbackDerivation(originUrl, base, { kind, path, openapiKey,
     ? await crawlWalkLaned("reuse-check", { origin: originUrl, doc: `${base.length}-rows` }, gen)
     : (await crawlLaneTurn(), runSteps(gen));
   derivedFrom.set(stored, {
-    kind, path, openapiKey, docKey, registryHash, examples,
+    kind, path, openapiKey, agentsKey, docKey, registryHash, examples,
     reusable: reusable === true && (!examples.openapi || probeExampleMemo.get(originUrl, "openapi") != null),
   });
 }
@@ -7986,24 +7986,36 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
       openapiReadError = err;
     }
     const fallbackOpenapiKey = openapiReadError ? "none" : (bodyHash(openapiText) ?? "none");
-    // /agents.json read for the reuse check, kept for the pass below.
-    let agentsRead = null;
-    const fallbackReuse = scheduled ? reusableFallback(prev) : null;
+    // The /agents.json and /llms.txt reads made for the reuse check, kept for
+    // the passes below (one request per document per read).
+    let agentsRead = null, llmsRead = null;
+    const readEarly = async (path) => {
+      try {
+        const res = await probePath(originUrl, path, { maxBytes: MAX_OPENAPI_BYTES, conditional: false });
+        return { text: await fallbackBody(originUrl, path, res, { maxBytes: MAX_OPENAPI_BYTES }) };
+      } catch (err) {
+        if (err?.landingHeld || err?.keptPrevious) throw err;
+        return { error: err };
+      }
+    };
+    // A read of ours that did not complete decides nothing: the read derives.
+    const oursAt = (r) => Boolean(r?.error) && crawlReadFailureIsOurs(r.error);
+    const fallbackReuse = scheduled && !oursFailed && !(openapiReadError && crawlReadFailureIsOurs(openapiReadError)) ? reusableFallback(prev) : null;
     if (fallbackReuse && fallbackOpenapiKey === fallbackReuse.openapiKey
       && await registryRowsHashOf(bazaarTools, originUrl) === fallbackReuse.registryHash) {
-      if (fallbackReuse.path === "/agents.json") {
-        try {
-          const agentsRes = await probePath(originUrl, "/agents.json", { maxBytes: MAX_OPENAPI_BYTES, conditional: false });
-          agentsRead = { text: await fallbackBody(originUrl, "/agents.json", agentsRes, { maxBytes: MAX_OPENAPI_BYTES }) };
-        } catch (err) {
-          if (err?.landingHeld || err?.keptPrevious) throw err;
-          agentsRead = { error: err };
-        }
-      }
-      const docKey = fallbackReuse.path === "/agents.json" ? (agentsRead.error ? null : bodyHash(agentsRead.text)) : fallbackOpenapiKey;
+      if (fallbackReuse.path === "/agents.json" || fallbackReuse.path === "/llms.txt") agentsRead = await readEarly("/agents.json");
+      const agentsNow = agentsRead ? (agentsRead.error ? "none" : (bodyHash(agentsRead.text) ?? "none")) : null;
+      // /llms.txt is read only when /agents.json reads as it did when derived.
+      if (fallbackReuse.path === "/llms.txt" && !oursAt(agentsRead) && agentsNow === fallbackReuse.agentsKey) llmsRead = await readEarly("/llms.txt");
+      const docKey = fallbackReuse.path === "/agents.json"
+        ? (agentsRead.error ? null : agentsNow)
+        : fallbackReuse.path === "/llms.txt"
+          ? (llmsRead && !llmsRead.error ? bodyHash(llmsRead.text) : null)
+          : fallbackOpenapiKey;
       if (docKey != null && docKey === fallbackReuse.docKey
         && (await fallbackReadUnchanged({ originUrl, prev, reuse: fallbackReuse, deadlineAt, forcePaywall, pastDeadline, scheduled })).done) return;
     }
+    let llmsKey = null;
     let agentsKey = null;
     try {
       if (openapiReadError) throw openapiReadError;
@@ -8049,6 +8061,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
         }
       } catch (e) {
         /* no agents.json either */
+        agentsKey ??= "none";
         noteFallback("/agents.json", e);
       }
     }
@@ -8062,8 +8075,16 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     //    is no separate document-level check to apply.
     if (!openapiTools.length) {
       try {
-        const llmsRes = await probePath(originUrl, "/llms.txt", { maxBytes: MAX_OPENAPI_BYTES, conditional: false });
-        const fromLlms = normaliseLlmsTxtTools(await fallbackBody(originUrl, "/llms.txt", llmsRes, { maxBytes: MAX_OPENAPI_BYTES }), originUrl);
+        let text;
+        if (llmsRead) {
+          if (llmsRead.error) throw llmsRead.error;
+          text = llmsRead.text;
+        } else {
+          const llmsRes = await probePath(originUrl, "/llms.txt", { maxBytes: MAX_OPENAPI_BYTES, conditional: false });
+          text = await fallbackBody(originUrl, "/llms.txt", llmsRes, { maxBytes: MAX_OPENAPI_BYTES });
+        }
+        llmsKey = bodyHash(text);
+        const fromLlms = normaliseLlmsTxtTools(text, originUrl);
         if (fromLlms.length) { openapiTools = fromLlms; openapiPath = "/llms.txt"; }
       } catch (e) {
         /* no llms.txt either */
@@ -8118,7 +8139,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
         if (laned) await meter.lane("stamp", stampSteps); else meter.sync("stamp", stampSteps);
         // The document rows as the next read would derive them, kept (a copy)
         // for the reuse check after the store (see the manifest path).
-        if ((openapiPath === "/openapi.json" || openapiPath === "/agents.json" || (!openapiTools.length && !openapi && !oursFailed)) && tools.length <= SELLER_TOOL_CAP) {
+        if (!oursFailed && (openapiPath === "/openapi.json" || openapiPath === "/agents.json" || openapiPath === "/llms.txt" || (!openapiTools.length && !openapi)) && tools.length <= SELLER_TOOL_CAP) {
           fallbackBase = tools.map((t) => (t && typeof t === "object" ? { ...t } : t));
           fallbackRegistryHash = await registryRowsHashOf(bazaarTools, originUrl);
         }
@@ -8215,7 +8236,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
         originResponded: openapiTools.length > 0,
         paywall,
       });
-      if (openapiTools.length) await noteFallbackDerivation(originUrl, fallbackBase, { kind: "fallback", path: openapiPath, openapiKey: fallbackOpenapiKey, docKey: openapiPath === "/agents.json" ? agentsKey : fallbackOpenapiKey, registryHash: fallbackRegistryHash, examples: { openapi: (probeExamples?.size || 0) > 0 } });
+      if (openapiTools.length) await noteFallbackDerivation(originUrl, fallbackBase, { kind: "fallback", path: openapiPath, openapiKey: fallbackOpenapiKey, agentsKey, docKey: openapiPath === "/agents.json" ? agentsKey : openapiPath === "/llms.txt" ? llmsKey : fallbackOpenapiKey, registryHash: fallbackRegistryHash, examples: { openapi: (probeExamples?.size || 0) > 0 } });
       else if (!openapi && !oursFailed) await noteFallbackDerivation(originUrl, fallbackBase, { kind: "registry", path: null, openapiKey: "none", docKey: "registry", registryHash: fallbackRegistryHash, examples: { openapi: false } });
       return;
     }

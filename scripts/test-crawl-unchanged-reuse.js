@@ -474,5 +474,60 @@ async function settle(o) {
   ok(cache.get(G).tools.some((t) => t.route === "/api/other"), "after its gone mark ends the registry route is listed again");
 }
 
+// ---- an /llms.txt seller: no manifest, OpenAPI or /agents.json ---------------
+{
+  const O = "https://llms-only.example";
+  // Priced as the probe stub quotes, so a probe confirms the page.
+  const llms = (extra = "") => [
+    "# Seller", "", "## Tools",
+    `- [Allowance check](${O}/api/allowance): read-only, $0.005 per call${extra}`,
+    `- [Simulate tx](${O}/api/simulate): decoded revert reason, $0.005`,
+  ].join("\n");
+  docs.set(`${O}/llms.txt`, { body: llms(), etag: null });
+  const counted = new Map();
+  idx.__setCrawlFetchForTest(async (url, opts) => {
+    counted.set(url, (counted.get(url) || 0) + 1);
+    const d = docs.get(url);
+    if (d?.throw) throw d.throw;
+    if (!d) throw Object.assign(new Error(`Upstream returned HTTP 404 for ${url}`), { statusCode: 422, upstreamStatus: 404 });
+    return { html: d.body, finalUrl: url, validators: null };
+  });
+  await read(O);
+  const e0 = cache.get(O);
+  ok(e0?.source === "openapi-fallback" && e0.discoveryPath === "/llms.txt" && e0.tools.length === 2, "an /llms.txt seller is listed from its page");
+  ok(await settle(O), "an /llms.txt seller stands on its derivation when its page repeats");
+  const rows = cache.get(O).tools, labels = view(O), at = cache.get(O).fetchedAt;
+  // Past the per-path back-off the other surfaces' 404s earned, so each is asked.
+  offset += 7 * 3_600_000;
+  counted.clear();
+  const s0 = stats();
+  await read(O);
+  const s1 = stats();
+  ok(s1.derived === s0.derived && s1.reused === s0.reused + 1, "the same page runs no derivation");
+  ok(cache.get(O).tools === rows && view(O) === labels && cache.get(O).fetchedAt > at && cache.get(O).discoveryPath === "/llms.txt", "rows and labels kept, the read's time advanced");
+  ok(counted.get(`${O}/llms.txt`) === 1 && counted.get(`${O}/agents.json`) === 1, `a kept read requests /llms.txt and /agents.json once each (${counted.get(`${O}/llms.txt`)}, ${counted.get(`${O}/agents.json`)})`);
+  // A changed page derives once.
+  docs.set(`${O}/llms.txt`, { body: llms(" (now faster)"), etag: null });
+  offset += 7 * 3_600_000;
+  counted.clear();
+  const s2 = stats();
+  await read(O);
+  ok(stats().derived === s2.derived + 1 && counted.get(`${O}/llms.txt`) === 1, "a changed page derives once, with one request");
+  // An /agents.json read of ours that did not complete decides nothing: derive.
+  ok(await settle(O), "settled on the changed page");
+  docs.set(`${O}/agents.json`, { throw: Object.assign(new Error("timed out"), { name: "TimeoutError" }) });
+  offset += 7 * 3_600_000;
+  const s3 = stats();
+  await read(O);
+  ok(stats().derived === s3.derived + 1 && stats().reused === s3.reused, "a read of ours that did not complete derives in full");
+  docs.delete(`${O}/agents.json`);
+  // A document that appears on an earlier surface is read and lists the seller.
+  ok(await settle(O), "settled again");
+  docs.set(`${O}/agents.json`, { body: JSON.stringify(openapi(O)), etag: null });
+  offset += 7 * 3_600_000;
+  await read(O);
+  ok(cache.get(O).discoveryPath === "/agents.json", "an /agents.json that appears is read, not passed over");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
