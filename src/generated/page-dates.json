@@ -239,7 +239,7 @@
     "src/tools/usage-kit.js": "2026-11-24",
     "src/tools/util-kit.js": "2026-11-09",
     "src/tools/validate-more-kit.js": "2026-11-23",
-    "src/tools/validation-kit.js": "2026-11-22",
+    "src/tools/validation-kit.js": "2026-11-29",
     "src/tools/vat-numbers.js": "2026-11-22",
     "src/tools/wallet-balances-rpc.js": "2026-11-23",
     "src/tools/wallet-evm-list.js": "2026-11-29",
