@@ -37,7 +37,11 @@ Loaded when an edge, job or fetch-guard file is read.
   reservations in its pool (or the whole budget) hold `UNPAID_READ_HIGH_WATER` (three quarters)
   of it; it is then answered 408 `body-read-too-slow` with Retry-After 1 and its place is freed.
   A slow sender alone under those marks (a `/mcp` call with a photo on a phone uplink) is read to
-  the end; it and a paid body are bounded only by the server's `HTTP_REQUEST_TIMEOUT_MS`.
+  the end, bounded only by the server's `HTTP_REQUEST_TIMEOUT_MS`. A credential header is not
+  verified at the gate, so it exempts no body: a header-paid body holds the same per-address
+  share of its route's pool and meets the same read floor, cut only before a newcomer would be
+  refused busy (never by the high-water check); a real buyer at or above the floor's rate is
+  never cut. `/mcp` (`paymentInBody`) reads every large message as unpaid whatever its headers.
 - **Outbound fetches:** every buyer-supplied URL goes through `src/tools/fetch-guard.js`. A name
   that does not resolve and a private address get one neutral 400 (a host a kit reads on its own passes `ownUpstream: true` to `safeFetch` or `assertPublicUrl`, and the same refusal is our 503, `attribution: "ours"`, `hint: "our-egress"`, Retry-After 5: `ownUpstreamUnresolved`); a resolver that cannot answer
   (EAI_AGAIN and the other transient codes, or a lookup past `DNS_LOOKUP_TIMEOUT_MS`, default 10 s)

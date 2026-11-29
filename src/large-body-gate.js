@@ -45,7 +45,13 @@
 //     reopening a slow request never renews the grace. A slow sender alone under
 //     those marks (a connector call carrying a photo from a phone uplink, its
 //     payment in the body) is read to the end, bounded by the server's
-//     requestTimeout, as is every body at or above the floor.
+//     requestTimeout, as is every body at or above the floor;
+//   - a body with a plausible credential header is not verified here, so the
+//     header never exempts it: it holds the same per-address share of its
+//     route's pool (counted apart from the unpaid totals) and meets the same
+//     read floor, cut only before a newcomer would be refused busy (never by
+//     the high-water check). A real buyer sending at or above the floor's rate
+//     is never cut.
 //
 // A route matches with any sub-path under it, and any method, as the parser
 // mounted with app.use on that path does.
@@ -171,7 +177,7 @@ export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, 
     if (typeof at !== "number") at = now();
     for (const w of [...watched]) {
       if (w.req.complete || w.released()) { watched.delete(w); continue; }
-      if (tooSlow(w, at) && (needed || pressed(w))) cut(w);
+      if (tooSlow(w, at) && (needed || (w.pressable && pressed(w)))) cut(w);
     }
     if (!watched.size && timer) { clearInterval(timer); timer = null; }
   }
@@ -209,8 +215,11 @@ export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, 
     const pool = row.pool;
     const who = clientKey(req);
     const pk = poolKey(pool, who);
+    // The per-address pool share holds every body, a header-paid one too; the
+    // pool total holds the unpaid ones.
     const fits = () => inFlight + cost <= maxInflightBytes && (byClient.get(who) || 0) + cost <= perClientMax
-      && (!unpaid || ((poolInFlight.get(pool) || 0) + cost <= poolMax.get(pool) && (poolByClient.get(pk) || 0) + cost <= poolClientMax.get(pool)));
+      && (poolByClient.get(pk) || 0) + cost <= poolClientMax.get(pool)
+      && (!unpaid || (poolInFlight.get(pool) || 0) + cost <= poolMax.get(pool));
     // Before a newcomer is refused, a holder reading under the floor gives its place up.
     if (!fits() && watched.size) checkFloor(now(), true);
     if (!fits()) {
@@ -218,31 +227,28 @@ export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, 
       return res.status(503).json({ error: "busy", hint: pushException(req, `This host is reading other large request bodies right now; retry in a few seconds. ${NOT_CHARGED}`) });
     }
     inFlight += cost;
-    if (unpaid) {
-      poolInFlight.set(pool, (poolInFlight.get(pool) || 0) + cost);
-      poolByClient.set(pk, (poolByClient.get(pk) || 0) + cost);
-    }
+    if (unpaid) poolInFlight.set(pool, (poolInFlight.get(pool) || 0) + cost);
+    poolByClient.set(pk, (poolByClient.get(pk) || 0) + cost);
     byClient.set(who, (byClient.get(who) || 0) + cost);
     let released = false;
     let watch = null;
     const release = () => {
       if (released) return;
       released = true; inFlight -= cost;
-      if (unpaid) {
-        poolInFlight.set(pool, (poolInFlight.get(pool) || 0) - cost);
-        const pooled = (poolByClient.get(pk) || 0) - cost;
-        if (pooled > 0) poolByClient.set(pk, pooled); else poolByClient.delete(pk);
-      }
+      if (unpaid) poolInFlight.set(pool, (poolInFlight.get(pool) || 0) - cost);
+      const pooled = (poolByClient.get(pk) || 0) - cost;
+      if (pooled > 0) poolByClient.set(pk, pooled); else poolByClient.delete(pk);
       const left = (byClient.get(who) || 0) - cost;
       if (left > 0) byClient.set(who, left); else byClient.delete(who);
       if (watch) noteCarry(watch, now());
     };
     res.on("finish", release);
     res.on("close", release);
-    if (freeMode || unpaid) {
+    {
+      // Every body is watched; a header-paid one is cut only when needed.
       const at = now();
       const prior = carryOf(who, at);
-      watch = { req, res, release, released: () => released, startAt: at, startBytes: bytesReadOf(req), priorHeldMs: prior?.heldMs || 0, priorBytes: prior?.bytes || 0, who, cost, pool, unpaid };
+      watch = { req, res, release, released: () => released, startAt: at, startBytes: bytesReadOf(req), priorHeldMs: prior?.heldMs || 0, priorBytes: prior?.bytes || 0, who, cost, pool, unpaid, pressable: freeMode || unpaid };
       watched.add(watch);
       const w0 = watch;
       if (typeof req.once === "function") req.once("end", () => { w0.doneAt = now(); });

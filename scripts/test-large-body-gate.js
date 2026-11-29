@@ -74,16 +74,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   r = run(gate, fakeReq({ "content-length": big }, "/BIG/"));
   ok(r.req.__bodyUnread === true, "the route match ignores case and a trailing slash, as routing does");
   {
-    // One address cannot hold the whole budget: its reservations stop at the
-    // per-client share, another address still gets in, and release frees it.
+    // One address cannot hold the whole budget: a credential header is not
+    // verified here, so a header-paid address holds the same per-address share
+    // of its route's pool (one of the route's largest bodies at least); another
+    // address still gets in, and release frees it.
     const g = createLargeBodyGate({ routes: [["/big", 10_000_000]], isPaid: () => true, clientKey: (req) => req.headers.ip, maxInflightBytes: 100_000_000 });
     const at = (ip, n) => run(g, fakeReq({ "content-length": String(n), ip }));
-    const held = [at("1.1.1.1", 9_000_000), at("1.1.1.1", 9_000_000)];
-    const third = at("1.1.1.1", 9_000_000);
-    ok(held.every((x) => x.nexted) && !third.nexted && third.res.statusCode === 503 && g.clientBytes("1.1.1.1") === 18_000_000, "one address holds at most its share of the in-flight budget (two of the largest bodies, or a quarter of the budget)");
+    const held = [at("1.1.1.1", 9_000_000)];
+    const second = at("1.1.1.1", 9_000_000);
+    ok(held[0].nexted && !second.nexted && second.res.statusCode === 503 && g.clientBytes("1.1.1.1") === 9_000_000 && g.poolClientBytes("default", "1.1.1.1") === 9_000_000, "a header-paid address holds at most its share of the route's pool (one of its largest bodies)");
     ok(at("2.2.2.2", 9_000_000).nexted, "another address still gets in while the first holds its share");
     held[0].res.emit("finish"); held[0].res.emit("close");
-    ok(g.clientBytes("1.1.1.1") === 9_000_000 && at("1.1.1.1", 9_000_000).nexted, "a released reservation frees the address's share");
+    ok(g.clientBytes("1.1.1.1") === 0 && g.poolClientBytes("default", "1.1.1.1") === 0 && at("1.1.1.1", 9_000_000).nexted, "a released reservation frees the address's share");
     const q = createLargeBodyGate({ routes: [["/big", 1_000_000]], isPaid: () => true, maxInflightBytes: 100_000_000 });
     ok([0, 1, 2].map(() => run(q, fakeReq({ "content-length": "1000000" }))).every((x) => x.nexted), "with small routes the share is a quarter of the budget, not twice the route limit");
   }
@@ -158,10 +160,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const slow1 = run(g, reqWith({ "content-length": "10000000", ip: "4.0.0.1" }));
     const slow2 = run(g, reqWith({ "content-length": "10000000", ip: "4.0.0.2" }));
     const paid = run(g, reqWith({ "content-length": "10000000", ip: "4.0.0.3", "x-paid": "1" }));
-    ok(slow1.nexted && slow2.nexted && paid.nexted && g.watchedCount() === 2, "unpaid reservations are held to the read floor, a paid one is not");
+    ok(slow1.nexted && slow2.nexted && paid.nexted && g.watchedCount() === 3, "every reservation is held to the read floor, a header-paid one too (its credential is not verified here)");
     const early = run(g, reqWith({ "content-length": "10000000", ip: "4.0.0.4" }));
     ok(!early.nexted && early.res.statusCode === 503, "inside the grace a full pool still answers busy");
-    t += 8000; slow1.req.read = 100; slow2.req.read = 100;
+    t += 8000; slow1.req.read = 100; slow2.req.read = 100; paid.req.read = 8 * 1024 * 1024; // the paid body arrives at a normal rate
     const third = run(g, reqWith({ "content-length": "10000000", ip: "4.0.0.5" }));
     ok(third.nexted && slow1.res.statusCode === 408 && slow2.res.statusCode === 408 && slow1.res.headers["retry-after"] === "1" && slow1.res.body?.retryable === true && slow1.res.headers.connection === "close", "past the grace, two trickling senders are cut 408 (retryable) before a newcomer is refused, and the newcomer gets in");
     slow1.res.emit("finish");
@@ -169,16 +171,47 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     t += 2000; third.req.read = 2000 * 64; // a steady sender at the floor's rate over its first seconds
     const fast = run(g, reqWith({ "content-length": "5000000", ip: "4.0.0.6" }));
     fast.req.read = 0;
-    t += 6000; third.req.read = 10_000_000; third.req.complete = true; fast.req.read = 64 * 1024 * 2;
+    t += 6000; third.req.read = 10_000_000; third.req.complete = true; fast.req.read = 64 * 1024 * 2; paid.req.read = 10_000_000; paid.req.complete = true;
     g.checkReadFloor();
     ok(third.res.statusCode === 200 && fast.res.statusCode === 200 && g.watchedCount() === 1, "a body read in full, or at the floor's rate, is never cut; a complete one leaves the watch");
     t += 60_000; fast.req.read = 64 * 1024 * 70;
     g.checkReadFloor();
-    ok(fast.res.statusCode === 200 && paid.res.statusCode === 200, "a sender keeping up with the floor stays (it meets the server's request timeout, as before); a paid body is never cut by the floor");
+    ok(fast.res.statusCode === 200 && paid.res.statusCode === 200, "a sender keeping up with the floor stays (it meets the server's request timeout, as before); a paid body at a normal rate is read to the end under pressure (a real buyer at or above the floor's rate is never cut)");
     t += 20_000; g.checkReadFloor();
     ok(fast.res.statusCode === 200, "a sender that falls under the floor later, alone under the high-water marks, is still read");
     const crowd = run(g, reqWith({ "content-length": "10000000", ip: "4.0.0.7" }));
     ok(crowd.nexted && fast.res.statusCode === 408, "a newcomer that would be refused busy gets the slow sender's place (408)");
+  }
+  {
+    // A credential header is not verified at the gate, so it exempts no body:
+    // three addresses sending fake headers and nothing else hold one share
+    // each and cannot keep the budget from a newcomer (past the grace they are
+    // cut before it would be refused); a real paid body at a normal rate is
+    // read to the end under the same pressure; and a header-paid body is cut
+    // only when a newcomer needs its place, never by the high-water check.
+    let t = 7_000_000;
+    const MB = 1024 * 1024;
+    const reqWith = (headers, path) => { const q = fakeReq(headers, path); q.read = 0; q.complete = false; q.socket = { destroyed: false, destroy() { this.destroyed = true; } }; return q; };
+    const g = createLargeBodyGate({
+      routes: [["/v1/images/edits", 34 * MB], ["/v1/audio/transcriptions", 26 * MB]], isPaid: (req) => /^Bearer a402_/.test(req.headers.authorization || ""),
+      clientKey: (req) => req.headers.ip, maxInflightBytes: 160 * MB,
+      now: () => t, bytesReadOf: (req) => req.read, readGraceMs: 5000, minReadBytesPerSec: 64 * 1024,
+    });
+    const fake = (ip) => run(g, reqWith({ "transfer-encoding": "chunked", authorization: "Bearer a402_fake", ip }, "/v1/images/edits"));
+    const fakes = ["10.0.0.1", "10.0.0.2", "10.0.0.3"].flatMap((ip) => [fake(ip), fake(ip), fake(ip)]);
+    ok(fakes.filter((f) => f.nexted).length === 3 && g.inFlightBytes() === 102 * MB, `three fake-header addresses hold one share each, not the budget (${fakes.filter((f) => f.nexted).length} held, ${g.inFlightBytes() / MB} MB)`);
+    const real = run(g, reqWith({ "content-length": String(26 * MB), authorization: "Bearer a402_real", ip: "10.0.0.9" }, "/v1/audio/transcriptions"));
+    const real2 = run(g, reqWith({ "content-length": String(26 * MB), authorization: "Bearer a402_real2", ip: "10.0.0.8" }, "/v1/audio/transcriptions"));
+    ok(real.nexted && real2.nexted && g.inFlightBytes() - 34 * MB >= 0.75 * 160 * MB, "two real paid bodies get in beside them, and the others' reservations sit at the high-water mark");
+    t += 9000; real.req.read = real2.req.read = 9 * 512 * 1024; // about 4 Mbps
+    g.checkReadFloor();
+    const heldFakes = fakes.filter((f) => f.nexted);
+    ok(heldFakes.every((f) => f.res.statusCode === 200), "the high-water check alone never cuts a header-paid body");
+    const newcomer = run(g, reqWith({ "content-length": String(30 * MB), authorization: "Bearer a402_new", ip: "10.0.0.10" }, "/v1/images/edits"));
+    const cut = heldFakes.filter((f) => f.res.statusCode === 408).length;
+    ok(newcomer.nexted && cut === 3 && real.res.statusCode === 200 && real2.res.statusCode === 200, `past the grace, the silent fake-header bodies are cut before a newcomer is refused (${cut} cut, newcomer ${newcomer.nexted ? "in" : newcomer.res.statusCode}), and the real paid body stays`);
+    t += 30_000; real.req.read = 20 * MB; real.req.complete = true; real.res.emit("finish");
+    ok(real.res.statusCode === 200 && g.clientBytes("10.0.0.9") === 0, "the real paid body at a normal rate is read to the end under pressure");
   }
   {
     // A lone slow connector call (a 2 MB photo at 48 KB/s from a phone uplink,
