@@ -31,6 +31,10 @@ import { qrSvg } from "./qr-svg.js";
 import { COMPANY_MAILBOXES } from "./company.js";
 import { createHash } from "node:crypto";
 
+// The config files the app steps name (shown as code on the page).
+const CURSOR_CONFIG = "~/.cursor/mcp.json";
+const CODEX_CONFIG = "~/.codex/config.toml";
+const OPENCODE_CONFIG = "~/.config/opencode/opencode.json";
 export const START_PATH = "/start";
 export const START_TITLE = "Start here";
 
@@ -119,6 +123,10 @@ export function startApps(baseUrl, { connector = false, creditsOnSale = false } 
     { id: "claude-desktop", name: "Claude desktop", step: CONNECTOR_MENU_STEP, copy: url },
     { id: "cursor", name: "Cursor", step: "In ~/.cursor/mcp.json, add this agent402 entry under mcpServers:", copy: entry(connector ? { url: credits } : install.cursorMcpJson.mcpServers.agent402) },
     { id: "claude-code", name: "Claude Code", step: "Run this in a terminal:", copy: connector ? install.claudeCodeHosted.replace(install.hostedUrl, credits) : install.claudeCodeHosted },
+    // Codex and OpenCode take the hosted address with no sign-in step, so
+    // their cards keep it whatever the credits connector says.
+    { id: "codex", name: "Codex", step: "Run this in a terminal:", copy: install.codexHosted },
+    { id: "opencode", name: "OpenCode", step: `In ${OPENCODE_CONFIG}, add this agent402 entry under mcp:`, copy: entry(install.opencodeJson.mcp.agent402) },
   ];
 }
 
@@ -138,6 +146,8 @@ export function walletSetup(baseUrl) {
       { id: "wallet-claude-code", name: "Claude Code", step: "Run this in a terminal:", copy: install.claudeCodeNpm },
       { id: "wallet-claude-desktop", name: "Claude desktop", step: "In Settings, open Developer, choose Edit Config, and add this agent402 entry under mcpServers in claude_desktop_config.json, then restart Claude:", copy: config },
       { id: "wallet-cursor", name: "Cursor", step: "In ~/.cursor/mcp.json, add this agent402 entry under mcpServers:", copy: config },
+      { id: "wallet-codex", name: "Codex", step: `In ${CODEX_CONFIG}, add:`, copy: install.codexNpmToml },
+      { id: "wallet-opencode", name: "OpenCode", step: `In ${OPENCODE_CONFIG}, add this agent402 entry under mcp:`, copy: entry(install.opencodeNpmJson.mcp.agent402) },
     ],
     warning: install.walletWarning,
   };
@@ -161,7 +171,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
   const wallet = walletSetup(baseUrl);
   const explorer = CHAIN_PAGES.base.explorerUrl;
   const hosted = mcpInstallHints(baseUrl).hostedUrl;
-  const stepHtml = (a) => esc(a.step).replace(esc("~/.cursor/mcp.json"), code("~/.cursor/mcp.json")).replace("claude_desktop_config.json", code("claude_desktop_config.json"));
+  const stepHtml = (a) => [CURSOR_CONFIG, CODEX_CONFIG, OPENCODE_CONFIG, "claude_desktop_config.json"].reduce((h, p) => h.replace(esc(p), code(p)), esc(a.step));
   const CARD = 'class="st-card" style="display:flex;flex-direction:column;border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);padding:18px 20px;"';
   // An app card's block follows its sentence; a wallet card's block sits on the row's shared baseline.
   // The phone card: an install link, the address with a thumb-size copy
@@ -274,7 +284,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
   // browser steps beside its app steps; the one-line terminal command has the
   // last row to itself, so no card is stretched to a taller neighbor. At phone
   // width everything stacks.
-  const extraCss = `main .ml-code-copy{min-height:44px;min-width:44px}.st-contact a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink);font-size:var(--fs-base);text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:3px}.st-tok{white-space:nowrap}#${START_PHONE_ID},#${START_PHONE_ID}-video,#claude-code{grid-column:1/-1}.st-video video{display:block;width:100%;max-width:280px;height:auto;aspect-ratio:390/844;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card-zebra)}.st-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px}@media (max-width:900px){.st-grid,.st-cols{grid-template-columns:minmax(0,1fr)!important}}`
+  const extraCss = `main .ml-code-copy{min-height:44px;min-width:44px}.st-contact a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink);font-size:var(--fs-base);text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:3px}.st-tok{white-space:nowrap}#${START_PHONE_ID},#${START_PHONE_ID}-video,#claude-code,#codex,#opencode{grid-column:1/-1}.st-video video{display:block;width:100%;max-width:280px;height:auto;aspect-ratio:390/844;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card-zebra)}.st-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px}@media (max-width:900px){.st-grid,.st-cols{grid-template-columns:minmax(0,1fr)!important}}`
     // The address and its copy button: one row, the button a 48px thumb
     // target that reads Copied after a copy; stacked full width on a phone.
     // The QR code is for a desktop screen, so a phone or a tablet (1100px and

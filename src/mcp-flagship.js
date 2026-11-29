@@ -637,7 +637,7 @@ export function mcpJsonResult(obj, text = JSON.stringify(obj, null, 2)) {
  * Hosted URL is parameterized; npm / Claude Code / Cursor notes
  * match docs/ecosystem-listings.md + wiki/MCP-Connector.md.
  */
-export const AGENT402_MCP_VERSION = "0.17.2";
+export const AGENT402_MCP_VERSION = "0.18.0";
 
 /** A listed MCP tool description, at most `max` characters. Hosts truncate or
  *  skip long descriptions, so the listing keeps the first whole sentences; the
@@ -669,12 +669,18 @@ export function mcpInstallHints(baseUrl) {
       mcpServers: {
         agent402: {
           command: "npx",
-          args: ["-y", "agent402-mcp@0.17.2"],
+          args: ["-y", "agent402-mcp@0.18.0"],
           env: { AGENT_KEY: "0xYOUR_PRIVATE_KEY" },
         },
       },
     },
-    npm: "npx -y agent402-mcp@0.17.2",
+    npm: "npx -y agent402-mcp@0.18.0",
+    // One command: the client configs, a wallet only when asked, a free proof call.
+    init: `npx -y agent402-mcp@${AGENT402_MCP_VERSION} init`,
+    codexHosted: `codex mcp add agent402 --url ${hosted}`,
+    codexNpmToml: `[mcp_servers.agent402]\ncommand = "npx"\nargs = ["-y", "agent402-mcp@${AGENT402_MCP_VERSION}"]`,
+    opencodeJson: { mcp: { agent402: { type: "remote", url: hosted, enabled: true } } },
+    opencodeNpmJson: { mcp: { agent402: { type: "local", command: ["npx", "-y", `agent402-mcp@${AGENT402_MCP_VERSION}`], enabled: true } } },
     maintainer: "Havok Holdings LLC",
   };
 }

@@ -149,6 +149,29 @@ jobs:
           fi
           echo "Scanning $RANGE"
           COMMIT_RANGE="$RANGE" node scripts/test-commit-message-framing.js
+      - name: MCP Registry tools record changes only with a version bump
+        # mcp/server.json records the tools the connector describes
+        # (scripts/mcp-registry-tools.js; mcp/test.js fails while it is
+        # stale). The registry keeps one entry per version and publish-registry
+        # sends only a version it does not hold, so a changed record must come
+        # with a new version. git alone, over this push's range (this job has
+        # full history).
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "push" ]; then
+            echo "Event is $EVENT_NAME (not push) - no range to compare."
+            exit 0
+          fi
+          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            BASE="$AFTER~1"
+          else
+            BASE="$BEFORE"
+          fi
+          node scripts/mcp-registry-bump.js "$BASE" "$AFTER"
       - id: parse
         name: Parse markers from commit subject lines only
         env:

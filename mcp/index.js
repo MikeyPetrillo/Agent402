@@ -82,6 +82,13 @@ if (process.argv[2] === "setup") {
   const { runSetup } = await import("./setup.js");
   process.exit(await runSetup());
 }
+// `npx agent402-mcp init` sets the package up for Claude Code, Codex, Cursor
+// and OpenCode, makes a fresh wallet only when asked, and proves the setup
+// with one free proof-of-work call (./init.js); the server below never starts.
+if (process.argv[2] === "init") {
+  const { runInit } = await import("./init.js");
+  process.exit(await runInit({ argv: process.argv.slice(3) }));
+}
 // `npx agent402-mcp wallet new` makes a fresh wallet key here, stores it the
 // same way and prints the address and config (./wallet-new.js); the key is
 // never printed and the server below never starts.
@@ -1302,7 +1309,10 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
           claudeCodeHosted: `claude mcp add --transport http -s user agent402 ${BASE}/mcp`,
           claudeCodeNpm: `claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}`,
           cursorHosted: { mcpServers: { agent402: { url: `${BASE}/mcp` } } },
-          npm: "npx -y agent402-mcp@0.17.2",
+          npm: "npx -y agent402-mcp@0.18.0",
+          init: `npx -y agent402-mcp@${AGENT402_MCP_VERSION} init`,
+          codexHosted: `codex mcp add agent402 --url ${BASE}/mcp`,
+          opencodeHosted: { mcp: { agent402: { type: "remote", url: `${BASE}/mcp`, enabled: true } } },
           maintainer: "Havok Holdings LLC",
         },
         positioning: `Agent402 is the payment and trust layer for agentic commerce: agents find, pay for and verify paid calls to Agent402, across x402 and MPP, with signed receipts on successful direct calls. 500+ ready tools on the same rails. Flagship tools first, the long tail via catalog.find / catalog.search / catalog.call. Agent402 is the applied layer of Agentic Finance: agents that pay and get paid per request over x402 or MPP (Machine Payments Protocol), both on the same 402 - ${BASE}/agentic-finance, ${BASE}/glossary.`,
@@ -1322,7 +1332,10 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
         install: {
           claudeCodeHosted: `claude mcp add --transport http -s user agent402 ${BASE}/mcp`,
           claudeCodeNpm: `claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}`,
-          npm: "npx -y agent402-mcp@0.17.2",
+          npm: "npx -y agent402-mcp@0.18.0",
+          init: `npx -y agent402-mcp@${AGENT402_MCP_VERSION} init`,
+          codexHosted: `codex mcp add agent402 --url ${BASE}/mcp`,
+          opencodeHosted: { mcp: { agent402: { type: "remote", url: `${BASE}/mcp`, enabled: true } } },
           maintainer: "Havok Holdings LLC",
         },
         tools: catalog.size,

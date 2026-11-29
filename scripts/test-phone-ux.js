@@ -598,6 +598,9 @@ document.addEventListener('DOMContentLoaded',function(){
     }
     ok(html >= 20 && missing.length === 0, `every HTML page class in the sitemap has a footer contact link (${html} classes${missing.length ? `; missing: ${missing.join(", ")}` : ""})`);
   }
+  // One card per app /start names: phone, Claude desktop, Cursor, Claude Code,
+  // Codex, OpenCode (src/start-page.js startApps; scripts/test-start-page.js holds the list).
+  const START_APP_COUNT = 6;
   for (const width of [1024, 1280, 1440, 375]) {
     const p = await open("/start", width);
     await p.waitForSelector("#phone .ml-code-copy", { timeout: 8000 }).catch(() => {});
@@ -619,8 +622,8 @@ document.addEventListener('DOMContentLoaded',function(){
       return { cards, askLines, askAbove: Boolean(next && next.matches(".ml-code[data-name='the first prompt']")), line };
     });
     const show = r.cards.map((c) => `${c.id} ${c.gap}/${c.tail}/${c.cols}`).join(", ");
-    ok(r.cards.length === 4 && r.cards.every((c) => c.gap <= 16), `/start at ${width} px: every app card's code block follows its sentence (gap/tail/columns px: ${show})`);
-    ok(r.cards.length === 4 && r.cards.every((c) => c.tail <= r.line + 2 && c.cols <= r.line + 2), `/start at ${width} px: no app card ends on more than a line of empty space`);
+    ok(r.cards.length === START_APP_COUNT && r.cards.every((c) => c.gap <= 16), `/start at ${width} px: every app card's code block follows its sentence (gap/tail/columns px: ${show})`);
+    ok(r.cards.length === START_APP_COUNT && r.cards.every((c) => c.tail <= r.line + 2 && c.cols <= r.line + 2), `/start at ${width} px: no app card ends on more than a line of empty space`);
     ok(r.askLines === 1 && r.askAbove, `/start at ${width} px: the prompt's label is one line, directly above the prompt (${r.askLines} line(s))`);
     await p.close();
   }

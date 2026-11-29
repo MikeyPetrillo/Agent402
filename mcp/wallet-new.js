@@ -14,29 +14,47 @@ import { configSnippets } from "./setup.js";
 export const WALLET_USAGE = "Usage: npx agent402-mcp wallet new   (makes a wallet key on this computer and stores it for the MCP server)";
 
 /**
+ * Make and store a fresh wallet key; never replaces a stored one. Returns
+ * { made: true, address, where, warning?, notes } or { made: false, address?,
+ * reason, notes } (address set when a key is already stored). The key itself
+ * never leaves this function.
+ */
+export function makeWallet({ env = process.env, run = runCommand, platform = process.platform, generate = generatePrivateKey } = {}) {
+  const notes = [];
+  const dir = configDir({ env, platform });
+  let kind = keyStoreKind({ env, platform, run });
+  if (kind === "off") return { made: false, reason: "off", notes };
+  const existing = evmKeyOrNull(readStoredKey({ kind, dir, run }) || "");
+  if (existing) return { made: false, reason: "exists", address: privateKeyToAccount(existing).address, notes };
+  const key = generate();
+  const address = privateKeyToAccount(key).address;
+  let saved = storeKey(key, { kind, dir, run });
+  if (!saved.stored && kind !== "file") {
+    notes.push(`Note: ${saved.reason}; storing it in a file instead.`);
+    kind = "file";
+    saved = storeKey(key, { kind, dir, run });
+  } else if (saved.stored && kind !== "file") removeKeyFile(dir);
+  if (!saved.stored) return { made: false, reason: "store", detail: saved.reason, notes };
+  return { made: true, address, where: saved.where, warning: saved.warning, notes };
+}
+
+/**
  * Run `wallet new`. Returns the process exit code.
  * @param {{output?: NodeJS.WriteStream, env?: object, run?: Function, platform?: string, generate?: () => string}} o
  */
 export async function runWalletNew({ output = process.stdout, env = process.env, run = runCommand, platform = process.platform, generate = generatePrivateKey } = {}) {
   const say = (s = "") => output.write(`${s}\n`);
-  const dir = configDir({ env, platform });
-  let kind = keyStoreKind({ env, platform, run });
-  if (kind === "off") { say("AGENT402_KEY_STORE=off turns every key store off, so there is nowhere to keep a new key. Unset it and run this again."); return 1; }
-  const existing = evmKeyOrNull(readStoredKey({ kind, dir, run }) || "");
-  if (existing) {
-    say(`A wallet key is already stored (wallet ${privateKeyToAccount(existing).address}). Nothing was changed: a new key would replace it, and the funds in that wallet would be out of reach.`);
+  const w = makeWallet({ env, run, platform, generate });
+  for (const n of w.notes) say(n);
+  if (w.reason === "off") { say("AGENT402_KEY_STORE=off turns every key store off, so there is nowhere to keep a new key. Unset it and run this again."); return 1; }
+  if (w.reason === "exists") {
+    say(`A wallet key is already stored (wallet ${w.address}). Nothing was changed: a new key would replace it, and the funds in that wallet would be out of reach.`);
     say("The MCP server uses that wallet whenever AGENT_KEY is not set. To use a different one, run `npx agent402-mcp setup` and paste its key.");
     return 1;
   }
-  const key = generate();
-  const address = privateKeyToAccount(key).address;
-  let saved = storeKey(key, { kind, dir, run });
-  if (!saved.stored && kind !== "file") {
-    say(`Note: ${saved.reason}; storing it in a file instead.`);
-    kind = "file";
-    saved = storeKey(key, { kind, dir, run });
-  } else if (saved.stored && kind !== "file") removeKeyFile(dir);
-  if (!saved.stored) { say(`Could not store the new key: ${saved.reason}. Nothing was made.`); return 1; }
+  if (w.reason === "store") { say(`Could not store the new key: ${w.detail}. Nothing was made.`); return 1; }
+  const { address } = w;
+  const saved = { where: w.where, warning: w.warning };
   say("New Agent402 wallet made on this computer.");
   say("");
   say(`Wallet address: ${address}`);
