@@ -23,6 +23,8 @@ import { MULTICALL3, WALLET_CHAINS } from "./wallet-evm-list.js";
 import { partialFields } from "../partial-answer.js";
 
 export const LP_READ_MAX = 10;
+// This tool's bounded share of the keyed ceiling (src/upstream-hard-caps.js).
+export const POSITIONS_SHARE = "wallet-positions";
 export const POSITIONS_READS_PER_CHAIN = 7;
 const MAX_UINT = (1n << 256n) - 1n;
 
@@ -169,12 +171,12 @@ export async function chainPositions(rpc, chain, address) {
 /** The whole answer for `address` over `networks` (validated names). */
 export async function walletPositions(address, networks, { env = process.env, jsonRpc } = {}) {
   const chains = await Promise.all(networks.map(async (chain) => {
-    const rpc = countingRpc(chain, { env, ...(jsonRpc ? { jsonRpc } : {}) });
+    const rpc = countingRpc(chain, { env, share: POSITIONS_SHARE, ...(jsonRpc ? { jsonRpc } : {}) });
     if (!rpc) return { network: chain, chainId: WALLET_CHAINS[chain].chainId, state: "no-lane", reason: "no RPC lane for this chain on this deployment", reads: 0 };
     try { return await chainPositions(rpc, chain, address); }
     catch (e) {
       const status = Number(e?.statusCode) || 502;
-      if (status === 400) throw e;
+      if (status === 400 || e?.shareSpent) throw e;
       return { network: chain, chainId: WALLET_CHAINS[chain].chainId, state: status === 503 || status === 504 ? "timeout" : "error", reason: "the chain read did not complete", reads: rpc.counter.calls };
     }
   }));

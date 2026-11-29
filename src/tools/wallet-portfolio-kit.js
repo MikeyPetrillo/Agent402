@@ -10,10 +10,13 @@
 // lane that CI does not hold.
 //
 // Read counts per call (each is one call to the keyed host, counted against
-// its daily ceiling by the fetch hook, src/upstream-hard-caps.js):
+// its daily ceiling by the fetch hook, src/upstream-hard-caps.js, and against
+// the tool's own bounded share of it, HARD_CAP_SHARES "wallet-positions" and
+// "wallet-pnl": a spent share answers a 503 that charges nothing, with
+// Retry-After at the next UTC day):
 //   wallet-positions  at most POSITIONS_READS_PER_CHAIN (7) per chain, five
 //                     chains by default: at most 35;
-//   wallet-pnl        at most PNL_READS_MAX (30).
+//   wallet-pnl        at most PNL_READS_MAX (36).
 import { underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 import { markResaleComputed } from "../resale-terms.js";
 import { WALLET_CHAINS, WALLET_CHAIN_NAMES } from "./wallet-evm-list.js";
@@ -121,7 +124,7 @@ export const WALLET_PORTFOLIO_TOOLS = [
     category: "crypto",
     price: "$0.02",
     description:
-      `Realized and unrealized profit and loss of an EVM wallet on one chain (${NETWORK_LIST}) over the last 1-${PNL_MAX_DAYS} days, computed here from its ERC-20 Transfer logs and Uniswap v3 Swap events for a listed token set: trades priced from their own USDC amounts or from Uniswap v3 pool state at their block, the opening balance costed at the window's first block, average-cost basis, per-token realized and unrealized USD, and a reconciliation against the balance at the head. Log ranges and historical price reads are bounded (at most ${PNL_READS_MAX} reads); the answer states the window it covered, what it skipped (native coin legs, unlisted tokens, unpriced lots) and its method fields.`,
+      `Realized and unrealized profit and loss of an EVM wallet on one chain (${NETWORK_LIST}) over the last 1-${PNL_MAX_DAYS} days, computed here from its ERC-20 Transfer logs and Uniswap v3 Swap events for a listed token set: trades priced from their own USDC amounts, from the native coin leg read off the transaction receipt (wrapped-coin Deposit or Withdrawal), or from Uniswap v3 pool state at their block, the opening balance costed at the window's first block, average-cost basis, per-token realized and unrealized USD, and a reconciliation against the balance at the head. Log ranges and historical price reads are bounded (at most ${PNL_READS_MAX} reads); the answer states the window it covered, what it skipped (native coin legs past the receipt budget, unlisted tokens, unpriced lots) and its method fields.`,
     tags: ["crypto", "wallet", "pnl", "profit", "cost-basis", "portfolio", "trades", "uniswap", "evm", "onchain", "base", "ethereum"],
     upstreamHosts: ["mainnet.base.org", "arb1.arbitrum.io"],
     discovery: {
@@ -149,7 +152,7 @@ export const WALLET_PORTFOLIO_TOOLS = [
           totals: { realizedUsd: 0, unrealizedUsd: -28.17, tokensCounted: 5, tokensIncomplete: 0, basis: "Sums over the tokens whose every lot was priced; incomplete tokens are not in them." },
           trades: [], tradesTotal: 0, returned: 0, matched: 0, complete: true, truncated: false,
           transfersRead: 1,
-          skipped: { nativeCoin: "native coin legs are not read: they leave no Transfer log", unlistedTokens: "only the 10 listed tokens are read", priceBlocksSkipped: 0, openingRead: true, eventCapReached: false },
+          skipped: { nativeLegs: { candidates: 0, receiptsRead: 0, found: 0, skipped: 0 }, unlistedTokens: "only the 10 listed tokens are read", priceBlocksSkipped: 0, openingRead: true, eventCapReached: false },
           tokenList: ["USDC", "USDT", "WETH", "WBTC", "cbBTC", "DAI", "wstETH", "LINK", "UNI", "AAVE"],
           method: PNL_METHOD,
           reads: { rpcCalls: 20, max: PNL_READS_MAX },

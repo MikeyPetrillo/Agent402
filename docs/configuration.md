@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1169 variables in 117 groups.
+1171 variables in 117 groups.
 
 ## Contents
 
@@ -1573,6 +1573,8 @@ holds it.
 | `WALLET_CHUNK` | Wallet chunk. | `200` | `src/leaderboard.js` |
 | `WALLET_DAILY_LEDGER_FILE` | Wallet daily ledger file path. | `/data/wallet-daily-spend.json` | `src/external-spend-guard.js` |
 | `WALLET_ENS` | Wallet ENS. | `agent402.base.eth` | `src/server.js` |
+| `WALLET_PNL_KEYED_DAILY_MAX` | The wallet-pnl tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one tenth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call answers 503 with Retry-After at the next UTC day and charges nothing. |  | `src/upstream-hard-caps.js` |
+| `WALLET_POSITIONS_KEYED_DAILY_MAX` | The wallet-positions tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one tenth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call answers 503 with Retry-After at the next UTC day and charges nothing. |  | `src/upstream-hard-caps.js` |
 
 ## WISH
 

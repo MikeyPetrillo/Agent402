@@ -19,6 +19,8 @@ import { encodeFunctionData, decodeFunctionResult, parseAbi } from "viem";
 import { publicJsonRpc } from "./chain-kit.js";
 import { priceFromSqrtPriceX96 } from "../onchain-pool-price.js";
 import { MULTICALL3, WALLET_CHAINS, PRICE_FEE_TIERS } from "./wallet-evm-list.js";
+import { hardCapNameForHost, takeHardCapShare, releaseHardCapShare, neverReachedUpstream } from "../upstream-hard-caps.js";
+import { notChargedHere } from "../not-charged.js";
 
 const ALCHEMY_SUBDOMAIN = Object.freeze({
   base: "base-mainnet", ethereum: "eth-mainnet", arbitrum: "arb-mainnet", optimism: "opt-mainnet", polygon: "polygon-mainnet",
@@ -50,15 +52,54 @@ export function walletRpcLanes(chain, env = process.env) {
  *  ranges)? The official public endpoints serve neither. */
 export const hasKeyedLane = (env = process.env) => Boolean(String(env.ALCHEMY_API_KEY || "").trim());
 
+/** Seconds until the next 00:00 UTC (at least 1). */
+export function secondsToNextUtcDay(now = Date.now()) {
+  const d = new Date(now);
+  const next = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+  return Math.max(1, Math.ceil((next - now) / 1000));
+}
+
+/** The tool's daily share of keyed reads is spent: a 503 that charges
+ *  nothing, retried at the next UTC day. */
+export function shareSpentError(now = Date.now()) {
+  const e = new Error(`This tool's daily share of its chain data reads is used up - retry after 00:00 UTC.${notChargedHere()}`);
+  e.statusCode = 503;
+  e.retryAfter = secondsToNextUtcDay(now);
+  e.shareSpent = true;
+  return e;
+}
+
+/** The capped upstream a lane list reaches (the keyed host's ceiling), or null. */
+function capOfLanes(urls) {
+  for (const u of urls) {
+    try { const n = hardCapNameForHost(new URL(u).host); if (n) return n; } catch { /* not a URL */ }
+  }
+  return null;
+}
+
 /** `rpc(method, params)` for one chain with a call counter, or null when the
- *  chain has no lane on this deployment. `jsonRpc` is injectable. */
-export function countingRpc(chain, { env = process.env, jsonRpc = publicJsonRpc } = {}) {
+ *  chain has no lane on this deployment. `jsonRpc` is injectable. `share`
+ *  names the tool's bounded share of the keyed ceiling
+ *  (src/upstream-hard-caps.js HARD_CAP_SHARES): one unit is taken before
+ *  each read whose lanes reach the keyed host, and given back when the read
+ *  never left this process; a spent share throws shareSpentError. */
+export function countingRpc(chain, { env = process.env, jsonRpc = publicJsonRpc, share = null } = {}) {
   const urls = walletRpcLanes(chain, env);
   if (!urls.length) return null;
   const c = WALLET_CHAINS[chain];
   const network = { name: chain, subdomain: ALCHEMY_SUBDOMAIN[chain], chainId: c.chainId };
   const counter = { calls: 0 };
-  const rpc = (method, params) => { counter.calls++; return jsonRpc(network, method, params, { urls }); };
+  const capName = share ? capOfLanes(urls) : null;
+  const rpc = async (method, params) => {
+    const takenAt = Date.now();
+    if (capName && !takeHardCapShare(share, capName, takenAt)) throw shareSpentError(takenAt);
+    counter.calls++;
+    try { return await jsonRpc(network, method, params, { urls }); }
+    catch (e) {
+      if (capName && (e?.hardCap || neverReachedUpstream(e?.cause ?? e))) releaseHardCapShare(share, capName, takenAt);
+      throw e;
+    }
+  };
   rpc.counter = counter;
   return rpc;
 }

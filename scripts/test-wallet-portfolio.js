@@ -28,7 +28,8 @@ import { encodeFunctionResult, decodeFunctionData, getAddress } from "viem";
 import { WALLET_CHAINS, WALLET_CHAIN_NAMES, MULTICALL3 } from "../src/tools/wallet-evm-list.js";
 import { ABI, walletRpcLanes, multicall, countingRpc } from "../src/tools/wallet-evm-reads.js";
 import { walletPositions, POSITIONS_READS_PER_CHAIN } from "../src/tools/wallet-positions.js";
-import { walletPnl, ledger, groupByTx, walkLogs, PNL_READS_MAX, TRANSFER_TOPIC, V3_SWAP_TOPIC } from "../src/tools/wallet-pnl.js";
+import { walletPnl, ledger, groupByTx, walkLogs, PNL_READS_MAX, PNL_NATIVE_RECEIPTS_MAX, TRANSFER_TOPIC, V3_SWAP_TOPIC, WRAP_DEPOSIT_TOPIC, WRAP_WITHDRAWAL_TOPIC } from "../src/tools/wallet-pnl.js";
+import { hardCapShareStatus, _resetHardCaps } from "../src/upstream-hard-caps.js";
 import { WALLET_PORTFOLIO_TOOLS } from "../src/tools/wallet-portfolio-kit.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
@@ -95,7 +96,7 @@ const LP_POOL = "0x00000000000000000000000000000000000000d4";
 const HEAD = 1_000_000;
 
 /** state(blockNumber) -> { balances, native, pools: { addr: { sqrt, tick, liq } }, getPool, aave, lps } */
-function modelChain({ state, logs = [], seen = [], logError = null, failChain = false }) {
+function modelChain({ state, logs = [], seen = [], logError = null, failChain = false, receipts = {} }) {
   return async (network, method, params) => {
     seen.push({ method, params });
     if (failChain) throw Object.assign(new Error("RPC upstream unavailable"), { statusCode: 502 });
@@ -111,6 +112,7 @@ function modelChain({ state, logs = [], seen = [], logError = null, failChain = 
         return f.topics.every((t, i) => t == null || t === l.topics[i]);
       });
     }
+    if (method === "eth_getTransactionReceipt") return receipts[params[0]] ?? null;
     if (method !== "eth_call") throw new Error(`unexpected ${method}`);
     const [{ to, data }, tag] = params;
     if (to !== MULTICALL3) throw new Error("only multicall reads expected");
@@ -331,6 +333,82 @@ const tlog = (block, token, from, to, value, txh, i = 0) => ({ blockNumber: "0x"
   // no log range read at all -> 503 (never charged)
   await rejects(() => walletPnl(ME, "base", 1, { env: KEY, jsonRpc: modelChain({ state, logs, logError: () => Object.assign(new Error("refused"), { statusCode: 400 }) }) }), 503, "no log range read -> 503");
   await rejects(() => walletPnl(ME, "ethereum", 1, { env: {} }), 503, "no lane -> 503");
+}
+
+// ---- native coin legs (model chain) ------------------------------------------------
+{
+  const OTHER = "0x6666666666666666666666666666666666666666";
+  const wrapLog = (topic, wad) => ({ address: WETH, topics: [topic, pad(OTHER)], data: "0x" + wad.toString(16) });
+  const BUYB = HEAD - 400, SELLB = HEAD - 100;
+  const logs = [
+    tlog(BUYB, CBBTC, OTHER, ME, 1_000_000n, "0xethbuy", 1),     // 0.01 cbBTC in, paid in ETH
+    tlog(SELLB, CBBTC, ME, OTHER, 1_000_000n, "0xethsell", 1),   // 0.01 cbBTC out, settled in ETH
+  ];
+  const receipts = {
+    "0xethbuy": { status: "0x1", from: ME, logs: [wrapLog(WRAP_DEPOSIT_TOPIC, 3n * E18 / 10n)] },       // 0.3 ETH wrapped
+    "0xethsell": { status: "0x1", from: ME, logs: [wrapLog(WRAP_WITHDRAWAL_TOPIC, 35n * E18 / 100n)] }, // 0.35 ETH unwrapped
+  };
+  const state = (block) => ({
+    balances: block >= SELLB ? { [CBBTC]: 1_000_000n } : block >= BUYB ? { [CBBTC]: 2_000_000n } : { [CBBTC]: 1_000_000n },
+    pools: { ...basePrices(2000), [POOL_C]: { sqrt: sqrtFor(block < HEAD - 500 ? 50_000 : 60_000, 8, 6, CBBTC < B.usdc.address), liq: 10n ** 12n } },
+    getPool: GETPOOL,
+  });
+  const seen = [];
+  const r = await walletPnl(ME, "base", 1, { env: KEY, jsonRpc: modelChain({ state, logs, seen, receipts }) });
+  const c = r.tokens.find((t) => t.symbol === "cbBTC");
+  // opening 0.01 @50,000 (500); buy 0.01 for 0.3 ETH x 2000 = 600 (price 60,000) -> qty 0.02 cost 1100 avg 55,000;
+  // sell 0.01 for 0.35 ETH x 2000 = 700 (price 70,000) -> realized 0.01 x (70,000 - 55,000) = 150; left 0.01 cost 550.
+  ok(c.acquiredAmount === 0.01 && c.disposedAmount === 0.01 && c.transferredInAmount === 0 && c.transferredOutAmount === 0, "an ETH-paid buy and an ETH-settled sale are trades, not transfers");
+  ok(near(c.realizedUsd, 150), `the ETH-out sale realizes against average cost: ${c.realizedUsd}`);
+  ok(near(c.unrealizedUsd, 0.01 * 60_000 - 550), `unrealized after the native legs: ${c.unrealizedUsd}`);
+  const buy = r.trades.find((t) => t.tx === "0xethbuy"), sell = r.trades.find((t) => t.tx === "0xethsell");
+  ok(buy?.priceBasis === "native-leg" && buy.sold[0].symbol === "ETH" && buy.sold[0].amount === 0.3, "the ETH-in buy shows the coin it was paid in");
+  ok(sell?.priceBasis === "native-leg" && sell.bought[0].symbol === "ETH" && sell.bought[0].amount === 0.35, "the ETH-out sale shows the coin it settled in");
+  ok(r.skipped.nativeLegs.found === 2 && r.skipped.nativeLegs.skipped === 0, "both native legs found, none skipped");
+  ok(seen.filter((x) => x.method === "eth_getTransactionReceipt").length === 2 && seen.length <= PNL_READS_MAX, "one receipt read per candidate, inside the read bound");
+  // a receipt the wallet did not send is not a native leg
+  const r2 = await walletPnl(ME, "base", 1, { env: KEY, jsonRpc: modelChain({ state, logs, receipts: { ...receipts, "0xethbuy": { ...receipts["0xethbuy"], from: OTHER } } }) });
+  ok(r2.tokens[0].transferredInAmount === 0.01 && r2.skipped.nativeLegs.found === 1, "a transaction another address sent stays a transfer");
+  // the receipt budget runs out: the oldest candidates stay transfers, and are counted
+  const many = Array.from({ length: PNL_NATIVE_RECEIPTS_MAX + 2 }, (_, i) => tlog(HEAD - 900 + i * 10, CBBTC, OTHER, ME, 1000n, `0xm${i}`, 1));
+  const manyReceipts = Object.fromEntries(many.map((l) => [l.transactionHash, { status: "0x1", from: ME, logs: [wrapLog(WRAP_DEPOSIT_TOPIC, E18 / 1000n)] }]));
+  const seen3 = [];
+  const r3 = await walletPnl(ME, "base", 1, { env: KEY, jsonRpc: modelChain({ state: () => ({ balances: { [CBBTC]: 8000n }, pools: basePrices(2000), getPool: GETPOOL }), logs: many, seen: seen3, receipts: manyReceipts }) });
+  const read = seen3.filter((x) => x.method === "eth_getTransactionReceipt").map((x) => x.params[0]);
+  ok(read.length === PNL_NATIVE_RECEIPTS_MAX && r3.skipped.nativeLegs.skipped === 2 && r3.skipped.nativeLegs.candidates === PNL_NATIVE_RECEIPTS_MAX + 2, `receipts stop at the budget (${read.length}) and the skipped count says so`);
+  ok(!read.includes("0xm0") && !read.includes("0xm1"), "the newest candidates are the ones read");
+  ok(r3.tokens[0].acquiredAmount > 0 && r3.tokens[0].transferredInAmount === 0.00002, "past the budget a candidate stays a transfer in");
+  ok(seen3.length <= PNL_READS_MAX, `reads ${seen3.length} <= ${PNL_READS_MAX} with the receipt budget spent`);
+}
+
+// ---- bounded shares of the keyed ceiling -------------------------------------------
+{
+  _resetHardCaps();
+  const env = { ...KEY };
+  const before = hardCapShareStatus()["wallet-pnl"].usedToday;
+  const seen = [];
+  await walletPnl(ME, "base", 1, { env, jsonRpc: modelChain({ state: () => ({}), logs: [], seen }) });
+  ok(hardCapShareStatus()["wallet-pnl"].usedToday - before === seen.length, "each keyed read takes one unit of the tool's share");
+  ok(hardCapShareStatus()["wallet-positions"].budget === Math.floor(300000 * 0.1) && hardCapShareStatus()["wallet-pnl"].budget === Math.floor(300000 * 0.1), "each share defaults to a tenth of the keyed ceiling");
+  process.env.WALLET_PNL_KEYED_DAILY_MAX = "0";
+  process.env.WALLET_POSITIONS_KEYED_DAILY_MAX = "0";
+  try {
+    const seen2 = [];
+    let err = null;
+    try { await walletPnl(ME, "base", 1, { env, jsonRpc: modelChain({ state: () => ({}), seen: seen2 }) }); } catch (e) { err = e; }
+    ok(err?.statusCode === 503 && err.shareSpent && Number.isInteger(err.retryAfter) && err.retryAfter >= 1 && err.retryAfter <= 86_400 && seen2.length === 0, "wallet-pnl: a spent share is a 503 naming the next UTC day, before any read");
+    let err2 = null;
+    const seen3 = [];
+    try { await walletPositions(ME, ["base", "arbitrum"], { env, jsonRpc: modelChain({ state: () => ({}), seen: seen3 }) }); } catch (e) { err2 = e; }
+    ok(err2?.statusCode === 503 && err2.shareSpent && seen3.length === 0, "wallet-positions: a spent share is a 503 for the whole call, not an unread chain");
+    // no keyed lane: the share is not taken (the official endpoints are not the capped host)
+    const seen4 = [];
+    await walletPositions(ME, ["base"], { env: {}, jsonRpc: modelChain({ state: () => ({}), seen: seen4 }) });
+    ok(seen4.length > 0, "keyless lanes do not draw on the keyed share");
+  } finally {
+    delete process.env.WALLET_PNL_KEYED_DAILY_MAX;
+    delete process.env.WALLET_POSITIONS_KEYED_DAILY_MAX;
+  }
 }
 
 // ---- catalog rules --------------------------------------------------------------------

@@ -22,8 +22,17 @@
 //      price - average cost); unrealized = closing amount x head price -
 //      remaining cost.
 //
-// What it does not read: native coin legs (they leave no Transfer log),
-// tokens outside the list, fees paid in gas. A token with any lot that could
+//   5. Native coin legs: a transaction the wallet sent whose listed-token
+//      transfers all go one way (one token in, or one token out, no USDC) may
+//      have been paid or settled in the native coin, which leaves no Transfer
+//      log. For up to PNL_NATIVE_RECEIPTS_MAX of them (newest first) the
+//      receipt is read: the wrapped native token's Deposit events (a buy paid
+//      in the coin, wrapped on the way) or Withdrawal events (a sale settled
+//      in the coin, unwrapped on the way) give the coin amount, priced from
+//      the wrapped native token's USDC pool at that block. A candidate past
+//      the budget stays a plain transfer, and the answer counts it.
+//
+// What it does not read: tokens outside the list, fees paid in gas. A token with any lot that could
 // not be priced inside the budget answers null PnL with the reason; a token
 // whose tracked amount differs from its balance at the head says so
 // (reconciled: false). Facts computed from chain state, not advice.
@@ -40,9 +49,15 @@ export const PNL_MAX_DAYS = 30;
 export const PNL_LOG_READS_MAX = 18;     // eth_getLogs calls (three per range)
 export const PNL_PRICE_BLOCKS_MAX = 8;   // historical price reads, one per block
 export const PNL_EVENTS_MAX = 3000;      // Transfer logs processed
+export const PNL_NATIVE_RECEIPTS_MAX = 6; // receipts read for native coin legs
 export const PNL_TRADES_SHOWN = 25;
-// head + logs + pools + opening + closing + price blocks
-export const PNL_READS_MAX = 1 + PNL_LOG_READS_MAX + 1 + 1 + 1 + PNL_PRICE_BLOCKS_MAX;
+// This tool's bounded share of the keyed ceiling (src/upstream-hard-caps.js).
+export const PNL_SHARE = "wallet-pnl";
+// head + logs + pools + opening + closing + receipts + price blocks
+export const PNL_READS_MAX = 1 + PNL_LOG_READS_MAX + 1 + 1 + 1 + PNL_NATIVE_RECEIPTS_MAX + PNL_PRICE_BLOCKS_MAX;
+// keccak256("Deposit(address,uint256)") and ("Withdrawal(address,uint256)"), the wrapped native token's events.
+export const WRAP_DEPOSIT_TOPIC = "0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c";
+export const WRAP_WITHDRAWAL_TOPIC = "0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65";
 
 export const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 export const V3_SWAP_TOPIC = "0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67";
@@ -56,7 +71,8 @@ export const PNL_METHOD = Object.freeze({
   realized: "Amount sold x (sale price - average cost at the sale).",
   unrealized: "Closing tracked amount x the head block's pool price - the remaining cost.",
   prices: USDC_PRICE_BASIS,
-  notRead: "Native coin legs (no Transfer log), tokens outside the list, gas fees.",
+  nativeLegs: `A transaction the wallet sent whose listed-token transfers go one way (one token, no USDC) is read for a native coin leg (up to ${PNL_NATIVE_RECEIPTS_MAX} receipts, newest first): the wrapped native token's Deposit events for a buy, Withdrawal events for a sale, priced from the wrapped native token's USDC pool at that block.`,
+  notRead: "Tokens outside the list, gas fees, native coin legs past the receipt budget.",
 });
 
 const pad = (a) => "0x" + a.slice(2).padStart(64, "0");
@@ -96,6 +112,7 @@ export async function walkLogs(rpc, chain, address, fromBlock, toBlock, { maxRea
         rpc("eth_getLogs", [{ ...range, topics: [V3_SWAP_TOPIC, null, me] }]),
       ]);
     } catch (e) {
+      if (e?.shareSpent) throw e;
       if (RANGE_REFUSAL.test(String(e?.message)) && span > 1) { span = Math.max(1, Math.ceil(span / 4)); continue; }
       // Any other failure gets one more try of the same range (a lane's
       // momentary throttle), then ends the walk.
@@ -165,7 +182,7 @@ async function pricesAtBlocks(rpc, chain, blocks, tokensByBlock, poolsByToken) {
     try {
       const r = await multicall(rpc, calls, toTag(b));
       out.set(b, { time: r[0].ok ? isoOfSeconds(r[0].value) : null, prices: pricesFrom(chain, tokens, poolsByToken, r.slice(1)) });
-    } catch { out.set(b, null); }
+    } catch (e) { if (e?.shareSpent) throw e; out.set(b, null); }
   }));
   return out;
 }
@@ -186,12 +203,43 @@ export function groupByTx(transfers, address) {
     .sort((a, b) => a.block - b.block || a.first - b.first);
 }
 
+/** The one-sided transactions that may hide a native coin leg: every listed
+ *  delta one way, a single token that is neither USDC nor the wrapped native
+ *  token (wrapping is not a trade), newest first. */
+export function nativeLegCandidates(chain, txs) {
+  const c = WALLET_CHAINS[chain];
+  return txs.filter((g) => {
+    if (g.deltas.size !== 1) return false;
+    const [token] = g.deltas.keys();
+    return token !== c.usdc.address && token !== c.wrappedNative;
+  }).sort((a, b) => b.block - a.block || b.first - a.first);
+}
+
+/** The native coin leg of `g` from its receipt: { side, raw } or null. Only
+ *  a transaction the wallet itself sent, that succeeded, and whose receipt
+ *  holds the wrapped native token's Deposit (buy) or Withdrawal (sale). */
+export async function readNativeLeg(rpc, chain, address, g) {
+  const c = WALLET_CHAINS[chain];
+  const receipt = await rpc("eth_getTransactionReceipt", [g.tx]);
+  if (!receipt || typeof receipt !== "object" || receipt.status === "0x0") return null;
+  if (String(receipt.from || "").toLowerCase() !== address) return null;
+  const [delta] = g.deltas.values();
+  const side = delta > 0n ? "buy" : "sell";
+  const topic = side === "buy" ? WRAP_DEPOSIT_TOPIC : WRAP_WITHDRAWAL_TOPIC;
+  let raw = 0n;
+  for (const l of Array.isArray(receipt.logs) ? receipt.logs : []) {
+    if (String(l?.address || "").toLowerCase() !== c.wrappedNative || String(l?.topics?.[0] || "").toLowerCase() !== topic) continue;
+    try { raw += BigInt(l.data === "0x" ? 0 : l.data); } catch { /* not a uint */ }
+  }
+  return raw > 0n ? { side, raw } : null;
+}
+
 /**
  * Average-cost ledger over the grouped transactions. `priceAt(tx, token)`
  * resolves the pool price for a lot that has no execution price (or null).
  * Pure: every price is passed in.
  */
-export function ledger(chain, txs, { opening, openingPrices, closingPrices, balancesNow, priceAt, swapTxs = new Set() }) {
+export function ledger(chain, txs, { opening, openingPrices, closingPrices, balancesNow, priceAt, swapTxs = new Set(), nativeLegs = new Map() }) {
   const c = WALLET_CHAINS[chain];
   const usdcAddr = c.usdc.address;
   const tokens = new Map();
@@ -219,15 +267,23 @@ export function ledger(chain, txs, { opening, openingPrices, closingPrices, bala
   for (const g of txs) {
     const legs = [...g.deltas].map(([addr, raw]) => ({ t: byAddr.get(addr), raw, amount: units(raw < 0n ? -raw : raw, byAddr.get(addr).decimals) }));
     const outs = legs.filter((l) => l.raw < 0n), ins = legs.filter((l) => l.raw > 0n);
+    const native = nativeLegs.get(g.tx) || null;
+    const nativeAmount = native ? units(native.raw, 18) : null;
+    if (native) (native.side === "buy" ? outs : ins).push({ t: { symbol: c.native }, amount: nativeAmount, native: true });
     const isTrade = outs.length > 0 && ins.length > 0;
     const usdcLeg = legs.find((l) => l.t.address === usdcAddr);
     const others = legs.filter((l) => l.t.address !== usdcAddr);
-    const exec = isTrade && usdcLeg && others.length === 1 && Math.sign(Number(usdcLeg.raw)) !== Math.sign(Number(others[0].raw)) && others[0].amount > 0
+    let exec = isTrade && usdcLeg && others.length === 1 && Math.sign(Number(usdcLeg.raw)) !== Math.sign(Number(others[0].raw)) && others[0].amount > 0
       ? usdcLeg.amount / others[0].amount : null;
     let basis = exec != null ? "execution" : "pool";
+    if (native) {
+      const coin = priceAt(g, c.wrappedNative);
+      exec = coin != null && others[0].amount > 0 ? (nativeAmount * coin) / others[0].amount : null;
+      basis = exec != null ? "native-leg" : "unpriced";
+    }
     for (const l of others) {
       const r = rowOf(l.t);
-      const p = exec != null ? exec : priceAt(g, l.t.address);
+      const p = exec != null ? exec : native ? null : priceAt(g, l.t.address);
       if (p == null) basis = "unpriced";
       r.lots++;
       if (l.raw > 0n) {
@@ -282,7 +338,7 @@ export function ledger(chain, txs, { opening, openingPrices, closingPrices, bala
 /** The whole answer. `days` and `chain` are validated by the caller. */
 export async function walletPnl(address, chain, days, { env = process.env, jsonRpc } = {}) {
   const c = WALLET_CHAINS[chain];
-  const rpc = countingRpc(chain, { env, ...(jsonRpc ? { jsonRpc } : {}) });
+  const rpc = countingRpc(chain, { env, share: PNL_SHARE, ...(jsonRpc ? { jsonRpc } : {}) });
   if (!rpc) throw bad(`wallet-pnl has no RPC lane for ${chain} on this deployment`, 503);
   const head = await headBlock(rpc);
   const requestedFrom = Math.max(1, head.number - windowBlocks(chain, days) + 1);
@@ -295,10 +351,19 @@ export async function walletPnl(address, chain, days, { env = process.env, jsonR
   const openingTag = toTag(logs.coveredFrom - 1);
   const [closing, opening] = await Promise.all([
     snapshot(rpc, chain, address, poolsByToken, head.tag),
-    snapshot(rpc, chain, address, poolsByToken, openingTag).catch(() => null),
+    snapshot(rpc, chain, address, poolsByToken, openingTag).catch((e) => { if (e?.shareSpent) throw e; return null; }),
   ]);
 
   const txs = groupByTx(logs.transfers, address);
+  // Native coin legs: the newest candidates' receipts, under their budget.
+  const candidates = nativeLegCandidates(chain, txs);
+  const readFor = candidates.slice(0, PNL_NATIVE_RECEIPTS_MAX);
+  const nativeLegs = new Map();
+  let receiptsUnread = 0;
+  await Promise.all(readFor.map(async (g) => {
+    try { const leg = await readNativeLeg(rpc, chain, address, g); if (leg) nativeLegs.set(g.tx, leg); }
+    catch (e) { if (e?.shareSpent) throw e; receiptsUnread++; }
+  }));
   // Lots with no execution price need the pool price at their block.
   const need = new Map();
   for (const g of txs) {
@@ -309,6 +374,8 @@ export async function walletPnl(address, chain, days, { env = process.env, jsonR
     const exec = isTrade && keys.includes(c.usdc.address) && others.length === 1 && (g.deltas.get(c.usdc.address) > 0n) !== (g.deltas.get(others[0]) > 0n);
     if (exec || !others.length) continue;
     if (!need.has(g.block)) need.set(g.block, new Set());
+    // A native coin leg is priced from the wrapped native token's pool.
+    if (nativeLegs.has(g.tx)) { need.get(g.block).add(c.wrappedNative); continue; }
     for (const o of others) need.get(g.block).add(o);
   }
   const blocksNeeded = [...need.keys()].sort((a, b) => b - a);
@@ -318,7 +385,7 @@ export async function walletPnl(address, chain, days, { env = process.env, jsonR
 
   const { rows, trades } = ledger(chain, txs, {
     opening: opening?.balances, openingPrices: opening?.prices, closingPrices: closing.prices,
-    balancesNow: closing.balances, priceAt, swapTxs: logs.swapTxs,
+    balancesNow: closing.balances, priceAt, swapTxs: logs.swapTxs, nativeLegs,
   });
   const shown = trades.slice(-PNL_TRADES_SHOWN).reverse();
   const counted = rows.filter((r) => r.pnlState !== "incomplete");
@@ -342,7 +409,7 @@ export async function walletPnl(address, chain, days, { env = process.env, jsonR
     tradesTotal: trades.length, ...partialFields(trades.length, shown.length),
     transfersRead: logs.transfers.length,
     skipped: {
-      nativeCoin: "native coin legs are not read: they leave no Transfer log",
+      nativeLegs: { candidates: candidates.length, receiptsRead: readFor.length - receiptsUnread, found: nativeLegs.size, skipped: candidates.length - readFor.length + receiptsUnread },
       unlistedTokens: `only the ${c.tokens.length} listed tokens are read`,
       priceBlocksSkipped: blocksNeeded.length - readBlocks.length,
       openingRead: opening != null,
