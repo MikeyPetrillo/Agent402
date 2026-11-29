@@ -242,6 +242,15 @@ const closeChain = (ch) => ch.server.close();
   }
 }
 
+// ---- the leg signs only for our own service --------------------------------------
+{
+  let fetched = 0, err = null;
+  const saved = process.env.ALLOW_EXTERNAL_PAID_TARGET; delete process.env.ALLOW_EXTERNAL_PAID_TARGET;
+  try { await runCashcatLeg({ target: "https://seller.example", account: privateKeyToAccount(generatePrivateKey()), synthFetch: async () => { fetched++; throw new Error("no fetch expected"); }, rpcUrl: "http://127.0.0.1:1", log: () => {} }); } catch (e) { err = e; }
+  if (saved !== undefined) process.env.ALLOW_EXTERNAL_PAID_TARGET = saved;
+  ok(/not our service/.test(String(err?.message)) && fetched === 0, "a target that is not our service is refused before the leg reads or signs anything");
+}
+
 // ---- the canary maps the grades exactly as the USDG leg does ----------------------
 {
   const src = readFileSync(new URL("./paid-canary.js", import.meta.url), "utf8");

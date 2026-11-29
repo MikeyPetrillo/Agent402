@@ -47,6 +47,7 @@ import { PERMIT2_ADDRESS, X402_EXACT_PERMIT2_PROXY, ROBINHOOD_CAIP2 } from "../s
 import { legRefusalVerdict } from "./canary-refusal-classify.js";
 import { disableVendorSpendControls } from "../src/x402-spend-controls.js";
 import { resolveReplayableInput, openapiReader } from "./lib/replayable-example.js";
+import { assertOwnPaidTarget } from "./lib/buyer-guard.js";
 
 export const CASHCAT_LEG_PATH = "/api/hash";
 // The most one run pays in CASHCAT, in USD at this script's own pool price:
@@ -180,6 +181,9 @@ const ERC20 = [
  * "skip" (nothing recorded), "ok", "warn" (recorded, no page), "page".
  */
 export async function runCashcatLeg({ target, account, synthFetch = fetch, rpcUrl = ROBINHOOD_RPC_DEFAULT, log = console.log, receiptWaitMs = 90_000, settings = cashcatQuoteSettings() }) {
+  // Signs only for our own service (or the explicit override), checked here as
+  // well as by the caller, so no other caller can point this leg elsewhere.
+  assertOwnPaidTarget(target, "canary-cashcat-leg", { throwOnRefuse: true });
   const [{ x402Client, x402HTTPClient }, { ExactEvmScheme }, viem] = await Promise.all([
     import("@x402/core/client"), import("@x402/evm/exact/client"), import("viem"),
   ]);
