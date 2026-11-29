@@ -39,6 +39,12 @@ Index:
 - A seller whose documents are unchanged since the last crawl, its llms.txt,
   a registry-only listing and a fallback document included, keeps its listed
   routes and labels without a new parse or a new stored row.
+- A route whose own 402 requires the x402 payment-identifier extension in a
+  shape the router's buyer cannot fill carries `unfillableExtension` on its
+  /api/index and /api/route rows and reads `extension_unsupported`, so the
+  router does not buy it; the reason describes what the router can pay,
+  nothing counts against the seller, and a buyer that can fill the
+  declaration pays the route directly.
 Router:
 - A purchase from an outside seller whose 402 declares the x402
   payment-identifier extension carries one id of its own, sent with every
@@ -62,6 +68,15 @@ Payments:
   than a floor is not used, two price paths that disagree give no price, and with
   no price that 402 leaves the CASHCAT accept out while every other accept
   stays offered.
+- The CASHCAT accept is offered only on routes priced at least
+  `ROBINHOOD_CASHCAT_MIN_PRICE_USD`, a floor of its own that /api/pricing
+  names beside the token, and a cheaper route keeps its USDG accept. Gas this
+  server's relayer spends on a CASHCAT settle that is mined and does not sell
+  is counted per payer and for everyone over a rolling window; past a bound
+  the CASHCAT accept is left out of that payer's 402s, or every 402, until the
+  window moves past it, USDG stays offered, nobody is refused, and the
+  cashcatQuote word on /api/gateway-status reads paused while every 402 is
+  without it.
 
 ### 2026-11-29 (Job-done notices)
 API:

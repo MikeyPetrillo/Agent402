@@ -73,6 +73,7 @@ const ENTRIES = [
       "Tools: Image, OCR and barcode tools take an image inline, as a data: URL or base64, as well as by URL, and images-to-pdf takes a list of inline images; an inline image's size, format and pixel header are checked before it is decoded, and nothing is fetched for it.",
       "Tools: us-macro-series reads its Federal Reserve Board H.10 exchange-rate and H.15 interest-rate series from each release's own XML file, read as a stream, as it reads H.6.",
       "Index: A seller whose documents are unchanged since the last crawl, its llms.txt, a registry-only listing and a fallback document included, keeps its listed routes and labels without a new parse or a new stored row.",
+      "Index: A route whose own 402 requires the x402 payment-identifier extension in a shape the router's buyer cannot fill carries `unfillableExtension` on its /api/index and /api/route rows and reads `extension_unsupported`, so the router does not buy it; the reason describes what the router can pay, nothing counts against the seller, and a buyer that can fill the declaration pays the route directly.",
       "Router: A purchase from an outside seller whose 402 declares the x402 payment-identifier extension carries one id of its own, sent with every resend of that payment; a declaration this buyer cannot satisfy is refused before anything is signed.",
       "Operations: A seller board rebuild that reaches its time bound stops at its next checkpoint and keeps its cursors and its published board; a run that finishes past its bound takes the board's word off stalled.",
       "Operations: The scheduled marketplace presence check also buys, once per absence and under a run cap of its own, a listed route priced above the keep-alive ceiling and a hosted connector listing that dropped out.",
@@ -84,6 +85,7 @@ const ENTRIES = [
     shownWhen: cashcatAcceptOn,
     items: [
       "Payments: On a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`, the 402 of a flat-priced route on Robinhood Chain can also carry an accept in CASHCAT, paid through Permit2 and settled by this server's own relayer, at the route's price converted at the chain's own pool prices. A pool whose spot price strays from its ten-minute average or that holds balances worth less than a floor is not used, two price paths that disagree give no price, and with no price that 402 leaves the CASHCAT accept out while every other accept stays offered.",
+      "Payments: The CASHCAT accept is offered only on routes priced at least `ROBINHOOD_CASHCAT_MIN_PRICE_USD`, a floor of its own that /api/pricing names beside the token, and a cheaper route keeps its USDG accept. Gas this server's relayer spends on a CASHCAT settle that is mined and does not sell is counted per payer and for everyone over a rolling window; past a bound the CASHCAT accept is left out of that payer's 402s, or every 402, until the window moves past it, USDG stays offered, nobody is refused, and the cashcatQuote word on /api/gateway-status reads paused while every 402 is without it.",
     ],
   },
   {

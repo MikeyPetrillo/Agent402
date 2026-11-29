@@ -928,8 +928,20 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   sends, the in-flight cover judged on the lower of the payer's CASHCAT balance and its Permit2
   allowance (`PERMIT2_ONLY_ASSETS`, `src/non-dollar-assets.js`), the nonce identity for a resend,
   signed receipts that name the token (`asset`, only for a token whose units are not dollars), and
-  a status word, `cashcatQuote` (off, refused, ok, unknown, stale after `CASHCAT_STALE_MS`), that
-  the heartbeat and the status Worker page on (stale, refused) under one fixed-text issue. The
+  a status word, `cashcatQuote` (off, refused, ok, unknown, stale after `CASHCAT_STALE_MS`, paused while
+  the gas breaker holds for everyone), that the heartbeat and the status Worker page on (stale, refused,
+  paused) under one fixed-text issue. **Gas floor:** a route priced under `ROBINHOOD_CASHCAT_MIN_PRICE_USD`
+  (`src/network-floors.js`, its own default, never the USDG relayer minimum) carries no CASHCAT accept
+  (it keeps USDG); `/api/pricing` names it as `minPriceUsd` beside the token; a per-request price under it
+  gets an unpayable amount; our relayer refuses a Permit2 settle under the floor in CASHCAT units at the
+  current quote less the band (`cashcatSettleFloorUnits`; no quote: refused), nothing sent.
+  **Gas breaker** (`src/cashcat-gas-breaker.js`): gas a mined receipt shows our relayer spent on a
+  CASHCAT settle that did not sell (a revert, or no Transfer to the treasury) is booked per payer and in
+  all over `CASHCAT_GAS_WINDOW_MS` (one key per transaction merged into the state database document
+  `CASHCAT_GAS_DOCUMENT`, read back every `CASHCAT_GAS_REFRESH_MS`, so every replica sees it); at
+  `CASHCAT_GAS_PAYER_MAX_WEI` the CASHCAT option is dropped from that payer's builds (the payer the
+  payment header names), at `CASHCAT_GAS_GLOBAL_MAX_WEI` from every build, until the window moves past
+  the spend; USDG and every other accept stay and nothing is refused; each pause is logged. The
   quote reads three PINNED pools (`CASHCAT_POOLS`, confirmed by the factory at each discovery; a
   pool made later is never read) and checks the token's PINNED runtime code
   (`CASHCAT_TOKEN_CODE_HASH`) at boot and at each discovery: other code withdraws the quote at once,
@@ -1211,7 +1223,11 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   Suites: `scripts/test-cashcat-accept.js` (offline), `scripts/test-cashcat-paid.js` (paid boot, stub
   chain, a Permit2 payload signed by a random key with the installed client).
   **The paid canary's CASHCAT leg** (`scripts/canary-cashcat-leg.js`, after the USDG leg, same burner):
-  runs only when the live 402 of `/api/hash` carries the CASHCAT accept; prices it from the pools itself
+  pays the cheapest pure-code flat route `/api/pricing` lists at or above the server's CASHCAT floor and
+  within `CASHCAT_LEG_ROUTE_MAX_USD` (`/api/hash` first when it qualifies; alone when pricing cannot be
+  read), from its 402's example input; when that route's 402 has no CASHCAT accept while `cashcatQuote`
+  reads ok it tries the next such route once (one payment a run either way) and names the route that
+  paid; runs only when a live 402 carries the CASHCAT accept; prices it from the pools itself
   and refuses to sign above `CASHCAT_LEG_MAX_USD`; skips (nothing recorded, no page) when the burner is
   short of CASHCAT or of ETH for an approve, and that funding joins the low-water sweep (exit 4); approves
   the canonical Permit2 only, once, for `CASHCAT_APPROVE_PAYMENTS` payments at the quote, when the
