@@ -159,6 +159,9 @@ const NETWORK = new Set([
   "/api/wallet-balances", "/api/testnet-fund", "/api/onramp-link",
   // wallet-portfolio-kit: chain reads through the keyed lane (none in CI).
   "/api/wallet-positions", "/api/wallet-pnl",
+  // stock-token-kit: history reads the bars its swap reader builds; CI runs no
+  // reader, so the example answers an uncharged 503 (metered-slugs.js).
+  "/api/stock-token-history",
   "/api/onchain-sql", "/api/onchain-sql-schema", 
   "/api/x402-quote", "/api/usdc-balance", "/api/tx-status", "/api/gas-estimate", "/api/x402-verify", "/api/ens-resolve",
   // Macro-kit: all routes hit live upstreams (Treasury Fiscal Data, ECB,

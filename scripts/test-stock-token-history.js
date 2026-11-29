@@ -510,6 +510,17 @@ const kitPools = [{ pool: POOLS[0].pool, fee: 500 }, { pool: POOLS[1].pool, fee:
   ok(/const lanes = keyedOnlyRpcLanesFor\(STOCK_SWAP_CHAIN, env\)/.test(src), "the swap reader takes its lanes from the keyed-only rule");
 }
 
+// ---- the catalog sweep reads its uncharged 503 as the lenient kind ---------------
+{
+  // CI boots no swap reader, so the published example answers the uncharged 503
+  // above; scripts/test-all.js must sweep the route in its NETWORK set, where a
+  // 503 is tolerated, or the deploy gate fails on a correct answer.
+  const src = readFileSync(new URL("./test-all.js", import.meta.url), "utf8").replace(/\/\/[^\n]*/g, "");
+  const m = src.match(/const NETWORK = new Set\(\[([\s\S]*?)\]\)/);
+  const network = new Set(m ? [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]) : []);
+  ok(network.has("/api/stock-token-history"), "test-all.js sweeps /api/stock-token-history in its NETWORK set (its 503 without a reader is tolerated)");
+}
+
 // ---- merge order is chain order ----------------------------------------------------
 {
   const older = [1, 3, 1, 2, 10, 1, 2, 5, 6], newer = [2, 5, 0.5, 4, 5, 1, 1, 9, 9];
