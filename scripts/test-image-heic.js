@@ -274,14 +274,14 @@ function grid({ rows, columns, outW = columns * 512, outH = rows * 512, tileW = 
   const u16 = (n) => { const b = Buffer.alloc(2); b.writeUInt16BE(n); return b; };
   const box = (type, ...parts) => { const body = Buffer.concat(parts); return Buffer.concat([u32(body.length + 8), Buffer.from(type, "latin1"), body]); };
   const full = (type, v, flags, ...parts) => box(type, Buffer.from([v, (flags >> 16) & 255, (flags >> 8) & 255, flags & 255]), ...parts);
-  const hostile = ({ repeats, ipmaBoxes }) => {
+  const hostile = ({ repeats, ipmaBoxes, links = 255 }) => {
     const ftyp = box("ftyp", Buffer.from("heic"), u32(0), Buffer.from("mif1heic"));
     const hdlr = full("hdlr", 0, 0, u32(0), Buffer.from("pict"), Buffer.alloc(12), Buffer.from([0]));
     const pitm = full("pitm", 0, 0, u16(1));
     const infe = (id, t) => full("infe", 2, 0, u16(id), u16(0), Buffer.from(t), Buffer.from([0]));
     const iinf = full("iinf", 0, 0, u16(2), infe(1, "grid"), infe(2, "hvc1"));
     const ipco = box("ipco", box("free"), full("ispe", 0, 0, u32(512), u32(512)));
-    const ipmaOne = full("ipma", 0, 0, u32(1), u16(2), Buffer.from([255]), Buffer.alloc(255, 1));
+    const ipmaOne = full("ipma", 0, 0, u32(1), u16(2), Buffer.from([links]), Buffer.alloc(links, 1));
     const iprp = box("iprp", ipco, ...Array(ipmaBoxes).fill(ipmaOne));
     const ids = Buffer.alloc(repeats * 2); for (let k = 0; k < repeats; k++) ids.writeUInt16BE(2, k * 2);
     const iref = full("iref", 0, 0, box("dimg", u16(1), u16(repeats), ids));
@@ -291,8 +291,8 @@ function grid({ rows, columns, outW = columns * 512, outH = rows * 512, tileW = 
     return Buffer.concat([ftyp, box("meta", body(mkIloc(start, start + 8))), box("mdat", Buffer.from([0, 0, 0, 0, 2, 0, 2, 0]), Buffer.alloc(8))]);
   };
   const timed = (buf) => { const t = performance.now(); let e = null; try { heifLayout(buf); } catch (x) { e = x; } return { e, ms: performance.now() - t }; };
-  const many = timed(hostile({ repeats: 34000, ipmaBoxes: 1 }));
-  ok(many.e?.statusCode === 400 && many.ms < 100, `a grid whose tile list far exceeds its layout is refused 400 before per-tile work (${Math.round(many.ms)} ms)`);
+  const many = timed(hostile({ repeats: 34000, ipmaBoxes: 1, links: 1 }));
+  ok(many.e?.statusCode === 400 && /do not match its layout/.test(many.e.message) && many.ms < 100, `a grid whose tile list far exceeds its layout is refused 400 before per-tile work (${Math.round(many.ms)} ms)`);
   const links = timed(hostile({ repeats: 4, ipmaBoxes: 15 }));
   ok(links.e?.statusCode === 400 && /too many properties/.test(links.e.message), "an image linking thousands of properties is refused 400");
   ok(links.ms < 100, `the property-link refusal is quick (${Math.round(links.ms)} ms)`);
