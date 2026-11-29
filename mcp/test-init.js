@@ -1,0 +1,195 @@
+// `npx agent402-mcp init` offline: a temp HOME per case, a stub `claude`
+// command, a stub proof call (mcp/test.js makes the real one against its own
+// API instance) and the file key store in a temp folder. Nothing is written
+// to a real keychain, a real client config or the network.
+//
+//   node mcp/test-init.js   (also run by mcp/test.js)
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+import { PassThrough } from "node:stream";
+import { privateKeyToAccount } from "viem/accounts";
+import { runInit, parseInitArgs, VERSION, codexBlock, cursorEntry, opencodeEntry, claudeCodeArgs } from "./init.js";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+let pass = 0;
+const fail = (msg) => { console.error("FAIL:", msg); process.exit(1); };
+const ok = (cond, msg) => { if (!cond) fail(msg); pass++; };
+const POSIX = process.platform !== "win32";
+const HEX = "4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318";
+const ADDRESS = privateKeyToAccount(`0x${HEX}`).address;
+const PIN = `agent402-mcp@${VERSION}`;
+
+const home = () => mkdtempSync(join(tmpdir(), "a402-init-"));
+const sink = () => { const s = new PassThrough(); s.text = ""; s.on("data", (d) => { s.text += d; }); return s; };
+const readJson = (p) => JSON.parse(readFileSync(p, "utf8"));
+const backups = (dir) => (existsSync(dir) ? readdirSync(dir).filter((f) => f.includes(".agent402-backup-")) : []);
+const envFor = (h, extra = {}) => ({ PATH: process.env.PATH, HOME: h, AGENT402_KEY_STORE: "file", AGENT402_CONFIG_DIR: join(h, "cfg"), ...extra });
+
+// A stub runner: `claude` present (or not), `mcp get` answers from what `mcp add` recorded.
+function stubRun({ claude = true, opencode = false } = {}) {
+  const calls = [];
+  let added = null;
+  const run = (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (cmd === "claude") {
+      if (!claude) return { status: null, stdout: "", missing: true };
+      if (args[0] === "--version") return { status: 0, stdout: "2.0.0 (Claude Code)\n", missing: false };
+      if (args[0] === "mcp" && args[1] === "get") return added ? { status: 0, stdout: `agent402:\n  Command: npx\n  Args: ${added.slice(-2).join(" ")}\n`, missing: false } : { status: 1, stdout: "", missing: false };
+      if (args[0] === "mcp" && args[1] === "add") { added = args; return { status: 0, stdout: "", missing: false }; }
+    }
+    if (cmd === "opencode") return opencode ? { status: 0, stdout: "1.0.0\n", missing: false } : { status: null, stdout: "", missing: true };
+    return { status: null, stdout: "", missing: true };
+  };
+  return { run, calls, addCalls: () => calls.filter((c) => c[0] === "claude" && c[1] === "mcp" && c[2] === "add") };
+}
+const okProof = () => { const f = async () => { f.n++; return { ok: true }; }; f.n = 0; return f; };
+const init = (h, argv, { run = stubRun().run, proof = okProof(), input, env = envFor(h), generate } = {}) => {
+  const output = sink();
+  const inp = input || Object.assign(new PassThrough(), { isTTY: false });
+  return runInit({ argv, input: inp, output, env, home: h, run, platform: "linux", proof, ...(generate ? { generate } : {}) }).then((code) => ({ code, out: output.text }));
+};
+const noKeyText = (out, key) => !out.includes(key) && !out.includes(key.replace(/^0x/, "")) && !/[0-9a-fA-F]{64}/.test(out);
+
+// 1) Arguments.
+{
+  ok(parseInitArgs(["--bogus"]).ok === false, "an unknown option is refused");
+  ok(parseInitArgs(["--clients=codex,vim"]).ok === false, "an unknown client is refused");
+  const p = parseInitArgs(["--clients=Codex,cursor,codex", "--yes", "--no-wallet", "--no-check"]);
+  ok(p.ok && p.opts.clients.join(",") === "codex,cursor" && p.opts.yes && p.opts.wallet === false && !p.opts.check, "options parse (clients deduplicated, case-blind)");
+  const h = home();
+  const r = await init(h, ["--help", "--wallet", "--yes", "--clients=codex"]);
+  ok(r.code === 0 && r.out.includes("Usage:") && !existsSync(join(h, ".codex")) && !existsSync(join(h, "cfg")), "--help prints the usage and changes nothing");
+  const cli = spawnSync(process.execPath, [join(HERE, "index.js"), "init", "--help"], { env: envFor(h), encoding: "utf8", timeout: 30_000 });
+  ok(cli.status === 0 && cli.stdout.includes("init [options]") && !existsSync(join(h, ".codex")), "the CLI dispatches `init` (--help) before the server starts");
+  const bad = spawnSync(process.execPath, [join(HERE, "index.js"), "init", "--nope"], { env: envFor(h), encoding: "utf8", timeout: 30_000 });
+  ok(bad.status === 1 && bad.stdout.includes("unknown option"), "the CLI refuses an unknown init option with exit 1");
+}
+
+// 2) A fresh machine, every client, a new wallet, --yes.
+{
+  const h = home();
+  const s = stubRun();
+  const proof = okProof();
+  const r = await init(h, ["--wallet", "--yes", "--clients=claude-code,codex,cursor,opencode"], { run: s.run, proof });
+  ok(r.code === 0, `a full init exits 0 (${r.code}): ${r.out.slice(-400)}`);
+  const keyFile = join(h, "cfg", "wallet-key");
+  ok(existsSync(keyFile), "the new key is stored in the key store");
+  if (POSIX) ok((statSync(keyFile).mode & 0o777) === 0o600, "the key file is mode 0600");
+  const key = readFileSync(keyFile, "utf8").trim();
+  const addr = privateKeyToAccount(key).address;
+  ok(r.out.includes(addr), "the wallet address is printed");
+  ok(noKeyText(r.out, key), "no key material is printed");
+  ok(/send a small balance of USDC on the Base network/.test(r.out) && !/\$\s?\d/.test(r.out), "funding is explained with no dollar figure");
+  const adds = s.addCalls();
+  ok(adds.length === 1 && adds[0].slice(1).join(" ") === claudeCodeArgs().join(" "), `Claude Code gets one \`claude mcp add\` pinned to ${PIN} (${JSON.stringify(adds)})`);
+  ok(r.out.includes(`claude ${claudeCodeArgs().join(" ")}`), "the exact Claude Code command is shown");
+  const codex = readFileSync(join(h, ".codex", "config.toml"), "utf8");
+  ok(codex === codexBlock(), `Codex config.toml holds exactly the agent402 table:\n${codex}`);
+  ok(JSON.stringify(readJson(join(h, ".cursor", "mcp.json"))) === JSON.stringify({ mcpServers: { agent402: cursorEntry() } }), "Cursor mcp.json holds the pinned entry");
+  const oc = readJson(join(h, ".config", "opencode", "opencode.json"));
+  ok(oc.$schema === "https://opencode.ai/config.json" && JSON.stringify(oc.mcp) === JSON.stringify({ agent402: opencodeEntry() }) && oc.mcp.agent402.type === "local" && oc.mcp.agent402.command.join(" ") === `npx -y ${PIN}`, "OpenCode opencode.json holds a local entry running the pinned package");
+  ok(proof.n === 1 && /Check passed/.test(r.out), "the proof call runs once and its pass is reported");
+  ok(!/AGENT402_MAX_PER_CALL=|AGENT402_BUDGET=/.test(codex + readFileSync(join(h, ".cursor", "mcp.json"), "utf8")), "no spend cap is written into a client config");
+
+  // 3) Again: idempotent.
+  const before = { codex, cursor: readFileSync(join(h, ".cursor", "mcp.json"), "utf8"), oc: readFileSync(join(h, ".config", "opencode", "opencode.json"), "utf8"), key };
+  const r2 = await init(h, ["--wallet", "--yes", "--clients=claude-code,codex,cursor,opencode"], { run: s.run });
+  ok(r2.code === 0 && (r2.out.match(/already set/g) || []).length === 4, `a second run finds every client already set:\n${r2.out}`);
+  ok(readFileSync(join(h, ".codex", "config.toml"), "utf8") === before.codex && readFileSync(join(h, ".cursor", "mcp.json"), "utf8") === before.cursor && readFileSync(join(h, ".config", "opencode", "opencode.json"), "utf8") === before.oc, "a second run leaves every file byte for byte");
+  ok(s.addCalls().length === 1, "a second run runs no second `claude mcp add`");
+  ok(backups(join(h, ".cursor")).length === 0 && backups(join(h, ".codex")).length === 0, "nothing to change makes no backup");
+  ok(readFileSync(keyFile, "utf8").trim() === before.key && r2.out.includes(addr) && /already stored/.test(r2.out) && noKeyText(r2.out, key), "a second --wallet keeps the stored key and shows only its address");
+}
+
+// 4) Existing files: kept, backed up, appended.
+{
+  const h = home();
+  mkdirSync(join(h, ".cursor"), { recursive: true });
+  const cursorBefore = '{\n  "mcpServers": { "other": { "url": "https://example.com/mcp" } },\n  "theme": "dark"\n}\n';
+  writeFileSync(join(h, ".cursor", "mcp.json"), cursorBefore);
+  mkdirSync(join(h, ".codex"), { recursive: true });
+  const codexBefore = 'model = "o4"\n\n[mcp_servers.other]\ncommand = "other"\n';
+  writeFileSync(join(h, ".codex", "config.toml"), codexBefore);
+  const r = await init(h, ["--no-wallet", "--yes", "--clients=codex,cursor"]);
+  ok(r.code === 0, `init over existing files exits 0: ${r.out.slice(-300)}`);
+  const cur = readJson(join(h, ".cursor", "mcp.json"));
+  ok(cur.theme === "dark" && cur.mcpServers.other.url === "https://example.com/mcp" && JSON.stringify(cur.mcpServers.agent402) === JSON.stringify(cursorEntry()), "Cursor: other settings and servers are kept, agent402 is added");
+  const cb = backups(join(h, ".cursor"));
+  ok(cb.length === 1 && readFileSync(join(h, ".cursor", cb[0]), "utf8") === cursorBefore, "Cursor: the original file is backed up byte for byte");
+  const codex = readFileSync(join(h, ".codex", "config.toml"), "utf8");
+  ok(codex.startsWith(codexBefore) && codex.endsWith(codexBlock()), "Codex: the table is appended after the existing settings");
+  const xb = backups(join(h, ".codex"));
+  ok(xb.length === 1 && readFileSync(join(h, ".codex", xb[0]), "utf8") === codexBefore, "Codex: the original file is backed up byte for byte");
+  ok(!existsSync(join(h, "cfg", "wallet-key")) && /Wallet: skipped/.test(r.out), "--no-wallet makes no key");
+}
+
+// 5) An agent402 entry that differs, a file with comments, a dotted Codex key: left as they are.
+{
+  const h = home();
+  mkdirSync(join(h, ".cursor"), { recursive: true });
+  const mine = `{"mcpServers":{"agent402":{"command":"npx","args":["-y","agent402-mcp@0.1.0"],"env":{"AGENT_KEY":"0x${"ab".repeat(32)}"}}}}`;
+  writeFileSync(join(h, ".cursor", "mcp.json"), mine);
+  mkdirSync(join(h, ".config", "opencode"), { recursive: true });
+  const commented = '{\n  // my settings\n  "theme": "x"\n}\n';
+  writeFileSync(join(h, ".config", "opencode", "opencode.json"), commented);
+  mkdirSync(join(h, ".codex"), { recursive: true });
+  const dotted = 'mcp_servers.agent402.command = "mine"\n';
+  writeFileSync(join(h, ".codex", "config.toml"), dotted);
+  const r = await init(h, ["--no-wallet", "--yes", "--clients=codex,cursor,opencode"]);
+  ok(readFileSync(join(h, ".cursor", "mcp.json"), "utf8") === mine && /already has an "agent402" entry that differs/.test(r.out), "Cursor: an agent402 entry that differs is never rewritten");
+  ok(!r.out.includes("ab".repeat(32)), "a key inside an existing config is never echoed");
+  ok(readFileSync(join(h, ".config", "opencode", "opencode.json"), "utf8") === commented && /not plain JSON/.test(r.out), "OpenCode: a file with comments is never rewritten");
+  ok(readFileSync(join(h, ".codex", "config.toml"), "utf8") === dotted, "Codex: a dotted agent402 key counts as an entry and is left as it is");
+  ok(backups(join(h, ".cursor")).length + backups(join(h, ".codex")).length + backups(join(h, ".config", "opencode")).length === 0, "nothing left as it is gets a backup");
+}
+
+// 6) A stored key is never replaced.
+{
+  const h = home();
+  mkdirSync(join(h, "cfg"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(h, "cfg", "wallet-key"), `0x${HEX}\n`, { mode: 0o600 });
+  const r = await init(h, ["--wallet", "--yes", "--clients=codex"], { generate: () => fail("a new key was generated while one is stored") });
+  ok(readFileSync(join(h, "cfg", "wallet-key"), "utf8") === `0x${HEX}\n`, "the stored key file is untouched");
+  ok(r.out.includes(ADDRESS) && noKeyText(r.out, HEX) && /kept as it is/.test(r.out), "the stored wallet's address is shown, never its key");
+}
+
+// 7) No terminal and no --yes: shown, not made. A terminal: asked per change.
+{
+  const h = home();
+  mkdirSync(join(h, ".cursor"), { recursive: true });
+  const r = await init(h, ["--clients=codex,cursor"]);
+  ok(r.code === 0 && !existsSync(join(h, ".codex", "config.toml")) && !existsSync(join(h, ".cursor", "mcp.json")), "without a terminal or --yes nothing is written");
+  ok(r.out.includes(codexBlock().split("\n")[0]) && /run again with --yes/i.test(r.out) && !existsSync(join(h, "cfg", "wallet-key")), "the change is shown, the --yes hint given, and no wallet made");
+  const h2 = home();
+  const input = Object.assign(new PassThrough(), { isTTY: true });
+  // Answers typed ahead arrive as one chunk: each prompt reads one line of it.
+  input.write("n\ny\r\nn\n");
+  const r2 = await init(h2, ["--clients=codex,cursor"], { input });
+  ok(!existsSync(join(h2, "cfg", "wallet-key")) && /Make a new spending wallet/.test(r2.out), "a terminal is asked about the wallet, and no means none");
+  ok(existsSync(join(h2, ".codex", "config.toml")) && !existsSync(join(h2, ".cursor", "mcp.json")) && /Cursor: skipped/.test(r2.out), "a terminal is asked per client: yes writes, no skips");
+}
+
+// 8) Detection, a refused key store, a failed proof.
+{
+  const h = home();
+  mkdirSync(join(h, ".cursor"), { recursive: true });
+  const r = await init(h, ["--no-wallet", "--yes"], { run: stubRun({ claude: false }).run });
+  ok(existsSync(join(h, ".cursor", "mcp.json")) && !existsSync(join(h, ".codex")) && !existsSync(join(h, ".config", "opencode")), "with no --clients only the clients found are set up");
+  const h2 = home();
+  const r2 = await init(h2, ["--no-wallet", "--yes"], { run: stubRun({ claude: false }).run });
+  ok(/No MCP client was found/.test(r2.out) && r2.out.includes(`npx -y ${PIN}`.split(" ").pop()), "no client found: every entry is printed to add by hand");
+  const h3 = home();
+  const r3 = await init(h3, ["--wallet", "--yes", "--clients=codex"], { env: envFor(h3, { AGENT402_KEY_STORE: "off" }) });
+  ok(r3.code === 1 && !existsSync(join(h3, "cfg", "wallet-key")) && /AGENT402_KEY_STORE=off/.test(r3.out), "a key store turned off makes no wallet and exits 1");
+  const h4 = home();
+  const r4 = await init(h4, ["--no-wallet", "--yes", "--clients=codex"], { proof: async () => ({ ok: false, reason: "no answer to tools/call within 90s" }) });
+  ok(r4.code === 1 && /Check failed: no answer/.test(r4.out), "a failed proof call is reported and exits 1");
+  const r5 = await init(home(), ["--no-wallet", "--yes", "--clients=claude-code", "--no-check"], { run: stubRun({ claude: false }).run });
+  ok(r5.code === 0 && /claude command was not found/.test(r5.out) && r5.out.includes(claudeCodeArgs().join(" ")), "Claude Code not installed: the command to run is printed");
+  void r;
+}
+
+console.log(`init: wallet only when asked, never replaced, key never printed; Codex/Cursor/OpenCode/Claude Code written once, shown first, backed up, idempotent (${pass} checks) ✓`);

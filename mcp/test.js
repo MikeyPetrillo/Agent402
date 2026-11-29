@@ -70,6 +70,8 @@ const fail = (msg) => { console.error("FAIL:", msg); process.exit(1); };
 // 0-first-run) Keys with or without 0x, caps that hold across restarts, the
 // first-call allowance, media files and `setup` (./test-first-run.js).
 await import("./test-first-run.js");
+// 0-init) `npx agent402-mcp init`: clients, wallet, refusals (./test-init.js).
+await import("./test-init.js");
 // 0a) index.d.ts (package.json "types") describes configuration and tool
 // results only: the package is a command and exports no runtime value, so
 // the declarations must declare none either.
@@ -542,6 +544,14 @@ for (let i = 0; i < 30 && !up; i++) {
   if (!up) await new Promise((r) => setTimeout(r, 1000));
 }
 if (!up) fail("API instance did not become healthy");
+// init's proof call: one free proof-of-work call through the stdio server,
+// with no wallet, answered by this API instance (./init.js proofCall).
+{
+  const { proofCall } = await import("./init.js");
+  const r = await proofCall({ env: { ...process.env, AGENT402_URL: API } });
+  if (!r.ok) fail(`init's proof call through the stdio server failed: ${r.reason}`);
+  console.log("init proof call: catalog.call hash solved over proof-of-work through the stdio server ✓");
+}
 
 // 2) Connect a real MCP client to the server over stdio (no AGENT_KEY → PoW mode).
 const env = { ...process.env, AGENT402_URL: API };

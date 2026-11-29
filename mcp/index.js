@@ -82,6 +82,13 @@ if (process.argv[2] === "setup") {
   const { runSetup } = await import("./setup.js");
   process.exit(await runSetup());
 }
+// `npx agent402-mcp init` sets the package up for Claude Code, Codex, Cursor
+// and OpenCode, makes a fresh wallet only when asked, and proves the setup
+// with one free proof-of-work call (./init.js); the server below never starts.
+if (process.argv[2] === "init") {
+  const { runInit } = await import("./init.js");
+  process.exit(await runInit({ argv: process.argv.slice(3) }));
+}
 // `npx agent402-mcp wallet new` makes a fresh wallet key here, stores it the
 // same way and prints the address and config (./wallet-new.js); the key is
 // never printed and the server below never starts.
