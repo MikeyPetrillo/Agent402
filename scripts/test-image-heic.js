@@ -1,0 +1,270 @@
+// HEIC photos on the image tools (src/tools/image-heif.js, its worker, and
+// the reader in src/inline-image.js):
+//   - real HEVC-coded HEIC files (a single image and a grid of tiles) decode,
+//     and run through image-ocr, image-exif, image-crop, image-resize,
+//     barcode-decode and images-to-pdf as inline images;
+//   - image-exif reads a HEIC file's EXIF item from its boxes, no decode;
+//   - a file declaring a huge canvas (its own size, a grid's output, its
+//     tiles, any other image item) is refused 413 before any decoder starts;
+//   - a coding this path does not decode (AV1) is a 415 that says so;
+//   - a truncated or damaged file is a clean 4xx, never a crash or a 500;
+//   - a decode past its deadline is answered 422 and its thread ended, and
+//     the next decode still runs;
+//   - the decoder's memory is held to its ceiling (a decode past it is a
+//     422), and a 12 MP decode stays inside a measured RSS bound.
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { readFileSync, writeFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PNG } from "pngjs";
+
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.error("FAIL -", m); } };
+const throwsWith = async (fn, status, re, m) => {
+  try { await fn(); ok(false, `${m} (did not throw)`); }
+  catch (e) { ok(e?.statusCode === status && (!re || re.test(String(e.message))), `${m} (got ${e?.statusCode}: ${String(e?.message).slice(0, 160)})`); }
+};
+
+const heif = await import("../src/tools/image-heif.js");
+const { heifLayout, heifExifBuffer, decodeHeic, heicPoolState, __setHeicWorkerForTest } = heif;
+const { sniffImageFormat } = await import("../src/inline-image.js");
+const fixture = (name) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url));
+const TEXT = fixture("sample-text.heic");    // 720x140, one HEVC image (the OCR fixture's text)
+const PHOTO = fixture("sample-photo.heic");  // 120x80, one HEVC image with an EXIF item
+const TILE = fixture("heic-tile-512.heic");  // 512x512, one HEVC image: the grids below reuse its stream
+const dataUrl = (mime, buf) => `data:${mime};base64,${buf.toString("base64")}`;
+
+// --- a HEIF writer for grids built from the tile's own coded stream -----------
+const box = (type, ...parts) => { const body = Buffer.concat(parts); const h = Buffer.alloc(8); h.writeUInt32BE(8 + body.length); h.write(type, 4, "latin1"); return Buffer.concat([h, body]); };
+const full = (type, version, flags, ...parts) => { const vf = Buffer.alloc(4); vf.writeUInt32BE(((version & 255) << 24) | (flags & 0xffffff)); return box(type, vf, ...parts); };
+const u16 = (n) => { const b = Buffer.alloc(2); b.writeUInt16BE(n); return b; };
+const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n >>> 0); return b; };
+function kids(buf, start, end) {
+  const out = [];
+  for (let at = start; at + 8 <= end;) { const size = buf.readUInt32BE(at); out.push({ type: buf.toString("latin1", at + 4, at + 8), start: at, body: at + 8, end: at + size }); at += size; }
+  return out;
+}
+/** The tile's hvcC property box and its coded stream (one iloc extent). */
+function tileParts(buf) {
+  const meta = kids(buf, 0, buf.length).find((b) => b.type === "meta");
+  const m = kids(buf, meta.body + 4, meta.end);
+  const ipco = kids(buf, m.find((b) => b.type === "iprp").body, m.find((b) => b.type === "iprp").end).find((b) => b.type === "ipco");
+  const hvcC = kids(buf, ipco.body, ipco.end).find((b) => b.type === "hvcC");
+  const iloc = m.find((b) => b.type === "iloc");
+  const v = buf[iloc.body], sizes = buf[iloc.body + 4], base = buf[iloc.body + 5] >> 4;
+  const os = sizes >> 4, ls = sizes & 15;
+  const pitm = m.find((b) => b.type === "pitm");
+  const primary = buf.readUInt16BE(pitm.body + 4);
+  let at = iloc.body + 6; const count = buf.readUInt16BE(at); at += 2;
+  const rd = (n) => { const x = n === 4 ? buf.readUInt32BE(at) : n === 2 ? buf.readUInt16BE(at) : n === 8 ? Number(buf.readBigUInt64BE(at)) : 0; at += n; return x; };
+  for (let i = 0; i < count; i++) {
+    const id = rd(2); if (v >= 1) rd(2); rd(2); const b0 = rd(base); const ext = rd(2);
+    for (let e = 0; e < ext; e++) { const off = rd(os); const len = rd(ls); if (id === primary) return { hvcC: buf.subarray(hvcC.start, hvcC.end), stream: buf.subarray(b0 + off, b0 + off + len) }; }
+  }
+  throw new Error("tile stream not found");
+}
+const PARTS = tileParts(TILE);
+/**
+ * A HEIC grid of rows x columns tiles that all point at the tile's stream.
+ * Options override what the file declares: outW/outH (grid output and
+ * ispe), tileW/tileH (tiles' ispe), tiles (how many tiles are listed),
+ * tileType, extra (more image items with a declared size).
+ */
+function grid({ rows, columns, outW = columns * 512, outH = rows * 512, tileW = 512, tileH = 512, tiles = rows * columns, tileType = "hvc1", primaryType = "grid", extra = null }) {
+  const gridId = 1, tileIds = Array.from({ length: tiles }, (_, k) => 2 + k);
+  const extraId = 2 + tiles;
+  const wide = outW > 65535 || outH > 65535;
+  const gridData = Buffer.concat([Buffer.from([0, wide ? 1 : 0, rows - 1, columns - 1]), wide ? Buffer.concat([u32(outW), u32(outH)]) : Buffer.concat([u16(outW), u16(outH)])]);
+  const infe = (id, type) => full("infe", 2, 0, u16(id), u16(0), Buffer.from(type, "latin1"), Buffer.from([0]));
+  const items = [infe(gridId, primaryType), ...tileIds.map((id) => infe(id, tileType)), ...(extra ? [infe(extraId, "hvc1")] : [])];
+  const iinf = full("iinf", 0, 0, u16(items.length), ...items);
+  const iref = full("iref", 0, 0, box("dimg", u16(gridId), u16(tileIds.length), ...tileIds.map(u16)));
+  const ispe = (w, h) => full("ispe", 0, 0, u32(w), u32(h));
+  // ipco: 1 hvcC, 2 tile ispe, 3 grid ispe, 4 extra ispe
+  const ipco = box("ipco", PARTS.hvcC, ispe(tileW, tileH), ispe(outW, outH), ...(extra ? [ispe(extra.width, extra.height)] : []));
+  const assoc = [[gridId, [3]], ...tileIds.map((id) => [id, [0x81, 2]]), ...(extra ? [[extraId, [0x81, 4]]] : [])];
+  const ipma = full("ipma", 0, 0, u32(assoc.length), ...assoc.map(([id, ps]) => Buffer.concat([u16(id), Buffer.from([ps.length, ...ps])])));
+  const iprp = box("iprp", ipco, ipma);
+  const hdlr = full("hdlr", 0, 0, u32(0), Buffer.from("pict", "latin1"), Buffer.alloc(12), Buffer.from([0]));
+  const pitm = full("pitm", 0, 0, u16(gridId));
+  const idat = box("idat", gridData);
+  const ftyp = box("ftyp", Buffer.from("heic", "latin1"), u32(0), Buffer.from("mif1heic", "latin1"));
+  // iloc v1: offset 4, length 4, base 0; the grid's data in idat (method 1), the tiles at the mdat's stream.
+  const build = (mdatAt) => {
+    const entries = [
+      Buffer.concat([u16(gridId), u16(1), u16(0), u16(1), u32(0), u32(gridData.length)]),
+      ...[...tileIds, ...(extra ? [extraId] : [])].map((id) => Buffer.concat([u16(id), u16(0), u16(0), u16(1), u32(mdatAt), u32(PARTS.stream.length)])),
+    ];
+    const iloc = full("iloc", 1, 0, Buffer.from([0x44, 0x00]), u16(entries.length), ...entries);
+    return full("meta", 0, 0, hdlr, pitm, iloc, iinf, iref, iprp, idat);
+  };
+  const metaLen = build(0).length;
+  const mdatAt = ftyp.length + metaLen + 8;
+  return Buffer.concat([ftyp, build(mdatAt), box("mdat", PARTS.stream)]);
+}
+
+// 1. Layout, read without a decode.
+{
+  ok(sniffImageFormat(TEXT) === "heic" && sniffImageFormat(PHOTO) === "heic", "the fixtures are sniffed as HEIC from their ftyp brand");
+  const t = heifLayout(TEXT);
+  ok(t.primaryType === "hvc1" && t.width === 720 && t.height === 140, `the text fixture is one HEVC image of 720x140 (${t.primaryType} ${t.width}x${t.height})`);
+  const g = heifLayout(grid({ rows: 2, columns: 3 }));
+  ok(g.primaryType === "grid" && g.grid.rows === 2 && g.grid.columns === 3 && g.grid.tiles.length === 6 && g.width === 1536 && g.height === 1024, `a built grid reads as 2x3 tiles, 1536x1024 (${JSON.stringify({ t: g.primaryType, r: g.grid?.rows, c: g.grid?.columns, n: g.grid?.tiles.length, w: g.width, h: g.height })})`);
+  const exif = heifExifBuffer(PHOTO);
+  ok(exif && exif.toString("latin1", 0, 2).match(/II|MM/), "the photo fixture's EXIF item is found and starts at its TIFF header");
+}
+
+// 2. Decodes: a single image and a grid, to PNG of the declared size.
+{
+  const a = await decodeHeic(TEXT, { maxPixels: 40e6 });
+  const p = PNG.sync.read(a.buffer);
+  ok(a.contentType === "image/png" && p.width === 720 && p.height === 140, `the text fixture decodes to a 720x140 PNG (${p.width}x${p.height})`);
+  // Dark text on a light page: a real decode has both.
+  let dark = 0, light = 0;
+  for (let i = 0; i < p.data.length; i += 4) { const l = p.data[i] + p.data[i + 1] + p.data[i + 2]; if (l < 200) dark++; else if (l > 600) light++; }
+  ok(dark > 500 && light > 50_000, `its pixels hold text on a page (${dark} dark, ${light} light)`);
+  const g = await decodeHeic(grid({ rows: 2, columns: 2, outW: 1000, outH: 900 }), { maxPixels: 40e6 });
+  const gp = PNG.sync.read(g.buffer);
+  ok(gp.width === 1000 && gp.height === 900, `a 2x2 grid with a cropped canvas decodes to 1000x900 (${gp.width}x${gp.height})`);
+  // The tile's gradient (red rises with x) repeats in the next tile column.
+  const px = (x, y) => gp.data[(y * gp.width + x) * 4];
+  ok(Math.abs(px(100, 100) - px(612, 100)) <= 6 && px(400, 100) > px(100, 100) + 60, `tiles land in their grid cells (${px(100, 100)}, ${px(612, 100)}, ${px(400, 100)})`);
+  const j = await decodeHeic(PHOTO, { maxPixels: 40e6, output: "jpeg" });
+  ok(j.contentType === "image/jpeg" && j.buffer[0] === 0xff && j.buffer[1] === 0xd8, "output: jpeg answers a JPEG");
+}
+
+// 3. Through the tools, as inline images.
+{
+  const { OCR_TOOLS } = await import("../src/tools/ocr-kit.js");
+  const ocr = OCR_TOOLS.find((t) => t.slug === "image-ocr");
+  const r = await ocr.handler({ image: dataUrl("image/heic", TEXT), lang: "eng" }, { headers: {} });
+  const want = ocr.discovery.output.example.text;
+  ok(typeof r.text === "string" && r.lineCount === 2 && r.text.replace(/\s+/g, " ").toLowerCase().includes(want.split("\n")[0].trim().toLowerCase().split(" ").slice(0, 2).join(" ")), `image-ocr reads the HEIC photo's text (${JSON.stringify(r.text)})`);
+  const r2 = await ocr.handler({ url: dataUrl("image/heif", TEXT) }, { headers: {} });
+  ok(r2.lineCount === 2, "image-ocr reads a HEIC data: URL sent where it takes a url");
+
+  const { IMAGE_TOOLS } = await import("../src/tools/image-kit.js");
+  const tool = (slug) => IMAGE_TOOLS.find((t) => t.slug === slug);
+  const e = await tool("image-exif").handler({ image: PHOTO.toString("base64") });
+  ok(e.format === "heic" && e.width === 120 && e.height === 80, `image-exif reports HEIC 120x80 from the boxes (${e.format} ${e.width}x${e.height})`);
+  ok(e.hasExif && e.exif.Make === "Agent402" && e.exif.Model === "Fixture Camera" && e.gps && Math.abs(e.gps.latitude - 51.477222) < 1e-4, `image-exif reads the HEIC EXIF item (${JSON.stringify({ make: e.exif.Make, model: e.exif.Model, gps: e.gps })})`);
+  const c = await tool("image-crop").handler({ url: dataUrl("image/heic", PHOTO), left: 10, top: 10, width: 60, height: 40, dataUri: true });
+  ok(c.width === 60 && c.height === 40 && c.dataUri.startsWith("data:image/png;base64,"), `image-crop crops the HEIC photo (${c.width}x${c.height})`);
+  const rs = await tool("image-resize").handler({ image: PHOTO.toString("base64"), width: 60 });
+  const rp = PNG.sync.read(rs.__binary);
+  ok(rp.width === 60 && rp.height === 40, `image-resize (a proof-of-work tool) resizes the HEIC photo (${rp.width}x${rp.height})`);
+  const schema = tool("image-crop").discovery.inputSchema.properties.image.description;
+  ok(/HEIC/.test(schema), "the image tools' input schema names HEIC");
+  await throwsWith(() => tool("image-resize").handler({ image: grid({ rows: 8, columns: 8 }).toString("base64"), width: 10 }), 413, /4096x4096.*16 megapixels/, "image-resize holds a HEIC to its own 16 MP cap before the decode (413)");
+
+  const { PDF_TOOLS } = await import("../src/tools/pdf-kit.js");
+  const pdf = await PDF_TOOLS.find((t) => t.slug === "images-to-pdf").handler({ images: [dataUrl("image/heic", PHOTO), TEXT.toString("base64")] });
+  ok(pdf.pages === 2 && pdf.bytes > 1000, `images-to-pdf embeds two HEIC photos as two pages (${pdf.pages})`);
+
+  const { BARCODE_TOOLS } = await import("../src/tools/barcode-kit.js");
+  const qr = BARCODE_TOOLS.find((t) => t.slug === "barcode-decode");
+  const q = await qr.handler({ image: dataUrl("image/heic", fixture("sample-qr.heic")) });
+  ok(q.found && q.text === "AGENT402", `barcode-decode reads a QR code in a HEIC photo (${JSON.stringify(q)})`);
+}
+
+// 4. Refused before any decoder: a declared canvas past the caps, a grid that
+// does not add up, a coding this path does not read.
+{
+  // A decoder that would answer if it ran: every refusal below must come first.
+  const dir = mkdtempSync(join(tmpdir(), "heic-"));
+  const ran = join(dir, "ran-worker.js");
+  writeFileSync(ran, 'import { parentPort } from "node:worker_threads"; parentPort.postMessage({ error: "DECODER RAN", statusCode: 418 });\n');
+  __setHeicWorkerForTest(ran);
+  const bombText = Buffer.from(TEXT);
+  const at = bombText.indexOf("ispe", 0, "latin1");
+  bombText.writeUInt32BE(30000, at + 8); bombText.writeUInt32BE(30000, at + 12);
+  await throwsWith(() => decodeHeic(bombText, { maxPixels: 40e6, maxSide: 20000 }), 413, /declares 30000x30000/, "a HEIC declaring 30000x30000 is a 413 before the decode");
+  const { IMAGE_TOOLS } = await import("../src/tools/image-kit.js");
+  const crop = IMAGE_TOOLS.find((t) => t.slug === "image-crop");
+  await throwsWith(() => crop.handler({ image: bombText.toString("base64"), width: 1, height: 1 }), 413, /30000x30000/, "image-crop refuses the HEIC pixel bomb before its decoder (413)");
+  const { OCR_TOOLS } = await import("../src/tools/ocr-kit.js");
+  await throwsWith(() => OCR_TOOLS[0].handler({ image: bombText.toString("base64") }, { headers: {} }), 413, /30000x30000.*64 megapixels/, "image-ocr refuses the HEIC pixel bomb before its decoder (413)");
+  await throwsWith(() => decodeHeic(grid({ rows: 2, columns: 2, outW: 60000, outH: 60000 }), { maxPixels: 40e6 }), 413, /60000x60000/, "a grid declaring a 60000x60000 output is a 413");
+  await throwsWith(() => decodeHeic(grid({ rows: 2, columns: 2, tileW: 20000, tileH: 20000 }), { maxPixels: 40e6, maxSide: 32767 }), 413, /20000x20000/, "a grid whose tiles each declare 20000x20000 is a 413");
+  await throwsWith(() => decodeHeic(grid({ rows: 4, columns: 4, outW: 1024, outH: 1024 }), { maxPixels: 40e6 }), 413, /far more pixels than its canvas/, "a grid of many tiles on a small canvas is a 413");
+  await throwsWith(() => decodeHeic(grid({ rows: 2, columns: 2, tiles: 3 }), { maxPixels: 40e6 }), 400, /do not match its layout/, "a grid listing fewer tiles than its layout is a 400");
+  await throwsWith(() => decodeHeic(grid({ rows: 1, columns: 1, extra: { width: 50000, height: 50000 } }), { maxPixels: 40e6 }), 413, /holds an image declaring 50000x50000/, "a hidden image item declaring 50000x50000 is a 413");
+  await throwsWith(() => decodeHeic(grid({ rows: 1, columns: 2, tileType: "av01" }), { maxPixels: 40e6 }), 415, /not HEVC-coded/, "a grid of AV1 tiles is a 415");
+  await throwsWith(() => decodeHeic(grid({ rows: 1, columns: 1, primaryType: "av01" }), { maxPixels: 40e6 }), 415, /AV1 \(AVIF\).*HEVC-coded HEIC/, "an AV1-coded primary image is a 415 that names the coding");
+  await throwsWith(() => decodeHeic(grid({ rows: 1, columns: 1, primaryType: "iden" }), { maxPixels: 40e6 }), 415, /coded as "iden"/, "a derived (iden) primary image is a 415");
+  // Damaged containers are clean 400s from the box walk.
+  await throwsWith(() => decodeHeic(TEXT.subarray(0, Math.floor(TEXT.length / 2)), { maxPixels: 40e6 }), 400, /runs past the end of the file/, "a truncated HEIC is a 400 from its box walk");
+  const lying = Buffer.from(TEXT); lying.writeUInt32BE(0xfffffff0, TEXT.indexOf("meta", 0, "latin1") - 4); // the meta box claims 4 GB
+  await throwsWith(() => decodeHeic(lying, { maxPixels: 40e6 }), 400, /runs past the end/, "a box length past the file is a 400");
+  await throwsWith(() => decodeHeic(Buffer.concat([Buffer.from("\0\0\0\x14ftypavif\0\0\0\0avif", "latin1"), Buffer.alloc(64)]), { maxPixels: 40e6 }), 415, /no HEIC brand/, "an AVIF file is a 415");
+  ok(heicPoolState().running === 0, "no decode slot is held after the refusals");
+  __setHeicWorkerForTest(null);
+}
+
+// 5. A damaged stream inside a whole container: the decoder answers (a 4xx)
+// or decodes what it can; never a 500, never a crash, and the pool recovers.
+{
+  // The mdat box's payload (its header may carry a 64-bit size).
+  const mdat = TEXT.indexOf("mdat", 0, "latin1") - 4;
+  const body = mdat + (TEXT.readUInt32BE(mdat) === 1 ? 16 : 8);
+  for (const [label, mutate] of [
+    ["zeroed stream", (b) => b.fill(0, body, b.length)],
+    ["random stream", (b) => { let s = 7; for (let i = body + 32; i < b.length; i++) { s = (s * 1103515245 + 12345) & 0x7fffffff; b[i] = s & 255; } }],
+    ["cut stream", null],
+  ]) {
+    let buf = Buffer.from(TEXT);
+    if (mutate) mutate(buf);
+    else {
+      // The stream cut short, the mdat box resized to match: the boxes hold together, the item's extent does not.
+      buf = Buffer.from(TEXT.subarray(0, body + 200));
+      if (TEXT.readUInt32BE(mdat) === 1) buf.writeBigUInt64BE(BigInt(buf.length - mdat), mdat + 8); else buf.writeUInt32BE(buf.length - mdat, mdat);
+    }
+    let status = 200;
+    try { await decodeHeic(buf, { maxPixels: 40e6 }); } catch (e) { status = e.statusCode; }
+    ok(status === 200 || (status >= 400 && status < 500), `a HEIC with a ${label} is answered cleanly (${status})`);
+    if (!mutate) ok(status === 400, "a stream cut short is refused from its item's extent before the decode (400)");
+  }
+  const again = await decodeHeic(PHOTO, { maxPixels: 40e6 });
+  ok(again.width === 120, "a decode after the damaged files still runs");
+}
+
+// 6. Deadline: a decode that never answers is ended at its deadline (422) and
+// its thread terminated; the slot is free for the next decode.
+{
+  const dir = mkdtempSync(join(tmpdir(), "heic-"));
+  const hang = join(dir, "hang-worker.js");
+  writeFileSync(hang, 'import { parentPort } from "node:worker_threads"; parentPort.postMessage({ started: true }); for (;;) {}\n');
+  __setHeicWorkerForTest(hang);
+  const t0 = performance.now();
+  // A watchdog of our own, so a deadline that never fires fails here instead of hanging the suite.
+  let watchdog;
+  const raced = () => Promise.race([decodeHeic(PHOTO, { maxPixels: 40e6, timeoutMs: 400 }), new Promise((_, reject) => { watchdog = setTimeout(() => reject(Object.assign(new Error("no answer within 10 s"), { statusCode: 0 })), 10_000); })]);
+  await throwsWith(raced, 422, /longer than 0.4s/, "a decode past its deadline is a 422");
+  clearTimeout(watchdog);
+  ok(performance.now() - t0 < 5000 && heicPoolState().running === 0, `the hung decode's thread is ended and its slot freed (${Math.round(performance.now() - t0)} ms)`);
+  __setHeicWorkerForTest(null);
+  const after = await decodeHeic(PHOTO, { maxPixels: 40e6 });
+  ok(after.width === 120, "the next decode runs after a terminated one");
+}
+
+// 7. Memory: the decoder's own memory is held to its ceiling, and a 12 MP
+// grid (48 tiles of 512x512, the layout a phone camera writes) decodes inside
+// a measured bound.
+{
+  const big = grid({ rows: 6, columns: 8, outW: 4032, outH: 3024 });
+  await throwsWith(() => decodeHeic(big, { maxPixels: 40e6, memoryCapBytes: 32 * 1024 * 1024 }), 422, /more memory/, "a decode past the memory ceiling is a 422");
+  const base = process.memoryUsage().rss;
+  let peak = base;
+  const iv = setInterval(() => { peak = Math.max(peak, process.memoryUsage().rss); }, 5);
+  const t0 = performance.now();
+  const r = await decodeHeic(big, { maxPixels: 40e6 });
+  const ms = performance.now() - t0;
+  clearInterval(iv);
+  const grew = (peak - base) / 1048576;
+  ok(r.width === 4032 && r.height === 3024, `a 12 MP grid decodes to 4032x3024 (${r.width}x${r.height})`);
+  ok(grew < 640, `the 12 MP decode grows the process by under 640 MB (${grew.toFixed(0)} MB, ${Math.round(ms)} ms)`);
+  ok(heif.HEIC_MEMORY_MAX_BYTES <= 512 * 1024 * 1024, "the decoder's memory ceiling is at most 512 MB");
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

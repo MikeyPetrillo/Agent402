@@ -11,6 +11,7 @@ paths:
   - "src/tools/frame-diff.js"
   - "src/tools/child-env.js"
   - "src/tools/image-*.js"
+  - "src/inline-image.js"
   - "src/tools/markdown-*.js"
   - "scripts/fetch-tessdata.js"
   - "Dockerfile"
@@ -112,6 +113,22 @@ Loaded when a media, document or worker-pool tool file is read.
   state for a PNG) and leaves a larger file
   to the worker, which runs the whole check before it decodes. `scripts/test-image.js` ends
   with a seeded fuzz of every format (300 mutated files each, about a second).
+- **HEIC:** `src/tools/image-heif.js` reads a HEIF file's boxes on the main thread (bounded box,
+  item and extent counts, every length against the file) and refuses before any decode: a primary
+  image that is not HEVC (`hvc1`) or a grid of HEVC tiles (415), a declared size past the tool's
+  caps for the primary, the grid's output and every other image item (413), a grid whose tiles
+  do not cover its canvas the way the format lays them out (413) or do not match its layout (400),
+  and coded data outside the file (400). The decode (`image-heif-worker.js`, libheif and libde265
+  compiled to WebAssembly, the `libheif-js` package, LGPL-3.0, notice in THIRD_PARTY_NOTICES.txt)
+  runs in a fresh worker thread per image with a fresh decoder instance (nothing one image left in
+  the decoder's memory reaches the next), its linear memory held to 48 MB plus 8 bytes a declared
+  pixel (512 MB at most; a grow past it fails the decode, 422), a 15 s deadline that terminates
+  the thread (422), at most two at once and the per-caller admission of the
+  other pools (8 waiting, 12 at the hard bound, 503 with Retry-After past it). It answers PNG
+  (JPEG for images-to-pdf), which the tool reads under its own caps; `decodableImage`
+  (`src/inline-image.js`) is the one call a tool makes. image-exif reads the EXIF item from the
+  boxes (`heifExifBuffer`) and decodes nothing. The decoder is not ffmpeg (whose whitelist stays
+  audio-only). Suite: `scripts/test-image-heic.js`.
 - **TIFF:** the tools use the first image, so `tiffLayout` reads that one directory the way the
   decoder does and bounds it (pixels, sample bytes, tile, tag value counts against the file's
   length), and the decoder is given `tiffDecoderView`: a copy of the file in which that
