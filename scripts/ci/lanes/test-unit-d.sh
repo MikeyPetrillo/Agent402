@@ -518,6 +518,8 @@ t node scripts/test-ox-trial.js
 t node scripts/test-openrouter-attribution.js
 # alchemy-data kit (offline)
 t node scripts/test-alchemy-data-kit.js
+# token-top-traders kit (Swap logs to per-wallet rows, stubbed fetch, offline)
+t node scripts/test-token-traders-kit.js
 # llm-context kit (Brave grounding context, stubbed fetch, no live Brave call, offline)
 t node scripts/test-llm-context-kit.js
 # search-lite (Brave web search sample: validation + output shaping, stubbed fetch, no live Brave call, offline)
