@@ -105,7 +105,12 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   spent the read throws `backgroundBudgetSpent`: the activity chart keeps what it holds
   (`asOf`, `refreshHeld`, printed on the panel), the board keeps the seller's previous row
   marked stale and never counts the read as stuck, and the `solanaHistory` word does not read
-  failing for it. The revenue card and the revenue ledger are not background readers. The board
+  failing for it. The revenue card and the revenue ledger are not background readers. The
+  same ceiling's other shares (`HARD_CAP_SHARES`, each a fraction of `HARDCAP_ALCHEMY_CALLS`,
+  counted in the shared store, a spent share an uncharged 503 with Retry-After at the next UTC
+  day): `TOKEN_TOP_TRADERS_KEYED_DAILY_MAX` (default 0.15 of the ceiling, token-top-traders),
+  `WALLET_POSITIONS_KEYED_DAILY_MAX` and `WALLET_PNL_KEYED_DAILY_MAX` (default 0.1 each,
+  wallet-positions and wallet-pnl), beside `STOCK_SWAP_READER_KEYED_DAILY_MAX` (0.03) above. The board
   reads `SOLANA_LB_TX_CONCURRENCY` (default 2) transactions at a time so the paced lane's queue
   stays short for the other readers.
 - **Solana activity state:** the activity scan is incremental (a head cursor read with `until`, a
@@ -762,6 +767,12 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   0600 file in a per-process mkdtemp directory. Rollback: an older build ignores the document and starts
   with empty memory, so before rolling back read `heldInMemory` and `heldDurable` on
   `/__operator/gateway-pending.json` and resolve what is held.
+- **Rollback hazard, sales columns:** a build that adds columns to `sales` (`asset`,
+  `token_amount`) leaves them in place on a rollback. A build whose duplicate-sale correction
+  (`src/sale-repeats-correction.js`) moves rows with `INSERT INTO sales_repeats SELECT gone.*`
+  then fails on that table's column count, so `POST /__operator/sale-repeats/apply` errors (the
+  transaction rolls back and moves nothing) until the newer build is back or `sales_repeats` gets
+  the same columns. The current correction names its column list, so it is safe either way.
 
 ## Ledger retention
 - `LEDGER_RETENTION`: unset is a daily leased dry run (counts only), `apply` deletes, `off` skips the money records (the 90-day refusal-record prune still runs). `LEDGER_RETENTION_SALES_YEARS` and `LEDGER_RETENTION_REFUND_YEARS` (default 7, never under 7). Only resolved refunds (paid, void) are pruned; an owed, sending or blocked row stays at any age (`scripts/test-ledger-retention-pg.js` on real Postgres). Sanctions events follow `SANCTIONS_EVENTS_RETENTION_YEARS` (payments.md).
