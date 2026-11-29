@@ -312,14 +312,18 @@ const restoreResolver = stubGuardResolver((host, family) => (family === 4 ? ["93
     await new Promise((res) => setTimeout(res, at));
     const before = early; // what the read had been answered while the settlement was still in flight
     early = false;
+    // The instant the outcome is known, on the read's own clock. A timer can
+    // fire before its delay on performance.now() (libuv keeps a millisecond
+    // clock), so the sleeps' sum is not a floor; the outcome's instant is.
+    const decidedAt = performance.now() - t0;
     if (outcome === "success") g.open(); else g.fail(new Error("refused"));
     const out = await read;
     done();
-    return { ...out, before, waiting: pace.status().waiting };
+    return { ...out, before, decidedAt, waiting: pace.status().waiting };
   };
   const ok1 = await arrivesInFlight("success"), bad1 = await arrivesInFlight("failure");
   ok(ok1.before === null && bad1.before === null, `a read that arrives while its settlement is in flight, with the line past its deadline, is answered nothing until the outcome is known (${ok1.before ? say(ok1.before) : "waiting"}, ${bad1.before ? say(bad1.before) : "waiting"})`);
-  ok(ok1.at >= 300 && !ok1.e && ok1.waiting === 0, `the settlement then succeeds: the read is served, never the 503 (${say(ok1)})`);
+  ok(ok1.at >= ok1.decidedAt && !ok1.e && ok1.waiting === 0, `the settlement then succeeds: the read is served after the outcome, never the 503 (${say(ok1)}, outcome at ${Math.round(ok1.decidedAt)} ms)`);
   ok(bad1.e?.secBusy === true && bad1.waiting === 0, `the settlement then fails: the read is an unpaid one, answered as any unpaid read is (${say(bad1)})`);
   // CONTROLS: a run with nothing to wait for is unchanged. A run that was
   // never armed (every run served before it is charged), one whose handler
@@ -364,15 +368,16 @@ const restoreResolver = stubGuardResolver((host, family) => (family === 4 ? ["93
     await new Promise((res) => setTimeout(res, 800)); // the read's deadline (500 ms) passes with the settlement in flight
     const before = early;
     early = false;
+    const decidedAt = performance.now() - t0; // the outcome's instant on the read's clock (see arrivesInFlight)
     if (outcome === "success") g.open(); else g.fail(new Error("refused"));
     const out = await read;
     await Promise.all(others);
     sf.setPaidBeforeRunAmbient(null); sf.setSettleFirstAmbient(null);
-    return { ...out, before, waiting: pace.status().waiting };
+    return { ...out, before, decidedAt, waiting: pace.status().waiting };
   };
   const ok2 = await deadlineInFlight("success"), bad2 = await deadlineInFlight("failure");
   ok(ok2.before === null && bad2.before === null, `a waiting read whose deadline comes while its settlement is in flight is answered nothing until the outcome is known (${ok2.before ? say(ok2.before) : "waiting"}, ${bad2.before ? say(bad2.before) : "waiting"})`);
-  ok(ok2.at >= 900 && !ok2.e && ok2.waiting === 0, `the settlement then succeeds: it is served (${say(ok2)})`);
+  ok(ok2.at >= ok2.decidedAt && !ok2.e && ok2.waiting === 0, `the settlement then succeeds: it is served after the outcome (${say(ok2)}, outcome at ${Math.round(ok2.decidedAt)} ms)`);
   ok(bad2.e?.secBusy === true && bad2.waiting === 0, `the settlement then fails: it is refused as the unpaid read it is (${say(bad2)})`);
   // The wait for the outcome ends at the run's ceiling and on the caller's signal.
   {
