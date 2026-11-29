@@ -93,7 +93,7 @@ machine, and hold only a small USDC balance on Base in it:
 node -e "import('viem/accounts').then((m) => console.log(m.generatePrivateKey()))"
 ```
 
-Keep the key in your environment, never in code, and pass it in:
+Keep the key in your environment, out of your code, and pass it in:
 
 ```js
 const worker = await agent402Worker({
@@ -109,7 +109,7 @@ const worker = await agent402Worker({
 | `walletKey` | | hex EVM spending key; pays wallet-only tools over x402 (needs `@x402/fetch`, `@x402/evm`, `viem`) |
 | `payFetch`, `x402Client` | | your own paying fetch and the x402 client behind it, in place of `walletKey` |
 | `creditsKey` | | a prepaid credits key (`a402_...`) for Agent402's own services |
-| `maxPerCallUsd` | `5` | refuse any single payment above this, checked on the payment that is signed; `0` or `off` turns it off |
+| `maxPerCallUsd` | `5` | refuse any single payment above this (default $5, agent402-client's own), checked on the payment that is signed; `0` or `off` turns it off |
 | `dailyLimitUsd` | | refuse once the worker's rolling 24-hour paid spend would pass this |
 | `maxPerHostUsd` | | the same, per seller host |
 | `slugs` | the flagship tools | catalog tools to expose as their own functions; `[]` for none |
