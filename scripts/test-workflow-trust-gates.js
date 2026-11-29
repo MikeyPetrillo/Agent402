@@ -38,11 +38,11 @@ for (const f of ["index402-sync.yml", "verify-published-packages.yml"]) {
 }
 ok(gated >= 2, `found the workflow_run-gated jobs (${gated})`);
 
-// 2. PyPI publish split
-{
-  const wf = load("publish-langchain-py.yml");
+// 2. PyPI publish split, for every PyPI publish workflow
+for (const file of ["publish-langchain-py.yml", "publish-virtuals-game-py.yml"]) {
+  const wf = load(file);
   const { build, publish } = wf.jobs || {};
-  ok(build && publish, "publish-langchain-py has separate build and publish jobs");
+  ok(build && publish, `${file} has separate build and publish jobs`);
   ok(!JSON.stringify(build?.permissions || {}).includes("id-token") && build?.permissions?.contents === "read", "build job holds contents: read only (no id-token)");
   ok(publish?.permissions?.["id-token"] === "write", "publish job holds id-token: write");
   ok([].concat(publish?.needs || []).includes("build"), "publish needs build");
