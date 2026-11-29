@@ -1,4 +1,5 @@
-node_modules/
+# A directory or a symlink to one (a worktree links the main checkout's)
+node_modules
 # OCR language data, installed by scripts/fetch-tessdata.js
 /tessdata/
 .env
