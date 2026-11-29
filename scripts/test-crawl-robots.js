@@ -155,10 +155,17 @@ const fetcher = (body) => async () => { hits++; if (body instanceof Error) throw
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
   const calls = [...src.matchAll(/fetchOpenapi\((\{[^)]*\})?\)/g)].map((m) => m[1] || "");
-  ok(calls.length === 2, `crawlSeller fetches the OpenAPI from exactly two sites (found ${calls.length})`);
-  ok(calls.filter((c) => /manifestPublished:\s*true/.test(c)).length === 1,
-    "exactly ONE of them (the manifest branch) passes manifestPublished: the no-manifest fallback stays robots-honoured");
-  const wk = src.indexOf("fetchOpenapi({ manifestPublished: true })");
+  // Three sites: the manifest branch, the unchanged-documents read (reached
+  // only when the manifest matches the derived one, so a manifest was read),
+  // and the no-manifest fallback.
+  ok(calls.length === 3, `crawlSeller fetches the OpenAPI from exactly three sites (found ${calls.length})`);
+  ok(calls.filter((c) => /manifestPublished:\s*true/.test(c)).length === 2 && calls.filter((c) => !/manifestPublished/.test(c)).length === 1,
+    "exactly ONE of them (the no-manifest fallback) omits manifestPublished: it stays robots-honoured");
+  const unchanged = src.slice(src.indexOf("async function crawlReadUnchanged("), src.indexOf("\n}\n", src.indexOf("async function crawlReadUnchanged(")));
+  const callers = [...src.matchAll(/(\S+) \? await crawlReadUnchanged\(/g)].map((m) => m[1]);
+  ok(/fetchOpenapi\(\{ manifestPublished: true \}\)/.test(unchanged) && JSON.stringify(callers) === JSON.stringify(["manifestSame"]) && (src.match(/\bcrawlReadUnchanged\(/g) || []).length === 2,
+    "the unchanged-documents read flags its call and runs only behind manifestSame (its one caller)");
+  const wk = src.indexOf("const res = await fetchOpenapi({ manifestPublished: true })");
   const fb = src.indexOf("fetchOpenapi({ conditional: false })");
   ok(wk > -1 && fb > wk, "and the flagged call is the manifest branch's, which runs before the fallback's unflagged call");
 }
