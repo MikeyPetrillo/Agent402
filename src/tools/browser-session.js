@@ -17,9 +17,11 @@
 //
 // Bounds (all per process, so per browser): lifetime, idle timeout, steps per
 // session, sessions per owner, sessions in all, bytes per session, the page's
-// JavaScript heap, and one step at a time per session. A full service evicts
-// the session idle longest (past a short grace) before it answers busy with a
-// Retry-After; a full owner gives up its own least recently used idle session.
+// JavaScript heap, and one step at a time per session. A full service frees
+// a slot from the caller's own idle sessions (past a short grace), or from a
+// session already past the idle timeout, before it answers busy with a
+// Retry-After (uncharged); it never closes another payer's live session. A
+// full owner gives up its own least recently used idle session.
 // A step whose caller hangs up closes the session, and so does a hang-up
 // while the page is still opening.
 //
@@ -199,9 +201,15 @@ function makeRoom(ownerKey) {
     evicted.push(idle[0].id);
   }
   if (sessions.size >= L.maxSessions) {
-    const candidates = [...sessions.values()].filter((s) => !s.busy && t - s.lastUsed >= L.evictGraceMs).sort((a, b) => a.lastUsed - b.lastUsed);
+    // Only the caller's own idle session gives its slot up; another payer's
+    // is reclaimed only once it has passed the idle timeout (it has ended by
+    // the published limits, the sweep has not reached it yet). Otherwise the
+    // caller is answered busy (503, uncharged) and nobody's session closes.
+    const reclaimable = (s) => !s.busy && (sameOwner(s.ownerKey, ownerKey) ? t - s.lastUsed >= L.evictGraceMs : t - s.lastUsed >= L.idleMs);
+    const candidates = [...sessions.values()].filter(reclaimable).sort((a, b) => a.lastUsed - b.lastUsed);
     if (!candidates.length) {
-      const soonest = Math.min(...[...sessions.values()].map((s) => Math.min(s.expiresAt - t, s.busy ? L.stepDeadlineMs : L.evictGraceMs - (t - s.lastUsed))));
+      const freeIn = (s) => (s.busy ? L.stepDeadlineMs : (sameOwner(s.ownerKey, ownerKey) ? L.evictGraceMs : L.idleMs) - (t - s.lastUsed));
+      const soonest = Math.min(...[...sessions.values()].map((s) => Math.min(s.expiresAt - t, freeIn(s))));
       const wait = Math.max(1, Math.min(60, Math.ceil(soonest / 1000)));
       throw Object.assign(err(`Every browser session on this server is in use; retry in ${wait} s.`, 503, { retryAfter: wait }), { closing });
     }

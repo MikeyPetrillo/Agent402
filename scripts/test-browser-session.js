@@ -13,7 +13,8 @@
 //      ends the session with a 400; downloads never land;
 //   6. bounds: idle, lifetime and step caps (410 after), one step at a time
 //      (409), the per-owner cap replaces the owner's own oldest idle session,
-//      a full server evicts past the grace or answers 503 with Retry-After;
+//      a full server frees the caller's own idle session (or one past the
+//      idle timeout), never another payer's, or answers 503 with Retry-After;
 //   7. a hang-up during a step closes the page;
 //   8. the kit: no owner answers 403, FREE_MODE binds to the client address,
 //      a session opened by an answer that was not a delivered 200 is closed;
@@ -244,13 +245,24 @@ if (process.env.RENDER_EGRESS_PROXY_URL) {
     const a1 = (await step(A, null, { action: "goto", url: `${PUB}/two` })).session.id;
     const a2 = await step(A, null, { action: "goto", url: `${PUB}/two` });
     ok(!T.sessions.has(a1) && a2.step.replacedSessionIds?.[0] === a1, "a wallet at its cap gives up its own least recently used idle session, not a refusal");
-    await step(B, null, { action: "goto", url: `${PUB}/two` });
+    const b1 = (await step(B, null, { action: "goto", url: `${PUB}/two` })).session.id;
     const full = await outcome(() => step(C, null, { action: "goto", url: `${PUB}/two` }));
     ok(full.error?.statusCode === 503 && full.error.retryAfter >= 1 && T.sessions.size === 2, `a full server with no session idle past the grace answers 503 with Retry-After (${full.error?.statusCode} ${full.error?.retryAfter})`);
-    T.setLimits({ maxPerOwner: 1, maxSessions: 2, evictGraceMs: 0 });
+    // Past the grace, a full pool never closes ANOTHER payer's idle session:
+    // the new payer is answered busy and both sessions stay.
+    T.setLimits({ maxPerOwner: 2, maxSessions: 2, evictGraceMs: 0 });
     const d1 = await outcome(() => step(D, null, { action: "goto", url: `${PUB}/two` }));
-    ok(d1.value?.session?.opened === true && T.sessions.size === 2, "past the grace the idle-longest session is evicted for a new payer");
+    ok(d1.error?.statusCode === 503 && d1.error.retryAfter >= 1 && T.sessions.has(a2.session.id) && T.sessions.has(b1), `a new payer at a full pool answers 503 with Retry-After and closes nobody's session (${d1.error?.statusCode})`);
+    const stillA = await step(A, a2.session.id, { action: "extract" });
+    ok(stillA.session?.closed !== true, "the other payer's session still takes its next step");
+    // The caller's own idle session gives its slot up.
+    const a3 = await outcome(() => step(A, null, { action: "goto", url: `${PUB}/two` }));
+    ok(a3.value?.session?.opened === true && !T.sessions.has(a2.session.id) && T.sessions.has(b1), "at a full pool a payer's own idle session is the one that gives its slot up");
     ok(T.tombstones.get(a2.session.id)?.reason === "evicted", "the evicted session's owner will read why it ended");
+    // Another payer's session is reclaimed only once past the idle timeout.
+    T.setLimits({ maxPerOwner: 2, maxSessions: 2, evictGraceMs: 0, idleMs: 0 });
+    const d2 = await outcome(() => step(D, null, { action: "goto", url: `${PUB}/two` }));
+    ok(d2.value?.session?.opened === true && T.sessions.size === 2 && (!T.sessions.has(b1) || !T.sessions.has(a3.value.session.id)), "a session past the idle timeout (ended by the published limits) is reclaimed for a new payer");
     T.setLimits(null);
     await T.reset();
 
