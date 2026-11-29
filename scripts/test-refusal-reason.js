@@ -157,6 +157,7 @@ ok(eligible === "no_seller_eligible", "a gate-blocked refusal is attributable to
 
 // Every routing reason must be a declared member, or a GROUP BY silently
 // splits on a value the vocabulary does not contain.
+for (const want of ["hand_off_only", "category_excluded", "not_dispatchable"]) ok(REFUSAL_REASONS.includes(want), `${want} is a declared member of REFUSAL_REASONS`);
 for (const [, , want] of ROUTING) {
   ok(REFUSAL_REASONS.includes(want), `${want} is a declared member of REFUSAL_REASONS`);
 }
@@ -174,12 +175,15 @@ ok(refusalReason('Tool "x" is listed at $1 - above this endpoint\'s $0.005 under
 // above still green. So read the real templates out of the source, fill their
 // interpolations, and classify those.
 const routeSrc = readFileSync(new URL("../src/tools/route-execute.js", import.meta.url), "utf8");
+// Each template is classified at the status it is thrown with (bad()'s
+// default is 400): the 404 branch reads only the router's own rules, so a
+// template classified at a status it never answers proves nothing about it.
 const templates = [
-  ...[...routeSrc.matchAll(/throw bad\(`([^`]+)`/g)].map((m) => m[1]),
+  ...[...routeSrc.matchAll(/throw bad\(`([^`]+)`(?:\s*,\s*(\d{3}))?/g)].map((m) => [m[1], Number(m[2] || 400)]),
   // Quoted strings too. The first cut read only backticks and so could not see
   // `throw bad("External routing is not enabled on this host", 409)`, which is
   // exactly the kind of message this pin exists to keep classified.
-  ...[...routeSrc.matchAll(/throw bad\("([^"]+)"/g)].map((m) => m[1]),
+  ...[...routeSrc.matchAll(/throw bad\("([^"]+)"(?:\s*,\s*(\d{3}))?/g)].map((m) => [m[1], Number(m[2] || 400)]),
 ];
 ok(templates.length >= 6, `found the refusal templates in route-execute (${templates.length})`);
 
@@ -187,7 +191,7 @@ ok(templates.length >= 6, `found the refusal templates in route-execute (${templ
 const fill = (t) => t
   .replace(/\$\{[^}]*\?[^}]*\}/g, "x402")        // ternaries pick a branch
   .replace(/\$\{[^}]*\}/g, "1");                 // amounts, counts, chain ids
-const classified = templates.map((t) => [t, refusalReason(fill(t), 409)]);
+const classified = templates.map(([t, status]) => [t, refusalReason(fill(t), status), status]);
 
 for (const [needle, want] of [
   ["all of them are below our settlement gate", "no_seller_eligible"],
@@ -198,10 +202,17 @@ for (const [needle, want] of [
   ["are listed only: the router does not buy from them", "listed_only"],
   ["none of them is named for", "judged_no_match"],
   ["none of them offers", "judged_no_match"],
+  ["The router lists outside sellers for", "hand_off_only"],
+  ["named for a job it hands off", "hand_off_only"],
+  ["are listed but not bought by the router", "category_excluded"],
+  ["is not dispatchable here", "not_dispatchable"],
 ]) {
   const hit = classified.find(([t]) => t.includes(needle));
   ok(!!hit, `route-execute still emits a message containing ${JSON.stringify(needle)}`);
-  if (hit) ok(hit[1] === want, `that real template classifies as ${want} (got ${hit[1]})`);
+  // A template thrown at 5xx is no refusal (refusalReason returns null for it):
+  // its words are still pinned to the rule a 4xx carrying them reads.
+  if (hit && hit[2] >= 500) ok(hit[1] === null && refusalReason(fill(hit[0]), 409) === want, `that real template answers ${hit[2]} with no refusal class, and its words classify as ${want} at a 4xx`);
+  else if (hit) ok(hit[1] === want, `that real template classifies as ${want} at its own status ${hit[2]} (got ${hit[1]})`);
 }
 
 // No routing refusal may land in "other": that is the bucket this work exists
@@ -209,11 +220,20 @@ for (const [needle, want] of [
 // `Routed tool "x" failed: <seller's own words>` is excluded on purpose: it
 // relays the seller's error, so its cause belongs to them and a reason of ours
 // would be a guess about someone else's system.
-const strayOther = classified.filter(([t, r]) => r === "other"
-  && /external|seller|routing/i.test(t)
+// A router 404 read as not_found is the same fall-through: not_found means
+// the named resource does not exist, and only the unknown-slug 404 says that.
+const strayOther = classified.filter(([t, r]) => (r === "other" || (r === "not_found" && !/^Unknown slug /.test(t)))
+  && /external|seller|routing|router|outside|dispatch/i.test(t)
   && !/^Routed tool /.test(t));
+// Each reason dispatchable() can give, through the real template at 409.
+const whyCount = [...routeSrc.matchAll(/ok: false, why: /g)].length;
+ok(whyCount >= 6 && [...routeSrc.matchAll(/return \{ ok: false, why: (`[^`]+`|"[^"]+") \}/g)].length === whyCount, `every dispatchable() reason is read (${whyCount})`);
+for (const why of [...routeSrc.matchAll(/return \{ ok: false, why: (`[^`]+`|"[^"]+") \}/g)].map((m) => fill(m[1].slice(1, -1)))) {
+  const got = refusalReason(`Tool "x" is not dispatchable here: ${why}`, 409);
+  ok(got === "not_dispatchable", `not dispatchable (${why.slice(0, 40)}) -> not_dispatchable (got ${got})`);
+}
 ok(strayOther.length === 0,
-  `no routing refusal classifies as "other"${strayOther.length ? ` - ${JSON.stringify(strayOther[0][0].slice(0, 70))}` : ""}`);
+  `no routing refusal classifies as "other" or not_found${strayOther.length ? ` - ${JSON.stringify(strayOther[0][0].slice(0, 70))}` : ""}`);
 
 // The resolver must actually tally, or the message above can never be reached.
 const serverSrcRaw = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
