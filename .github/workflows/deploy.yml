@@ -1053,7 +1053,7 @@ jobs:
           node adapters/eliza/test-runtime.js
           ELIZA_CORE_VERSION=beta node adapters/eliza/test-runtime.js
 
-      - name: Offline suites (11 scripts, one process each)
+      - name: Offline suites (16 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a 1
 
       - name: Tollbooth tests (pay-per-crawl gate — node + edge/Web-Crypto)
@@ -1198,10 +1198,10 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (7 scripts, one process each)
+      - name: Offline suites (22 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 1
 
-      - name: Offline suites (20 scripts, one process each)
+      - name: Offline suites (43 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 2
 
   test-unit-a2:
@@ -1306,14 +1306,14 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (15 scripts, one process each)
+      - name: Offline suites (19 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a2 1
 
       # The live-catalog guard (scripts/test-gateway-model-ids.js) runs every 6
       # hours in model-drift.yml, not on a push: an upstream price change is
       # not a defect in the change under review.
 
-      - name: Offline suites (5 scripts, one process each)
+      - name: Offline suites (6 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a2 2
 
       - name: "Replay guard, cross-replica (REAL redis — two guard instances prove shared claim/settle/release; fails open to local state on a redis outage — 2026-08-16)"
@@ -1542,14 +1542,14 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (18 scripts, one process each)
+      - name: Offline suites (21 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 1
 
       - name: x402 Bazaar discovery shape (POST→bodyType, GET→queryParams, example types match schema)
         if: matrix.shard == 1
         run: node scripts/check-bazaar.mjs
 
-      - name: Offline suites (63 scripts, one process each)
+      - name: Offline suites (101 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 2
 
       - name: Crawl backoff (stop re-probing an origin that keeps saying no)
@@ -1558,7 +1558,7 @@ jobs:
 
       - name: OCR language data for the OCR suites (pinned, hash-checked; the server never downloads it)
         run: node scripts/fetch-tessdata.js tessdata eng spa fra deu
-      - name: Offline suites (36 scripts, one process each)
+      - name: Offline suites (40 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 3
 
       - name: Socket supply-chain scan (dependency behaviour, not just versions)
@@ -1567,7 +1567,7 @@ jobs:
           SOCKET_API_TOKEN: ${{ secrets.SOCKET_API_TOKEN }}
         run: node scripts/socket-check.js
 
-      - name: Offline suites (27 scripts, one process each)
+      - name: Offline suites (48 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 4
 
   test-unit-b:
@@ -1717,7 +1717,7 @@ jobs:
         # event loop from inside the server.
         run: node scripts/test-redos-request-headers.js
 
-      - name: Offline suites (4 scripts, one process each)
+      - name: Offline suites (5 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b 2
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -1842,7 +1842,7 @@ jobs:
       - name: Tool-count sync (static surfaces match the live catalog total — no count drift)
         run: node scripts/sync-count.js --check
 
-      - name: Offline suites (17 scripts, one process each)
+      - name: Offline suites (30 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b3 2
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -1942,7 +1942,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (30 scripts, one process each)
+      - name: Offline suites (38 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b2 1
 
   test-unit-b4:
@@ -2050,7 +2050,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (43 scripts, one process each)
+      - name: Offline suites (50 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 1
 
       - name: "Redis integration (the REAL client against a REAL server — cap-of-1, refund, cache round trip; the gap that made a redis major bump undecidable)"
@@ -2073,7 +2073,7 @@ jobs:
         if: matrix.shard == 1
         run: X402_INDEX_CRAWL=off node scripts/test-crawl-robots.js
 
-      - name: Offline suites (123 scripts, one process each)
+      - name: Offline suites (149 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 3
 
   test-unit-d:
@@ -2158,7 +2158,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (166 scripts, one process each)
+      - name: Offline suites (243 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 1
 
       - name: Search-kit tests (Brave web/news/images/suggest — validation always runs; live calls opt-in via BRAVE_LIVE_TEST=1, otherwise paid-canary covers post-deploy)
@@ -2167,7 +2167,7 @@ jobs:
         env:
           BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
 
-      - name: Offline suites (42 scripts, one process each)
+      - name: Offline suites (48 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 2
 
       - name: Crawl revalidates instead of re-downloading (ETag/If-None-Match, 304 is success not an upstream error - offline)
@@ -2307,7 +2307,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             AGENT402_SHOW_ROUTER=1 X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (16 scripts, one process each)
+      - name: Offline suites (20 scripts, one process each)
         run: bash scripts/ci/run-step.sh test 1
 
       - name: Previously-orphaned kit suites (offline, no upstream spend)
@@ -2707,7 +2707,7 @@ jobs:
           SOLANA_402=$(jq -r '[.accepts[]? | select((.network // "") | startswith("solana:"))] | length' /tmp/402req.json 2>/dev/null || echo 0)
           [ "$SOLANA_402" -ge 1 ] || { echo "402 accepts is missing the Solana option despite SOLANA_WALLET_ADDRESS being set"; exit 1; }
 
-      - name: Offline suites (3 scripts, one process each)
+      - name: Offline suites (4 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-paid 1
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -2780,7 +2780,7 @@ jobs:
           node mcp/test.js
 
 
-      - name: Offline suites (11 scripts, one process each)
+      - name: Offline suites (35 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-paid2 1
 
 
@@ -3406,7 +3406,7 @@ jobs:
           COINGECKO_API_KEY: ""
         run: npm ci
 
-      - name: Offline suites (64 scripts, one process each)
+      - name: Offline suites (95 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-pricing 1
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -3562,7 +3562,7 @@ jobs:
           # a main push with no before): empty, so the gate runs (fail-open).
           DIFF_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || (github.event_name == 'push' && (github.ref == 'refs/heads/main' && github.event.before || github.ref != 'refs/heads/main' && 'main')) || '' }}
 
-      - name: Offline suites (4 scripts, one process each)
+      - name: Offline suites (6 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-c 1
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -3629,7 +3629,7 @@ jobs:
           for i in $(seq 1 40); do curl -sf http://127.0.0.1:3000/health >/dev/null 2>&1 && break; sleep 1; done
           curl -sf http://127.0.0.1:3000/health >/dev/null || { echo "server never became healthy"; tail -40 /tmp/unit-c-srv.log; exit 1; }
 
-      - name: Offline suites (20 scripts, one process each)
+      - name: Offline suites (32 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-c2 1
 
   publish-gate:

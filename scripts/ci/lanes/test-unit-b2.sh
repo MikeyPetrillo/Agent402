@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (30 scripts, one process each)
+# @step 1: Offline suites (38 scripts, one process each)
 # Production image carries every script the server needs at runtime (derived from source, not listed)
 t node scripts/test-image-runtime-scripts.js
 # /api/pow/challenge envelope (free-tier gate — full shape + slug scoping + 404s)
