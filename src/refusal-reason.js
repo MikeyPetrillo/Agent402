@@ -51,6 +51,8 @@ export const REFUSAL_REASONS = Object.freeze([
   "routing_budget_spent", // resolution used the request's time budget
   "judged_no_match",      // candidates matched the words; the judgment found none does the task
   "listed_only",      // routes matched; every one is from a seller the router lists and never buys from
+  "hand_off_only",        // the job is one the router hands off and never buys (src/capability-gaps.js handOff)
+  "category_excluded",    // routes matched; every one is in a category the router lists and never buys (src/route-category.js)
   // In-flight coverage refusals (src/inflight-cover.js): a 429 before the run
   // starts, because the wallet's balance was not shown to cover its paid
   // calls in flight plus this one. The class is the error's own
@@ -126,6 +128,11 @@ const RULES = [
   // Matched routes from sellers the router lists and never buys from
   // (src/router-listed-only.js): supply exists and is listed.
   [/\bare listed only: the router does not buy from them\b|\bThe router lists that outside seller and does not buy from it\b/i, "listed_only"],
+  // A hand-off-only job (src/capability-gaps.js `handOff`), refused before
+  // any seller is resolved, or after every match was named for one.
+  [/\bThe router lists outside sellers for .{1,80} and does not buy them\b|\bthey are named for a job it hands off\b/i, "hand_off_only"],
+  // Matched routes in a category the router lists and never buys.
+  [/\bare listed but not bought by the router\b/i, "category_excluded"],
   [/\bno external (x402|MPP|x402 or MPP) seller (matched|is eligible)\b.*\ball of them are below\b/i, "no_seller_eligible"],
   [/\bbelow (our|the) settlement (gate|floor)\b/i, "no_seller_eligible"],
   // Judgment-step refusals (src/tool-judge.js).
@@ -169,6 +176,9 @@ const RULES = [
   [/\bcould not be parsed\b|\bis not valid JSON\b|\bmalformed\b|\binvalid JSON\b/i, "malformed_body"],
 ];
 
+// The router refusals that answer 404 (src/tools/route-execute.js).
+const ROUTER_404_REASONS = new Set(["judged_no_match", "no_seller_matched", "listed_only", "hand_off_only", "category_excluded"]);
+
 /** Classify one refusal. Returns a member of REFUSAL_REASONS, always.
  *  @param message our own error text (never the caller's input)
  *  @param status  the HTTP status we answered with
@@ -185,11 +195,11 @@ export function refusalReason(message, status, err = null) {
   if (code === 429 && err?.callerLimit === true) return "caller_limit";
   if (code === 422 && err?.contentFiltered === true) return "content_filtered";
   if (code === 413) return "too_large";
-  // The router's no-match refusals answer 404 too; their own words name
-  // the class, so a 404 is read as not_found only when they do not.
+  // The router's no-match and no-buy refusals answer 404 too; their own
+  // words name the class, so a 404 is read as not_found only when they do not.
   if (code === 404) {
     const text = typeof message === "string" ? message : "";
-    for (const [re, reason] of RULES) if ((reason === "judged_no_match" || reason === "no_seller_matched") && re.test(text)) return reason;
+    for (const [re, reason] of RULES) if (ROUTER_404_REASONS.has(reason) && re.test(text)) return reason;
     return "not_found";
   }
   const text = typeof message === "string" ? message : "";
