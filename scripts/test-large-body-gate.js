@@ -74,18 +74,38 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   r = run(gate, fakeReq({ "content-length": big }, "/BIG/"));
   ok(r.req.__bodyUnread === true, "the route match ignores case and a trailing slash, as routing does");
   {
-    // One address cannot hold the whole budget: a credential header is not
-    // verified here, so a header-paid address holds the same per-address share
-    // of its route's pool (one of the route's largest bodies at least); another
-    // address still gets in, and release frees it.
+    // One address cannot hold the whole budget: it stops at the per-client
+    // share (two of the largest bodies, or a quarter of the budget). A
+    // credential header is not verified here, so its pool share holds under
+    // pressure: with room to spare a buyer's second large upload is admitted
+    // and completes; when another address's newcomer would be refused, the
+    // over-share body is the one answered busy.
     const g = createLargeBodyGate({ routes: [["/big", 10_000_000]], isPaid: () => true, clientKey: (req) => req.headers.ip, maxInflightBytes: 100_000_000 });
     const at = (ip, n) => run(g, fakeReq({ "content-length": String(n), ip }));
-    const held = [at("1.1.1.1", 9_000_000)];
-    const second = at("1.1.1.1", 9_000_000);
-    ok(held[0].nexted && !second.nexted && second.res.statusCode === 503 && g.clientBytes("1.1.1.1") === 9_000_000 && g.poolClientBytes("default", "1.1.1.1") === 9_000_000, "a header-paid address holds at most its share of the route's pool (one of its largest bodies)");
+    const held = [at("1.1.1.1", 9_000_000), at("1.1.1.1", 9_000_000)];
+    const third = at("1.1.1.1", 9_000_000);
+    ok(held.every((x) => x.nexted) && !third.nexted && third.res.statusCode === 503 && g.clientBytes("1.1.1.1") === 18_000_000, "one address holds at most its share of the in-flight budget (two of the largest bodies, or a quarter of the budget)");
     ok(at("2.2.2.2", 9_000_000).nexted, "another address still gets in while the first holds its share");
     held[0].res.emit("finish"); held[0].res.emit("close");
-    ok(g.clientBytes("1.1.1.1") === 0 && g.poolClientBytes("default", "1.1.1.1") === 0 && at("1.1.1.1", 9_000_000).nexted, "a released reservation frees the address's share");
+    ok(g.clientBytes("1.1.1.1") === 9_000_000 && at("1.1.1.1", 9_000_000).nexted, "a released reservation frees the address's share");
+  }
+  {
+    // One address, two large paid uploads, the pool otherwise idle: both are
+    // admitted (over the pool share: no one is waiting) and complete.
+    const g = createLargeBodyGate({ routes: [["/big", 10_000_000]], isPaid: () => true, clientKey: (req) => req.headers.ip, maxInflightBytes: 40_000_000 });
+    const at = (ip) => { const q = fakeReq({ "content-length": "9000000", ip }); q.complete = false; q.socket = { destroy() {} }; return run(g, q); };
+    const a1 = at("1.2.3.4"), a2 = at("1.2.3.4");
+    ok(a1.nexted && a2.nexted && g.poolClientBytes("default", "1.2.3.4") === 18_000_000 && g.poolClientMax("default") === 10_000_000, `with free room a buyer's second large upload is admitted over its pool share (${g.poolClientBytes("default", "1.2.3.4") / 1e6} MB held, share ${g.poolClientMax("default") / 1e6} MB)`);
+    for (const a of [a1, a2]) { a.req.complete = true; a.res.emit("finish"); }
+    ok(a1.res.statusCode === 200 && a2.res.statusCode === 200 && g.inFlightBytes() === 0, "both uploads complete and release their places");
+    // With other addresses waiting, the share holds: the over-share body goes.
+    const b1 = at("1.2.3.4"), b2 = at("1.2.3.4");
+    const c = at("5.6.7.8"), d = at("5.6.7.9");
+    ok(b1.nexted && b2.nexted && c.nexted && d.nexted && g.inFlightBytes() === 36_000_000, "the over-share upload and two other addresses fill the budget");
+    const e = at("5.6.7.10");
+    ok(e.nexted && b2.res.statusCode === 503 && b2.res.body?.retryable === true && b1.res.statusCode === 200 && c.res.statusCode === 200, `a newcomer from another address that would be refused gets the over-share body's place; that body is answered busy, the one within the share stays (${b2.res.statusCode}/${b1.res.statusCode})`);
+    const f = at("1.2.3.4");
+    ok(!f.nexted && f.res.statusCode === 503, "under pressure the share holds the same address's next upload");
     const q = createLargeBodyGate({ routes: [["/big", 1_000_000]], isPaid: () => true, maxInflightBytes: 100_000_000 });
     ok([0, 1, 2].map(() => run(q, fakeReq({ "content-length": "1000000" }))).every((x) => x.nexted), "with small routes the share is a quarter of the budget, not twice the route limit");
   }
@@ -199,13 +219,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     });
     const fake = (ip) => run(g, reqWith({ "transfer-encoding": "chunked", authorization: "Bearer a402_fake", ip }, "/v1/images/edits"));
     const fakes = ["10.0.0.1", "10.0.0.2", "10.0.0.3"].flatMap((ip) => [fake(ip), fake(ip), fake(ip)]);
-    ok(fakes.filter((f) => f.nexted).length === 3 && g.inFlightBytes() === 102 * MB, `three fake-header addresses hold one share each, not the budget (${fakes.filter((f) => f.nexted).length} held, ${g.inFlightBytes() / MB} MB)`);
+    const overShare = fakes.filter((f) => f.nexted).length;
+    ok(overShare === 4 && g.inFlightBytes() === 136 * MB, `three fake-header addresses fill the room under the high-water mark and no more (${overShare} held, ${g.inFlightBytes() / MB} MB)`);
     const real = run(g, reqWith({ "content-length": String(26 * MB), authorization: "Bearer a402_real", ip: "10.0.0.9" }, "/v1/audio/transcriptions"));
     const real2 = run(g, reqWith({ "content-length": String(26 * MB), authorization: "Bearer a402_real2", ip: "10.0.0.8" }, "/v1/audio/transcriptions"));
-    ok(real.nexted && real2.nexted && g.inFlightBytes() - 34 * MB >= 0.75 * 160 * MB, "two real paid bodies get in beside them, and the others' reservations sit at the high-water mark");
+    ok(real.nexted && real2.nexted && fakes.filter((f) => f.res.statusCode === 503 && f.nexted).length === 1 && g.inFlightBytes() - 34 * MB >= 0.75 * 160 * MB, "two real paid bodies get in: the over-share fake body gives its place up at once, and the others' reservations sit at the high-water mark");
     t += 9000; real.req.read = real2.req.read = 9 * 512 * 1024; // about 4 Mbps
     g.checkReadFloor();
-    const heldFakes = fakes.filter((f) => f.nexted);
+    const heldFakes = fakes.filter((f) => f.nexted && f.res.statusCode === 200);
     ok(heldFakes.every((f) => f.res.statusCode === 200), "the high-water check alone never cuts a header-paid body");
     const newcomer = run(g, reqWith({ "content-length": String(30 * MB), authorization: "Bearer a402_new", ip: "10.0.0.10" }, "/v1/images/edits"));
     const cut = heldFakes.filter((f) => f.res.statusCode === 408).length;

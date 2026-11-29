@@ -47,11 +47,15 @@
 //     payment in the body) is read to the end, bounded by the server's
 //     requestTimeout, as is every body at or above the floor;
 //   - a body with a plausible credential header is not verified here, so the
-//     header never exempts it: it holds the same per-address share of its
-//     route's pool (counted apart from the unpaid totals) and meets the same
-//     read floor, cut only before a newcomer would be refused busy (never by
-//     the high-water check). A real buyer sending at or above the floor's rate
-//     is never cut.
+//     header never exempts it under pressure: it meets the same read floor,
+//     cut only before a newcomer would be refused busy (never by the
+//     high-water check), and the per-address share of its route's pool
+//     (counted apart from the unpaid totals) holds it only under pressure:
+//     while the budget stays under UNPAID_READ_HIGH_WATER a buyer's second
+//     large upload is admitted over its share, and when another address's
+//     newcomer would otherwise be refused, the over-share body (the
+//     address's newest) is the one answered busy and its place freed. A real
+//     buyer sending at or above the floor's rate within its share is never cut.
 //
 // A route matches with any sub-path under it, and any method, as the parser
 // mounted with app.use on that path does.
@@ -168,6 +172,28 @@ export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, 
       res.status(408).json({ error: "body-read-too-slow", retryable: true, hint: pushException(req, `The request body arrived slower than ${Math.round(minReadBytesPerSec / 1024)} KB a second, so this host stopped reading it; send it again at a steady rate. ${NOT_CHARGED}`) });
     } else close();
   }
+  // A header-paid address over its pool share gives its newest over-share
+  // body up to another address's newcomer: answered busy, its place freed.
+  function cutOverShare(newcomer) {
+    let pick = null;
+    for (const w of watched) {
+      if (!w.headerPaid || w.who === newcomer || w.req.complete || w.released()) continue;
+      if ((poolByClient.get(poolKey(w.pool, w.who)) || 0) <= poolClientMax.get(w.pool)) continue;
+      if (!pick || w.startAt >= pick.startAt) pick = w;
+    }
+    if (!pick) return false;
+    watched.delete(pick);
+    pick.release();
+    const { req, res } = pick;
+    const close = () => { try { req.socket?.destroy(); } catch { /* already gone */ } };
+    if (!res.headersSent) {
+      res.set("Retry-After", "5");
+      res.set("Connection", "close");
+      res.once("finish", close);
+      res.status(503).json({ error: "busy", retryable: true, hint: pushException(req, `This address is sending more large request bodies at once than its share while other callers are waiting; send this one again when another has finished. ${NOT_CHARGED}`) });
+    } else close();
+    return true;
+  }
   // Other callers' reservations press on a slow sender's place: in its pool,
   // or in the whole budget, at or above the high-water mark without its own.
   const pressed = (w) => inFlight - w.cost >= UNPAID_READ_HIGH_WATER * maxInflightBytes
@@ -215,13 +241,19 @@ export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, 
     const pool = row.pool;
     const who = clientKey(req);
     const pk = poolKey(pool, who);
-    // The per-address pool share holds every body, a header-paid one too; the
-    // pool total holds the unpaid ones.
+    // The per-address pool share holds every unpaid body always, and a
+    // header-paid one under pressure only (the budget at its high-water mark);
+    // the pool total holds the unpaid ones.
+    const headerPaid = !freeMode && !unpaid;
+    const shareOk = () => (poolByClient.get(pk) || 0) + cost <= poolClientMax.get(pool)
+      || (headerPaid && inFlight + cost <= UNPAID_READ_HIGH_WATER * maxInflightBytes);
     const fits = () => inFlight + cost <= maxInflightBytes && (byClient.get(who) || 0) + cost <= perClientMax
-      && (poolByClient.get(pk) || 0) + cost <= poolClientMax.get(pool)
+      && shareOk()
       && (!unpaid || (poolInFlight.get(pool) || 0) + cost <= poolMax.get(pool));
-    // Before a newcomer is refused, a holder reading under the floor gives its place up.
+    // Before a newcomer is refused, a holder reading under the floor gives its
+    // place up, then another address's over-share header-paid body.
     if (!fits() && watched.size) checkFloor(now(), true);
+    while (!fits() && (poolByClient.get(pk) || 0) + cost <= poolClientMax.get(pool) && cutOverShare(who)) { /* freed one */ }
     if (!fits()) {
       res.set("Retry-After", "5");
       return res.status(503).json({ error: "busy", hint: pushException(req, `This host is reading other large request bodies right now; retry in a few seconds. ${NOT_CHARGED}`) });
@@ -248,7 +280,7 @@ export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, 
       // Every body is watched; a header-paid one is cut only when needed.
       const at = now();
       const prior = carryOf(who, at);
-      watch = { req, res, release, released: () => released, startAt: at, startBytes: bytesReadOf(req), priorHeldMs: prior?.heldMs || 0, priorBytes: prior?.bytes || 0, who, cost, pool, unpaid, pressable: freeMode || unpaid };
+      watch = { req, res, release, released: () => released, startAt: at, startBytes: bytesReadOf(req), priorHeldMs: prior?.heldMs || 0, priorBytes: prior?.bytes || 0, who, cost, pool, unpaid, headerPaid, pressable: freeMode || unpaid };
       watched.add(watch);
       const w0 = watch;
       if (typeof req.once === "function") req.once("end", () => { w0.doneAt = now(); });
