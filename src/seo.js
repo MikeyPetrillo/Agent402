@@ -837,7 +837,7 @@ export function llmsTxt(baseUrl, catalog) {
   const shortChains = (text) => text.replace(/(\nPrices by chain: [^\n]*?\.) \/api\/pricing lists [^\n]*\./, "$1");
   const shortAdapters = (text) => text.split("\n").map((l) => l.replace(/^(- \[[^\]]+\]\([^)\s]+\)): ([^:]+): .+$/, "$1: $2")).join("\n");
   // The npm server's own Claude Code line is in /llms-full.txt (the hosted one-liner above stays).
-  const shortHosts = (text) => text.replace(/flagship-first remote MCP \([^)]*\)\. Install one-liners:/, "remote MCP: flagship tools, with catalog.find and catalog.call for the rest. Install:").replace(/Every host, verified config blocks \([^)]*\): /, "Every host, verified config blocks: ").replace(/ Shortlinks: agent402\.sh\/claude(?:, \/\w+)*\./, "").replace(/(\(https:\/\/www\.npmjs\.com\/package\/agent402-mcp\)[^\n]*\)\.) Claude Code: `[^`\n]*`/, "$1");
+  const shortHosts = (text) => text.replace(/flagship-first remote MCP \([^)]*\)\. Install one-liners:/, "remote MCP: flagship tools, with catalog.find and catalog.call for the rest. Install:").replace(/Every host, verified config blocks \([^)]*\): /, "Every host, verified config blocks: ").replace(/ Shortlinks: agent402\.sh\/claude(?:, \/\w+)*\./, "").replace(`OpenCode: ${baseUrl}/start#opencode`, "OpenCode: /start#opencode").replace(": prompts to copy, each with the tool it runs and its price", ": prompts to copy, each with its tool and price").replace(/(\(https:\/\/www\.npmjs\.com\/package\/agent402-mcp\)[^\n]*\)\.) Claude Code: `[^`\n]*`/, "$1");
   const platformLinks = new Set(listedPlatformIntegrations().map((p) => `- [${p.name}](${baseUrl}/integrations/${p.slug})`));
   const shortPlatforms = (text) => text.split("\n").map((l) => { const head = l.slice(0, l.indexOf("): ") + 1); return platformLinks.has(head) ? head : l; }).join("\n");
   // The optional reading list lives in /llms-full.txt; the short index stays under 15 KB.
@@ -869,18 +869,18 @@ export function llmsTxt(baseUrl, catalog) {
     [`- [/api/decide](`, (line) => {
       const depth = (line.match(/ Depth quick \$[\d.]+ \/ plan \$[\d.]+ \/ full \$[\d.]+\./) || [""])[0];
       const execute = (line.match(/ The fee returns as a [^.]*`POST \/api\/decide\/execute`, which runs the plan [^.]*\./) || [""])[0];
-      return `- [/api/decide](${baseUrl}/api/decide): a paid decision: a call-ready plan for a job over this catalog and outside x402 sellers${depth ? `.${depth.replace(/\.$/, "")}` : ""}${execute ? `.${execute}` : ""}`;
+      return `- [/api/decide](${baseUrl}/api/decide): a paid decision: a call-ready plan for a job over this catalog and outside x402 sellers${depth ? `.${depth.replace(/\.$/, "")}` : ""}${execute ? `.${execute.replace("(it buys from outside sellers with our wallet, so a prepaid", "(a prepaid")}` : ""}`;
     }],
     // The tier prices stay here (each tier's route and price, from the catalog).
     [`- [/api/route/execute](`, (line) => {
       const tiers = (line.match(/ Proportional tiers: .* naming the tier that fits/) || [""])[0];
-      return `- [/api/route/execute](${baseUrl}/api/route/execute): the SOR that also PAYS: buys the best tool's answer from a proven x402 seller and resells it with a receipt${tiers ? `.${tiers}` : ""}`;
+      return `- [/api/route/execute](${baseUrl}/api/route/execute): the SOR that also PAYS: buys the best tool's answer from a proven x402 seller and resells it with a receipt${tiers ? `.${tiers.replace(" - an over-cap task gets a self-correcting 409 naming the tier that fits", "; a 409 names the tier that fits a larger task")}` : ""}`;
     }],
     [`- [/api/scorecard](`, `- [/api/scorecard](${baseUrl}/api/scorecard): monthly buyer scorecard`],
     [`- [/mcp/server-card](`, `- [/mcp/server-card](${baseUrl}/mcp/server-card): MCP server card`],
     [`- [/api/refunds](`, `- [/api/refunds](${baseUrl}/api/refunds?tx=): free refund status of one transaction's payments`],
     // The counting method, the filters and the SDK and MCP readers are in /llms-full.txt.
-    [`- [/api/leaderboard](`, `- [/api/leaderboard](${baseUrl}/api/leaderboard): x402 sellers ranked by Base USDC settled (\`eth_getLogs\`; \`?top=N\`, \`?sort=usd|calls\`); SDK \`topSellers()\`, MCP \`sellers.list\` (listed on hosted /mcp only with \`AGENT402_SHOW_ROUTER=1\`)`],
+    [`- [/api/leaderboard](`, `- [/api/leaderboard](${baseUrl}/api/leaderboard): x402 sellers ranked by Base USDC settled; SDK \`topSellers()\`, MCP \`sellers.list\` (listed on hosted /mcp only with \`AGENT402_SHOW_ROUTER=1\`)`],
   ];
   const surfaceBrief = (line) => {
     const hit = brief.find(([prefix]) => line.startsWith(prefix));
@@ -901,6 +901,8 @@ export function llmsTxt(baseUrl, catalog) {
       .replace(` ${gatewayProductSentence({ receipts: receiptsServed() })}`, "")
       .replace(" (the input estimated from its tokens with headroom, plus your `max_tokens`, at the model's list price plus a fee)", "")
       .replace(", which takes a few seconds on most calls and longer for long answers", "")
+      .replace(", no key and no account,", ",")
+      .replace("Flat tiers stay as the predictable-price option: one price", "Flat tiers: one price")
       .trimEnd();
     if (name === "Settlement chains") return shortChains(full.slice(start, end).join("\n").trimEnd());
     if (name === "Framework adapters (zero-dependency npm)") return shortAdapters(full.slice(start, end).join("\n").trimEnd());
@@ -925,16 +927,17 @@ ${summary}
 
 Base URL: ${baseUrl}
 
-The full text, every skill pack and tool by category: ${baseUrl}/llms-full.txt. Glossary: ${baseUrl}/glossary. The category explained: ${baseUrl}/agentic-finance. x402 and MPP explained, for people: ${GUIDE_SITE}.
+The full text, every pack and tool by category: ${baseUrl}/llms-full.txt. Glossary: ${baseUrl}/glossary. Agentic finance: ${baseUrl}/agentic-finance. x402 and MPP explained, for people: ${GUIDE_SITE}.
 
 ${[
     // The Tempo currencies are named in the MPP methods line just below.
     frontDoorMarkdown(catalog, baseUrl).replace(" (Tempo settles in its own stablecoins)", ""),
-    mppMethodsProse(),
-    mppMethodsSummary().enabled ? mppOfferGateSentence() : "",
+    // The relay's name and the withheld challenge's header are in /llms-full.txt.
+    mppMethodsProse().replace(" natively via Tempo's own relay;", " natively;"),
+    mppMethodsSummary().enabled ? mppOfferGateSentence().replace(", with no `WWW-Authenticate: Payment` challenge,", ",") : "",
     visaCliMppSentence(),
     // Each price beside its route says where it comes from.
-    mppFlagshipLlmsBlock(catalog, { compact: true }).replace(" Prices are the catalog's; what each answers is in /llms-full.txt, and the list", " The list"),
+    mppFlagshipLlmsBlock(catalog, { compact: true }).replace(" Prices are the catalog's; what each answers is in /llms-full.txt, and the list", " The list").replace(": a good first call for a new MPP client.", ": a first call for a new MPP client."),
     gatewayNanopaymentsLine(),
     paymentChannelsLine(),
     upstreamKeyBrief(catalog),
