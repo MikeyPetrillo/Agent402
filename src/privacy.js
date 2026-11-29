@@ -481,7 +481,7 @@ ${walletSignInOn ? `  <li id="wallet-sign-in"><b>Wallet sign-in.</b> You can sig
   or document being deleted or expiring, the entries that name it lose the key name and values (the wallet,
   action and time stay, so the log still verifies), and a namespace with no keys, documents or grants left
   loses its whole log.</li>
-  <li><b>Free email alerts.</b> If you enter an email on a free report page to be told when a company, fund, domain or product changes, we store that address, the subject you chose and the dates we checked and emailed, and we send you a confirmation link first: nothing is watched and nothing else is sent until you click it. Alert emails go out at most once a day, only when something changed, through the same transactional provider, and every one carries a one-click unsubscribe link that ends the alert and stops all email. We do not use the address for anything else and do not share it.</li>
+  <li><b>Free email alerts.</b> If you enter an email on a free report page to be told when a company, fund, domain or product changes, we store that address, the subject you chose and the dates we checked and emailed, and we send you a confirmation link first: nothing is watched and nothing else is sent until you click it. Alert emails go out at most once a day, only when something changed, through the same transactional provider, and every one carries an unsubscribe link to a page whose button ends the alert and stops all email (opening the link alone changes nothing), and the one-click unsubscribe a mail app offers does the same. We do not use the address for anything else and do not share it.</li>
 </ul>
 
 <h2 id="third-parties">Third parties</h2>

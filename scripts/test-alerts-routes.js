@@ -55,9 +55,18 @@ try {
   ok(rec.status === "active", "the record is active after the click");
   const again = await fetch(`${B}/alerts/confirm?id=${id}&k=${confirmK}`);
   ok(again.status === 200, "confirming twice is a 200, not an error");
-  const unsub = await fetch(`${B}/alerts/unsubscribe?id=${id}&k=${unsubK}`);
+  // A GET on the signed link (a mail scanner opening it) unsubscribes nothing:
+  // it shows a button that POSTs.
+  const look = await fetch(`${B}/alerts/unsubscribe?id=${id}&k=${unsubK}`);
+  const lookHtml = await look.text();
+  ok(look.status === 200 && /<form method="post" action="\/alerts\/unsubscribe\?id=[^"]+&amp;page=1">/.test(lookHtml) && /<button[^>]*type="submit"/.test(lookHtml), `the signed unsubscribe link shows a confirm button that POSTs (got ${look.status})`);
+  await sleep(150);
+  ok(JSON.parse(readFileSync(STORE, "utf8")).alerts[id].status === "active", "...and the GET unsubscribed nothing");
+  const forgedLook = await fetch(`${B}/alerts/unsubscribe?id=${id}&k=forged`);
+  ok(forgedLook.status === 400 && /did not work/.test(await forgedLook.text()), "a forged unsubscribe link is the 400 page");
+  const unsub = await fetch(`${B}/alerts/unsubscribe?id=${id}&k=${unsubK}&page=1`, { method: "POST" });
   const unsubHtml = await unsub.text();
-  ok(unsub.status === 200 && /Unsubscribed/.test(unsubHtml) && /TSTX/.test(unsubHtml), `the signed unsubscribe link renders the unsubscribed page (got ${unsub.status})`);
+  ok(unsub.status === 200 && /Unsubscribed/.test(unsubHtml) && /TSTX/.test(unsubHtml), `the button's POST renders the unsubscribed page (got ${unsub.status})`);
   const rec2 = JSON.parse(readFileSync(STORE, "utf8")).alerts[id];
   ok(rec2.status === "unsubscribed" && rec2.email === null, "the record is unsubscribed and the address is dropped");
   const post = await fetch(`${B}/alerts/unsubscribe?id=${id}&k=${unsubK}`, { method: "POST" });

@@ -402,7 +402,9 @@ ${inner}
   }
   function stop() { if (timer) clearInterval(timer); timer = null; }
 
-  return { confirmAsync, unsubscribeAsync, signup, confirm, unsubscribe, tick, stats, start, stop, enabled, sign, ready: () => ready, flush: async () => { while (pending.size) await Promise.allSettled([...pending]); await doc.flush(); }, refresh, _store: () => store };
+  /** An unsubscribe link's signature verifies (nothing is read or written). */
+  const unsubscribeLinkOk = (id, k) => typeof id === "string" && ID_RE.test(id) && verify(id, "unsubscribe", k);
+  return { confirmAsync, unsubscribeAsync, unsubscribeLinkOk, signup, confirm, unsubscribe, tick, stats, start, stop, enabled, sign, ready: () => ready, flush: async () => { while (pending.size) await Promise.allSettled([...pending]); await doc.flush(); }, refresh, _store: () => store };
 }
 
 /** The signup form for a page. CSP: behavior lives in /js/alert-signup.js. */

@@ -3891,15 +3891,26 @@ app.get("/alerts/confirm", async (req, res) => {
   if (!r.ok) return res.status(400).send(alertPage("That link did not work", `<p>The confirmation link is invalid or the alert was unsubscribed. <a href="/reports">Back to reports</a>.</p>`));
   res.send(alertPage("Alert confirmed", `<p>You will get an email when there are new ${escHtml(ALERT_KIND_LABEL(r.kind, r.target))}. One a day at most, only when something changes.</p><p><a href="/monitors?product=${encodeURIComponent(r.product)}&target=${encodeURIComponent(r.target)}">Want the full report re-run and emailed automatically?</a></p><p><a href="/reports">Back to reports</a></p>`));
 });
-app.get("/alerts/unsubscribe", async (req, res) => {
-  const r = await _freeAlerts.unsubscribeAsync(String(req.query.id || ""), String(req.query.k || ""));
+// The unsubscribe link changes nothing on GET (stopConfirmPage): its button
+// POSTs with page=1, which unsubscribes and shows a page.
+const alertUnsubBad = (res) => res.status(400).send(alertPage("That link did not work", `<p>The unsubscribe link is invalid. <a href="/company#contact">Contact us</a> and we will remove you by hand.</p>`));
+app.get("/alerts/unsubscribe", (req, res) => {
+  const id = String(req.query.id || ""), k = String(req.query.k || "");
   res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow").type("html");
-  if (r.reason === "unavailable") return emailLinkUnavailable(res, true);
-  if (!r.ok) return res.status(400).send(alertPage("That link did not work", `<p>The unsubscribe link is invalid. <a href="/company#contact">Contact us</a> and we will remove you by hand.</p>`));
-  res.send(alertPage("Unsubscribed", `<p>No more emails about ${escHtml(r.target)}. <a href="/reports">Back to reports</a></p>`));
+  if (!_freeAlerts.unsubscribeLinkOk(id, k)) return alertUnsubBad(res);
+  res.send(stopConfirmPage(`/alerts/unsubscribe?id=${encodeURIComponent(id)}&k=${encodeURIComponent(k)}&page=1`, "Press the button to stop the emails for this alert."));
 });
-// One-click unsubscribe (RFC 8058): mail clients POST the List-Unsubscribe URL.
-app.post("/alerts/unsubscribe", async (req, res) => { const r = await _freeAlerts.unsubscribeAsync(String(req.query.id || ""), String(req.query.k || "")); if (r.reason === "unavailable") return emailLinkUnavailable(res, false); res.status(r.ok ? 200 : 400).json({ ok: r.ok }); });
+// One-click unsubscribe (RFC 8058): mail clients POST the List-Unsubscribe URL
+// and get JSON; the confirm page's button POSTs with page=1 and gets a page.
+app.post("/alerts/unsubscribe", async (req, res) => {
+  const page = req.query.page === "1";
+  res.set("Cache-Control", "no-store");
+  if (page) res.set("X-Robots-Tag", "noindex, nofollow").type("html");
+  const r = await _freeAlerts.unsubscribeAsync(String(req.query.id || ""), String(req.query.k || ""));
+  if (r.reason === "unavailable") return emailLinkUnavailable(res, page);
+  if (page) return r.ok ? res.send(alertPage("Unsubscribed", `<p>No more emails about ${escHtml(r.target)}. <a href="/reports">Back to reports</a></p>`)) : alertUnsubBad(res);
+  res.status(r.ok ? 200 : 400).json({ ok: r.ok });
+});
 // ---- the retired weekly spend digest ----
 // The digest has ended: nothing sends, nothing new is stored, and the page
 // redirects to the docs. A confirm or unsubscribe link in an old email still
