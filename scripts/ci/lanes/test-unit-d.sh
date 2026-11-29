@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (243 scripts, one process each)
+# @step 1: Offline suites (244 scripts, one process each)
 # Client route discovery and output validation (clean-room behavior test, offline)
 t node scripts/test-cleanroom-client-contract.js
 # Paid scan budget (a public route must not spend without limit)
@@ -245,6 +245,8 @@ t node scripts/test-payer-header-order.js
 t node scripts/test-refund-monitor.js
 # Model-drift redaction (no dollar figure, bare decimal or exponent reaches the log or issue; stale-high grader on stub rows; offline)
 t node scripts/test-model-drift-redaction.js
+# Model-drift hold (a stale-high-only run pages only after another; every other failure pages at once; offline)
+t node scripts/test-model-drift-hold.js
 # Bazaar register verdict (harvester lag is not a failure; a failed or unpaid route is — offline)
 t node scripts/test-bazaar-verdict.js
 # Bazaar feed read (two full passes must agree, a third on disagreement; only routes absent from every pass are bought; short pages never end a walk, offline)
