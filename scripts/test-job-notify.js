@@ -434,7 +434,8 @@ function recorder(status = 200) {
     const { bootServer } = await import("./lib/boot-server.js");
     const sdir = mkdtempSync(join(tmpdir(), "job-notify-stops-srv-"));
     const SK = "route-test-signing-key";
-    const srv = await bootServer({ env: { FREE_MODE: "true", PRICE_WEBHOOK_SIGNING_KEY: SK, JOB_NOTIFY_STOPS_DIR: sdir } });
+    const srv = await bootServer({ env: { FREE_MODE: "true", PRICE_WEBHOOK_SIGNING_KEY: SK, JOB_NOTIFY_STOPS_DIR: sdir, TRUST_PROXY_HOPS: "1" } });
+    // One trusted hop: each request's X-Forwarded-For is its client address, as behind the edge.
     try {
       const at = (q, method = "GET", ip = "198.51.100.90") => fetch(`${srv.url}${STOP_PATH}?${q}`, { method, headers: { "X-Forwarded-For": ip } });
       const forged = await at(`t=${"c".repeat(64)}&s=${"d".repeat(64)}`);
@@ -453,6 +454,13 @@ function recorder(status = 200) {
       const lim = createLimiter("notify-stop-test", { perMin: 6, perHour: 40 });
       const v6 = Array.from({ length: 7 }, (_, i) => lim.check(`2001:db8:7:7::${i + 1}`).limited);
       ok(v6.slice(0, 6).every((x) => !x) && v6[6] === true, "seven addresses in one IPv6 /64 are one client: the seventh is limited");
+      // On the real route: one /64 in many spellings, sent in parallel, gets
+      // six answers a minute between GET and POST; another /64 is still served.
+      const in64 = Array.from({ length: 14 }, (_, i) => [`2001:db8:4:4::${(i + 1).toString(16)}`, `2001:DB8:4:4:0:0:0:${(i + 1).toString(16)}`, `2001:db8:4:4:${(i * 911 + 1).toString(16)}::9`][i % 3]);
+      const burst = await Promise.all(in64.map((ip, i) => at(`t=${"e".repeat(64)}&s=${"f".repeat(64)}`, i % 2 ? "POST" : "GET", ip).then((r) => r.status)));
+      const answered = burst.filter((c) => c !== 429).length;
+      const other = (await at(`t=${"e".repeat(64)}&s=${"f".repeat(64)}`, "GET", "2001:db8:4:5::1")).status;
+      ok(answered === 6 && burst.every((c) => c === 400 || c === 429) && other === 400, `one /64 rotated and sent in parallel gets six stop answers, the rest 429; another /64 is served (${answered} answered, control ${other})`);
     } finally { await srv.stop(); rmSync(sdir, { recursive: true, force: true }); }
   }
 
