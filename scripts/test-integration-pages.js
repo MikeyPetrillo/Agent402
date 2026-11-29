@@ -20,6 +20,9 @@ let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 const strip = (h) => decodeEntities(stripTags(stripInlineTags(h))).replace(/\s+/g, " ");
 const BUILTIN = /^(node:|fs$|path$|crypto$)/;
+// An install token may pin a version ("pkg@1.2.3", "@scope/pkg@1.2.3"); the
+// import names the bare package, so the version is dropped before comparing.
+const bareName = (t) => t.replace(/^(@?[^@\s]+)@[^@\s]+$/, "$1");
 const pkgRoot = (s) => (s.startsWith("@") ? s.split("/").slice(0, 2).join("/") : s.split("/")[0]);
 
 ok(creditsSalesEnabled() === false, "credit sales are off for this run (CREDITS_SALES unset)");
@@ -36,7 +39,7 @@ for (const i of INTEGRATIONS) {
       if (!block) continue;
       const imports = [...block.matchAll(/from "([^"]+)"/g)].map((m) => pkgRoot(m[1])).filter((p) => !BUILTIN.test(p));
       const notes = [...block.matchAll(/npm install ([^\n]+)/g)].flatMap((m) => m[1].split(/\s+/));
-      const have = new Set([...i.install.split(/\s+/), ...notes]);
+      const have = new Set([...i.install.split(/\s+/), ...notes].map(bareName));
       const missing = [...new Set(imports)].filter((p) => !have.has(p));
       ok(missing.length === 0, `${i.slug} ${label}: every imported package is installed${missing.length ? ` (missing: ${missing.join(", ")})` : ""}`);
     }
@@ -63,7 +66,7 @@ const hub = strip(ledgerIntegrationsPage("https://agent402.tools"));
 ok(!/prepaid credits key/.test(hub) && hub.includes("a credits key bought earlier"), "hub lede: credits named as a key bought earlier while sales are off");
 ok(!/zero-dep/.test(hub), "hub: no zero-dependency claim (most packages have dependencies)");
 ok(!/\w\.\.(?!\.)/.test(hub), "hub: no doubled periods");
-ok(/The per-slug adapters \(OpenAI, Anthropic, LlamaIndex and Strands\) share this shape\./.test(hub) && /AgentKit, elizaOS, MCP, agent402-client, Tollbooth and OpenClaw have their own shapes/.test(hub),
+ok(/The per-slug adapters \(OpenAI, Anthropic, LlamaIndex and Strands\) share this shape\./.test(hub) && /AgentKit, elizaOS, GAME, GAME \(Python\), MCP, agent402-client, Tollbooth and OpenClaw have their own shapes/.test(hub),
   "hub: the shape note names the packages that have each shape");
 
 console.log(`\n${pass} passed, ${fail} failed`);
