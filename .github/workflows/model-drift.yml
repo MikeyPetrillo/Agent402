@@ -16,6 +16,15 @@
 # dearer endpoint. A failure opens (or updates) ONE issue and the next clean run
 # closes it.
 #
+# Stale high waits one run: the guard exits 3 when rule 4b's stale-high finding
+# is its ONLY failure (scripts/lib/model-drift-result.js). Each run keeps its
+# result word in the Actions cache (scripts/model-drift-page.js); exit 3 pages
+# only when the previous run's word is also stale-high-only. A first exit 3
+# writes a warning and leaves an open issue as it is (no comment, no close). A
+# previous result that is missing, unreadable or older than two intervals
+# pages (fail closed). Every other failure, a row under the live price
+# included, pages on the first run.
+#
 # Logs and issues are public. The script names models only under CI, and every
 # line it prints passes through REDACT_RATES before it reaches the log or the
 # issue, so an amount next to "$", a per-unit price or a "row"/"table" value is
@@ -95,10 +104,36 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/adopt-issue-titles.js
 
+      # The previous run's result word, kept in the Actions cache between runs
+      # (the decision step reads it and writes this run's word for the next).
+      - name: Restore the previous run's result
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .model-drift-result.json
+          key: model-drift-result-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: model-drift-result-
+      - name: Paging decision (close, warn or page)
+        id: decide
+        if: always()
+        env:
+          RESULT: ${{ steps.guard.outputs.exit }}
+          MODEL_DRIFT_STATE: .model-drift-result.json
+        run: node scripts/model-drift-page.js
+      - name: Save this run's result
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .model-drift-result.json
+          key: model-drift-result-${{ github.run_id }}-${{ github.run_attempt }}
+
       - name: Page (open / update / close the issue)
         if: always()
         env:
           RESULT: ${{ steps.guard.outputs.exit }}
+          DECISION: ${{ steps.decide.outputs.decision }}
         run: |
           TITLE="Scheduled check needs review: model-catalog"
           LEGACY="Gateway model/price guard FAILING"
@@ -110,7 +145,14 @@ jobs:
           if [ -n "$OLD" ]; then
             gh issue close "$OLD" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           fi
-          if [ "$RESULT" != "0" ]; then
+          # No decision (the step above did not run): a clean guard closes, anything else pages;
+          # only a clean guard ever closes.
+          if [ -z "$DECISION" ]; then
+            if [ "$RESULT" = "0" ]; then DECISION=close; else DECISION=page; fi
+          fi
+          if [ "$DECISION" = "warn" ]; then
+            echo "::warning::model-catalog: stale high on this run only; it pages if the next run reads the same"
+          elif [ "$DECISION" != "close" ] || [ "$RESULT" != "0" ]; then
             if [ -n "$OPEN" ]; then
               gh issue comment "$OPEN" --repo "$GITHUB_REPOSITORY" --body "Still needs review at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             else
