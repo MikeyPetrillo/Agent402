@@ -113,7 +113,7 @@ ok(apps.map((a) => a.name).join() === "On your phone,Claude desktop,Cursor,Claud
       ok(gotos.length === 1 && gotos[0] === "/start#phone" && steps >= 5 && guarded >= steps && !/addStyleTag|addInitScript|\.evaluate\([^)]*style/.test(builder), `the walkthrough records only /start's phone card and checks every step's frame for figures (${guarded} checks, ${steps} steps), never restyling the page`);
       const figure = /\$\s?\d|\b\d[\d,]*\+?\s+(?:tools?|routes?|packs?|sellers?)\b|\bfloor\b/i;
       ok(!figure.test(vtt) && !/tools page|Works on phone/i.test(vtt) && START_VIDEO.label === "Video of the phone steps on the Start here page", "the captions and the label name no count, price or floor figure and no other page");
-      ok(/^WEBVTT\n/.test(vtt) && (vtt.match(/-->/g) || []).length >= 5 && !/\u2014/.test(vtt) && vtt.includes("Copy address") && vtt.includes(START_FIRST_ANSWER_PREFIX), "the captions describe each step (Copy address, the answer's prefix) with no em dash");
+      ok(/^WEBVTT\n/.test(vtt) && vtt.split("\n").filter((l) => l.includes(" --> ")).length >= 5 && !/\u2014/.test(vtt) && vtt.includes("Copy address") && vtt.includes(START_FIRST_ANSWER_PREFIX), "the captions describe each step (Copy address, the answer's prefix) with no em dash");
     }
     ok(/<figure class="st-qr" data-st-qr><svg [^>]*role="img"/.test(offHtml) && !/<img[^>]+qr/i.test(offHtml), "the QR code is inline SVG drawn on the server, no image request");
   }

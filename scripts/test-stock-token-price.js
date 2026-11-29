@@ -242,7 +242,7 @@ for (const t of STOCK_TOKENS) {
   ok(def.slug === "stock-token-price" && def.route === "GET /api/stock-token-price", "slug and route");
   ok(WALLET_ONLY_SLUGS.has(def.slug) && !FREE_TIER_SLUGS.has(def.slug), "wallet-only, not on the free tier");
   ok(!/robinhood/i.test(def.slug) && !/robinhood/i.test(def.name), "the chain's name is not in the slug or tool name");
-  ok(Array.isArray(def.upstreamHosts) && def.upstreamHosts.includes("robinhood-rpc.publicnode.com"), "declares the host it reads through the shared RPC helper");
+  ok(Array.isArray(def.upstreamHosts) && def.upstreamHosts.some((h) => h === "robinhood-rpc.publicnode.com"), "declares the host it reads through the shared RPC helper");
   const ex = def.discovery.output.example;
   ok(ex.label === stockTokenLabel("NVDA") && ex.isExchangePrice === false && ex.holderRestriction === HOLDER_RESTRICTION, "published example carries the label and flags");
   ok(def.discovery.inputSchema.properties.symbol.enum.includes(def.discovery.input.symbol), "published example symbol is listed");

@@ -15,6 +15,7 @@ import { join } from "node:path";
 import express from "express";
 import { bootServer } from "./lib/boot-server.js";
 import { ownStoreEnv } from "./lib/own-stores.js";
+import { stripElements } from "./lib/html-text.js";
 
 const DIR = mkdtempSync(join(tmpdir(), "credits-spend-"));
 process.on("exit", () => rmSync(DIR, { recursive: true, force: true }));
@@ -180,7 +181,8 @@ ok(rb2.json.rows.length === SPEND_ROWS && rb2.json.more === true && SPEND_ROWS <
 const OFFER = /\/credits\/account|top[- ]?up|add to (?:it|the balance)|buy|on sale|purchase/i;
 const pServed = await get(SPEND_PATH);
 ok(pServed.status === 200 && /no-store/.test(pServed.headers.get("cache-control") || "") && /noindex/.test(pServed.headers.get("x-robots-tag") || ""), "the page: 200, no-store, noindex");
-const pageText = (html) => html.replace(/<style[\s\S]*?<\/style>/g, "").replace(/<script[\s\S]*?<\/script>/g, "").replace(/<nav[\s\S]*?<\/nav>/g, "").replace(/<footer[\s\S]*?<\/footer>/g, "").replace(/<head>[\s\S]*?<\/head>/, "");
+// The page body a reader meets (scripts/lib/html-text.js: case-blind, stripped until stable).
+const pageText = (html) => stripElements(html, ["style", "script", "nav", "footer", "head"], "");
 const pOff = { text: creditsSpendPage("https://agent402.tools", { salesOn: false }) };
 ok(!OFFER.test(pageText(pOff.text)), "the page rendered with sales off offers no credits and links no balance page");
 ok(OFFER.test(pageText(creditsSpendPage("https://agent402.tools", { salesOn: true }))), "sales on: the page links the balance page");
