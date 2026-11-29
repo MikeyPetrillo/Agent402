@@ -621,5 +621,147 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
   ok(performance.now() - t0 < 50, `a ${s.length}-character hostile query is read in bounded time`);
 }
 
+// ---- tasks whose data or delivery this host does not sell ----
+// A YouTube transcript, Reddit, Google Maps, an SMS, a phone call, physical
+// mail, a person's work email and a person's profile: each a family, so a
+// near-named tool of ours (the video search, the speech tools, the email
+// validators) is never the pick, and the hand-off goes to an outside seller
+// named for the job. The catalog here holds those near names.
+{
+  const { SEARCH_TOOLS } = await import("../src/tools/search.js");
+  const { TTS_TOOLS } = await import("../src/tools/tts-kit.js");
+  const { DUB_TOOLS } = await import("../src/tools/dub-kit.js");
+  const { STT_TOOLS } = await import("../src/tools/stt-kit.js");
+  const { EMAIL_GUARD_TOOLS } = await import("../src/tools/email-guard-kit.js");
+  const { NETWORK_TOOLS } = await import("../src/tools/network-kit.js");
+  const { FEEDBACK_TOOLS } = await import("../src/tools/feedback-kit.js");
+  const { PARSE_TOOLS } = await import("../src/tools/parse-kit.js");
+  const { B2B_ENRICH_TOOLS } = await import("../src/tools/b2b-enrich-kit.js");
+  const NEAR = [...TOOLS, ...SEARCH_TOOLS, ...TTS_TOOLS, ...DUB_TOOLS, ...STT_TOOLS, ...EMAIL_GUARD_TOOLS, ...NETWORK_TOOLS, ...FEEDBACK_TOOLS, ...PARSE_TOOLS];
+  const near = {};
+  for (const t of NEAR) near[t.route] = t;
+  const NCTX = { ...CTX, catalog: near, toolCount: Object.keys(near).length };
+  const nroute = (q, extra = {}) => routeQuery({ query: q, top: 10, include: "all", ...NCTX, ...extra });
+  const byId = (id) => CAPABILITY_GAPS.find((g) => g.id === id);
+  // [family, personal data about individuals (src/route-category.js: such a seller is never
+  //  surfaced or bought), positives, negatives (served here or another job), a seller named for it]
+  const FAMILIES = [
+    ["youtube-transcript", false,
+      ["youtube video transcript", "get transcript of a youtube video", "youtube captions for a video", "download subtitles from youtube", "transcribe a youtube video", "yt transcript"],
+      ["youtube video search", "transcribe audio", "transcribe this mp3", "convert srt subtitles", "search videos about cooking", "video transcript summary"],
+      { slug: "youtube-transcript", name: "YouTube transcript" }],
+    ["reddit", false,
+      ["reddit posts search", "search subreddit comments", "top posts in a subreddit", "reddit comments for a thread", "what redditors say about a product"],
+      ["web search", "search news about a product", "hacker news top stories", "summarize a forum thread"],
+      { slug: "reddit-search", name: "Subreddit posts" }],
+    ["google-maps", false,
+      ["google maps places", "google maps reviews for a restaurant", "google places search", "google business profile reviews", "google reviews of a dentist"],
+      ["google search", "place lookup for paris", "geocode a city", "restaurant review sentiment", "map a list of values"],
+      { slug: "google-maps-places", name: "Google Maps places" }],
+    ["sms", false,
+      ["send an sms", "send a text message to a phone number", "send sms otp", "bulk sms", "sms api", "send a text to a phone number", "send text messages to customers"],
+      ["sms character count", "sentiment of a text message", "text summary", "send text to the summarizer", "text to speech", "parse sms export"],
+      { slug: "send-sms", name: "Send SMS" }],
+    ["voice-call", false,
+      ["make a voice call", "place a phone call", "make an outbound phone call", "call a phone number", "robocall a list", "ai phone calls"],
+      ["transcribe a voice call recording", "summarize a phone call transcript", "eth call", "make a call to the api", "call a function", "voice cloning", "text to speech"],
+      { slug: "voice-call", name: "Outbound phone call" }],
+    ["physical-mail", false,
+      ["send a physical letter", "mail a postcard", "send physical mail", "print and mail a letter", "send certified mail", "send postcards to customers"],
+      ["send a letter of credit", "cover letter writing", "letter frequency", "design a postcard", "send email", "email newsletter", "validate a mailing address"],
+      { slug: "send-postcard", name: "Send postcards" }],
+    ["email-finder", true,
+      ["find work email of a person", "email finder", "find the email of a person at a company", "work email lookup", "find email address for a domain", "business email finder"],
+      ["validate email", "verify an email address", "email deliverability check", "find emails in this text", "extract emails from html", "check spf for a domain"],
+      { slug: "email-finder", name: "Email finder" }],
+    ["person-enrichment", true,
+      ["enrich a person by email", "person enrichment", "enrich contacts", "lead enrichment", "enrich a linkedin profile", "people enrichment api"],
+      ["company enrichment by domain", "enrich a domain", "entity enrichment", "enrich a github repo", "enrich this json", "uranium enrichment levels"],
+      { slug: "person-enrich", name: "Person enrichment" }],
+  ];
+  let i = 0;
+  for (const [id, personal, pos, neg, named] of FAMILIES) {
+    const gap = byId(id);
+    ok(!!gap, `the ${id} family is on the list`);
+    if (!gap) continue;
+    for (const q of pos) ok(capabilityGap(q)?.id === id, `"${q}" asks for ${gap.label} (got ${capabilityGap(q)?.id ?? "none"})`);
+    for (const q of neg) {
+      const g = capabilityGap(q);
+      ok(g === null, `"${q}" is in no gap family (got ${g?.id ?? "none"})`);
+      const r = nroute(q);
+      ok(!("capabilityGap" in r), `/api/route: "${q}" carries no gap field`);
+    }
+    // No tool of ours is named for it, the near names included.
+    const ours = NEAR.filter((t) => gapNamedBy(gap, t.slug, t.name)).map((t) => t.slug);
+    ok(ours.length === 0, `no tool of ours is named for ${gap.label} (${ours.join(", ") || "none"})`);
+    ok(gapNamedBy(gap, named.slug, "x") && gapNamedBy(gap, "x", named.name), `a row named ${named.slug} / "${named.name}" is named for ${gap.label}`);
+    // With our own catalog alone, each positive is a miss on /api/route and /api/find.
+    for (const q of pos) {
+      const r = nroute(q);
+      ok(r.results.length === 0 || (r.weakMatches === true && r.capabilityGap === id && r.capabilityGapCovered === false && pickOf(r) === null && r.results.every((x) => x.weak === true)),
+        `/api/route: "${q}" is a miss on our own catalog (top ${r.results[0]?.slug}, gap ${r.capabilityGap}, covered ${r.capabilityGapCovered})`);
+      const f = findTools(near, q, { k: 3 });
+      ok(f.results.length === 0 || (f.capabilityGap === id && f.capabilityGapCovered === false && f.rarestTermCovered === false), `/api/find: "${q}" is a miss (top ${f.results[0]?.slug}, gap ${f.capabilityGap}, rarest covered ${f.rarestTermCovered})`);
+    }
+    // A seller that only DESCRIBES the job takes nothing; one NAMED for it is the pick.
+    const stuffed = `https://stuffed${i}.example`, seller1 = `https://named${i}.example`;
+    i++;
+    cache.set(stuffed, seller(stuffed, { route: "/api/tool", slug: "tool", name: "Tool", description: pos.join(" ") }));
+    for (const q of pos) {
+      const r = nroute(q);
+      ok(pickOf(r) === null && !r.results.some((x) => x.seller === stuffed && x.weak !== true), `"${q}": a description-only listing does not take the pick`);
+    }
+    cache.set(seller1, seller(seller1, { route: `/api/${named.slug}`, slug: named.slug, name: named.name, description: "Does it." }));
+    // A word the query writes inside a longer one ("redditors") adds no lookup
+    // term (routeQuery's rule), so only queries that write the row's word are read here.
+    for (const q of pos.filter((x) => !/redditors/.test(x))) {
+      const r = nroute(q);
+      if (personal) {
+        ok(pickOf(r) === null && !r.results.some((x) => x.seller === seller1) && r.categoryExcluded >= 1, `"${q}": a seller of personal data named for ${gap.label} is never surfaced or picked (excluded ${r.categoryExcluded}, top ${r.results[0]?.slug})`);
+        continue;
+      }
+      ok(pickOf(r) === named.slug && r.results[0].seller === seller1 && r.capabilityGapCovered === true, `"${q}" picks the seller named for ${gap.label} (got ${r.results[0]?.seller} ${r.results[0]?.slug}, covered ${r.capabilityGapCovered})`);
+    }
+    // route-and-execute's external leg judges only the named row.
+    {
+      const { gapNamedCandidates } = await import("../src/tools/route-execute.js");
+      const cands = [{ slug: "tool", name: "Tool", seller: stuffed }, { slug: named.slug, name: named.name, seller: seller1 }];
+      const g = gapNamedCandidates(pos[0], cands);
+      ok(g.gap?.id === id && g.items.length === 1 && g.items[0].seller === seller1 && g.dropped === 1, `route-execute: "${pos[0]}" keeps only the named seller (${g.items.map((x) => x.slug).join(",")})`);
+      const n = gapNamedCandidates(neg[0], cands);
+      ok(n.gap === null && n.items === cands, `route-execute: "${neg[0]}" keeps every candidate as given`);
+    }
+    cache.delete(stuffed); cache.delete(seller1);
+  }
+  // route-and-execute's own-catalog path: the uncharged 404 names the job and the outside route.
+  {
+    const ran = [];
+    const cat = {};
+    for (const t of NEAR) cat[t.route] = { ...t, handler: async () => { ran.push(t.slug); return { ok: true }; } };
+    for (const external of [true, false]) {
+      const tool = buildRouteExecuteTool({ getCatalog: () => cat, tier: { slug: "route-execute", execPriceUsd: 0.01, underlyingMaxUsd: 0.01 }, ...(external ? { externalEnabled: () => true, resolveExternal: async () => null } : {}) });
+      for (const q of ["youtube video transcript", "make a voice call", "find work email of a person", "send an sms"]) {
+        ran.length = 0;
+        let threw = null;
+        try { await tool.handler({ task: q, params: {} }, { headers: {} }); } catch (e) { threw = e; }
+        const label = capabilityGap(q).label;
+        ok(threw?.statusCode === 404 && ran.length === 0 && threw.message.includes(`none of them offers ${label}`) && (external ? /include:"external"/.test(threw.message) : /api\/find/.test(threw.message)),
+          `route-execute: "${q}" runs none of our near names and answers the uncharged 404${external ? " naming the outside route" : ""} (${threw?.statusCode} ${String(threw?.message).slice(0, 160)})`);
+      }
+    }
+  }
+  // An email finder of ours, when its key lists it, is named for the job and clears the gap.
+  {
+    const finder = B2B_ENRICH_TOOLS.find((t) => /email-finder/.test(t.slug));
+    ok(!!finder && gapNamedBy(byId("email-finder"), finder.slug, finder.name), `a keyed email finder of ours (${finder?.slug}) is named for the job when it is listed`);
+  }
+  // Bounded on hostile text.
+  for (const s of [`${"send a ".repeat(80)}sms`, `${"youtube ".repeat(80)}transcript`, `${"make an ".repeat(70)}phone call`, `${"find the ".repeat(70)}work email of`, `${"enrich ".repeat(80)}person`, `send ${"a ".repeat(200)}letter`, `${"google ".repeat(90)}maps`]) {
+    const t0 = performance.now();
+    capabilityGap(s); for (const g of CAPABILITY_GAPS) gapNamedBy(g, s, s);
+    ok(performance.now() - t0 < 50, `a ${s.length}-character hostile query is read in bounded time`);
+  }
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
