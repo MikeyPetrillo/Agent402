@@ -1,8 +1,9 @@
 // token-facts: the facts token-safety and token-risk report about an EVM token,
 // computed here from sources whose terms allow it:
 //
-//   chain RPC (the commercial-use lanes of src/evm-rpcs.js and the PublicNode
-//   endpoints of src/rpc-terms.js; the keyed lane last):
+//   chain RPC (the commercial-use lanes of src/evm-rpcs.js, the chain's own
+//   endpoint for BNB Smart Chain and Gnosis, the PublicNode endpoints only on
+//   a server with no key, and the keyed lane last; tokenRpcLanes):
 //     eth_call       name, symbol, decimals, totalSupply, owner()/getOwner(),
 //                    pendingOwner(), balances (owner share, LP burn share)
 //     eth_getStorageAt  the EIP-1967 implementation, admin and beacon slots,
@@ -23,7 +24,7 @@ import { decodeAbiParameters, encodeFunctionData, formatUnits, hexToString, pars
 import { upstreamFetch, bodyUnderDeadline } from "../upstream-deadline.js";
 import { readBytesCapped, declaredLength, discardBody, decodeUtf8 } from "../capped-body.js";
 import { evmRpcLanesFor } from "../evm-rpcs.js";
-import { PUBLICNODE_RPCS, alchemyRpcFor } from "../rpc-terms.js";
+import { PUBLICNODE_RPCS, CHAIN_OWN_RPCS, alchemyRpcFor, answerRpcLanes } from "../rpc-terms.js";
 
 const bad = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 
@@ -42,13 +43,14 @@ export const TOKEN_CHAINS = Object.freeze({
 export const TOKEN_CHAIN_NAMES = Object.freeze(Object.keys(TOKEN_CHAINS));
 
 /** The RPC lanes for `chain`, in the order they are tried: the PublicNode
- *  endpoint, then the operator override, the public default and the keyed
- *  lane (src/evm-rpcs.js), each once. */
+ *  endpoint, then the operator override, the public default, the chain's own
+ *  endpoint and the keyed lane (src/evm-rpcs.js), each once. With
+ *  ALCHEMY_API_KEY set no PublicNode host is in it and the keyed lane closes
+ *  it on every chain Alchemy serves (src/rpc-terms.js answerRpcLanes). */
 export function tokenRpcLanes(chain, env = process.env) {
   const c = TOKEN_CHAINS[chain];
   if (!c) return [];
-  return [PUBLICNODE_RPCS[chain], ...evmRpcLanesFor(`eip155:${c.id}`, env)]
-    .map((u) => String(u || "").trim()).filter((u, i, a) => u && a.indexOf(u) === i);
+  return answerRpcLanes([PUBLICNODE_RPCS[chain], ...evmRpcLanesFor(`eip155:${c.id}`, env), CHAIN_OWN_RPCS[chain]], `eip155:${c.id}`, env);
 }
 /** The keyed lane that reads a whole Transfer history, or null. */
 export const holderLogLane = (chain, env = process.env) => (TOKEN_CHAINS[chain] ? alchemyRpcFor(`eip155:${TOKEN_CHAINS[chain].id}`, env) : null);

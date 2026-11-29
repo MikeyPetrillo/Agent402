@@ -35,6 +35,7 @@ import { withLease } from "../state-db.js";
 import { maySpend, noteSpend, adjustSpend, reserveSpend, composeReserve, spendRefusalFields } from "../external-spend-guard.js";
 import { identityPayerOf, freeModeOn, FREE_MODE_IDENTITY_NOTE } from "../payer.js";
 import { notChargedHere } from "../not-charged.js";
+import { answerRpcLanes } from "../rpc-terms.js";
 
 // Slugs whose sales are never attestable (memory reads, the usage report):
 // set by server.js from the catalog's own identity-bound predicate.
@@ -53,7 +54,13 @@ export const ATTEST_SCHEMA = "string slug,bytes32 responseSha256,string settleme
 export const EASSCAN_BASE = "https://base.easscan.org";
 
 const CHAIN_ID = 8453;
-const BASE_RPCS = [process.env.AGENT402_BASE_RPC, "https://mainnet.base.org", "https://base.publicnode.com", "https://base-rpc.publicnode.com"].filter(Boolean);
+/** The Base lanes an attestation is estimated, sent and confirmed on: an
+ *  operator's AGENT402_BASE_RPC, Base's own endpoint, then PublicNode on a
+ *  server with no key, or the keyed Base lane in its place with
+ *  ALCHEMY_API_KEY set (src/rpc-terms.js answerRpcLanes). */
+export function attestBaseRpcs(env = process.env) {
+  return answerRpcLanes([env.AGENT402_BASE_RPC, "https://mainnet.base.org", "https://base.publicnode.com", "https://base-rpc.publicnode.com"], "eip155:8453", env);
+}
 // Gas ceilings in USD. ATTEST_ETH_USD is a deliberately HIGH ETH price so the
 // bound is honest when ETH moves up between deploys (a lower real price only
 // makes the estimate more conservative). MEASURED on the first live run
@@ -151,7 +158,7 @@ async function realChain() {
       import("viem"), import("viem/accounts"), import("viem/chains"),
     ]);
     const account = privateKeyToAccount(pk.startsWith("0x") ? pk : `0x${pk}`);
-    const transport = fallback(BASE_RPCS.map((u) => http(u, { timeout: 8000 })));
+    const transport = fallback(attestBaseRpcs().map((u) => http(u, { timeout: 8000 })));
     const publicClient = createPublicClient({ chain: base, transport });
     const walletClient = createWalletClient({ account, chain: base, transport });
     let schemaChecked = false;

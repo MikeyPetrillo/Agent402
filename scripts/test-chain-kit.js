@@ -145,7 +145,9 @@ if (origKey) process.env.ALCHEMY_API_KEY = origKey;
 // ----------------------------------------------------------------------------
 // The node reads (evm-rpc, eth-call, block-number) ask the keyless public
 // nodes first and the Alchemy lane only after every one of them; with no key
-// they answer from the public nodes alone. Stubbed fetch, no egress.
+// they answer from the public nodes alone. With the key set no PublicNode host
+// is asked (src/rpc-terms.js PAID_ANSWER_RPC_BASIS): a chain whose only public
+// node is PublicNode reads the keyed lane alone. Stubbed fetch, no egress.
 // ----------------------------------------------------------------------------
 {
   const realFetch = globalThis.fetch;
@@ -159,7 +161,7 @@ if (origKey) process.env.ALCHEMY_API_KEY = origKey;
   };
   try {
     process.env.ALCHEMY_API_KEY = "test-key-not-real";
-    for (const [slug, input] of [["block-number", { network: "base" }], ["block-number", { network: "optimism" }]]) {
+    for (const [slug, input] of [["block-number", { network: "base" }], ["block-number", { network: "arbitrum" }]]) {
       hosts = []; refuse = () => false;
       const r = await h(slug)(input);
       ok(r && hosts.length === 1 && !/alchemy/.test(hosts[0]), `${slug}: a public node answers first with the key set (asked ${hosts.join(", ")})`);
@@ -167,7 +169,18 @@ if (origKey) process.env.ALCHEMY_API_KEY = origKey;
       await h(slug)(input);
       ok(hosts.length >= 2 && /alchemy/.test(hosts.at(-1)) && hosts.slice(0, -1).every((x) => !/alchemy/.test(x)), `${slug}: the keyed lane is asked last, after every public node refuses (${hosts.join(", ")})`);
     }
+    for (const network of ["ethereum", "polygon", "optimism"]) {
+      hosts = []; refuse = () => false;
+      const r = await h("block-number")({ network });
+      ok(r && hosts.length === 1 && /alchemy/.test(hosts[0]), `block-number on ${network}: the keyed lane alone with the key set (asked ${hosts.join(", ")})`);
+      hosts = []; refuse = () => true;
+      await h("block-number")({ network }).catch(() => null);
+      ok(hosts.length >= 1 && hosts.every((x) => !/publicnode/.test(x)), `block-number on ${network}: a refusing keyed lane never falls back to PublicNode (asked ${hosts.join(", ")})`);
+    }
     delete process.env.ALCHEMY_API_KEY;
+    hosts = []; refuse = () => false;
+    const r0 = await h("block-number")({ network: "optimism" });
+    ok(r0 && hosts.length === 1 && hosts[0] === "optimism-rpc.publicnode.com", `block-number on optimism: PublicNode answers with no key (asked ${hosts.join(", ")})`);
     hosts = []; refuse = () => false;
     const r = await h("eth-call")({ method: "eth_blockNumber", network: "base" });
     ok(r?.result === "0x10" && hosts.every((x) => !/alchemy/.test(x)), `eth-call: answers with no key from a public node (${hosts.join(", ")})`);
@@ -189,8 +202,9 @@ if (origKey) process.env.ALCHEMY_API_KEY = origKey;
     globalThis.fetch = async (url) => { hosts.push(new URL(String(url)).host); return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x01" }), { status: 200, headers: { "content-type": "application/json" } }); };
     const st = await storage({ address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", slot: "0" });
     ok(st?.network === "base" && st.asUint === "1" && hosts.length === 1 && hosts[0] === "mainnet.base.org", `chain-storage: reads mainnet.base.org only (asked ${hosts.join(", ")})`);
-    // event-logs: mainnet.base.org refuses every eth_getLogs; Base's public
-    // node behind it answers, and no other chain or keyed lane is asked.
+    // event-logs: mainnet.base.org refuses every eth_getLogs; with the key
+    // set the keyed Base lane behind it answers, never PublicNode; with no key
+    // Base's public node does. No other chain is asked.
     hosts = [];
     globalThis.fetch = async (url, init) => {
       const host = new URL(String(url)).host; hosts.push(host);
@@ -199,13 +213,20 @@ if (origKey) process.env.ALCHEMY_API_KEY = origKey;
       if (host === "mainnet.base.org") return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32011, message: "request limit reached" } }), { status: 200 });
       return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: [{ blockNumber: "0xff", transactionHash: "0xab", logIndex: "0x0", topics: [], data: "0x" }] }), { status: 200 });
     };
-    const ev = await h("event-logs")({ address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" });
-    ok(ev?.network === "base" && ev.count === 1 && hosts.every((x) => x === "mainnet.base.org" || x === "base-rpc.publicnode.com") && hosts.some((x) => x === "base-rpc.publicnode.com"), `event-logs: Base only, the public node behind mainnet.base.org answers (asked ${hosts.join(", ")})`);
-    // eth-call's eth_getLogs reads the same lanes as event-logs (mainnet.base.org
-    // refuses the method); its other methods keep the relays' one lane.
-    hosts = [];
-    const lg = await h("eth-call")({ method: "eth_getLogs", params: [{ fromBlock: "0xff", toBlock: "0x100", address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" }] });
-    ok(lg?.network === "base" && Array.isArray(lg.result) && lg.result.length === 1 && hosts.every((x) => x === "mainnet.base.org" || x === "base-rpc.publicnode.com") && hosts.some((x) => x === "base-rpc.publicnode.com"), `eth-call: eth_getLogs answers from the public node behind mainnet.base.org (asked ${hosts.join(", ")})`);
+    const logsInput = { method: "eth_getLogs", params: [{ fromBlock: "0xff", toBlock: "0x100", address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" }] };
+    for (const [keyed, behind] of [[true, "base-mainnet.g.alchemy.com"], [false, "base-rpc.publicnode.com"]]) {
+      if (keyed) process.env.ALCHEMY_API_KEY = "test-key-not-real"; else delete process.env.ALCHEMY_API_KEY;
+      const label = keyed ? "with the key set" : "with no key";
+      hosts = [];
+      const ev = await h("event-logs")({ address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" });
+      ok(ev?.network === "base" && ev.count === 1 && hosts.every((x) => x === "mainnet.base.org" || x === behind) && hosts.some((x) => x === behind), `event-logs ${label}: Base only, ${behind} behind mainnet.base.org answers (asked ${hosts.join(", ")})`);
+      // eth-call's eth_getLogs reads the same lanes as event-logs (mainnet.base.org
+      // refuses the method); its other methods keep the relays' one lane.
+      hosts = [];
+      const lg = await h("eth-call")(logsInput);
+      ok(lg?.network === "base" && Array.isArray(lg.result) && lg.result.length === 1 && hosts.every((x) => x === "mainnet.base.org" || x === behind) && hosts.some((x) => x === behind), `eth-call ${label}: eth_getLogs answers from ${behind} behind mainnet.base.org (asked ${hosts.join(", ")})`);
+    }
+    process.env.ALCHEMY_API_KEY = "test-key-not-real";
     hosts = [];
     await h("eth-call")({ method: "eth_blockNumber", params: [] });
     ok(hosts.length === 1 && hosts[0] === "mainnet.base.org", `eth-call: other methods read mainnet.base.org only (asked ${hosts.join(", ")})`);

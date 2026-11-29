@@ -9,7 +9,12 @@
 //   - each settlement chain keeps at least two permitted lanes with the keyed
 //     lane configured, and Monad and Sei keep two on operators whose terms
 //     are cited in PERMITTED_RPC_SOURCES, so a change that drops a lane shows
-//     up as a failure.
+//     up as a failure;
+//   - with ALCHEMY_API_KEY set (the hosted service), no paid tool's answer is
+//     read from a PublicNode host (PAID_ANSWER_RPC_BASIS): every kit's lane
+//     list leaves it out, a stubbed walk over every lane of each kit's tools
+//     never asks one, and a tool file that names a PublicNode endpoint routes
+//     its lanes through answerRpcLanes (or the stock tools' keyed-only lanes).
 //
 //   node scripts/test-rpc-host-terms.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -93,6 +98,92 @@ ok(T.isNonCommercialRpc("https://api.mainnet-beta.solana.com") && T.isNonCommerc
   ok(evmRpcFor("eip155:10", {}) === T.PUBLICNODE_RPCS.optimism && evmRpcFor("eip155:4663", {}) === T.PUBLICNODE_RPCS.robinhood && evmRpcFor("eip155:43114", {}) === T.PUBLICNODE_RPCS.avalanche, "OP Mainnet, Robinhood Chain and Avalanche read PublicNode by default");
   ok(evmRpcFor("eip155:10", { EVM_RPC_10: "https://op.example/rpc" }) === "https://op.example/rpc", "an operator override still wins");
   ok(T.defaultSolanaRpcs(env).length >= 2 && T.defaultSolanaRpcs({}).length === 1, "Solana: the keyed lane and PublicNode with the key set, PublicNode alone without it");
+}
+
+// ---- 4. paid answers never read PublicNode with the keyed lane set ----------
+{
+  const KEY = { ALCHEMY_API_KEY: "k" };
+  const pn = (u) => T.isPublicNodeRpc?.(u) ?? /(^|\.)publicnode\.com$/i.test(new URL(u).hostname);
+  ok(typeof T.answerRpcLanes === "function" && typeof T.isPublicNodeRpc === "function", "rpc-terms exports answerRpcLanes and isPublicNodeRpc");
+  ok(T.isPublicNodeRpc?.("https://base-rpc.publicnode.com") && !T.isPublicNodeRpc?.("https://evil-publicnode.com.example") && T.isPublicNodeRpc?.("not a url"), "CONTROL: the PublicNode check reads the host, and an unparsable lane counts as one");
+  ok(/standalone product/.test(T.PAID_ANSWER_RPC_BASIS?.public?.clause || "") && /^\d{4}-\d{2}-\d{2}$/.test(T.PAID_ANSWER_RPC_BASIS?.chainOwn?.read || ""), "the basis names PublicNode's resale clause and the chain-own endpoints' read date");
+  const CK = await import("../src/tools/chain-kit.js");
+  const TF = await import("../src/tools/token-facts.js");
+  const XK = await import("../src/tools/x402-kit.js");
+  const BK = await import("../src/tools/b20-kit.js");
+  const AK = await import("../src/tools/attest-kit.js");
+  const { keyedOnlyRpcLanesFor } = await import("../src/evm-rpcs.js");
+  const lists = [];
+  const fn = (f, name) => (typeof f === "function" ? f : (() => { ok(false, `${name} is exported`); return () => []; })());
+  for (const n of Object.keys(CK.PUBLIC_RPCS)) lists.push([`chain-kit ${n}`, (e) => fn(CK.chainReadLanes, "chainReadLanes")(n, e)]);
+  lists.push(["chain-kit event-logs", (e) => fn(CK.chainReadLanes, "chainReadLanes")("base", e, { urls: CK.EVENT_LOGS_RPCS, keyed: CK.EVENT_LOGS_KEYED })]);
+  lists.push(["chain-kit relays", (e) => fn(CK.chainReadLanes, "chainReadLanes")("base", e, { urls: CK.BASE_RELAY_RPCS })]);
+  for (const c of TF.TOKEN_CHAIN_NAMES) lists.push([`token-facts ${c}`, (e) => TF.tokenRpcLanes(c, e)]);
+  for (const c of Object.keys(XK.x402ReadLaneHosts())) lists.push([`x402-kit ${c}`, (e) => fn(XK.x402RpcLanes, "x402RpcLanes")(c, e)]);
+  lists.push(["b20-kit base", (e) => fn(BK.b20BaseRpcs, "b20BaseRpcs")(e)]);
+  lists.push(["attest-kit base", (e) => fn(AK.attestBaseRpcs, "attestBaseRpcs")(e)]);
+  lists.push(["stock-token robinhood", (e) => keyedOnlyRpcLanesFor("eip155:4663", e)]);
+  for (const [name, lanes] of lists) {
+    const keyed = lanes(KEY);
+    ok(keyed.every((u) => !pn(u)), `${name}: no PublicNode lane with the keyed lane set (${keyed.filter(pn).join(", ") || keyed.map((u) => new URL(u).hostname).join(", ") || "none"})`);
+  }
+  // Every chain a paid read serves keeps a lane with the key set (Monad's x402
+  // reads refuse by design; Robinhood's keyed lane is built at import).
+  const empty = lists.filter(([name, lanes]) => !/x402-kit (monad|robinhood)/.test(name) && lanes(KEY).length === 0).map(([n]) => n);
+  ok(empty.length === 0, `every paid chain read keeps a lane with the key set (none: ${empty.join(", ") || "none"})`);
+  ok(TF.tokenRpcLanes("bsc", KEY)[0] === T.CHAIN_OWN_RPCS?.bsc && TF.tokenRpcLanes("gnosis", KEY)[0] === T.CHAIN_OWN_RPCS?.gnosis, "BNB Smart Chain and Gnosis read the chain's own endpoint first with the key set");
+  ok(fn(CK.chainReadLanes, "chainReadLanes")("base", KEY, { urls: CK.BASE_RELAY_RPCS }).every((u) => !/alchemy/.test(u)), "the raw relays never take the keyed lane");
+  ok(TF.tokenRpcLanes("base", {}).some(pn) && CK.PUBLIC_RPCS.ethereum.some(pn), "CONTROL: with no key the PublicNode lanes are still in the lists (so the keyed check is not vacuous)");
+
+  // A stubbed walk: every RPC request is refused as a rate limit, so each
+  // tool walks every lane it has; no request may reach a PublicNode host.
+  const { TOKEN_SAFETY_TOOLS } = await import("../src/tools/token-safety-kit.js");
+  const tool = (arr, slug) => arr.find((t) => t.slug === slug).handler;
+  const drives = [
+    ...Object.keys(CK.PUBLIC_RPCS).map((n) => [`block-number ${n}`, () => tool(CK.CHAIN_TOOLS, "block-number")({ network: n })]),
+    ["event-logs", () => tool(CK.CHAIN_TOOLS, "event-logs")({ address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" })],
+    ["eth-call getLogs", () => tool(CK.CHAIN_TOOLS, "eth-call")({ method: "eth_getLogs", params: [{}] })],
+    ...TF.TOKEN_CHAIN_NAMES.map((c) => [`token-safety ${c}`, () => tool(TOKEN_SAFETY_TOOLS, "token-safety")({ address: "0x940181a94A35A4569E4529A3CDfB74e38FD98631", chain: c })]),
+    ...["base", "polygon", "arbitrum", "optimism", "ethereum", "celo", "avalanche", "sei", "arc"].map((n) => [`gas-estimate ${n}`, () => tool(XK.X402_TOOLS, "gas-estimate")({ network: n })]),
+    ["b20-token-info", () => tool(BK.B20_TOOLS, "b20-token-info")({ address: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" })],
+  ];
+  const walk = async (env) => {
+    const saved = process.env.ALCHEMY_API_KEY;
+    if (env.ALCHEMY_API_KEY) process.env.ALCHEMY_API_KEY = env.ALCHEMY_API_KEY; else delete process.env.ALCHEMY_API_KEY;
+    const realFetch = globalThis.fetch;
+    const hosts = new Map();
+    let current = "";
+    globalThis.fetch = async (url, init) => {
+      const host = new URL(String(url?.url || url)).hostname;
+      if (!hosts.has(current)) hosts.set(current, new Set());
+      hosts.get(current).add(host);
+      if (/dexscreener|sourcify/.test(host)) return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+      const body = (() => { try { return JSON.parse(String(init?.body || "")); } catch { return null; } })();
+      const refuse = (b) => ({ jsonrpc: "2.0", id: b?.id ?? 1, error: { code: 429, message: "rate limit" } });
+      return new Response(JSON.stringify(Array.isArray(body) ? body.map(refuse) : refuse(body)), { status: 429, headers: { "content-type": "application/json" } });
+    };
+    try {
+      for (const [name, run] of drives) { current = name; await run().catch(() => null); }
+    } finally {
+      globalThis.fetch = realFetch;
+      if (saved === undefined) delete process.env.ALCHEMY_API_KEY; else process.env.ALCHEMY_API_KEY = saved;
+    }
+    return hosts;
+  };
+  const keyedHosts = await walk(KEY);
+  for (const [name] of drives) {
+    const asked = [...(keyedHosts.get(name) || [])];
+    ok(asked.length > 0 && asked.every((h) => !/(^|\.)publicnode\.com$/.test(h)), `${name}: a walk over every lane with the key set asks no PublicNode host (asked ${asked.join(", ") || "nothing"})`);
+  }
+  const keyless = await walk({});
+  ok([...(keyless.get("block-number ethereum") || [])].some((h) => /publicnode\.com$/.test(h)) && [...(keyless.get("token-safety ethereum") || [])].some((h) => /publicnode\.com$/.test(h)), "CONTROL: the same walk with no key reaches PublicNode (the stub sees every lane)");
+
+  // A tool file that names a PublicNode endpoint routes its lanes through the
+  // answer-lane rule, so a new kit cannot add one around it.
+  const toolFiles = execFileSync("git", ["ls-files", "--", "src/tools"], { cwd: root, encoding: "utf8" }).split("\n").filter((f) => /\.js$/.test(f));
+  const naming = toolFiles.filter((f) => /https:\/\/[a-z0-9.-]*publicnode\.com|PUBLICNODE_RPCS/.test(readFileSync(new URL(f, root), "utf8")));
+  const unrouted = naming.filter((f) => !/\b(answerRpcLanes|keyedOnlyRpcLanesFor|chainReadLanes)\b/.test(readFileSync(new URL(f, root), "utf8").replace(/upstreamHosts:\s*\[[^\]]*\]/g, "")));
+  ok(naming.length >= 4 && unrouted.length === 0, `every tool file naming a PublicNode endpoint routes it through the answer-lane rule (${naming.length} files; unrouted: ${unrouted.join(", ") || "none"})`);
 }
 
 console.log(`\ntest-rpc-host-terms: ${pass} passed, ${fail} failed`);
