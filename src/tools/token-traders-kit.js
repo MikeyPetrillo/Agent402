@@ -552,6 +552,11 @@ export const TOKEN_TRADERS_TOOLS = [
         },
         required: ["token"],
       },
+      // ILLUSTRATIVE: the shape and field names are the tool's own, and the
+      // pool and token are real (cbBTC's Uniswap v3 USDC pool on Base, prices
+      // near the time written); the trader row is made up (shortened, never a
+      // person's wallet) and the counts are round. A live read needs the keyed
+      // lane (Base's own public RPC does not serve these log reads).
       output: {
         example: {
           network: "base", chainId: 8453,
@@ -559,13 +564,13 @@ export const TOKEN_TRADERS_TOOLS = [
           rank: "volume",
           window: { fromBlock: 63796100, toBlock: 63797899, blocks: 1800, approxSeconds: 3600, coveredFromBlock: 63796100, coveredBlocks: 1800, complete: true },
           partial: false, partialReasons: [],
-          pools: [{ address: "0x4c1e…b5aa", version: "v3", fee: 100, quote: "WETH" }],
-          quotePricesUsd: { USDC: 1, WETH: 3000.12 },
-          totals: { swaps: 120, transactions: 95, traders: 30, volumeUsd: 250000.5, tokenVolume: 2.5 },
-          traders: [{ address: "0x1a2b…9f0e", volumeUsd: 41000.25, boughtUsd: 21000.1, soldUsd: 20000.15, netUsd: 999.95, boughtToken: 0.21, soldToken: 0.2, netToken: 0.01, trades: 12, transactions: 9, firstSeenBlock: 63796210, lastSeenBlock: 63797880 }],
+          pools: [{ address: "0xfbb6eed8e7aa03b138556eedaf5d271a5e1e43ef", version: "v3", fee: 500, quote: "USDC" }],
+          quotePricesUsd: { USDC: 1, WETH: 1651.42 },
+          totals: { swaps: 120, transactions: 95, traders: 30, volumeUsd: 149025.4, tokenVolume: 2.5 },
+          traders: [{ address: "0x1a2b…9f0e", volumeUsd: 24440.16, boughtUsd: 12518.13, soldUsd: 11922.03, netUsd: 596.1, boughtToken: 0.21, soldToken: 0.2, netToken: 0.01, trades: 12, transactions: 9, firstSeenBlock: 63796210, lastSeenBlock: 63797880 }],
           returned: 5, matched: 30, complete: false, truncated: true,
-          method: { trader: "The trader is the sender (from) of the transaction that made the swap..." },
-          reads: { httpRequests: 4, rpcCalls: 110, rpcCallCeiling: 172 },
+          method: METHOD,
+          reads: { httpRequests: 4, rpcCalls: 110, rpcCallCeiling: readCeilingOf(NETWORKS.base) },
           source: "onchain", fetchedAt: "2026-11-29T12:00:00.000Z",
         },
       },

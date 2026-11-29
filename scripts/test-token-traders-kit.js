@@ -361,6 +361,22 @@ ok(requests.length === 0, "input errors fetch nothing");
   ok(v === "0xc,0xa,0xb", `volume rank breaks ties by address (${v})`);
 }
 
+// The published output example: the tool's own method fields and read
+// ceiling, a real pool whose quote it prices, and figures that agree.
+{
+  const { TOKEN_TRADERS_TOOLS, NETWORKS, readCeilingOf } = await import("../src/tools/token-traders-kit.js");
+  const ex = TOKEN_TRADERS_TOOLS[0].discovery.output.example;
+  (await import("../src/upstream-hard-caps.js"))._resetHardCaps(); delete process.env.TOKEN_TOP_TRADERS_KEYED_DAILY_MAX;
+  world = defaultWorld(); install();
+  const live = await run({ token: TOKEN }).catch(() => null);
+  ok(live && JSON.stringify(ex.method) === JSON.stringify(live.method), "the example's method fields are the tool's own");
+  ok(ex.reads.rpcCallCeiling === readCeilingOf(NETWORKS.base) && ex.reads.rpcCalls <= ex.reads.rpcCallCeiling, "the example's read ceiling is the tool's own");
+  ok(ex.pools.every((p) => /^0x[0-9a-f]{40}$/.test(p.address) && p.quote in ex.quotePricesUsd), "the example's pools are full addresses whose quote is priced");
+  const price = ex.totals.volumeUsd / ex.totals.tokenVolume;
+  const t = ex.traders[0];
+  ok(Math.abs(t.boughtUsd / t.boughtToken - price) / price < 0.01 && Math.abs(t.soldUsd / t.soldToken - price) / price < 0.01 && Math.abs(t.volumeUsd - (t.boughtUsd + t.soldUsd)) < 0.02 && Math.abs(t.netUsd - (t.boughtUsd - t.soldUsd)) < 0.02, "the example's trader figures agree with its totals' price");
+}
+
 globalThis.fetch = realFetch;
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
