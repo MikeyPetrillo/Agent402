@@ -211,9 +211,11 @@ so every claim below is verifiable in code.</p>
     an inbox that did not ask, the server counts recent notices per address and per client address under a keyed
     hash (never the address itself) for one day. The provider keeps its own delivery log of each message, the address
     included, under its own retention: ZeptoMail states it stores email logs for 60 days, and Resend that it retains
-    email data for 30 days. Each notice email carries a link that stops all job-done email to that address; following
-    it stores a keyed hash of the address (never the address) on a stop list, kept for as long as job-done notices are
-    offered so the stop lasts, and checked before every notice email;</li>
+    email data for 30 days. Each notice email carries a link to a page whose button stops all job-done email to that
+    address (opening the link alone changes nothing); pressing it, or a mail app's one-click unsubscribe, stores a
+    keyed hash of the address (never the address) on a stop list, kept for as long as job-done notices are offered so
+    the stop lasts, and checked before every notice email; a nightly backup made in that time copies the list (see
+    Backups below);</li>
     <li>for a decision bought on <code>/api/decide</code>, we keep the task you describe, the plan we
     returned, the paying wallet and any feedback you report on its steps, for 30 days;</li>
     <li>a registration on <code>/api/price-webhook</code> keeps the URL you register, the tools it watches
