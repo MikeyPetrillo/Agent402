@@ -15,6 +15,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { TOKEN_TRADERS_TOOLS, NETWORKS, V2_SWAP_TOPIC, MAX_TXS, MAX_LOG_READS, CHUNK_BLOCKS, TX_BATCH,
   decodeSwap, decodeSymbol, trimToTxCap, rankTraders, readCeilingOf, lanesFor, isRangeRefusal } from "../src/tools/token-traders-kit.js";
 import { V3_SWAP_TOPIC } from "../src/stock-swap-bars.js";
+import { isHost } from "./lib/url-host.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { METERED_SLUGS } from "../src/metered-slugs.js";
 
@@ -294,15 +295,15 @@ ok(requests.length === 0, "input errors fetch nothing");
 
   // Failover: the operator's lane fails, the keyed lane answers.
   process.env.EVM_RPC_8453 = "https://rpc.operator.test";
-  world = defaultWorld(); world.httpFail = (u) => (u.startsWith("https://rpc.operator.test") ? 502 : null); install();
+  world = defaultWorld(); world.httpFail = (u) => (isHost(u, "rpc.operator.test") ? 502 : null); install();
   const r = await run({ token: TOKEN });
-  ok(r.network === "base" && requests.some((q) => q.url.startsWith("https://base-mainnet.g.alchemy.com")), "a failing lane moves to the next one");
+  ok(r.network === "base" && requests.some((q) => isHost(q.url, "base-mainnet.g.alchemy.com")), "a failing lane moves to the next one");
   delete process.env.EVM_RPC_8453;
 
   // Ethereum: three quotes, its own factories, its own ceiling.
   world = defaultWorld(); install();
   const eth = await status(() => run({ token: TOKEN, network: "ethereum" }), 404, "ethereum: the Base fixture pools are not on Ethereum's factories");
-  ok(eth && requests.every((q) => q.url.startsWith("https://eth-mainnet.g.alchemy.com/")) && /USDT/.test(eth.message), "ethereum reads its keyed lane and its three quotes");
+  ok(eth && requests.every((q) => isHost(q.url, "eth-mainnet.g.alchemy.com")) && /USDT/.test(eth.message), "ethereum reads its keyed lane and its three quotes");
   ok(readCeilingOf(NETWORKS.ethereum) > readCeilingOf(B), "the ceiling counts each network's quote lookups");
 }
 
@@ -348,7 +349,7 @@ ok(requests.length === 0, "input errors fetch nothing");
   // An operator's own lane is not the keyed host: not counted against the share.
   caps._resetHardCaps(); process.env.TOKEN_TOP_TRADERS_KEYED_DAILY_MAX = "0"; process.env.EVM_RPC_8453 = "https://rpc.operator.test"; fresh();
   const op = await run({ token: TOKEN });
-  ok(op.traders.length === 1 && requests.every((q) => q.url.startsWith("https://rpc.operator.test")), "an operator's lane is not held to the keyed share");
+  ok(op.traders.length === 1 && requests.every((q) => isHost(q.url, "rpc.operator.test")), "an operator's lane is not held to the keyed share");
   delete process.env.EVM_RPC_8453;
   if (saved === undefined) delete process.env.TOKEN_TOP_TRADERS_KEYED_DAILY_MAX; else process.env.TOKEN_TOP_TRADERS_KEYED_DAILY_MAX = saved;
   caps._resetHardCaps();
