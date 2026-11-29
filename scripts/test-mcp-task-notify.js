@@ -41,10 +41,11 @@ const restoreResolver = stubGuardResolver((host, family) => {
   return Promise.reject(Object.assign(new Error("not found"), { code: "ENOTFOUND" }));
 });
 const posts = [], mails = [], logs = [];
+let mailCheckMs = 0;
 const notices = createJobNotices({
   env: { JOB_NOTIFY: "on" }, signingKey: "connector-test-key",
   send: async (url, init) => { posts.push({ url, ...init }); return { status: 204, body: null }; },
-  mailEnabled: async () => true,
+  mailEnabled: async () => { if (mailCheckMs) await sleep(mailCheckMs); return true; },
   sendMail: async (m) => { mails.push(m); return true; },
   log: (...a) => logs.push(a.join(" ")),
 });
@@ -147,6 +148,17 @@ try {
   for (let i = 0; i < 50 && (posts.length === p0 || mails.length === m0); i++) await sleep(20);
   ok(sf.json.result?.resultType === "task" && sdone && posts.length === p0 + 1 && mails.length === m0 + 1 && mails[mails.length - 1].to === "starter@inbox.receiver.test", `a task whose handler started inside the window and then failed sends its notice and its mail (${posts.length - p0} posts, ${mails.length - m0} mails)`);
   answerStatus = 200;
+  // 6. A run that ends just after the gate window, while the email's
+  // registration is still awaiting the mail path: its notice and its mail
+  // are still sent (they are held before the completion path is attached).
+  delayMs = 150; mailCheckMs = 400;
+  const p1 = posts.length, m1 = mails.length;
+  const fastRun = await call({ [NOTIFY_META]: "https://hooks.receiver.test/fast" }, { q: "fast", notifyEmail: "quick@inbox.receiver.test" });
+  const fdone2 = fastRun.json.result?.taskId ? await untilDone(fastRun.json.result.taskId) : null;
+  for (let i = 0; i < 50 && (posts.length === p1 || mails.length === m1); i++) await sleep(20);
+  ok(fastRun.json.result?.resultType === "task" && fdone2?.json.result?.status === "completed" && posts.length === p1 + 1 && mails.length === m1 + 1 && mails[mails.length - 1].to === "quick@inbox.receiver.test", `a run that ends while its email registers still sends its notice and its mail (${posts.length - p1} posts, ${mails.length - m1} mails)`);
+  ok(!notices.has(fastRun.json.result?.taskId) && !notices.hasEmail(fastRun.json.result?.taskId), "...and holds nothing after");
+  delayMs = 400; mailCheckMs = 0;
   ok(logs.every((l) => !l.toLowerCase().includes("receiver.test")), "no notice log names the URL or the address");
 } finally {
   await new Promise((r) => server.close(r));

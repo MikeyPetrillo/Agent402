@@ -1608,6 +1608,13 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         };
       }
 
+      // The notices are held before the completion path is attached, so a run
+      // that ends while the email's registration awaits still finds them.
+      const notify = notifyTarget ? jobNotices().register(rec.taskId, notifyTarget, { kind: "mcp-task", ttlMs: tasks.TTL_MS }) : null;
+      const notifyMail = notifyEmail ? await jobNotices().registerEmail(rec.taskId, notifyEmail, { kind: "mcp-task", ttlMs: tasks.TTL_MS, client: ip }) : null;
+      notifyEmail = null;
+      if (handlerStarted) admitNotices();
+
       settled.then(async ({ r, e }) => {
         endProgress();
         if (e) {
@@ -1664,10 +1671,6 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         } catch { /* a terminal record is never rewritten */ }
       });
 
-      const notify = notifyTarget ? jobNotices().register(rec.taskId, notifyTarget, { kind: "mcp-task", ttlMs: tasks.TTL_MS }) : null;
-      const notifyMail = notifyEmail ? await jobNotices().registerEmail(rec.taskId, notifyEmail, { kind: "mcp-task", ttlMs: tasks.TTL_MS, client: ip }) : null;
-      notifyEmail = null;
-      if (handlerStarted) admitNotices();
       const created = createTaskResult(rec);
       return notify || notifyMail ? { ...created, _meta: { [NOTIFY_RESULT_META]: { ...(notify || {}), ...(notifyMail || {}) } } } : created;
     }
