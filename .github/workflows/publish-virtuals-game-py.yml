@@ -50,6 +50,10 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-24.04
+    # The publishing job runs in the "pypi" environment, whose deployment
+    # policy (repository settings) admits main and the release tags
+    # (`virtuals-game-py-v*`) only, so a run from any other ref cannot publish.
+    environment: pypi
     timeout-minutes: 15
     permissions:
       id-token: write # REQUIRED for Trusted Publishing (OIDC). No secret needed.
