@@ -29,7 +29,8 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import http from "node:http";
 import { EventEmitter } from "node:events";
 import { __test as renderTest, NAVIGATION_REFUSED } from "../src/tools/render.js";
-import { runSessionStep, __test as T, BROWSER_SESSION_LIMITS } from "../src/tools/browser-session.js";
+import { runSessionStep, sweepSessions, sensitiveField, __test as T, BROWSER_SESSION_LIMITS } from "../src/tools/browser-session.js";
+import { robotsRefusal } from "../src/tools/robots-gate.js";
 import { browserSessionInput, makeBrowserSessionHandler, browserSessionOwner, ownerKeyOf, BROWSER_SESSION_TOOLS } from "../src/tools/browser-session-kit.js";
 import { isIdentityBoundRoute } from "../src/payments.js";
 import { hasLastingEffect } from "../src/lasting-effect-slugs.js";
@@ -64,6 +65,15 @@ const step = (ownerKey, sessionId, input, opts) => {
   ok(refused({ sessionId: sid, action: "wait", selector: "#x", timeoutMs: 999999 }) === 400, "wait timeout is bounded");
   ok(refused({ sessionId: sid, action: "type", selector: "#q", text: "x".repeat(2001) }) === 400, "typed text is bounded");
   ok(refused({ sessionId: sid, action: "extract", what: "images" }) === 400, "extract reads text, links or table only");
+  // Fields marked or recognized as a password, one-time code or payment card.
+  for (const f of [{ type: "password" }, { type: " PASSWORD " }, { autocomplete: "cc-number" }, { autocomplete: "billing cc-exp" }, { autocomplete: "cc-name" }, { autocomplete: "one-time-code" }, { autocomplete: "new-password" },
+    { words: ["cardnumber"] }, { words: ["card_number"] }, { words: ["Card number"] }, { words: ["ccnum"] }, { words: ["CVV"] }, { words: ["cvc2"] }, { words: ["Security code"] }, { words: ["exp-date"] }, { words: ["Expiry"] }, { words: ["Expiration date"] },
+    { words: ["MM/YY"] }, { words: ["Credit card"] }, { words: ["user_password"] }, { words: ["Passcode"] }, { words: ["One-time code"] }, { words: ["otp"] }, { words: ["Verification code"] }]) {
+    ok(sensitiveField(f) === true, `a field ${JSON.stringify(f)} is refused`);
+  }
+  for (const f of [{ type: "text", words: ["q", "Search"] }, { type: "email", autocomplete: "email", words: ["email"] }, { words: ["city", "Expected arrival"] }, { words: ["export"] }, { words: ["card title"] }, { words: ["topic"] }, { words: ["passenger name"] }, {}]) {
+    ok(sensitiveField(f) === false, `CONTROL a field ${JSON.stringify(f)} is typed into`);
+  }
 }
 
 // ---- 9. catalog facts (no browser) ------------------------------------------
@@ -298,6 +308,198 @@ if (process.env.RENDER_EGRESS_PROXY_URL) {
       res3.emit("close");
       await new Promise((r2) => setTimeout(r2, 300));
       ok(!T.sessions.has(out3.session.id), "a session whose opening answer was never delivered (connection closed) is closed");
+    }
+
+    // ---- 10. concurrent opens hold exactly the limits ------------------------------
+    {
+      await T.reset();
+      T.setLimits({ evictGraceMs: 600_000 });
+      const owners = [A, B, C, D];
+      const tries = await Promise.all(Array.from({ length: 12 }, (_, i) => outcome(() => step(owners[i % 4], null, { action: "goto", url: `${PUB}/two` }))));
+      const opened = tries.filter((x) => x.value?.session?.opened);
+      const perOwner = owners.map((o) => [...T.sessions.values()].filter((x) => x.ownerKey === o).length);
+      ok(opened.length === BROWSER_SESSION_LIMITS.maxSessions && T.sessions.size === BROWSER_SESSION_LIMITS.maxSessions && perOwner.every((n) => n <= BROWSER_SESSION_LIMITS.maxPerOwner),
+        `12 concurrent opens give exactly ${BROWSER_SESSION_LIMITS.maxSessions} sessions, at most ${BROWSER_SESSION_LIMITS.maxPerOwner} per wallet (opened ${opened.length}, held ${T.sessions.size}, per wallet ${perOwner.join("/")})`);
+      ok(tries.filter((x) => x.error).every((x) => [429, 503].includes(x.error.statusCode) && x.error.retryAfter >= 1), `the others answer busy with Retry-After (${[...new Set(tries.filter((x) => x.error).map((x) => x.error.statusCode))].join(",")})`);
+      const sameOwner = await Promise.all(Array.from({ length: 6 }, () => outcome(() => step(A, null, { action: "goto", url: `${PUB}/two` }))));
+      ok([...T.sessions.values()].filter((x) => x.ownerKey === A).length <= BROWSER_SESSION_LIMITS.maxPerOwner && T.sessions.size <= BROWSER_SESSION_LIMITS.maxSessions, `six concurrent opens by one wallet keep it at its cap (${[...T.sessions.values()].filter((x) => x.ownerKey === A).length}, ${sameOwner.filter((x) => x.value).length} answered)`);
+      T.setLimits(null);
+      await T.reset();
+    }
+
+    // ---- 11. a hang-up while the page opens leaves no session ------------------------
+    {
+      const { openGuardedSessionPage } = await import("../src/tools/render.js");
+      let ctx = null;
+      T.setOpenPage(async (o) => { const h = await openGuardedSessionPage(o); ctx = h.context; await new Promise((r) => setTimeout(r, 400)); return h; });
+      const hac = new AbortController();
+      setTimeout(() => hac.abort(), 100);
+      const r = await outcome(() => step(A, null, { action: "goto", url: `${PUB}/two` }, { signal: hac.signal }));
+      T.setOpenPage(null);
+      let ctxOpen = true;
+      try { await ctx.newPage(); } catch { ctxOpen = false; }
+      ok(r.error?.statusCode === 499 && T.sessions.size === 0 && ctxOpen === false, `a hang-up while the page opens answers 499, holds no session and closes the page (${r.error?.statusCode}, ${T.sessions.size} held, context open ${ctxOpen})`);
+      // The kit: a connection already closed when the answer comes back.
+      const handler = makeBrowserSessionHandler({ ownerOf: () => "wallet:0xabc", assertRobotsAllow: async () => {} });
+      const res = Object.assign(new EventEmitter(), { statusCode: 200, writableEnded: false, destroyed: false });
+      const p = handler({ action: "goto", url: `${PUB}/two` }, { res, headers: {} });
+      res.destroyed = true; // closed while the page opened; its close event went to nobody yet
+      const out = await p;
+      await new Promise((r2) => setTimeout(r2, 300));
+      ok(!T.sessions.has(out.session.id), "a session whose connection was already gone when its answer returned is closed");
+      await T.reset();
+    }
+
+    // ---- 12. one deadline over the whole step; a stuck session is reclaimed -----------
+    {
+      const spin = http.createServer((req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end("<!doctype html><title>t</title><body>x<script>addEventListener('load',()=>setTimeout(()=>{for(;;){}},50))</script></body>"); });
+      await new Promise((r) => spin.listen(0, "127.0.0.1", r));
+      T.setLimits({ stepDeadlineMs: 3000, readTimeoutMs: 1000, settleMs: 500, closeTimeoutMs: 2000 });
+      const t0 = Date.now();
+      const r = await Promise.race([outcome(() => step(A, null, { action: "goto", url: `http://localhost:${spin.address().port}/` })), new Promise((res) => setTimeout(() => res({ hung: true }), 15_000))]);
+      const took = Date.now() - t0;
+      ok(!r.hung && took < 8000 && [...T.sessions.values()].every((x) => !x.busy), `a page that busy-loops after load answers by the deadline (${r.hung ? "hung" : `${r.error?.statusCode || 200} in ${took} ms`}) and leaves no session busy`);
+      T.setLimits(null);
+      spin.close();
+      await T.reset();
+      // A session still marked busy far past the deadline is reclaimed.
+      const fake = { id: "bs_" + "S".repeat(32), ownerKey: A, createdAt: 0, lastUsed: Date.now(), expiresAt: Date.now() + 600_000, steps: 1, busy: true, stepStartedAt: Date.now() - BROWSER_SESSION_LIMITS.stepDeadlineMs - BROWSER_SESSION_LIMITS.stuckGraceMs - 1, closed: false, handle: null };
+      T.sessions.set(fake.id, fake);
+      await sweepSessions();
+      ok(!T.sessions.has(fake.id) && T.tombstones.get(fake.id)?.reason === "stuck", "the sweeper reclaims a session busy past its deadline");
+      const fresh = { ...fake, id: "bs_" + "F".repeat(32), stepStartedAt: Date.now() };
+      T.sessions.set(fresh.id, fresh);
+      await sweepSessions();
+      ok(T.sessions.has(fresh.id), "(control) a session busy inside its deadline is kept");
+      T.sessions.delete(fresh.id);
+    }
+
+    // ---- 13. bounds hold where the page cannot rewrite them -----------------------------
+    {
+      const N = 5_000_000;
+      const tamper = http.createServer((req, res) => {
+        res.writeHead(200, { "content-type": "text/html" });
+        const rows = Array.from({ length: 400 }, (_, i) => `<tr>${Array.from({ length: 40 }, () => `<td>${"c".repeat(400)}</td>`).join("")}</tr>`).join("");
+        const links = Array.from({ length: 400 }, (_, i) => `<a href="/l${i}">${"t".repeat(300)}</a>`).join("");
+        res.end(`<!doctype html><title>${"T".repeat(1000)}</title><body><p>hi</p>${links}<table>${rows}</table><script>
+          const big = 'a'.repeat(${N});
+          Object.defineProperty(HTMLElement.prototype, 'innerText', { get(){ return big; } });
+          const S = String.prototype.slice; String.prototype.slice = function(a,b){ return String(this); };
+          Array.prototype.slice = function(){ return this; };
+          Array.from = function(x){ return Array.prototype.concat.apply([], Array(50).fill(Array.prototype.map.call(x, (v) => v))); };
+        </script></body>`);
+      });
+      await new Promise((r) => tamper.listen(0, "127.0.0.1", r));
+      const rss0 = process.memoryUsage().rss;
+      const o = await step(A, null, { action: "goto", url: `http://localhost:${tamper.address().port}/` });
+      const L = BROWSER_SESSION_LIMITS;
+      ok(o.page.textPreview.length <= L.textPreviewChars && o.page.title.length <= 300, `the state read is cut where the page cannot reach (${o.page.textPreview.length} preview, ${o.page.title.length} title)`);
+      ok(o.page.textPreview.startsWith("hi") && !/^a{50}/.test(o.page.textPreview), `the page's rewritten innerText is not what is read: the isolated world reads the real text (${JSON.stringify(o.page.textPreview.slice(0, 20))})`);
+      const t = await step(A, o.session.id, { action: "extract", what: "table" });
+      ok(t.step.rows.length <= L.maxTableRows && t.step.rows.every((r) => r.length <= L.maxTableCols && r.every((c) => c.length <= L.maxCellChars)) && t.step.rowsPartial?.complete === false, `table rows, columns and cells stay in bounds (${t.step.rows.length} rows, ${t.step.rows[0]?.length} cols)`);
+      const l = await step(A, o.session.id, { action: "extract", what: "links" });
+      ok(l.step.links.length <= L.maxLinks && l.step.links.every((x) => x.text.length <= 200 && x.href.length <= 2000), `links stay in bounds (${l.step.links.length})`);
+      const x = await step(A, o.session.id, { action: "extract", what: "text" });
+      ok(x.step.text.length <= L.maxTextChars, `extract text stays in bounds (${x.step.text.length})`);
+      const bytes = JSON.stringify([o, t, l, x]).length;
+      ok(bytes < 3_000_000 && process.memoryUsage().rss - rss0 < 300e6, `the answers stay small (${bytes} bytes; rss +${Math.round((process.memoryUsage().rss - rss0) / 1e6)} MB)`);
+      tamper.close();
+      await T.reset();
+    }
+
+    // ---- 13b. Node cuts every field again, whatever the read returned -----------------
+    {
+      const huge = "z".repeat(3_000_000);
+      const many = Array.from({ length: 5000 }, () => ({ text: huge.slice(0, 50_000), href: `https://x.test/${huge.slice(0, 50_000)}` }));
+      const fakePage = {
+        url: () => `https://x.test/${huge}`, goto: async () => ({ status: () => 200 }), waitForLoadState: async () => {}, viewportSize: () => ({ width: 1280, height: 800 }),
+        locator: () => ({ count: async () => 1, first() { return this; } }),
+        evaluate: async (fn, arg) => {
+          const src = String(fn);
+          if (/textPreview/.test(src)) return { title: huge, textChars: 9, textPreview: huge };
+          if (/a\[href\]/.test(src)) return { links: many, matched: 5000 };
+          if (/maxCell/.test(src)) return { headers: Array(500).fill(huge.slice(0, 10_000)), rows: Array.from({ length: 2000 }, () => Array(500).fill(huge.slice(0, 10_000))), matched: 2000 };
+          return { text: huge, chars: 1 };
+        },
+      };
+      T.setOpenPage(async () => ({ page: fakePage, nav: { assertAllowed: async () => {} }, cdp: null, context: { close: async () => {} } }));
+      try {
+        const L = BROWSER_SESSION_LIMITS;
+        const o = await step(A, null, { action: "goto", url: `${PUB}/` });
+        ok(o.page.textPreview.length === L.textPreviewChars && o.page.title.length === 300 && o.page.url.length <= 2000, `Node cuts the state read (${o.page.textPreview.length}, ${o.page.title.length}, ${o.page.url.length})`);
+        const x = await step(A, o.session.id, { action: "extract", what: "text" });
+        ok(x.step.text.length === L.maxTextChars && x.step.textChars >= x.step.text.length, `Node cuts extracted text (${x.step.text.length})`);
+        const l = await step(A, o.session.id, { action: "extract", what: "links" });
+        ok(l.step.links.length === L.maxLinks && l.step.links.every((k) => k.text.length <= 200 && k.href.length <= 2000), `Node cuts the links (${l.step.links.length})`);
+        const t = await step(A, o.session.id, { action: "extract", what: "table" });
+        ok(t.step.rows.length === L.maxTableRows && t.step.headers.length === L.maxTableCols && t.step.rows.every((r) => r.length === L.maxTableCols && r.every((c) => c.length <= L.maxCellChars)), `Node cuts the table (${t.step.rows.length} x ${t.step.rows[0]?.length})`);
+      } finally {
+        T.setOpenPage(null);
+        await T.reset();
+      }
+    }
+
+    // ---- 14. robots.txt on every main-frame navigation ----------------------------------
+    {
+      const hits = [];
+      const site = http.createServer((req, res) => {
+        hits.push(req.url);
+        const html = (b, t = "R") => { res.writeHead(200, { "content-type": "text/html" }); res.end(`<!doctype html><title>${t}</title><body>${b}</body>`); };
+        if (req.url === "/") return html(`<a id="b" href="/blocked/page">blocked</a><a id="ok" href="/open">open</a><a id="rd" href="/to-blocked">redirect</a><form action="/blocked/search"><input id="q" name="q"></form>`, "Robots home");
+        if (req.url === "/open") return html("open", "Open");
+        if (req.url === "/to-blocked") { res.writeHead(302, { location: "/blocked/landing" }); return res.end(); }
+        return html("blocked content", "Blocked");
+      });
+      await new Promise((r) => site.listen(0, "127.0.0.1", r));
+      const ORIG = `http://localhost:${site.address().port}`;
+      const read = [];
+      T.setRobots(async (u) => { read.push(u); const p = new URL(u).pathname; if (p.startsWith("/blocked")) throw robotsRefusal({ robotsUrl: `${new URL(u).origin}/robots.txt`, rule: "Disallow: /blocked" }); return { allowed: true }; });
+      try {
+        const o = await step(A, null, { action: "goto", url: `${ORIG}/` });
+        const sidR = o.session.id;
+        ok(read.includes(`${ORIG}/`), "the session's own goto is read against robots.txt");
+        const c = await outcome(() => step(A, sidR, { action: "click", selector: "#b" }));
+        ok(c.error?.statusCode === 403 && c.error.robotsDisallowed === true && /still open/.test(c.error.message) && T.sessions.has(sidR) && !hits.includes("/blocked/page"), `a click onto a disallowed path answers 403, is never requested and keeps the session (${c.error?.statusCode} ${c.error?.message?.slice(0, 80)})`);
+        const typedR = await outcome(() => step(A, sidR, { action: "type", selector: "#q", text: "x", submit: true }));
+        ok(typedR.error?.statusCode === 403 && T.sessions.has(sidR) && !hits.some((h) => h.startsWith("/blocked/search")), `a typed submit onto a disallowed path answers 403 and is never requested (${typedR.error?.statusCode} ${typedR.error?.message?.slice(0, 120)})`);
+        const g = await outcome(() => step(A, sidR, { action: "goto", url: `${ORIG}/blocked/x` }));
+        ok(g.error?.statusCode === 403 && T.sessions.has(sidR) && !hits.includes("/blocked/x"), `a goto onto a disallowed path inside a session answers 403 (${g.error?.statusCode})`);
+        const fine = await outcome(() => step(A, sidR, { action: "click", selector: "#ok" }));
+        ok(fine.value?.page?.title === "Open", `(control) after a refusal the session navigates to an allowed path (${fine.error?.statusCode} ${fine.error?.message?.slice(0, 120) || fine.value?.page?.title})`);
+        await step(A, sidR, { action: "goto", url: `${ORIG}/` });
+        const rd = await outcome(() => step(A, sidR, { action: "click", selector: "#rd" }));
+        ok(rd.error?.statusCode === 403 && !T.sessions.has(sidR) && T.tombstones.get(sidR)?.reason === "robots-refused", `a redirect onto a disallowed path answers 403 and ends the session (${rd.error?.statusCode}, ${T.tombstones.get(sidR)?.reason})`);
+      } finally {
+        T.setRobots(null);
+        site.close();
+        await T.reset();
+      }
+    }
+
+    // ---- 15. card fields beyond the marked ones; typed text never logged ----------------
+    {
+      const form = http.createServer((req, res) => {
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end(`<!doctype html><title>Pay</title><body><form>
+          <input id="cn" name="cardnumber"><label for="lbl">Card number</label><input id="lbl" name="f2">
+          <label>CVV <input id="wrapped" name="f3"></label><input id="exp" placeholder="MM/YY"><input id="sec" aria-label="Security code">
+          <input id="city" name="city"></form></body>`);
+      });
+      await new Promise((r) => form.listen(0, "127.0.0.1", r));
+      const o = await step(A, null, { action: "goto", url: `http://localhost:${form.address().port}/` });
+      for (const sel of ["#cn", "#lbl", "#wrapped", "#exp", "#sec"]) {
+        const r = await outcome(() => step(A, o.session.id, { action: "type", selector: sel, text: "4242424242424242" }));
+        ok(r.error?.statusCode === 422 && /marked or recognized as a password, a one-time code or a payment card/.test(r.error.message) && !r.error.message.includes("4242"), `typing into ${sel} is refused (${r.error?.statusCode})`);
+      }
+      const logged = [];
+      const orig = { log: console.log, error: console.error, warn: console.warn, info: console.info };
+      for (const k of Object.keys(orig)) console[k] = (...a) => { logged.push(a.map(String).join(" ")); };
+      let okCity;
+      try { okCity = await outcome(() => step(A, o.session.id, { action: "type", selector: "#city", text: "secret-city-zq9" })); } finally { Object.assign(console, orig); }
+      ok(okCity.value?.step?.typedChars === 15, `(control) an ordinary field is typed into (${okCity.error?.message || "typed"})`);
+      ok(!logged.some((l) => l.includes("secret-city-zq9")) && !JSON.stringify(okCity.value).includes("secret-city-zq9"), "the typed text is never logged or echoed");
+      form.close();
+      await T.reset();
     }
   } finally {
     renderTest.setNetworkGuard(null);
