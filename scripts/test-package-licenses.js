@@ -16,7 +16,7 @@ const rootPkg = JSON.parse(read("package.json"));
 ok(/^AGPL-3\.0/.test(rootPkg.license || ""), `root package.json is AGPL (${rootPkg.license})`);
 ok(/GNU AFFERO GENERAL PUBLIC LICENSE/.test(read("LICENSE")), "root LICENSE is the AGPL text");
 
-const PACKAGES = ["mcp", "client", "tollbooth", "openclaw", "facilitator", "adapters/agentkit", "adapters/eliza"];
+const PACKAGES = ["mcp", "client", "tollbooth", "openclaw", "facilitator", "adapters/agentkit", "adapters/eliza", "adapters/virtuals-game"];
 const readme = read("README.md");
 for (const dir of PACKAGES) {
   const pkg = JSON.parse(read(`${dir}/package.json`));

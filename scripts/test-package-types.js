@@ -59,6 +59,7 @@ const MISUSE = {
   "adapters/strands": `m.agent402Tools({ slugs: [1] });`,
   "adapters/google-adk": `m.agent402ToolSpecs({ fetch: "x" });`,
   "adapters/agentkit": `m.agent402Actions({ payees: "0xabc" });`,
+  "adapters/virtuals-game": `m.agent402FunctionSpecs({ slugs: "render" });`,
 };
 
 /** Names a JS module exports, read from its export statements. */

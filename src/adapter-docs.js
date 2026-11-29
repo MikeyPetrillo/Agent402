@@ -15,6 +15,7 @@ const BASE = [
   { slug: "google-adk", name: "Google ADK", tagline: "Google Agent Development Kit integration" },
   { slug: "openai-agents", name: "OpenAI Agents SDK", tagline: "OpenAI Agents SDK integration" },
   { slug: "strands", name: "Strands Agents", tagline: "Strands Agents integration" },
+  { slug: "virtuals-game", name: "GAME framework", tagline: "GAME framework worker and functions" },
 ];
 
 export const ADAPTERS = BASE.map((a) => {
@@ -39,7 +40,7 @@ export const ADAPTERS = BASE.map((a) => {
 export function adapterDocsIndex(baseUrl) {
   const canonical = `${baseUrl}/docs/adapters`;
   const title = "Framework Adapters - Agent402 Docs";
-  const description = "Adapter documentation for every supported agent framework: OpenAI, Anthropic, Vercel AI SDK, LangChain, LlamaIndex, Google ADK, OpenAI Agents and Strands.";
+  const description = "Adapter documentation for every supported agent framework: OpenAI, Anthropic, Vercel AI SDK, LangChain, LlamaIndex, Google ADK, OpenAI Agents, Strands and the GAME framework.";
 
   const cards = ADAPTERS.map((a) => `
     <a class="ml-ad-card" href="${esc(a.href)}">
@@ -60,7 +61,7 @@ export function adapterDocsIndex(baseUrl) {
   <div style="max-width:1180px;margin:0 auto;padding:50px 30px 64px;">
     ${crumbs.nav}
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 14px;">Framework Adapters.</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:620px;margin:0 0 36px;">Plug Agent402 into your agent framework. Each adapter returns native tool objects: free tools pay with proof-of-work, and paid tools pay through the payment fetch you pass in. More integrations (Coinbase AgentKit, ElizaOS and the Python LangChain toolkit) are on <a href="/integrations" style="color:var(--ink);">/integrations</a>.</p>
+    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:620px;margin:0 0 36px;">Plug Agent402 into your agent framework. Each adapter returns native tool objects: free tools pay with proof-of-work, and paid tools pay through the payment fetch you pass in. More integrations (Coinbase AgentKit, ElizaOS and the Python LangChain and GAME packages) are on <a href="/integrations" style="color:var(--ink);">/integrations</a>.</p>
 
     <div class="ml-ad-grid">
 ${cards}

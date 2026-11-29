@@ -737,6 +737,7 @@ ${listedPlatformIntegrations().map((p) => `- [${p.name}](${baseUrl}/integrations
 - [agent402-action-provider](https://www.npmjs.com/package/agent402-action-provider): AgentKit action provider (CDP, Privy, ZeroDev, viem wallets)
 - [agent402-runner-tools](https://www.npmjs.com/package/agent402-runner-tools): with the OpenAI Agents SDK
 - [agent402-actions-plugin](https://www.npmjs.com/package/agent402-actions-plugin): elizaOS plugin: find and call tools, paid over x402 from an EVM wallet or with a credits key
+- [agent402-worker-functions](https://www.npmjs.com/package/agent402-worker-functions): with the GAME framework: a worker of catalog and flagship functions, paid over x402 from a spending key
 - [agent402-model-provider](https://www.npmjs.com/package/agent402-model-provider): OpenClaw model provider: the auto-routed tier and explicit models through a local proxy, paid over x402 or with a credits key
 
 ## Skill packs (a whole job, one payment)

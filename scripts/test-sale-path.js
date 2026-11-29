@@ -81,14 +81,14 @@ const { OUR_EVM_WALLETS } = await import("../src/revenue-live.js");
   ok(sp.saleRunKeyOf(req({ "x-agent402-via": `mcp;k=${"00".repeat(24)}`, "x-agent402-via-run": RK }, "127.0.0.1")) === null && sp.saleRunKeyOf(req({ "x-agent402-via": MCP_MARKER, "x-agent402-via-run": RK })) === null, "a wrong secret or a remote socket books none");
   ok(sp.saleRunKeyOf(req({ "x-agent402-via": MCP_MARKER, "x-agent402-via-run": "not-a-key" }, "127.0.0.1")) === null, "a value that is not a run key books none");
   ok(sp.saleRunKeyOf({ headers: {}, socket: {}, asyncJobLoopback: true, asyncRunKey: RK }) === RK && sp.saleRunKeyOf({ headers: {}, socket: {}, asyncRunKey: RK }) === null, "an async job's genuine replay books its run's key; without the job's token, none");
-  const pkgs = ["client", "mcp", "openclaw", ...["agentkit", "ai-sdk", "anthropic-tools", "eliza", "google-adk", "langchain", "llamaindex", "openai-agents", "openai-tools", "strands"].map((a) => `adapters/${a}`)];
+  const pkgs = ["client", "mcp", "openclaw", ...["agentkit", "ai-sdk", "anthropic-tools", "eliza", "google-adk", "langchain", "llamaindex", "openai-agents", "openai-tools", "strands", "virtuals-game"].map((a) => `adapters/${a}`)];
   for (const d of pkgs) {
     const name = JSON.parse(readFileSync(new URL(`../${d}/package.json`, import.meta.url), "utf8")).name;
     ok(sp.CLIENT_PACKAGES.includes(name), `${name} is on the package list`);
   }
   // Each adapter's User-Agent constant is its own name and current version
   // (the client reads VERSION, the mcp package reads its manifest).
-  for (const a of ["agentkit", "ai-sdk", "anthropic-tools", "eliza", "google-adk", "langchain", "llamaindex", "openai-agents", "openai-tools", "strands"]) {
+  for (const a of ["agentkit", "ai-sdk", "anthropic-tools", "eliza", "google-adk", "langchain", "llamaindex", "openai-agents", "openai-tools", "strands", "virtuals-game"]) {
     const pkg = JSON.parse(readFileSync(new URL(`../adapters/${a}/package.json`, import.meta.url), "utf8"));
     const src = readFileSync(new URL(`../adapters/${a}/index.js`, import.meta.url), "utf8");
     const ua = (/const USER_AGENT = "([^"]+)";/.exec(src) || [])[1];
@@ -97,6 +97,8 @@ const { OUR_EVM_WALLETS } = await import("../src/revenue-live.js");
   }
   const py = readFileSync(new URL("../adapters/langchain-py/agent402_structured_tools/__init__.py", import.meta.url), "utf8");
   ok(/_USER_AGENT = f"agent402-structured-tools-py\/\{__version__\}"/.test(py) && (py.match(/"User-Agent": _USER_AGENT/g) || []).length === 3, "langchain-py sends agent402-structured-tools-py/<version> on every request");
+  const gamePy = readFileSync(new URL("../adapters/virtuals-game-py/agent402_worker_functions/__init__.py", import.meta.url), "utf8");
+  ok(sp.CLIENT_PACKAGES.includes("agent402-worker-functions-py") && /_USER_AGENT = f"agent402-worker-functions-py\/\{__version__\}"/.test(gamePy) && (gamePy.match(/"User-Agent": _USER_AGENT/g) || []).length === 2, "virtuals-game-py sends agent402-worker-functions-py/<version> on every request, a listed token");
   const mcpSrc = readFileSync(new URL("../mcp/index.js", import.meta.url), "utf8");
   ok(/h\.set\("user-agent", `agent402-mcp\/\$\{VERSION\}`\)/.test(mcpSrc), "the stdio MCP package sends agent402-mcp/<version>");
 }

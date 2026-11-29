@@ -133,6 +133,11 @@
       "path": "tollbooth"
     },
     {
+      "name": "agent402-worker-functions",
+      "registry": "npm",
+      "path": "adapters/virtuals-game"
+    },
+    {
       "name": "elizaos-plugin-agent402",
       "registry": "npm",
       "path": "renamed/elizaos-plugin-agent402",
@@ -148,6 +153,11 @@
       "name": "agent402-structured-tools",
       "registry": "pypi",
       "path": "adapters/langchain-py"
+    },
+    {
+      "name": "agent402-worker-functions",
+      "registry": "pypi",
+      "path": "adapters/virtuals-game-py"
     }
   ]
 }

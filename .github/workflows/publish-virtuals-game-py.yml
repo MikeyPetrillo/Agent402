@@ -1,0 +1,67 @@
+name: Publish agent402-worker-functions (PyPI)
+
+# Publishes the Python GAME adapter (adapters/virtuals-game-py,
+# agent402-worker-functions) to PyPI via Trusted Publishing (OpenID Connect):
+# no API token stored anywhere. PyPI verifies the request came from THIS repo +
+# THIS workflow via a short-lived OIDC token.
+#
+# Trigger: a manual run (Actions tab -> this workflow -> Run workflow), or by
+# pushing a tag like `virtuals-game-py-v0.1.0`.
+#
+# One-time PyPI setup first: a pending trusted publisher for the project name,
+# naming this repository and this workflow file, or the publish step is
+# rejected with "not a trusted publisher".
+on:
+  workflow_dispatch: {}
+  push:
+    tags:
+      - "virtuals-game-py-v*"
+
+permissions:
+  contents: read
+
+jobs:
+  # Build runs with no OIDC permission: the code that runs during a build
+  # (the build backend and anything it imports) never holds a token that PyPI
+  # would accept. Only the dist files cross to the publish job.
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Build wheel + sdist (pinned backend)
+        run: |
+          python -m pip install --quiet build==1.5.0 hatchling==1.27.0
+          python -m build --no-isolation --outdir adapters/virtuals-game-py/dist adapters/virtuals-game-py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: virtuals-game-py-dist
+          path: adapters/virtuals-game-py/dist/
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      id-token: write # REQUIRED for Trusted Publishing (OIDC). No secret needed.
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: virtuals-game-py-dist
+          path: dist/
+      # A later run re-uploads a release PyPI already holds: that file is
+      # skipped, never an error.
+      - name: Publish agent402-worker-functions to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/
+          skip-existing: true

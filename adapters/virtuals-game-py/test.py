@@ -1,0 +1,218 @@
+"""Test for agent402-worker-functions (Python).
+
+Offline: a FREE_MODE server on port 0 (booted here through
+scripts/lib/boot-server.js, or the one AGENT402_BASE_URL names) serves the
+catalog and the free tools, and a loopback stub serves wallet-only routes that
+answer 402, so the wallet paths send nothing anywhere else. The GAME SDK
+(game-sdk==0.1.5, the extra's exact pin) drives the functions through its own
+Function.execute(fn_id=..., args={name: {"value": ...}}), the call its Agent and
+Worker make. Under CI a missing game-sdk fails the test; it is never skipped.
+
+    python3 -m pip install requests "game-sdk==0.1.5"
+    python3 adapters/virtuals-game-py/test.py
+"""
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+from agent402_worker_functions import (  # noqa: E402
+    FLAGSHIP_SLUGS, DEFAULT_MAX_PER_CALL_USD, MAX_ROWS, InputError,
+    agent402_function_specs, agent402_functions, agent402_worker_config, coerce_arg,
+)
+
+passed = failed = 0
+
+
+def ok(cond, msg):
+    global passed, failed
+    if cond:
+        passed += 1
+        print(f"ok - {msg}")
+    else:
+        failed += 1
+        print(f"FAIL - {msg}", file=sys.stderr)
+
+
+try:
+    import game_sdk  # noqa: F401
+    from game_sdk.game.custom_types import Function, FunctionResultStatus
+    from game_sdk.game.agent import WorkerConfig
+    from importlib.metadata import version as _dist_version
+    HAVE_GAME = True
+except ImportError:
+    HAVE_GAME = False
+if not HAVE_GAME and os.environ.get("CI"):
+    print('FAIL - game-sdk is not installed (python3 -m pip install "game-sdk==0.1.5"); under CI the SDK path is never skipped', file=sys.stderr)
+    sys.exit(1)
+
+# The server: the one AGENT402_BASE_URL names, else a FREE_MODE boot on port 0.
+boot = None
+BASE = os.environ.get("AGENT402_BASE_URL")
+if not BASE:
+    script = (
+        'import { bootServer } from "./scripts/lib/boot-server.js";'
+        'const s = await bootServer({ env: { FREE_MODE: "true", X402_SYNC_ON_START: "false", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off" }, stores: "worker-functions-py" });'
+        'console.log("URL " + s.url);'
+        'process.stdin.resume(); process.stdin.on("end", async () => { await s.stop(); process.exit(0); });'
+    )
+    boot = subprocess.Popen(["node", "--input-type=module", "-e", script], cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    for line in boot.stdout:
+        if line.startswith("URL "):
+            BASE = line[4:].strip()
+            break
+    if not BASE:
+        print("FAIL - the FREE_MODE server did not boot", file=sys.stderr)
+        sys.exit(1)
+
+# The wallet-only stub.
+seen = {"paid": 0, "requests": 0}
+
+
+class Stub(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def _send(self, status, body):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        seen["requests"] += 1
+        if self.path.startswith("/api/pricing"):
+            return self._send(200, {"endpoints": [
+                {"slug": "dear", "name": "Dear", "method": "POST", "path": "/api/dear", "price": "$6", "computePayable": False, "category": "test", "description": "Over the default ceiling"},
+                {"slug": "cheap", "name": "Cheap", "method": "POST", "path": "/api/cheap", "price": "$0.01", "computePayable": False, "category": "test", "description": "Under the default ceiling"},
+            ]})
+        return self._send(404, {"error": "not found"})
+
+    def do_POST(self):
+        seen["requests"] += 1
+        n = int(self.headers.get("content-length") or 0)
+        self.rfile.read(n)
+        if self.headers.get("X-Test-Paid"):
+            seen["paid"] += 1
+            return self._send(200, {"paid": True})
+        return self._send(402, {"error": "payment required"})
+
+
+stub = ThreadingHTTPServer(("127.0.0.1", 0), Stub)
+threading.Thread(target=stub.serve_forever, daemon=True).start()
+STUB = f"http://127.0.0.1:{stub.server_address[1]}"
+
+try:
+    # The default flagship list is the hosted connector's (src/mcp-flagship.js).
+    src = open(os.path.join(ROOT, "src", "mcp-flagship.js"), encoding="utf8").read()
+    macro = re.search(r'export const MACRO_SERIES_SLUG = "([^"]+)";', src).group(1)
+    body = re.search(r"export const FLAGSHIP_SLUGS = \[([\s\S]*?)\];", src).group(1)
+    server_list = []
+    for line in body.split("\n"):
+        t = re.sub(r"//.*$", "", line).strip().rstrip(",")
+        if t:
+            server_list.append(macro if t == "MACRO_SERIES_SLUG" else json.loads(t))
+    ok(len(server_list) >= 5 and tuple(server_list) == FLAGSHIP_SLUGS, f"FLAGSHIP_SLUGS matches the connector's flagship list ({', '.join(server_list)})")
+
+    # Argument reading.
+    ok(coerce_arg("3", {"type": "integer"}) == 3 and coerce_arg("2.5", {"type": "number"}) == 2.5, "numbers are read from text")
+    ok(coerce_arg("true", {"type": "boolean"}) is True and coerce_arg("false", {"type": "boolean"}) is False, "booleans are read from text")
+    ok(coerce_arg('{"a":1}', {"type": "object"}) == {"a": 1} and coerce_arg("[1]", {"type": "array"}) == [1], "objects and arrays are read from JSON text")
+    for v, t in [("x", "number"), ("1.5", "integer"), ("yes", "boolean"), ("[1]", "object"), ("{", "object"), ("{}", "array")]:
+        try:
+            coerce_arg(v, {"type": t})
+            ok(False, f"{v!r} as {t} should raise")
+        except InputError:
+            ok(True, f"a value that does not read is an input error, never a guessed default ({v!r} as {t})")
+
+    built = agent402_function_specs(base_url=BASE)
+    names = [s["name"] for s in built["specs"]]
+    ok(names[:4] == ["agent402_search", "agent402_find", "agent402_call", "agent402_about"], "four catalog functions first: search, find, call, about")
+    import requests
+    pricing = requests.get(f"{BASE}/api/pricing", timeout=30).json()
+    listed = {e["slug"] for e in pricing["endpoints"]}
+    ok(len(built["slugs"]) >= 3 and all(s in listed for s in built["slugs"]), f"each flagship function is a tool the server lists ({', '.join(built['slugs'])})")
+    ok(sorted(built["slugs"] + built["skipped"]) == sorted(FLAGSHIP_SLUGS) and all(s not in listed for s in built["skipped"]), f"a flagship the server does not list is skipped and named ({', '.join(built['skipped']) or 'none'})")
+    ok(len(set(names)) == len(names) and all(re.fullmatch(r"[a-z0-9_]{1,64}", n) for n in names), "every function name is unique and in GAME's name form")
+    by = {s["name"]: s for s in built["specs"]}
+    weather = by.get("agent402_weather_current")
+    ok(weather is not None and weather["args"] and ("Wallet-only" in weather["description"] or "Free tier" in weather["description"]), "a flagship function carries its input fields and says how it is paid")
+    ok(len(agent402_function_specs(base_url=BASE, slugs=[])["specs"]) == 4, "slugs=[] gives the four catalog functions alone")
+
+    st, fb, _ = by["agent402_search"]["executable"](query="sha256")
+    s1 = json.loads(fb)
+    ok(st == "done" and any(r["slug"] == "hash" for r in s1["results"]), "agent402_search finds the hash tool for 'sha256'")
+    s2 = json.loads(by["agent402_search"]["executable"](query="hash", limit="1")[1])
+    ok(s2["returned"] == 1 and s2["matched"] > 1 and s2["truncated"] is True and s2["complete"] is False, "a capped search says so in fields")
+    ok(json.loads(by["agent402_search"]["executable"](query="a", limit="999")[1])["returned"] == MAX_ROWS, f"limit is held to {MAX_ROWS} rows")
+    ok(by["agent402_search"]["executable"](query="  ")[0] == "failed", "an empty query fails and names the argument")
+
+    want = hashlib.sha256(b"hello world").hexdigest()
+    if HAVE_GAME:
+        ok(_dist_version("game-sdk") == "0.1.5", f"the pinned GAME SDK is the one installed ({_dist_version('game-sdk')})")
+        fns = agent402_functions(base_url=BASE, slugs=["hash"])
+        fmap = {f.fn_name: f for f in fns["functions"]}
+        ok(all(isinstance(f, Function) for f in fns["functions"]) and "agent402_hash" in fmap, "agent402_functions returns game_sdk Functions, a per-slug one included")
+        r_find = fmap["agent402_find"].execute(fn_id="a1", args={"task": {"value": "sha256 hash of a string"}, "k": {"value": "3"}})
+        ok(r_find.action_status == FunctionResultStatus.DONE and any(r["slug"] == "hash" and r["example"] for r in json.loads(r_find.feedback_message)["results"]), "agent402_find through Function.execute resolves the task with a ready example")
+        r_call = fmap["agent402_call"].execute(fn_id="a2", args={"slug": {"value": "hash"}, "params": {"value": json.dumps({"text": "hello world", "algo": "sha256"})}})
+        ok(r_call.action_status == FunctionResultStatus.DONE and json.loads(r_call.feedback_message)["hex"] == want, "agent402_call ran the free-tier tool and returned sha256('hello world')")
+        r_bad = fmap["agent402_call"].execute(fn_id="a3", args={"slug": {"value": "hash"}, "params": {"value": "{not json"}})
+        ok(r_bad.action_status == FunctionResultStatus.FAILED and "nothing was called" in r_bad.feedback_message, "params that are not a JSON object fail before any call")
+        r_slug = fmap["agent402_hash"].execute(fn_id="a4", args={"text": {"value": "hello world"}, "algo": {"value": "sha256"}})
+        ok(r_slug.action_status == FunctionResultStatus.DONE and json.loads(r_slug.feedback_message)["hex"] == want, "a per-slug function reads its args and returns the tool's JSON")
+        r_miss = fmap["agent402_hash"].execute(fn_id="a5", args={"algo": {"value": "sha256"}})
+        ok(r_miss.action_status == FunctionResultStatus.FAILED and "'text'" in r_miss.feedback_message, "a missing required field fails before any call and names it")
+        r_about = fmap["agent402_about"].execute(fn_id="a6", args={})
+        about = json.loads(r_about.feedback_message)
+        ok(about["tools"] == len(pricing["endpoints"]) and about["spending"]["limits"]["maxPerCallUsd"] == DEFAULT_MAX_PER_CALL_USD and about["spending"]["freeCalls"] >= 2, "agent402_about reads the live counts and this worker's ceilings and calls")
+        wc = agent402_worker_config(base_url=BASE, slugs=[])
+        state = wc.get_state_fn(None, None)
+        ok(isinstance(wc, WorkerConfig) and len(wc.action_space) == 4 and state["agent402"]["spending"]["limits"]["maxPerCallUsd"] == DEFAULT_MAX_PER_CALL_USD, "agent402_worker_config is a WorkerConfig whose state carries the ceilings")
+    else:
+        print("note - game-sdk not installed: the SDK path ran only the plain specs (CI installs it and fails without it)")
+        st, fb, _ = by["agent402_call"]["executable"](slug="hash", params=json.dumps({"text": "hello world"}))
+        ok(st == "done" and json.loads(fb)["hex"] == want, "agent402_call ran the free-tier tool")
+
+    # Wallet paths, against the loopback stub only.
+    calls = []
+
+    def spy_fetch(method, url, **kw):
+        calls.append(url)
+        return requests.request(method, url, **{**kw, "headers": {**kw.get("headers", {}), "X-Test-Paid": "1"}})
+
+    nowallet = {s["name"]: s for s in agent402_function_specs(base_url=STUB, slugs=[])["specs"]}
+    st, fb, info = nowallet["agent402_call"]["executable"](slug="dear", params="{}")
+    ok(st == "failed" and "nothing was signed or charged" in fb and info.get("errorCode") == "payment_required", "a wallet-only tool with no way to pay fails and says nothing was charged")
+    capped = {s["name"]: s for s in agent402_function_specs(base_url=STUB, slugs=[], x402_fetch=spy_fetch)["specs"]}
+    st, fb, info = capped["agent402_call"]["executable"](slug="dear", params="{}")
+    ok(st == "failed" and "refused to pay" in fb and info.get("limit") == "max_per_call_usd" and not calls and seen["paid"] == 0, "a price over the default ceiling is refused before x402_fetch is used")
+    st, fb, _ = capped["agent402_call"]["executable"](slug="cheap", params="{}")
+    ok(st == "done" and len(calls) == 1 and seen["paid"] == 1, "a price under the ceiling is paid through x402_fetch")
+    daily = {s["name"]: s for s in agent402_function_specs(base_url=STUB, slugs=[], x402_fetch=spy_fetch, daily_limit_usd=0.015)["specs"]}
+    first = daily["agent402_call"]["executable"](slug="cheap", params="{}")
+    second = daily["agent402_call"]["executable"](slug="cheap", params="{}")
+    ok(first[0] == "done" and second[0] == "failed" and second[2].get("limit") == "daily_limit_usd" and len(calls) == 2, "the daily ceiling counts every call the worker pays and refuses the one over it")
+    for bad in ({"daily_limit_usd": "lots"}, {"max_per_call_usd": "abc"}):
+        try:
+            agent402_function_specs(base_url=STUB, slugs=[], **bad)
+            ok(False, f"{bad} should be refused")
+        except ValueError:
+            ok(True, f"a ceiling that does not read is refused at build, never dropped ({list(bad)[0]})")
+finally:
+    stub.shutdown()
+    if boot is not None:
+        boot.stdin.close()
+        boot.wait(timeout=30)
+
+print(f"\n{passed} passed, {failed} failed")
+sys.exit(1 if failed else 0)

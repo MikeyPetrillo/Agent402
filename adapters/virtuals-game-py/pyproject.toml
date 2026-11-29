@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agent402-worker-functions"
+dynamic = ["version"]
+description = "Agent402 worker and functions for use with the GAME framework's Python SDK (the applied layer of Agentic Finance): search, find and call Agent402's 500+ pay-per-call tools (x402 or MPP), plus the flagship tools as their own functions. The pure-CPU tools are free via proof-of-work; wallet-only tools pay through your x402 fetch under a per-call ceiling."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Cardhavok LLC (doing business as Havok Holdings LLC)", email = "mike@agent402.tools" }]
+keywords = ["game-sdk", "x402", "mpp", "agentic-commerce", "agentic-finance", "aifi", "agent", "tools", "agent402", "ai-agents"]
+dependencies = ["requests>=2.25"]
+
+[project.optional-dependencies]
+game = ["game-sdk==0.1.5"]
+
+[project.urls]
+Homepage = "https://agent402.tools"
+Source = "https://github.com/MikeyPetrillo/Agent402"
+
+[tool.hatch.version]
+path = "agent402_worker_functions/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["agent402_worker_functions"]
