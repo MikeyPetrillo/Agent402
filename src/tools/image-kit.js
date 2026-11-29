@@ -323,7 +323,7 @@ export const IMAGE_TOOLS = [
       input: { url: EXAMPLE_IMAGE_URL },
       inputSchema: {
         properties: {
-          url: { type: "string", description: "public http(s) image URL (fetched server-side, 5MB cap), or a data: URL, read inline and never fetched" },
+          url: { type: "string", description: "public http(s) image URL (fetched server-side, 5MB cap), or a data: URL, which is read inline and is never fetched" },
           image: { type: "string", description: `alternative: base64 image, optionally a data: URL. ${INLINE_TEXT}` },
         },
       },
@@ -355,7 +355,7 @@ export const IMAGE_TOOLS = [
       input: { url: EXAMPLE_IMAGE_URL, colors: 3 },
       inputSchema: {
         properties: {
-          url: { type: "string", description: "public http(s) image URL (fetched server-side, 5MB cap), or a data: URL, read inline and never fetched" },
+          url: { type: "string", description: "public http(s) image URL (fetched server-side, 5MB cap), or a data: URL, which is read inline and is never fetched" },
           image: { type: "string", description: `alternative: base64 image, optionally a data: URL. ${INLINE_TEXT}` },
           colors: { type: "number", description: "palette size, 1-10 (default 5)" },
         },
@@ -378,7 +378,7 @@ export const IMAGE_TOOLS = [
       input: { url: EXAMPLE_IMAGE_URL, left: 10, top: 10, width: 60, height: 40, dataUri: true },
       inputSchema: {
         properties: {
-          url: { type: "string", description: "public http(s) image URL (fetched server-side, 5MB cap), or a data: URL, read inline and never fetched" },
+          url: { type: "string", description: "public http(s) image URL (fetched server-side, 5MB cap), or a data: URL, which is read inline and is never fetched" },
           image: { type: "string", description: `alternative: base64 image, optionally a data: URL. ${INLINE_TEXT}` },
           left: { type: "number", description: "crop box left edge in px (default 0)" },
           top: { type: "number", description: "crop box top edge in px (default 0)" },
