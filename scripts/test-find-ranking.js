@@ -231,8 +231,10 @@ const FIND_TOP1 = [
 const FIND_STILL_WEAK = ["current gold price", "current stock price", "current price", "jpy volatility", "implied volatility", "bitcoin implied volatility", "tip calculator dollars"];
 // THE THING ASKED FOR (src/find-key-noun.js): the top hit covers the task's
 // modifiers ("youtube", "video", "work") and not the head of its object phrase
-// or the owner it names, so the answer is a miss with every row weak.
-const KEY_NOUN_WEAK = [["youtube video transcript", "transcript"], ["google maps places", null], ["person's work email", "person"]];
+// or the owner it names, so the answer is a miss with every row weak. (A
+// YouTube transcript is a capability family, src/capability-gaps.js, which
+// decides it first: a miss there, test-capability-gaps.js.)
+const KEY_NOUN_WEAK = [["youtube video likes", "likes"], ["google maps places", null], ["person's work email", "person"]];
 // Controls: the head is covered, the answer stays strong and its tool first.
 const KEY_NOUN_STRONG = [["dns lookup", "dns-lookup"], ["web search", "search"], ["pdf to markdown", "pdf-to-markdown"], ["youtube video search", "search-videos"], ["email validation", "email-validate"]];
 // A stock's price history has no tool while no stock tool is listed: a miss

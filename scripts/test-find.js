@@ -757,8 +757,12 @@ JSON.parse(JSON.stringify(findTools(CATALOG, "extract", { baseUrl: "https://agen
     { slug: "person-name", name: "Parse a name", description: "Split a person name into parts.", category: "text", tags: ["name"] },
     { slug: "birthday", name: "Birthday", description: "Age of a person from a birth date.", category: "time", tags: ["age"] },
   ];
-  const yt = findTools(cat, "youtube video transcript");
-  ok(yt.results[0]?.slug === "search-videos" && yt.rarestTermCovered === false && yt.keyNounsCovered === false && yt.keyNouns.join() === "transcript", `a top hit that covers the modifiers and not the head is a miss (top ${yt.results[0]?.slug}, ${JSON.stringify(yt.keyNouns)})`);
+  const yt = findTools(cat, "youtube video likes");
+  ok(yt.results[0]?.slug === "search-videos" && yt.rarestTermCovered === false && yt.keyNounsCovered === false && (yt.keyNouns || []).join() === "likes", `a top hit that covers the modifiers and not the head is a miss (top ${yt.results[0]?.slug}, ${JSON.stringify(yt.keyNouns)})`);
+  // A task a capability family names (src/capability-gaps.js) is decided by
+  // the family first: the miss stands and the head is not read again.
+  const ytGap = findTools(cat, "youtube video transcript");
+  ok(ytGap.results[0]?.slug === "search-videos" && ytGap.rarestTermCovered === false && ytGap.capabilityGap === "youtube-transcript" && !("keyNouns" in ytGap), `a family's task is a miss through the family (${ytGap.capabilityGap}, ${JSON.stringify(ytGap.keyNouns)})`);
   const em = findTools(cat, "person's work email");
   ok(em.results[0]?.slug === "email-validate" && em.rarestTermCovered === false && (em.keyNouns || []).includes("person") && em.keyNounsCovered === false, `a top hit that covers the head and not the owner is a miss (rarest ${em.rarestTerm}, ${JSON.stringify(em.keyNouns)})`);
   const vs = findTools(cat, "youtube video search");
