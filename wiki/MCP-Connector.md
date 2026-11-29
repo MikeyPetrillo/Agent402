@@ -13,7 +13,7 @@ Add **`https://agent402.tools/mcp`** as a remote MCP server:
 - **Copy-paste blocks for Claude Code, Cursor, Continue, ElizaOS and AgentCore:** https://agent402.tools/guides/agent-hosts
 - **Cursor:** Settings → MCP → *Add new MCP server* → name `agent402`, transport `streamable-http`, URL `https://agent402.tools/mcp`. (Or add directly to `~/.cursor/mcp.json`.)
 - **Codex:** run `codex mcp add agent402 --url https://agent402.tools/mcp` in a terminal.
-- **OpenCode:** in `~/.config/opencode/opencode.json`, add `{ "mcp": { "agent402": { "type": "remote", "url": "https://agent402.tools/mcp", "enabled": true } } }`.
+- **OpenCode:** add `{ "mcp": { "agent402": { "type": "remote", "url": "https://agent402.tools/mcp", "enabled": true } } }` to `~/.config/opencode/opencode.json`, its global config file.
 - **ChatGPT (on the web):** Plugins → + → *Add custom MCP server* → a name, that URL, no auth → *Create as a plugin* (where your plan offers custom MCP servers).
 - **VS Code (GitHub Copilot Chat with MCP):** *MCP: Add Server* → HTTP → `https://agent402.tools/mcp`.
 - Any client speaking **streamable HTTP** (the endpoint is stateless - every JSON-RPC message is self-contained).
