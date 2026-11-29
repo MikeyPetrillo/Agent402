@@ -176,7 +176,41 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     g.checkReadFloor();
     ok(fast.res.statusCode === 200 && paid.res.statusCode === 200, "a sender keeping up with the floor stays (it meets the server's request timeout, as before); a paid body is never cut by the floor");
     t += 20_000; g.checkReadFloor();
-    ok(fast.res.statusCode === 408, "a sender that falls under the floor later is cut then");
+    ok(fast.res.statusCode === 200, "a sender that falls under the floor later, alone under the high-water marks, is still read");
+    const crowd = run(g, reqWith({ "content-length": "10000000", ip: "4.0.0.7" }));
+    ok(crowd.nexted && fast.res.statusCode === 408, "a newcomer that would be refused busy gets the slow sender's place (408)");
+  }
+  {
+    // A lone slow connector call (a 2 MB photo at 48 KB/s from a phone uplink,
+    // its payment in the body, so unpaid at this gate) is read to the end
+    // while its pool is mostly free; under pressure from other reservations
+    // the same sender is cut by the periodic check.
+    let t = 5_000_000;
+    const reqWith = (headers, path = "/mcp") => { const q = fakeReq(headers, path); q.read = 0; q.complete = false; q.socket = { destroyed: false, destroy() { this.destroyed = true; } }; return q; };
+    const mk = () => createLargeBodyGate({
+      routes: [["/mcp", 13_000_000, { unpaidPool: "mcp", reserveFactor: 4 }]], isPaid: () => false, bodyQuoted: () => true,
+      clientKey: (req) => req.headers.ip, maxInflightBytes: 256 * 1024 * 1024, unpaidPools: { mcp: 128 * 1024 * 1024 },
+      now: () => t, bytesReadOf: (req) => req.read, readGraceMs: 5000, minReadBytesPerSec: 64 * 1024,
+    });
+    const g = mk();
+    const phone = run(g, reqWith({ "content-length": String(2 * 1024 * 1024), ip: "6.0.0.1" }));
+    ok(phone.nexted && g.unpaidBytes("mcp") / (128 * 1024 * 1024) < 0.1, "the phone's 2 MB message holds under a tenth of the connector's pool");
+    let cutAt = null;
+    for (let s = 1; s <= 44 && phone.req.read < 2 * 1024 * 1024; s++) {
+      t += 1000; phone.req.read = Math.min(2 * 1024 * 1024, s * 48 * 1024);
+      g.checkReadFloor();
+      if (phone.res.statusCode === 408) { cutAt = s; break; }
+    }
+    ok(cutAt === null && phone.req.read === 2 * 1024 * 1024, `a lone 2 MB body at 48 KB/s is read to the end with the pool mostly free (${cutAt === null ? "not cut" : `cut at ${cutAt} s`})`);
+    phone.req.complete = true; phone.res.emit("finish");
+    const g2 = mk();
+    const crowd = [1, 2, 3, 4].map((k) => run(g2, reqWith({ "content-length": "6500000", ip: `6.0.1.${k}` })));
+    const slow = run(g2, reqWith({ "content-length": String(2 * 1024 * 1024), ip: "6.0.0.2" }));
+    ok(crowd.every((c) => c.nexted) && slow.nexted && g2.unpaidBytes("mcp") - 8 * 1024 * 1024 >= 0.75 * 128 * 1024 * 1024, "other messages hold three quarters of the pool");
+    for (const c of crowd) c.req.read = 50_000_000; // they keep up
+    t += 21_000; slow.req.read = 21 * 48 * 1024;
+    g2.checkReadFloor();
+    ok(slow.res.statusCode === 408 && crowd.every((c) => c.res.statusCode === 200), "under that pressure the slow sender is cut by the periodic check, and senders keeping up stay");
   }
   const free = createLargeBodyGate({ routes: [["/big", 10_000_000]], isPaid: () => false, freeMode: true });
   r = run(free, fakeReq({ "content-length": big }));
