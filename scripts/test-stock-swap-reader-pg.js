@@ -30,13 +30,16 @@ const tsOf = (n) => NOW_TS - (HEAD - n) * SPB;
 const w = (v) => BigInt.asUintN(256, BigInt(v)).toString(16).padStart(64, "0");
 // One swap every 5,000 blocks at a fixed price (sqrtPriceX96 of 1e-12 x 2^96: 1 USDG per token).
 const SQRT = (1n << 96n) / 1_000_000n;
-function chain() {
+// `until` holds every read of the chain until it settles: two ticks then
+// overlap for certain, whatever order the pool's connections open in.
+function chain(until = null) {
   const calls = { total: 0 };
   return {
     calls,
-    rpc: async (method, params) => { calls.total++; const n = params[0] === "latest" ? HEAD : Number.parseInt(params[0], 16); return { number: "0x" + n.toString(16), timestamp: "0x" + tsOf(n).toString(16) }; },
+    rpc: async (method, params) => { calls.total++; await until; const n = params[0] === "latest" ? HEAD : Number.parseInt(params[0], 16); return { number: "0x" + n.toString(16), timestamp: "0x" + tsOf(n).toString(16) }; },
     logsRead: async (f) => {
       calls.total++;
+      await until;
       const from = Number.parseInt(f.fromBlock, 16), to = Number.parseInt(f.toBlock, 16);
       const out = [];
       for (let n = Math.ceil(from / 5000) * 5000; n <= to; n += 5000) out.push({ address: POOL, topics: [V3_SWAP_TOPIC], data: "0x" + w(-(10n ** 18n)) + w(1_000_000n) + w(SQRT) + w(1) + w(0), blockNumber: "0x" + n.toString(16), logIndex: "0x0", blockTimestamp: "0x" + tsOf(n).toString(16) });
@@ -50,8 +53,15 @@ const reader = (c, owner) => createStockSwapReader({ pools: POOLS, rpc: c.rpc, l
 const swapsStored = (body) => Object.values(body?.days?.[POOL] || {}).reduce((a, b) => a + b[6], 0);
 
 {
-  const ca = chain(), cb = chain();
-  const [ra, rb] = await Promise.all([reader(ca, "replica-a").tick(), reader(cb, "replica-b").tick()]);
+  // Each replica's reads wait until the other's tick has returned (or 10 s),
+  // so the walker still holds the lease while the other one asks for it. A
+  // pool that opens the second connection late no longer lets the first walk
+  // end before the second asks; a lease that let both in would see both walk.
+  const ended = () => { let done; const p = new Promise((r) => { done = r; }); return { p, done }; };
+  const endA = ended(), endB = ended();
+  const within = (p) => Promise.race([p, new Promise((r) => setTimeout(r, 10_000).unref())]);
+  const ca = chain(within(endB.p)), cb = chain(within(endA.p));
+  const [ra, rb] = await Promise.all([reader(ca, "replica-a").tick().finally(endA.done), reader(cb, "replica-b").tick().finally(endB.done)]);
   const ran = [ra, rb].filter((r) => r.ran);
   ok(ran.length === 1 && [ra, rb].some((r) => r.ran === false && r.reason === "held"), `two replicas tick at once: one walks, the other is held (${ra.ran ? "a" : "b"} walked)`);
   ok((ra.ran ? cb : ca).calls.total === 0, "the held replica makes no read");
