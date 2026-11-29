@@ -242,7 +242,7 @@ function decodeImageInput(input, field = "image") {
   return heicForEngine(readInlineImage(input, { field, tool: "image-ocr", formats: OCR_INLINE_FORMATS, maxBytes: OCR_INLINE_MAX_BYTES, toolReadsHeader: true }).buffer, field);
 }
 function heicForEngine(buf, field) {
-  return decodableImage(buf, { field, tool: "image-ocr", maxPixels: OCR_MAX_PIXELS, maxSide: OCR_MAX_SIDE });
+  return decodableImage(buf, { formats: OCR_INLINE_FORMATS, field, tool: "image-ocr", maxPixels: OCR_MAX_PIXELS, maxSide: OCR_MAX_SIDE });
 }
 
 // Tesseract supports a long list of languages by 3-letter ISO 639-2 code.

@@ -56,8 +56,8 @@ const EXIF_INLINE = { formats: ["png", "jpeg", "tiff", "bmp", "gif", "webp", "he
 
 /** The bytes the tool's decoder reads: a HEIC image decoded to PNG under the
  *  pixel cap, any other image as it came (src/inline-image.js decodableImage). */
-function forDecoder(buf, { name = "image", tool, maxPixels = MAX_SRC_PIXELS, raw = false } = {}) {
-  return raw ? buf : decodableImage(buf, { field: name, tool: tool || "this tool", maxPixels });
+function forDecoder(buf, { name = "image", tool, maxPixels = MAX_SRC_PIXELS, formats = IMAGE_INLINE_FORMATS, raw = false } = {}) {
+  return raw ? buf : decodableImage(buf, { formats, field: name, tool: tool || "this tool", maxPixels });
 }
 
 function decodeB64(field, { name = "image", tool, maxPixels = MAX_SRC_PIXELS, formats = IMAGE_INLINE_FORMATS, raw = false } = {}) {
@@ -65,7 +65,7 @@ function decodeB64(field, { name = "image", tool, maxPixels = MAX_SRC_PIXELS, fo
   // The format and the header's size are read by the pool's own header check
   // (image-headers.js, before any decoder), whose refusals this tool always gave.
   const { buffer } = readInlineImage(field, { field: name, tool: tool || "this tool", formats, maxBytes: IMAGE_INLINE_MAX_BYTES, maxPixels, toolReadsHeader: true });
-  return forDecoder(buffer, { name, tool, maxPixels, raw });
+  return forDecoder(buffer, { name, tool, maxPixels, formats, raw });
 }
 
 // The base64-only path for the three compute-payable tools. The bytes are decoded

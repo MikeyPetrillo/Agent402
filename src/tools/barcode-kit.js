@@ -36,7 +36,7 @@ async function toImageBuffer(imageField) {
   if (typeof imageField !== "string" || !imageField.trim()) throw bad('Missing "image" (base64 PNG, JPEG or HEIC, optionally a data: URL)');
   const read = readInlineImage(imageField, { tool: "barcode-decode", ...BARCODE_INLINE });
   const format = read.format === "heic" ? "png" : read.format;
-  const buf = await decodableImage(read.buffer, { tool: "barcode-decode", maxPixels: MAX_PIXELS });
+  const buf = await decodableImage(read.buffer, { formats: BARCODE_INLINE.formats, tool: "barcode-decode", maxPixels: MAX_PIXELS });
   // The header's size, before any decoder (400s, as this tool always answered).
   const dims = declaredDimensions(buf);
   if (!dims || !(dims.width > 0) || !(dims.height > 0)) throw bad(`could not decode ${format === "png" ? "PNG" : "JPEG"} image: unreadable header`);

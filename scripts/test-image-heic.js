@@ -236,7 +236,11 @@ function grid({ rows, columns, outW = columns * 512, outH = rows * 512, tileW = 
   writeFileSync(hang, 'import { parentPort } from "node:worker_threads"; parentPort.postMessage({ started: true }); for (;;) {}\n');
   __setHeicWorkerForTest(hang);
   const t0 = performance.now();
-  await throwsWith(() => decodeHeic(PHOTO, { maxPixels: 40e6, timeoutMs: 400 }), 422, /longer than 0.4s/, "a decode past its deadline is a 422");
+  // A watchdog of our own, so a deadline that never fires fails here instead of hanging the suite.
+  let watchdog;
+  const raced = () => Promise.race([decodeHeic(PHOTO, { maxPixels: 40e6, timeoutMs: 400 }), new Promise((_, reject) => { watchdog = setTimeout(() => reject(Object.assign(new Error("no answer within 10 s"), { statusCode: 0 })), 10_000); })]);
+  await throwsWith(raced, 422, /longer than 0.4s/, "a decode past its deadline is a 422");
+  clearTimeout(watchdog);
   ok(performance.now() - t0 < 5000 && heicPoolState().running === 0, `the hung decode's thread is ended and its slot freed (${Math.round(performance.now() - t0)} ms)`);
   __setHeicWorkerForTest(null);
   const after = await decodeHeic(PHOTO, { maxPixels: 40e6 });

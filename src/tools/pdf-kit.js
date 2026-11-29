@@ -20,7 +20,7 @@ const MAX_INPUTS = 20;
 // A HEIC photo is decoded to JPEG for the page (src/tools/image-heif.js), its
 // declared size held to the same pixel cap first.
 const PDF_INLINE = { formats: ["png", "jpeg", "heic"], maxBytes: 9_000_000, maxPixels: MAX_SRC_PIXELS };
-const pageImage = (buf, field) => decodableImage(buf, { field, tool: "images-to-pdf", maxPixels: MAX_SRC_PIXELS, output: "jpeg" });
+const pageImage = (buf, field) => decodableImage(buf, { formats: PDF_INLINE.formats, field, tool: "images-to-pdf", maxPixels: MAX_SRC_PIXELS, output: "jpeg" });
 
 function need(input, field) {
   const v = input[field];

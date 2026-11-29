@@ -221,11 +221,12 @@ export function readInlineImage(value, { field = "image", tool = "this tool", fo
 
 /**
  * The bytes a tool's decoder reads: a HEIC image decoded to PNG (its layout
- * held to the caps first, src/tools/image-heif.js), any other image as it came.
+ * held to the caps first, src/tools/image-heif.js) when `formats` (the formats
+ * the tool reads) holds "heic", any other image as it came.
  * @returns {Promise<Buffer>}
  */
-export async function decodableImage(buffer, { field = "image", tool = "this tool", maxPixels = Infinity, maxSide = Infinity, output = "png" } = {}) {
-  if (sniffImageFormat(buffer) !== "heic") return buffer;
+export async function decodableImage(buffer, { formats, field = "image", tool = "this tool", maxPixels = Infinity, maxSide = Infinity, output = "png" } = {}) {
+  if (!Array.isArray(formats) || !formats.includes("heic") || sniffImageFormat(buffer) !== "heic") return buffer;
   return (await decodeHeic(buffer, { field, tool, maxPixels, maxSide, output })).buffer;
 }
 
