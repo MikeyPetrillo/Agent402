@@ -1518,7 +1518,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       let notifyTarget = null;
       if (meta && typeof meta === "object" && meta[NOTIFY_META] !== undefined) {
         try { notifyTarget = await jobNotices().validate(String(meta[NOTIFY_META]), `_meta["${NOTIFY_META}"]`); }
-        catch (e) { return { content: [{ type: "text", text: `${e.message} Nothing was started and no payment was claimed.` }], isError: true }; }
+        catch (e) { return { content: [{ type: "text", text: `${mcpErrorText(e)} Nothing was started and no payment was claimed.` }], isError: true }; }
       }
       // An email notice: the tool argument (taken out of the tool's input) or
       // _meta; one address, never echoed in a result or a log.
@@ -1526,7 +1526,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       const emailRaw = notifyEmailArg !== undefined ? notifyEmailArg : meta?.[NOTIFY_EMAIL_META];
       if (emailRaw !== undefined) {
         try { notifyEmail = jobNotices().validateEmail(emailRaw, NOTIFY_EMAIL_FIELD); }
-        catch (e) { return { content: [{ type: "text", text: `${e.message} Nothing was started and no payment was claimed.` }], isError: true }; }
+        catch (e) { return { content: [{ type: "text", text: `${mcpErrorText(e)} Nothing was started and no payment was claimed.` }], isError: true }; }
       }
       // Capacity is checked BEFORE anything is spent. Over the ceiling we refuse
       // cheaply rather than starting a run we cannot hand back.

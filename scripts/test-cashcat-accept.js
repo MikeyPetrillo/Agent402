@@ -24,6 +24,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { encodeFunctionResult, parseAbi, decodeFunctionData, getAddress, encodeFunctionData } from "viem";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
+import { fileURLToPath } from "node:url";
 
 const Q = await import("../src/cashcat-quote.js");
 const A = await import("../src/cashcat-accept.js");
@@ -564,7 +565,7 @@ const plain = { slug: "uuid", price: "$0.01" };
     sl.recordSale({ slug: "uuid", priceUsd: 0.01, rail: "usdc", network: "robinhood", payer: "${SPEND}", tx: "0xbad", wire: "x402", asset: "x y", tokenAmount: "-1" });
     console.log(JSON.stringify({ ok: true, summary: sl.salesSummary({ detailed: false }).totals }));
     process.exit(0);`;
-  const out = childJson(execFileSync(process.execPath, ["--input-type=module", "-e", src], { env: { ...process.env, SALES_LEDGER_DB: file, STATE_DATABASE_URL: "" }, cwd: new URL("..", import.meta.url).pathname, encoding: "utf8" }));
+  const out = childJson(execFileSync(process.execPath, ["--input-type=module", "-e", src], { env: { ...process.env, SALES_LEDGER_DB: file, STATE_DATABASE_URL: "" }, cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8" }));
   const d = new Database(file, { readonly: true });
   const rows = Object.fromEntries(d.prepare("SELECT tx, asset, token_amount, price_usd FROM sales").all().map((r) => [r.tx, r]));
   d.close();

@@ -18,6 +18,11 @@ import { createRequire } from "node:module";
 import { PNG } from "pngjs";
 import jpeg from "jpeg-js";
 
+// Outside a worker thread (a script that imports every tool module) there is
+// no caller to answer: the import fails here, before the console is touched,
+// the way the other worker modules' imports fail.
+if (!parentPort) throw new Error("image-heif-worker.js runs only as a worker thread");
+
 const require = createRequire(import.meta.url);
 // The decoder's glue writes progress and failures to the console; an image's
 // failure is answered below in our own words, and nothing of it is logged.

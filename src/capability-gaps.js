@@ -15,7 +15,7 @@
 // with controls in scripts/test-capability-gaps.js. Deterministic, bounded
 // patterns over bounded text; no model, no network.
 
-import { stockToolServed } from "./tools/stock-provider.js";
+import { stockToolServed, stockQuoteEnabled } from "./tools/stock-provider.js";
 
 const TEXT_MAX = 500;
 // Lowercase, every run of other characters one space, padded with a space at
@@ -238,6 +238,36 @@ const STOCK_SERIES_NAME_RE = / (?:history|historical|historic|bars|candles|candl
 const STOCK_OTHER_JOB_RE = / (?:split|splits|dividend|dividends|earnings|insider|insiders|filing|filings|news|sentiment|forecast|forecasts|prediction|predictions|option|options|holdings|ownership|buyback|buybacks|screener|tokenized|token|tokens) /;
 const namedForStockPriceHistory = (n) => STOCK_NAME_RE.test(n) && STOCK_SERIES_NAME_RE.test(n) && !COIN_RE.test(n) && !STOCK_OTHER_JOB_RE.test(n);
 
+// ---- a stock's current price ----
+// No tool here answers a stock's price now (stock-quote is never listed,
+// src/tools/stock-provider.js). The listed tokenized-stock tools read a
+// TOKEN's pool price on a chain, which trades around the clock and can differ
+// from the share price, so a task that asks for the stock's own price is a
+// miss, never answered with a token price as if it were the share's.
+// The same positive shape: a stock word or a listed ticker, a price or quote
+// word, and only words that say when ("current", "live") or function words.
+// Any other word (token, tokenized, chain, history, news) is another job and
+// is ranked and served as before, so "stock token price" still reaches the
+// token tool.
+const STOCK_QUOTE_WORD_RE = /^(?:price|prices|quote|quotes)$/;
+const STOCK_NOW_WORDS = new Set(["current", "currently", "latest", "live", "now", "today", "todays", "realtime", "real", "time", "intraday", "right", "trading", "per", "how", "much", "s"]);
+function asksStockPrice(n) {
+  const w = n.trim().split(" ");
+  if (w.length > ASK_MAX_WORDS) return false;
+  let stocks = 0, prices = 0;
+  for (const t of w) {
+    if (STOCK_WORD_RE.test(t) || STOCK_TICKERS.has(t)) stocks++;
+    else if (STOCK_QUOTE_WORD_RE.test(t)) prices++;
+    else if (!ASK_WORDS.has(t) && !STOCK_NOW_WORDS.has(t)) return false; // any other word: another job
+  }
+  return stocks >= 1 && prices >= 1;
+}
+// A row named for it: a stock word and a price or quote word in its slug or
+// name, and no coin, token, series or other-job word (a token's pool price
+// is not a stock's price).
+const STOCK_QUOTE_NAME_RE = / (?:price|prices|quote|quotes) /;
+const namedForStockPrice = (n) => STOCK_NAME_RE.test(n) && STOCK_QUOTE_NAME_RE.test(n) && !COIN_RE.test(n) && !STOCK_SERIES_NAME_RE.test(n) && !STOCK_OTHER_JOB_RE.test(n);
+
 export const CAPABILITY_GAPS = Object.freeze([
   Object.freeze({
     id: "ip-geolocation",
@@ -267,6 +297,14 @@ export const CAPABILITY_GAPS = Object.freeze([
     // The shape first: the switch is read only for a query that has it.
     asks: (n) => asksStockPriceHistory(n) && !stockToolServed("stock-history"),
     covers: namedForStockPriceHistory,
+  }),
+  Object.freeze({
+    id: "stock-price",
+    label: "a stock's current price",
+    terms: Object.freeze(["stock", "quote"]),
+    // The shape first: the switch is read only for a query that has it.
+    asks: (n) => asksStockPrice(n) && !stockQuoteEnabled(),
+    covers: namedForStockPrice,
   }),
 ]);
 
