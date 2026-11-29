@@ -952,6 +952,7 @@ import { loadRemovedOrigins } from "./x402-index.js";
 import { unloadedStores } from "./store-retry.js";
 import { dispatchEligibility, dispatchLegend, unprovenLaneAtLivePayTo } from "./dispatch-eligibility.js";
 import { routeExcludedCategory } from "./route-category.js";
+import { handOffFamilyOf } from "./capability-gaps.js";
 import { sellerListedOnly } from "./router-listed-only.js";
 import { tempoCandidateOf, resolvedCandidateOf } from "./sor-candidates.js";
 import { baseUnprovenAllowanceUsd, configureUnprovenSharedPayTos } from "./base-unproven.js";
@@ -2206,6 +2207,13 @@ async function resolveExternalSeller(task, { cap, chain = "base", limit = 1, wan
     if (sellerListedOnly(r.url) || sellerListedOnly(r.seller)) {
       gateDrops.total++;
       gateDrops.byReason.listed_only = (gateDrops.byReason.listed_only || 0) + 1;
+      return false;
+    }
+    // A listing named for a hand-off-only job (src/capability-gaps.js
+    // `handOff`) is never bought on any chain; discovery keeps listing it.
+    if (handOffFamilyOf(r)) {
+      gateDrops.total++;
+      gateDrops.byReason.hand_off_only = (gateDrops.byReason.hand_off_only || 0) + 1;
       return false;
     }
     if (!routeExcludedCategory(r)) return true;
@@ -6157,7 +6165,7 @@ if (_credits) {
   });
   // The key holder's spend view (src/credits-spend.js): /credits/spend and
   // GET /api/credits/spend, read only, private to the key presented. Served
-  // whenever credits are configured, as the balance read is.
+  // only while credits are on sale (the switch is read per request).
   mountCreditsSpend(app, { credits: _credits, salesOn: creditsSalesEnabled, baseUrl: BASE_URL,
     grantsForKey: (keyId) => (_mcpOAuth && _mcpOAuth.enabled() ? _mcpOAuth.grantsForKey(keyId) : []) });
   // Refund on request (src/credits.js requestRefund): the holder presents the
@@ -11508,8 +11516,8 @@ mountAnswerShares(app, {
 // Operator takedown of one shared answer: its page, JSON and card answer 410
 // "removed" from then on. Body {"id": "<share id>", "note": "<why>"}.
 app.post("/__operator/answer-shares/delete", express.json({ limit: "8kb" }), async (req, res) => {
-  res.set("Cache-Control", "private, no-store");
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store");
   const id = String(req.body?.id || "").trim().replace(/^.*\/answers\//, "").replace(/(\.json|\/card\.(png|svg))$/, "");
   let r;
   try { r = await removeShare(id, req.body?.note); } catch { return res.status(503).json({ error: "the share store could not be written" }); }

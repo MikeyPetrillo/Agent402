@@ -28,8 +28,9 @@
 // Lanes: an operator's EVM_RPC_<chainId> (EVM_RPC_8453, EVM_RPC_1), then the
 // keyed lane (ALCHEMY_API_KEY), never a PublicNode host; with neither the
 // tool answers 503 (Base's own public RPC refuses eth_getLogs to it).
-// Keyed reads count against the "alchemy" daily ceiling through the fetch
-// hook (src/upstream-hard-caps.js), one unit per HTTP request.
+// Keyed reads count against the "alchemy" daily ceiling one unit per JSON-RPC
+// call: the fetch hook (src/upstream-hard-caps.js) counts the HTTP request,
+// and a batch's other calls are taken here.
 //
 // Covered by scripts/test-token-traders-kit.js (offline, stubbed fetch).
 
@@ -38,12 +39,12 @@ import { priceFromSqrtPriceX96, unitsOf, V3_SELECTORS, V3_FEE_TIERS } from "../o
 import { V3_SWAP_TOPIC } from "../stock-swap-bars.js";
 import { partialFields, clampFields } from "../partial-answer.js";
 import { redactSecrets } from "./redact.js";
-import { hardCapNameForHost, takeHardCapShare, releaseHardCapShare, neverReachedUpstream } from "../upstream-hard-caps.js";
+import { hardCapNameForHost, takeHardCapShare, releaseHardCapShare, takeHardCap, releaseHardCap, hardCapError, neverReachedUpstream } from "../upstream-hard-caps.js";
 import { notChargedHere } from "../not-charged.js";
 
 // This tool's share of the keyed host's shared daily ceiling (HARD_CAP_SHARES
 // in src/upstream-hard-caps.js, TOKEN_TOP_TRADERS_KEYED_DAILY_MAX): one unit
-// per HTTP request to that host, so its many-read calls never spend the
+// per JSON-RPC call to that host (a batch counts each call), so its many-read calls never spend the
 // ceiling other tools' keyed reads need.
 export const KEYED_SHARE = "token-top-traders";
 
@@ -163,15 +164,27 @@ export function makeTransport(lanes) {
     let capName = null;
     try { capName = hardCapNameForHost(new URL(url).host); } catch { capName = null; }
     const takenAt = Date.now();
-    if (capName && !takeHardCapShare(KEYED_SHARE, capName, takenAt)) throw shareSpentError(takenAt);
+    // A batch is counted per call: the share takes calls.length units, and
+    // the shared ceiling, whose fetch hook counts the HTTP request as one,
+    // takes the batch's other calls here.
+    const units = calls.length;
+    if (capName && !takeHardCapShare(KEYED_SHARE, capName, takenAt, units)) throw shareSpentError(takenAt);
+    const extra = units - 1;
+    if (capName && extra > 0 && !takeHardCap(capName, takenAt, extra)) {
+      releaseHardCapShare(KEYED_SHARE, capName, takenAt, Date.now(), units);
+      throw hardCapError();
+    }
     reads.httpRequests++;
     reads.rpcCalls += calls.length;
     let res;
     try {
       res = await upstreamFetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) }, ctx);
     } catch (e) {
-      // A request that never left this process gives its unit back.
-      if (capName && (e?.hardCap || neverReachedUpstream(e?.cause ?? e))) releaseHardCapShare(KEYED_SHARE, capName, takenAt);
+      // A request that never left this process gives its units back.
+      if (capName && (e?.hardCap || neverReachedUpstream(e?.cause ?? e))) {
+        releaseHardCapShare(KEYED_SHARE, capName, takenAt, Date.now(), units);
+        if (extra > 0) releaseHardCap(capName, takenAt, Date.now(), extra);
+      }
       throw e;
     }
     if (res.status === 429) throw Object.assign(bad("Chain data rate limit reached upstream - retry shortly", 503), { upstreamStatus: 429, laneFailure: true });
@@ -539,6 +552,11 @@ export const TOKEN_TRADERS_TOOLS = [
         },
         required: ["token"],
       },
+      // ILLUSTRATIVE: the shape and field names are the tool's own, and the
+      // pool and token are real (cbBTC's Uniswap v3 USDC pool on Base, prices
+      // near the time written); the trader row is made up (shortened, never a
+      // person's wallet) and the counts are round. A live read needs the keyed
+      // lane (Base's own public RPC does not serve these log reads).
       output: {
         example: {
           network: "base", chainId: 8453,
@@ -546,13 +564,13 @@ export const TOKEN_TRADERS_TOOLS = [
           rank: "volume",
           window: { fromBlock: 63796100, toBlock: 63797899, blocks: 1800, approxSeconds: 3600, coveredFromBlock: 63796100, coveredBlocks: 1800, complete: true },
           partial: false, partialReasons: [],
-          pools: [{ address: "0x4c1e…b5aa", version: "v3", fee: 100, quote: "WETH" }],
-          quotePricesUsd: { USDC: 1, WETH: 3000.12 },
-          totals: { swaps: 120, transactions: 95, traders: 30, volumeUsd: 250000.5, tokenVolume: 2.5 },
-          traders: [{ address: "0x1a2b…9f0e", volumeUsd: 41000.25, boughtUsd: 21000.1, soldUsd: 20000.15, netUsd: 999.95, boughtToken: 0.21, soldToken: 0.2, netToken: 0.01, trades: 12, transactions: 9, firstSeenBlock: 63796210, lastSeenBlock: 63797880 }],
+          pools: [{ address: "0xfbb6eed8e7aa03b138556eedaf5d271a5e1e43ef", version: "v3", fee: 500, quote: "USDC" }],
+          quotePricesUsd: { USDC: 1, WETH: 1651.42 },
+          totals: { swaps: 120, transactions: 95, traders: 30, volumeUsd: 149025.4, tokenVolume: 2.5 },
+          traders: [{ address: "0x1a2b…9f0e", volumeUsd: 24440.16, boughtUsd: 12518.13, soldUsd: 11922.03, netUsd: 596.1, boughtToken: 0.21, soldToken: 0.2, netToken: 0.01, trades: 12, transactions: 9, firstSeenBlock: 63796210, lastSeenBlock: 63797880 }],
           returned: 5, matched: 30, complete: false, truncated: true,
-          method: { trader: "The trader is the sender (from) of the transaction that made the swap..." },
-          reads: { httpRequests: 4, rpcCalls: 110, rpcCallCeiling: 172 },
+          method: METHOD,
+          reads: { httpRequests: 4, rpcCalls: 110, rpcCallCeiling: readCeilingOf(NETWORKS.base) },
           source: "onchain", fetchedAt: "2026-11-29T12:00:00.000Z",
         },
       },

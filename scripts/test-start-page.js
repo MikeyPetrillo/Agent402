@@ -374,5 +374,21 @@ try {
   ok(cases.every(([o, want]) => startPage(ORIGIN, catalog, o).includes(`href="${SPEND_PATH}"`) === want), "no other part of /start links /credits/spend while credits are off");
 }
 
+// The page's title, meta description and the /llms.txt line that links it name
+// every client the page has a card for, and /llms.txt links the OpenCode card absolutely.
+{
+  const html = startPage("https://agent402.tools", {});
+  const title = (html.match(/<title>([^<]*)<\/title>/) || [])[1] || "";
+  const desc = (html.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
+  for (const name of ["Claude", "Codex", "Cursor", "OpenCode"]) {
+    ok(title.includes(name) && desc.includes(name), `/start's title and description name ${name} ("${title}")`);
+  }
+  const { llmsTxt } = await import("../src/seo.js");
+  const llms = llmsTxt("https://agent402.tools", {});
+  const line = llms.split("\n").find((l) => l.startsWith("- [Start here]")) || "";
+  ok(["Claude Code", "Codex", "Cursor", "OpenCode"].every((n) => line.includes(n)), `/llms.txt's Start here line names every client (${line})`);
+  ok(llms.includes("OpenCode: https://agent402.tools/start#opencode") && !/OpenCode: \/start/.test(llms), "/llms.txt links the OpenCode card absolutely");
+}
+
 console.log(`\n${pass} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -61,7 +61,7 @@ One command sets it up for Claude Code, Codex, Cursor and OpenCode, then proves 
 npx -y agent402-mcp@0.18.0 init
 ```
 
-It shows each change before it makes it (`--yes` makes them without asking), backs up any file it edits (`~/.codex/config.toml`, `~/.cursor/mcp.json`, `~/.config/opencode/opencode.json`; Claude Code through `claude mcp add`), leaves an `agent402` entry already there as it is, and makes a new spending wallet on your computer only with `--wallet` (the key is never shown and a stored key is never replaced). By hand, Codex is `codex mcp add agent402 -- npx -y agent402-mcp@0.18.0` and OpenCode is `{ "mcp": { "agent402": { "type": "local", "command": ["npx", "-y", "agent402-mcp@0.18.0"], "enabled": true } } }` in `~/.config/opencode/opencode.json`. With a key in the config instead:
+It shows each change before it makes it (`--yes` makes them without asking), backs up any file it edits (`~/.codex/config.toml`, `~/.cursor/mcp.json`, `~/.config/opencode/opencode.json`; Claude Code through `claude mcp add`), leaves an `agent402` entry already there as it is, and makes a new spending wallet on your computer only with `--wallet` or when you answer yes at the terminal (the key is never shown and a stored key is never replaced). By hand, Codex is `codex mcp add agent402 -- npx -y agent402-mcp@0.18.0` and OpenCode is `{ "mcp": { "agent402": { "type": "local", "command": ["npx", "-y", "agent402-mcp@0.18.0"], "enabled": true } } }` in `~/.config/opencode/opencode.json`. With a key in the config instead:
 
 ```json
 { "mcpServers": { "agent402": {

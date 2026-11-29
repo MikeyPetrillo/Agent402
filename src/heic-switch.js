@@ -10,14 +10,31 @@
 // Every read of the switch goes through heicDecodeEnabled(). Kept apart from
 // the decoder so the tool kits, the changelog and the tests can read it
 // without importing src/tools/image-heif.js.
+//
+// The decoder package (libheif-js) is an optional dependency: an install
+// without optional packages has no HEVC decoder at all. The switch then reads
+// off whatever HEIC_DECODE says, so no listing offers what the server cannot
+// decode. Its presence is resolved once, never loaded here.
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+let installed = null;
+/** True when the decoder package is installed (resolved, not loaded). */
+export function heicDecoderInstalled() {
+  if (installed === null) {
+    try { require.resolve("libheif-js/libheif-wasm/libheif.js"); installed = true; } catch { installed = false; }
+  }
+  return installed;
+}
 
 /** What a refused HEIC photo's caller does next: the conversion is the
  *  caller's own, on their device; this server never converts it. */
 export const HEIC_CONVERT_TEXT = "Convert the photo to JPEG or PNG on your own device (most phones and AI apps can share a photo as JPEG) and send it again.";
 
-/** True only with HEIC_DECODE=on (trimmed, any case). */
-export function heicDecodeEnabled(env = process.env) {
-  return String(env.HEIC_DECODE || "").trim().toLowerCase() === "on";
+/** True only with HEIC_DECODE=on (trimmed, any case) and the decoder
+ *  package installed. `decoderInstalled` is injectable for the tests. */
+export function heicDecodeEnabled(env = process.env, { decoderInstalled = heicDecoderInstalled } = {}) {
+  return String(env.HEIC_DECODE || "").trim().toLowerCase() === "on" && decoderInstalled() === true;
 }
 
 /** A tool's inline formats, with "heic" added only while the switch is on. */

@@ -45,7 +45,7 @@ const READ_FROM_LICENSE_FILE = { "exif-parser@0.1.12": "MIT" };
 // by hand: "name@version": "the reason". Keyed by exact version, so a new
 // version is judged again. Each one also has a paragraph in LGPL_NOTICE.
 export const LICENSE_EXCEPTIONS = {
-  "libheif-js@1.23.5": "LGPL-3.0: libheif and libde265 compiled to WebAssembly, unmodified, loaded at run time from their own .wasm file (the HEIC decoder, src/tools/image-heif.js); the notice below names their sources",
+  "libheif-js@1.23.5": "LGPL-3.0: libheif and libde265 compiled to WebAssembly, unmodified, loaded at run time from their own .wasm file (the HEIC decoder, src/tools/image-heif.js), and only on a server that sets HEIC_DECODE=on; an optional dependency, so an install without optional packages carries none of it; the notice below names their sources",
 };
 
 // What the LGPL asks of a work that uses a library under it: notice that the
@@ -124,7 +124,7 @@ function lockRows(lockPath) {
     const own = licenseOf(p);
     const license = own === "UNKNOWN" && fromFile ? `${fromFile} (from its license file; the manifest names none)` : own;
     const effective = own === "UNKNOWN" && fromFile ? fromFile : own;
-    if (!rows.has(key)) rows.set(key, { name, version: p.version, license, effective, optional: Boolean(p.optional || p.devOptional) });
+    if (!rows.has(key)) rows.set(key, { name, version: p.version, license, effective, optional: Boolean(p.optional || p.devOptional), platform: Boolean(p.os || p.cpu || p.libc) });
   }
   return [...rows.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.version < b.version ? -1 : 1));
 }
@@ -134,7 +134,7 @@ function rowLine(r, notes) {
   const e = elected(lic);
   if (e) { lic = `${lic}, used under ${e}`; notes.add(`${r.name}@${r.version} is offered under a choice of licenses and is used under ${e}.`); }
   if (r.license === "UNKNOWN") notes.add(`${r.name}@${r.version} declares no license in its manifest; read the license file inside the package.`);
-  return `  ${r.name}@${r.version}  ${lic}${r.optional ? "  (optional, platform-specific)" : ""}`;
+  return `  ${r.name}@${r.version}  ${lic}${r.optional ? (r.platform ? "  (optional, platform-specific)" : "  (optional)") : ""}`;
 }
 
 function summary(rows) {

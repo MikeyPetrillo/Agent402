@@ -19,6 +19,7 @@ import { ADDRESS_MAX_AGE_MS, MAX_SEND_FAILURES, RECORD_KEEP_MS } from "./followu
 import { creditsSalesEnabled, withCreditsSalesDate, mcpOAuthSwitch, CONNECTED_APP_KEEP_DAYS } from "./credits-sales.js";
 import { signInLifeWords, sessionIdleWords, sessionMaxWords, lowBalanceWords } from "./credits-figures.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
+import { BROWSER_SESSION_LIMITS } from "./tools/browser-session.js";
 import { WINDOW_MS as LATE_SETTLE_WINDOW_MS, MAX_AGE_MS as LATE_SETTLE_MAX_AGE_MS } from "./late-settlements.js";
 import { WINDOW_MS as SETTLE_FAILURE_WINDOW_MS } from "./gateway-settle-breaker.js";
 import { settledHoldText, settledValidityHoldText, CONSUMED_VALIDITY_MARGIN_MS } from "./replay-guard.js";
@@ -178,6 +179,12 @@ so every claim below is verifiable in code.</p>
   in memory to compute the response. It is not stored, except in these cases:
   <ul>
     <li>the <code>/api/memory</code> tools, whose purpose <i>is</i> storage (see below);</li>
+    <li id="browser-sessions">a <code>browser-session</code> keeps, in memory only, the open page with the site's own cookies and storage, any text you
+    typed into it and its history, tied to a hash of the paying wallet (never the address), until the session ends: when
+    you close it, after ${Math.round(BROWSER_SESSION_LIMITS.idleMs / 60000)} minutes without a step, or at ${Math.round(BROWSER_SESSION_LIMITS.lifetimeMs / 60000)} minutes at most; the page and all of it are then
+    discarded. An ended session leaves a record of the wallet hash and why it ended for ${Math.round(BROWSER_SESSION_LIMITS.tombstoneMs / 60000)} minutes, so
+    its next step can say so. Typed text is never logged or echoed (an answer gives only its length). A step's answer,
+    a screenshot included, is kept like any paid answer (below);</li>
     <li>when a tool fetches a URL you name, the host name in it (never the path, the query or who asked)
     is counted per minute, so we can answer a site that asks how often we called it; the counts are
     deleted after two days;</li>

@@ -342,6 +342,16 @@ const ENRICH_RE = / (?:enrich|enriches|enriching|enrichment|enriched) /;
 const PERSON_RE = / (?:person|persons|people|peoples|contact|contacts|lead|leads|prospect|prospects|individual|individuals|candidate|candidates|linkedin) /;
 const asksPersonEnrichment = (n) => ENRICH_RE.test(n) && PERSON_RE.test(n);
 
+// HAND-OFF ONLY. A family that carries `handOff` is listed and never bought:
+// /api/find and /api/route still name the outside sellers named for the job,
+// so a buyer can pay one directly, and route-and-execute never buys one with
+// this host's wallet, whatever the task's wording (the task's family, or a
+// candidate's slug or name named for one). Two reasons, each said in the
+// refusal: delivery to a phone or a mailbox the router cannot check consent
+// for, and data whose source does not allow automated access or resale.
+const HAND_OFF_MESSAGING = "the router does not send messages, calls or mail for a buyer, since it cannot check that the people reached agreed to be contacted";
+const HAND_OFF_SOURCE = "the router does not buy that data for a buyer, since its source does not allow automated access or resale";
+
 export const CAPABILITY_GAPS = Object.freeze([
   Object.freeze({
     id: "ip-geolocation",
@@ -382,6 +392,7 @@ export const CAPABILITY_GAPS = Object.freeze([
   }),
   Object.freeze({
     id: "youtube-transcript",
+    handOff: HAND_OFF_SOURCE,
     label: "a YouTube video's transcript",
     terms: Object.freeze(["youtube", "transcript"]),
     asks: asksYoutubeTranscript,
@@ -389,6 +400,7 @@ export const CAPABILITY_GAPS = Object.freeze([
   }),
   Object.freeze({
     id: "reddit",
+    handOff: HAND_OFF_SOURCE,
     label: "Reddit posts and comments",
     terms: Object.freeze(["reddit", "subreddit"]),
     asks: asksReddit,
@@ -396,6 +408,7 @@ export const CAPABILITY_GAPS = Object.freeze([
   }),
   Object.freeze({
     id: "google-maps",
+    handOff: HAND_OFF_SOURCE,
     label: "Google Maps places and reviews",
     terms: Object.freeze(["google", "maps", "places"]),
     asks: asksGoogleMaps,
@@ -403,6 +416,7 @@ export const CAPABILITY_GAPS = Object.freeze([
   }),
   Object.freeze({
     id: "sms",
+    handOff: HAND_OFF_MESSAGING,
     label: "sending an SMS",
     terms: Object.freeze(["sms", "text"]),
     asks: asksSms,
@@ -411,6 +425,7 @@ export const CAPABILITY_GAPS = Object.freeze([
   }),
   Object.freeze({
     id: "voice-call",
+    handOff: HAND_OFF_MESSAGING,
     label: "placing a phone call",
     terms: Object.freeze(["call", "voice", "phone"]),
     asks: asksVoiceCall,
@@ -418,6 +433,7 @@ export const CAPABILITY_GAPS = Object.freeze([
   }),
   Object.freeze({
     id: "physical-mail",
+    handOff: HAND_OFF_MESSAGING,
     label: "sending physical mail",
     terms: Object.freeze(["mail", "letter", "postcard"]),
     asks: asksPhysicalMail,
@@ -450,6 +466,22 @@ export function capabilityGap(query, now = Date.now()) {
 /** Whether a row is named for the gap's capability: slug and name only. */
 export function gapNamedBy(gap, slug, name) {
   return !!gap && (gap.covers(norm(String(slug ?? "").slice(0, 120))) || gap.covers(norm(String(name ?? "").slice(0, 200))));
+}
+
+/** The hand-off-only family a task asks for, or null: route-and-execute buys
+ *  nothing for it (the family's `handOff` says why). */
+export function handOffGap(query) {
+  const gap = capabilityGap(query);
+  return gap && gap.handOff ? gap : null;
+}
+
+/** The hand-off-only family a listing is NAMED for (its slug or its name,
+ *  each alone), or null: such a listing is never bought by the router,
+ *  whatever task brought it up. */
+export function handOffFamilyOf(row) {
+  if (!row || typeof row !== "object") return null;
+  for (const gap of CAPABILITY_GAPS) if (gap.handOff && gapNamedBy(gap, typeof row.slug === "string" ? row.slug : "", typeof row.name === "string" ? row.name : "")) return gap;
+  return null;
 }
 
 /** The words a refusal names a gap by (its label), from the id an answer carries. */

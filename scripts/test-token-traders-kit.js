@@ -317,10 +317,15 @@ ok(requests.length === 0, "input errors fetch nothing");
   const tA = txh(0xe1);
   const fresh = () => { world = defaultWorld(); world.logs = [v3Log({ block: HEAD - 5, tx: tA, d0: -(10n ** 18n), d1: 10n ** 16n })]; world.senders = { [tA]: W1 }; install(); };
 
-  // A whole call takes one unit per keyed request.
+  // A whole call takes one unit per JSON-RPC call: a batch counts each call,
+  // on the share and on the shared ceiling (the fetch hook counts the HTTP
+  // request; the batch's other calls are taken by the kit).
   caps._resetHardCaps(); delete process.env.TOKEN_TOP_TRADERS_KEYED_DAILY_MAX; fresh();
   const r = await run({ token: TOKEN });
-  ok(caps.hardCapShareStatus()["token-top-traders"].usedToday === r.reads.httpRequests && r.reads.httpRequests === requests.length, `one share unit per keyed request (${r.reads.httpRequests})`);
+  const batchSizes = requests.map((q) => (Array.isArray(q.body) ? q.body.length : 1));
+  ok(r.reads.rpcCalls > r.reads.httpRequests && batchSizes.some((n) => n > 1), `the call sends batches (${r.reads.rpcCalls} calls in ${r.reads.httpRequests} requests)`);
+  ok(caps.hardCapShareStatus()["token-top-traders"].usedToday === r.reads.rpcCalls && r.reads.httpRequests === requests.length, `one share unit per JSON-RPC call, a batch counted per call (${caps.hardCapShareStatus()["token-top-traders"].usedToday} of ${r.reads.rpcCalls})`);
+  ok(caps.hardCapStatus().upstreams.alchemy.usedToday >= r.reads.rpcCalls - r.reads.httpRequests, `the shared ceiling takes each batch's other calls (${caps.hardCapStatus().upstreams.alchemy.usedToday} of ${r.reads.rpcCalls - r.reads.httpRequests})`);
 
   // Spent: 503 before any read, Retry-After at the next UTC day, the reason in the body.
   caps._resetHardCaps(); process.env.TOKEN_TOP_TRADERS_KEYED_DAILY_MAX = "0"; fresh();
@@ -332,9 +337,13 @@ ok(requests.length === 0, "input errors fetch nothing");
   ok(caps.hardCapShareStatus()["token-top-traders"].status === "spent" && caps.hardCapShareStatus()["token-top-traders"].refusedToday === 1, "the refusal is counted on the share");
 
   // Spent mid-call: the call still ends 503 (charges nothing), no further read.
-  caps._resetHardCaps(); process.env.TOKEN_TOP_TRADERS_KEYED_DAILY_MAX = "2"; fresh();
+  caps._resetHardCaps(); process.env.TOKEN_TOP_TRADERS_KEYED_DAILY_MAX = String(batchSizes[0] + batchSizes[1]); fresh();
   await status(() => run({ token: TOKEN }), 503, "share spent mid-call: 503");
   ok(requests.length === 2, `share spent mid-call: no read past the share (${requests.length})`);
+  // A batch larger than what is left of the share is refused whole.
+  caps._resetHardCaps(); process.env.TOKEN_TOP_TRADERS_KEYED_DAILY_MAX = String(batchSizes[0] - 1); fresh();
+  await status(() => run({ token: TOKEN }), 503, "a batch past the share's rest: 503");
+  ok(requests.length === 0 || batchSizes[0] === 1, `a batch of ${batchSizes[0]} calls is not sent on a share of ${batchSizes[0] - 1} (${requests.length} sent)`);
 
   // An operator's own lane is not the keyed host: not counted against the share.
   caps._resetHardCaps(); process.env.TOKEN_TOP_TRADERS_KEYED_DAILY_MAX = "0"; process.env.EVM_RPC_8453 = "https://rpc.operator.test"; fresh();
@@ -350,6 +359,22 @@ ok(requests.length === 0, "input errors fetch nothing");
   const rows = [{ address: "0xb", volumeUsd: 5, netUsd: 1 }, { address: "0xa", volumeUsd: 5, netUsd: 1 }, { address: "0xc", volumeUsd: 9, netUsd: -3 }];
   const v = rankTraders(rows, "volume").map((r) => r.address).join();
   ok(v === "0xc,0xa,0xb", `volume rank breaks ties by address (${v})`);
+}
+
+// The published output example: the tool's own method fields and read
+// ceiling, a real pool whose quote it prices, and figures that agree.
+{
+  const { TOKEN_TRADERS_TOOLS, NETWORKS, readCeilingOf } = await import("../src/tools/token-traders-kit.js");
+  const ex = TOKEN_TRADERS_TOOLS[0].discovery.output.example;
+  (await import("../src/upstream-hard-caps.js"))._resetHardCaps(); delete process.env.TOKEN_TOP_TRADERS_KEYED_DAILY_MAX;
+  world = defaultWorld(); install();
+  const live = await run({ token: TOKEN }).catch(() => null);
+  ok(live && JSON.stringify(ex.method) === JSON.stringify(live.method), "the example's method fields are the tool's own");
+  ok(ex.reads.rpcCallCeiling === readCeilingOf(NETWORKS.base) && ex.reads.rpcCalls <= ex.reads.rpcCallCeiling, "the example's read ceiling is the tool's own");
+  ok(ex.pools.every((p) => /^0x[0-9a-f]{40}$/.test(p.address) && p.quote in ex.quotePricesUsd), "the example's pools are full addresses whose quote is priced");
+  const price = ex.totals.volumeUsd / ex.totals.tokenVolume;
+  const t = ex.traders[0];
+  ok(Math.abs(t.boughtUsd / t.boughtToken - price) / price < 0.01 && Math.abs(t.soldUsd / t.soldToken - price) / price < 0.01 && Math.abs(t.volumeUsd - (t.boughtUsd + t.soldUsd)) < 0.02 && Math.abs(t.netUsd - (t.boughtUsd - t.soldUsd)) < 0.02, "the example's trader figures agree with its totals' price");
 }
 
 globalThis.fetch = realFetch;

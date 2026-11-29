@@ -96,5 +96,44 @@ ok(distinct.length === 1, `every adapter README's OpenAI example names one model
   ok(/^No daily budget is written or applied by default/.test(SETUP_DAY_CAP_SENTENCE) && /AGENT402_MAX_PER_CALL/.test(SETUP_DAY_CAP_SENTENCE) && startPage("https://agent402.tools", {}).includes("No daily budget is written or applied by default"), `/start says so: "${SETUP_DAY_CAP_SENTENCE}"`);
 }
 
+// 5. `init` makes a spending wallet with --wallet, or when a person at the
+// terminal answers yes to its question (mcp/init.js asks on an interactive run
+// without --yes). A doc that names when init makes a wallet names both.
+{
+  const initSrc = read("mcp/init.js");
+  ok(/if \(interactive\) wantWallet = await ask\(/.test(initSrc), "mcp/init.js asks before making a wallet on an interactive run");
+  const docs = ["README.md", "wiki/MCP-Connector.md", "mcp/README.md", "llms-install.md"];
+  let seen = 0;
+  for (const f of docs) {
+    for (const s of read(f).split(/\n+|(?<=[.)])\s+(?=[A-Z`*])/)) {
+      if (!/\binit\b|\bIt shows each change\b/.test(s) || !/spending wallet/.test(s) || !/--wallet/.test(s)) continue;
+      seen++;
+      ok(!/only with `--wallet`(?! or )/.test(s), `${f}: a wallet sentence that says "only with --wallet" also names the yes answer ("${s.slice(0, 90)}...")`);
+    }
+  }
+  ok(seen >= 2, `the init wallet sentences are found (${seen}): zero would mean the scan is blind`);
+}
+
+// 6. The GAME packages' release line says how each one pays: the JavaScript
+// package through agent402-client's spend caps, the Python one through the
+// caller's own x402 fetch with ceilings checked against listed prices (its
+// README and code: it cannot see what the fetch signs).
+{
+  const py = read("adapters/virtuals-game-py/README.md"), pyCode = read("adapters/virtuals-game-py/agent402_worker_functions/__init__.py");
+  ok(/checked\s+against the tool.s listed price/.test(py) && /_listed_usd/.test(pyCode), "the Python package checks its ceilings against listed prices (README and code)");
+  for (const f of ["CHANGELOG.md", "src/changelog.js"]) {
+    const t = read(f).replace(/\s+/g, " ");
+    const line = (t.match(/agent402-worker-functions for JavaScript and Python[^"]{0,600}/) || [""])[0];
+    ok(/JavaScript package pays through agent402-client under its spend caps/.test(line) && /Python package pays through the caller's own x402 fetch, with its ceilings checked against listed prices/.test(line), `${f}: the GAME line says how each package pays (${line.slice(0, 80)}...)`);
+  }
+}
+
+// 7. The stop and unsubscribe links: the confirm page's button stops the mail,
+// and so does a mail app's one-click unsubscribe (RFC 8058 POST, /privacy).
+for (const f of ["CHANGELOG.md", "src/changelog.js"]) {
+  const t = read(f).replace(/\s+/g, " ");
+  ok(!/only the button stops the mail/.test(t) && /a mail app's one-click unsubscribe still works/.test(t), `${f}: the stop-link line names both ways the mail stops`);
+}
+
 console.log(`\ntest-package-readme-claims: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

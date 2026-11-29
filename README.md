@@ -145,7 +145,7 @@ The pure-CPU tools run free there. A wallet-only tool is payable in the same cal
 npx -y agent402-mcp@0.18.0 init   # sets up Claude Code, Codex, Cursor and OpenCode, then makes one free check call
 ```
 
-`init` shows each config change before it makes it (`--yes` skips the questions), backs up any file it edits, and makes a new spending wallet on your computer only with `--wallet`. Or add it by hand:
+`init` shows each config change before it makes it (`--yes` skips the questions), backs up any file it edits, and makes a new spending wallet on your computer only with `--wallet` or when you answer yes at the terminal. Or add it by hand:
 
 ```bash
 # Claude Code

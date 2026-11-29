@@ -20,9 +20,39 @@
 // JavaScript heap, and one step at a time per session. A full service evicts
 // the session idle longest (past a short grace) before it answers busy with a
 // Retry-After; a full owner gives up its own least recently used idle session.
-// A step whose caller hangs up closes the session.
+// A step whose caller hangs up closes the session, and so does a hang-up
+// while the page is still opening.
+//
+// One deadline covers the whole step: the action, the page checks after it,
+// the state read and the heap read. Every page read has its own bound too,
+// and a session whose step never answers (a page that busy-loops) is ended at
+// the deadline; one still marked busy well past it is reclaimed by the
+// sweeper and by a full server's eviction.
+//
+// The page is the site's: its script can rewrite any function in its own
+// JavaScript world. So everything this module reads from the page (title,
+// text, links, a table) is read in an isolated world (CDP
+// Page.createIsolatedWorld), where the page's script cannot reach the
+// built-ins, and cut there, so only a bounded value crosses to Node; Node cuts
+// every field again. Fields are classified through Playwright's own utility
+// world (getAttribute, the label's text), not the page's.
+//
+// robots.txt: every main-frame navigation the session starts (a goto, a
+// click or a typed submit that navigates) is checked against the site's
+// robots.txt before the request leaves (robots-gate.js, the same rules and
+// token as the kit's goto check); a disallowed path is never requested and the
+// step answers 403 with the session left open. A redirect into a disallowed
+// path is found after the hop and ends the session (its page is not read).
+//
+// What is held, in memory only: the page, with the site's own cookies and
+// storage, any text typed into it, and its history, for the session's life
+// (idle 2 minutes, at most 10 minutes); then the browser context is discarded
+// with everything in it. An ended session leaves a record (the owner hash and
+// why it ended) for 30 minutes so its owner reads 410. Typed text is never
+// logged or echoed (only its length).
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { openGuardedSessionPage, assertBrowserUrl, NAVIGATION_REFUSED } from "./render.js";
+import { assertRobotsAllow, isRobotsRefusal } from "./robots-gate.js";
 import { partialFields } from "../partial-answer.js";
 
 export const BROWSER_SESSION_LIMITS = Object.freeze({
@@ -39,6 +69,9 @@ export const BROWSER_SESSION_LIMITS = Object.freeze({
   actionTimeoutMs: 10_000,
   maxWaitMs: 15_000,
   stepDeadlineMs: 45_000,
+  readTimeoutMs: 5_000,
+  closeTimeoutMs: 5_000,
+  stuckGraceMs: 15_000,
   settleMs: 5_000,
   textPreviewChars: 1000,
   maxTextChars: 20_000,
@@ -53,6 +86,7 @@ export const BROWSER_SESSION_LIMITS = Object.freeze({
 
 let L = { ...BROWSER_SESSION_LIMITS };
 let openPage = openGuardedSessionPage;
+let robotsCheck = assertRobotsAllow;
 let now = () => Date.now();
 
 const sessions = new Map(); // id -> session
@@ -87,8 +121,10 @@ export async function endSession(id, reason) {
   s.closed = true;
   s.closedReason = reason;
   remember(id, s.ownerKey, reason);
-  // The page closes first, so a step in flight answers after it is gone.
-  await s.handle?.context?.close().catch(() => {});
+  // The page closes first, so a step in flight answers after it is gone. A
+  // close that does not answer is not waited on past its bound: the session
+  // has already left the map, so its slot is free either way.
+  if (s.handle?.context) await within(s.handle.context.close().catch(() => {}), L.closeTimeoutMs, null);
   try { s.abort?.abort(); } catch { /* */ }
   return true;
 }
@@ -100,11 +136,29 @@ export async function endOwnedSession(id, ownerKey, reason) {
   return endSession(id, reason);
 }
 
+// A step that has run past its deadline plus a grace has not answered: the
+// session is stuck and is reclaimed like an expired one.
+const stuck = (s, t) => s.busy && s.stepStartedAt != null && t - s.stepStartedAt >= L.stepDeadlineMs + L.stuckGraceMs;
+
 function expiryReason(s, t = now()) {
   if (t >= s.expiresAt) return "lifetime";
+  if (stuck(s, t)) return "stuck";
   if (!s.busy && t - s.lastUsed >= L.idleMs) return "idle";
   return null;
 }
+
+// `p`, or `fallback` once `ms` passes (the timer never holds the process).
+function within(p, ms, fallback) {
+  let timer = null;
+  return Promise.race([
+    Promise.resolve(p).finally(() => clearTimeout(timer)),
+    new Promise((resolve) => { timer = setTimeout(() => resolve(fallback), ms); timer.unref?.(); }),
+  ]);
+}
+
+// Text from the page, cut again on this side whatever the page sent.
+const cut = (v, max) => (typeof v === "string" ? v : "").slice(0, max);
+const count = (v) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Math.floor(Number(v)) : 0);
 
 /** Close every session past its lifetime or idle timeout. */
 export async function sweepSessions() {
@@ -123,15 +177,25 @@ function ensureSweeper() {
   sweeper.unref?.();
 }
 
-// Room for one more session of `ownerKey`, or a busy error.
-async function makeRoom(ownerKey) {
+// Room for one more session of `ownerKey`, or a busy error. SYNCHRONOUS:
+// the check and the claim happen in one turn of the event loop, so concurrent
+// opens cannot all pass the check before any of them is counted. A session
+// still opening is in the map (busy), so it counts against both limits.
+// endSession removes a session from the map before its first await, so an
+// eviction frees its slot at once; the closes are returned to be awaited
+// after the claim.
+function makeRoom(ownerKey) {
   const t = now();
   const mine = [...sessions.values()].filter((s) => sameOwner(s.ownerKey, ownerKey));
   const evicted = [];
-  if (mine.length >= L.maxPerOwner) {
-    const idle = mine.filter((s) => !s.busy).sort((a, b) => a.lastUsed - b.lastUsed);
-    if (!idle.length) throw err(`This wallet already has ${mine.length} browser sessions with a step running; retry when one finishes.`, 429, { retryAfter: 5 });
-    await endSession(idle[0].id, "replaced");
+  const closing = [];
+  // A stuck session (a step far past its deadline) is reclaimed first.
+  for (const s of [...sessions.values()]) if (stuck(s, t)) closing.push(endSession(s.id, "stuck"));
+  const mineNow = mine.filter((s) => sessions.has(s.id));
+  if (mineNow.length >= L.maxPerOwner) {
+    const idle = mineNow.filter((s) => !s.busy).sort((a, b) => a.lastUsed - b.lastUsed);
+    if (!idle.length) throw Object.assign(err(`This wallet already has ${mineNow.length} browser sessions with a step running; retry when one finishes.`, 429, { retryAfter: 5 }), { closing });
+    closing.push(endSession(idle[0].id, "replaced"));
     evicted.push(idle[0].id);
   }
   if (sessions.size >= L.maxSessions) {
@@ -139,22 +203,41 @@ async function makeRoom(ownerKey) {
     if (!candidates.length) {
       const soonest = Math.min(...[...sessions.values()].map((s) => Math.min(s.expiresAt - t, s.busy ? L.stepDeadlineMs : L.evictGraceMs - (t - s.lastUsed))));
       const wait = Math.max(1, Math.min(60, Math.ceil(soonest / 1000)));
-      throw err(`Every browser session on this server is in use; retry in ${wait} s.`, 503, { retryAfter: wait });
+      throw Object.assign(err(`Every browser session on this server is in use; retry in ${wait} s.`, 503, { retryAfter: wait }), { closing });
     }
-    await endSession(candidates[0].id, "evicted");
+    closing.push(endSession(candidates[0].id, "evicted"));
   }
-  return evicted;
+  return { evicted, closing };
+}
+
+// Run `fn` (a function source over one JSON argument) in an isolated world of
+// the main frame: the page's own script cannot reach the built-ins it uses,
+// and `fn` cuts its answer there. Bounded by readTimeoutMs; `fallback` when
+// the page does not answer (a busy page) or the read fails.
+async function readIsolated(s, fn, arg, fallback) {
+  const page = s.handle.page;
+  const cdp = s.handle.cdp;
+  const run = async () => {
+    if (!cdp) return page.evaluate(fn, arg); // a stand-in page without CDP (none in production)
+    const tree = await cdp.send("Page.getFrameTree");
+    const { executionContextId } = await cdp.send("Page.createIsolatedWorld", { frameId: tree.frameTree.frame.id, worldName: "agent402-session-read" });
+    const r = await cdp.send("Runtime.evaluate", { expression: `(${fn.toString()})(${JSON.stringify(arg)})`, contextId: executionContextId, returnByValue: true, awaitPromise: false });
+    if (r.exceptionDetails) throw new Error("page read failed");
+    return r.result?.value;
+  };
+  const v = await within(run().catch(() => fallback), L.readTimeoutMs, fallback);
+  return v && typeof v === "object" ? v : fallback;
 }
 
 // What the page looks like now, read in the page. Bounded.
 async function pageState(s) {
   const page = s.handle.page;
-  const read = await page.evaluate((max) => {
+  const read = await readIsolated(s, (max) => {
     const raw = (document.body && document.body.innerText) || "";
-    const text = raw.replace(/\s+/g, " ").trim();
-    return { title: document.title || "", textChars: text.length, textPreview: text.slice(0, max) };
-  }, L.textPreviewChars).catch(() => ({ title: "", textChars: 0, textPreview: "" }));
-  return { url: page.url(), title: String(read.title).slice(0, 300), status: s.lastStatus, textPreview: read.textPreview, textChars: read.textChars };
+    const text = String(raw).replace(/\s+/g, " ").trim();
+    return { title: String(document.title || "").slice(0, 300), textChars: text.length, textPreview: text.slice(0, max) };
+  }, L.textPreviewChars, { title: "", textChars: 0, textPreview: "" });
+  return { url: cut(page.url(), 2000), title: cut(read.title, 300), status: s.lastStatus, textPreview: cut(read.textPreview, L.textPreviewChars), textChars: count(read.textChars) };
 }
 
 function locatorFor(page, { selector, text }) {
@@ -162,7 +245,40 @@ function locatorFor(page, { selector, text }) {
   return page.getByText(text, { exact: false }).first();
 }
 
-const CREDENTIAL_AUTOCOMPLETE = /(^|\s)(current-password|new-password|one-time-code|cc-number|cc-csc|cc-exp|cc-exp-month|cc-exp-year)(\s|$)/i;
+// Fields a session never types into: marked as a password, a one-time code
+// or a payment card (type="password", or an autocomplete token for one), or
+// recognized as one by the words of its name, id, label, aria-label or
+// placeholder (card number, CVV/CVC/CSC, security code, expiry, password,
+// passcode, one-time code, OTP).
+const SENSITIVE_AUTOCOMPLETE = /(^|\s)(current-password|new-password|one-time-code|cc-[a-z-]+)(\s|$)/i;
+const SENSITIVE_WORDS = /(?:card[\s_-]*(?:number|num|no)|cardnumber|ccnum|cc[\s_-]*(?:number|num|no)|credit[\s_-]*card|debit[\s_-]*card|\bcvv2?\b|\bcvc2?\b|\bcsc\b|security[\s_-]*code|card[\s_-]*(?:code|verification)|\bexp(?:iry|iration)?[\s_-]*(?:date|month|year|mm|yy)\b|\bexpir(?:y|ation|es)\b|\bmm[\s_/-]*yy\b|passw(?:or)?d|passcode|pass[\s_-]*phrase|one[\s_-]*time[\s_-]*(?:code|password|pin|pass)|\botp\b|verification[\s_-]*code)/i;
+
+/** True when a field's attributes or label mark or name it as a password,
+ *  one-time code or payment card field. Pure (the test reads it). */
+export function sensitiveField({ type = "", autocomplete = "", words = [] } = {}) {
+  if (String(type).trim().toLowerCase() === "password") return true;
+  if (SENSITIVE_AUTOCOMPLETE.test(String(autocomplete))) return true;
+  return words.some((w) => typeof w === "string" && SENSITIVE_WORDS.test(w.slice(0, 300)));
+}
+
+// A field's type, autocomplete and naming words, read through Playwright's
+// utility world (not the page's), each bounded.
+async function fieldKind(loc) {
+  const attr = (name) => loc.getAttribute(name, { timeout: L.actionTimeoutMs }).then((v) => cut(v, 300)).catch(() => "");
+  const [type, autocomplete, name, id, aria, placeholder] = await Promise.all(["type", "autocomplete", "name", "id", "aria-label", "placeholder"].map(attr));
+  const labelOf = async () => {
+    const texts = [];
+    const own = loc.locator("xpath=ancestor::label[1]");
+    if (await own.count().catch(() => 0)) texts.push(await own.first().innerText({ timeout: L.actionTimeoutMs }).catch(() => ""));
+    if (id) {
+      const page = loc.page();
+      const byFor = page.locator(`label[for="${id.replace(/["\\]/g, "\\$&")}"]`);
+      if (await byFor.count().catch(() => 0)) texts.push(await byFor.first().innerText({ timeout: L.actionTimeoutMs }).catch(() => ""));
+    }
+    return texts.map((t) => cut(t, 300));
+  };
+  return { type, autocomplete, words: [name, id, aria, placeholder, ...(await labelOf())] };
+}
 
 // Run `act` and, when it started a main-frame navigation within a short
 // grace, wait (bounded) for the new document's DOMContentLoaded.
@@ -189,6 +305,7 @@ async function runAction(s, step) {
       try {
         response = await page.goto(url.href, { waitUntil: "domcontentloaded", timeout: L.gotoTimeoutMs });
       } catch (e) {
+        robotsHeld(s);
         await s.handle.nav.assertAllowed();
         throw err(`The page could not be loaded: ${String(e?.message || e).split("\n")[0].slice(0, 200)}`, 502, { attribution: "upstream" });
       }
@@ -207,14 +324,13 @@ async function runAction(s, step) {
     }
     case "type": {
       const loc = locatorFor(page, { selector: step.selector });
-      let kind;
       try {
-        kind = await loc.evaluate((el) => ({ type: String(el.getAttribute("type") || "").toLowerCase(), autocomplete: String(el.getAttribute("autocomplete") || "") }), null, { timeout: L.actionTimeoutMs });
+        await loc.waitFor({ state: "attached", timeout: L.actionTimeoutMs });
       } catch {
         throw err(`No field matched selector ${JSON.stringify(step.selector)} within ${L.actionTimeoutMs / 1000} s. The session is still open.`, 422);
       }
-      if (kind.type === "password" || CREDENTIAL_AUTOCOMPLETE.test(kind.autocomplete)) {
-        throw err("This field takes a password, a one-time code or a payment card; browser sessions do not type into such fields. The session is still open.", 422);
+      if (sensitiveField(await fieldKind(loc))) {
+        throw err("This field is marked or recognized as a password, a one-time code or a payment card; browser sessions do not type into such fields. The session is still open.", 422);
       }
       const before = page.url();
       try {
@@ -240,10 +356,10 @@ async function runAction(s, step) {
     case "screenshot": {
       const opts = { type: "png", timeout: L.actionTimeoutMs };
       if (step.fullPage) {
-        const dims = await page.evaluate(() => ({ w: document.documentElement.scrollWidth, h: document.documentElement.scrollHeight })).catch(() => null);
+        const dims = await readIsolated(s, () => ({ w: document.documentElement.scrollWidth, h: document.documentElement.scrollHeight }), null, null);
         const vp = page.viewportSize() || { width: 1280, height: 800 };
         opts.fullPage = true;
-        opts.clip = { x: 0, y: 0, width: Math.min(dims?.w || vp.width, vp.width), height: Math.min(dims?.h || vp.height, L.maxFullPageHeight) };
+        opts.clip = { x: 0, y: 0, width: Math.min(count(dims?.w) || vp.width, vp.width), height: Math.min(count(dims?.h) || vp.height, L.maxFullPageHeight) };
       }
       const png = await page.screenshot(opts);
       return { action: "screenshot", ok: true, fullPage: step.fullPage === true, bytes: png.length, pngBase64: png.toString("base64"), ...(step.fullPage ? { heightCapPx: L.maxFullPageHeight } : {}) };
@@ -257,46 +373,64 @@ async function extract(s, step) {
   const page = s.handle.page;
   const scope = step.selector || null;
   if (scope) {
-    const n = await page.locator(scope).count().catch(() => 0);
+    const n = await within(page.locator(scope).count().catch(() => 0), L.readTimeoutMs, 0);
     if (!n) throw err(`No element matched selector ${JSON.stringify(scope)}. The session is still open.`, 422);
   }
   if (step.what === "text") {
-    const text = await page.evaluate((sel) => {
+    const read = await readIsolated(s, ({ sel, max }) => {
       const el = sel ? document.querySelector(sel) : document.body;
-      return ((el && el.innerText) || "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
-    }, scope);
-    const out = text.slice(0, L.maxTextChars);
-    return { action: "extract", ok: true, what: "text", text: out, textChars: text.length, textPartial: partialFields(text.length, out.length) };
+      const text = String((el && el.innerText) || "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+      return { text: text.slice(0, max), chars: text.length };
+    }, { sel: scope, max: L.maxTextChars }, null);
+    if (!read) throw err(`The page did not answer the read within ${L.readTimeoutMs / 1000} s. The session is still open.`, 422);
+    const out = cut(read.text, L.maxTextChars);
+    const chars = Math.max(count(read.chars), out.length);
+    return { action: "extract", ok: true, what: "text", text: out, textChars: chars, textPartial: partialFields(chars, out.length) };
   }
   if (step.what === "links") {
-    const all = await page.evaluate(({ sel, max }) => {
+    const all = await readIsolated(s, ({ sel, max }) => {
       const root = sel ? document.querySelector(sel) : document;
-      const anchors = root ? Array.from(root.querySelectorAll("a[href]")) : [];
+      const anchors = root ? root.querySelectorAll("a[href]") : [];
       const links = [];
-      for (const a of anchors) {
-        const href = a.href;
+      let matched = 0;
+      for (let i = 0; i < anchors.length; i++) {
+        const a = anchors[i];
+        const href = String(a.href || "");
         if (!/^https?:/i.test(href)) continue;
-        if (links.length < max) links.push({ text: (a.innerText || a.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 200), href: href.slice(0, 2000) });
+        matched++;
+        if (links.length < max) links.push({ text: String(a.innerText || a.getAttribute("aria-label") || "").slice(0, 2000).replace(/\s+/g, " ").trim().slice(0, 200), href: href.slice(0, 2000) });
       }
-      return { links, matched: anchors.filter((a) => /^https?:/i.test(a.href)).length };
-    }, { sel: scope, max: L.maxLinks });
-    return { action: "extract", ok: true, what: "links", links: all.links, linksPartial: partialFields(all.matched, all.links.length) };
+      return { links, matched };
+    }, { sel: scope, max: L.maxLinks }, null);
+    if (!all) throw err(`The page did not answer the read within ${L.readTimeoutMs / 1000} s. The session is still open.`, 422);
+    const links = (Array.isArray(all.links) ? all.links : []).slice(0, L.maxLinks).map((l) => ({ text: cut(l?.text, 200), href: cut(l?.href, 2000) })).filter((l) => /^https?:/i.test(l.href));
+    return { action: "extract", ok: true, what: "links", links, linksPartial: partialFields(Math.max(count(all.matched), links.length), links.length) };
   }
   // table
-  const t = await page.evaluate(({ sel, maxRows, maxCols, maxCell }) => {
+  const t = await readIsolated(s, ({ sel, maxRows, maxCols, maxCell }) => {
     const table = document.querySelector(sel || "table");
-    if (!table || table.tagName !== "TABLE") return null;
-    const cell = (c) => (c.innerText || "").replace(/\s+/g, " ").trim().slice(0, maxCell);
-    const rows = Array.from(table.rows);
-    let headers = [];
-    let body = rows;
-    const head = table.tHead?.rows?.[0] || (rows[0] && Array.from(rows[0].cells).every((c) => c.tagName === "TH") ? rows[0] : null);
-    if (head) { headers = Array.from(head.cells).slice(0, maxCols).map(cell); body = rows.filter((r) => r !== head); }
-    const data = body.slice(0, maxRows).map((r) => Array.from(r.cells).slice(0, maxCols).map(cell));
-    return { headers, rows: data, matched: body.length };
-  }, { sel: scope, maxRows: L.maxTableRows, maxCols: L.maxTableCols, maxCell: L.maxCellChars });
-  if (!t) throw err(`No table matched ${scope ? `selector ${JSON.stringify(scope)}` : "on the page"}. The session is still open.`, 422);
-  return { action: "extract", ok: true, what: "table", headers: t.headers, rows: t.rows, rowsPartial: partialFields(t.matched, t.rows.length) };
+    if (!table || table.tagName !== "TABLE") return { none: true };
+    const cell = (c) => String(c.innerText || "").slice(0, maxCell * 4).replace(/\s+/g, " ").trim().slice(0, maxCell);
+    const cellsOf = (r) => { const out = []; for (let i = 0; i < r.cells.length && out.length < maxCols; i++) out.push(cell(r.cells[i])); return out; };
+    const rows = table.rows;
+    let head = table.tHead && table.tHead.rows[0];
+    if (!head && rows[0]) { let allTh = rows[0].cells.length > 0; for (let i = 0; i < rows[0].cells.length; i++) if (rows[0].cells[i].tagName !== "TH") allTh = false; if (allTh) head = rows[0]; }
+    const headers = head ? cellsOf(head) : [];
+    const data = [];
+    let matched = 0;
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i] === head) continue;
+      matched++;
+      if (data.length < maxRows) data.push(cellsOf(rows[i]));
+    }
+    return { headers, rows: data, matched };
+  }, { sel: scope, maxRows: L.maxTableRows, maxCols: L.maxTableCols, maxCell: L.maxCellChars }, null);
+  if (!t) throw err(`The page did not answer the read within ${L.readTimeoutMs / 1000} s. The session is still open.`, 422);
+  if (t.none) throw err(`No table matched ${scope ? `selector ${JSON.stringify(scope)}` : "on the page"}. The session is still open.`, 422);
+  const cellsCut = (r) => (Array.isArray(r) ? r : []).slice(0, L.maxTableCols).map((c) => cut(c, L.maxCellChars));
+  const headers = cellsCut(t.headers);
+  const rows = (Array.isArray(t.rows) ? t.rows : []).slice(0, L.maxTableRows).map(cellsCut);
+  return { action: "extract", ok: true, what: "table", headers, rows, rowsPartial: partialFields(Math.max(count(t.matched), rows.length), rows.length) };
 }
 
 // After a step: the page must still be on a public http(s) page.
@@ -306,12 +440,60 @@ async function checkPage(s) {
   if (u !== "about:blank" && !/^https?:/i.test(u)) throw err(NAVIGATION_REFUSED, 400);
 }
 
+// ---- robots.txt on every main-frame navigation ----
+const isMainNav = (page, r) => { try { return r.isNavigationRequest() && r.frame() === page.mainFrame(); } catch { return false; } };
+
+// Before a main-frame navigation leaves: a path the site's robots.txt
+// disallows is never requested, and the step answers 403.
+async function watchRobots(s) {
+  const page = s.handle.page;
+  if (typeof page.route !== "function") return;
+  s.robotsRefused = null;
+  s.redirectHops = [];
+  await page.route("**/*", async (route) => {
+    const r = route.request();
+    if (!isMainNav(page, r) || !/^https?:/i.test(r.url())) return route.fallback().catch(() => {});
+    try {
+      await within(robotsCheck(r.url()), L.readTimeoutMs + 1000, null);
+    } catch (e) {
+      // Answered here with a 204 (no content): the request never leaves and
+      // the browser stays on the page it was on.
+      if (isRobotsRefusal(e)) { s.robotsRefused = s.robotsRefused || e; return route.fulfill({ status: 204, body: "" }).catch(() => {}); }
+    }
+    return route.fallback().catch(() => {});
+  });
+  // A redirect hop is not routed: recorded here and read after the step.
+  if (typeof page.on === "function") page.on("request", (r) => {
+    try { if (r.redirectedFrom() && isMainNav(page, r) && s.redirectHops.length < 20) s.redirectHops.push(r.url()); } catch { /* closed */ }
+  });
+}
+
+// A navigation the route refused: the 403, the session left open.
+function robotsHeld(s) {
+  const e = s.robotsRefused;
+  if (!e) return;
+  s.robotsRefused = null;
+  throw Object.assign(err(`${e.message}. The session is still open.`, 403), { robotsDisallowed: true, robotsRule: e.robotsRule, robotsUrl: e.robotsUrl, hint: e.hint, fix: e.fix });
+}
+
+// A redirect that landed on a disallowed path: the session ends unread.
+async function robotsAfterRedirects(s) {
+  const hops = s.redirectHops || [];
+  s.redirectHops = [];
+  for (const u of hops) {
+    try { await within(robotsCheck(u), L.readTimeoutMs + 1000, null); } catch (e) {
+      if (!isRobotsRefusal(e)) continue;
+      // The step's catch ends the session (`endsSession`), so this answer,
+      // not the closed-session one, reaches the caller.
+      throw Object.assign(err(`${e.message}. A redirect led there, so the session was closed.`, 403), { robotsDisallowed: true, robotsRule: e.robotsRule, robotsUrl: e.robotsUrl, endsSession: "robots-refused" });
+    }
+  }
+}
+
 async function heapTooLarge(s) {
   if (!s.handle.cdp) return false;
-  try {
-    const h = await s.handle.cdp.send("Runtime.getHeapUsage");
-    return Number(h?.usedSize) > L.heapMaxBytes;
-  } catch { return false; }
+  const h = await within(s.handle.cdp.send("Runtime.getHeapUsage").catch(() => null), L.readTimeoutMs, null);
+  return Number(h?.usedSize) > L.heapMaxBytes;
 }
 
 function sessionView(s) {
@@ -356,21 +538,32 @@ export async function runSessionStep(call, { signal } = {}) {
     if (step.action !== "goto") throw err('A new session starts with a "goto" step (give "url").', 400);
     // A URL the guard refuses opens nothing.
     await assertBrowserUrl(step.url);
-    evicted.push(...(await makeRoom(ownerKey)));
+    if (signal?.aborted) throw err("The connection closed before the step started; nothing ran.", 499);
+    // Check and claim in one synchronous step (makeRoom's comment).
+    let room;
+    try { room = makeRoom(ownerKey); } catch (e) { await Promise.all(e.closing || []); delete e.closing; throw e; }
+    evicted.push(...room.evicted);
     const id = newSessionId();
     const t = now();
-    s = { id, ownerKey, createdAt: t, lastUsed: t, expiresAt: t + L.lifetimeMs, steps: 0, busy: true, closed: false, lastStatus: null, openedNow: true, handle: null };
+    s = { id, ownerKey, createdAt: t, lastUsed: t, expiresAt: t + L.lifetimeMs, steps: 0, busy: true, stepStartedAt: t, closed: false, lastStatus: null, openedNow: true, handle: null };
     sessions.set(id, s);
+    await Promise.all(room.closing);
     try {
       s.handle = await openPage({ perResourceMax: L.perResourceMax, byteBudget: L.byteBudget, onTrip: () => { endSession(id, "bytes").catch(() => {}); } });
+      if (s.closed || !sessions.has(id)) { await within(s.handle.context?.close().catch(() => {}), L.closeTimeoutMs, null); throw err(`The session was closed while it opened (${s.closedReason || "closed"}).`, 410); }
+      // A caller that hung up while the page opened is answered by nobody:
+      // the page is closed now, never left for the idle sweep.
+      if (signal?.aborted) { await endSession(id, "caller-disconnected"); throw err("The connection closed while the session opened; it was closed.", 499); }
+      await watchRobots(s);
     } catch (e) {
-      sessions.delete(id);
+      if (sessions.get(id) === s) { if (s.handle) await endSession(id, "open-failed"); else sessions.delete(id); }
       throw e;
     }
     s.busy = false;
   }
 
   s.busy = true;
+  s.stepStartedAt = now();
   s.steps++;
   const ac = new AbortController();
   s.abort = ac;
@@ -385,16 +578,27 @@ export async function runSessionStep(call, { signal } = {}) {
     { closedReason: s.closedReason || "closed" },
   );
   try {
-    const result = await Promise.race([
-      runAction(s, step),
-      new Promise((_, reject) => { timer = setTimeout(() => reject(err(`The step exceeded ${L.stepDeadlineMs / 1000} s; the session was closed.`, 504)), L.stepDeadlineMs); }),
+    // ONE deadline over the whole step: the action, the checks after it, the
+    // state read and the heap read.
+    const whole = (async () => {
+      let result;
+      try { result = await runAction(s, step); } catch (e) { robotsHeld(s); throw e; }
+      robotsHeld(s);
+      if (s.closed) throw closedError();
+      await checkPage(s);
+      await robotsAfterRedirects(s);
+      const page = await pageState(s);
+      if (s.closed) throw closedError();
+      const heavy = await heapTooLarge(s);
+      return { result, page, heavy };
+    })();
+    whole.catch(() => {}); // settled by the race below; a late rejection is not unhandled
+    const { result, page, heavy } = await Promise.race([
+      whole,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(err(`The step exceeded ${L.stepDeadlineMs / 1000} s; the session was closed.`, 504)), L.stepDeadlineMs); timer.unref?.(); }),
       new Promise((_, reject) => { ac.signal.addEventListener("abort", () => reject(closedError()), { once: true }); }),
     ]);
-    if (s.closed) throw closedError();
-    await checkPage(s);
-    const page = await pageState(s);
-    if (s.closed) throw closedError();
-    if (await heapTooLarge(s)) await endSession(s.id, "memory");
+    if (heavy) await endSession(s.id, "memory");
     else if (call.close === true) await endSession(s.id, "closed");
     else if (s.steps >= L.maxSteps) await endSession(s.id, "steps");
     if (s.openedNow && evicted.length) result.replacedSessionIds = evicted;
@@ -410,14 +614,16 @@ export async function runSessionStep(call, { signal } = {}) {
     // its element (422), a page that did not load (502) or a refused goto URL
     // on an open session leaves it open.
     const refused = e?.statusCode === 400 && e.message === NAVIGATION_REFUSED;
-    const ends = refused || s.openedNow || !e?.statusCode || e.statusCode === 504 || e.statusCode === 499 || e.statusCode === 413;
-    if (!s.closed && ends) await endSession(s.id, refused ? "navigation-refused" : s.openedNow ? "open-failed" : e?.statusCode === 504 ? "step-deadline" : "step-failed");
+    const ends = refused || !!e?.endsSession || s.openedNow || !e?.statusCode || e.statusCode === 504 || e.statusCode === 499 || e.statusCode === 413;
+    if (!s.closed && ends) await endSession(s.id, refused ? "navigation-refused" : e?.endsSession ? e.endsSession : s.openedNow ? "open-failed" : e?.statusCode === 504 ? "step-deadline" : "step-failed");
+    if (e?.endsSession) { e.closedReason = e.endsSession; delete e.endsSession; }
     if (!e?.statusCode) throw err(`The browser step failed: ${String(e?.message || e).split("\n")[0].slice(0, 200)}. The session was closed.`, 502, { attribution: "upstream" });
     throw e;
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener?.("abort", onHangup);
     s.busy = false;
+    s.stepStartedAt = null;
     s.abort = null;
     s.lastUsed = now();
   }
@@ -434,6 +640,7 @@ export const __test = {
   tombstones,
   setLimits: (over) => { L = { ...BROWSER_SESSION_LIMITS, ...(over || {}) }; },
   setOpenPage: (fn) => { openPage = fn || openGuardedSessionPage; },
+  setRobots: (fn) => { robotsCheck = fn || assertRobotsAllow; },
   setNow: (fn) => { now = fn || (() => Date.now()); },
   reset: async () => {
     for (const id of [...sessions.keys()]) await endSession(id, "reset");

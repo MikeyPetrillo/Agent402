@@ -151,26 +151,32 @@ export function hardCapNear(name, fraction, now = Date.now()) {
  * `capName` (null or another upstream: nothing to take, true). False when the
  * day's share is spent (counted as a refusal). Synchronous.
  */
-export function takeHardCapShare(name, capName, now = Date.now()) {
+export function takeHardCapShare(name, capName, now = Date.now(), units = 1) {
   const sh = shareByName.get(name);
   if (!sh || !capName || sh.of !== capName) return true;
   const budget = hardCapShareOf(sh);
   if (budget === null) return true;
+  const n = unitsOf(units);
   const s = rowOf(sh, now);
-  if (seenToday(s) >= budget) { s.refused++; return false; }
-  s.local++; s.unflushed++;
+  if (seenToday(s) + n > budget) { s.refused++; return false; }
+  s.local += n; s.unflushed += n;
   return true;
 }
 
 /** Give back a share unit taken at `takenAt` for a call that was not made. */
-export function releaseHardCapShare(name, capName, takenAt = Date.now(), now = Date.now()) {
+export function releaseHardCapShare(name, capName, takenAt = Date.now(), now = Date.now(), units = 1) {
   const sh = shareByName.get(name);
   if (!sh || !capName || sh.of !== capName || hardCapShareOf(sh) === null) return false;
   const s = rowOf(sh, now);
-  if (utcDay(takenAt) !== s.day || s.local <= 0) return false;
-  s.local--; s.unflushed--; s.released++;
+  const n = Math.min(unitsOf(units), s.local);
+  if (utcDay(takenAt) !== s.day || n <= 0) return false;
+  s.local -= n; s.unflushed -= n; s.released += n;
   return true;
 }
+
+// A unit count: a whole number of at least one (a JSON-RPC batch of N calls
+// is N units of a ceiling counted per call).
+function unitsOf(u) { const n = Math.floor(Number(u)); return Number.isFinite(n) && n >= 1 ? n : 1; }
 
 /** Counts only, for the operator view: each share's day. */
 export function hardCapShareStatus(now = Date.now()) {
@@ -198,17 +204,18 @@ function seenToday(s) { return Math.max(0, s.local, (s.shared ?? 0) + s.unflushe
  * (and counts it), false when the ceiling is reached (and counts a refusal).
  * Synchronous: no store round trip on the caller's path.
  */
-export function takeHardCap(name, now = Date.now()) {
+export function takeHardCap(name, now = Date.now(), units = 1) {
   const c = byName.get(name);
   if (!c) return true;
   const cap = hardCapOf(c);
   if (cap === null) return true;
+  const n = unitsOf(units);
   // A unit the call's settle point already took for it (hardCapHold): used,
   // not taken again.
-  if (useHeldUnit(name)) return true;
+  if (n === 1 && useHeldUnit(name)) return true;
   const s = rowOf(c, now);
-  if (seenToday(s) >= cap) { s.refused++; return false; }
-  s.local++; s.unflushed++;
+  if (seenToday(s) + n > cap) { s.refused++; return false; }
+  s.local += n; s.unflushed += n;
   return true;
 }
 
@@ -280,14 +287,15 @@ export function upstreamRefusedBeforeWork(x) {
  * Give back the unit a call took at `takenAt`, for a call that never reached
  * the upstream or that the upstream refused before any work. A unit taken on an earlier UTC day is not given back to today.
  */
-export function releaseHardCap(name, takenAt = Date.now(), now = Date.now()) {
+export function releaseHardCap(name, takenAt = Date.now(), now = Date.now(), units = 1) {
   const c = byName.get(name);
   if (!c || hardCapOf(c) === null) return false;
   const s = rowOf(c, now);
-  if (utcDay(takenAt) !== s.day || s.local <= 0) return false;
+  const n = Math.min(unitsOf(units), s.local);
+  if (utcDay(takenAt) !== s.day || n <= 0) return false;
   // unflushed may pass below zero when the unit was already flushed: the next
   // sync books the difference to the shared counter.
-  s.local--; s.unflushed--; s.released++;
+  s.local -= n; s.unflushed -= n; s.released += n;
   return true;
 }
 

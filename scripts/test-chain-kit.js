@@ -285,6 +285,41 @@ if (process.env.ALCHEMY_LIVE_TEST === "1" && process.env.ALCHEMY_API_KEY) {
 }
 
 // ----------------------------------------------------------------------------
+// The keyed lane alone (a chain whose public endpoint is not served with the
+// key set): one retry after a short pause, then a not-charged 503 with
+// Retry-After, never a 502.
+{
+  const { publicJsonRpc, chainReadLanes, SINGLE_LANE_RETRY_AFTER_S } = await import("../src/tools/chain-kit.js");
+  const savedKey = process.env.ALCHEMY_API_KEY; process.env.ALCHEMY_API_KEY = "test-key";
+  const realFetch = globalThis.fetch;
+  try {
+    for (const name of ["ethereum", "polygon", "optimism"]) {
+      const lanes = chainReadLanes(name);
+      ok(lanes.length === 1 && /\.g\.alchemy\.com\//.test(lanes[0]), `${name}: with the key set the keyed lane is the only lane (${lanes.length})`);
+    }
+    const net = { name: "ethereum", subdomain: "eth-mainnet", chainId: 1 };
+    let calls = 0;
+    globalThis.fetch = async () => (calls++ === 0
+      ? { status: 429, text: async () => JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: 429, message: "compute units per second exceeded" } }) }
+      : { status: 200, text: async () => JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x12" }) });
+    const t0 = Date.now();
+    const r = await publicJsonRpc(net, "eth_blockNumber", []);
+    ok(r === "0x12" && calls === 2 && Date.now() - t0 >= 300, `a transient refusal on the one keyed lane is retried once after a pause (${calls} calls, ${Date.now() - t0} ms)`);
+    calls = 0;
+    globalThis.fetch = async () => { calls++; return { status: 429, text: async () => JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: 429, message: "compute units per second exceeded" } }) }; };
+    let e = null; try { await publicJsonRpc(net, "eth_blockNumber", []); } catch (x) { e = x; }
+    ok(e && e.statusCode === 503 && e.retryAfter === SINGLE_LANE_RETRY_AFTER_S && calls === 2 && /busy/.test(e.message) && !/compute units/.test(e.message), `a keyed lane that refuses twice answers 503 with Retry-After, the provider's words kept out (${e?.statusCode} ${e?.retryAfter}, ${calls} calls)`);
+    calls = 0;
+    globalThis.fetch = async () => { calls++; return { status: 200, text: async () => JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: 3, message: "execution reverted: NOPE" } }) }; };
+    let v = null; try { await publicJsonRpc(net, "eth_call", [{}]); } catch (x) { v = x; }
+    ok(v && v.statusCode === 502 && v.rpcCode === 3 && calls === 1, "(control) a revert on the keyed lane is still the node's answer, never retried");
+  } finally {
+    globalThis.fetch = realFetch;
+    if (savedKey === undefined) delete process.env.ALCHEMY_API_KEY; else process.env.ALCHEMY_API_KEY = savedKey;
+  }
+}
+
+// ----------------------------------------------------------------------------
 // Provider refusals fall through to the next public node; a revert does not
 // (2026-09-06 rule; the archive-token refusal added 2026-09-10 after the
 // nightly corpus 502'd a fixed Ethereum block on publicnode's keyless path).

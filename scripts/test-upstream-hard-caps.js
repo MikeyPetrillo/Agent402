@@ -364,5 +364,15 @@ globalThis.fetch = realFetch;
   _resetHardCaps();
 }
 
+// Every share of a keyed ceiling is documented with its variable where the
+// rules live (CLAUDE.md or .claude/rules), so an operator can find and set it.
+{
+  const { readFileSync, readdirSync } = await import("node:fs");
+  const root = new URL("../", import.meta.url);
+  const docs = [readFileSync(new URL("CLAUDE.md", root), "utf8"), ...readdirSync(new URL(".claude/rules/", root)).filter((f) => f.endsWith(".md")).map((f) => readFileSync(new URL(`.claude/rules/${f}`, root), "utf8"))].join("\n");
+  const { HARD_CAP_SHARES } = await import("../src/upstream-hard-caps.js");
+  for (const sh of HARD_CAP_SHARES) ok(docs.includes(`\`${sh.env}\``), `the share ${sh.name} (${sh.env}) is documented in CLAUDE.md or .claude/rules`);
+}
+
 console.log(`\ntest-upstream-hard-caps: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -80,7 +80,9 @@ const grantsForKey = async (keyId) => { grantsSeen.push(keyId); return oa.grants
 ok((await oa.grantsForKey(A.keyId)).map((g) => g.id).join() === GRANT.id && (await oa.grantsForKey("0".repeat(12))).length === 0 && (await oa.grantsForKey("not-an-id")).length === 0, "grantsForKey names only the key id's live grants");
 
 // ---- the routes on a bare app ------------------------------------------------
-let salesOn = false;
+// Served only while credits are on sale: the routes below run with sales on,
+// and (0) reads every path with sales off.
+let salesOn = true;
 const app = express();
 app.set("trust proxy", false);
 mountCreditsSpend(app, { credits: cr, grantsForKey, salesOn: () => salesOn, baseUrl: "https://agent402.tools", log: () => {} });
@@ -89,6 +91,22 @@ const U = `http://127.0.0.1:${srv.address().port}`;
 const get = async (path, key, headers = {}) => { const r = await fetch(U + path, { headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), ...headers } }); const text = await r.text(); let json = null; try { json = JSON.parse(text); } catch {} return { status: r.status, headers: r.headers, text, json }; };
 const privateHeaders = (r) => /\bprivate\b/.test(r.headers.get("cache-control") || "") && /\bno-store\b/.test(r.headers.get("cache-control") || "") && /\bauthorization\b/i.test(r.headers.get("vary") || "");
 
+// (0) sales off: every path falls through to a 404, nothing is read
+{
+  salesOn = false;
+  let reads = 0;
+  const before = cr.spendView;
+  cr.spendView = async (...a) => { reads++; return before(...a); };
+  for (const path of [SPEND_PATH, SPEND_API, `${SPEND_PATH}/app.js`]) {
+    const r = await get(path, A.key);
+    ok(r.status === 404 && !/keyId|Your credits/.test(r.text), `sales off: ${path} is 404 and answers nothing (${r.status})`);
+  }
+  cr.spendView = before;
+  ok(reads === 0, `sales off: no key is read (${reads})`);
+  salesOn = true;
+  const on = await get(SPEND_PATH);
+  ok(on.status === 200, `sales on: the page is served (${on.status})`);
+}
 // (1) no credential
 for (const [label, hdr] of [["no header", {}], ["a non-credits bearer", { authorization: "Bearer sk_live_abc" }], ["basic auth", { authorization: "Basic YTpi" }]]) {
   const r = await get(SPEND_API, null, hdr);
@@ -109,7 +127,7 @@ for (const [label, hdr] of [["no header", {}], ["a non-credits bearer", { author
   let noted = 0;
   const counted = { ...cr, spendView: async (...a) => { reads++; return cr.spendView(...a); }, badKeyHeld: async () => held, badKeyRetryAfter: () => 30, noteBadKey: () => { noted++; } };
   const app2 = express();
-  mountCreditsSpend(app2, { credits: counted, grantsForKey: async () => [], salesOn: () => false, baseUrl: "https://agent402.tools", log: () => {} });
+  mountCreditsSpend(app2, { credits: counted, grantsForKey: async () => [], salesOn: () => true, baseUrl: "https://agent402.tools", log: () => {} });
   const s2 = await new Promise((r) => { const s = app2.listen(0, "127.0.0.1", () => r(s)); });
   const at = (key) => fetch(`http://127.0.0.1:${s2.address().port}${SPEND_API}`, { headers: { authorization: `Bearer ${key}` } });
   const r1 = await at("a402_ck_" + "y".repeat(43));
@@ -141,7 +159,7 @@ ok(JSON.stringify(va.today) === JSON.stringify(hist.today), "key A: today equals
 ok(Array.isArray(va.apps) && va.apps.length === 1 && va.apps[0].app === "Phone app" && va.apps[0].capUsd === 4, "key A: its connected app with its cap");
 ok(va.apps[0].spentTodayUsd === await cr.grantSpentToday(A.keyId, GRANT.id) && va.apps[0].spentTodayUsd === 0.3 && va.apps[0].heldUsd === 0.2 && va.apps[0].leftTodayUsd === 3.5, "key A: the app's day equals the ledger's grant day (spent, held, left)");
 ok(va.apps[0].resetsAt === "2026-11-19T00:00:00.000Z" && !("id" in va.apps[0]) && !/g_alice_1/.test(ra.text), "key A: the app's cap resets at 00:00 UTC; no grant id is answered");
-ok(!("manage" in va), "sales off: the answer points at no balance page");
+ok(va.manage === "https://agent402.tools/credits/account", "sales on: the answer names the balance page");
 // (4) isolation: A never sees B or C (C is on A's own email)
 ok(!/bob-only-tool|carol-tool|Bob tablet|Old app|203\.0/.test(ra.text) && !ra.text.includes(Bk.keyId) && !ra.text.includes(C.keyId) && !/alice@|bob@/.test(ra.text), "key A's answer holds nothing of key B, nor of key C on the same email, nor an email");
 const rb = await get(SPEND_API, Bk.key);
@@ -157,17 +175,14 @@ ok(grantsSeen.every((k) => [A.keyId, Bk.keyId, C.keyId].includes(k)) && grantsSe
 for (let i = 0; i < SPEND_ROWS + 5; i++) spend(Bk.key, 0.01, "bob-only-tool");
 const rb2 = await get(SPEND_API, Bk.key);
 ok(rb2.json.rows.length === SPEND_ROWS && rb2.json.more === true && SPEND_ROWS <= HISTORY_MAX, "a long history answers the newest entries and says there are more");
-// (6) sales on: the answer and the page point at the balance page
-salesOn = true;
-ok((await get(SPEND_API, A.key)).json.manage === "https://agent402.tools/credits/account", "sales on: the answer names the balance page");
 
 // ---- the page ----------------------------------------------------------------
 const OFFER = /\/credits\/account|top[- ]?up|add to (?:it|the balance)|buy|on sale|purchase/i;
-salesOn = false;
-const pOff = await get(SPEND_PATH);
-ok(pOff.status === 200 && /no-store/.test(pOff.headers.get("cache-control") || "") && /noindex/.test(pOff.headers.get("x-robots-tag") || ""), "the page: 200, no-store, noindex");
+const pServed = await get(SPEND_PATH);
+ok(pServed.status === 200 && /no-store/.test(pServed.headers.get("cache-control") || "") && /noindex/.test(pServed.headers.get("x-robots-tag") || ""), "the page: 200, no-store, noindex");
 const pageText = (html) => html.replace(/<style[\s\S]*?<\/style>/g, "").replace(/<script[\s\S]*?<\/script>/g, "").replace(/<nav[\s\S]*?<\/nav>/g, "").replace(/<footer[\s\S]*?<\/footer>/g, "").replace(/<head>[\s\S]*?<\/head>/, "");
-ok(!OFFER.test(pageText(pOff.text)), "sales off: the page body offers no credits and links no balance page");
+const pOff = { text: creditsSpendPage("https://agent402.tools", { salesOn: false }) };
+ok(!OFFER.test(pageText(pOff.text)), "the page rendered with sales off offers no credits and links no balance page");
 ok(OFFER.test(pageText(creditsSpendPage("https://agent402.tools", { salesOn: true }))), "sales on: the page links the balance page");
 ok(/<template id="sp-form-tpl">[\s\S]*<form[\s\S]*<\/template>/.test(pOff.text) && (pOff.text.match(/<form/g) || []).length === 1, "the key form exists only inside a template (no form can submit the key without the script)");
 {
@@ -188,14 +203,16 @@ let boot = null;
 try {
   boot = await bootServer({ stores: false, timeoutMs: 60_000, env: { ...ownStoreEnv("credits-spend"), FREE_MODE: "true", STRIPE_SECRET_KEY: "sk_test_x", CREDITS_SALES: "",
     X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off", X402_SYNC_ON_START: "false" } });
-  const r0 = await fetch(`${boot.url}${SPEND_API}`);
+  // Sales off on this boot: neither path is served.
+  const r0 = await fetch(`${boot.url}${SPEND_API}`, { headers: { authorization: `Bearer a402_ck_${"y".repeat(43)}` } });
   const b0 = await r0.text();
-  ok(r0.status === 401 && !/balance/.test(b0.replace(/Could not read the balance/, "")) && /private/.test(r0.headers.get("cache-control") || "") && /no-store/.test(r0.headers.get("cache-control") || "") && /authorization/i.test(r0.headers.get("vary") || ""), "boot: GET /api/credits/spend with no key is 401, private, no-store, Vary: Authorization");
-  const r1 = await fetch(`${boot.url}${SPEND_API}`, { headers: { authorization: `Bearer a402_ck_${"y".repeat(43)}` } });
-  ok(r1.status === 401, "boot: an unknown key is 401");
+  ok(r0.status === 404 && !/keyId|balance/i.test(b0.replace(/Cannot GET[^<]*/, "")), `boot, sales off: GET /api/credits/spend is 404 (${r0.status})`);
   const p = await fetch(`${boot.url}${SPEND_PATH}`);
   const ph = await p.text();
-  ok(p.status === 200 && /Your credits/.test(ph) && !OFFER.test(pageText(ph)), "boot: /credits/spend is served and, with sales off, offers no credits");
+  ok(p.status === 404 && !/Your credits/.test(ph), `boot, sales off: /credits/spend is 404 (${p.status})`);
+  const cp = await fetch(`${boot.url}/credits`);
+  const cph = await cp.text();
+  ok(cp.status !== 200 || !/href="\/credits\/spend"/.test(cph), `boot, sales off: the credits page links no spend page (${cp.status})`);
 } catch (e) { ok(false, `boot: ${String(e?.message || e).slice(-3000)}`); }
 finally { await boot?.stop?.(); }
 

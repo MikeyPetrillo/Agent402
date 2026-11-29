@@ -3,7 +3,8 @@
 //   1. Every job gated on a workflow_run trigger requires the upstream run to
 //      be a push event of this repository, not only a success.
 //   2. The PyPI publish builds without id-token: write and hands only the dist
-//      to the publishing job; the build backend is pinned to an exact version.
+//      to the publishing job, which runs in the "pypi" environment; the build
+//      backend is pinned to an exact version.
 //   3. wish-issues.yml puts buyer-supplied wish text in a code fence and
 //      neutralizes backticks and control characters first.
 //   4. No run step interpolates a dispatch input (${{ inputs.* }} or
@@ -45,6 +46,7 @@ for (const file of ["publish-langchain-py.yml", "publish-virtuals-game-py.yml"])
   ok(build && publish, `${file} has separate build and publish jobs`);
   ok(!JSON.stringify(build?.permissions || {}).includes("id-token") && build?.permissions?.contents === "read", "build job holds contents: read only (no id-token)");
   ok(publish?.permissions?.["id-token"] === "write", "publish job holds id-token: write");
+  ok(publish?.environment === "pypi" && !build?.environment, `${file}: the publishing job runs in the pypi environment (its deployment policy admits main and the release tags), the build job outside it`);
   ok([].concat(publish?.needs || []).includes("build"), "publish needs build");
   const buildRuns = (build?.steps || []).map((s) => s.run || "").join("\n");
   ok(/hatchling==\d+\.\d+\.\d+/.test(buildRuns) && /--no-isolation/.test(buildRuns), "build pins hatchling exactly and builds with it (--no-isolation)");

@@ -52,7 +52,11 @@ function takeDays(raw) {
 }
 
 const NETWORK_LIST = WALLET_CHAIN_NAMES.join(", ");
-const VITALIK = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
+// The published examples read protocol treasuries, never a person's wallet:
+// Aave's fee collector contracts on Base and Ethereum (the answers below are
+// captured reads of these addresses).
+export const AAVE_COLLECTOR_BASE = "0xBA9424d650A4F5c80a0dA641254d1AcCE2A37057";
+export const AAVE_COLLECTOR_ETHEREUM = "0x464C71f6c2F760DdA6093dCB91C24c39e5d6e18c";
 
 export const WALLET_PORTFOLIO_TOOLS = [
   {
@@ -67,7 +71,7 @@ export const WALLET_PORTFOLIO_TOOLS = [
     upstreamHosts: ["mainnet.base.org", "arb1.arbitrum.io"],
     discovery: {
       bodyType: "json",
-      input: { address: VITALIK, networks: ["base"] },
+      input: { address: AAVE_COLLECTOR_BASE, networks: ["base"] },
       inputSchema: {
         properties: {
           address: { type: "string", description: "0x-prefixed 40-hex EVM wallet address." },
@@ -77,37 +81,42 @@ export const WALLET_PORTFOLIO_TOOLS = [
       },
       output: {
         example: {
-          address: VITALIK.toLowerCase(), networks: ["base"],
-          chains: [{
-            network: "base", chainId: 8453, state: "ok", block: 63823933, asOf: "2026-11-29T12:26:02.000Z",
-            native: { symbol: "ETH", amount: "3.128908190364306792", raw: "3128908190364306792", priceUsd: 1628.821437, valueUsd: 5096.43, pricePool: "0x6c561b446416e1a00e8e93e221854d6ea4171372", priceFee: 3000 },
-            tokens: [
-              { symbol: "USDC", contract: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", decimals: 6, amount: "81.816095", raw: "81816095", priceUsd: 1, valueUsd: 81.82 },
-              { symbol: "WETH", contract: "0x4200000000000000000000000000000000000006", decimals: 18, amount: "0.280721826759751639", raw: "280721826759751639", priceUsd: 1628.821437, valueUsd: 457.25, pricePool: "0x6c561b446416e1a00e8e93e221854d6ea4171372", priceFee: 3000 },
-              { symbol: "cbBTC", contract: "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf", decimals: 8, amount: "0.00000325", raw: "325", priceUsd: 58812.9601, valueUsd: 0.19, pricePool: "0xfbb6eed8e7aa03b138556eedaf5d271a5e1e43ef", priceFee: 500 },
-              { symbol: "USDbC", contract: "0xd9aaec86b65d86f6a7b5b1b0c42ffa531710b6ca", decimals: 6, amount: "4.390786", raw: "4390786", priceUsd: 1.00006421, valueUsd: 4.39, pricePool: "0x06959273e9a65433de71f5a452d529544e07ddd0", priceFee: 100 },
-              { symbol: "DAI", contract: "0x50c5725949a6f0c72e6c4a641f24049a917db0cb", decimals: 18, amount: "4.234351889843575709", raw: "4234351889843575709", priceUsd: 0.9986982744, valueUsd: 4.23, pricePool: "0xc18f50d6a832f12f6dcaaeee8d0c87a65b96787e", priceFee: 100 },
-              { symbol: "cbETH", contract: "0x2ae3f1ec7f1f5012cfeab0185bfc7aa3cf0dec22", decimals: 18, amount: "0.000000000001507814", raw: "1507814", priceUsd: 1866.183802, valueUsd: 0, pricePool: "0xa8e4c55d6daf4d768aeba2378c1ad94c112ef48a", priceFee: 3000 },
-              { symbol: "AERO", contract: "0x940181a94a35a4569e4529a3cdfb74e38fd98631", decimals: 18, amount: "3.7826209242", raw: "3782620924200000000", priceUsd: 0.3719021642, valueUsd: 1.41, pricePool: "0xe5b5f522e98b5a2baae212d4da66b865b781db97", priceFee: 500 },
-            ],
-            tokensChecked: 9,
-            aaveV3: { state: "ok", pool: "0xa238dd80c259a72e81d7e4664a9801593f98d1c5", hasPosition: false, collateralUsd: 0, debtUsd: 0, availableBorrowsUsd: 0, liquidationThresholdBps: 0, ltvBps: 0, healthFactor: null, healthFactorReason: "no debt", valueBasis: "Aave's own price oracle, in the market's USD base currency" },
-            uniswapV3: {
-              state: "ok", positionManager: "0x03a520b32c04bf3beef7beb72e919cf822ed34f1", positions: 2, open: 2, closed: 0, inRange: 2, outOfRange: 0,
-              items: [
-                { tokenId: "46052", token0: "0x2ef9f33ae8f8e7f7858ed24965b04ec8fc4e5841", token1: "0x4200000000000000000000000000000000000006", fee: 10000, tickLower: -39000, tickUpper: 887200, liquidity: "6402957437698173400", open: true, inRange: true, pool: "0xf3b058e81ac53c475cf6e9d12724e3493fd8ffe7", currentTick: -36031 },
-                { tokenId: "1256577", token0: "0x07449b62ec61f12d6110c36db240436222b02530", token1: "0x4200000000000000000000000000000000000006", fee: 100, tickLower: -887272, tickUpper: 887272, liquidity: "9999511052899918679394", open: true, inRange: true, pool: "0x7a0640ca0c8b07789edaaefda82bf5790109aa44", currentTick: -220626 },
+          address: AAVE_COLLECTOR_BASE.toLowerCase(),
+          networks: ["base"],
+          chains: [
+            {
+              network: "base",
+              chainId: 8453,
+              state: "ok",
+              block: 63850824,
+              asOf: "2026-11-29T13:55:40.000Z",
+              native: { symbol: "ETH", amount: "121.382782053014705395", raw: "121382782053014705395", priceUsd: 1651.415954, valueUsd: 200453.46, pricePool: "0x6c561b446416e1a00e8e93e221854d6ea4171372", priceFee: 3000 },
+              tokens: [
+                { symbol: "USDC", contract: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", decimals: 6, amount: "57.088192", raw: "57088192", priceUsd: 1, valueUsd: 57.09 },
+                { symbol: "WETH", contract: "0x4200000000000000000000000000000000000006", decimals: 18, amount: "0.000000551084358507", raw: "551084358507", priceUsd: 1651.415954, valueUsd: 0, pricePool: "0x6c561b446416e1a00e8e93e221854d6ea4171372", priceFee: 3000 },
+                { symbol: "cbBTC", contract: "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf", decimals: 8, amount: "0.00002831", raw: "2831", priceUsd: 59610.15892, valueUsd: 1.69, pricePool: "0xfbb6eed8e7aa03b138556eedaf5d271a5e1e43ef", priceFee: 500 },
+                { symbol: "USDbC", contract: "0xd9aaec86b65d86f6a7b5b1b0c42ffa531710b6ca", decimals: 6, amount: "18.347622", raw: "18347622", priceUsd: 1.000062224, valueUsd: 18.35, pricePool: "0x06959273e9a65433de71f5a452d529544e07ddd0", priceFee: 100 },
+                { symbol: "DAI", contract: "0x50c5725949a6f0c72e6c4a641f24049a917db0cb", decimals: 18, amount: "0.15493852174189475", raw: "154938521741894750", priceUsd: 0.998638668, valueUsd: 0.15, pricePool: "0xc18f50d6a832f12f6dcaaeee8d0c87a65b96787e", priceFee: 100 },
+                { symbol: "EURC", contract: "0x60a3e35cc302bfa44cb288bc5a4f316fdb1adb42", decimals: 6, amount: "225.564841", raw: "225564841", priceUsd: 1.092643754, valueUsd: 246.46, pricePool: "0x7279c08a36333e12c3fc81747963264c100d66fb", priceFee: 500 },
+                { symbol: "cbETH", contract: "0x2ae3f1ec7f1f5012cfeab0185bfc7aa3cf0dec22", decimals: 18, amount: "0.058436688083898054", raw: "58436688083898054", priceUsd: 1887.53514, valueUsd: 110.3, pricePool: "0xa8e4c55d6daf4d768aeba2378c1ad94c112ef48a", priceFee: 3000 },
+                { symbol: "wstETH", contract: "0xc1cba3fcea344f92d9239c08c0568f6f2f0ee452", decimals: 18, amount: "0.162843927342213699", raw: "162843927342213699", priceUsd: 2068.330256, valueUsd: 336.82, pricePool: "0x45837e65e4c44ca260ab40e6dc30ff1b466a00ca", priceFee: 500 },
+                { symbol: "AERO", contract: "0x940181a94a35a4569e4529a3cdfb74e38fd98631", decimals: 18, amount: "12.967561957339302173", raw: "12967561957339302173", priceUsd: 0.3774879066, valueUsd: 4.9, pricePool: "0xe5b5f522e98b5a2baae212d4da66b865b781db97", priceFee: 500 },
               ],
-              returned: 2, matched: 2, complete: true, truncated: false,
-              valueUsd: null, valueReason: "liquidity position values are not computed; count, range and liquidity only",
+              tokensChecked: 9,
+              aaveV3: { state: "ok", pool: "0xa238dd80c259a72e81d7e4664a9801593f98d1c5", hasPosition: true, collateralUsd: 540796.356276, debtUsd: 0, availableBorrowsUsd: 218157.250122, liquidationThresholdBps: 8059, ltvBps: 4034, healthFactor: null, healthFactorReason: "no debt", valueBasis: "Aave's own price oracle, in the market's USD base currency" },
+              uniswapV3: { state: "ok", positionManager: "0x03a520b32c04bf3beef7beb72e919cf822ed34f1", positions: 0, open: 0, closed: 0, inRange: 0, outOfRange: 0, items: [], returned: 0, matched: 0, complete: true, truncated: false, valueUsd: null, valueReason: "liquidity position values are not computed; count, range and liquidity only" },
+              walletTokensUsd: 201229.22,
+              unpricedRows: 0,
+              reads: 4,
             },
-            walletTokensUsd: 5645.72, unpricedRows: 0, reads: 7,
-          }],
-          totals: { walletTokensUsd: 5645.72, aaveCollateralUsd: 0, aaveDebtUsd: 0, uniswapV3Positions: 2, unpricedRows: 0, basis: "Sums over the chains read; unpriced rows and liquidity positions are not in the USD totals." },
-          chainsRead: 1, chainsRequested: 1, complete: true,
+          ],
+          totals: { walletTokensUsd: 201229.22, aaveCollateralUsd: 540796.36, aaveDebtUsd: 0, uniswapV3Positions: 0, unpricedRows: 0, basis: "Sums over the chains read; unpriced rows and liquidity positions are not in the USD totals." },
+          chainsRead: 1,
+          chainsRequested: 1,
+          complete: true,
           method: POSITIONS_METHOD,
-          reads: { rpcCalls: 7, maxPerChain: POSITIONS_READS_PER_CHAIN },
-          fetchedAt: "2026-11-29T12:26:02.870Z",
+          reads: { rpcCalls: 4, maxPerChain: POSITIONS_READS_PER_CHAIN },
+          fetchedAt: "2026-11-29T13:55:40.730Z",
         },
       },
     },
@@ -126,10 +135,11 @@ export const WALLET_PORTFOLIO_TOOLS = [
     description:
       `Realized and unrealized profit and loss of an EVM wallet on one chain (${NETWORK_LIST}) over the last 1-${PNL_MAX_DAYS} days, computed here from its ERC-20 Transfer logs and Uniswap v3 Swap events for a listed token set: trades priced from their own USDC amounts, from the native coin leg read off the transaction receipt (wrapped-coin Deposit or Withdrawal), or from Uniswap v3 pool state at their block, the opening balance costed at the window's first block, average-cost basis, per-token realized and unrealized USD, and a reconciliation against the balance at the head. Log ranges and historical price reads are bounded (at most ${PNL_READS_MAX} reads); the answer states the window it covered, what it skipped (native coin legs past the receipt budget, unlisted tokens, unpriced lots) and its method fields.`,
     tags: ["crypto", "wallet", "pnl", "profit", "cost-basis", "portfolio", "trades", "uniswap", "evm", "onchain", "base", "ethereum"],
-    upstreamHosts: ["mainnet.base.org", "arb1.arbitrum.io"],
+    // The example reads Ethereum, which only the keyed lane serves here.
+    upstreamHosts: ["mainnet.base.org", "arb1.arbitrum.io", "eth-mainnet.g.alchemy.com"],
     discovery: {
       bodyType: "json",
-      input: { address: VITALIK, network: "ethereum", days: 1 },
+      input: { address: AAVE_COLLECTOR_ETHEREUM, network: "ethereum", days: 1 },
       inputSchema: {
         properties: {
           address: { type: "string", description: "0x-prefixed 40-hex EVM wallet address." },
@@ -140,23 +150,40 @@ export const WALLET_PORTFOLIO_TOOLS = [
       },
       output: {
         example: {
-          address: VITALIK.toLowerCase(), network: "ethereum", chainId: 1,
-          window: { days: 1, requestedFromBlock: 26513698, fromBlock: 26513698, toBlock: 26520897, fromTime: "2026-11-28T12:21:59.000Z", toTime: "2026-11-29T12:25:23.000Z", coversRequested: true, logRangesRead: 4 },
+          address: AAVE_COLLECTOR_ETHEREUM.toLowerCase(),
+          network: "ethereum",
+          chainId: 1,
+          window: { days: 1, requestedFromBlock: 26514160, fromBlock: 26514160, toBlock: 26521359, fromTime: "2026-11-28T13:54:23.000Z", toTime: "2026-11-29T13:57:59.000Z", coversRequested: true, logRangesRead: 1 },
           tokens: [
-            { symbol: "USDT", contract: "0xdac17f958d2ee523a2206206994597c13d831ec7", openingAmount: 332.290488, openingPriceUsd: 0.9991959383, acquiredAmount: 0, disposedAmount: 0, transferredInAmount: 5, transferredOutAmount: 0, closingAmount: 337.290488, balanceNow: 337.290488, reconciled: true, priceNowUsd: 0.9992436765, averageCostUsd: 0.9991957522, costBasisUsd: 337.02, realizedUsd: 0, unrealizedUsd: 0.02, lots: 2, pnlState: "ok" },
-            { symbol: "WETH", contract: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2", openingAmount: 1.46892776603, openingPriceUsd: 1647.574591, acquiredAmount: 0, disposedAmount: 0, transferredInAmount: 0, transferredOutAmount: 0, closingAmount: 1.46892776603, balanceNow: 1.46892776603, reconciled: true, priceNowUsd: 1628.424785, averageCostUsd: 1647.574591, costBasisUsd: 2420.17, realizedUsd: 0, unrealizedUsd: -28.13, lots: 1, pnlState: "ok" },
-            { symbol: "cbBTC", contract: "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf", openingAmount: 0.00008032, openingPriceUsd: 59249.52174, acquiredAmount: 0, disposedAmount: 0, transferredInAmount: 0, transferredOutAmount: 0, closingAmount: 0.00008032, balanceNow: 0.00008032, reconciled: true, priceNowUsd: 58934.16739, averageCostUsd: 59249.52174, costBasisUsd: 4.76, realizedUsd: 0, unrealizedUsd: -0.03, lots: 1, pnlState: "ok" },
-            { symbol: "DAI", contract: "0x6b175474e89094c44da98b954eedeac495271d0f", openingAmount: 14.3720821622, openingPriceUsd: 1.000042473, acquiredAmount: 0, disposedAmount: 0, transferredInAmount: 0, transferredOutAmount: 0, closingAmount: 14.3720821622, balanceNow: 14.3720821622, reconciled: true, priceNowUsd: 1.000036315, averageCostUsd: 1.000042473, costBasisUsd: 14.37, realizedUsd: 0, unrealizedUsd: 0, lots: 1, pnlState: "ok" },
-            { symbol: "AAVE", contract: "0x7fc66500c84a76ad7e9c93437bfc5ac33e2ddae9", openingAmount: 0.01015207, openingPriceUsd: 93.27203347, acquiredAmount: 0, disposedAmount: 0, transferredInAmount: 0, transferredOutAmount: 0, closingAmount: 0.01015207, balanceNow: 0.01015207, reconciled: true, priceNowUsd: 90.77709219, averageCostUsd: 93.27203347, costBasisUsd: 0.95, realizedUsd: 0, unrealizedUsd: -0.03, lots: 1, pnlState: "ok" },
+            { symbol: "USDT", contract: "0xdac17f958d2ee523a2206206994597c13d831ec7", openingAmount: 1, openingPriceUsd: 0.9991925957, acquiredAmount: 0, disposedAmount: 0, transferredInAmount: 0, transferredOutAmount: 0, closingAmount: 1, balanceNow: 1, reconciled: true, priceNowUsd: 0.9992329935, averageCostUsd: 0.9991925957, costBasisUsd: 1, realizedUsd: 0, unrealizedUsd: 0, lots: 1, pnlState: "ok" },
+            { symbol: "WETH", contract: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2", openingAmount: 0.0191484560532, openingPriceUsd: 1638.97474, acquiredAmount: 0, disposedAmount: 0, transferredInAmount: 0, transferredOutAmount: 0, closingAmount: 0.0191484560532, balanceNow: 0.0191484560532, reconciled: true, priceNowUsd: 1653.096437, averageCostUsd: 1638.97474, costBasisUsd: 31.38, realizedUsd: 0, unrealizedUsd: 0.27, lots: 1, pnlState: "ok" },
+            { symbol: "WBTC", contract: "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599", openingAmount: 0.00033045, openingPriceUsd: 59157.71126, acquiredAmount: 0, disposedAmount: 0, transferredInAmount: 0, transferredOutAmount: 0, closingAmount: 0.00033045, balanceNow: 0.00033045, reconciled: true, priceNowUsd: 59632.22708, averageCostUsd: 59157.71126, costBasisUsd: 19.55, realizedUsd: 0, unrealizedUsd: 0.16, lots: 1, pnlState: "ok" },
+            { symbol: "cbBTC", contract: "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf", openingAmount: 0.00019639, openingPriceUsd: 59134.31281, acquiredAmount: 0, disposedAmount: 0, transferredInAmount: 0, transferredOutAmount: 0, closingAmount: 0.00019639, balanceNow: 0.00019639, reconciled: true, priceNowUsd: 59571.32698, averageCostUsd: 59134.31281, costBasisUsd: 11.61, realizedUsd: 0, unrealizedUsd: 0.09, lots: 1, pnlState: "ok" },
+            { symbol: "DAI", contract: "0x6b175474e89094c44da98b954eedeac495271d0f", openingAmount: 1.06026024796, openingPriceUsd: 1.000044419, acquiredAmount: 0, disposedAmount: 0, transferredInAmount: 0, transferredOutAmount: 0, closingAmount: 1.06026024796, balanceNow: 1.06026024796, reconciled: true, priceNowUsd: 1.00002496, averageCostUsd: 1.000044419, costBasisUsd: 1.06, realizedUsd: 0, unrealizedUsd: 0, lots: 1, pnlState: "ok" },
+            { symbol: "wstETH", contract: "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0", openingAmount: 2e-18, openingPriceUsd: 2051.76925, acquiredAmount: 0, disposedAmount: 0, transferredInAmount: 0, transferredOutAmount: 0, closingAmount: 2e-18, balanceNow: 2e-18, reconciled: true, priceNowUsd: 2067.346023, averageCostUsd: 2051.76925, costBasisUsd: 0, realizedUsd: 0, unrealizedUsd: 0, lots: 1, pnlState: "ok" },
+            { symbol: "LINK", contract: "0x514910771af9ca656af840dff83e8264ecf986ca", openingAmount: 5.71277358285, openingPriceUsd: 9.119130794, acquiredAmount: 0, disposedAmount: 0, transferredInAmount: 0, transferredOutAmount: 0, closingAmount: 5.71277358285, balanceNow: 5.71277358285, reconciled: true, priceNowUsd: 9.256836915, averageCostUsd: 9.119130794, costBasisUsd: 52.1, realizedUsd: 0, unrealizedUsd: 0.79, lots: 1, pnlState: "ok" },
+            { symbol: "UNI", contract: "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984", openingAmount: 65.2412758136, openingPriceUsd: 4.64890478, acquiredAmount: 0, disposedAmount: 0, transferredInAmount: 0, transferredOutAmount: 0, closingAmount: 65.2412758136, balanceNow: 65.2412758136, reconciled: true, priceNowUsd: 4.693598989, averageCostUsd: 4.64890478, costBasisUsd: 303.3, realizedUsd: 0, unrealizedUsd: 2.92, lots: 1, pnlState: "ok" },
           ],
-          totals: { realizedUsd: 0, unrealizedUsd: -28.17, tokensCounted: 5, tokensIncomplete: 0, basis: "Sums over the tokens whose every lot was priced; incomplete tokens are not in them." },
-          trades: [], tradesTotal: 0, returned: 0, matched: 0, complete: true, truncated: false,
-          transfersRead: 1,
-          skipped: { nativeLegs: { candidates: 0, receiptsRead: 0, found: 0, skipped: 0 }, unlistedTokens: "only the 10 listed tokens are read", priceBlocksSkipped: 0, openingRead: true, eventCapReached: false },
+          totals: { realizedUsd: 0, unrealizedUsd: 4.23, tokensCounted: 8, tokensIncomplete: 0, basis: "Sums over the tokens whose every lot was priced; incomplete tokens are not in them." },
+          trades: [],
+          tradesTotal: 0,
+          returned: 0,
+          matched: 0,
+          complete: true,
+          truncated: false,
+          transfersRead: 0,
+          skipped: {
+            nativeLegs: { candidates: 0, receiptsRead: 0, found: 0, skipped: 0 },
+            unlistedTokens: "only the 10 listed tokens are read",
+            priceBlocksSkipped: 0,
+            openingRead: true,
+            eventCapReached: false,
+            lane: "no keyed lane on this deployment: wide log ranges and historical reads may be refused",
+          },
           tokenList: ["USDC", "USDT", "WETH", "WBTC", "cbBTC", "DAI", "wstETH", "LINK", "UNI", "AAVE"],
           method: PNL_METHOD,
-          reads: { rpcCalls: 20, max: PNL_READS_MAX },
-          fetchedAt: "2026-11-29T12:25:24.000Z",
+          reads: { rpcCalls: 7, max: PNL_READS_MAX },
+          fetchedAt: "2026-11-29T13:58:11.027Z",
         },
       },
     },
