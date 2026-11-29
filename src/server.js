@@ -11516,8 +11516,8 @@ mountAnswerShares(app, {
 // Operator takedown of one shared answer: its page, JSON and card answer 410
 // "removed" from then on. Body {"id": "<share id>", "note": "<why>"}.
 app.post("/__operator/answer-shares/delete", express.json({ limit: "8kb" }), async (req, res) => {
-  res.set("Cache-Control", "private, no-store");
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store");
   const id = String(req.body?.id || "").trim().replace(/^.*\/answers\//, "").replace(/(\.json|\/card\.(png|svg))$/, "");
   let r;
   try { r = await removeShare(id, req.body?.note); } catch { return res.status(503).json({ error: "the share store could not be written" }); }
