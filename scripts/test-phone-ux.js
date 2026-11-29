@@ -17,7 +17,8 @@
 //     and the re-measure waits for the web fonts.
 //   - /start at 375 px: the phone card is the first app card, its address and
 //     first prompt each have a copy button of 44 px or more that does not sit
-//     on the text, and the page does not scroll sideways.
+//     on the text, its Contact link (the footer's target) is a 44 px target on
+//     one line, and the page does not scroll sideways.
 //   - /start at 1024, 1280 and 1440 px: every app card's code block follows its
 //     sentence (no hollow block between them), no card ends on more than a
 //     line of empty space, and the prompt's label is one line of its own.
@@ -423,13 +424,16 @@ document.addEventListener('DOMContentLoaded',function(){
         return { label: btn?.getAttribute("aria-label"), btn: btn && box(btn), text: textOf(b.querySelector("code")) };
       })];
       const install = document.querySelector("#phone [data-st-install]");
-      return { first: cards[0]?.id, blocks, install: install && box(install), qr: Boolean(document.querySelector("#phone [data-st-qr]")?.offsetParent), sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+      const contact = document.querySelector("#phone [data-st-contact]"), card = document.getElementById("phone");
+      const contactAt = contact && { ...box(contact), lines: textOf(contact).length, href: contact.getAttribute("href"), text: contact.textContent.trim(), inCard: card.getBoundingClientRect().left <= contact.getBoundingClientRect().left && contact.getBoundingClientRect().right <= card.getBoundingClientRect().right && contact.getBoundingClientRect().bottom <= card.getBoundingClientRect().bottom, foot: document.querySelector("footer a[href^='mailto:']")?.getAttribute("href") };
+      return { first: cards[0]?.id, blocks, install: install && box(install), contact: contactAt, qr: Boolean(document.querySelector("#phone [data-st-qr]")?.offsetParent), sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth };
     });
     ok(r.first === "phone", `/start at 375 px: the phone card is the first app card (${r.first})`);
     ok(r.blocks.length === 2 && r.blocks.every((b) => b.btn && b.btn.w >= 44 && b.btn.h >= 44) && r.install && r.install.h >= 44, `/start at 375 px: the phone card's copy buttons and Add to Claude are 44 px targets (${r.blocks.map((b) => b.btn && `${Math.round(b.btn.w)}x${Math.round(b.btn.h)}`).join(", ")}, ${r.install && Math.round(r.install.h)})`);
     ok(r.blocks.length === 2 && r.blocks.every((b) => b.btn && b.text.length && !b.text.some((t) => overlap(t, b.btn))), "/start at 375 px: neither copy button sits on the text it copies");
     ok(r.blocks.map((b) => b.label).join() === "Copy address,Copy the first prompt", `/start: each copy button is named for what it copies (${r.blocks.map((b) => b.label).join(", ")})`);
     ok(!r.qr, "/start at 375 px: the QR code (for a desktop screen) is not shown on a phone");
+    ok(r.contact && r.contact.text === "Contact" && r.contact.href === r.contact.foot && r.contact.h >= 44 && r.contact.w >= 44 && r.contact.lines === 1 && r.contact.inCard, `/start at 375 px: the phone card's Contact link opens the footer's contact target, is a 44 px target on one line inside the card (${r.contact && `${r.contact.href}, ${Math.round(r.contact.w)}x${Math.round(r.contact.h)}, ${r.contact.lines} line`})`);
     ok(r.sideways <= 0, `/start at 375 px: the page does not scroll sideways (${r.sideways})`);
     await p.close();
   }

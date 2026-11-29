@@ -28,6 +28,7 @@ import { BASE_NO_GAS_PLAIN } from "./base-no-gas.js";
 import { WALLET_NEW_COMMAND } from "./get-a-wallet.js";
 import { CHAIN_PAGES } from "./market-page.js";
 import { qrSvg } from "./qr-svg.js";
+import { COMPANY_MAILBOXES } from "./company.js";
 import { createHash } from "node:crypto";
 
 export const START_PATH = "/start";
@@ -166,7 +167,8 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
   // The phone card: an install link, the address with a thumb-size copy
   // button (shown by start-phone.js; with no script the address is plain,
   // selectable text), a QR code of the install link for a desktop screen,
-  // the first prompt and what its answer looks like, then the pay step.
+  // the first prompt and what its answer looks like, the pay step, then, under
+  // both columns, a Contact link to the footer's mailbox.
   const card = (a, blockStyle) => a.prompt ? `<div id="${esc(a.id)}" ${CARD}>
         <h3 ${H3}>${esc(a.name)}</h3>
         <div class="st-cols">
@@ -193,6 +195,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
             ${a.spend ? `<p ${P} data-st-spend>${esc(START_SPEND_SENTENCE)} <a href="${SPEND_PATH}" ${A}>${SPEND_PATH}</a>.</p>` : ""}
           </div>
         </div>
+        <p class="st-contact" style="margin:0;"><a href="mailto:${esc(COMPANY_MAILBOXES.operator)}" data-st-contact>Contact</a></p>
       </div>` : `<div id="${esc(a.id)}" ${CARD}>
         <h3 ${H3}>${esc(a.name)}</h3>
         <p ${P}>${stepHtml(a)}</p>
@@ -267,14 +270,15 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
   <script src="${jsSrc("start-phone.js")}" defer></script>`;
 
   // The copy buttons are this page's only body buttons, and a newcomer taps them
-  // on a phone: each is a 44px target. The phone card is the first row, its
+  // on a phone: each is a 44px target, as is the phone card's Contact link. The phone card is the first row, its
   // browser steps beside its app steps; the one-line terminal command has the
   // last row to itself, so no card is stretched to a taller neighbor. At phone
   // width everything stacks.
-  const extraCss = `main .ml-code-copy{min-height:44px;min-width:44px}.st-tok{white-space:nowrap}#${START_PHONE_ID},#${START_PHONE_ID}-video,#claude-code{grid-column:1/-1}.st-video video{display:block;width:100%;max-width:280px;height:auto;aspect-ratio:390/844;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card-zebra)}.st-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px}@media (max-width:900px){.st-grid,.st-cols{grid-template-columns:minmax(0,1fr)!important}}`
+  const extraCss = `main .ml-code-copy{min-height:44px;min-width:44px}.st-contact a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink);font-size:var(--fs-base);text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:3px}.st-tok{white-space:nowrap}#${START_PHONE_ID},#${START_PHONE_ID}-video,#claude-code{grid-column:1/-1}.st-video video{display:block;width:100%;max-width:280px;height:auto;aspect-ratio:390/844;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card-zebra)}.st-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px}@media (max-width:900px){.st-grid,.st-cols{grid-template-columns:minmax(0,1fr)!important}}`
     // The address and its copy button: one row, the button a 48px thumb
     // target that reads Copied after a copy; stacked full width on a phone.
-    // The QR code is for a desktop screen, so a phone does not show it.
-    + `.st-url{display:flex;align-items:stretch;gap:8px;margin:0}.st-url code{flex:1 1 auto;min-width:0;display:flex;align-items:center;font-family:var(--font-mono);font-size:var(--fs-md);color:var(--ink);background:var(--card-zebra);border:1px solid var(--hairline);border-radius:var(--radius);padding:10px 12px;overflow-wrap:anywhere}.st-copy{min-height:48px;min-width:132px}.st-copy[hidden]{display:none}.st-copy.is-done{border-color:var(--accent);color:var(--accent)}.st-act .btn{min-height:48px}.st-say{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.st-head{display:flex;align-items:flex-start;gap:20px}.st-head>div{flex:1 1 auto;min-width:0}.st-qr{flex:0 0 132px;margin:0 0 16px}.st-qr svg{display:block;width:132px;height:132px;border-radius:var(--radius)}.st-qr figcaption{color:var(--muted);font-size:var(--fs-sm);line-height:1.4;margin-top:6px;white-space:nowrap}@media (max-width:900px){.st-qr{display:none}.st-url{margin-bottom:12px}}@media (max-width:600px){.st-url{flex-direction:column}.st-copy{width:100%}.st-act .btn{width:100%}}`;
+    // The QR code is for a desktop screen, so a phone or a tablet (1100px and
+    // under, where it would narrow the steps beside it) does not show it.
+    + `.st-url{display:flex;align-items:stretch;gap:8px;margin:0}.st-url code{flex:1 1 auto;min-width:0;display:flex;align-items:center;font-family:var(--font-mono);font-size:var(--fs-md);color:var(--ink);background:var(--card-zebra);border:1px solid var(--hairline);border-radius:var(--radius);padding:10px 12px;overflow-wrap:anywhere}.st-copy{min-height:48px;min-width:132px}.st-copy[hidden]{display:none}.st-copy.is-done{border-color:var(--accent);color:var(--accent)}.st-act .btn{min-height:48px}.st-say{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.st-head{display:flex;align-items:flex-start;gap:20px}.st-head>div{flex:1 1 auto;min-width:0}.st-qr{flex:0 0 132px;margin:0 0 16px}.st-qr svg{display:block;width:132px;height:132px;border-radius:var(--radius)}.st-qr figcaption{color:var(--muted);font-size:var(--fs-sm);line-height:1.4;margin-top:6px;white-space:nowrap}@media (max-width:1100px){.st-qr{display:none}}@media (max-width:900px){.st-url{margin-bottom:12px}}@media (max-width:600px){.st-url{flex-direction:column}.st-copy{width:100%}.st-act .btn{width:100%}}`;
   return ledgerShell({ title, description, canonical, baseUrl, activePath: START_PATH, jsonLd: [pageLd], extraCss, body });
 }

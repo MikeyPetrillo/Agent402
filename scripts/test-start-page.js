@@ -77,6 +77,15 @@ ok(apps.map((a) => a.name).join() === "On your phone,Claude desktop,Cursor,Claud
   ok(phoneOn?.copy === CONNECTOR_URL && cardOf(onHtml).includes(CONNECTOR_URL), "credits and the sign-in on: the phone card pastes the credits connector address");
   ok(phoneOff && !/card|credit/i.test(`${phoneOff.step} ${phoneOff.manual} ${phoneOff.then} ${phoneOff.promptLabel} ${phoneOff.success} ${phoneOff.pay}`) && /free tools run from your phone/.test(phoneOff.then) && /crypto wallet/.test(phoneOff.pay) && /<a href="#fund"[^>]*>crypto wallet<\/a>/.test(offHtml), "sales off: the phone steps say what runs free, the pay step points at the wallet section, and nothing offers a card or credits");
   ok(phoneOn && /A card pays for most paid tools/.test(phoneOn.then) && /sign in with your email/i.test(phoneOn.after) && cardOf(onHtml).includes("A card pays for most paid tools") && phoneOn.pay === null, "credits and the sign-in on: the phone steps say a card pays for paid tools after an email sign-in");
+  // The phone card ends on a Contact link, under both columns, to the mailbox the footer's contact link opens, in both switch states.
+  const rawCard = (html) => { const at = html.indexOf(`<div id="${START_PHONE_ID}"`), end = html.indexOf(`<div id="${START_PHONE_ID}-video"`, at); return at < 0 || end < 0 ? "" : html.slice(at, end); };
+  const footContact = (html) => (/<footer[\s\S]*?<a href="(mailto:[^"]+)"[^>]*>\s*contact\s*<\/a>/i.exec(html) || [])[1];
+  const cardContact = (html) => [...rawCard(html).matchAll(/<a href="([^"]+)"[^>]*data-st-contact[^>]*>([^<]*)<\/a>/g)].map((m) => [m[1], m[2]]);
+  for (const [label, html] of [["sales off", offHtml], ["credits and the sign-in on", onHtml]]) {
+    const c = cardContact(html), f = footContact(html);
+    ok(f === "mailto:help@agent402.tools" && c.length === 1 && c[0][0] === f && c[0][1] === "Contact" && /<p class="st-contact"[^>]*><a [^>]*data-st-contact[^>]*>Contact<\/a><\/p>\s*<\/div>\s*$/.test(rawCard(html).trim()), `${label}: the phone card ends on one Contact link to the footer's contact target (${c.map((x) => x.join(" ")).join(", ") || "none"}; footer ${f})`);
+  }
+  ok(/\.st-contact a\{[^}]*display:inline-flex[^}]*min-height:44px/.test(offHtml), "the phone card's Contact link is a 44 px tap target");
   {
     // The install link is the app publisher's documented prefill link, its address percent-encoded.
     const { connectorInstallLink, START_FIRST_ANSWER_PREFIX } = await import("../src/start-page.js");
