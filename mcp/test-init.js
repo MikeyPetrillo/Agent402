@@ -156,6 +156,43 @@ const noKeyText = (out, key) => !out.includes(key) && !out.includes(key.replace(
   const r = await init(h, ["--wallet", "--yes", "--clients=codex"], { generate: () => fail("a new key was generated while one is stored") });
   ok(readFileSync(join(h, "cfg", "wallet-key"), "utf8") === `0x${HEX}\n`, "the stored key file is untouched");
   ok(r.out.includes(ADDRESS) && noKeyText(r.out, HEX) && /kept as it is/.test(r.out), "the stored wallet's address is shown, never its key");
+  ok(!/send a small balance of USDC on the Base network to/.test(r.out) && /did not make the stored wallet, so it gives no funding address/.test(r.out), "a key this run did not make is never given as a funding address");
+}
+
+// 6b) A key file in a folder or with a mode other users could write is never
+// read: no address, no funding line, nothing replaced, exit 1.
+if (POSIX) {
+  const { chmodSync } = await import("node:fs");
+  for (const [label, dirMode, fileMode] of [["a group-writable folder", 0o770, 0o600], ["a world-writable folder", 0o777, 0o600], ["a key file open to others", 0o700, 0o644], ["a group-writable key file", 0o700, 0o620]]) {
+    const h = home();
+    mkdirSync(join(h, "cfg"), { recursive: true });
+    writeFileSync(join(h, "cfg", "wallet-key"), `0x${HEX}\n`);
+    chmodSync(join(h, "cfg", "wallet-key"), fileMode);
+    chmodSync(join(h, "cfg"), dirMode);
+    const r = await init(h, ["--wallet", "--yes", "--clients=codex"], { generate: () => fail("a new key was generated over an untrusted key file") });
+    ok(r.code === 1 && !r.out.includes(ADDRESS) && noKeyText(r.out, HEX), `${label}: the planted key's address is never shown (${r.out.split("\n").find((l) => /wallet-key/.test(l)) || r.out.slice(0, 200)})`);
+    ok(/was not read and no wallet address is shown/.test(r.out) && !/send a small balance of USDC/.test(r.out), `${label}: init says why and prints no funding line`);
+    ok(readFileSync(join(h, "cfg", "wallet-key"), "utf8") === `0x${HEX}\n`, `${label}: the file is left for the person to remove`);
+    chmodSync(join(h, "cfg"), 0o700);
+  }
+  // A link at the key's name is never followed.
+  const { symlinkSync } = await import("node:fs");
+  const h = home();
+  mkdirSync(join(h, "cfg"), { recursive: true, mode: 0o700 });
+  const elsewhere = join(home(), "k");
+  writeFileSync(elsewhere, `0x${HEX}\n`, { mode: 0o600 });
+  symlinkSync(elsewhere, join(h, "cfg", "wallet-key"));
+  const r = await init(h, ["--wallet", "--yes", "--clients=codex"], { generate: () => fail("a new key was generated over a linked key file") });
+  ok(r.code === 1 && !r.out.includes(ADDRESS) && /is a link/.test(r.out), "a key file that is a link is never read and its address never shown");
+  // Another owner, simulated through the check's uid.
+  const { keyFileProblem, readStoredKey } = await import("./key-store.js");
+  const h2 = home();
+  mkdirSync(join(h2, "cfg"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(h2, "cfg", "wallet-key"), `0x${HEX}\n`, { mode: 0o600 });
+  const me = process.getuid();
+  ok(keyFileProblem(join(h2, "cfg"), { uid: me }) === null && readStoredKey({ kind: "file", dir: join(h2, "cfg"), uid: me }) === `0x${HEX}`, "control: this user's private folder and 0600 file are read");
+  ok(/other users can write/.test(keyFileProblem(join(h2, "cfg"), { uid: me + 1 }) || "") && readStoredKey({ kind: "file", dir: join(h2, "cfg"), uid: me + 1 }) === null, "a folder owned by another user is refused on read");
+  ok(readStoredKey({ kind: "macos", dir: join(h2, "cfg"), uid: me + 1, run: () => ({ status: 44, stdout: "" }) }) === null, "the keychain's file fallback applies the same check");
 }
 
 // 7) No terminal and no --yes: shown, not made. A terminal: asked per change.

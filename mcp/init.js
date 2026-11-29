@@ -22,7 +22,7 @@ import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCommand } from "./key-store.js";
-import { makeWallet } from "./wallet-new.js";
+import { makeWallet, untrustedKeyText } from "./wallet-new.js";
 import { DAY_CAP_HOW } from "./spend-ledger.js";
 import { openStdioSession, resultText } from "./stdio-call.js";
 
@@ -266,6 +266,7 @@ export async function runInit({ argv = [], input = process.stdin, output = proce
     else wantWallet = false;
   }
   let address = null;
+  let existingAddress = null;
   if (wantWallet) {
     const w = makeWallet({ env, run, platform, ...(generate ? { generate } : {}) });
     for (const n of w.notes) say(n);
@@ -275,8 +276,12 @@ export async function runInit({ argv = [], input = process.stdin, output = proce
       say(`The key is stored in ${w.where} and is never shown.`);
       if (w.warning) say(`Warning: ${w.warning}.`);
     } else if (w.reason === "exists") {
-      address = w.address;
-      say(`A wallet key is already stored (wallet ${address}). It was kept as it is: a new key would replace it, and the funds in that wallet would be out of reach.`);
+      // Shown for reference, never as a funding address: this run did not make it.
+      existingAddress = w.address;
+      say(`A wallet key is already stored (wallet ${w.address}). It was kept as it is: a new key would replace it, and the funds in that wallet would be out of reach.`);
+    } else if (w.reason === "untrusted") {
+      say(untrustedKeyText(w.detail));
+      failed = true;
     } else if (w.reason === "off") {
       say("AGENT402_KEY_STORE=off turns every key store off, so no wallet was made. Unset it and run init --wallet again.");
       failed = true;
@@ -336,6 +341,8 @@ export async function runInit({ argv = [], input = process.stdin, output = proce
     say("A Base payment needs no ETH: you sign an authorization and the facilitator pays the network fee. Keep only what you mean to spend there; it is a spending wallet, not savings.");
     say("The per-call cap the package sets by default stays on (AGENT402_MAX_PER_CALL).");
     say(DAY_CAP_HOW);
+  } else if (existingAddress) {
+    say(`This run did not make the stored wallet, so it gives no funding address. The server uses that wallet (${existingAddress}) whenever AGENT_KEY is not set; fund it only if it is a wallet you set up yourself.`);
   } else {
     say(`Paid tools need a wallet. Make one later with: npx -y agent402-mcp@${VERSION} init --wallet`);
   }

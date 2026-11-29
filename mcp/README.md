@@ -14,7 +14,7 @@ npx -y agent402-mcp@0.18.0 init
 
 It finds the clients on your computer, shows the exact change for each (a `claude mcp add` command, or the entry it adds to `~/.codex/config.toml`, `~/.cursor/mcp.json` or `~/.config/opencode/opencode.json`), and makes it only when you say yes. It backs up a file before editing it, and an `agent402` entry already there is left as it is. Then it makes one free proof-of-work call through the server to prove the setup. Options: `--yes` makes every change shown without asking, `--clients=codex,cursor` picks the clients, `--no-check` skips the call.
 
-With `--wallet` it also makes a new spending wallet on this computer, stored like `wallet new` below, and prints its address (not its key) and how to fund it with a small USDC balance on Base. It never asks for a key you already have, and never replaces one already stored. Without a wallet, the free tools run. The spend caps stay as the package sets them.
+With `--wallet` it also makes a new spending wallet on this computer, stored like `wallet new` below, and prints its address (not its key) and how to fund it with a small USDC balance on Base. It never asks for a key you already have, never replaces one already stored, and gives no funding address for a key it did not make. A key file in a config folder other users can write, or one open to other users, is never read. Without a wallet, the free tools run. The spend caps stay as the package sets them.
 
 Or pick one setup by hand. Both run locally through `npx`.
 

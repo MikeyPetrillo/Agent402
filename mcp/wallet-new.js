@@ -8,10 +8,15 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { configDir } from "./config-dir.js";
 import { DAY_CAP_HOW } from "./spend-ledger.js";
 import { evmKeyOrNull } from "./wallet-key.js";
-import { keyStoreKind, storeKey, readStoredKey, removeKeyFile, runCommand } from "./key-store.js";
+import { keyStoreKind, storeKey, readStoredKey, removeKeyFile, runCommand, keyFileProblem } from "./key-store.js";
 import { configSnippets } from "./setup.js";
 
 export const WALLET_USAGE = "Usage: npx agent402-mcp wallet new   (makes a wallet key on this computer and stores it for the MCP server)";
+
+/** What `wallet new` and `init --wallet` say for a key file they refuse to read. */
+export function untrustedKeyText(detail) {
+  return `A wallet-key file is in the config folder, but ${detail}, so it was not read and no wallet address is shown for it. Nothing was made or changed. Do not fund any address from it. If you did not put it there, delete it; then make the folder yours and private (chmod 700, the file chmod 600) or set AGENT402_CONFIG_DIR to a folder only you can write, and run this again.`;
+}
 
 /**
  * Make and store a fresh wallet key; never replaces a stored one. Returns
@@ -26,6 +31,10 @@ export function makeWallet({ env = process.env, run = runCommand, platform = pro
   if (kind === "off") return { made: false, reason: "off", notes };
   const existing = evmKeyOrNull(readStoredKey({ kind, dir, run }) || "");
   if (existing) return { made: false, reason: "exists", address: privateKeyToAccount(existing).address, notes };
+  // A key file that fails the folder and file check is never read (so no
+  // address is shown for it) and never replaced: the person decides.
+  const problem = keyFileProblem(dir);
+  if (problem) return { made: false, reason: "untrusted", detail: problem, notes };
   const key = generate();
   const address = privateKeyToAccount(key).address;
   let saved = storeKey(key, { kind, dir, run });
@@ -52,6 +61,7 @@ export async function runWalletNew({ output = process.stdout, env = process.env,
     say("The MCP server uses that wallet whenever AGENT_KEY is not set. To use a different one, run `npx agent402-mcp setup` and paste its key.");
     return 1;
   }
+  if (w.reason === "untrusted") { say(untrustedKeyText(w.detail)); return 1; }
   if (w.reason === "store") { say(`Could not store the new key: ${w.detail}. Nothing was made.`); return 1; }
   const { address } = w;
   const saved = { where: w.where, warning: w.warning };

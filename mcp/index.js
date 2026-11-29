@@ -42,7 +42,7 @@ import { solvePowAsync } from "./pow-solver.js";
 import { normalizeEvmKey, evmKeyOrNull, walletKeyError } from "./wallet-key.js";
 import { configDir } from "./config-dir.js";
 import { ledgerFromEnv } from "./spend-ledger.js";
-import { keyStoreKind, readStoredKey } from "./key-store.js";
+import { keyStoreKind, readStoredKey, keyFileProblem } from "./key-store.js";
 import { mediaInline, inlineImageMaxBytes, outputDirCandidates, writableOutputDir, saveMedia, extractMediaFields, isBinaryBody, bareType, sniffType, savedLine } from "./media-output.js";
 // MCP SDK v2 (@modelcontextprotocol/server, pinned exactly in package.json).
 // Handlers are registered by method name. The server answers the 2024-11-05
@@ -121,7 +121,13 @@ const ownFetch = (input, init = {}) => {
 // its 0x prefix and surrounding whitespace (./wallet-key.js).
 const KEY_DIR = configDir();
 const STORED_KEY = String(process.env.AGENT_KEY || "").trim() ? "" : (() => {
-  try { return readStoredKey({ kind: keyStoreKind(), dir: KEY_DIR }) || ""; } catch { return ""; }
+  try {
+    const k = readStoredKey({ kind: keyStoreKind(), dir: KEY_DIR }) || "";
+    // A key file other users could have planted is never read (./key-store.js).
+    const problem = k ? null : keyFileProblem(KEY_DIR);
+    if (problem) console.error(`[agent402-mcp] the stored wallet-key file was not read: ${problem}.`);
+    return k;
+  } catch { return ""; }
 })();
 const AGENT_KEY = String(process.env.AGENT_KEY || "").trim() ? process.env.AGENT_KEY : STORED_KEY;
 // The name a key error gives: the variable, or the stored key.
