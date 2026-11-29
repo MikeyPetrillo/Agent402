@@ -6,6 +6,57 @@ carries its own version on npm.
 
 ## v2.19.0 - 2026-11-29
 
+### 2026-11-29 (Wallet tools, browser sessions, one-command setup)
+Tools:
+- New: wallet-positions returns an EVM address's native and listed-token
+  balances on Base, Ethereum, Arbitrum, OP Mainnet and Polygon valued from
+  on-chain pool prices, its Aave v3 collateral, debt and health factor, and
+  its Uniswap v3 positions with an in-range flag; a chain it could not read
+  is listed with its state, never as empty.
+- New: wallet-pnl returns an address's realized and unrealized profit and
+  loss per token over a recent window from its transfers and swaps, on an
+  average-cost basis, including trades paid in or for the native coin; a lot
+  it cannot price is null with the reason, and the answer gives the window
+  it covered and what it skipped. Information only, not investment advice.
+- New: token-top-traders lists the most active traders of a token by volume
+  over a recent block window on Base or Ethereum, read from its Uniswap
+  pools' swaps, with each wallet's buys, sells, net amount and trade count.
+  Data only, not a rating or a recommendation.
+- New: browser-session runs a paid multi-step browser session: open a page,
+  then click, type, wait, extract text, links or a table, and take
+  screenshots, one paid step at a time, each answering the page's state. A
+  session belongs to the wallet that opened it, lasts at most ten minutes,
+  never types into a password, one-time-code or card field, and does not
+  solve CAPTCHAs or get past bot detection.
+- Chain tools on a server with a keyed RPC lane read their answers from it
+  and from each chain's own public endpoint; the raw relays read only the
+  chain's own endpoint and answer 503 with Retry-After when it refuses.
+Router:
+- /api/find and the connector's catalog.find mark a task as a weak match
+  when the top result does not cover the thing asked for, and tasks this
+  server does not sell (video transcripts, Reddit, map places, SMS, voice
+  calls, physical mail) point to an indexed outside seller named for the job
+  when there is one.
+Packages:
+- agent402-mcp 0.18.0: `npx agent402-mcp init` sets up Claude Code, Codex,
+  Cursor and OpenCode in one command, showing each config change before it
+  writes it, can create a fresh local spending key and prints only its
+  address, and finishes with one free test call. Install steps for Codex and
+  OpenCode are on /start, the README and the wiki.
+- New: agent402-worker-functions for JavaScript and Python gives a GAME
+  agent this server's search, find and call functions and one function per
+  flagship tool, paying through agent402-client under its spend caps or
+  running proof-of-work tools free.
+Site:
+- The stop link in a job-done or follow-up email, and the unsubscribe link
+  in a free alert email, open a confirm page; only the button stops the
+  mail.
+Operations:
+- A slow unpaid request body is cut only when another request needs its
+  room, so a large connector message on a slow link completes.
+- The model price check waits one more run before it pages on a cost row
+  that only sits too high, and pages on every other result at once.
+
 ### 2026-11-29 (Stock token prices, inline images, phone filters)
 Site:
 - /start's phone card has an Add to Claude install link, a copy button for
