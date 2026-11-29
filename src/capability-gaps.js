@@ -268,6 +268,80 @@ function asksStockPrice(n) {
 const STOCK_QUOTE_NAME_RE = / (?:price|prices|quote|quotes) /;
 const namedForStockPrice = (n) => STOCK_NAME_RE.test(n) && STOCK_QUOTE_NAME_RE.test(n) && !COIN_RE.test(n) && !STOCK_SERIES_NAME_RE.test(n) && !STOCK_OTHER_JOB_RE.test(n);
 
+// ---- tasks whose data or delivery this host does not sell ----
+// Each of these is a job an outside seller may sell and this catalog does
+// not: a YouTube video's transcript, Reddit's posts and comments, Google Maps
+// places and reviews, a person's work email or profile, and delivery to a
+// phone or a mailbox (an SMS, a voice call, a letter). Without a family, a
+// near-named tool of ours took the pick ("youtube video transcript" ranked the
+// video search, "make a voice call" the speech tools, "find work email of a
+// person" the email validators), so the caller was handed a tool that cannot
+// do the job and the router hand-off (/api/find's routeAcross, /api/route's
+// named-first order, route-and-execute's named-only external pick) never ran.
+// Each `asks` needs the task's defining words together; a word alone (a
+// "transcript" of audio, a "call" of a contract, a "letter" count) is another
+// job and is ranked as before. A row is named for one only by its slug or
+// name. Whether the router then BUYS from a named seller is its own rule
+// (src/route-category.js: a seller of personal data about individuals is
+// listed, never bought); a family only says that no tool of ours does it.
+const YOUTUBE_RE = / (?:youtube|youtu be|yt) /;
+const TRANSCRIPT_RE = / (?:transcripts?|transcribe|transcribed|transcribing|transcriptions?|captions?|closed captions?|subtitles?|subs) /;
+const asksYoutubeTranscript = (n) => YOUTUBE_RE.test(n) && TRANSCRIPT_RE.test(n);
+
+const REDDIT_RE = / (?:reddit|reddits|subreddit|subreddits|redditor|redditors) /;
+const asksReddit = (n) => REDDIT_RE.test(n);
+
+const GOOGLE_MAPS_RE = / google (?:maps?|places|place|my business|business profiles?|reviews?|local) /;
+const asksGoogleMaps = (n) => GOOGLE_MAPS_RE.test(n);
+
+// Sending, not reading: a text message's sentiment or an SMS's length is a
+// text job this catalog serves.
+const SEND = "(?:send|sends|sending|sent|deliver|delivers|delivering|blast|blasts|broadcast|broadcasts|dispatch|text)";
+const SMS_WORD = "(?:sms|smses|mms|text messages?)";
+const SMS_DET = "(?:(?:an?|the|bulk|mass|this|my|our|automated|transactional) )*";
+// A bare "text" is a message only beside a phone ("send text to a phone
+// number"); "send text to the summarizer" is another job.
+const PHONE_RE = / (?:phone|phones|mobile|cell|cellphone|number|numbers) /;
+const SMS_RES = [
+  new RegExp(` ${SEND} ${SMS_DET}${SMS_WORD} `),
+  / (?:bulk|mass) (?:sms|mms|text messages?) /,
+  / (?:sms|mms) (?:api|gateway|gateways|provider|providers|delivery|sender|sending|notifications?|alerts?|otp|verification codes?|2fa|campaigns?) /,
+  / (?:send|text) (?:an? |the )?(?:otp|verification code|one time code|2fa code) (?:by|via|over|as) (?:sms|text) /,
+];
+const BARE_TEXT_RE = new RegExp(` ${SEND} ${SMS_DET}texts? `);
+const asksSms = (n) => SMS_RES.some((re) => re.test(n)) || (BARE_TEXT_RE.test(n) && PHONE_RE.test(n));
+
+// Placing a call, never transcribing or summarizing one a caller recorded.
+const CALL_VERB = "(?:make|makes|making|place|places|placing|dial|dials|dialing|initiate|initiates|start|starts|automate|automates|trigger|triggers)";
+const VOICE_RES = [
+  new RegExp(` ${CALL_VERB} (?:(?:an?|the|automated|outbound|ai|robo) )*(?:phone|voice|telephone|outbound) calls? `),
+  / (?:robocall|robocalls|robo calls?) /,
+  / call (?:a |an |the |this |my )?(?:phone|mobile|cell|telephone|landline) (?:numbers? )?/,
+  / (?:outbound|automated|ai) (?:phone|voice) calls? /,
+];
+const NOT_PLACING_RE = / (?:transcrib[a-z]*|transcripts?|recordings?|recorded|summar[a-z]*|analy[sz][a-z]*|sentiment) /;
+const asksVoiceCall = (n) => VOICE_RES.some((re) => re.test(n)) && !NOT_PLACING_RE.test(n);
+
+const MAIL_RES = [
+  / (?:physical|snail|postal|certified|direct|paper|printed) mail /,
+  / (?:send|sends|sending|mail|mails|mailing|print and mail|print and send|post) (?:an? |the |this |my )?(?:physical |paper |printed |certified )?(?:letters?|postcards?) (?!(?:of|count|counts|frequency|case|grade|template|templates|writing|writer)\b)/,
+  / (?:mail|mails|mailing) (?:it|them|this|a document|documents|an invoice|invoices) (?:to|by) (?:post|mail|an address|a street address) /,
+];
+const asksPhysicalMail = (n) => MAIL_RES.some((re) => re.test(n));
+
+// A person's or a domain's work email, found; never an address checked.
+const EMAIL_FINDER_RES = [
+  / emails? (?:address(?:es)? )?(?:finder|finders|lookup|look up|discovery) /,
+  / (?:find|finds|finding|get|gets|lookup|look up|discover|guess) (?:(?:a|an|the|someones|someone s|a persons|a person s|their|his|her|my|the persons|employees|people s|peoples) )?(?:work |business |professional |corporate |company )?emails? (?:address(?:es)? )?(?:of|for|by|from|at) /,
+  / (?:work|business|professional|corporate) emails? (?:address(?:es)? )?(?:of|for|lookup|look up|finder|search|discovery) /,
+];
+const asksEmailFinder = (n) => EMAIL_FINDER_RES.some((re) => re.test(n));
+const namedForEmailFinder = (n) => / (?:find|finds|finder|lookup|discovery|search) (?:work )?emails? /.test(n) || / emails? (?:address )?(?:finder|lookup|discovery|search) /.test(n);
+
+const ENRICH_RE = / (?:enrich|enriches|enriching|enrichment|enriched) /;
+const PERSON_RE = / (?:person|persons|people|peoples|contact|contacts|lead|leads|prospect|prospects|individual|individuals|candidate|candidates|linkedin) /;
+const asksPersonEnrichment = (n) => ENRICH_RE.test(n) && PERSON_RE.test(n);
+
 export const CAPABILITY_GAPS = Object.freeze([
   Object.freeze({
     id: "ip-geolocation",
@@ -305,6 +379,63 @@ export const CAPABILITY_GAPS = Object.freeze([
     // The shape first: the switch is read only for a query that has it.
     asks: (n) => asksStockPrice(n) && !stockQuoteEnabled(),
     covers: namedForStockPrice,
+  }),
+  Object.freeze({
+    id: "youtube-transcript",
+    label: "a YouTube video's transcript",
+    terms: Object.freeze(["youtube", "transcript"]),
+    asks: asksYoutubeTranscript,
+    covers: asksYoutubeTranscript,
+  }),
+  Object.freeze({
+    id: "reddit",
+    label: "Reddit posts and comments",
+    terms: Object.freeze(["reddit", "subreddit"]),
+    asks: asksReddit,
+    covers: asksReddit,
+  }),
+  Object.freeze({
+    id: "google-maps",
+    label: "Google Maps places and reviews",
+    terms: Object.freeze(["google", "maps", "places"]),
+    asks: asksGoogleMaps,
+    covers: asksGoogleMaps,
+  }),
+  Object.freeze({
+    id: "sms",
+    label: "sending an SMS",
+    terms: Object.freeze(["sms", "text"]),
+    asks: asksSms,
+    // A slug or name says SMS in so many words ("sms-send", "Send SMS").
+    covers: (n) => / (?:sms|mms|text messages?) /.test(n),
+  }),
+  Object.freeze({
+    id: "voice-call",
+    label: "placing a phone call",
+    terms: Object.freeze(["call", "voice", "phone"]),
+    asks: asksVoiceCall,
+    covers: (n) => / (?:phone|voice|telephone|outbound) calls? /.test(n) || / (?:robocall|dialer|call phone|place call|make call) /.test(n),
+  }),
+  Object.freeze({
+    id: "physical-mail",
+    label: "sending physical mail",
+    terms: Object.freeze(["mail", "letter", "postcard"]),
+    asks: asksPhysicalMail,
+    covers: (n) => / (?:postcards?|letters? mail|mail letters?|send letters?|physical mail|postal mail|print mail|certified mail|direct mail) /.test(n),
+  }),
+  Object.freeze({
+    id: "email-finder",
+    label: "finding a person's work email",
+    terms: Object.freeze(["email", "finder"]),
+    asks: asksEmailFinder,
+    covers: namedForEmailFinder,
+  }),
+  Object.freeze({
+    id: "person-enrichment",
+    label: "enriching a person's profile",
+    terms: Object.freeze(["enrich", "enrichment", "person", "contact"]),
+    asks: asksPersonEnrichment,
+    covers: asksPersonEnrichment,
   }),
 ]);
 

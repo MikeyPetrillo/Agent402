@@ -296,8 +296,8 @@ Loaded when an index, discovery, router or buyer file is read.
   as Base, so a seller's day and the lane's day are one day across chains.
   `unprovenLaneAtLivePayTo` (`src/dispatch-eligibility.js`) reads the lane's verdict at the
   address the live 402 names on the paying chain. Suite: `scripts/test-evm-unproven-chains.js`.
-- **Capability gaps:** `src/capability-gaps.js` is one named list (`CAPABILITY_GAPS`; today three
-  families: `ip-geolocation`, the time zone or local time of an IP included, `coin-price-on-date`,
+- **Capability gaps:** `src/capability-gaps.js` is one named list (`CAPABILITY_GAPS`; among them the
+  families `ip-geolocation`, the time zone or local time of an IP included, `coin-price-on-date`,
   a coin's price on a past date, which needs a coin word, a price word and a past date or "historical"
   and never a statistic, forecast or alert word, and `stock-price-history`, a stock word or a ticker
   on the closed `STOCK_TICKERS` list with a price word and a history word and no other content word,
@@ -311,8 +311,17 @@ Loaded when an index, discovery, router or buyer file is read.
   and `capabilityGapCovered` on any answer to a gap query that scored a row; on a miss
   `/api/route` and `/api/find` add `weakMatches: true`, `weak: true` on every row and a `hint`
   (`/api/find` gets there through `rarestTermCovered: false`, which its weak-match marking
-  reads). A new
-  family adds `asks`, `covers`, `terms` and a case with controls in
+  reads). Beside those, the families of tasks whose data or delivery this host does not sell
+  (`youtube-transcript`, `reddit`, `google-maps`, `sms`, `voice-call`, `physical-mail`,
+  `email-finder`, `person-enrichment`): each needs the task's defining words together, so a
+  near-named tool of ours (the video search, the speech tools, the email validators) is never the
+  pick and the hand-off reaches a seller named for the job. Whether the router buys from it is
+  its own rule: a seller of personal data about individuals is excluded (`categoryExcluded`), so
+  `email-finder` and `person-enrichment` read as a miss with no outside pick. The hosted
+  connector's `catalog.find` runs the same outside-seller check `/api/find` does (`externalServes`,
+  passed to `mountMcp`): a weak answer that an indexed seller serves carries `routeAcross` and
+  `/api/find`'s hint, every row weak, and records no wish (`scripts/test-mcp-find-route-across.js`).
+  A new family adds `asks`, `covers`, `terms` and a case with controls in
   `scripts/test-capability-gaps.js`.
 - **Phrase aliases and arithmetic in words:** `src/phrase-aliases.js` is an opt-in table
   (`PHRASE_ALIASES`, slug to phrases) beside the curated `aliases`, read by `/api/find` and

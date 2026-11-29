@@ -573,7 +573,7 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
     for (const [ext, label] of [[{ ...A, url: "https://a.example/v1/messages", slug: "send-message" }, "no contract"],
       [{ ...A, url: "https://a.example/v1/messages", slug: "send-sms", category: "messaging", requestContract: { state: "declared", required: { body: ["to", "text"] } } }, "a contract requiring to and text"]]) {
       const bodies = [];
-      const r = await mk(async (_url, opts) => { bodies.push(opts?.body); return good; }, async () => [ext]).handler({ task: "send a text message", include: "external", params: { to: "+15550100", text: "hi" } }, {});
+      const r = await mk(async (_url, opts) => { bodies.push(opts?.body); return good; }, async () => [ext]).handler({ task: "send a message", include: "external", params: { to: "+15550100", text: "hi" } }, {});
       ok(bodies.length === 1 && r.receipt.seller === A.seller && bodies[0]?.to === "+15550100" && bodies[0]?.text === "hi" && chatFieldsMissing(ext, { to: "+15550100", text: "hi" }) === null,
         `a seller at POST /v1/messages taking {to, text} is called, not refused (${label}; ${bodies.length} buys)`);
     }
