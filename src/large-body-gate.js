@@ -28,7 +28,10 @@
 //     it costs in memory, not only the bytes on the wire). One address holds
 //     at most half of an unpaid pool (never less than one of that pool's
 //     largest reservations): the per-address share of the whole budget can be
-//     larger than a pool, so it alone never keeps a pool shared;
+//     larger than a pool, so it alone never keeps a pool shared. A route
+//     whose payment rides in its body (paymentInBody: the connector) is
+//     unpaid here whatever its headers carry: a credential header there pays
+//     for nothing, so it never lifts a body out of its pool or the read floor;
 //   - an unpaid body (every body in FREE_MODE) read slower than
 //     UNPAID_MIN_READ_BYTES_PER_SEC once UNPAID_READ_GRACE_MS has passed
 //     gives its place up only when another caller needs it: before a
@@ -77,9 +80,10 @@ export function largeBodyInflightMaxBytes(env = process.env) {
 
 /**
  * @param {object} o
- * @param {Array<[string, number, {unpaidPool?: string, reserveFactor?: number}?]>} o.routes
+ * @param {Array<[string, number, {unpaidPool?: string, reserveFactor?: number, paymentInBody?: boolean}?]>} o.routes
  *   path, its largest parser limit in bytes, and optionally the unpaid pool its
- *   unpaid parses draw on and the multiple of the body size a parse reserves
+ *   unpaid parses draw on, the multiple of the body size a parse reserves, and
+ *   whether its payment rides in the body (a header credential then reads unpaid)
  * @param {(req) => boolean} o.isPaid         a plausible payment credential is present
  * @param {(req) => boolean} [o.bodyQuoted]   the route's price is read from its body
  * @param {boolean} [o.freeMode]              every call is served without payment
@@ -91,7 +95,7 @@ export function largeBodyInflightMaxBytes(env = process.env) {
  * @param {(req) => number} [o.bytesReadOf]   bytes read so far on the request's connection
  */
 export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, freeMode = false, unpaidLimiter = null, clientKey = (req) => limiterKey(String(req.ip || "")), maxInflightBytes = DEFAULT_INFLIGHT_MAX_BYTES, maxPerClientBytes, maxUnpaidBytes, unpaidPools = {}, pushException = (req, message) => message, now = Date.now, bytesReadOf = (req) => Number(req.socket?.bytesRead) || 0, readGraceMs = UNPAID_READ_GRACE_MS, minReadBytesPerSec = UNPAID_MIN_READ_BYTES_PER_SEC }) {
-  const table = routes.map(([route, limit, o = {}]) => ({ route, limit, pool: o.unpaidPool || "default", factor: Number(o.reserveFactor) > 0 ? Number(o.reserveFactor) : 1 }));
+  const table = routes.map(([route, limit, o = {}]) => ({ route, limit, pool: o.unpaidPool || "default", factor: Number(o.reserveFactor) > 0 ? Number(o.reserveFactor) : 1, paymentInBody: o.paymentInBody === true }));
   const largestOf = (rows) => Math.max(0, ...rows.map((r) => r.limit * r.factor));
   const largest = largestOf(table);
   const perClientMax = maxPerClientBytes ?? Math.max(Math.floor(maxInflightBytes / 4), 2 * largest);
@@ -188,7 +192,7 @@ export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, 
     const hasBody = declared === null ? req.headers["transfer-encoding"] !== undefined : declared > 0;
     if (!hasBody) return next();
     const size = declared ?? limit;
-    const unpaid = !freeMode && !isPaid(req);
+    const unpaid = !freeMode && (row.paymentInBody || !isPaid(req));
     if (unpaid && size > UNPAID_BODY_MAX_BYTES) {
       if (!bodyQuoted(req)) {
         req.body = {};

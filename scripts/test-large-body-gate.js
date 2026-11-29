@@ -237,6 +237,28 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     ok(g.poolClientBytes("mcp", "2001:db8:1:2::/64") === 0 && g.unpaidBytes("mcp") === 0, "the pool share is released with the reservation");
   }
   {
+    // A route whose payment rides in its body reads unpaid whatever its
+    // headers say: a forged credential header neither lifts a connector
+    // message out of its pool and the per-address share, nor out of the read
+    // floor. A route without the mark still reads a plausible header as paid.
+    const MB = 1024 * 1024;
+    let t = 5_000_000;
+    const g = createLargeBodyGate({
+      routes: [["/mcp", 13 * MB, { unpaidPool: "mcp", reserveFactor: 4, paymentInBody: true }], ["/img", 13 * MB]], isPaid: (req) => req.headers.authorization === "Bearer a402_forged", bodyQuoted: () => true,
+      maxInflightBytes: 256 * MB, unpaidPools: { mcp: 128 * MB }, now: () => t, bytesReadOf: () => 1, readGraceMs: 5000, minReadBytesPerSec: 64 * 1024,
+    });
+    const forged = (ip, path = "/mcp") => { const q = { method: "POST", path, headers: { "transfer-encoding": "chunked", authorization: "Bearer a402_forged" }, ip, complete: false, socket: { destroy() {} } }; return run(g, q); };
+    const f1 = forged("9.0.0.1"), f2 = forged("9.0.0.1");
+    ok(f1.nexted && !f2.nexted && f2.res.statusCode === 503 && g.unpaidBytes("mcp") === 52 * MB && g.poolClientBytes("mcp", "9.0.0.1") === 52 * MB, `a forged credential header on a connector message is counted in the connector pool and its per-address share (${g.unpaidBytes("mcp") / MB} MB pooled, second ${f2.res.statusCode})`);
+    const f3 = forged("9.0.0.2");
+    ok(g.watchedCount() === 2, `each such message is held to the read floor (${g.watchedCount()} watched)`);
+    t += 8000;
+    const honest = run(g, { method: "POST", path: "/mcp", headers: { "transfer-encoding": "chunked" }, ip: "9.0.0.3", complete: false, socket: { destroy() {} } });
+    ok(honest.nexted && f1.res.statusCode === 408 && f3.res.statusCode === 408, `past the grace, forged-header trickles are cut before a newcomer is refused (${f1.res.statusCode}/${f3.res.statusCode}/${honest.res.statusCode})`);
+    const img = forged("9.0.0.4", "/img");
+    ok(img.nexted && g.unpaidBytes("default") === 0, "control: on a route without the mark, a plausible credential header still reads as paid");
+  }
+  {
     // Reissuing a slow chunked connector request never renews the read
     // floor's grace: the time and bytes carry across the address's bodies
     // inside the reissue window, so a newcomer gets the place.
@@ -455,6 +477,31 @@ try {
     const [c1, c2] = await Promise.all([s1.done, s2.done].map((p) => Promise.race([p, sleep(5000).then(() => ({ status: -1, text: "" }))])));
     ok(after.status === 200, `past the grace, a normal connector message gets in (got ${after.status} ${after.text.slice(0, 80)})`);
     ok(c1.status === 408 && c2.status === 408 && /body-read-too-slow/.test(c1.text) && c1.retryAfter === "1", `the trickling senders are cut 408, retryable (got ${c1.status}/${c2.status})`);
+    s1.rq.destroy(); s2.rq.destroy();
+  }
+  // 6e. The same through a credential header: the connector's payment rides
+  // in its body, so a forged Authorization or payment header on a trickled
+  // message changes nothing; past the grace it is cut and a newcomer gets in.
+  {
+    const u = new URL(B + "/mcp");
+    const SIZE = 240 * 1024;
+    const msg = (n) => { const head = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _pad: "" } }); return head.replace('"_pad":""', `"_pad":"${"a".repeat(n - head.length)}"`); };
+    const full = msg(SIZE);
+    const forgedX402 = Buffer.from(JSON.stringify({ x402Version: 2, payload: { signature: "0x" + "ab".repeat(65), authorization: { from: "0x" + "11".repeat(20), to: "0x" + "22".repeat(20), value: "1", validAfter: "0", validBefore: "9999999999", nonce: "0x" + "33".repeat(32) } }, accepted: { scheme: "exact", network: "eip155:8453" } })).toString("base64");
+    const trickle = (extra) => {
+      const rq = httpRequest({ host: u.hostname, port: u.port, path: u.pathname, method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "content-length": String(SIZE), ...extra } });
+      const done = new Promise((resolve) => { rq.on("response", (rs) => { let t = ""; rs.on("data", (c) => (t += c)); rs.on("end", () => resolve({ status: rs.statusCode, text: t })); rs.on("error", () => resolve({ status: rs.statusCode, text: t })); }); rq.on("error", () => resolve({ status: 0, text: "" })); });
+      rq.write(full.slice(0, 40));
+      return { rq, done };
+    };
+    const send = () => fetch(B + "/mcp", { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: full }).then(async (r) => ({ status: r.status, text: await r.text() }));
+    const { looksLikePayment } = await import("../src/unpaid-quote-budget.js");
+    ok(looksLikePayment({ authorization: "Bearer a402_forgedforgedforged" }) && looksLikePayment({ "x-payment": forgedX402 }), "control: both forged headers read as plausible credentials elsewhere");
+    const s1 = trickle({ authorization: "Bearer a402_forgedforgedforged" }), s2 = trickle({ "x-payment": forgedX402 });
+    await sleep(6500);
+    const after = await send();
+    const [c1, c2] = await Promise.all([s1.done, s2.done].map((p) => Promise.race([p, sleep(5000).then(() => ({ status: -1, text: "" }))])));
+    ok(after.status === 200 && c1.status === 408 && c2.status === 408, `a forged credential header does not lift a trickled connector message out of the read floor (newcomer ${after.status}, trickles ${c1.status}/${c2.status})`);
     s1.rq.destroy(); s2.rq.destroy();
   }
 

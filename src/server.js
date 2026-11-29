@@ -4394,8 +4394,9 @@ const LARGE_BODY_ROUTES = [
   // connector's messages never spend the image routes' unpaid share, and it
   // reserves four times its size: a 12.5 MB message measured about 41 MB of
   // resident memory while it is parsed and served (the raw buffer, its string
-  // and the parsed message).
-  ["/mcp", MCP_LARGE_BODY_BYTES, { unpaidPool: "mcp", reserveFactor: MCP_LARGE_BODY_RESERVE_FACTOR }],
+  // and the parsed message). paymentInBody: a credential header on it pays for
+  // nothing, so it never lifts a message out of the pool or the read floor.
+  ["/mcp", MCP_LARGE_BODY_BYTES, { unpaidPool: "mcp", reserveFactor: MCP_LARGE_BODY_RESERVE_FACTOR, paymentInBody: true }],
 ];
 // A referral copy takes the body its direct route takes: the same limit, the
 // same gate, and (below) a parser of the same size on its own path.
