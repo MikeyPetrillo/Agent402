@@ -55,6 +55,7 @@ import { assertPublicUrl, probePublicUrl } from "./tools/fetch-guard.js";
 import { parseTarget, signatureFor, signingKeyOf, isDocumentationHost, SIGNATURE_HEADER, SIGNATURE_SCHEME, EVENT_HEADER, DELIVERY_HEADER } from "./price-webhooks.js";
 import { limiterKey } from "./rate-limit.js";
 import { stopLinkParts, STOP_PATH } from "./job-notify-stops.js";
+import { mailboxKey } from "./mailbox-key.js";
 
 export const NOTIFY_HEADER = "x-agent402-notify-url";
 export const NOTIFY_META = "org.agent402/notify-url";
@@ -218,7 +219,9 @@ export function createJobNotices({
     try { can = Boolean(await mailEnabled()); } catch { can = false; }
     if (!can || !signingKey) return { email: "not-sent", reason: "Email notices are not available on this server right now; poll the job instead." };
     sweep();
-    const a = limitKey("address", to), c = limitKey("client", limiterKey(String(client || "").trim()));
+    // The address bound counts the mailbox (a "+tag" or dotted spelling of one
+    // inbox is one key); the mail still goes to the address as typed.
+    const a = limitKey("address", mailboxKey(to)), c = limitKey("client", limiterKey(String(client || "").trim()));
     // The bounds count admitted runs' emails (admit() counts them).
     if (overLimit(a, c) || mails.size >= maxPending) {
       return { email: "not-sent", reason: "This address, or this client, has had as many job-done emails as it may for now; the call runs as usual, so poll the job instead." };

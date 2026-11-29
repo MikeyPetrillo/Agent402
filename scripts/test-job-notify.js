@@ -419,6 +419,31 @@ function recorder(status = 200) {
     await ns.registerEmail(sid3, "other@inbox.receiver.test", { ttlMs: 60_000, client: "198.51.100.43" });
     ns.admit(sid3);
     ok((await ns.finishedMail(sid3, "completed")) === "sent", "another address is still mailed");
+    // The stop and the per-address bound read the mailbox (src/mailbox-key.js):
+    // a "+tag" spelling, and for Gmail a dotted or googlemail one, is the same
+    // inbox, so a respelled address is stopped too and shares one allowance;
+    // the mail still goes to the address as typed.
+    {
+      const tagged = "Victim+again@inbox.receiver.test";
+      ok(stopTokenFor(KEY, tagged) === token, "a +tag spelling of a stopped address has the same stop token");
+      const sidT = "5".repeat(48);
+      const fresh = mk({ isStopped: (t) => stops.isStopped(t) });
+      const held = (await fresh.registerEmail(sidT, tagged.toLowerCase(), { ttlMs: 60_000, client: "198.51.100.45" })).email;
+      fresh.admit(sidT);
+      const bT = mails.length;
+      ok(held === "will-send" && (await fresh.finishedMail(sidT, "completed")) === "stopped" && mails.length === bT, "after the stop, a +tag spelling of that address is not mailed either");
+      const G = "jane.doe@gmail.com";
+      ok(stopTokenFor(KEY, "janedoe@gmail.com") === stopTokenFor(KEY, G) && stopTokenFor(KEY, "j.a.n.e.d.o.e+x@googlemail.com") === stopTokenFor(KEY, G) && stopTokenFor(KEY, "jane.doe@example.com") !== stopTokenFor(KEY, "janedoe@example.com"), "Gmail's dotted and googlemail spellings share one token; dots elsewhere stay distinct");
+      const { MAIL_LIMITS: LIM } = await import("../src/job-notify.js");
+      const nb = mk();
+      const spellings = ["jane.doe@gmail.com", "janedoe@gmail.com", "j.anedoe@gmail.com", "jane.doe+1@gmail.com", "janedoe+2@googlemail.com"];
+      const got = [];
+      for (let i = 0; i < spellings.length; i++) { const rid = `${i}`.padStart(48, "4"); got.push((await nb.registerEmail(rid, spellings[i], { ttlMs: 60_000, client: `203.0.113.${i + 1}` })).email); nb.admit(rid); }
+      ok(got.slice(0, LIM.perAddressHour).every((x) => x === "will-send") && got.slice(LIM.perAddressHour).every((x) => x === "not-sent"), `respelled addresses of one inbox share one per-address allowance (${got.join(",")})`);
+      const sent0 = mails.length;
+      await nb.finishedMail("0".padStart(48, "4"), "completed");
+      ok(mails.length === sent0 + 1 && mails.at(-1).to === "jane.doe@gmail.com", "the mail goes to the address as typed");
+    }
     const unread = mk({ isStopped: async () => { throw new Error("db down"); } });
     await unread.registerEmail(sid3, "other@inbox.receiver.test", { ttlMs: 60_000, client: "198.51.100.44" });
     unread.admit(sid3);

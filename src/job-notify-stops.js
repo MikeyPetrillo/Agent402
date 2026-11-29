@@ -21,16 +21,19 @@ import { mkdir, readFile, writeFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { records, stateDbEnabled } from "./state-db.js";
 import { signingKeyOf } from "./price-webhooks.js";
+import { mailboxKey } from "./mailbox-key.js";
 
 export const STOPS_COLLECTION = "job-notify-stops";
 export const STOP_PATH = "/notify/stop";
 export const STOP_TOKEN_RE = /^[0-9a-f]{64}$/;
 
-/** The stop token for an address: HMAC of the lowercased address. Null with no key. */
+/** The stop token for an address's mailbox (src/mailbox-key.js: a "+tag" or
+ *  a Gmail dotted spelling of one inbox is the same token): HMAC of that key.
+ *  Null with no key. */
 export function stopTokenFor(signingKey, address) {
   const key = String(signingKey || "");
   if (!key) return null;
-  return createHmac("sha256", key).update(`job-notify-stop|${String(address || "").trim().toLowerCase()}`).digest("hex");
+  return createHmac("sha256", key).update(`job-notify-stop|${mailboxKey(address)}`).digest("hex");
 }
 /** The link's signature over a token. Null with no key. */
 export function stopMacFor(signingKey, token) {
