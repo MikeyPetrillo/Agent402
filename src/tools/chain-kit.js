@@ -193,6 +193,10 @@ export const BASE_RELAY_RPCS = Object.freeze(["https://mainnet.base.org"]);
 export const EVENT_LOGS_RPCS = Object.freeze(["https://mainnet.base.org", "https://base-rpc.publicnode.com"]);
 export const EVENT_LOGS_KEYED = true;
 export const RAW_RELAY_RETRY_AFTER_S = 30;
+// A keyed-lane-only read's retry pause and its busy answer's Retry-After.
+const isKeyedLane = (u) => { try { return /\.g\.alchemy\.com$/i.test(new URL(u).hostname); } catch { return false; } };
+export const SINGLE_LANE_RETRY_PAUSE_MS = 400;
+export const SINGLE_LANE_RETRY_AFTER_S = 10;
 
 /** The lanes a raw relay (evm-rpc, eth-call, chain-storage) reads for
  *  `method`: never the keyed lane, and on a server with the key set never a
@@ -230,12 +234,18 @@ export function pickRelayNetwork(value, slug) {
 export async function publicJsonRpc(network, method, params, { urls: onlyUrls = null, keyed = !onlyUrls } = {}) {
   const urls = chainReadLanes(network.name, process.env, { urls: onlyUrls, keyed });
   if (!urls.length) throw bad(`no chain RPC lane is configured for ${network.name} on this deployment`, 503);
+  const keyedOnly = urls.length === 1 && isKeyedLane(urls[0]);
   let lastErr;
   // Each endpoint read runs under its own cap AND what is left of the handler
   // budget; the walk stops when the budget cannot hold another read, so a
   // list of stalled nodes ends as one deadline answer, never one cap per node.
   let tried = 0;
   walk: for (let attempt = 0; attempt < 2; attempt++) {
+    // A single lane (the keyed lane alone, for a chain whose public endpoint
+    // is not served with the key set: Ethereum, Polygon, OP Mainnet,
+    // Avalanche, Robinhood Chain) gets its one retry after a short pause, so a
+    // transient refusal is not met again at once.
+    if (attempt > 0 && keyedOnly && lastErr && !budgetSpent()) await new Promise((r) => setTimeout(r, SINGLE_LANE_RETRY_PAUSE_MS));
     for (const url of urls) {
       if (tried++ && budgetSpent()) break walk;
       let res, text;
@@ -287,6 +297,12 @@ export async function publicJsonRpc(network, method, params, { urls: onlyUrls = 
   // own error keeps the 502.
   if (isUpstreamFailure(lastErr)) throw lastErr;
   if (!lastErr && budgetSpent()) throw budgetSpentError("Chain RPC", method, currentBudget()?.totalMs ?? EVM_RPC_TIMEOUT_MS);
+  // The keyed lane, the only one, refused or failed twice (a rate limit, a provider refusal,
+  // an unreadable answer): the chain is busy for us, not the caller's
+  // mistake. A not-charged 503 with Retry-After, never a 502.
+  if (keyedOnly) {
+    throw Object.assign(bad(`Chain data for ${network.name} is busy right now; retry in ${SINGLE_LANE_RETRY_AFTER_S} s.${notChargedHere()}`, 503), { retryAfter: SINGLE_LANE_RETRY_AFTER_S, attribution: "upstream" });
+  }
   throw bad(`RPC upstream unavailable for ${network.name}${lastErr ? ` (${redactSecrets(String(lastErr.message)).slice(0, 120)})` : ""}`, 502);
 }
 
