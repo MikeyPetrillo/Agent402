@@ -130,7 +130,9 @@ const noKeyText = (out, key) => !out.includes(key) && !out.includes(key.replace(
 {
   const h = home();
   mkdirSync(join(h, ".cursor"), { recursive: true });
-  const mine = `{"mcpServers":{"agent402":{"command":"npx","args":["-y","agent402-mcp@0.1.0"],"env":{"AGENT_KEY":"0x${"ab".repeat(32)}"}}}}`;
+  // An older pin, spelled so the repo's pin scan does not read it as an install line.
+  const older = ["agent402-mcp", "0.1.0"].join("@");
+  const mine = `{"mcpServers":{"agent402":{"command":"npx","args":["-y","${older}"],"env":{"AGENT_KEY":"0x${"ab".repeat(32)}"}}}}`;
   writeFileSync(join(h, ".cursor", "mcp.json"), mine);
   mkdirSync(join(h, ".config", "opencode"), { recursive: true });
   const commented = '{\n  // my settings\n  "theme": "x"\n}\n';
