@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (4 scripts, one process each)
+# @step 1: Offline suites (6 scripts, one process each)
 # upto scheme ships dark, refuses what it cannot price
 t node scripts/test-upto-scheme.js
 # upto gas sponsoring and Arc upto: declared only when switched on and listed by the facilitator

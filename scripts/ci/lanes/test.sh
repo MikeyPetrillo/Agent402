@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (17 scripts, one process each)
+# @step 1: Offline suites (20 scripts, one process each)
 # Deterministic correctness proofs run FIRST — a flaky live upstream
 # (e.g. data.gov downtime) must never mask whether the tools actually work.
 # Secret-leak guard (canary keys never reach responses, caches, or errors; gateway cost-strip — offline)
