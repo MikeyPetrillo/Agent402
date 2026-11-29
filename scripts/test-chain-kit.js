@@ -220,11 +220,18 @@ if (origKey) process.env.ALCHEMY_API_KEY = origKey;
       hosts = [];
       const ev = await h("event-logs")({ address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" });
       ok(ev?.network === "base" && ev.count === 1 && hosts.every((x) => x === "mainnet.base.org" || x === behind) && hosts.some((x) => x === behind), `event-logs ${label}: Base only, ${behind} behind mainnet.base.org answers (asked ${hosts.join(", ")})`);
-      // eth-call's eth_getLogs reads the same lanes as event-logs (mainnet.base.org
-      // refuses the method); its other methods keep the relays' one lane.
+      // eth-call's eth_getLogs is a raw relay: with no key it reads event-logs'
+      // lanes (Base's public node behind mainnet.base.org); with the key set it
+      // reads mainnet.base.org alone, never the keyed lane, and its refusal is
+      // a not-charged 503 with Retry-After.
       hosts = [];
-      const lg = await h("eth-call")(logsInput);
-      ok(lg?.network === "base" && Array.isArray(lg.result) && lg.result.length === 1 && hosts.every((x) => x === "mainnet.base.org" || x === behind) && hosts.some((x) => x === behind), `eth-call ${label}: eth_getLogs answers from ${behind} behind mainnet.base.org (asked ${hosts.join(", ")})`);
+      if (keyed) {
+        let e = null; try { await h("eth-call")(logsInput); } catch (x) { e = x; }
+        ok(e?.statusCode === 503 && Number.isInteger(e.retryAfter) && hosts.length >= 1 && hosts.every((x) => x === "mainnet.base.org"), `eth-call ${label}: eth_getLogs reads mainnet.base.org alone and its refusal is a 503 with Retry-After (asked ${hosts.join(", ")})`);
+      } else {
+        const lg = await h("eth-call")(logsInput);
+        ok(lg?.network === "base" && Array.isArray(lg.result) && lg.result.length === 1 && hosts.every((x) => x === "mainnet.base.org" || x === behind) && hosts.some((x) => x === behind), `eth-call ${label}: eth_getLogs answers from ${behind} behind mainnet.base.org (asked ${hosts.join(", ")})`);
+      }
     }
     process.env.ALCHEMY_API_KEY = "test-key-not-real";
     hosts = [];

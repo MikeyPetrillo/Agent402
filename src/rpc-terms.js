@@ -104,11 +104,26 @@ export const STOCK_TOKEN_RPC_BASIS = Object.freeze({
  *  hosted service) no paid tool's answer is read from a PublicNode host: the
  *  chain's own public endpoint (CHAIN_OWN_RPCS, or a default already in a
  *  kit's list such as mainnet.base.org) and the keyed lane serve it. With no
- *  key (self-hosters, CI) a kit's list is unchanged. Raw relays (evm-rpc,
- *  eth-call, chain-storage) never take the keyed lane (src/tools/chain-kit.js
- *  BASE_RELAY_RPCS). */
+ *  key (self-hosters, CI) a kit's list is unchanged. A shaped or decoded answer
+ *  (a named read, event-logs, a token fact) is derived data and may read the
+ *  keyed lane; a raw relay (evm-rpc, eth-call including its eth_getLogs,
+ *  chain-storage) passes the node's own reply through, which is use of the
+ *  Services themselves, so it never takes the keyed lane and, with the key
+ *  set, never a PublicNode host: it reads the chain's own endpoint alone
+ *  (src/tools/chain-kit.js rawRelayLanes). */
 export const PAID_ANSWER_RPC_BASIS = Object.freeze({
-  ...STOCK_TOKEN_RPC_BASIS,
+  keyed: Object.freeze({
+    operator: "Alchemy (keyed lane, the account's plan)",
+    terms: "https://legal.alchemy.com/",
+    clause: "Terms of Service v3.0 (effective 2026-11-12): section 1.5 defines an End User as a third party that uses or accesses applications you provide or create using the Services; section 2.1 licenses use of the Services solely for your internal business purposes; section 2.2(v) bars framing, mirroring, selling, reselling, renting or leasing use of the Services to a third party; section 2.2(ix) bars using the Services to develop or sell a competing product. A shaped answer our code computes is an application's answer; a raw relay of the node's reply is not, so raw relays never read this lane.",
+    read: "2026-11-29",
+  }),
+  public: Object.freeze({
+    operator: "PublicNode (Allnodes), only on a server with no keyed lane",
+    terms: "https://www.publicnode.com/terms",
+    clause: "Automated Access: access by automated means for development and production purposes, no prior authorization required. Blockchain data returned by the Endpoints may be used in your own applications and services, including displaying it to your users, but you may not resell access to the Endpoints or such data as a standalone product, such as an RPC or data API service, without prior written consent. The page states no effective date.",
+    read: "2026-11-29",
+  }),
   chainOwn: Object.freeze({
     operator: "The chain's core team (BNB Chain's bsc-dataseed, Gnosis's rpc.gnosischain.com)",
     terms: "https://docs.bnbchain.org/bnb-smart-chain/developers/json_rpc/json-rpc-endpoint/ and https://docs.gnosischain.com/tools/RPC%20Providers/",

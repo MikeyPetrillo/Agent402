@@ -19,6 +19,7 @@
 import { ssrfDispatcher } from "./fetch-guard.js";
 import { redactSecrets } from "./redact.js";
 import { answerRpcLanes } from "../rpc-terms.js";
+import { notChargedHere } from "../not-charged.js";
 // ERC-20 decimals on a raw uint256 decimal string (raw "1500000000" with 6
 // decimals -> "1500"), trailing fractional zeros trimmed.
 import { formatUnits } from "./alchemy-data-kit.js";
@@ -181,12 +182,24 @@ export const PUBLIC_RPCS = Object.freeze({
 // chain answers 400 naming Base (pickRelayNetwork); the named reads keep every
 // chain above. mainnet.base.org refuses every eth_getLogs (measured), so
 // event-logs, and eth-call's eth_getLogs, read Base's public node behind it
-// (EVENT_LOGS_RPCS) on a server with no key, and the keyed Base lane in its
-// place with the key set (EVENT_LOGS_KEYED: chainReadLanes adds it).
+// (EVENT_LOGS_RPCS) on a server with no key. With the key set, event-logs (a
+// shaped, decoded answer: derived data) reads the keyed Base lane in
+// PublicNode's place (EVENT_LOGS_KEYED: chainReadLanes adds it), while
+// eth-call's eth_getLogs, a raw relay, reads mainnet.base.org alone
+// (rawRelayLanes) and answers a not-charged 503 with Retry-After when it
+// refuses. No raw relay ever takes the keyed lane.
 export const RELAY_NETWORK = "base";
 export const BASE_RELAY_RPCS = Object.freeze(["https://mainnet.base.org"]);
 export const EVENT_LOGS_RPCS = Object.freeze(["https://mainnet.base.org", "https://base-rpc.publicnode.com"]);
 export const EVENT_LOGS_KEYED = true;
+export const RAW_RELAY_RETRY_AFTER_S = 30;
+
+/** The lanes a raw relay (evm-rpc, eth-call, chain-storage) reads for
+ *  `method`: never the keyed lane, and on a server with the key set never a
+ *  PublicNode host, so eth_getLogs there is Base's own endpoint alone. */
+export function rawRelayLanes(method, env = process.env) {
+  return chainReadLanes(RELAY_NETWORK, env, { urls: method === "eth_getLogs" ? EVENT_LOGS_RPCS : BASE_RELAY_RPCS, keyed: false });
+}
 
 /** The lanes a chain read walks, in order. `urls` replaces the network's
  *  public list (the relays' lanes); `keyed` adds the keyed lane with the key
@@ -778,7 +791,19 @@ export const CHAIN_TOOLS = [
       const params = Array.isArray(i.params) ? i.params : [];
       const network = pickRelayNetwork(i.network, "eth-call");
       // eth_getLogs reads event-logs' lanes: mainnet.base.org refuses it.
-      const result = await publicJsonRpc(network, method, params, method === "eth_getLogs" ? { urls: EVENT_LOGS_RPCS, keyed: EVENT_LOGS_KEYED } : { urls: BASE_RELAY_RPCS });
+      const urls = rawRelayLanes(method);
+      let result;
+      try {
+        result = await publicJsonRpc(network, method, params, { urls, keyed: false });
+      } catch (e) {
+        // Base's own endpoint refusing eth_getLogs (its plan's limit, e.g.
+        // -32011 "request limit reached") on a server where it is the one lane:
+        // a not-charged 503 with Retry-After, never another lane.
+        if (method === "eth_getLogs" && urls.length === 1 && /provider refused|request limit|rate limit|too many/i.test(String(e?.message || ""))) {
+          throw Object.assign(bad(`eth_getLogs on Base is busy at its public endpoint; retry in ${RAW_RELAY_RETRY_AFTER_S} s, or use event-logs.${notChargedHere()}`, 503), { retryAfter: RAW_RELAY_RETRY_AFTER_S, attribution: "upstream" });
+        }
+        throw e;
+      }
       return { network: network.name, method, result };
     },
   },

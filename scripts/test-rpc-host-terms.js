@@ -117,7 +117,7 @@ ok(T.isNonCommercialRpc("https://api.mainnet-beta.solana.com") && T.isNonCommerc
   const fn = (f, name) => (typeof f === "function" ? f : (() => { ok(false, `${name} is exported`); return () => []; })());
   for (const n of Object.keys(CK.PUBLIC_RPCS)) lists.push([`chain-kit ${n}`, (e) => fn(CK.chainReadLanes, "chainReadLanes")(n, e)]);
   lists.push(["chain-kit event-logs", (e) => fn(CK.chainReadLanes, "chainReadLanes")("base", e, { urls: CK.EVENT_LOGS_RPCS, keyed: CK.EVENT_LOGS_KEYED })]);
-  lists.push(["chain-kit relays", (e) => fn(CK.chainReadLanes, "chainReadLanes")("base", e, { urls: CK.BASE_RELAY_RPCS })]);
+  for (const m of ["eth_blockNumber", "eth_getStorageAt", "eth_getLogs"]) lists.push([`raw relay ${m}`, (e) => fn(CK.rawRelayLanes, "rawRelayLanes")(m, e)]);
   for (const c of TF.TOKEN_CHAIN_NAMES) lists.push([`token-facts ${c}`, (e) => TF.tokenRpcLanes(c, e)]);
   for (const c of Object.keys(XK.x402ReadLaneHosts())) lists.push([`x402-kit ${c}`, (e) => fn(XK.x402RpcLanes, "x402RpcLanes")(c, e)]);
   lists.push(["b20-kit base", (e) => fn(BK.b20BaseRpcs, "b20BaseRpcs")(e)]);
@@ -132,7 +132,14 @@ ok(T.isNonCommercialRpc("https://api.mainnet-beta.solana.com") && T.isNonCommerc
   const empty = lists.filter(([name, lanes]) => !/x402-kit (monad|robinhood)/.test(name) && lanes(KEY).length === 0).map(([n]) => n);
   ok(empty.length === 0, `every paid chain read keeps a lane with the key set (none: ${empty.join(", ") || "none"})`);
   ok(TF.tokenRpcLanes("bsc", KEY)[0] === T.CHAIN_OWN_RPCS?.bsc && TF.tokenRpcLanes("gnosis", KEY)[0] === T.CHAIN_OWN_RPCS?.gnosis, "BNB Smart Chain and Gnosis read the chain's own endpoint first with the key set");
-  ok(fn(CK.chainReadLanes, "chainReadLanes")("base", KEY, { urls: CK.BASE_RELAY_RPCS }).every((u) => !/alchemy/.test(u)), "the raw relays never take the keyed lane");
+  // Raw relays pass the node's reply through: never the keyed lane, and with
+  // the key set never PublicNode, so they read the chain's own endpoint alone.
+  for (const m of ["eth_blockNumber", "eth_getStorageAt", "eth_getLogs"]) {
+    const keyed = fn(CK.rawRelayLanes, "rawRelayLanes")(m, KEY);
+    ok(keyed.length === 1 && keyed[0] === "https://mainnet.base.org", `raw relay ${m}: Base's own endpoint alone with the key set (${keyed.join(", ")})`);
+    ok(fn(CK.rawRelayLanes, "rawRelayLanes")(m, {}).every((u) => !/alchemy/.test(u)), `raw relay ${m}: never the keyed lane with no key either`);
+  }
+  ok(T.PAID_ANSWER_RPC_BASIS?.keyed?.read && /2\.2\(v\)/.test(T.PAID_ANSWER_RPC_BASIS.keyed.clause) && /raw relay/.test(T.PAID_ANSWER_RPC_BASIS.keyed.clause), "the basis records the Alchemy reading and why raw relays stay off the keyed lane");
   ok(TF.tokenRpcLanes("base", {}).some(pn) && CK.PUBLIC_RPCS.ethereum.some(pn), "CONTROL: with no key the PublicNode lanes are still in the lists (so the keyed check is not vacuous)");
 
   // A stubbed walk: every RPC request is refused as a rate limit, so each
@@ -143,6 +150,8 @@ ok(T.isNonCommercialRpc("https://api.mainnet-beta.solana.com") && T.isNonCommerc
     ...Object.keys(CK.PUBLIC_RPCS).map((n) => [`block-number ${n}`, () => tool(CK.CHAIN_TOOLS, "block-number")({ network: n })]),
     ["event-logs", () => tool(CK.CHAIN_TOOLS, "event-logs")({ address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" })],
     ["eth-call getLogs", () => tool(CK.CHAIN_TOOLS, "eth-call")({ method: "eth_getLogs", params: [{}] })],
+    ["evm-rpc", () => tool(CK.CHAIN_TOOLS, "evm-rpc")({ method: "eth_blockNumber" })],
+    ["chain-storage", async () => (await import("../src/tools/chain-rpc-kit.js")).CHAIN_RPC_TOOLS.find((t) => t.slug === "chain-storage").handler({ address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", slot: "0" })],
     ...TF.TOKEN_CHAIN_NAMES.map((c) => [`token-safety ${c}`, () => tool(TOKEN_SAFETY_TOOLS, "token-safety")({ address: "0x940181a94A35A4569E4529A3CDfB74e38FD98631", chain: c })]),
     ...["base", "polygon", "arbitrum", "optimism", "ethereum", "celo", "avalanche", "sei", "arc"].map((n) => [`gas-estimate ${n}`, () => tool(XK.X402_TOOLS, "gas-estimate")({ network: n })]),
     ["b20-token-info", () => tool(BK.B20_TOOLS, "b20-token-info")({ address: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" })],
@@ -174,6 +183,21 @@ ok(T.isNonCommercialRpc("https://api.mainnet-beta.solana.com") && T.isNonCommerc
   for (const [name] of drives) {
     const asked = [...(keyedHosts.get(name) || [])];
     ok(asked.length > 0 && asked.every((h) => !/(^|\.)publicnode\.com$/.test(h)), `${name}: a walk over every lane with the key set asks no PublicNode host (asked ${asked.join(", ") || "nothing"})`);
+  }
+  for (const name of ["eth-call getLogs", "evm-rpc", "chain-storage"]) {
+    const asked = [...(keyedHosts.get(name) || [])];
+    ok(asked.length > 0 && asked.every((h) => h === "mainnet.base.org"), `${name}: a raw relay asks Base's own endpoint only with the key set, never the keyed lane (asked ${asked.join(", ") || "nothing"})`);
+  }
+  // eth-call's eth_getLogs refused by Base's own endpoint on a keyed server:
+  // a not-charged 503 with Retry-After, never another lane.
+  {
+    const saved = process.env.ALCHEMY_API_KEY; process.env.ALCHEMY_API_KEY = "k";
+    const realFetch = globalThis.fetch; const asked = [];
+    globalThis.fetch = async (url) => { asked.push(new URL(String(url)).hostname); return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32011, message: "request limit reached" } }), { status: 200, headers: { "content-type": "application/json" } }); };
+    let e = null;
+    try { await tool(CK.CHAIN_TOOLS, "eth-call")({ method: "eth_getLogs", params: [{ address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" }] }); } catch (x) { e = x; }
+    finally { globalThis.fetch = realFetch; if (saved === undefined) delete process.env.ALCHEMY_API_KEY; else process.env.ALCHEMY_API_KEY = saved; }
+    ok(e?.statusCode === 503 && Number.isInteger(e.retryAfter) && e.retryAfter > 0 && /event-logs/.test(e.message) && asked.every((h) => h === "mainnet.base.org"), `eth-call eth_getLogs refused at Base's endpoint: 503 with Retry-After, no other lane (${e?.statusCode} ${e?.retryAfter} asked ${asked.join(", ")})`);
   }
   const keyless = await walk({});
   ok([...(keyless.get("block-number ethereum") || [])].some((h) => /publicnode\.com$/.test(h)) && [...(keyless.get("token-safety ethereum") || [])].some((h) => /publicnode\.com$/.test(h)), "CONTROL: the same walk with no key reaches PublicNode (the stub sees every lane)");
