@@ -134,6 +134,8 @@
     "src/tools/image-child.js": "2026-11-09",
     "src/tools/image-gen-kit.js": "2026-11-27",
     "src/tools/image-headers.js": "2026-11-12",
+    "src/tools/image-heif-worker.js": "2026-11-28",
+    "src/tools/image-heif.js": "2026-11-28",
     "src/tools/image-kit.js": "2026-11-28",
     "src/tools/image-ops.js": "2026-11-19",
     "src/tools/image-pool.js": "2026-11-26",
