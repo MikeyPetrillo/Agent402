@@ -203,6 +203,7 @@ export const WALLET_ONLY_SLUGS = new Set([
   "linkedin-article",              // linkedin-article-kit.js: research + Opus + image generation, metered
   "v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-videos", "image-animate",  // llm-images-fast-kit.js (OpenRouter spend)
   "asset-transfers", "token-balances", "token-allowance", "tx-receipt", "block-receipts", "token-price-history", "wallet-transfers-multichain",  // alchemy-data-kit.js (egress)
+  "token-top-traders",  // token-traders-kit.js (egress: the keyed lane)
   // chain-rpc-kit.js: one JSON-RPC read each (Alchemy CU when keyed, a public
   // node otherwise) - egress, so never free-tier.
   "chain-nonce", "chain-storage", "chain-pending", "chain-total-supply", "chain-erc1155-balance",

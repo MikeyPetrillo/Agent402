@@ -82,6 +82,8 @@ export const METERED_SLUGS = new Set([
   "block-receipts", "token-price-history",
   "nft-holdings", "nft-metadata", "gas-snapshot",
   "dex-pair", "dex-pool", "dex-quote",
+  // token-traders-kit.js: getLogs and transaction reads on the keyed lane only.
+  "token-top-traders",
   "nft-collection", "nft-floor",
   "l2-gas-comparison",
   // wallet-balances: the keyed EVM lane and the configured Solana RPC.
