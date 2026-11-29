@@ -248,10 +248,24 @@ function recorder(status = 200) {
   // Send bounds: never a refusal, only no mail.
   const nl = mk();
   const outs = [];
-  for (let i = 0; i < 3; i++) outs.push((await nl.registerEmail(`${i}`.padStart(48, "3"), ADDR, { ttlMs: 60_000, client: `203.0.113.${i}` })).email);
-  ok(outs.join(",") === "will-send,will-send,not-sent", `per address: two an hour, the third is not sent (${outs})`);
+  // A run the gate refuses (a forged payment header) is never admitted: it
+  // spends none of the address's or the client's bound.
+  const ng = mk();
+  for (let i = 0; i < 4; i++) {
+    const fid = `${i}`.padStart(48, "e");
+    await ng.registerEmail(fid, ADDR, { ttlMs: 60_000, client: "203.0.113.90" });
+    ok((await ng.finishedMail(fid, "failed")) === "unadmitted", `forged run ${i + 1} is unadmitted and sends nothing`);
+  }
+  const realId = "f".repeat(48);
+  const realTold = (await ng.registerEmail(realId, ADDR, { ttlMs: 60_000, client: "203.0.113.90" })).email;
+  ng.admit(realId);
+  const mailsBefore = mails.length;
+  ok(realTold === "will-send" && ng.hasEmail(realId) && (await ng.finishedMail(realId, "completed")) === "sent" && mails.length === mailsBefore + 1, `after four refused runs naming the address, its owner's admitted run is still mailed (${realTold})`);
+  const regAdmit = async (n, rid, to, client) => { const out = (await n.registerEmail(rid, to, { ttlMs: 60_000, client })).email; n.admit(rid); return out === "will-send" && n.hasEmail(rid) ? "will-send" : "not-sent"; };
+  for (let i = 0; i < 3; i++) outs.push(await regAdmit(nl, `${i}`.padStart(48, "3"), ADDR, `203.0.113.${i}`));
+  ok(outs.join(",") === "will-send,will-send,not-sent", `per address: two admitted an hour, the third is not sent (${outs})`);
   const outsC = [];
-  for (let i = 0; i < 11; i++) outsC.push((await nl.registerEmail(`${i}`.padStart(48, "4"), `p${i}@inbox.receiver.test`, { ttlMs: 60_000, client: "203.0.113.200" })).email);
+  for (let i = 0; i < 11; i++) outsC.push(await regAdmit(nl, `${i}`.padStart(48, "4"), `p${i}@inbox.receiver.test`, "203.0.113.200"));
   ok(outsC.slice(0, 10).every((x) => x === "will-send") && outsC[10] === "not-sent", "per client: ten an hour, the eleventh is not sent");
   const noMail = createJobNotices({ env: { JOB_NOTIFY: "on" }, signingKey: KEY, mailEnabled: async () => false });
   ok((await noMail.registerEmail("5".repeat(48), ADDR, { ttlMs: 60_000 })).email === "not-sent", "with no mail path the call goes on and says no mail is sent");
@@ -355,7 +369,7 @@ function recorder(status = 200) {
     // One /64 is one client: the eleventh address from it within the hour is not held.
     const nc = mk();
     const outs = [];
-    for (let i = 0; i < 11; i++) outs.push((await nc.registerEmail(`${i}`.padStart(48, "7"), `q${i}@inbox.receiver.test`, { ttlMs: 60_000, client: `2001:db8:5:6::${(i + 1).toString(16)}` })).email);
+    for (let i = 0; i < 11; i++) { const rid = `${i}`.padStart(48, "7"); const out = (await nc.registerEmail(rid, `q${i}@inbox.receiver.test`, { ttlMs: 60_000, client: `2001:db8:5:6::${(i + 1).toString(16)}` })).email; nc.admit(rid); outs.push(out === "will-send" && nc.hasEmail(rid) ? "will-send" : "not-sent"); }
     ok(outs.slice(0, 10).every((x) => x === "will-send") && outs[10] === "not-sent", `the per-client bound counts an IPv6 /64 as one client (${outs.filter((x) => x === "not-sent").length} not sent)`);
     // The gate passed and the run failed: the mail is sent.
     const r = await post("/ran-failed", { notifyEmail: ADDR }, { "X-Forwarded-For": "198.51.100.40" });
@@ -475,7 +489,9 @@ function recorder(status = 200) {
   let t = 9_000_000;
   const nd = mk({ now: () => t });
   await nd.registerEmail("5".repeat(48), ADDR, { ttlMs: 60_000, client: "198.51.100.50" });
-  ok(nd.counterKeys() === 2, `a send holds one key per address and per client (${nd.counterKeys()})`);
+  ok(nd.counterKeys() === 0, `an email not yet admitted holds no counter (${nd.counterKeys()})`);
+  nd.admit("5".repeat(48));
+  ok(nd.counterKeys() === 2, `an admitted send holds one key per address and per client (${nd.counterKeys()})`);
   t += 24 * 3600_000 + 1;
   ok(nd.counterKeys() === 0, `a day later the sweep has deleted both counters (${nd.counterKeys()})`);
 }

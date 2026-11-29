@@ -141,10 +141,22 @@ export function createJobNotices({
     // A counter lasts one day: a key with no send inside it is deleted.
     for (const [key, list] of sendTimes) if (!list.some((x) => t - x < DAY_MS)) sendTimes.delete(key);
   }
-  /** The run passed its gate (its handler started, or it answered a served 200). */
+  const overLimit = (a, c) => {
+    const ra = recent(a), rc = recent(c);
+    return ra.hour >= mailLimits.perAddressHour || ra.day >= mailLimits.perAddressDay || rc.hour >= mailLimits.perClientHour || rc.day >= mailLimits.perClientDay;
+  };
+  /** The run passed its gate (its handler started, or it answered a served
+   *  200). Only now does its email count against the address's and the
+   *  client's send bounds, so a call the gate refuses (a forged payment
+   *  header) spends nothing of either; past a bound by now, it is not sent. */
   function admit(id) {
     const e = pending.get(id); if (e) e.admitted = true;
-    const m = mails.get(id); if (m) m.admitted = true;
+    const m = mails.get(id);
+    if (m && !m.admitted) {
+      if (overLimit(m.limitKeys[0], m.limitKeys[1])) { dropMail(id); return; }
+      count(m.limitKeys[0]); count(m.limitKeys[1]);
+      m.admitted = true;
+    }
   }
   function dropMail(id) {
     const m = mails.get(id);
@@ -207,12 +219,11 @@ export function createJobNotices({
     if (!can || !signingKey) return { email: "not-sent", reason: "Email notices are not available on this server right now; poll the job instead." };
     sweep();
     const a = limitKey("address", to), c = limitKey("client", limiterKey(String(client || "").trim()));
-    const ra = recent(a), rc = recent(c);
-    if (ra.hour >= mailLimits.perAddressHour || ra.day >= mailLimits.perAddressDay || rc.hour >= mailLimits.perClientHour || rc.day >= mailLimits.perClientDay || mails.size >= maxPending) {
+    // The bounds count admitted runs' emails (admit() counts them).
+    if (overLimit(a, c) || mails.size >= maxPending) {
       return { email: "not-sent", reason: "This address, or this client, has had as many job-done emails as it may for now; the call runs as usual, so poll the job instead." };
     }
-    count(a); count(c);
-    mails.set(id, { to, kind, statusUrl, expiresAt: now() + Math.max(0, Number(ttlMs) || 0), timer: null, delivering: false, admitted: false });
+    mails.set(id, { to, kind, statusUrl, expiresAt: now() + Math.max(0, Number(ttlMs) || 0), timer: null, delivering: false, admitted: false, limitKeys: [a, c] });
     return { email: "will-send", note: "One email when the run reaches a final state, sent only once the payment or proof of work is accepted, with its id, status and, when completed, the link to its result, and a link that stops all job-done email to the address; the address is deleted once it is sent." };
   }
 
