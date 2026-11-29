@@ -91,6 +91,16 @@ function rangeAdmits(range, version) {
   return null; // unparsed
 }
 
+// Packages whose agent402-client floor is above the shared 0.8.21, each with
+// the client export that needs it. agent402-worker-functions imports
+// evmKeyOrNull, first shipped in agent402-client 0.12.0; it starts at 0.12.2,
+// the release that also carries the entity's license and author fields
+// (0.12.1 and 0.12.2 changed only README and package metadata), the client
+// current when this package was written and tested.
+const CLIENT_FLOORS = {
+  "agent402-worker-functions": { needs: "evmKeyOrNull", from: "0.12.2", before: "0.12.1" },
+};
+
 /** Direct `./relative` imports (static or dynamic) out of a single file's source. */
 function directImports(filePath) {
   if (!existsSync(filePath)) return [];
@@ -148,9 +158,17 @@ for (const d of dirs) {
   // --- a package that hands the client a userAgent needs a client that reads
   // it: agent402-client takes the option from 0.8.21, so the range's floor
   // must exclude every earlier client (one would silently drop the token).
+  // A package that needs a newer client API starts at that API's release
+  // instead, listed in CLIENT_FLOORS with the export it imports.
   const clientRange = pkg.dependencies?.["agent402-client"];
-  const passesUserAgent = existsSync(join(ROOT, d, main)) && /\buserAgent\s*:/.test(readFileSync(join(ROOT, d, main), "utf8"));
-  if (clientRange && passesUserAgent) {
+  const mainSrc = existsSync(join(ROOT, d, main)) ? readFileSync(join(ROOT, d, main), "utf8") : "";
+  const passesUserAgent = /\buserAgent\s*:/.test(mainSrc);
+  const floor = CLIENT_FLOORS[name];
+  if (clientRange && floor) {
+    const importsIt = new RegExp(`import\\s*\\{[^}]*\\b${floor.needs}\\b[^}]*\\}\\s*from\\s*["']agent402-client["']`).test(mainSrc);
+    ok(importsIt && rangeAdmits(clientRange, floor.before) === false && rangeAdmits(clientRange, floor.from) === true,
+      `${name}: imports ${floor.needs} from agent402-client, so its range "${clientRange}" starts at ${floor.from}${importsIt ? "" : " (it no longer imports it: drop the CLIENT_FLOORS entry and use the shared floor)"}`);
+  } else if (clientRange && passesUserAgent) {
     ok(rangeAdmits(clientRange, "0.8.20") === false && rangeAdmits(clientRange, "0.8.21") === true,
       `${name}: passes userAgent, so its agent402-client range "${clientRange}" starts at 0.8.21`);
   }
