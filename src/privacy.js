@@ -209,7 +209,11 @@ so every claim below is verifiable in code.</p>
     the link to a completed result), never the result itself or who asked. An email notice is sent through the same
     transactional email provider as our other mail (ZeptoMail, with Resend as a fallback); to keep it from reaching
     an inbox that did not ask, the server counts recent notices per address and per client address under a keyed
-    hash (never the address itself) for one day;</li>
+    hash (never the address itself) for one day. The provider keeps its own delivery log of each message, the address
+    included, under its own retention: ZeptoMail states it stores email logs for 60 days, and Resend that it retains
+    email data for 30 days. Each notice email carries a link that stops all job-done email to that address; following
+    it stores a keyed hash of the address (never the address) on a stop list, kept for as long as job-done notices are
+    offered so the stop lasts, and checked before every notice email;</li>
     <li>for a decision bought on <code>/api/decide</code>, we keep the task you describe, the plan we
     returned, the paying wallet and any feedback you report on its steps, for 30 days;</li>
     <li>a registration on <code>/api/price-webhook</code> keeps the URL you register, the tools it watches
