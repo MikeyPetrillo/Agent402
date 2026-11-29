@@ -24,6 +24,7 @@ import {
   CASHCAT_LEG_MAX_USD, CASHCAT_APPROVE_PAYMENTS,
 } from "./canary-cashcat-leg.js";
 import { legRefusalVerdict } from "./canary-refusal-classify.js";
+import { CASHCAT_POOLS } from "../src/cashcat-quote.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -36,7 +37,9 @@ const PERMIT2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
 const PROXY = "0x402085c248EeA27D92E8b30b2C58ed07f9E20001";
 const TREASURY = "0x00000000000000000000000000000000000ab0de";
 const ELSEWHERE = "0x00000000000000000000000000000000000e15e0";
-const POOL_D = "0x00000000000000000000000000000000000000d1";
+// The direct CASHCAT/USDG pool the quote reads is pinned (CASHCAT_POOLS): the
+// stub factory answers that address, read from the module, for that pair and fee.
+const POOL_D = CASHCAT_POOLS.direct.pool;
 const MAX_UINT = (1n << 256n) - 1n;
 // $0.04 per CASHCAT in the stub pool; the route is $0.001, so 0.025 CASHCAT.
 const PRICE = 0.04;
@@ -65,7 +68,7 @@ function stubChain(burner, { cashcat = 10n ** 18n, eth = 10n ** 16n, allowance =
     switch (d.functionName) {
       case "getPool": {
         const [a, b, fee] = d.args;
-        return r(fee === 10000 && [lc(a), lc(b)].sort().join() === [lc(CC), lc(USDG)].sort().join() ? POOL_D : "0x0000000000000000000000000000000000000000");
+        return r(fee === CASHCAT_POOLS.direct.fee && [lc(a), lc(b)].sort().join() === [lc(CC), lc(USDG)].sort().join() ? POOL_D : "0x0000000000000000000000000000000000000000");
       }
       case "slot0": return r([BigInt(Math.floor(Math.sqrt(raw) * 2 ** 96)), Number(tick), 1, 100, 100, 0, true]);
       case "liquidity": return r(10n ** 18n);
