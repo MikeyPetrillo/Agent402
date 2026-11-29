@@ -212,8 +212,10 @@ function grid({ rows, columns, outW = columns * 512, outH = rows * 512, tileW = 
   const wide = grid({ rows: 15, columns: 15 });
   ok(wide.length < 64 * 1024, `the 15x15 grid is a small file (${wide.length} bytes)`);
   ok(heif.heicDecodeMemoryBytes(7680 * 7680) > heif.HEIC_RUNNING_MEMORY_MAX_BYTES, "a 7680x7680 decode counts past the running memory bound");
-  await throwsWith(() => decodeHeic(wide, { maxPixels: 64e6, maxSide: 32767 }), 413, /more memory than this server gives one image/, "a HEIC whose decode counts past the memory bound is a 413 before a thread starts");
-  await throwsWith(() => OCR_TOOLS[0].handler({ image: wide.toString("base64") }, { headers: {} }), 413, /more memory than this server gives one image/, "image-ocr refuses the same file 413 inside its own pixel cap");
+  // Raced with a watchdog: a job past the bound that were admitted would wait forever.
+  const watched = (p) => { let w; return Promise.race([p, new Promise((_, reject) => { w = setTimeout(() => reject(Object.assign(new Error("no answer within 10 s"), { statusCode: 0 })), 10_000); w.unref(); })]).finally(() => clearTimeout(w)); };
+  await throwsWith(() => watched(decodeHeic(wide, { maxPixels: 64e6, maxSide: 32767 })), 413, /more memory than this server gives one image/, "a HEIC whose decode counts past the memory bound is a 413 before a thread starts");
+  await throwsWith(() => watched(OCR_TOOLS[0].handler({ image: wide.toString("base64") }, { headers: {} })), 413, /more memory than this server gives one image/, "image-ocr refuses the same file 413 inside its own pixel cap");
   ok(heicPoolState().started === startedBefore, `no decode thread started for any refusal (${heicPoolState().started - startedBefore})`);
   __setHeicWorkerForTest(null);
 }
