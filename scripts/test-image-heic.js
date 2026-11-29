@@ -266,5 +266,37 @@ function grid({ rows, columns, outW = columns * 512, outH = rows * 512, tileW = 
   ok(heif.HEIC_MEMORY_MAX_BYTES <= 512 * 1024 * 1024, "the decoder's memory ceiling is at most 512 MB");
 }
 
+// A hostile grid: its dimg reference names one tile thousands of times, and
+// that tile links thousands of properties. The layout is refused before any
+// per-tile or per-link work, so a small free-tier body cannot hold the loop.
+{
+  const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n >>> 0); return b; };
+  const u16 = (n) => { const b = Buffer.alloc(2); b.writeUInt16BE(n); return b; };
+  const box = (type, ...parts) => { const body = Buffer.concat(parts); return Buffer.concat([u32(body.length + 8), Buffer.from(type, "latin1"), body]); };
+  const full = (type, v, flags, ...parts) => box(type, Buffer.from([v, (flags >> 16) & 255, (flags >> 8) & 255, flags & 255]), ...parts);
+  const hostile = ({ repeats, ipmaBoxes }) => {
+    const ftyp = box("ftyp", Buffer.from("heic"), u32(0), Buffer.from("mif1heic"));
+    const hdlr = full("hdlr", 0, 0, u32(0), Buffer.from("pict"), Buffer.alloc(12), Buffer.from([0]));
+    const pitm = full("pitm", 0, 0, u16(1));
+    const infe = (id, t) => full("infe", 2, 0, u16(id), u16(0), Buffer.from(t), Buffer.from([0]));
+    const iinf = full("iinf", 0, 0, u16(2), infe(1, "grid"), infe(2, "hvc1"));
+    const ipco = box("ipco", box("free"), full("ispe", 0, 0, u32(512), u32(512)));
+    const ipmaOne = full("ipma", 0, 0, u32(1), u16(2), Buffer.from([255]), Buffer.alloc(255, 1));
+    const iprp = box("iprp", ipco, ...Array(ipmaBoxes).fill(ipmaOne));
+    const ids = Buffer.alloc(repeats * 2); for (let k = 0; k < repeats; k++) ids.writeUInt16BE(2, k * 2);
+    const iref = full("iref", 0, 0, box("dimg", u16(1), u16(repeats), ids));
+    const mkIloc = (g, t) => full("iloc", 0, 0, Buffer.from([0x44, 0x00]), u16(2), u16(1), u16(0), u16(1), u32(g), u32(8), u16(2), u16(0), u16(1), u32(t), u32(8));
+    const body = (il) => Buffer.concat([Buffer.alloc(4), hdlr, pitm, iinf, il, iprp, iref]);
+    const start = ftyp.length + 8 + body(mkIloc(0, 0)).length + 8;
+    return Buffer.concat([ftyp, box("meta", body(mkIloc(start, start + 8))), box("mdat", Buffer.from([0, 0, 0, 0, 2, 0, 2, 0]), Buffer.alloc(8))]);
+  };
+  const timed = (buf) => { const t = performance.now(); let e = null; try { heifLayout(buf); } catch (x) { e = x; } return { e, ms: performance.now() - t }; };
+  const many = timed(hostile({ repeats: 34000, ipmaBoxes: 1 }));
+  ok(many.e?.statusCode === 400 && many.ms < 100, `a grid whose tile list far exceeds its layout is refused 400 before per-tile work (${Math.round(many.ms)} ms)`);
+  const links = timed(hostile({ repeats: 4, ipmaBoxes: 15 }));
+  ok(links.e?.statusCode === 400 && /too many properties/.test(links.e.message), "an image linking thousands of properties is refused 400");
+  ok(links.ms < 100, `the property-link refusal is quick (${Math.round(links.ms)} ms)`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

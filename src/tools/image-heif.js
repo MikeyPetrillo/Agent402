@@ -36,6 +36,8 @@ const MAX_CHILD_BOXES = 4096;
 const MAX_ITEMS = 4096;
 // A 48 MP photo is a grid of 192 tiles of 512x512; a grid of more is refused.
 export const HEIF_MAX_TILES = 1024;
+// Property links one image item may carry (a camera photo uses fewer than ten).
+export const HEIF_MAX_ITEM_PROPS = 64;
 export const HEIC_JOB_TIMEOUT_MS = 15_000;
 const LOAD_TIMEOUT_MS = 30_000;
 // Decoder memory: YCbCr planes and the RGBA picture take about 5.5 bytes a
@@ -241,14 +243,24 @@ export function heifLayout(buf) {
     const p = boxes(buf, iprp.body, iprp.end, 16);
     const ipco = p.find((b) => b.type === "ipco");
     if (ipco) props = boxes(buf, ipco.body, ipco.end, MAX_CHILD_BOXES);
-    for (const ipma of p.filter((b) => b.type === "ipma")) for (const [id, list] of parseIpma(buf, ipma)) assoc.set(id, [...(assoc.get(id) || []), ...list]);
+    for (const ipma of p.filter((b) => b.type === "ipma")) for (const [id, list] of parseIpma(buf, ipma)) {
+      const have = assoc.get(id) || [];
+      // A real item links a handful of properties; a file that links one item
+      // to thousands is refused here, before any lookup multiplies the work.
+      if (have.length + list.length > HEIF_MAX_ITEM_PROPS) throw err("HEIC file links too many properties to one image", 400, "image-header-unreadable");
+      for (const i of list) have.push(i);
+      assoc.set(id, have);
+    }
   }
   const propsOf = (id) => (assoc.get(id) || []).map((i) => props[i - 1]).filter(Boolean);
+  const ispeSeen = new Map();
   const ispeOf = (id) => {
+    if (ispeSeen.has(id)) return ispeSeen.get(id);
     const b = propsOf(id).find((x) => x.type === "ispe");
-    if (!b) return null;
-    need(b, b.body, 12);
-    return { width: buf.readUInt32BE(b.body + 4), height: buf.readUInt32BE(b.body + 8) };
+    let size = null;
+    if (b) { need(b, b.body, 12); size = { width: buf.readUInt32BE(b.body + 4), height: buf.readUInt32BE(b.body + 8) }; }
+    ispeSeen.set(id, size);
+    return size;
   };
   const primaryType = types.get(primaryId) || null;
   const primarySize = ispeOf(primaryId);
@@ -272,6 +284,9 @@ export function heifLayout(buf) {
     const rows = data[2] + 1, columns = data[3] + 1;
     const width = wide ? data.readUInt32BE(4) : data.readUInt16BE(4);
     const height = wide ? data.readUInt32BE(8) : data.readUInt16BE(6);
+    // The tile list is the file's own reference count (up to 65,535): check it
+    // against the layout and the tile cap before any per-tile work.
+    if (tiles.length > HEIF_MAX_TILES || tiles.length !== rows * columns) throw err("HEIC grid tiles do not match its layout", 400, "image-header-unreadable");
     grid = { rows, columns, width, height, tiles: tiles.map((id) => ({ id, type: types.get(id) || null, ...(ispeOf(id) || { width: 0, height: 0 }) })) };
   }
   // The coded data of the primary image and its tiles lies inside the file.
