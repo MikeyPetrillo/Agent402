@@ -273,6 +273,102 @@ const plain = { slug: "uuid", price: "$0.01" };
 }
 
 // ---------------------------------------------------------------------------
+// 3b. The gas floor: a route priced under ROBINHOOD_CASHCAT_MIN_PRICE_USD
+// carries no CASHCAT accept (USDG stays), and the relayer's floor in CASHCAT
+// units follows the quote.
+{
+  const F = await import("../src/network-floors.js");
+  const saved = process.env.ROBINHOOD_CASHCAT_MIN_PRICE_USD;
+  delete process.env.ROBINHOOD_CASHCAT_MIN_PRICE_USD;
+  let current = { usdPerToken: 0.04, path: "direct", at: Date.now() };
+  A.setCashcatAccept({ quoter: { current: () => current, kick: () => null }, treasury: TREASURY });
+  const floor = F.robinhoodCashcatMinPriceUsd({});
+  ok(floor === F.ROBINHOOD_CASHCAT_MIN_PRICE_DEFAULT_USD && floor > 0 && floor !== F.robinhoodRelayerMinPriceUsd({ ROBINHOOD_RELAYER_MIN_PRICE_USD: "0" }), "the CASHCAT floor is its own setting, not the USDG minimum (which may be 0)");
+  const at = `$${floor}`, under = `$${(floor / 2).toFixed(6)}`;
+  ok(acceptsForItem({ slug: "uuid", price: at }, rails).some(A.isCashcatOption), "a route priced at the floor carries the CASHCAT accept");
+  const cheap = acceptsForItem({ slug: "hash", price: under }, rails);
+  ok(!cheap.some(A.isCashcatOption) && cheap.some((o) => o.network === RH), "a route priced under the floor carries no CASHCAT accept, and keeps its USDG accept on 4663");
+  process.env.ROBINHOOD_CASHCAT_MIN_PRICE_USD = "0";
+  ok(acceptsForItem({ slug: "hash", price: under }, rails).some(A.isCashcatOption), "floor 0: any price carries it");
+  ok(A.cashcatSettleFloorUnits() === 0n, "floor 0: the relayer's floor is none");
+  delete process.env.ROBINHOOD_CASHCAT_MIN_PRICE_USD;
+  // A price read per request under the floor is never given a payable amount.
+  const fn = A.cashcatOptionFor({ slug: "x", price: under }, { payTo: TREASURY, basePrice: async () => under });
+  const req = { headers: {} };
+  A.filterCashcatOptions([fn], req);
+  ok(BigInt((await fn.price({ adapter: { req } })).amount) === (1n << 256n) - 1n, "a per-request price under the floor gets an amount no wallet holds");
+  const fnAt = A.cashcatOptionFor({ slug: "x", price: at }, { payTo: TREASURY, basePrice: async () => at });
+  const req2 = { headers: {} };
+  A.filterCashcatOptions([fnAt], req2);
+  ok((await fnAt.price({ adapter: { req: req2 } })).amount === String(Q.cashcatUnitsFor(at, 0.04)), "control: a per-request price at the floor is priced");
+  const units = Q.cashcatUnitsFor(floor, 0.04);
+  const band = A.cashcatPriceBand({});
+  ok(A.cashcatSettleFloorUnits() === (units * BigInt(10_000 - band.belowBps)) / 10_000n, "the relayer's floor is the floor at the current quote, less the band a signed amount may sit under");
+  current = null;
+  ok(A.cashcatSettleFloorUnits() === null, "no current quote: the relayer's floor cannot be judged (null: nothing is submitted)");
+  if (saved === undefined) delete process.env.ROBINHOOD_CASHCAT_MIN_PRICE_USD; else process.env.ROBINHOOD_CASHCAT_MIN_PRICE_USD = saved;
+  A.__resetCashcat();
+}
+
+// ---------------------------------------------------------------------------
+// 3c. The gas breaker: gas our relayer spends on CASHCAT settles that do not
+// sell, per payer and for everyone, over a rolling window, shared across
+// replicas. Past a bound the CASHCAT accept is left out (USDG stays); nobody
+// is refused; the window moving past the spend restores it.
+{
+  const G = await import("../src/cashcat-gas-breaker.js");
+  const body = {};
+  const store = { load: async () => ({ ...body }), merge: async (patch, drop) => { Object.assign(body, patch); for (const k of drop) delete body[k]; return { ...body }; } };
+  let t = 1_000_000_000_000;
+  const logs = [];
+  const b1 = G.createCashcatGasBreaker({ store, now: () => t, log: (m) => logs.push(m) });
+  const b2 = G.createCashcatGasBreaker({ store, now: () => t, log: () => {} }); // another replica
+  G.setCashcatGasBreaker(b1);
+  A.setCashcatAccept({ quoter: { current: () => ({ usdPerToken: 0.04, path: "direct", at: Date.now() }), kick: () => null }, treasury: TREASURY });
+  const X = privateKeyToAccount(generatePrivateKey()).address, Y = privateKeyToAccount(generatePrivateKey()).address;
+  const reqFrom = (from) => ({ headers: { "payment-signature": encodePaymentHeader({ x402Version: 2, accepted: { scheme: "exact", network: RH, asset: CC, amount: "1", payTo: TREASURY }, payload: { permit2Authorization: { from } } }) } });
+  const opts = acceptsForItem(plain, rails);
+  const kept = (req) => A.filterCashcatOptions(opts, req);
+  const hasCC = (o) => o.some(A.isCashcatOption);
+  const hasUsdg = (o) => o.some((x) => x.network === RH && !A.isCashcatOption(x));
+  const tx = (n) => `0x${n.toString(16).padStart(64, "0")}`;
+  ok(hasCC(kept(reqFrom(X))) && hasCC(kept(reqFrom(Y))) && hasCC(kept({ headers: {} })), "control: nothing booked, every payer is offered CASHCAT");
+  // One payer's failed settles just under its bound: still offered.
+  await b1.noteFailedSettle({ payer: X, wei: G.CASHCAT_GAS_PAYER_MAX_WEI - 1n, transaction: tx(1) });
+  ok(hasCC(kept(reqFrom(X))), "under the per-payer bound: still offered");
+  await b1.noteFailedSettle({ payer: X, wei: 1n, transaction: tx(2) });
+  const xOpts = kept(reqFrom(X));
+  ok(!hasCC(xOpts) && hasUsdg(xOpts) && xOpts.length === opts.length - 1, "at the per-payer bound: CASHCAT is left out of that payer's 402, USDG and every other accept stay");
+  ok(hasCC(kept(reqFrom(Y))) && hasCC(kept({ headers: {} })), "...and only that payer's: another payer and an unpaid request keep it");
+  ok(logs.some((l) => /gas breaker/.test(l) && /payer/.test(l)), "the pause is logged with its reason");
+  await b1.noteFailedSettle({ payer: X, wei: 5n, transaction: tx(2) });
+  ok(Object.keys(body).length === 2, "a resent result (same transaction) is counted once");
+  // Another replica reads the same pause.
+  await b2.synced();
+  ok(b2.pausedFor(X).paused === true && b2.pausedFor(Y).paused === false, "another replica reads the same per-payer pause from the shared store");
+  ok(A.cashcatQuoteStatus({ env: { ROBINHOOD_CASHCAT_ACCEPT: "on" } }).status === "ok", "a per-payer pause leaves the status word ok");
+  // The global bound: everyone.
+  await b2.noteFailedSettle({ payer: Y, wei: G.CASHCAT_GAS_GLOBAL_MAX_WEI, transaction: tx(3) });
+  await b1.synced();
+  const all = kept({ headers: {} });
+  ok(!hasCC(all) && hasUsdg(all) && !hasCC(kept(reqFrom(privateKeyToAccount(generatePrivateKey()).address))), "at the global bound (booked on another replica): CASHCAT is left out of every 402, USDG stays");
+  const word = A.cashcatQuoteStatus({ env: { ROBINHOOD_CASHCAT_ACCEPT: "on" } });
+  ok(JSON.stringify(word) === '{"status":"paused"}', `the status word reads paused, one word publicly (${JSON.stringify(word)})`);
+  ok(/gas bound/.test(A.cashcatQuoteStatus({ env: { ROBINHOOD_CASHCAT_ACCEPT: "on" }, full: true }).why || ""), "the operator read carries the reason");
+  // The window moves past the spend: restored.
+  t += G.CASHCAT_GAS_WINDOW_MS + 1;
+  ok(hasCC(kept(reqFrom(X))) && hasCC(kept({ headers: {} })), "past the window: CASHCAT is offered again to everyone");
+  ok(A.cashcatQuoteStatus({ env: { ROBINHOOD_CASHCAT_ACCEPT: "on" } }).status === "ok", "...and the word reads ok");
+  // No refusal path: the breaker only ever drops the one accept.
+  const { readFileSync: rfs } = await import("node:fs");
+  const src = rfs(new URL("../src/cashcat-gas-breaker.js", import.meta.url), "utf8");
+  ok(!/statusCode|status\(4|throw /.test(src.replace(/\/\/.*$/gm, "")), "the breaker module has no refusal path (no status code, nothing thrown)");
+  ok(await b1.noteFailedSettle({ payer: X, wei: 0n, transaction: tx(9) }) === false && await b1.noteFailedSettle({ payer: X, wei: 5n, transaction: "0x1" }) === false, "a zero figure or an unreadable transaction books nothing");
+  G.setCashcatGasBreaker(null);
+  A.__resetCashcat();
+}
+
+// ---------------------------------------------------------------------------
 // 4. The boot gate.
 {
   const { readFileSync: rfs } = await import("node:fs");
@@ -309,7 +405,7 @@ const plain = { slug: "uuid", price: "$0.01" };
   const PROXY_ABI = parseAbi(["function settle(((address token,uint256 amount) permitted,uint256 nonce,uint256 deadline) permit,address owner,(address to,uint256 validAfter) witness,bytes signature)", "function settleWithPermit((uint256 value,uint256 deadline,bytes32 r,bytes32 s,uint8 v) permit2612,((address token,uint256 amount) permitted,uint256 nonce,uint256 deadline) permit,address owner,(address to,uint256 validAfter) witness,bytes signature)"]);
   const goodArgs = () => [{ permitted: { token: CC, amount: AMOUNT }, nonce: NONCE, deadline: 1n << 40n }, payer, { to: TREASURY, validAfter: 0n }, "0x00"];
   const transferLog = (from, to, amount, token = CC) => ({ address: token, topics: ["0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef", `0x${"0".repeat(24)}${from.slice(2).toLowerCase()}`, `0x${"0".repeat(24)}${to.slice(2).toLowerCase()}`], data: `0x${amount.toString(16).padStart(64, "0")}` });
-  const mkPub = ({ used = false, logs = null } = {}) => {
+  const mkPub = ({ used = false, logs = null, status = "success" } = {}) => {
     const sent = [];
     return {
       sent,
@@ -319,7 +415,7 @@ const plain = { slug: "uuid", price: "$0.01" };
       getBalance: async () => 10n ** 18n,
       estimateGas: async (tx) => { sent.push({ estimate: tx.to }); return 100_000n; },
       request: async ({ method, params }) => { if (method === "eth_sendRawTransaction") sent.push({ raw: params[0] }); return null; },
-      getTransactionReceipt: async ({ hash }) => ({ status: "success", transactionHash: hash, logs: logs || [transferLog(payer, TREASURY, AMOUNT)] }),
+      getTransactionReceipt: async ({ hash }) => ({ status, transactionHash: hash, gasUsed: 90_000n, effectiveGasPrice: 1_000_000n, logs: logs || [transferLog(payer, TREASURY, AMOUNT)] }),
       getCode: async () => "0x",
     };
   };
@@ -336,7 +432,7 @@ const plain = { slug: "uuid", price: "$0.01" };
     },
     verify: async () => ({ isValid: true }),
   });
-  const relayer = (pub, call) => createOwnRelayerClient({ key: generatePrivateKey(), network: RH, asset: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168", payTo: TREASURY, rpcUrl: "http://127.0.0.1:1", leaseImpl: lease, log: () => {}, screen: async () => "clear", permit2Tokens: [CC], publicClient: pub, schemeFor: schemeCalling(call) });
+  const relayer = (pub, call, extra = {}) => createOwnRelayerClient({ key: generatePrivateKey(), network: RH, asset: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168", payTo: TREASURY, rpcUrl: "http://127.0.0.1:1", leaseImpl: lease, log: () => {}, screen: async () => "clear", permit2Tokens: [CC], publicClient: pub, schemeFor: schemeCalling(call), ...extra });
   const goodCall = () => ({ address: RELAYER_PERMIT2_PROXY, abi: PROXY_ABI, functionName: "settle", args: goodArgs() });
   const refusedNothingSent = async (label, call, { pubOpts = {}, req = requirements, pl = payload } = {}) => {
     const pub = mkPub(pubOpts);
@@ -378,6 +474,35 @@ const plain = { slug: "uuid", price: "$0.01" };
     // Without permit2Tokens (switch off) a CASHCAT requirement is not ours.
     const r = await createOwnRelayerClient({ key: generatePrivateKey(), network: RH, asset: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168", payTo: TREASURY, rpcUrl: "http://127.0.0.1:1", leaseImpl: lease, log: () => {}, screen: async () => "clear", publicClient: mkPub() }).settle(payload, requirements);
     ok(r.success !== true && r.errorReason === "own_relayer_refused", "switch off: the relayer refuses CASHCAT as not its token");
+  }
+
+  // The gas floor backstop: a CASHCAT settle under the floor (in CASHCAT
+  // units at the current quote) is refused with nothing sent.
+  for (const [label, min] of [["an amount under the floor", () => AMOUNT + 1n], ["a floor that cannot be judged (no quote)", () => null]]) {
+    const pub = mkPub();
+    const c = relayer(pub, goodCall, { permit2MinUnits: min });
+    const r = await c.settle(payload, requirements);
+    ok(r.success !== true && r.errorReason === "own_relayer_below_minimum" && r.nothingSent === true && !pub.sent.length && /ROBINHOOD_CASHCAT_MIN_PRICE_USD/.test(r.errorMessage) && c.covers(requirements) === false, `${label}: refused, nothing read or sent (${r.errorReason})`);
+  }
+  {
+    const pub = mkPub();
+    const r = await relayer(pub, goodCall, { permit2MinUnits: () => AMOUNT }).settle(payload, requirements);
+    ok(r.success === true, "control: an amount at the floor is settled");
+  }
+  // Gas spent on a settle that does not sell is reported to the breaker.
+  {
+    const lost = [];
+    const r = await relayer(mkPub({ status: "reverted" }), goodCall, { onPermit2GasLost: (e) => lost.push(e) }).settle(payload, requirements);
+    ok(r.success !== true && !!r.transaction && lost.length === 1 && lost[0].wei === 90_000n * 1_000_000n && lost[0].transaction === r.transaction && lost[0].payer === getAddress(payer), `a mined revert reports its gas (gasUsed x price), transaction and payer (${JSON.stringify(lost.map((x) => ({ ...x, wei: String(x.wei) })))})`);
+    const lost2 = [];
+    await relayer(mkPub({ logs: [transferLog(payer, SPEND, AMOUNT)] }), goodCall, { onPermit2GasLost: (e) => lost2.push(e) }).settle(payload, requirements);
+    ok(lost2.length === 1, "a mined settle with no Transfer to the treasury reports its gas");
+    const lost3 = [];
+    const ok3 = await relayer(mkPub(), goodCall, { onPermit2GasLost: (e) => lost3.push(e) }).settle(payload, requirements);
+    ok(ok3.success === true && lost3.length === 0, "control: a settle that sells reports nothing");
+    const lost4 = [];
+    await relayer(mkPub(), goodCall, { onPermit2GasLost: (e) => lost4.push(e), permit2MinUnits: () => AMOUNT + 1n }).settle(payload, requirements);
+    ok(lost4.length === 0, "a refusal with nothing sent reports nothing");
   }
 
   // Routing: a CASHCAT requirement never reaches the listed facilitator.

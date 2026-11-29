@@ -870,6 +870,7 @@
     "ROBINHOOD_RELAYER_GAS_CAP": "Robinhood Chain relayer gas cap.",
     "ROBINHOOD_RELAYER_MIN_PRICE_USD": "Least sale price, in USD, the own Robinhood Chain relayer settles (0: any).",
     "ROBINHOOD_CASHCAT_ACCEPT": "on offers CASHCAT beside USDG on Robinhood Chain (Permit2, settled by our own relayer) once the boot gate confirms the contracts on chain; anything else: off.",
+    "ROBINHOOD_CASHCAT_MIN_PRICE_USD": "Least route price, in USD, that carries the CASHCAT accept on Robinhood Chain; the own relayer refuses a CASHCAT settle under it (0: any).",
     "ROBINHOOD_CASHCAT_MAX_DRIFT": "Largest spot against ten-minute TWAP gap (fraction) a pool may show and still price CASHCAT.",
     "ROBINHOOD_CASHCAT_MAX_SPREAD": "Largest gap (fraction) between the direct and WETH-hop CASHCAT prices before no quote is given.",
     "ROBINHOOD_CASHCAT_MIN_POOL_USD": "Counter-side balance, in USD, a pool must hold to price CASHCAT.",

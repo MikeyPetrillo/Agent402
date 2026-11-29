@@ -5261,7 +5261,9 @@ app.get("/api/gateway-status", async (req, res) => {
     // unset, refused when it is on and the boot gate refused it, ok while a
     // current pool quote keeps the CASHCAT accept in 402s, stale after
     // CASHCAT_STALE_MS (15 minutes) with none (the accept is out of every 402
-    // meanwhile; USDG is unchanged), unknown before that. One word publicly;
+    // meanwhile; USDG is unchanged), unknown before that, paused while the
+    // CASHCAT gas breaker (src/cashcat-gas-breaker.js) leaves the accept out
+    // of every 402. One word publicly;
     // the reason for the operator. An alarm only: nobody is refused for it.
     cashcatQuote: (() => { try { return cashcatQuoteStatus({ full }); } catch { return { status: "unknown" }; } })(),
     // replayStore reads pending while a settled payment's consumed mark that

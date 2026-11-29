@@ -1913,10 +1913,11 @@ jobs:
           check_word robinhoodSettler "relayer" "ok off"
           # The CASHCAT accept on Robinhood Chain (src/cashcat-accept.js): stale
           # (on, with no current pool quote for 15 minutes, so the accept is out
-          # of every 402) and refused (on, refused at boot) page; ok and off
-          # close; unknown does neither. USDG is unchanged either way.
+          # of every 402), refused (on, refused at boot) and paused (the gas
+          # breaker left the accept out of every 402) page; ok and off close;
+          # unknown does neither. USDG is unchanged either way.
           TITLE="Scheduled check needs review: cashcat-quote"
-          check_word cashcatQuote "stale refused" "ok off" "/api/gateway-status"
+          check_word cashcatQuote "stale refused paused" "ok off" "/api/gateway-status"
           # A wallet-billed monitor renewal unconfirmed (its send's landing
           # undecided by the chain read) for longer than
           # MPP_SUB_UNCONFIRMED_ALERT_HOURS (src/mpp-subscriptions.js):

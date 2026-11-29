@@ -162,7 +162,7 @@ async function boot({ withKey = true, env = {} } = {}) {
   await Promise.all(servers.map((s) => new Promise((r) => s.listen(0, "127.0.0.1", r))));
   const [RPCP, BASE_FAC, RH1] = servers.map((s) => s.address().port);
   const tmp = mkdtempSync(join(tmpdir(), "a402-cashcat-"));
-  const lifted = ["STATE_DATABASE_URL", "REDIS_URL", "SOLVADOR_KEY", "ROBINHOOD_RELAYER_KEY", "ROBINHOOD_MIN_PRICE_USD", "ROBINHOOD_RELAYER_MIN_PRICE_USD", "NETWORK_PRICE_FLOORS", "NETWORK_PRICE_PREMIUMS"].filter((k) => k in process.env).map((k) => [k, process.env[k]]);
+  const lifted = ["STATE_DATABASE_URL", "REDIS_URL", "SOLVADOR_KEY", "ROBINHOOD_RELAYER_KEY", "ROBINHOOD_MIN_PRICE_USD", "ROBINHOOD_RELAYER_MIN_PRICE_USD", "ROBINHOOD_CASHCAT_MIN_PRICE_USD", "NETWORK_PRICE_FLOORS", "NETWORK_PRICE_PREMIUMS"].filter((k) => k in process.env).map((k) => [k, process.env[k]]);
   for (const [k] of lifted) delete process.env[k];
   let srv;
   try {
@@ -171,6 +171,9 @@ async function boot({ withKey = true, env = {} } = {}) {
       CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", PAYAI_API_KEY_ID: "", PAYAI_API_KEY_SECRET: "", PAYAI_FACILITATOR_URL: `http://127.0.0.1:${BASE_FAC}`, MPP_SECRET_KEY: "", PAYMENT_NETWORKS: "base,robinhood",
       ROBINHOOD_FACILITATOR_URL: `http://127.0.0.1:${RH1}`, EVM_RPC_4663: `http://127.0.0.1:${RPCP}`, ...(withKey ? { ROBINHOOD_RELAYER_KEY: generatePrivateKey() } : {}),
       ROBINHOOD_CASHCAT_ACCEPT: "on", ROBINHOOD_RELAYER_MIN_PRICE_USD: "0",
+      // The CASHCAT gas floor between the two routes this suite reads (the
+      // control below checks it against their own 402s).
+      ROBINHOOD_CASHCAT_MIN_PRICE_USD: CASHCAT_FLOOR,
       // Signed receipts on, with a key made here (a CASHCAT receipt names its token).
       RECEIPT_SIGNING_KEY: Buffer.from(generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" })).toString("base64"), RECEIPT_SIGNING_KEY_ID: "t1",
       PAYMENT_SETTLE_FALLBACK: "true", SALES_LEDGER_DB: join(tmp, "sales.db"), REFUND_DB_DIR: tmp, FACILITATOR_GAS_CHECK: "off", INFLIGHT_COVER: "off",
@@ -182,6 +185,9 @@ async function boot({ withKey = true, env = {} } = {}) {
 }
 
 const PATH = "/api/demand-radar?limit=1";
+// A route priced under the floor: its 402 keeps USDG and carries no CASHCAT.
+const CHEAP_PATH = "/api/hash";
+const CASHCAT_FLOOR = "0.004";
 const decode402 = (res) => JSON.parse(Buffer.from(res.headers.get("payment-required"), "base64").toString());
 async function cashcatAccept(url) {
   for (let i = 0; i < 40; i++) {
@@ -224,6 +230,16 @@ async function signedHeader(offer, accept) {
       const want = BigInt(Math.ceil((usd / 0.04) * 1e6)) * 10n ** 12n;
       const got = BigInt(accept.amount);
       ok(got >= want * 9999n / 10000n && got <= want * 10001n / 10000n, `the amount is the USDG price over the pool price (${got} for $${usd})`);
+    }
+    // The gas floor, end to end: the cheap route keeps USDG, carries no CASHCAT.
+    {
+      const r = await fetch(`${B.srv.url}${CHEAP_PATH}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "x" }) });
+      const cheap = r.status === 402 ? decode402(r) : { accepts: [] };
+      const usdgOf = (o) => Number(o?.accepts?.find((a) => a.network === RH && lc(a.asset) === lc(USDG))?.amount) / 1e6;
+      ok(usdgOf(cheap) < Number(CASHCAT_FLOOR) && usdgOf(offer) >= Number(CASHCAT_FLOOR), `control: the cheap route is under the floor and the paid route at or over it (${usdgOf(cheap)} / ${usdgOf(offer)} against ${CASHCAT_FLOOR})`);
+      ok(r.status === 402 && usdgOf(cheap) > 0 && !cheap.accepts.some((a) => lc(a.asset) === lc(CC)), "a route under the CASHCAT gas floor: USDG on 4663 offered, no CASHCAT accept");
+      const other = (await (await fetch(`${B.srv.url}/api/pricing`)).json())?.payment?.otherAssetsByNetwork?.robinhood?.[0];
+      ok(other?.minPriceUsd === Number(CASHCAT_FLOOR), `/api/pricing names the CASHCAT floor beside the token (${other?.minPriceUsd})`);
     }
     const gs = await (await fetch(`${B.srv.url}/api/gateway-status`)).json();
     ok(gs?.cashcatQuote?.status === "ok" && Object.keys(gs.cashcatQuote).length === 1, `switch on with a quote: cashcatQuote reads ok, one word publicly (${JSON.stringify(gs?.cashcatQuote)})`);
