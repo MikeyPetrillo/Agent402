@@ -65,6 +65,19 @@ try {
     ok(txt.slice(after, after + 2) === "\n\n" && txt[after + 2] !== "\n", "the compact MPP block is followed by exactly one blank line");
   }
   ok(txt.startsWith("# Agent402"), `body opens with '# Agent402' (got '${txt.slice(0, 30)}…')`);
+  // The capability list leads with web search, cited answers, page rendering
+  // and the model tiers, after the payment-and-trust lead sentence, and only
+  // then names company filings; the cited answer and the models say model-backed.
+  {
+    const summary = txt.split("\n").find((l) => l.startsWith("> ")) || "";
+    const at = (s) => summary.indexOf(s);
+    ok(at("payment and trust layer") >= 0 && at("payment and trust layer") < at("live web search (`/api/search`)")
+      && at("live web search") < at("answers with citations (`/api/answer`, model-backed)")
+      && at("answers with citations") < at("page rendering (`/api/render`)")
+      && at("page rendering") < at("metered model tiers on four wires")
+      && at("metered model tiers") < at("/api/edgar-filings") && /model tiers on four wires \([^)]*model-backed\)/.test(summary),
+      `the summary leads with search, cited answers, render and the model tiers, then filings (${summary.slice(0, 160)}...)`);
+  }
 
   // Tool count claim must match the live catalog. We get the live count from
   // /api/pricing (same source-of-truth /openapi.json + capabilities.tools use)

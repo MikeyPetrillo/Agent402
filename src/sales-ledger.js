@@ -58,6 +58,7 @@ import { cleanSaleSource } from "./sale-source.js";
 import { ARRIVALS, arrivalOfSale } from "./funnel.js";
 import { enableWal } from "./sqlite-wal.js";
 import { isOneSaleSettlement, oneSaleScopeSql, repeatRowsSql } from "./sale-repeats.js";
+import { x402SalesSql } from "./payer-origin.js";
 
 const HAS_DATA_DIR = existsSync("/data");
 const DB_PATH = process.env.SALES_LEDGER_DB || join(HAS_DATA_DIR ? "/data" : "/tmp", "agent402-sales.db");
@@ -1686,6 +1687,16 @@ export function topByBuyers({ days = 30, limit = 8 } = {}) {
  * trend math live in the tool's pure compute (x402-kit computeBestsellers).
  */
 // Database mode: reads the in-memory mirror; exact for this process's landed writes, at most REFRESH_MS (15 s) behind another container's.
+/** The x402 settled sales in [sinceMs, untilMs) as { ts, payer, internal }
+ *  rows, each Solana settlement once (src/payer-origin.js). Operator only:
+ *  /__operator/sales-by-payer-origin.json reads it and returns counts. */
+// Database mode: reads the in-memory mirror; exact for this process's landed writes, at most REFRESH_MS (15 s) behind another container's.
+let qX402Window = null;
+export function x402SalesWindow(sinceMs, untilMs = Date.now()) {
+  qX402Window ||= db.prepare(x402SalesSql("sales"));
+  return qX402Window.all(sinceMs, untilMs);
+}
+
 export function externalSlugWindow(sinceMs, untilMs) {
   return qExtSlugWindow.all(sinceMs, untilMs);
 }

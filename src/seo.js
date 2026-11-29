@@ -526,6 +526,28 @@ function chainClauses() {
   return `\nPrices by chain: ${[floor, premium].filter(Boolean).join("; ")}. /api/pricing lists ${fields}.\n`;
 }
 
+// The capability list the summary leads with: live web search, answers with
+// citations, page rendering and the model tiers, then company filings and the
+// rest of the catalog. Each route is read from the catalog and a tool it does
+// not list is left out; a model-backed tool says so.
+const LEAD_TOOLS = [
+  ["search", "live web search"],
+  ["answer", "answers with citations"],
+  ["render", "page rendering"],
+];
+const FILINGS_SLUG = "edgar-filings";
+export function leadCapabilities(catalog) {
+  const routes = new Map();
+  for (const [key, def] of Object.entries(catalog || {})) if (def && typeof def.slug === "string" && !routes.has(def.slug)) routes.set(def.slug, { path: key.split(" ")[1], modelBacked: def.modelBacked === true });
+  const parts = LEAD_TOOLS.filter(([slug]) => routes.has(slug))
+    .map(([slug, label]) => `${label} (\`${routes.get(slug).path}\`${routes.get(slug).modelBacked ? ", model-backed" : ""})`);
+  if (routes.has("v1-chat-metered")) parts.push("metered model tiers on four wires (OpenAI chat, OpenAI Responses, Anthropic Messages and Gemini; for example `POST /v1/metered/chat/completions`, `POST /v1/metered/messages`; model-backed)");
+  const filings = routes.has(FILINGS_SLUG) ? `filings (\`${routes.get(FILINGS_SLUG).path}\`), public data and ` : "";
+  const rest = `${filings}the rest via \`/api/find\`: deterministic utilities and report products (model-backed)`;
+  if (!parts.length) return `${rest.charAt(0).toUpperCase()}${rest.slice(1)}.`;
+  return `**The catalog leads with** ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0]}. Then ${rest}.`;
+}
+
 function llmsFullBody(baseUrl, catalog) {
   const identityBoundList = identityBoundListOf(catalog);
   // Route prices in this text are READ FROM THE CATALOG at render time. They
@@ -608,7 +630,7 @@ function llmsFullBody(baseUrl, catalog) {
 
   return `# Agent402.Tools
 
-> ${leadSentence({ mpp: mppMethodsSummary().enabled, receipts: receiptsServed() })} ${SUPPORT_LINE} The applied layer of Agentic Finance (explainer: /agentic-finance). **First job: company filings and public data** (\`/api/edgar-filings\`, \`/api/edgar-company-facts\`) - then the catalog via \`/api/find\`: deterministic utilities, a metered model gateway on four wires (OpenAI chat, OpenAI Responses, Anthropic Messages and Gemini; for example \`POST /v1/metered/chat/completions\`, \`POST /v1/metered/messages\`) and finished report products. Call an endpoint, receive an HTTP 402 carrying ${mppMethodsSummary().enabled ? "both offers (x402 PAYMENT-REQUIRED and MPP WWW-Authenticate: Payment)" : "the x402 offer (PAYMENT-REQUIRED)"}, and settle from your own wallet - USDC via x402${mppRailsProse()}${stripeEnabled() ? ", or by **card** on premium tools >= $0.50 (a card payment token over MPP's \`stripe\` charge method - no wallet, no stablecoin)" : ""} - or, on ${powCount} of the ${tools.length} tools, pay with proof-of-work (CPU) and skip the wallet entirely. No human, no signup, no API key: the payment is the identity. Per-call prices from $0.001 (the metered gateway quotes each request from its body) - most tools ${TYPICAL_PRICE_RANGE.text}, with premium AI and media tiers higher and multi-tool packs ${PACK_PRICE_RANGE.text}; every price is in /api/pricing and quoted in the 402.
+> ${leadSentence({ mpp: mppMethodsSummary().enabled, receipts: receiptsServed() })} ${SUPPORT_LINE} The applied layer of Agentic Finance (explainer: /agentic-finance). ${leadCapabilities(catalog)} Call an endpoint, receive an HTTP 402 carrying ${mppMethodsSummary().enabled ? "both offers (x402 PAYMENT-REQUIRED and MPP WWW-Authenticate: Payment)" : "the x402 offer (PAYMENT-REQUIRED)"}, and settle from your own wallet - USDC via x402${mppRailsProse()}${stripeEnabled() ? ", or by **card** on premium tools >= $0.50 (a card payment token over MPP's \`stripe\` charge method - no wallet, no stablecoin)" : ""} - or, on ${powCount} of the ${tools.length} tools, pay with proof-of-work (CPU) and skip the wallet entirely. No human, no signup, no API key: the payment is the identity. Per-call prices from $0.001 (the metered gateway quotes each request from its body) - most tools ${TYPICAL_PRICE_RANGE.text}, with premium AI and media tiers higher and multi-tool packs ${PACK_PRICE_RANGE.text}; every price is in /api/pricing and quoted in the 402.
 
 Base URL: ${baseUrl}
 
@@ -800,7 +822,7 @@ export function llmsTxt(baseUrl, catalog) {
   // routes in the metered section below. /llms-full.txt keeps the summary whole.
   const summary = full.find((l) => l.startsWith("> "))
     .replace(" (explainer: /agentic-finance)", "")
-    .replace(/; for example `POST \/v1\/metered\/chat\/completions`, `POST \/v1\/metered\/messages`\)/, ")")
+    .replace(/; for example `POST \/v1\/metered\/chat\/completions`, `POST \/v1\/metered\/messages`(;|\))/, "$1")
     .replace(/, or by \*\*card\*\* on premium tools >= \$[\d.]+ \(a card payment token over MPP's `stripe` charge method - no wallet, no stablecoin\)/, "")
     .replace(" (CPU) and skip the wallet entirely.", ".")
     .replace(" No human, no signup, no API key: the payment is the identity.", "")

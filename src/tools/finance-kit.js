@@ -143,7 +143,7 @@ export const FINANCE_TOOLS = [
     category: "data",
     price: "$0.005",
     description:
-      `Daily OHLCV bars for a US equity: the last \`days\` sessions, 1 to 250, default 30, ending at the latest session whose bar is at least 24 hours old (latestAvailable, delayHours: 24). Daily only, no intraday and no same-day bar.${sentence(COVERAGE_COPY)}${sentence(DESCRIBE.barsCopy)} A flat ascending array ready for charting or backtests. Set indicators to also get technical analysis computed from the same bars: RSI(14), MACD(12,26,9), EMA 20/50/200, SMA 20/50, Bollinger(20,2) and ATR(14), with a plain summary (close vs EMA50, RSI zone, MACD cross). Indicators need enough sessions (EMA200 needs days >= 200) and are descriptive, not a trading recommendation.`,
+      `Daily OHLCV price bars for a US equity: the last \`days\` sessions, 1 to 250, default 30, ending at the latest session whose bar is at least 24 hours old (latestAvailable, delayHours: 24). Daily only, no intraday and no same-day bar.${sentence(COVERAGE_COPY)}${sentence(DESCRIBE.barsCopy)} A flat ascending array ready for charting or backtests. Set indicators to also get technical analysis computed from the same bars: RSI(14), MACD(12,26,9), EMA 20/50/200, SMA 20/50, Bollinger(20,2) and ATR(14), with a plain summary (close vs EMA50, RSI zone, MACD cross). Indicators need enough sessions (EMA200 needs days >= 200) and are descriptive, not a trading recommendation.`,
     tags: ["finance", "stocks", "history", "ohlcv", "technical-analysis"],
     discovery: {
       input: { symbol: "AAPL", days: 30 },
