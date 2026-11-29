@@ -28,8 +28,9 @@
 // Lanes: an operator's EVM_RPC_<chainId> (EVM_RPC_8453, EVM_RPC_1), then the
 // keyed lane (ALCHEMY_API_KEY), never a PublicNode host; with neither the
 // tool answers 503 (Base's own public RPC refuses eth_getLogs to it).
-// Keyed reads count against the "alchemy" daily ceiling through the fetch
-// hook (src/upstream-hard-caps.js), one unit per HTTP request.
+// Keyed reads count against the "alchemy" daily ceiling one unit per JSON-RPC
+// call: the fetch hook (src/upstream-hard-caps.js) counts the HTTP request,
+// and a batch's other calls are taken here.
 //
 // Covered by scripts/test-token-traders-kit.js (offline, stubbed fetch).
 
@@ -38,12 +39,12 @@ import { priceFromSqrtPriceX96, unitsOf, V3_SELECTORS, V3_FEE_TIERS } from "../o
 import { V3_SWAP_TOPIC } from "../stock-swap-bars.js";
 import { partialFields, clampFields } from "../partial-answer.js";
 import { redactSecrets } from "./redact.js";
-import { hardCapNameForHost, takeHardCapShare, releaseHardCapShare, neverReachedUpstream } from "../upstream-hard-caps.js";
+import { hardCapNameForHost, takeHardCapShare, releaseHardCapShare, takeHardCap, releaseHardCap, hardCapError, neverReachedUpstream } from "../upstream-hard-caps.js";
 import { notChargedHere } from "../not-charged.js";
 
 // This tool's share of the keyed host's shared daily ceiling (HARD_CAP_SHARES
 // in src/upstream-hard-caps.js, TOKEN_TOP_TRADERS_KEYED_DAILY_MAX): one unit
-// per HTTP request to that host, so its many-read calls never spend the
+// per JSON-RPC call to that host (a batch counts each call), so its many-read calls never spend the
 // ceiling other tools' keyed reads need.
 export const KEYED_SHARE = "token-top-traders";
 
@@ -163,15 +164,27 @@ export function makeTransport(lanes) {
     let capName = null;
     try { capName = hardCapNameForHost(new URL(url).host); } catch { capName = null; }
     const takenAt = Date.now();
-    if (capName && !takeHardCapShare(KEYED_SHARE, capName, takenAt)) throw shareSpentError(takenAt);
+    // A batch is counted per call: the share takes calls.length units, and
+    // the shared ceiling, whose fetch hook counts the HTTP request as one,
+    // takes the batch's other calls here.
+    const units = calls.length;
+    if (capName && !takeHardCapShare(KEYED_SHARE, capName, takenAt, units)) throw shareSpentError(takenAt);
+    const extra = units - 1;
+    if (capName && extra > 0 && !takeHardCap(capName, takenAt, extra)) {
+      releaseHardCapShare(KEYED_SHARE, capName, takenAt, Date.now(), units);
+      throw hardCapError();
+    }
     reads.httpRequests++;
     reads.rpcCalls += calls.length;
     let res;
     try {
       res = await upstreamFetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) }, ctx);
     } catch (e) {
-      // A request that never left this process gives its unit back.
-      if (capName && (e?.hardCap || neverReachedUpstream(e?.cause ?? e))) releaseHardCapShare(KEYED_SHARE, capName, takenAt);
+      // A request that never left this process gives its units back.
+      if (capName && (e?.hardCap || neverReachedUpstream(e?.cause ?? e))) {
+        releaseHardCapShare(KEYED_SHARE, capName, takenAt, Date.now(), units);
+        if (extra > 0) releaseHardCap(capName, takenAt, Date.now(), extra);
+      }
       throw e;
     }
     if (res.status === 429) throw Object.assign(bad("Chain data rate limit reached upstream - retry shortly", 503), { upstreamStatus: 429, laneFailure: true });
