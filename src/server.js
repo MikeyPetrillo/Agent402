@@ -626,7 +626,7 @@ import { runSelfCheck, createSelfCheckRoute } from "./selfcheck.js";
 import { installEgressMeter, egressReport, setEgressOutcomeObserver } from "./egress-meter.js";
 import { acpFeed, acpManifest } from "./acp.js";
 import { findTools, findRelatedSellers, markWeakMatches, markMissRows } from "./find.js";
-import { windowOf as payerOriginWindow, ourPayers, splitSalesByOrigin } from "./payer-origin.js";
+import { windowOf as payerOriginWindow, ourPayers, splitSalesByOrigin, MAX_DAYS as PAYER_ORIGIN_MAX_DAYS } from "./payer-origin.js";
 import { ownWalletMatch } from "./own-wallets.js";
 import { buildPlanSketch } from "./plan-sketch.js";
 import { recordWish, getWishesAggregate, annotateServedAsync, WISH_SERVED_MIN_SCORE, startWishRotation } from "./wish.js";
@@ -3834,7 +3834,7 @@ app.get("/__operator/sales-by-payer-origin.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   res.set("Cache-Control", "private, no-store");
   let w;
-  try { w = payerOriginWindow({ days: req.query?.days ?? 7 }); } catch (e) { return res.status(400).json({ error: e.message }); }
+  try { w = payerOriginWindow({ days: req.query?.days ?? 7 }); } catch { return res.status(400).json({ error: `days must be a whole number from 1 to ${PAYER_ORIGIN_MAX_DAYS}` }); }
   const rows = x402SalesWindow(w.fromMs, w.toMs);
   const ours = await ourPayers(rows.map((r) => r.payer), (p) => ownWalletMatch(p)).catch(() => null);
   if (!ours) return res.status(503).json({ error: "the internal wallet lists could not be read; no sale is classified" });
