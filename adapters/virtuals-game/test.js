@@ -54,8 +54,16 @@ const stub = createServer((req, res) => {
   const u = new URL(req.url, "http://x");
   if (u.pathname === "/api/pricing") return send(200, { endpoints: [
     { slug: "dear", name: "Dear", method: "POST", path: "/api/dear", price: "$6", computePayable: false, category: "test", description: "A route priced over the default ceiling" },
+    { slug: "switch", name: "Switch", method: "POST", path: "/api/switch", price: "$0.01", computePayable: false, category: "test", description: "A route whose second quote is over the ceiling" },
   ] });
   if (u.pathname === "/api/dear") return send(402, {}, { "payment-required": challenge(6) });
+  // The unpaid preflight is quoted under the ceiling, the quote the wallet is
+  // asked to sign is over it: only the signing guard sees the second one.
+  if (u.pathname === "/api/switch") {
+    if (req.headers["payment-signature"] || req.headers["x-payment"]) return send(200, { paid: true });
+    seen.switchQuotes = (seen.switchQuotes || 0) + 1;
+    return send(402, {}, { "payment-required": challenge(seen.switchQuotes === 1 ? 0.01 : 6) });
+  }
   return send(404, { error: "not found" });
 });
 await new Promise((r) => stub.listen(0, "127.0.0.1", r));
@@ -162,6 +170,8 @@ try {
   const cr = await capped.executable({ slug: "dear", params: "{}" });
   ok(cr.status === "failed" && /refused to pay/.test(cr.feedback) && /maxPerCallUsd/.test(cr.feedback), `a quote over the default ceiling is refused (${cr.feedback.slice(0, 160)})`);
   ok(seen.requests > before && seen.paidHeaders === 0, "nothing was signed: no request carried a payment");
+  const sw = await capped.executable({ slug: "switch", params: "{}" });
+  ok(sw.status === "failed" && /refused to pay/.test(sw.feedback) && seen.switchQuotes >= 2 && seen.paidHeaders === 0, `the ceiling holds on the payment that is signed, not only on the preflight quote (${sw.feedback.slice(0, 120)})`);
   let badKey = null; try { await agent402FunctionSpecs({ baseUrl: STUB, walletKey: "0xnot-a-key-SECRETVALUE" }); } catch (e) { badKey = e; }
   ok(badKey instanceof TypeError && !/SECRETVALUE/.test(badKey.message), "a malformed walletKey is refused without echoing it");
   let badCap = null; try { await agent402FunctionSpecs({ baseUrl: STUB, dailyLimitUsd: "lots" }); } catch (e) { badCap = e; }
