@@ -97,6 +97,54 @@ export const STOCK_TOKEN_RPC_BASIS = Object.freeze({
   }),
 });
 
+/** What every paid tool's chain reads rest on, the stock token tools' rule
+ *  made general (answerRpcLanes below). A paid answer computed from chain
+ *  reads sits close to PublicNode's bar on resale "as a standalone product,
+ *  such as an RPC or data API service", so with ALCHEMY_API_KEY set (our
+ *  hosted service) no paid tool's answer is read from a PublicNode host: the
+ *  chain's own public endpoint (CHAIN_OWN_RPCS, or a default already in a
+ *  kit's list such as mainnet.base.org) and the keyed lane serve it. With no
+ *  key (self-hosters, CI) a kit's list is unchanged. A shaped or decoded answer
+ *  (a named read, event-logs, a token fact) is derived data and may read the
+ *  keyed lane; a raw relay (evm-rpc, eth-call including its eth_getLogs,
+ *  chain-storage) passes the node's own reply through, which is use of the
+ *  Services themselves, so it never takes the keyed lane and, with the key
+ *  set, never a PublicNode host: it reads the chain's own endpoint alone
+ *  (src/tools/chain-kit.js rawRelayLanes). */
+export const PAID_ANSWER_RPC_BASIS = Object.freeze({
+  keyed: Object.freeze({
+    operator: "Alchemy (keyed lane, the account's plan)",
+    terms: "https://legal.alchemy.com/",
+    clause: "Terms of Service v3.0 (effective 2026-11-12): section 1.5 defines an End User as a third party that uses or accesses applications you provide or create using the Services; section 2.1 licenses use of the Services solely for your internal business purposes; section 2.2(v) bars framing, mirroring, selling, reselling, renting or leasing use of the Services to a third party; section 2.2(ix) bars using the Services to develop or sell a competing product. A shaped answer our code computes is an application's answer; a raw relay of the node's reply is not, so raw relays never read this lane.",
+    read: "2026-11-29",
+  }),
+  public: Object.freeze({
+    operator: "PublicNode (Allnodes), only on a server with no keyed lane",
+    terms: "https://www.publicnode.com/terms",
+    clause: "Automated Access: access by automated means for development and production purposes, no prior authorization required. Blockchain data returned by the Endpoints may be used in your own applications and services, including displaying it to your users, but you may not resell access to the Endpoints or such data as a standalone product, such as an RPC or data API service, without prior written consent. The page states no effective date.",
+    read: "2026-11-29",
+  }),
+  chainOwn: Object.freeze({
+    operator: "The chain's core team (BNB Chain's bsc-dataseed, Gnosis's rpc.gnosischain.com)",
+    terms: "https://docs.bnbchain.org/bnb-smart-chain/developers/json_rpc/json-rpc-endpoint/ and https://docs.gnosischain.com/tools/RPC%20Providers/",
+    clause: "Published as free public endpoints with a rate limit (BNB Chain: 10K requests per 5 minutes, eth_getLogs disabled) or no SLA (Gnosis); neither page states a resale or commercial-use restriction",
+    read: "2026-11-29",
+  }),
+});
+
+/** The chain's own public endpoint for a token chain that has no other
+ *  non-PublicNode default (PAID_ANSWER_RPC_BASIS.chainOwn). */
+export const CHAIN_OWN_RPCS = Object.freeze({
+  bsc: "https://bsc-dataseed.bnbchain.org",
+  gnosis: "https://rpc.gnosischain.com",
+});
+
+/** Is `url` a PublicNode endpoint (the host, never a substring)? An
+ *  unparsable URL counts as one, so it is never served. */
+export function isPublicNodeRpc(url) {
+  try { return /(^|\.)publicnode\.com$/i.test(new URL(String(url)).hostname); } catch { return true; }
+}
+
 /** The permitted source a URL's host rests on, or null. */
 export function permittedRpcSource(url) {
   let host;
@@ -124,6 +172,28 @@ export function alchemyRpcFor(network, env = process.env) {
   const key = String(env.ALCHEMY_API_KEY || "").trim();
   const net = ALCHEMY_NETWORKS[String(network || "")];
   return key && net ? `https://${net}.g.alchemy.com/v2/${key}` : null;
+}
+
+/** Alchemy's network name for the chains a paid tool reads beyond the
+ *  settlement chains (Ethereum, BNB Smart Chain, Gnosis). Kept apart from
+ *  ALCHEMY_NETWORKS, which lists the chains this server settles on. */
+export const ALCHEMY_ANSWER_NETWORKS = Object.freeze({
+  ...ALCHEMY_NETWORKS,
+  "eip155:1": "eth-mainnet",
+  "eip155:56": "bnb-mainnet",
+  "eip155:100": "gnosis-mainnet",
+});
+
+/** The lanes a paid tool's answer is read from (PAID_ANSWER_RPC_BASIS): with
+ *  ALCHEMY_API_KEY set, `urls` without any PublicNode host, then the keyed lane
+ *  for `network` (a CAIP-2 id) unless `keyed` is false; with no key, `urls`
+ *  as given. Each lane once, in order. */
+export function answerRpcLanes(urls, network, env = process.env, { keyed = true } = {}) {
+  const list = (Array.isArray(urls) ? urls : []).map((u) => String(u || "").trim()).filter(Boolean);
+  const key = String(env.ALCHEMY_API_KEY || "").trim();
+  const net = ALCHEMY_ANSWER_NETWORKS[String(network || "")];
+  const out = key ? [...list.filter((u) => !isPublicNodeRpc(u)), ...(keyed && net ? [`https://${net}.g.alchemy.com/v2/${key}`] : [])] : list;
+  return out.filter((u, i, a) => a.indexOf(u) === i);
 }
 
 /** The keyed Alchemy Solana URL, or null without a key. */

@@ -44,6 +44,7 @@ import { assertPublicUrl, ssrfDispatcher } from "./fetch-guard.js";
 import { FETCH_UA } from "../user-agents.js";
 import { noteHostRequest } from "../seller-load.js"; // the request log /crawler describes
 import { redactSecrets } from "./redact.js";
+import { answerRpcLanes } from "../rpc-terms.js";
 import { leaderboardCadence } from "../refresh-cadence.js";
 import { createPublicClient, custom } from "viem";
 import { mainnet } from "viem/chains";
@@ -158,9 +159,17 @@ const NETWORKS = {
   },
 };
 const NETWORK_NAMES = Object.keys(NETWORKS);
+/** The lanes a chain read walks: the chain's list, with no PublicNode host and
+ *  the keyed lane added when ALCHEMY_API_KEY is set (src/rpc-terms.js
+ *  answerRpcLanes). */
+export function x402RpcLanes(name, env = process.env) {
+  const net = Object.hasOwn(NETWORKS, name) ? NETWORKS[name] : null;
+  // A chain with no lane of its own (Monad) keeps its refusal: no keyed lane is added.
+  return net ? answerRpcLanes(net.rpcs, `eip155:${net.chainId}`, env, { keyed: net.rpcs.length > 0 }) : [];
+}
 /** Each chain's read lanes (hosts only, never a keyed URL's path). */
-export function x402ReadLaneHosts() {
-  return Object.fromEntries(Object.entries(NETWORKS).map(([k, n]) => [k, n.rpcs.map((u) => new URL(u).host)]));
+export function x402ReadLaneHosts(env = process.env) {
+  return Object.fromEntries(Object.keys(NETWORKS).map((k) => [k, x402RpcLanes(k, env).map((u) => new URL(u).host)]));
 }
 const USDC_DECIMALS = 6;
 const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -204,10 +213,11 @@ function formatUnits(raw, decimals) {
 // for the caller to read, and no other node is asked.
 async function rpc(net, method, params, { passes = 2, revertsAreAnswers = false } = {}) {
   // A chain with no lane says so for that chain, before any read.
-  if (!net.rpcs.length) throw bad(net.noLane?.reason || `${net.key} chain reads are not supported: no RPC lane serves it`, net.noLane?.status || 400);
+  const lanes = x402RpcLanes(net.key);
+  if (!lanes.length) throw bad(net.noLane?.reason || `${net.key} chain reads are not supported: no RPC lane serves it`, net.noLane?.status || 400);
   let lastErr, revert = null;
   for (let attempt = 0; attempt < passes && !revert; attempt++) {
-    for (const url of net.rpcs) {
+    for (const url of lanes) {
       try {
         const r = await fetch(url, {
           method: "POST",
