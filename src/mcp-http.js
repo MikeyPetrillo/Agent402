@@ -181,6 +181,14 @@ import { BASE_NO_GAS_SENTENCE } from "./base-no-gas.js";
 // The global parser's limit: a free tool's input through the connector
 // stays under it unless the tool declares largeInput.
 const MCP_FREE_BODY_MAX_KB = 100;
+// catalog.search reads this much of its query, and this many distinct terms.
+export const SEARCH_QUERY_MAX = 500;
+export const SEARCH_TERMS_MAX = 64;
+/** The query catalog.search reads and its distinct terms, both bounded. */
+export function searchTermsOf(query) {
+  const q = withoutAttributions(String(query ?? "").slice(0, SEARCH_QUERY_MAX));
+  return { q, terms: [...new Set(q.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean))].slice(0, SEARCH_TERMS_MAX) };
+}
 
 // serverInfo reports the agent402-mcp package version in the deployed build
 // (mcp/package.json, which the image copies) with the server's build as
@@ -728,8 +736,10 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   // below), and `matched` is how many tools scored at all, which is the number
   // the answer was silently withholding.
   function searchTools(query, limit = 10) {
-    const q = withoutAttributions(String(query || ""));
-    const terms = q.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    // Read as /api/find reads a task (src/find.js): the first SEARCH_QUERY_MAX
+    // characters, each term once, at most SEARCH_TERMS_MAX terms, so the
+    // scoring pass (terms x tools) is bounded whatever the caller sends.
+    const { q, terms } = searchTermsOf(query);
     applyFrontDoorTerms(terms, q);
     // The buyer's words the catalog names another way, as /api/find reads
     // them (src/find-synonyms.js): "readclean" reaches the article extractor.
@@ -1686,6 +1696,14 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       const name = resolveListedName(rawName);
       const overBound = toolInputBoundRefusal(rawName, args, maxToolInputElements);
       if (overBound) throw new McpError(ErrorCode.InvalidParams, overBound);
+      // A message over the global 100 KB parser's limit reaches a catalog tool
+      // only (catalog.call or a flagship by name; below, a free one only when
+      // it declares largeInput): the connector's own tools (search, find,
+      // describe, wishes, sellers) read short text, so their work stays
+      // bounded by what a 100 KB message carries, whatever the tool name.
+      if (largeBody && !callTargetOf(name, args).entry) {
+        return { content: [{ type: "text", text: `This message is larger than ${MCP_FREE_BODY_MAX_KB} KB, and ${quotedEcho(rawName)} takes an input of up to ${MCP_FREE_BODY_MAX_KB} KB. Nothing was run or charged.` }], isError: true };
+      }
       // A request the transport counted on the payment bucket meets the
       // normal bucket too, unless this call reaches a paywall replay with its
       // payment: a credential on a discovery tool, an unknown tool or a free

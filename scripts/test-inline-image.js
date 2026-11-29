@@ -227,6 +227,25 @@ await throwsWith(() => readInlineImage("!!!!" + png.toString("base64"), OPTS), 4
     const smallLint = await rpc({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "catalog.call", arguments: { slug: "csv-lint", params: { text: "a,b\n1,2" } } } });
     const sj = await smallLint.json().catch(() => null);
     ok(!sj?.result?.isError && /"valid":\s*true/.test(sj?.result?.content?.[0]?.text || ""), "control: the same tool in a small message runs");
+    // The connector's own tools read short text: a large message aimed at any
+    // of them (search, find, describe, wishes) is refused before it runs, so
+    // no tool name reaches free work sized by a 13 MB body.
+    const words = Array.from({ length: 60_000 }, (_, i) => `w${i.toString(36)}`).join(" ");
+    for (const [tname, targs] of [["catalog.search", { query: words }], ["catalog_search", { query: words }], ["catalog.find", { task: words }], ["server.describe", { junk: words }], ["demand.request", { need: words }]]) {
+      const t0 = Date.now();
+      const rr = await rpc({ jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: tname, arguments: targs } });
+      const rj = await rr.json().catch(() => null);
+      const rt = rj?.result?.content?.[0]?.text || "";
+      ok(rr.status === 200 && rj?.result?.isError === true && /larger than 100 KB/.test(rt) && /Nothing was run or charged/.test(rt) && rt.length < 400, `${tname} in a ${Math.round(words.length / 1024)} KB message is refused before it runs (${Date.now() - t0} ms: ${rt.slice(0, 100)})`);
+    }
+    const { searchTermsOf, SEARCH_QUERY_MAX, SEARCH_TERMS_MAX } = await import("../src/mcp-http.js");
+    const st = searchTermsOf(words);
+    ok(st.q.length <= SEARCH_QUERY_MAX && st.terms.length <= SEARCH_TERMS_MAX && new Set(st.terms).size === st.terms.length && searchTermsOf("convert miles to kilometers").terms.join(" ") === "convert miles to kilometers", `catalog.search reads a bounded query (${st.q.length} characters, ${st.terms.length} distinct terms) and a normal one whole`);
+    const near = words.slice(0, 95 * 1024);
+    const ts = Date.now();
+    const sr = await rpc({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "catalog.search", arguments: { query: near } } });
+    const sj2 = await sr.json().catch(() => null);
+    ok(sr.status === 200 && !String(sj2?.result?.content?.[0]?.text || "").includes("larger than 100 KB"), `a 95 KB query in a small message is still searched, read bounded (${Date.now() - ts} ms)`);
     const resize = await rpc({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "catalog.call", arguments: { slug: "image-resize", params: { image: dataUrl("image/png", big), width: 32 } } } });
     const zj = await resize.json().catch(() => null);
     ok(resize.status === 200 && !zj?.result?.isError, `image-resize (largeInput) still runs on a ${Math.round(big.length / 1024)} KB inline PNG through the connector (${JSON.stringify(zj?.result?.content?.[0]).slice(0, 120)})`);
