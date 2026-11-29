@@ -128,7 +128,7 @@ if (process.env.RENDER_EGRESS_PROXY_URL) {
       <script>setTimeout(()=>{const d=document.createElement('div');d.id='late';d.textContent='Arrived';document.body.appendChild(d);},300)</script>`, "Home");
     if (u.pathname === "/two") return html("<h1>Second</h1><p>Second page text.</p>", "Second");
     if (u.pathname === "/form") return html(`<form action="/submitted" method="get"><input id="q" name="q" type="text"><input id="pw" name="pw" type="password"><input id="otp" autocomplete="one-time-code"><button type="submit">Go</button></form>`, "Form");
-    if (u.pathname === "/submitted") { typedSeen.push(u.searchParams.get("q")); return html(`<p>Got ${String(u.searchParams.get("q") || "").length} chars</p>`, "Submitted"); }
+    if (u.pathname === "/submitted") { typedSeen.push(u.searchParams.get("q")); return html("<p>Submitted</p>", "Submitted"); }
     if (u.pathname === "/to-loopback") { res.writeHead(302, { location: `${PRIV}/via-redirect` }); return res.end(); }
     if (u.pathname === "/to-metadata") { res.writeHead(302, { location: "http://169.254.169.254/latest/meta-data/" }); return res.end(); }
     if (u.pathname === "/embeds") return html(`<h1>Embeds</h1><iframe src="${PRIV}/frame"></iframe><img src="${PRIV}/img.png"><script>window.open("${PRIV}/popup");</script>`, "Embeds");
