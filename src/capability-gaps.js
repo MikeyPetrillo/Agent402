@@ -463,9 +463,22 @@ export function capabilityGap(query, now = Date.now()) {
   return null;
 }
 
+// A listing's slug or name read as words, two ways: as written (norm, which
+// splits snake and kebab case and keeps a brand like "YouTube" one word), and
+// with an identifier (sendSms, SendSMS, bulkSMS, SMSSender) split at each case
+// boundary. A row is named for the gap when either reading covers it. Linear
+// passes over bounded text.
+const splitCase = (s) => s.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2");
+const namedAs = (gap, raw, max) => {
+  const s = String(raw ?? "").slice(0, max);
+  if (gap.covers(norm(s))) return true;
+  const split = splitCase(s);
+  return split !== s && gap.covers(norm(split));
+};
+
 /** Whether a row is named for the gap's capability: slug and name only. */
 export function gapNamedBy(gap, slug, name) {
-  return !!gap && (gap.covers(norm(String(slug ?? "").slice(0, 120))) || gap.covers(norm(String(name ?? "").slice(0, 200))));
+  return !!gap && (namedAs(gap, slug, 120) || namedAs(gap, name, 200));
 }
 
 /** The hand-off-only family a task asks for, or null: route-and-execute buys
