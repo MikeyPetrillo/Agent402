@@ -160,9 +160,9 @@ export function walletSetup(baseUrl) {
  */
 export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled(), connector = creditsConnectorOn(), storefront = humanCheckoutEnabled() } = {}) {
   const canonical = `${baseUrl}${START_PATH}`;
-  const title = "Start here - add Agent402 to Claude or Cursor";
+  const title = "Start here - add Agent402 to Claude, Codex, Cursor or OpenCode";
   // The card clause reads the same switches as the body's card offers.
-  const description = `Add Agent402 to Claude desktop, Claude Code, Cursor or Claude on your phone. See what runs with no wallet, then pay ${storefront || credits ? "by card or " : ""}with USDC on Base.`;
+  const description = `Add Agent402 to Claude (desktop or phone), Claude Code, Codex, Cursor or OpenCode. See what runs with no wallet, then pay ${storefront || credits ? "by card or " : ""}with USDC on Base.`;
   const tools = Object.values(catalog || {}).filter((d) => d && d.slug);
   const powCount = tools.filter(isComputePayable).length;
   const reportRange = storefront ? cardReportPriceRange(HUMAN_PRODUCTS) : null;
