@@ -142,7 +142,11 @@ const PINNED = [
   ["layer 2 updates", "l2-gas-comparison"],
   ["layer-2 gas costs", "l2-gas-comparison"],
   ["layer of encryption", "pdf-info"],
-  ["osi model layer", "github-repo"],
+  // No tool serves the OSI model: the top is the substring "osi" (once in
+  // github-repo's "repository", now in wallet-positions' "positions"), pinned so
+  // the direction rule moves nothing; scripts/test-find.js holds what the query
+  // must not reach (the L2 tools).
+  ["osi model layer", "wallet-positions"],
   ["compare l2 gas fees across chains", "l2-gas-comparison"],
   ["search the web for x402 adoption", "search"],
   ["answer this question with citations: what is x402?", "answer"],
