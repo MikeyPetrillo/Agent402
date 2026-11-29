@@ -181,8 +181,13 @@ ok(T.isNonCommercialRpc("https://api.mainnet-beta.solana.com") && T.isNonCommerc
   // A tool file that names a PublicNode endpoint routes its lanes through the
   // answer-lane rule, so a new kit cannot add one around it.
   const toolFiles = execFileSync("git", ["ls-files", "--", "src/tools"], { cwd: root, encoding: "utf8" }).split("\n").filter((f) => /\.js$/.test(f));
-  const naming = toolFiles.filter((f) => /https:\/\/[a-z0-9.-]*publicnode\.com|PUBLICNODE_RPCS/.test(readFileSync(new URL(f, root), "utf8")));
-  const unrouted = naming.filter((f) => !/\b(answerRpcLanes|keyedOnlyRpcLanesFor|chainReadLanes)\b/.test(readFileSync(new URL(f, root), "utf8").replace(/upstreamHosts:\s*\[[^\]]*\]/g, "")));
+  const codeOf = (f) => readFileSync(new URL(f, root), "utf8").replace(/upstreamHosts:\s*\[[^\]]*\]/g, "");
+  const naming = toolFiles.filter((f) => /https:\/\/[a-z0-9.-]*publicnode\.com|PUBLICNODE_RPCS/.test(codeOf(f)));
+  // Routed = the rule's function is imported AND called (a comment naming it is not enough).
+  const ROUTERS = ["answerRpcLanes", "keyedOnlyRpcLanesFor", "chainReadLanes"];
+  const routed = (text) => ROUTERS.some((n) => new RegExp(`import\\s*\\{[^}]*\\b${n}\\b[^}]*\\}\\s*from`).test(text) && new RegExp(`\\b${n}\\(`).test(text.replace(/^\s*(\/\/|\*).*$/gm, "")));
+  const unrouted = naming.filter((f) => !routed(codeOf(f)));
+  ok(!routed('// see answerRpcLanes(urls)\nconst x = 1;') && routed('import { answerRpcLanes } from "../rpc-terms.js";\nconst l = answerRpcLanes([], "eip155:1");'), "CONTROL: a comment naming the rule is not routing; an import and a call is");
   ok(naming.length >= 4 && unrouted.length === 0, `every tool file naming a PublicNode endpoint routes it through the answer-lane rule (${naming.length} files; unrouted: ${unrouted.join(", ") || "none"})`);
 }
 
