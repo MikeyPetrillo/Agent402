@@ -21,6 +21,7 @@
 // serves no historical eth_call, so no call walks logs itself. A field the
 // stored coverage cannot answer is null with its reason, never estimated.
 
+import { notChargedHere } from "../not-charged.js";
 import { underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 import { publicJsonRpc } from "./chain-kit.js";
 import { keyedOnlyRpcLanesFor } from "../evm-rpcs.js";
@@ -209,7 +210,7 @@ function pickDays(raw) {
 const iso = (ts) => (ts == null ? null : new Date(ts * 1000).toISOString());
 
 /** Daily bars for one symbol from the stored swap bars. Injectable for the offline suite. */
-export async function stockTokenHistory(input, { bars = readStockSwapBody, readerOn = () => stockSwapReaderState().on, nowMs = Date.now } = {}) {
+export async function stockTokenHistory(input, { bars = readStockSwapBody, readerOn = () => stockSwapReaderState().on, readerReason = () => stockSwapReaderState().reason, nowMs = Date.now } = {}) {
   const t = pickSymbol(input?.symbol);
   const { days, clamp } = pickDays(input?.days);
   const q = STOCK_TOKEN_QUOTE;
@@ -217,6 +218,12 @@ export async function stockTokenHistory(input, { bars = readStockSwapBody, reade
   const h = historyFromBody(body, t.pools, { days, nowTs: Math.floor(nowMs() / 1000) });
   if (!h.coveredDays && readerOn()) {
     throw bad(`The ${t.symbol} swap bars for the last ${days} UTC days are still being built from the chain on this server, so there is nothing to answer yet. Retry in a few minutes.`, 503);
+  }
+  // Nothing covered and no reader to build it: never a charged answer with
+  // empty bars. An uncharged 503 that says why.
+  if (!h.coveredDays) {
+    const why = String(readerReason?.() || "").replace(/[^\x20-\x7e]/g, "").slice(0, 120);
+    throw Object.assign(bad(`No ${t.symbol} swap bars are stored on this server and its swap reader does not run here${why ? ` (${why})` : ""}, so there is nothing to answer.${notChargedHere()}`, 503), { attribution: "ours", reason: "history_reader_off" });
   }
   const short = h.coveredDays < days;
   return {

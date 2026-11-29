@@ -376,8 +376,10 @@ const kitPools = [{ pool: POOLS[0].pool, fee: 500 }, { pool: POOLS[1].pool, fee:
   ok(e400?.statusCode === 400 && /days/.test(e400.message), "a fractional days is a 400 naming the field");
   let e503 = null; try { await stockTokenHistory({ symbol: "NVDA", days: 7 }, { bars: async () => null, readerOn: () => true, nowMs: () => NOW_MS }); } catch (e) { e503 = e; }
   ok(e503?.statusCode === 503 && /still being built/.test(e503.message), "nothing covered while the reader is on: 503, never a charged empty answer");
-  const off = await stockTokenHistory({ symbol: "NVDA", days: 7 }, { bars: async () => null, readerOn: () => false, nowMs: () => NOW_MS });
-  ok(off.bars.length === 0 && off.coverageStart === null && off.partial === true && /no coverage/.test(off.partialReason), "reader off and nothing stored: an empty answer that says so");
+  let off = null; try { await stockTokenHistory({ symbol: "NVDA", days: 7 }, { bars: async () => null, readerOn: () => false, readerReason: () => "STOCK_TOKEN_HISTORY_READER is off", nowMs: () => NOW_MS }); } catch (e) { off = e; }
+  ok(off?.statusCode === 503 && /swap reader does not run here \(STOCK_TOKEN_HISTORY_READER is off\)/.test(off.message) && off.reason === "history_reader_off", `reader off and nothing stored: an uncharged 503 with the reason, never a charged empty answer (${off?.statusCode} ${String(off?.message).slice(0, 120)})`);
+  const offCovered = await stockTokenHistory({ symbol: "NVDA", days: 7 }, { bars: async () => body, readerOn: () => false, nowMs: () => NOW_MS });
+  ok(offCovered.coveredDays > 0 && Array.isArray(offCovered.bars), "(control) reader off with stored coverage still answers what is stored");
   const quiet = await stockTokenHistory({ symbol: "TSLA", days: 7 }, { bars: async () => body, readerOn: () => true, nowMs: () => NOW_MS });
   ok(quiet.bars.length === 0 && quiet.pool === null && quiet.coveredDays === 2, "a token whose pools did not swap in covered days has no bars (and is not a 503)");
 

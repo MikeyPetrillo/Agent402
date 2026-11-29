@@ -91,6 +91,11 @@ export const METERED_SLUGS = new Set([
   // wallet-positions, wallet-pnl: archive reads and wide log ranges need the
   // keyed lane, which CI does not hold.
   "wallet-positions", "wallet-pnl",
+  // stock-token-history reads the bars its background reader builds from
+  // historical logs (the keyed lane or EVM_RPC_4663); CI runs no reader, and
+  // with nothing stored and no reader it answers an uncharged 503
+  // (scripts/test-stock-token-history.js covers it offline).
+  "stock-token-history",
   // CDP (Coinbase Developer Platform keys). onchain-sql-schema is served from
   // a schema kept here and needs no key, so the sweeps drive it.
   "testnet-fund", "onramp-link", "onchain-sql",
