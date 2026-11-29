@@ -53,6 +53,7 @@ export const REFUSAL_REASONS = Object.freeze([
   "listed_only",      // routes matched; every one is from a seller the router lists and never buys from
   "hand_off_only",        // the job is one the router hands off and never buys (src/capability-gaps.js handOff)
   "category_excluded",    // routes matched; every one is in a category the router lists and never buys (src/route-category.js)
+  "not_dispatchable",     // the named tool cannot run through the router (route-execute dispatchable()); call it directly
   // In-flight coverage refusals (src/inflight-cover.js): a 429 before the run
   // starts, because the wallet's balance was not shown to cover its paid
   // calls in flight plus this one. The class is the error's own
@@ -128,6 +129,10 @@ const RULES = [
   // Matched routes from sellers the router lists and never buys from
   // (src/router-listed-only.js): supply exists and is listed.
   [/\bare listed only: the router does not buy from them\b|\bThe router lists that outside seller and does not buy from it\b/i, "listed_only"],
+  // A named tool the router cannot run for the caller (route-execute
+  // dispatchable()): read before the generic rules, which the reason it
+  // quotes could otherwise match.
+  [/^Tool "[^"]{1,120}" is not dispatchable here: /, "not_dispatchable"],
   // A hand-off-only job (src/capability-gaps.js `handOff`), refused before
   // any seller is resolved, or after every match was named for one.
   [/\bThe router lists outside sellers for .{1,80} and does not buy them\b|\bthey are named for a job it hands off\b/i, "hand_off_only"],

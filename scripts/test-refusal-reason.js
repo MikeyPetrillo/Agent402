@@ -157,7 +157,7 @@ ok(eligible === "no_seller_eligible", "a gate-blocked refusal is attributable to
 
 // Every routing reason must be a declared member, or a GROUP BY silently
 // splits on a value the vocabulary does not contain.
-for (const want of ["hand_off_only", "category_excluded"]) ok(REFUSAL_REASONS.includes(want), `${want} is a declared member of REFUSAL_REASONS`);
+for (const want of ["hand_off_only", "category_excluded", "not_dispatchable"]) ok(REFUSAL_REASONS.includes(want), `${want} is a declared member of REFUSAL_REASONS`);
 for (const [, , want] of ROUTING) {
   ok(REFUSAL_REASONS.includes(want), `${want} is a declared member of REFUSAL_REASONS`);
 }
@@ -205,6 +205,7 @@ for (const [needle, want] of [
   ["The router lists outside sellers for", "hand_off_only"],
   ["named for a job it hands off", "hand_off_only"],
   ["are listed but not bought by the router", "category_excluded"],
+  ["is not dispatchable here", "not_dispatchable"],
 ]) {
   const hit = classified.find(([t]) => t.includes(needle));
   ok(!!hit, `route-execute still emits a message containing ${JSON.stringify(needle)}`);
@@ -222,8 +223,15 @@ for (const [needle, want] of [
 // A router 404 read as not_found is the same fall-through: not_found means
 // the named resource does not exist, and only the unknown-slug 404 says that.
 const strayOther = classified.filter(([t, r]) => (r === "other" || (r === "not_found" && !/^Unknown slug /.test(t)))
-  && /external|seller|routing|router|outside/i.test(t)
+  && /external|seller|routing|router|outside|dispatch/i.test(t)
   && !/^Routed tool /.test(t));
+// Each reason dispatchable() can give, through the real template at 409.
+const whyCount = [...routeSrc.matchAll(/ok: false, why: /g)].length;
+ok(whyCount >= 6 && [...routeSrc.matchAll(/return \{ ok: false, why: (`[^`]+`|"[^"]+") \}/g)].length === whyCount, `every dispatchable() reason is read (${whyCount})`);
+for (const why of [...routeSrc.matchAll(/return \{ ok: false, why: (`[^`]+`|"[^"]+") \}/g)].map((m) => fill(m[1].slice(1, -1)))) {
+  const got = refusalReason(`Tool "x" is not dispatchable here: ${why}`, 409);
+  ok(got === "not_dispatchable", `not dispatchable (${why.slice(0, 40)}) -> not_dispatchable (got ${got})`);
+}
 ok(strayOther.length === 0,
   `no routing refusal classifies as "other" or not_found${strayOther.length ? ` - ${JSON.stringify(strayOther[0][0].slice(0, 70))}` : ""}`);
 
