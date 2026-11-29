@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { renderArticle, screenshotPage } from "../src/tools/render.js";
 import { MEDIA_TOOLS } from "../src/tools/media-kit.js";
 import { BROWSER_MEASURE_TOOLS } from "../src/tools/browser-measure-kit.js";
+import { browserSessionCall } from "../src/tools/browser-session.js";
 import { startEgressProxy } from "./egress-proxy.js";
 
 const PORT = Number(process.env.PORT) || 3999;
@@ -33,6 +34,10 @@ const HANDLERS = {
 };
 for (const t of MEDIA_TOOLS) HANDLERS[t.slug] = (input) => t.handler(input || {});
 for (const t of BROWSER_MEASURE_TOOLS) HANDLERS[t.slug] = (input) => t.handler(input || {});
+// Browser sessions live here when the worker is configured. The main service
+// names the owner key (a hash of the signed payer); a hang-up of the main
+// service's call closes the session (the signal below).
+HANDLERS["browser-session"] = (input, ctx) => browserSessionCall(input || {}, { signal: ctx?.signal });
 
 // Boot guard: this worker must be SECRETLESS by construction. Enforced ONLY at
 // boot (see the isMain block), not at module import — so a test/CI process, which
@@ -111,8 +116,12 @@ app.post("/call", async (req, res) => {
   // inherited Object.prototype function instead of an actual handler.
   const handler = typeof slug === "string" && Object.hasOwn(HANDLERS, slug) ? HANDLERS[slug] : null;
   if (!handler) return res.status(404).json({ error: `unknown worker tool: ${String(slug).slice(0, 40)}` });
+  // The caller's hang-up (the main service canceled its call) aborts a
+  // handler that listens for it.
+  const ac = new AbortController();
+  res.on("close", () => { if (!res.writableEnded) ac.abort(); });
   try {
-    res.json(await handler(input || {}));
+    res.json(await handler(input || {}, { signal: ac.signal }));
   } catch (err) {
     if (Number.isInteger(err?.retryAfter)) res.set("Retry-After", String(err.retryAfter));
     res.status(err?.statusCode || 502).json({ error: err?.message || "worker error", ...(Number.isInteger(err?.retryAfter) ? { retryAfterSeconds: err.retryAfter } : {}) });

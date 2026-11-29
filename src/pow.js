@@ -231,6 +231,7 @@ export const WALLET_ONLY_SLUGS = new Set([
   "extract", "meta", "dns", "render", "screenshot", "pdf", "multi-search",
   // Browser pool (a held Chromium slot per call): browser-measure-kit.js.
   "page-speed", "html-frames",
+  "browser-session",  // browser-session-kit.js: a held Chromium page per session (egress)
   "memory-write", "memory-read", "memory-incr", "memory-cas", "memory-grant", "memory-revoke",
   "memory-grants", "memory-log", "memory-remember", "memory-recall", "memory-forget",
   "http-check", "tls-cert", "whois", "domain-availability", "robots-check", "sitemap",
