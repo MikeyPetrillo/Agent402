@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1169 variables in 117 groups.
+1170 variables in 117 groups.
 
 ## Contents
 
@@ -1679,6 +1679,7 @@ holds it.
 | `GSC_SERVICE_ACCOUNT_JSON` | Search Console service account JSON. |  | `src/search-data.js` |
 | `GSC_SITE_URL` | Search Console site URL. | `sc-domain:agent402.tools` | `src/search-data.js` |
 | `HEAP_SAMPLING` | Heap sampling. |  | `src/boot-profile.js` |
+| `HEIC_DECODE` | on decodes HEIC (HEVC-coded) photos for the image tools, image-ocr, barcode-decode and images-to-pdf; unset or any other value runs no HEVC decoder and a HEIC photo sent to them answers 415 (image-exif reads HEIC EXIF either way). |  | `src/heic-switch.js` |
 | `HL_STALE_MAX_MS` | Hl stale maximum, in milliseconds. |  | `src/tools/hyperliquid-shared.js` |
 | `HOST_FIGURES_TTL_MS` | Host figures lifetime, in milliseconds. |  | `src/server.js` |
 | `HUNTER_API_KEY` | Hunter API key (a credential, set on the host). |  | `src/tools/b2b-enrich-kit.js` |

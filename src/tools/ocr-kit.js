@@ -20,6 +20,7 @@ import { evmCredentialBudgetMs } from "../evm-validity.js";
 import { freeModeOn } from "../payer.js";
 import { notChargedOn } from "../not-charged.js";
 import { readInlineImage, isDataUrl, inlineImageSchemaText, decodableImage } from "../inline-image.js";
+import { heicDecodeEnabled, withHeic } from "../heic-switch.js";
 import { existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -233,11 +234,13 @@ export const __ocrTest = {
 // (src/inline-image.js) holds the decoded size and the declared type to the
 // bytes before any decode, and fetches nothing; the format and the header's
 // size are then read by imageFormatOf and checkImageHeader below, before the
-// engine sees a byte. A HEIC photo is decoded to PNG first (src/tools/image-heif.js,
+// engine sees a byte. On a server that sets HEIC_DECODE=on (src/heic-switch.js),
+// a HEIC photo is decoded to PNG first (src/tools/image-heif.js,
 // its declared size held to the engine's caps before the decode), and the PNG
 // then takes the same path.
 export const OCR_INLINE_MAX_BYTES = 9_000_000; // the 12,000,000 base64 characters this field always took
-const OCR_INLINE_FORMATS = ["png", "jpeg", "gif", "bmp", "tiff", "webp", "pnm", "heic"];
+// then takes the same path; with it off a HEIC photo answers 415.
+const OCR_INLINE_FORMATS = withHeic(["png", "jpeg", "gif", "bmp", "tiff", "webp", "pnm"]);
 function decodeImageInput(input, field = "image") {
   return heicForEngine(readInlineImage(input, { field, tool: "image-ocr", formats: OCR_INLINE_FORMATS, maxBytes: OCR_INLINE_MAX_BYTES, toolReadsHeader: true }).buffer, field);
 }
@@ -271,7 +274,7 @@ export function imageFormatOf(buf) {
   return null;
 }
 
-export const OCR_FORMATS_TEXT = "PNG, JPEG, GIF, BMP, TIFF, WebP, PNM or HEIC";
+export const OCR_FORMATS_TEXT = heicDecodeEnabled() ? "PNG, JPEG, GIF, BMP, TIFF, WebP, PNM or HEIC" : "PNG, JPEG, GIF, BMP, TIFF, WebP or PNM";
 
 // The engine decodes the whole image into memory before it reads a line, and a
 // small file can declare a huge canvas (a 150 KB PNG declaring 30000x30000

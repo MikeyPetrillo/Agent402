@@ -535,6 +535,7 @@
     "JUDGE_MAX_STATE_CHARS": "Judge maximum state chars.",
     "JUPITER_API_BASE": "Jupiter API base.",
     "JUPITER_API_KEY": "Jupiter API key (a credential, set on the host).",
+    "HEIC_DECODE": "on decodes HEIC (HEVC-coded) photos for the image tools, image-ocr, barcode-decode and images-to-pdf; unset or any other value runs no HEVC decoder and a HEIC photo sent to them answers 415 (image-exif reads HEIC EXIF either way).",
     "KALSHI_TOOLS": "on lists the prediction-market tools that read the Kalshi API; unset or any other value leaves them unlisted and their routes answer a free 503.",
     "LARGE_BODY_INFLIGHT_MAX_MB": "Large body inflight maximum MB.",
     "LATE_SETTLE_FILE": "Late settle file path.",

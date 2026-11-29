@@ -113,7 +113,13 @@ Loaded when a media, document or worker-pool tool file is read.
   state for a PNG) and leaves a larger file
   to the worker, which runs the whole check before it decodes. `scripts/test-image.js` ends
   with a seeded fuzz of every format (300 mutated files each, about a second).
-- **HEIC:** `src/tools/image-heif.js` reads a HEIF file's boxes on the main thread (bounded box,
+- **HEIC:** off unless `HEIC_DECODE=on` (`src/heic-switch.js`, read only through
+  `heicDecodeEnabled()`; `withHeic()` adds "heic" to a kit's inline formats). Off, a HEIC photo
+  sent to a tool that decodes pixels answers 415 from `decodableImage` / `decodeHeic` before the
+  decoder module or a thread is loaded, asking the caller to convert it to JPEG or PNG on their
+  own device (this server never converts it), and no description, schema or changelog line
+  offers HEIC (the changelog entry has `shownWhen`). image-exif reads HEIC EXIF either way. On:
+  `src/tools/image-heif.js` reads a HEIF file's boxes on the main thread (bounded box,
   item and extent counts, every length against the file) and refuses before any decode: a primary
   image that is not HEVC (`hvc1`) or a grid of HEVC tiles (415), a declared size past the tool's
   caps for the primary, the grid's output and every other image item (413), a grid whose tiles
@@ -123,12 +129,15 @@ Loaded when a media, document or worker-pool tool file is read.
   runs in a fresh worker thread per image with a fresh decoder instance (nothing one image left in
   the decoder's memory reaches the next), its linear memory held to 48 MB plus 8 bytes a declared
   pixel (512 MB at most; a grow past it fails the decode, 422), a 15 s deadline that terminates
-  the thread (422), at most two at once and the per-caller admission of the
+  the thread (422), a total per decode of that ceiling plus 9 bytes a declared pixel (the
+  encoder's rows and output, `heicDecodeMemoryBytes`) refused 413 past 960 MB and running decodes
+  held together to the same 960 MB, the decoded plane encoded in place and the output transferred,
+  not copied; at most two at once and the per-caller admission of the
   other pools (8 waiting, 12 at the hard bound, 503 with Retry-After past it). It answers PNG
   (JPEG for images-to-pdf), which the tool reads under its own caps; `decodableImage`
   (`src/inline-image.js`) is the one call a tool makes. image-exif reads the EXIF item from the
   boxes (`heifExifBuffer`) and decodes nothing. The decoder is not ffmpeg (whose whitelist stays
-  audio-only). Suite: `scripts/test-image-heic.js`.
+  audio-only). Suites: `scripts/test-image-heic.js` (switch on), `scripts/test-heic-switch.js` (off).
 - **TIFF:** the tools use the first image, so `tiffLayout` reads that one directory the way the
   decoder does and bounds it (pixels, sample bytes, tile, tag value counts against the file's
   length), and the decoder is given `tiffDecoderView`: a copy of the file in which that

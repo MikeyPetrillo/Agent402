@@ -227,7 +227,7 @@ t node scripts/test-leaderboard-page.js
 # MPP index self-serve registration + snapshot honesty tests (offline)
 t node scripts/test-mpp-index.js
 
-# @step 3: Offline suites (42 scripts, one process each)
+# @step 3: Offline suites (43 scripts, one process each)
 # Ledger-backed rail transfers (empty ledger must fall back, never render zero)
 t node scripts/test-ledger-recent.js
 # The shared HTML escapers escape the single quote; leaderboard notes are escaped per note
@@ -286,6 +286,8 @@ t node scripts/test-ocr-crash.js
 t node scripts/test-ocr-workers.js
 # HEIC photos decode in their own thread under the tool caps; pixel bombs, damaged files, deadline and memory ceiling
 t node scripts/test-image-heic.js
+# HEIC_DECODE off (the default): HEIC photos answer 415 with no decoder loaded, no listing offers HEIC, image-exif still answers
+t node scripts/test-heic-switch.js
 # A worker module imported outside a worker thread leaves its importer running with its console intact; check-bazaar.mjs walks every tool module to its verdict (offline)
 t node scripts/test-worker-module-import.js
 # Secretless worker isolation (F02/F04/F06 — worker auth/dispatch, client round-trip, secret-guard refuses to boot with a payment secret — offline)

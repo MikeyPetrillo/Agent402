@@ -63,14 +63,23 @@ async function run() {
   if (!img || img.code) return fail(capped ? "HEIC image needs more memory to decode than this tool allows" : "HEIC image could not be decoded (damaged or truncated)");
   const plane = (img.channels || []).find((c) => c.id === libheif.heif_channel.heif_channel_interleaved);
   if (!plane || plane.width !== width || plane.height !== height || !(plane.stride >= width * 4)) return fail("HEIC image could not be decoded (its planes do not match its size)");
-  const png = new PNG({ width, height });
-  if (plane.stride === width * 4) png.data.set(plane.data.subarray(0, width * height * 4));
-  else for (let y = 0; y < height; y++) png.data.set(plane.data.subarray(y * plane.stride, y * plane.stride + width * 4), y * width * 4);
+  // The decoded plane is a view of the decoder's memory: a tightly packed one
+  // is encoded from there, with no copy (nothing calls the decoder again, so
+  // that memory does not move); a padded one is packed into a buffer first.
+  const png = { width, height, data: null };
+  if (plane.stride === width * 4) png.data = Buffer.from(plane.data.buffer, plane.data.byteOffset, width * height * 4);
+  else {
+    png.data = Buffer.allocUnsafe(width * height * 4);
+    for (let y = 0; y < height; y++) png.data.set(plane.data.subarray(y * plane.stride, y * plane.stride + width * 4), y * width * 4);
+  }
   const t1 = performance.now();
   const out = output === "jpeg"
     ? jpeg.encode({ data: png.data, width, height }, 90).data
     : PNG.sync.write(png, { deflateLevel: 1, filterType: 1 });
-  parentPort.postMessage({ result: { image: out, contentType: output === "jpeg" ? "image/jpeg" : "image/png", width, height, decodeMs: Math.round(t1 - t0), encodeMs: Math.round(performance.now() - t1) } });
+  // The encoded image is moved to the main thread, not copied, when it owns
+  // its whole buffer.
+  const whole = out.byteOffset === 0 && out.byteLength === out.buffer.byteLength && !(out.buffer instanceof SharedArrayBuffer);
+  parentPort.postMessage({ result: { image: out, contentType: output === "jpeg" ? "image/jpeg" : "image/png", width, height, decodeMs: Math.round(t1 - t0), encodeMs: Math.round(performance.now() - t1) } }, whole ? [out.buffer] : []);
 }
 
 run().catch((e) => fail(e?.message === "memory cap" ? "HEIC image needs more memory to decode than this tool allows" : "HEIC image could not be decoded (damaged or truncated)"));

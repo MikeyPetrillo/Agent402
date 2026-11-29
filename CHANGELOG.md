@@ -32,9 +32,6 @@ Tools:
   base64, as well as by URL, and images-to-pdf takes a list of inline
   images; an inline image's size, format and pixel header are checked before
   it is decoded, and nothing is fetched for it.
-- Image tools, image-ocr, barcode-decode and images-to-pdf read HEIC photos
-  sent inline or by URL; image-exif reads a HEIC photo's EXIF without
-  decoding it.
 - us-macro-series reads its Federal Reserve Board H.10 exchange-rate and
   H.15 interest-rate series from each release's own XML file, read as a
   stream, as it reads H.6.
@@ -60,6 +57,14 @@ Operations:
 - The scheduled marketplace presence check also buys, once per absence and
   under a run cap of its own, a listed route priced above the keep-alive
   ceiling and a hosted connector listing that dropped out.
+
+### 2026-11-29 (HEIC photos)
+Tools:
+- On a server that sets `HEIC_DECODE=on` (off by default), the image tools,
+  image-ocr, barcode-decode and images-to-pdf read HEIC photos sent inline or
+  by URL; with it off a HEIC photo answers 415, uncharged, and asks for JPEG
+  or PNG. image-exif reads a HEIC photo's EXIF without decoding it either
+  way.
 
 ### 2026-11-29 (Pay in CASHCAT on Robinhood Chain)
 Payments:
