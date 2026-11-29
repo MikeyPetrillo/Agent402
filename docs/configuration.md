@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1170 variables in 117 groups.
+1173 variables in 117 groups.
 
 ## Contents
 
@@ -1573,6 +1573,8 @@ holds it.
 | `WALLET_CHUNK` | Wallet chunk. | `200` | `src/leaderboard.js` |
 | `WALLET_DAILY_LEDGER_FILE` | Wallet daily ledger file path. | `/data/wallet-daily-spend.json` | `src/external-spend-guard.js` |
 | `WALLET_ENS` | Wallet ENS. | `agent402.base.eth` | `src/server.js` |
+| `WALLET_PNL_KEYED_DAILY_MAX` | The wallet-pnl tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one tenth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call answers 503 with Retry-After at the next UTC day and charges nothing. |  | `src/upstream-hard-caps.js` |
+| `WALLET_POSITIONS_KEYED_DAILY_MAX` | The wallet-positions tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one tenth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call answers 503 with Retry-After at the next UTC day and charges nothing. |  | `src/upstream-hard-caps.js` |
 
 ## WISH
 
@@ -1633,7 +1635,7 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `ACCEPT_OUTPUT_SCHEMA` | Accept output schema. |  | `src/accept-output-schema.js` |
-| `ALCHEMY_API_KEY` | Key for the on-chain data host behind chain reads (a credential, set on the host). |  | `src/leaderboard.js`, `src/payer-operators.js`, `src/revenue-live.js` and 10 more |
+| `ALCHEMY_API_KEY` | Key for the on-chain data host behind chain reads (a credential, set on the host). |  | `src/leaderboard.js`, `src/payer-operators.js`, `src/revenue-live.js` and 11 more |
 | `APOLLO_API_KEY` | Apollo API key (a credential, set on the host). |  | `src/tools/b2b-enrich-kit.js` |
 | `AUDIO_DECODE_SLOTS` | Audio decode slots. |  | `src/tools/media-kit.js` |
 | `BING_SITE_URL` | Bing site URL. | `https://agent402.tools/` | `src/search-data.js` |
@@ -1779,7 +1781,7 @@ holds it.
 
 | Pattern | Purpose | Read in |
 | --- | --- | --- |
-| `EVM_RPC_<X>` | EVM RPC endpoint. | `src/evm-rpcs.js`, `src/tools/token-traders-kit.js` |
+| `EVM_RPC_<X>` | EVM RPC endpoint. | `src/evm-rpcs.js`, `src/tools/token-traders-kit.js`, `src/tools/wallet-evm-reads.js` |
 | `REFUND_RPC_<X>` | Refund RPC endpoint. | `src/evm-rpcs.js` |
 | `REVENUE_LEDGER_FROM_<X>` | Revenue ledger from. | `src/revenue-ledger.js` |
 | `SOR_WALLET_DAILY_MAX_USD_<X>` | Router wallet daily maximum, in USD. | `src/external-spend-guard.js` |

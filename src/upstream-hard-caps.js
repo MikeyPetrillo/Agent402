@@ -82,11 +82,19 @@ export const HARD_CAPS = [
 // so a busy day of them stops at this share and never spends the ceiling the
 // other tools' keyed reads need; past it the call answers a 503 that charges
 // nothing and names the next UTC day.
+//
+// `wallet-positions`, `wallet-pnl`: those paid tools' keyed reads
+// (src/tools/wallet-evm-reads.js countingRpc), one unit per read. Each call
+// makes up to a few dozen reads, so a busy day of them stops at its share and
+// never spends the ceiling the other tools' keyed reads need; past it the call
+// answers a 503 that charges nothing and names the next UTC day.
 export const HARD_CAP_SHARES = [
   { name: "cover-reads", of: "alchemy", env: "INFLIGHT_COVER_READS_DAILY_MAX", fraction: 0.2 },
   { name: "history-background", of: "alchemy", env: "SOLANA_HISTORY_BACKGROUND_KEYED_DAILY_MAX", fraction: 0.05 },
   { name: "stock-swap-reader", of: "alchemy", env: "STOCK_SWAP_READER_KEYED_DAILY_MAX", fraction: 0.03 },
   { name: "token-top-traders", of: "alchemy", env: "TOKEN_TOP_TRADERS_KEYED_DAILY_MAX", fraction: 0.15 },
+  { name: "wallet-positions", of: "alchemy", env: "WALLET_POSITIONS_KEYED_DAILY_MAX", fraction: 0.1 },
+  { name: "wallet-pnl", of: "alchemy", env: "WALLET_PNL_KEYED_DAILY_MAX", fraction: 0.1 },
 ];
 
 const SYNC_MS = () => Math.max(1_000, Number(process.env.HARDCAP_SYNC_MS) || 5_000);

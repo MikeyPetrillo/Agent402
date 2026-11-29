@@ -157,6 +157,8 @@ const NETWORK = new Set([
   // (503 without them — the CI test env has none; scripts/test-cdp-live.js
   // covers the real calls where the secrets exist).
   "/api/wallet-balances", "/api/testnet-fund", "/api/onramp-link",
+  // wallet-portfolio-kit: chain reads through the keyed lane (none in CI).
+  "/api/wallet-positions", "/api/wallet-pnl",
   "/api/onchain-sql", "/api/onchain-sql-schema", 
   "/api/x402-quote", "/api/usdc-balance", "/api/tx-status", "/api/gas-estimate", "/api/x402-verify", "/api/ens-resolve",
   // Macro-kit: all routes hit live upstreams (Treasury Fiscal Data, ECB,
