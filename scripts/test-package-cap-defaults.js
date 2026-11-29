@@ -28,6 +28,7 @@ const PACKAGES = [
   ["agent402-stream-tools", "adapters/ai-sdk/index.js"],
   ["agent402-runner-tools", "adapters/openai-agents/index.js"],
   ["agent402-dev-kit-tools", "adapters/google-adk/index.js"],
+  ["agent402-worker-functions", "adapters/virtuals-game/index.js"],
 ];
 const defaults = PACKAGES.map(([name, file]) => {
   const src = readFileSync(`${ROOT}${file}`, "utf8");
