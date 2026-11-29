@@ -138,7 +138,7 @@ export function makeBrowserSessionHandler(deps = {}) {
   };
 }
 
-const EXAMPLE_INPUT = { action: "goto", url: "https://example.com/", close: true };
+const EXAMPLE_INPUT = { action: "goto", url: "https://agent402.tools/", close: true };
 
 export const BROWSER_SESSION_TOOLS = [
   {
@@ -169,7 +169,7 @@ export const BROWSER_SESSION_TOOLS = [
         example: {
           session: { id: "bs_5mYb0p1Qm6X1R9tq3kq8m3vX0a8b3Kq2", opened: true, stepsUsed: 1, stepsLeft: L.maxSteps - 1, expiresAt: "2026-11-29T12:10:00.000Z", idleTimeoutSeconds: L.idleMs / 1000, closed: true, closedReason: "closed" },
           step: { action: "goto", ok: true, status: 200 },
-          page: { url: "https://example.com/", title: "Example Domain", status: 200, textPreview: "Example Domain This domain is for use in documentation examples without needing permission. Avoid use in operations. Learn more", textChars: 127 },
+          page: { url: "https://agent402.tools/", title: "Page title", status: 200, textPreview: "…", textChars: 4000 },
           untrustedContent: true,
         },
       },
