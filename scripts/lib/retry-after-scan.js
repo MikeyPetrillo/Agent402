@@ -8,7 +8,7 @@
 // throws, or the end of its block (at most LOOK_AHEAD lines: a chained
 // `.set(...)`, or the fields set on an error before it is thrown).
 // That path must name the header (`Retry-After`), set it through the shared
-// helper (`limitedWithRetryAfter(`), or, for a thrown error or a returned
+// helper (`limitedWithRetryAfter(`, or a file's own one-line wrapper of it), or, for a thrown error or a returned
 // refusal, carry a `retryAfter` field, which every error answer turns into the
 // header (server.js sendToolError, the kit dispatcher, the admission catch;
 // src/credits-account.js and src/mcp-oauth.js read their own refusal's field).
@@ -26,6 +26,12 @@ export const SITE = /\bbad\(.*,\s*429\s*\)|\.status\(\s*429\s*\)|writeHead\(\s*4
 // helper, or a `retryAfter` field on the refusal.
 export const EVIDENCE = /(?:set|setHeader|header|append)\(\s*["'`]Retry-After["'`]|["'`]Retry-After["'`]\s*:|limitedWithRetryAfter\(|spendRefusalFields\(|\bretryAfter\b\s*(?:[:=](?!=)|,|\s*\})/;
 const BLOCK_END = /^\s*[})\]]+[;,)]*\s*$/;
+// A file's own wrappers of the helper (`const fooLimited = (req, res) =>
+// limitedWithRetryAfter(...)`): a call to one is the helper, however far below
+// its definition the answering line sits.
+const WRAPPER_DEF = /\b(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\([^)]*\)\s*=>\s*limitedWithRetryAfter\(|\bfunction\s+([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{\s*return\s+limitedWithRetryAfter\(/g;
+const wrappersIn = (src) => [...src.matchAll(WRAPPER_DEF)].map((m) => m[1] || m[2]);
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 export const ALLOW = [
   // None today: every 429 in src/ is one this server decides. A relayed
@@ -54,7 +60,10 @@ const isComment = (line) => /^\s*(\/\/|\*|\/\*)/.test(line);
 export function scan429(srcDir, root = srcDir) {
   const out = [];
   for (const file of files(srcDir)) {
-    const lines = readFileSync(file, "utf8").split("\n");
+    const srcText = readFileSync(file, "utf8");
+    const lines = srcText.split("\n");
+    const names = wrappersIn(srcText);
+    const wrapperCall = names.length ? new RegExp(`(?<![\\w$.])(?:${names.map(escapeRe).join("|")})\\(`) : null;
     for (let i = 0; i < lines.length; i++) {
       const text = lines[i];
       if (isComment(text) || !SITE.test(text.replace(/\/\/.*$/, ""))) continue;
@@ -71,7 +80,7 @@ export function scan429(srcDir, root = srcDir) {
           if (/\b(return|throw)\b/.test(lines[j])) break;
         }
       }
-      const evidence = path.some((l) => !isComment(l) && EVIDENCE.test(l));
+      const evidence = path.some((l) => !isComment(l) && (EVIDENCE.test(l) || (wrapperCall && wrapperCall.test(l))));
       const allowed = ALLOW.find((a) => rel.endsWith(a.file) && text.includes(a.text)) || null;
       const notAnswer = NOT_ANSWERS.find((a) => rel.endsWith(a.file) && text.includes(a.text)) || null;
       out.push({ file: rel, line: i + 1, text: text.trim().slice(0, 160), ok: evidence, allowed, notAnswer });

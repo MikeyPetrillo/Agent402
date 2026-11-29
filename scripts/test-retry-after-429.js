@@ -65,7 +65,24 @@ for (const a of [...ALLOW, ...NOT_ANSWERS]) {
     "}",
     "",
   ].join("\n"));
-  const got = Object.fromEntries(scan429(join(dir, "src"), dir).map((s) => [s.line, s.ok]));
+  // A file's own wrapper of the helper counts wherever the answer sits; a
+  // like-named function that is not one does not.
+  writeFileSync(join(dir, "src", "w.js"), [
+    "const stopLimited = (req, res) => limitedWithRetryAfter(res, lim.check(ip));",
+    "const plainLimited = (req) => lim.check(ip).limited;",
+    ...Array.from({ length: 12 }, (_, i) => `// filler ${i}`),
+    "app.post('/w', (req, res) => {",
+    "  if (stopLimited(req, res)) return res.status(429).json({});",
+    "});",
+    "app.post('/x', (req, res) => {",
+    "  if (plainLimited(req)) return res.status(429).json({});",
+    "});",
+    "",
+  ].join("\n"));
+  const w = Object.fromEntries(scan429(join(dir, "src"), dir).filter((s) => s.file.endsWith("w.js")).map((s) => [s.line, s.ok]));
+  ok(w[16] === true, "a 429 answered through the file's own wrapper of the helper passes, far below its definition");
+  ok(w[19] === false, "CONTROL: a limiter check that is not the helper fails");
+  const got = Object.fromEntries(scan429(join(dir, "src"), dir).filter((s) => s.file.endsWith("a.js")).map((s) => [s.line, s.ok]));
   ok(got[2] === false, "a 429 whose only Retry-After is in its message fails the scan");
   ok(got[5] === true && got[9] === true, "the helper and a header set before the answer pass");
   ok(got[13] === false, "a thrown 429 with only a body field (retryAfterSeconds) fails the scan");
