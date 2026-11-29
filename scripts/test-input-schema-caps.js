@@ -40,14 +40,14 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { faile
 // why: the schema declares no maxLength for them.
 const SHARED = "the limit is on the request's whole input, shared with the messages beside it";
 const FILE_NAME = "the limit counts the extension, which the tool adds to a name sent without one";
-const IMAGE_BYTES = "the value is base64 image bytes: ten letters is where a decoded value is long enough to be read as an image, not a length limit";
 const NOT_ONE_FIELD = new Map([
   // (The premium and metered tiers take more than the measurement's long
   // value in one field, so they read upstream with it and are not listed.)
   ...["nano", "auto", "", "pro"].flatMap((t) => { const tier = t ? `v1-chat-${t}` : "v1-chat"; return [[`${tier}-messages.system`, SHARED], [`${tier}-responses.instructions`, SHARED]]; }),
   ["docx-create.markdown", "the limit is on the text of every field together (its own cap is past it)"],
   ["xlsx-create.filename", FILE_NAME], ["docx-create.filename", FILE_NAME], ["pptx-create.filename", FILE_NAME],
-  ["image-ocr.image", IMAGE_BYTES], ["image-dominant-color.image", IMAGE_BYTES], ["image-crop.image", IMAGE_BYTES],
+  // (The inline image fields are not listed: their value is refused by its
+  // form, an image's own header, at every length, so no length is measured.)
 ]);
 // Fields whose handler answers the long value with a 5xx and no read: each
 // with why no cap of the field's is hidden behind that answer.
