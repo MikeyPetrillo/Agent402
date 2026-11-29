@@ -340,5 +340,7 @@ ${footer(r)}`);
   }
   function stopTimer() { if (timer) clearInterval(timer); timer = null; }
 
-  return { stopAsync, enqueue, markRepeat, stop, sendFailed, tick, prune, retain, stats, start, stopTimer, enabled, ready: () => ready, flush: async () => { while (pending.size) await Promise.allSettled([...pending]); await doc.flush(); }, refresh, _claimStep: (id, step) => claim({ id }, step), _store: () => store };
+  /** A stop link's signature verifies (no state is read or written). */
+  const linkOk = (id, k) => typeof id === "string" && ID_RE.test(id) && verify(id, k);
+  return { stopAsync, linkOk, enqueue, markRepeat, stop, sendFailed, tick, prune, retain, stats, start, stopTimer, enabled, ready: () => ready, flush: async () => { while (pending.size) await Promise.allSettled([...pending]); await doc.flush(); }, refresh, _claimStep: (id, step) => claim({ id }, step), _store: () => store };
 }

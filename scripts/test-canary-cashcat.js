@@ -149,7 +149,7 @@ const PERMIT2_TYPES = {
   TokenPermissions: [{ name: "token", type: "address" }, { name: "amount", type: "uint256" }],
   Witness: [{ name: "to", type: "address" }, { name: "validAfter", type: "uint256" }],
 };
-function stubService(chain, { offerCashcat = true, amount = AMOUNT, payTo = TREASURY, manifestPayTo = TREASURY, paid = "settle", reason = null, transferTo = TREASURY, pricing = null, word = null, routes = {} } = {}) {
+function stubService(chain, { offerCashcat = true, amount = AMOUNT, payTo = TREASURY, manifestPayTo = TREASURY, paid = "settle", reason = null, transferTo = TREASURY, pricing = null, word = null, routes = {}, redirectTo = null } = {}) {
   const st = { paid: [], verified: [], bare: 0, bareByPath: {}, paidPath: [], paidBody: [] };
   const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64");
   const server = createServer((req, res) => {
@@ -201,6 +201,7 @@ function stubService(chain, { offerCashcat = true, amount = AMOUNT, payTo = TREA
         res.end("{}");
         return;
       }
+      if (paid === "redirect") { res.writeHead(307, { location: redirectTo }); res.end(); return; }
       if (paid === "503") { res.writeHead(503, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "upstream" })); return; }
       const tx = chain.st.settle(getAddress(a.from), transferTo, BigInt(a.permitted.amount));
       res.writeHead(200, { "content-type": "application/json", "payment-response": b64({ success: true, transaction: tx, network: RH, payer: a.from }) });
@@ -262,6 +263,18 @@ const closeChain = (ch) => ch.server.close();
   ok(/noteRail\("robinhood-cashcat", false, out\.detail\)/.test(leg), "a warn grade is recorded to /status, no page");
   ok(/out\.kind === "skip"\) console\.log/.test(leg) && !/kind === "skip"\)[^\n]*noteRail/.test(leg), "a skip records nothing");
   ok(/cashcatFundingLow\(cashcatFunding, \{ chainLowWater \}\)/.test(src), "the funding the leg read joins the low-water sweep");
+}
+
+// ---- a paid call answered with a redirect: a failed leg, never followed ------------
+{
+  const elsewhere = { hits: 0, signed: 0 };
+  const other = createServer((req, res) => { elsewhere.hits++; if (req.headers["payment-signature"]) elsewhere.signed++; res.writeHead(200, { "content-type": "application/json" }); res.end('{"hex":"' + "ab".repeat(32) + '"}'); });
+  const otherPort = await listen(other);
+  const { out, ch, svc } = await run({ serviceOpts: { paid: "redirect", redirectTo: `http://127.0.0.1:${otherPort}/api/hash` } });
+  ok(out.kind === "page" && /redirect/.test(out.detail) && /not followed/.test(out.detail), `a paid call's 307 is a failed leg that pages (${out.kind}: ${out.detail})`);
+  ok(svc.st.paid.length === 1 && elsewhere.hits === 0 && elsewhere.signed === 0, `...and the signed header never reaches the redirect's host (${elsewhere.hits} requests there)`);
+  other.close();
+  closeChain(ch);
 }
 
 // ---- skip: no CASHCAT accept ------------------------------------------------------

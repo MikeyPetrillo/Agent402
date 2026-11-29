@@ -9,6 +9,7 @@ import { assertRobotsAllow } from "./robots-gate.js";
 import { bad, parsePages } from "./pdf-ops.js";
 import { runPdfOp } from "./pdf-offthread.js";
 import { readInlineImage, isDataUrl, inlineImageSchemaText, decodableImage } from "../inline-image.js";
+import { heicDecodeEnabled, withHeic } from "../heic-switch.js";
 import { MAX_SRC_PIXELS } from "./image-ops.js";
 
 export { parsePages };
@@ -18,8 +19,10 @@ const MAX_INPUTS = 20;
 // An inline page image: the shared reader (src/inline-image.js), at the caps
 // the image tools use; the body limit (13 MB) bounds all of them together.
 // A HEIC photo is decoded to JPEG for the page (src/tools/image-heif.js), its
-// declared size held to the same pixel cap first.
-const PDF_INLINE = { formats: ["png", "jpeg", "heic"], maxBytes: 9_000_000, maxPixels: MAX_SRC_PIXELS };
+// declared size held to the same pixel cap first, on a server that sets
+// HEIC_DECODE=on (src/heic-switch.js); with it off a HEIC photo answers 415.
+const PDF_INLINE = { formats: withHeic(["png", "jpeg"]), maxBytes: 9_000_000, maxPixels: MAX_SRC_PIXELS };
+const HEIC_ON = heicDecodeEnabled();
 const pageImage = (buf, field) => decodableImage(buf, { formats: PDF_INLINE.formats, field, tool: "images-to-pdf", maxPixels: MAX_SRC_PIXELS, output: "jpeg" });
 
 function need(input, field) {
@@ -121,14 +124,14 @@ export const PDF_TOOLS = [
   {
     route: "POST /api/images-to-pdf", name: "Images to PDF", slug: "images-to-pdf", category: "web", price: "$0.004",
     description:
-      "Combine PNG/JPEG images (a HEIC photo is read too) into a single PDF, one image per page. Body: {\"urls\":[\"https://…/1.png\",\"https://…/2.jpg\"]}, or {\"images\":[...]} with inline images (data: URLs or base64), read as sent and never fetched. Returns the PDF as base64.",
+      `Combine PNG/JPEG images${HEIC_ON ? " (a HEIC photo is read too)" : ""} into a single PDF, one image per page. Body: {"urls":["https://…/1.png","https://…/2.jpg"]}, or {"images":[...]} with inline images (data: URLs or base64), read as sent and never fetched. Returns the PDF as base64.`,
     tags: ["pdf", "images", "convert", "convert-pdf", "documents"],
     discovery: {
       bodyType: "json",
       input: { urls: ["https://agent402.tools/fixtures/sample-image.png", "https://agent402.tools/fixtures/sample-image.png"] },
       inputSchema: {
         properties: {
-          urls: { type: "array", description: "1–20 public PNG/JPEG/HEIC image URLs (a data: URL in the list is read inline and never fetched)" },
+          urls: { type: "array", description: `1–20 public ${HEIC_ON ? "PNG/JPEG/HEIC" : "PNG/JPEG"} image URLs (a data: URL in the list is read inline and never fetched)` },
           images: { type: "array", items: { type: "string" }, description: `Instead of (or after) urls: inline images, one per page. ${inlineImageSchemaText(PDF_INLINE)} Up to 20 images in all; a direct HTTP call takes a 13 MB body.` },
         },
       },

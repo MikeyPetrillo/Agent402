@@ -199,7 +199,10 @@ export async function runCashcatLeg({ target, account, synthFetch = fetch, rpcUr
 
   // 0. The routes, cheapest first, at or above the server's CASHCAT floor.
   let picked = null;
-  try { picked = cashcatRoutesFrom(await (await synthFetch(`${target}/api/pricing`, { signal: AbortSignal.timeout(20_000) })).json()); } catch { picked = null; }
+  // Every read and the paid call answer from the target itself: a redirect is
+  // never followed (a paid call's 3xx is a failed leg), so no heartbeat mark
+  // or signed payment header travels to another host.
+  try { picked = cashcatRoutesFrom(await (await synthFetch(`${target}/api/pricing`, { redirect: "manual", signal: AbortSignal.timeout(20_000) })).json()); } catch { picked = null; }
   const routes = picked ? picked.routes : [{ method: "POST", path: CASHCAT_LEG_PATH }];
   if (!routes.length) return skip(`CASHCAT not offered on any flat route within the per-run cap (the server's CASHCAT floor is $${picked.floor})`);
 
@@ -209,7 +212,7 @@ export async function runCashcatLeg({ target, account, synthFetch = fetch, rpcUr
     const u = `${target}${route.path}`;
     const bareInit = route.path === CASHCAT_LEG_PATH ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "cashcat-canary" }) }
       : route.method === "POST" ? { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" } : { method: "GET" };
-    const res = await synthFetch(u, { ...bareInit, signal: AbortSignal.timeout(30_000) });
+    const res = await synthFetch(u, { ...bareInit, redirect: "manual", signal: AbortSignal.timeout(30_000) });
     if (res.status !== 402) return { route, why: `the route answered HTTP ${res.status}, not a 402` };
     let pr;
     try { pr = httpClient.getPaymentRequiredResponse((n) => res.headers.get(n), await res.json().catch(() => undefined)); } catch { return { route, why: "the 402 could not be read" }; }
@@ -221,7 +224,7 @@ export async function runCashcatLeg({ target, account, synthFetch = fetch, rpcUr
     // The server says CASHCAT is quoted, and this route does not carry it:
     // the next route, once.
     let word = null;
-    try { word = (await (await synthFetch(`${target}/api/gateway-status`, { signal: AbortSignal.timeout(20_000) })).json())?.cashcatQuote?.status ?? null; } catch { word = null; }
+    try { word = (await (await synthFetch(`${target}/api/gateway-status`, { redirect: "manual", signal: AbortSignal.timeout(20_000) })).json())?.cashcatQuote?.status ?? null; } catch { word = null; }
     if (word === "ok") {
       log(`      cashcat: ${routes[0].path} carries no CASHCAT accept while cashcatQuote reads ok; trying ${routes[1].path}`);
       offer = await offerOf(routes[1]);
@@ -250,7 +253,7 @@ export async function runCashcatLeg({ target, account, synthFetch = fetch, rpcUr
 
   // 2. The treasury the service publishes for 4663.
   let manifest = null;
-  try { manifest = await (await synthFetch(`${target}/.well-known/x402`, { signal: AbortSignal.timeout(20_000) })).json(); } catch { manifest = null; }
+  try { manifest = await (await synthFetch(`${target}/.well-known/x402`, { redirect: "manual", signal: AbortSignal.timeout(20_000) })).json(); } catch { manifest = null; }
   const treasury = treasuryFor(manifest, { resourceUrl: paymentRequired?.resource?.url || null });
   if (!treasury) return { kind: "warn", detail: "the treasury for eip155:4663 could not be read from /.well-known/x402; nothing signed", funding };
   if (lc(accept.payTo) !== lc(treasury)) return { kind: "page", detail: `the CASHCAT accept pays ${accept.payTo}, not the treasury /.well-known/x402 publishes for eip155:4663 (${treasury}); nothing signed`, funding };
@@ -319,7 +322,10 @@ export async function runCashcatLeg({ target, account, synthFetch = fetch, rpcUr
     }
   });
   const payload = await signerClient.createPaymentPayload({ ...paymentRequired, accepts: [accept] });
-  const paid = await synthFetch(url, { ...reqInit, headers: { ...reqInit.headers, ...httpClient.encodePaymentSignatureHeader(payload) }, signal: AbortSignal.timeout(60_000) });
+  const paid = await synthFetch(url, { ...reqInit, headers: { ...reqInit.headers, ...httpClient.encodePaymentSignatureHeader(payload) }, redirect: "manual", signal: AbortSignal.timeout(60_000) });
+  if (paid.status >= 300 && paid.status < 400) {
+    return { kind: "page", detail: `the paid call answered HTTP ${paid.status} (a redirect), which was not followed: nothing was paid to another address`, funding, approveTx, route: route.path, fallback };
+  }
   const body = await paid.json().catch(() => ({}));
   if (paid.status !== 200 || !body || typeof body !== "object" || (route.path === CASHCAT_LEG_PATH && typeof body.hex !== "string")) {
     let reason = null;

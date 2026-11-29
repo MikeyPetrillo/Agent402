@@ -11,8 +11,16 @@
 //   - a decode past its deadline is answered 422 and its thread ended, and
 //     the next decode still runs;
 //   - the decoder's memory is held to its ceiling (a decode past it is a
-//     422), and a 12 MP decode stays inside a measured RSS bound.
+//     422), and a 12 MP decode stays inside a measured RSS bound;
+//   - a decode is counted at its ceiling plus the encoder's memory from its
+//     declared pixels: a small file declaring a canvas whose count passes the
+//     bound is refused 413 before a thread starts, the largest decode the
+//     bound admits stays under its count, and two decodes whose counts do not
+//     fit together run one after the other.
+// HEIC decoding is off unless HEIC_DECODE=on (src/heic-switch.js); this suite
+// runs with it on, and scripts/test-heic-switch.js covers it off.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+process.env.HEIC_DECODE = "on";
 import { readFileSync, writeFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -198,6 +206,17 @@ function grid({ rows, columns, outW = columns * 512, outH = rows * 512, tileW = 
   await throwsWith(() => decodeHeic(lying, { maxPixels: 40e6 }), 400, /runs past the end/, "a box length past the file is a 400");
   await throwsWith(() => decodeHeic(Buffer.concat([Buffer.from("\0\0\0\x14ftypavif\0\0\0\0avif", "latin1"), Buffer.alloc(64)]), { maxPixels: 40e6 }), 415, /no HEIC brand/, "an AVIF file is a 415");
   ok(heicPoolState().running === 0, "no decode slot is held after the refusals");
+  const startedBefore = heicPoolState().started;
+  // The reviewer's shape: a 14 KB file declaring a 15x15 grid (7680x7680,
+  // inside image-ocr's 64 MP cap) is refused on its memory count, no thread.
+  const wide = grid({ rows: 15, columns: 15 });
+  ok(wide.length < 64 * 1024, `the 15x15 grid is a small file (${wide.length} bytes)`);
+  ok(heif.heicDecodeMemoryBytes(7680 * 7680) > heif.HEIC_RUNNING_MEMORY_MAX_BYTES, "a 7680x7680 decode counts past the running memory bound");
+  // Raced with a watchdog: a job past the bound that were admitted would wait forever.
+  const watched = (p) => { let w; return Promise.race([p, new Promise((_, reject) => { w = setTimeout(() => reject(Object.assign(new Error("no answer within 10 s"), { statusCode: 0 })), 10_000); w.unref(); })]).finally(() => clearTimeout(w)); };
+  await throwsWith(() => watched(decodeHeic(wide, { maxPixels: 64e6, maxSide: 32767 })), 413, /more memory than this server gives one image/, "a HEIC whose decode counts past the memory bound is a 413 before a thread starts");
+  await throwsWith(() => watched(OCR_TOOLS[0].handler({ image: wide.toString("base64") }, { headers: {} })), 413, /more memory than this server gives one image/, "image-ocr refuses the same file 413 inside its own pixel cap");
+  ok(heicPoolState().started === startedBefore, `no decode thread started for any refusal (${heicPoolState().started - startedBefore})`);
   __setHeicWorkerForTest(null);
 }
 
@@ -242,6 +261,21 @@ function grid({ rows, columns, outW = columns * 512, outH = rows * 512, tileW = 
   await throwsWith(raced, 422, /longer than 0.4s/, "a decode past its deadline is a 422");
   clearTimeout(watchdog);
   ok(performance.now() - t0 < 5000 && heicPoolState().running === 0, `the hung decode's thread is ended and its slot freed (${Math.round(performance.now() - t0)} ms)`);
+  // The thread itself is gone: counted down on its exit event, not on the slot.
+  const until = Date.now() + 3000;
+  while (heicPoolState().live > 0 && Date.now() < until) await new Promise((r) => setTimeout(r, 20));
+  ok(heicPoolState().live === 0, `no decode thread is alive after the deadline (${heicPoolState().live} alive)`);
+  // Two decodes whose memory counts do not fit the bound together run one after the other.
+  const big = grid({ rows: 12, columns: 16 }); // 8192x6144, the largest phone-camera size class
+  const count = heif.heicDecodeMemoryBytes(8192 * 6144);
+  ok(count <= heif.HEIC_RUNNING_MEMORY_MAX_BYTES && 2 * count > heif.HEIC_RUNNING_MEMORY_MAX_BYTES, "one 8192x6144 decode fits the bound and two do not");
+  const a = decodeHeic(big, { maxPixels: 64e6, timeoutMs: 300 }).catch((e) => e);
+  const b = decodeHeic(big, { maxPixels: 64e6, timeoutMs: 300 }).catch((e) => e);
+  await new Promise((r) => setTimeout(r, 50));
+  const both = heicPoolState();
+  ok(both.running === 1 && both.waiting === 1 && both.runningBytes === count, `the second waits while the first holds its count (${JSON.stringify({ running: both.running, waiting: both.waiting })})`);
+  const [ea, eb] = await Promise.all([a, b]);
+  ok(ea?.statusCode === 422 && eb?.statusCode === 422 && heicPoolState().running === 0 && heicPoolState().runningBytes === 0, "both are answered in turn and the pool's count returns to zero");
   __setHeicWorkerForTest(null);
   const after = await decodeHeic(PHOTO, { maxPixels: 40e6 });
   ok(after.width === 120, "the next decode runs after a terminated one");
@@ -264,6 +298,16 @@ function grid({ rows, columns, outW = columns * 512, outH = rows * 512, tileW = 
   ok(r.width === 4032 && r.height === 3024, `a 12 MP grid decodes to 4032x3024 (${r.width}x${r.height})`);
   ok(grew < 640, `the 12 MP decode grows the process by under 640 MB (${grew.toFixed(0)} MB, ${Math.round(ms)} ms)`);
   ok(heif.HEIC_MEMORY_MAX_BYTES <= 512 * 1024 * 1024, "the decoder's memory ceiling is at most 512 MB");
+  // The largest decode the bound admits stays under the count it was admitted at.
+  const top = grid({ rows: 12, columns: 16 });
+  const base2 = process.memoryUsage().rss;
+  let peak2 = base2;
+  const iv2 = setInterval(() => { peak2 = Math.max(peak2, process.memoryUsage().rss); }, 5);
+  const r2 = await decodeHeic(top, { maxPixels: 64e6, timeoutMs: 60_000 });
+  clearInterval(iv2);
+  const counted = heif.heicDecodeMemoryBytes(8192 * 6144);
+  ok(r2.width === 8192 && r2.height === 6144, `an 8192x6144 grid decodes (${r2.width}x${r2.height})`);
+  ok(peak2 - base2 < counted, `its decode grows the process by less than its count (${Math.round((peak2 - base2) / 1048576)} MB of ${Math.round(counted / 1048576)} MB)`);
 }
 
 // A hostile grid: its dimg reference names one tile thousands of times, and

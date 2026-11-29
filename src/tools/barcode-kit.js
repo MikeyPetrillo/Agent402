@@ -14,6 +14,7 @@ import { loadZxing, loadJsQR } from "./lazy-deps.js";
 import { declaredDimensions, assertInflateWithinDeclared } from "./image-ops.js";
 import { runImageOffThread } from "./image-pool.js";
 import { readInlineImage, inlineImageSchemaText, decodableImage } from "../inline-image.js";
+import { heicDecodeEnabled, withHeic } from "../heic-switch.js";
 
 function bad(message) {
   const err = new Error(message);
@@ -30,10 +31,13 @@ const MAX_PIXELS = 4096 * 4096;
 // unreadable image is refused before any decoder allocates its canvas.
 // The shared inline reader (src/inline-image.js): the decoded size, the
 // format and the header's size are held to the caps before any decoder. A
-// HEIC photo is decoded to PNG under the same pixel cap (src/tools/image-heif.js).
-const BARCODE_INLINE = { formats: ["png", "jpeg", "heic"], maxBytes: Math.floor((MAX_B64 * 3) / 4) };
+// HEIC photo is decoded to PNG under the same pixel cap (src/tools/image-heif.js)
+// on a server that sets HEIC_DECODE=on (src/heic-switch.js); with it off, 415.
+const BARCODE_INLINE = { formats: withHeic(["png", "jpeg"]), maxBytes: Math.floor((MAX_B64 * 3) / 4) };
+const HEIC_ON = heicDecodeEnabled();
+const B64_FORMATS = HEIC_ON ? "PNG, JPEG or HEIC" : "PNG or JPEG";
 async function toImageBuffer(imageField) {
-  if (typeof imageField !== "string" || !imageField.trim()) throw bad('Missing "image" (base64 PNG, JPEG or HEIC, optionally a data: URL)');
+  if (typeof imageField !== "string" || !imageField.trim()) throw bad(`Missing "image" (base64 ${B64_FORMATS}, optionally a data: URL)`);
   const read = readInlineImage(imageField, { tool: "barcode-decode", ...BARCODE_INLINE });
   const format = read.format === "heic" ? "png" : read.format;
   const buf = await decodableImage(read.buffer, { formats: BARCODE_INLINE.formats, tool: "barcode-decode", maxPixels: MAX_PIXELS });
@@ -114,7 +118,7 @@ export const BARCODE_TOOLS = [
   {
     route: "POST /api/barcode-decode", name: "Barcode / QR decode", slug: "barcode-decode", category: "data", price: "$0.001",
     description:
-      "Decode a barcode or QR code from an image. Send a base64 PNG or JPEG (or a data: URL; a HEIC photo is read too); returns the decoded text and the symbology. Reads QR, DataMatrix, and 1D barcodes (EAN/UPC/Code39/Code128/ITF/Codabar). Deterministic, no network, no model.",
+      `Decode a barcode or QR code from an image. Send a base64 PNG or JPEG (or a data: URL${HEIC_ON ? "; a HEIC photo is read too" : ""}); returns the decoded text and the symbology. Reads QR, DataMatrix, and 1D barcodes (EAN/UPC/Code39/Code128/ITF/Codabar). Deterministic, no network, no model.`,
     tags: ["barcode", "qr", "qr-code", "decode", "scanner", "ean", "upc", "datamatrix"],
     discovery: {
       bodyType: "json",
@@ -122,7 +126,7 @@ export const BARCODE_TOOLS = [
       input: { image: "iVBORw0KGgoAAAANSUhEUgAAAGwAAABsCAYAAACPZlfNAAAAAklEQVR4AewaftIAAALNSURBVO3BW2rgUAwFwT7C+99yTz4vImDjvNCgqviBNUaxRinWKMUapVijXHwiCX9N5bskoVO5k4S/pnIq1ijFGqVYoxRrlIuHVH5KEp5IwknlrSScVJ5Q+SlJuFOsUYo1SrFGKdYoF1+QhDdU3lC5k4TflIQ3VN4o1ijFGqVYo1wMloRO5YkkTFSsUYo1SrFGKdYoF4Mk4aTyRBL+F8UapVijFGuUYo1y8QUqv0nlThKeUPkOKr+pWKMUa5RijXLxUBL+WhJOKk+odEk4qTyRhL9UrFGKNUqxRinWKPED/5EkdCr/i2KNUqxRijVKsUa5+EQSOpUuCSeVLgmdyikJncqdJLyVhJPKG0noVO4koVO5U6xRijVKsUaJH3gpCXdU/loSOpVTEjqVLgknlTeS8ITKqVijFGuUYo1SrFEuPpGEJ1S+QxI6lS4JJ5UuCd8lCW8k4Y5Kl4Q7xRqlWKMUa5RijRI/0CThCZVTEjqVLgknlTeS8JNUuiS8ofIdijVKsUYp1ijFGiV+oElCp9Il4aTSJeENlS4JJ5UnktCpnJLwhkqXhDdU7hRrlGKNUqxR4geGSMIbKm8k4Y5Kl4Q7Km8Ua5RijVKsUYo1ysUnkvDXVDqVUxLeSsJJpVO5k4QnVO4koVM5FWuUYo1SrFGKNcrFQyo/JQlvqHRJeELlThLuqLyRhE7lTrFGKdYoxRrl4guS8IbKG0k4qXQqTyThpPKEyikJnUqXhDtJ6FROxRqlWKMUa5RijXIxiMopCZ1Kl4RO5ZSETuWOyhMqpyR0KneKNUqxRinWKMUa5WKQJJxUflISOpVTEp5QOal0SehUTsUapVijFGuUiy9Q+U0qpyR0Kk8k4Y5Kl4STyhtJeKNYoxRrlGKNUqxRLh5Kwl9LwndROSWhS0KnckpCp9Il4aTSJeFOsUYp1ijFGqVYo8QPrDGKNUqxRinWKP8AIFwq4iXMWtcAAAAASUVORK5CYII=" },
       inputSchema: {
         properties: {
-          image: { type: "string", description: `base64-encoded PNG, JPEG or HEIC, optionally a data: URL. ${inlineImageSchemaText({ ...BARCODE_INLINE, restBodyBytes: 100 * 1024 })}` },
+          image: { type: "string", description: `base64-encoded ${B64_FORMATS}, optionally a data: URL. ${inlineImageSchemaText({ ...BARCODE_INLINE, restBodyBytes: 100 * 1024 })}` },
         },
         required: ["image"],
       },

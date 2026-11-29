@@ -17,7 +17,14 @@
 // The decode then runs with a fresh decoder instance per image, a ceiling on
 // that instance's memory sized from the declared pixels, a deadline that
 // terminates its thread, and a small pool with the same per-caller admission
-// as the other worker pools (src/pool-admission.js).
+// as the other worker pools (src/pool-admission.js). The memory a decode can
+// reach outside the decoder (the encoder's filtered rows and the PNG it
+// writes) is counted with that ceiling from the declared pixels: a decode
+// whose total passes HEIC_RUNNING_MEMORY_MAX_BYTES is refused (413) before a
+// thread starts, and decodes run together only while their totals fit it.
+//
+// Nothing here runs unless the server sets HEIC_DECODE=on (src/heic-switch.js):
+// with it off, decodeHeic answers 415 before the decoder module is read.
 import { Worker } from "node:worker_threads";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -25,6 +32,7 @@ import { fileURLToPath } from "node:url";
 import { threadEnv } from "./child-env.js";
 import { createPoolAdmission, poolCaller } from "../pool-admission.js";
 import { notChargedHere } from "../not-charged.js";
+import { heicDecodeEnabled, HEIC_CONVERT_TEXT } from "../heic-switch.js";
 
 const HEIF_WORKER = fileURLToPath(new URL("./image-heif-worker.js", import.meta.url));
 const require = createRequire(import.meta.url);
@@ -48,6 +56,16 @@ const MEMORY_PER_PIXEL = 8;
 export const HEIC_MEMORY_MAX_BYTES = 512 * 1024 * 1024;
 // Each running decode may hold its memory ceiling, so this is a memory bound.
 export const HEIC_WORKERS_MAX = 2;
+// Outside the decoder's own memory, the encoder holds its filtered rows (4
+// bytes a pixel and a byte a row) and the encoded image (at most about as
+// much again): counted at 9 bytes a declared pixel, with the decoder's ceiling,
+// and every running decode's total together held to this bound.
+const OUTSIDE_PER_PIXEL = 9;
+export const HEIC_RUNNING_MEMORY_MAX_BYTES = 960 * 1024 * 1024;
+/** The memory one decode of `pixels` declared pixels is counted at. */
+export function heicDecodeMemoryBytes(pixels) {
+  return Math.min(HEIC_MEMORY_MAX_BYTES, MEMORY_BASE_BYTES + MEMORY_PER_PIXEL * pixels) + OUTSIDE_PER_PIXEL * pixels;
+}
 const QUEUE_MAX = 8;
 const QUEUE_HARD_MAX = 12;
 const QUEUE_HARD_BYTES = 120 * 1024 * 1024;
@@ -367,24 +385,44 @@ function decoderModule() {
   return wasmModule;
 }
 let running = 0;
+let runningBytes = 0;
+let live = 0;
+let started = 0;
 const waiting = [];
 const admission = createPoolAdmission({ soft: QUEUE_MAX, hard: QUEUE_HARD_MAX, hardBytes: QUEUE_HARD_BYTES });
 const shed = (message) => Object.assign(new Error(message), { statusCode: 503, retryAfter: 5, shed: true });
-function acquire(who, bytes) {
-  if (running < HEIC_WORKERS_MAX && waiting.length === 0) { running++; admission.hold(who); return Promise.resolve(); }
+const fitsNow = (memory) => running < HEIC_WORKERS_MAX && runningBytes + memory <= HEIC_RUNNING_MEMORY_MAX_BYTES;
+function acquire(who, bytes, memory) {
+  if (waiting.length === 0 && fitsNow(memory)) { running++; runningBytes += memory; admission.hold(who); return Promise.resolve(); }
   const admitted = admission.admit(waiting, who, bytes);
   if (admitted.refused) return Promise.reject(shed(admitted.refused === "own" ? `HEIC decoding is busy, with this caller's earlier images already waiting; send this one once one of them is answered.${notChargedHere()}` : `HEIC decoding is busy; retry in a few seconds.${notChargedHere()}`));
   for (const v of admitted.evicted) { admission.free(v.who); v.reject(shed(`HEIC decoding is busy; retry in a few seconds.${notChargedHere()}`)); }
   admission.hold(who);
-  return new Promise((resolve, reject) => waiting.push({ who, bytes, resolve, reject }));
+  return new Promise((resolve, reject) => waiting.push({ who, bytes, memory, resolve, reject }));
 }
-function release(who) {
+function release(who, memory) {
   admission.free(who);
-  const at = admission.next(waiting);
-  if (at >= 0) waiting.splice(at, 1)[0].resolve(); else running--;
+  running--;
+  runningBytes -= memory;
+  // The next job by the pool's fairness starts once its memory fits beside
+  // the decodes still running; it never waits on an empty pool, since every
+  // admitted job fits the bound alone.
+  while (waiting.length) {
+    const at = admission.next(waiting);
+    if (at < 0 || !fitsNow(waiting[at].memory)) return;
+    const job = waiting.splice(at, 1)[0];
+    running++;
+    runningBytes += job.memory;
+    job.resolve();
+  }
 }
-/** Decodes running and waiting, for tests. */
-export function heicPoolState() { return { running, waiting: waiting.length }; }
+/**
+ * The pool, for tests: decodes running and waiting, the memory the running
+ * ones are counted at, decode threads alive now (counted down on each
+ * thread's exit event), threads started, and whether the decoder module was
+ * ever read.
+ */
+export function heicPoolState() { return { running, waiting: waiting.length, runningBytes, live, started, moduleLoaded: wasmModule !== null }; }
 let workerPath = HEIF_WORKER;
 /** Tests: run decodes on another worker script (null restores the decoder). */
 export function __setHeicWorkerForTest(path) { workerPath = path || HEIF_WORKER; }
@@ -395,16 +433,19 @@ export function __setHeicWorkerForTest(path) { workerPath = path || HEIF_WORKER;
  * width, height }.
  */
 export async function decodeHeic(buf, { field = "image", tool = "this tool", maxPixels = Infinity, maxSide = Infinity, output = "png", timeoutMs = HEIC_JOB_TIMEOUT_MS, memoryCapBytes: capOverride = null } = {}) {
+  if (!heicDecodeEnabled()) throw err(`"${field}" is HEIC; ${tool} does not read HEIC on this server. ${HEIC_CONVERT_TEXT}${notChargedHere()}`, 415, "unsupported-image-format");
   const layout = heifLayout(buf);
   const { width, height } = assertHeifDecodable(layout, { field, tool, maxPixels, maxSide });
+  const memory = heicDecodeMemoryBytes(width * height);
+  if (memory > HEIC_RUNNING_MEMORY_MAX_BYTES) throw err(`"${field}" declares ${width}x${height} pixels; decoding a HEIC photo that large needs more memory than this server gives one image. Send it as JPEG, or a smaller HEIC.`, 413, "image-too-many-pixels");
   // `memoryCapBytes` lowers the ceiling (tests); it never raises it.
   const memoryCapBytes = Math.min(HEIC_MEMORY_MAX_BYTES, MEMORY_BASE_BYTES + MEMORY_PER_PIXEL * width * height, capOverride > 0 ? capOverride : Infinity);
   const module = await decoderModule().catch(() => { throw err("HEIC decoder is unavailable right now; retry shortly", 503); });
   const who = poolCaller();
-  await acquire(who, buf.length);
+  await acquire(who, buf.length, memory);
   try {
     return await runDecode({ module, buf, memoryCapBytes, maxPixels: Math.min(maxPixels, width * height), output: output === "jpeg" ? "jpeg" : "png", timeoutMs, tool });
-  } finally { release(who); }
+  } finally { release(who, memory); }
 }
 
 function runDecode({ module, buf, memoryCapBytes, maxPixels, output, timeoutMs, tool }) {
@@ -414,6 +455,9 @@ function runDecode({ module, buf, memoryCapBytes, maxPixels, output, timeoutMs, 
       workerData: { module, buffer: buf, memoryCapBytes, maxPixels, output },
       resourceLimits: { maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 32 },
     });
+    live++;
+    started++;
+    worker.once("exit", () => { live--; });
     let done = false;
     const finish = (fn, v) => {
       if (done) return;

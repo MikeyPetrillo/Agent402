@@ -248,10 +248,31 @@ function recorder(status = 200) {
   // Send bounds: never a refusal, only no mail.
   const nl = mk();
   const outs = [];
-  for (let i = 0; i < 3; i++) outs.push((await nl.registerEmail(`${i}`.padStart(48, "3"), ADDR, { ttlMs: 60_000, client: `203.0.113.${i}` })).email);
-  ok(outs.join(",") === "will-send,will-send,not-sent", `per address: two an hour, the third is not sent (${outs})`);
+  // A run the gate refuses (a forged payment header) is never admitted: it
+  // spends none of the address's or the client's bound.
+  const ng = mk();
+  for (let i = 0; i < 4; i++) {
+    const fid = `${i}`.padStart(48, "e");
+    await ng.registerEmail(fid, ADDR, { ttlMs: 60_000, client: "203.0.113.90" });
+    ok((await ng.finishedMail(fid, "failed")) === "unadmitted", `forged run ${i + 1} is unadmitted and sends nothing`);
+  }
+  const realId = "f".repeat(48);
+  const realTold = (await ng.registerEmail(realId, ADDR, { ttlMs: 60_000, client: "203.0.113.90" })).email;
+  ng.admit(realId);
+  const mailsBefore = mails.length;
+  ok(realTold === "will-send" && ng.hasEmail(realId) && (await ng.finishedMail(realId, "completed")) === "sent" && mails.length === mailsBefore + 1, `after four refused runs naming the address, its owner's admitted run is still mailed (${realTold})`);
+  // Three runs naming one address register before any is admitted: the bound
+  // is held at admission, so only two are kept.
+  const nr = mk();
+  const rids = [0, 1, 2].map((i) => `${i}`.padStart(48, "d"));
+  for (const rid of rids) await nr.registerEmail(rid, ADDR, { ttlMs: 60_000, client: "203.0.113.91" });
+  for (const rid of rids) nr.admit(rid);
+  ok(rids.filter((rid) => nr.hasEmail(rid)).length === 2, `registered together, admitted together: two emails are kept (${rids.filter((rid) => nr.hasEmail(rid)).length})`);
+  const regAdmit = async (n, rid, to, client) => { const out = (await n.registerEmail(rid, to, { ttlMs: 60_000, client })).email; n.admit(rid); return out === "will-send" && n.hasEmail(rid) ? "will-send" : "not-sent"; };
+  for (let i = 0; i < 3; i++) outs.push(await regAdmit(nl, `${i}`.padStart(48, "3"), ADDR, `203.0.113.${i}`));
+  ok(outs.join(",") === "will-send,will-send,not-sent", `per address: two admitted an hour, the third is not sent (${outs})`);
   const outsC = [];
-  for (let i = 0; i < 11; i++) outsC.push((await nl.registerEmail(`${i}`.padStart(48, "4"), `p${i}@inbox.receiver.test`, { ttlMs: 60_000, client: "203.0.113.200" })).email);
+  for (let i = 0; i < 11; i++) outsC.push(await regAdmit(nl, `${i}`.padStart(48, "4"), `p${i}@inbox.receiver.test`, "203.0.113.200"));
   ok(outsC.slice(0, 10).every((x) => x === "will-send") && outsC[10] === "not-sent", "per client: ten an hour, the eleventh is not sent");
   const noMail = createJobNotices({ env: { JOB_NOTIFY: "on" }, signingKey: KEY, mailEnabled: async () => false });
   ok((await noMail.registerEmail("5".repeat(48), ADDR, { ttlMs: 60_000 })).email === "not-sent", "with no mail path the call goes on and says no mail is sent");
@@ -355,7 +376,7 @@ function recorder(status = 200) {
     // One /64 is one client: the eleventh address from it within the hour is not held.
     const nc = mk();
     const outs = [];
-    for (let i = 0; i < 11; i++) outs.push((await nc.registerEmail(`${i}`.padStart(48, "7"), `q${i}@inbox.receiver.test`, { ttlMs: 60_000, client: `2001:db8:5:6::${(i + 1).toString(16)}` })).email);
+    for (let i = 0; i < 11; i++) { const rid = `${i}`.padStart(48, "7"); const out = (await nc.registerEmail(rid, `q${i}@inbox.receiver.test`, { ttlMs: 60_000, client: `2001:db8:5:6::${(i + 1).toString(16)}` })).email; nc.admit(rid); outs.push(out === "will-send" && nc.hasEmail(rid) ? "will-send" : "not-sent"); }
     ok(outs.slice(0, 10).every((x) => x === "will-send") && outs[10] === "not-sent", `the per-client bound counts an IPv6 /64 as one client (${outs.filter((x) => x === "not-sent").length} not sent)`);
     // The gate passed and the run failed: the mail is sent.
     const r = await post("/ran-failed", { notifyEmail: ADDR }, { "X-Forwarded-For": "198.51.100.40" });
@@ -442,8 +463,14 @@ function recorder(status = 200) {
       const bare = await at(`t=${"c".repeat(64)}`, "POST");
       ok(forged.status === 400 && bare.status === 400 && readdirSync(sdir).length === 0, `a forged or unsigned link is a 400 and writes nothing (${forged.status}, ${bare.status})`);
       const p = stopLinkParts(SK, ADDR);
+      // A GET (a mail scanner opening the link) writes nothing: it shows a button that POSTs.
+      const look = await at(`t=${p.t}&s=${p.s}`, "GET", "198.51.100.91");
+      const lookHtml = await look.text();
+      ok(look.status === 200 && new RegExp(`<form method="post" action="/notify/stop\\?t=${p.t}&amp;s=${p.s}&amp;page=1">`).test(lookHtml) && /<button[^>]*type="submit"/.test(lookHtml) && readdirSync(sdir).length === 0, `a GET on the signed link shows a confirm button and writes nothing (${look.status}, ${readdirSync(sdir).length} rows)`);
+      const pressed = await at(`t=${p.t}&s=${p.s}&page=1`, "POST", "198.51.100.91");
+      ok(pressed.status === 200 && /No more job-done emails/.test(await pressed.text()) && readdirSync(sdir).join(",") === `${p.t}.json`, "the button's POST records the stop (one row) and shows the done page");
       const real = await at(`t=${p.t}&s=${p.s}`, "POST");
-      ok(real.status === 200 && (await real.json()).ok === true && readdirSync(sdir).join(",") === `${p.t}.json`, "the signed link stops the address (one row)");
+      ok(real.status === 200 && (await real.json()).ok === true && readdirSync(sdir).join(",") === `${p.t}.json`, "the one-click POST (RFC 8058) stops the address and answers JSON (one row)");
       // Three requests above came from this client; three more are answered, then 429 on GET and POST.
       const codes = [];
       for (let i = 0; i < 4; i++) codes.push((await at(`t=${"e".repeat(64)}&s=${"f".repeat(64)}`)).status);
@@ -464,18 +491,21 @@ function recorder(status = 200) {
     } finally { await srv.stop(); rmSync(sdir, { recursive: true, force: true }); }
   }
 
-  // The stop route on the real server: GET records and shows a page, POST
+  // The stop route on the real server: GET shows a confirm button, its POST records, the one-click POST
   // answers JSON, a bad token is a 400.
   {
     const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
-    ok(/app\.get\(JOB_NOTIFY_STOP_PATH,[\s\S]{0,400}jobNotifyStops\(\)\.stop\(/.test(src) && /app\.post\(JOB_NOTIFY_STOP_PATH,[\s\S]{0,400}jobNotifyStops\(\)\.stop\(/.test(src), "server.js serves the stop link on GET and on the one-click POST");
+    const getRoute = src.slice(src.indexOf("app.get(JOB_NOTIFY_STOP_PATH,"), src.indexOf("app.post(JOB_NOTIFY_STOP_PATH,"));
+    ok(getRoute.length > 0 && !/\.stop\(/.test(getRoute) && /linkOk\(/.test(getRoute) && /app\.post\(JOB_NOTIFY_STOP_PATH,[\s\S]{0,800}jobNotifyStops\(\)\.stop\(/.test(src), "server.js records a stop only on POST (the confirm button and the one-click form); GET checks the link and writes nothing");
   }
 
   // The keyed counters last one day: a sweep deletes a key with no send in it.
   let t = 9_000_000;
   const nd = mk({ now: () => t });
   await nd.registerEmail("5".repeat(48), ADDR, { ttlMs: 60_000, client: "198.51.100.50" });
-  ok(nd.counterKeys() === 2, `a send holds one key per address and per client (${nd.counterKeys()})`);
+  ok(nd.counterKeys() === 0, `an email not yet admitted holds no counter (${nd.counterKeys()})`);
+  nd.admit("5".repeat(48));
+  ok(nd.counterKeys() === 2, `an admitted send holds one key per address and per client (${nd.counterKeys()})`);
   t += 24 * 3600_000 + 1;
   ok(nd.counterKeys() === 0, `a day later the sweep has deleted both counters (${nd.counterKeys()})`);
 }

@@ -386,7 +386,9 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   text (no id, age or count), never commented on while open; ids and ages go to the job log.
 - `model-drift.yml` runs the live-catalog guard (`scripts/test-gateway-model-ids.js`) every 6 hours,
   never on a push, and keeps one issue open while it fails (a cost row under its dearest live
-  endpoint, or more than 15% above it for every servable model the row owns); its output is
+  endpoint, or more than 15% above it for every servable model the row owns); a run whose only
+  failure is stale-high waits for the next run and pages only when that one reads the same
+  (`scripts/model-drift-page.js`; a missing or stale previous result pages); its output is
   redacted before the log and never reaches the issue (`scripts/test-model-drift-redaction.js`).
 - `bazaar-rank.yml` checks weekly that our own routes answer our main discovery queries
   (`scripts/bazaar-rank-monitor.js`) and keeps one issue open naming each absent query; a query
@@ -527,7 +529,9 @@ Actions secrets), never in the repo. Rollout switches are generally "key present
 (for example `MPP_SECRET_KEY`, `TEMPO_API_KEY`, `STRIPE_SECRET_KEY`, `OPENROUTER_API_KEY`,
 `X_BEARER_TOKEN`). `STOCK_DATA_PROVIDER` (`off` default, `databento`) selects the stock data adapter
 (`src/tools/stock-provider.js`); it is active only with its own key, else the stock tools and packs are unlisted. `KALSHI_TOOLS=on`
-(`src/kalshi-switch.js`) lists the Kalshi tools; unset, they are unlisted and answer 503. `UPSTREAM_KEY=on`
+(`src/kalshi-switch.js`) lists the Kalshi tools; unset, they are unlisted and answer 503. `HEIC_DECODE=on`
+(`src/heic-switch.js`) decodes HEIC photos for the image tools; unset, no HEVC decoder runs, a HEIC photo
+answers 415 and no listing or changelog line offers HEIC (image-exif reads its EXIF either way). `UPSTREAM_KEY=on`
 (`src/upstream-key.js`) turns bring your own key on; unset, no route takes a key and no surface mentions it. `COINGECKO_API_TIER` (`demo`, the default, or `pro`) picks the CoinGecko
 host and key header for `COINGECKO_API_KEY` (`src/tools/coingecko-endpoint.js`, the only file
 that names them): a paid key needs `pro`, and a keyless call uses the public host whatever the

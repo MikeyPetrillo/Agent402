@@ -102,7 +102,12 @@ export function createJobNotifyStops({
     }
     return { ok: true };
   }
-  return { isStopped, stop, backend: rows.backend };
+  /** A stop link's token and signature verify (nothing is written). */
+  function linkOk(token, sig) {
+    const t = String(token || "");
+    return STOP_TOKEN_RE.test(t) && macOk(signingKey, t, sig);
+  }
+  return { isStopped, stop, linkOk, backend: rows.backend };
 }
 
 let instance = null;

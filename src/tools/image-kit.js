@@ -22,6 +22,7 @@ import {
 import { runImageOffThread, LARGE_JOB_TIMEOUT_MS } from "./image-pool.js";
 import { readInlineImage, isDataUrl, inlineImageSchemaText, decodableImage, sniffImageFormat } from "../inline-image.js";
 import { heifLayout, heifExifBuffer } from "./image-heif.js";
+import { heicDecodeEnabled, withHeic } from "../heic-switch.js";
 
 // The content types resize/convert/thumbnail answer with (raw bytes through
 // the route binder's __binary sentinel, chosen by `format`). Declared on each
@@ -41,9 +42,13 @@ export { declaredDimensions, sniffFormat };
 // declared type to the bytes before any decode, and fetches nothing.
 export const IMAGE_INLINE_MAX_BYTES = 9_000_000;
 const MAX_B64 = 12_000_000; // the largest base64 answer turned into a data URI
-// HEIC (a phone camera's photo) is decoded to PNG before the tool reads it
-// (src/tools/image-heif.js), its declared size held to the tool's pixel cap first.
-const IMAGE_INLINE_FORMATS = ["png", "jpeg", "bmp", "gif", "tiff", "heic"];
+// On a server that sets HEIC_DECODE=on (src/heic-switch.js), HEIC (a phone
+// camera's photo) is decoded to PNG before the tool reads it
+// (src/tools/image-heif.js), its declared size held to the tool's pixel cap
+// first; with it off a HEIC photo answers 415 and no listing names HEIC.
+const IMAGE_INLINE_FORMATS = withHeic(["png", "jpeg", "bmp", "gif", "tiff"]);
+const HEIC_ON = heicDecodeEnabled();
+const B64_FORMATS = HEIC_ON ? "PNG/JPEG/BMP/HEIC" : "PNG/JPEG/BMP";
 const INLINE_TEXT = inlineImageSchemaText({ formats: IMAGE_INLINE_FORMATS, maxBytes: IMAGE_INLINE_MAX_BYTES });
 // The proof-of-work tools (resize, convert, thumbnail) keep the global 100 KB
 // body on their HTTP routes: an unpaid body is not read past it there.
@@ -61,7 +66,7 @@ function forDecoder(buf, { name = "image", tool, maxPixels = MAX_SRC_PIXELS, for
 }
 
 function decodeB64(field, { name = "image", tool, maxPixels = MAX_SRC_PIXELS, formats = IMAGE_INLINE_FORMATS, raw = false } = {}) {
-  if (typeof field !== "string" || !field.trim()) throw bad('Missing "image" (base64 PNG/JPEG/BMP/HEIC, optionally a data: URL)');
+  if (typeof field !== "string" || !field.trim()) throw bad(`Missing "image" (base64 ${B64_FORMATS}, optionally a data: URL)`);
   // The format and the header's size are read by the pool's own header check
   // (image-headers.js, before any decoder), whose refusals this tool always gave.
   const { buffer } = readInlineImage(field, { field: name, tool: tool || "this tool", formats, maxBytes: IMAGE_INLINE_MAX_BYTES, maxPixels, toolReadsHeader: true });
@@ -89,7 +94,7 @@ async function inputBuffer(i, tool, inline = {}) {
     return forDecoder(buffer, { name: "url", tool, ...inline });
   }
   if (typeof i.image !== "string" || !i.image.trim()) {
-    throw bad('Provide "url" (public image URL) or "image" (base64 PNG/JPEG/BMP/HEIC)');
+    throw bad(`Provide "url" (public image URL) or "image" (base64 ${B64_FORMATS})`);
   }
   return decodeB64(i.image, { tool, ...inline });
 }
@@ -241,7 +246,7 @@ export const IMAGE_TOOLS = [
   {
     route: "POST /api/image-resize", name: "Image resize", slug: "image-resize", category: "web", price: "$0.001",
     description:
-      "Resize an image to given pixel dimensions. Send a base64 PNG/JPEG/BMP (or a HEIC photo) and width and/or height (give one to scale proportionally). Returns the resized image. Deterministic, no network.",
+      `Resize an image to given pixel dimensions. Send a base64 PNG/JPEG/BMP${HEIC_ON ? " (or a HEIC photo)" : ""} and width and/or height (give one to scale proportionally). Returns the resized image. Deterministic, no network.`,
     tags: ["image", "resize", "scale", "thumbnail", "png", "jpeg"],
     binaryTypes: IMAGE_OUT_TYPES,
     mimeType: MIME.png, // the example sends no format: png
@@ -251,7 +256,7 @@ export const IMAGE_TOOLS = [
       input: { image: "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAJUlEQVR4AYXBAQEAIAyAMKSSnUxrJ99AtrXPfXxIkCBBggQJEgZ5JwJ01a+JcwAAAABJRU5ErkJggg==", width: 256 },
       inputSchema: {
         properties: {
-          image: { type: "string", description: `base64 image (PNG/JPEG/BMP/HEIC), optionally a data: URL. ${INLINE_TEXT_FREE}` },
+          image: { type: "string", description: `base64 image (${B64_FORMATS}), optionally a data: URL. ${INLINE_TEXT_FREE}` },
           width: { type: "number", description: "target width in px (1-4096)" },
           height: { type: "number", description: "target height in px (1-4096)" },
           format: { type: "string", description: "output format: png (default), jpeg, bmp" },
@@ -266,7 +271,7 @@ export const IMAGE_TOOLS = [
   {
     route: "POST /api/image-convert", name: "Image convert", slug: "image-convert", category: "web", price: "$0.003",
     description:
-      "Convert an image between formats (PNG, JPEG, BMP; a HEIC photo is read too). Send a base64 image and the target format; returns the converted image. Optional jpeg quality (1-100). Deterministic, no network.",
+      `Convert an image between formats (PNG, JPEG, BMP${HEIC_ON ? "; a HEIC photo is read too" : ""}). Send a base64 image and the target format; returns the converted image. Optional jpeg quality (1-100). Deterministic, no network.`,
     tags: ["image", "convert", "format", "png", "jpeg", "bmp"],
     binaryTypes: IMAGE_OUT_TYPES,
     mimeType: MIME.jpeg, // the example converts to jpeg

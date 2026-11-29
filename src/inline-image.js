@@ -18,8 +18,10 @@
 //      its HEIF boxes (src/tools/image-heif.js), which also refuse a coding
 //      this path does not decode.
 //
-// A HEIC image is then decoded to PNG by `decodableImage` (in a thread of its
-// own, under the tool's caps), so the tool reads it as it reads any PNG.
+// On a server that sets HEIC_DECODE=on (src/heic-switch.js), a HEIC image is
+// then decoded to PNG by `decodableImage` (in a thread of its own, under the
+// tool's caps), so the tool reads it as it reads any PNG; with it off, a HEIC
+// image answers 415 there and no decoder is loaded.
 //
 // No URL is read on this path, so nothing is fetched for an inline image; the
 // bytes live in the request only and are never logged or stored here. Every
@@ -27,6 +29,8 @@
 // these fields long hostile strings).
 import { declaredDimensions } from "./tools/image-ops.js";
 import { heifLayout, assertHeifDecodable, decodeHeic } from "./tools/image-heif.js";
+import { heicDecodeEnabled, HEIC_CONVERT_TEXT } from "./heic-switch.js";
+import { notChargedHere } from "./not-charged.js";
 
 export const INLINE_IMAGE_MIME = Object.freeze({
   png: "image/png", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
@@ -199,7 +203,7 @@ export function readInlineImage(value, { field = "image", tool = "this tool", fo
   if (toolReadsHeader) return { buffer, format, width: null, height: null, bytes: buffer.length };
   if (!format) throw refuse(`"${field}" is not an image ${tool} reads (${accepted}): its first bytes match none of them`, 415, "unsupported-image-format");
   if (!formats.includes(format)) {
-    const more = format === "heic" ? " Convert the photo to JPEG first (most phones and AI apps can share a photo as JPEG)." : "";
+    const more = format === "heic" ? ` ${HEIC_CONVERT_TEXT}${notChargedHere()}` : "";
     throw refuse(`"${field}" is ${NAMES[format]}; ${tool} reads ${accepted}.${more}`, 415, "unsupported-image-format");
   }
   // 5. The size the header declares, before any decoder. A HEIC file's boxes
@@ -226,8 +230,19 @@ export function readInlineImage(value, { field = "image", tool = "this tool", fo
  * @returns {Promise<Buffer>}
  */
 export async function decodableImage(buffer, { formats, field = "image", tool = "this tool", maxPixels = Infinity, maxSide = Infinity, output = "png" } = {}) {
-  if (!Array.isArray(formats) || !formats.includes("heic") || sniffImageFormat(buffer) !== "heic") return buffer;
+  if (sniffImageFormat(buffer) !== "heic") return buffer;
+  // With HEIC_DECODE off (src/heic-switch.js) no HEVC decoder runs: the photo
+  // is refused here, before the decoder module or its thread is loaded.
+  if (!heicDecodeEnabled()) throw heicNotRead(field, tool, formats);
+  if (!Array.isArray(formats) || !formats.includes("heic")) return buffer;
   return (await decodeHeic(buffer, { field, tool, maxPixels, maxSide, output })).buffer;
+}
+
+/** The 415 a HEIC photo gets on a server that does not set HEIC_DECODE=on. */
+export function heicNotRead(field = "image", tool = "this tool", formats = null) {
+  const list = Array.isArray(formats) ? formats.filter((f) => f !== "heic") : [];
+  const reads = list.length ? `${tool} reads ${NAMES_OF(list)}` : `${tool} does not read HEIC on this server`;
+  return refuse(`"${field}" is HEIC; ${reads}. ${HEIC_CONVERT_TEXT}${notChargedHere()}`, 415, "unsupported-image-format");
 }
 
 function NAMES_OF(formats) {

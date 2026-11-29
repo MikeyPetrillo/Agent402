@@ -68,7 +68,7 @@ try {
   await fu.flush();
   const { createHmac } = await import("node:crypto");
   const stopK = createHmac("sha256", SECRET).update(`stop:${sid}`).digest("base64url").slice(0, 32);
-  const st = await fetch(`${B}/followups/stop?id=${sid}&k=${stopK}`);
+  const st = await fetch(`${B}/followups/stop?id=${sid}&k=${stopK}&page=1`, { method: "POST" });
   ok(st.status === 200, `a follow-up made on the other container is stopped by its link here (${st.status})`);
   ok(await eventually(async () => Boolean((await sdb.documents.get("followups.json")).body.seqs[sid]?.stopped)), "...and is stopped in the row");
 

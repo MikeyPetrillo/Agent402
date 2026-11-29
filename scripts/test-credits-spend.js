@@ -102,19 +102,25 @@ for (const [label, hdr] of [["no header", {}], ["a non-credits bearer", { author
   ok(r.status === 401 && !("balance" in (r.json || {})) && privateHeaders(r), "an unknown key: 401, no data, private");
 }
 
-// (2b) a client held for failed lookups is answered 429 before any key's record is read
+// (2b) a client held for failed lookups: a valid key is still answered (never
+// limit a buyer); an unknown key from it is 429, counted no further
 {
   let reads = 0, held = true;
-  const counted = { ...cr, spendView: async (...a) => { reads++; return cr.spendView(...a); }, badKeyHeld: async () => held, badKeyRetryAfter: () => 30, noteBadKey: () => {} };
+  let noted = 0;
+  const counted = { ...cr, spendView: async (...a) => { reads++; return cr.spendView(...a); }, badKeyHeld: async () => held, badKeyRetryAfter: () => 30, noteBadKey: () => { noted++; } };
   const app2 = express();
   mountCreditsSpend(app2, { credits: counted, grantsForKey: async () => [], salesOn: () => false, baseUrl: "https://agent402.tools", log: () => {} });
   const s2 = await new Promise((r) => { const s = app2.listen(0, "127.0.0.1", () => r(s)); });
   const at = (key) => fetch(`http://127.0.0.1:${s2.address().port}${SPEND_API}`, { headers: { authorization: `Bearer ${key}` } });
   const r1 = await at("a402_ck_" + "y".repeat(43));
-  ok(r1.status === 429 && r1.headers.get("retry-after") === "30" && reads === 0, `a held client is answered 429 with Retry-After and no store read (${r1.status}, ${reads} read(s))`);
+  ok(r1.status === 429 && r1.headers.get("retry-after") === "30" && !("balance" in (r1.json || {})) && noted === 0, `an unknown key from a held client is answered 429 with Retry-After, no data (${r1.status})`);
+  const r0 = await at(A.key);
+  ok(r0.status === 200, `a valid key from a held client is still answered 200 (${r0.status})`);
   held = false;
   const r2 = await at(A.key);
-  ok(r2.status === 200 && reads === 1, `a client not held is read and answered (${r2.status}, ${reads} read(s))`);
+  ok(r2.status === 200 && reads === 3, `a client not held is read and answered (${r2.status}, ${reads} read(s))`);
+  const r3 = await at("a402_ck_" + "z".repeat(43));
+  ok(r3.status === 401 && noted === 1, `an unknown key from a client not held is a 401 and counts toward the hold (${r3.status}, ${noted})`);
   s2.close();
 }
 

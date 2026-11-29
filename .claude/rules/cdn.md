@@ -31,10 +31,13 @@ Loaded when an edge, job or fetch-guard file is read.
   quarter (never less than two of the largest route's bodies). `/mcp` draws its unpaid parses
   from its own pool (half the budget; a connector payment rides in the body, so every large
   `/mcp` message is unpaid at the gate) and reserves four times its body size, the memory one
-  message measured; the image routes keep their own pool. An unpaid body must keep up with
-  `UNPAID_MIN_READ_BYTES_PER_SEC` after `UNPAID_READ_GRACE_MS`, or it is answered 408
-  `body-read-too-slow` with Retry-After 1 and its place is freed; a paid body is bounded only by
-  the server's `HTTP_REQUEST_TIMEOUT_MS`.
+  message measured; the image routes keep their own pool. An unpaid body read slower than
+  `UNPAID_MIN_READ_BYTES_PER_SEC` after `UNPAID_READ_GRACE_MS` gives its place up only when
+  another caller needs it: before a newcomer would be refused busy, or while the other
+  reservations in its pool (or the whole budget) hold `UNPAID_READ_HIGH_WATER` (three quarters)
+  of it; it is then answered 408 `body-read-too-slow` with Retry-After 1 and its place is freed.
+  A slow sender alone under those marks (a `/mcp` call with a photo on a phone uplink) is read to
+  the end; it and a paid body are bounded only by the server's `HTTP_REQUEST_TIMEOUT_MS`.
 - **Outbound fetches:** every buyer-supplied URL goes through `src/tools/fetch-guard.js`. A name
   that does not resolve and a private address get one neutral 400 (a host a kit reads on its own passes `ownUpstream: true` to `safeFetch` or `assertPublicUrl`, and the same refusal is our 503, `attribution: "ours"`, `hint: "our-egress"`, Retry-After 5: `ownUpstreamUnresolved`); a resolver that cannot answer
   (EAI_AGAIN and the other transient codes, or a lookup past `DNS_LOOKUP_TIMEOUT_MS`, default 10 s)

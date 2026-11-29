@@ -211,9 +211,11 @@ so every claim below is verifiable in code.</p>
     an inbox that did not ask, the server counts recent notices per address and per client address under a keyed
     hash (never the address itself) for one day. The provider keeps its own delivery log of each message, the address
     included, under its own retention: ZeptoMail states it stores email logs for 60 days, and Resend that it retains
-    email data for 30 days. Each notice email carries a link that stops all job-done email to that address; following
-    it stores a keyed hash of the address (never the address) on a stop list, kept for as long as job-done notices are
-    offered so the stop lasts, and checked before every notice email;</li>
+    email data for 30 days. Each notice email carries a link to a page whose button stops all job-done email to that
+    address (opening the link alone changes nothing); pressing it, or a mail app's one-click unsubscribe, stores a
+    keyed hash of the address (never the address) on a stop list, kept for as long as job-done notices are offered so
+    the stop lasts, and checked before every notice email; a nightly backup made in that time copies the list (see
+    Backups below);</li>
     <li>for a decision bought on <code>/api/decide</code>, we keep the task you describe, the plan we
     returned, the paying wallet and any feedback you report on its steps, for 30 days;</li>
     <li>a registration on <code>/api/price-webhook</code> keeps the URL you register, the tools it watches
@@ -479,7 +481,7 @@ ${walletSignInOn ? `  <li id="wallet-sign-in"><b>Wallet sign-in.</b> You can sig
   or document being deleted or expiring, the entries that name it lose the key name and values (the wallet,
   action and time stay, so the log still verifies), and a namespace with no keys, documents or grants left
   loses its whole log.</li>
-  <li><b>Free email alerts.</b> If you enter an email on a free report page to be told when a company, fund, domain or product changes, we store that address, the subject you chose and the dates we checked and emailed, and we send you a confirmation link first: nothing is watched and nothing else is sent until you click it. Alert emails go out at most once a day, only when something changed, through the same transactional provider, and every one carries a one-click unsubscribe link that ends the alert and stops all email. We do not use the address for anything else and do not share it.</li>
+  <li><b>Free email alerts.</b> If you enter an email on a free report page to be told when a company, fund, domain or product changes, we store that address, the subject you chose and the dates we checked and emailed, and we send you a confirmation link first: nothing is watched and nothing else is sent until you click it. Alert emails go out at most once a day, only when something changed, through the same transactional provider, and every one carries an unsubscribe link to a page whose button ends the alert and stops all email (opening the link alone changes nothing), and the one-click unsubscribe a mail app offers does the same. We do not use the address for anything else and do not share it.</li>
 </ul>
 
 <h2 id="third-parties">Third parties</h2>

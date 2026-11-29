@@ -26,13 +26,16 @@
 //     messages, whose payment rides in the body, so every large one is
 //     unpaid here) and reserve a multiple of its body size (what a parse of
 //     it costs in memory, not only the bytes on the wire);
-//   - an unpaid body (every body in FREE_MODE) is read at no less than
-//     UNPAID_MIN_READ_BYTES_PER_SEC once UNPAID_READ_GRACE_MS has passed: a
-//     sender under that floor is answered 408 with Retry-After, its
-//     connection closed and its reservation freed, checked every second and
-//     again before any newcomer is refused busy, so a trickling sender cannot
-//     hold a place another caller needs. A body read at or above the floor is
-//     bounded by the server's requestTimeout, as before.
+//   - an unpaid body (every body in FREE_MODE) read slower than
+//     UNPAID_MIN_READ_BYTES_PER_SEC once UNPAID_READ_GRACE_MS has passed
+//     gives its place up only when another caller needs it: before a
+//     newcomer would be refused busy, or while the other reservations in its
+//     pool (or in the whole budget) sit at or above UNPAID_READ_HIGH_WATER of
+//     it (checked every second). It is then answered 408 with Retry-After, its
+//     connection closed and its reservation freed. A slow sender alone under
+//     those marks (a connector call carrying a photo from a phone uplink, its
+//     payment in the body) is read to the end, bounded by the server's
+//     requestTimeout, as is every body at or above the floor.
 //
 // A route matches with any sub-path under it, and any method, as the parser
 // mounted with app.use on that path does.
@@ -51,6 +54,9 @@ export const DEFAULT_INFLIGHT_MAX_BYTES = 256 * 1024 * 1024;
 // never cut by the floor before that timeout would end it).
 export const UNPAID_READ_GRACE_MS = 5000;
 export const UNPAID_MIN_READ_BYTES_PER_SEC = 64 * 1024;
+// The share of a pool (or of the whole budget) the other reservations must
+// hold before the periodic check cuts a slow sender with no newcomer waiting.
+export const UNPAID_READ_HIGH_WATER = 0.75;
 const FLOOR_CHECK_MS = 1000;
 
 export function largeBodyInflightMaxBytes(env = process.env) {
@@ -110,10 +116,16 @@ export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, 
       res.status(408).json({ error: "body-read-too-slow", retryable: true, hint: pushException(req, `The request body arrived slower than ${Math.round(minReadBytesPerSec / 1024)} KB a second, so this host stopped reading it; send it again at a steady rate. ${NOT_CHARGED}`) });
     } else close();
   }
-  function checkFloor(at = now()) {
+  // Other callers' reservations press on a slow sender's place: in its pool,
+  // or in the whole budget, at or above the high-water mark without its own.
+  const pressed = (w) => inFlight - w.cost >= UNPAID_READ_HIGH_WATER * maxInflightBytes
+    || (w.unpaid && (poolInFlight.get(w.pool) || 0) - w.cost >= UNPAID_READ_HIGH_WATER * poolMax.get(w.pool));
+  // `needed`: a newcomer would otherwise be refused, so every slow sender goes.
+  function checkFloor(at = now(), needed = false) {
+    if (typeof at !== "number") at = now();
     for (const w of [...watched]) {
       if (w.req.complete || w.released()) { watched.delete(w); continue; }
-      if (tooSlow(w, at)) cut(w);
+      if (tooSlow(w, at) && (needed || pressed(w))) cut(w);
     }
     if (!watched.size && timer) { clearInterval(timer); timer = null; }
   }
@@ -152,7 +164,7 @@ export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, 
     const who = clientKey(req);
     const fits = () => inFlight + cost <= maxInflightBytes && (byClient.get(who) || 0) + cost <= perClientMax && (!unpaid || (poolInFlight.get(pool) || 0) + cost <= poolMax.get(pool));
     // Before a newcomer is refused, a holder reading under the floor gives its place up.
-    if (!fits() && watched.size) checkFloor();
+    if (!fits() && watched.size) checkFloor(now(), true);
     if (!fits()) {
       res.set("Retry-After", "5");
       return res.status(503).json({ error: "busy", hint: pushException(req, `This host is reading other large request bodies right now; retry in a few seconds. ${NOT_CHARGED}`) });
@@ -171,8 +183,8 @@ export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, 
     res.on("finish", release);
     res.on("close", release);
     if (freeMode || unpaid) {
-      watched.add({ req, res, release, released: () => released, startAt: now(), startBytes: bytesReadOf(req) });
-      if (!timer) { timer = setInterval(checkFloor, FLOOR_CHECK_MS); timer.unref?.(); }
+      watched.add({ req, res, release, released: () => released, startAt: now(), startBytes: bytesReadOf(req), cost, pool, unpaid });
+      if (!timer) { timer = setInterval(() => checkFloor(now(), false), FLOOR_CHECK_MS); timer.unref?.(); }
     }
     next();
   }

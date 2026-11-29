@@ -120,10 +120,12 @@ export function mountCreditsSpend(app, { credits, grantsForKey = null, salesOn, 
     privateAnswer(res);
     const key = bearerKeyOf(req);
     if (!key) return res.status(401).json({ error: "Send your credits key as Authorization: Bearer a402_..." });
-    // A client held for failed lookups is answered before any key's record
-    // is read, so guessing keys from it costs the store nothing.
+    // A client held for failed lookups (src/credits.js) is limited only on
+    // the keys it guesses: a valid key is always answered (a key holder
+    // behind a shared address with a guesser still reads its own spend), and
+    // an unknown one from a held client is answered 429, not 401, so the hold
+    // also hides which guesses missed.
     const tooMany = () => { res.set("Retry-After", String(credits.badKeyRetryAfter(req.ip))); return res.status(429).json({ error: "Too many requests with a credits key from this client. Try again later.", reason: "rate_limited" }); };
-    if (await credits.badKeyHeld(req.ip)) return tooMany();
     let view = null;
     try { view = await credits.spendView(key, { limit: SPEND_ROWS, grantsOf: grantsForKey }); }
     catch (e) {
@@ -131,6 +133,7 @@ export function mountCreditsSpend(app, { credits, grantsForKey = null, salesOn, 
       return res.status(503).json({ error: "Could not read the balance right now. Retry shortly." });
     }
     if (!view) {
+      if (await credits.badKeyHeld(req.ip)) return tooMany();
       // Only failed lookups count toward the hold.
       credits.noteBadKey(req.ip);
       return res.status(401).json({ error: "Unknown credits key." });
