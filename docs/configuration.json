@@ -38,6 +38,7 @@
     "FINISH_REASON_UNSPECIFIED": "an upstream finish reason",
     "FONTCONFIG_FILE": "passed through to a child process",
     "FONTCONFIG_PATH": "passed through to a child process",
+    "GAME_API_KEY": "named in a code sample a page shows (the reader's own program)",
     "GATEWAY_NETWORK_ERROR": "an error code",
     "GEMINI_DECISION": "a model switch label",
     "INVALID_ARGUMENT": "an upstream status code",
