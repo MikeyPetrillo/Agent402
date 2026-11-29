@@ -421,5 +421,18 @@ for (const t of WALLET_PORTFOLIO_TOOLS) {
   ok(t.resale === "computed", `${t.slug} is marked computed for resale terms`);
 }
 
+// The published examples read protocol treasury contracts, never a person's
+// wallet, and each tool declares the hosts its example reads.
+{
+  const kit = await import("../src/tools/wallet-portfolio-kit.js");
+  const TREASURIES = new Set([kit.AAVE_COLLECTOR_BASE, kit.AAVE_COLLECTOR_ETHEREUM].map((a) => a.toLowerCase()));
+  const HOST_OF = { base: ["mainnet.base.org", "base-mainnet.g.alchemy.com"], arbitrum: ["arb1.arbitrum.io", "arb-mainnet.g.alchemy.com"], ethereum: ["eth-mainnet.g.alchemy.com"] };
+  for (const t of WALLET_PORTFOLIO_TOOLS) {
+    const ex = t.discovery.input, out = t.discovery.output.example;
+    ok(TREASURIES.has(String(ex.address).toLowerCase()) && String(out.address).toLowerCase() === String(ex.address).toLowerCase(), `${t.slug}: the example reads a protocol treasury contract (${ex.address})`);
+    for (const n of ex.networks || [ex.network]) ok((HOST_OF[n] || []).some((h) => t.upstreamHosts.includes(h)), `${t.slug}: upstreamHosts names a host its example's ${n} read uses (${t.upstreamHosts.join(", ")})`);
+  }
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
