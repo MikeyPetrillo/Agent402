@@ -229,6 +229,12 @@ const FIND_TOP1 = [
 // Answers that read as a miss before the phrases and still do: a phrase never
 // turns a qualified or a neighboring task into a confident pick.
 const FIND_STILL_WEAK = ["current gold price", "current stock price", "current price", "jpy volatility", "implied volatility", "bitcoin implied volatility", "tip calculator dollars"];
+// THE THING ASKED FOR (src/find-key-noun.js): the top hit covers the task's
+// modifiers ("youtube", "video", "work") and not the head of its object phrase
+// or the owner it names, so the answer is a miss with every row weak.
+const KEY_NOUN_WEAK = [["youtube video transcript", "transcript"], ["google maps places", null], ["person's work email", "person"]];
+// Controls: the head is covered, the answer stays strong and its tool first.
+const KEY_NOUN_STRONG = [["dns lookup", "dns-lookup"], ["web search", "search"], ["pdf to markdown", "pdf-to-markdown"], ["youtube video search", "search-videos"], ["email validation", "email-validate"]];
 // A stock's price history has no tool while no stock tool is listed: a miss
 // on both surfaces, named as the gap, never a coin tool as a confident pick.
 const STOCK_GAP = ["stock price history", "historical stock prices", "AAPL price history"];
@@ -296,6 +302,16 @@ try {
   for (const q of FIND_STILL_WEAK) {
     const j = await findAnswer(q);
     ok(findMiss(j), `find "${q}" still reads as a miss (top ${j.results?.[0]?.slug || "none"}, covered ${j.rarestTermCovered})`);
+  }
+  for (const [q, word] of KEY_NOUN_WEAK) {
+    const j = await findAnswer(q);
+    ok(j.weakMatches === true && (j.results || []).length > 0 && j.results.every((x) => x.weak === true) && j.rarestTermCovered === false
+      && (word === null || (j.keyNouns || []).includes(word) && j.keyNounsCovered === false),
+      `find "${q}" is a weak match, every row weak${word ? `, "${word}" uncovered` : ""} (top ${j.results?.[0]?.slug || "none"}, key ${JSON.stringify(j.keyNouns)}, weak ${j.weakMatches})`);
+  }
+  for (const [q, expected] of KEY_NOUN_STRONG) {
+    const j = await findAnswer(q);
+    ok(j.results?.[0]?.slug === expected && !findMiss(j) && j.keyNounsCovered !== false, `find "${q}" stays strong on ${expected} (got ${j.results?.[0]?.slug}, key ${JSON.stringify(j.keyNouns)} covered ${j.keyNounsCovered})`);
   }
   if (!stockToolServed("stock-history")) {
     for (const q of STOCK_GAP) {
