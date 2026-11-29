@@ -354,12 +354,17 @@ if (process.env.RENDER_EGRESS_PROXY_URL) {
     {
       const spin = http.createServer((req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end("<!doctype html><title>t</title><body>x<script>addEventListener('load',()=>setTimeout(()=>{for(;;){}},50))</script></body>"); });
       await new Promise((r) => spin.listen(0, "127.0.0.1", r));
-      T.setLimits({ stepDeadlineMs: 3000, readTimeoutMs: 1000, settleMs: 500, closeTimeoutMs: 2000 });
-      const t0 = Date.now();
-      const r = await Promise.race([outcome(() => step(A, null, { action: "goto", url: `http://localhost:${spin.address().port}/` })), new Promise((res) => setTimeout(() => res({ hung: true }), 15_000))]);
-      const took = Date.now() - t0;
-      ok(!r.hung && took < 8000 && [...T.sessions.values()].every((x) => !x.busy), `a page that busy-loops after load answers by the deadline (${r.hung ? "hung" : `${r.error?.statusCode || 200} in ${took} ms`}) and leaves no session busy`);
-      T.setLimits(null);
+      // Each bound alone: the step deadline with reads that would wait a
+      // minute, then the read bound with a step deadline of a minute.
+      for (const [label, limits] of [["the step deadline", { stepDeadlineMs: 3000, readTimeoutMs: 60_000 }], ["each read's own bound", { stepDeadlineMs: 60_000, readTimeoutMs: 1000 }]]) {
+        T.setLimits({ ...limits, settleMs: 500, closeTimeoutMs: 2000 });
+        const t0 = Date.now();
+        const r = await Promise.race([outcome(() => step(A, null, { action: "goto", url: `http://localhost:${spin.address().port}/` })), new Promise((res) => setTimeout(() => res({ hung: true }), 15_000))]);
+        const took = Date.now() - t0;
+        ok(!r.hung && took < 8000 && [...T.sessions.values()].every((x) => !x.busy), `${label}: a page that busy-loops after load answers in time (${r.hung ? "hung" : `${r.error?.statusCode || 200} in ${took} ms`}) and leaves no session busy`);
+        T.setLimits(null);
+        await T.reset();
+      }
       spin.close();
       await T.reset();
       // A session still marked busy far past the deadline is reclaimed.
