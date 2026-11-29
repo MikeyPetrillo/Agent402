@@ -65,7 +65,7 @@ const CALLS = {
   "src/mpp-tempo.js": [F("MPP relay, fixed base"), F("MPP relay retry, same init", { t: "init" })],
   "src/our-side-control.js": [F("the crawl's control read: this server's own public /health and the operator's listed https hosts (configuration); redirect manual; the AbortSignal timeout rides in the init built beside the call", { t: "init" })],
   "src/pages.js": [S, S],
-  "src/payments.js": [F("Solana public RPC, boot-time check")],
+  "src/payments.js": [F("the configured eip155:4663 RPC: the CASHCAT token code read at boot (eth_getCode), AbortSignal timeout"), F("Solana public RPC, boot-time check")],
   "src/pow.js": [S, S],
   "src/revenue-ledger.js": [F("Stellar Horizon")],
   "src/revenue-live.js": [F("configured bases, walked"), F("configured RPC list"), F("Stellar Horizon"), F("chain explorer, fixed host")],
@@ -123,6 +123,7 @@ const CALLS = {
   "src/worker-client.js": [F("render worker from configuration")],
   "src/x402-buyer.js": [
     I("seller bare leg: reqInit carries the pinned dispatcher, redirect manual and the timeout", { t: "init", g: "init" }),
+    I("seller paid resend under the same payment identifier: the same pinned init, a fresh pinned dispatcher, its own timeout"),
     I("seller paid leg, pinned"),
     I("seller paid retry, pinned"),
   ],
@@ -133,6 +134,7 @@ const CALLS = {
 const DEFAULTS = {
   "src/async-jobs.js": { n: 1, cls: "loopback" },
   "src/avm-sponsorship.js": { n: 1, cls: "fixed" },
+  "src/cashcat-quote.js": { n: 1, cls: "fixed", note: "jsonRpcCaller: the configured eip155:4663 RPC (eth_call to the pinned pools), AbortSignal timeout" },
   "src/decision-one.js": { n: 1, cls: "fixed" },
   "src/discovery-rerank.js": { n: 1, cls: "fixed" },
   "src/drain-abort.js": { n: 1, cls: "wrapper" },
