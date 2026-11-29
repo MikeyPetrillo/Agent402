@@ -550,6 +550,8 @@
     "voice-call",
     "wallet-balance",
     "wallet-balances",
+    "wallet-pnl",
+    "wallet-positions",
     "wallet-transactions",
     "wallet-transfers-multichain",
     "weather-air-quality",

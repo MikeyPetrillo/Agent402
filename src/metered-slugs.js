@@ -86,6 +86,9 @@ export const METERED_SLUGS = new Set([
   "l2-gas-comparison",
   // wallet-balances: the keyed EVM lane and the configured Solana RPC.
   "wallet-balances",
+  // wallet-positions, wallet-pnl: archive reads and wide log ranges need the
+  // keyed lane, which CI does not hold.
+  "wallet-positions", "wallet-pnl",
   // CDP (Coinbase Developer Platform keys). onchain-sql-schema is served from
   // a schema kept here and needs no key, so the sweeps drive it.
   "testnet-fund", "onramp-link", "onchain-sql",

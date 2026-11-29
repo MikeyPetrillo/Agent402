@@ -1,0 +1,357 @@
+// wallet-pnl: realized and unrealized profit and loss of one EVM wallet on one
+// chain over a bounded window, computed here from our own chain reads
+// (src/tools/wallet-evm-reads.js):
+//
+//   1. The wallet's ERC-20 Transfer logs for the committed token list
+//      (src/tools/wallet-evm-list.js), in and out, and the Uniswap v3 Swap
+//      events that paid the wallet directly, walked newest first in block
+//      ranges under a read budget (PNL_LOG_READS_MAX). A range the lane
+//      refuses as too wide is split; when the budget is spent the window that
+//      was read is what the answer covers, and it says so (window.coversRequested).
+//   2. The listed tokens' balances and USDC pool prices at the block before
+//      the covered window (the opening position, costed at that block's pool
+//      price) and at the head (the closing price).
+//   3. The transfers grouped by transaction. A transaction where the wallet
+//      sent one listed token and received another is a trade: with USDC on one
+//      side and one token on the other, the token's price is the trade's own
+//      USDC amount per token; otherwise the pool price at that block, read for
+//      at most PNL_PRICE_BLOCKS_MAX blocks. A transfer in is an acquisition at
+//      the pool price; a transfer out leaves at average cost and realizes
+//      nothing.
+//   4. Average cost per token, in block order: realized = amount sold x (sale
+//      price - average cost); unrealized = closing amount x head price -
+//      remaining cost.
+//
+// What it does not read: native coin legs (they leave no Transfer log),
+// tokens outside the list, fees paid in gas. A token with any lot that could
+// not be priced inside the budget answers null PnL with the reason; a token
+// whose tracked amount differs from its balance at the head says so
+// (reconciled: false). Facts computed from chain state, not advice.
+import {
+  ABI, call, multicall, headBlock, countingRpc, findUsdcPools, poolStateCalls, priceFromPoolState, POOL_STATE_CALLS,
+  units, unitsString, usd, isoOfSeconds, toTag, hasKeyedLane, USDC_PRICE_BASIS,
+} from "./wallet-evm-reads.js";
+import { MULTICALL3, WALLET_CHAINS } from "./wallet-evm-list.js";
+import { blockMs } from "../chain-block-time.js";
+import { partialFields } from "../partial-answer.js";
+
+export const PNL_DEFAULT_DAYS = 7;
+export const PNL_MAX_DAYS = 30;
+export const PNL_LOG_READS_MAX = 18;     // eth_getLogs calls (three per range)
+export const PNL_PRICE_BLOCKS_MAX = 8;   // historical price reads, one per block
+export const PNL_EVENTS_MAX = 3000;      // Transfer logs processed
+export const PNL_TRADES_SHOWN = 25;
+// head + logs + pools + opening + closing + price blocks
+export const PNL_READS_MAX = 1 + PNL_LOG_READS_MAX + 1 + 1 + 1 + PNL_PRICE_BLOCKS_MAX;
+
+export const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+export const V3_SWAP_TOPIC = "0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67";
+// A lane's refusal of a range as too wide (each provider words its own).
+export const RANGE_REFUSAL = /block range|range (?:is )?too|ranges over|range \d+ exceeds|greater than \d+ max|returned more than|exceeds? max results|response size|too many blocks|limited to|query timeout/i;
+
+export const PNL_METHOD = Object.freeze({
+  costBasis: "Average cost per token, in block order. The opening balance (at the block before the covered window) is costed at that block's pool price.",
+  trades: "A transaction in which the wallet sent one listed token and received another. With USDC on one side and one token on the other, the token's price is the trade's own USDC amount per token; otherwise the pool price at that block.",
+  transfers: "A transfer in is an acquisition at the pool price at its block; a transfer out leaves at average cost and realizes nothing.",
+  realized: "Amount sold x (sale price - average cost at the sale).",
+  unrealized: "Closing tracked amount x the head block's pool price - the remaining cost.",
+  prices: USDC_PRICE_BASIS,
+  notRead: "Native coin legs (no Transfer log), tokens outside the list, gas fees.",
+});
+
+const pad = (a) => "0x" + a.slice(2).padStart(64, "0");
+const addrOfTopic = (t) => "0x" + String(t || "").slice(-40).toLowerCase();
+
+function bad(message, statusCode = 400) {
+  return Object.assign(new Error(message), { statusCode });
+}
+
+/** Blocks covering `days` at the chain's block time now. */
+export function windowBlocks(chain, days) {
+  const ms = chain === "ethereum" ? 12_000 : blockMs(chain);
+  return Math.max(1, Math.ceil((days * 86_400_000) / ms));
+}
+
+/**
+ * Walk [fromBlock, toBlock] newest first under the log-read budget. Resolves
+ * { transfers, swapTxs, coveredFrom, ranges, stopReason, capped }.
+ */
+export async function walkLogs(rpc, chain, address, fromBlock, toBlock, { maxReads = PNL_LOG_READS_MAX, maxEvents = PNL_EVENTS_MAX } = {}) {
+  const c = WALLET_CHAINS[chain];
+  const tokens = c.tokens.map((t) => t.address);
+  const me = pad(address);
+  const start = rpc.counter.calls;
+  const transfers = [];
+  const swapTxs = new Set();
+  let hi = toBlock, span = toBlock - fromBlock + 1, ranges = 0, stopReason = null, capped = false, retried = false;
+  while (hi >= fromBlock) {
+    if (rpc.counter.calls - start + 3 > maxReads) { stopReason = "log read budget spent"; break; }
+    const lo = Math.max(fromBlock, hi - span + 1);
+    const range = { fromBlock: toTag(lo), toBlock: toTag(hi) };
+    let got;
+    try {
+      got = await Promise.all([
+        rpc("eth_getLogs", [{ ...range, address: tokens, topics: [TRANSFER_TOPIC, null, me] }]),
+        rpc("eth_getLogs", [{ ...range, address: tokens, topics: [TRANSFER_TOPIC, me] }]),
+        rpc("eth_getLogs", [{ ...range, topics: [V3_SWAP_TOPIC, null, me] }]),
+      ]);
+    } catch (e) {
+      if (RANGE_REFUSAL.test(String(e?.message)) && span > 1) { span = Math.max(1, Math.ceil(span / 4)); continue; }
+      // Any other failure gets one more try of the same range (a lane's
+      // momentary throttle), then ends the walk.
+      if (!retried && Number(e?.statusCode) !== 400) { retried = true; continue; }
+      stopReason = Number(e?.statusCode) === 400 ? "the lane refused the log read" : "a log read did not complete";
+      break;
+    }
+    if (!got.every(Array.isArray)) { stopReason = "a log read answered no list"; break; }
+    ranges++;
+    retried = false;
+    const seen = new Set();
+    for (const l of [...got[0], ...got[1]]) {
+      const id = `${l?.transactionHash}|${l?.logIndex}`;
+      if (seen.has(id)) continue; // a self-transfer is in both lists
+      seen.add(id);
+      const b = Number.parseInt(l?.blockNumber, 16);
+      if (!(b >= lo && b <= hi) || !Array.isArray(l.topics) || l.topics.length < 3) continue;
+      const token = String(l.address || "").toLowerCase();
+      if (!tokens.includes(token)) continue;
+      let value;
+      try { value = BigInt(l.data === "0x" ? 0 : l.data); } catch { continue; }
+      transfers.push({ block: b, logIndex: Number.parseInt(l.logIndex, 16) || 0, tx: String(l.transactionHash).toLowerCase(), token, from: addrOfTopic(l.topics[1]), to: addrOfTopic(l.topics[2]), value });
+    }
+    for (const l of got[2]) if (l?.transactionHash) swapTxs.add(String(l.transactionHash).toLowerCase());
+    hi = lo - 1;
+    if (transfers.length >= maxEvents) { capped = true; stopReason = "event cap reached"; break; }
+  }
+  return { transfers, swapTxs, coveredFrom: hi + 1, ranges, stopReason, capped };
+}
+
+/** The listed tokens' balances, the block's timestamp and every pool's
+ *  state at one block, in one batched read. */
+async function snapshot(rpc, chain, address, poolsByToken, blockTag) {
+  const c = WALLET_CHAINS[chain];
+  const priced = c.tokens.filter((t) => t.address !== c.usdc.address);
+  const calls = [
+    call(MULTICALL3, ABI.multicall, "getCurrentBlockTimestamp"),
+    ...c.tokens.map((t) => call(t.address, ABI.erc20, "balanceOf", [address])),
+    ...priced.flatMap((t) => poolStateCalls(chain, poolsByToken.get(t.address) || [])),
+  ];
+  const r = await multicall(rpc, calls, blockTag);
+  const balances = new Map(c.tokens.map((t, i) => [t.address, r[1 + i].ok ? BigInt(r[1 + i].value) : null]));
+  const prices = pricesFrom(chain, priced, poolsByToken, r.slice(1 + c.tokens.length));
+  return { time: r[0].ok ? isoOfSeconds(r[0].value) : null, balances, prices };
+}
+
+function pricesFrom(chain, tokens, poolsByToken, results) {
+  const c = WALLET_CHAINS[chain];
+  const out = new Map([[c.usdc.address, { priceUsd: 1 }]]);
+  let off = 0;
+  for (const t of tokens) {
+    const pools = poolsByToken.get(t.address) || [];
+    out.set(t.address, priceFromPoolState(chain, t.address, t.decimals, pools, results.slice(off, off + pools.length * POOL_STATE_CALLS)));
+    off += pools.length * POOL_STATE_CALLS;
+  }
+  return out;
+}
+
+/** Pool prices for `tokens` at each of `blocks` (one batched read per block). */
+async function pricesAtBlocks(rpc, chain, blocks, tokensByBlock, poolsByToken) {
+  const c = WALLET_CHAINS[chain];
+  const byAddr = new Map(c.tokens.map((t) => [t.address, t]));
+  const out = new Map();
+  await Promise.all(blocks.map(async (b) => {
+    const tokens = [...tokensByBlock.get(b)].map((a) => byAddr.get(a));
+    const calls = [call(MULTICALL3, ABI.multicall, "getCurrentBlockTimestamp"), ...tokens.flatMap((t) => poolStateCalls(chain, poolsByToken.get(t.address) || []))];
+    try {
+      const r = await multicall(rpc, calls, toTag(b));
+      out.set(b, { time: r[0].ok ? isoOfSeconds(r[0].value) : null, prices: pricesFrom(chain, tokens, poolsByToken, r.slice(1)) });
+    } catch { out.set(b, null); }
+  }));
+  return out;
+}
+
+/** Group transfers into transactions, oldest first: { tx, block, deltas Map }. */
+export function groupByTx(transfers, address) {
+  const txs = new Map();
+  for (const t of transfers) {
+    let g = txs.get(t.tx);
+    if (!g) { g = { tx: t.tx, block: t.block, first: t.logIndex, deltas: new Map() }; txs.set(t.tx, g); }
+    g.first = Math.min(g.first, t.logIndex);
+    const d = (t.to === address ? t.value : 0n) - (t.from === address ? t.value : 0n);
+    g.deltas.set(t.token, (g.deltas.get(t.token) || 0n) + d);
+  }
+  return [...txs.values()]
+    .map((g) => { for (const [k, v] of g.deltas) if (v === 0n) g.deltas.delete(k); return g; })
+    .filter((g) => g.deltas.size)
+    .sort((a, b) => a.block - b.block || a.first - b.first);
+}
+
+/**
+ * Average-cost ledger over the grouped transactions. `priceAt(tx, token)`
+ * resolves the pool price for a lot that has no execution price (or null).
+ * Pure: every price is passed in.
+ */
+export function ledger(chain, txs, { opening, openingPrices, closingPrices, balancesNow, priceAt, swapTxs = new Set() }) {
+  const c = WALLET_CHAINS[chain];
+  const usdcAddr = c.usdc.address;
+  const tokens = new Map();
+  const rowOf = (t) => {
+    let r = tokens.get(t.address);
+    if (!r) {
+      r = { t, qty: 0, cost: 0, realized: 0, opening: 0, openingPrice: null, acquired: 0, disposed: 0, transferredIn: 0, transferredOut: 0, untrackedOut: 0, unpricedLots: 0, lots: 0 };
+      tokens.set(t.address, r);
+    }
+    return r;
+  };
+  for (const t of c.tokens) {
+    if (t.address === usdcAddr) continue;
+    const raw = opening?.get(t.address);
+    if (raw && raw > 0n) {
+      const r = rowOf(t);
+      r.opening = units(raw, t.decimals);
+      r.openingPrice = openingPrices?.get(t.address)?.priceUsd ?? null;
+      r.qty = r.opening; r.lots++;
+      if (r.openingPrice == null) r.unpricedLots++; else r.cost = r.opening * r.openingPrice;
+    }
+  }
+  const byAddr = new Map(c.tokens.map((t) => [t.address, t]));
+  const trades = [];
+  for (const g of txs) {
+    const legs = [...g.deltas].map(([addr, raw]) => ({ t: byAddr.get(addr), raw, amount: units(raw < 0n ? -raw : raw, byAddr.get(addr).decimals) }));
+    const outs = legs.filter((l) => l.raw < 0n), ins = legs.filter((l) => l.raw > 0n);
+    const isTrade = outs.length > 0 && ins.length > 0;
+    const usdcLeg = legs.find((l) => l.t.address === usdcAddr);
+    const others = legs.filter((l) => l.t.address !== usdcAddr);
+    const exec = isTrade && usdcLeg && others.length === 1 && Math.sign(Number(usdcLeg.raw)) !== Math.sign(Number(others[0].raw)) && others[0].amount > 0
+      ? usdcLeg.amount / others[0].amount : null;
+    let basis = exec != null ? "execution" : "pool";
+    for (const l of others) {
+      const r = rowOf(l.t);
+      const p = exec != null ? exec : priceAt(g, l.t.address);
+      if (p == null) basis = "unpriced";
+      r.lots++;
+      if (l.raw > 0n) {
+        if (isTrade) r.acquired += l.amount; else r.transferredIn += l.amount;
+        if (p == null) r.unpricedLots++; else r.cost += l.amount * p;
+        r.qty += l.amount;
+      } else {
+        const tracked = Math.min(l.amount, r.qty);
+        const avg = r.qty > 0 ? r.cost / r.qty : 0;
+        if (isTrade) {
+          r.disposed += l.amount;
+          if (p == null) r.unpricedLots++; else r.realized += tracked * (p - avg);
+        } else r.transferredOut += l.amount;
+        if (l.amount > r.qty) r.untrackedOut += l.amount - r.qty;
+        r.cost -= tracked * avg;
+        r.qty -= tracked;
+      }
+    }
+    if (isTrade) trades.push({
+      tx: g.tx, block: g.block,
+      sold: outs.map((l) => ({ symbol: l.t.symbol, amount: l.amount })), bought: ins.map((l) => ({ symbol: l.t.symbol, amount: l.amount })),
+      venue: swapTxs.has(g.tx) ? "uniswap-v3-pool" : null, priceBasis: basis,
+    });
+  }
+  const rows = [...tokens.values()].map((r) => {
+    const now = closingPrices.get(r.t.address)?.priceUsd ?? null;
+    const bal = balancesNow.get(r.t.address);
+    const balNow = bal == null ? null : units(bal, r.t.decimals);
+    const qty = Number(r.qty.toPrecision(12));
+    const reconciled = balNow == null ? null : Math.abs(balNow - qty) <= Math.max(1e-9, Math.abs(balNow) * 1e-6);
+    let state = "ok", reason;
+    if (r.unpricedLots) { state = "incomplete"; reason = `${r.unpricedLots} lot(s) had no price inside the read budget or no usable pool`; }
+    else if (now == null && qty > 0) { state = "incomplete"; reason = "no usable pool price at the head block"; }
+    else if (r.untrackedOut > 0) { state = "partial"; reason = "more left the wallet than the covered window shows it holding; realized PnL covers the tracked amount only"; }
+    const ok = state !== "incomplete";
+    return {
+      symbol: r.t.symbol, contract: r.t.address,
+      openingAmount: r.opening, openingPriceUsd: r.openingPrice,
+      acquiredAmount: r.acquired, disposedAmount: r.disposed, transferredInAmount: r.transferredIn, transferredOutAmount: r.transferredOut,
+      ...(r.untrackedOut > 0 ? { untrackedOutAmount: Number(r.untrackedOut.toPrecision(12)) } : {}),
+      closingAmount: qty, balanceNow: balNow, reconciled,
+      priceNowUsd: now, averageCostUsd: qty > 0 && ok ? Number((r.cost / qty).toPrecision(10)) : null,
+      costBasisUsd: ok ? usd(r.cost) : null,
+      realizedUsd: ok ? usd(r.realized) : null,
+      unrealizedUsd: ok && now != null ? usd(qty * now - r.cost) : (ok && qty === 0 ? 0 : null),
+      lots: r.lots, pnlState: state, ...(reason ? { reason } : {}),
+    };
+  });
+  return { rows, trades };
+}
+
+/** The whole answer. `days` and `chain` are validated by the caller. */
+export async function walletPnl(address, chain, days, { env = process.env, jsonRpc } = {}) {
+  const c = WALLET_CHAINS[chain];
+  const rpc = countingRpc(chain, { env, ...(jsonRpc ? { jsonRpc } : {}) });
+  if (!rpc) throw bad(`wallet-pnl has no RPC lane for ${chain} on this deployment`, 503);
+  const head = await headBlock(rpc);
+  const requestedFrom = Math.max(1, head.number - windowBlocks(chain, days) + 1);
+  const priced = c.tokens.filter((t) => t.address !== c.usdc.address).map((t) => t.address);
+  const [poolsByToken, logs] = await Promise.all([
+    findUsdcPools(rpc, chain, priced, head.tag),
+    walkLogs(rpc, chain, address, requestedFrom, head.number),
+  ]);
+  if (logs.ranges === 0) throw bad(`wallet-pnl could not read ${chain}'s logs on this deployment (${logs.stopReason})`, 503);
+  const openingTag = toTag(logs.coveredFrom - 1);
+  const [closing, opening] = await Promise.all([
+    snapshot(rpc, chain, address, poolsByToken, head.tag),
+    snapshot(rpc, chain, address, poolsByToken, openingTag).catch(() => null),
+  ]);
+
+  const txs = groupByTx(logs.transfers, address);
+  // Lots with no execution price need the pool price at their block.
+  const need = new Map();
+  for (const g of txs) {
+    const keys = [...g.deltas.keys()];
+    const others = keys.filter((k) => k !== c.usdc.address);
+    const signs = [...g.deltas.values()].map((v) => v > 0n);
+    const isTrade = signs.includes(true) && signs.includes(false);
+    const exec = isTrade && keys.includes(c.usdc.address) && others.length === 1 && (g.deltas.get(c.usdc.address) > 0n) !== (g.deltas.get(others[0]) > 0n);
+    if (exec || !others.length) continue;
+    if (!need.has(g.block)) need.set(g.block, new Set());
+    for (const o of others) need.get(g.block).add(o);
+  }
+  const blocksNeeded = [...need.keys()].sort((a, b) => b - a);
+  const readBlocks = blocksNeeded.slice(0, PNL_PRICE_BLOCKS_MAX);
+  const atBlock = await pricesAtBlocks(rpc, chain, readBlocks, need, poolsByToken);
+  const priceAt = (g, token) => atBlock.get(g.block)?.prices.get(token)?.priceUsd ?? null;
+
+  const { rows, trades } = ledger(chain, txs, {
+    opening: opening?.balances, openingPrices: opening?.prices, closingPrices: closing.prices,
+    balancesNow: closing.balances, priceAt, swapTxs: logs.swapTxs,
+  });
+  const shown = trades.slice(-PNL_TRADES_SHOWN).reverse();
+  const counted = rows.filter((r) => r.pnlState !== "incomplete");
+  const timeOf = new Map([...atBlock].filter(([, v]) => v?.time).map(([b, v]) => [b, v.time]));
+  return {
+    address, network: chain, chainId: c.chainId,
+    window: {
+      days, requestedFromBlock: requestedFrom, fromBlock: logs.coveredFrom, toBlock: head.number,
+      fromTime: opening?.time ?? null, toTime: closing.time,
+      coversRequested: logs.coveredFrom <= requestedFrom, logRangesRead: logs.ranges,
+      ...(logs.stopReason && logs.coveredFrom > requestedFrom ? { stopReason: logs.stopReason } : {}),
+    },
+    tokens: rows,
+    totals: {
+      realizedUsd: usd(counted.reduce((s, r) => s + (r.realizedUsd || 0), 0)),
+      unrealizedUsd: usd(counted.reduce((s, r) => s + (r.unrealizedUsd || 0), 0)),
+      tokensCounted: counted.length, tokensIncomplete: rows.length - counted.length,
+      basis: "Sums over the tokens whose every lot was priced; incomplete tokens are not in them.",
+    },
+    trades: shown.map((t) => ({ ...t, time: timeOf.get(t.block) ?? null })),
+    tradesTotal: trades.length, ...partialFields(trades.length, shown.length),
+    transfersRead: logs.transfers.length,
+    skipped: {
+      nativeCoin: "native coin legs are not read: they leave no Transfer log",
+      unlistedTokens: `only the ${c.tokens.length} listed tokens are read`,
+      priceBlocksSkipped: blocksNeeded.length - readBlocks.length,
+      openingRead: opening != null,
+      eventCapReached: logs.capped,
+      ...(hasKeyedLane(env) ? {} : { lane: "no keyed lane on this deployment: wide log ranges and historical reads may be refused" }),
+    },
+    tokenList: c.tokens.map((t) => t.symbol),
+    method: PNL_METHOD,
+    reads: { rpcCalls: rpc.counter.calls, max: PNL_READS_MAX },
+    fetchedAt: new Date().toISOString(),
+  };
+}
