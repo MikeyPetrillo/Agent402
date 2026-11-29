@@ -364,6 +364,40 @@ globalThis.fetch = realFetch;
   _resetHardCaps();
 }
 
+// --- unit boundaries: a batch counts every unit it carries ------------------------
+// A call that carries several units (a JSON-RPC batch) is let through only when
+// all of them fit: at exactly the budget it goes ahead, one unit over it is
+// refused, and the day's count grows by the batch's units, not by one.
+{
+  const { takeHardCapShare, hardCapShareStatus } = await import("../src/upstream-hard-caps.js");
+  const used = () => hardCapShareStatus(T0)["wallet-pnl"].usedToday;
+  process.env.HARDCAP_ALCHEMY_CALLS = "100";
+  process.env.WALLET_PNL_KEYED_DAILY_MAX = "5";
+  _resetHardCaps();
+  ok(takeHardCapShare("wallet-pnl", "alchemy", T0, 3) === true && used() === 3, `share: a batch of 3 counts 3 units (used ${used()})`);
+  ok(takeHardCapShare("wallet-pnl", "alchemy", T0, 2) === true && used() === 5, `share: a batch that lands exactly on the budget goes ahead (used ${used()} of 5)`);
+  ok(takeHardCapShare("wallet-pnl", "alchemy", T0, 1) === false && used() === 5, `share: one unit over the budget is refused (used ${used()})`);
+  _resetHardCaps();
+  takeHardCapShare("wallet-pnl", "alchemy", T0, 3);
+  ok(takeHardCapShare("wallet-pnl", "alchemy", T0, 3) === false && used() === 3, `share: a batch of 3 with 2 left is refused whole, nothing taken (used ${used()})`);
+  ok(takeHardCapShare("wallet-pnl", "alchemy", T0, 2) === true && used() === 5, `share: the batch that fits the 2 left goes ahead (used ${used()})`);
+  delete process.env.WALLET_PNL_KEYED_DAILY_MAX;
+
+  const g = () => hardCapStatus(T0).upstreams.brave.usedToday;
+  process.env.HARDCAP_BRAVE_CALLS = "5";
+  _resetHardCaps();
+  ok(takeHardCap("brave", T0, 3) === true && g() === 3, `cap: a batch of 3 counts 3 units (used ${g()})`);
+  ok(takeHardCap("brave", T0, 2) === true && g() === 5, `cap: a batch that lands exactly on the ceiling goes ahead (used ${g()} of 5)`);
+  ok(takeHardCap("brave", T0, 1) === false && g() === 5, `cap: one unit over the ceiling is refused (used ${g()})`);
+  _resetHardCaps();
+  takeHardCap("brave", T0, 4);
+  ok(takeHardCap("brave", T0, 2) === false && g() === 4, `cap: a batch of 2 with 1 left is refused whole, nothing taken (used ${g()})`);
+  ok(takeHardCap("brave", T0, 1) === true && g() === 5, `cap: the one unit left is taken (used ${g()})`);
+  delete process.env.HARDCAP_BRAVE_CALLS;
+  delete process.env.HARDCAP_ALCHEMY_CALLS;
+  _resetHardCaps();
+}
+
 // Every share of a keyed ceiling is documented with its variable where the
 // rules live (CLAUDE.md or .claude/rules), so an operator can find and set it.
 {
