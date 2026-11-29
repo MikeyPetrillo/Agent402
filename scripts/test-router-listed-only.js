@@ -86,7 +86,10 @@ const PASSING = { routable: true, networks: ["eip155:8453", "solana:5eykt4UsFv8P
 {
   const tier = { slug: "route-execute-max", execPriceUsd: 0.55, underlyingMaxUsd: 0.5 };
   const row = (origin) => ({ seller: origin, slug: "prices", url: `${origin}/v1/prices`, method: "GET", price: "$0.01", networks: ["eip155:8453"] });
-  const run = async (list) => {
+  // The task names no capability gap (src/capability-gaps.js): "stock prices"
+  // is the stock-price family, whose 404 sets aside every row not named for a
+  // stock's price before any seller is weighed, so it never reaches this check.
+  const run = async (list, task = "commodity prices") => {
     const buys = [];
     const tool = buildRouteExecuteTool({
       getCatalog: () => ({}), tier,
@@ -97,13 +100,16 @@ const PASSING = { routable: true, networks: ["eip155:8453", "solana:5eykt4UsFv8P
       recordPurchase: () => {}, retractPurchase: () => {},
     });
     let err = null, out = null;
-    try { out = await tool.handler({ task: "stock prices", include: "external" }, {}); } catch (e) { err = e; }
+    try { out = await tool.handler({ task, include: "external" }, {}); } catch (e) { err = e; }
     return { buys, err, out };
   };
   const only = await run([row(EXCLUDED)]);
   ok(only.buys.length === 0 && only.err?.statusCode === 409 && /lists that outside seller and does not buy from it/.test(only.err.message) && /Nothing was spent/.test(only.err.message), `an excluded candidate is refused at buy time and nothing is bought (${only.err?.statusCode}: ${only.err?.message})`);
   ok(!only.err.message.includes(EXCLUDED_DOMAIN), "the refusal names no host");
   PUBLIC_TEXT.push(["route-execute 409", only.err.message]);
+  // A gap task buys from neither: the gap's 404 comes first, nothing bought.
+  const gap = await run([row(EXCLUDED), row(CONTROL)], "stock prices");
+  ok(gap.buys.length === 0 && gap.err?.statusCode === 404 && /named for a stock's current price/.test(gap.err.message), `a stock-price task with no row named for it is the gap's 404, nothing bought (${gap.err?.statusCode})`);
   const both = await run([row(EXCLUDED), row(CONTROL)]);
   ok(both.buys.length === 1 && new URL(both.buys[0]).origin === new URL(CONTROL).origin, `the next candidate, an unlisted control, is bought (${both.buys.join(", ")})`);
   // Every candidate dropped by the resolver as listed only: the refusal says so.
