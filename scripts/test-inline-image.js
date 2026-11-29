@@ -183,6 +183,11 @@ await throwsWith(() => readInlineImage("!!!!" + png.toString("base64"), OPTS), 4
   ok(structuralTokensWithin(many, 51_200) === 51_201, "a large array of small values stops counting just past the bound");
   const escaped = Buffer.from(`["${'\\"'.repeat(1000)}",1,2]`);
   ok(structuralTokensWithin(escaped, 100) === 3, "escaped quotes stay inside their string");
+  // Bytes only: a string or an array counted as bytes would read no structure
+  // at all and pass any bound, so each is refused with a TypeError.
+  const refusedAs = (v) => { try { structuralTokensWithin(v, 10); return "counted"; } catch (e) { return e instanceof TypeError ? "TypeError" : String(e); } };
+  const shapes = ["[".repeat(1000), new Array(1000).fill("["), { length: 1000 }, null];
+  ok(shapes.every((v) => refusedAs(v) === "TypeError"), `a string, an array, an array-like and null are refused, never counted (${shapes.map(refusedAs).join(", ")})`);
 }
 
 // 7. A booted server: the connector and the REST routes.

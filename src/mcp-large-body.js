@@ -16,8 +16,13 @@
 import express from "express";
 
 /** Structural characters ({ [ , :) outside JSON strings, counted up to `max`;
- *  returns max + 1 as soon as the count passes it. Linear in the body. */
+ *  returns max + 1 as soon as the count passes it. Linear in the body.
+ *  Bytes only: a string or an array would compare characters or elements
+ *  against byte codes, count nothing and pass any bound, so either throws. */
 export function structuralTokensWithin(buf, max) {
+  if (typeof buf !== "object" || buf === null || Array.isArray(buf) || !Buffer.isBuffer(buf)) {
+    throw new TypeError("structuralTokensWithin reads a Buffer");
+  }
   let n = 0;
   let i = 0;
   const len = buf.length;
@@ -64,8 +69,8 @@ export function createMcpLargeJson({ limitBytes, maxTokens, smallBytes = 100 * 1
     if (declared === null && req.headers["transfer-encoding"] === undefined) return next();
     raw(req, res, (err) => {
       if (err) return next(err);
-      if (!Buffer.isBuffer(req.body)) return next();
       const buf = req.body;
+      if (typeof buf !== "object" || buf === null || Array.isArray(buf) || !Buffer.isBuffer(buf)) return next();
       if (structuralTokensWithin(buf, maxTokens) > maxTokens) {
         return res.status(413).json({ jsonrpc: "2.0", error: { code: -32600, message: `Request body has more than ${maxTokens} JSON elements; a large message may carry one long value (an inline image), not many small ones.` }, id: null });
       }
