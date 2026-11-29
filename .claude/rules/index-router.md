@@ -319,7 +319,7 @@ Loaded when an index, discovery, router or buyer file is read.
   its own rule: a seller of personal data about individuals is excluded (`categoryExcluded`), so
   `email-finder` and `person-enrichment` read as a miss with no outside pick. Those two are also
   hand-off only (`handOff`, `routeListed: false`): route-and-execute refuses the task with the
-  uncharged `hand_off_only` 404 before any seller is resolved and skips a listing named for
+  `hand_off_only` 404 before any seller is resolved and skips a listing named for
   either at buy time, and `src/route-category.js` reads every name those families accept
   (identifiers split at case boundaries) as personal data, so neither layer rests on the
   other's wording (the cross-check in `scripts/test-capability-gaps.js`). The hosted
