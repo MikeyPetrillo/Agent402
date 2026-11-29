@@ -139,7 +139,7 @@ async function makeRoom(ownerKey) {
     if (!candidates.length) {
       const soonest = Math.min(...[...sessions.values()].map((s) => Math.min(s.expiresAt - t, s.busy ? L.stepDeadlineMs : L.evictGraceMs - (t - s.lastUsed))));
       const wait = Math.max(1, Math.min(60, Math.ceil(soonest / 1000)));
-      throw err(`Every browser session on this server is in use; retry in ${wait} s. Nothing was charged.`, 503, { retryAfter: wait });
+      throw err(`Every browser session on this server is in use; retry in ${wait} s.`, 503, { retryAfter: wait });
     }
     await endSession(candidates[0].id, "evicted");
   }

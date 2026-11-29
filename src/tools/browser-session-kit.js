@@ -114,7 +114,7 @@ export function makeBrowserSessionHandler(deps = {}) {
   return async (input, req) => {
     const { sessionId, step, close } = browserSessionInput(input);
     const owner = ownerOf(req);
-    if (!owner) throw bad("A browser session belongs to the wallet that pays for it, so this call must be paid with a signed EVM x402 authorization. Nothing was charged.", 403);
+    if (!owner) throw bad("A browser session belongs to the wallet that pays for it, so this call must be paid with a signed EVM x402 authorization.", 403);
     const ownerKey = ownerKeyOf(owner);
     if (step.action === "goto") await robots(step.url);
     const signal = hangupSignal(req);
