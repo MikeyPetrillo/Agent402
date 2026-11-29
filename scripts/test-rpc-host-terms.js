@@ -107,6 +107,14 @@ ok(T.isNonCommercialRpc("https://api.mainnet-beta.solana.com") && T.isNonCommerc
   ok(typeof T.answerRpcLanes === "function" && typeof T.isPublicNodeRpc === "function", "rpc-terms exports answerRpcLanes and isPublicNodeRpc");
   ok(T.isPublicNodeRpc?.("https://base-rpc.publicnode.com") && !T.isPublicNodeRpc?.("https://evil-publicnode.com.example") && T.isPublicNodeRpc?.("not a url"), "CONTROL: the PublicNode check reads the host, and an unparsable lane counts as one");
   ok(/standalone product/.test(T.PAID_ANSWER_RPC_BASIS?.public?.clause || "") && /^\d{4}-\d{2}-\d{2}$/.test(T.PAID_ANSWER_RPC_BASIS?.chainOwn?.read || ""), "the basis names PublicNode's resale clause and the chain-own endpoints' read date");
+  {
+    const own = T.PAID_ANSWER_RPC_BASIS?.chainOwn || {};
+    ok(["mainnet.base.org", "arb1.arbitrum.io", "bsc-dataseed", "rpc.gnosischain.com"].every((h) => own.operator.includes(h)) && /docs\.base\.org/.test(own.terms) && /docs\.arbitrum\.io/.test(own.terms) && /not suitable for production apps/.test(own.clause) && /low-volume reads/.test(own.clause),
+      "the chain-own basis records Base's and Arbitrum's endpoints, the pages and their words, beside BNB and Gnosis");
+    const w = T.PAID_ANSWER_RPC_BASIS?.walletTools || {};
+    ok(JSON.stringify(w.tools) === '["wallet-positions","wallet-pnl"]' && /2\.2\(ix\)/.test(w.clause || "") && /compete with the Services/.test(w.clause) && /not cleared for resale/.test(w.clause) && /^\d{4}-\d{2}-\d{2}$/.test(w.read || ""),
+      "the basis records the wallet tools' own reading of 2.2(ix) and that they stay off third-party marketplaces");
+  }
   const CK = await import("../src/tools/chain-kit.js");
   const TF = await import("../src/tools/token-facts.js");
   const XK = await import("../src/tools/x402-kit.js");

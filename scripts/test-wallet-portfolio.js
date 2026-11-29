@@ -434,5 +434,16 @@ for (const t of WALLET_PORTFOLIO_TOOLS) {
   }
 }
 
+// Off every third-party marketplace: neither tool carries a resale clearance,
+// so /ref and the AWS front door refuse them at boot whatever a setting lists,
+// and neither is on the AWS listing.
+{
+  const { resaleClearanceRefusal, RESALE_NOT_CLEARED_REASON } = await import("../src/resale-terms.js");
+  const { AWS_LISTING_SLUGS } = await import("../src/aws-listing.js");
+  for (const t of WALLET_PORTFOLIO_TOOLS) {
+    ok(t.resaleCleared !== true && resaleClearanceRefusal(t, { compute: false, env: {} }) === RESALE_NOT_CLEARED_REASON && !AWS_LISTING_SLUGS.includes(t.slug), `${t.slug} is refused for third-party resale and is not on the AWS listing`);
+  }
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

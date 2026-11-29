@@ -125,9 +125,18 @@ export const PAID_ANSWER_RPC_BASIS = Object.freeze({
     read: "2026-11-29",
   }),
   chainOwn: Object.freeze({
-    operator: "The chain's core team (BNB Chain's bsc-dataseed, Gnosis's rpc.gnosischain.com)",
-    terms: "https://docs.bnbchain.org/bnb-smart-chain/developers/json_rpc/json-rpc-endpoint/ and https://docs.gnosischain.com/tools/RPC%20Providers/",
-    clause: "Published as free public endpoints with a rate limit (BNB Chain: 10K requests per 5 minutes, eth_getLogs disabled) or no SLA (Gnosis); neither page states a resale or commercial-use restriction",
+    operator: "The chain's core team (BNB Chain's bsc-dataseed, Gnosis's rpc.gnosischain.com, Base's mainnet.base.org, Arbitrum's arb1.arbitrum.io)",
+    terms: "https://docs.bnbchain.org/bnb-smart-chain/developers/json_rpc/json-rpc-endpoint/ and https://docs.gnosischain.com/tools/RPC%20Providers/ and https://docs.base.org/chain/network-information and https://docs.arbitrum.io/build-decentralized-apps/reference/node-providers",
+    clause: "Published as free public endpoints with a rate limit (BNB Chain: 10K requests per 5 minutes, eth_getLogs disabled; Base: \"free, rate limited, and best effort\" and \"not suitable for production apps\"; Arbitrum One: \"useful for development and low-volume reads\" with no uptime, latency or rate-limit guarantees) or no SLA (Gnosis); no page states a resale or commercial-use restriction. Base's and Arbitrum's words are guidance on load and availability, not a bar on use: these endpoints serve shaped answers on a server with no keyed lane, and the raw relays (rawRelayLanes) with the key set, where a refusal is answered uncharged",
+    read: "2026-11-29",
+  }),
+  // wallet-positions and wallet-pnl on the keyed lane: their own reading of
+  // section 2.2(ix), recorded per tool (src/tools/wallet-portfolio-kit.js).
+  walletTools: Object.freeze({
+    operator: "Alchemy (keyed lane, the account's plan)",
+    tools: Object.freeze(["wallet-positions", "wallet-pnl"]),
+    terms: "https://legal.alchemy.com/",
+    clause: "Terms of Service v3.0 (effective 2026-11-12) section 2.2(ix) bars using the Services to develop, commercialize, license or sell any product, service or technology that could compete with the Services. wallet-positions and wallet-pnl are an application's answers, not a balances, token or portfolio API: their reads are plain eth_call, eth_getLogs and receipt reads (no enhanced or portfolio API), each answer is pinned to one block and valued by our own code from Uniswap v3 pool state, decodes Aave v3 account data and Uniswap v3 positions itself, and wallet-pnl builds an average-cost ledger from transfers and swaps. Neither relays a node reply, and both stay off every third-party marketplace (they are not cleared for resale: src/resale-terms.js)",
     read: "2026-11-29",
   }),
 });
