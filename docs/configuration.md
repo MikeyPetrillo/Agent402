@@ -1633,7 +1633,7 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `ACCEPT_OUTPUT_SCHEMA` | Accept output schema. |  | `src/accept-output-schema.js` |
-| `ALCHEMY_API_KEY` | Key for the on-chain data host behind chain reads (a credential, set on the host). |  | `src/leaderboard.js`, `src/payer-operators.js`, `src/revenue-live.js` and 9 more |
+| `ALCHEMY_API_KEY` | Key for the on-chain data host behind chain reads (a credential, set on the host). |  | `src/leaderboard.js`, `src/payer-operators.js`, `src/revenue-live.js` and 10 more |
 | `APOLLO_API_KEY` | Apollo API key (a credential, set on the host). |  | `src/tools/b2b-enrich-kit.js` |
 | `AUDIO_DECODE_SLOTS` | Audio decode slots. |  | `src/tools/media-kit.js` |
 | `BING_SITE_URL` | Bing site URL. | `https://agent402.tools/` | `src/search-data.js` |
@@ -1777,7 +1777,7 @@ holds it.
 
 | Pattern | Purpose | Read in |
 | --- | --- | --- |
-| `EVM_RPC_<X>` | EVM RPC endpoint. | `src/evm-rpcs.js` |
+| `EVM_RPC_<X>` | EVM RPC endpoint. | `src/evm-rpcs.js`, `src/tools/wallet-evm-reads.js` |
 | `REFUND_RPC_<X>` | Refund RPC endpoint. | `src/evm-rpcs.js` |
 | `REVENUE_LEDGER_FROM_<X>` | Revenue ledger from. | `src/revenue-ledger.js` |
 | `SOR_WALLET_DAILY_MAX_USD_<X>` | Router wallet daily maximum, in USD. | `src/external-spend-guard.js` |

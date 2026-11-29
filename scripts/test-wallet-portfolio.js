@@ -89,7 +89,7 @@ const WETH = "0x4200000000000000000000000000000000000006";
 const CBBTC = "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf";
 const AERO = "0x940181a94a35a4569e4529a3cdfb74e38fd98631";
 const POOL_A = "0x00000000000000000000000000000000000000a1"; // WETH/USDC 500, deep
-const POOL_B = "0x00000000000000000000000000000000000000b2"; // WETH/USDC 3000, thin, off price
+const POOL_B = "0x00000000000000000000000000000000000000b2"; // WETH/USDC 100, thin, off price (read first)
 const POOL_C = "0x00000000000000000000000000000000000000c3"; // cbBTC/USDC 500
 const LP_POOL = "0x00000000000000000000000000000000000000d4";
 const HEAD = 1_000_000;
@@ -150,7 +150,7 @@ const basePrices = (wethPrice) => ({
   [LP_POOL]: { sqrt: 1n << 96n, tick: 100, liq: 1n },
 });
 const GETPOOL = {
-  [`${WETH}|${B.usdc.address}|500`]: POOL_A, [`${WETH}|${B.usdc.address}|3000`]: POOL_B,
+  [`${WETH}|${B.usdc.address}|500`]: POOL_A, [`${WETH}|${B.usdc.address}|100`]: POOL_B,
   [`${CBBTC}|${B.usdc.address}|500`]: POOL_C,
   [`${AERO}|${WETH}|3000`]: LP_POOL,
 };
@@ -178,6 +178,7 @@ const GETPOOL = {
       { id: 7n, t0: AERO, t1: WETH, fee: 3000, lo: 0, hi: 200, liq: 5n },
       { id: 8n, t0: AERO, t1: WETH, fee: 3000, lo: 200, hi: 400, liq: 5n },
       { id: 9n, t0: AERO, t1: WETH, fee: 3000, lo: 0, hi: 200, liq: 0n },
+      { id: 10n, t0: AERO, t1: WETH, fee: 3000, lo: 0, hi: 100, liq: 5n }, // tick 100 is the upper bound: outside
     ],
   });
   const jsonRpc = modelChain({ state, seen });
@@ -198,8 +199,8 @@ const GETPOOL = {
   ok(JSON.stringify(base.tokensUnread) === JSON.stringify(["wstETH"]), "a balance read that failed is named, never read as zero");
   ok(base.aaveV3.collateralUsd === 12345 && base.aaveV3.debtUsd === 50 && base.aaveV3.availableBorrowsUsd === 10 && base.aaveV3.healthFactor === 2.5 && base.aaveV3.ltvBps === 8000, "Aave account data decoded in USD and bps");
   const u = base.uniswapV3;
-  ok(u.positions === 3 && u.open === 2 && u.closed === 1 && u.inRange === 1 && u.outOfRange === 1, "LP count, closed, in range and out of range");
-  ok(u.items.find((p) => p.tokenId === "7").inRange === true && u.items.find((p) => p.tokenId === "8").inRange === false && u.items.find((p) => p.tokenId === "9").inRange === null, "in-range flag per position from the pool's tick");
+  ok(u.positions === 4 && u.open === 3 && u.closed === 1 && u.inRange === 1 && u.outOfRange === 2, "LP count, closed, in range and out of range");
+  ok(u.items.find((p) => p.tokenId === "7").inRange === true && u.items.find((p) => p.tokenId === "8").inRange === false && u.items.find((p) => p.tokenId === "9").inRange === null && u.items.find((p) => p.tokenId === "10").inRange === false, "in-range flag per position from the pool's tick");
   ok(u.valueUsd === null && u.complete === true, "LP value is null; the list is complete");
   ok(near(base.walletTokensUsd, 4000 + 1.5 + 1000 + 60), "chain total sums the priced rows only");
   const calls = seen.filter((s) => s.method === "eth_call");
