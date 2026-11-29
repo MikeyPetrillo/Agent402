@@ -810,6 +810,9 @@ These bundle no third-party code. Their dependencies are installed by the user's
   agent402-structured-tools (adapters/langchain-py/)
     dependencies: requests>=2.25
     optional dependencies: langchain: langchain-core>=0.2, pydantic>=2
+  agent402-worker-functions (adapters/virtuals-game-py/)
+    dependencies: requests>=2.25
+    optional dependencies: game: game-sdk==0.1.5
   agent402-langchain (renamed/agent402-langchain-py/; renamed, now agent402-structured-tools)
     dependencies: agent402-structured-tools>=0.2.0,<0.3
     optional dependencies: langchain: 

@@ -14,6 +14,7 @@ If your agent isn't an MCP client, there's an npm package that turns the Agent40
 | elizaOS | [`agent402-actions-plugin`](https://www.npmjs.com/package/agent402-actions-plugin) | a `Plugin` with `AGENT402_FIND` / `AGENT402_CALL` / `AGENT402_ABOUT` actions and an `AGENT402` provider |
 | Coinbase AgentKit (CDP, Privy, ZeroDev, viem wallets) | [`agent402-action-provider`](https://www.npmjs.com/package/agent402-action-provider) | an `ActionProvider` for `AgentKit.from({ actionProviders })` |
 | GAME framework (`@virtuals-protocol/game`) | [`agent402-worker-functions`](https://www.npmjs.com/package/agent402-worker-functions) | a `GameWorker` of `GameFunction`s (search / find / call / about plus the flagship tools) |
+| GAME framework **Python** (`game-sdk`) | [`agent402-worker-functions`](https://pypi.org/project/agent402-worker-functions/) (PyPI) | a `WorkerConfig` of game_sdk `Function`s from `agent402_worker_config()` |
 | Strands Agents | [`agent402-agent-loop-tools`](https://www.npmjs.com/package/agent402-agent-loop-tools) | `StrandsTool[]` for `new Agent({ tools })` |
 | Google ADK (Agent Development Kit) | [`agent402-dev-kit-tools`](https://www.npmjs.com/package/agent402-dev-kit-tools) | `FunctionTool[]` (four meta tools) |
 | OpenAI Agents SDK | [`agent402-runner-tools`](https://www.npmjs.com/package/agent402-runner-tools) | `tool()` instances for `new Agent({ tools })` (four meta tools) |
@@ -186,7 +187,7 @@ const worker = await agent402Worker({ walletKey: process.env.AGENT402_WALLET_KEY
 const agent = new GameAgent(process.env.GAME_API_KEY, { name: "Researcher", goal: "Answer with live web data", description: "Finds and runs Agent402 tools", workers: [worker] });
 ```
 
-Four catalog functions, `agent402_search`, `agent402_find`, `agent402_call` and `agent402_about`, plus one function per flagship tool the server lists. Free-tier tools run by proof-of-work with no key; wallet-only tools are paid over x402 in USDC from a fresh spending key made for the agent alone and holding a small balance, under a $5 per-call ceiling by default (checked on the payment that is signed) and the optional daily ceiling. Works with the GAME framework; Agent402 is not affiliated with or endorsed by Virtuals Protocol.
+Four catalog functions, `agent402_search`, `agent402_find`, `agent402_call` and `agent402_about`, plus one function per flagship tool the server lists. Free-tier tools run by proof-of-work with no key; wallet-only tools are paid over x402 in USDC from a fresh spending key made for the agent alone and holding a small balance, under a $5 per-call ceiling by default (checked on the payment that is signed) and the optional daily ceiling. Works with the GAME framework; Agent402 is not affiliated with or endorsed by Virtuals Protocol. The Python SDK (`game-sdk`) gets the same functions from the PyPI package: `pip install "agent402-worker-functions[game]"`, then `agent402_worker_config()` in an `Agent`'s `workers`, paying wallet-only tools through an `x402_fetch` you pass in.
 
 ## Coinbase AgentKit
 

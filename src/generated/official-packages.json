@@ -153,6 +153,11 @@
       "name": "agent402-structured-tools",
       "registry": "pypi",
       "path": "adapters/langchain-py"
+    },
+    {
+      "name": "agent402-worker-functions",
+      "registry": "pypi",
+      "path": "adapters/virtuals-game-py"
     }
   ]
 }
