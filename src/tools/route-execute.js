@@ -29,7 +29,7 @@ import { FILLER_TERMS } from "../query-terms.js";
 import { nonEvmPayerFromRequest } from "../non-evm-payer.js";
 import { ALGORAND_MAINNET_CAIP2, ALGORAND_MAINNET_LEGACY_CAIP2 } from "../avm-network.js";
 import { findTools } from "../find.js";
-import { capabilityGap, gapNamedBy, capabilityGapLabel } from "../capability-gaps.js";
+import { capabilityGap, gapNamedBy, capabilityGapLabel, handOffGap, handOffFamilyOf } from "../capability-gaps.js";
 import { judgeTool, decide, orderByJudgment, CRITERION_NAME_MAX, CRITERION_DESC_MAX, CRITERION_TAG_MAX, CRITERION_TAGS_MAX } from "../tool-judge.js";
 import { judgeReadableListing, looksLikeListingInjection } from "../listing-screen.js";
 import { stripHiddenCharacters } from "../hidden-chars.js";
@@ -742,6 +742,15 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // Candidates set aside because the task asks for a capability none
           // of them is named for (gapNamedCandidates), here or in the resolver.
           let gapSetAside = 0; let gapAsked = null;
+          // A hand-off-only job (src/capability-gaps.js `handOff`: messages,
+          // calls or mail to people, data whose source bars resale) is never
+          // bought: refused before any seller is resolved, judged or probed,
+          // and before any booking, signature or spend reservation.
+          const handOff = handOffGap(input.task);
+          if (handOff) {
+            traceStep(req, "hand_off_only", { gap: handOff.id });
+            throw bad(`The router lists outside sellers for ${capabilityGapLabel(handOff.id)} and does not buy them: ${handOff.handOff}. A buyer can pay one directly. Nothing was bought.${notChargedOn(req)} Try /api/route?q=<task>&include=external to see them.`, 404);
+          }
           for (const c of chains) {
             // A seller list still loading (a cold catalog) is waited on for
             // at most what this payment's window has left less the reserve
@@ -806,6 +815,11 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           if (!candidateList.length && listedOnlyOut > 0) {
             throw bad(`${listedOnlyOut} outside route(s) matched that task on ${chain}, and the matching outside routes are listed only: the router does not buy from them. A buyer can pay them directly. Nothing was spent.${notChargedOn(req)}`, 404);
           }
+          // Listings named for a hand-off-only job (src/capability-gaps.js).
+          const handOffOut = Number(drops.byReason?.hand_off_only || 0);
+          if (!candidateList.length && handOffOut > 0) {
+            throw bad(`${handOffOut} outside route(s) matched that task on ${chain}, and the router does not buy them: they are named for a job it hands off (messages, calls or mail to people, or data whose source does not allow resale). A buyer can pay one directly. Nothing was spent.${notChargedOn(req)}`, 404);
+          }
           // Routes the router lists but never buys (src/route-category.js).
           const excludedOut = Number(drops.byReason?.category_excluded || 0);
           if (!candidateList.length && excludedOut > 0) {
@@ -853,6 +867,14 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // (src/router-listed-only.js), read here at buy time whatever
           // label the candidate carried: refused before any booking or
           // signature, and the next candidate is tried.
+          // Never a listing named for a hand-off-only job, read here at buy
+          // time whatever brought it up (the resolver drops them too).
+          const extHandOff = handOffFamilyOf(ext);
+          if (extHandOff) {
+            traceStep(req, "skip", { origin: ext.seller, reason: "hand_off_only" });
+            lastErr = bad(`The router lists that outside seller and does not buy from it: ${extHandOff.handOff}. A buyer can pay it directly. Nothing was spent.${notChargedOn(req)}`, 409);
+            if (hasNext) continue; throw lastErr;
+          }
           if (sellerListedOnly(ext.url) || sellerListedOnly(ext.seller)) {
             traceStep(req, "skip", { origin: ext.seller, reason: "listed_only" });
             lastErr = bad(`The router lists that outside seller and does not buy from it; a buyer can pay it directly. Nothing was spent.${notChargedOn(req)}`, 409);
@@ -1230,7 +1252,8 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
         // every other task goes on exactly as before.
         if (results.length && found.capabilityGap && found.capabilityGapCovered === false) {
           const hasExternal = externalEnabled() && !!resolveExternal;
-          throw bad(`No tool in this catalog does that task: none of them offers ${capabilityGapLabel(found.capabilityGap)}. Nothing was run.${notChargedOn(req)} ${hasExternal ? `With include:"external" an outside x402 seller is bought for it only when one is named for ${capabilityGapLabel(found.capabilityGap)}: /api/route?q=<task>&include=external lists them.` : "Try /api/find?q=<task>."}`, 404);
+          const handOffFamily = handOffGap(input.task);
+          throw bad(`No tool in this catalog does that task: none of them offers ${capabilityGapLabel(found.capabilityGap)}. Nothing was run.${notChargedOn(req)} ${handOffFamily ? `The router does not buy it from an outside seller either: ${handOffFamily.handOff}. /api/route?q=<task>&include=external lists the sellers a buyer can pay directly.` : hasExternal ? `With include:"external" an outside x402 seller is bought for it only when one is named for ${capabilityGapLabel(found.capabilityGap)}: /api/route?q=<task>&include=external lists them.` : "Try /api/find?q=<task>."}`, 404);
         }
         // find's eligible candidates, in find's order (top 5 go to the judge).
         const eligible = [];

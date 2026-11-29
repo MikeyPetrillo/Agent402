@@ -571,7 +571,7 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
     // A bare /messages suffix is also a mailbox or an SMS route: it is called
     // with the caller's own fields, never asked for model and messages.
     for (const [ext, label] of [[{ ...A, url: "https://a.example/v1/messages", slug: "send-message" }, "no contract"],
-      [{ ...A, url: "https://a.example/v1/messages", slug: "send-sms", category: "messaging", requestContract: { state: "declared", required: { body: ["to", "text"] } } }, "a contract requiring to and text"]]) {
+      [{ ...A, url: "https://a.example/v1/messages", slug: "notify-send", category: "messaging", requestContract: { state: "declared", required: { body: ["to", "text"] } } }, "a contract requiring to and text"]]) {
       const bodies = [];
       const r = await mk(async (_url, opts) => { bodies.push(opts?.body); return good; }, async () => [ext]).handler({ task: "send a message", include: "external", params: { to: "+15550100", text: "hi" } }, {});
       ok(bodies.length === 1 && r.receipt.seller === A.seller && bodies[0]?.to === "+15550100" && bodies[0]?.text === "hi" && chatFieldsMissing(ext, { to: "+15550100", text: "hi" }) === null,
@@ -1218,6 +1218,58 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
     const fn = src.slice(src.indexOf("async function resolveExternalSeller("), src.indexOf("async function diagnoseExternalSeller("));
     const at = fn.indexOf("gapNamedCandidates(task, candidates)");
     ok(at > 0 && at < fn.indexOf("judgeSellerOrder(task, candidates)") && at < fn.indexOf("probePublicUrl") && /gateDrops\.byReason\.capability_gap/.test(fn), "the resolver sets un-named candidates aside before the judge and before any probe");
+  }
+}
+// --- hand-off-only jobs are never bought (src/capability-gaps.js `handOff`) ---
+// Messages, calls and mail to people, and data whose source bars resale: an
+// outside seller NAMED for the job is listed on /api/route, and
+// route-and-execute answers the uncharged 404 with the reason before any
+// seller is resolved, signed or reserved. A listing named for one is never
+// bought under any other task's wording either (the buy-time check), and the
+// resolver's own tally of them reads the same refusal.
+{
+  const guard = await import("../src/external-spend-guard.js");
+  const SMS = { seller: "https://sms.example", slug: "send-sms", name: "Send SMS", url: "https://sms.example/api/send-sms", method: "POST", price: "$0.01", networks: ["eip155:8453"] };
+  const CALL = { seller: "https://dial.example", slug: "voice-call", name: "Outbound phone call", url: "https://dial.example/api/voice-call", method: "POST", price: "$0.01", networks: ["eip155:8453"] };
+  const YT = { seller: "https://yt.example", slug: "youtube-transcript", name: "YouTube transcript", url: "https://yt.example/api/youtube-transcript", method: "POST", price: "$0.01", networks: ["eip155:8453"] };
+  const PLAIN = { seller: "https://plain.example", slug: "notify", name: "Notify", url: "https://plain.example/api/notify", method: "POST", price: "$0.01", networks: ["eip155:8453"] };
+  const good = { result: { ok: true }, quote: { usd: 0.01, network: "eip155:8453" }, receipt: { transaction: "0xTX", network: "eip155:8453" } };
+  let paid = [], resolved = 0;
+  const day = () => guard.walletDailySpentUsd("base");
+  const mk = (list) => buildRouteExecuteTool({ getCatalog: () => CATALOG, tier: { slug: "route-execute-max", execPriceUsd: 0.55, underlyingMaxUsd: 0.5 }, externalEnabled: () => true,
+    resolveExternal: async () => { resolved++; return typeof list === "function" ? list() : list; }, payExternal: async (url) => { paid.push(url); return good; } });
+  const run = async (tool, task) => { paid = []; resolved = 0; const req = { headers: {} }; try { return { r: await tool.handler({ task, include: "external", params: { to: "+15550100", text: "hi" } }, req), req }; } catch (e) { return { e, req }; } };
+  for (const [task, cand, why] of [["robocall a list of numbers", CALL, /agreed to be contacted/], ["bulk sms", SMS, /agreed to be contacted/], ["send bulk sms to these numbers", SMS, /agreed to be contacted/], ["robocall a list", CALL, /agreed to be contacted/], ["mail a postcard", PLAIN, /agreed to be contacted/], ["youtube video transcript", YT, /does not allow automated access or resale/]]) {
+    const before = day();
+    const x = await run(mk([cand]), task);
+    ok(x.e?.statusCode === 404 && why.test(x.e.message) && /does not buy them/.test(x.e.message) && /Nothing was bought\. Nothing was charged\./.test(x.e.message) && paid.length === 0 && resolved === 0,
+      `"${task}": the seller named for it is not bought, refused before any seller is resolved (${x.e ? `${x.e.statusCode} ${String(x.e.message).slice(0, 160)}` : `bought ${paid.join()}`})`);
+    ok(day() === before && x.req.__externalSpend === undefined && x.req.__externalSpends === undefined && !x.req.__hangupTicket, `"${task}": nothing reserved or held`);
+  }
+  // Another task's wording: a listing named for a hand-off job is skipped at buy time.
+  {
+    const x = await run(mk([SMS]), "notify my customers about the sale");
+    ok(x.e?.statusCode === 409 && /does not buy from it: the router does not send messages/.test(x.e.message) && paid.length === 0, `a listing named send-sms is not bought for another task's wording (${x.e?.statusCode} ${String(x.e?.message).slice(0, 120)})`);
+    const y = await run(mk([SMS, PLAIN]), "notify my customers about the sale");
+    ok(!y.e && paid.join() === PLAIN.url, `the next candidate is bought past it (${paid.join() || y.e?.message})`);
+  }
+  // The resolver's tally reads the same reason.
+  {
+    const x = await run(mk(() => Object.assign([], { __gateDrops: { total: 1, byReason: { hand_off_only: 1 } } })), "notify my customers about the sale");
+    ok(x.e?.statusCode === 404 && /named for a job it hands off/.test(x.e.message) && /Nothing was spent\. Nothing was charged\./.test(x.e.message), `the resolver's hand-off drops answer the uncharged 404 (${String(x.e?.message).slice(0, 120)})`);
+  }
+  // CONTROL: an ordinary task and candidate are bought as before.
+  {
+    const x = await run(mk([PLAIN]), "notify my customers about the sale");
+    ok(!x.e && paid.join() === PLAIN.url, `CONTROL: an ordinary listing is bought (${paid.join() || x.e?.message})`);
+  }
+  // The resolver drops them before its judge and probes, on every chain.
+  {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+    const fn = src.slice(src.indexOf("async function resolveExternalSeller("), src.indexOf("async function diagnoseExternalSeller("));
+    const at = fn.indexOf("handOffFamilyOf(r)");
+    ok(at > 0 && at < fn.indexOf("judgeSellerOrder(task, candidates)") && at < fn.indexOf("probePublicUrl") && /gateDrops\.byReason\.hand_off_only/.test(fn), "the resolver drops hand-off listings before the judge and before any probe");
   }
 }
 // ---- the resolver itself, in a booted server: what reaches the judge and the probes ----

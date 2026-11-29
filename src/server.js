@@ -952,6 +952,7 @@ import { loadRemovedOrigins } from "./x402-index.js";
 import { unloadedStores } from "./store-retry.js";
 import { dispatchEligibility, dispatchLegend, unprovenLaneAtLivePayTo } from "./dispatch-eligibility.js";
 import { routeExcludedCategory } from "./route-category.js";
+import { handOffFamilyOf } from "./capability-gaps.js";
 import { sellerListedOnly } from "./router-listed-only.js";
 import { tempoCandidateOf, resolvedCandidateOf } from "./sor-candidates.js";
 import { baseUnprovenAllowanceUsd, configureUnprovenSharedPayTos } from "./base-unproven.js";
@@ -2206,6 +2207,13 @@ async function resolveExternalSeller(task, { cap, chain = "base", limit = 1, wan
     if (sellerListedOnly(r.url) || sellerListedOnly(r.seller)) {
       gateDrops.total++;
       gateDrops.byReason.listed_only = (gateDrops.byReason.listed_only || 0) + 1;
+      return false;
+    }
+    // A listing named for a hand-off-only job (src/capability-gaps.js
+    // `handOff`) is never bought on any chain; discovery keeps listing it.
+    if (handOffFamilyOf(r)) {
+      gateDrops.total++;
+      gateDrops.byReason.hand_off_only = (gateDrops.byReason.hand_off_only || 0) + 1;
       return false;
     }
     if (!routeExcludedCategory(r)) return true;

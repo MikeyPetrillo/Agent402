@@ -7,7 +7,7 @@
 // query names is a value the tool takes, never a reason to call it a miss.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 const { routeQuery, routeQueryAsync, _cacheForTests } = await import("../src/x402-index.js");
-const { capabilityGap, gapNamedBy, CAPABILITY_GAPS } = await import("../src/capability-gaps.js");
+const { capabilityGap, gapNamedBy, CAPABILITY_GAPS, handOffGap, handOffFamilyOf } = await import("../src/capability-gaps.js");
 const { findTools } = await import("../src/find.js");
 const { KIT } = await import("../src/tools/kit.js");
 const { NETWORK_TOOLS2 } = await import("../src/tools/network-kit2.js");
@@ -745,9 +745,34 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
         let threw = null;
         try { await tool.handler({ task: q, params: {} }, { headers: {} }); } catch (e) { threw = e; }
         const label = capabilityGap(q).label;
-        ok(threw?.statusCode === 404 && ran.length === 0 && threw.message.includes(`none of them offers ${label}`) && (external ? /include:"external"/.test(threw.message) : /api\/find/.test(threw.message)),
+        const handOff = !!handOffGap(q);
+        ok(threw?.statusCode === 404 && ran.length === 0 && threw.message.includes(`none of them offers ${label}`) && (handOff ? /does not buy it from an outside seller either/.test(threw.message) && !/is bought for it/.test(threw.message) : external ? /include:"external"/.test(threw.message) : /api\/find/.test(threw.message)),
           `route-execute: "${q}" runs none of our near names and answers the uncharged 404${external ? " naming the outside route" : ""} (${threw?.statusCode} ${String(threw?.message).slice(0, 160)})`);
       }
+    }
+  }
+  // HAND-OFF ONLY: messages, calls and mail to people, and data whose source
+  // bars resale, are listed (the named seller is the /api/route pick above)
+  // and never bought by route-and-execute. Personal-data families have their
+  // own rule (src/route-category.js), every other family is bought as named.
+  {
+    const HAND_OFF = { sms: "messaging", "voice-call": "messaging", "physical-mail": "messaging", "youtube-transcript": "source", reddit: "source", "google-maps": "source" };
+    for (const g of CAPABILITY_GAPS) {
+      const want = HAND_OFF[g.id];
+      ok(want ? typeof g.handOff === "string" && (want === "messaging" ? /agreed to be contacted/ : /does not allow automated access or resale/).test(g.handOff) : g.handOff === undefined,
+        `${g.id}: ${want ? `hand-off only (${want})` : "not a hand-off family"}`);
+    }
+    for (const q of ["robocall a list", "bulk sms", "send bulk sms to these numbers", "robocall a list of numbers", "mass text messages", "make an outbound phone call", "mail a postcard", "youtube video transcript", "reddit posts search", "google maps reviews for a restaurant"]) {
+      ok(!!handOffGap(q), `"${q}" is a hand-off-only job (${capabilityGap(q)?.id ?? "none"})`);
+    }
+    for (const q of ["ip geolocation", "find work email of a person", "sentiment of a text message", "transcribe a voice call recording", "web search"]) {
+      ok(handOffGap(q) === null, `CONTROL "${q}" is not a hand-off-only job`);
+    }
+    for (const row of [{ slug: "send-sms", name: "x" }, { slug: "x", name: "Outbound phone call" }, { slug: "send-postcard", name: "x" }, { slug: "youtube-transcript", name: "x" }, { slug: "reddit-search", name: "x" }, { slug: "google-maps-places", name: "x" }, { slug: "robocall", name: "Dialer" }]) {
+      ok(!!handOffFamilyOf(row), `a listing named ${row.slug} / "${row.name}" is never bought (${handOffFamilyOf(row)?.id ?? "none"})`);
+    }
+    for (const row of [{ slug: "ip-geolocation", name: "IP geolocation" }, { slug: "tool", name: "Tool", description: "send sms robocall youtube transcript" }, { slug: "email-validate", name: "Email validate" }, null, { slug: 5, name: {} }]) {
+      ok(handOffFamilyOf(row) === null, `CONTROL a listing ${row ? JSON.stringify(row.slug) : "null"} is not hand-off (a description never makes one)`);
     }
   }
   // An email finder of ours, when its key lists it, is named for the job and clears the gap.
