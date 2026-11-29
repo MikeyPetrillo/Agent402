@@ -235,6 +235,16 @@ Loaded when an index, discovery, router or buyer file is read.
   memory) still applies under it (`scripts/test-route-probe-interval.js`, a week of crawls on a
   fake clock).
 - **Sellers the router lists and never buys from (`src/router-listed-only.js`):** a seller on the list keeps its rows in discovery and reads `listed_only` on every chain (first in `REASON_PRECEDENCE`, `src/dispatch-eligibility.js`; the seller's own page says there is nothing to fix on the listing); only route-and-execute, which buys and hands the answer on, refuses it. The list names no one: each entry is a digest of a lowercased registrable domain (the one `scripts/gen-third-party-hashes.js` writes), a host matches by itself or any parent of two labels or more, and `ROUTER_EXCLUDED_SELLER_HASHES` (a comma list of digests) adds entries at runtime (`scripts/test-router-listed-only.js`). Every public surface (the legend, the refusal bodies, `/sell`, the changelog) says only that the router lists the seller and does not buy from it, and that a buyer can pay it directly: no surface gives a reason, and the same suite fails one that does.
+- **A required extension the router cannot fill:** the quote probe judges each route's live 402 by the
+  rule the buyer refuses on before signing (`paymentIdentifierPlan`, `src/payment-identifier-buyer.js`,
+  through `unfillableExtensionOf` in `src/x402-live-quote.js`) and records `unfillableExtension`
+  (`{ extension, reason }`, the reason our fixed text) on the row: set by a read that sees one, removed
+  by a read that does not, carried across rebuilds beside the EIP-712 domain (so an unchanged entry stays
+  reusable), and projected on the route rows and `?seller=` rows. `dispatchEligibility` reads it as
+  `extension_unsupported` on every EVM chain, in the resolver's pre-probe gate, the unproven lane and
+  every label: about what this router can pay, no detail, no strike or penalty on the seller
+  (`scripts/test-dispatch-eligibility.js`, `scripts/test-crawl-unchanged-reuse.js`,
+  `scripts/test-route-index-retention.js`, `scripts/test-payment-identifier-buyer.js`).
 - **Paywall probe:** one unpaid request per seller checks that its paid route answers a 402,
   on a rotation capped at `X402_PAYWALL_PROBES_PER_CYCLE` sellers per crawl cycle (default 25; 0 turns
   every paywall probe off, re-checks included). The verdict is kept apart from crawl health: it reports

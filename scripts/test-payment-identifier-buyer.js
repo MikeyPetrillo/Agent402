@@ -215,6 +215,19 @@ const idOfHeader = (h) => unb64(h)?.extensions?.[PAYMENT_IDENTIFIER]?.info?.id ?
     ok(counters.paid === 0 && signedRecords.length === 0, `${label}: no paid request, no purchase record`);
     ok(buyer._spentThisWindow() === held && e?.committed !== true && e?.refused !== true, `${label}: no hold, not committed, and not marked a seller refusal`);
   }
+  // The index reads the same judgment off the probe's 402 (header or body),
+  // so the listing says "not payable by our router" before any buy.
+  const lq = await import("../src/x402-live-quote.js");
+  for (const [label, extensions] of shapes) {
+    const challenge = { x402Version: 2, accepts: [accept()], extensions };
+    const viaHeader = lq.unfillableExtensionOf(lq.challengeFromLive402({ header: Buffer.from(JSON.stringify(challenge)).toString("base64") }));
+    const viaBody = lq.unfillableExtensionOf(lq.challengeFromLive402({ body: JSON.stringify({ payment: challenge }) }));
+    ok(viaHeader?.extension === PAYMENT_IDENTIFIER && typeof viaHeader.reason === "string" && viaBody?.extension === PAYMENT_IDENTIFIER, `${label}: the index's probe judge marks it unfillable (header and wrapped body)`);
+  }
+  for (const [label, extensions] of [["optional", { [PAYMENT_IDENTIFIER]: declarePaymentIdentifierExtension(false) }], ["fillable required", { [PAYMENT_IDENTIFIER]: declarePaymentIdentifierExtension(true) }], ["absent", undefined]]) {
+    const challenge = { x402Version: 2, accepts: [accept()], ...(extensions ? { extensions } : {}) };
+    ok(lq.unfillableExtensionOf(lq.challengeFromLive402({ header: Buffer.from(JSON.stringify(challenge)).toString("base64") })) === null, `${label} declaration: the index's probe judge records nothing`);
+  }
   ok(buyer.sellerRouteRefusedRecently(sellerUrl, "base") === null && !buyer.sellerDeliveryMemoEntries().some((m) => String(m.origin || m.key || "").includes("127.0.0.1")), "no refusal or delivery memo is written against the seller");
   // The plan itself, for the shapes a parsed 402 can carry.
   const v1 = { x402Version: 1, accepts: [accept()], extensions: { [PAYMENT_IDENTIFIER]: declarePaymentIdentifierExtension(true) } };

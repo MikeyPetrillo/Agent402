@@ -25,6 +25,17 @@
 // (or with no current quote) nothing matches and the buyer gets a fresh 402,
 // not charged.
 //
+// THE GAS FLOOR. Our relayer pays every CASHCAT settle's gas, so a route
+// priced under ROBINHOOD_CASHCAT_MIN_PRICE_USD (src/network-floors.js) carries
+// no CASHCAT accept (it keeps USDG and every other accept), and the relayer
+// refuses a CASHCAT settle under it with nothing sent (cashcatSettleFloorUnits).
+//
+// THE GAS BREAKER (src/cashcat-gas-breaker.js). Gas our relayer spends on
+// CASHCAT settles that are mined and do not sell is counted per payer and for
+// everyone over a rolling window; past a bound the CASHCAT accept is left out
+// of that payer's 402s (or every 402) for the window, so they pay in USDG.
+// Nobody is refused. The cashcatQuote word reads paused while everyone's is.
+//
 // LIST ORDER. The CASHCAT accept is LAST in a route's accepts, after every
 // USDG and USDC accept: a stock client keeps taking the first accept it can
 // sign, and the refund run, which reads the first accept per network for the
@@ -33,6 +44,8 @@
 
 import { CASHCAT, usdMicrosOf, cashcatUnitsFor, cashcatCodeMatches, CASHCAT_TOKEN_CODE_HASH } from "./cashcat-quote.js";
 import { decodePaymentHeader, PAYMENT_HEADER_NAMES } from "./payment-header.js";
+import { robinhoodCashcatMinPriceUsd } from "./network-floors.js";
+import { cashcatGasBreaker } from "./cashcat-gas-breaker.js";
 
 export const ROBINHOOD_CAIP2 = "eip155:4663";
 export const PERMIT2_ADDRESS = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
@@ -100,7 +113,8 @@ function noteGate(r) { gateResult = r; return r; }
  * run where it should have), ok (on, with a current quote), stale (on and
  * no current quote for longer than STALE_MS: the accept is out of every 402
  * meanwhile; USDG is unchanged), unknown (on, no quote yet inside the
- * window). Reading it starts a refresh when one is due (never waited for),
+ * window), paused (on, and the gas breaker has left the accept out of every
+ * 402 for its window; USDG is unchanged). Reading it starts a refresh when one is due (never waited for),
  * so the word tracks the pools with no buyer traffic. Words only publicly;
  * the reason for the operator.
  */
@@ -113,6 +127,11 @@ export function cashcatQuoteStatus({ full = false, env = process.env, now = Date
     return full ? { status: "refused", why } : { status: "refused" };
   }
   state.quoter.kick?.();
+  // The gas breaker for everyone outranks the quote: the accept is out of
+  // every 402 while it holds (src/cashcat-gas-breaker.js).
+  if (cashcatGasBreaker()?.globalPaused?.()) {
+    return full ? { status: "paused", why: "failed CASHCAT settles spent the window's gas bound; the CASHCAT accept is left out of every 402 until the window moves past them (USDG is unchanged)" } : { status: "paused" };
+  }
   const q = state.quoter.current?.() || null;
   if (q) { noQuoteSince = null; return { status: "ok" }; }
   if (noQuoteSince === null) noQuoteSince = now;
@@ -127,6 +146,34 @@ export function setCashcatAccept(next = null) {
   if (state) state.quoter.kick?.();
 }
 export function cashcatAcceptOn() { return !!state; }
+
+/** The gas floor in micro-dollars (0n: none). */
+export function cashcatMinPriceMicros(env = process.env) {
+  return usdMicrosOf(robinhoodCashcatMinPriceUsd(env)) ?? 0n;
+}
+/** True when a USD price ("$0.01", 0.01) is under the gas floor. An
+ *  unreadable price is under it (no CASHCAT amount is made from nothing). */
+export function underCashcatFloor(usd, env = process.env) {
+  const floor = cashcatMinPriceMicros(env);
+  if (floor === 0n) return false;
+  const m = usdMicrosOf(usd);
+  return m === null || m < floor;
+}
+/**
+ * The least CASHCAT amount (base units) a settle must carry for our relayer
+ * to submit it: the gas floor at the current quote, less the price band a
+ * signed amount may sit under. 0n with no floor; null with no current quote
+ * (nothing is submitted then).
+ */
+export function cashcatSettleFloorUnits(env = process.env) {
+  const floor = robinhoodCashcatMinPriceUsd(env);
+  if (cashcatMinPriceMicros(env) === 0n) return 0n;
+  const quote = state?.quoter?.current?.() || null;
+  if (!quote) return null;
+  const units = cashcatUnitsFor(floor, quote.usdPerToken);
+  if (units === null) return null;
+  return (units * BigInt(10_000 - (state.band?.belowBps ?? cashcatPriceBand(env).belowBps))) / 10_000n;
+}
 
 /** The /terms sentence on a CASHCAT payment's refund, printed only while the
  *  accept is on (src/terms.js). It says what scripts/refund-run.js does: a
@@ -154,6 +201,8 @@ export function otherAssetsByNetwork() {
       symbol: CASHCAT.symbol, asset: CASHCAT.address, decimals: CASHCAT.decimals, network: ROBINHOOD_CAIP2,
       transferMethod: "permit2", permit2: PERMIT2_ADDRESS, spender: X402_EXACT_PERMIT2_PROXY,
       amount: "per request: the route's price converted at the chain's own pool prices; read the route's 402",
+      // Routes priced under this carry no CASHCAT accept (they keep USDG).
+      minPriceUsd: robinhoodCashcatMinPriceUsd(),
     }],
   };
 }
@@ -172,6 +221,20 @@ export function cashcatRouteEligible(item, { payTo, lastingEffect = false } = {}
   if (lastingEffect) return false;                            // an effect that outlives the answer
   if (Array.isArray(item.onlyNetworks) && item.onlyNetworks.length && !item.onlyNetworks.includes(ROBINHOOD_CAIP2)) return false;
   return lc(payTo) === state.treasury;
+}
+
+/** The payer a payment header names (EIP-3009 or Permit2), lowercased, or null. */
+function payerOfPayment(req) {
+  for (const name of PAYMENT_HEADER_NAMES) {
+    const v = req?.headers?.[name];
+    if (typeof v !== "string" || !v) continue;
+    try {
+      const p = decodePaymentHeader(v)?.payload;
+      const from = p?.permit2Authorization?.from ?? p?.authorization?.from;
+      return /^0x[0-9a-fA-F]{40}$/.test(String(from || "")) ? lc(from) : null;
+    } catch { return null; }
+  }
+  return null;
 }
 
 /** The CASHCAT amount a payment header signed for on 4663, or null. */
@@ -212,6 +275,8 @@ export function cashcatAmountFor({ priceUsd, usdPerToken, signed = null, band = 
  */
 export function cashcatOptionFor(item, { payTo, basePrice, lastingEffect = false }) {
   if (!cashcatRouteEligible(item, { payTo, lastingEffect })) return null;
+  // A route priced under the gas floor carries no CASHCAT accept at all.
+  if (typeof basePrice !== "function" && underCashcatFloor(basePrice)) return null;
   const price = async (ctx) => {
     const req = ctx?.adapter?.req;
     const quote = req?.__cashcatQuote;
@@ -222,7 +287,9 @@ export function cashcatOptionFor(item, { payTo, basePrice, lastingEffect = false
     if (req && typeof req === "object" && usdStr) req.__cashcatUsd = usdStr;
     // The option filter below never lets this run without a quote; the
     // guard keeps an amount from ever being read from nothing.
-    const amount = quote && usdMicrosOf(usdStr) !== null
+    // A price read per request under the gas floor gets no payable amount
+    // (the relayer would refuse the settle in any case).
+    const amount = quote && usdMicrosOf(usdStr) !== null && !underCashcatFloor(usdStr)
       ? cashcatAmountFor({ priceUsd: usdStr, usdPerToken: quote.usdPerToken, signed: signedCashcatAmount(req), band: state?.band })
       : null;
     // No amount: an amount no wallet holds, so no payment can settle it (the
@@ -245,6 +312,9 @@ export function filterCashcatOptions(options, req) {
   const quote = state?.quoter?.current?.() || null;
   state?.quoter?.kick?.();
   if (!quote || !req || typeof req !== "object") return options.filter((o) => !isCashcatOption(o));
+  // The gas breaker: this payer's (or everyone's) failed CASHCAT settles
+  // spent the window's bound, so the accept is left out and USDG stands.
+  if (cashcatGasBreaker()?.pausedFor?.(payerOfPayment(req))?.paused) return options.filter((o) => !isCashcatOption(o));
   if (!req.__cashcatQuote) req.__cashcatQuote = quote;
   return options;
 }

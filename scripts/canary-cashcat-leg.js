@@ -3,8 +3,17 @@
 // when and only when production's own 402 offers a CASHCAT accept.
 //
 // The leg, in order:
-//   1. The live 402 of LEG_PATH. No CASHCAT accept on it: skipped (the
-//      server's switch is off or its quote is not current), nothing recorded.
+//   0. The route: the cheapest flat route /api/pricing lists at or above the
+//      CASHCAT gas floor it publishes (payment.otherAssetsByNetwork.robinhood
+//      minPriceUsd; a route under it carries no CASHCAT accept) and within
+//      CASHCAT_LEG_MAX_USD, pure code only (computePayable: never a metered,
+//      quoted, model-backed or settle-first route). LEG_PATH first when it
+//      qualifies; LEG_PATH alone when /api/pricing cannot be read.
+//   1. The route's live 402. No CASHCAT accept on it while the server's
+//      cashcatQuote word reads ok: the NEXT such route is tried, once (a
+//      second unpaid request; still one payment a run, under the same cap),
+//      and the outcome names the route that paid. No accept otherwise:
+//      skipped (the switch is off or its quote is not current), nothing recorded.
 //   2. The treasury for 4663 from /.well-known/x402. The accept must pay it;
 //      an accept naming another payee is never signed.
 //   3. CASHCAT's USD price read by this script from the chain's own pools
@@ -37,10 +46,17 @@ import { CASHCAT, createPoolReader, jsonRpcCaller, quoteFromReadings, cashcatQuo
 import { PERMIT2_ADDRESS, X402_EXACT_PERMIT2_PROXY, ROBINHOOD_CAIP2 } from "../src/cashcat-accept.js";
 import { legRefusalVerdict } from "./canary-refusal-classify.js";
 import { disableVendorSpendControls } from "../src/x402-spend-controls.js";
+import { resolveReplayableInput, openapiReader } from "./lib/replayable-example.js";
 
 export const CASHCAT_LEG_PATH = "/api/hash";
-// The most one run pays in CASHCAT, in USD at this script's own pool price.
-export const CASHCAT_LEG_MAX_USD = 0.01;
+// The most one run pays in CASHCAT, in USD at this script's own pool price:
+// one payment a run, on a route at or just over the server's CASHCAT gas
+// floor, with room for the price band and our own pool read differing from
+// the server's.
+export const CASHCAT_LEG_MAX_USD = 0.012;
+// The largest list price a route the leg picks may carry (the cap less the
+// server's band above the quote), so its CASHCAT amount stays under the cap.
+export const CASHCAT_LEG_ROUTE_MAX_USD = 0.011;
 // The approve covers this many payments at the current quote (one a day, so
 // about a month), plus headroom for the server's price band above the quote.
 export const CASHCAT_APPROVE_PAYMENTS = 30;
@@ -56,6 +72,32 @@ const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a
 
 const lc = (s) => String(s || "").toLowerCase();
 const isAddr = (s) => /^0x[0-9a-fA-F]{40}$/.test(String(s || ""));
+
+/** A pricing row's list price in USD, or null. Pure. */
+const listUsd = (row) => { const m = /^\$(\d+(?:\.\d+)?)$/.exec(String(row?.price ?? "")); return m ? Number(m[1]) : null; };
+
+/**
+ * The routes the leg may pay, cheapest first, from an /api/pricing answer:
+ * flat, pure-code (computePayable) GET or POST routes at or above the CASHCAT
+ * floor the server publishes and at most CASHCAT_LEG_ROUTE_MAX_USD, LEG_PATH
+ * first among equals. Null when the answer names no CASHCAT floor (the accept
+ * is off there). Pure.
+ */
+export function cashcatRoutesFrom(pricing, { maxUsd = CASHCAT_LEG_ROUTE_MAX_USD } = {}) {
+  const other = pricing?.payment?.otherAssetsByNetwork?.robinhood;
+  const cc = Array.isArray(other) ? other.find((a) => lc(a?.asset) === lc(CASHCAT.address)) : null;
+  if (!cc) return null;
+  const floor = Number.isFinite(Number(cc.minPriceUsd)) && Number(cc.minPriceUsd) >= 0 ? Number(cc.minPriceUsd) : 0;
+  const rows = (Array.isArray(pricing?.endpoints) ? pricing.endpoints : []).filter((r) => {
+    const usd = listUsd(r);
+    return usd !== null && usd > 0 && usd >= floor && usd <= maxUsd
+      && r.computePayable === true && !r.quoted && !r.pricedByModel && !r.modelBacked && !r.identityBound && !r.async && !r.mimeType
+      && (r.method === "GET" || r.method === "POST") && typeof r.path === "string" && r.path.startsWith("/api/") && !r.path.includes("{")
+      && (!Array.isArray(r.networks) || r.networks.includes(ROBINHOOD_CAIP2));
+  });
+  rows.sort((a, b) => (listUsd(a) - listUsd(b)) || ((b.path === CASHCAT_LEG_PATH) - (a.path === CASHCAT_LEG_PATH)) || a.path.localeCompare(b.path));
+  return { floor, routes: rows.map((r) => ({ method: r.method, path: r.path, priceUsd: listUsd(r) })) };
+}
 
 /** The CASHCAT Permit2 accept of a 402 on 4663, or null. Pure. */
 export function cashcatAcceptOf(paymentRequired) {
@@ -145,23 +187,59 @@ export async function runCashcatLeg({ target, account, synthFetch = fetch, rpcUr
   const funding = { measured: false };
   const skip = (detail) => ({ kind: "skip", detail, funding });
 
-  // 1. The live 402.
-  const url = `${target}${CASHCAT_LEG_PATH}`;
-  const reqInit = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "cashcat-canary" }) };
-  const bare = await synthFetch(url, { ...reqInit, signal: AbortSignal.timeout(30_000) });
-  if (bare.status !== 402) return skip(`CASHCAT not offered (the route answered HTTP ${bare.status}, not a 402)`);
   // The vendor's spend control is off, as on every client we build
   // (src/x402-spend-controls.js); the policy and hooks below hold this one to
   // the priced CASHCAT accept and the cap was checked before it signs.
   const signerClient = disableVendorSpendControls(new x402Client());
   const httpClient = new x402HTTPClient(signerClient);
-  let paymentRequired;
-  try {
-    const bareBody = await bare.json().catch(() => undefined);
-    paymentRequired = httpClient.getPaymentRequiredResponse((n) => bare.headers.get(n), bareBody);
-  } catch { return skip("CASHCAT not offered (the 402 could not be read)"); }
-  const accept = cashcatAcceptOf(paymentRequired);
-  if (!accept) return skip("CASHCAT not offered");
+
+  // 0. The routes, cheapest first, at or above the server's CASHCAT floor.
+  let picked = null;
+  try { picked = cashcatRoutesFrom(await (await synthFetch(`${target}/api/pricing`, { signal: AbortSignal.timeout(20_000) })).json()); } catch { picked = null; }
+  const routes = picked ? picked.routes : [{ method: "POST", path: CASHCAT_LEG_PATH }];
+  if (!routes.length) return skip(`CASHCAT not offered on any flat route within the per-run cap (the server's CASHCAT floor is $${picked.floor})`);
+
+  // 1. The live 402 of a route, and its CASHCAT accept.
+  const readOpenapi = openapiReader(target, { fetchImpl: synthFetch });
+  const offerOf = async (route) => {
+    const u = `${target}${route.path}`;
+    const bareInit = route.path === CASHCAT_LEG_PATH ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "cashcat-canary" }) }
+      : route.method === "POST" ? { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" } : { method: "GET" };
+    const res = await synthFetch(u, { ...bareInit, signal: AbortSignal.timeout(30_000) });
+    if (res.status !== 402) return { route, why: `the route answered HTTP ${res.status}, not a 402` };
+    let pr;
+    try { pr = httpClient.getPaymentRequiredResponse((n) => res.headers.get(n), await res.json().catch(() => undefined)); } catch { return { route, why: "the 402 could not be read" }; }
+    return { route, paymentRequired: pr, accept: cashcatAcceptOf(pr), bareInit };
+  };
+  let offer = await offerOf(routes[0]);
+  let fallback = false;
+  if (!offer.accept && routes.length > 1) {
+    // The server says CASHCAT is quoted, and this route does not carry it:
+    // the next route, once.
+    let word = null;
+    try { word = (await (await synthFetch(`${target}/api/gateway-status`, { signal: AbortSignal.timeout(20_000) })).json())?.cashcatQuote?.status ?? null; } catch { word = null; }
+    if (word === "ok") {
+      log(`      cashcat: ${routes[0].path} carries no CASHCAT accept while cashcatQuote reads ok; trying ${routes[1].path}`);
+      offer = await offerOf(routes[1]);
+      fallback = true;
+    }
+  }
+  if (!offer.accept) return skip(offer.why ? `CASHCAT not offered (${offer.why})` : "CASHCAT not offered");
+  const route = offer.route;
+  const paymentRequired = offer.paymentRequired;
+  const accept = offer.accept;
+  const url0 = `${target}${route.path}`;
+  // The paid request: LEG_PATH's own body, else the 402's example input.
+  let url = url0, reqInit = offer.bareInit;
+  if (route.path !== CASHCAT_LEG_PATH) {
+    const input = await resolveReplayableInput(paymentRequired?.extensions?.bazaar?.info?.input || {}, { method: route.method, path: route.path, readOpenapi });
+    if (!input) return { kind: "warn", detail: `${route.path}: the 402's example input is shortened and /openapi.json carries no full example; nothing signed`, funding, route: route.path };
+    if (route.method === "GET") {
+      const q = new URLSearchParams(Object.entries(input.queryParams || {}).map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)])).toString();
+      url = q ? `${url0}?${q}` : url0;
+      reqInit = { method: "GET" };
+    } else reqInit = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input.body ?? {}) };
+  }
   let amount;
   try { amount = BigInt(String(accept.amount)); } catch { amount = 0n; }
   if (!/^\d+$/.test(String(accept.amount)) || amount <= 0n) return { kind: "page", detail: `the CASHCAT accept names an unreadable amount ${JSON.stringify(accept.amount)}; nothing signed`, funding };
@@ -239,7 +317,7 @@ export async function runCashcatLeg({ target, account, synthFetch = fetch, rpcUr
   const payload = await signerClient.createPaymentPayload({ ...paymentRequired, accepts: [accept] });
   const paid = await synthFetch(url, { ...reqInit, headers: { ...reqInit.headers, ...httpClient.encodePaymentSignatureHeader(payload) }, signal: AbortSignal.timeout(60_000) });
   const body = await paid.json().catch(() => ({}));
-  if (paid.status !== 200 || typeof body?.hex !== "string") {
+  if (paid.status !== 200 || !body || typeof body !== "object" || (route.path === CASHCAT_LEG_PATH && typeof body.hex !== "string")) {
     let reason = null;
     for (const name of ["payment-response", "x-payment-response"]) {
       const h = paid.headers.get(name);
@@ -248,7 +326,7 @@ export async function runCashcatLeg({ target, account, synthFetch = fetch, rpcUr
     }
     if (reason === null) { try { reason = JSON.parse(Buffer.from(paid.headers.get("payment-required") || "", "base64").toString("utf8"))?.error ?? null; } catch { /* unread */ } }
     const kind = cashcatPaidVerdict({ status: paid.status, reason });
-    return { kind, detail: paid.status === 402 ? `did NOT settle (HTTP 402, payer ${owner}) - reason: ${JSON.stringify(reason)}` : `HTTP ${paid.status} ${JSON.stringify(body).slice(0, 120)}`, funding, approveTx };
+    return { kind, detail: paid.status === 402 ? `did NOT settle (HTTP 402, payer ${owner}) - reason: ${JSON.stringify(reason)}` : `HTTP ${paid.status} ${JSON.stringify(body).slice(0, 120)}`, funding, approveTx, route: route.path, fallback };
   }
   let receipt = null;
   try { receipt = JSON.parse(Buffer.from(paid.headers.get("payment-response") || paid.headers.get("x-payment-response") || "", "base64").toString("utf8")); } catch { receipt = null; }
@@ -262,5 +340,5 @@ export async function runCashcatLeg({ target, account, synthFetch = fetch, rpcUr
   if (!transferProven(mined, { token, owner, to: treasury, amount })) {
     return { kind: "page", detail: `settled ${tx}, but that transaction does not move exactly ${amount} CASHCAT units from ${owner} to the treasury ${treasury}`, funding, approveTx, payTx: tx };
   }
-  return { kind: "ok", detail: `settled ${amount} CASHCAT units ($${usd.toFixed(6)} at the pools' price) on Robinhood Chain to the treasury (payer ${owner})`, funding, approveTx, payTx: tx };
+  return { kind: "ok", detail: `settled ${amount} CASHCAT units ($${usd.toFixed(6)} at the pools' price) for ${route.path}${fallback ? " (the second route tried)" : ""} on Robinhood Chain to the treasury (payer ${owner})`, funding, approveTx, payTx: tx, route: route.path, fallback };
 }

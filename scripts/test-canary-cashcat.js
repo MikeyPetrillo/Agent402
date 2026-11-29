@@ -24,6 +24,7 @@ import {
   CASHCAT_LEG_MAX_USD, CASHCAT_APPROVE_PAYMENTS,
 } from "./canary-cashcat-leg.js";
 import { legRefusalVerdict } from "./canary-refusal-classify.js";
+import { CASHCAT_POOLS } from "../src/cashcat-quote.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -36,7 +37,9 @@ const PERMIT2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
 const PROXY = "0x402085c248EeA27D92E8b30b2C58ed07f9E20001";
 const TREASURY = "0x00000000000000000000000000000000000ab0de";
 const ELSEWHERE = "0x00000000000000000000000000000000000e15e0";
-const POOL_D = "0x00000000000000000000000000000000000000d1";
+// The direct CASHCAT/USDG pool the quote reads is pinned (CASHCAT_POOLS): the
+// stub factory answers that address, read from the module, for that pair and fee.
+const POOL_D = CASHCAT_POOLS.direct.pool;
 const MAX_UINT = (1n << 256n) - 1n;
 // $0.04 per CASHCAT in the stub pool; the route is $0.001, so 0.025 CASHCAT.
 const PRICE = 0.04;
@@ -65,7 +68,7 @@ function stubChain(burner, { cashcat = 10n ** 18n, eth = 10n ** 16n, allowance =
     switch (d.functionName) {
       case "getPool": {
         const [a, b, fee] = d.args;
-        return r(fee === 10000 && [lc(a), lc(b)].sort().join() === [lc(CC), lc(USDG)].sort().join() ? POOL_D : "0x0000000000000000000000000000000000000000");
+        return r(fee === CASHCAT_POOLS.direct.fee && [lc(a), lc(b)].sort().join() === [lc(CC), lc(USDG)].sort().join() ? POOL_D : "0x0000000000000000000000000000000000000000");
       }
       case "slot0": return r([BigInt(Math.floor(Math.sqrt(raw) * 2 ** 96)), Number(tick), 1, 100, 100, 0, true]);
       case "liquidity": return r(10n ** 18n);
@@ -146,8 +149,8 @@ const PERMIT2_TYPES = {
   TokenPermissions: [{ name: "token", type: "address" }, { name: "amount", type: "uint256" }],
   Witness: [{ name: "to", type: "address" }, { name: "validAfter", type: "uint256" }],
 };
-function stubService(chain, { offerCashcat = true, amount = AMOUNT, payTo = TREASURY, manifestPayTo = TREASURY, paid = "settle", reason = null, transferTo = TREASURY } = {}) {
-  const st = { paid: [], verified: [], bare: 0 };
+function stubService(chain, { offerCashcat = true, amount = AMOUNT, payTo = TREASURY, manifestPayTo = TREASURY, paid = "settle", reason = null, transferTo = TREASURY, pricing = null, word = null, routes = {} } = {}) {
+  const st = { paid: [], verified: [], bare: 0, bareByPath: {}, paidPath: [], paidBody: [] };
   const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64");
   const server = createServer((req, res) => {
     let raw = "";
@@ -158,21 +161,31 @@ function stubService(chain, { offerCashcat = true, amount = AMOUNT, payTo = TREA
         res.end(JSON.stringify({ payment: { x402: { version: 2, payTo: manifestPayTo, payToByNetwork: { [RH]: manifestPayTo } } } }));
         return;
       }
-      const resource = { url: `http://${req.headers.host}/api/hash`, description: "hash", mimeType: "application/json" };
+      if (req.url === "/api/pricing" && pricing) { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(pricing)); return; }
+      if (req.url === "/api/gateway-status" && word) { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ cashcatQuote: { status: word } })); return; }
+      const path = String(req.url).split("?")[0];
+      // Per-route overrides: whether this route's 402 carries CASHCAT, and its example input.
+      const rt = routes[path] || {};
+      const offerHere = rt.offerCashcat ?? offerCashcat;
+      const resource = { url: `http://${req.headers.host}${path}`, description: "hash", mimeType: "application/json" };
       const accepts = [
         { scheme: "exact", network: "eip155:8453", amount: "1000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: TREASURY, maxTimeoutSeconds: 300, extra: { name: "USD Coin", version: "2" } },
         { scheme: "exact", network: RH, amount: "1000", asset: USDG, payTo: TREASURY, maxTimeoutSeconds: 300, extra: { name: "Global Dollar", version: "1" } },
-        ...(offerCashcat ? [{ scheme: "exact", network: RH, amount: String(amount), asset: CC, payTo, maxTimeoutSeconds: 300, extra: { assetTransferMethod: "permit2" } }] : []),
+        ...(offerHere ? [{ scheme: "exact", network: RH, amount: String(rt.amount ?? amount), asset: CC, payTo, maxTimeoutSeconds: 300, extra: { assetTransferMethod: "permit2" } }] : []),
       ];
+      const extensions = rt.input ? { bazaar: { info: { input: rt.input } } } : undefined;
       const sig = req.headers["payment-signature"];
       if (!sig) {
         st.bare++;
-        res.writeHead(402, { "content-type": "application/json", "payment-required": b64({ x402Version: 2, error: "Payment required", resource, accepts }) });
+        st.bareByPath[path] = (st.bareByPath[path] || 0) + 1;
+        res.writeHead(402, { "content-type": "application/json", "payment-required": b64({ x402Version: 2, error: "Payment required", resource, accepts, ...(extensions ? { extensions } : {}) }) });
         res.end("{}");
         return;
       }
       const p = JSON.parse(Buffer.from(sig, "base64").toString("utf8"));
       st.paid.push(p);
+      st.paidPath.push(String(req.url));
+      st.paidBody.push(raw);
       const a = p.payload?.permit2Authorization;
       let valid = false;
       try {
@@ -191,7 +204,7 @@ function stubService(chain, { offerCashcat = true, amount = AMOUNT, payTo = TREA
       if (paid === "503") { res.writeHead(503, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "upstream" })); return; }
       const tx = chain.st.settle(getAddress(a.from), transferTo, BigInt(a.permitted.amount));
       res.writeHead(200, { "content-type": "application/json", "payment-response": b64({ success: true, transaction: tx, network: RH, payer: a.from }) });
-      res.end(JSON.stringify({ hex: "ab".repeat(32) }));
+      res.end(JSON.stringify(path === "/api/hash" ? { hex: "ab".repeat(32) } : { findings: [] }));
     });
   });
   return { st, server };
@@ -335,6 +348,61 @@ const closeChain = (ch) => ch.server.close();
   const d = await run({ chainOpts: funded, serviceOpts: { transferTo: ELSEWHERE } });
   ok(d.out.kind === "page" && /does not move exactly/.test(d.out.detail), `a 200 whose transfer did not reach the treasury pages (${d.out.detail})`);
   closeChain(d.ch);
+}
+
+// ---- the route: the cheapest flat route at or above the server's CASHCAT floor ----
+{
+  const { cashcatRoutesFrom, CASHCAT_LEG_ROUTE_MAX_USD } = await import("./canary-cashcat-leg.js");
+  ok(CASHCAT_LEG_ROUTE_MAX_USD < CASHCAT_LEG_MAX_USD, "the largest route price the leg picks sits under the per-run cap (room for the band)");
+  const row = (path, price, extra = {}) => ({ method: "POST", path, price, computePayable: true, modelBacked: false, ...extra });
+  const pricingAt = (floor, endpoints) => ({ payment: { otherAssetsByNetwork: { robinhood: [{ symbol: "CASHCAT", asset: CC, minPriceUsd: floor }] } }, endpoints });
+  const endpoints = [row("/api/hash", "$0.001"), row("/api/scan", "$0.01"), row("/api/scan-b", "$0.011"), row("/api/dear", "$0.05"),
+    row("/api/model", "$0.01", { modelBacked: true }), row("/api/egress", "$0.01", { computePayable: false }), row("/api/quoted", "$0.01", { quoted: true }), row("/v1/chat", "$0.01")];
+  const picked = cashcatRoutesFrom(pricingAt(0.01, endpoints));
+  ok(JSON.stringify(picked.routes.map((r) => r.path)) === JSON.stringify(["/api/scan", "/api/scan-b"]), `at the floor: the cheapest pure-code flat routes at or above it and within the cap, cheapest first (${picked.routes.map((r) => r.path)})`);
+  ok(cashcatRoutesFrom(pricingAt(0, endpoints)).routes[0].path === "/api/hash", "floor none: LEG_PATH first");
+  ok(cashcatRoutesFrom({ endpoints }) === null, "no CASHCAT floor published (the accept is off): null");
+
+  const input = { type: "http", method: "POST", bodyType: "json", body: { source: "contract A {}" } };
+  // Under the floor, /api/hash is never asked: the leg pays the route at the floor.
+  {
+    const { out, ch, svc } = await run({ chainOpts: { allowance: 10n ** 18n }, serviceOpts: { pricing: pricingAt(0.01, endpoints), routes: { "/api/scan": { input } } } });
+    ok(out.kind === "ok" && out.route === "/api/scan" && out.fallback === false, `the server's floor is over /api/hash: the leg pays the cheapest route at the floor (${out.kind} ${out.route}: ${out.detail})`);
+    ok(!svc.st.bareByPath["/api/hash"] && svc.st.paidPath[0] === "/api/scan" && JSON.parse(svc.st.paidBody[0]).source === "contract A {}", ".../api/hash is never asked, and the paid call sends the 402's example body");
+    ok(/for \/api\/scan/.test(out.detail), "the outcome names the route that paid");
+    closeChain(ch);
+  }
+  // The fallback: the first route's 402 has no CASHCAT while cashcatQuote reads ok.
+  const twoRoutes = [row("/api/hash", "$0.001"), row("/api/scan", "$0.002")];
+  {
+    const { out, ch, svc } = await run({ chainOpts: { allowance: 10n ** 18n }, serviceOpts: { pricing: pricingAt(0, twoRoutes), word: "ok", routes: { "/api/hash": { offerCashcat: false }, "/api/scan": { input } } } });
+    ok(out.kind === "ok" && out.route === "/api/scan" && out.fallback === true, `/api/hash with no CASHCAT while the word reads ok: the second route is tried and paid (${out.kind} ${out.route})`);
+    ok(svc.st.bareByPath["/api/hash"] === 1 && svc.st.bareByPath["/api/scan"] === 1 && svc.st.paid.length === 1, "...one unpaid request each, one payment");
+    closeChain(ch);
+  }
+  for (const w of ["stale", "unknown", "paused", "off"]) {
+    const { out, ch, svc } = await run({ chainOpts: { allowance: 10n ** 18n }, serviceOpts: { pricing: pricingAt(0, twoRoutes), word: w, routes: { "/api/hash": { offerCashcat: false }, "/api/scan": { input } } } });
+    ok(out.kind === "skip" && !svc.st.bareByPath["/api/scan"] && svc.st.paid.length === 0, `the word reads ${w}: no second route, skipped, nothing signed (${out.detail})`);
+    closeChain(ch);
+  }
+  // CASHCAT off everywhere: skipped, no fallback.
+  {
+    const { out, ch, svc } = await run({ serviceOpts: { pricing: { endpoints: twoRoutes }, word: "off", offerCashcat: false } });
+    ok(out.kind === "skip" && /CASHCAT not offered/.test(out.detail) && !svc.st.bareByPath["/api/scan"] && svc.st.paid.length === 0 && ch.st.sends.length === 0, `CASHCAT off everywhere: skipped, only LEG_PATH asked, nothing signed (${out.detail})`);
+    closeChain(ch);
+  }
+  // The cap holds on the fallback: an accept above it is refused before signing.
+  {
+    const { out, ch, svc } = await run({ chainOpts: { cashcat: 10n ** 20n, allowance: 10n ** 19n }, serviceOpts: { pricing: pricingAt(0, twoRoutes), word: "ok", routes: { "/api/hash": { offerCashcat: false }, "/api/scan": { input, amount: 10n ** 18n } } } });
+    ok(out.kind === "page" && /refused to sign/.test(out.detail) && svc.st.paid.length === 0 && ch.st.sends.length === 0, `the fallback route's accept above the per-run cap is refused before signing (${out.detail})`);
+    closeChain(ch);
+  }
+  // No route at or above the floor within the cap: skipped, nothing asked.
+  {
+    const { out, ch, svc } = await run({ serviceOpts: { pricing: pricingAt(0.05, [row("/api/hash", "$0.001"), row("/api/scan", "$0.01")]) } });
+    ok(out.kind === "skip" && /per-run cap/.test(out.detail) && svc.st.bare === 0, `a floor over every route within the cap: skipped, no route asked (${out.detail})`);
+    closeChain(ch);
+  }
 }
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);

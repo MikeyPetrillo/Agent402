@@ -11,7 +11,8 @@ import { scheduleBazaarRouteCheck, withBazaarHidden } from "./bazaar-route-check
 import { HTTPFacilitatorClient, x402ResourceServer, FacilitatorResponseError } from "@x402/core/server";
 import { settledFirstOf } from "./settle-first.js";
 import { installAcceptOutputSchema, withOutputSchemaOnFirstAccept, outputSchemaFromExtensions, acceptOutputSchemaEnabled } from "./accept-output-schema.js";
-import { isCashcatRequirement, cashcatOptionFor, installCashcatOptionFilter, cashcatBootGate, setCashcatAccept, cashcatAcceptRequested, cashcatAcceptOn, isCashcatOption, CASHCAT_ACCEPT_JSON_BYTES } from "./cashcat-accept.js";
+import { isCashcatRequirement, cashcatOptionFor, installCashcatOptionFilter, cashcatBootGate, setCashcatAccept, cashcatAcceptRequested, cashcatAcceptOn, isCashcatOption, CASHCAT_ACCEPT_JSON_BYTES, cashcatSettleFloorUnits } from "./cashcat-accept.js";
+import { cashcatGasBreaker } from "./cashcat-gas-breaker.js";
 import { avmSubcentGateEnabled, installAvmSubcentGate, noteAvmSettleRefusal, startAvmSponsorshipRefresher, REFRESH_MS as AVM_SPONSORSHIP_REFRESH_MS } from "./avm-sponsorship.js";
 import { isBillingRefusalReceipt, pendingSettleRefusal, withPendingSettleRefusal, unconfirmedSettleRefusal, unconfirmedSettleReceipt, railTxOf } from "./payment-reject.js";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
@@ -185,6 +186,9 @@ async function enableCashcatAccept({ primary, relayer, treasury, rpcUrl, env = p
     // The reader confirms the pinned pools and the token's pinned code at
     // every discovery (src/cashcat-quote.js); a changed code withdraws the quote.
     setCashcatAccept({ quoter: createCashcatQuoter({ reader: createPoolReader(call, { codeOf }) }), treasury });
+    // The gas breaker, shared across replicas through the state database.
+    const { createCashcatGasBreaker, setCashcatGasBreaker, stateDbCashcatGasStore } = await import("./cashcat-gas-breaker.js");
+    setCashcatGasBreaker(createCashcatGasBreaker({ store: await stateDbCashcatGasStore().catch(() => null) }));
     console.log("Robinhood Chain: CASHCAT accepted beside USDG (Permit2, settled by our own relayer; priced from the chain's own pools; left out of any 402 with no current quote)");
     return true;
   } catch (e) {
@@ -1931,7 +1935,11 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
         // CASHCAT (src/cashcat-accept.js): the relayer takes its Permit2 path
         // only when the switch asks for it; the boot gate below decides.
         const { CASHCAT } = await import("./cashcat-quote.js");
-        const client = withOwnRefusalMemo(createOwnRelayerClient({ key: robinhoodRelayerKeySafe(), network: ROBINHOOD_CAIP2, asset: USDG.asset, payTo: walletAddress, rpcUrl: evmRpcFor(ROBINHOOD_CAIP2), permit2Tokens: cashcatAcceptRequested() ? [CASHCAT.address] : [] }));
+        const client = withOwnRefusalMemo(createOwnRelayerClient({ key: robinhoodRelayerKeySafe(), network: ROBINHOOD_CAIP2, asset: USDG.asset, payTo: walletAddress, rpcUrl: evmRpcFor(ROBINHOOD_CAIP2), permit2Tokens: cashcatAcceptRequested() ? [CASHCAT.address] : [],
+          // The CASHCAT gas floor and the gas breaker (src/cashcat-accept.js,
+          // src/cashcat-gas-breaker.js), read at settle time.
+          permit2MinUnits: () => cashcatSettleFloorUnits(),
+          onPermit2GasLost: (e) => cashcatGasBreaker()?.noteFailedSettle(e) }));
         ownRelayer = { name: client.name, client, url: null, revertRetry: true, confirmed: true, own: true };
         const { createRobinhoodOutage } = await import("./robinhood-outage.js");
         robinhoodOutage = createRobinhoodOutage({ network: ROBINHOOD_CAIP2, token: USDG.asset, treasury: walletAddress, rpcUrl: evmRpcFor(ROBINHOOD_CAIP2), relayer: client });

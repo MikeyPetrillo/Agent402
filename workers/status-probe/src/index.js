@@ -828,11 +828,11 @@ Auto-closes when nothing is owed.`,
   },
   {
     // The CASHCAT accept on Robinhood Chain (cashcatQuote,
-    // src/cashcat-accept.js): stale and refused page, ok and off clear,
+    // src/cashcat-accept.js): stale, refused and paused page, ok and off clear,
     // unknown does neither. Title matches heartbeat.yml's.
     title: "Scheduled check needs review: cashcat-quote",
-    verdict: ({ gateway: b }) => wordVerdict(b.cashcatQuote?.status, ["stale", "refused"], ["ok", "off"]),
-    body: ({ gateway: b } = {}) => `/api/gateway-status reports cashcatQuote.status=${b?.cashcatQuote?.status === "refused" ? "refused" : "stale"}. The detail is on the operator read of /api/gateway-status (operator token). Auto-closes when the word is ok or off. stale means ROBINHOOD_CASHCAT_ACCEPT is on and no current pool quote has held for 15 minutes, so the CASHCAT accept is out of every 402 (USDG is unchanged); refused means the switch is on and the boot gate refused it. The server log has the [cashcat] line.`,
+    verdict: ({ gateway: b }) => wordVerdict(b.cashcatQuote?.status, ["stale", "refused", "paused"], ["ok", "off"]),
+    body: ({ gateway: b } = {}) => `/api/gateway-status reports cashcatQuote.status=${b?.cashcatQuote?.status === "refused" ? "refused" : b?.cashcatQuote?.status === "paused" ? "paused" : "stale"}. The detail is on the operator read of /api/gateway-status (operator token). Auto-closes when the word is ok or off. stale means ROBINHOOD_CASHCAT_ACCEPT is on and no current pool quote has held for 15 minutes, so the CASHCAT accept is out of every 402 (USDG is unchanged); refused means the switch is on and the boot gate refused it; paused means failed CASHCAT settles spent the gas breaker's bound for everyone, so the CASHCAT accept is out of every 402 until the window moves past them (USDG is unchanged). The server log has the [cashcat] line.`,
   },
   {
     // A wallet-billed monitor renewal unconfirmed (its send's landing

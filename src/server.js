@@ -1879,7 +1879,7 @@ function withDispatchFields(row, { local = false, rowLevel = false } = {}) {
     payers: ev.payers.get(origin),
     // A route row is also judged on what it sells (src/route-category.js);
     // a seller-level verdict is not, since no one route's category decides it.
-    ...(rowLevel ? { priceUsd: row.priceUsd ?? null, urlTemplate: !!row.urlTemplate, routeText: row } : {}),
+    ...(rowLevel ? { priceUsd: row.priceUsd ?? null, urlTemplate: !!row.urlTemplate, routeText: row, unfillableExtension: row.unfillableExtension || null } : {}),
     spendChains,
     minSettled: SOR_MIN_SETTLED_TX,
     minPayers: SOR_MIN_DISTINCT_PAYERS,
@@ -2150,7 +2150,7 @@ async function resolveExternalSeller(task, { cap, chain = "base", limit = 1, wan
       // observation. Only the tally is new; the decision is untouched, and it
       // is computed ONCE per candidate rather than once per branch.
       .filter((r) => {
-        const verdict = dispatchEligibility({ routable: true, networks: r.networks, settled: r.settled, payers: r.payers, priceUsd: r.priceUsd, urlTemplate: !!r.urlTemplate, spendChains: [chain], minSettled: SOR_MIN_SETTLED_TX, minPayers: SOR_MIN_DISTINCT_PAYERS, seller: r.seller || r.url || null, routeText: r, ...(chain === "base" ? { usdcDomain: r.evmDomainByNetwork?.["eip155:8453"] || null } : { usdcDomainByChain: { [chain]: r.evmDomainByNetwork?.[evmCfg.caip2] || null } }) });
+        const verdict = dispatchEligibility({ routable: true, networks: r.networks, settled: r.settled, payers: r.payers, priceUsd: r.priceUsd, urlTemplate: !!r.urlTemplate, spendChains: [chain], minSettled: SOR_MIN_SETTLED_TX, minPayers: SOR_MIN_DISTINCT_PAYERS, seller: r.seller || r.url || null, routeText: r, unfillableExtension: r.unfillableExtension || null, ...(chain === "base" ? { usdcDomain: r.evmDomainByNetwork?.["eip155:8453"] || null } : { usdcDomainByChain: { [chain]: r.evmDomainByNetwork?.[evmCfg.caip2] || null } }) });
         const eligible = verdict.chains[chain]?.eligible === true;
         // UNPROVEN TIER (src/base-unproven.js): below the floor with nothing
         // else wrong and a price within the ceiling. Kept, marked, and
@@ -5261,7 +5261,9 @@ app.get("/api/gateway-status", async (req, res) => {
     // unset, refused when it is on and the boot gate refused it, ok while a
     // current pool quote keeps the CASHCAT accept in 402s, stale after
     // CASHCAT_STALE_MS (15 minutes) with none (the accept is out of every 402
-    // meanwhile; USDG is unchanged), unknown before that. One word publicly;
+    // meanwhile; USDG is unchanged), unknown before that, paused while the
+    // CASHCAT gas breaker (src/cashcat-gas-breaker.js) leaves the accept out
+    // of every 402. One word publicly;
     // the reason for the operator. An alarm only: nobody is refused for it.
     cashcatQuote: (() => { try { return cashcatQuoteStatus({ full }); } catch { return { status: "unknown" }; } })(),
     // replayStore reads pending while a settled payment's consumed mark that

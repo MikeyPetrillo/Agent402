@@ -187,11 +187,11 @@ printf '%s\\x1f' "$@" >> "$GH_LOG"; printf '\\x1e' >> "$GH_LOG"
   };
   const OK = { toolFailures: { status: "ok" }, upstreamHealth: { status: "ok" }, facilitatorFunds: { status: "ok" }, buyerRefusals: { status: "ok" } };
   ok(!!step, "heartbeat.yml has the failure-words step");
-  for (const w of ["stale", "refused"]) {
+  for (const w of ["stale", "refused", "paused"]) {
     const calls = hb({ ...OK, cashcatQuote: { status: w } });
     const made = Array.isArray(calls) ? calls.filter((c) => c[1] === "create") : [];
     const body = made[0] ? made[0][made[0].indexOf("--body") + 1] : "";
-    ok(made.length === 1 && made[0][made[0].indexOf("--title") + 1] === TITLE && /^A scheduled check reported a result that needs review\. Run: /.test(body) && !/cashcat|CASHCAT|stale|refused/.test(body), `heartbeat: ${w} opens one issue under the fixed title with the neutral body`);
+    ok(made.length === 1 && made[0][made[0].indexOf("--title") + 1] === TITLE && /^A scheduled check reported a result that needs review\. Run: /.test(body) && !/cashcat|CASHCAT|stale|refused|paused/.test(body), `heartbeat: ${w} opens one issue under the fixed title with the neutral body`);
   }
   let calls = hb({ ...OK, cashcatQuote: { status: "stale" } }, TITLE);
   ok(Array.isArray(calls) && !calls.some((c) => c[1] === "create") && calls.some((c) => c[1] === "comment" && c[2] === "41"), "heartbeat: an open issue gets a comment, not a second issue");
@@ -206,7 +206,7 @@ printf '%s\\x1f' "$@" >> "$GH_LOG"; printf '\\x1e' >> "$GH_LOG"
   const { ALARMS, judge } = await import("../workers/status-probe/src/index.js");
   const alarm = ALARMS.find((x) => x.title === TITLE);
   const j = (gw) => judge({ gateway: gw })[TITLE];
-  ok(!!alarm && j({ cashcatQuote: { status: "stale" } }) === "bad" && j({ cashcatQuote: { status: "refused" } }) === "bad", "status Worker: the same title; stale and refused are bad");
+  ok(!!alarm && j({ cashcatQuote: { status: "stale" } }) === "bad" && j({ cashcatQuote: { status: "refused" } }) === "bad" && j({ cashcatQuote: { status: "paused" } }) === "bad", "status Worker: the same title; stale, refused and paused are bad");
   ok(j({ cashcatQuote: { status: "ok" } }) === "good" && j({ cashcatQuote: { status: "off" } }) === "good" && j({ cashcatQuote: { status: "unknown" } }) === "quiet" && j({ cashcatQuote: { status: "<b>" } }) === "quiet" && j({}) === "quiet", "status Worker: ok and off good, anything else quiet");
   ok(alarm && !/<b>/.test(alarm.body({ gateway: { cashcatQuote: { status: "<b>" } } })), "status Worker: the detail never echoes a word it did not expect");
 }

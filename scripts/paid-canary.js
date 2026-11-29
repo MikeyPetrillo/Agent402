@@ -1230,9 +1230,10 @@ async function main() {
     try {
       const out = await runCashcatLeg({ target: TARGET, account, synthFetch, rpcUrl: CHAIN_FUNDING.find((c) => c.key === "robinhood").rpcs[0] });
       cashcatFunding = out.funding || null;
-      if (out.kind === "skip") console.log(`\nSKIP  robinhood-cashcat  ${CASHCAT_LEG_PATH}  (skipped: ${out.detail})`);
+      // The leg picks its route (scripts/canary-cashcat-leg.js) and names it.
+      if (out.kind === "skip") console.log(`\nSKIP  robinhood-cashcat  ${out.route || CASHCAT_LEG_PATH}  (skipped: ${out.detail})`);
       else if (out.kind === "ok") {
-        console.log(`\nOK    robinhood-cashcat ${CASHCAT_LEG_PATH}  → ${out.detail}${out.payTx ? `\n      tx: https://robinhoodchain.blockscout.com/tx/${out.payTx}` : ""}`);
+        console.log(`\nOK    robinhood-cashcat ${out.route || CASHCAT_LEG_PATH}  → ${out.detail}${out.payTx ? `\n      tx: https://robinhoodchain.blockscout.com/tx/${out.payTx}` : ""}`);
         noteRail("robinhood-cashcat", true);
       } else if (out.kind === "page") railFail("robinhood-cashcat", out.detail);
       else {

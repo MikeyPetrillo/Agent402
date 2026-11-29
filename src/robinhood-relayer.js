@@ -48,6 +48,12 @@
 // Success is a receipt with status 1 that carries the token's Transfer of
 // exactly that amount from the owner to the treasury; a mined receipt without
 // it answers failed WITH the transaction, so nothing is served.
+// A Permit2 sale whose amount is under `permit2MinUnits()` (the CASHCAT gas
+// floor at the current quote, src/cashcat-accept.js cashcatSettleFloorUnits;
+// null when it cannot be judged) is refused with nothing sent. A Permit2
+// settle that is mined and does not sell (a revert, or no Transfer to the
+// treasury) reports its gas through `onPermit2GasLost` (the CASHCAT gas
+// breaker, src/cashcat-gas-breaker.js).
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createPublicClient, http, keccak256, encodeFunctionData, getAddress, isAddressEqual, parseAbi, serializeTransaction, verifyTypedData as verifyTypedDataLocal } from "viem";
@@ -154,7 +160,7 @@ const alreadyKnown = (e) => /already known|known transaction|already imported/i.
  * @param {bigint} [o.minUnits] - the least amount (token base units) a sale must
  *   carry for this relayer to settle it; under it nothing is sent
  */
-export function createOwnRelayerClient({ key, network, asset, payTo, rpcUrl, settings = relayerSettings(process.env, network), minUnits = Object.hasOwn(OWN_RELAYER_NETWORKS, String(network)) ? OWN_RELAYER_NETWORKS[network].minUnits() : 0n, leaseImpl = null, log = console.warn, screen = null, permit2Tokens = [], publicClient = null, schemeFor = null } = {}) {
+export function createOwnRelayerClient({ key, network, asset, payTo, rpcUrl, settings = relayerSettings(process.env, network), minUnits = Object.hasOwn(OWN_RELAYER_NETWORKS, String(network)) ? OWN_RELAYER_NETWORKS[network].minUnits() : 0n, leaseImpl = null, log = console.warn, screen = null, permit2Tokens = [], publicClient = null, schemeFor = null, permit2MinUnits = null, onPermit2GasLost = null } = {}) {
   // The payer screen before any submission (src/own-settler-screen.js),
   // loaded on first use; a test passes its own.
   const ownScreen = () => import("./own-settler-screen.js");
@@ -169,8 +175,8 @@ export function createOwnRelayerClient({ key, network, asset, payTo, rpcUrl, set
   const pub = publicClient || createPublicClient({ transport: http(rpcUrl, { timeout: 15_000, retryCount: 0 }) });
   const receipts = new Map(); // hash -> receipt mined under the lock
   // Permit2 tokens: Robinhood Chain only. The minimum (USDG base units) does
-  // not apply to them: their amount is in the token's own units, so a Permit2
-  // sale is taken at any price (the relayer's gas per call is the same).
+  // not apply to them: their amount is in the token's own units, so their
+  // floor is `permit2MinUnits()`, the gas floor in the token's units.
   const p2Tokens = network === "eip155:4663" ? (permit2Tokens || []).map((t) => getAddress(t)) : [];
   const isP2Token = (t) => { try { return p2Tokens.some((x) => isAddressEqual(x, String(t || ""))); } catch { return false; } };
   const proxy = getAddress(RELAYER_PERMIT2_PROXY);
@@ -333,8 +339,15 @@ export function createOwnRelayerClient({ key, network, asset, payTo, rpcUrl, set
   function covers(requirements) {
     const amount = String(requirements?.amount ?? "");
     if (!/^[0-9]{1,30}$/.test(amount)) return false;
-    // A Permit2 token's amount is in its own units: any positive amount.
-    if (isP2Token(requirements?.asset)) return BigInt(amount) > 0n;
+    // A Permit2 token's amount is in its own units: at least its own floor
+    // (none given: any positive amount; a floor that cannot be read: none).
+    if (isP2Token(requirements?.asset)) {
+      if (!(BigInt(amount) > 0n)) return false;
+      if (typeof permit2MinUnits !== "function") return true;
+      let floor;
+      try { floor = permit2MinUnits(); } catch { floor = null; }
+      return typeof floor === "bigint" && BigInt(amount) >= floor;
+    }
     return BigInt(amount) >= minAmount;
   }
 
@@ -367,7 +380,7 @@ export function createOwnRelayerClient({ key, network, asset, payTo, rpcUrl, set
       if (paymentPayload?.accepted?.network && paymentPayload.accepted.network !== network) return refuse("own_relayer_refused", "payload names another network", payer);
       // A sale under the minimum is never ours to pay gas for: nothing is
       // read or sent, and the caller's earlier refusal stands.
-      if (!covers(requirements)) return refuse("own_relayer_below_minimum", `the sale's price is under the own relayer's minimum (${chain.minVar})`, payer);
+      if (!covers(requirements)) return refuse("own_relayer_below_minimum", `the sale's price is under the own relayer's minimum (${isP2Token(requirements?.asset) ? "ROBINHOOD_CASHCAT_MIN_PRICE_USD" : chain.minVar})`, payer);
       // A payer on the sanctions list is never submitted: nothing is read or
       // sent, and the refusal is final (src/settle-compliance.js).
       let listed = false;
@@ -430,17 +443,39 @@ export function createOwnRelayerClient({ key, network, asset, payTo, rpcUrl, set
     refusedAuth.delete(key);
     const result = await expectedP2.run(want, () => scheme.settle(paymentPayload, requirements));
     if (refusedAuth.delete(key) && result?.success !== true && !String(result?.transaction || "")) return { ...result, nothingSent: true };
-    if (result?.success !== true) return result;
+    const tx = String(result?.transaction || "");
+    let rc = tx ? p2Receipts.get(tx) : null;
+    if (tx) p2Receipts.delete(tx);
+    if (result?.success !== true) {
+      // Sent and mined without selling: the gas it spent is booked.
+      if (tx) {
+        if (!rc) { try { rc = await pub.getTransactionReceipt({ hash: tx }); } catch { rc = null; } }
+        if (rc && !receiptSucceeded(rc)) noteGasLost(rc, tx, want.owner);
+      }
+      return result;
+    }
     // Paid means the token moved: the receipt this relayer mined must carry
     // the token's Transfer of exactly the amount from the owner to the treasury.
-    const tx = String(result.transaction || "");
-    let rc = p2Receipts.get(tx);
-    p2Receipts.delete(tx);
     if (!rc) { try { rc = await pub.getTransactionReceipt({ hash: tx }); } catch { rc = null; } }
-    if (!permit2TransferProven(rc, want, treasury)) return { success: false, errorReason: "own_relayer_transfer_unproven", errorMessage: "the settlement receipt does not show the token moving to our treasury", transaction: tx, network, payer: want.owner };
+    if (!permit2TransferProven(rc, want, treasury)) {
+      if (rc) noteGasLost(rc, tx, want.owner);
+      return { success: false, errorReason: "own_relayer_transfer_unproven", errorMessage: "the settlement receipt does not show the token moving to our treasury", transaction: tx, network, payer: want.owner };
+    }
     return result;
   }
+
+  /** Hand a mined, unsold Permit2 settle's gas to the breaker (never throws). */
+  function noteGasLost(rc, transaction, payer) {
+    if (typeof onPermit2GasLost !== "function") return;
+    let wei = 0n;
+    try { wei = BigInt(rc.gasUsed) * BigInt(rc.effectiveGasPrice ?? 0); } catch { wei = 0n; }
+    if (!(wei > 0n)) return;
+    try { Promise.resolve(onPermit2GasLost({ payer, wei, transaction })).catch(() => {}); } catch { /* the breaker is advisory */ }
+  }
 }
+
+/** True when a receipt's status reads success. */
+function receiptSucceeded(rc) { return rc?.status === "success" || rc?.status === 1 || rc?.status === "0x1"; }
 
 /** True when a mined receipt (status success) carries `token`'s Transfer of
  *  exactly `amount` from `owner` to `treasury`. Pure; exported for the test. */

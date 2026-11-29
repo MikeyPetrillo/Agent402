@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1168 variables in 117 groups.
+1169 variables in 117 groups.
 
 ## Contents
 
@@ -1093,6 +1093,7 @@ holds it.
 | `ROBINHOOD_CASHCAT_MAX_DRIFT` | Largest spot against ten-minute TWAP gap (fraction) a pool may show and still price CASHCAT. |  | `src/cashcat-quote.js` |
 | `ROBINHOOD_CASHCAT_MAX_SPREAD` | Largest gap (fraction) between the direct and WETH-hop CASHCAT prices before no quote is given. |  | `src/cashcat-quote.js` |
 | `ROBINHOOD_CASHCAT_MIN_POOL_USD` | Counter-side balance, in USD, a pool must hold to price CASHCAT. |  | `src/cashcat-quote.js` |
+| `ROBINHOOD_CASHCAT_MIN_PRICE_USD` | Least route price, in USD, that carries the CASHCAT accept on Robinhood Chain; the own relayer refuses a CASHCAT settle under it (0: any). |  | `src/changelog.js`, `src/network-floors.js`, `src/robinhood-relayer.js` |
 | `ROBINHOOD_CASHCAT_PRICE_MOVE_ABOVE_BPS` | How far over the current CASHCAT amount (basis points) a signed payment may be and still match. |  | `src/cashcat-accept.js` |
 | `ROBINHOOD_CASHCAT_PRICE_MOVE_BELOW_BPS` | How far under the current CASHCAT amount (basis points) a signed payment may be and still match. |  | `src/cashcat-accept.js` |
 | `ROBINHOOD_CASHCAT_QUOTE_MAX_AGE_SECONDS` | Oldest CASHCAT price quote a 402 uses; older, the CASHCAT accept is left out. |  | `src/cashcat-quote.js` |
