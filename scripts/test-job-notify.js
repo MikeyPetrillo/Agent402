@@ -463,8 +463,14 @@ function recorder(status = 200) {
       const bare = await at(`t=${"c".repeat(64)}`, "POST");
       ok(forged.status === 400 && bare.status === 400 && readdirSync(sdir).length === 0, `a forged or unsigned link is a 400 and writes nothing (${forged.status}, ${bare.status})`);
       const p = stopLinkParts(SK, ADDR);
+      // A GET (a mail scanner opening the link) writes nothing: it shows a button that POSTs.
+      const look = await at(`t=${p.t}&s=${p.s}`, "GET", "198.51.100.91");
+      const lookHtml = await look.text();
+      ok(look.status === 200 && new RegExp(`<form method="post" action="/notify/stop\\?t=${p.t}&amp;s=${p.s}&amp;page=1">`).test(lookHtml) && /<button[^>]*type="submit"/.test(lookHtml) && readdirSync(sdir).length === 0, `a GET on the signed link shows a confirm button and writes nothing (${look.status}, ${readdirSync(sdir).length} rows)`);
+      const pressed = await at(`t=${p.t}&s=${p.s}&page=1`, "POST", "198.51.100.91");
+      ok(pressed.status === 200 && /No more job-done emails/.test(await pressed.text()) && readdirSync(sdir).join(",") === `${p.t}.json`, "the button's POST records the stop (one row) and shows the done page");
       const real = await at(`t=${p.t}&s=${p.s}`, "POST");
-      ok(real.status === 200 && (await real.json()).ok === true && readdirSync(sdir).join(",") === `${p.t}.json`, "the signed link stops the address (one row)");
+      ok(real.status === 200 && (await real.json()).ok === true && readdirSync(sdir).join(",") === `${p.t}.json`, "the one-click POST (RFC 8058) stops the address and answers JSON (one row)");
       // Three requests above came from this client; three more are answered, then 429 on GET and POST.
       const codes = [];
       for (let i = 0; i < 4; i++) codes.push((await at(`t=${"e".repeat(64)}&s=${"f".repeat(64)}`)).status);
@@ -485,11 +491,12 @@ function recorder(status = 200) {
     } finally { await srv.stop(); rmSync(sdir, { recursive: true, force: true }); }
   }
 
-  // The stop route on the real server: GET records and shows a page, POST
+  // The stop route on the real server: GET shows a confirm button, its POST records, the one-click POST
   // answers JSON, a bad token is a 400.
   {
     const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
-    ok(/app\.get\(JOB_NOTIFY_STOP_PATH,[\s\S]{0,400}jobNotifyStops\(\)\.stop\(/.test(src) && /app\.post\(JOB_NOTIFY_STOP_PATH,[\s\S]{0,400}jobNotifyStops\(\)\.stop\(/.test(src), "server.js serves the stop link on GET and on the one-click POST");
+    const getRoute = src.slice(src.indexOf("app.get(JOB_NOTIFY_STOP_PATH,"), src.indexOf("app.post(JOB_NOTIFY_STOP_PATH,"));
+    ok(getRoute.length > 0 && !/\.stop\(/.test(getRoute) && /linkOk\(/.test(getRoute) && /app\.post\(JOB_NOTIFY_STOP_PATH,[\s\S]{0,800}jobNotifyStops\(\)\.stop\(/.test(src), "server.js records a stop only on POST (the confirm button and the one-click form); GET checks the link and writes nothing");
   }
 
   // The keyed counters last one day: a sweep deletes a key with no send in it.

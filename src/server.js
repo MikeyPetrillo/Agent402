@@ -3657,36 +3657,54 @@ function emailLinkUnavailable(res, html) {
   res.status(503).set("Retry-After", "30");
   return html ? res.send(alertPage("Please try again", `<p>We could not save that just now. Please open the link again in a minute.</p>`)) : res.json({ ok: false, error: "unavailable" });
 }
-app.get("/followups/stop", async (req, res) => {
-  const r = await _followups.stopAsync(String(req.query.id || ""), String(req.query.k || ""));
+// An email's stop link changes nothing on GET (a mail scanner that opens
+// every link stops nothing): GET checks the link's signature and shows a
+// button that POSTs it with page=1, which records the stop and shows a page.
+// A POST without page=1 is the one-click form (RFC 8058) and answers JSON.
+const stopConfirmPage = (action, what) => alertPage("Stop these emails?", `<p>${what}</p><form method="post" action="${escHtml(action)}"><button class="btn" type="submit">Stop the emails</button></form>`);
+const followupStopDone = (res) => res.send(alertPage("Done", `<p>No more follow-up emails about that purchase. Your report link keeps working.</p><p><a href="/reports">Back to reports</a></p>`));
+const followupStopBad = (res) => res.status(400).send(alertPage("That link did not work", `<p>The link is invalid. <a href="/company#contact">Contact us</a> and we will stop the emails by hand.</p>`));
+app.get("/followups/stop", (req, res) => {
+  const id = String(req.query.id || ""), k = String(req.query.k || "");
   res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow").type("html");
-  if (r.reason === "unavailable") return emailLinkUnavailable(res, true);
-  if (!r.ok) return res.status(400).send(alertPage("That link did not work", `<p>The link is invalid. <a href="/company#contact">Contact us</a> and we will stop the emails by hand.</p>`));
-  res.send(alertPage("Done", `<p>No more follow-up emails about that purchase. Your report link keeps working.</p><p><a href="/reports">Back to reports</a></p>`));
+  if (!_followups.linkOk(id, k)) return followupStopBad(res);
+  res.send(stopConfirmPage(`/followups/stop?id=${encodeURIComponent(id)}&k=${encodeURIComponent(k)}&page=1`, "Press the button to stop the follow-up emails about that purchase. Your report link keeps working."));
 });
 // Stop job-done email to an address (src/job-notify-stops.js): the link
 // carries the address's keyed hash (t) and the server's signature over it
-// (s); a stop is written only when s verifies, one row per token. GET records
-// it and shows a page; POST is the one-click form (RFC 8058). Both are
-// limited per client address (an IPv6 address by its /64).
+// (s); a stop is written only when s verifies, one row per token, and only on
+// a POST: GET shows the confirm button (stopConfirmPage), whose POST records it
+// and shows a page; a POST without page=1 is the one-click form (RFC 8058).
+// Both are limited per client address (an IPv6 address by its /64).
 const notifyStopLimiter = createRateLimiter("notify-stop", { perMin: 6, perHour: 40 });
 const notifyStopLimited = (req, res) => limitedWithRetryAfter(res, notifyStopLimiter.check(clientIp(req)));
-app.get(JOB_NOTIFY_STOP_PATH, async (req, res) => {
+const notifyStopBad = (res) => res.status(400).send(alertPage("That link did not work", `<p>The link is invalid. <a href="/company#contact">Contact us</a> and we will stop the emails by hand.</p>`));
+app.get(JOB_NOTIFY_STOP_PATH, (req, res) => {
   res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow").type("html");
   if (notifyStopLimited(req, res)) return res.status(429).send(alertPage("Please try again", `<p>Too many requests from this address. Please open the link again in a minute.</p>`));
-  const r = await jobNotifyStops().stop(String(req.query.t || ""), String(req.query.s || ""));
-  if (r.reason === "unavailable") return emailLinkUnavailable(res, true);
-  if (!r.ok) return res.status(400).send(alertPage("That link did not work", `<p>The link is invalid. <a href="/company#contact">Contact us</a> and we will stop the emails by hand.</p>`));
-  res.send(alertPage("Done", `<p>No more job-done emails will be sent to this address.</p>`));
+  const t = String(req.query.t || ""), s = String(req.query.s || "");
+  if (!jobNotifyStops().linkOk(t, s)) return notifyStopBad(res);
+  res.send(stopConfirmPage(`${JOB_NOTIFY_STOP_PATH}?t=${encodeURIComponent(t)}&s=${encodeURIComponent(s)}&page=1`, "Press the button to stop all job-done emails to this address."));
 });
 app.post(JOB_NOTIFY_STOP_PATH, async (req, res) => {
+  const page = req.query.page === "1";
   res.set("Cache-Control", "no-store");
-  if (notifyStopLimited(req, res)) return res.status(429).json({ ok: false, error: "rate_limited" });
+  if (page) res.set("X-Robots-Tag", "noindex, nofollow").type("html");
+  if (notifyStopLimited(req, res)) return page ? res.status(429).send(alertPage("Please try again", `<p>Too many requests from this address. Please try again in a minute.</p>`)) : res.status(429).json({ ok: false, error: "rate_limited" });
   const r = await jobNotifyStops().stop(String(req.query.t || ""), String(req.query.s || ""));
-  if (r.reason === "unavailable") return emailLinkUnavailable(res, false);
+  if (r.reason === "unavailable") return emailLinkUnavailable(res, page);
+  if (page) return r.ok ? res.send(alertPage("Done", `<p>No more job-done emails will be sent to this address.</p>`)) : notifyStopBad(res);
   res.status(r.ok ? 200 : 400).json({ ok: r.ok });
 });
-app.post("/followups/stop", async (req, res) => { const r = await _followups.stopAsync(String(req.query.id || ""), String(req.query.k || "")); if (r.reason === "unavailable") return emailLinkUnavailable(res, false); res.status(r.ok ? 200 : 400).json({ ok: r.ok }); });
+app.post("/followups/stop", async (req, res) => {
+  const page = req.query.page === "1";
+  res.set("Cache-Control", "no-store");
+  if (page) res.set("X-Robots-Tag", "noindex, nofollow").type("html");
+  const r = await _followups.stopAsync(String(req.query.id || ""), String(req.query.k || ""));
+  if (r.reason === "unavailable") return emailLinkUnavailable(res, page);
+  if (page) return r.ok ? followupStopDone(res) : followupStopBad(res);
+  res.status(r.ok ? 200 : 400).json({ ok: r.ok });
+});
 // Every /__operator answer: no-store (operator pages carry lead PII, revenue
 // figures and session state; no browser-history cache, shared proxy or CDN may
 // retain them), and the browser session read from the shared store (a cookie
