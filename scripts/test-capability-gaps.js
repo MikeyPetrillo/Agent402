@@ -543,6 +543,65 @@ ok(POSITIVE.length >= 25 && NEGATIVE.length >= 25 && new Set([...POSITIVE, ...NE
     ok(!stockToolServed("stock-history") && capabilityGap("stock price history")?.id === "stock-price-history", "a provider named with no key lists no stock tool: the family is on");
     for (const k of Object.keys(savedEnv)) { if (savedEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv[k]; }
   }
+  // ---- the fourth family: a stock's current price ----
+  // stock-quote is never listed, and the tokenized-stock tools read a token's
+  // pool price, not the share's: a task for the stock's own price is a miss on
+  // find and route (the token row weak, never the pick) and the uncharged 404
+  // on route-and-execute; a task that names the token is served by it.
+  {
+    const QUOTE = CAPABILITY_GAPS.find((g) => g.id === "stock-price");
+    const { STOCK_TOKEN_TOOLS } = await import("../src/tools/stock-token-kit.js");
+    const { stockQuoteEnabled } = await import("../src/tools/stock-provider.js");
+    const qTools = [...stockTools, ...STOCK_TOKEN_TOOLS];
+    const qCatalog = {};
+    for (const t of qTools) qCatalog[t.route] = t;
+    const qran = [];
+    const qcat = {};
+    for (const t of qTools) qcat[t.route] = { ...t, handler: async () => { qran.push(t.slug); return { ok: true, from: t.slug }; } };
+    const qown = buildRouteExecuteTool({ getCatalog: () => qcat, tier: { slug: "route-execute", execPriceUsd: 0.05, underlyingMaxUsd: 0.05 } });
+    const qrun = async (q) => { qran.length = 0; try { return { r: await qown.handler({ task: q, params: { symbol: "NVDA" } }, REQ) }; } catch (e) { return { e }; } };
+    const QUOTE_404 = /none of them offers a stock's current price/;
+    const QUOTE_POSITIVE = ["current stock price", "stock price", "stock quote", "stock quotes", "AAPL price", "NVDA price", "what is the stock price", "share price", "tsla stock price today",
+      "latest stock price for msft", "live stock quote", "real time stock price", "NVDA stock price today", "price per share", "stock-price"];
+    const QUOTE_NEGATIVE = ["stock token price", "tokenized stock price", "NVDA token price", "tokenized stock price NVDA", "stock price history", "AAPL price history", "stock price prediction",
+      "stock market news", "stock split", "current price", "current bond price", "current gold price", "token price", "bitcoin price", "stock price chart", "stock dividend", "AAPL filings",
+      "how much is a share of aapl", "stock price on robinhood chain", "share of voice", "stock token price on chain"];
+    ok(!!QUOTE && !stockQuoteEnabled() && new Set([...QUOTE_POSITIVE, ...QUOTE_NEGATIVE]).size === QUOTE_POSITIVE.length + QUOTE_NEGATIVE.length, `the stock price table lists each phrasing once (${QUOTE_POSITIVE.length} positive, ${QUOTE_NEGATIVE.length} negative)`);
+    ok(qTools.some((t) => t.slug === "stock-token-price") && !qTools.some((t) => gapNamedBy(QUOTE, t.slug, t.name)), "stock-token-price is listed and no listed row is named for a stock's current price");
+    for (const [slug, name, want] of [["stock-quote", "Stock quote", true], ["x", "Stock price", true], ["equity-quote", "x", true], ["stock-token-price", "Tokenized stock token pool price", false],
+      ["stock-history", "Stock historical bars", false], ["x", "Stock price history", false], ["stock-news", "Stock news", false], ["crypto-price", "Crypto price", false]]) {
+      ok(gapNamedBy(QUOTE, slug, name) === want, `a row ${slug} / "${name}" ${want ? "is" : "is not"} named for a stock's current price`);
+    }
+    for (const q of QUOTE_POSITIVE) {
+      const f = findTools(qCatalog, q, { k: 3 }), r = route(q, { catalog: qCatalog, toolCount: qTools.length });
+      const x = await qrun(q);
+      ok(capabilityGap(q)?.id === "stock-price" && (f.results.length === 0 || (f.capabilityGap === "stock-price" && f.rarestTermCovered === false))
+        && (r.results.length === 0 || (r.capabilityGap === "stock-price" && r.weakMatches === true && pickOf(r) === null && r.results.every((y) => y.weak === true)))
+        && x.e?.statusCode === 404 && QUOTE_404.test(x.e.message) && qran.length === 0,
+      `stock price positive "${q}": a miss on find and route, the uncharged 404 on route-and-execute (find ${f.results?.[0]?.slug}/${f.rarestTermCovered}, route ${r.results?.[0]?.slug}/${r.weakMatches}, run ${x.e?.statusCode} ${qran.join()})`);
+    }
+    for (const q of QUOTE_NEGATIVE) {
+      const f = findTools(qCatalog, q, { k: 3 }), r = route(q, { catalog: qCatalog, toolCount: qTools.length });
+      const x = await qrun(q);
+      ok(capabilityGap(q)?.id !== "stock-price" && f.capabilityGap !== "stock-price" && r.capabilityGap !== "stock-price" && !(x.e && QUOTE_404.test(x.e.message)),
+        `stock price negative "${q}": no stock price gap on find, route or route-and-execute (${capabilityGap(q)?.id || "none"}, ${x.e ? x.e.statusCode : `ran ${qran.join()}`})`);
+    }
+    for (const q of ["stock token price", "tokenized stock price NVDA"]) {
+      const r = route(q, { catalog: qCatalog, toolCount: qTools.length });
+      const x = await qrun(q);
+      ok(pickOf(r) === "stock-token-price" && !x.e && x.r?.receipt?.slug === "stock-token-price", `"${q}" names the token: stock-token-price is the pick and the one run (route ${pickOf(r)}, ran ${x.e ? x.e.statusCode : qran.join()})`);
+    }
+    for (const q of QUOTE_POSITIVE.filter((p) => p !== "stock-price")) {
+      for (const extra of ["token", "tokenized", "history", "news", "chart", "chain", "prediction"]) {
+        ok(capabilityGap(`${q} ${extra}`)?.id !== "stock-price" && capabilityGap(`${extra} ${q}`)?.id !== "stock-price", `"${q}" with the word "${extra}" is not a stock price gap`);
+      }
+    }
+    for (const s of [`${"stock ".repeat(120)}price`, `${"current ".repeat(80)}stock quote`, `aapl ${"price ".repeat(120)}`]) {
+      const t0 = performance.now();
+      capabilityGap(s); gapNamedBy(QUOTE, s, s);
+      ok(performance.now() - t0 < 50, `a ${s.length}-character hostile stock price query is read in bounded time`);
+    }
+  }
   for (const s of [`${"stock ".repeat(80)}price history`, `${"historical ".repeat(40)}stock price`, `aapl ${"price ".repeat(90)}history`, `stock price history ${"of the ".repeat(60)}`]) {
     const t0 = performance.now();
     capabilityGap(s); gapNamedBy(STOCK, s, s);
