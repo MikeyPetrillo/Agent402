@@ -11,12 +11,24 @@ bought at `https://agent402.tools/credits`) for users without a wallet.
 If the user has not stated a client, ask. Otherwise pick the matching
 section below and apply the config.
 
+## One command (Claude Code, Codex, Cursor, OpenCode)
+
+```bash
+npx -y agent402-mcp@0.18.0 init --yes
+```
+
+It adds the server to every one of those clients it finds, backs up any file
+it edits, leaves an `agent402` entry already there as it is, and makes one
+free proof-of-work call to prove the setup. It makes no wallet unless
+`--wallet` is passed. `--clients=codex` (or any of `claude-code`, `codex`,
+`cursor`, `opencode`) picks the clients.
+
 ## Claude Code (CLI)
 
 Run once in the user's project directory:
 
 ```bash
-claude mcp add agent402 -- npx -y agent402-mcp@0.17.2
+claude mcp add agent402 -- npx -y agent402-mcp@0.18.0
 ```
 
 To use the hosted server instead of the npm package:
@@ -35,7 +47,7 @@ add to `mcpServers`:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.17.2"]
+      "args": ["-y", "agent402-mcp@0.18.0"]
     }
   }
 }
@@ -53,7 +65,7 @@ Open the Cline MCP Servers panel and add:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.17.2"],
+      "args": ["-y", "agent402-mcp@0.18.0"],
       "disabled": false,
       "autoApprove": []
     }
@@ -70,11 +82,47 @@ Settings → MCP → Add new MCP server:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.17.2"]
+      "args": ["-y", "agent402-mcp@0.18.0"]
     }
   }
 }
 ```
+
+## Codex
+
+Run once:
+
+```bash
+codex mcp add agent402 -- npx -y agent402-mcp@0.18.0
+```
+
+Or add to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.agent402]
+command = "npx"
+args = ["-y", "agent402-mcp@0.18.0"]
+```
+
+For the hosted server instead: `codex mcp add agent402 --url https://agent402.tools/mcp`.
+
+## OpenCode
+
+Add to `~/.config/opencode/opencode.json`:
+
+```json
+{
+  "mcp": {
+    "agent402": {
+      "type": "local",
+      "command": ["npx", "-y", "agent402-mcp@0.18.0"],
+      "enabled": true
+    }
+  }
+}
+```
+
+For the hosted server instead, use `{ "type": "remote", "url": "https://agent402.tools/mcp", "enabled": true }` as the entry.
 
 ## VS Code (built-in MCP support)
 
@@ -85,7 +133,7 @@ Add to `.vscode/mcp.json` in the workspace, or to the user-level `mcp.json`:
   "servers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.17.2"]
+      "args": ["-y", "agent402-mcp@0.18.0"]
     }
   }
 }

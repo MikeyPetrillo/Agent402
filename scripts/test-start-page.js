@@ -66,7 +66,7 @@ const creditsOnly = plain(startPage(ORIGIN, catalog, { credits: true, connector:
 const CONNECTOR_URL = `${ORIGIN}/mcp/credits`;
 
 const apps = startApps(ORIGIN);
-ok(apps.map((a) => a.name).join() === "On your phone,Claude desktop,Cursor,Claude Code", `one step per app, in order (${apps.map((a) => a.name).join(", ")})`);
+ok(apps.map((a) => a.name).join() === "On your phone,Claude desktop,Cursor,Claude Code,Codex,OpenCode", `one step per app, in order (${apps.map((a) => a.name).join(", ")})`);
 {
   // The phone path, in both switch states, from the same list the page renders.
   const offHtml = startPage(ORIGIN, catalog, { credits: false, connector: false, storefront: false });
@@ -145,6 +145,8 @@ ok(apps.map((a) => a.name).join() === "On your phone,Claude desktop,Cursor,Claud
 ok(apps.find((a) => a.id === "claude-desktop").copy === install.hostedUrl && allOff.includes(install.hostedUrl), "Claude desktop pastes the hosted connector address from the install hints");
 ok(apps.find((a) => a.id === "claude-code").copy === install.claudeCodeHosted && allOff.includes(install.claudeCodeHosted), "Claude Code runs the hosted install line from the install hints");
 ok(apps.find((a) => a.id === "cursor").copy === `"agent402": ${JSON.stringify(install.cursorMcpJson.mcpServers.agent402, null, 2)}` && allOff.includes('"url": "https://agent402.tools/mcp"'), "Cursor adds the install hints' agent402 entry, the server alone");
+ok(apps.find((a) => a.id === "codex").copy === install.codexHosted && /^codex mcp add agent402 --url \S+\/mcp$/.test(install.codexHosted) && allOff.includes(install.codexHosted), "Codex runs the hosted install line from the install hints");
+ok(apps.find((a) => a.id === "opencode").copy === `"agent402": ${JSON.stringify(install.opencodeJson.mcp.agent402, null, 2)}` && install.opencodeJson.mcp.agent402.type === "remote" && install.opencodeJson.mcp.agent402.url === install.hostedUrl, "OpenCode adds the install hints' remote agent402 entry under mcp");
 // Each config step says "add this agent402 entry under mcpServers", so the block is that entry, never the wrapper around it.
 for (const [label, html] of [["all off", allOff], ["all on", allOn]]) ok(!/"mcpServers"/.test(html), `${label}: no config block repeats the mcpServers wrapper the step names`);
 ok(/^claude mcp add --transport http -s user agent402 \S+\/mcp$/.test(install.claudeCodeHosted) && / -s user /.test(install.claudeCodeNpm), `the hosted Claude Code line adds the server for the user, like the npm line (${install.claudeCodeHosted})`);
@@ -191,8 +193,11 @@ ok(allOn.includes("Pay from a wallet") && allOn.includes("Buy USDC on Base") && 
   ok(w.setup === `${install.npm} setup` && allOn.includes(w.setup) && allOff.includes(w.setup), `the wallet section gives the setup command (${w.setup})`);
   ok(/Node\.js/.test(allOff) && /keychain/.test(allOff), "it says the npm server needs Node.js and keeps the key in the keychain");
   ok(cfg.command === "npx" && cfg.args.join(" ").includes(`agent402-mcp@${AGENT402_MCP_VERSION}`) && !cfg.env, "the Claude desktop wallet config runs the pinned npm server and carries no key");
-  ok(w.apps.map((a) => a.name).sort().join() === "Claude Code,Claude desktop,Cursor" && w.apps.every((a) => allOff.includes(a.copy.split("\n")[0].trim())), "every app the page names has a wallet setup on the page");
+  ok(w.apps.map((a) => a.name).sort().join() === "Claude Code,Claude desktop,Codex,Cursor,OpenCode" && w.apps.every((a) => allOff.includes(a.copy.split("\n")[0].trim())), "every app the page names has a wallet setup on the page");
   ok(w.apps.find((a) => a.id === "wallet-claude-code").copy === install.claudeCodeNpm, "Claude Code's wallet line is the install hints' npm line");
+  ok(w.apps.find((a) => a.id === "wallet-codex").copy === install.codexNpmToml && install.codexNpmToml.includes(`agent402-mcp@${AGENT402_MCP_VERSION}`) && !/AGENT_KEY/.test(install.codexNpmToml), "Codex's wallet config is the install hints' pinned table and carries no key");
+  const ocWallet = JSON.parse(`{${w.apps.find((a) => a.id === "wallet-opencode").copy}}`).agent402;
+  ok(ocWallet.type === "local" && ocWallet.command.join(" ") === `npx -y agent402-mcp@${AGENT402_MCP_VERSION}` && !ocWallet.environment, "OpenCode's wallet config runs the pinned npm server and carries no key");
   // Card first while credits and the connector are on.
   const on = startPage(ORIGIN, catalog, { credits: true, connector: true, storefront: true });
   const appsOn = startApps(ORIGIN, { connector: true });
