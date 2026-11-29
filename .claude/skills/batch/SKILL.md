@@ -160,6 +160,15 @@ guard or skill step added.
 - A CodeQL-shaped substring check on URLs in a test (compare by equality).
 - Values interpolated into a generated script's source (pass them as argv).
 - A workflow edited on one branch and deleted on another.
+- A new per-client limit keyed on the raw `req.ip`: key it on the shared limiter key (an IPv6
+  client counts as its /64), or rotation inside one block beats it.
+- An outbound side effect (mail, webhook, chain read) triggered before the payment or proof of
+  work is verified: send only for a run that passed its gate.
+- A switched feature (off by default) whose changelog, wiki or page line is not tied to its
+  switch: add its row to `scripts/test-changelog-switched.js` and scope the wiki text to the
+  setting.
+- A token or non-dollar amount turned into dollars by its decimals: book the USD price recorded
+  with the sale; grep every such site when one is found.
 - An `apt-get install` in a workflow: CI installs apt packages only through
   `bash scripts/ci-apt-install.sh <package>...` (bounded attempts, mirror failover).
 - A brief that changes something a guard or a comment already decides: grep `scripts/` and
