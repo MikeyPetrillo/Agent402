@@ -107,16 +107,20 @@ ${ledgerFooterCompact()}
  * @param {string} d.baseUrl
  */
 export function mountCreditsSpend(app, { credits, grantsForKey = null, salesOn, baseUrl, log = console.log }) {
-  app.get(`${SPEND_PATH}/app.js`, (_req, res, next) => {
+  // Served only while credits are on sale (CREDITS_SALES, read per request):
+  // otherwise each path falls through as if it did not exist (a 404), as the
+  // changelog and /privacy say.
+  const onSale = (_req, _res, next) => (salesOn() ? next() : next("route"));
+  app.get(`${SPEND_PATH}/app.js`, onSale, (_req, res, next) => {
     let buf;
     try { buf = readFileSync(new URL("../assets/credits/spend.js", import.meta.url)); } catch { return next(); }
     res.set("Cache-Control", "public, max-age=300").type("application/javascript").send(buf);
   });
-  app.get(SPEND_PATH, (_req, res) => {
+  app.get(SPEND_PATH, onSale, (_req, res) => {
     // The one line that points at the balance page follows the sales switch.
     res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow").type("html").send(creditsSpendPage(baseUrl, { salesOn: salesOn() }));
   });
-  app.get(SPEND_API, async (req, res) => {
+  app.get(SPEND_API, onSale, async (req, res) => {
     privateAnswer(res);
     const key = bearerKeyOf(req);
     if (!key) return res.status(401).json({ error: "Send your credits key as Authorization: Bearer a402_..." });

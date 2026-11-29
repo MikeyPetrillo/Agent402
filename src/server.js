@@ -6165,7 +6165,7 @@ if (_credits) {
   });
   // The key holder's spend view (src/credits-spend.js): /credits/spend and
   // GET /api/credits/spend, read only, private to the key presented. Served
-  // whenever credits are configured, as the balance read is.
+  // only while credits are on sale (the switch is read per request).
   mountCreditsSpend(app, { credits: _credits, salesOn: creditsSalesEnabled, baseUrl: BASE_URL,
     grantsForKey: (keyId) => (_mcpOAuth && _mcpOAuth.enabled() ? _mcpOAuth.grantsForKey(keyId) : []) });
   // Refund on request (src/credits.js requestRefund): the holder presents the
