@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1169 variables in 117 groups.
+1170 variables in 117 groups.
 
 ## Contents
 
@@ -1760,6 +1760,7 @@ holds it.
 | `STATS_DB_DIR` | Stats database directory. |  | `src/router-pool.js`, `src/stats.js` |
 | `SUBSCRIPTIONS_REPLAY_MS` | Subscriptions replay, in milliseconds. |  | `src/stripe-subscriptions.js` |
 | `TELEMETRY_ID_SECRET` | Telemetry id secret (a credential, set on the host). |  | `src/payments.js`, `src/posthog.js`, `src/subject-wallet.js` and 1 more |
+| `TOKEN_TOP_TRADERS_KEYED_DAILY_MAX` | The token-top-traders tool's daily share of the keyed lane's shared call ceiling (HTTP requests to the keyed host; default fifteen hundredths of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call answers 503, not charged, with Retry-After at the next UTC day. |  | `src/upstream-hard-caps.js` |
 | `TRANSCRIBE_LONG` | Set to on to list and serve the thirty-minute transcription tier (/api/transcribe-long). |  | `src/tools/stt-kit.js` |
 | `TREASURY_YIELD_BUDGET_MS` | Treasury yield budget, in milliseconds. |  | `src/tools/macro-kit.js` |
 | `TREASURY_YIELD_REFRESH` | Treasury yield refresh. |  | `src/tools/macro-kit.js` |

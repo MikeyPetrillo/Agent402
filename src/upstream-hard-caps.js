@@ -76,10 +76,17 @@ export const HARD_CAPS = [
 // (src/stock-swap-reader.js). Past this budget, or once the day's ceiling count
 // reaches nine tenths of the ceiling (hardCapNear), the reader stops for the
 // tick and resumes from its stored range later.
+//
+// `token-top-traders`: that paid tool's keyed reads (src/tools/token-traders-kit.js),
+// one unit per HTTP request to the keyed host. Its calls make many reads each,
+// so a busy day of them stops at this share and never spends the ceiling the
+// other tools' keyed reads need; past it the call answers a 503 that charges
+// nothing and names the next UTC day.
 export const HARD_CAP_SHARES = [
   { name: "cover-reads", of: "alchemy", env: "INFLIGHT_COVER_READS_DAILY_MAX", fraction: 0.2 },
   { name: "history-background", of: "alchemy", env: "SOLANA_HISTORY_BACKGROUND_KEYED_DAILY_MAX", fraction: 0.05 },
   { name: "stock-swap-reader", of: "alchemy", env: "STOCK_SWAP_READER_KEYED_DAILY_MAX", fraction: 0.03 },
+  { name: "token-top-traders", of: "alchemy", env: "TOKEN_TOP_TRADERS_KEYED_DAILY_MAX", fraction: 0.15 },
 ];
 
 const SYNC_MS = () => Math.max(1_000, Number(process.env.HARDCAP_SYNC_MS) || 5_000);

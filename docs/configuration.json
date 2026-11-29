@@ -1274,6 +1274,7 @@
     "AWS_MARKETPLACE_JWKS_EXTRA": "JSON public key (or list) published beside the quote key, for a key rotation.",
     "STOCK_TOKEN_HISTORY_READER": "on runs the background stock token swap reader (the bars behind stock-token-history and the 24-hour fields of stock-token-price); off stops it. Unset follows the crawl switch rules: on in a production boot, off under CI and elsewhere. It also needs a lane that serves historical logs on Robinhood Chain (the keyed lane or EVM_RPC_4663).",
     "STOCK_TOKEN_BARS_FILE": "File holding the stock token swap bars without a state database (default /data/stock-token-swap-bars.json, the temp directory without a volume).",
-    "STOCK_SWAP_READER_KEYED_DAILY_MAX": "The stock token swap reader's daily share of the keyed lane's shared call ceiling (getLogs requests; default three hundredths of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). The reader also stops for the day's rest once that ceiling's count reaches nine tenths of it."
+    "STOCK_SWAP_READER_KEYED_DAILY_MAX": "The stock token swap reader's daily share of the keyed lane's shared call ceiling (getLogs requests; default three hundredths of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). The reader also stops for the day's rest once that ceiling's count reaches nine tenths of it.",
+    "TOKEN_TOP_TRADERS_KEYED_DAILY_MAX": "The token-top-traders tool's daily share of the keyed lane's shared call ceiling (HTTP requests to the keyed host; default fifteen hundredths of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call answers 503, not charged, with Retry-After at the next UTC day."
   }
 }

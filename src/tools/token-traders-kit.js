@@ -38,6 +38,28 @@ import { priceFromSqrtPriceX96, unitsOf, V3_SELECTORS, V3_FEE_TIERS } from "../o
 import { V3_SWAP_TOPIC } from "../stock-swap-bars.js";
 import { partialFields, clampFields } from "../partial-answer.js";
 import { redactSecrets } from "./redact.js";
+import { hardCapNameForHost, takeHardCapShare, releaseHardCapShare, neverReachedUpstream } from "../upstream-hard-caps.js";
+import { notChargedHere } from "../not-charged.js";
+
+// This tool's share of the keyed host's shared daily ceiling (HARD_CAP_SHARES
+// in src/upstream-hard-caps.js, TOKEN_TOP_TRADERS_KEYED_DAILY_MAX): one unit
+// per HTTP request to that host, so its many-read calls never spend the
+// ceiling other tools' keyed reads need.
+export const KEYED_SHARE = "token-top-traders";
+
+/** Seconds until the next 00:00 UTC (at least 1). */
+export function secondsToNextUtcDay(now = Date.now()) {
+  const next = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate() + 1);
+  return Math.max(1, Math.ceil((next - now) / 1000));
+}
+/** The share is spent: a 503 that charges nothing, retried at the next UTC day. */
+export function shareSpentError(now = Date.now()) {
+  const e = new Error(`This tool's daily share of its chain data reads is used up - retry after 00:00 UTC.${notChargedHere()}`);
+  e.statusCode = 503;
+  e.retryAfter = secondsToNextUtcDay(now);
+  e.shareSpent = true;
+  return e;
+}
 
 // keccak256("Swap(address,uint256,uint256,uint256,uint256,address)"), the Uniswap v2 pair's event.
 export const V2_SWAP_TOPIC = "0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822";
@@ -138,9 +160,20 @@ export function makeTransport(lanes) {
     const body = calls.length === 1
       ? { jsonrpc: "2.0", id: 1, method: calls[0].method, params: calls[0].params }
       : calls.map((c, i) => ({ jsonrpc: "2.0", id: i + 1, method: c.method, params: c.params }));
+    let capName = null;
+    try { capName = hardCapNameForHost(new URL(url).host); } catch { capName = null; }
+    const takenAt = Date.now();
+    if (capName && !takeHardCapShare(KEYED_SHARE, capName, takenAt)) throw shareSpentError(takenAt);
     reads.httpRequests++;
     reads.rpcCalls += calls.length;
-    const res = await upstreamFetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) }, ctx);
+    let res;
+    try {
+      res = await upstreamFetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) }, ctx);
+    } catch (e) {
+      // A request that never left this process gives its unit back.
+      if (capName && (e?.hardCap || neverReachedUpstream(e?.cause ?? e))) releaseHardCapShare(KEYED_SHARE, capName, takenAt);
+      throw e;
+    }
     if (res.status === 429) throw Object.assign(bad("Chain data rate limit reached upstream - retry shortly", 503), { upstreamStatus: 429, laneFailure: true });
     if (!res.ok) {
       let excerpt = "";
@@ -175,7 +208,7 @@ export function makeTransport(lanes) {
       try { return await sendOn(url, calls, step); }
       catch (e) {
         if (isRangeRefusal(e)) throw e;
-        if (e?.hardCap) throw e;
+        if (e?.hardCap || e?.shareSpent) throw e;
         last = e;
         if (!e?.laneFailure && !e?.upstreamFailure) throw e;
       }

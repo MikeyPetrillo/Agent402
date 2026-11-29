@@ -306,6 +306,45 @@ ok(requests.length === 0, "input errors fetch nothing");
   ok(readCeilingOf(NETWORKS.ethereum) > readCeilingOf(B), "the ceiling counts each network's quote lookups");
 }
 
+// ---- 7b. the tool's share of the keyed ceiling ------------------------------------------------
+{
+  const caps = await import("../src/upstream-hard-caps.js");
+  const { secondsToNextUtcDay, KEYED_SHARE } = await import("../src/tools/token-traders-kit.js");
+  const share = caps.HARD_CAP_SHARES.find((x) => x.name === "token-top-traders");
+  ok(share && share.of === "alchemy" && share.env === "TOKEN_TOP_TRADERS_KEYED_DAILY_MAX" && share.fraction === 0.15 && KEYED_SHARE === share.name, "token-top-traders holds a bounded share (0.15) of the keyed ceiling");
+  ok(caps.hardCapShareOf(share, {}) === Math.floor(300000 * 0.15) && caps.hardCapShareOf(share, { TOKEN_TOP_TRADERS_KEYED_DAILY_MAX: "999999999" }) === 150000, "default fifteen hundredths; a set value held to half the ceiling");
+  const saved = process.env.TOKEN_TOP_TRADERS_KEYED_DAILY_MAX;
+  const tA = txh(0xe1);
+  const fresh = () => { world = defaultWorld(); world.logs = [v3Log({ block: HEAD - 5, tx: tA, d0: -(10n ** 18n), d1: 10n ** 16n })]; world.senders = { [tA]: W1 }; install(); };
+
+  // A whole call takes one unit per keyed request.
+  caps._resetHardCaps(); delete process.env.TOKEN_TOP_TRADERS_KEYED_DAILY_MAX; fresh();
+  const r = await run({ token: TOKEN });
+  ok(caps.hardCapShareStatus()["token-top-traders"].usedToday === r.reads.httpRequests && r.reads.httpRequests === requests.length, `one share unit per keyed request (${r.reads.httpRequests})`);
+
+  // Spent: 503 before any read, Retry-After at the next UTC day, the reason in the body.
+  caps._resetHardCaps(); process.env.TOKEN_TOP_TRADERS_KEYED_DAILY_MAX = "0"; fresh();
+  const e = await status(() => run({ token: TOKEN }), 503, "share spent: 503");
+  ok(requests.length === 0, "share spent: nothing fetched");
+  ok(e && Number.isInteger(e.retryAfter) && Math.abs(e.retryAfter - secondsToNextUtcDay()) <= 2 && e.retryAfter <= 86400, `share spent: Retry-After is the next UTC day (${e?.retryAfter}s)`);
+  ok(e && /daily share/.test(e.message) && /00:00 UTC/.test(e.message) && e.hardCap !== true, "share spent: the reason in the body, not the whole ceiling's refusal");
+  ok(caps.takeHardCap("alchemy") === true && caps.takeHardCapShare("stock-swap-reader", "alchemy") === true, "other tools' keyed reads are unaffected by this share");
+  ok(caps.hardCapShareStatus()["token-top-traders"].status === "spent" && caps.hardCapShareStatus()["token-top-traders"].refusedToday === 1, "the refusal is counted on the share");
+
+  // Spent mid-call: the call still ends 503 (charges nothing), no further read.
+  caps._resetHardCaps(); process.env.TOKEN_TOP_TRADERS_KEYED_DAILY_MAX = "2"; fresh();
+  await status(() => run({ token: TOKEN }), 503, "share spent mid-call: 503");
+  ok(requests.length === 2, `share spent mid-call: no read past the share (${requests.length})`);
+
+  // An operator's own lane is not the keyed host: not counted against the share.
+  caps._resetHardCaps(); process.env.TOKEN_TOP_TRADERS_KEYED_DAILY_MAX = "0"; process.env.EVM_RPC_8453 = "https://rpc.operator.test"; fresh();
+  const op = await run({ token: TOKEN });
+  ok(op.traders.length === 1 && requests.every((q) => q.url.startsWith("https://rpc.operator.test")), "an operator's lane is not held to the keyed share");
+  delete process.env.EVM_RPC_8453;
+  if (saved === undefined) delete process.env.TOKEN_TOP_TRADERS_KEYED_DAILY_MAX; else process.env.TOKEN_TOP_TRADERS_KEYED_DAILY_MAX = saved;
+  caps._resetHardCaps();
+}
+
 // ---- 8. rank helper is stable ---------------------------------------------------------------------
 {
   const rows = [{ address: "0xb", volumeUsd: 5, netUsd: 1 }, { address: "0xa", volumeUsd: 5, netUsd: 1 }, { address: "0xc", volumeUsd: 9, netUsd: -3 }];
