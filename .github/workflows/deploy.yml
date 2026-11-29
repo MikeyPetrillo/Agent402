@@ -3277,6 +3277,9 @@ jobs:
       - name: A refused redirect of the page's navigation answers 400; one proxy refusal text (real Chromium)
         run: node scripts/test-render-redirect-refusal.js
 
+      - name: Browser sessions bound to the payer, guarded egress, bounds and hang-up close (real Chromium)
+        run: node scripts/test-browser-session.js
+
       - name: html-frames runs in its own jitless browser, no WebAssembly, failures bounded per payer (real Chromium)
         run: node scripts/test-html-frames-isolation.js
       # html-frames through the server: a payer's failed documents are bounded (free-mode boot, port 0)

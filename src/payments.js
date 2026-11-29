@@ -602,8 +602,10 @@ export function enabledNetworks(network) {
 // Stellar buyer would settle and then be refused - charged for nothing.
 // `audit-report` joined 2026-11-18 on the same terms: the paying wallet's own
 // history, signed receipts included (src/tools/audit-report-kit.js).
+// `browser-session` joined 2026-11-29: a session belongs to the wallet that
+// paid to open it, and only that signed payer may drive it.
 export const isIdentityBoundRoute = (def) =>
-  def?.category === "memory" || def?.slug === "my-usage" || def?.slug === "attest" || def?.slug === "receipts" || def?.slug === "feedback" || def?.slug === "audit-report";
+  def?.category === "memory" || def?.slug === "my-usage" || def?.slug === "attest" || def?.slug === "receipts" || def?.slug === "feedback" || def?.slug === "audit-report" || def?.slug === "browser-session";
 
 // Build the `accepts` list for one catalog item. EVM rails always apply. For an
 // identity-bound route that is ALL it advertises, so a buyer can never settle on

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// The browser tools' published examples (render on /playground, screenshot and
-// page-speed on the home page) load this server's own pages on a sweep's boot,
+// The browser tools' published examples (render on /playground, screenshot,
+// page-speed and browser-session on the home page) load this server's own pages on a sweep's boot,
 // never production's: a sweep that loaded production in a real Chrome counted
 // as a visit to the site on every run.
 //
@@ -78,6 +78,11 @@ try {
     const render = await call("/api/render", "post", rd);
     ok(/^https:\/\/agent402\.tools\/playground$/.test(rd?.url || "") && render.status === 200 && /playground/i.test(render.body.title || ""),
       `render's published example reads this server's playground (${render.status} "${render.body.title}" rendered=${render.body.rendered})`);
+
+    const bs = exampleOf("/api/browser-session", "post");
+    const session = await call("/api/browser-session", "post", bs);
+    ok(/^https:\/\/agent402\.tools\/?$/.test(bs?.url || "") && session.status === 200 && session.body.page?.status === 200 && /Agent402/.test(session.body.page?.title || "") && session.body.session?.closed === true,
+      `browser-session's published example opens this server's home page and closes (${session.status} "${session.body.page?.title}" ${session.body.error || ""})`);
 
     const own = seen.filter((h) => h === "agent402.tools");
     ok(own.length === 0, `no browser request for agent402.tools reached the network (${own.length}; proxy saw: ${[...new Set(seen)].join(", ") || "nothing"})`);
