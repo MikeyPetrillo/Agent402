@@ -72,6 +72,14 @@ const fail = (msg) => { console.error("FAIL:", msg); process.exit(1); };
 await import("./test-first-run.js");
 // 0-init) `npx agent402-mcp init`: clients, wallet, refusals (./test-init.js).
 await import("./test-init.js");
+// 0-registry) mcp/server.json records the tools the connector describes, so
+// a change to them is a new registry version (scripts/mcp-registry-tools.js).
+{
+  const { spawnSync } = await import("node:child_process");
+  const r = spawnSync(process.execPath, [join(ROOT, "scripts", "mcp-registry-tools.js"), "--check"], { cwd: ROOT, encoding: "utf8", timeout: 120_000 });
+  if (r.status !== 0) fail(`mcp/server.json's tools record is stale: ${(r.stderr || r.stdout).trim().slice(0, 400)}`);
+  console.log("mcp/server.json tools record matches what the connector describes ✓");
+}
 // 0a) index.d.ts (package.json "types") describes configuration and tool
 // results only: the package is a command and exports no runtime value, so
 // the declarations must declare none either.

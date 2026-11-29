@@ -451,6 +451,8 @@ t node scripts/test-mcp-find-latest-version.js
 t node scripts/test-registry-proof-check.js
 # The MCP Registry name is the domain's everywhere; the earlier name stays only on a listed line (offline)
 t node scripts/test-registry-name.js
+# The MCP Registry tools record in mcp/server.json changes only with a version bump (the markers job runs scripts/mcp-registry-bump.js over the push; offline)
+t node scripts/test-mcp-registry-bump.js
 # Stripe Link canary (run by hand from the operator's machine on the Link CLI's local session, scripts/link-canary-local.sh): reads every CLI answer shape, says why it stops, never hands a token to the CLI, and the wrapper's flags and refusals (offline)
 t node scripts/test-stripe-link-canary.js
 # FFmpeg video-decode lockout (R-06: every ffmpeg and ffprobe call passes an audio-only -codec_whitelist before -i, so the MagicYUV video decoder never opens; offline)
