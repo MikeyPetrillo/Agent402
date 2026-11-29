@@ -386,7 +386,9 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   text (no id, age or count), never commented on while open; ids and ages go to the job log.
 - `model-drift.yml` runs the live-catalog guard (`scripts/test-gateway-model-ids.js`) every 6 hours,
   never on a push, and keeps one issue open while it fails (a cost row under its dearest live
-  endpoint, or more than 15% above it for every servable model the row owns); its output is
+  endpoint, or more than 15% above it for every servable model the row owns); a run whose only
+  failure is stale-high waits for the next run and pages only when that one reads the same
+  (`scripts/model-drift-page.js`; a missing or stale previous result pages); its output is
   redacted before the log and never reaches the issue (`scripts/test-model-drift-redaction.js`).
 - `bazaar-rank.yml` checks weekly that our own routes answer our main discovery queries
   (`scripts/bazaar-rank-monitor.js`) and keeps one issue open naming each absent query; a query
