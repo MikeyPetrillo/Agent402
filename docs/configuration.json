@@ -877,7 +877,6 @@
     "ROBINHOOD_CASHCAT_MAX_SPREAD": "Largest gap (fraction) between the direct and WETH-hop CASHCAT prices before no quote is given.",
     "ROBINHOOD_CASHCAT_MIN_POOL_USD": "Counter-side balance, in USD, a pool must hold to price CASHCAT.",
     "ROBINHOOD_CASHCAT_PRICE_MOVE_ABOVE_BPS": "How far over the current CASHCAT amount (basis points) a signed payment may be and still match.",
-    "ROBINHOOD_CASHCAT_PRICE_MOVE_BELOW_BPS": "How far under the current CASHCAT amount (basis points) a signed payment may be and still match.",
     "ROBINHOOD_CASHCAT_QUOTE_MAX_AGE_SECONDS": "Oldest CASHCAT price quote a 402 uses; older, the CASHCAT accept is left out.",
     "ROBINHOOD_CASHCAT_QUOTE_REFRESH_SECONDS": "Least time between CASHCAT price reads (made on demand, never waited for).",
     "ROBINHOOD_RELAYER_KEY": "Robinhood Chain relayer key (a credential, set on the host).",

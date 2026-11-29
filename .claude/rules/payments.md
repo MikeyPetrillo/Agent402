@@ -1200,9 +1200,9 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   on demand and never waited for (`ROBINHOOD_CASHCAT_QUOTE_REFRESH_SECONDS`, 60); a quote older than
   `ROBINHOOD_CASHCAT_QUOTE_MAX_AGE_SECONDS` (180), a failed read, a thin pool or a disagreement leaves
   the CASHCAT option out of that 402 (`installCashcatOptionFilter`): nobody is refused. **The paid
-  request** matches a signed amount inside [current x (1 - `ROBINHOOD_CASHCAT_PRICE_MOVE_BELOW_BPS`, 200),
-  current x (1 + `ROBINHOOD_CASHCAT_PRICE_MOVE_ABOVE_BPS`, 500)] as signed; anything else is a fresh x402 402
-  with nothing settled. **Settlement:** our relayer verifies and settles a CASHCAT payment (`withCashcatRouting`;
+  request** matches a signed amount inside [current, current x (1 + `ROBINHOOD_CASHCAT_PRICE_MOVE_ABOVE_BPS`,
+  500)] as signed, where current is our own conversion at that request; a signed amount under it is never
+  taken (the buyer's echo never sets the price), and anything else is a fresh x402 402 with nothing settled. **Settlement:** our relayer verifies and settles a CASHCAT payment (`withCashcatRouting`;
   the listed facilitator never sees it, and no other settle fallback may take it), submitting only the
   proxy's `settle()` with the sale's token, owner, nonce and amount and the witness recipient our
   treasury, after reading the Permit2 nonce unused; success is a receipt carrying the token's Transfer

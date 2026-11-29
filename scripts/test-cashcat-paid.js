@@ -278,6 +278,19 @@ async function signedHeader(offer, accept) {
       ok(row && Math.abs(row.price_usd - usdgAmount) < 1e-9, `the sale books the route's USD price on that chain ($${row?.price_usd}), never a figure from the token amount`);
     }
 
+    // A payment signed under the 402's own amount (98% of it) is never served:
+    // the amount is our quote, not the figure the buyer echoes. Nothing is sent.
+    if (accept) {
+      const before = B.chain.st.sends.length;
+      const fresh = await cashcatAccept(B.srv.url);
+      const low = { ...fresh.accept, amount: String((BigInt(fresh.accept.amount) * 98n) / 100n) };
+      const { header } = await signedHeader(fresh.offer, low);
+      const r = await fetch(`${B.srv.url}${PATH}`, { headers: { "payment-signature": header } });
+      const body = await r.text();
+      ok(r.status === 402, `a CASHCAT payment signed at 98% of the quote answers 402, not served (${r.status} ${body.slice(0, 120)})`);
+      ok(B.chain.st.sends.length === before, "nothing is sent on chain for the under-quote payment (uncharged)");
+    }
+
     // The receipt read runs out: 402, and the transaction is booked with its USD price.
     if (accept) {
       B.chain.st.noReceipt = true;

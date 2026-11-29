@@ -19,11 +19,12 @@
 // 402. Nobody is refused: every other accept stays.
 //
 // BETWEEN QUOTE AND PAYMENT. The paid request rebuilds its accepts from the
-// quote as it is then. A payment that signed a CASHCAT amount inside the band
-// [current x (1 - PRICE_MOVE_BELOW), current x (1 + PRICE_MOVE_ABOVE)] is
-// matched at the amount it signed, which is what is charged; outside the band
-// (or with no current quote) nothing matches and the buyer gets a fresh 402,
-// not charged.
+// quote as it is then, and that amount is the least it charges. A payment
+// that signed a CASHCAT amount inside [current, current x (1 +
+// PRICE_MOVE_ABOVE)] is matched at the amount it signed, which is what is
+// charged; under the current amount, over the band (or with no current quote)
+// nothing matches and the buyer gets a fresh 402, not charged. The signed
+// figure never lowers the amount: the tolerance runs upward only.
 //
 // THE GAS FLOOR. Our relayer pays every CASHCAT settle's gas, so a route
 // priced under ROBINHOOD_CASHCAT_MIN_PRICE_USD (src/network-floors.js) carries
@@ -63,10 +64,8 @@ export function cashcatAcceptRequested(env = process.env) {
   return /^on$/i.test(String(env.ROBINHOOD_CASHCAT_ACCEPT || "").trim());
 }
 export function cashcatPriceBand(env = process.env) {
-  return {
-    belowBps: bps(env.ROBINHOOD_CASHCAT_PRICE_MOVE_BELOW_BPS, 200, 1000),
-    aboveBps: bps(env.ROBINHOOD_CASHCAT_PRICE_MOVE_ABOVE_BPS, 500, 2000),
-  };
+  // Upward only: a payment under the current amount is never matched.
+  return { aboveBps: bps(env.ROBINHOOD_CASHCAT_PRICE_MOVE_ABOVE_BPS, 500, 2000) };
 }
 
 let state = null; // { quoter, treasury, band } while the accept is on
@@ -161,8 +160,8 @@ export function underCashcatFloor(usd, env = process.env) {
 }
 /**
  * The least CASHCAT amount (base units) a settle must carry for our relayer
- * to submit it: the gas floor at the current quote, less the price band a
- * signed amount may sit under. 0n with no floor; null with no current quote
+ * to submit it: the gas floor at the current quote (a matched amount is never
+ * under the current one). 0n with no floor; null with no current quote
  * (nothing is submitted then).
  */
 export function cashcatSettleFloorUnits(env = process.env) {
@@ -171,8 +170,7 @@ export function cashcatSettleFloorUnits(env = process.env) {
   const quote = state?.quoter?.current?.() || null;
   if (!quote) return null;
   const units = cashcatUnitsFor(floor, quote.usdPerToken);
-  if (units === null) return null;
-  return (units * BigInt(10_000 - (state.band?.belowBps ?? cashcatPriceBand(env).belowBps))) / 10_000n;
+  return units;
 }
 
 /** The /terms sentence on a CASHCAT payment's refund, printed only while the
@@ -254,16 +252,18 @@ function signedCashcatAmount(req) {
 }
 
 /**
- * The amount a request is asked for: the quote's units, or the signed amount
- * when it lies inside the band around them. Pure; exported for the test.
+ * The amount a request is asked for: the quote's units (our own conversion at
+ * this request), or the signed amount when it lies at or above them inside
+ * the band. A signed amount under the units is never taken: the buyer's echo
+ * cannot set the price it is charged, so such a payment matches nothing and
+ * gets a fresh 402, uncharged. Pure; exported for the test.
  */
 export function cashcatAmountFor({ priceUsd, usdPerToken, signed = null, band = cashcatPriceBand() }) {
   const units = cashcatUnitsFor(priceUsd, usdPerToken);
   if (units === null) return null;
-  if (typeof signed === "bigint" && signed > 0n) {
-    const lower = (units * BigInt(10_000 - band.belowBps) + 9_999n) / 10_000n;
-    const upper = (units * BigInt(10_000 + band.aboveBps)) / 10_000n;
-    if (signed >= lower && signed <= upper) return signed;
+  if (typeof signed === "bigint" && signed >= units) {
+    const upper = (units * BigInt(10_000 + (band?.aboveBps ?? 0))) / 10_000n;
+    if (signed <= upper) return signed;
   }
   return units;
 }
