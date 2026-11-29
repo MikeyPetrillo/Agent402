@@ -626,6 +626,8 @@ import { runSelfCheck, createSelfCheckRoute } from "./selfcheck.js";
 import { installEgressMeter, egressReport, setEgressOutcomeObserver } from "./egress-meter.js";
 import { acpFeed, acpManifest } from "./acp.js";
 import { findTools, findRelatedSellers, markWeakMatches, markMissRows } from "./find.js";
+import { windowOf as payerOriginWindow, ourPayers, splitSalesByOrigin } from "./payer-origin.js";
+import { ownWalletMatch } from "./own-wallets.js";
 import { buildPlanSketch } from "./plan-sketch.js";
 import { recordWish, getWishesAggregate, annotateServedAsync, WISH_SERVED_MIN_SCORE, startWishRotation } from "./wish.js";
 import { setAlgorandCrawlSources, makeIndexerInboundCount, startAlgorandCatalogRefresh } from "./algorand-sellers.js";
@@ -952,6 +954,7 @@ import { pageSizeOf, pagingEnvelope, pagingNote } from "./index-paging.js";
 import { usdcDomainVerdict, usdcDomainMismatchDetail, unsignableByStockBuyer } from "./evm-usdc-domain.js";
 import { acceptsFromLive402 } from "./x402-live-quote.js";
 import { spend as sharedSpend, refund as sharedRefund, sharedLimitEnabled } from "./shared-limit.js";
+import { x402SalesWindow } from "./sales-ledger.js";
 import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, answerDigestWindow, recordSale, externalSalesForSlugs, salesSummary, salesSummaryAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, mppSales, cardSales, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath } from "./sales-ledger.js";
 import { correctServerLedger, summaryOf as saleRepeatsSummary } from "./sale-repeats-correction.js";
 import { createScorecard, scorecardBody, scorecardPage, sampleOk as scorecardSampleOk, scorecardNetworkKey, SCORECARD_MONTHS, SCORECARD_MIN_GROUP, SCORECARD_SAMPLES, scorecardPublishesTx } from "./scorecard.js";
@@ -3793,6 +3796,19 @@ app.get("/__operator/tempo-gas-sponsorship.json", async (req, res) => {
 // Judge timing (src/judge-timing.js): p50 and p95 per backend read and per
 // whole walk, outcomes, and how often a fallback answered. This process's own
 // samples; no payer, input or answer.
+// Our x402 settled sales split into our own wallets and outside wallets, per
+// UTC day (src/payer-origin.js): counts only, from the ledger, read-only.
+// A 503 while the internal wallet lists cannot be read (never a guess).
+app.get("/__operator/sales-by-payer-origin.json", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store");
+  let w;
+  try { w = payerOriginWindow({ days: req.query?.days ?? 7 }); } catch (e) { return res.status(400).json({ error: e.message }); }
+  const rows = x402SalesWindow(w.fromMs, w.toMs);
+  const ours = await ourPayers(rows.map((r) => r.payer), (p) => ownWalletMatch(p)).catch(() => null);
+  if (!ours) return res.status(503).json({ error: "the internal wallet lists could not be read; no sale is classified" });
+  res.json(splitSalesByOrigin(rows, ours, w));
+});
 app.get("/__operator/judge-timing.json", (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   res.set("Cache-Control", "private, no-store").json(judgeTimingReport());
