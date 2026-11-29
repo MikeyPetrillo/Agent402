@@ -13,7 +13,17 @@
 // a tool's input elements) is refused 413 unparsed. A body that holds one long
 // string (an image) costs a few native searches. A body at or under
 // `smallBytes` is left to the global parser, unchanged.
+//
+// A body read here is marked (MCP_LARGE_BODY): the connector serves a
+// proof-of-work tool from such a body only when the tool declares
+// `largeInput` (it reads an inline image under its own caps), so a free
+// tool's work stays bounded by the 100 KB a small body carries.
 import express from "express";
+
+/** The request mark a body read on this large path carries. */
+export const MCP_LARGE_BODY = Symbol.for("agent402.mcpLargeBody");
+/** True when this request's body was read on the connector's large path. */
+export function readOnLargePath(req) { return Boolean(req && req[MCP_LARGE_BODY]); }
 
 /** Structural characters ({ [ , :) outside JSON strings, counted up to `max`;
  *  returns max + 1 as soon as the count passes it. Linear in the body.
@@ -76,6 +86,7 @@ export function createMcpLargeJson({ limitBytes, maxTokens, smallBytes = 100 * 1
       }
       try {
         req.body = buf.length ? JSON.parse(buf.toString("utf8")) : {};
+        if (buf.length > smallBytes) Object.defineProperty(req, MCP_LARGE_BODY, { value: true, enumerable: false });
       } catch {
         return next(Object.assign(new SyntaxError("Unexpected token in JSON"), { type: "entity.parse.failed", status: 400, statusCode: 400, expose: true }));
       }

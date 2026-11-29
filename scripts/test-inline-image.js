@@ -190,6 +190,23 @@ await throwsWith(() => readInlineImage("!!!!" + png.toString("base64"), OPTS), 4
   ok(shapes.every((v) => refusedAs(v) === "TypeError"), `a string, an array, an array-like and null are refused, never counted (${shapes.map(refusedAs).join(", ")})`);
 }
 
+// 6b. Every free tool whose input schema takes an inline image declares
+// largeInput (the connector serves a free tool from a large message only
+// then), and no other free tool does.
+{
+  const { FREE_TIER_SLUGS } = await import("../src/free-tier.js");
+  const { WALLET_ONLY_SLUGS } = await import("../src/pow.js");
+  const kits = ["image-kit", "barcode-kit", "ocr-kit", "pdf-kit", "validation-kit"];
+  const free = [];
+  for (const k of kits) {
+    const m = await import(`../src/tools/${k}.js`);
+    for (const v of Object.values(m)) if (Array.isArray(v)) for (const d of v) if (d?.slug && FREE_TIER_SLUGS.has(d.slug) && !WALLET_ONLY_SLUGS.has(d.slug)) free.push(d);
+  }
+  const takesImage = (d) => /base64|data:/i.test(JSON.stringify(d.discovery?.inputSchema || {}));
+  const wrong = free.filter((d) => takesImage(d) !== Boolean(d.largeInput)).map((d) => d.slug);
+  ok(free.some((d) => d.largeInput) && wrong.length === 0, `free tools declare largeInput exactly when they take an inline image (${wrong.join(", ") || "all match"})`);
+}
+
 // 7. A booted server: the connector and the REST routes.
 {
   const srv = await bootServer({ env: { FREE_MODE: "true", AGENT402_MCP_MAX_PER_MIN: "999999", AGENT402_MCP_MAX_PER_HOUR: "9999999" }, stores: "inline-image" });
@@ -200,6 +217,19 @@ await throwsWith(() => readInlineImage("!!!!" + png.toString("base64"), OPTS), 4
     const j = await r.json().catch(() => null);
     const text = j?.result?.content?.[0]?.text || JSON.stringify(j).slice(0, 200);
     ok(r.status === 200 && !j?.result?.isError && /"found":\s*false/.test(text), `the connector runs barcode-decode (a proof-of-work tool) on a ${Math.round(big.length / 1024)} KB inline PNG (HTTP ${r.status}: ${text.slice(0, 120)})`);
+    // A free tool that does not declare largeInput is not served from a large
+    // message (its work stays bounded by what 100 KB carries); one that reads
+    // an inline image under its own caps is.
+    const lint = await rpc({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "catalog.call", arguments: { slug: "csv-lint", params: { text: '"\n'.repeat(300_000) } } } });
+    const lj = await lint.json().catch(() => null);
+    const lintText = lj?.result?.content?.[0]?.text || "";
+    ok(lint.status === 200 && lj?.result?.isError === true && /larger than 100 KB/.test(lintText) && /Nothing was run or charged/.test(lintText), `a free csv-lint call in a 600 KB message is refused before it runs (${lintText.slice(0, 140)})`);
+    const smallLint = await rpc({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "catalog.call", arguments: { slug: "csv-lint", params: { text: "a,b\n1,2" } } } });
+    const sj = await smallLint.json().catch(() => null);
+    ok(!sj?.result?.isError && /"valid":\s*true/.test(sj?.result?.content?.[0]?.text || ""), "control: the same tool in a small message runs");
+    const resize = await rpc({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "catalog.call", arguments: { slug: "image-resize", params: { image: dataUrl("image/png", big), width: 32 } } } });
+    const zj = await resize.json().catch(() => null);
+    ok(resize.status === 200 && !zj?.result?.isError, `image-resize (largeInput) still runs on a ${Math.round(big.length / 1024)} KB inline PNG through the connector (${JSON.stringify(zj?.result?.content?.[0]).slice(0, 120)})`);
     const flood = await rpc(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "catalog.call", arguments: { slug: "image-exif", params: { list: new Array(150_000).fill(0) } } } }));
     ok(flood.status === 413, `a large connector body of many small values is a 413 unparsed (HTTP ${flood.status})`);
     const rest = await fetch(`${srv.url}/api/image-exif`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ image: dataUrl("image/png", big) }) });

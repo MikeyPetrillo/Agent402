@@ -1,4 +1,5 @@
 import { jobNotices, NOTIFY_META, NOTIFY_RESULT_META, NOTIFY_EMAIL_META, NOTIFY_EMAIL_FIELD } from "./job-notify.js";
+import { readOnLargePath } from "./mcp-large-body.js";
 import { frontDoorJson } from "./front-door.js";
 import { emptyWalletGuide } from "./next-step.js";
 import { stripHiddenCharacters, quotedCallerText } from "./hidden-chars.js";
@@ -177,6 +178,9 @@ import { mcpX402Entries, mcpX402PathOf, MCP_X402_PREFIX, isFixedPriceDef } from 
 import { decodesAsMppCredential, decodesAsX402Payment } from "./payment-attempt.js";
 import { openLoopbackCall, closeLoopbackCall, cutLoopbackCall, openGrantHandle } from "./mcp-loopback.js";
 import { BASE_NO_GAS_SENTENCE } from "./base-no-gas.js";
+// The global parser's limit: a free tool's input through the connector
+// stays under it unless the tool declares largeInput.
+const MCP_FREE_BODY_MAX_KB = 100;
 
 // serverInfo reports the agent402-mcp package version in the deployed build
 // (mcp/package.json, which the image copies) with the server's build as
@@ -821,7 +825,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     } catch { return false; }
   }
 
-  function buildServer(ip, signal, heartbeatToken = null, { skillsCaps = false, reqHeaders = {}, paymentCall = false, quiet = false, grant = null, plainNames = false } = {}) {
+  function buildServer(ip, signal, heartbeatToken = null, { skillsCaps = false, reqHeaders = {}, paymentCall = false, quiet = false, grant = null, plainNames = false, largeBody = false } = {}) {
     const plainText = (t) => (plainNames ? plainToolText(t) : t);
     const server = new Server(
       {
@@ -2130,6 +2134,13 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           }
           return await payOverMpp(entry, req.params, args, isNamed, ip, signal, ctx?.mcpReq?.envelope?.[CLIENT_CAPABILITIES_META]);
         }
+        // A free (proof-of-work) tool is served from a message over the
+        // global 100 KB parser's limit only when it declares largeInput (it
+        // reads an inline image under its own caps): a free tool's work is
+        // otherwise bounded by what a 100 KB message carries.
+        if (largeBody && !entry.def.largeInput) {
+          return { content: [{ type: "text", text: `This message is larger than ${MCP_FREE_BODY_MAX_KB} KB, and ${entry.def.slug} takes an input of up to ${MCP_FREE_BODY_MAX_KB} KB. Send it in parts of ${MCP_FREE_BODY_MAX_KB} KB or less. Nothing was run or charged.` }], isError: true };
+        }
         const toolBudget = mcpLimiter.check(ip);
         if (toolBudget.limited) {
           const limitText = [`Free-tier rate limit reached (${RATE_LIMIT_WORDS}); it resets in ${waitInWords(toolBudget.retryAfterSeconds)}.`, connectorNextStep(baseUrl, { limited: true })].filter(Boolean).join(" ");
@@ -2504,7 +2515,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       // _ and - only, for a host that refuses a dot in a tool name
       // (plainToolName); every call resolves either spelling.
       const plainNames = req.query?.tool_names === PLAIN_TOOL_NAMES_VALUE;
-      const serverOpts = { skillsCaps, reqHeaders: req.headers, paymentCall, quiet, grant: creditsLoopback ? req.mcpCreditsGrant || null : null, plainNames };
+      const serverOpts = { skillsCaps, reqHeaders: req.headers, paymentCall, quiet, grant: creditsLoopback ? req.mcpCreditsGrant || null : null, plainNames, largeBody: readOnLargePath(req) };
       // Client disconnect: abort in-flight handler work AND close the transport
       // (F14) — not just close the transport while the handler keeps running.
       res.on("close", () => { ac.abort(); try { transport?.close(); } catch { /* already closing */ } });

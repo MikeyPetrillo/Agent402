@@ -245,6 +245,8 @@ const EXAMPLE_IMAGE_URL = "https://agent402.tools/fixtures/sample-photo.jpg";
 export const IMAGE_TOOLS = [
   {
     route: "POST /api/image-resize", name: "Image resize", slug: "image-resize", category: "web", price: "$0.001",
+    // Reads an inline image under its own caps: served free from a large connector message.
+    largeInput: true,
     description:
       `Resize an image to given pixel dimensions. Send a base64 PNG/JPEG/BMP${HEIC_ON ? " (or a HEIC photo)" : ""} and width and/or height (give one to scale proportionally). Returns the resized image. Deterministic, no network.`,
     tags: ["image", "resize", "scale", "thumbnail", "png", "jpeg"],
@@ -270,6 +272,8 @@ export const IMAGE_TOOLS = [
   },
   {
     route: "POST /api/image-convert", name: "Image convert", slug: "image-convert", category: "web", price: "$0.003",
+    // Reads an inline image under its own caps: served free from a large connector message.
+    largeInput: true,
     description:
       `Convert an image between formats (PNG, JPEG, BMP${HEIC_ON ? "; a HEIC photo is read too" : ""}). Send a base64 image and the target format; returns the converted image. Optional jpeg quality (1-100). Deterministic, no network.`,
     tags: ["image", "convert", "format", "png", "jpeg", "bmp"],
@@ -296,6 +300,8 @@ export const IMAGE_TOOLS = [
   },
   {
     route: "POST /api/image-thumbnail", name: "Image thumbnail", slug: "image-thumbnail", category: "web", price: "$0.001",
+    // Reads an inline image under its own caps: served free from a large connector message.
+    largeInput: true,
     description:
       "Make a square thumbnail of an image - scales and center-crops to NxN (default 128). Send a base64 image and optional size. Returns the thumbnail. Deterministic, no network.",
     tags: ["image", "thumbnail", "crop", "square", "preview"],

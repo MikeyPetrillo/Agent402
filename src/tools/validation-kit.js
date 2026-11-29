@@ -3,6 +3,7 @@
 // No network, no npm deps — proof-of-work eligible (free tier).
 
 import { VAT_COUNTRIES, vatCode, checkVat } from "./vat-numbers.js";
+import { partialFields } from "../partial-answer.js";
 
 function bad(message) {
   const err = new Error(message);
@@ -11,28 +12,40 @@ function bad(message) {
 }
 
 // ---- CSV structure checker --------------------------------------------------
+// The errors an answer lists; every one is still counted (errorCount), and a
+// cut list says so in fields (src/partial-answer.js).
+export const CSV_LINT_MAX_ERRORS = 1000;
 function csvLint(text, delimiter) {
-  const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  if (lines.length === 0) return { valid: true, rows: 0, columns: 0, errors: [], delimiter };
-  const errors = [];
-  const columnCounts = [];
-  for (let i = 0; i < lines.length; i++) {
+  // One line at a time (no array of every line): memory stays bounded by the
+  // longest line and the capped error list, whatever the row count.
+  // Unclosed quotes are listed before column mismatches, as they always were.
+  let errorCount = 0;
+  const quoteErrors = [], columnErrors = [];
+  const addError = (list, e) => { errorCount++; if (list.length < CSV_LINT_MAX_ERRORS) list.push(e); };
+  let rows = 0, expected = 0;
+  for (let pos = 0; pos <= text.length;) {
+    const nl = text.indexOf("\n", pos);
+    let end = nl < 0 ? text.length : nl;
+    const next = end + 1;
+    if (end > pos && text.charCodeAt(end - 1) === 13 && nl >= 0) end--;
+    const line = text.slice(pos, end);
+    pos = next;
+    if (line.trim().length === 0) continue;
+    rows++;
     let cols = 0, inQuote = false;
-    for (let j = 0; j < lines[i].length; j++) {
-      const ch = lines[i][j];
+    for (let j = 0; j < line.length; j++) {
+      const ch = line[j];
       if (ch === '"') { inQuote = !inQuote; }
       else if (ch === delimiter && !inQuote) { cols++; }
     }
-    if (inQuote) errors.push(`Row ${i + 1}: unclosed quote`);
-    columnCounts.push(cols + 1);
+    if (inQuote) addError(quoteErrors, `Row ${rows}: unclosed quote`);
+    if (rows === 1) expected = cols + 1;
+    else if (cols + 1 !== expected) addError(columnErrors, `Row ${rows}: expected ${expected} columns, found ${cols + 1}`);
   }
-  const expected = columnCounts[0];
-  for (let i = 1; i < columnCounts.length; i++) {
-    if (columnCounts[i] !== expected) {
-      errors.push(`Row ${i + 1}: expected ${expected} columns, found ${columnCounts[i]}`);
-    }
-  }
-  return { valid: errors.length === 0, rows: lines.length, columns: expected, errors, delimiter };
+  if (rows === 0) return { valid: true, rows: 0, columns: 0, errors: [], delimiter };
+  const errors = quoteErrors.concat(columnErrors).slice(0, CSV_LINT_MAX_ERRORS);
+  const cut = errorCount > errors.length ? { errorCount, errorsTruncated: true, ...partialFields(errorCount, errors.length) } : {};
+  return { valid: errorCount === 0, rows, columns: expected, errors, delimiter, ...cut };
 }
 
 // ---- EU VAT number check ----------------------------------------------------
