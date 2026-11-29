@@ -261,6 +261,13 @@ function recorder(status = 200) {
   ng.admit(realId);
   const mailsBefore = mails.length;
   ok(realTold === "will-send" && ng.hasEmail(realId) && (await ng.finishedMail(realId, "completed")) === "sent" && mails.length === mailsBefore + 1, `after four refused runs naming the address, its owner's admitted run is still mailed (${realTold})`);
+  // Three runs naming one address register before any is admitted: the bound
+  // is held at admission, so only two are kept.
+  const nr = mk();
+  const rids = [0, 1, 2].map((i) => `${i}`.padStart(48, "d"));
+  for (const rid of rids) await nr.registerEmail(rid, ADDR, { ttlMs: 60_000, client: "203.0.113.91" });
+  for (const rid of rids) nr.admit(rid);
+  ok(rids.filter((rid) => nr.hasEmail(rid)).length === 2, `registered together, admitted together: two emails are kept (${rids.filter((rid) => nr.hasEmail(rid)).length})`);
   const regAdmit = async (n, rid, to, client) => { const out = (await n.registerEmail(rid, to, { ttlMs: 60_000, client })).email; n.admit(rid); return out === "will-send" && n.hasEmail(rid) ? "will-send" : "not-sent"; };
   for (let i = 0; i < 3; i++) outs.push(await regAdmit(nl, `${i}`.padStart(48, "3"), ADDR, `203.0.113.${i}`));
   ok(outs.join(",") === "will-send,will-send,not-sent", `per address: two admitted an hour, the third is not sent (${outs})`);
