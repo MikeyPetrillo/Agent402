@@ -13,7 +13,7 @@
 //      neither comments nor closes, page comments on the open issue (or opens
 //      one), close closes, and a step with no decision falls back to the exit.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { readFileSync, writeFileSync, mkdtempSync, chmodSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync, chmodSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -67,7 +67,8 @@ const runPage = (result, state) => {
   const env = { ...process.env, RESULT: result, MODEL_DRIFT_STATE: file, MODEL_DRIFT_NOW: String(NOW), GITHUB_OUTPUT: out };
   const r = spawnSync(process.execPath, [join(ROOT, "scripts/model-drift-page.js")], { env, encoding: "utf8" });
   const json = r.status === 0 ? childJson(r.stdout) : null;
-  const saved = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
+  let saved = null;
+  try { saved = JSON.parse(readFileSync(file, "utf8")); } catch { saved = null; }
   return { status: r.status, json, output: readFileSync(out, "utf8"), saved };
 };
 const prev = (result, ageH = 6) => ({ result, at: NOW - ageH * 3600_000 });
