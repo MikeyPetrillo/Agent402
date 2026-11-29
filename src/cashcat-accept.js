@@ -18,13 +18,21 @@
 // liquidity floor or prices that disagree leave the CASHCAT accept OUT of that
 // 402. Nobody is refused: every other accept stays.
 //
-// BETWEEN QUOTE AND PAYMENT. The paid request rebuilds its accepts from the
-// quote as it is then, and that amount is the least it charges. A payment
-// that signed a CASHCAT amount inside [current, current x (1 +
-// PRICE_MOVE_ABOVE)] is matched at the amount it signed, which is what is
-// charged; under the current amount, over the band (or with no current quote)
-// nothing matches and the buyer gets a fresh 402, not charged. The signed
-// figure never lowers the amount: the tolerance runs upward only.
+// OUR QUOTE, KEPT. Every CASHCAT price a 402 is built from is kept here, with
+// when it was issued, for CASHCAT_QUOTE_TTL_SECONDS (the accept's validity
+// window). The paid request recomputes, from those kept prices, the amounts
+// this server itself quoted for the route's price; nothing the buyer echoes
+// is read as a price.
+//
+// BETWEEN QUOTE AND PAYMENT. A payment is honored, at the amount it signed,
+// only when that amount is at least an amount this server quoted inside the
+// window (overpaying is accepted; paying under every quote never is), and
+// that quote has not moved against us by more than
+// ROBINHOOD_CASHCAT_PRICE_MOVE_BPS (500) at the price read now: the quoted
+// amount must still be worth at least (1 - that) of the route's price. An
+// amount at or above the current conversion is always honored. Anything else
+// matches nothing and the buyer gets a fresh 402 at the current conversion,
+// before anything is served or charged.
 //
 // THE GAS FLOOR. Our relayer pays every CASHCAT settle's gas, so a route
 // priced under ROBINHOOD_CASHCAT_MIN_PRICE_USD (src/network-floors.js) carries
@@ -55,6 +63,8 @@ export const PERMIT2_ADDRESS = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
 export const X402_EXACT_PERMIT2_PROXY = "0x402085c248EeA27D92E8b30b2C58ed07f9E20001";
 /** The JSON one CASHCAT accept adds to a 402, charged to the route's budget. */
 export const CASHCAT_ACCEPT_JSON_BYTES = 260;
+/** How long a CASHCAT quote a 402 issues is honored (the accept's window). */
+export const CASHCAT_QUOTE_TTL_SECONDS = 300;
 
 const lc = (s) => String(s || "").toLowerCase();
 const bps = (v, d, max) => { const n = Number(v); return Number.isInteger(n) && n >= 0 && n <= max ? n : d; };
@@ -63,12 +73,13 @@ const bps = (v, d, max) => { const n = Number(v); return Number.isInteger(n) && 
 export function cashcatAcceptRequested(env = process.env) {
   return /^on$/i.test(String(env.ROBINHOOD_CASHCAT_ACCEPT || "").trim());
 }
+/** The adverse price move a quote survives, in basis points of the route's price. */
 export function cashcatPriceBand(env = process.env) {
-  // Upward only: a payment under the current amount is never matched.
-  return { aboveBps: bps(env.ROBINHOOD_CASHCAT_PRICE_MOVE_ABOVE_BPS, 500, 2000) };
+  return { moveBps: bps(env.ROBINHOOD_CASHCAT_PRICE_MOVE_BPS, 500, 2000) };
 }
 
-let state = null; // { quoter, treasury, band } while the accept is on
+let state = null; // { quoter, treasury, band, now, issued } while the accept is on
+const ISSUED_MAX = 64; // CASHCAT prices kept (a new one at most per quote refresh)
 const CASHCAT_PRICES = new WeakSet();
 const UNPAYABLE = ((1n << 256n) - 1n).toString();
 
@@ -141,7 +152,10 @@ export function cashcatQuoteStatus({ full = false, env = process.env, now = Date
 
 /** Turn the accept on (after the gate) or off (no arguments). */
 export function setCashcatAccept(next = null) {
-  state = next && next.quoter && next.treasury ? { quoter: next.quoter, treasury: lc(next.treasury), band: next.band || cashcatPriceBand() } : null;
+  state = next && next.quoter && next.treasury ? {
+    quoter: next.quoter, treasury: lc(next.treasury), band: next.band || cashcatPriceBand(),
+    now: typeof next.now === "function" ? next.now : Date.now, issued: [],
+  } : null;
   if (state) state.quoter.kick?.();
 }
 export function cashcatAcceptOn() { return !!state; }
@@ -160,9 +174,10 @@ export function underCashcatFloor(usd, env = process.env) {
 }
 /**
  * The least CASHCAT amount (base units) a settle must carry for our relayer
- * to submit it: the gas floor at the current quote (a matched amount is never
- * under the current one). 0n with no floor; null with no current quote
- * (nothing is submitted then).
+ * to submit it: the gas floor at the current quote, less the adverse move a
+ * quote survives (a quote honored within it may sit that far under the
+ * current amount). 0n with no floor; null with no current quote (nothing is
+ * submitted then).
  */
 export function cashcatSettleFloorUnits(env = process.env) {
   const floor = robinhoodCashcatMinPriceUsd(env);
@@ -170,7 +185,8 @@ export function cashcatSettleFloorUnits(env = process.env) {
   const quote = state?.quoter?.current?.() || null;
   if (!quote) return null;
   const units = cashcatUnitsFor(floor, quote.usdPerToken);
-  return units;
+  if (units === null) return null;
+  return (units * BigInt(10_000 - (state.band?.moveBps ?? cashcatPriceBand(env).moveBps))) / 10_000n;
 }
 
 /** The /terms sentence on a CASHCAT payment's refund, printed only while the
@@ -241,8 +257,7 @@ function signedCashcatAmount(req) {
     const v = req?.headers?.[name];
     if (typeof v !== "string" || !v) continue;
     try {
-      const p = decodePaymentHeader(v);
-      const a = p?.accepted;
+      const a = decodePaymentHeader(v)?.accepted;
       if (a?.network !== ROBINHOOD_CAIP2 || lc(a?.asset) !== lc(CASHCAT.address)) return null;
       const amt = String(a?.amount ?? "");
       return /^[0-9]{1,40}$/.test(amt) ? BigInt(amt) : null;
@@ -251,19 +266,40 @@ function signedCashcatAmount(req) {
   return null;
 }
 
+/** Keep a CASHCAT price a 402 is being built from (once per price), and
+ *  drop the ones past the window. */
+function noteIssued(usdPerToken, nowMs) {
+  if (!state || !(usdPerToken > 0)) return;
+  const list = state.issued;
+  while (list.length && nowMs - list[0].at > CASHCAT_QUOTE_TTL_SECONDS * 1000) list.shift();
+  const last = list[list.length - 1];
+  if (last && last.usdPerToken === usdPerToken) { last.at = nowMs; return; }
+  list.push({ usdPerToken, at: nowMs });
+  if (list.length > ISSUED_MAX) list.shift();
+}
+/** The CASHCAT prices quoted inside the window at `nowMs`. For tests too. */
+export function cashcatIssuedPrices(nowMs = state?.now?.() ?? Date.now()) {
+  return (state?.issued || []).filter((q) => nowMs - q.at <= CASHCAT_QUOTE_TTL_SECONDS * 1000 && q.at <= nowMs).map((q) => q.usdPerToken);
+}
+
 /**
- * The amount a request is asked for: the quote's units (our own conversion at
- * this request), or the signed amount when it lies at or above them inside
- * the band. A signed amount under the units is never taken: the buyer's echo
- * cannot set the price it is charged, so such a payment matches nothing and
- * gets a fresh 402, uncharged. Pure; exported for the test.
+ * The amount a request is asked for. `issued` holds the CASHCAT prices this
+ * server quoted inside the window. A signed amount is honored as signed when
+ * it is at least the amount one of those prices quoted for `priceUsd` and
+ * that quoted amount is still worth (1 - moveBps) of the price at
+ * `usdPerToken` (now), or when it is at least the current conversion.
+ * Otherwise the current conversion (the payment matches nothing: a fresh
+ * 402, uncharged). Pure; exported for the test.
  */
-export function cashcatAmountFor({ priceUsd, usdPerToken, signed = null, band = cashcatPriceBand() }) {
+export function cashcatAmountFor({ priceUsd, usdPerToken, signed = null, issued = [], band = cashcatPriceBand() }) {
   const units = cashcatUnitsFor(priceUsd, usdPerToken);
   if (units === null) return null;
-  if (typeof signed === "bigint" && signed >= units) {
-    const upper = (units * BigInt(10_000 + (band?.aboveBps ?? 0))) / 10_000n;
-    if (signed <= upper) return signed;
+  if (typeof signed !== "bigint" || signed <= 0n) return units;
+  if (signed >= units) return signed;
+  const least = (units * BigInt(10_000 - (band?.moveBps ?? 0)) + 9_999n) / 10_000n;
+  for (const p of issued) {
+    const quoted = cashcatUnitsFor(priceUsd, p);
+    if (quoted !== null && signed >= quoted && quoted >= least) return signed;
   }
   return units;
 }
@@ -289,9 +325,15 @@ export function cashcatOptionFor(item, { payTo, basePrice, lastingEffect = false
     // guard keeps an amount from ever being read from nothing.
     // A price read per request under the gas floor gets no payable amount
     // (the relayer would refuse the settle in any case).
-    const amount = quote && usdMicrosOf(usdStr) !== null && !underCashcatFloor(usdStr)
-      ? cashcatAmountFor({ priceUsd: usdStr, usdPerToken: quote.usdPerToken, signed: signedCashcatAmount(req), band: state?.band })
-      : null;
+    let amount = null;
+    if (quote && state && usdMicrosOf(usdStr) !== null && !underCashcatFloor(usdStr)) {
+      const at = state.now();
+      const signed = signedCashcatAmount(req);
+      // Only a 402 (no payment for this accept) issues a price: a paid
+      // request reads the kept ones, it never adds the one it is judged by.
+      if (signed === null) noteIssued(quote.usdPerToken, at);
+      amount = cashcatAmountFor({ priceUsd: usdStr, usdPerToken: quote.usdPerToken, signed, issued: cashcatIssuedPrices(at), band: state.band });
+    }
     // No amount: an amount no wallet holds, so no payment can settle it (the
     // CASHCAT settler also refuses anything but a positive amount it was asked).
     return { amount: amount === null ? UNPAYABLE : String(amount), asset: CASHCAT.address, extra: { assetTransferMethod: "permit2" } };

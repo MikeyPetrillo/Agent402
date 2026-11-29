@@ -1094,7 +1094,7 @@ holds it.
 | `ROBINHOOD_CASHCAT_MAX_SPREAD` | Largest gap (fraction) between the direct and WETH-hop CASHCAT prices before no quote is given. |  | `src/cashcat-quote.js` |
 | `ROBINHOOD_CASHCAT_MIN_POOL_USD` | Counter-side balance, in USD, a pool must hold to price CASHCAT. |  | `src/cashcat-quote.js` |
 | `ROBINHOOD_CASHCAT_MIN_PRICE_USD` | Least route price, in USD, that carries the CASHCAT accept on Robinhood Chain; the own relayer refuses a CASHCAT settle under it (0: any). |  | `src/changelog.js`, `src/network-floors.js`, `src/robinhood-relayer.js` |
-| `ROBINHOOD_CASHCAT_PRICE_MOVE_ABOVE_BPS` | How far over the current CASHCAT amount (basis points) a signed payment may be and still match. |  | `src/cashcat-accept.js` |
+| `ROBINHOOD_CASHCAT_PRICE_MOVE_BPS` | How far CASHCAT's price may move against a quote this server issued (basis points of the route's price) before a payment at that quote is refused uncharged. |  | `src/cashcat-accept.js` |
 | `ROBINHOOD_CASHCAT_QUOTE_MAX_AGE_SECONDS` | Oldest CASHCAT price quote a 402 uses; older, the CASHCAT accept is left out. |  | `src/cashcat-quote.js` |
 | `ROBINHOOD_CASHCAT_QUOTE_REFRESH_SECONDS` | Least time between CASHCAT price reads (made on demand, never waited for). |  | `src/cashcat-quote.js` |
 | `ROBINHOOD_FACILITATOR_URL` | Robinhood Chain facilitator URL. |  | `src/facilitator-public-index.js`, `src/payments.js` |

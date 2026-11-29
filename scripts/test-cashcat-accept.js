@@ -259,26 +259,42 @@ const plain = { slug: "uuid", price: "$0.01" };
   const built = await new RS().buildPaymentRequirementsFromOptions(opts, { adapter: { req: { headers: {} } } });
   ok(built.length === 2, "through the wrapped builder: no quote, no CASHCAT requirement");
 
-  // The paid request: our own conversion is the least it asks; a signed
-  // amount at or above it inside the upward band is matched as signed, and an
-  // amount under it is never taken (the buyer cannot choose its price).
+  // The paid request: the amount is OUR quote. The server keeps the prices
+  // its 402s were built from; a payment is honored only at or above an amount
+  // it quoted inside the window, and only while that quote is within the
+  // adverse-move tolerance at the price read now.
   const band = A.cashcatPriceBand({});
-  const units = 250_000_000_000_000_000n;
-  ok(!("belowBps" in band), "the band has no downward tolerance");
-  ok(A.cashcatAmountFor({ priceUsd: "$0.01", usdPerToken: 0.04, signed: units, band }) === units, "the exact quote is matched");
-  ok(A.cashcatAmountFor({ priceUsd: "$0.01", usdPerToken: 0.04, signed: units - units / 50n, band }) === units, "98% of the quote: not matched (the current amount is asked; the buyer gets a fresh 402, not charged)");
-  ok(A.cashcatAmountFor({ priceUsd: "$0.01", usdPerToken: 0.04, signed: units - 1n, band }) === units, "one base unit under the quote: not matched");
-  ok(A.cashcatAmountFor({ priceUsd: "$0.01", usdPerToken: 0.04, signed: units - units / 10n, band: { belowBps: 1000, aboveBps: 500 } }) === units, "a band object that names a downward tolerance still never matches under the quote");
-  ok(A.cashcatAmountFor({ priceUsd: "$0.01", usdPerToken: 0.04, signed: units + units / 50n, band }) === units + units / 50n, "2% over is matched as signed (the quote fell since the 402)");
-  ok(A.cashcatAmountFor({ priceUsd: "$0.01", usdPerToken: 0.04, signed: units * 2n, band }) === units, "double the amount is never taken (the buyer is asked the current amount)");
-  current = { usdPerToken: 0.04, path: "direct", at: Date.now() };
-  const headerFor = (amt) => ({ headers: { "payment-signature": encodePaymentHeader({ x402Version: 2, accepted: { scheme: "exact", network: RH, asset: CC, amount: String(amt), payTo: TREASURY }, payload: { permit2Authorization: { from: SPEND } } }) } });
-  const lowReq = headerFor(units - units / 50n);
-  const lowOpts = A.filterCashcatOptions(opts, lowReq);
-  ok((await lowOpts[2].price({ adapter: { req: lowReq } })).amount === String(units), "on a paid request signed at 98%, the price function answers our own quote, not the signed figure");
-  const payReq = headerFor(units + units / 100n);
-  const pk = A.filterCashcatOptions(opts, payReq);
-  ok((await pk[2].price({ adapter: { req: payReq } })).amount === String(units + units / 100n), "on the paid request the price function answers a signed amount inside the upward band");
+  ok(band.moveBps === 500 && A.cashcatPriceBand({ ROBINHOOD_CASHCAT_PRICE_MOVE_BPS: "300" }).moveBps === 300, "the adverse-move tolerance defaults to 5% and is configurable");
+  const units = 250_000_000_000_000_000n; // $0.01 at $0.04
+  const at = (usd, signed, issued = [0.04]) => A.cashcatAmountFor({ priceUsd: "$0.01", usdPerToken: usd, signed, issued, band });
+  ok(at(0.04, null) === units, "a 402 asks our own conversion");
+  ok(at(0.04, units) === units, "the exact quote is honored");
+  ok(at(0.04, (units * 98n) / 100n) === units, "98% of the quote is refused (the current amount is asked: nothing matches, uncharged)");
+  ok(at(0.04, units - 1n) === units, "one base unit under the quote is refused");
+  ok(at(0.04, units * 2n) === units * 2n, "an overpayment is accepted");
+  ok(at(0.04 * 0.96, units) === units, "a 4% adverse move since the quote: the quote is honored");
+  ok(at(0.04 * 0.94, units) !== units && at(0.04 * 0.94, units) > units, "a 6% adverse move since the quote: refused (a fresh, larger amount is asked)");
+  ok(at(0.04 * 0.96, units, []) !== units, "a quote the server never issued is not honored: an amount under the current conversion needs a kept quote");
+  ok(at(0.04, (units * 97n) / 100n, [0.04]) === units, "a buyer-made quote (3% under every amount the server quoted) is refused");
+  // Through the price function: the kept prices, the window, and the echo.
+  let clock = 1_800_000_000_000;
+  current = { usdPerToken: 0.04, path: "direct", at: clock };
+  A.setCashcatAccept({ quoter: { current: () => current, kick: () => null }, treasury: TREASURY, now: () => clock });
+  const headerFor = (amount) => ({ headers: { "payment-signature": encodePaymentHeader({ x402Version: 2, accepted: { scheme: "exact", network: RH, asset: CC, amount: String(amount), payTo: TREASURY }, payload: { permit2Authorization: { from: SPEND } } }) } });
+  const priceOn = async (req) => { const o = A.filterCashcatOptions(acceptsForItem(plain, rails), req); return (await o.find(A.isCashcatOption).price({ adapter: { req } })).amount; };
+  const offered = await priceOn({ headers: {} });
+  ok(offered === String(units) && A.cashcatIssuedPrices().includes(0.04), "the 402 names our own conversion and the server keeps the price it quoted");
+  ok(await priceOn(headerFor(units)) === String(units), "the paid request at the quoted amount is honored");
+  ok(await priceOn(headerFor((units * 98n) / 100n)) === String(units), "a paid request signed at 98% is asked our quote, not its own figure");
+  current = { usdPerToken: 0.04 * 0.96, path: "direct", at: clock };
+  clock += 60_000;
+  ok(await priceOn(headerFor(units)) === String(units), "a minute later, after a 4% adverse move: the issued quote is honored");
+  current = { usdPerToken: 0.04 * 0.94, path: "direct", at: clock };
+  ok(await priceOn(headerFor(units)) !== String(units), "after a 6% adverse move: refused, a fresh amount asked");
+  current = { usdPerToken: 0.04 * 0.96, path: "direct", at: clock };
+  ok(!A.cashcatIssuedPrices().includes(0.04 * 0.94), "a paid request never adds the price it is judged by to the kept quotes");
+  clock += (A.CASHCAT_QUOTE_TTL_SECONDS + 1) * 1000;
+  ok(await priceOn(headerFor(units)) !== String(units), "past the window the quote has expired: refused, a fresh amount asked");
   A.__resetCashcat();
 }
 
@@ -312,7 +328,7 @@ const plain = { slug: "uuid", price: "$0.01" };
   A.filterCashcatOptions([fnAt], req2);
   ok((await fnAt.price({ adapter: { req: req2 } })).amount === String(Q.cashcatUnitsFor(at, 0.04)), "control: a per-request price at the floor is priced");
   const units = Q.cashcatUnitsFor(floor, 0.04);
-  ok(A.cashcatSettleFloorUnits() === units, "the relayer's floor is the floor at the current quote, with nothing taken off it");
+  ok(A.cashcatSettleFloorUnits() === (units * BigInt(10_000 - A.cashcatPriceBand({}).moveBps)) / 10_000n, "the relayer's floor is the floor at the current quote, less the adverse move a quote survives");
   current = null;
   ok(A.cashcatSettleFloorUnits() === null, "no current quote: the relayer's floor cannot be judged (null: nothing is submitted)");
   if (saved === undefined) delete process.env.ROBINHOOD_CASHCAT_MIN_PRICE_USD; else process.env.ROBINHOOD_CASHCAT_MIN_PRICE_USD = saved;
