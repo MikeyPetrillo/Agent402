@@ -121,7 +121,7 @@ export const PAID_ANSWER_RPC_BASIS = Object.freeze({
   public: Object.freeze({
     operator: "PublicNode (Allnodes), only on a server with no keyed lane",
     terms: "https://www.publicnode.com/terms",
-    clause: "Automated Access: access by automated means for development and production purposes, no prior authorization required. Blockchain data returned by the Endpoints may be used in your own applications and services, including displaying it to your users, but you may not resell access to the Endpoints or such data as a standalone product, such as an RPC or data API service, without prior written consent. The page states no effective date.",
+    clause: "Automated Access (paraphrased): automated access for development and production purposes needs no prior authorization. Blockchain data returned by the Endpoints may be used in your own applications and services, including displaying it to your users; no resale of access to the Endpoints or such data as a standalone product, such as an RPC or data API service, without prior written consent. The page states no effective date.",
     read: "2026-11-29",
   }),
   chainOwn: Object.freeze({
