@@ -72,6 +72,7 @@ const NEW_SELLER_VERDICTS = [
   ["usdc_domain_mismatch", "Advertise the token's own EIP-712 name in the accept's extra (\"USD Coin\" for Base USDC). Until then no stock buyer can pay you, ours included."],
   ["gateway_rail_unsupported", "Nothing to fix: your batched rail works for buyers that speak it. To be routable today as well, add a second accept on the same chain signed under the token's own EIP-712 domain."],
   ["payment_method_unsupported", "Offer the standard exact scheme, where the buyer signs a USDC authorization and the facilitator settles it. A 402 that asks the buyer to send a transfer and prove it afterwards cannot be paid by a stock x402 buyer, ours included."],
+  ["extension_unsupported", "Declare the payment-identifier extension as the spec defines it ({ info: { required: boolean } }) on an x402 v2 challenge, with a schema that admits the extension's id format, or mark it optional. Until then the router does not buy the route; buyers that can fill your declaration still pay you directly."],
   ["route_malformed", "Give each route as a path string, or a resource URL string or a resource object whose url is a string, so the crawler reads the path you serve."],
   ["url_template", "Serve concrete paths; the router never buys a templated path such as /items/{id}."],
   ["listed_only", "Nothing to fix on the listing: the router lists you and does not buy from you. Buyers can still find and pay you directly."],

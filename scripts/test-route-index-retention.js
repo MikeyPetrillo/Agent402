@@ -155,6 +155,25 @@ if (process.env.ROUTE_RETENTION_CHILD !== "1") {
     cache.delete(o); await settle();
   }
 
+  // ---- 5. a route's unfillable extension survives the decoration ------------
+  // The route rows (what the resolver's pre-probe gate and the router labels
+  // read) carry it from the stored row, through a kept decorated copy, and
+  // drop it once the stored row no longer holds it.
+  {
+    const o = "https://quokka.example";
+    const UNF = { extension: "payment-identifier", reason: "the declared schema does not admit a payment id in the extension's format" };
+    const row = (extra) => ({ seller: o, method: "GET", route: "/api/quokka", slug: "quokka-count", name: "Quokka count", description: "counts quokkas on the island", category: "data", tags: ["quokka"], price: 0.002, networks: ["eip155:8453"], payToByNetwork: pay, ...extra });
+    const entry = (extra) => ({ manifest: { name: "Quokka", homepage: o }, tools: [row(extra)], fetchedAt: Date.now(), error: null, history: [1, 1, 1] });
+    const hit = () => xi.routeQuery({ query: "quokkas island", top: 10, include: "external", ...ctx }).results.find((r) => r.seller === o);
+    cache.set(o, entry({ unfillableExtension: UNF })); await settle();
+    ok(hit()?.unfillableExtension?.extension === "payment-identifier", `the route row carries the stored row's unfillable extension (${JSON.stringify(hit()?.unfillableExtension)})`);
+    cache.set(o, entry({ unfillableExtension: UNF })); await settle();
+    ok(hit()?.unfillableExtension?.reason === UNF.reason, "an unchanged re-store keeps the field on the decorated row");
+    cache.set(o, entry({})); await settle();
+    ok(hit() && !("unfillableExtension" in hit()), "a stored row without the field serves a route row without it");
+    cache.delete(o); await settle();
+  }
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 }

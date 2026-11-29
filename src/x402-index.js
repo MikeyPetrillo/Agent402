@@ -204,7 +204,7 @@ import { RAILS } from "./rails.js";
 import { CHAIN_PAGES } from "./market-page.js";
 import { WELL_KNOWN_PATH, discoveryNote } from "./discovery-note.js";
 import { judgeFreeResponse } from "./tool-judge.js";
-import { acceptsFromLive402, quoteFromAccepts, probeMethodsFor, probeAttemptsFor, isQuoteResponse, joinSellerRoute } from "./x402-live-quote.js";
+import { acceptsFromLive402, challengeFromLive402, unfillableExtensionOf, quoteFromAccepts, probeMethodsFor, probeAttemptsFor, isQuoteResponse, joinSellerRoute } from "./x402-live-quote.js";
 import { evmDomainsOfAccepts, domainTruthFor } from "./evm-usdc-domain.js";
 import { priceToMicroUsd, priceUsdOf, isPricedAboveZero, atomicContext, atomicAmountToDollars, tokenDecimalsOf } from "./price-usd.js";
 // Re-exported: the dataset snapshot, the server and the tests import it from here.
@@ -5347,6 +5347,12 @@ function learnedRowsOf(prev) {
   }
   return learnedExact.size ? { exact: learnedExact, byRoute: learnedByRoute } : null;
 }
+/** A live read's word on a required extension the router's buyer cannot
+ *  fill: recorded when the 402 declares one, removed when it does not. */
+function applyUnfillableExtension(row, observed) {
+  if (observed && typeof observed === "object") row.unfillableExtension = { ...observed };
+  else if (Object.hasOwn(row, "unfillableExtension")) delete row.unfillableExtension;
+}
 /** Carries what `learned` (learnedRowsOf) remembers onto one current row, in place. */
 function carryLearnedOnto(t, { exact: learnedExact, byRoute: learnedByRoute }) {
   {
@@ -5476,6 +5482,9 @@ function carryLearnedOnto(t, { exact: learnedExact, byRoute: learnedByRoute }) {
     // manifest-shaped rebuild has no accepts of its own, and without this the
     // label would forget a wrong-domain seller on every crawl.
     if (carriesPayment && !t.evmDomainByNetwork && hit.evmDomainByNetwork && typeof hit.evmDomainByNetwork === "object") t.evmDomainByNetwork = { ...hit.evmDomainByNetwork };
+    // A required extension the router's buyer cannot fill rides the same way:
+    // only a live 402 records it, so a rebuilt row would otherwise lose it.
+    if (carriesPayment && !t.unfillableExtension && hit.unfillableExtension && typeof hit.unfillableExtension === "object") t.unfillableExtension = { ...hit.unfillableExtension };
     // The payTo the live 402 named rides forward the same way, per network,
     // filling a GAP only: a manifest-shaped rebuild names no wallet on a
     // bare-string resource, and without this every crawl would forget the one
@@ -6164,7 +6173,11 @@ export async function enrichLiveQuotes(tools, originUrl, { ignoreBudget = false,
         const quote = quoteFromAccepts(Array.isArray(live)
           ? live.map((a) => (a && typeof a.network === "string" ? { ...a, network: normalizeNetwork(a.network) } : a))
           : live);
-        if (quote) { learned = { ...quote, method }; break probe; }
+        // A required extension the router's buyer cannot fill (the rule it
+        // refuses on before signing), judged on the same 402 and kept on the
+        // row, so the label says so before any buy.
+        const unfillable = quote ? unfillableExtensionOf(challengeFromLive402({ header: res.headers.get("payment-required"), body: body.slice(0, 64_000) })) : null;
+        if (quote) { learned = { ...quote, method, unfillableExtension: unfillable }; break probe; }
         // A 402 whose accepts we could not turn into a quote. An MPP-only
         // seller answers with a Payment challenge and no x402 accepts at all:
         // counted apart, because it is not a parser gap. The rest are sampled
@@ -6292,6 +6305,7 @@ export async function enrichLiveQuotes(tools, originUrl, { ignoreBudget = false,
       adoptLivePrice(sibling, learned.price, originUrl);
       applyLiveNetworks(sibling, learned.networks);
       if (learned.evmDomainByNetwork) sibling.evmDomainByNetwork = { ...learned.evmDomainByNetwork };
+      applyUnfillableExtension(sibling, learned.unfillableExtension);
       applyLivePayTo(sibling, learned.payToByNetwork);
       // The stamp names the verb whose 402 was read (stampIsOwn), here the
       // sibling's own.
@@ -6320,6 +6334,9 @@ export async function enrichLiveQuotes(tools, originUrl, { ignoreBudget = false,
     // The live 402 is the current word on which EIP-712 domain each EVM
     // accept advertises: it replaces any older observation on the row.
     if (learned.evmDomainByNetwork) tool.evmDomainByNetwork = { ...learned.evmDomainByNetwork };
+    // So is it on a required extension the router's buyer cannot fill: set
+    // when the 402 declares one, cleared when it no longer does.
+    applyUnfillableExtension(tool, learned.unfillableExtension);
     // And on where the origin asks to be paid. Until 2026-09-22 this was the
     // one field of the 402 the probe threw away: a seller whose manifest names
     // its wallet nowhere a resource reads it (bare-string resources) was listed
@@ -11479,6 +11496,10 @@ export function sellerDetail(originOrHost) {
         // the observer recorded under.
         ...deliveryProjection(origin, t.method, t.route),
         networks: t.networks || undefined,
+        // A required x402 extension this route's 402 declares in a shape the
+        // router's buyer cannot fill: the row's label reads it, and the seller
+        // sees why on its own row.
+        ...(t.unfillableExtension && typeof t.unfillableExtension === "object" ? { unfillableExtension: t.unfillableExtension } : {}),
         // Why this row is listed, so a seller can check a listing without
         // asking us: whether their own documents declare it, where the row
         // came from, and when it last answered us live. An undeclared row
@@ -13646,6 +13667,9 @@ function* routeQuerySteps({ query, top, include, networkFilter, strictNetwork = 
       // The EIP-712 domain each EVM accept advertised (asset + name), so the
       // dispatch label can refuse a Base accept no stock buyer can sign.
       ...(t.evmDomainByNetwork && Object.keys(t.evmDomainByNetwork).length ? { evmDomainByNetwork: t.evmDomainByNetwork } : {}),
+      // A required x402 extension this route's 402 declares in a shape the
+      // router's buyer cannot fill (the dispatch label reads it).
+      ...(t.unfillableExtension && typeof t.unfillableExtension === "object" ? { unfillableExtension: t.unfillableExtension } : {}),
       // Quote-guided execution: tell the buyer exactly which route-execute tier
       // runs this result and what to pay (x402 is fixed-price, so the buyer must
       // pick the tier that covers the tool's underlying price). null = above the

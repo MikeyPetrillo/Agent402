@@ -65,12 +65,15 @@ idx.__setCrawlFetchForTest(async (url, opts) => {
 let probeStatus = 402;
 const probed = [];
 const routeStatus = new Map(); // url path -> status, over probeStatus
+const probeExtensions = new Map(); // host -> the 402's extensions
 idx.__setProbeFetchForTest(async (url) => {
   probed.push(url);
   const st = routeStatus.get(new URL(url).pathname);
   if (st) return new Response("gone", { status: st });
   if (probeStatus !== 402) return new Response("oops", { status: probeStatus });
-  return new Response("{}", { status: 402, headers: { "payment-required": Buffer.from(JSON.stringify({ x402Version: 2, accepts })).toString("base64") } });
+  // A seller whose 402 declares x402 extensions (keyed by its host).
+  const extensions = probeExtensions.get(new URL(url).host);
+  return new Response("{}", { status: 402, headers: { "payment-required": Buffer.from(JSON.stringify({ x402Version: 2, accepts, ...(extensions ? { extensions } : {}) })).toString("base64") } });
 });
 let etagN = 0;
 function serve(o, { m = manifest(o), api = openapi(o), validators = true } = {}) {
@@ -527,6 +530,41 @@ async function settle(o) {
   offset += 7 * 3_600_000;
   await read(O);
   ok(cache.get(O).discoveryPath === "/agents.json", "an /agents.json that appears is read, not passed over");
+}
+
+// ---- a required extension the router's buyer cannot fill -------------------
+// The live 402 records it on the row; an unchanged read keeps it on the kept
+// rows; a changed document derives in full and the carry keeps it; a seller
+// whose declaration is optional, or fillable, gets no field.
+{
+  const O = "https://unfillable.example";
+  // A schema whose id bounds exclude every id the buyer makes.
+  probeExtensions.set("unfillable.example", { "payment-identifier": { info: { required: true }, schema: { type: "object", properties: { id: { type: "string", maxLength: 8 } }, required: ["id"] } } });
+  serve(O);
+  await read(O);
+  const marked = (rows) => Array.isArray(rows) && rows.length === 2 && rows.every((t) => t.unfillableExtension?.extension === "payment-identifier" && typeof t.unfillableExtension.reason === "string");
+  ok(marked(cache.get(O)?.tools), `the live 402's unfillable required declaration is recorded on each probed row (${JSON.stringify(cache.get(O)?.tools?.map((t) => t.unfillableExtension))})`);
+  ok(await settle(O), "a seller with the field stands on its derivation (the carry gives the row back)");
+  const rows = cache.get(O).tools;
+  offset += 30 * 60_000;
+  const s0 = stats();
+  await read(O);
+  ok(stats().reused === s0.reused + 1 && cache.get(O).tools === rows && marked(cache.get(O).tools), "an unchanged read keeps the kept rows, field included");
+  // A changed manifest derives in full: the rebuilt rows carry the field.
+  serve(O, { m: manifest(O, "A changed thing.") });
+  offset += 30 * 60_000;
+  const s1 = stats();
+  await read(O);
+  ok(stats().derived === s1.derived + 1 && marked(cache.get(O).tools), `a full derivation carries the field onto the rebuilt rows (${JSON.stringify(cache.get(O).tools.map((t) => t.unfillableExtension || null))})`);
+  ok(idx.sellerDetail(O)?.tools?.every((t) => t.unfillableExtension?.extension === "payment-identifier"), "the seller's served rows (what /api/index?seller= labels) carry the field");
+  // Optional and fillable declarations: nothing recorded.
+  for (const [host, ext] of [["optional.example", { info: { required: false }, schema: { type: "object", properties: { id: { type: "string", maxLength: 8 } } } }], ["fillable.example", { info: { required: true }, schema: { type: "object", properties: { id: { type: "string", minLength: 16, maxLength: 128 } }, required: ["id"] } }]]) {
+    probeExtensions.set(host, { "payment-identifier": ext });
+    const o = `https://${host}`;
+    serve(o);
+    await read(o);
+    ok(cache.get(o)?.tools?.length === 2 && cache.get(o).tools.every((t) => !("unfillableExtension" in t)), `${host.split(".")[0]} declaration: no row carries the field`);
+  }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
