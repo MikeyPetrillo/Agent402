@@ -196,6 +196,8 @@ const FIND_WEAK_SCORE = 3;
 // quote in it cannot close the quote and continue as the server's own
 // sentence), hidden characters removed and the length bounded.
 const quotedEcho = (v, max = 80) => quotedCallerText(v, max);
+// /api/find's words for the same hand-off (markWeakMatches, src/find.js).
+const ROUTE_ACROSS_HINT = "none of these results does this task; an indexed seller does - call routeAcross";
 const WISH_HINT_TEXT = "Nothing matched well? Tell us what you needed via POST /api/wish - we cluster demand and build what keeps coming up.";
 
 // Per-IP sliding-window rate limit for tool executions (search/info are free).
@@ -483,7 +485,7 @@ export function mcpServerCard({ baseUrl, path = "/mcp", serverName = "agent402",
   };
 }
 
-export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = () => {}, onPaidCutoff = () => {}, getLeaderboard = null, getMppLeaderboard = null, mppLoopback = null, x402Loopback = null, creditsLoopback = null, payWires = null, decideFeedback = null, taskStore = null, taskStoreDir = null, path = "/mcp", profile = null, maxToolInputElements = MCP_MAX_TOOL_INPUT_ELEMENTS, serverCardAliases = [], offerCacheMax = OFFER_CACHE_MAX, quietMiss = () => false }) {
+export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = () => {}, onPaidCutoff = () => {}, getLeaderboard = null, getMppLeaderboard = null, mppLoopback = null, x402Loopback = null, creditsLoopback = null, payWires = null, decideFeedback = null, taskStore = null, taskStoreDir = null, path = "/mcp", profile = null, maxToolInputElements = MCP_MAX_TOOL_INPUT_ELEMENTS, serverCardAliases = [], offerCacheMax = OFFER_CACHE_MAX, quietMiss = () => false, externalServes = null }) {
   // The wires this mount takes in the call. `payWires` is the boot's own
   // account (src/connector-pay.js connectorWires, the source the pages read):
   // a wire it denies has no loopback here, so the capability advertisement,
@@ -1782,13 +1784,23 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
               executable: Boolean(catalog["POST /api/decide/execute"]),
             });
           } catch { plan = null; }
+          // The capability bridge (the same one /api/find runs): a task no tool
+          // of ours does, that an indexed outside seller does, is handed the
+          // router link instead of a wish. `externalServes(task)` is the
+          // server's own check (src/server.js), absent on a mount without one.
+          let routeAcross = null;
+          if (weak && !plan && !relatedSellers && taskStr.trim() && typeof externalServes === "function") {
+            try { if (await externalServes(taskStr)) routeAcross = `${baseUrl}/api/route?q=${encodeURIComponent(taskStr)}&include=external`; } catch { routeAcross = null; }
+          }
+          const routeFields = routeAcross ? { weakMatches: true, hint: ROUTE_ACROSS_HINT, routeAcross } : null;
+          if (routeAcross) for (const row of results) row.weak = true;
           if (plan) {
             for (const st of plan.steps) {
               if (st.match === "strong") continue;
               // An operator's own search (a valid X-Operator-Token) is not demand.
               if (!quiet) try { recordWish({ need: st.task, source: "find-miss", ip }); } catch { /* best-effort */ }
             }
-          } else if (weak && taskStr.trim() && !relatedSellers && !quiet) {
+          } else if (weak && taskStr.trim() && !relatedSellers && !routeAcross && !quiet) {
             try { recordWish({ need: taskStr.trim(), source: "find-miss", ip }); } catch { /* best-effort */ }
           }
           if (plan && !results.length && !r.packs?.length) {
@@ -1798,8 +1810,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             return mcpJsonResult({
               task: taskStr,
               results: [],
-              message: `No tool matched "${taskStr}". Browse the catalog: ${baseUrl}/tools. ${WISH_HINT_TEXT}`,
-              ...(weak && !relatedSellers ? { hint: WISH_HINT_TEXT } : {}),
+              message: routeAcross ? `No tool here does "${taskStr}"; an indexed outside seller does: ${routeAcross}` : `No tool matched "${taskStr}". Browse the catalog: ${baseUrl}/tools. ${WISH_HINT_TEXT}`,
+              ...(routeFields || (weak && !relatedSellers ? { hint: WISH_HINT_TEXT } : {})),
             });
           }
           return mcpJsonResult({
@@ -1823,7 +1835,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             ...(plan ? { plan } : {}),
             // The stated conversion direction and whether any tool serves it (src/find.js).
             ...(r.direction ? { direction: r.direction } : {}),
-            ...(weak && !relatedSellers && !plan ? { hint: WISH_HINT_TEXT } : {}),
+            ...(routeFields || (weak && !relatedSellers && !plan ? { hint: WISH_HINT_TEXT } : {})),
             usage: `Run catalog.call with the chosen {slug, params}. Free results execute here; paid tools are ${inCallWires ? `payable here, in the call, over ${inCallWires}, or` : "paid"} via the agent402-mcp npm server (a wallet, or a prepaid credits key${creditsKeyQualifier()}).`,
           });
         }

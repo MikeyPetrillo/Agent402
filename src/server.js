@@ -11958,6 +11958,8 @@ const mcpMountOpts = {
   baseUrl: BASE_URL,
   // The operator's own find_tool searches (X-Operator-Token) record no find-miss.
   quietMiss: (req) => operatorElevated(req),
+  // catalog.find's capability bridge: the same outside-seller check /api/find runs.
+  externalServes: (task) => externalServes(task),
   isComputePayable,
   // Native MPP on /mcp (2026-08-19): paid tools are payable on the connector
   // with an MPP credential in _meta; the call is replayed to our own paid

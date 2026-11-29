@@ -1,0 +1,104 @@
+// test-mcp-find-route-across - the hosted connector's catalog.find hands a
+// task no tool of ours does to the router, as /api/find does: when the
+// server's outside-seller check (externalServes, src/server.js) says an
+// indexed seller does the task, the answer carries routeAcross, the same hint
+// /api/find writes (markWeakMatches, src/find.js), and every row is weak; with
+// no such seller, or on a mount without the check, it keeps the wish hint.
+// A task a tool of ours does never asks the check at all.
+// Offline: a bare express app + mountMcp over a stub catalog.
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+process.env.FREE_MODE = "true";
+process.env.AGENT402_MCP_MAX_PER_MIN = "1000000";
+process.env.AGENT402_MCP_MAX_PER_HOUR = "1000000";
+process.env.AGENT402_MCP_REQ_PER_MIN = "1000000";
+process.env.AGENT402_MCP_REQ_PER_HOUR = "1000000";
+process.env.X402_INDEX_CRAWL = "off";
+process.env.X402_SYNC_ON_START = "false";
+
+import express from "express";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const TMP = mkdtempSync(join(tmpdir(), "a402-mcp-route-across-"));
+process.env.REFUND_DB_DIR = TMP;
+
+const { mountMcp } = await import("../src/mcp-http.js");
+const { markWeakMatches } = await import("../src/find.js");
+const { SEARCH_TOOLS } = await import("../src/tools/search.js");
+const { KIT } = await import("../src/tools/kit.js");
+
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
+
+// The near names a gap task used to be handed: the video search and the email validators.
+const CATALOG = {};
+for (const t of [...SEARCH_TOOLS, ...KIT]) CATALOG[t.route] = t;
+
+const asked = [];
+const servedBy = new Set(["youtube video transcript", "send an sms"]);
+async function mount(externalServes) {
+  const app = express();
+  app.use(express.json({ limit: "1mb" }));
+  mountMcp(app, CATALOG, { baseUrl: "http://localhost", isComputePayable: () => true, taskStoreDir: join(TMP, `store-${Math.random().toString(36).slice(2)}`), ...(externalServes ? { externalServes } : {}) });
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  let id = 0;
+  const find = async (task) => {
+    const res = await fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name: "catalog.find", arguments: { task } } }),
+    });
+    const text = await res.text();
+    const j = (res.headers.get("content-type") || "").includes("event-stream") ? JSON.parse(text.split("\n").find((l) => l.startsWith("data:")).slice(5).trim()) : JSON.parse(text);
+    return j.result?.structuredContent ?? JSON.parse(j.result?.content?.[0]?.text || "{}");
+  };
+  return { find, close: () => new Promise((r) => server.close(r)) };
+}
+
+const WANT_HINT = markWeakMatches({ results: [] }, "x").hint;
+const link = (q) => `http://localhost/api/route?q=${encodeURIComponent(q)}&include=external`;
+
+try {
+  const withCheck = await mount(async (task) => { asked.push(task); return servedBy.has(task); });
+  // A gap task an outside seller does: the router link, every row weak, /api/find's hint.
+  for (const q of servedBy) {
+    const r = await withCheck.find(q);
+    ok(r.routeAcross === link(q) && r.hint === WANT_HINT && r.weakMatches === true, `"${q}": routeAcross and /api/find's hint (hint ${JSON.stringify(r.hint)}, routeAcross ${r.routeAcross})`);
+    ok(Array.isArray(r.results) && r.results.every((x) => x.weak === true), `"${q}": every near-name row is marked weak (${(r.results || []).map((x) => `${x.slug}:${x.weak}`).join(",")})`);
+  }
+  // A gap task no outside seller does: the wish hint, no router link.
+  {
+    const q = "send a physical letter";
+    const r = await withCheck.find(q);
+    ok(asked.includes(q) && !("routeAcross" in r) && /POST \/api\/wish/.test(String(r.hint || r.message || "")), `"${q}": no outside seller, so the wish hint and no routeAcross (${r.hint || r.message})`);
+  }
+  // A task a tool of ours does: the check is never asked and nothing changes.
+  {
+    asked.length = 0;
+    const r = await withCheck.find("validate an email address");
+    ok(asked.length === 0 && !("routeAcross" in r) && !("hint" in r) && r.results?.[0] && !("weak" in r.results[0]), `a task we serve asks no outside check and carries no hint (top ${r.results?.[0]?.slug}, asked ${asked.length})`);
+  }
+  // A check that throws reads as no seller: the answer is the wish hint, never an error.
+  await withCheck.close();
+  const throwing = await mount(async () => { throw new Error("index down"); });
+  {
+    const r = await throwing.find("youtube video transcript");
+    ok(!("routeAcross" in r) && /POST \/api\/wish/.test(String(r.hint || "")), `a failing outside check leaves the wish hint (${r.hint})`);
+  }
+  await throwing.close();
+  // A mount without the check (a scoped or test mount) keeps the wish hint.
+  const bare = await mount(null);
+  {
+    const r = await bare.find("youtube video transcript");
+    ok(!("routeAcross" in r) && /POST \/api\/wish/.test(String(r.hint || "")), `a mount without the check keeps the wish hint (${r.hint})`);
+  }
+  await bare.close();
+} finally {
+  rmSync(TMP, { recursive: true, force: true });
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
