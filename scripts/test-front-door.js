@@ -317,7 +317,7 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
   };
   const assertUse = (label, text) => {
     const t = strip(text);
-    ok(/^You need current public data/.test(t) && /; not when you already hold the URL/.test(t) && /local computation/.test(t), `${label}: use when and do not use when share one line`);
+    ok(/^You need live web results, a cited answer \(model-backed\), current public data/.test(t) && /; not when you already hold the URL/.test(t) && /local computation/.test(t), `${label}: use when and do not use when share one line`);
     ok(t.endsWith(`When a call fails: ${AGENTS_MD_PATH}.`), `${label}: the use line points at ${AGENTS_MD_PATH} for failures`);
   };
 
