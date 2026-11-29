@@ -25,14 +25,21 @@
 //     route's body); a route may name its own unpaid pool (the connector's
 //     messages, whose payment rides in the body, so every large one is
 //     unpaid here) and reserve a multiple of its body size (what a parse of
-//     it costs in memory, not only the bytes on the wire);
+//     it costs in memory, not only the bytes on the wire). One address holds
+//     at most half of an unpaid pool (never less than one of that pool's
+//     largest reservations): the per-address share of the whole budget can be
+//     larger than a pool, so it alone never keeps a pool shared;
 //   - an unpaid body (every body in FREE_MODE) read slower than
 //     UNPAID_MIN_READ_BYTES_PER_SEC once UNPAID_READ_GRACE_MS has passed
 //     gives its place up only when another caller needs it: before a
 //     newcomer would be refused busy, or while the other reservations in its
 //     pool (or in the whole budget) sit at or above UNPAID_READ_HIGH_WATER of
 //     it (checked every second). It is then answered 408 with Retry-After, its
-//     connection closed and its reservation freed. A slow sender alone under
+//     connection closed and its reservation freed. The rate is judged per
+//     address across its bodies inside REISSUE_WINDOW_MS: the grace is spent
+//     once, and the time a body was held and the bytes it brought carry into
+//     the address's next body (a surplus over the floor does not), so
+//     reopening a slow request never renews the grace. A slow sender alone under
 //     those marks (a connector call carrying a photo from a phone uplink, its
 //     payment in the body) is read to the end, bounded by the server's
 //     requestTimeout, as is every body at or above the floor.
@@ -43,6 +50,7 @@
 // A route's own parser still enforces its limit with a 413; a body declared
 // over that limit is left to it and reserves nothing.
 import { NOT_CHARGED } from "./not-charged.js";
+import { limiterKey } from "./rate-limit.js";
 export const UNPAID_BODY_MAX_BYTES = 100 * 1024;
 // The unpaid limiter server.js builds over these bodies (per client address; no
 // raise once the address has paid). Read by server.js and the buying-at-volume guide.
@@ -58,6 +66,9 @@ export const UNPAID_MIN_READ_BYTES_PER_SEC = 64 * 1024;
 // hold before the periodic check cuts a slow sender with no newcomer waiting.
 export const UNPAID_READ_HIGH_WATER = 0.75;
 const FLOOR_CHECK_MS = 1000;
+// How long an address's read record carries into its next unpaid body.
+export const REISSUE_WINDOW_MS = 30_000;
+const CARRY_MAX_KEYS = 10_000;
 
 export function largeBodyInflightMaxBytes(env = process.env) {
   const mb = Number(env.LARGE_BODY_INFLIGHT_MAX_MB);
@@ -79,7 +90,7 @@ export function largeBodyInflightMaxBytes(env = process.env) {
  * @param {() => number} [o.now]
  * @param {(req) => number} [o.bytesReadOf]   bytes read so far on the request's connection
  */
-export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, freeMode = false, unpaidLimiter = null, clientKey = (req) => String(req.ip || ""), maxInflightBytes = DEFAULT_INFLIGHT_MAX_BYTES, maxPerClientBytes, maxUnpaidBytes, unpaidPools = {}, pushException = (req, message) => message, now = Date.now, bytesReadOf = (req) => Number(req.socket?.bytesRead) || 0, readGraceMs = UNPAID_READ_GRACE_MS, minReadBytesPerSec = UNPAID_MIN_READ_BYTES_PER_SEC }) {
+export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, freeMode = false, unpaidLimiter = null, clientKey = (req) => limiterKey(String(req.ip || "")), maxInflightBytes = DEFAULT_INFLIGHT_MAX_BYTES, maxPerClientBytes, maxUnpaidBytes, unpaidPools = {}, pushException = (req, message) => message, now = Date.now, bytesReadOf = (req) => Number(req.socket?.bytesRead) || 0, readGraceMs = UNPAID_READ_GRACE_MS, minReadBytesPerSec = UNPAID_MIN_READ_BYTES_PER_SEC }) {
   const table = routes.map(([route, limit, o = {}]) => ({ route, limit, pool: o.unpaidPool || "default", factor: Number(o.reserveFactor) > 0 ? Number(o.reserveFactor) : 1 }));
   const largestOf = (rows) => Math.max(0, ...rows.map((r) => r.limit * r.factor));
   const largest = largestOf(table);
@@ -89,6 +100,9 @@ export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, 
     const own = pool === "default" ? maxUnpaidBytes : unpaidPools[pool];
     poolMax.set(pool, own ?? Math.max(Math.floor(maxInflightBytes / 8), largestOf(table.filter((r) => r.pool === pool))));
   }
+  // One address's share of an unpaid pool: half of it, never less than one of
+  // the pool's largest reservations (so a single body always fits).
+  const poolClientMax = new Map([...poolMax].map(([pool, max]) => [pool, Math.max(largestOf(table.filter((r) => r.pool === pool)), Math.floor(max / 2))]));
   const routeOf = (path) => {
     const p = String(path || "").toLowerCase().replace(/\/+$/, "");
     for (const r of table) if (p === r.route || p.startsWith(r.route + "/")) return r;
@@ -97,13 +111,41 @@ export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, 
   let inFlight = 0;
   const poolInFlight = new Map();
   const byClient = new Map();
+  const poolByClient = new Map(); // `${pool} ${who}` -> unpaid bytes
+  const poolKey = (pool, who) => `${pool} ${who}`;
   // Reservations held to the read floor, and the one timer that checks them.
   const watched = new Set();
   let timer = null;
-  const tooSlow = (w, at) => {
-    const past = at - w.startAt - readGraceMs;
-    return past > 0 && bytesReadOf(w.req) - w.startBytes < (minReadBytesPerSec * past) / 1000;
+  // Per address: the time its unpaid bodies were held and the bytes they
+  // brought (never more than the floor asked), carried into its next body.
+  const carry = new Map();
+  const carryOf = (who, at) => {
+    const c = carry.get(who);
+    if (c && at - c.lastAt > REISSUE_WINDOW_MS) { carry.delete(who); return null; }
+    return c || null;
   };
+  const owedBytes = (heldMs) => Math.max(0, (minReadBytesPerSec * (heldMs - readGraceMs)) / 1000);
+  const heldOf = (w, at) => w.priorHeldMs + (at - w.startAt);
+  const readOf = (w) => w.priorBytes + Math.max(0, bytesReadOf(w.req) - w.startBytes);
+  const tooSlow = (w, at) => {
+    const held = heldOf(w, at);
+    return held - readGraceMs > 0 && readOf(w) < owedBytes(held);
+  };
+  function noteCarry(w, at) {
+    // Held until its last byte arrived (or until now, if it never did).
+    const end = typeof w.doneAt === "number" ? w.doneAt : at;
+    const held = heldOf(w, end);
+    const read = readOf(w);
+    // A body read in full at or above the floor on its own (no grace counted)
+    // leaves the address in good standing: its next body starts fresh.
+    const own = Math.max(0, bytesReadOf(w.req) - w.startBytes);
+    if (w.req.complete && own >= (minReadBytesPerSec * (end - w.startAt)) / 1000) { carry.delete(w.who); return; }
+    const prev = carryOf(w.who, at);
+    if (prev && prev.heldMs > held) { prev.lastAt = at; return; }
+    carry.delete(w.who);
+    carry.set(w.who, { heldMs: held, bytes: Math.min(read, owedBytes(held)), lastAt: at });
+    if (carry.size > CARRY_MAX_KEYS) for (const k of carry.keys()) { carry.delete(k); if (carry.size <= CARRY_MAX_KEYS) break; }
+  }
   function cut(w) {
     watched.delete(w);
     w.release();
@@ -162,7 +204,9 @@ export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, 
     const cost = Math.ceil(size * row.factor);
     const pool = row.pool;
     const who = clientKey(req);
-    const fits = () => inFlight + cost <= maxInflightBytes && (byClient.get(who) || 0) + cost <= perClientMax && (!unpaid || (poolInFlight.get(pool) || 0) + cost <= poolMax.get(pool));
+    const pk = poolKey(pool, who);
+    const fits = () => inFlight + cost <= maxInflightBytes && (byClient.get(who) || 0) + cost <= perClientMax
+      && (!unpaid || ((poolInFlight.get(pool) || 0) + cost <= poolMax.get(pool) && (poolByClient.get(pk) || 0) + cost <= poolClientMax.get(pool)));
     // Before a newcomer is refused, a holder reading under the floor gives its place up.
     if (!fits() && watched.size) checkFloor(now(), true);
     if (!fits()) {
@@ -170,26 +214,42 @@ export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, 
       return res.status(503).json({ error: "busy", hint: pushException(req, `This host is reading other large request bodies right now; retry in a few seconds. ${NOT_CHARGED}`) });
     }
     inFlight += cost;
-    if (unpaid) poolInFlight.set(pool, (poolInFlight.get(pool) || 0) + cost);
+    if (unpaid) {
+      poolInFlight.set(pool, (poolInFlight.get(pool) || 0) + cost);
+      poolByClient.set(pk, (poolByClient.get(pk) || 0) + cost);
+    }
     byClient.set(who, (byClient.get(who) || 0) + cost);
     let released = false;
+    let watch = null;
     const release = () => {
       if (released) return;
       released = true; inFlight -= cost;
-      if (unpaid) poolInFlight.set(pool, (poolInFlight.get(pool) || 0) - cost);
+      if (unpaid) {
+        poolInFlight.set(pool, (poolInFlight.get(pool) || 0) - cost);
+        const pooled = (poolByClient.get(pk) || 0) - cost;
+        if (pooled > 0) poolByClient.set(pk, pooled); else poolByClient.delete(pk);
+      }
       const left = (byClient.get(who) || 0) - cost;
       if (left > 0) byClient.set(who, left); else byClient.delete(who);
+      if (watch) noteCarry(watch, now());
     };
     res.on("finish", release);
     res.on("close", release);
     if (freeMode || unpaid) {
-      watched.add({ req, res, release, released: () => released, startAt: now(), startBytes: bytesReadOf(req), cost, pool, unpaid });
+      const at = now();
+      const prior = carryOf(who, at);
+      watch = { req, res, release, released: () => released, startAt: at, startBytes: bytesReadOf(req), priorHeldMs: prior?.heldMs || 0, priorBytes: prior?.bytes || 0, who, cost, pool, unpaid };
+      watched.add(watch);
+      const w0 = watch;
+      if (typeof req.once === "function") req.once("end", () => { w0.doneAt = now(); });
       if (!timer) { timer = setInterval(() => checkFloor(now(), false), FLOOR_CHECK_MS); timer.unref?.(); }
     }
     next();
   }
   gate.inFlightBytes = () => inFlight;
   gate.clientBytes = (key) => byClient.get(key) || 0;
+  gate.poolClientBytes = (pool, key) => poolByClient.get(poolKey(pool, key)) || 0;
+  gate.poolClientMax = (pool) => poolClientMax.get(pool) || 0;
   gate.unpaidBytes = (pool) => (pool === undefined ? [...poolInFlight.values()].reduce((a, b) => a + b, 0) : poolInFlight.get(pool) || 0);
   gate.checkReadFloor = checkFloor;
   gate.watchedCount = () => watched.size;

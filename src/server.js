@@ -4417,7 +4417,8 @@ app.use(createLargeBodyGate({
   freeMode: FREE_MODE,
   pushException: (req, message) => withPushException(req, message),
   unpaidLimiter: largeBodyUnpaidLimiter,
-  clientKey: clientIp,
+  // An IPv6 address by its /64, as every per-address bound folds it.
+  clientKey: (req) => limiterKey(clientIp(req)),
   maxInflightBytes: largeBodyInflightMaxBytes(),
   // Half the budget for the connector's large messages, the image routes'
   // unpaid share (an eighth) apart from it.

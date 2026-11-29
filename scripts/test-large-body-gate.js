@@ -212,6 +212,71 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     g2.checkReadFloor();
     ok(slow.res.statusCode === 408 && crowd.every((c) => c.res.statusCode === 200), "under that pressure the slow sender is cut by the periodic check, and senders keeping up stay");
   }
+  {
+    // One address holds at most half of an unpaid pool (never less than one
+    // of its largest reservations): with the connector's 13 MB x 4 rows in a
+    // 128 MB pool, one address holds one message's place, not two, and
+    // another address still gets one. IPv6 addresses fold to their /64.
+    const MB = 1024 * 1024;
+    const g = createLargeBodyGate({
+      routes: [["/mcp", 13 * MB, { unpaidPool: "mcp", reserveFactor: 4 }]], isPaid: () => false, bodyQuoted: () => true,
+      maxInflightBytes: 256 * MB, unpaidPools: { mcp: 128 * MB },
+    });
+    const at = (ip) => run(g, { method: "POST", path: "/mcp", headers: { "transfer-encoding": "chunked" }, ip });
+    ok(g.poolClientMax("mcp") === 64 * MB, `the per-address share of the connector pool is half of it (${g.poolClientMax("mcp") / MB} MB)`);
+    const a1 = at("7.0.0.1");
+    const a2 = at("7.0.0.1");
+    ok(a1.nexted && !a2.nexted && a2.res.statusCode === 503 && g.poolClientBytes("mcp", "7.0.0.1") === 52 * MB, "one address holds one connector-sized reservation, not two (the second answers busy, uncharged)");
+    const b1 = at("7.0.0.2");
+    ok(b1.nexted && g.unpaidBytes("mcp") === 104 * MB, "another address still gets its own place in the pool");
+    const v1 = at("2001:db8:1:2::1");
+    a1.res.emit("finish"); b1.res.emit("finish");
+    const v6a = at("2001:db8:1:2::1"), v6b = at("2001:db8:1:2:ffff::9");
+    ok(v1.nexted === false && v6a.nexted && !v6b.nexted && g.poolClientBytes("mcp", "2001:db8:1:2::/64") === 52 * MB, "two addresses in one IPv6 /64 are one sender for the pool share");
+    v6a.res.emit("finish");
+    ok(g.poolClientBytes("mcp", "2001:db8:1:2::/64") === 0 && g.unpaidBytes("mcp") === 0, "the pool share is released with the reservation");
+  }
+  {
+    // Reissuing a slow chunked connector request never renews the read
+    // floor's grace: the time and bytes carry across the address's bodies
+    // inside the reissue window, so a newcomer gets the place.
+    let t = 9_000_000;
+    const MB = 1024 * 1024;
+    const reqWith = (ip) => { const q = { method: "POST", path: "/mcp", headers: { "transfer-encoding": "chunked", ip } }; q.read = 0; q.complete = false; q.socket = { destroyed: false, destroy() { this.destroyed = true; } }; return q; };
+    const g = createLargeBodyGate({
+      routes: [["/mcp", 13 * MB, { unpaidPool: "mcp", reserveFactor: 4 }]], isPaid: () => false, bodyQuoted: () => true,
+      clientKey: (req) => req.headers.ip, maxInflightBytes: 256 * MB, unpaidPools: { mcp: 128 * MB },
+      now: () => t, bytesReadOf: (req) => req.read, readGraceMs: 5000, minReadBytesPerSec: 64 * 1024,
+    });
+    // Two addresses each reopen a one-byte chunked body every 4 s (inside the grace).
+    let held = { a: run(g, reqWith("8.0.0.1")), b: run(g, reqWith("8.0.0.2")) };
+    for (let i = 0; i < 4; i++) {
+      t += 4000;
+      for (const k of ["a", "b"]) { held[k].req.read = 1; held[k].res.emit("close"); }
+      held = { a: run(g, reqWith("8.0.0.1")), b: run(g, reqWith("8.0.0.2")) };
+    }
+    ok(held.a.nexted && held.b.nexted && g.unpaidBytes("mcp") === 104 * MB, "the reissuing pair holds the pool between reissues");
+    t += 500;
+    const honest = run(g, reqWith("8.0.0.3"));
+    ok(honest.nexted && held.a.res.statusCode === 408 && held.b.res.statusCode === 408, `a newcomer's message is served: the reissued bodies are judged on the time their addresses held places, not on their own age (${held.a.res.statusCode}/${held.b.res.statusCode}/${honest.res.statusCode})`);
+    // Control: a fresh address's new body keeps its grace.
+    const fresh = run(g, reqWith("8.0.0.4"));
+    t += 1000;
+    const newcomer = run(g, reqWith("8.0.0.5"));
+    ok(fresh.res.statusCode === 200 && !newcomer.nexted && newcomer.res.statusCode === 503, "control: a body inside its own first grace is not cut (the newcomer waits)");
+    // An address in good standing (a body read in full above the floor) starts fresh.
+    honest.req.read = 13 * MB; honest.req.complete = true; honest.res.emit("finish");
+    t += 1000;
+    const again = run(g, reqWith("8.0.0.3"));
+    t += 1000;
+    const other = run(g, reqWith("8.0.0.6"));
+    ok(again.nexted && again.res.statusCode === 200 && !other.nexted, "an address whose last body arrived in full above the floor gets a fresh grace");
+    // After the reissue window the record lapses.
+    held.a.res.emit("finish");
+    t += 31_000;
+    const later = run(g, reqWith("8.0.0.1"));
+    ok(later.nexted, "the carried record lapses after the reissue window");
+  }
   const free = createLargeBodyGate({ routes: [["/big", 10_000_000]], isPaid: () => false, freeMode: true });
   r = run(free, fakeReq({ "content-length": big }));
   ok(r.nexted && !r.req.__bodyUnread, "FREE_MODE reads every body");
