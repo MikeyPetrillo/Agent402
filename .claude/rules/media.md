@@ -113,7 +113,11 @@ Loaded when a media, document or worker-pool tool file is read.
   state for a PNG) and leaves a larger file
   to the worker, which runs the whole check before it decodes. `scripts/test-image.js` ends
   with a seeded fuzz of every format (300 mutated files each, about a second).
-- **HEIC:** off unless `HEIC_DECODE=on` (`src/heic-switch.js`, read only through
+- **HEIC:** off unless `HEIC_DECODE=on` and the decoder package is installed (`libheif-js`
+  is an optional dependency: `npm ci --omit=optional` leaves the HEVC decoder out, and the
+  switch then reads off; the image keeps it, since `--omit=optional` would also drop the
+  platform binaries other packages need and the switch is flipped without a rebuild)
+  (`src/heic-switch.js`, read only through
   `heicDecodeEnabled()`; `withHeic()` adds "heic" to a kit's inline formats). Off, a HEIC photo
   sent to a tool that decodes pixels answers 415 from `decodableImage` / `decodeHeic` before the
   decoder module or a thread is loaded, asking the caller to convert it to JPEG or PNG on their

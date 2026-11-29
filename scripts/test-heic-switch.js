@@ -28,6 +28,15 @@ ok(heicDecodeEnabled({}) === false && heicDecodeEnabled({ HEIC_DECODE: "" }) ===
 ok(heicDecodeEnabled({ HEIC_DECODE: "on" }) && heicDecodeEnabled({ HEIC_DECODE: " ON " }), "on for on (trimmed, any case)");
 ok(!heicDecodeEnabled({ HEIC_DECODE: "true" }) && !heicDecodeEnabled({ HEIC_DECODE: "1" }), "off for any other value");
 ok(!withHeic(["png", "jpeg"]).includes("heic"), "withHeic adds nothing while off");
+{
+  const { heicDecoderInstalled } = await import("../src/heic-switch.js");
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  const lock = JSON.parse(readFileSync(new URL("../package-lock.json", import.meta.url), "utf8"));
+  ok(pkg.optionalDependencies?.["libheif-js"] && !pkg.dependencies?.["libheif-js"] && lock.packages["node_modules/libheif-js"]?.optional === true && lock.packages[""].optionalDependencies?.["libheif-js"], "the HEVC decoder package is an optional dependency (package.json and the lockfile)");
+  ok(heicDecoderInstalled() === true, "this checkout has the decoder installed");
+  ok(heicDecodeEnabled({ HEIC_DECODE: "on" }, { decoderInstalled: () => false }) === false, "HEIC_DECODE=on without the decoder installed reads off: nothing offers HEIC");
+  ok(heicDecodeEnabled({ HEIC_DECODE: "on" }, { decoderInstalled: () => true }) === true, "(control) on with the decoder installed");
+}
 
 const heif = await import("../src/tools/image-heif.js");
 const fixture = (name) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url));
