@@ -125,16 +125,18 @@ you use them, you also agree to the following:</p>
   const callerUrlSection = `
 <h2 id="caller-urls">URLs you ask us to fetch</h2>
 <p>Some tools fetch a web page, file or feed at a URL you name and return its content, or something read
-from it, to you: for example the article, render, screenshot, PDF, image, audio and feed readers and the
-skill packs built on them. When you use them:</p>
+from it, to you: for example the article, render, screenshot, PDF, image, audio and feed readers, browser
+sessions and the skill packs built on them. When you use them:</p>
 <ul>
   <li><b>Your right to the content:</b> you represent that you have the right to access the content at
   every URL you name and to use it as you do. You are responsible for following the terms of the site
   that serves it and the rights of whoever owns it, copyright included.</li>
   <li><b>How we fetch:</b> each URL is fetched for that call, at your request, as a browser would: without signing in,
-  without cookies or credentials, and without getting past any access control. The request names itself
+  without cookies or credentials of ours or yours, and without getting past any access control. A browser session
+  keeps the cookies the site itself sets for the life of that session only, then discards them. The request names itself
   as ours (see <a href="/crawler">/crawler</a>). Before returning a page's content we read the site's
-  robots.txt, and we do not fetch a path it disallows for our fetch token; such a call answers 403.
+  robots.txt, and we do not fetch a path it disallows for our fetch token; such a call answers 403. In a browser
+  session the same check runs before every page the session opens, by a goto, a click or a submitted form.
   The tools that read only a status or metadata do not read robots.txt first: ${ROBOTS_UNGATED_READS}.</li>
   <li><b>What we keep:</b> fetched content is returned to you and not stored, except that a paid answer is
   kept for up to ${Math.round(IDEM_TTL_MS / 60000)} minutes so that the same payment sent again gets the same answer, and the
@@ -164,7 +166,7 @@ skill packs built on them. When you use them:</p>
 <section>
 <div class="tm-eyebrow">$ GET /terms</div>
 <h1 class="tm-h1">Terms of Service</h1>
-<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-11-28.</p>
+<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-11-29.</p>
 <!--lg-top-->
 </section>
 

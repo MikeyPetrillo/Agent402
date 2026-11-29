@@ -26,8 +26,9 @@ Tools:
   then click, type, wait, extract text, links or a table, and take
   screenshots, one paid step at a time, each answering the page's state. A
   session belongs to the wallet that opened it, lasts at most ten minutes,
-  never types into a password, one-time-code or card field, and does not
-  solve CAPTCHAs or get past bot detection.
+  never types into a field marked or recognized as a password, one-time
+  code or payment card, reads robots.txt before every page it opens, and
+  does not solve CAPTCHAs or get past bot detection.
 - Chain tools on a server with a keyed RPC lane read their answers from it
   and from each chain's own public endpoint; the raw relays read only the
   chain's own endpoint and answer 503 with Retry-After when it refuses.
@@ -45,12 +46,14 @@ Packages:
   OpenCode are on /start, the README and the wiki.
 - New: agent402-worker-functions for JavaScript and Python gives a GAME
   agent this server's search, find and call functions and one function per
-  flagship tool, paying through agent402-client under its spend caps or
-  running proof-of-work tools free.
+  flagship tool. The JavaScript package pays through agent402-client under
+  its spend caps; the Python package pays through the caller's own x402
+  fetch, with its ceilings checked against listed prices. Proof-of-work
+  tools run free in both.
 Site:
 - The stop link in a job-done or follow-up email, and the unsubscribe link
-  in a free alert email, open a confirm page; only the button stops the
-  mail.
+  in a free alert email, open a confirm page; the button on it stops the
+  mail, and a mail app's one-click unsubscribe still works.
 Operations:
 - A slow unpaid request body is cut only when another request needs its
   room, so a large connector message on a slow link completes.

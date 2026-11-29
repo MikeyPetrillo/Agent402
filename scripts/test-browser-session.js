@@ -85,6 +85,17 @@ const step = (ownerKey, sessionId, input, opts) => {
   ok(ROBOTS_GATED_SLUGS.includes("browser-session"), "a goto passes the robots gate");
   ok(def.modelBacked !== true && /no model/i.test(def.description), "not model-backed, and says so");
   ok(/CAPTCHA/.test(def.description) && /stays blocked/.test(def.description), "the description says CAPTCHAs and bot detection are not evaded");
+  ok(/fields marked or recognized as a password, a one-time code or a payment card \(by type, autocomplete, name, id, label, aria-label or placeholder\)/.test(def.description) && /robots\.txt/.test(def.description), "the description says which fields it refuses and that every navigation reads robots.txt");
+  // /terms and /privacy say what a session does with cookies, robots and what it holds.
+  const { termsPage } = await import("../src/terms.js");
+  const { privacyPage } = await import("../src/privacy.js");
+  const flat = (h) => h.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  const terms = flat(termsPage("https://agent402.tools")), privacy = flat(privacyPage("https://agent402.tools"));
+  ok(/A browser session keeps the cookies the site itself sets for the life of that session only, then discards them\./.test(terms) && /In a browser session the same check runs before every page the session opens, by a goto, a click or a submitted form\./.test(terms),
+    "/terms scopes \"without cookies\" for sessions and says robots.txt is read before every page a session opens");
+  const L = BROWSER_SESSION_LIMITS;
+  ok(privacy.includes(`after ${L.idleMs / 60000} minutes without a step, or at ${L.lifetimeMs / 60000} minutes at most`) && privacy.includes(`for ${L.tombstoneMs / 60000} minutes`) && /tied to a hash of the paying wallet/.test(privacy) && /Typed text is never logged or echoed/.test(privacy) && /a screenshot included, is kept like any paid answer/.test(privacy),
+    "/privacy names what a session holds and for how long, from the session's own limits");
 }
 
 let chromiumOk = true, launchErr = null;
