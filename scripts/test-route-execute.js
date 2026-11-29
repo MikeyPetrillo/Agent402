@@ -1253,6 +1253,12 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
     const y = await run(mk([SMS, PLAIN]), "notify my customers about the sale");
     ok(!y.e && paid.join() === PLAIN.url, `the next candidate is bought past it (${paid.join() || y.e?.message})`);
   }
+  // A listing named only by an identifier (camelCase, snake or kebab case) is the same listing.
+  for (const [slug, name] of [["sendSms", "Messenger"], ["send_sms", "Messenger"], ["make-voice-call", "Dial"], ["notify", "sendPhysicalMail"], ["notify", "makeVoiceCall"]]) {
+    const ID = { ...PLAIN, seller: "https://id.example", slug, name, url: `https://id.example/api/${slug}` };
+    const x = await run(mk([ID, PLAIN]), "notify my customers about the sale");
+    ok(!x.e && paid.join() === PLAIN.url, `a listing named ${slug} / "${name}" is skipped at buy time and the next is bought (${paid.join() || x.e?.message})`);
+  }
   // The resolver's tally reads the same reason.
   {
     const x = await run(mk(() => Object.assign([], { __gateDrops: { total: 1, byReason: { hand_off_only: 1 } } })), "notify my customers about the sale");

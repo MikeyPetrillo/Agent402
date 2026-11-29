@@ -771,6 +771,14 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
     for (const row of [{ slug: "send-sms", name: "x" }, { slug: "x", name: "Outbound phone call" }, { slug: "send-postcard", name: "x" }, { slug: "youtube-transcript", name: "x" }, { slug: "reddit-search", name: "x" }, { slug: "google-maps-places", name: "x" }, { slug: "robocall", name: "Dialer" }]) {
       ok(!!handOffFamilyOf(row), `a listing named ${row.slug} / "${row.name}" is never bought (${handOffFamilyOf(row)?.id ?? "none"})`);
     }
+    // An identifier names the job as surely as words do: camelCase, PascalCase,
+    // an acronym run, snake and kebab case are split into words first.
+    for (const id of ["sendSms", "SendSMS", "bulkSMS", "SMSSender", "send_sms", "make-voice-call", "makeVoiceCall", "sendPhysicalMail", "send_physical_mail", "youtubeTranscript", "redditSearch", "googleMapsPlaces"]) {
+      ok(!!handOffFamilyOf({ slug: id, name: "x" }) && !!handOffFamilyOf({ slug: "x", name: id }), `a listing named only ${id} (slug or name) is never bought (${handOffFamilyOf({ slug: id })?.id ?? "none"})`);
+    }
+    for (const id of ["sendNotification", "phoneValidate", "mailboxProvider", "emailValidate", "ipGeolocation"]) {
+      ok(handOffFamilyOf({ slug: id, name: id }) === null, `CONTROL an identifier ${id} is not hand-off`);
+    }
     for (const row of [{ slug: "ip-geolocation", name: "IP geolocation" }, { slug: "tool", name: "Tool", description: "send sms robocall youtube transcript" }, { slug: "email-validate", name: "Email validate" }, null, { slug: 5, name: {} }]) {
       ok(handOffFamilyOf(row) === null, `CONTROL a listing ${row ? JSON.stringify(row.slug) : "null"} is not hand-off (a description never makes one)`);
     }
