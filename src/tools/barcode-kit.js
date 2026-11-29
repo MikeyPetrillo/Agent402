@@ -13,7 +13,7 @@ import jpeg from "jpeg-js";
 import { loadZxing, loadJsQR } from "./lazy-deps.js";
 import { declaredDimensions, assertInflateWithinDeclared } from "./image-ops.js";
 import { runImageOffThread } from "./image-pool.js";
-import { readInlineImage, inlineImageSchemaText } from "../inline-image.js";
+import { readInlineImage, inlineImageSchemaText, decodableImage } from "../inline-image.js";
 
 function bad(message) {
   const err = new Error(message);
@@ -29,11 +29,14 @@ const MAX_PIXELS = 4096 * 4096;
 // is checked against the declared width and height, so an oversized or
 // unreadable image is refused before any decoder allocates its canvas.
 // The shared inline reader (src/inline-image.js): the decoded size, the
-// format and the header's size are held to the caps before any decoder.
-const BARCODE_INLINE = { formats: ["png", "jpeg"], maxBytes: Math.floor((MAX_B64 * 3) / 4) };
-function toImageBuffer(imageField) {
-  if (typeof imageField !== "string" || !imageField.trim()) throw bad('Missing "image" (base64 PNG or JPEG, optionally a data: URL)');
-  const { buffer: buf, format } = readInlineImage(imageField, { tool: "barcode-decode", ...BARCODE_INLINE });
+// format and the header's size are held to the caps before any decoder. A
+// HEIC photo is decoded to PNG under the same pixel cap (src/tools/image-heif.js).
+const BARCODE_INLINE = { formats: ["png", "jpeg", "heic"], maxBytes: Math.floor((MAX_B64 * 3) / 4) };
+async function toImageBuffer(imageField) {
+  if (typeof imageField !== "string" || !imageField.trim()) throw bad('Missing "image" (base64 PNG, JPEG or HEIC, optionally a data: URL)');
+  const read = readInlineImage(imageField, { tool: "barcode-decode", ...BARCODE_INLINE });
+  const format = read.format === "heic" ? "png" : read.format;
+  const buf = await decodableImage(read.buffer, { tool: "barcode-decode", maxPixels: MAX_PIXELS });
   // The header's size, before any decoder (400s, as this tool always answered).
   const dims = declaredDimensions(buf);
   if (!dims || !(dims.width > 0) || !(dims.height > 0)) throw bad(`could not decode ${format === "png" ? "PNG" : "JPEG"} image: unreadable header`);
@@ -111,7 +114,7 @@ export const BARCODE_TOOLS = [
   {
     route: "POST /api/barcode-decode", name: "Barcode / QR decode", slug: "barcode-decode", category: "data", price: "$0.001",
     description:
-      "Decode a barcode or QR code from an image. Send a base64 PNG or JPEG (or a data: URL); returns the decoded text and the symbology. Reads QR, DataMatrix, and 1D barcodes (EAN/UPC/Code39/Code128/ITF/Codabar). Deterministic, no network, no model.",
+      "Decode a barcode or QR code from an image. Send a base64 PNG or JPEG (or a data: URL; a HEIC photo is read too); returns the decoded text and the symbology. Reads QR, DataMatrix, and 1D barcodes (EAN/UPC/Code39/Code128/ITF/Codabar). Deterministic, no network, no model.",
     tags: ["barcode", "qr", "qr-code", "decode", "scanner", "ean", "upc", "datamatrix"],
     discovery: {
       bodyType: "json",
@@ -119,14 +122,14 @@ export const BARCODE_TOOLS = [
       input: { image: "iVBORw0KGgoAAAANSUhEUgAAAGwAAABsCAYAAACPZlfNAAAAAklEQVR4AewaftIAAALNSURBVO3BW2rgUAwFwT7C+99yTz4vImDjvNCgqviBNUaxRinWKMUapVijXHwiCX9N5bskoVO5k4S/pnIq1ijFGqVYoxRrlIuHVH5KEp5IwknlrSScVJ5Q+SlJuFOsUYo1SrFGKdYoF1+QhDdU3lC5k4TflIQ3VN4o1ijFGqVYo1wMloRO5YkkTFSsUYo1SrFGKdYoF4Mk4aTyRBL+F8UapVijFGuUYo1y8QUqv0nlThKeUPkOKr+pWKMUa5RijXLxUBL+WhJOKk+odEk4qTyRhL9UrFGKNUqxRinWKPED/5EkdCr/i2KNUqxRijVKsUa5+EQSOpUuCSeVLgmdyikJncqdJLyVhJPKG0noVO4koVO5U6xRijVKsUaJH3gpCXdU/loSOpVTEjqVLgknlTeS8ITKqVijFGuUYo1SrFEuPpGEJ1S+QxI6lS4JJ5UuCd8lCW8k4Y5Kl4Q7xRqlWKMUa5RijRI/0CThCZVTEjqVLgknlTeS8JNUuiS8ofIdijVKsUYp1ijFGiV+oElCp9Il4aTSJeENlS4JJ5UnktCpnJLwhkqXhDdU7hRrlGKNUqxR4geGSMIbKm8k4Y5Kl4Q7Km8Ua5RijVKsUYo1ysUnkvDXVDqVUxLeSsJJpVO5k4QnVO4koVM5FWuUYo1SrFGKNcrFQyo/JQlvqHRJeELlThLuqLyRhE7lTrFGKdYoxRrl4guS8IbKG0k4qXQqTyThpPKEyikJnUqXhDtJ6FROxRqlWKMUa5RijXIxiMopCZ1Kl4RO5ZSETuWOyhMqpyR0KneKNUqxRinWKMUa5WKQJJxUflISOpVTEp5QOal0SehUTsUapVijFGuUiy9Q+U0qpyR0Kk8k4Y5Kl4STyhtJeKNYoxRrlGKNUqxRLh5Kwl9LwndROSWhS0KnckpCp9Il4aTSJeFOsUYp1ijFGqVYo8QPrDGKNUqxRinWKP8AIFwq4iXMWtcAAAAASUVORK5CYII=" },
       inputSchema: {
         properties: {
-          image: { type: "string", description: `base64-encoded PNG or JPEG, optionally a data: URL. ${inlineImageSchemaText({ ...BARCODE_INLINE, restBodyBytes: 100 * 1024 })}` },
+          image: { type: "string", description: `base64-encoded PNG, JPEG or HEIC, optionally a data: URL. ${inlineImageSchemaText({ ...BARCODE_INLINE, restBodyBytes: 100 * 1024 })}` },
         },
         required: ["image"],
       },
       output: { example: { found: true, format: "QR_CODE", text: "AGENT402", decoder: "zxing" } },
     },
     handler: async (i) => {
-      const buf = toImageBuffer(i.image);
+      const buf = await toImageBuffer(i.image);
       return runImageOffThread({ op: "barcode", buffer: buf, maxPixels: MAX_PIXELS });
     },
   },

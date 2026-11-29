@@ -43,8 +43,31 @@ const READ_FROM_LICENSE_FILE = { "exif-parser@0.1.12": "MIT" };
 
 // A shipped package whose license is not permissive (or not stated), accepted
 // by hand: "name@version": "the reason". Keyed by exact version, so a new
-// version is judged again. Empty while every shipped package is permissive.
-export const LICENSE_EXCEPTIONS = {};
+// version is judged again. Each one also has a paragraph in LGPL_NOTICE.
+export const LICENSE_EXCEPTIONS = {
+  "libheif-js@1.23.5": "LGPL-3.0: libheif and libde265 compiled to WebAssembly, unmodified, loaded at run time from their own .wasm file (the HEIC decoder, src/tools/image-heif.js); the notice below names their sources",
+};
+
+// What the LGPL asks of a work that uses a library under it: notice that the
+// library is used and is under the LGPL, the license texts, and where its
+// source is; the library stays a separate file a user can replace.
+const LGPL_NOTICE = [
+  "Libraries under the GNU LGPL",
+  "============================",
+  "  libheif-js@1.23.5 is an Emscripten build of libheif 1.23.5 and libde265 1.0.15,",
+  "  both under the GNU Lesser General Public License version 3 (LGPL-3.0). The",
+  "  server uses it unmodified, through its published interface, to decode HEIC",
+  "  images; it is loaded at run time from its own file",
+  "  (node_modules/libheif-js/libheif-wasm/libheif.wasm), so a user can replace it",
+  "  with their own build of the same interface. The LGPL-3.0 text ships in",
+  "  node_modules/libheif-js/LICENSE, and with the GPL-3.0 text it incorporates in",
+  "  node_modules/libheif-js/libheif-wasm/LICENSE.",
+  "  Source: https://github.com/strukturag/libheif (tag v1.23.5),",
+  "  https://github.com/strukturag/libde265 (tag v1.0.15), the build at",
+  "  https://github.com/catdad-experiments/libheif-emscripten (release v1.23.5) and",
+  "  the package at https://github.com/catdad-experiments/libheif-js (v1.23.5).",
+  "",
+];
 
 // Private package.json files with dependencies that no shipped artifact
 // installs: "directory prefix": "the reason".
@@ -200,6 +223,7 @@ export function buildNotices() {
     section("Facilitator image (Dockerfile.facilitator)", "Installed by npm ci --omit=dev from facilitator/package-lock.json.", lockRows("facilitator/package-lock.json"), notes),
     section("agent402-mcp (npm package and Dockerfile.mcp)", "Installed by npm ci --omit=dev from mcp/package-lock.json; an npm install of the package resolves the same names within its declared ranges.", lockRows("mcp/package-lock.json"), notes),
   ];
+  parts.push(...LGPL_NOTICE);
   const { published, unclassified } = packageClassification();
   if (unclassified.length) throw new Error(`private package.json with dependencies that no section covers: ${unclassified.join(", ")} (add a lockfile section or a NOT_SHIPPED reason)`);
   const t = "Other published npm packages";

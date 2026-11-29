@@ -170,7 +170,7 @@ await throwsWith(() => readInlineImage("!!!!" + png.toString("base64"), OPTS), 4
     await throwsWith(() => toPdf.handler({ images: [dataUrl("image/png", png), dataUrl("image/png", bombPng)] }), 413, /images\[1\].*30000x30000/, "images-to-pdf refuses an inline pixel bomb by its header (413)");
     await throwsWith(() => toPdf.handler({ images: [dataUrl("image/png", jpg)] }), 415, /says image\/png but its bytes are JPEG/, "images-to-pdf refuses a mismatched data: type (415)");
     await throwsWith(() => toPdf.handler({ images: ["A".repeat(12_500_000)] }), 413, /at most/, "images-to-pdf refuses an inline image past its decoded cap (413)");
-    await throwsWith(() => toPdf.handler({ images: [Buffer.from("GIF89a" + "x".repeat(40)).toString("base64")] }), 415, /images-to-pdf reads PNG or JPEG/, "images-to-pdf refuses a format it does not embed (415)");
+    await throwsWith(() => toPdf.handler({ images: [Buffer.from("GIF89a" + "x".repeat(40)).toString("base64")] }), 415, /images-to-pdf reads PNG, JPEG or HEIC/, "images-to-pdf refuses a format it does not embed (415)");
   } finally { r1(); r2(); globalThis.fetch = realFetch; }
   ok(lookups === 0 && fetches === 0, `no name lookup and no fetch for inline images (lookups ${lookups}, fetches ${fetches})`);
 }

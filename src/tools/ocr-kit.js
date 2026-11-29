@@ -19,7 +19,7 @@ import { cdnSyncLeftMs } from "../cdn-sync-window.js";
 import { evmCredentialBudgetMs } from "../evm-validity.js";
 import { freeModeOn } from "../payer.js";
 import { notChargedOn } from "../not-charged.js";
-import { readInlineImage, isDataUrl, inlineImageSchemaText } from "../inline-image.js";
+import { readInlineImage, isDataUrl, inlineImageSchemaText, decodableImage } from "../inline-image.js";
 import { existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -233,11 +233,16 @@ export const __ocrTest = {
 // (src/inline-image.js) holds the decoded size and the declared type to the
 // bytes before any decode, and fetches nothing; the format and the header's
 // size are then read by imageFormatOf and checkImageHeader below, before the
-// engine sees a byte.
+// engine sees a byte. A HEIC photo is decoded to PNG first (src/tools/image-heif.js,
+// its declared size held to the engine's caps before the decode), and the PNG
+// then takes the same path.
 export const OCR_INLINE_MAX_BYTES = 9_000_000; // the 12,000,000 base64 characters this field always took
-const OCR_INLINE_FORMATS = ["png", "jpeg", "gif", "bmp", "tiff", "webp", "pnm"];
+const OCR_INLINE_FORMATS = ["png", "jpeg", "gif", "bmp", "tiff", "webp", "pnm", "heic"];
 function decodeImageInput(input, field = "image") {
-  return readInlineImage(input, { field, tool: "image-ocr", formats: OCR_INLINE_FORMATS, maxBytes: OCR_INLINE_MAX_BYTES, toolReadsHeader: true }).buffer;
+  return heicForEngine(readInlineImage(input, { field, tool: "image-ocr", formats: OCR_INLINE_FORMATS, maxBytes: OCR_INLINE_MAX_BYTES, toolReadsHeader: true }).buffer, field);
+}
+function heicForEngine(buf, field) {
+  return decodableImage(buf, { field, tool: "image-ocr", maxPixels: OCR_MAX_PIXELS, maxSide: OCR_MAX_SIDE });
 }
 
 // Tesseract supports a long list of languages by 3-letter ISO 639-2 code.
@@ -266,7 +271,7 @@ export function imageFormatOf(buf) {
   return null;
 }
 
-export const OCR_FORMATS_TEXT = "PNG, JPEG, GIF, BMP, TIFF, WebP or PNM";
+export const OCR_FORMATS_TEXT = "PNG, JPEG, GIF, BMP, TIFF, WebP, PNM or HEIC";
 
 // The engine decodes the whole image into memory before it reads a line, and a
 // small file can declare a huge canvas (a 150 KB PNG declaring 30000x30000
@@ -838,11 +843,11 @@ async function readImageText(i, req) {
   let buf;
   let from;
   if (i.image) {
-    buf = decodeImageInput(i.image);
+    buf = await decodeImageInput(i.image);
     from = '"image"';
   } else if (isDataUrl(i.url)) {
     // A photo sent as a data: URL where a URL is expected: read inline, never fetched.
-    buf = decodeImageInput(i.url, "url");
+    buf = await decodeImageInput(i.url, "url");
     from = '"url"';
   } else if (i.url) {
     const url = String(i.url).trim();
@@ -850,7 +855,7 @@ async function readImageText(i, req) {
     await assertRobotsAllow(url);
     const { buffer } = await safeFetch(url, { binary: true, maxBytes: MAX_FETCH });
     if (!buffer || buffer.length < 8) throw bad("fetched image too small or empty", 502);
-    buf = buffer;
+    buf = await heicForEngine(buffer, "url");
     from = "The file at that URL";
   } else {
     throw bad('Provide either "image" (base64) or "url"');

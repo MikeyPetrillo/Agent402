@@ -14,13 +14,19 @@
 //      (415), and so is a `data:` type that names another format (415);
 //   5. the width and height are read from the container header and held to
 //      the tool's pixel and side caps (413), so a small file that declares a
-//      huge canvas never reaches a decoder.
+//      huge canvas never reaches a decoder. A HEIC file's size is read from
+//      its HEIF boxes (src/tools/image-heif.js), which also refuse a coding
+//      this path does not decode.
+//
+// A HEIC image is then decoded to PNG by `decodableImage` (in a thread of its
+// own, under the tool's caps), so the tool reads it as it reads any PNG.
 //
 // No URL is read on this path, so nothing is fetched for an inline image; the
 // bytes live in the request only and are never logged or stored here. Every
 // pattern below is linear in its input (the free tier's ReDoS guard sends
 // these fields long hostile strings).
 import { declaredDimensions } from "./tools/image-ops.js";
+import { heifLayout, assertHeifDecodable, decodeHeic } from "./tools/image-heif.js";
 
 export const INLINE_IMAGE_MIME = Object.freeze({
   png: "image/png", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
@@ -117,7 +123,10 @@ function pnmDimensions(buf) {
 export function inlineImageDimensions(buf, format) {
   if (format === "webp") return webpDimensions(buf);
   if (format === "pnm") return pnmDimensions(buf);
-  if (format === "heic") return null;
+  if (format === "heic") {
+    const layout = heifLayout(buf);
+    return layout.width > 0 && layout.height > 0 ? { width: layout.width, height: layout.height } : null;
+  }
   return declaredDimensions(buf);
 }
 
@@ -193,7 +202,12 @@ export function readInlineImage(value, { field = "image", tool = "this tool", fo
     const more = format === "heic" ? " Convert the photo to JPEG first (most phones and AI apps can share a photo as JPEG)." : "";
     throw refuse(`"${field}" is ${NAMES[format]}; ${tool} reads ${accepted}.${more}`, 415, "unsupported-image-format");
   }
-  // 5. The size the header declares, before any decoder.
+  // 5. The size the header declares, before any decoder. A HEIC file's boxes
+  // also name its coding, and a coding no decoder here reads is refused now.
+  if (format === "heic") {
+    const { width, height } = assertHeifDecodable(heifLayout(buffer), { field, tool, maxPixels, maxSide });
+    return { buffer, format, width, height, bytes: buffer.length };
+  }
   let dims = null;
   try { dims = inlineImageDimensions(buffer, format); } catch { dims = null; }
   if (!dims || !(dims.width > 0) || !(dims.height > 0)) {
@@ -203,6 +217,16 @@ export function readInlineImage(value, { field = "image", tool = "this tool", fo
     throw refuse(`"${field}" declares ${dims.width}x${dims.height} pixels; ${tool} takes at most ${Number.isFinite(maxPixels) ? `${(maxPixels / 1e6).toLocaleString("en-US", { maximumFractionDigits: 1 })} megapixels` : "its pixel cap"}${Number.isFinite(maxSide) ? ` and ${maxSide.toLocaleString("en-US")} pixels a side` : ""}`, 413, "image-too-many-pixels");
   }
   return { buffer, format, width: dims.width, height: dims.height, bytes: buffer.length };
+}
+
+/**
+ * The bytes a tool's decoder reads: a HEIC image decoded to PNG (its layout
+ * held to the caps first, src/tools/image-heif.js), any other image as it came.
+ * @returns {Promise<Buffer>}
+ */
+export async function decodableImage(buffer, { field = "image", tool = "this tool", maxPixels = Infinity, maxSide = Infinity, output = "png" } = {}) {
+  if (sniffImageFormat(buffer) !== "heic") return buffer;
+  return (await decodeHeic(buffer, { field, tool, maxPixels, maxSide, output })).buffer;
 }
 
 function NAMES_OF(formats) {
