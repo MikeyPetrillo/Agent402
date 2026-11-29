@@ -57,7 +57,10 @@ ok(workflowText.length > 0, "workflow files are readable");
 // in deploy.yml and in the section's own "# @step N:" header.
 ok(sectionScriptCount(["# c", "t node a.js", "X=1 t node b.js", "t env A=1 node c.js", "docker exec x redis-cli PING", "", "  t bash d.sh"]) === 4, "a section's script count is its `t` lines, a VAR=value prefix included, and nothing else");
 const counts = stepScriptCounts();
-ok(counts.length >= 20, `deploy.yml runner steps that state a script count are read (${counts.length})`);
+// The reader must reach every step whose name states a count, read here from
+// the raw file by its own pattern (none skipped, none read blind).
+const statedNames = (readFileSync(join(WORKFLOWS, "deploy.yml"), "utf8").match(/^\s*- name: .*\(\d+ scripts?\b/gm) || []).length;
+ok(statedNames > 0 && counts.length === statedNames, `deploy.yml runner steps that state a script count are read (${counts.length} of ${statedNames})`);
 const wrongCount = counts.filter((c) => c.stated !== c.actual).map((c) => `${c.job} step ${c.step} "${c.name}" runs ${c.actual}`);
 ok(wrongCount.length === 0, wrongCount.length ? `every step name's script count is the scripts its section runs: ${wrongCount.join("; ")}` : "every deploy.yml step name's script count is the scripts its section runs");
 const wrongHeader = [];
