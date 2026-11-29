@@ -34,13 +34,13 @@ function normalize(s) {
 // turns other characters into spaces, which splits words and never joins
 // them, so text holding none of these stems cannot pass PREFILTER either, and
 // most routes skip the Unicode pass altogether.
-const RAW_STEMS = /people|person|individual|someone|somebody|background|skip|reverse|white|criminal|arrest|conviction|mugshot|inmate|offender|tenant|renter|applicant|employ|relative|associate|live|reside|enrich|caller|cnam|finder|linkedin|prospect|lead/;
+const RAW_STEMS = /people|person|individual|someone|somebody|background|skip|reverse|white|criminal|arrest|conviction|mugshot|inmate|offender|tenant|renter|applicant|employ|relative|associate|live|reside|enrich|caller|cnam|finder|linkedin|prospect|lead|email|contact|phone|candidate/;
 function rawGate(s) {
   return RAW_STEMS.test(String(s || "").slice(0, NORM_MAX).toLowerCase().replace(/[\u2019']/g, ""));
 }
 
 // A cheap gate: no pattern below can match text that carries none of these.
-const PREFILTER = /\b(?:people|person|persons|individual|individuals|someone|somebody|someones|background|skip|reverse|white ?pages|criminal|arrest|conviction|convictions|mugshots?|inmate|inmates|offender|offenders|tenant|tenants|renter|applicant|applicants|employment|employee|employees|relatives|associates|lives|lived|resides|enrich|enrichment|caller|cnam|finder|linkedin|prospect|prospects|leads?)\b/;
+const PREFILTER = /\b(?:people|person|persons|individual|individuals|someone|somebody|someones|background|skip|reverse|white ?pages|criminal|arrest|conviction|convictions|mugshots?|inmate|inmates|offender|offenders|tenant|tenants|renter|applicant|applicants|employment|employee|employees|relatives|associates|lives|lived|resides|enrich|enriches|enriching|enriched|enrichment|caller|cnam|finder|linkedin|prospect|prospects|leads?|email|emails|contact|contacts|phone|candidates?)\b/;
 
 // Words that turn "people search" into prose about a crowd ("where people
 // search for it most"): a product name is not followed by these.
@@ -79,7 +79,36 @@ export const PERSONAL_DATA_PATTERNS = Object.freeze([
   // domain or a website), and finders of one person's email or phone.
   { id: "profile_enrichment", re: /\blinkedin profile (?:enrich|enrichment|lookup|look up|scrape|scraper|scraping|finder|search)\b|\bprofile enrichment\b/ },
   { id: "email_finder", re: /\b(?:email|phone number) finder\b|\bfind (?:a |an |any )?(?:persons|someones|individuals|professionals) (?:work |personal )?(?:email|phone)\b/ },
+  // Email, contact and phone lookups as products: "email lookup", "work
+  // email search", "contact finder", "phone number lookup".
+  { id: "email_lookup", re: /\b(?:(?:work|business|professional|corporate|personal) )?emails? (?:address(?:es)? )?(?:lookup|lookups|look up|finders?|discovery|locator)\b|\b(?:work|business|professional|corporate|personal) emails? (?:address(?:es)? )?(?:search|searches)\b/ },
+  { id: "contact_finder", re: /\bcontacts? (?:finder|finders|lookup|look up|locator|discovery|enrich|enrichment)\b/ },
+  { id: "phone_lookup", re: /\bphone (?:number |numbers )?(?:lookup|lookups|look up|finder|owner|owners)\b/ },
+  { id: "person_enrichment", re: /\b(?:people|peoples|person|persons|contact|contacts|lead|leads|prospect|prospects|individual|individuals|candidate|candidates) (?:data )?(?:enrich|enriches|enriching|enriched|enrichment)\b|\b(?:enrich|enriches|enriching|enriched) (?:a |an |the |any |your |my )?(?:people|person|persons|contact|contacts|lead|leads|prospect|prospects|individual|individuals|candidate|candidates|linkedin)\b/ },
 ]);
+
+// A listing's slug or name alone, each read the way src/capability-gaps.js
+// reads it (gapNamedBy: identifiers split at case boundaries, every other
+// character a space). A seller NAMED for finding a person's email or for
+// enriching a person (the email-finder and person-enrichment families) is
+// personal data whatever else its name says, so these mirror what those
+// families accept, as a superset (scripts/test-capability-gaps.js holds the two
+// together).
+const NAMED_EMAIL_FINDER = / (?:find|finds|finding|finder|finders|lookup|look up|discover|discovery|search|searches|locate|locator) (?:(?:work|business|professional|corporate|personal) )?emails? | emails? (?:address(?:es)? )?(?:finder|finders|lookup|lookups|look up|discovery|search|searches|locator) /;
+const NAMED_ENRICH = / (?:enrich|enriches|enriching|enrichment|enriched) /;
+const NAMED_PERSON = / (?:person|persons|people|peoples|contact|contacts|lead|leads|prospect|prospects|individual|individuals|candidate|candidates|linkedin) /;
+const NAME_MAX = 200;
+const splitCase = (s) => s.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2");
+const nameWords = (s) => ` ${s.slice(0, NAME_MAX).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()} `;
+function namedPersonalData(field) {
+  if (typeof field !== "string" || !field) return null;
+  const s = field.slice(0, NAME_MAX);
+  for (const n of new Set([nameWords(s), nameWords(splitCase(s))])) {
+    if (NAMED_EMAIL_FINDER.test(n)) return "email_lookup";
+    if (NAMED_ENRICH.test(n) && NAMED_PERSON.test(n)) return "person_enrichment";
+  }
+  return null;
+}
 
 // The first sentence of a description: the product, not every task it
 // mentions ("use before people enrichment", "not for tenant screening").
@@ -100,11 +129,17 @@ export function routeTextOf(row) {
   let path = asText(row.route) || asText(row.path);
   if (!path && typeof row.url === "string") { try { path = new URL(row.url).pathname; } catch { path = ""; } }
   const tags = Array.isArray(row.tags) ? row.tags.map(asText).join(" ") : "";
-  return [path, asText(row.slug), asText(row.name), tags, leadOf(asText(row.description))].join(" | ");
+  // An identifier (workEmailLookup, PeopleSearch) reads as its words too.
+  const ids = [path, asText(row.slug), asText(row.name)].map((x) => x.slice(0, NAME_MAX)).map((x) => { const y = splitCase(x); return y === x ? "" : y; }).filter(Boolean).join(" | ");
+  return [path, asText(row.slug), asText(row.name), ids, tags, leadOf(asText(row.description))].join(" | ");
 }
 
 /** The id of the first personal-data pattern the route's own text matches, or null. */
 export function personalDataMatch(row) {
+  if (row && typeof row === "object") {
+    const named = namedPersonalData(row.slug) || namedPersonalData(row.name);
+    if (named) return named;
+  }
   const raw = typeof row === "string" ? row : routeTextOf(row);
   if (!rawGate(raw)) return null;
   const t = normalize(raw);

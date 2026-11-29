@@ -1253,6 +1253,27 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
     const y = await run(mk([SMS, PLAIN]), "notify my customers about the sale");
     ok(!y.e && paid.join() === PLAIN.url, `the next candidate is bought past it (${paid.join() || y.e?.message})`);
   }
+  // A person's work email or profile is personal data: refused before any
+  // seller is resolved, with no /api/route pointer (that list never ranks
+  // them), and a listing named for one ("Email Lookup", "Professional Email
+  // Search", workEmailDiscovery, "Contact enrichment") is skipped at buy time
+  // under any other wording.
+  {
+    const EMAIL = { ...PLAIN, seller: "https://mail-lookup.example", slug: "email-lookup", name: "Email Lookup", url: "https://mail-lookup.example/api/email-lookup" };
+    for (const task of ["find work email of a person", "work email lookup", "enrich a person by email", "lead enrichment"]) {
+      const before = day();
+      const x = await run(mk([EMAIL]), task);
+      ok(x.e?.statusCode === 404 && /does not buy personal data about an individual/.test(x.e.message) && /does not buy them/.test(x.e.message) && !/api\/route/.test(x.e.message) && /Nothing was bought\. Nothing was charged\./.test(x.e.message) && paid.length === 0 && resolved === 0 && day() === before,
+        `"${task}": a personal-data job is refused before any seller is resolved (${x.e ? `${x.e.statusCode} ${String(x.e.message).slice(0, 160)}` : `bought ${paid.join()}`})`);
+    }
+    for (const [slug, name] of [["email-lookup", "Email Lookup"], ["search", "Professional Email Search"], ["workEmailDiscovery", "x"], ["contacts", "Contact enrichment"], ["leadEnrichment", "x"]]) {
+      const ROW = { ...PLAIN, seller: "https://pd.example", slug, name, url: `https://pd.example/api/${slug}` };
+      const x = await run(mk([ROW]), "notify my customers about the sale");
+      ok(x.e?.statusCode === 409 && /does not buy from it: the router does not buy personal data/.test(x.e.message) && paid.length === 0, `a listing named ${slug} / "${name}" is not bought for another task's wording (${x.e?.statusCode} ${String(x.e?.message).slice(0, 120)})`);
+      const y = await run(mk([ROW, PLAIN]), "notify my customers about the sale");
+      ok(!y.e && paid.join() === PLAIN.url, `past ${slug} / "${name}" the next candidate is bought (${paid.join() || y.e?.message})`);
+    }
+  }
   // A listing named only by an identifier (camelCase, snake or kebab case) is the same listing.
   for (const [slug, name] of [["sendSms", "Messenger"], ["send_sms", "Messenger"], ["make-voice-call", "Dial"], ["notify", "sendPhysicalMail"], ["notify", "makeVoiceCall"]]) {
     const ID = { ...PLAIN, seller: "https://id.example", slug, name, url: `https://id.example/api/${slug}` };

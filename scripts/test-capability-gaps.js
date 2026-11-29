@@ -753,19 +753,22 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
   }
   // HAND-OFF ONLY: messages, calls and mail to people, and data whose source
   // bars resale, are listed (the named seller is the /api/route pick above)
-  // and never bought by route-and-execute. Personal-data families have their
-  // own rule (src/route-category.js), every other family is bought as named.
+  // and never bought by route-and-execute. A person's work email or profile is
+  // personal data: hand-off only too, whatever the seller's wording, and the
+  // category rule (src/route-category.js) reads the same names. Every other
+  // family is bought as named.
   {
-    const HAND_OFF = { sms: "messaging", "voice-call": "messaging", "physical-mail": "messaging", "youtube-transcript": "source", reddit: "source", "google-maps": "source" };
+    const HAND_OFF = { sms: "messaging", "voice-call": "messaging", "physical-mail": "messaging", "youtube-transcript": "source", reddit: "source", "google-maps": "source", "email-finder": "personal", "person-enrichment": "personal" };
+    const WHY = { messaging: /agreed to be contacted/, source: /does not allow automated access or resale/, personal: /does not buy personal data about an individual/ };
     for (const g of CAPABILITY_GAPS) {
       const want = HAND_OFF[g.id];
-      ok(want ? typeof g.handOff === "string" && (want === "messaging" ? /agreed to be contacted/ : /does not allow automated access or resale/).test(g.handOff) : g.handOff === undefined,
+      ok(want ? typeof g.handOff === "string" && WHY[want].test(g.handOff) && (g.routeListed === false) === (want === "personal") : g.handOff === undefined,
         `${g.id}: ${want ? `hand-off only (${want})` : "not a hand-off family"}`);
     }
-    for (const q of ["robocall a list", "bulk sms", "send bulk sms to these numbers", "robocall a list of numbers", "mass text messages", "make an outbound phone call", "mail a postcard", "youtube video transcript", "reddit posts search", "google maps reviews for a restaurant"]) {
+    for (const q of ["robocall a list", "bulk sms", "send bulk sms to these numbers", "robocall a list of numbers", "mass text messages", "make an outbound phone call", "mail a postcard", "youtube video transcript", "reddit posts search", "google maps reviews for a restaurant", "find work email of a person", "work email lookup", "enrich a person by email", "lead enrichment"]) {
       ok(!!handOffGap(q), `"${q}" is a hand-off-only job (${capabilityGap(q)?.id ?? "none"})`);
     }
-    for (const q of ["ip geolocation", "find work email of a person", "sentiment of a text message", "transcribe a voice call recording", "web search"]) {
+    for (const q of ["ip geolocation", "validate email", "company enrichment by domain", "sentiment of a text message", "transcribe a voice call recording", "web search"]) {
       ok(handOffGap(q) === null, `CONTROL "${q}" is not a hand-off-only job`);
     }
     for (const row of [{ slug: "send-sms", name: "x" }, { slug: "x", name: "Outbound phone call" }, { slug: "send-postcard", name: "x" }, { slug: "youtube-transcript", name: "x" }, { slug: "reddit-search", name: "x" }, { slug: "google-maps-places", name: "x" }, { slug: "robocall", name: "Dialer" }]) {
@@ -781,6 +784,31 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
     }
     for (const row of [{ slug: "ip-geolocation", name: "IP geolocation" }, { slug: "tool", name: "Tool", description: "send sms robocall youtube transcript" }, { slug: "email-validate", name: "Email validate" }, null, { slug: 5, name: {} }]) {
       ok(handOffFamilyOf(row) === null, `CONTROL a listing ${row ? JSON.stringify(row.slug) : "null"} is not hand-off (a description never makes one)`);
+    }
+  }
+  // CROSS-CHECK: every listing name the email-finder and person-enrichment
+  // families accept (gapNamedBy, slug or name alone) is BOTH hand-off only
+  // and personal data to the category rule, so neither layer rests on the
+  // other; and the names they refuse stay ordinary listings to both.
+  {
+    const { routeExcludedCategory } = await import("../src/route-category.js");
+    const NAMES = {
+      "email-finder": ["email-finder", "Email finder", "email-lookup", "Email Lookup", "Professional Email Search", "work-email-search", "workEmailDiscovery", "WorkEmailLookup", "email_search", "find-email", "Find work email", "findEmail", "Email address finder", "email-discovery", "EmailSearch", "search-emails", "lookup-email", "email address lookup", "Bulk email finder API"],
+      "person-enrichment": ["person-enrich", "Person enrichment", "people-enrichment", "contact-enrichment", "Contact enrichment", "enrich-contacts", "leadEnrichment", "LeadEnrich", "enrich_lead", "enrich-person", "Prospect enrichment", "candidate-enrichment", "linkedin-enrich", "enrich_linkedin_profile", "enriched-contacts", "people's enrichment", "Individual enrichment API", "Company enrichment and lead scoring"],
+    };
+    for (const [id, names] of Object.entries(NAMES)) {
+      const gap = byId(id);
+      for (const nm of names) {
+        for (const row of [{ slug: nm, name: "x" }, { slug: "x", name: nm }]) {
+          if (!gapNamedBy(gap, row.slug, row.name)) { ok(false, `${id} accepts the listing name ${JSON.stringify(nm)}`); continue; }
+          ok(handOffFamilyOf(row)?.id === id && routeExcludedCategory({ route: "/api/x", ...row, description: "Returns it." }) === "personal_data",
+            `${id}: a listing named ${JSON.stringify(row)} is never bought (hand-off ${handOffFamilyOf(row)?.id ?? "none"}, category ${routeExcludedCategory({ route: "/api/x", ...row })})`);
+        }
+      }
+    }
+    for (const nm of ["email-validate", "Email deliverability", "emailValidate", "mailbox-provider", "Email domain check", "company-enrich", "Wallet enrich", "phone-validate", "send-email", "Enrich JSON"]) {
+      const row = { slug: nm, name: nm };
+      ok(handOffFamilyOf(row) === null && routeExcludedCategory({ route: "/api/x", ...row, description: "Returns it." }) === null, `CONTROL a listing named ${nm} is neither hand-off nor personal data`);
     }
   }
   // An email finder of ours, when its key lists it, is named for the job and clears the gap.

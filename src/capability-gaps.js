@@ -346,11 +346,16 @@ const asksPersonEnrichment = (n) => ENRICH_RE.test(n) && PERSON_RE.test(n);
 // /api/find and /api/route still name the outside sellers named for the job,
 // so a buyer can pay one directly, and route-and-execute never buys one with
 // this host's wallet, whatever the task's wording (the task's family, or a
-// candidate's slug or name named for one). Two reasons, each said in the
+// candidate's slug or name named for one). Three reasons, each said in the
 // refusal: delivery to a phone or a mailbox the router cannot check consent
-// for, and data whose source does not allow automated access or resale.
+// for, data whose source does not allow automated access or resale, and
+// personal data about an individual.
 const HAND_OFF_MESSAGING = "the router does not send messages, calls or mail for a buyer, since it cannot check that the people reached agreed to be contacted";
 const HAND_OFF_SOURCE = "the router does not buy that data for a buyer, since its source does not allow automated access or resale";
+// A person's work email or profile is personal data about that person. The
+// category rule (src/route-category.js) also reads such a listing's words, but
+// a family named for the job is never left to how a seller words its product.
+const HAND_OFF_PERSONAL = "the router does not buy personal data about an individual for a buyer, such as a person's email address or profile";
 
 export const CAPABILITY_GAPS = Object.freeze([
   Object.freeze({
@@ -441,6 +446,9 @@ export const CAPABILITY_GAPS = Object.freeze([
   }),
   Object.freeze({
     id: "email-finder",
+    handOff: HAND_OFF_PERSONAL,
+    // Its sellers are personal data, which /api/route never ranks.
+    routeListed: false,
     label: "finding a person's work email",
     terms: Object.freeze(["email", "finder"]),
     asks: asksEmailFinder,
@@ -448,6 +456,9 @@ export const CAPABILITY_GAPS = Object.freeze([
   }),
   Object.freeze({
     id: "person-enrichment",
+    handOff: HAND_OFF_PERSONAL,
+    // Its sellers are personal data, which /api/route never ranks.
+    routeListed: false,
     label: "enriching a person's profile",
     terms: Object.freeze(["enrich", "enrichment", "person", "contact"]),
     asks: asksPersonEnrichment,

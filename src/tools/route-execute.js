@@ -749,7 +749,9 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           const handOff = handOffGap(input.task);
           if (handOff) {
             traceStep(req, "hand_off_only", { gap: handOff.id });
-            throw bad(`The router lists outside sellers for ${capabilityGapLabel(handOff.id)} and does not buy them: ${handOff.handOff}. A buyer can pay one directly. Nothing was bought.${notChargedOn(req)} Try /api/route?q=<task>&include=external to see them.`, 404);
+            // A personal-data family's sellers are also left out of /api/route
+            // (src/route-category.js), so no pointer there is given for one.
+            throw bad(`The router lists outside sellers for ${capabilityGapLabel(handOff.id)} and does not buy them: ${handOff.handOff}. A buyer can pay one directly. Nothing was bought.${notChargedOn(req)}${handOff.routeListed === false ? "" : " Try /api/route?q=<task>&include=external to see them."}`, 404);
           }
           for (const c of chains) {
             // A seller list still loading (a cold catalog) is waited on for
@@ -1253,7 +1255,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
         if (results.length && found.capabilityGap && found.capabilityGapCovered === false) {
           const hasExternal = externalEnabled() && !!resolveExternal;
           const handOffFamily = handOffGap(input.task);
-          throw bad(`No tool in this catalog does that task: none of them offers ${capabilityGapLabel(found.capabilityGap)}. Nothing was run.${notChargedOn(req)} ${handOffFamily ? `The router does not buy it from an outside seller either: ${handOffFamily.handOff}. /api/route?q=<task>&include=external lists the sellers a buyer can pay directly.` : hasExternal ? `With include:"external" an outside x402 seller is bought for it only when one is named for ${capabilityGapLabel(found.capabilityGap)}: /api/route?q=<task>&include=external lists them.` : "Try /api/find?q=<task>."}`, 404);
+          throw bad(`No tool in this catalog does that task: none of them offers ${capabilityGapLabel(found.capabilityGap)}. Nothing was run.${notChargedOn(req)} ${handOffFamily ? `The router does not buy it from an outside seller either: ${handOffFamily.handOff}.${handOffFamily.routeListed === false ? "" : " /api/route?q=<task>&include=external lists the sellers a buyer can pay directly."}` : hasExternal ? `With include:"external" an outside x402 seller is bought for it only when one is named for ${capabilityGapLabel(found.capabilityGap)}: /api/route?q=<task>&include=external lists them.` : "Try /api/find?q=<task>."}`, 404);
         }
         // find's eligible candidates, in find's order (top 5 go to the judge).
         const eligible = [];
