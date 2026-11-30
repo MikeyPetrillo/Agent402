@@ -26,7 +26,7 @@ const PINS = {
   // conformance document reads them too), so that file is hashed with it.
   // Both print the credits figures (src/credits-figures.js), so it is hashed with them.
   "src/terms.js": { date: "2026-11-29", sha: "9a7eb6ffbf5f63db", with: ["src/refund-terms.js", "src/credits-figures.js", "src/aws-unanswered-copy.js"] },
-  "src/privacy.js": { date: "2026-11-29", sha: "aa0c65080d387c16", with: ["src/credits-figures.js"] },
+  "src/privacy.js": { date: "2026-11-29", sha: "5a35248fc11e8345", with: ["src/credits-figures.js"] },
 };
 let pass = 0, fail = 0;
 const TODAY = new Date().toISOString().slice(0, 10);
@@ -54,10 +54,17 @@ for (const [file, pin] of Object.entries(PINS)) {
 // is append-only (a new [date, hash] row with a later date), and where the
 // main branch is at hand the test also reads main's history and fails when a
 // row main already has was rewritten (a changed hash under an old date).
+// A row tagged "aside" hashes the main content with the shared footer set
+// aside (the footer's links follow switches, never the page's text); an
+// untagged row hashes it with the footer, as every row did before. A row
+// tagged "aside" at the SAME date as the untagged row before it is a re-pin of
+// that text under the new hashing, not a change: it holds only while the
+// off render still matches the off history's untagged row at that date and
+// the re-pinned hash is the off render's own (the text that date pinned).
 const RENDERED = {
-  terms: { off: [["2026-11-23", "dedbcbe56eb589b9"], ["2026-11-24", "8fed2f147ef1ee84"], ["2026-11-25", "696c00279ca432d1"], ["2026-11-28", "30a6542d7c940d08"], ["2026-11-29", "268dbf8f2d3d7d3e"]], on: [["2026-11-23", "6907ed67b19327fe"], ["2026-11-24", "df3b68735a710e89"], ["2026-11-25", "61a8acc63764b77a"], ["2026-11-26", "58e3293b8fb4a807"], ["2026-11-28", "d4c4d34242fcf578"], ["2026-11-29", "6661b6f080742f15"], ["2026-11-30", "32217c4f939d0552"]] },
-  privacy: { off: [["2026-11-23", "8eb5da157cfca4c9"], ["2026-11-24", "0b275a7bdc3bc4ee"], ["2026-11-25", "cad695c8dc1c700d"], ["2026-11-26", "2910e5ab1b4758b6"], ["2026-11-27", "78ea72c6271c2e9b"], ["2026-11-28", "8663c916125e9b3c"], ["2026-11-29", "8f70a3e18ba26aa1"]], on: [["2026-11-23", "3554b6aa8e5e5916"], ["2026-11-24", "e990e3381282fd66"], ["2026-11-25", "b24420d56f278b75"], ["2026-11-26", "d61fcb07d2c4efc0"], ["2026-11-27", "5216daa1f3d4fc2b"], ["2026-11-28", "5409296ed90bbc1e"], ["2026-11-29", "badaa1aa48e7082c"], ["2026-11-30", "83d409124d513a96"]] },
-  dpa: { off: [["2026-11-25", "f2425114421ddfba"]], on: [["2026-11-25", "f2425114421ddfba"]] },
+  terms: { off: [["2026-11-23", "dedbcbe56eb589b9"], ["2026-11-24", "8fed2f147ef1ee84"], ["2026-11-25", "696c00279ca432d1"], ["2026-11-28", "30a6542d7c940d08"], ["2026-11-29", "268dbf8f2d3d7d3e"]], on: [["2026-11-23", "6907ed67b19327fe"], ["2026-11-24", "df3b68735a710e89"], ["2026-11-25", "61a8acc63764b77a"], ["2026-11-26", "58e3293b8fb4a807"], ["2026-11-28", "d4c4d34242fcf578"], ["2026-11-29", "6661b6f080742f15"], ["2026-11-30", "e75862f4d94fd8b4", "aside"]] },
+  privacy: { off: [["2026-11-23", "8eb5da157cfca4c9"], ["2026-11-24", "0b275a7bdc3bc4ee"], ["2026-11-25", "cad695c8dc1c700d"], ["2026-11-26", "2910e5ab1b4758b6"], ["2026-11-27", "78ea72c6271c2e9b"], ["2026-11-28", "8663c916125e9b3c"], ["2026-11-29", "8f70a3e18ba26aa1"]], on: [["2026-11-23", "3554b6aa8e5e5916"], ["2026-11-24", "e990e3381282fd66"], ["2026-11-25", "b24420d56f278b75"], ["2026-11-26", "d61fcb07d2c4efc0"], ["2026-11-27", "5216daa1f3d4fc2b"], ["2026-11-28", "5409296ed90bbc1e"], ["2026-11-29", "badaa1aa48e7082c"], ["2026-11-30", "467f7680e80d7580", "aside"]] },
+  dpa: { off: [["2026-11-25", "f2425114421ddfba"], ["2026-11-25", "9810ba5094e44864", "aside"]], on: [["2026-11-25", "f2425114421ddfba"], ["2026-11-25", "9810ba5094e44864", "aside"]] },
 };
 {
   const { termsPage } = await import("../src/terms.js");
@@ -72,11 +79,14 @@ const RENDERED = {
   const keep = Object.fromEntries(SWITCHES.map((k) => [k, process.env[k]]));
   // The text a reader sees in the page's main content: scripts, styles, tags
   // and the shared site chrome (header, nav, footer) set aside.
-  const mainText = (html) => {
+  const mainText = (html, { footer = true } = {}) => {
     const m = /<main[\s\S]*?<\/main>/.exec(String(html));
-    return stripTags(stripScripts(m ? m[0] : String(html))).replace(/\s+/g, " ").trim();
+    let main = m ? m[0] : String(html);
+    if (!footer) main = main.replace(/<footer\b[\s\S]*?<\/footer>/g, "");
+    return stripTags(stripScripts(main)).replace(/\s+/g, " ").trim();
   };
-  const renderHash = (html) => createHash("sha256").update(mainText(html).replace(DATE_LINE, "last updated <date>.")).digest("hex").slice(0, 16);
+  const renderHash = (html, aside = false) => createHash("sha256").update(mainText(html, { footer: !aside }).replace(DATE_LINE, "last updated <date>.")).digest("hex").slice(0, 16);
+  const offRenders = {}; // page -> the off render (rendered first)
   for (const variant of ["off", "on"]) {
     for (const k of SWITCHES) { if (variant === "on") process.env[k] = "on"; else delete process.env[k]; }
     if (variant === "on") {
@@ -88,8 +98,17 @@ const RENDERED = {
       const printed = (html.match(DATE_LINE) || [])[1];
       const rows = RENDERED[page][variant];
       const last = rows.at(-1);
-      const h = renderHash(html);
-      ok(rows.every((r, i) => i === 0 || r[0] > rows[i - 1][0]), `${page} (${variant}): the history's dates only move forward`);
+      const aside = last[2] === "aside";
+      const h = renderHash(html, aside);
+      if (variant === "off") offRenders[page] = html;
+      const repin = (r, i) => i > 0 && r[2] === "aside" && !rows[i - 1][2] && r[0] === rows[i - 1][0];
+      ok(rows.every((r, i) => i === 0 || r[0] > rows[i - 1][0] || repin(r, i)), `${page} (${variant}): the history's dates only move forward (a same-date row only re-pins an untagged one with the footer aside)`);
+      for (const [i, r] of rows.entries()) {
+        if (!repin(r, i)) continue;
+        const offRow = RENDERED[page].off.find((x) => x[0] === r[0] && !x[2]);
+        const off = offRenders[page];
+        ok(Boolean(offRow && off) && renderHash(off) === offRow[1] && renderHash(off, true) === r[1], `${page} (${variant}): the ${r[0]} re-pin with the footer aside is the off text that date pinned, unchanged`);
+      }
       ok(last[0] === printed && last[1] === h, `${page} (${variant}): the rendered text is the one pinned to the date it prints (prints ${printed}, hash ${h}; pinned ${last[0]} ${last[1]}). A changed text needs a new date and a new row, never a new hash under an old date`);
     }
   }
