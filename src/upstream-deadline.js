@@ -361,7 +361,12 @@ export async function upstreamFetch(url, init = {}, ctx = {}) {
     if (ctx.tag !== null) {
       console.warn(`${ctx.tag || "[upstream]"} ${label} ${timedOut ? `did not answer within ${cap} ms` : "unreachable"}: ${hostOf(url)} (${step}) -> ${err?.name ?? err?.code ?? err?.message}`);
     }
-    throw timedOut ? upstreamDeadline(label, step, cap, { input: ctx.input }) : upstreamUnreachable(label, step, err);
+    const out = timedOut ? upstreamDeadline(label, step, cap, { input: ctx.input }) : upstreamUnreachable(label, step, err);
+    // The transport error rides along unlisted (never serialized or spread),
+    // so a bounded share can tell a request that never left
+    // (src/upstream-hard-caps.js neverReachedUpstream) from one that did.
+    if (!timedOut && err && typeof err === "object") Object.defineProperty(out, "transportError", { value: err, enumerable: false });
+    throw out;
   }
 }
 

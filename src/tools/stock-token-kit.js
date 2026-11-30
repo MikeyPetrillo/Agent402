@@ -25,7 +25,7 @@ import { notChargedHere } from "../not-charged.js";
 import { underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 import { publicJsonRpc } from "./chain-kit.js";
 import { keyedOnlyRpcLanesFor } from "../evm-rpcs.js";
-import { hardCapNameForHost, takeHardCapShare, releaseHardCapShare, neverReachedUpstream } from "../upstream-hard-caps.js";
+import { hardCapNameForHost, takeHardCapShare, shareReadSends } from "../upstream-hard-caps.js";
 import { shareSpentError } from "./wallet-evm-reads.js";
 import { readHeadBlock, readBestV3PoolPrice } from "../onchain-pool-price.js";
 import { readStockSwapBody, historyFromBody, stats24hFromBody, stockSwapReaderState, startStockSwapReader } from "../stock-swap-reader.js";
@@ -111,8 +111,9 @@ export const STOCK_TOKEN_KEYED_SHARE = "stock-token-price";
 /** The chain's RPC as `rpc(method, params)`: the keyed lane when one is set,
  *  never the public lane then; the public lane only with no key
  *  (src/rpc-terms.js STOCK_TOKEN_RPC_BASIS). Every read whose lane reaches a
- *  capped host takes one unit of the tool's share of that ceiling first, and
- *  gives it back when the read never left this process; a spent share is the
+ *  capped host takes one unit of the tool's share of that ceiling first (and
+ *  one more for each further request it sends: a retry), and gives a unit
+ *  back for each request that never left this process; a spent share is the
  *  uncharged 503 naming the next UTC day (shareSpentError). */
 export function chainRpc(env = process.env, { jsonRpc = publicJsonRpc } = {}) {
   const network = { name: "robinhood", subdomain: "robinhood-mainnet" };
@@ -125,9 +126,11 @@ export function chainRpc(env = process.env, { jsonRpc = publicJsonRpc } = {}) {
   return async (method, params) => {
     const takenAt = Date.now();
     if (capName && !takeHardCapShare(STOCK_TOKEN_KEYED_SHARE, capName, takenAt)) throw shareSpentError(takenAt);
-    try { return await jsonRpc(network, method, params, { urls }); }
+    // A retry or a further request for the same read takes its own unit.
+    const sends = capName ? shareReadSends(STOCK_TOKEN_KEYED_SHARE, capName, takenAt, () => shareSpentError(takenAt)) : null;
+    try { return await jsonRpc(network, method, params, { urls, ...(sends ? { sendHooks: sends } : {}) }); }
     catch (e) {
-      if (capName && (e?.hardCap || neverReachedUpstream(e?.cause ?? e))) releaseHardCapShare(STOCK_TOKEN_KEYED_SHARE, capName, takenAt);
+      if (sends) sends.failed(e);
       throw e;
     }
   };

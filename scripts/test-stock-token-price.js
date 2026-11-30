@@ -284,6 +284,60 @@ for (const t of STOCK_TOKENS) {
     ok(keyless.symbol === "NVDA" && seen3.length > 0, "the public lane (no key) does not draw on the keyed share");
   } finally { delete process.env.STOCK_TOKEN_PRICE_KEYED_DAILY_MAX; }
   _resetHardCaps();
+
+  // Every request the real reader sends to the keyed host takes a unit: a
+  // lane that refuses each first attempt (the reader retries once on a single
+  // lane) costs two requests and two units per read, a request that never
+  // left gives its unit back, and a retry the spent share cannot cover is
+  // never sent. The same holds for the wallet tools' reader.
+  {
+    const realFetch = globalThis.fetch;
+    const prevKey = process.env.ALCHEMY_API_KEY;
+    process.env.ALCHEMY_API_KEY = "test-key-not-real";
+    let sent = 0, mode = "refuse-first";
+    const tried = new Set();
+    globalThis.fetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      const id = JSON.stringify(body);
+      if (mode === "unreachable-first" && !tried.has(id)) { tried.add(id); throw Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }); }
+      if (/alchemy/.test(String(url))) sent++;
+      if (mode === "refuse-first" && !tried.has(id)) { tried.add(id); return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: 429, message: "Too Many Requests" } }), { status: 429, headers: { "content-type": "application/json" } }); }
+      let result;
+      if (body.method === "eth_getBlockByNumber") result = FIX.head;
+      else if (body.method === "eth_call") result = FIX.calls[key(body.params[0].to, body.params[0].data)];
+      else if (body.method === "eth_blockNumber") result = "0x1";
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result }), { headers: { "content-type": "application/json" } });
+    };
+    try {
+      _resetHardCaps();
+      const tool = STOCK_TOKEN_TOOLS.find((t) => t.slug === "stock-token-price");
+      const u0 = share().usedToday;
+      const r = await tool.handler({ symbol: "NVDA" });
+      ok(r.symbol === "NVDA" && sent === 30 && share().usedToday - u0 === sent, `a lane refusing each first attempt: every request sent takes a unit (${sent} sent, ${share().usedToday - u0} units)`);
+      mode = "unreachable-first"; tried.clear(); sent = 0;
+      const u1 = share().usedToday;
+      await chainRpc()("eth_blockNumber", []);
+      ok(sent === 1 && share().usedToday - u1 === 1, `a first request that never left gives its unit back; the retry that answered keeps one (${sent} sent, ${share().usedToday - u1} units)`);
+      mode = "refuse-first"; tried.clear(); sent = 0;
+      process.env.STOCK_TOKEN_PRICE_KEYED_DAILY_MAX = String(share().usedToday + 1);
+      let spent = null;
+      try { await chainRpc()("eth_blockNumber", []); } catch (e) { spent = e; }
+      ok(spent?.statusCode === 503 && spent.shareSpent && sent === 1, `a retry the share cannot cover is refused 503 and never sent (${spent?.statusCode}, ${sent} sent)`);
+      delete process.env.STOCK_TOKEN_PRICE_KEYED_DAILY_MAX;
+      const { countingRpc } = await import("../src/tools/wallet-evm-reads.js");
+      const wshare = () => hardCapShareStatus()["wallet-positions"].usedToday;
+      tried.clear(); sent = 0;
+      const w0 = wshare();
+      const wrpc = countingRpc("ethereum", { share: "wallet-positions" });
+      await wrpc("eth_blockNumber", []);
+      ok(sent >= 1 && wshare() - w0 === sent, `the wallet tools' reader takes a unit for each request it sends to the keyed host (${sent} sent, ${wshare() - w0} units)`);
+    } finally {
+      globalThis.fetch = realFetch;
+      if (prevKey === undefined) delete process.env.ALCHEMY_API_KEY; else process.env.ALCHEMY_API_KEY = prevKey;
+      delete process.env.STOCK_TOKEN_PRICE_KEYED_DAILY_MAX;
+      _resetHardCaps();
+    }
+  }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

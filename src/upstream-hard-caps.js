@@ -180,6 +180,39 @@ export function releaseHardCapShare(name, capName, takenAt = Date.now(), now = D
   return true;
 }
 
+/**
+ * The per-request count of one read's units of share `name`, for a reader
+ * that may send more than one request for it (publicJsonRpc's retry on a
+ * single lane, its next endpoint). The caller takes the read's first unit
+ * itself (takeHardCapShare, before the read); these hooks (publicJsonRpc's
+ * `sendHooks`) let that unit stand for the first request to the capped host,
+ * take one more before each further one (`spentError()` thrown when the share
+ * is spent, so that request is never sent), and give one back for each that
+ * never left this process. `failed(err)` is the read's own fallback when no
+ * request reached the capped host: the unit is given back when the read was
+ * refused before it left (a reader that does not call the hooks keeps the
+ * one-unit-per-read count).
+ */
+export function shareReadSends(name, capName, takenAt = Date.now(), spentError = () => new Error("share spent")) {
+  let held = 1, first = false;
+  const capped = (url) => { try { return hardCapNameForHost(new URL(url).host) === capName; } catch { return false; } };
+  const unsentErr = (e) => e?.hardCap || neverReachedUpstream(e?.cause ?? e);
+  return {
+    before(url) {
+      if (!capped(url)) return;
+      if (!first) { first = true; return; }
+      if (!takeHardCapShare(name, capName, takenAt)) throw spentError();
+      held++;
+    },
+    unsent(url, e) {
+      if (capped(url) && held > 0 && unsentErr(e)) { releaseHardCapShare(name, capName, takenAt); held--; }
+    },
+    failed(e) {
+      if (!first && held > 0 && unsentErr(e)) { releaseHardCapShare(name, capName, takenAt, Date.now(), held); held = 0; }
+    },
+  };
+}
+
 // A unit count: a whole number of at least one (a JSON-RPC batch of N calls
 // is N units of a ceiling counted per call).
 function unitsOf(u) { const n = Math.floor(Number(u)); return Number.isFinite(n) && n >= 1 ? n : 1; }
@@ -255,7 +288,8 @@ const NEVER_SENT_CODES = new Set([
 ]);
 /**
  * True only when `err` shows the call never left this process. Reads the
- * error and up to four causes (fetch wraps the socket error as `cause`).
+ * error and up to four causes (fetch wraps the socket error as `cause`;
+ * upstreamFetch's unreachable answer holds it as `transportError`).
  * `abortedAtCall`: the caller's signal was already aborted when the call was made.
  */
 export function neverReachedUpstream(err, { abortedAtCall = false } = {}) {
@@ -265,7 +299,8 @@ export function neverReachedUpstream(err, { abortedAtCall = false } = {}) {
     if (typeof e.code === "string" && NEVER_SENT_CODES.has(e.code)) return true;
     // A happy-eyeballs failure carries one error per address tried.
     if (Array.isArray(e.errors) && e.errors.length && e.errors.every((x) => typeof x?.code === "string" && NEVER_SENT_CODES.has(x.code))) return true;
-    e = e.cause;
+    // upstreamFetch's unreachable answer keeps the transport error it wraps.
+    e = e.cause ?? e.transportError;
   }
   return false;
 }

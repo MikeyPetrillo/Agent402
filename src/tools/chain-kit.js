@@ -231,7 +231,12 @@ export function pickRelayNetwork(value, slug) {
 /** JSON-RPC read with failover. `urls` replaces the lane list (the relays'
  *  Base-only lane: no other endpoint and no keyed lane is asked unless
  *  `keyed`). The lanes are chainReadLanes': no PublicNode host with the key set. */
-export async function publicJsonRpc(network, method, params, { urls: onlyUrls = null, keyed = !onlyUrls } = {}) {
+// `sendHooks` (optional) sees every request this read sends: `before(url)`
+// runs before it leaves (a throw ends the read with that error, nothing
+// sent), and `unsent(url, err)` after one that failed in transport, so a
+// caller counting a bounded share per request (src/upstream-hard-caps.js
+// shareReadSends) counts the retry and the next endpoint too.
+export async function publicJsonRpc(network, method, params, { urls: onlyUrls = null, keyed = !onlyUrls, sendHooks = null } = {}) {
   const urls = chainReadLanes(network.name, process.env, { urls: onlyUrls, keyed });
   if (!urls.length) throw bad(`no chain RPC lane is configured for ${network.name} on this deployment`, 503);
   const keyedOnly = urls.length === 1 && isKeyedLane(urls[0]);
@@ -250,6 +255,7 @@ export async function publicJsonRpc(network, method, params, { urls: onlyUrls = 
       if (tried++ && budgetSpent()) break walk;
       let res, text;
       const ctx = { label: "Chain RPC", step: method, timeoutMs: EVM_RPC_TIMEOUT_MS, tag: "[chain]" };
+      if (sendHooks && typeof sendHooks.before === "function") sendHooks.before(url);
       try {
         res = await upstreamFetch(url, {
           method: "POST",
@@ -258,7 +264,10 @@ export async function publicJsonRpc(network, method, params, { urls: onlyUrls = 
           dispatcher: ssrfDispatcher,
         }, ctx);
         text = await bodyUnderDeadline(res.text(), ctx);
-      } catch (e) { lastErr = e; continue; } // deadline / transport -> next endpoint
+      } catch (e) {
+        if (sendHooks && typeof sendHooks.unsent === "function") sendHooks.unsent(url, e);
+        lastErr = e; continue; // deadline / transport -> next endpoint
+      }
       let data;
       try { data = JSON.parse(text); } catch { lastErr = new Error(`non-JSON from upstream (HTTP ${res.status})`); continue; }
       if (data.error) {

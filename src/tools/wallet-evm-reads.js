@@ -19,7 +19,7 @@ import { encodeFunctionData, decodeFunctionResult, parseAbi } from "viem";
 import { publicJsonRpc } from "./chain-kit.js";
 import { priceFromSqrtPriceX96 } from "../onchain-pool-price.js";
 import { MULTICALL3, WALLET_CHAINS, PRICE_FEE_TIERS } from "./wallet-evm-list.js";
-import { hardCapNameForHost, takeHardCapShare, releaseHardCapShare, neverReachedUpstream } from "../upstream-hard-caps.js";
+import { hardCapNameForHost, takeHardCapShare, shareReadSends } from "../upstream-hard-caps.js";
 import { notChargedHere } from "../not-charged.js";
 
 const ALCHEMY_SUBDOMAIN = Object.freeze({
@@ -81,8 +81,9 @@ function capOfLanes(urls) {
  *  chain has no lane on this deployment. `jsonRpc` is injectable. `share`
  *  names the tool's bounded share of the keyed ceiling
  *  (src/upstream-hard-caps.js HARD_CAP_SHARES): one unit is taken before
- *  each read whose lanes reach the keyed host, and given back when the read
- *  never left this process; a spent share throws shareSpentError. */
+ *  each read whose lanes reach the keyed host (one more for each further
+ *  request it sends there: a retry), and one given back for each request
+ *  that never left this process; a spent share throws shareSpentError. */
 export function countingRpc(chain, { env = process.env, jsonRpc = publicJsonRpc, share = null } = {}) {
   const urls = walletRpcLanes(chain, env);
   if (!urls.length) return null;
@@ -94,9 +95,11 @@ export function countingRpc(chain, { env = process.env, jsonRpc = publicJsonRpc,
     const takenAt = Date.now();
     if (capName && !takeHardCapShare(share, capName, takenAt)) throw shareSpentError(takenAt);
     counter.calls++;
-    try { return await jsonRpc(network, method, params, { urls }); }
+    // A retry or a further request to the keyed host takes its own unit.
+    const sends = capName ? shareReadSends(share, capName, takenAt, () => shareSpentError(takenAt)) : null;
+    try { return await jsonRpc(network, method, params, { urls, ...(sends ? { sendHooks: sends } : {}) }); }
     catch (e) {
-      if (capName && (e?.hardCap || neverReachedUpstream(e?.cause ?? e))) releaseHardCapShare(share, capName, takenAt);
+      if (sends) sends.failed(e);
       throw e;
     }
   };
