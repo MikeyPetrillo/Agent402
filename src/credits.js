@@ -2447,7 +2447,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   async function spendView(keyString, { limit = 50, grantsOf = null } = {}) {
     if (typeof keyString !== "string" || !KEY_RE.test(keyString)) return null;
     const rec = await readRec(hashKey(keyString));
-    if (!rec || !rec.keyId) return null;
+    // A revoked key reads nothing here: the holder revoked it because it may
+    // have leaked, so its history, holds and connected apps stay closed to it.
+    if (!rec || !rec.keyId || (rec.disabled && rec.disabledReason === "revoked")) return null;
     const t = now();
     const n = Math.max(1, Math.min(HISTORY_MAX, Math.floor(Number(limit)) || 50));
     const history = Array.isArray(rec.history) ? rec.history : [];

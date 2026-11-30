@@ -218,5 +218,16 @@ try {
 } catch (e) { ok(false, `boot: ${String(e?.message || e).slice(-3000)}`); }
 finally { await boot?.stop?.(); }
 
+// A revoked key reads no spend view (it may have leaked); the control: C, not
+// revoked, still reads its own.
+{
+  const beforeRevoke = await cr.spendView(Bk.key);
+  ok(beforeRevoke && beforeRevoke.keyId === Bk.keyId, "control: B reads its spend view before it is revoked");
+  await cr.revokeByKey(Bk.key);
+  ok((await cr.spendView(Bk.key)) === null, "a revoked key reads no spend view");
+  const still = await cr.spendView(C.key);
+  ok(still && still.keyId === C.keyId, "control: an unrevoked key still reads its own view");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
