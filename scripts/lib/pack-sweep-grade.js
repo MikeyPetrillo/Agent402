@@ -47,7 +47,7 @@ export function firstStepOf(why, toolSlugs) {
  * each source URL a run, kept for every step); `root` is the tree whose
  * src/tools/ declares each tool's hosts; `log` takes the evidence lines.
  */
-export function createPackGrader({ read = directReadAnswer, root, log = console.log } = {}) {
+export function createPackGrader({ read = directReadAnswer, readWithin, root, log = console.log } = {}) {
   const reads = new Map();
   const memoRead = (url) => { if (!reads.has(url)) reads.set(url, read(url)); return reads.get(url); };
   const excused = new Set();
@@ -69,7 +69,7 @@ export function createPackGrader({ read = directReadAnswer, root, log = console.
     for (const s of json?.steps || (first ? [first] : [])) {
       if (s.ok) continue;
       if (!excused.has(keyOf(s)) && !decided.has(s.slug)) {
-        const d = await declaredSourceVerdict({ slug: s.slug, read: memoRead, ...opts });
+        const d = await declaredSourceVerdict({ slug: s.slug, error: s.error, read: memoRead, ...(readWithin ? { readWithin } : {}), ...opts });
         if (d) {
           decided.set(s.slug, d.verdict === "upstream");
           log(d.verdict === "upstream" ? `report - ${s.slug}: source refused excused: ${d.evidence}` : `         ${s.slug}: source refusal not excused: ${d.reason}`);

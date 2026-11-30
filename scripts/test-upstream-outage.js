@@ -16,7 +16,9 @@ import {
   directReadFails, directReadStatus, upstreamOutageVerdict, accessRefusalStatus,
   bundleLegAnswer, bundleOutageVerdict, declaresUpstreamHosts, legRefusalStatus,
   hollowAnswerVerdict, HOLLOW_READS, declaredSourceVerdict, RUNNER_SOURCE_READS, packOutageVerdict, packUpstreamHosts,
+  directReadWithin, timeoutDeadlineMs,
 } from "./lib/upstream-outage.js";
+import { certLogTimeoutMessage, CERT_LOG_WINDOW_MS } from "../src/tools/network-kit2.js";
 import { createPackGrader } from "./lib/pack-sweep-grade.js";
 import { BUNDLE_LEGS } from "../src/tools/bundle-kit.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
@@ -315,6 +317,38 @@ try {
     ok(Object.keys(HOLLOW_READS).join() === "cert-transparency", "(hollow) only cert-transparency holds a hollow-read entry");
   }
 
+  // ---- a declared source's TIMEOUT is compared with the runner's read of
+  // the same request held to the tool's own deadline, made fresh
+  {
+    const crt = RUNNER_SOURCE_READS["crt.sh"];
+    ok(timeoutDeadlineMs(crt, certLogTimeoutMessage(CERT_LOG_WINDOW_MS)) === CERT_LOG_WINDOW_MS && timeoutDeadlineMs(crt, certLogTimeoutMessage(CERT_LOG_WINDOW_MS, 2)) === CERT_LOG_WINDOW_MS && timeoutDeadlineMs(crt, certLogTimeoutMessage(1800)) === 1800,
+      "(timeout) the deadline read from cert-transparency's timeout words is the tool's own window");
+    ok(timeoutDeadlineMs(crt, "crt.sh returned HTTP 404") === null && timeoutDeadlineMs(RUNNER_SOURCE_READS["api.bls.gov"], certLogTimeoutMessage()) === null, "(timeout) another answer, or a host with no timeout words, is no timeout");
+    const LATE = certLogTimeoutMessage(CERT_LOG_WINDOW_MS);
+    const rowsText = JSON.stringify([{ name_value: "a.agent402.tools" }]);
+    let kept = 0, timed = [];
+    const keptRead = async () => { kept++; return { status: 404, text: "" }; };
+    const timedRead = (answer) => async (url, ms) => { timed.push([url, ms]); return answer; };
+    let v = await declaredSourceVerdict({ slug: "cert-transparency", error: LATE, read: keptRead, readWithin: timedRead({ status: 0, text: "", ms: CERT_LOG_WINDOW_MS }) });
+    ok(v?.verdict === "upstream" && /no answer within the tool's 18 s too/.test(v.evidence) && kept === 0 && timed[0]?.[0] === crt.url && timed[0]?.[1] === CERT_LOG_WINDOW_MS,
+      `(timeout) tool timed out, the runner's same query times out inside the tool's window too: excused, named, the kept read unused (${v?.evidence}; ${JSON.stringify(timed[0])})`);
+    v = await declaredSourceVerdict({ slug: "cert-transparency", error: LATE, read: keptRead, readWithin: timedRead({ status: 200, text: rowsText, ms: 12_000 }) });
+    ok(v?.verdict === "fail" && /crt\.sh HTTP 200 in 12 s, inside the tool's 18 s/.test(v.reason), `(timeout) tool timed out, the runner's same query answers inside the window: FAILS (${v?.reason})`);
+    v = await declaredSourceVerdict({ slug: "cert-transparency", error: "crt.sh returned HTTP 404", read: keptRead, readWithin: async () => { throw new Error("timed read for a non-timeout"); } });
+    ok(v?.verdict === "upstream" && kept === 1, "(timeout) a non-timeout answer is still judged by the run's kept read");
+    // The pack path reads the step's timeout the same way.
+    timed = [];
+    const packV = await packOutageVerdict({ pack: "security-audit", status: 502, body: { pack: "security-audit", failedSteps: [{ slug: "cert-transparency", statusCode: 502, error: LATE }] }, read: keptRead, readWithin: timedRead({ status: 200, text: rowsText, ms: 500 }) });
+    ok(packV?.verdict === "fail" && timed.length === 1, `(timeout) a pack step's timeout with the same query answering the runner inside the window FAILS (${packV?.reason})`);
+    // The real timed read: a stub that answers after the deadline gets no answer; one inside it is read.
+    const slow = await listen((req, res) => setTimeout(() => { res.writeHead(200, { "Content-Type": "application/json" }); res.end("[]"); }, 400));
+    try {
+      const u = `http://127.0.0.1:${slow.address().port}/q`;
+      const late = await directReadWithin(u, 150), inTime = await directReadWithin(u, 3000);
+      ok(late.status === 0 && late.ms < 380 && inTime.status === 200 && inTime.text === "[]" && inTime.ms >= 390, `(timeout) the runner's timed read ends at its deadline and reads an answer inside it (${late.status} at ${late.ms} ms; ${inTime.status} at ${inTime.ms} ms)`);
+    } finally { slow.close(); }
+  }
+
   // ---- skill-pack sweep: a step whose source refuses the server is graded by
   // the same rule (sourceAllowanceVerdict): excused, and named, only when the
   // step's tool declares the source's host and the source refuses the
@@ -477,7 +511,7 @@ try {
       const ct502 = { slug: "ct-stub", ok: false, statusCode: 502, error: "crt.sh returned HTTP 502" };
       const sweep = async (step, window = win, read = byHost(crtAnswers)) => {
         const logged = [];
-        const g = createPackGrader({ read, root: packRoot, log: (l) => logged.push(l) });
+        const g = createPackGrader({ read, readWithin: async (u) => ({ ...(await read(u)), ms: 0 }), root: packRoot, log: (l) => logged.push(l) });
         const json = { summary: "1/2 steps succeeded", steps: [{ slug: "calc-tool", ok: true }, step] };
         await g.judge(json, ["calc-tool", "ct-stub"], window);
         return { ...g.grade({ slug: "security-audit", status: 200, json, toolSlugs: ["calc-tool", "ct-stub"], notOurs: { test: () => false } }), logged, clean: g.isClean({ status: 200, json, notOurs: { test: () => false } }) };

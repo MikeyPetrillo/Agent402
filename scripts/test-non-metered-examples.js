@@ -594,9 +594,9 @@ export async function hollowGrade(t, hollow, read) {
 // a run, kept for every tool.
 const sourceReads = new Map();
 const sourceReadOnce = (url) => { if (!sourceReads.has(url)) sourceReads.set(url, directReadAnswer(url)); return sourceReads.get(url); };
-export async function sourceRefusalGrade(t, r, read = sourceReadOnce, root) {
+export async function sourceRefusalGrade(t, r, read = sourceReadOnce, root, readWithin) {
   const opts = { read, ...(root ? { root } : {}) };
-  const v = (await declaredSourceVerdict({ slug: t.slug, ...opts })) || (await sourceAllowanceVerdict({ slug: t.slug, error: r.body?.error, ...opts }));
+  const v = (await declaredSourceVerdict({ slug: t.slug, error: r.body?.error, ...(readWithin ? { readWithin } : {}), ...opts })) || (await sourceAllowanceVerdict({ slug: t.slug, error: r.body?.error, ...opts }));
   if (!v) return null;
   if (v.verdict === "upstream") return { skip: `${t.slug}: answered ${r.status} "${errText(r.body, r.threw).slice(0, 80)}", and ${v.evidence} (upstream, not our defect)` };
   return { fail: `${String(t.method).toUpperCase()} ${t.path} (${t.slug}) → ${r.status} ${errText(r.body, r.threw).slice(0, 160)} [not excused: ${v.reason}]` };
@@ -610,10 +610,10 @@ export async function sourceRefusalGrade(t, r, read = sourceReadOnce, root) {
 // failure log holds its upstream failure inside the call: serverLogStepVerdict),
 // and every other failed step never ran. One step that failed for a reason of ours fails the pack.
 // Resolves null for any other answer.
-export async function packFailureGrade(t, r, read = sourceReadOnce, root) {
+export async function packFailureGrade(t, r, read = sourceReadOnce, root, readWithin) {
   const pack = String(t.path || "").startsWith("/api/skill/") ? t.path.slice("/api/skill/".length) : null;
   if (!pack) return null;
-  const v = await packOutageVerdict({ pack, status: r.status, body: r.body, read, t0: r.t0, t1: r.t1, ...(root ? { root } : {}) });
+  const v = await packOutageVerdict({ pack, status: r.status, body: r.body, read, t0: r.t0, t1: r.t1, ...(readWithin ? { readWithin } : {}), ...(root ? { root } : {}) });
   if (!v) return null;
   if (v.verdict === "upstream") return { skip: `${t.slug}: answered ${r.status} with no step served, and ${v.evidence} (upstream, not our defect)` };
   return { fail: `${String(t.method).toUpperCase()} ${t.path} (${t.slug}) → ${r.status} ${errText(r.body, r.threw).slice(0, 160)} [not excused: ${v.reason}]` };
@@ -1055,6 +1055,23 @@ export async function runVerdictStubControls() {
       g = await sourceRefusalGrade(ct, { status: 502, body: { error } }, crtAnswers);
       ok(Boolean(g?.fail), `control (stub): "${error}" FAILS while crt.sh answers the runner`);
     }
+    // crt.sh's timeout: the runner's fresh read of the same query, held to the
+    // tool's own window, decides; the run's kept read is not consulted.
+    const { certLogTimeoutMessage, CERT_LOG_WINDOW_MS } = await import("../src/tools/network-kit2.js");
+    const LATE = certLogTimeoutMessage(CERT_LOG_WINDOW_MS);
+    const asked = [];
+    const within = (answer) => async (url, ms) => { asked.push([url, ms]); return answer(ms); };
+    const keptReadUsed = async () => { throw new Error("the run's kept read was used for a timeout"); };
+    g = await sourceRefusalGrade(ct, { status: 502, body: { error: LATE } }, keptReadUsed, undefined, within((ms) => ({ status: 0, text: "", ms })));
+    ok(/declares crt\.sh, which gives the runner's direct read of the same request no answer within the tool's 18 s too/.test(g?.skip || "")
+      && asked.at(-1)?.[0] === "https://crt.sh/?q=%25.agent402.tools&output=json&exclude=expired" && asked.at(-1)?.[1] === CERT_LOG_WINDOW_MS,
+      `control (stub): cert-transparency timed out and the runner's same crt.sh query, held to the tool's window, times out too: excused, named (${g?.skip || g?.fail}; ${JSON.stringify(asked.at(-1))})`);
+    g = await sourceRefusalGrade(ct, { status: 502, body: { error: LATE } }, keptReadUsed, undefined, within(() => ({ status: 404, text: "<html>404</html>", ms: 400 })));
+    ok(/refuses the runner's direct read of the same request \(HTTP 404\) within the tool's 18 s too/.test(g?.skip || ""), `control (stub): cert-transparency timed out and the runner's same query is refused inside the window: excused (${g?.skip || g?.fail})`);
+    g = await sourceRefusalGrade(ct, { status: 502, body: { error: LATE } }, keptReadUsed, undefined, within(() => ({ status: 200, text: JSON.stringify([{ name_value: "a.agent402.tools" }]), ms: 9_000 })));
+    ok(/not excused: .*crt\.sh HTTP 200 in 9 s, inside the tool's 18 s/.test(g?.fail || ""), `control (stub): cert-transparency timed out but the runner's same query answers inside the window: FAILS (${g?.fail || g?.skip})`);
+    g = await sourceRefusalGrade(ct, { status: 502, body: { error: LATE } }, crtRefuses, undefined, within(() => ({ status: 200, text: JSON.stringify([{ name_value: "a.agent402.tools" }]), ms: 300 })));
+    ok(Boolean(g?.fail), "control (stub): a timeout is judged by the timed read alone: a refused kept read does not excuse it while the same query answers inside the window");
     // A skill pack's all-steps-failed 502 (packFailureGrade): graded as its
     // steps', from the answer's fields, against the real packs' declarations.
     const bake = { slug: "skill-forecasting-bake-off", method: "post", path: "/api/skill/forecasting-bake-off" };

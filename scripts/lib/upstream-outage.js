@@ -379,6 +379,19 @@ export async function directReadAnswer(url) {
     return { status: 0, text: "" };
   }
 }
+/** The runner's own keyless direct GET of `url` held to `deadlineMs`, the
+ *  bound the tool's own read of it has: { status, text, ms }, status 0 when
+ *  no whole answer arrived inside the deadline (or none at all). */
+export async function directReadWithin(url, deadlineMs) {
+  const started = Date.now();
+  try {
+    const res = await fetch(url, { headers: { "User-Agent": RUNNER_UA, Accept: "application/json" }, signal: AbortSignal.timeout(deadlineMs) });
+    const text = await res.text();
+    return { status: res.status, text, ms: Date.now() - started };
+  } catch {
+    return { status: 0, text: "", ms: Date.now() - started };
+  }
+}
 /** The verdict on a step's spent-allowance answer: null when `error` is no
  *  source's allowance sentence (the caller grades it by its other rules),
  *  else { verdict: "upstream", evidence } or { verdict: "fail", reason }. */
@@ -442,28 +455,57 @@ export async function hollowAnswerVerdict({ slug, input, read = directReadAnswer
 // of them a source the runner can read for itself below, is graded by that
 // read alone when it fails: excused when the runner's own direct read of a
 // declared host is refused or fails right now, and failed when every one
-// answers. The failure's words never decide either way, so the same source
+// answers. The failure's words never decide the verdict (a timeout's words
+// choose only the read made, below), so the same source
 // state gets the same verdict in every pack and sweep that reaches the tool.
 // One read of each source a run (the caller's `read` keeps it). A tool that
 // declares no host, or a host with no read here, is not graded by this rule
 // (null): the caller's other rules grade it.
+//
+// A TIMEOUT IS COMPARED WITH A READ HELD TO THE SAME DEADLINE. A host's entry
+// may name the words its tool answers when its own read of the host ran past
+// its deadline (`timeout`, a pattern whose first group is that deadline in
+// seconds, as the tool states it). For that answer the run's kept read is not
+// the evidence: the runner makes a fresh direct read of the same request,
+// held to the tool's own deadline (`readWithin`), and the tool is excused
+// only when that read also gets no whole answer inside it, or is refused.
+// A host that answers the runner inside the deadline still fails the tool.
 export const RUNNER_SOURCE_READS = Object.freeze({
   // The keyless BLS read SOURCE_ALLOWANCES makes, judged the same way.
   "api.bls.gov": { url: SOURCE_ALLOWANCES[0].url, refuses: SOURCE_ALLOWANCES[0].refuses },
   // The crt.sh query cert-transparency builds for its published example
   // (HOLLOW_READS): a 404 (its front end's mislabelled backend failure), a
   // 5xx, a non-JSON or a non-list answer, or no rows, is refused.
-  "crt.sh": { url: HOLLOW_READS["cert-transparency"].url({ domain: "agent402.tools" }), refuses: HOLLOW_READS["cert-transparency"].hollow },
+  // Its timeout answer names the call's window (certLogTimeoutMessage in
+  // src/tools/network-kit2.js).
+  "crt.sh": { url: HOLLOW_READS["cert-transparency"].url({ domain: "agent402.tools" }), refuses: HOLLOW_READS["cert-transparency"].hollow,
+    timeout: /^The upstream cert transparency logs? did not respond within (\d+(?:\.\d+)?) s\b/ },
 });
+/** The deadline (ms) a source's timeout words name, else null. */
+export function timeoutDeadlineMs(entry, error) {
+  const m = entry?.timeout?.exec(String(error || ""));
+  const s = m ? Number(m[1]) : NaN;
+  return Number.isFinite(s) && s > 0 ? Math.round(s * 1000) : null;
+}
 /** The verdict on a failed answer of a tool that declares its sources: null
  *  when the rule does not apply (see above), else
  *  { verdict: "upstream", evidence } or { verdict: "fail", reason }. */
-export async function declaredSourceVerdict({ slug, read = directReadAnswer, root = ROOT, reads = RUNNER_SOURCE_READS }) {
+export async function declaredSourceVerdict({ slug, error = null, read = directReadAnswer, readWithin = directReadWithin, root = ROOT, reads = RUNNER_SOURCE_READS }) {
   if (!declaresUpstreamHosts(slug, root)) return null;
   const hosts = [...upstreamHostsForSlug(slug, root)];
   if (!hosts.length || !hosts.every((h) => Object.hasOwn(reads, h))) return null;
   const seen = [];
   for (const h of hosts) {
+    const deadline = timeoutDeadlineMs(reads[h], error);
+    if (deadline) {
+      const { status, text, ms } = await readWithin(reads[h].url, deadline);
+      const secs = `${+(deadline / 1000).toFixed(1)} s`;
+      if (status === 0 || reads[h].refuses(status, text)) {
+        return { verdict: "upstream", hosts: [h], evidence: `${slug} declares ${h}, which ${status === 0 ? "gives the runner's direct read of the same request no answer within" : `refuses the runner's direct read of the same request (HTTP ${status}) within`} the tool's ${secs} too` };
+      }
+      seen.push(`${h} HTTP ${status} in ${+(Number(ms || 0) / 1000).toFixed(1)} s, inside the tool's ${secs}`);
+      continue;
+    }
     const { status, text } = await read(reads[h].url);
     if (reads[h].refuses(status, text)) {
       let said = "";
@@ -558,7 +600,7 @@ export function packUpstreamHosts(pack, root = ROOT) {
 /** The verdict on a pack's all-steps-failed answer: null when the answer is
  *  not one (the caller grades it by its other rules), else
  *  { verdict: "upstream", evidence } or { verdict: "fail", reason }. */
-export async function packOutageVerdict({ pack, status, body, read = directReadAnswer, root = ROOT, t0, t1, logPath = upstreamFailureLogPath() }) {
+export async function packOutageVerdict({ pack, status, body, read = directReadAnswer, readWithin = directReadWithin, root = ROOT, t0, t1, logPath = upstreamFailureLogPath() }) {
   const steps = body?.failedSteps;
   if (![502, 503, 504].includes(status) || typeof body?.pack !== "string" || !Array.isArray(steps) || !steps.length) return null;
   if (body.pack !== pack) return { verdict: "fail", reason: `the answer names the pack ${String(body.pack).slice(0, 40)}, not ${pack}` };
@@ -572,7 +614,7 @@ export async function packOutageVerdict({ pack, status, body, read = directReadA
   for (const s of steps) {
     const slug = String(s?.slug || "");
     if (fed(s)) continue;
-    let v = (await declaredSourceVerdict({ slug, read, root })) || (await sourceAllowanceVerdict({ slug, error: s?.error, read, root }));
+    let v = (await declaredSourceVerdict({ slug, error: s?.error, read, readWithin, root })) || (await sourceAllowanceVerdict({ slug, error: s?.error, read, root }));
     // The runner's read answers (or there is none): the server's own record
     // of the failure during this call is the other input.
     const logged = v?.verdict === "upstream" ? null : serverLogStepVerdict({ slug, statusCode: s?.statusCode, error: s?.error, packHosts: declared, t0, t1, logPath, root });
