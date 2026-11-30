@@ -43,7 +43,8 @@
 //     through AWS Marketplace).
 //   - The sale is booked once, on the final response (`finish`, status 200),
 //     on the private rail "aws" (src/paid-rails.js): no public reader returns
-//     it and no public figure counts it. Its transaction is the payment id.
+//     its row, and every public figure counts it (its own "aws" source on
+//     /revenue). Its transaction is the payment id.
 //
 // The quote's `iss` is BASE_URL + "/aws", the endpoint URL registered for the
 // listing; the bare endpoint (/aws) answers the 402 of the first listed tool,

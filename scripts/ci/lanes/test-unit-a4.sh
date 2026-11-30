@@ -227,7 +227,7 @@ t node scripts/test-leaderboard-page.js
 # MPP index self-serve registration + snapshot honesty tests (offline)
 t node scripts/test-mpp-index.js
 
-# @step 3: Offline suites (43 scripts, one process each)
+# @step 3: Offline suites (44 scripts, one process each)
 # Ledger-backed rail transfers (empty ledger must fall back, never render zero)
 t node scripts/test-ledger-recent.js
 # The shared HTML escapers escape the single quote; leaderboard notes are escaped per note
@@ -242,6 +242,8 @@ t node scripts/test-report-view-image.js
 t node scripts/test-status-probe-token-scope.js
 # /api/revenue publishes no payer address and no outside buyer's tx hash
 t node scripts/test-revenue-no-payers.js
+# Revenue by payment source: exact lines, AWS counted, no AWS row public, credits once
+t node scripts/test-revenue-sources.js
 # /api/revenue publishes no wallet balance; the operator view keeps them
 t node scripts/test-revenue-no-balances.js
 t node scripts/test-revenue-memo-chain.js
