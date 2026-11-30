@@ -14219,7 +14219,7 @@ app.use((req, res, next) => {
               internal: isSyntheticRequest(req) || isOwnWallet(payer),
             });
           };
-          if (charged) whenTempoLedgerPayerKnown(req, "router-calls", book); else setImmediate(book);
+          if (charged) whenTempoLedgerPayerKnown(req, "router-calls", book); else setImmediate(contained("router-call-book", book));
         } catch { /* the report never touches a payment */ }
       }
       // A final 200 that settled on any rail (or a credits debit) trusts this
