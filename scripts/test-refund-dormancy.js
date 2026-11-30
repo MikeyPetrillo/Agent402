@@ -90,6 +90,17 @@ const DAY = 86_400_000;
   const plan = planRefunds(L.listRefunds({ status: "all" }), { senders: { evm: true }, maxEachUsd: 1, maxTotalUsd: 5, maxPerPayerUsd: 5 });
   ok(plan.send.map((r) => r.id).join(",") === String(id(3)) && !Object.values(plan.held).flat().some((r) => r.id === id(1)), `refund-run plans only the owed row, never the remitted one (${plan.send.map((r) => r.id)})`);
   ok(L.owedRowsCreatedBy(Date.now() + DAY).map((r) => r.id).join(",") === String(id(3)), "the report's read takes owed rows only");
+  // Only an owed row is remitted: a paid, void, blocked or sending row past
+  // the dormancy period is refused and keeps its status.
+  ok(mk(4) && mk(5) && mk(6) && mk(7), "four more debts booked");
+  ok(L.claimRefundForSend(id(4)) === true && L.markRefundPaid(id(4), "0x" + "ef".repeat(32)) === true, "control: row 4 is paid");
+  ok(L.markRefundVoid(id(5), "operator void") === true, "control: row 5 is void");
+  ok(L.markRefundBlocked(id(6), "refund-run: payee is on a sanctions list") === true, "control: row 6 is blocked");
+  ok(L.claimRefundForSend(id(7)) === true, "control: row 7 is sending");
+  for (const [n, status] of [[4, "paid"], [5, "void"], [6, "blocked"], [7, "sending"]]) {
+    ok(L.markRefundRemitted(id(n), "NC-2029-009", "reported", LATER) === false, `a ${status} row is refused remit`);
+    ok(L.listRefunds({ status: "all" }).find((r) => r.id === id(n)).status === status, `the ${status} row keeps its status`);
+  }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
