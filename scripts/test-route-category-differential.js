@@ -165,8 +165,8 @@ ok(routeExcludedCategory(asName("Find a person's current address")) === "persona
 // A lead or a domain in and a person out is personal data whatever business
 // words the listing carries: business words never relax a listing that names
 // a person's own data (a full name, a job title, a LinkedIn profile, a direct
-// phone, verified email addresses), and a phone or email lookup tag refuses
-// alone, as main refused it. Each was refused by the frozen classifier.
+// phone, verified email addresses). A phone or email lookup tag alone does
+// not refuse (owner 2026-12-01). Each was refused by the frozen classifier.
 {
   const PERSON_OUT = [
     { name: "Lead enrichment API", description: "Returns the full name, job title, LinkedIn profile and direct phone for a business email address." },
@@ -174,7 +174,6 @@ ok(routeExcludedCategory(asName("Find a person's current address")) === "persona
     { name: "Domain Search", tags: ["email finder"], description: "Returns verified email addresses for a domain..." },
     // A reverse phone lookup: a number in, its messaging account out.
     { route: "/x/enrich/x", slug: "x_enrich_x", name: "x Number & Business Account Check API", tags: ["B2B Contact Enrichment"], description: "Validate in real time whether an international E.164 phone number is registered on x, detect x Business x, resolve its x x (`<x>@x`), and return x country/region and x plan metadata." },
-    { name: "Parse phone number", tags: ["phone number lookup"], description: "Parse, validate and format a phone number." },
   ];
   for (const r of PERSON_OUT) {
     ok(frozen.routeExcludedCategory(r) === "personal_data", `control: the frozen classifier refused ${JSON.stringify(r.name)}`);
@@ -183,7 +182,8 @@ ok(routeExcludedCategory(asName("Find a person's current address")) === "persona
   for (const r of PERSON_OUT.slice(0, 2)) ok(!gates.aboutBusiness(r), `a listing that names a person's data is not about a business: ${JSON.stringify(r.name)}`);
   // Controls: the same business lead words with no person's data still pass.
   ok(routeExcludedCategory({ name: "Lead enrichment API", description: "Returns the company name, industry, headcount band and tech stack for a business domain." }) === null, "control: lead enrichment of a company domain with no person's data passes");
-  ok(routeExcludedCategory({ name: "Domain Search", tags: ["dns lookup"], description: "Returns the DNS records for a domain." }) === null, "control: a domain search with no email tag passes");
+  ok(routeExcludedCategory({ name: "Domain Search", tags: ["email finder"], description: "Returns the DNS records for a domain." }) === null, "control: an email finder tag alone does not refuse");
+  ok(routeExcludedCategory({ name: "Parse phone number", tags: ["phone number lookup"], description: "Parse, validate and format a phone number." }) === null, "control: a phone lookup tag alone does not refuse");
 }
 
 // Linear time on long hostile runs.

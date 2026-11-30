@@ -360,11 +360,9 @@ export function routeTextOf(row, lead = leadOf, sep = " | ") {
 // checks and the rest); for a contact-channel kind (an email, phone or contact
 // lookup, a finder, an enrichment) it refuses only when the route's name, its
 // lead sentence or a tag also names a person ("person", "people", "employee")
-// or a person's data (PERSONAL_OUTPUT). An email or a phone lookup or finder
-// is refused on a tag alone, as before: no tag word tells a reverse lookup
-// from a parser. A listing whose name or lead names the product is refused
-// whatever its tags say.
-const TAG_NEEDS_PERSON = new Set(["contact_finder", "person_enrichment", "lead_enrichment", "profile_enrichment"]);
+// or a person's data (PERSONAL_OUTPUT). A listing whose name or lead names
+// the product is refused whatever its tags say.
+const TAG_NEEDS_PERSON = new Set(["email_lookup", "email_finder", "contact_finder", "phone_lookup", "person_enrichment", "lead_enrichment", "profile_enrichment"]);
 // A person named outright, or looked up by a person's name ("from name and
 // company", "by full name"; "by company name" is a company).
 const PERSON_POINTER = /\b(?:person|persons|people|peoples|individual|individuals|someone|someones|somebody|somebodys|employee|employees|candidate|candidates|applicant|applicants|tenant|tenants|renter|renters)\b|\b(?:by|from|with) (?:a |their |his |her )?(?:full |first and last |first |last )?names?\b/;

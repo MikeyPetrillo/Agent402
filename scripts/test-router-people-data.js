@@ -90,12 +90,8 @@ const POSITIVES = [
   { route: "/v1/x", name: "Find a company decision-maker", description: "Returns one senior person for a business function." },
   { route: "/v1/x", name: "x", description: "Get a person's public LinkedIn profile by profile slug." },
   { route: "/v1/x", name: "x", description: "Look up one public social profile by username." },
-  // An email or phone lookup tag refuses alone: no tag word tells a reverse
-  // lookup from a parser or a business number.
-  { route: "/v1/parse", name: "Parse phone number", description: "Parse, validate and format a phone number.", tags: ["phone number lookup", "validate phone number"] },
-  { route: "/v1/booking", name: "Booking link", description: "Find a restaurant's online booking link from its website.", tags: ["Business phone lookup", "Lead enrichment"] },
-  { route: "/v1/domain", name: "Domain Search", description: "Returns DNS records for a domain.", tags: ["email finder"] },
-  // A lead or a domain in and a person's own data out.
+  // A lead or a domain in and a person's own data out, whatever its tags.
+  { route: "/v1/domain", name: "Domain Search", description: "Returns verified email addresses for a domain.", tags: ["email finder"] },
   { route: "/v1/x", name: "Lead enrichment API", description: "Returns the full name, job title, LinkedIn profile and direct phone for a business email address." },
   { route: "/v1/x", name: "Lead Enrich", description: "Enrich a lead by email: name, title, company, LinkedIn." },
 ];
@@ -126,7 +122,9 @@ const CONTROLS = [
   // A contact or enrichment tag (a seller's search keyword) refuses only when
   // the name or the lead points at a person or a person's data.
   { route: "/v1/audit", name: "Contact page audit", description: "Audit a public website for a discoverable contact page.", tags: ["contact page discovery", "website audit"] },
-  { route: "/v1/booking", name: "Booking link", description: "Find a restaurant's online booking link from its website.", tags: ["Lead enrichment"] },
+  { route: "/v1/parse", name: "Parse phone number", description: "Parse, validate and format a phone number.", tags: ["phone number lookup", "validate phone number"] },
+  { route: "/v1/booking", name: "Booking link", description: "Find a restaurant's online booking link from its website.", tags: ["Business phone lookup", "Lead enrichment"] },
+  { route: "/v1/domain", name: "Domain Search", description: "Returns DNS records for a domain.", tags: ["email finder"] },
   // Enrichment named apart from any person word.
   { route: "/v1/launches", name: "Launch leads: every enriched launch", description: "Startups that launched this week." },
   { route: "/v1/score", name: "Score business websites for CRM enrichment and lead generation", description: "Returns a score." },
