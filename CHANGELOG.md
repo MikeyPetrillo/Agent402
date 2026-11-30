@@ -25,10 +25,13 @@ Privacy:
   server's memory, until later sales replace them or it restarts.
 Router:
 - The personal-data rule reads outside listings more accurately: a listing
-  named for finding contacts, a decision-maker search, a person's profile
-  and a website's published contacts are read as personal-data products,
-  while a detector or redactor that finds emails in given text, a business
-  lead search and an audit of a site's contact discovery are not.
+  named for finding contacts, a decision-maker search, a person's profile, a
+  website's published contacts and a listing that returns a person's name,
+  job title, LinkedIn profile or direct phone, even from a business email or
+  domain, are read as personal-data products; a phone or email lookup tag
+  alone, a detector or redactor that finds emails in given text, a business
+  lead search that returns no person's data and an audit of a site's contact
+  discovery are not.
 Operations:
 - An operator report lists the owed refunds presumed abandoned by the
   unclaimed-property cutoff being prepared or filed, with counts and totals
