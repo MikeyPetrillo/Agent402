@@ -482,6 +482,10 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // MPP rides the shim, which mounts only with MPP_SECRET_KEY: a self-host
   // without it offers x402 alone, so the page names only the rails it has.
   const orMpp = mpp ? " or MPP" : "";
+  // Whether a credits key pays this route: never one that buys from an
+  // outside seller or is bound to a wallet's identity. The site's credits
+  // links follow it, so such a page offers credits nowhere.
+  const creditsPay = !(tool.identityBound || paysThirdParty(tool));
   const e = ledgerEsc;
   const title = toolTitle(tool);
   const canonical = `${baseUrl}/tools/${tool.slug}`;
@@ -802,11 +806,12 @@ ${computePayable ? "" : `
   ${relatedLinks ? `<h2 class="tp-h2">Related tools</h2>
   <ul class="tp-links">${relatedLinks}</ul>` : ""}
 </div>
-${ledgerFooterCompact()}
+${ledgerFooterCompact({ credits: creditsPay })}
 ${paidCallScript()}`;
 
   return ledgerShell({
     title,
+    credits: creditsPay,
     description: toolMetaDescription(tool, { computePayable, mpp }),
     canonical,
     baseUrl,
