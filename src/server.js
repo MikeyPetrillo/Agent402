@@ -1153,7 +1153,7 @@ import { settleBreakerOtherLane } from "./gateway-settle-breaker.js";
 import { PAID_QUOTE_TRUST_MINUTES } from "./paid-quote-trust.js";
 import { createTempoPushDebts, startTempoHeldClaimSweep, tempoLedgerPayerPending, whenTempoLedgerPayerKnown } from "./tempo-push-debts.js";
 import { refundLedgerBackend, recordRefundOwed, refundByEvidence, refundsByTransaction, refundByEvidenceFresh, voidOwedOnClaim, voidOwedOnResend, noteResendAnswerSent, voidOwedForServe, reopenHeldClaim, renoteVoidRefund, renoteOwedRefund, promoteOwedToHangup, restateOwedAsHandlerFailure, receiptProvesCharge, listRefunds, refundAlarmStatus, refundTotals, refundsCreatedBetween, refundLedgerFlush } from "./refund-ledger.js";
-import { recordServedCall, recordChargedFailure, networkFromPaymentResponse, decodeSettleReceipt, CAIP2_NAMES, getStats, getOperatorBreakdown, dbHealthy, statsPersistent, getDailyCalls, dailyCallsRecordingSince, getDailyUpstreamCalls, getSellerRegistrations, getDailyUpstreamSpend, chargedFailuresGenuineSince, statsFlush, recordReferralAnswer, referralAnswersByDay } from "./stats.js";
+import { recordServedCall, recordChargedFailure, networkFromPaymentResponse, decodeSettleReceipt, CAIP2_NAMES, getStats, getOperatorBreakdown, dbHealthy, statsPersistent, getDailyCalls, dailyCallsRecordingSince, getDailyUpstreamCalls, getSellerRegistrations, getDailyUpstreamSpend, chargedFailuresGenuineSince, statsFlush, recordReferralAnswer, referralAnswersByDay, recordFreeRoutingAnswer, freeRoutingUsage } from "./stats.js";
 import { timingSafeEqual, createHash, randomUUID, randomBytes } from "node:crypto";
 import { registerMemoryStore, memoryStoreFigures } from "./memory-stores.js";
 import { publicIndexBootWarnings } from "./facilitator-public-index.js";
@@ -9326,6 +9326,17 @@ function discoveryGateStatus() {
 // the per-client compute share are read only in serveCachedDiscovery, so no
 // tool route (paid or proof-of-work) ever draws on them.
 const DISCOVERY_LIMIT_SCOPE = "This limit covers only uncached searches on /api/find and /api/route. Tool calls, paid or proof-of-work, are not counted against it.";
+// The free routing surfaces counted per day (src/stats.js
+// recordFreeRoutingAnswer): an answered call (200) from a caller that is not
+// our own traffic (a verified heartbeat token or the status probe, or the
+// operator's token). Counts only: never the query, the caller or the answer.
+const FREE_ROUTING_SURFACE_BY_PATH = new Map([["/api/route", "api-route"], ["/api/find", "api-find"], [WELL_KNOWN_SEARCH_PATH, "well-known-search"]]);
+function countFreeRoutingAnswer(req) {
+  const surface = FREE_ROUTING_SURFACE_BY_PATH.get(req.path);
+  if (!surface) return;
+  if (req.headers["x-operator-token"] !== undefined && operatorElevated(req)) return;
+  try { recordFreeRoutingAnswer(surface); } catch { /* a tally never fails an answer */ }
+}
 async function serveCachedDiscovery(path, policy, input, computeFn, analyticsSlug, req, res) {
   const startedAt = Date.now();
   const synthetic = isSyntheticRequest(req);
@@ -9455,6 +9466,7 @@ async function serveCachedDiscovery(path, policy, input, computeFn, analyticsSlu
     // A client refused earlier today that is now served: a Map lookup, and a
     // mark only when that client is tracked.
     if (status === 200 && !errored && !synthetic) noteDiscoveryServed(clientIp(req));
+    if (status === 200 && !errored && !synthetic && !shed && res.statusCode === 200) countFreeRoutingAnswer(req);
     if (!shed) recordToolCall({ slug: analyticsSlug, latencyMs, cached, errored, status, synthetic }).catch(() => {});
     capturePostHogToolCall({ slug: analyticsSlug, latencyMs, cached, errored, status, synthetic });
   }
@@ -12028,6 +12040,10 @@ const mcpMountOpts = {
   baseUrl: BASE_URL,
   // The operator's own find_tool searches (X-Operator-Token) record no find-miss.
   quietMiss: (req) => operatorElevated(req),
+  // catalog.find, catalog.search and a resolved catalog.call answered on the
+  // connector are counted with the HTTP routing surfaces (counts only).
+  onRoutingAnswer: (surface) => { try { recordFreeRoutingAnswer(surface); } catch { /* a tally never fails a call */ } },
+  isOwnTraffic: (req) => isSyntheticRequest(req) || (req.headers["x-operator-token"] !== undefined && operatorElevated(req)),
   // catalog.find's capability bridge: the same outside-seller check /api/find runs.
   externalServes: (task) => externalServes(task),
   isComputePayable,
@@ -12738,6 +12754,13 @@ app.post("/__operator/aws/reviewed", express.json(), async (req, res) => {
   res.set("Cache-Control", "private, no-store").json({ ok: true, paymentId: id });
 });
 // The referral gate's counters and its open settlements (operator only).
+// How often the free routing surfaces answer: per surface, today, the last 7
+// and 30 UTC days and all time (src/stats.js freeRoutingUsage). Counts only;
+// never a query, a caller or a match. Operator only.
+app.get("/__operator/free-routing.json", (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store").json(freeRoutingUsage());
+});
 app.get("/__operator/referral.json", (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   res.set("Cache-Control", "private, no-store").json(REFERRAL_GATE

@@ -1155,6 +1155,40 @@ export function referralAnswersByDay(sinceDay, untilDay = "9999-12-31") {
   return out;
 }
 
+// Answers served on the free routing surfaces, per UTC day and surface: a
+// count only. The query, the caller and anything the answer matched are never
+// read here (what people search for is confidential demand), and no public
+// figure reads it: /__operator/free-routing.json is the one reader. Kept in
+// the day-bucketed outbound-call table under a name of its own, like the
+// referral answers above, so it is shared across replicas and restarts.
+const FREE_ROUTING_KEY = "free-routing";
+export const FREE_ROUTING_SURFACES = Object.freeze(["api-route", "api-find", "well-known-search", "mcp-catalog-find", "mcp-catalog-search", "mcp-catalog-call"]);
+const FREE_ROUTING_SET = new Set(FREE_ROUTING_SURFACES);
+/** Count one answered call on a free routing surface. One synchronous
+ *  counter bump, best-effort; an unknown surface name is ignored. */
+export function recordFreeRoutingAnswer(surface) {
+  if (!FREE_ROUTING_SET.has(surface)) return;
+  recordUpstreamCall(FREE_ROUTING_KEY, surface);
+}
+/** Per surface: answers today (UTC), over the last 7 and 30 UTC days (today
+ *  included) and all time, plus the last 30 days' rows. Counts only. */
+export function freeRoutingUsage(now = Date.now()) {
+  const dayOf = (back) => new Date(now - back * 86_400_000).toISOString().slice(0, 10);
+  const d1 = dayOf(0), d7 = dayOf(6), d30 = dayOf(29);
+  const surfaces = Object.fromEntries(FREE_ROUTING_SURFACES.map((s) => [s, { day1: 0, day7: 0, day30: 0, allTime: 0 }]));
+  const days = {};
+  for (const r of getDailyUpstreamCalls(FREE_ROUTING_KEY)) {
+    const s = surfaces[r.caller];
+    if (!s) continue;
+    const n = Number(r.n) || 0;
+    s.allTime += n;
+    if (r.day >= d30) { s.day30 += n; (days[r.day] ||= {})[r.caller] = n; }
+    if (r.day >= d7) s.day7 += n;
+    if (r.day >= d1) s.day1 += n;
+  }
+  return { surfaces, last30Days: Object.keys(days).sort().map((day) => ({ day, ...days[day] })), dayBoundary: "UTC" };
+}
+
 /** First day the daily tally recorded anything, or null before the first call. */
 export function dailyCallsRecordingSince() {
   const rows = S.dailyCalls();

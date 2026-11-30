@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (23 scripts, one process each)
+# @step 1: Offline suites (24 scripts, one process each)
 # /api/route neutral cross-seller router envelope (per-row shape, include filter, missing-query)
 t node scripts/test-route-envelope.js
 # Tool correctness regressions (20 wrong-answer bugs from the review; boots free-mode, TZ=UTC)
@@ -19,6 +19,8 @@ t node scripts/test-find-misses-corpus.js
 t node scripts/test-description-length.js
 # /api/find and catalog.find: a search with the operator token records no find-miss; Vary and no-store on the header (booted)
 t node scripts/test-find-operator-quiet.js
+# Free routing counts: /api/route, /api/find, /.well-known/search, catalog.find/search/call bump one per-day counter per answer; own traffic and refusals bump nothing; operator route only (booted)
+t node scripts/test-free-routing-counts.js
 # /.well-known/search: GET and QUERY rank as /api/find, Markdown, 400/405/413/415, wish and limit shared with /api/find, page head tags (booted)
 t node scripts/test-well-known-search.js
 # /openapi.json coverage (every CATALOG tool has a path + operationId + x-price)
