@@ -263,6 +263,42 @@ if (process.env.RENDER_EGRESS_PROXY_URL) {
     T.setLimits({ maxPerOwner: 2, maxSessions: 2, evictGraceMs: 0, idleMs: 0 });
     const d2 = await outcome(() => step(D, null, { action: "goto", url: `${PUB}/two` }));
     ok(d2.value?.session?.opened === true && T.sessions.size === 2 && (!T.sessions.has(b1) || !T.sessions.has(a3.value.session.id)), "a session past the idle timeout (ended by the published limits) is reclaimed for a new payer");
+
+    // An address owner key (FREE_MODE: two people behind one address share
+    // it) gives up none of its sessions as the caller's own: at its cap or at
+    // a full pool a newcomer is answered busy and the live session stays; one
+    // past the idle timeout is replaced.
+    {
+      const F = ownerKeyOf("free-mode:198.51.100.7");
+      const shared = (sessionId, input) => {
+        const { step: st, close } = browserSessionInput({ ...input, ...(sessionId ? { sessionId } : {}) });
+        return runSessionStep({ ownerKey: F, sharedOwner: true, sessionId, step: st, close });
+      };
+      let clock = Date.now();
+      T.setNow(() => clock);
+      T.setLimits({ maxPerOwner: 1, maxSessions: 4, evictGraceMs: 0 });
+      const first = (await shared(null, { action: "goto", url: `${PUB}/two` })).session.id;
+      clock += 1000;
+      const second = await outcome(() => shared(null, { action: "goto", url: `${PUB}/two` }));
+      ok(second.error?.statusCode === 429 && second.error.retryAfter >= 1 && T.sessions.has(first), `an address at its cap is answered 429 with Retry-After and its other session stays open (${second.error?.statusCode} ${second.error?.retryAfter})`);
+      const stillFirst = await shared(first, { action: "extract" });
+      ok(stillFirst.session?.closed !== true, "the first caller's session still takes its next step");
+      clock += BROWSER_SESSION_LIMITS.idleMs + 1;
+      const third = await outcome(() => shared(null, { action: "goto", url: `${PUB}/two` }));
+      ok(third.value?.session?.opened === true && !T.sessions.has(first), "a session of the address past the idle timeout is replaced");
+      await T.reset();
+      T.setLimits({ maxPerOwner: 2, maxSessions: 2, evictGraceMs: 0 });
+      clock = Date.now(); T.setNow(() => clock);
+      const f1 = (await shared(null, { action: "goto", url: `${PUB}/two` })).session.id;
+      const b2 = (await step(B, null, { action: "goto", url: `${PUB}/two` })).session.id;
+      clock += 1000;
+      const full = await outcome(() => shared(null, { action: "goto", url: `${PUB}/two` }));
+      ok(full.error?.statusCode === 503 && T.sessions.has(f1) && T.sessions.has(b2), `at a full pool an address's idle session inside the idle timeout is not evicted for it (${full.error?.statusCode})`);
+      // (control) a wallet's own idle session still gives its slot up at once.
+      const own = await outcome(() => step(B, null, { action: "goto", url: `${PUB}/two` }));
+      ok(own.value?.session?.opened === true && !T.sessions.has(b2) && T.sessions.has(f1), "(control) a wallet's own idle session still gives its slot up");
+      T.setNow(null);
+    }
     T.setLimits(null);
     await T.reset();
 
@@ -313,6 +349,16 @@ if (process.env.RENDER_EGRESS_PROXY_URL) {
       ok(r.error?.statusCode === 403 && T.sessions.size === 0, "no signed payer answers 403 before any browser work");
       ok(browserSessionOwner({ ip: "203.0.113.9", headers: {} }, { FREE_MODE: "true" }) === "free-mode:203.0.113.9", "FREE_MODE binds the session to the client address");
       ok(browserSessionOwner({ ip: "203.0.113.9", headers: {} }, {}) === null, "a paid deployment with no signed payer has no owner");
+      {
+        const seen = [];
+        const spy = makeBrowserSessionHandler({ ownerOf: (rq) => browserSessionOwner(rq, rq.env), assertRobotsAllow: async () => {}, call: async (c) => { seen.push(c); return { session: { id: "x", opened: false } }; } });
+        await spy({ action: "goto", url: `${PUB}/` }, { ip: "203.0.113.9", headers: {}, env: { FREE_MODE: "true" } });
+        await spy({ action: "goto", url: `${PUB}/` }, { headers: {}, env: {} }).catch(() => {});
+        ok(seen[0]?.sharedOwner === true && seen.length === 1, "the kit marks a FREE_MODE address owner as shared");
+        const wallet = makeBrowserSessionHandler({ ownerOf: () => "wallet:0xabc", assertRobotsAllow: async () => {}, call: async (c) => { seen.push(c); return { session: { id: "y", opened: false } }; } });
+        await wallet({ action: "goto", url: `${PUB}/` }, { headers: {} });
+        ok(seen[1] && seen[1].sharedOwner === undefined, "a signed payer's owner is not shared");
+      }
       let robotsRead = null;
       const handler = makeBrowserSessionHandler({ ownerOf: () => "wallet:0xabc", assertRobotsAllow: async (u) => { robotsRead = u; } });
       const res = Object.assign(new EventEmitter(), { statusCode: 200, writableEnded: false });

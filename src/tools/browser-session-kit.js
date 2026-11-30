@@ -94,6 +94,9 @@ export function browserSessionOwner(req, env = process.env) {
   return null;
 }
 
+/** True for an owner that is a client address, not a signed payer. */
+export const isSharedOwner = (owner) => typeof owner === "string" && owner.startsWith("free-mode:");
+
 export const ownerKeyOf = (owner) => createHash("sha256").update(`browser-session\0${owner}`).digest("hex");
 
 function hangupSignal(req) {
@@ -116,9 +119,12 @@ export function makeBrowserSessionHandler(deps = {}) {
     const owner = ownerOf(req);
     if (!owner) throw bad("A browser session belongs to the wallet that pays for it, so this call must be paid with a signed EVM x402 authorization.", 403);
     const ownerKey = ownerKeyOf(owner);
+    // A client address (FREE_MODE) may be several people: the session module
+    // then closes none of the key's sessions as the caller's own.
+    const sharedOwner = isSharedOwner(owner);
     if (step.action === "goto") await robots(step.url);
     const signal = hangupSignal(req);
-    const result = await call({ ownerKey, sessionId, step, close }, { signal });
+    const result = await call({ ownerKey, ...(sharedOwner ? { sharedOwner } : {}), sessionId, step, close }, { signal });
     // A session opened by a call whose answer was not a delivered 200 (a
     // settlement that failed, a hang-up) is closed: its id never reached
     // anyone who paid for it.

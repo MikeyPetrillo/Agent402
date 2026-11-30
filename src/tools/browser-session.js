@@ -21,7 +21,11 @@
 // a slot from the caller's own idle sessions (past a short grace), or from a
 // session already past the idle timeout, before it answers busy with a
 // Retry-After (uncharged); it never closes another payer's live session. A
-// full owner gives up its own least recently used idle session.
+// full owner gives up its own least recently used idle session. An owner key
+// that is a client address (FREE_MODE: `sharedOwner`, set by the kit) may be
+// several people behind one address, so none of its sessions is treated as
+// the caller's own: one is replaced or evicted only once past the idle
+// timeout, and the session id stays the bearer every step must name.
 // A step whose caller hangs up closes the session, and so does a hang-up
 // while the page is still opening.
 //
@@ -186,17 +190,27 @@ function ensureSweeper() {
 // endSession removes a session from the map before its first await, so an
 // eviction frees its slot at once; the closes are returned to be awaited
 // after the claim.
-function makeRoom(ownerKey) {
+function makeRoom(ownerKey, sharedOwner = false) {
   const t = now();
   const mine = [...sessions.values()].filter((s) => sameOwner(s.ownerKey, ownerKey));
+  // A session the caller may give up as its own: never one under a shared
+  // (address) owner key, which may be someone else's behind the same address.
+  const ownSession = (s) => !sharedOwner && sameOwner(s.ownerKey, ownerKey);
   const evicted = [];
   const closing = [];
   // A stuck session (a step far past its deadline) is reclaimed first.
   for (const s of [...sessions.values()]) if (stuck(s, t)) closing.push(endSession(s.id, "stuck"));
   const mineNow = mine.filter((s) => sessions.has(s.id));
   if (mineNow.length >= L.maxPerOwner) {
-    const idle = mineNow.filter((s) => !s.busy).sort((a, b) => a.lastUsed - b.lastUsed);
-    if (!idle.length) throw Object.assign(err(`This wallet already has ${mineNow.length} browser sessions with a step running; retry when one finishes.`, 429, { retryAfter: 5 }), { closing });
+    const idle = mineNow.filter((s) => !s.busy && (ownSession(s) || t - s.lastUsed >= L.idleMs)).sort((a, b) => a.lastUsed - b.lastUsed);
+    if (!idle.length) {
+      if (sharedOwner) {
+        const soonest = Math.min(...mineNow.map((s) => Math.min(s.expiresAt - t, s.busy ? L.stepDeadlineMs : L.idleMs - (t - s.lastUsed))));
+        const wait = Math.max(1, Math.min(120, Math.ceil(soonest / 1000)));
+        throw Object.assign(err(`This address already has ${mineNow.length} browser sessions open, and none is past the idle timeout; retry in ${wait} s.`, 429, { retryAfter: wait }), { closing });
+      }
+      throw Object.assign(err(`This wallet already has ${mineNow.length} browser sessions with a step running; retry when one finishes.`, 429, { retryAfter: 5 }), { closing });
+    }
     closing.push(endSession(idle[0].id, "replaced"));
     evicted.push(idle[0].id);
   }
@@ -205,10 +219,10 @@ function makeRoom(ownerKey) {
     // is reclaimed only once it has passed the idle timeout (it has ended by
     // the published limits, the sweep has not reached it yet). Otherwise the
     // caller is answered busy (503, uncharged) and nobody's session closes.
-    const reclaimable = (s) => !s.busy && (sameOwner(s.ownerKey, ownerKey) ? t - s.lastUsed >= L.evictGraceMs : t - s.lastUsed >= L.idleMs);
+    const reclaimable = (s) => !s.busy && (ownSession(s) ? t - s.lastUsed >= L.evictGraceMs : t - s.lastUsed >= L.idleMs);
     const candidates = [...sessions.values()].filter(reclaimable).sort((a, b) => a.lastUsed - b.lastUsed);
     if (!candidates.length) {
-      const freeIn = (s) => (s.busy ? L.stepDeadlineMs : (sameOwner(s.ownerKey, ownerKey) ? L.evictGraceMs : L.idleMs) - (t - s.lastUsed));
+      const freeIn = (s) => (s.busy ? L.stepDeadlineMs : (ownSession(s) ? L.evictGraceMs : L.idleMs) - (t - s.lastUsed));
       const soonest = Math.min(...[...sessions.values()].map((s) => Math.min(s.expiresAt - t, freeIn(s))));
       const wait = Math.max(1, Math.min(60, Math.ceil(soonest / 1000)));
       throw Object.assign(err(`Every browser session on this server is in use; retry in ${wait} s.`, 503, { retryAfter: wait }), { closing });
@@ -518,13 +532,14 @@ function sessionView(s) {
 }
 
 /**
- * Run one step. `call` = { ownerKey, sessionId?, step, close? } (validated by
+ * Run one step. `call` = { ownerKey, sharedOwner?, sessionId?, step, close? } (validated by
  * the kit). Returns { session, step, page }. A hang-up (`signal`) closes the
  * session. Errors carry statusCode (4xx before or without work, 502 for a
  * page that could not load, 503 busy with retryAfter).
  */
 export async function runSessionStep(call, { signal } = {}) {
   const { ownerKey, sessionId, step } = call || {};
+  const sharedOwner = call?.sharedOwner === true;
   if (typeof ownerKey !== "string" || ownerKey.length < 16) throw err("browser session owner missing", 500);
   if (signal?.aborted) throw err("The connection closed before the step started; nothing ran.", 499);
   ensureSweeper();
@@ -549,7 +564,7 @@ export async function runSessionStep(call, { signal } = {}) {
     if (signal?.aborted) throw err("The connection closed before the step started; nothing ran.", 499);
     // Check and claim in one synchronous step (makeRoom's comment).
     let room;
-    try { room = makeRoom(ownerKey); } catch (e) { await Promise.all(e.closing || []); delete e.closing; throw e; }
+    try { room = makeRoom(ownerKey, sharedOwner); } catch (e) { await Promise.all(e.closing || []); delete e.closing; throw e; }
     evicted.push(...room.evicted);
     const id = newSessionId();
     const t = now();
