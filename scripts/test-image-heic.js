@@ -452,8 +452,8 @@ function grid({ rows, columns, outW = columns * 512, outH = rows * 512, tileW = 
       ok(heicPoolState().started === before, `${slug}: ${label} starts no HEIC decode`);
     }
     for (const [label, req] of [["an x402 call", x402()], ["a Tempo call", tempo()], ["a credits call", credits()]]) {
-      const r = await runAsCallerOf(req, () => tool(slug).handler(input, req));
-      ok(r && (r.__binary || r.found), `${slug}: ${label} decodes the HEIC photo`);
+      const r = await runAsCallerOf(req, () => tool(slug).handler(input, req)).catch((e) => e);
+      ok(r && (r.__binary || r.found), `${slug}: ${label} decodes the HEIC photo${r instanceof Error ? ` (got ${r.statusCode})` : ""}`);
     }
   }
   // A PNG on an unpaid call is served as always.
@@ -462,12 +462,12 @@ function grid({ rows, columns, outW = columns * 512, outH = rows * 512, tileW = 
   const rp = await runAsCallerOf(free(), () => tool("image-resize").handler({ image: small, width: 2 }));
   ok(PNG.sync.read(rp.__binary).width === 2, "an unpaid call's PNG is resized as before");
   // A request made for a step inside a paid call's scope is part of it.
-  const nested = await runAsCallerOf(x402(), () => runAsCallerOf(free(), () => tool("image-resize").handler(calls["image-resize"])));
-  ok(PNG.sync.read(nested.__binary).width === 60, "a step's request inside a paid call's scope decodes the HEIC photo");
+  const nested = await runAsCallerOf(x402(), () => runAsCallerOf(free(), () => tool("image-resize").handler(calls["image-resize"]))).catch((e) => e);
+  ok(nested?.__binary && PNG.sync.read(nested.__binary).width === 60, "a step's request inside a paid call's scope decodes the HEIC photo");
   // FREE_MODE takes no payment and holds nothing back.
   process.env.FREE_MODE = "true";
-  const fm = await runAsCallerOf(free(), () => tool("image-resize").handler(calls["image-resize"]));
-  ok(PNG.sync.read(fm.__binary).width === 60, "FREE_MODE: a call with no payment decodes the HEIC photo");
+  const fm = await runAsCallerOf(free(), () => tool("image-resize").handler(calls["image-resize"])).catch((e) => e);
+  ok(fm?.__binary && PNG.sync.read(fm.__binary).width === 60, "FREE_MODE: a call with no payment decodes the HEIC photo");
   if (prevFree === undefined) delete process.env.FREE_MODE; else process.env.FREE_MODE = prevFree;
   ok(/paid call/.test(tool("image-resize").discovery.inputSchema.properties.image.description) && /paid call/.test(tool("image-resize").description) && /paid call/.test(tool("barcode-decode").description), "the proof-of-work tools' listings say HEIC is decoded on a paid call");
 }
