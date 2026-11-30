@@ -91,6 +91,9 @@ ok(bad === 5 && windowOf({ now: NOW }).days === DEFAULT_DAYS && windowOf({ days:
   ok(MAX_DAYS === 90 && keepDaysOf({}) === 90 && keepDaysOf({ ROUTER_CALLS_KEEP_DAYS: "400" }) === 90 && keepDaysOf({ ROUTER_CALLS_KEEP_DAYS: "45" }) === 45
     && keepDaysOf({ ROUTER_CALLS_KEEP_DAYS: "5" }) === DEFAULT_DAYS && keepDaysOf({ ROUTER_CALLS_KEEP_DAYS: "x" }) === 90 && keepDaysOf({ ROUTER_CALLS_KEEP_DAYS: "Infinity" }) === 90,
     "ROUTER_CALLS_KEEP_DAYS is held between the default window and 90 days");
+  const keepDoc = JSON.parse(readFileSync(new URL("../docs/configuration.json", import.meta.url), "utf8")).vars?.ROUTER_CALLS_KEEP_DAYS;
+  ok(typeof keepDoc === "string" && keepDoc.includes(`between ${DEFAULT_DAYS} and ${MAX_DAYS} (default ${MAX_DAYS})`) && !/at least/.test(keepDoc),
+    `the configuration reference states the same bounds and default (${keepDoc})`);
   const dir = mkdtempSync(join(tmpdir(), "router-calls-keep-"));
   try {
     const file = join(dir, "router-calls.ndjson");

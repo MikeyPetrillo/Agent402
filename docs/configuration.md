@@ -1132,7 +1132,7 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `ROUTER_CALLS_FILE` | File (NDJSON, appended) of the paid router call records the operator's /__operator/router-calls.json reads (the state database holds them, append-only, when one is configured). | `/data/router-calls.ndjson` | `src/router-calls.js` |
-| `ROUTER_CALLS_KEEP_DAYS` | Days of paid router call records kept (at least and by default 90). |  | `src/router-calls.js` |
+| `ROUTER_CALLS_KEEP_DAYS` | Days of paid router call records kept: a whole number held between 30 and 90 (default 90). |  | `src/router-calls.js` |
 | `ROUTER_EXCLUDED_SELLER_HASHES` | Extra sellers the router never buys from, as a comma list of digests (sha256 of the lowercased registrable domain, first 20 hex); a host or any parent domain that hashes to one is excluded, while discovery still lists it. |  | `src/router-listed-only.js` |
 | `ROUTER_QUERY_DEADLINE_MS` | Router query deadline, in milliseconds. | `10000` | `src/router-pool.js` |
 | `ROUTER_QUEUE_MAX` | Router queue maximum. | `256` | `src/router-pool.js` |
