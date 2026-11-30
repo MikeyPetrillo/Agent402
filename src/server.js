@@ -962,7 +962,7 @@ import { usdcDomainVerdict, usdcDomainMismatchDetail, unsignableByStockBuyer } f
 import { acceptsFromLive402 } from "./x402-live-quote.js";
 import { spend as sharedSpend, refund as sharedRefund, sharedLimitEnabled } from "./shared-limit.js";
 import { x402SalesWindow } from "./sales-ledger.js";
-import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, answerDigestWindow, recordSale, externalSalesForSlugs, salesSummary, salesSummaryAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, mppSales, cardSales, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath } from "./sales-ledger.js";
+import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, answerDigestWindow, recordSale, externalSalesForSlugs, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, mppSales, cardSales, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath } from "./sales-ledger.js";
 import { correctServerLedger, summaryOf as saleRepeatsSummary } from "./sale-repeats-correction.js";
 import { createScorecard, scorecardBody, scorecardPage, sampleOk as scorecardSampleOk, scorecardNetworkKey, SCORECARD_MONTHS, SCORECARD_MIN_GROUP, SCORECARD_SAMPLES, scorecardPublishesTx } from "./scorecard.js";
 import { reconcileSettlements } from "./settlement-reconcile.js";
@@ -5794,8 +5794,11 @@ const revenueTurn = () => new Promise((r) => setImmediate(r));
 const revenueAllTime = ({ awaitRebuild = false } = {}) => memoSurfaceAsync("revenue:allTime", 60_000, async () => {
   const allTime = await ledgerSummaryAsync(revenueWallets()); await revenueTurn();
   const sales = await salesSummaryAsync(); await revenueTurn();
+  // Revenue by payment source (src/revenue-sources.js): the shared ledger
+  // reading's, else (cold, at boot) one walk of its own across turns.
+  const bySource = currentLedgerFigures()?.bySource ?? await salesBySourceAsync({ days: 30 }); await revenueTurn();
   const mpp = mppSales({ detailed: false });
-  return { allTime, sales, mpp };
+  return { allTime, sales, bySource, mpp };
 }, { awaitRebuild });
 // The /revenue page's ledger figures, one per turn. The buyer concentration is
 // the daily series' own figure (one shared read of the payment history) rather
@@ -5808,7 +5811,7 @@ async function buildRevenuePageLedger() {
   try { daily = await memoSurfaceAsync("revenue:daily", 120_000, buildRevenueDaily, { awaitRebuild: true }); } catch { daily = null; }
   const agents = daily?.concentration || ledgerBuyerConcentration(revenueWallets());
   const partial = totals.partial === true || daily?.partial === true;
-  return { allTime: totals.allTime, mpp: totals.mpp, card, decide, agents, ...(partial ? { partial: true } : {}) };
+  return { allTime: totals.allTime, mpp: totals.mpp, bySource: totals.bySource, card, decide, agents, ...(partial ? { partial: true } : {}) };
 }
 // The /revenue series, built across event-loop turns: each figure is one
 // synchronous SQLite pass, and together they held the loop 0.6-1.2 s in one
@@ -10432,7 +10435,7 @@ function chainPageExtras(chainKey) {
 // refreshed past HOST_FIGURES_TTL_MS, and built at boot. A page then only
 // picks its network's row out of it.
 const LEDGER_FIGURE_WINDOWS = [30, HOST_ALL_TIME_DAYS];
-let ledgerFigures = null; // { at, summary: Map(days -> salesSummary), byNetwork: Map(days -> externalByNetwork) }
+let ledgerFigures = null; // { at, summary: Map(days -> salesSummary), byNetwork: Map(days -> externalByNetwork), bySource: salesBySource }
 let ledgerFiguresBuild = null;
 function refreshLedgerFigures() {
   if (!ledgerFiguresBuild) {
@@ -10440,7 +10443,8 @@ function refreshLedgerFigures() {
       const summary = new Map(), byNetwork = new Map();
       for (const days of LEDGER_FIGURE_WINDOWS) summary.set(days, await salesSummaryAsync({ days }));
       for (const days of LEDGER_FIGURE_WINDOWS) byNetwork.set(days, await externalByNetworkAsync({ days }));
-      ledgerFigures = { at: Date.now(), summary, byNetwork };
+      const bySource = await salesBySourceAsync({ days: 30 });
+      ledgerFigures = { at: Date.now(), summary, byNetwork, bySource };
       return ledgerFigures;
     })().finally(() => { ledgerFiguresBuild = null; });
   }
@@ -12697,8 +12701,8 @@ if (REFERRAL_GATE) {
 // The AWS Marketplace gate (src/aws-marketplace-gate.js), mounted beside the
 // referral gate and ahead of every payment gate: its own paywall for /aws and
 // /aws/<slug>, offering only the AWS Billing x402 offer. A served call is
-// booked once on the private rail "aws", which no public reader or figure
-// counts; the paid-quote trust a settled call earns is earned here too.
+// booked once on the private rail "aws": public figures count it, no public
+// reader returns its row; the paid-quote trust a settled call earns is earned here too.
 // Built asynchronously (it imports the seller SDK); until it is ready, or if
 // it could not be built, /aws answers as an unknown path.
 let AWS_GATE = null;

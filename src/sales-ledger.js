@@ -59,6 +59,8 @@ import { ARRIVALS, arrivalOfSale } from "./funnel.js";
 import { enableWal } from "./sqlite-wal.js";
 import { isOneSaleSettlement, oneSaleScopeSql, repeatRowsSql } from "./sale-repeats.js";
 import { x402SalesSql } from "./payer-origin.js";
+import { buildSourceBreakdown, PACK_RAIL, MPP_WIRES } from "./revenue-sources.js";
+import { NON_DOLLAR_ASSET_META } from "./non-dollar-assets.js";
 
 const HAS_DATA_DIR = existsSync("/data");
 const DB_PATH = process.env.SALES_LEDGER_DB || join(HAS_DATA_DIR ? "/data" : "/tmp", "agent402-sales.db");
@@ -2053,6 +2055,52 @@ function* salesSummarySteps({ days = 30, detailed = false } = {}) {
     })),
     byPath: salesByPath({ days }),
     cardBySource: cardSalesBySource({ days }),
+  };
+}
+
+// Revenue by payment source (src/revenue-sources.js), public on /revenue and
+// /api/revenue: external rows on the counted rails, valued at what the buyer
+// paid (SALE_AMOUNT_SQL), plus the prepaid-credits packs sold (PACK_RAIL),
+// which the breakdown shows and never adds. One walk of the whole ledger
+// gives the all-time and the recent window together (`recent` marks a row at
+// or after the window's start). Grouped, never a row: no tx and no payer is
+// selected, so an "aws" or "referral" row is read only as a count and a sum.
+const qSourcePage = db.prepare(`
+  SELECT rail, network, wire, asset, CASE WHEN ts >= ? THEN 1 ELSE 0 END AS recent, COUNT(*) AS n,
+         SUM(CAST(ROUND(${SALE_AMOUNT_SQL} * ${NANO_PER_USD}) AS INTEGER)) AS nano
+  ${WINDOW_PAGE} AND internal = 0 AND (rail IN ${COUNTED_RAILS_SQL} OR rail = '${PACK_RAIL}')
+  GROUP BY rail, network, wire, asset, recent`);
+// The token amounts of the external sales paid in a non-dollar token
+// (CASHCAT), summed in BigInt: an 18-decimal amount does not fit a SQL sum.
+const MPP_WIRES_SQL = "(" + MPP_WIRES.map((w) => "'" + w + "'").join(",") + ")";
+const NON_DOLLAR_ASSETS_SQL = "(" + Object.keys(NON_DOLLAR_ASSET_META).map((a) => "'" + a + "'").join(",") + ")";
+const qSourceTokensPage = db.prepare(`
+  SELECT asset, token_amount AS units, CASE WHEN ts >= ? THEN 1 ELSE 0 END AS recent
+  ${WINDOW_PAGE} AND internal = 0 AND rail IN ${COUNTED_RAILS_SQL} AND token_amount IS NOT NULL
+    AND LOWER(asset) IN ${NON_DOLLAR_ASSETS_SQL}
+    AND (wire IS NULL OR wire NOT IN ${MPP_WIRES_SQL})`);
+/** { allTime, recent: { days, ... } }: each a buildSourceBreakdown answer. */
+// Database mode: reads the in-memory mirror; exact for this process's landed writes, at most REFRESH_MS (15 s) behind another container's.
+export function salesBySource({ days = 30, now = Date.now() } = {}) { return runSteps(salesBySourceSteps({ days, now })); }
+/** salesBySource, spread over event-loop turns on elapsed time (same answer). */
+export function salesBySourceAsync({ days = 30, now = Date.now() } = {}) { return runStepsAsync(salesBySourceSteps({ days, now })); }
+function* salesBySourceSteps({ days = 30, now = Date.now() } = {}) {
+  const d = Math.max(1, Math.floor(Number(days)) || 30);
+  const recentSince = now - d * 86_400_000;
+  const groups = new Map();
+  const tokens = [];
+  yield* windowPages(0, (a, b) => {
+    for (const r of qSourcePage.all(recentSince, a, b, 0)) {
+      const key = [r.rail, r.network, r.wire, r.asset, r.recent].join("\u0000");
+      const g = groups.get(key);
+      if (g) { g.n += r.n; g.nano += Number(r.nano) || 0; } else groups.set(key, { rail: r.rail, network: r.network, wire: r.wire, asset: r.asset, recent: r.recent, n: r.n, nano: Number(r.nano) || 0 });
+    }
+    for (const t of qSourceTokensPage.all(recentSince, a, b, 0)) tokens.push(t);
+  });
+  const all = [...groups.values()];
+  return {
+    allTime: buildSourceBreakdown(all, tokens),
+    recent: { days: d, ...buildSourceBreakdown(all.filter((g) => g.recent), tokens.filter((t) => t.recent)) },
   };
 }
 

@@ -64,12 +64,15 @@ export const PAYING_RAILS_SQL = `(${PAYING_RAILS.map((r) => `'${r}'`).join(",")}
 // An "aws" row (src/aws-marketplace-gate.js) is a sale through the AWS
 // Marketplace front door: paid in US dollars on the buyer's AWS bill, its
 // transaction the payment id, its payer none (the AWS buyer is an opaque id
-// that stays with the gate). It is private like "referral" (no public reader
-// returns it) and, unlike "referral", HELD out of every public figure
-// (UNCOUNTED_PRIVATE_RAILS): no total, ranking or per-network split counts it.
+// that stays with the gate). It is private like "referral": no public reader
+// returns its row (its payment id, any buyer id). Like "referral" it is
+// COUNTED in every public figure (totals, rankings, the by-source breakdown
+// of src/revenue-sources.js, where it is its own "aws" line with a count and
+// dollars); its per-network key is "aws:base", which names no chain, so no
+// chain's figure reads it. It carries no payer, so no buyer figure reads it.
 export const PRIVATE_RAILS = Object.freeze(["referral", "aws"]);
-/** Private rails no public figure counts: read only by operator views. */
-export const UNCOUNTED_PRIVATE_RAILS = Object.freeze(["aws"]);
+/** Private rails no public figure counts (none today): read only by operator views. */
+export const UNCOUNTED_PRIVATE_RAILS = Object.freeze([]);
 export function isPrivateRail(rail) {
   return PRIVATE_RAILS.includes(String(rail || ""));
 }

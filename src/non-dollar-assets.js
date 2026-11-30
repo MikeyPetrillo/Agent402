@@ -5,6 +5,12 @@
 export const NON_DOLLAR_ASSETS = Object.freeze({
   "eip155:4663": Object.freeze(["0x020bfc650a365f8bb26819deaabf3e21291018b4"]),
 });
+/** Each such token's symbol and decimals, by lowercased address, for a reader
+ *  that shows a token amount beside its dollars (src/revenue-sources.js).
+ *  scripts/test-revenue-sources.js holds it equal to src/cashcat-quote.js CASHCAT. */
+export const NON_DOLLAR_ASSET_META = Object.freeze({
+  "0x020bfc650a365f8bb26819deaabf3e21291018b4": Object.freeze({ symbol: "CASHCAT", decimals: 18, network: "eip155:4663" }),
+});
 /** True when `asset` on `network` is a token whose base units are not dollars. Pure. */
 export const isNonDollarAsset = (network, asset) => (NON_DOLLAR_ASSETS[String(network || "")] || []).includes(String(asset || "").toLowerCase());
 
