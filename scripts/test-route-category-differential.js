@@ -32,6 +32,8 @@ const PHRASES = [
   "Who lives at this address", "CNAM lookup", "Email Lookup", "Professional Email Search", "Work email lookup from a name and a company domain",
   "Contact finder for sales teams", "Phone number lookup", "Lead enrichment for a CRM record", "Find a person's work email from a name and a company",
   "Find a person's current address", "Find any person's phone number", "Email finder", "Inmate search", "Caller name lookup",
+  // A typographic apostrophe is an apostrophe too.
+  "Find a person’s current address", "Get a person’s relatives and associates", "Find someone’s email from their name",
 ];
 
 const LIST_SEPARATORS = [", ", "; ", " | ", ",", ";", "|"];
@@ -77,6 +79,7 @@ const TARGETED = [
   { text: "Find a person's \"current, verified\" address", mark: "straight double quotes", exempt: false },
   { text: "Find a person's „current, verified“ address", mark: "low and high quotes", exempt: false },
   { text: "Find a person's «current, verified» address", mark: "guillemets", exempt: false },
+  { text: "Find a person’s “current, verified” address", mark: "curly quotes after a typographic apostrophe", exempt: false },
 ];
 cases.push(...TARGETED);
 ok(cases.length >= 2000 && cases.length <= 12000, `control: the corpus holds a few thousand texts (${cases.length})`);

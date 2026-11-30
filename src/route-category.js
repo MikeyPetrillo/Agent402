@@ -137,8 +137,8 @@ function bracketReadings(seg, from, pairs, wordsOf) {
         for (const part of aside.split(SEGMENT_BREAK)) { const pw = wordsOf(part); if (pw) asides.push(pw); }
       }
       aside = "";
-    } else if (OPENER.test(ch) || CLOSER.test(ch)) {
-      // An unpaired bracket is a space.
+    } else if (ch !== "\u2019" && (OPENER.test(ch) || CLOSER.test(ch))) {
+      // An unpaired bracket is a space (an apostrophe stays for wordsOf).
       if (depth === 0) { outer += " "; inline += " "; } else aside += " ";
     } else if (depth === 0) { outer += ch; inline += ch; } else aside += ch;
   }
