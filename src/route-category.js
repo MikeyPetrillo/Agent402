@@ -38,9 +38,10 @@
 // src/capability-gaps.js reads listing names the same way (gapNamedBy).
 //
 // The segment readings only ADD readings. Every text is also read flat
-// (flatWords): cut only at a comma, semicolon or pipe outside every bracket,
-// with sentence marks, brackets and quotes as word separators, and the lead
-// cut at the first sentence end. A pattern that matches any reading
+// (flatWords): the fields joined by a space, cut only at a comma, semicolon
+// or pipe the seller wrote outside every bracket, with sentence marks,
+// brackets and quotes as word separators, and the lead cut at the first
+// sentence end. A pattern that matches any reading
 // refuses, so the one phrase the segments let through is one a list
 // separator parts ("Blocklist lookup. Email headers parsed" is refused).
 //
@@ -304,7 +305,10 @@ function firstSentenceOf(description) {
 // A seller field as text (a crawled listing can put a number, an object or an
 // array where a string belongs; reading one must never throw).
 const asText = (v) => (typeof v === "string" ? v : typeof v === "number" || typeof v === "boolean" ? String(v) : "");
-export function routeTextOf(row, lead = leadOf) {
+// `sep` joins the fields: " | " parts them for the segment readings; the
+// flat reading joins them with a space, so a phrase split across two fields
+// (route "/api/people", name "Search API") still reads as one.
+export function routeTextOf(row, lead = leadOf, sep = " | ") {
   if (!row || typeof row !== "object") return "";
   let path = asText(row.route) || asText(row.path);
   if (!path && typeof row.url === "string") { try { path = new URL(row.url).pathname; } catch { path = ""; } }
@@ -312,8 +316,8 @@ export function routeTextOf(row, lead = leadOf) {
   path = path.slice(0, NORM_MAX).replace(/[\u2019']/g, "").replace(/[^\p{L}\p{N}]+/gu, " ");
   const tags = Array.isArray(row.tags) ? row.tags.map(asText).join(" ") : "";
   // An identifier (workEmailLookup, PeopleSearch) reads as its words too.
-  const ids = [path, asText(row.slug), asText(row.name)].map((x) => x.slice(0, NAME_MAX)).map((x) => { const y = splitCase(x); return y === x ? "" : y; }).filter(Boolean).join(" | ");
-  return [path, asText(row.slug), asText(row.name), ids, tags, lead(asText(row.description))].join(" | ");
+  const ids = [path, asText(row.slug), asText(row.name)].map((x) => x.slice(0, NAME_MAX)).map((x) => { const y = splitCase(x); return y === x ? "" : y; }).filter(Boolean).join(sep);
+  return [path, asText(row.slug), asText(row.name), ids, tags, lead(asText(row.description))].join(sep);
 }
 
 /** The id of the first personal-data pattern the route's own text matches, or null. */
@@ -326,7 +330,7 @@ export function personalDataMatch(row) {
   // The flat reading's text is a prefix-wise part of raw's (its lead never
   // runs longer), so the raw gate on raw answers for both.
   if (!rawGate(raw)) return null;
-  const flatRaw = typeof row === "string" ? row : routeTextOf(row, firstSentenceOf);
+  const flatRaw = typeof row === "string" ? row : routeTextOf(row, firstSentenceOf, " ");
   for (const t of [normalize(raw), normalizeFlat(flatRaw)]) {
     if (!PREFILTER.test(t)) continue;
     for (const p of PERSONAL_DATA_PATTERNS) {

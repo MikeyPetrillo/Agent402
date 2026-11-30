@@ -11,7 +11,11 @@
 // scripts/test-router-people-data.js, as names and as description leads),
 // with each mark kind inserted at a word gap picked by a fixed seed, and each
 // bracket and quote pair wrapped around two words with a list separator
-// inside, as a route name and as a description. Deterministic; offline.
+// inside, as a route name and as a description. Then every phrase split at
+// every word gap across each pair of fields (route, slug, name, tags,
+// description), the fields between them left empty: the frozen classifier
+// read the fields as one string, so a phrase across two fields was refused
+// and still is. Deterministic; offline.
 //
 //   node scripts/test-route-category-differential.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -101,6 +105,36 @@ ok(frozenRefused > 2000, `control: the frozen classifier refuses most of the cor
 ok(exempted > 0, `control: list-separator cases are in the corpus (${exempted} exempt)`);
 ok(missed.length === 0, `every text the frozen classifier refused is refused now, unless a list separator parts it outside a bracket (${missed.length} missed${missed.length ? `: ${missed.slice(0, 12).join(" ; ")}` : ""})`);
 for (const t of TARGETED) ok(routeExcludedCategory(asName(t.text)) === "personal_data" && (t.nameOnly || routeExcludedCategory(asDescription(t.text)) === "personal_data"), `refused as a name${t.nameOnly ? "" : " and as a description"}: ${t.mark}`);
+
+// A phrase split across two fields.
+{
+  const FIELDS = ["route", "slug", "name", "tags", "description"];
+  const put = (row, field, words) => {
+    if (field === "route") row.route = `/api/${words.join("-")}`;
+    else if (field === "slug") row.slug = words.join("-");
+    else if (field === "name") row.name = words.join(" ");
+    else if (field === "tags") row.tags = [words.join(" ")];
+    else row.description = `${words.join(" ")}.`;
+  };
+  const rows = [
+    { route: "/api/people", name: "Search API" }, { route: "/api/background", name: "Check" }, { route: "/v1/skip", slug: "trace" },
+    { name: "Person", description: "Enrichment from an email." }, { name: "Email", description: "Finder for any domain." },
+  ];
+  for (const phrase of PHRASES) {
+    const w = phrase.split(" ");
+    for (let i = 0; i < FIELDS.length; i++) for (let j = i + 1; j < FIELDS.length; j++) for (let g = 1; g < w.length; g++) {
+      const row = {};
+      put(row, FIELDS[i], w.slice(0, g));
+      put(row, FIELDS[j], w.slice(g));
+      rows.push(row);
+    }
+  }
+  const refusedBefore = rows.filter((r) => frozen.routeExcludedCategory(r));
+  const crossMissed = refusedBefore.filter((r) => !routeExcludedCategory(r)).map((r) => JSON.stringify(r).slice(0, 120));
+  ok(rows.length > 1000 && refusedBefore.length > 500, `control: the cross-field corpus holds ${rows.length} rows, ${refusedBefore.length} refused by the frozen classifier`);
+  ok(crossMissed.length === 0, `a phrase split across two fields is refused whenever the frozen classifier refused it (${crossMissed.length} missed${crossMissed.length ? `: ${crossMissed.slice(0, 8).join(" ; ")}` : ""})`);
+  for (const r of rows.slice(0, 5)) ok(routeExcludedCategory(r) === "personal_data", `refused across fields: ${JSON.stringify(r)}`);
+}
 
 // The relaxation itself: a phrase parted by a list separator outside every
 // bracket is not personal data (the false positives the segments fixed).
