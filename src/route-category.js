@@ -22,28 +22,74 @@
 // A change here changes what the router buys: add a positive AND a control.
 
 // Segments: a phrase never spans a clause or list boundary in prose (a
-// name, a tag, a description's lead). A comma, semicolon, pipe, bracket or a
-// sentence end separates two items ("DNS lookup, email security" is two
-// products, not an "email lookup"), so the text is cut there and the
-// segments joined by " | ", which no pattern below crosses: every pattern
-// reads words separated by spaces. A slash is a word separator, never a
-// break ("Email/finder" is an email finder; "SSL/TLS" is two words). A colon
-// is a word separator too, never a break: "Tenant screening: report" and
-// "Court records: for any person by full name" are one product each, and a
-// rare listing that uses a colon between two items is read as one phrase,
-// the safe side for this rule. A product name has no boundary inside it ("Work email lookup",
+// name, a tag, a description's lead). A comma, semicolon, pipe or a sentence
+// end separates two items ("DNS lookup, email security" is two products, not
+// an "email lookup"), so the text is cut there and the segments joined by
+// " | ", which no pattern below crosses: every pattern reads words separated
+// by spaces. A slash is a word separator, never a break ("Email/finder" is an
+// email finder; "SSL/TLS" is two words). A colon is a word separator too,
+// never a break: "Tenant screening: report" and "Court records: for any
+// person by full name" are one product each, and a rare listing that uses a
+// colon between two items is read as one phrase, the safe side for this
+// rule. A product name has no boundary inside it ("Work email lookup",
 // "workEmailLookup", "email-finder"). A route path is not prose: every
 // character in it that is not a letter or digit is a word separator
 // (routeTextOf), so "/v1/people/search" reads "v1 people search".
 // src/capability-gaps.js reads listing names the same way (gapNamedBy).
-export const SEGMENT_BREAK = /[,;|()[\]{}]+|[.!?]+(?=\s|$)/;
+//
+// A bracketed aside ((), [] or {}) is cut OUT of its segment and read as a
+// segment of its own, and the text around it is rejoined: "Find a person's
+// (current) address" reads "find a persons address | current", and "DNS
+// lookup (email security)" reads "dns lookup | email security". An aside of
+// one word is also read in line ("Tenant screening (report)", "Contact
+// (enrichment) API", "(People) search"): one word qualifies nothing. An aside
+// of more words is a qualifier and never joins the words around it ("Phone
+// (lookup by carrier prefix only)", "Email (lookup history)"). Brackets nest
+// (an inner pair is part of its outer aside, any kind closes any kind), an
+// unclosed bracket's aside runs to the end of its segment ("People (search"
+// reads "people search" in line), and a stray closing bracket is a word
+// separator. One linear pass per segment.
+export const SEGMENT_BREAK = /[,;|]+|[.!?]+(?=\s|$)/;
+const OPEN_BRACKET = "([{";
+const CLOSE_BRACKET = ")]}";
+/** A segment's readings: the outer text with every aside cut, the outer text
+ *  with each one-word aside in line (when there is one), then each aside. */
+function bracketReadings(seg, wordsOf) {
+  let outer = "";
+  let inline = "";
+  let aside = "";
+  let depth = 0;
+  let hasInline = false;
+  const asides = [];
+  const closeAside = () => {
+    const w = wordsOf(aside);
+    if (w) {
+      asides.push(w);
+      if (!w.includes(" ")) { inline += ` ${w} `; hasInline = true; }
+    }
+    aside = "";
+  };
+  for (const ch of seg) {
+    if (OPEN_BRACKET.includes(ch)) {
+      if (depth === 0) { outer += " "; inline += " "; } else aside += " ";
+      depth++;
+    } else if (CLOSE_BRACKET.includes(ch)) {
+      if (depth === 0) { outer += " "; inline += " "; continue; }
+      depth--;
+      if (depth === 0) closeAside(); else aside += " ";
+    } else if (depth === 0) { outer += ch; inline += ch; } else aside += ch;
+  }
+  if (depth > 0) closeAside();
+  const out = [wordsOf(outer)];
+  if (hasInline) out.push(wordsOf(inline));
+  return out.concat(asides);
+}
 /** ` seg | seg ` from `s`, each segment read by `wordsOf` (trimmed words). */
 export function segmentWords(s, wordsOf) {
   const out = [];
   for (const seg of String(s).split(SEGMENT_BREAK)) {
     // A colon is not a break: wordsOf turns it into a word separator.
-    const w = wordsOf(seg);
-    if (w) out.push(w);
+    for (const w of bracketReadings(seg, wordsOf)) if (w) out.push(w);
   }
   return ` ${out.join(" | ")} `;
 }

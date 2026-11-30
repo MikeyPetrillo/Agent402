@@ -131,6 +131,10 @@ for (const r of CONTROLS) ok(personalDataMatch(r) === null && routeExcludedCateg
     // The route text alone (no name or slug carries the words): the patterns.
     { route: "/v1/x", slug: "x", name: "Mail check", description: "Parses the sender email, lookup results cached for an hour" },
     { route: "/v1/x", slug: "x", name: "Mail check", description: "Phone (lookup by carrier prefix only)" },
+    // An aside of more words is a qualifier: it never joins the words around it.
+    { route: "/v1/x", slug: "x", name: "Email (lookup history)", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Phone [lookup by carrier prefix only", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Weather (people) forecast", description: "Returns it." },
   ];
   for (const r of domainRows) {
     ok(personalDataMatch(r) === null && routeExcludedCategory(r) === null && handOffFamilyOf(r) === null,
@@ -159,6 +163,15 @@ for (const r of CONTROLS) ok(personalDataMatch(r) === null && routeExcludedCateg
     { route: "/v1/x", slug: "x", name: "Email/finder", description: "Returns it." },
     { route: "/v1/x", slug: "x", name: "Email: finder", description: "Returns it." },
     { route: "/v1/x", slug: "people/search", name: "x", description: "Returns it." },
+    // A bracketed aside is cut out of its sentence and read as its own
+    // segment; the words around it are rejoined, and a one-word aside is
+    // also read in line (src/route-category.js segmentWords).
+    ...["Find a person's (current) address and phone number", "Criminal (arrest) records for any person", "Tenant screening (report) for landlords",
+      "Employment screening (API) for HR", "Contact (enrichment) API", "Lead [enrichment] from name and company", "LinkedIn profile (scraper)",
+      // Nested, unbalanced and leading brackets cannot hide the product.
+      "People (search", "(People) search", "People ((search))", "People [search) API", "{People} lookup", "People search)", "Skip (trace]"]
+      .map((name) => ({ route: "/v1/x", slug: "x", name, description: "Returns it." })),
+    { route: "/v1/x", slug: "x", name: "x", description: "Find a person's (current) address and phone number." },
   ];
   ok(handOffFamilyOf({ slug: "x", name: "Email/finder" })?.id === "email-finder" && handOffFamilyOf({ slug: "x", name: "Email: finder" })?.id === "email-finder" && handOffFamilyOf({ slug: "x", name: "Work email: lookup by name and company" })?.id === "email-finder", "a slash or a colon in a name still names the email-finder family");
   for (const r of realProducts) ok(routeExcludedCategory(r) === "personal_data", `a real person-data product still matches inside its own segment: ${r.slug} / ${JSON.stringify(r.name)} / ${r.route} (${personalDataMatch(r)})`);
