@@ -15,13 +15,12 @@
 // never outlives the code it excuses.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
-import { indexSource, inlinedModules } from "./lib/server-source.js";
+import { indexSource, serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.log("FAIL -", m); } };
 
-// The modules moved out of server.js are read as the files they are.
-const FILES = ["src/x402-index.js", "src/server.js", "src/referral-book.js", ...inlinedModules()];
+const FILES = ["src/x402-index.js", "src/server.js", "src/referral-book.js"];
 const RESOLVERS = new Set(["r", "res", "resolve", "ok", "done"]);
 // Each entry: the file, the start of the callback's text (whitespace folded)
 // and why it may run bare. Match is by prefix on the folded argument text.
@@ -32,7 +31,7 @@ const ALLOW = [
   { file: "src/server.js", arg: "() => { _mppSubs.sweepStaleCanaries()", reason: "our own subscription canaries; an async sweep whose rejection is caught" },
   { file: "src/server.js", arg: "() => { probeOxAlphaAvailability()", reason: "reads the upstream model catalog for our own tier; async, rejection caught" },
   { file: "src/server.js", arg: "() => { _humanCheckout.recoverAbandoned()", reason: "our own card checkout claims; async, rejection caught" },
-  { file: "src/server/operator-auth.js", arg: "() => { const now = Date.now(); for (const [sid, s] of operatorSessions)", reason: "sweeps our own operator session map" },
+  { file: "src/server.js", arg: "() => { const now = Date.now(); for (const [sid, s] of operatorSessions)", reason: "sweeps our own operator session map" },
   { file: "src/server.js", arg: "() => { try { resetShedCounters(); }", reason: "resets our own shed counters inside its own try" },
   { file: "src/server.js", arg: "() => { regLimiter.sweep(); }", reason: "sweeps our own registration limiter map" },
   { file: "src/server.js", arg: "() => { mppRegLimiter.sweep(); }", reason: "sweeps our own MPP registration limiter map" },
@@ -133,7 +132,8 @@ function audit(text, file, allow = ALLOW) {
 }
 const used = new Set();
 for (const file of FILES) {
-  const text = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+  // server.js is read with its moved src/server/ modules inlined at their markers.
+  const text = file === "src/server.js" ? serverSource() : readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
   const a = audit(text, file);
   for (const where of a.bare) ok(false, `${where}: a scheduled callback that is neither contained() nor allowlisted with a reason`);
   for (const e of a.used) used.add(e);

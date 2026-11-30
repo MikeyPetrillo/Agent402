@@ -101,7 +101,8 @@ ok(stale.length === 0, stale.length ? `ALLOW names a file outside the set: ${sta
     "openclaw/README.md": "the package READMEs", "tollbooth/README.md": "the package READMEs", adapters: "the adapter READMEs",
     plugins: "`plugins/`", ".claude-plugin": "the plugin manifests", ".codex-plugin": "the plugin manifests",
     ".cursor-plugin": "the plugin manifests", "openclaw/openclaw.plugin.json": "the plugin manifests",
-    ...Object.fromEntries(SOURCE_FILES.map((f) => [f, `\`${f}\``])),
+    // A module moved out of src/server.js is named by the file it was moved from.
+    ...Object.fromEntries(SOURCE_FILES.map((f) => [f, inlinedModules().includes(f) ? "`src/server.js`" : `\`${f}\``])),
   };
   ok(sentence.length > 0, "CLAUDE.md carries the hidden-character sentence");
   const unmapped = PATHS.filter((p) => !PHRASE[p]);
