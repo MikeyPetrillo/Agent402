@@ -299,7 +299,7 @@ holds it.
 | `CREDITS_HOLD_REFRESH_MAX_MS` | Credits hold refresh maximum, in milliseconds. |  | `src/credits.js` |
 | `CREDITS_INDEXES` | Prepaid credits table indexes built in the background; off leaves them to an operator. | `on` | `src/credits.js` |
 | `CREDITS_INDEX_DELAY_MS` | Delay before the prepaid credits index build starts after the store's first load, in milliseconds. | `60000` | `src/credits.js` |
-| `CREDITS_SALES` | 1, true, on or yes turns prepaid credit sales on; unset keeps them off. |  | `src/credits-sales.js` |
+| `CREDITS_SALES` | 1, true, on or yes turns prepaid credit sales on; unset keeps them off. |  | `src/changelog.js`, `src/credits-sales.js` |
 
 ## DATABENTO
 
@@ -1131,7 +1131,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `ROUTER_CALLS_FILE` | File of the paid router call records the operator's /__operator/router-calls.json reads (the state database holds them when one is configured). | `/data/router-calls.json` | `src/router-calls.js` |
+| `ROUTER_CALLS_FILE` | File (NDJSON, appended) of the paid router call records the operator's /__operator/router-calls.json reads (the state database holds them, append-only, when one is configured). | `/data/router-calls.ndjson` | `src/router-calls.js` |
 | `ROUTER_CALLS_KEEP_DAYS` | Days of paid router call records kept (at least and by default 90). |  | `src/router-calls.js` |
 | `ROUTER_EXCLUDED_SELLER_HASHES` | Extra sellers the router never buys from, as a comma list of digests (sha256 of the lowercased registrable domain, first 20 hex); a host or any parent domain that hashes to one is excluded, while discovery still lists it. |  | `src/router-listed-only.js` |
 | `ROUTER_QUERY_DEADLINE_MS` | Router query deadline, in milliseconds. | `10000` | `src/router-pool.js` |
