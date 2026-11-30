@@ -5,16 +5,21 @@
 // an individual (people search, background checks, skip tracing, reverse
 // phone or email lookup, enrichment of a named person, a person's criminal or
 // court records, tenant or employment screening, a person's address or
-// relatives) stays LISTED in the index like any other route, but it is not
+// relatives, a company's decision-maker, a person's profile, and the
+// contacts published on a company's or a business's website, which list
+// named staff as often as role inboxes) stays LISTED in the index like any other route, but it is not
 // router-dispatchable: dispatchEligibility labels it `category_excluded`,
 // routeQuery never ranks it, and route-execute never selects or pays it.
 //
 // The decision reads only the route's own text as the index stores it: its
 // path, slug, name, tags and the first sentence of its description (the
-// product, not every use it lists). Deterministic, no model, no network.
+// product, not every use it lists). A tag alone refuses a contact-channel
+// kind only beside a person word (see TAG_NEEDS_PERSON). Deterministic, no
+// model, no network.
 //
 // THE PATTERN LIST IS HERE AND NOWHERE ELSE. Each pattern names the product,
-// not a word that merely occurs in one: company enrichment, firmographics,
+// not a word that merely occurs in one: company enrichment (without its
+// published contacts), firmographics,
 // domain or WHOIS data, wallet analytics, sanctions and KYB screening of a
 // person or entity, ID-number format validators and the "person" fields of
 // unrelated APIs must not match (scripts/test-router-people-data.js holds
@@ -203,13 +208,13 @@ function normalizeFlat(s) {
 // turns other characters into spaces or segment breaks, which split words
 // and never join them, so text holding none of these stems cannot pass PREFILTER either, and
 // most routes skip the Unicode pass altogether.
-const RAW_STEMS = /people|person|individual|someone|somebody|background|skip|reverse|white|criminal|arrest|conviction|mugshot|inmate|offender|tenant|renter|applicant|employ|relative|associate|live|reside|enrich|caller|cnam|finder|linkedin|prospect|lead|email|contact|phone|candidate/;
+const RAW_STEMS = /people|person|individual|someone|somebody|background|skip|reverse|white|criminal|arrest|conviction|mugshot|inmate|offender|tenant|renter|applicant|employ|relative|associate|live|reside|enrich|caller|cnam|finder|linkedin|prospect|lead|email|contact|phone|candidate|decision|profile|username|handle/;
 function rawGate(s) {
   return RAW_STEMS.test(String(s || "").slice(0, NORM_MAX).toLowerCase().replace(/[\u2019']/g, ""));
 }
 
 // A cheap gate: no pattern below can match text that carries none of these.
-const PREFILTER = /\b(?:people|person|persons|individual|individuals|someone|somebody|someones|background|skip|reverse|white ?pages|criminal|arrest|conviction|convictions|mugshots?|inmate|inmates|offender|offenders|tenant|tenants|renter|applicant|applicants|employment|employee|employees|relatives|associates|lives|lived|resides|enrich|enriches|enriching|enriched|enrichment|caller|cnam|finder|linkedin|prospect|prospects|leads?|email|emails|contact|contacts|phone|candidates?)\b/;
+const PREFILTER = /\b(?:people|person|persons|individual|individuals|someone|somebody|someones|background|skip|reverse|white ?pages|criminal|arrest|conviction|convictions|mugshots?|inmate|inmates|offender|offenders|tenant|tenants|renter|applicant|applicants|employment|employee|employees|relatives|associates|lives|lived|resides|enrich|enriches|enriching|enriched|enrichment|caller|cnam|finder|linkedin|prospect|prospects|leads?|email|emails|contact|contacts|phone|candidates?|decision|profiles?|username|usernames|handle)\b/;
 
 // Words that turn "people search" into prose about a crowd ("where people
 // search for it most"): a product name is not followed by these.
@@ -253,6 +258,10 @@ export const PERSONAL_DATA_PATTERNS = Object.freeze([
   { id: "email_lookup", re: /\b(?:(?:work|business|professional|corporate|personal) )?emails? (?:address(?:es)? )?(?:lookup|lookups|look up|finders?|discovery|locator)\b|\b(?:work|business|professional|corporate|personal) emails? (?:address(?:es)? )?(?:search|searches)\b/ },
   { id: "contact_finder", re: /\bcontacts? (?:finder|finders|lookup|look up|locator|discovery|enrich|enrichment)\b/ },
   { id: "phone_lookup", re: /\bphone (?:number |numbers )?(?:lookup|lookups|look up|finder|owner|owners)\b/ },
+  // A named person found or profiled: a company's decision-maker, a
+  // person's profile, a profile looked up by a username or handle.
+  { id: "decision_maker", re: /\b(?:find|finds|finding|search|searches|search for|identify|identifies|locate|locates|get|gets|look up|looks up|lookup|discover|discovers)(?: [a-z0-9]+){0,3} decision makers?\b|\bdecision makers? (?:search|searches|lookup|look up|finder|finders|ids?|by (?:title|name|role|seniority|company|domain)|at (?:a |an |any |the |one )?(?:company|companies|domain|organization)|for (?:a |an |any |the |one )?(?:company|companies|domain|organization))\b/ },
+  { id: "person_profile", re: /\b(?:persons|someones|individuals|somebodys) (?:[a-z0-9]+ ){0,3}profiles?\b|\bprofiles? (?:by|from|for) (?:a |an |their |his |her |one |any )?(?:username|usernames|user name|user handle|social handle|handle|profile slug|profile url|linkedin url)\b/ },
   { id: "person_enrichment", re: /\b(?:people|peoples|person|persons|contact|contacts|lead|leads|prospect|prospects|individual|individuals|candidate|candidates) (?:data )?(?:enrich|enriches|enriching|enriched|enrichment)\b|\b(?:enrich|enriches|enriching|enriched) (?:a |an |the |any |your |my )?(?:people|person|persons|contact|contacts|lead|leads|prospect|prospects|individual|individuals|candidate|candidates|linkedin)\b/ },
 ]);
 
@@ -264,8 +273,14 @@ export const PERSONAL_DATA_PATTERNS = Object.freeze([
 // families accept, as a superset (scripts/test-capability-gaps.js holds the two
 // together).
 const NAMED_EMAIL_FINDER = / (?:find|finds|finding|finder|finders|lookup|look up|discover|discovery|search|searches|locate|locator) (?:(?:work|business|professional|corporate|personal) )?emails? | emails? (?:address(?:es)? )?(?:finder|finders|lookup|lookups|look up|discovery|search|searches|locator) /;
-const NAMED_ENRICH = / (?:enrich|enriches|enriching|enrichment|enriched) /;
-const NAMED_PERSON = / (?:person|persons|people|peoples|contact|contacts|lead|leads|prospect|prospects|individual|individuals|candidate|candidates|linkedin) /;
+// Enrichment of a person is named only when the two words stand together
+// ("Person Enrich", "Bulk Contact Enrichment", "Enrich a person", "Enrich
+// B2B person profile", "People & company enrichment"), never when they merely share a name ("Enrich a
+// company: firmographics, contacts", "Launch leads: every enriched launch").
+// src/capability-gaps.js PERSON_ENRICH_NAMED is the same shape.
+const ENRICH_WORD = "(?:enrich|enriches|enriching|enrichment|enriched)";
+const PERSON_WORD = "(?:person|persons|people|peoples|contact|contacts|lead|leads|prospect|prospects|individual|individuals|candidate|candidates|linkedin)";
+const NAMED_PERSON_ENRICH = new RegExp(` ${PERSON_WORD}(?: s)?(?: (?:and|or))?(?: (?:company|companies|business|businesses|organization|organizations))?(?: (?:data|profile|profiles|record|records|details|info))? ${ENRICH_WORD} | ${ENRICH_WORD}(?: (?:a|an|the|any|your|my|one|b2b|bulk|single|full)){0,2} ${PERSON_WORD} `);
 const NAME_MAX = 200;
 const splitCase = (s) => s.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2");
 const asciiWords = (seg) => seg.replace(/[^a-z0-9]+/g, " ").trim();
@@ -276,7 +291,7 @@ function namedPersonalData(field) {
   const s = field.slice(0, NAME_MAX);
   for (const n of new Set([nameWords(s), nameWords(splitCase(s)), flatNameWords(s), flatNameWords(splitCase(s))])) {
     if (NAMED_EMAIL_FINDER.test(n)) return "email_lookup";
-    if (NAMED_ENRICH.test(n) && NAMED_PERSON.test(n)) return "person_enrichment";
+    if (NAMED_PERSON_ENRICH.test(n)) return "person_enrichment";
   }
   return null;
 }
@@ -320,12 +335,43 @@ export function routeTextOf(row, lead = leadOf, sep = " | ") {
   return [path, asText(row.slug), asText(row.name), ids, tags, lead(asText(row.description))].join(sep);
 }
 
-/** The id of the first personal-data pattern the route's own text matches, or null. */
-export function personalDataMatch(row) {
-  if (row && typeof row === "object") {
-    const named = namedPersonalData(row.slug) || namedPersonalData(row.name);
-    if (named) return named;
-  }
+// Tags are a seller's search keywords, often a list of every query it hopes
+// to rank for ("phone number lookup" on a phone-format parser, "lead
+// enrichment" on a website audit). A tag alone refuses for the product kinds
+// no business tool is named for (people search, skip tracing, background
+// checks and the rest); for a contact-channel kind (an email, phone or contact
+// lookup, a finder, an enrichment) it refuses only when the route's name, its
+// lead sentence or a tag also names a person ("person", "people", "employee"). A listing whose name or lead
+// names the product is refused whatever its tags say.
+const TAG_NEEDS_PERSON = new Set(["email_lookup", "email_finder", "contact_finder", "phone_lookup", "person_enrichment", "profile_enrichment"]);
+const PERSON_POINTER = /\b(?:person|persons|people|peoples|individual|individuals|someone|someones|somebody|somebodys|employee|employees|candidate|candidates|applicant|applicants|tenant|tenants|renter|renters)\b/;
+function pointsAtPerson(row) {
+  const tags = Array.isArray(row.tags) ? row.tags.map(asText).join(" | ") : "";
+  const t = `${asText(row.name)} | ${tags} | ${leadOf(asText(row.description))}`;
+  return rawGate(t) && (PERSON_POINTER.test(normalize(t)) || PERSON_POINTER.test(normalizeFlat(`${asText(row.name)} | ${tags} | ${firstSentenceOf(asText(row.description))}`)));
+}
+
+// Published contacts read off a company's or a business's own website (its
+// emails, phone numbers and contact details). Such a page lists named staff
+// as often as role inboxes, so a listing whose name or lead sentence sells
+// them is refused like a contact finder, whatever its tags say. Read on the
+// name and the lead only, as plain words (a list of outputs is the product
+// here, so commas do not part it), within a twelve-word window.
+const CONTACT_OUT = "(?:contacts|contact emails?|contact details|contact info|contact information|contact data|email addresses|emails|phone numbers|phones|role emails|business emails?)";
+// A website the contacts are read from, not any "site" (a trial's sites) or
+// "web page" (a scanner reads web pages and emails as input): a site or a
+// page counts only after "from", "of" or "on".
+const CONTACT_SRC = "(?:websites?|web sites?|homepages?|home pages?|contact pages?|(?:from|of|on) (?:a |an |any |the |one |each |its )?(?:web pages?|sites?)|(?:a |an |its |the |one |any )?(?:company|business|corporate) domains?|(?:from|by) (?:a |its |the |one |any )?domain)";
+// "never registrant contacts", "no emails": a denied output is not the product.
+// (A bounded lookbehind: one word at most between the denial and the output.)
+const CONTACT_NOT = "(?<! (?:no|never|not|nor|without)(?: [a-z0-9]+)?)";
+const CONTACT_SCRAPE = new RegExp(`${CONTACT_NOT} ${CONTACT_OUT}(?: [a-z0-9]+){0,12} ${CONTACT_SRC} | ${CONTACT_SRC}(?: [a-z0-9]+){0,12}${CONTACT_NOT} ${CONTACT_OUT} `);
+const plainWords = (s) => ` ${String(s).slice(0, NORM_MAX).toLowerCase().replace(/[\u2019']/g, "").replace(/[^a-z0-9]+/g, " ").trim()} `;
+function contactScrape(row) {
+  return [asText(row.name), leadOf(asText(row.description)), firstSentenceOf(asText(row.description))].some((t) => rawGate(t) && CONTACT_SCRAPE.test(plainWords(t)));
+}
+
+function scanPatterns(row, admit) {
   const raw = typeof row === "string" ? row : routeTextOf(row);
   // The flat reading holds the same field words as raw or fewer (its lead
   // stops at the first sentence end), joined by a space instead of " | ",
@@ -338,10 +384,25 @@ export function personalDataMatch(row) {
     for (const p of PERSONAL_DATA_PATTERNS) {
       if (!p.re.test(t)) continue;
       if (p.personOnly && NOT_A_PERSON_SUBJECT.test(t) && !PERSON_SUBJECT.test(t)) continue;
+      if (admit && !admit(p)) continue;
       return p.id;
     }
   }
   return null;
+}
+
+/** The id of the first personal-data pattern the route's own text matches, or null. */
+export function personalDataMatch(row) {
+  if (!row || typeof row !== "object") return scanPatterns(row);
+  const named = namedPersonalData(row.slug) || namedPersonalData(row.name);
+  if (named) return named;
+  if (contactScrape(row)) return "contact_scrape";
+  const tagged = Array.isArray(row.tags) && row.tags.some((t) => asText(t));
+  if (!tagged) return scanPatterns(row);
+  const untagged = scanPatterns({ ...row, tags: [] });
+  if (untagged) return untagged;
+  let person;
+  return scanPatterns(row, (p) => !TAG_NEEDS_PERSON.has(p.id) || (person ??= pointsAtPerson(row)));
 }
 
 /**
@@ -351,7 +412,7 @@ export function personalDataMatch(row) {
  * index module) and route-execute's candidate filter for every chain.
  */
 /** Both gates, for the test that holds the raw one to be a superset. */
-export const __routeCategoryGatesForTests = Object.freeze({ rawGate, prefilter: (s) => PREFILTER.test(normalize(s)), prefilterSource: PREFILTER.source });
+export const __routeCategoryGatesForTests = Object.freeze({ rawGate, prefilter: (s) => PREFILTER.test(normalize(s)), prefilterSource: PREFILTER.source, tagNeedsPerson: TAG_NEEDS_PERSON, pointsAtPerson });
 
 export function routeExcludedCategory(row) {
   return personalDataMatch(row) ? "personal_data" : null;

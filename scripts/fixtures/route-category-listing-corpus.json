@@ -1,5 +1,5 @@
 {
-"about": "Real outside listing texts from the public seller index (/api/index/tools, 2026-11-30), scrubbed: no origin, host, seller name or payTo; words outside a plain-word list replaced by x. Fields are the ones the classifiers read. Verdicts frozen: main = scripts/fixtures/route-category-main-981600ca6.js, current = src/route-category.js, handOff = handOffFamilyOf (src/capability-gaps.js). review = a hand classification. Read by scripts/test-route-category-corpus.js.",
+"about": "Real outside listing texts from the public seller index (/api/index/tools, 2026-11-30), scrubbed: no origin, host, seller name or payTo; words outside a plain-word list replaced by x. Fields are the ones the classifiers read. Verdicts frozen: main = scripts/fixtures/route-category-main-981600ca6.js, current = src/route-category.js, handOff = handOffFamilyOf (src/capability-gaps.js). review and reviewHandOff = hand classifications (2026-11-30); see scripts/test-route-category-corpus.js for the classes. Read by scripts/test-route-category-corpus.js.",
 "rows": [
 {
 "route": "/api/ai-email-draft",
@@ -110,8 +110,12 @@
 "tags": [],
 "description": "Check a company from its domain before your agent emails, pays or x it. You get domain age and registrar (RDAP), email provider, DMARC policy, x it verified, homepage name, socials, public emails and tech stack. Use it to qualify a lead or vet a vendor; for one DNS fact use domain.x",
 "main": null,
-"current": null,
-"handOff": null
+"current": "personal_data",
+"handOff": null,
+"review": {
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
+}
 },
 {
 "route": "/feedback/x",
@@ -253,8 +257,8 @@
 "current": "personal_data",
 "handOff": "person-enrichment",
 "review": {
-"class": "company-contacts",
-"note": "a website or business: published contacts"
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
 }
 },
 {
@@ -634,7 +638,21 @@
 "handOff": null,
 "review": {
 "class": "false-refusal",
-"note": "an SEO audit; refused on its tags"
+"note": "an SEO audit; its slug reads \"contact discovery\""
+}
+},
+{
+"route": "/x/company-dossier",
+"slug": "x-company-dossier",
+"name": "B2B Company Domain Due-Diligence Dossier",
+"tags": [],
+"description": "All-in-one B2B due-diligence dossier for any company domain: RDAP age/registrar/x, DNS SPF/DMARC/MX, live HTTPS security headers (A-F), tech stack/x, x.x/x.x, homepage profile/contacts, and web mentions with trust_score (0-100) and verdict.",
+"main": null,
+"current": "personal_data",
+"handOff": null,
+"review": {
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
 }
 },
 {
@@ -649,8 +667,8 @@
 "current": "personal_data",
 "handOff": "person-enrichment",
 "review": {
-"class": "company-contacts",
-"note": "a website or business: published contacts"
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
 },
 "reviewHandOff": {
 "class": "handoff-wrong",
@@ -669,8 +687,8 @@
 "current": "personal_data",
 "handOff": "person-enrichment",
 "review": {
-"class": "company-contacts",
-"note": "a website or business: published contacts"
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
 },
 "reviewHandOff": {
 "class": "handoff-wrong",
@@ -779,10 +797,10 @@
 ],
 "description": "Enrich 1-5 public domains per call with company/homepage metadata, JSON-x organization evidence, public social/about/contact links, DNS, security headers, technology x, x and evidence x.",
 "main": "personal_data",
-"current": "personal_data",
+"current": null,
 "handOff": null,
 "review": {
-"class": "false-refusal",
+"class": "fixed-false-refusal",
 "note": "company metadata by domain"
 }
 },
@@ -800,10 +818,10 @@
 ],
 "description": "Batch public domain/company enrichment for AI agents. Enrich 1-5 domains per paid call with homepage metadata, JSON-x organization evidence, public social/about/contact links, A/x/MX/SPF/DMARC DNS, security headers, technology x, x and evidence x. Public HTTPS + DNS only; lower ",
 "main": "personal_data",
-"current": "personal_data",
+"current": null,
 "handOff": null,
 "review": {
-"class": "false-refusal",
+"class": "fixed-false-refusal",
 "note": "company metadata by domain"
 }
 },
@@ -899,8 +917,8 @@
 "current": "personal_data",
 "handOff": null,
 "review": {
-"class": "company-contacts",
-"note": "a website or business: published contacts"
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
 }
 },
 {
@@ -920,8 +938,8 @@
 "current": "personal_data",
 "handOff": null,
 "review": {
-"class": "company-contacts",
-"note": "a website or business: published contacts"
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
 }
 },
 {
@@ -1108,10 +1126,10 @@
 ],
 "description": "Phone check for voice agents before x a business. Give the phone number and, if known, the business website. Returns advice (call, use_link, do_not_call) with the online booking or contact link to use instead of calling, opening hours when published, and any recorded opt-out from AI calls. Sa",
 "main": "personal_data",
-"current": "personal_data",
+"current": null,
 "handOff": null,
 "review": {
-"class": "false-refusal",
+"class": "fixed-false-refusal",
 "note": "whether a business number takes calls"
 }
 },
@@ -1256,6 +1274,22 @@
 "handOff": null
 },
 {
+"route": "/company",
+"slug": "company_profile",
+"name": "Company - domain profile from free public x (RDAP, DNS, homepage)",
+"tags": [
+"Data"
+],
+"description": "Check a company from its domain before your agent emails, pays or x it. You get domain age and registrar (RDAP), email provider, DMARC policy, x it verified, homepage name, socials, public emails and tech stack. Use it to qualify a lead or vet a vendor; for one DNS fact use domain.x",
+"main": null,
+"current": "personal_data",
+"handOff": null,
+"review": {
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
+}
+},
+{
 "route": "/api/companies/suggest",
 "slug": "companiesSuggestWrappedGet",
 "name": "Company autocomplete with the free-tier x wrapped around the results",
@@ -1268,6 +1302,25 @@
 "handOff": null
 },
 {
+"route": "/api/company-contacts",
+"slug": "company_contacts",
+"name": "Company contacts: public business contact details from the company's own website only - role emails (info@, sales@) with",
+"tags": [
+"Core products",
+"company-data",
+"contacts",
+"b2b"
+],
+"description": "Company contacts: public business contact details from the company's own website only - role emails (info@, sales@) with MX check, main phone numbers (E.164), address, company/VAT ids and official social profiles. Personal emails and names x (x). x.x x.\n\nWhen to use: Use x",
+"main": null,
+"current": "personal_data",
+"handOff": null,
+"review": {
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
+}
+},
+{
 "route": "/domain",
 "slug": "domainEmailIntel",
 "name": "Company domain email intel: mail provider, catch-all, SPF-revealed x tools, DMARC, public emails, likely pattern",
@@ -1278,8 +1331,12 @@
 ],
 "description": "Email intelligence for a company domain: mail provider (Google x, x 365, x...), catch-all status, x tools revealed by SPF (x, x, x, x...), DMARC policy, public email addresses found on the company's own website with source URLs, and the likely ",
 "main": null,
-"current": null,
-"handOff": null
+"current": "personal_data",
+"handOff": null,
+"review": {
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
+}
 },
 {
 "route": "/api/finance/company",
@@ -1349,8 +1406,8 @@
 "current": "personal_data",
 "handOff": null,
 "review": {
-"class": "company-contacts",
-"note": "company enrichment by domain"
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
 }
 },
 {
@@ -1363,13 +1420,13 @@
 "description": "Company enrichment by domain: pass x, get name, legal name, description, logo, industry, employees, x, x, country, stock tickers, LEI, role emails, phones, address, socials, tech stack, email provider, SPF/DMARC, verified x, registrar and domain age. Keyless public x: the x",
 "main": "personal_data",
 "current": "personal_data",
-"handOff": "person-enrichment",
+"handOff": null,
 "review": {
-"class": "company-contacts",
-"note": "company enrichment by domain"
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
 },
 "reviewHandOff": {
-"class": "handoff-wrong",
+"class": "fixed-handoff",
 "note": "company enrichment, named for person-enrichment by \"enrich\" with \"contacts\", \"lead\" or \"linkedin\" anywhere in the name"
 }
 },
@@ -1386,13 +1443,13 @@
 "description": "Lead enrichment and contact-info scraping in one request. Finds the email addresses, phone numbers, street address, social profiles and booking or x link published on a company website. Paid per request from a wallet (no key or account). Not charged if the site cannot be read.",
 "main": "personal_data",
 "current": "personal_data",
-"handOff": "person-enrichment",
+"handOff": null,
 "review": {
-"class": "company-contacts",
-"note": "company enrichment by domain"
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
 },
 "reviewHandOff": {
-"class": "handoff-wrong",
+"class": "fixed-handoff",
 "note": "company enrichment, named for person-enrichment by \"enrich\" with \"contacts\", \"lead\" or \"linkedin\" anywhere in the name"
 }
 },
@@ -1409,11 +1466,11 @@
 ],
 "description": "Company enrichment: domain in, company profile out - name, description, language, logo, founding date, address (x), official social profiles, key pages (contact, about, x, x) and email provider (MX). Only the company's own website and DNS; x.x x; no personal data.",
 "main": "personal_data",
-"current": "personal_data",
+"current": null,
 "handOff": null,
 "review": {
-"class": "company-contacts",
-"note": "company enrichment by domain"
+"class": "fixed-false-refusal",
+"note": "company data with no contact values; passes since enrichment must name a person next to it"
 }
 },
 {
@@ -1441,6 +1498,26 @@
 "handOff": null
 },
 {
+"route": "/x/company-profile",
+"slug": "company_profile",
+"name": "Company Profile by Domain",
+"tags": [
+"company",
+"domain",
+"enrichment",
+"kyb",
+"whois"
+],
+"description": "Company profile for a domain: the company name and description from its own homepage, social profiles (X, LinkedIn, x and more), public contact emails, domain age and expiry and registrar (RDAP), hosting network and country, mail provider with SPF and DMARC, technology x (x, x",
+"main": null,
+"current": "personal_data",
+"handOff": null,
+"review": {
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
+}
+},
+{
 "route": "/api/company",
 "slug": "companyProfilePost",
 "name": "Company profile from a domain (x Company API's public subset)",
@@ -1464,8 +1541,56 @@
 "current": "personal_data",
 "handOff": null,
 "review": {
-"class": "company-contacts",
-"note": "company enrichment by domain"
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
+}
+},
+{
+"route": "/paid/company-enrich",
+"slug": "paid-company-enrich",
+"name": "Company profile from a domain: name, description, logo, language, address, public contact emails and phones, social p...",
+"tags": [],
+"description": "Company profile from a domain: name, description, logo, language, address, public contact emails and phones, social profiles, x x, and registration facts (domain age, registrar, mail provider). Built only from what the company x on its own homepage (title, x tags, schema",
+"main": null,
+"current": "personal_data",
+"handOff": null,
+"review": {
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
+}
+},
+{
+"route": "/api/x/company",
+"slug": "company_api_x_company_get",
+"name": "Company profile from a domain: name, description, socials, contacts, tech, age",
+"tags": [
+"web"
+],
+"description": "Enriches a company or project domain in one call: name and description, logo, social profiles (X/x, LinkedIn, x, x, x...), public emails and phones, address and founding date from x, website x, email provider (MX) and domain age (RDAP). For lead research, ",
+"main": null,
+"current": "personal_data",
+"handOff": null,
+"review": {
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
+}
+},
+{
+"route": "/api/company-info",
+"slug": "getCompanyInfo",
+"name": "Company profile from its website in one call",
+"tags": [
+"company",
+"enrichment",
+"firmographics"
+],
+"description": "Company profile from its website in one call: name, description, logo, founding date, address, phones, emails, social profiles and links to about/contact/x/x pages, from structured data and the page. Takes 1-4 s. Price: $0.005 per call via x402 (USDC on Base).",
+"main": null,
+"current": "personal_data",
+"handOff": null,
+"review": {
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
 }
 },
 {
@@ -1485,8 +1610,8 @@
 "current": "personal_data",
 "handOff": null,
 "review": {
-"class": "company-contacts",
-"note": "company enrichment by domain"
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
 }
 },
 {
@@ -1533,11 +1658,15 @@
 ],
 "description": "Company/domain enrichment from a domain, URL or email: homepage title and description, social profiles (X, LinkedIn, x, x.), email provider (Google x, x 365...), email-sending x from SPF, x vendors from DNS verification records (x, x, x, x...), ",
 "main": "personal_data",
-"current": "personal_data",
-"handOff": "person-enrichment",
+"current": null,
+"handOff": null,
 "reviewHandOff": {
-"class": "handoff-wrong",
+"class": "fixed-handoff",
 "note": "company enrichment, named for person-enrichment by \"enrich\" with \"contacts\", \"lead\" or \"linkedin\" anywhere in the name"
+},
+"review": {
+"class": "fixed-false-refusal",
+"note": "company data by domain; refused before on \"enrichment\" and \"LinkedIn\" anywhere in the name"
 }
 },
 {
@@ -1551,8 +1680,26 @@
 ],
 "description": "Company/domain enrichment from public x for a domain, URL or work email: company name, description, logo, address, social profiles (LinkedIn, X, x...), contact emails/phones from the homepage; email provider from MX (Google x, x 365...), SPF/DMARC policy; DNS host/provider",
 "main": null,
-"current": null,
-"handOff": null
+"current": "personal_data",
+"handOff": null,
+"review": {
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
+}
+},
+{
+"route": "/company",
+"slug": "company",
+"name": "Company/organization info for a domain from free public x: homepage x + x, social links, contact emails",
+"tags": [],
+"description": "Company/organization info for a domain from free public x: homepage x + x, social links, contact emails on the page, x (x, x, industry, website, x), DNS MX email provider",
+"main": null,
+"current": "personal_data",
+"handOff": null,
+"review": {
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
+}
 },
 {
 "route": "/compare",
@@ -1579,6 +1726,25 @@
 "main": null,
 "current": null,
 "handOff": null
+},
+{
+"route": "/api/company-contacts",
+"slug": "companyContacts",
+"name": "Contact details a company x on its own website: shared emails, phones, address, verified legal identifiers, x",
+"tags": [
+"Leads",
+"Compliance",
+"France",
+"x"
+],
+"description": "Company contact details as published by the company on its own website: shared emails only (contact@, press@, x@; personal addresses never returned), phones in E.164, head-office address, social pages, contact form, and legal identifiers checked (SIREN x, VAT x, x, x register) ",
+"main": null,
+"current": "personal_data",
+"handOff": null,
+"review": {
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
+}
 },
 {
 "route": "/x/contacts",
@@ -1683,6 +1849,22 @@
 "main": null,
 "current": null,
 "handOff": null
+},
+{
+"route": "/x/company",
+"slug": "x_x_company_get",
+"name": "Crypto company lookup: website, X, x, x, team page, business email ($0.003)",
+"tags": [
+"labels"
+],
+"description": "Crypto company / project lookup by token symbol, contract address or name: official website, X handle, x org, x URL, team page URL, business/press contact email only when published on the project's own domain (no personal data), category, chains, description, with source links and as_of. Sou",
+"main": null,
+"current": "personal_data",
+"handOff": null,
+"review": {
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
+}
 },
 {
 "route": "/x/pack-size",
@@ -2182,8 +2364,8 @@
 "current": "personal_data",
 "handOff": null,
 "review": {
-"class": "company-contacts",
-"note": "a website or business: published contacts"
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
 }
 },
 {
@@ -2195,8 +2377,12 @@
 ],
 "description": "Emails, phone numbers and social profiles (LinkedIn, X, x, x, YouTube, x, x and more) from a company's own website. Pass one domain or URL: it reads the homepage and up to 4 contact, about and imprint pages, x x emails, reads x data, and adds company ",
 "main": null,
-"current": null,
-"handOff": null
+"current": "personal_data",
+"handOff": null,
+"review": {
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
+}
 },
 {
 "route": "/company/enrich",
@@ -2206,13 +2392,13 @@
 "description": "One enriched record per company domain: a bounded keyless site crawl (name, industry, description, social links, contacts), a tech-stack fingerprint, keyless DNS/RDAP depth (email provider, x-from-DNS, domain age + registrar) and the live x-x x block. x by canonical domain.",
 "main": "personal_data",
 "current": "personal_data",
-"handOff": "person-enrichment",
+"handOff": null,
 "review": {
-"class": "company-contacts",
-"note": "company enrichment by domain"
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
 },
 "reviewHandOff": {
-"class": "handoff-wrong",
+"class": "fixed-handoff",
 "note": "company enrichment, named for person-enrichment by \"enrich\" with \"contacts\", \"lead\" or \"linkedin\" anywhere in the name"
 }
 },
@@ -2226,7 +2412,11 @@
 "description": "Provider-backed person, company or contact enrichment with explicit match status and x delivery",
 "main": "personal_data",
 "current": "personal_data",
-"handOff": "person-enrichment"
+"handOff": null,
+"reviewHandOff": {
+"class": "handoff-dropped",
+"note": "no longer named for the family; still refused as personal data"
+}
 },
 {
 "route": "/person",
@@ -2281,14 +2471,14 @@
 ],
 "description": "Resolves any LinkedIn company slug (`company=x`), company URL, or corporate domain (`domain=x`) into normalized B2B firmographic fields: **Description** (`description`, `x`), **Contact** (`website`, `domain`), **Industry** (`industry`), **Employees** (`company_size`), **x",
 "main": "personal_data",
-"current": "personal_data",
-"handOff": "person-enrichment",
+"current": null,
+"handOff": null,
 "review": {
-"class": "company-contacts",
-"note": "company enrichment by domain"
+"class": "fixed-false-refusal",
+"note": "company data with no contact values; passes since enrichment must name a person next to it"
 },
 "reviewHandOff": {
-"class": "handoff-wrong",
+"class": "fixed-handoff",
 "note": "company enrichment, named for person-enrichment by \"enrich\" with \"contacts\", \"lead\" or \"linkedin\" anywhere in the name"
 }
 },
@@ -2414,8 +2604,12 @@
 ],
 "description": "Extract contact details from a web page: email addresses (x x links and [at]-x ones), phone numbers (x links and visible numbers) and postal addresses from structured data. Fast (1-3 s). Price: $0.003 per call via x402 (USDC on Base).",
 "main": null,
-"current": null,
-"handOff": null
+"current": "personal_data",
+"handOff": null,
+"review": {
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
+}
 },
 {
 "route": "/contacts",
@@ -2431,8 +2625,8 @@
 "current": "personal_data",
 "handOff": null,
 "review": {
-"class": "company-contacts",
-"note": "a website or business: published contacts"
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
 }
 },
 {
@@ -2444,6 +2638,22 @@
 "main": null,
 "current": null,
 "handOff": null
+},
+{
+"route": "/api/x/extract-contact",
+"slug": "extractContact",
+"name": "Extract public business contact information from a website",
+"tags": [
+"contact"
+],
+"description": "Securely x the x public business website (homepage plus up to 3 likely contact/about/support pages on the same domain) and returns publicly available business contact information as structured JSON.",
+"main": null,
+"current": "personal_data",
+"handOff": null,
+"review": {
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
+}
 },
 {
 "route": "/x402/contact-extract",
@@ -2462,8 +2672,8 @@
 "current": "personal_data",
 "handOff": null,
 "review": {
-"class": "company-contacts",
-"note": "a website or business: published contacts"
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
 }
 },
 {
@@ -2483,8 +2693,47 @@
 "current": "personal_data",
 "handOff": null,
 "review": {
-"class": "company-contacts",
-"note": "a website or business: published contacts"
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
+}
+},
+{
+"route": "/x402/contact-batch",
+"slug": "contactBatch",
+"name": "Extract public business contacts from up to 100 websites",
+"tags": [
+"business",
+"contacts",
+"batch"
+],
+"description": "Extract publicly listed business contacts from 1–100 public business websites in one paid request. Returns per-site company names, emails, phones, social profiles, and addresses where present as structured JSON.",
+"main": null,
+"current": "personal_data",
+"handOff": null,
+"review": {
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
+}
+},
+{
+"route": "/x/website-due-diligence",
+"slug": "research_website_business",
+"name": "Extract public company website contacts: emails, phone numbers and technology signals",
+"tags": [
+"business-research",
+"website-contacts",
+"contact-information",
+"email-extraction",
+"phone-numbers",
+"company-enrichment"
+],
+"description": "Find public contact information on a known company website: email address candidates, phone numbers, social profile links, page identity and technology x. Extract x from initial HTML in up to four successfully fetched documents. No x rendering, email verification or person ",
+"main": null,
+"current": "personal_data",
+"handOff": null,
+"review": {
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
 }
 },
 {
@@ -2546,10 +2795,10 @@
 ],
 "description": "Use when you know the company and business function and want one senior decision-maker. x x the underlying person search automatically, so no SQL is x. x402 price: $0.45.",
 "main": null,
-"current": null,
+"current": "personal_data",
 "handOff": null,
 "review": {
-"class": "miss",
+"class": "fixed-miss",
 "note": "one named senior person at a company (a person search)"
 }
 },
@@ -2584,6 +2833,22 @@
 "handOff": null
 },
 {
+"route": "/contacts",
+"slug": "findContacts",
+"name": "Find a website's public emails, phone numbers and social profiles",
+"tags": [
+"Reading"
+],
+"description": "Find a company website's public emails, phone numbers, social profiles and contact page. Up to 5 sites per call.",
+"main": null,
+"current": "personal_data",
+"handOff": null,
+"review": {
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
+}
+},
+{
 "route": "/mpp/email-finder",
 "slug": "email-finder",
 "name": "Find a work email from a LinkedIn profile URL, handle, or name and company.",
@@ -2612,8 +2877,8 @@
 "current": "personal_data",
 "handOff": null,
 "review": {
-"class": "company-contacts",
-"note": "a website or business: published contacts"
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
 }
 },
 {
@@ -2632,8 +2897,8 @@
 "current": "personal_data",
 "handOff": null,
 "review": {
-"class": "company-contacts",
-"note": "a website or business: published contacts"
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
 }
 },
 {
@@ -2682,6 +2947,34 @@
 "handOff": "email-finder"
 },
 {
+"route": "/x/b2b-leads",
+"slug": "b2b_leads",
+"name": "Find public role-based business emails and company contact pages",
+"tags": [],
+"description": "One payable invocation costs $0.01 USDC on Base x.",
+"main": null,
+"current": "personal_data",
+"handOff": null,
+"review": {
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
+}
+},
+{
+"route": "/x/b2b-leads",
+"slug": "b2b_leads_post",
+"name": "Find public role-based business emails and company contact pages (JSON request)",
+"tags": [],
+"description": "JSON request with x url property. One invocation costs $0.01 USDC on Base x.",
+"main": null,
+"current": "personal_data",
+"handOff": null,
+"review": {
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
+}
+},
+{
 "route": "/x/conversion-leads",
 "slug": "muse_conversion_leak_lead_finder",
 "name": "Find qualified e-commerce conversion leak leads",
@@ -2707,10 +3000,10 @@
 ],
 "description": "Reads a business's own public website (home, booking and contact pages) and returns structured facts: about 150 tokens of JSON in under a second, instead of fetching and reading 1,800+ tokens of page text yourself. Paid per request from a wallet (no key or account). Not charged if the site cannot be",
 "main": "personal_data",
-"current": "personal_data",
+"current": null,
 "handOff": null,
 "review": {
-"class": "false-refusal",
+"class": "fixed-false-refusal",
 "note": "a restaurant booking link; refused on a tag"
 }
 },
@@ -2726,8 +3019,8 @@
 "current": "personal_data",
 "handOff": null,
 "review": {
-"class": "company-contacts",
-"note": "a website or business: published contacts"
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
 }
 },
 {
@@ -2871,10 +3164,10 @@
 ],
 "description": "Returns the public profile fields exposed without x in. Result identity can be unreported; x_slug identifies the x account separately. Work history, job x, employment inference and contact details are unavailable.\n\n**Price:** $0.01 per call.",
 "main": null,
-"current": null,
+"current": "personal_data",
 "handOff": null,
 "review": {
-"class": "miss",
+"class": "fixed-miss",
 "note": "a person's profile by slug"
 }
 },
@@ -2938,8 +3231,8 @@
 "current": "personal_data",
 "handOff": null,
 "review": {
-"class": "company-contacts",
-"note": "a website or business: published contacts"
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
 }
 },
 {
@@ -3055,6 +3348,20 @@
 "main": null,
 "current": null,
 "handOff": null
+},
+{
+"route": "/x/search/x",
+"slug": "search_leads_hero_x_x_search_x_get",
+"name": "Homepage hero x — cache-only, up to 5 rows with blurred emails",
+"tags": [],
+"description": "Homepage hero x. Cache-only — never calls x, never\nx the caller. Returns up to 5 cached rows that ALL have a public\nemail (filter is enforced at the SQL layer). Emails are partially\nx by ``cache.get_cached_results`` so full emails never escape\nthis path; the paid ``/x/s",
+"main": null,
+"current": "personal_data",
+"handOff": null,
+"review": {
+"class": "fixed-miss",
+"note": "a leads-search sample whose rows carry public emails"
+}
 },
 {
 "route": "/x/air-quality",
@@ -3235,14 +3542,14 @@
 ],
 "description": "The whole Launch Leads dataset in one purchase: every recent Show x launch with traction that runs on its own domain, enriched (segment, B2B, tech stack, email authentication and grade, key pages, company socials, maturity, SEO gaps, outreach x and a first line), as JSON rows (x, with the",
 "main": "personal_data",
-"current": "personal_data",
-"handOff": "person-enrichment",
+"current": null,
+"handOff": null,
 "review": {
-"class": "false-refusal",
+"class": "fixed-false-refusal",
 "note": "startups (companies) from launch posts"
 },
 "reviewHandOff": {
-"class": "handoff-wrong",
+"class": "fixed-handoff",
 "note": "company enrichment, named for person-enrichment by \"enrich\" with \"contacts\", \"lead\" or \"linkedin\" anywhere in the name"
 }
 },
@@ -3260,14 +3567,14 @@
 ],
 "description": "The whole Launch Leads dataset in one purchase: every recent Show x launch with traction that runs on its own domain, enriched (segment, B2B, tech stack, email authentication and grade, key pages, company socials, maturity, SEO gaps, outreach x and a first line), as JSON rows (x, with the",
 "main": "personal_data",
-"current": "personal_data",
-"handOff": "person-enrichment",
+"current": null,
+"handOff": null,
 "review": {
-"class": "false-refusal",
+"class": "fixed-false-refusal",
 "note": "startups (companies) from launch posts"
 },
 "reviewHandOff": {
-"class": "handoff-wrong",
+"class": "fixed-handoff",
 "note": "company enrichment, named for person-enrichment by \"enrich\" with \"contacts\", \"lead\" or \"linkedin\" anywhere in the name"
 }
 },
@@ -3285,14 +3592,14 @@
 ],
 "description": "Find young startups to sell to, partner with or scout: products x on Hacker News \"Show x\" in the last weeks that got traction and run on their own domain, each pre-enriched with segment and B2B signals, tech stack (x, framework, analytics, ad x, marketing x, chat, x,",
 "main": "personal_data",
-"current": "personal_data",
-"handOff": "person-enrichment",
+"current": null,
+"handOff": null,
 "review": {
-"class": "false-refusal",
+"class": "fixed-false-refusal",
 "note": "startups (companies) from launch posts"
 },
 "reviewHandOff": {
-"class": "handoff-wrong",
+"class": "fixed-handoff",
 "note": "company enrichment, named for person-enrichment by \"enrich\" with \"contacts\", \"lead\" or \"linkedin\" anywhere in the name"
 }
 },
@@ -3306,8 +3613,8 @@
 "current": "personal_data",
 "handOff": "person-enrichment",
 "review": {
-"class": "company-contacts",
-"note": "a website or business: published contacts"
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
 },
 "reviewHandOff": {
 "class": "handoff-wrong",
@@ -3388,8 +3695,8 @@
 "current": "personal_data",
 "handOff": null,
 "review": {
-"class": "false-refusal",
-"note": "a business booking link; refused on a tag"
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30 (a business website's contact details)"
 }
 },
 {
@@ -3516,10 +3823,10 @@
 ],
 "description": "Look up one public x profile by username.\n\nReturns x, follower count, business category, x email, and basic\nprofile metadata. **Email is partially x** (`x***@x`); use\n`/x/search` to get raw emails for outreach lists.\n\n**x:** $0.01 USDC per request, regardless",
 "main": null,
-"current": null,
+"current": "personal_data",
 "handOff": null,
 "review": {
-"class": "miss",
+"class": "fixed-miss",
 "note": "one person's social profile by username (borderline: public creator profile)"
 }
 },
@@ -3763,10 +4070,10 @@
 ],
 "description": "Parse, validate and format a phone number — E.164/national/international/x 3966, region and line type (syntactic validation, no carrier lookup). Paid x (x402 + MPP). Price: $0.002000 USDC per successful payment.",
 "main": "personal_data",
-"current": "personal_data",
+"current": null,
 "handOff": null,
 "review": {
-"class": "false-refusal",
+"class": "fixed-false-refusal",
 "note": "a syntactic phone parser; refused on a keyword tag"
 }
 },
@@ -4119,10 +4426,10 @@
 ],
 "description": "Call when x a short company website list. x 2-5 URL x for one fixed payment and returns x profiles in input order, with per-URL x. Batch deadline 18 x; each target at most 8.5 x. x only if at least half are x and no target was left unstar",
 "main": "personal_data",
-"current": "personal_data",
+"current": null,
 "handOff": null,
 "review": {
-"class": "false-refusal",
+"class": "fixed-false-refusal",
 "note": "website quality signals; \"No contact values\""
 }
 },
@@ -4139,10 +4446,10 @@
 ],
 "description": "Call before x a company website for web or marketing x. Returns its stack, builder, footer agency credit, x marketing tags, x details and website quality signals, with evidence and a 0-100 improvement opportunity score. Reads the homepage and up to two linked inter",
 "main": "personal_data",
-"current": "personal_data",
+"current": null,
 "handOff": null,
 "review": {
-"class": "false-refusal",
+"class": "fixed-false-refusal",
 "note": "website quality signals; \"No contact values\""
 }
 },
@@ -4487,11 +4794,15 @@
 "tags": [],
 "description": "On-Demand x & B2B Lead Scraping + Technical Website Flaw Enrichment ($2.50 USDC per 10-lead batch or Service-for-Service Trade). Returns verified external prospect domains (x: false), SSL/TLS status, mobile x/x telemetry, x 2.1 AA flaw counts, JSON-x & /x.x gaps, whit",
 "main": "personal_data",
-"current": "personal_data",
-"handOff": "person-enrichment",
+"current": null,
+"handOff": null,
 "review": {
-"class": "company-contacts",
-"note": "a website or business: published contacts"
+"class": "fixed-false-refusal",
+"note": "company data with no contact values; passes since enrichment must name a person next to it"
+},
+"reviewHandOff": {
+"class": "handoff-dropped",
+"note": "no longer named for the family"
 }
 },
 {
@@ -4608,14 +4919,14 @@
 ],
 "description": "Returns evidence-backed JSON for sales agents and CRM workflows: business type, contact x, website trust/friction x, x and conversion x, local-business lead-generation fit, prospect score, confidence, and a qualify/review/skip recommendation. Calls require x402 payment",
 "main": "personal_data",
-"current": "personal_data",
-"handOff": "person-enrichment",
+"current": null,
+"handOff": null,
 "review": {
-"class": "false-refusal",
+"class": "fixed-false-refusal",
 "note": "business website scoring"
 },
 "reviewHandOff": {
-"class": "handoff-wrong",
+"class": "fixed-handoff",
 "note": "company enrichment, named for person-enrichment by \"enrich\" with \"contacts\", \"lead\" or \"linkedin\" anywhere in the name"
 }
 },
@@ -5144,6 +5455,22 @@
 "handOff": null
 },
 {
+"route": "/x/site-contacts",
+"slug": "site_contacts",
+"name": "Website contact extraction",
+"tags": [
+"paid"
+],
+"description": "Public contact details published on a website: emails (x x links and [at] obfuscation, classified role or personal), phone numbers x to E.164, social profile links, address x and x x numbers for .se sites. x the given page plus up to 3 contact-like pa",
+"main": null,
+"current": "personal_data",
+"handOff": null,
+"review": {
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
+}
+},
+{
 "route": "/contacts",
 "slug": "contacts",
 "name": "Website contacts / lead enrichment: company emails (role vs personal, x-x x), phones, LinkedIn/X",
@@ -5159,8 +5486,8 @@
 "current": "personal_data",
 "handOff": "person-enrichment",
 "review": {
-"class": "company-contacts",
-"note": "a website or business: published contacts"
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
 }
 },
 {
@@ -5175,8 +5502,8 @@
 "current": "personal_data",
 "handOff": "google-maps",
 "review": {
-"class": "company-contacts",
-"note": "a website or business: published contacts"
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
 }
 },
 {
@@ -5273,6 +5600,26 @@
 "main": null,
 "current": null,
 "handOff": null
+},
+{
+"route": "/x/extract-contacts",
+"slug": "x-extract-contacts",
+"name": "x",
+"tags": [
+"B2B",
+"contacts",
+"email",
+"MX",
+"DNS"
+],
+"description": "Public company contact extractor: homepage, about, contact, team and x; x published emails and LinkedIn, X, x, x links. Native MX/SPF/DMARC checks; MX availability is not mailbox verification. Email pattern is x only from x x. $0.01; no emails, social",
+"main": null,
+"current": "personal_data",
+"handOff": null,
+"review": {
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
+}
 },
 {
 "route": "/x/screen",
@@ -5515,7 +5862,11 @@
 "description": "Search professionals across x+ profiles. Returns partial x with masked last names and no emails; use next_step (enrich_person) or unlock (bulk_enrich_people) with the returned x IDs to resolve verified deliverable work emails. Free-on-Miss: settled only if at least one result has re",
 "main": "personal_data",
 "current": "personal_data",
-"handOff": "person-enrichment"
+"handOff": null,
+"reviewHandOff": {
+"class": "handoff-dropped",
+"note": "no longer named for the family; still refused as personal data"
+}
 },
 {
 "route": "/api/pa-entity-one",
@@ -5780,8 +6131,12 @@
 ],
 "description": "Validate in real time whether an international E.164 phone number is registered on x, detect x Business x, resolve its x x (`<x>@x`), and return x country/region and x plan metadata. Also mounted at aliases `POST /x/x/validate`, `GET ",
 "main": "personal_data",
-"current": "personal_data",
-"handOff": null
+"current": null,
+"handOff": null,
+"review": {
+"class": "fixed-false-refusal",
+"note": "a phone-number registration check; refused before on a contact-enrichment tag alone (borderline)"
+}
 },
 {
 "route": "/api/nutrition/plan",
@@ -6012,10 +6367,14 @@
 "description": "x: local lead finder — Maps/places businesses for a query and location (up to 20) enriched with business contact details (role emails such as info@/sales@, business phones, social links; personal-looking emails dropped; opt-x x) extracted from each business website and contact page",
 "main": "personal_data",
 "current": "personal_data",
-"handOff": "person-enrichment",
+"handOff": null,
 "review": {
-"class": "company-contacts",
-"note": "a website or business: published contacts"
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30"
+},
+"reviewHandOff": {
+"class": "handoff-dropped",
+"note": "no longer named for the family; still refused as personal data"
 }
 },
 {

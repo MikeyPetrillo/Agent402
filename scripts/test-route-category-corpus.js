@@ -10,9 +10,8 @@
 // scripts/fixtures/route-category-main-981600ca6.js), `current` and `handOff`.
 // A change to either rule that flips a row fails here, naming the row: if the
 // flip is intended, record the new verdict in the fixture and, for a row with
-// a hand `review`, its new class in the same change. A row that main refused
-// and the current rule passes is the segment reading's one relaxation (a list
-// separator outside brackets) and carries the review class saying so.
+// a hand `review`, its new class in the same change. Every row whose verdict
+// differs from main's carries a review saying why.
 // Deterministic; offline.
 //
 //   node scripts/test-route-category-corpus.js
@@ -35,7 +34,6 @@ ok(Array.isArray(rows) && rows.length >= 300, `control: the corpus holds ${rows?
 const refused = rows.filter((r) => r.current);
 ok(refused.length >= 40 && rows.length - refused.length >= 200, `control: ${refused.length} refused and ${rows.length - refused.length} passed listings`);
 ok(rows.some((r) => r.handOff), "control: some listings are named for a hand-off family");
-ok(rows.some((r) => r.main && !r.current), "control: at least one listing main refused and the current rule passes");
 
 // The fixture holds only the fields the classifiers read, with no origin, host or address.
 {
@@ -63,26 +61,40 @@ ok(changed.main.length === 0, `the frozen main classifier reads every row as rec
 ok(changed.current.length === 0, `the personal-data rule reads every row as recorded (${changed.current.length} changed${changed.current.length ? `: ${changed.current.slice(0, 12).join(" ; ")}` : ""})`);
 ok(changed.handOff.length === 0, `the hand-off families read every row as recorded (${changed.handOff.length} changed${changed.handOff.length ? `: ${changed.handOff.slice(0, 12).join(" ; ")}` : ""})`);
 
-// Every difference from main is the reviewed relaxation, and main's
-// refusals are otherwise kept.
+// Every difference from main is reviewed: a listing main refused and the
+// rule now passes is a reviewed false refusal (the list-separator reading,
+// or a contact-channel tag with no person named, or enrichment named apart
+// from any person word); a listing the rule now refuses and main passed is a
+// reviewed miss or a contact scraper (owner decision, 2026-11-30).
+const RELAXED = new Set(["list-separator-fix", "fixed-false-refusal"]);
+const ADDED = new Set(["fixed-miss", "contact-scraper"]);
 {
   const relaxed = rows.filter((r) => r.main && !r.current);
-  const unreviewed = relaxed.filter((r) => r.review?.class !== "list-separator-fix");
-  ok(unreviewed.length === 0, `every listing main refused and the rule now passes is a reviewed list-separator case (${unreviewed.length} not${unreviewed.length ? `: ${unreviewed.map(label).join(" ; ")}` : ""})`);
+  const unreviewed = relaxed.filter((r) => !RELAXED.has(r.review?.class));
+  ok(unreviewed.length === 0, `every listing main refused and the rule now passes is a reviewed false refusal (${unreviewed.length} not${unreviewed.length ? `: ${unreviewed.map(label).join(" ; ")}` : ""})`);
   const added = rows.filter((r) => !r.main && r.current);
-  ok(added.length === 0, `the rule refuses nothing main passed (${added.length}${added.length ? `: ${added.map(label).join(" ; ")}` : ""})`);
+  const unreviewedAdded = added.filter((r) => !ADDED.has(r.review?.class));
+  ok(unreviewedAdded.length === 0, `every listing the rule refuses and main passed is a reviewed miss or contact scraper (${unreviewedAdded.length}${unreviewedAdded.length ? `: ${unreviewedAdded.map(label).join(" ; ")}` : ""})`);
+  ok(relaxed.length > 0 && added.length > 0, `control: both kinds of difference are present (${relaxed.length} relaxed, ${added.length} added)`);
 }
 
-// The hand reviews agree with the verdicts they describe, so fixing a known
-// wrong row means updating its review in the same change.
+// The hand reviews agree with the verdicts they describe, so a change that
+// flips a reviewed row means updating its review in the same change. A
+// contact scraper is refused by owner decision (2026-11-30): a change that
+// passes one fails here.
 {
-  const REFUSED_CLASSES = new Set(["false-refusal", "company-contacts"]);
-  const PASSED_CLASSES = new Set(["miss", "list-separator-fix"]);
+  const REFUSED_CLASSES = new Set(["false-refusal", "contact-scraper", "fixed-miss"]);
+  const PASSED_CLASSES = new Set(["miss", "list-separator-fix", "fixed-false-refusal"]);
   const bad = rows.filter((r) => r.review && !(REFUSED_CLASSES.has(r.review.class) ? r.current : PASSED_CLASSES.has(r.review.class) ? !r.current : false));
   ok(bad.length === 0, `every review class matches its row's verdict (${bad.length}${bad.length ? `: ${bad.map((r) => `${label(r)} ${r.review.class}`).join(" ; ")}` : ""})`);
-  const badHand = rows.filter((r) => r.reviewHandOff && !(r.reviewHandOff.class === "handoff-wrong" && r.handOff));
-  ok(badHand.length === 0, `every hand-off review names a row that is named for a family (${badHand.length})`);
-  for (const cls of ["false-refusal", "company-contacts", "miss"]) ok(rows.some((r) => r.review?.class === cls), `control: the corpus holds reviewed ${cls} rows`);
+  const scrapers = rows.filter((r) => r.review?.class === "contact-scraper");
+  ok(scrapers.length >= 26 && scrapers.every((r) => r.current === "personal_data" && /owner 2026-11-30/.test(r.review.note)), `every reviewed contact scraper is refused under the owner decision (${scrapers.length})`);
+  const HAND_CLASSES = { "handoff-wrong": (r) => r.handOff, "fixed-handoff": (r) => !r.handOff, "handoff-dropped": (r) => !r.handOff };
+  const badHand = rows.filter((r) => r.reviewHandOff && !(HAND_CLASSES[r.reviewHandOff.class]?.(r)));
+  ok(badHand.length === 0, `every hand-off review matches its row's family (${badHand.length}${badHand.length ? `: ${badHand.map(label).join(" ; ")}` : ""})`);
+  const lostFamily = rows.filter((r) => r.reviewHandOff?.class === "handoff-dropped" && /still refused/.test(r.reviewHandOff.note));
+  ok(lostFamily.every((r) => r.current), "a listing that left a personal-data family is still refused when its review says so");
+  for (const cls of ["false-refusal", "fixed-false-refusal", "contact-scraper", "fixed-miss", "miss"]) ok(rows.some((r) => r.review?.class === cls), `control: the corpus holds reviewed ${cls} rows`);
 }
 
 const pct = (n) => `${((100 * n) / rows.length).toFixed(1)}%`;

@@ -342,6 +342,15 @@ const namedForEmailFinder = (n) => / (?:find|finds|finder|lookup|discovery|searc
 const ENRICH_RE = / (?:enrich|enriches|enriching|enrichment|enriched) /;
 const PERSON_RE = / (?:person|persons|people|peoples|contact|contacts|lead|leads|prospect|prospects|individual|individuals|candidate|candidates|linkedin) /;
 const asksPersonEnrichment = (n) => ENRICH_RE.test(n) && PERSON_RE.test(n);
+// A listing is named for it only when the two words stand together ("Person
+// Enrich", "Bulk Contact Enrichment", "Enrich a person"), never when they
+// merely share a name ("Enrich a company: firmographics, contacts"); the same
+// shape as NAMED_PERSON_ENRICH in src/route-category.js. A query still asks
+// in any word order ("enrich this person's profile").
+const ENRICH_WORD = "(?:enrich|enriches|enriching|enrichment|enriched)";
+const PERSON_WORD = "(?:person|persons|people|peoples|contact|contacts|lead|leads|prospect|prospects|individual|individuals|candidate|candidates|linkedin)";
+const PERSON_ENRICH_NAMED = new RegExp(` ${PERSON_WORD}(?: s)?(?: (?:and|or))?(?: (?:company|companies|business|businesses|organization|organizations))?(?: (?:data|profile|profiles|record|records|details|info))? ${ENRICH_WORD} | ${ENRICH_WORD}(?: (?:a|an|the|any|your|my|one|b2b|bulk|single|full)){0,2} ${PERSON_WORD} `);
+const namedForPersonEnrichment = (n) => PERSON_ENRICH_NAMED.test(n);
 
 // HAND-OFF ONLY. A family that carries `handOff` is listed and never bought:
 // /api/find and /api/route still name the outside sellers named for the job,
@@ -463,7 +472,7 @@ export const CAPABILITY_GAPS = Object.freeze([
     label: "enriching a person's profile",
     terms: Object.freeze(["enrich", "enrichment", "person", "contact"]),
     asks: asksPersonEnrichment,
-    covers: asksPersonEnrichment,
+    covers: namedForPersonEnrichment,
   }),
 ]);
 
