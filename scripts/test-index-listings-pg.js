@@ -458,6 +458,44 @@ try {
     const tiedIds = tiedPaged.map((r) => `${r.o}#${r.j}`);
     ok(new Set(tiedIds).size === tiedIds.length && tiedIds.length === tied.matched && JSON.stringify(tiedPaged) === JSON.stringify(tied.results), `rows tied on their sort key page exactly once each (${tiedIds.length} of ${tied.matched})`);
   }
+  // ---- an origin whose write always fails stops holding the directory ------
+  {
+    const { createListingsStore, BACKFILL_GIVE_UP_AFTER } = await import("../src/index-listings-pg.js");
+    const BAD = "https://always-fails.example";
+    const GOOD = ["https://good-one.example", "https://good-two.example"];
+    const rowsOf = (o) => ({ sellerKey: o, sellerName: o, rows: [{ method: "POST", route: "/api/x", t: { route: "/api/x", name: "x" }, flat: { described: true, category: "web", networks: [] } }] });
+    const logs = [];
+    const F = createListingsStore({
+      rowsForOrigin: (o) => { if (o === BAD) throw new Error("write refused"); return rowsOf(o); },
+      keyForOrigin: (o) => o,
+      projectRow: (o, t) => ({ o, t }), collate: (a, b) => (a < b ? -1 : a > b ? 1 : 0), terms: (q) => [q], hayOf: () => "h", log: (m) => logs.push(m),
+    });
+    await F.ensure();
+    for (const o of [BAD, ...GOOD]) F.markDirty(o, { backfill: true });
+    const first = await F.flush();
+    const stored = async (o) => (await sdb.stateQuery(`SELECT count(*)::int AS n FROM ${sdb.stateDbSchema()}.index_listing_origins WHERE origin = $1`, [o])).rows[0].n === 1;
+    ok(first.written === 2 && first.failed === 1 && (await stored(GOOD[0])) && (await stored(GOOD[1])) && F.backfillPending() === 1, `the other origins are written while one fails (${JSON.stringify(first)}, ${F.backfillPending()} left)`);
+    for (let k = 1; k < BACKFILL_GIVE_UP_AFTER; k++) await F.flush();
+    ok(F.backfillPending() === 0 && F.status().backfillGivenUp === 1 && F.pending() === 1 && F.status().failingOrigins === 1, `after ${BACKFILL_GIVE_UP_AFTER} failed writes in a row it no longer holds the backfill, and is still retried (${JSON.stringify(F.status())})`);
+    const failLines = logs.filter((m) => m.includes(BAD));
+    ok(failLines.length === 2, `its failures log two lines, the first and the give-up (${failLines.length})`);
+    for (let k = 0; k < 5; k++) await F.flush();
+    ok(logs.filter((m) => m.includes(BAD)).length === 2, "later failed retries add no line");
+  }
+
+  // ---- a failing flush backs off: doubling, 1 s to 60 s, a line per step ----
+  {
+    const warn = console.warn; const lines = [];
+    console.warn = (m) => lines.push(String(m));
+    try {
+      const seen = [];
+      for (let k = 0; k < 12; k++) { x._noteListingsFlushForTest(false, "failed: database away"); seen.push(x._listingsRetryMsForTest()); }
+      ok(seen.slice(0, 7).join() === "1000,2000,4000,8000,16000,32000,60000" && seen.slice(7).every((v) => v === 60_000), `the retry delay doubles to a minute (${seen.join()})`);
+      ok(lines.length === 7, `twelve failed flushes log one line per step of the delay (${lines.length})`);
+      x._noteListingsFlushForTest(true);
+      ok(x._listingsRetryMsForTest() === 0, "a flush that writes resets the delay");
+    } finally { console.warn = warn; }
+  }
 } finally {
   await sdb.__dropStateSchema().catch(() => {});
   await sdb.closeStateDb?.();

@@ -59,6 +59,8 @@ const unavailable = (e) => Object.assign(new Error(`tool directory temporarily u
  * @param {(q: string) => string[]} o.terms  the in-memory directory's query terms
  * @param {(row: object) => string} o.hayOf  the in-memory directory's search text
  */
+/** Consecutive failed writes after which an origin no longer holds the directory at warm-start. */
+export const BACKFILL_GIVE_UP_AFTER = 5;
 export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projectRow, collate, terms, hayOf, log = console.warn, sliceMs = 8 } = {}) {
   const S = () => stateDbSchema();
   let ready = null;
@@ -68,6 +70,12 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
   // directory reads as whole: marked with { backfill: true }, cleared by
   // their first write that lands (a skip on an equal hash counts).
   const backfillLeft = new Set();
+  // Consecutive failed writes per origin. An origin whose write fails
+  // BACKFILL_GIVE_UP_AFTER times in a row no longer holds the directory at
+  // warm-start (it stays marked and is retried with every flush): counted in
+  // status().backfillGivenUp and logged once. Its first failure is logged,
+  // then nothing until it is written or given up.
+  const writeFailures = new Map();
   let flushing = null;
   let sellerKeys = null; // sorted [{ key, ord }] loaded once, kept in step with the table
   const counts = new Map(); // filter key -> { at, matched, described }
@@ -76,7 +84,7 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
   let seeding = null;
   const categoriesMemo = new Map(); // self -> { at, value }
   const lastPages = new Map(); // page key -> { at, value }
-  const stats = { writes: 0, skipped: 0, deletes: 0, rankUpdates: 0, queries: 0, renumbers: 0, reconciled: 0, stalePages: 0, categoryQueries: 0 };
+  const stats = { writes: 0, skipped: 0, deletes: 0, rankUpdates: 0, queries: 0, renumbers: 0, reconciled: 0, stalePages: 0, categoryQueries: 0, failedWrites: 0, backfillGivenUp: 0 };
 
   async function ensure() {
     if (ready) return ready;
@@ -307,7 +315,8 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
     if (backfill) backfillLeft.add(origin);
   }
 
-  /** Write every marked origin, one at a time, yielding between them. */
+  /** Write every marked origin, one at a time, yielding between them.
+   *  Resolves { written, failed } (failed: writes that did not land). */
   async function flush() {
     if (flushing) return flushing;
     flushing = (async () => {
@@ -322,19 +331,27 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
       // The batch's seller keys are placed first, in one pass (see seedSellers).
       if (keyForOrigin) {
         try { await seedSellers(batch.map(keyForOrigin).filter(Boolean)); }
-        catch (e) { for (const o of batch) dirty.add(o); log(`[listings] seller order failed: ${String(e?.message || e).slice(0, 120)}`); return; }
+        catch (e) { for (const o of batch) dirty.add(o); throw Object.assign(new Error(`seller order failed: ${String(e?.message || e).slice(0, 120)}`), { cause: e }); }
       }
-      let failures = 0;
+      let failures = 0, written = 0, failed = 0;
       for (let i = 0; i < batch.length; i++) {
         const origin = batch[i];
-        try { await writeOrigin(origin, rowsForOrigin(origin)); failures = 0; backfillLeft.delete(origin); }
+        try { await writeOrigin(origin, rowsForOrigin(origin)); failures = 0; written++; backfillLeft.delete(origin); writeFailures.delete(origin); }
         catch (e) {
           dirty.add(origin);
-          log(`[listings] write for ${origin} failed: ${String(e?.message || e).slice(0, 120)}`);
+          failed++; stats.failedWrites++;
+          const n = (writeFailures.get(origin) || 0) + 1;
+          writeFailures.set(origin, n);
+          if (n === 1) log(`[listings] write for ${origin} failed: ${String(e?.message || e).slice(0, 120)}`);
+          if (n === BACKFILL_GIVE_UP_AFTER && backfillLeft.delete(origin)) {
+            stats.backfillGivenUp++;
+            log(`[listings] write for ${origin} failed ${n} times in a row; the directory no longer waits for it (still retried)`);
+          }
           if (++failures >= 3) { for (const o of batch.slice(i + 1)) dirty.add(o); break; }
         }
         if (performance.now() >= until) { await new Promise((r) => setImmediate(r)); until = performance.now() + sliceMs; }
       }
+      return { written, failed };
     })().finally(() => { flushing = null; });
     return flushing;
   }
@@ -484,6 +501,6 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
     _resetCountsForTest: () => { counts.clear(); totalsMemo = null; categoriesMemo.clear(); },
     /** Test hook: the store's counters. */
     _statsForTest: () => ({ ...stats }),
-    status: () => ({ trigram, pending: dirty.size, backfillPending: backfillLeft.size, sellers: sellerKeys ? sellerKeys.length : null, ...stats }),
+    status: () => ({ trigram, pending: dirty.size, backfillPending: backfillLeft.size, failingOrigins: writeFailures.size, sellers: sellerKeys ? sellerKeys.length : null, ...stats }),
   };
 }

@@ -14444,7 +14444,20 @@ function listingsChanged(origin) {
   listings.markDirty(origin, { backfill: !listingsWarmSettled() });
   scheduleListingsFlush();
 }
-function scheduleListingsFlush() {
+// A flush that wrote nothing it tried (the database away, or one origin whose
+// write keeps failing) is retried after a doubling delay, 1 s to 60 s, reset
+// by a flush with no failure. The first failure is logged, then at most one
+// line per step of the delay.
+const LISTINGS_RETRY_MIN_MS = 1_000;
+const LISTINGS_RETRY_MAX_MS = 60_000;
+let listingsRetryMs = 0;
+function noteListingsFlush(ok, why = "") {
+  if (ok) { listingsRetryMs = 0; return; }
+  const step = listingsRetryMs ? Math.min(LISTINGS_RETRY_MAX_MS, listingsRetryMs * 2) : LISTINGS_RETRY_MIN_MS;
+  if (step !== listingsRetryMs) console.warn(`[listings] flush ${why || "failed"}; next try in ${Math.round(step / 1000)} s`);
+  listingsRetryMs = step;
+}
+function scheduleListingsFlush(delayMs = listingsRetryMs || LISTINGS_FLUSH_MS) {
   if (!listingsFlushTimer) {
     listingsFlushTimer = setTimeout(contained("index-listings-flush", () => {
       listingsFlushTimer = null;
@@ -14452,12 +14465,16 @@ function scheduleListingsFlush() {
       // the next one, scheduled here, so the backfill's tail never waits on a
       // later crawl change to be written.
       listings.flush()
-        .catch((e) => console.warn(`[listings] flush failed: ${String(e?.message || e).slice(0, 120)}`))
+        .then((r) => noteListingsFlush(!(r && r.failed > 0), r && r.failed ? `left ${r.failed} write(s) unwritten` : ""),
+          (e) => noteListingsFlush(false, `failed: ${String(e?.message || e).slice(0, 120)}`))
         .finally(() => { if (listings.pending() > 0) scheduleListingsFlush(); });
-    }), LISTINGS_FLUSH_MS);
+    }), delayMs);
     listingsFlushTimer.unref?.();
   }
 }
+/** Test hook: the listings flush's retry delay now (0: none). */
+export function _listingsRetryMsForTest() { return listingsRetryMs; }
+export function _noteListingsFlushForTest(ok, why) { noteListingsFlush(ok, why); }
 /**
  * Turn the database-backed directory on for this process (no-op unless
  * INDEX_LISTINGS_STORE=pg and a state database is configured). Called once at
