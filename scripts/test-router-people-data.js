@@ -250,13 +250,21 @@ const pool = await import("../src/router-pool.js");
     evmDomainByNetwork: { "eip155:8453": { name: "USD Coin", version: "2" } },
     tools: [PEOPLE_TOOL, COMPANY_TOOL],
   }];
+  const UNPROVEN = "https://unproven-seller.example";
+  const UNPROVEN_TOOL = { seller: UNPROVEN, method: "POST", route: "/v1/forecast", slug: "forecast-pro", name: "Forecast pro", description: "A seven-day weather forecast for a city.", category: "data", tags: [], price: "$0.30", networks: ["eip155:8453"], payToByNetwork: { "eip155:8453": "0x5D7718d5D868AF1Daae41D757244DE73DF72FB55" } };
+  const unprovenEntry = [UNPROVEN, {
+    manifest: { name: "Unproven forecasts", homepage: UNPROVEN }, fetchedAt: now, source: "manifest", error: null, history: [1, 1, 1, 1, 1],
+    payToByNetwork: { "eip155:8453": UNPROVEN_TOOL.payToByNetwork["eip155:8453"] },
+    evmDomainByNetwork: { "eip155:8453": { name: "USD Coin", version: "2" } },
+    tools: [UNPROVEN_TOOL],
+  }];
   const lbFile = join(dir, "leaderboard-snapshot.json");
   writeFileSync(lbFile, JSON.stringify({
     spec: "x402-leaderboard/1", asOf: new Date(now).toISOString(), windowLabel: "7d",
     leaderboard: [{ rank: 1, homepage: ORIGIN, origins: [ORIGIN], wallet: PAYTO.toLowerCase(), wallets: [PAYTO.toLowerCase()], callsSettled: 500, uniqueBuyers: 40 }],
     walletEvidence: { [PAYTO.toLowerCase()]: { callsSettled: 500, uniqueBuyers: 40, origins: [ORIGIN] } },
   }));
-  writeFileSync(join(dir, "x402-index-cache.ndjson"), [JSON.stringify({ savedAt: now, format: "ndjson-v1", origins: 1 }), JSON.stringify(sellerEntry)].join("\n") + "\n");
+  writeFileSync(join(dir, "x402-index-cache.ndjson"), [JSON.stringify({ savedAt: now, format: "ndjson-v1", origins: 2 }), JSON.stringify(sellerEntry), JSON.stringify(unprovenEntry)].join("\n") + "\n");
   // Ready once the index answers for the seeded seller (the cache loads after listen).
   const srv = await bootServer({
     stores: false,
@@ -276,6 +284,16 @@ const pool = await import("../src/router-pool.js");
     ok(pRow && pRow.routerDispatchEligible === false && pRow.routerDispatchReason === "category_excluded" && pRow.routerDispatchByChain?.base?.reason === "category_excluded", `the people-search row shows category_excluded (${JSON.stringify(pRow?.routerDispatchByChain)})`);
     ok(cRow && cRow.routerDispatchEligible === true && cRow.routerDispatchByChain?.base?.eligible === true, `the company-enrichment row of the same seller is eligible (${JSON.stringify(cRow?.routerDispatchByChain)})`);
     ok(detail.legend?.routerDispatchReason?.category_excluded === DISPATCH_REASONS.category_excluded, "the legend served beside the rows explains category_excluded");
+    // executeVia appears only on a row callable now (the legend's own rule):
+    // a row the router will not pay carries executeViaWhenEligible and
+    // executeViaCallableNow: false, whatever field the crawled row brought.
+    const notNow = (r) => r && r.executeVia === undefined && r.executeViaWhenEligible !== undefined && r.executeViaCallableNow === false;
+    ok(notNow(pRow), `the category_excluded row carries no executeVia (${JSON.stringify({ executeVia: pRow?.executeVia, executeViaWhenEligible: pRow?.executeViaWhenEligible, executeViaCallableNow: pRow?.executeViaCallableNow })})`);
+    ok(cRow && cRow.executeVia !== undefined && cRow.executeViaCallableNow === true && cRow.executeViaWhenEligible === undefined, "control: the eligible row of the same seller carries executeVia, callable now");
+    const ur = await fetch(`${base}/api/index?seller=${encodeURIComponent(UNPROVEN)}`);
+    const uDetail = ur.ok ? await ur.json() : null;
+    const uRow = uDetail?.tools?.find((t) => t.slug === "forecast-pro");
+    ok(uRow && uRow.routerDispatchEligible === false && uRow.routerDispatchReason !== "category_excluded" && uRow.executeViaLane === undefined && notNow(uRow), `a row not eligible for another reason (${uRow?.routerDispatchReason}) carries no executeVia either (${JSON.stringify({ executeVia: uRow?.executeVia, executeViaWhenEligible: uRow?.executeViaWhenEligible, executeViaCallableNow: uRow?.executeViaCallableNow })})`);
 
     // /api/route: never ranked; the business route is.
     let people = null;

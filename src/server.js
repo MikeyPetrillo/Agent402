@@ -1950,8 +1950,12 @@ function sellerToolVerdicts(detail) {
     // seller proves out says that, as the route rows do (2026-11-03: a
     // seller read its own rows, saw no executeViaCallableNow, and asked).
     const { executeVia, executeViaCallableNow, executeViaLane, executeViaWhenEligible } = v;
+    // The crawled row's own affordance fields never pass through: a row may
+    // carry executeVia from the index, and executeVia appears only on a row
+    // callable now (the legend's rule), so only the verdict's fields are kept.
+    const { executeVia: _v, executeViaCallableNow: _n, executeViaLane: _l, executeViaWhenEligible: _w, ...tool } = t;
     return {
-      ...t, routerDispatchEligible: v.routerDispatchEligible, routerDispatchReason: v.routerDispatchReason, routerDispatchByChain: v.routerDispatchByChain,
+      ...tool, routerDispatchEligible: v.routerDispatchEligible, routerDispatchReason: v.routerDispatchReason, routerDispatchByChain: v.routerDispatchByChain,
       ...(executeVia !== undefined ? { executeVia } : {}),
       ...(executeViaWhenEligible !== undefined ? { executeViaWhenEligible } : {}),
       ...(executeViaCallableNow !== undefined ? { executeViaCallableNow } : {}),
