@@ -40,6 +40,10 @@ Operations:
 - The scheduled marketplace presence check buys a browser-session listing
   with a session it opens and closes in the same call, and a route that
   cannot be bought there no longer keeps its issue open.
+Site:
+- /terms, /privacy and the DPA are dated 2026-11-30 and, with /company,
+  NOTICE, the CLA and the package license files, name Havok Holdings LLC
+  (formerly CardHavok LLC).
 
 ## v2.19.0 - 2026-11-29
 

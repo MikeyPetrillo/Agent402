@@ -23,13 +23,14 @@ pull request:
 
    > I have read the Agent402 Contributor License Agreement (CLA v1.0, 2026-11-17) in CLA.md and I agree to its terms.
 
-   By contributing, you grant Havok Holdings LLC (formerly CardHavok LLC) the copyright and patent license stated in [CLA.md](CLA.md), and you
-   confirm that you have the right to contribute the work. Your agreement also
-   covers what you contributed to this repository before. If someone else
-   authored commits in your pull request, they post the sentence in a comment
-   of their own. A comment does not re-run the check by itself: after
-   agreeing in a comment, the contributor (or a maintainer) re-runs the check
-   or pushes a commit.
+   By contributing, you grant Havok Holdings LLC (formerly CardHavok LLC) the
+   copyright and patent license stated in [CLA.md](CLA.md), and you confirm
+   that you have the right to contribute the work. Your agreement also covers
+   what you contributed to this repository before. If someone else authored
+   commits in your pull request, they post the sentence in a comment of their
+   own. A comment does not re-run the check by itself: after agreeing in a
+   comment, the contributor (or a maintainer) re-runs the check or pushes a
+   commit.
 
 Why both: Havok Holdings LLC (formerly CardHavok LLC) owns the code
 in this repository except a small number of trivial lines (seed URLs, a badge
