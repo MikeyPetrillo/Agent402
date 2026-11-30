@@ -470,6 +470,11 @@ export async function hollowAnswerVerdict({ slug, input, read = directReadAnswer
 // held to the tool's own deadline (`readWithin`), and the tool is excused
 // only when that read also gets no whole answer inside it, or is refused.
 // A host that answers the runner inside the deadline still fails the tool.
+// A source whose latency differs request to request (one query answers in
+// under a second, the next runs past any deadline) is only compared at the
+// same moment: a sweep starts the runner's read beside each of the tool's own
+// calls (pairedReadUrls) and grades the last call by the read made beside it
+// (pairedReadWithin), never by a read made after the call ended.
 export const RUNNER_SOURCE_READS = Object.freeze({
   // The keyless BLS read SOURCE_ALLOWANCES makes, judged the same way.
   "api.bls.gov": { url: SOURCE_ALLOWANCES[0].url, refuses: SOURCE_ALLOWANCES[0].refuses },
@@ -481,6 +486,22 @@ export const RUNNER_SOURCE_READS = Object.freeze({
   "crt.sh": { url: HOLLOW_READS["cert-transparency"].url({ domain: "agent402.tools" }), refuses: HOLLOW_READS["cert-transparency"].hollow,
     timeout: /^The upstream cert transparency logs? did not respond within (\d+(?:\.\d+)?) s\b/ },
 });
+/** The read URLs of `slug`'s declared hosts that have timeout words: the
+ *  requests a sweep makes beside each of the tool's own calls (pairedReadWithin). */
+export function pairedReadUrls(slug, root = ROOT, reads = RUNNER_SOURCE_READS) {
+  if (!declaresUpstreamHosts(slug, root)) return [];
+  return [...upstreamHostsForSlug(slug, root)].filter((h) => Object.hasOwn(reads, h) && reads[h].timeout).map((h) => reads[h].url);
+}
+/** A `readWithin` over reads made at the same moment as the tool's call
+ *  (Map url -> { status, text, ms }): a read that took longer than the
+ *  deadline is no answer within it. A URL with no paired read is read fresh. */
+export function pairedReadWithin(paired, fresh = directReadWithin) {
+  return async (url, deadlineMs) => {
+    const p = paired?.get?.(url);
+    if (!p) return fresh(url, deadlineMs);
+    return p.status === 0 || Number(p.ms) > deadlineMs ? { status: 0, text: "", ms: p.ms, paired: true } : { ...p, paired: true };
+  };
+}
 /** The deadline (ms) a source's timeout words name, else null. */
 export function timeoutDeadlineMs(entry, error) {
   const m = entry?.timeout?.exec(String(error || ""));
@@ -498,12 +519,12 @@ export async function declaredSourceVerdict({ slug, error = null, read = directR
   for (const h of hosts) {
     const deadline = timeoutDeadlineMs(reads[h], error);
     if (deadline) {
-      const { status, text, ms } = await readWithin(reads[h].url, deadline);
+      const { status, text, ms, paired = false } = await readWithin(reads[h].url, deadline);
       const secs = `${+(deadline / 1000).toFixed(1)} s`;
       if (status === 0 || reads[h].refuses(status, text)) {
-        return { verdict: "upstream", hosts: [h], evidence: `${slug} declares ${h}, which ${status === 0 ? "gives the runner's direct read of the same request no answer within" : `refuses the runner's direct read of the same request (HTTP ${status}) within`} the tool's ${secs} too` };
+        return { verdict: "upstream", hosts: [h], evidence: `${slug} declares ${h}, which ${status === 0 ? "gives the runner's direct read of the same request no answer within" : `refuses the runner's direct read of the same request (HTTP ${status}) within`} the tool's ${secs} too${paired ? ", read beside the call" : ""}` };
       }
-      seen.push(`${h} HTTP ${status} in ${+(Number(ms || 0) / 1000).toFixed(1)} s, inside the tool's ${secs}`);
+      seen.push(`${h} HTTP ${status} in ${+(Number(ms || 0) / 1000).toFixed(1)} s, inside the tool's ${secs}${paired ? ", read beside the call" : ""}`);
       continue;
     }
     const { status, text } = await read(reads[h].url);
