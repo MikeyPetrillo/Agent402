@@ -24,7 +24,7 @@ process.env.CREDITS_SALES = "on";
 delete process.env.CREDITS_BALANCE_MAX_USD;
 looseCreditsChecks();
 
-const { createCredits, CREDIT_PACKS, REVEAL_KEEP_MS } = await import("../src/credits.js");
+const { createCredits, CREDIT_PACKS, REVEAL_KEEP_MS, REVEAL_SWEEP_MS } = await import("../src/credits.js");
 const { createCreditsAccount, mountCreditsAccount, accountSecretFrom, SIGN_IN_ANSWER, SIGN_IN_TTL_MS, ACCOUNT_COOKIE, CODE_COOKIE, REVEAL_COOKIE } = await import("../src/credits-account.js");
 const { createJsonDocument } = await import("../src/json-document.js");
 const { createLimiter } = await import("../src/rate-limit.js");
@@ -234,6 +234,25 @@ const typeCode = (cookie, code, ip = "198.51.100.1") => req("/credits/account/si
   clock += REVEAL_KEEP_MS + 1;
   const lapsed = await cr.claim(id3, { reveal: nonce });
   ok(lapsed.status === "claimed" && !lapsed.key, "a kept key past its life is not shown");
+  const keptIds = () => Object.keys(JSON.parse(readFileSync(join(DIR, "_reveals.json"), "utf8")));
+  ok(!keptIds().includes(id3), "the take that finds a lapsed reveal deletes it");
+  // The buying browser never comes back: nothing takes the reveal and no
+  // other reveal is written, yet the sweep deletes it once it lapses.
+  for (const sweepBy of ["credits", "account"]) {
+    const buyN = await cr.createCheckout("credits-20", { email: `lapse-${sweepBy}@x.com`, revealDigest: sha(nonce) });
+    ok(Boolean(buyN?.id), `a purchase whose browser never returns opens checkout (${sweepBy} sweep)`);
+    const idN = buyN.id;
+    pay(idN);
+    await cr.claim(idN);
+    ok(keptIds().includes(idN), `the webhook's claim keeps the sealed key (${sweepBy} sweep)`);
+    const exp = Number(JSON.parse(readFileSync(join(DIR, "_reveals.json"), "utf8"))[idN]?.exp);
+    ok(exp > clock && exp + REVEAL_SWEEP_MS <= clock + REVEAL_KEEP_MS, `it lapses one sweep interval before REVEAL_KEEP_MS, so the timer deletes it inside the time /privacy states (${sweepBy} sweep)`);
+    await (sweepBy === "credits" ? cr.sweepReveals() : acct.sweep());
+    ok(keptIds().includes(idN), `a sweep inside its life keeps it (${sweepBy} sweep)`);
+    clock += REVEAL_KEEP_MS + 1;
+    await (sweepBy === "credits" ? cr.sweepReveals() : acct.sweep());
+    ok(!keptIds().includes(idN), `the ${sweepBy} sweep deletes a lapsed reveal nobody took`);
+  }
   // A purchase started elsewhere (no reveal digest) is answered as before.
   creates.length = 0;
   const plain = await cr.createCheckout("credits-20", { email: "plain@x.com" });

@@ -201,6 +201,10 @@ export function noteEvent(rec, ev, at = Date.now()) {
 // across it (src/credits-figures.js, which the copy stating it reads).
 import { LOW_BALANCE_MICRO, REVEAL_KEEP_MS } from "./credits-figures.js";
 export { REVEAL_KEEP_MS };
+// How often expired reveals are deleted even when nothing reads them. A
+// sealed key lapses one interval before REVEAL_KEEP_MS, so the sweep has
+// deleted it by REVEAL_KEEP_MS, the most /privacy says it is kept.
+export const REVEAL_SWEEP_MS = 60_000;
 export { LOW_BALANCE_MICRO };
 export const usdToMicro = (usd) => Math.round(Number(usd) * MICRO);
 
@@ -946,7 +950,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const iv = randomBytes(12);
     const c = createCipheriv("aes-256-gcm", revealKey(sessionId, d), iv);
     const ct = Buffer.concat([c.update(String(key), "utf8"), c.final()]);
-    return { d, iv: iv.toString("base64url"), c: ct.toString("base64url"), t: c.getAuthTag().toString("base64url"), exp: now() + REVEAL_KEEP_MS };
+    return { d, iv: iv.toString("base64url"), c: ct.toString("base64url"), t: c.getAuthTag().toString("base64url"), exp: now() + REVEAL_KEEP_MS - REVEAL_SWEEP_MS };
   }
   function unseal(sessionId, e) {
     try {
@@ -969,8 +973,35 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     idx[sessionId] = entry;
     if (!writeJsonAtomic(REVEALS, idx)) throw new Error("could not keep the reveal");
   }
+  // Delete every reveal past its expiry, now: run by every take and by a
+  // timer every REVEAL_SWEEP_MS (and the account sweep), so a sealed key the
+  // buying browser never came back for is gone within REVEAL_KEEP_MS, on both
+  // backends, whether or not another reveal is ever written.
+  async function sweepReveals() {
+    const t = now();
+    if (usePg) {
+      const r = await stateQuery(
+        `UPDATE ${RT()} SET body = COALESCE((SELECT jsonb_object_agg(k, v) FROM jsonb_each(${RT()}.body) AS e(k, v) WHERE (v->>'exp')::bigint > $2), '{}'::jsonb), updated_at = now()
+         WHERE collection = $1 AND id = '_reveals' AND EXISTS (SELECT 1 FROM jsonb_each(${RT()}.body) AS e(k, v) WHERE NOT ((v->>'exp')::bigint > $2))
+         RETURNING body`,
+        [COLL, t]);
+      return r.rowCount;
+    }
+    const idx = readJson(REVEALS);
+    if (!idx || typeof idx !== "object") return 0;
+    const rest = liveReveals(idx, t);
+    const gone = Object.keys(idx).length - Object.keys(rest).length;
+    if (gone > 0 && !writeJsonAtomic(REVEALS, rest)) throw new Error("could not prune the reveals");
+    return gone;
+  }
+  const sweepRevealsQuietly = () => sweepReveals().catch((e) => { log(`[credits] reveal sweep failed: ${String(e?.message || e).slice(0, 120)}`); return 0; });
+  {
+    const t = setInterval(() => { if (!loader || loader.isLoaded()) sweepRevealsQuietly(); }, REVEAL_SWEEP_MS);
+    t.unref?.();
+  }
   // The sealed key for this session when `nd` is its nonce digest, erased in
-  // the same step; null otherwise (no entry, another browser, or expired).
+  // the same step; null otherwise (no entry, another browser, or expired). An
+  // expired entry is deleted by the take that finds it (sweepReveals).
   async function takeReveal(sessionId, nd) {
     const t = now();
     let e = null;
@@ -984,10 +1015,11 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
          RETURNING old.v AS v`,
         [COLL, sessionId, nd, t]);
       e = r.rows[0]?.v || null;
+      if (!e) await sweepRevealsQuietly();
     } else {
       const idx = readJson(REVEALS) || {};
       const cand = Object.hasOwn(idx, sessionId) ? idx[sessionId] : null;
-      if (!cand || !sameHex(cand.d, nd) || !(Number(cand.exp) > t)) return null;
+      if (!cand || !sameHex(cand.d, nd) || !(Number(cand.exp) > t)) { await sweepRevealsQuietly(); return null; }
       const rest = liveReveals(idx, t);
       delete rest[sessionId];
       if (!writeJsonAtomic(REVEALS, rest)) return null;
@@ -2625,5 +2657,5 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const pick = (xs) => { const hit = xs.find((x) => x.rec && x.rec.keyId === keyId); return hit ? microToUsd(hit.rec.balanceMicro) : null; };
     return usePg ? allKeys().then(pick) : pick(allKeys());
   }
-  return { authorizeGrant, grantSpentToday, sessionOwner, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, billingByKeyId, refusalsToRefund, markRefusalRefunded, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, backend: usePg ? "pg" : "file" };
+  return { authorizeGrant, grantSpentToday, sessionOwner, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, billingByKeyId, refusalsToRefund, markRefusalRefunded, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
 }

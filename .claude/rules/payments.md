@@ -109,7 +109,8 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   reveal to the buying browser: an `a402_reveal` nonce cookie (HttpOnly, Lax, `/credits`), its digest in the
   checkout's `credits_reveal`; a claim that mints a bound session without that nonce (the webhook) answers
   `claimed` and keeps the key sealed (`_reveals`, `REVEAL_KEEP_MS`), and `GET /credits/thanks/claim` with the
-  nonce takes it once (a conditional delete on the row). The connector sign-in
+  nonce takes it once (a conditional delete on the row). An expired reveal is deleted by every take, by
+  `sweepReveals` every `REVEAL_SWEEP_MS` and by the account sweep (`src/credits-account.js`). The connector sign-in
   (`src/mcp-oauth.js`) buys only once signed in by its emailed code, through the same `createCheckout` with that
   email and the client address). Every pack
   and top-up checkout requests card authentication and carries neutral digest tags (`ref_*`) on the
@@ -163,6 +164,8 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   addresses (an earlier build reads only addresses: write the OUSD address, or remove `ousd`), and read
   `fraudReviews` on `/__operator/credits.json` (an earlier build has no fraud-review state: settle owed
   reviews by hand first). Unset `MCP_OAUTH` and `CREDITS_GUARDS_JSON` before a build without them.
+  Before rolling back below batch 12 with CREDITS_SALES on, run the account sweep (it deletes expired
+  sign-in `codes` and `_reveals`; an earlier build never sweeps the reveals).
 - **Credits keys:** new keys are `a402_ck_` plus 32 random bytes; `KEY_RE` also matches earlier keys.
   A URL carrying a key is refused before any middleware reads it (`src/credits-key-url.js`);
   `redactSecrets` removes a key from log text. `POST /api/credits/revoke` disables any key presented,

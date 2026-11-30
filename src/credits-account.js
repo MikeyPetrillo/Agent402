@@ -275,6 +275,10 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, stor
       removed = before - rows(b);
       return b;
     }, { fallback: {} });
+    // The sealed keys of the thanks page's one reveal expire on the same clock
+    // (src/credits.js sweepReveals): an old build that never pruned them is
+    // made whole by this sweep too.
+    if (typeof credits?.sweepReveals === "function") removed += await credits.sweepReveals();
     return removed;
   }
   const sweepQuietly = () => sweep().catch((e) => { log(`[credits-account] sweep failed: ${String(e?.message || e).slice(0, 160)}`); return 0; });
