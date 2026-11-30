@@ -232,7 +232,9 @@ globalThis.fetch = realFetch;
   // step ratio of two models equals their rows' ratio. claude-fable-5.1 is the
   // priciest admitted row with no upstream expiration date (gpt-5-pro, the first
   // stand-in, retires 2026-12-11).
-  const stepOf = (model) => meteredMessagesQuoteUsd({ model, max_tokens: 2000, messages: msg("hi") }).usd - meteredMessagesQuoteUsd({ model, max_tokens: 1000, messages: msg("hi") }).usd;
+  // rawUsd is the quote before the per-call cap, so a table whose dear row
+  // reaches the cap still shows the row it priced.
+  const stepOf = (model) => meteredMessagesQuoteUsd({ model, max_tokens: 2000, messages: msg("hi") }).rawUsd - meteredMessagesQuoteUsd({ model, max_tokens: 1000, messages: msg("hi") }).rawUsd;
   const top = "anthropic/claude-fable-5.1", ref = "anthropic/claude-opus-5", rowRatio = costFor(top).completion / costFor(ref).completion;
   ok(rowRatio > 1.1 && Math.abs(stepOf(top) / stepOf(ref) / rowRatio - 1) < 0.01, "metered quote prices an expensive model at its own row, not min'd with the tier-wide max_price");
   // No admitted row sits above the metered max_price, so the min is read on a
