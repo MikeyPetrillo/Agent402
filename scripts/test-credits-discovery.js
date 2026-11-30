@@ -83,6 +83,11 @@ try {
     if (r.unpaid.status !== 402) console.error(srv.log().split("\n").slice(-20).join("\n"));
     ok(r.unpaid.status === 402 && r.scoped.status === 402 && r.unpaid.body.x402Version === 2, `${tag}: control: both routes answer the mirrored 402 (${r.unpaid.status}, ${r.scoped.status})`);
     ok(/paid tools?|x402/.test(r.paidAccess), `${tag}: control: server.describe answers paidAccess`);
+    // A credits key is a bearer key bought with an emailed code: "no signup, no API key" is the wallet path's, said of it alone.
+    ok(!/No signup, no API key/i.test(r.paidAccess) && /Paying from a wallet needs no signup and no API key/.test(r.paidAccess), `${tag}: server.describe scopes "no signup, no API key" to paying from a wallet`);
+    // The eyebrow fits one line at phone width in either state ("issued keys", never the longer "for existing keys").
+    const eyebrow = (r.credits.match(/<div class="eyebrow">([^<]*)<\/div>/) || [])[1];
+    ok(eyebrow === (sales ? "Prepaid credits · no wallet" : "Prepaid credits · issued keys"), `${tag}: the /credits eyebrow reads ${JSON.stringify(eyebrow)}`);
     if (sales) {
       const link = (hero.match(/<a id="hm-card-path" href="\/credits"[^>]*>([^<]*)<\/a>/) || [])[1];
       ok(link === "Prepaid credits by card", `${tag}: the home hero links /credits beside its primary action (${link})`);
