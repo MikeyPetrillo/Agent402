@@ -34,10 +34,11 @@ const FAC = `http://127.0.0.1:${facilitator.address().port}`;
 const BASE_URL = "http://agent402.test";
 const STORES = ownStoreEnv("credits-discovery");
 
-const boot = (sales) => bootServer({
+// `cap` is CREDITS_BALANCE_MAX_USD; the daily limit is wide, so the balance cap alone decides the packs on offer.
+const boot = (sales, cap) => bootServer({
   stores: false, timeoutMs: 90_000,
   env: {
-    ...STORES, FREE_MODE: "", BASE_URL, CREDITS_SALES: sales ? "on" : "", STRIPE_SECRET_KEY: "sk_test_x",
+    ...STORES, FREE_MODE: "", BASE_URL, CREDITS_SALES: sales ? "on" : "", CREDITS_BALANCE_MAX_USD: cap || "", CREDITS_DAILY_MAX_USD: "1000", STRIPE_SECRET_KEY: "sk_test_x",
     WALLET_ADDRESS: "0x000000000000000000000000000000000000dEaD", NETWORK: "base", PAYMENT_NETWORKS: "base",
     FACILITATOR_URL: FAC, CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", MPP_SECRET_KEY: "",
     X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off",
@@ -53,7 +54,7 @@ async function rpc(B, method, params) {
 
 async function read(B) {
   const text = (p) => fetch(`${B}${p}`).then((r) => r.text());
-  const home = await text("/"), pricing = await text("/pricing"), docs = await text("/docs");
+  const home = await text("/"), pricing = await text("/pricing"), docs = await text("/docs"), credits = await text("/credits"), x402test = await text("/x402-test");
   const unpaid = await fetch(`${B}/api/uuid`);
   const unpaidBody = await unpaid.json().catch(() => ({}));
   const scoped = await fetch(`${B}/api/my-usage`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
@@ -61,7 +62,7 @@ async function read(B) {
   const describe = await rpc(B, "tools/call", { name: "server.describe", arguments: {} });
   let paidAccess = "";
   try { paidAccess = JSON.parse(describe.result.content[0].text).paidAccess || ""; } catch { /* left empty: the check below fails */ }
-  return { home, pricing, docs, unpaid: { status: unpaid.status, body: unpaidBody }, scoped: { status: scoped.status, body: scopedBody }, paidAccess };
+  return { home, pricing, docs, credits, x402test, unpaid: { status: unpaid.status, body: unpaidBody }, scoped: { status: scoped.status, body: scopedBody }, paidAccess };
 }
 
 // The hero's action row: its one primary button and any link beside it.
@@ -70,9 +71,12 @@ const CREDITS_URL = `${BASE_URL}/credits`;
 
 let srv = null;
 try {
-  for (const sales of [true, false]) {
-    const tag = sales ? "sales on" : "sales off";
-    srv = await boot(sales);
+  // Two on-sale boots: a balance cap of $50 (the $100 pack is not offered)
+  // and of $100 (it is). The /credits description lists the packs on offer,
+  // read from the same table (sellablePacks), never typed.
+  for (const [sales, cap] of [[true, "50"], [true, "100"], [false, ""]]) {
+    const tag = sales ? `sales on, cap $${cap}` : "sales off";
+    srv = await boot(sales, cap);
     const r = await read(srv.url);
     const hero = heroActions(r.home);
     ok(hero.includes('class="btn btn-primary" href="/start"'), `${tag}: control: the hero's primary action is read (${hero.length} chars)`);
@@ -89,12 +93,19 @@ try {
       ok(card === CREDITS_URL,`${tag}: an unpaid 402 names the card path (${JSON.stringify(card)})`);
       ok(!("cardCredits" in r.scoped.body), `${tag}: an identity-bound route's 402 does not (a credits key cannot pay it)`);
       ok(r.paidAccess.includes(CREDITS_URL), `${tag}: server.describe paidAccess names ${CREDITS_URL}`);
+      ok(/<code>cardCredits<\/code>/.test(r.x402test), `${tag}: /x402-test describes the cardCredits field`);
+      const meta = (r.credits.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
+      const want = cap === "50" ? "$5, $10, $20 or $50" : "$5, $10, $20, $50 or $100";
+      ok(meta.startsWith(`Buy ${want} by card,`) && meta.length <= 155 && /\.$/.test(meta), `${tag}: the /credits description lists the packs on offer, whole, in ${meta.length} characters ("${meta}")`);
+      const sells100 = /\$100/.test(meta) || r.credits.includes('data-pack-buy="credits-100"') || r.credits.includes("Buy $100 of credits");
+      ok(sells100 === (cap === "100"), `${tag}: the $100 pack is ${cap === "100" ? "offered" : "absent from the description and the page"}`);
     } else {
       ok(!/hm-card-path|href="\/credits"/.test(hero), `${tag}: the home hero has no credits link`);
       ok(!/pricing-credits|href="\/credits"/.test(r.pricing.slice(r.pricing.indexOf("</nav>"), r.pricing.lastIndexOf("<footer"))), `${tag}: /pricing links no /credits`);
       ok(!/docs-credits|href="\/credits"/.test(r.docs.slice(r.docs.indexOf("</nav>"), r.docs.lastIndexOf("<footer"))), `${tag}: /docs has no credits entry`);
       ok(!("cardCredits" in r.unpaid.body) && !("cardCredits" in r.scoped.body), `${tag}: no 402 names the card path`);
       ok(!r.paidAccess.includes("/credits"), `${tag}: server.describe paidAccess names no /credits URL`);
+      ok(/terms<\/code> names the terms/.test(r.x402test) && !/cardCredits/.test(r.x402test), `${tag}: /x402-test does not describe cardCredits`);
     }
     await srv.stop(); srv = null;
   }

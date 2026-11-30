@@ -20,7 +20,8 @@ which is where the x402 v2 spec puts them and where clients should keep reading 
 header is authoritative. The JSON body carries the same PaymentRequired object (`x402Version`,
 `error`, `resource`, `accepts`, `extensions`) beside our own fields (`altPayment` on tools that
 take proof-of-work, and `reason`, `hint` and `retry` when a payment was refused), so a reader of
-either finds the offer and the two never disagree. A first-contact body also carries `payment`:
+either finds the offer and the two never disagree. While prepaid credits are on sale, a route a
+credits key pays also carries `cardCredits`: the URL of the page that sells them by card. A first-contact body also carries `payment`:
 this request's `price` in dollars on the `network` it names (each `accepts` entry keeps its own
 network's amount), one sentence on paying, `noWallet` on a tool that takes proof-of-work, `quote`
 on a route priced from its body (the model, request size and output cap you sent), and links to
