@@ -105,6 +105,44 @@ const planOptions = { senders: ALL_SENDERS, maxEachUsd: 0.25, maxTotalUsd: 2, ma
   ok(built === 0 && !calls.verify.length && !calls.send.length && [...ledger.status.values()].every((s) => s === "owed"), "and touches nothing: no chain read, no claim, no send");
 }
 
+// ---- dry run: owed rows by age (read only) ----------------------------------------
+{
+  const NOW = Date.parse("2030-06-01T00:00:00Z");
+  const day = 86_400_000;
+  const rows = [
+    { id: 1, status: "owed", priceUsd: 0.01, createdAt: NOW - 2 * day },
+    { id: 2, status: "owed", priceUsd: 0.02, createdAt: NOW - 45 * day },
+    { id: 3, status: "owed", priceUsd: 0.03, createdAt: NOW - 400 * day },
+    { id: 4, status: "owed", priceUsd: 0.04, createdAt: NOW - 1095 * day },
+    { id: 5, priceUsd: 0.05, createdAt: NOW - 29 * day },
+    { id: 6, status: "paid", priceUsd: 9, createdAt: NOW - 2000 * day },
+    { id: 7, status: "void", priceUsd: 9, createdAt: NOW - 2000 * day },
+    { id: 8, status: "owed", priceUsd: 0.06 },
+    { id: 9, status: "owed", priceUsd: 0.07, createdAt: NOW + day },
+  ];
+  const rep = rr.owedAgeReport(rows, NOW);
+  ok(rep.buckets.map((b) => b.rows).join(",") === "2,1,0,1,1", `owed rows land in their age buckets, a row with no status read as owed (${rep.buckets.map((b) => b.rows).join(",")})`);
+  ok(rep.buckets[0].usd === 0.06 && rep.buckets[4].usd === 0.04, "each bucket sums its own rows' amounts");
+  ok(rep.undated === 2 && rep.oldestDays === 1095, "a missing or future date is undated, never new; the oldest owed row's age is read");
+  ok(rep.buckets.every((b) => b.rows === 0 || b.usd < 9), "paid and void rows are not aged");
+  const ledger = fakeLedger(ROWS());
+  const lines = [];
+  const capture = { log: (m) => lines.push(String(m)), warn: () => {}, error: () => {} };
+  await refundRun({ rows, live: false, planOptions, deps: async () => ledger, log: capture, now: NOW });
+  const at = lines.findIndex((l) => /OWED BY AGE/.test(l));
+  ok(at >= 0 && lines.slice(at).some((l) => /3 years or more: 1 row\(s\), \$0\.04/.test(l)) && lines.slice(at).some((l) => /oldest: 1095 day/.test(l)), "a dry run prints owed rows by age");
+  ok([...ledger.status.values()].every((st) => st === "owed"), "the age report writes nothing");
+  const prev = process.env.PUBLIC_LOG;
+  process.env.PUBLIC_LOG = "1";
+  const pubLines = [];
+  try { await refundRun({ rows, live: false, planOptions, deps: async () => ledger, log: { log: (m) => pubLines.push(String(m)), warn: () => {}, error: () => {} }, now: NOW }); } finally { if (prev === undefined) delete process.env.PUBLIC_LOG; else process.env.PUBLIC_LOG = prev; }
+  const pubAge = pubLines.slice(pubLines.findIndex((l) => /OWED BY AGE/.test(l)));
+  ok(pubAge.some((l) => /3 years or more: 1 row\(s\)$/.test(l)) && !pubAge.some((l) => /\$/.test(l)), "under a public log the age report prints counts only");
+  const liveLines = [];
+  await refundRun({ rows: [], live: true, planOptions, deps: {}, log: { log: (m) => liveLines.push(String(m)), warn: () => {}, error: () => {} }, now: NOW });
+  ok(!liveLines.some((l) => /OWED BY AGE/.test(l)), "a live run does not print the age report");
+}
+
 // ---- live run: once per debt, in order ------------------------------------------
 {
   const ledger = fakeLedger(ROWS());

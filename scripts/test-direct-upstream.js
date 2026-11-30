@@ -23,6 +23,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
+import { serverSource } from "./lib/server-source.js";
 import { randomBytes } from "node:crypto";
 import { bootServer } from "./lib/boot-server.js";
 import { urlMatches } from "./lib/url-host.js";
@@ -907,6 +908,23 @@ globalThis.fetch = realFetch;
   // charged frame reports once, and the trailing one is never a second report.
   const f = runScrub([{ choices: [], usage: { prompt_tokens: 10, completion_tokens: 5 }, x_vendor: { charged_micro: 4321 } }, chunk(5)]);
   ok(f.length === 1 && f[0].tok === 5 && Math.abs(f[0].cost - 0.004321) < 1e-12, `a charged usage frame then a trailing usage frame: one report, at the charge (${JSON.stringify(f)})`);
+}
+// Map gaps (directMapGaps): a direct attempt is made only for an exact mapped
+// id, so a mapped id that is never sent, and a family failover the map misses,
+// are named instead of staying on OpenRouter without a word.
+{
+  const gaps = (env) => K.directMapGaps(D.directUpstreamConfig({ ...ON, DIRECT_UPSTREAM_MODELS: env }).models).map((g) => `${g.code}:${g.id}`).sort().join(",");
+  const [req, [succ]] = Object.entries(K.AVAILABILITY_SUCCESSORS).find(([r]) => r.startsWith("deepseek/"));
+  ok(gaps("deepseek/deepseek-v4.1-flash=a") === `successor_unmapped:${succ}`, `a mapped family whose failover successor is unmapped is a gap (${gaps("deepseek/deepseek-v4.1-flash=a")})`);
+  ok(gaps(`deepseek/deepseek-v4.1-flash=a,${succ}=b`) === "", "mapping the successor closes it");
+  ok(gaps(`${req}=a`) === "", "a mapped requested id keeps the pair covered (its own attempt goes direct first)");
+  const retired = Object.keys(K.RETIRING_MODELS).find((id) => K.retiringModel(id));
+  ok(gaps(`${retired}=a`) === `retired:${retired}`, "a mapped id served as its successor before any attempt is a gap");
+  ok(gaps("nowhere/model-x=a") === "no_tier:nowhere/model-x", "a mapped id no tier admits is a gap");
+  ok(gaps(`${MODEL}=${MAPPED},qwen/qwen3.8-27b=qwen3.8-27b`).startsWith("successor_unmapped:"), "the suite's own map reads its deepseek failover as unmapped");
+  ok(K.directMapGaps(null).length === 0 && K.directMapGaps(new Map()).length === 0, "no map: no gaps");
+  const server = serverSource();
+  ok(/const gaps = directMapGaps\(\);[\s\S]{0,400}console\.warn\(`WARNING: DIRECT_UPSTREAM_MODELS has \$\{gaps\.length\} gap/.test(server), "the server names map gaps at boot, by code and count");
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

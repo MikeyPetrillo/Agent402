@@ -811,7 +811,7 @@ import { LLM_GEMINI_TOOLS, GEMINI_PATH_BY_TIER } from "./tools/llm-gemini-kit.js
 import { refusalReason } from "./refusal-reason.js";
 import { setKnownProductKeys } from "./posthog.js";
 import { LLM_RESPONSES_TOOLS } from "./tools/llm-responses-kit.js";
-import { MARGIN as LLM_MARGIN, LLM_GATEWAY_TOOLS, TIERS, PRICED_BY_MODEL_NOTE, modelsList, promptCacheKey, promptCacheGetShared, promptCacheStore, GATEWAY_TIER_BY_PATH, embeddingsCacheKey, EMBEDDINGS_PATH, rerankCacheKey, RERANK_PATH, gatewayCreditsStatus, oxAlphaAvailable, probeOxAlphaAvailability, OX_ROUTE, oxUpstreamIsFree, isFlatTier, METERED_MAX_QUOTE_USD, warmQuoteTokenCounts, QUOTE_WARM_MIN_CHARS, PAYMENT_WINDOW_TAIL_MS, UPSTREAM_TIMEOUT_MS as CHAT_UPSTREAM_TIMEOUT_MS } from "./tools/llm-gateway-kit.js";
+import { MARGIN as LLM_MARGIN, LLM_GATEWAY_TOOLS, TIERS, directMapGaps, PRICED_BY_MODEL_NOTE, modelsList, promptCacheKey, promptCacheGetShared, promptCacheStore, GATEWAY_TIER_BY_PATH, embeddingsCacheKey, EMBEDDINGS_PATH, rerankCacheKey, RERANK_PATH, gatewayCreditsStatus, oxAlphaAvailable, probeOxAlphaAvailability, OX_ROUTE, oxUpstreamIsFree, isFlatTier, METERED_MAX_QUOTE_USD, warmQuoteTokenCounts, QUOTE_WARM_MIN_CHARS, PAYMENT_WINDOW_TAIL_MS, UPSTREAM_TIMEOUT_MS as CHAT_UPSTREAM_TIMEOUT_MS } from "./tools/llm-gateway-kit.js";
 // /v1/audio/speech stays behind OPENROUTER_TTS_ENABLED as a rollout gate:
 // @x402/express (v2.16) runs the handler first and settles only a <400
 // response, so a 502 is never charged — but an UNLISTED route returns no 402
@@ -1170,6 +1170,15 @@ for (const w of publicIndexBootWarnings()) console.warn(w);
 // DIRECT_UPSTREAM_*: a partly set or invalid direct-upstream switch is named
 // (never its values) once at boot; the upstream stays off until it is whole.
 for (const w of directUpstreamBootWarnings()) console.warn(w);
+// A mapped id that can never take a direct attempt, or family failover the
+// map misses, is named by code and count (the ids come from the secret).
+{
+  const gaps = directMapGaps();
+  if (gaps.length) {
+    const codes = Object.entries(gaps.reduce((a, g) => ({ ...a, [g.code]: (a[g.code] || 0) + 1 }), {})).map(([c, n]) => `${c} x${n}`).join(", ");
+    console.warn(`WARNING: DIRECT_UPSTREAM_MODELS has ${gaps.length} gap(s) no direct attempt reaches (${codes}); see directMapGaps in src/tools/llm-gateway-kit.js`);
+  }
+}
 for (const w of directPriceBookBootWarnings()) console.warn(w);
 // The direct upstream's cost guard reads a price book refreshed in the
 // background (src/gateway-direct-pricebook.js); a tick does nothing while
@@ -11681,7 +11690,7 @@ app.get("/__operator/aws.json", async (req, res) => {
   const record = AWS_GATE ? await AWS_GATE.unanswered() : null;
   const unanswered = AWS_GATE ? await AWS_GATE.unansweredWord({ noticeMinutes: refundNoticeMinutes(), owedHours: Number(process.env.REFUND_OWED_ALARM_HOURS) || 48 }).catch(() => ({ status: "unknown" })) : null;
   res.set("Cache-Control", "private, no-store").json(AWS_GATE
-    ? { enabled: true, routes: AWS_GATE.slugs(), endpointSlug: AWS_GATE.endpointSlug, notServed: AWS_ROUTES.refused, sinceBoot: AWS_GATE.stats(), unanswered, chargedWithoutAnswerReadable: record.ok, chargedWithoutAnswer: record.entries }
+    ? { enabled: true, routes: AWS_GATE.slugs(), endpointSlug: AWS_GATE.endpointSlug, notServed: AWS_ROUTES.refused, sinceBoot: AWS_GATE.stats(), recentBuyers: AWS_GATE.recentBuyers(), unanswered, chargedWithoutAnswerReadable: record.ok, chargedWithoutAnswer: record.entries }
     : { enabled: false, ...(AWS_ROUTES ? { notServed: AWS_ROUTES.refused } : {}) });
 });
 // The operator's review of an AWS payment that bought no answer (a billing

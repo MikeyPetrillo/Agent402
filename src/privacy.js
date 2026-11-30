@@ -143,7 +143,7 @@ export function privacyPage(baseUrl) {
 <section>
 <div class="pv-eyebrow">$ GET /privacy</div>
 <h1 class="pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-11-30.</p>
+<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-01.</p>
 <!--lg-top-->
 </section>
 
@@ -433,7 +433,8 @@ ${walletSignInOn ? `  <li id="wallet-sign-in"><b>Wallet sign-in.</b> You can sig
   are recorded as for any other payment.</li>
 ` : ""}${awsOn ? `  <li id="aws-marketplace"><b>AWS Marketplace.</b> A call bought through AWS Marketplace is paid with a token AWS
   issues; AWS processes your AWS account and billing data under its own privacy notice. We do not store the AWS buyer
-  id: a digest of it, held in memory for one minute, limits request rates. We keep, for ${AWS_UNANSWERED_KEEP_DAYS} days, each AWS
+  id: a digest of it, held in memory for one minute, limits request rates, and the id of each of the last ten sales is held in
+  memory for our own review. We keep, for ${AWS_UNANSWERED_KEEP_DAYS} days, each AWS
   payment that bought no answer (the payment id, the tool, the times, the status, the attempts left and the list
   price), so it can be reviewed and adjusted through AWS.</li>
 ` : ""}${upstreamKeyPrivacyItem()}  <li><b>Payment metadata.</b> Beyond what the payment protocol needs to verify and settle a payment, our
@@ -574,7 +575,8 @@ us at the address below to delete your email from our alert, follow-up and subsc
 records; the card processor's copy is deleted through Stripe. The sales ledger keeps wallet addresses and transaction ids, which are already public
 on-chain${gatewayBatched ? " (for a Circle Gateway batched payment, it keeps Gateway's transfer id instead)" : ""}. The sales and refund
 ledgers (wallet address, amount, chain, transaction id, tool, response digest${referralOn ? ", and for a referral payment the split its transaction shows" : ""}) are kept for seven years after
-the sale, the period our accounting and tax records must cover. A record of a payment refused or held under sanctions
+the sale, the period our accounting and tax records must cover, or, for an amount reported to North Carolina as unclaimed property,
+five years after that report. A record of a payment refused or held under sanctions
 screening${geoBlockOn ? ", or refused because it came from a region under U.S. sanctions" : ""} (the address, rail, network, amount, route, time, the IP
 address the request came from, the list entry, the number of attempts within a day${geoBlockOn ? ", and for a refusal by location the sanctioned country or region code" : ""}), and an
 hourly count of refusals made before a payment was verified, or that name an address other than the verified payer${geoBlockOn ? ", and of refusals by location past the per-caller and hourly bounds" : ""} (no address is kept with it${geoBlockOn ? "; a count of refusals by location keeps the country or region code" : ""}), are

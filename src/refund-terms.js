@@ -152,6 +152,16 @@ export function refundClauses({ gatewayBatched = false } = {}) {
       retriedElsewhere: false,
     },
     {
+      // src/refund-dormancy.js: three years after booking (G.S. 116B-53(c)(7)),
+      // recorded by the operator's remit action with the report reference.
+      id: "unclaimed-property",
+      section: "Refunds on-chain",
+      text: "An owed amount not repaid within three years is reported and paid to the North Carolina unclaimed property program, where the owner can claim it.",
+      owed: true,
+      unclaimedAfterYears: 3,
+      remittedTo: "north-carolina-unclaimed-property",
+    },
+    {
       id: "rights-by-law",
       section: "Refunds on-chain",
       text: "None of this reduces a right you have by law.",

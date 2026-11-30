@@ -29,7 +29,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync } from "node:fs";
 import {
   TIERS, AUTO_RANKINGS, SPEECH_MODELS, RETIRING_MODELS, retirementPending, flexModelIds, reasoningRows, reasoningRowMatches, costFor, tierFor, tierAllows, STEALTH_MODEL_IDS, modelsList, PRIORITY_PRICE_FACTOR,
-  IMAGES_MODEL, AVAILABILITY_SUCCESSORS, MARGIN, PREFIX_CANONICAL, advertisedPrefixes, retiringModel, meteredRowFit,
+  IMAGES_MODEL, AVAILABILITY_SUCCESSORS, MARGIN, PREFIX_CANONICAL, advertisedPrefixes, retiringModel, meteredRowFit, directMapGaps,
 } from "../src/tools/llm-gateway-kit.js";
 import { meterMarkup } from "../src/gateway-meter.js";
 import { IMAGE_TIERS, IMAGES_FAST_TOOLS } from "../src/tools/llm-images-fast-kit.js";
@@ -741,6 +741,13 @@ for (const [requested, succ] of Object.entries(AVAILABILITY_SUCCESSORS).flatMap(
     // The listing needs no key; a placeholder only satisfies the config parser and is sent nowhere.
     const cfg = directUpstreamConfig({ ...process.env, DIRECT_UPSTREAM_KEY: process.env.DIRECT_UPSTREAM_KEY || "listing-read-sends-no-key" });
     ok(!!cfg, "direct upstream: DIRECT_UPSTREAM_URL and DIRECT_UPSTREAM_MODELS parse");
+    // A mapped id no direct attempt reaches (retired, no tier) and a family
+    // failover the map misses fail here, by code and count only.
+    if (cfg) {
+      const gaps = directMapGaps(cfg.models);
+      const gapCodes = Object.entries(gaps.reduce((a, g) => ({ ...a, [g.code]: (a[g.code] || 0) + 1 }), {})).map(([c, n]) => `${c} x${n}`).join(", ");
+      ok(gaps.length === 0, `direct upstream: every mapped id can take a direct attempt and every family failover is mapped${gapCodes ? ` (${gapCodes})` : ""}`);
+    }
     let listing = null;
     if (cfg) {
       try {

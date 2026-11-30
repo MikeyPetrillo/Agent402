@@ -21,6 +21,8 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { createServer } from "node:http";
 import { createHash, generateKeyPairSync, createSign, createVerify, createPublicKey, randomUUID } from "node:crypto";
 import express from "express";
+import { readFileSync } from "node:fs";
+import { serverSource } from "./lib/server-source.js";
 import { bootPaidServer } from "./lib/paid-boot.js";
 import { notChargedOn, withoutChargeSentences } from "../src/not-charged.js";
 
@@ -531,9 +533,10 @@ await new Promise((r) => srv.close(r));
   const cfg = awsMarketplaceConfig({ ...ENV, AWS_MARKETPLACE_OWN_BUYERS: "own-buyer-1,own-buyer-2" }, { baseUrl: "http://127.0.0.1:1" });
   ok(cfg && cfg.ownBuyers.has("own-buyer-2"), "the gate's settings carry the list");
   const sold = [];
+  const logged = [];
   const g3 = await createAwsMarketplaceGate({
-    config: cfg, defs: new Map([["echo", DEFS["POST /api/echo"]]]), claims: createAwsPaymentClaims({ log: () => {} }), recordSale: (row) => { sold.push(row); },
-    clientKey: (req) => limiterKey(String(req.headers["x-test-ip"] || "127.0.0.1")), log: () => {},
+    config: cfg, defs: new Map([["echo", DEFS["POST /api/echo"]]]), claims: createAwsPaymentClaims({ log: (m) => logged.push(String(m)) }), recordSale: (row) => { sold.push(row); },
+    clientKey: (req) => limiterKey(String(req.headers["x-test-ip"] || "127.0.0.1")), log: (m) => logged.push(String(m)),
   });
   const app3 = express();
   app3.use(express.json());
@@ -552,7 +555,39 @@ await new Promise((r) => srv.close(r));
     ok(r1.status === 200 && rowOf(mine.id)?.synthetic === true && rowOf(mine.id).payer === null, "a sale from a listed own buyer is booked internal (synthetic), still with no payer");
     ok(r2.status === 200 && rowOf(theirs.id)?.synthetic === false, "a sale from any other buyer is booked as an outside sale");
     ok(g3.stats().bookedOwn === 1 && g3.stats().booked === 2 && !JSON.stringify(g3.stats()).includes("own-buyer"), "the operator counters count the own sale and never name a buyer");
+    // recentBuyers: the verified buyer id of each of the last ten served sales, in memory only.
+    const rb = g3.recentBuyers();
+    ok(rb.length === 2 && rb[0].buyer === "own-buyer-1" && rb[0].own === true && rb[1].buyer === "outside-buyer" && rb[1].own === false && rb[0].slug === "echo" && rb[0].paymentIdTail === mine.id.slice(-6) && /^\d{4}-\d{2}-\d{2}T/.test(rb[0].ts) && Object.keys(rb[0]).sort().join(",") === "buyer,own,paymentIdTail,slug,ts", `each served sale holds {ts, slug, paymentIdTail, buyer, own} (${JSON.stringify(rb)})`);
+    // A token that does not verify (another issuer) names a buyer it never proved: never held.
+    const req4 = readRequired(await send(undefined, "198.51.100.160"));
+    const forged = paymentToken(req4.accepts[0].extra.quoteToken, { issuer: "someone-else", sub: "forged-sub" });
+    const rf = await send({ text: "x" }, "198.51.100.160", { "payment-signature": paymentHeader(req4, forged.token) });
+    await new Promise((r) => setTimeout(r, 20));
+    ok(rf.status === 402 && !g3.recentBuyers().some((r) => r.buyer === "forged-sub"), `an unverified token's sub is never held (${rf.status})`);
+    for (let i = 0; i < 11; i++) {
+      const p = await freshPay(`198.51.100.${170 + i}`, { sub: `buyer-n${i}` });
+      await send({ text: "x" }, `198.51.100.${170 + i}`, { "payment-signature": p.hdr });
+    }
+    await new Promise((r) => setTimeout(r, 20));
+    const capped = g3.recentBuyers();
+    ok(capped.length === 10 && capped[0].buyer === "buyer-n1" && capped[9].buyer === "buyer-n10", `capped at the last ten sales, oldest dropped (${capped.map((r) => r.buyer).join(",")})`);
+    capped[0].buyer = "mutated";
+    ok(g3.recentBuyers()[0].buyer === "buyer-n1", "the view is a copy: a reader cannot change what the gate holds");
+    const written = JSON.stringify(sold) + logged.join("\n") + JSON.stringify(g3.stats());
+    ok(!/own-buyer|outside-buyer|buyer-n\d|forged-sub/.test(written), "no buyer id reaches a booked sale, a log line or the counters");
   } finally { await new Promise((r) => srv3.close(r)); }
+}
+
+// ---- recentBuyers is read only on the operator route ------------------------------
+{
+  const srvSrc = serverSource();
+  const uses = [...srvSrc.matchAll(/AWS_GATE\.recentBuyers\(/g)].map((m) => m.index);
+  const route = srvSrc.indexOf('app.get("/__operator/aws.json"');
+  const routeEnd = srvSrc.indexOf("\n});", route);
+  const auth = srvSrc.indexOf("if (!operatorAuthed(req)) return operatorNotFound(req, res);", route);
+  ok(uses.length === 1 && route > 0 && auth > route && auth < uses[0] && uses[0] < routeEnd, "the server reads recentBuyers once, inside /__operator/aws.json after its operator check");
+  const gateSrc = readFileSync(new URL("../src/aws-marketplace-gate.js", import.meta.url), "utf8");
+  ok(!/(recordSale|log|record|writeFile|appendFile)\([^)]*recentBuyers/.test(gateSrc) && !/decodeJwtClaims\([^)]*\)[\s\S]{0,80}recentBuyers/.test(gateSrc), "the gate never hands recentBuyers to a writer or a log, and never fills it from an unverified decode");
 }
 
 // ===============================================================================

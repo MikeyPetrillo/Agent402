@@ -305,6 +305,18 @@ try {
     ok((await pgRows("id = $1", [vid]))[0].status === "owed", "and the claim changed nothing");
     ok((await rl.recordRefundOwed({ slug: "hash", network: "tempo", payer: "0x" + "cd".repeat(20), priceUsd: 0.01, tx: "0xunmarked", httpStatus: 400, wire: "mpp-tempo" })) === true && (await rl.claimRefundForSend(Number(rl.refundByEvidence("0xunmarked").id), "refund-run")) === true, "control: an owed row with no void mark is claimed");
   }
+  // Remit (unclaimed property): an owed row past dormancy, in the table and the mirror; never one under it, never twice.
+  {
+    ok((await rl.recordRefundOwed({ slug: "hash", network: "eip155:8453", payer: "0x" + "ef".repeat(20), priceUsd: 0.01, tx: "0xtoremit", httpStatus: 502 })) === true, "setup: an owed debt to remit");
+    const rid = Number(rl.refundByEvidence("0xtoremit").id);
+    const later = Date.now() + 3 * 366 * 86_400_000;
+    ok((await rl.markRefundRemitted(rid, "NC-1", "filed", Date.now())) === false && (await pgRows("id = $1", [rid]))[0].status === "owed", "remit refuses a row under the dormancy period");
+    ok((await rl.refundRowUpdate({ id: rid, action: "remit", note: "filed" })) === "invalid", "remit without a report reference is invalid");
+    ok((await rl.markRefundRemitted(rid, "NC-1", "filed", later)) === true, "remit moves the owed row");
+    const pr = (await pgRows("id = $1", [rid]))[0];
+    ok(pr.status === "remitted" && /report NC-1: filed/.test(pr.note) && rl.refundByEvidence("0xtoremit").status === "remitted", "the table and the mirror read remitted, with the reference");
+    ok((await rl.markRefundRemitted(rid, "NC-2", "again", later)) === false && (await rl.claimRefundForSend(rid, "refund-run")) === false, "a remitted row never moves again");
+  }
   // ---- one payment, one row: an EVM hash in another case is the same debt ----
   // A row in Postgres the mirror has not pulled yet (another container's, or
   // one written before this process's mirror loaded) is matched by the write

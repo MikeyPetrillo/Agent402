@@ -122,6 +122,8 @@ const redact = (text) => {
   const lines = [
     "FAIL - direct upstream: 3 mapped model(s) graded, 2 degraded (listed_prices x1, request_fee x1)",
     "ok - direct upstream: 2 mapped model(s) graded, 0 degraded",
+    "FAIL - direct upstream: every mapped id can take a direct attempt and every family failover is mapped (successor_unmapped x1, retired x1)",
+    "ok - direct upstream: every mapped id can take a direct attempt and every family failover is mapped",
     "note - direct upstream: 1 model-tier pair(s) with no routable OpenRouter endpoint under the tier's bound",
     "note - DIRECT_UPSTREAM_URL / DIRECT_UPSTREAM_MODELS unset: the direct-upstream listed-price check is skipped",
   ];
