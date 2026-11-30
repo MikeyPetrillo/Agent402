@@ -479,7 +479,7 @@
     "HTML_POOL_QUEUE_MAX": "Html pool queue maximum.",
     "HTTP_HEADERS_TIMEOUT_MS": "HTTP headers timeout, in milliseconds.",
     "HTTP_KEEPALIVE_TIMEOUT_MS": "HTTP keepalive timeout, in milliseconds.",
-    "HTTP_REQUEST_TIMEOUT_MS": "HTTP request timeout, in milliseconds.",
+    "HTTP_REQUEST_TIMEOUT_MS": "HTTP request timeout, in milliseconds. The large-body gate reads the same value: when a newcomer would be refused busy, a held body that cannot finish before it at its own read rate gives its place up (408).",
     "HUMAN_CHECKOUT_DIR": "Card store directories when no state database is set (default <data root>/credits and <data root>/human-checkout).",
     "HUMAN_CHECKOUT_FAIL_MAX": "Human checkout fail maximum.",
     "HUMAN_CHECKOUT_HEARTBEAT_MS": "Human checkout heartbeat, in milliseconds.",

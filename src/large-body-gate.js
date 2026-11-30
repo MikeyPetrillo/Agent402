@@ -46,6 +46,13 @@
 //     those marks (a connector call carrying a photo from a phone uplink, its
 //     payment in the body) is read to the end, bounded by the server's
 //     requestTimeout, as is every body at or above the floor;
+//   - before a newcomer would be refused busy, a holder (any body) whose own
+//     read rate cannot bring the rest of its declared size (the route's limit
+//     when no length is declared) in before the server's request timeout
+//     (requestTimeoutMs, from when its headers arrived) gives its place up
+//     too, answered 408: that body would be ended by the timeout unserved,
+//     so it holds a place nobody is served from. A sender above the floor
+//     whose body finishes inside the timeout keeps its place;
 //   - a body with a plausible credential header is not verified here, so the
 //     header never exempts it under pressure: it meets the same read floor,
 //     cut only before a newcomer would be refused busy (never by the
@@ -83,6 +90,14 @@ const FLOOR_CHECK_MS = 1000;
 export const REISSUE_WINDOW_MS = 30_000;
 const CARRY_MAX_KEYS = 10_000;
 
+/** The server's request timeout (httpServer.requestTimeout): a request whose
+ *  body has not arrived by then is ended. One reader for server.js and the gate. */
+export const DEFAULT_HTTP_REQUEST_TIMEOUT_MS = 120_000;
+export function httpRequestTimeoutMs(env = process.env) {
+  const ms = Number(env.HTTP_REQUEST_TIMEOUT_MS);
+  return Number.isFinite(ms) && ms > 0 ? ms : DEFAULT_HTTP_REQUEST_TIMEOUT_MS;
+}
+
 export function largeBodyInflightMaxBytes(env = process.env) {
   const mb = Number(env.LARGE_BODY_INFLIGHT_MAX_MB);
   return Number.isFinite(mb) && mb > 0 ? Math.floor(mb * 1024 * 1024) : DEFAULT_INFLIGHT_MAX_BYTES;
@@ -103,8 +118,9 @@ export function largeBodyInflightMaxBytes(env = process.env) {
  * @param {Record<string, number>} [o.unpaidPools]  bytes for a named unpaid pool
  * @param {() => number} [o.now]
  * @param {(req) => number} [o.bytesReadOf]   bytes read so far on the request's connection
+ * @param {number} [o.requestTimeoutMs]       the server's request timeout (httpRequestTimeoutMs)
  */
-export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, freeMode = false, unpaidLimiter = null, clientKey = (req) => limiterKey(String(req.ip || "")), maxInflightBytes = DEFAULT_INFLIGHT_MAX_BYTES, maxPerClientBytes, maxUnpaidBytes, unpaidPools = {}, pushException = (req, message) => message, now = Date.now, bytesReadOf = (req) => Number(req.socket?.bytesRead) || 0, readGraceMs = UNPAID_READ_GRACE_MS, minReadBytesPerSec = UNPAID_MIN_READ_BYTES_PER_SEC }) {
+export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, freeMode = false, unpaidLimiter = null, clientKey = (req) => limiterKey(String(req.ip || "")), maxInflightBytes = DEFAULT_INFLIGHT_MAX_BYTES, maxPerClientBytes, maxUnpaidBytes, unpaidPools = {}, pushException = (req, message) => message, now = Date.now, bytesReadOf = (req) => Number(req.socket?.bytesRead) || 0, readGraceMs = UNPAID_READ_GRACE_MS, minReadBytesPerSec = UNPAID_MIN_READ_BYTES_PER_SEC, requestTimeoutMs = httpRequestTimeoutMs() }) {
   const table = routes.map(([route, limit, o = {}]) => ({ route, limit, pool: o.unpaidPool || "default", factor: Number(o.reserveFactor) > 0 ? Number(o.reserveFactor) : 1, paymentInBody: o.paymentInBody === true }));
   const largestOf = (rows) => Math.max(0, ...rows.map((r) => r.limit * r.factor));
   const largest = largestOf(table);
@@ -145,6 +161,16 @@ export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, 
     const held = heldOf(w, at);
     return held - readGraceMs > 0 && readOf(w) < owedBytes(held);
   };
+  // At its own rate since its headers arrived (past the grace), this body
+  // cannot bring the rest of its size in before the request timeout ends it.
+  const cannotFinish = (w, at) => {
+    const own = at - w.startAt;
+    if (!(own > readGraceMs) || !Number.isFinite(requestTimeoutMs)) return false;
+    const got = Math.max(0, bytesReadOf(w.req) - w.startBytes);
+    if (got >= w.size) return false;
+    const left = w.startAt + requestTimeoutMs - at;
+    return left <= 0 || (got / own) * left < w.size - got;
+  };
   function noteCarry(w, at) {
     // Held until its last byte arrived (or until now, if it never did).
     const end = typeof w.doneAt === "number" ? w.doneAt : at;
@@ -160,7 +186,7 @@ export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, 
     carry.set(w.who, { heldMs: held, bytes: Math.min(read, owedBytes(held)), lastAt: at });
     if (carry.size > CARRY_MAX_KEYS) for (const k of carry.keys()) { carry.delete(k); if (carry.size <= CARRY_MAX_KEYS) break; }
   }
-  function cut(w) {
+  function cut(w, why = "floor") {
     watched.delete(w);
     w.release();
     const { req, res } = w;
@@ -169,7 +195,10 @@ export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, 
       res.set("Retry-After", "1");
       res.set("Connection", "close");
       res.once("finish", close);
-      res.status(408).json({ error: "body-read-too-slow", retryable: true, hint: pushException(req, `The request body arrived slower than ${Math.round(minReadBytesPerSec / 1024)} KB a second, so this host stopped reading it; send it again at a steady rate. ${NOT_CHARGED}`) });
+      const said = why === "timeout"
+        ? `The request body is arriving too slowly to finish within this host's ${Math.round(requestTimeoutMs / 1000)} s request limit, and another caller needs its place, so this host stopped reading it; send it again at a faster rate.`
+        : `The request body arrived slower than ${Math.round(minReadBytesPerSec / 1024)} KB a second, so this host stopped reading it; send it again at a steady rate.`;
+      res.status(408).json({ error: "body-read-too-slow", retryable: true, hint: pushException(req, `${said} ${NOT_CHARGED}`) });
     } else close();
   }
   // A header-paid address over its pool share gives its newest over-share
@@ -204,6 +233,7 @@ export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, 
     for (const w of [...watched]) {
       if (w.req.complete || w.released()) { watched.delete(w); continue; }
       if (tooSlow(w, at) && (needed || (w.pressable && pressed(w)))) cut(w);
+      else if (needed && cannotFinish(w, at)) cut(w, "timeout");
     }
     if (!watched.size && timer) { clearInterval(timer); timer = null; }
   }
@@ -280,7 +310,7 @@ export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, 
       // Every body is watched; a header-paid one is cut only when needed.
       const at = now();
       const prior = carryOf(who, at);
-      watch = { req, res, release, released: () => released, startAt: at, startBytes: bytesReadOf(req), priorHeldMs: prior?.heldMs || 0, priorBytes: prior?.bytes || 0, who, cost, pool, unpaid, headerPaid, pressable: freeMode || unpaid };
+      watch = { req, res, release, released: () => released, startAt: at, startBytes: bytesReadOf(req), size, priorHeldMs: prior?.heldMs || 0, priorBytes: prior?.bytes || 0, who, cost, pool, unpaid, headerPaid, pressable: freeMode || unpaid };
       watched.add(watch);
       const w0 = watch;
       if (typeof req.once === "function") req.once("end", () => { w0.doneAt = now(); });

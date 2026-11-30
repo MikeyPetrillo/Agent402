@@ -5,7 +5,7 @@ import { SERVER_VERSION } from "./server-version.js";
 import { mtaStsPolicy } from "./mta-sts.js";
 import { securityHeaders, answerClientError, addApiHeaderPrefix } from "./security-headers.js";
 import { operatorRoutesOf } from "./operator-routes.js";
-import { createLargeBodyGate, largeBodyInflightMaxBytes, unlessBodyUnread, UNPAID_LIMITS as LARGE_BODY_UNPAID_LIMITS } from "./large-body-gate.js";
+import { createLargeBodyGate, largeBodyInflightMaxBytes, httpRequestTimeoutMs, unlessBodyUnread, UNPAID_LIMITS as LARGE_BODY_UNPAID_LIMITS } from "./large-body-gate.js";
 import { createMcpLargeJson } from "./mcp-large-body.js";
 import { MCP_MAX_TOOL_INPUT_ELEMENTS } from "./mcp-flagship.js";
 import { carriesPaymentAttempt, registerOfferedNetworks } from "./payment-attempt.js";
@@ -4421,6 +4421,8 @@ app.use(createLargeBodyGate({
   // An IPv6 address by its /64, as every per-address bound folds it.
   clientKey: (req) => limiterKey(clientIp(req)),
   maxInflightBytes: largeBodyInflightMaxBytes(),
+  // A holder that cannot finish before this ends it gives way to a newcomer.
+  requestTimeoutMs: httpRequestTimeoutMs(),
   // Half the budget for the connector's large messages, the image routes'
   // unpaid share (an eighth) apart from it.
   unpaidPools: { mcp: Math.floor(largeBodyInflightMaxBytes() / 2) },
@@ -15679,7 +15681,7 @@ const httpServer = app.listen(PORT, () => {
 httpServer.on("clientError", answerClientError);
 httpServer.keepAliveTimeout = Number(process.env.HTTP_KEEPALIVE_TIMEOUT_MS) || 65_000;
 httpServer.headersTimeout = Number(process.env.HTTP_HEADERS_TIMEOUT_MS) || 70_000;
-httpServer.requestTimeout = Number(process.env.HTTP_REQUEST_TIMEOUT_MS) || 120_000;
+httpServer.requestTimeout = httpRequestTimeoutMs();
 
 // The tool-only packages that no longer load at boot (src/tools/lazy-deps.js)
 // load after listen, once the first-crawl and index work has settled, one

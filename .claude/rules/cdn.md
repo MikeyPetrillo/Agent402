@@ -44,6 +44,11 @@ Loaded when an edge, job or fetch-guard file is read.
   mark a buyer's second large upload is admitted; when another address's newcomer would be
   refused, the over-share body is answered busy); a real buyer at or above the floor's rate
   within its share is never cut. `/mcp` (`paymentInBody`) reads every large message as unpaid whatever its headers.
+  Before a newcomer would be refused busy, a held body (any kind, past the grace) whose own rate
+  cannot bring the rest of its declared size (the route's limit when chunked) in before the server's
+  request timeout (`HTTP_REQUEST_TIMEOUT_MS`, `httpRequestTimeoutMs()`, read by server.js and the gate)
+  gives its place up too (408 naming the request limit): it would be ended unserved. A holder that
+  finishes inside the timeout keeps its place, and the newcomer is then answered busy.
 - **Outbound fetches:** every buyer-supplied URL goes through `src/tools/fetch-guard.js`. A name
   that does not resolve and a private address get one neutral 400 (a host a kit reads on its own passes `ownUpstream: true` to `safeFetch` or `assertPublicUrl`, and the same refusal is our 503, `attribution: "ours"`, `hint: "our-egress"`, Retry-After 5: `ownUpstreamUnresolved`); a resolver that cannot answer
   (EAI_AGAIN and the other transient codes, or a lookup past `DNS_LOOKUP_TIMEOUT_MS`, default 10 s)

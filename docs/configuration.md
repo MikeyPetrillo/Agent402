@@ -565,7 +565,7 @@ holds it.
 | --- | --- | --- | --- |
 | `HTTP_HEADERS_TIMEOUT_MS` | HTTP headers timeout, in milliseconds. |  | `src/server.js` |
 | `HTTP_KEEPALIVE_TIMEOUT_MS` | HTTP keepalive timeout, in milliseconds. |  | `src/server.js` |
-| `HTTP_REQUEST_TIMEOUT_MS` | HTTP request timeout, in milliseconds. |  | `src/server.js` |
+| `HTTP_REQUEST_TIMEOUT_MS` | HTTP request timeout, in milliseconds. The large-body gate reads the same value: when a newcomer would be refused busy, a held body that cannot finish before it at its own read rate gives its place up (408). |  | `src/large-body-gate.js` |
 
 ## HUMAN
 

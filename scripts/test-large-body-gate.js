@@ -313,6 +313,56 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     ok(img.nexted && g.unpaidBytes("default") === 0, "control: on a route without the mark, a plausible credential header still reads as paid");
   }
   {
+    // Bodies above the read floor that cannot finish before the server's
+    // request timeout (two /64s, each inside its share of the connector pool)
+    // give their places up to a newcomer that would otherwise be refused; a
+    // holder that will finish inside the timeout keeps its place.
+    const MB = 1024 * 1024;
+    let t = 7_000_000;
+    const mk = () => createLargeBodyGate({
+      routes: [["/mcp", 13 * MB, { unpaidPool: "mcp", reserveFactor: 4, paymentInBody: true }]], isPaid: () => false, bodyQuoted: () => true,
+      clientKey: (req) => req.ip, maxInflightBytes: 256 * MB, unpaidPools: { mcp: 128 * MB }, now: () => t, bytesReadOf: (req) => req.read,
+      readGraceMs: 5000, minReadBytesPerSec: 64 * 1024, requestTimeoutMs: 120_000,
+    });
+    const send = (g, ip, len) => { const req = { method: "POST", path: "/mcp", headers: len == null ? { "transfer-encoding": "chunked" } : { "content-length": String(len) }, ip, read: 0, complete: false, socket: { destroyed: false, destroy() { this.destroyed = true; } } }; return run(g, req); };
+    const tick = (g, holders, rate, secs) => { for (let s = 0; s < secs; s++) { t += 1000; for (const h of holders) h.req.read += rate; g.checkReadFloor(t, false); } };
+    {
+      const g = mk();
+      const slow = [send(g, "2001:db8:a::1", 13 * MB), send(g, "2001:db8:b::1", 13 * MB)];
+      ok(slow.every((s) => s.nexted) && g.unpaidBytes("mcp") === 104 * MB, "two /64s each hold one 13 MB connector reservation (104 MB of the 128 MB pool)");
+      tick(g, slow, 70 * 1024, 30);
+      ok(slow.every((s) => s.res.statusCode === 200), "above the floor, the periodic check leaves both alone");
+      const buyer = send(g, "198.51.100.7", 12 * MB);
+      ok(buyer.nexted && slow.every((s) => s.res.statusCode === 408 && s.res.headers.connection === "close") && g.unpaidBytes("mcp") === 48 * MB, `bodies that cannot finish before the request timeout at their own rate give way to the newcomer (${buyer.nexted ? "admitted" : buyer.res.statusCode}, holders ${slow.map((s) => s.res.statusCode)})`);
+      ok(/request limit/.test(slow[0].res.body?.hint || "") && slow[0].res.headers["retry-after"] === "1", "the cut says the body could not finish inside the request limit, retryable");
+    }
+    {
+      // Undeclared length: judged at the route's limit, the size reserved.
+      const g = mk();
+      const slow = [send(g, "2001:db8:c::1", null), send(g, "2001:db8:d::1", null)];
+      tick(g, slow, 70 * 1024, 30);
+      const buyer = send(g, "198.51.100.8", 12 * MB);
+      ok(buyer.nexted && slow.every((s) => s.res.statusCode === 408), "a chunked trickle reserved at the route's limit gives way the same way");
+    }
+    {
+      // Control: holders that will finish inside the timeout keep their
+      // places, so a newcomer is answered busy (true contention).
+      const g = mk();
+      const fast = [send(g, "2001:db8:e::1", 13 * MB), send(g, "2001:db8:f::1", 13 * MB)];
+      tick(g, fast, 200 * 1024, 30);
+      const buyer = send(g, "198.51.100.9", 12 * MB);
+      ok(!buyer.nexted && buyer.res.statusCode === 503 && fast.every((s) => s.res.statusCode === 200), `holders that finish inside the timeout keep their places; the newcomer is answered busy (${buyer.res.statusCode})`);
+    }
+    {
+      // Control: inside the grace nothing is judged by its rate.
+      const g = mk();
+      const early = [send(g, "2001:db8:1a::1", 13 * MB), send(g, "2001:db8:1b::1", 13 * MB)];
+      tick(g, early, 1024, 4);
+      const buyer = send(g, "198.51.100.10", 12 * MB);
+      ok(!buyer.nexted && early.every((s) => s.res.statusCode === 200), "inside the grace no holder is cut for its projected finish");
+    }
+  }
+  {
     // Reissuing a slow chunked connector request never renews the read
     // floor's grace: the time and bytes carry across the address's bodies
     // inside the reissue window, so a newcomer gets the place.
