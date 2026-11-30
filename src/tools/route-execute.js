@@ -793,7 +793,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // nothing was tried and nothing spent. Answered at once, uncharged,
           // with a short Retry-After, never as a spent time budget.
           if (!candidateList.length && warmingChain) {
-            throw Object.assign(bad(catalogWarmingMessage(req, warmingChain), 503), { retryAfter: CATALOG_WARMING_RETRY_AFTER_S, attribution: "ours" });
+            throw Object.assign(bad(catalogWarmingMessage(req, warmingChain), 503), { retryAfter: CATALOG_WARMING_RETRY_AFTER_S, attribution: "ours", warming: true });
           }
           if ((avmBudgetMs != null || svmBudgetMs != null) && remainingMs() < 4000) {
             throw bad(`Resolving an external seller used this payment's time budget. Nothing was spent.${notChargedOn(req)} Retry with a fresh payment, or pay this route over an EVM rail.`, 504);

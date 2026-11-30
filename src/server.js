@@ -49,7 +49,7 @@ setGlobalDispatcher(new UndiciAgent({ allowH2: false, connect: withDistrust({ fa
 import { loopLagStatus, setStallContext, resetLoopLag, stallsInWindow, recentStalls, longStallVerdict, stallAlarmMsFromEnv } from "./loop-lag.js";
 import { runAsJob, activeJobs } from "./active-jobs.js";
 import { contained, containedTurnsSummary, containedTurnsStatus } from "./contained-turn.js";
-import { installRequestTimingFetch, requestTimingMiddleware, routeTimings, requestsDuring, inFlightCount, responseCounts, currentRequestScope } from "./request-timing.js";
+import { installRequestTimingFetch, requestTimingMiddleware, routeTimings, requestsDuring, inFlightCount, responseCounts, currentRequestScope, markWarming } from "./request-timing.js";
 import { toolFailureMonitor, setIdenticalAnswerReader } from "./tool-failure-monitor.js";
 import { salePathOf, saleRunKeyOf } from "./sale-path.js";
 import { requestIdMiddleware } from "./request-id.js";
@@ -5673,17 +5673,23 @@ const scorecard = createScorecard({
 });
 scorecard.start();
 const scorecardOf = (v, operator = false) => scorecardBody(v.raw, { asOf: v.asOf, firstRecordedAt: v.firstRecordedAt, publishTx: operator || scorecardPublishesTx() });
+// The scorecard's first computation has not landed (it names when to retry):
+// a readiness 503, counted as warming, not as a 5xx.
+const scorecardNotYet = (res, e) => {
+  if (Number(e?.retryAfterSeconds) > 0) markWarming(res);
+  return res.status(503).set("Retry-After", String(e?.retryAfterSeconds || 30));
+};
 app.get("/api/scorecard", async (req, res) => {
   try {
     const { value } = await scorecard.get();
     const elevated = operatorView(req, res);
     if (!elevated) res.set("Cache-Control", "public, max-age=300, stale-while-revalidate=600");
     res.json(scorecardOf(value, elevated));
-  } catch (e) { res.status(503).set("Retry-After", String(e?.retryAfterSeconds || 30)).json({ error: "The scorecard is not computed yet; retry shortly." }); }
+  } catch (e) { scorecardNotYet(res, e).json({ error: "The scorecard is not computed yet; retry shortly." }); }
 });
 app.get("/scorecard", async (_req, res) => {
   try { const { value } = await scorecard.get(); htmlCache(res, 300, 600).send(scorecardPage(BASE_URL, scorecardOf(value))); }
-  catch (e) { res.status(503).set("Retry-After", String(e?.retryAfterSeconds || 30)).type("text").send("The scorecard is not computed yet; retry shortly."); }
+  catch (e) { scorecardNotYet(res, e).type("text").send("The scorecard is not computed yet; retry shortly."); }
 });
 app.get("/glossary", (_req, res) => htmlCache(res, 300, 900).send(glossaryPage(BASE_URL)));
 // x402 & MPP 101 - the presenter-mode walkthrough with the live demo (src/x402-101.js).
@@ -10614,7 +10620,7 @@ app.get("/api/index", (req, res) => {
       const r = indexReadiness();
       const seller = String(req.query.seller).slice(0, 512);
       if (!r.ready) {
-        return res.status(503)
+        return markWarming(res).status(503)
           .set("Retry-After", String(r.retryAfterSeconds))
           .set("Cache-Control", "no-store")
           .json({
@@ -10803,7 +10809,7 @@ app.get("/api/reputation", (req, res) => {
   if (!key) {
     const r = indexReadiness();
     if (!r.ready) {
-      return res.status(503).set("Retry-After", String(r.retryAfterSeconds)).set("Cache-Control", "no-store").json({
+      return markWarming(res).status(503).set("Retry-After", String(r.retryAfterSeconds)).set("Cache-Control", "no-store").json({
         error: `the seller index is still loading on this server (${r.state}), so this is not an answer about ${raw.slice(0, 253)} - retry in ${r.retryAfterSeconds}s`,
         seller: raw.slice(0, 253), indexing: true, indexState: r.state, retryAfterSeconds: r.retryAfterSeconds,
       });
@@ -10863,7 +10869,7 @@ app.post(RECHECK_PATH, async (req, res) => {
   const key = reputationKeyOf(raw);
   if (!key) {
     const r = indexReadiness();
-    if (!r.ready) return res.status(503).set("Retry-After", String(r.retryAfterSeconds)).json({ error: `the seller index is still loading on this server (${r.state}); retry in ${r.retryAfterSeconds}s`, seller: raw.slice(0, 253), retryAfterSeconds: r.retryAfterSeconds });
+    if (!r.ready) return markWarming(res).status(503).set("Retry-After", String(r.retryAfterSeconds)).json({ error: `the seller index is still loading on this server (${r.state}); retry in ${r.retryAfterSeconds}s`, seller: raw.slice(0, 253), retryAfterSeconds: r.retryAfterSeconds });
     return res.status(404).json({ error: "seller not found in the index; list it with POST /api/index/register first", seller: raw.slice(0, 253) });
   }
   if (!reputationEnabled()) return res.status(503).set("Retry-After", "3600").json({ error: "reputation is not measured on this server, so there is nothing to re-check here", seller: key });
@@ -14991,6 +14997,8 @@ function sendToolError(res, err, slug) {
   toolErrorRetryAfter(res, err, status);
   // A refusal for capacity (a full worker queue) is shed load, not a tool failure.
   if (err?.shed === true && res.locals) res.locals.shed = true;
+  // A list still loading after a boot (a retry with Retry-After) is warming, not a failure.
+  if (err?.warming === true && status === 503) markWarming(res);
   return res.status(status).json({
     error: errorMessage || "request failed",
     ...(slug ? { tool: slug } : {}),
@@ -15581,6 +15589,8 @@ for (const tool of ALL_KIT) {
       toolErrorRetryAfter(res, err, status);
       // A refusal for capacity (a full worker queue) is shed load, not a tool failure.
       if (err?.shed === true) res.locals.shed = true;
+      // A list still loading after a boot (a retry with Retry-After) is warming, not a failure.
+      if (err?.warming === true && status === 503) markWarming(res);
       const provenance = toolErrorFields(err);
       // The stable code a caller branches on (src/stable-error-code.js).
       Object.assign(provenance, errorCodeField(status));

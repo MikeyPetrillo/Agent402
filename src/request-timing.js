@@ -21,24 +21,36 @@ const inflight = new Map(); // id -> { key, at }
 let nextId = 1;
 // Response counts per minute for the last hour: all requests, 5xx, and the
 // paid subset (a payment-bearing request to a priced route) with its 5xx.
+// A 503 that says "not ready yet, retry" while a store or cache warms after a
+// boot (markWarming) is load management, not a failure: it is counted under
+// `warming` and in neither 5xx figure, as a shed answer is kept out of s5xx.
 const MINUTES = 60;
-const minuteBuckets = Array.from({ length: MINUTES }, () => ({ at: 0, total: 0, s5xx: 0, paid: 0, paid5xx: 0 }));
+const minuteBuckets = Array.from({ length: MINUTES }, () => ({ at: 0, total: 0, s5xx: 0, paid: 0, paid5xx: 0, warming: 0 }));
 function bucketFor(now) {
   const m = Math.floor(now / 60_000);
   const b = minuteBuckets[m % MINUTES];
-  if (b.at !== m) { b.at = m; b.total = 0; b.s5xx = 0; b.paid = 0; b.paid5xx = 0; }
+  if (b.at !== m) { b.at = m; b.total = 0; b.s5xx = 0; b.paid = 0; b.paid5xx = 0; b.warming = 0; }
   return b;
 }
-export function noteResponse(status, paid, now = Date.now(), shed = false) {
+export function noteResponse(status, paid, now = Date.now(), shed = false, warming = false) {
   const b = bucketFor(now);
-  b.total++; if (status >= 500 && !shed) b.s5xx++;
-  if (paid) { b.paid++; if (status >= 500) b.paid5xx++; }
+  const readiness = warming && status === 503;
+  b.total++;
+  if (readiness) b.warming++;
+  else if (status >= 500 && !shed) b.s5xx++;
+  if (paid) { b.paid++; if (status >= 500 && !readiness) b.paid5xx++; }
+}
+/** Mark this answer as a readiness 503 (a store or cache still warming after
+ *  a boot; the answer carries Retry-After): counted under `warming`, not 5xx. */
+export function markWarming(res) {
+  if (res && res.locals) res.locals.warming = true;
+  return res;
 }
 /** Response counts over the last `minutes` (default 60). */
 export function responseCounts(minutes = 60, now = Date.now()) {
   const m = Math.floor(now / 60_000);
-  const out = { total: 0, s5xx: 0, paid: 0, paid5xx: 0 };
-  for (const b of minuteBuckets) if (b.at > m - minutes && b.at <= m) { out.total += b.total; out.s5xx += b.s5xx; out.paid += b.paid; out.paid5xx += b.paid5xx; }
+  const out = { total: 0, s5xx: 0, paid: 0, paid5xx: 0, warming: 0 };
+  for (const b of minuteBuckets) if (b.at > m - minutes && b.at <= m) { out.total += b.total; out.s5xx += b.s5xx; out.paid += b.paid; out.paid5xx += b.paid5xx; out.warming += b.warming; }
   return out;
 }
 let fetchInstalled = false;
@@ -149,7 +161,7 @@ export function requestTimingMiddleware(keyOf, isPaid = () => false) {
       ended.push({ key: row.key, at: row.at, endedAt: Date.now() });
       if (ended.length > ENDED_RING) ended.shift();
       recordTiming(key, performance.now() - t0, store.upstreamMs, reserved);
-      noteResponse(res.headersSent ? res.statusCode : 499, paid, Date.now(), !!res.locals?.shed);
+      noteResponse(res.headersSent ? res.statusCode : 499, paid, Date.now(), !!res.locals?.shed, !!res.locals?.warming);
       const status = res.writableFinished ? res.statusCode : 499;
       store.finalStatus = status;
       if (store.finalHooks) {

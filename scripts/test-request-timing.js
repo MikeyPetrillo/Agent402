@@ -3,7 +3,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import assert from "node:assert/strict";
 import http from "node:http";
 import express from "express";
-import { recordTiming, routeTimings, installRequestTimingFetch, requestTimingMiddleware, oldestInFlight, inFlightCount, requestsDuring, __resetTimingForTest, callerKeyOf, currentCallerKey } from "../src/request-timing.js";
+import { recordTiming, routeTimings, installRequestTimingFetch, requestTimingMiddleware, oldestInFlight, inFlightCount, requestsDuring, __resetTimingForTest, callerKeyOf, currentCallerKey, responseCounts, markWarming } from "../src/request-timing.js";
 
 let n = 0;
 const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
@@ -117,6 +117,56 @@ await new Promise((r) => setTimeout(r, 260));
 stop2();
 ok(statLines.some((l) => /^\[loop-stats\] p50=\d+ms p99=\d+ms max=\d+ms blocks>=\d+ms=\d+ blocked=\d+ms gc=\d+ms major=\d+ms heap=\d+MB rss=\d+MB$/.test(l)), `the minute line carries loop percentiles, block count, GC time and memory (${statLines[0]})`);
 ok(loopLagStatus().lastMinute && typeof loopLagStatus().lastMinute.p99 === "number", "the last minute's numbers are on loopLagStatus for the operator read");
+
+// --- a readiness 503 (a store still warming) is counted apart from 5xx; a real 5xx is not
+{
+  const wapp = express();
+  wapp.use(requestTimingMiddleware((req) => `${req.method} ${req.path}`, (req) => req.headers["x-paid"] === "1"));
+  wapp.get("/warming", (_q, res) => markWarming(res).status(503).set("Retry-After", "5").json({ error: "still loading; retry" }));
+  wapp.get("/boom", () => { throw new Error("handler failed"); });
+  wapp.get("/plain503", (_q, res) => res.status(503).json({ error: "down" }));
+  wapp.get("/marked500", (_q, res) => markWarming(res).status(500).json({ error: "broke while warming" }));
+  wapp.use((_e, _q, res, _n) => res.status(500).json({ error: "internal" }));
+  const ws = wapp.listen(0, "127.0.0.1"); await new Promise((r) => ws.once("listening", r));
+  const wb = `http://127.0.0.1:${ws.address().port}`;
+  const settle = () => new Promise((r) => setTimeout(r, 30));
+  const at0 = responseCounts(60);
+  const w1 = await fetch(`${wb}/warming`, { headers: { "x-paid": "1" } }); await w1.text(); await fetch(`${wb}/warming`).then((r) => r.text()); await settle();
+  const at1 = responseCounts(60);
+  ok(w1.status === 503 && w1.headers.get("retry-after") === "5" && at1.warming - at0.warming === 2 && at1.s5xx === at0.s5xx && at1.paid5xx === at0.paid5xx && at1.total - at0.total === 2 && at1.paid - at0.paid === 1, `a warming 503 raises neither 5xx figure and is counted under warming (${JSON.stringify([at0, at1])})`);
+  await fetch(`${wb}/boom`, { headers: { "x-paid": "1" } }).then((r) => r.text()); await settle();
+  const at2 = responseCounts(60);
+  ok(at2.s5xx - at1.s5xx === 1 && at2.paid5xx - at1.paid5xx === 1 && at2.warming === at1.warming, `a thrown handler 500 still raises s5xx and paid5xx (${JSON.stringify(at2)})`);
+  await fetch(`${wb}/plain503`).then((r) => r.text()); await fetch(`${wb}/marked500`).then((r) => r.text()); await settle();
+  const at3 = responseCounts(60);
+  ok(at3.s5xx - at2.s5xx === 2 && at3.warming === at2.warming, "an unmarked 503, and a 500 even when marked, still count as 5xx");
+  ws.close();
+}
+
+// --- every readiness 503 in the tree is marked (the class, not one route) ---
+{
+  const { readdirSync, readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const root = new URL("../src/", import.meta.url).pathname;
+  const files = [];
+  const walk = (d) => { for (const e of readdirSync(d, { withFileTypes: true })) { const f = join(d, e.name); if (e.isDirectory()) { if (e.name !== "generated") walk(f); } else if (e.name.endsWith(".js") && e.name !== "changelog.js" && e.name !== "pages.js") files.push(f); } };
+  walk(root);
+  const READY = /still loading|not computed yet|indexing: true|is warming|still warming/;
+  const MARKED = /markWarming\(|warming: true|\.warming = true|scorecardNotYet\(/;
+  const unmarked = [];
+  let sites = 0;
+  for (const f of files) {
+    const lines = readFileSync(f, "utf8").split("\n");
+    lines.forEach((l, i) => {
+      if (!/status\(503\)|statusCode = 503|, 503\)/.test(l) || /^\s*(\/\/|\*)/.test(l)) return;
+      const win = lines.slice(Math.max(0, i - 4), i + 7).join("\n");
+      if (!READY.test(win)) return;
+      sites++;
+      if (!MARKED.test(win)) unmarked.push(`${f.slice(root.length)}:${i + 1}`);
+    });
+  }
+  ok(sites >= 6 && unmarked.length === 0, `every 503 that says a store is still loading is marked warming (${sites} sites${unmarked.length ? `; unmarked: ${unmarked.join(", ")}` : ""})`);
+}
 
 console.log(`test-request-timing: ${n} passed`);
 process.exit(0);
