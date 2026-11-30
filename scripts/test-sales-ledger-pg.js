@@ -381,6 +381,25 @@ try {
     ok(r.w.sales === 1 && r.w.payer === SOL && r.w.bySlug[0]?.slug === "op-view" && r.w.byRail[0]?.network?.startsWith("solana:"), "per wallet from the table: the Solana payer in its own case only");
     ok(r.e.sales > 0 && r.e.bySlug.length > 0, `an EVM payer in another case reads its sales (${r.e.sales})`);
   }
+  // ---- an own AWS buy marked internal lands in the table, not only the mirror ----
+  {
+    ok((await sl.recordSale({ slug: "echo", priceUsd: 0.001, quoteUsd: 0.001, rail: "aws", network: "aws:base", payer: null, tx: "awspay-pg-own-1", wire: "aws" })) === true, "the aws sale lands");
+    await sl.salesLedgerFlush();
+    const dry = await sl.markAwsSalesInternal({ paymentId: "awspay-pg-own-1" });
+    const done = await sl.markAwsSalesInternal({ paymentId: "awspay-pg-own-1", apply: true });
+    const src = `
+      const sl = await import(${JSON.stringify(join(ROOT, "src/sales-ledger.js"))});
+      const sdb = await import(${JSON.stringify(join(ROOT, "src/state-db.js"))});
+      await sl.salesLedgerReady();
+      const again = await sl.markAwsSalesInternal({ paymentId: "awspay-pg-own-1" });
+      const r = await sdb.stateQuery("SELECT internal FROM " + sdb.stateDbSchema() + ".sales WHERE tx = $1", ["awspay-pg-own-1"]);
+      console.log(JSON.stringify({ again, internal: r.rows.map((x) => Number(x.internal)) }));
+      await sdb.closeStateDb(); process.exit(0);
+    `;
+    const r = childJson(execFileSync(process.execPath, ["--input-type=module", "-e", src], { env: { ...process.env, SALES_LEDGER_DB: join(DIR, "absent6", "agent402-sales.db") }, cwd: ROOT, encoding: "utf8" }));
+    ok(dry.matched.length === 1 && dry.changed === 0 && done.changed === 1, `marked internal in database mode (${JSON.stringify({ dry, done })})`);
+    ok(JSON.stringify(r.internal) === "[1]" && r.again.matched.length === 0, `a fresh process reads the row internal from the table (${JSON.stringify(r)})`);
+  }
 } finally {
   await sdb.__dropStateSchema();
   await sdb.closeStateDb();

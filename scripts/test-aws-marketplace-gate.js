@@ -25,7 +25,7 @@ import { bootPaidServer } from "./lib/paid-boot.js";
 import { notChargedOn, withoutChargeSentences } from "../src/not-charged.js";
 
 const gateMod = await import("../src/aws-marketplace-gate.js");
-const { awsMarketplaceConfig, awsMarketplaceConfigProblem, awsIneligibility, awsRoutes, createAwsPaymentClaims, createAwsMarketplaceGate, createAwsRateLimits, paymentJwksBase, callerUrlFields, AWS_DEFAULT_SLUGS, AWS_DEFAULTS } = gateMod;
+const { awsMarketplaceConfig, awsMarketplaceConfigProblem, awsIneligibility, awsRoutes, createAwsPaymentClaims, createAwsMarketplaceGate, createAwsRateLimits, paymentJwksBase, callerUrlFields, awsOwnBuyers, isOwnAwsBuyer, AWS_DEFAULT_SLUGS, AWS_DEFAULTS } = gateMod;
 const { limiterKey } = await import("../src/rate-limit.js");
 const { markResaleBarred, markResaleComputed } = await import("../src/resale-terms.js");
 const { PRIVATE_RAILS, COUNTED_RAILS, isCountedRail, isPaidRail, UNCOUNTED_PRIVATE_RAILS, PUBLIC_RAIL_SQL } = await import("../src/paid-rails.js");
@@ -522,6 +522,37 @@ await new Promise((r) => srv.close(r));
     ok(served.status === 200 && sold.filter((s) => s.tx === okPay.id).length === 1, `a payment that verifies is served from an address past the unpaid limit (${served.status})`);
     ok(g2.stats().limitedPaid >= 2 && g2.stats().limitedUnpaid >= 2, "the operator counters record both kinds of refusal");
   } finally { await new Promise((r) => srv2.close(r)); }
+}
+
+// ---- our own AWS buyers are booked internal ------------------------------------------
+{
+  const own = awsOwnBuyers({ AWS_MARKETPLACE_OWN_BUYERS: " own-buyer-1, ,own-buyer-2 " });
+  ok(own.size === 2 && isOwnAwsBuyer(own, "own-buyer-1") && !isOwnAwsBuyer(own, "OWN-BUYER-1") && !isOwnAwsBuyer(own, null) && !isOwnAwsBuyer(own, "") && awsOwnBuyers({}).size === 0, "AWS_MARKETPLACE_OWN_BUYERS: a trimmed comma list, exact strings, empty when unset");
+  const cfg = awsMarketplaceConfig({ ...ENV, AWS_MARKETPLACE_OWN_BUYERS: "own-buyer-1,own-buyer-2" }, { baseUrl: "http://127.0.0.1:1" });
+  ok(cfg && cfg.ownBuyers.has("own-buyer-2"), "the gate's settings carry the list");
+  const sold = [];
+  const g3 = await createAwsMarketplaceGate({
+    config: cfg, defs: new Map([["echo", DEFS["POST /api/echo"]]]), claims: createAwsPaymentClaims({ log: () => {} }), recordSale: (row) => { sold.push(row); },
+    clientKey: (req) => limiterKey(String(req.headers["x-test-ip"] || "127.0.0.1")), log: () => {},
+  });
+  const app3 = express();
+  app3.use(express.json());
+  app3.all(["/aws", "/aws/:slug"], (req, res, next) => g3.handler(req, res, next));
+  const srv3 = await new Promise((r) => { const s = app3.listen(0, "127.0.0.1", () => r(s)); });
+  const B3 = `http://127.0.0.1:${srv3.address().port}`;
+  const send = (body, ip, headers = {}) => fetch(`${B3}/aws/echo`, { method: "POST", headers: { "content-type": "application/json", "x-test-ip": ip, ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const freshPay = async (ip, opts) => { const r = await send(undefined, ip); const req = readRequired(r); const t = paymentToken(req.accepts[0].extra.quoteToken, opts); return { hdr: paymentHeader(req, t.token), id: t.id }; };
+  try {
+    const mine = await freshPay("198.51.100.150", { sub: "own-buyer-1" });
+    const theirs = await freshPay("198.51.100.151", { sub: "outside-buyer" });
+    const r1 = await send({ text: "x" }, "198.51.100.150", { "payment-signature": mine.hdr });
+    const r2 = await send({ text: "x" }, "198.51.100.151", { "payment-signature": theirs.hdr });
+    await new Promise((r) => setTimeout(r, 20));
+    const rowOf = (id) => sold.find((s) => s.tx === id);
+    ok(r1.status === 200 && rowOf(mine.id)?.synthetic === true && rowOf(mine.id).payer === null, "a sale from a listed own buyer is booked internal (synthetic), still with no payer");
+    ok(r2.status === 200 && rowOf(theirs.id)?.synthetic === false, "a sale from any other buyer is booked as an outside sale");
+    ok(g3.stats().bookedOwn === 1 && g3.stats().booked === 2 && !JSON.stringify(g3.stats()).includes("own-buyer"), "the operator counters count the own sale and never name a buyer");
+  } finally { await new Promise((r) => srv3.close(r)); }
 }
 
 // ===============================================================================

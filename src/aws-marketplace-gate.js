@@ -165,7 +165,20 @@ export function awsMarketplaceConfig(env = process.env, { baseUrl = "" } = {}) {
     paymentJwksUrl: paymentJwksBase(env.AWS_MARKETPLACE_PAYMENT_JWKS_URL) || null,
     extraJwks: Object.freeze(extra),
     serviceUrl: `${origin}${AWS_PREFIX}`,
+    ownBuyers: awsOwnBuyers(env),
   });
+}
+
+/** Our own AWS buyers (AWS_MARKETPLACE_OWN_BUYERS, a comma list of the
+ *  verified payment token's `sub`, the buyer id AWS issues): a sale from one
+ *  is booked internal, like any other payment of ours, so no public figure
+ *  counts it. Exact strings, never case-folded; the values are never printed. */
+export function awsOwnBuyers(env = process.env) {
+  return Object.freeze(new Set(String(env.AWS_MARKETPLACE_OWN_BUYERS || "").split(",").map((s) => s.trim()).filter((s) => s && s.length <= 512)));
+}
+/** Whether a verified buyer id is one of ours. */
+export function isOwnAwsBuyer(ownBuyers, buyer) {
+  return typeof buyer === "string" && buyer !== "" && ownBuyers instanceof Set && ownBuyers.has(buyer);
 }
 
 // An input field that names a URL for the tool to read: a name ending in url or
@@ -477,7 +490,7 @@ export async function createAwsMarketplaceGate({
   await httpServer.initialize();
   const mw = X.paymentMiddlewareFromHTTPServer(httpServer, undefined, undefined, false);
 
-  const counters = { quotes: 0, refusedInput: 0, paidRuns: 0, served: 0, replayed: 0, failedAttempts: 0, chargedWithoutAnswer: 0, booked: 0, limitedUnpaid: 0, limitedPaid: 0 };
+  const counters = { quotes: 0, refusedInput: 0, paidRuns: 0, served: 0, replayed: 0, failedAttempts: 0, chargedWithoutAnswer: 0, booked: 0, bookedOwn: 0, limitedUnpaid: 0, limitedPaid: 0 };
   const limits = rateLimits || createAwsRateLimits({ quotesPerMin: config.quotesPerMin, paidPerMin: config.paidPerMin, now });
   const tooMany = (res, slug, wait, paid) => {
     res.set("Retry-After", String(wait));
@@ -552,8 +565,11 @@ export async function createAwsMarketplaceGate({
         // A resend of a payment that failed before: its unanswered entry is answered now.
         if (known) { try { await unansweredBook.resolve(pay.paymentId, "served"); } catch { /* bookkeeping only */ } }
         try {
-          recordSale({ slug: def.slug, priceUsd: flatUsdOf(def), quoteUsd: flatUsdOf(def), rail: AWS_RAIL, network: AWS_NETWORK, payer: null, tx: pay.paymentId, wire: AWS_WIRE, synthetic: isSynthetic(req) });
+          // A buy from one of our own AWS buyers is ours: booked internal.
+          const own = isOwnAwsBuyer(config.ownBuyers, pay.buyer);
+          recordSale({ slug: def.slug, priceUsd: flatUsdOf(def), quoteUsd: flatUsdOf(def), rail: AWS_RAIL, network: AWS_NETWORK, payer: null, tx: pay.paymentId, wire: AWS_WIRE, synthetic: own || isSynthetic(req) });
           counters.booked++;
+          if (own) counters.bookedOwn++;
         } catch { /* booking never fails a served call */ }
         if (onServed) { try { onServed(req, def); } catch { /* bookkeeping only */ } }
       } else {

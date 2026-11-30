@@ -172,6 +172,35 @@ ok(solo.sales === 0 && solo.usd === 0 && solo.sources.find((s) => s.source === "
   _forgetAwsSalesForTest();
 }
 
+// --- our own AWS buys: booked internal, or marked internal after the fact ---
+{
+  const { markAwsSalesInternal, AWS_OWN_SALE_MAX_WINDOW_MS } = ledger;
+  const before = salesBySource({ days: 30 }).allTime;
+  const extBefore = salesSummary({ days: 30 }).totals.external.revenueUsd;
+  recordSale({ slug: "echo", priceUsd: 0.003, quoteUsd: 0.003, rail: "aws", network: "aws:base", payer: null, tx: "awspay-own-listed", wire: "aws", synthetic: true });
+  const afterOwn = salesBySource({ days: 30 }).allTime;
+  ok(afterOwn.sales === before.sales && near(afterOwn.usd, before.usd) && near(salesSummary({ days: 30 }).totals.external.revenueUsd, extBefore), "a sale from a listed own AWS buyer (booked internal) adds nothing to any public total");
+  const dry = await markAwsSalesInternal({ paymentId: AWS_PAYMENT_ID });
+  ok(dry.apply === false && dry.changed === 0 && dry.matched.length === 1 && dry.matched[0].slug === "echo" && dry.matched[0].paymentIdTail === AWS_PAYMENT_ID.slice(-6) && salesBySource({ days: 30 }).allTime.sales === before.sales, `a dry run lists the outside AWS row by its payment id and changes nothing (${JSON.stringify(dry)})`);
+  const done = await markAwsSalesInternal({ paymentId: AWS_PAYMENT_ID, apply: true });
+  const afterMark = salesBySource({ days: 30 }).allTime;
+  ok(done.changed === 1 && afterMark.sales === before.sales - 1 && near(afterMark.usd, before.usd - 0.003) && afterMark.sources.find((x) => x.source === "aws").sales === 0 && near(salesSummary({ days: 30 }).totals.external.revenueUsd, +(extBefore - 0.003).toFixed(4)), `applied: the row is internal and leaves every public total (${afterMark.sales}, $${afterMark.usd})`);
+  ok((await markAwsSalesInternal({ paymentId: AWS_PAYMENT_ID, apply: true })).changed === 0, "marking it again changes nothing");
+  recordSale({ slug: "echo", priceUsd: 0.001, quoteUsd: 0.001, rail: "aws", network: "aws:base", payer: null, tx: "awspay-window-1", wire: "aws" });
+  const now = Date.now();
+  const win = await markAwsSalesInternal({ fromMs: now - 3600_000, toMs: now + 3600_000 });
+  ok(win.matched.length === 1 && win.matched[0].paymentIdTail === "ndow-1", `a window names only the outside aws rows in it (${JSON.stringify(win.matched)})`);
+  const x402Before = salesBySource({ days: 30 }).allTime.sources.find((x) => x.source === "x402");
+  const wdone = await markAwsSalesInternal({ fromMs: now - 3600_000, toMs: now + 3600_000, apply: true });
+  const x402After = salesBySource({ days: 30 }).allTime.sources.find((x) => x.source === "x402");
+  ok(wdone.changed === 1 && x402After.sales === x402Before.sales && near(x402After.usd, x402Before.usd), "applied over a window: only the aws row changed, no other rail's row in the window");
+  let refusedWide = null, refusedNone = null, refusedBad = null;
+  try { await markAwsSalesInternal({ fromMs: now - AWS_OWN_SALE_MAX_WINDOW_MS - 1, toMs: now, apply: true }); } catch (e) { refusedWide = e.statusCode; }
+  try { await markAwsSalesInternal({ apply: true }); } catch (e) { refusedNone = e.statusCode; }
+  try { await markAwsSalesInternal({ paymentId: "has space", apply: true }); } catch (e) { refusedBad = e.statusCode; }
+  ok(refusedWide === 400 && refusedNone === 400 && refusedBad === 400, "a window over a day, no selector, or an unusable payment id is refused with a 400");
+}
+
 rmSync(dir, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
