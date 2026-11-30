@@ -107,11 +107,11 @@ Packages: 510. Licenses: MIT 386, Apache-2.0 79, ISC 21, BSD-2-Clause 7, BSD-3-C
   @pdf-lib/upng@1.0.1  MIT
   @posthog/core@1.69.2  MIT
   @posthog/types@1.427.1  MIT
-  @redis/bloom@6.3.1  MIT
-  @redis/client@6.3.1  MIT
-  @redis/json@6.3.1  MIT
-  @redis/search@6.3.1  MIT
-  @redis/time-series@6.3.1  MIT
+  @redis/bloom@6.4.0  MIT
+  @redis/client@6.4.0  MIT
+  @redis/json@6.4.0  MIT
+  @redis/search@6.4.0  MIT
+  @redis/time-series@6.4.0  MIT
   @scure/base@1.2.6  MIT
   @scure/bip32@1.7.0  MIT
   @scure/bip39@1.6.0  MIT
@@ -435,7 +435,7 @@ Packages: 510. Licenses: MIT 386, Apache-2.0 79, ISC 21, BSD-2-Clause 7, BSD-3-C
   range-parser@1.2.1  MIT
   raw-body@3.0.2  MIT
   readable-stream@2.3.8  MIT
-  redis@6.3.1  MIT
+  redis@6.4.0  MIT
   regenerator-runtime@0.13.11  MIT
   require-directory@2.1.1  MIT
   require-from-string@2.0.2  MIT
