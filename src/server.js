@@ -49,8 +49,8 @@ setGlobalDispatcher(new UndiciAgent({ allowH2: false, connect: withDistrust({ fa
 import { loopLagStatus, setStallContext, resetLoopLag, stallsInWindow, recentStalls, longStallVerdict, stallAlarmMsFromEnv } from "./loop-lag.js";
 import { runAsJob, activeJobs } from "./active-jobs.js";
 import { contained, containedTurnsSummary, containedTurnsStatus } from "./contained-turn.js";
-import { isReadinessRead, readinessHolds, waitMsFrom } from "./health-ready.js";
-import { installRequestTimingFetch, requestTimingMiddleware, routeTimings, requestsDuring, inFlightCount, responseCounts, currentRequestScope, markWarming } from "./request-timing.js";
+import { isReadinessRead, readinessHolds, waitMsFrom, sinceProcessStartMs, READY_DIRECTORY_WAIT_DEFAULT_MS } from "./health-ready.js";
+import { installRequestTimingFetch, requestTimingMiddleware, routeTimings, requestsDuring, inFlightCount, responseCounts, currentRequestScope, markWarming, noteListening } from "./request-timing.js";
 import { toolFailureMonitor, setIdenticalAnswerReader } from "./tool-failure-monitor.js";
 import { salePathOf, saleRunKeyOf } from "./sale-path.js";
 import { requestIdMiddleware } from "./request-id.js";
@@ -4833,14 +4833,18 @@ app.get("/marketplaces", (_req, res) => res.redirect(301, "/marketplace"));
 let listenedAt = 0;
 const READY_ROUTER_WAIT_MS = Math.max(0, Number(process.env.READY_ROUTER_WAIT_MS ?? 30_000) || 0);
 // The seller index and tool directory warm after a boot; readiness waits for
-// them up to this bound (src/health-ready.js), well under the healthcheck's
-// timeout, then reports ready anyway.
-const READY_DIRECTORY_WAIT_MS = waitMsFrom(process.env.READY_DIRECTORY_WAIT_MS, 45_000);
+// them until this long after PROCESS start (src/health-ready.js), under the
+// healthcheck's timeout (which runs from container start), then reports
+// ready anyway.
+const READY_DIRECTORY_WAIT_MS = waitMsFrom(process.env.READY_DIRECTORY_WAIT_MS, READY_DIRECTORY_WAIT_DEFAULT_MS);
+// Test seam (READY_TEST_HOOKS=1 with READY_TEST_DIRECTORY_COLD=1): the
+// directory reads as still warming, so a booted test sees the hold and its end.
+const READY_TEST_DIRECTORY_COLD = process.env.READY_TEST_HOOKS === "1" && process.env.READY_TEST_DIRECTORY_COLD === "1";
 function readinessHeld(now = Date.now()) {
   let routerLoading = false, directoryReady = true;
   try { const st = routerPoolStatus(); routerLoading = Boolean(st.enabled) && !st.loaded; } catch { routerLoading = false; }
-  try { directoryReady = directoryReadiness().ready !== false; } catch { directoryReady = true; }
-  return readinessHolds({ sinceListenMs: listenedAt ? now - listenedAt : null, routerLoading, routerWaitMs: READY_ROUTER_WAIT_MS, directoryReady, directoryWaitMs: READY_DIRECTORY_WAIT_MS });
+  try { directoryReady = !READY_TEST_DIRECTORY_COLD && directoryReadiness().ready !== false; } catch { directoryReady = true; }
+  return readinessHolds({ sinceListenMs: listenedAt ? now - listenedAt : null, sinceStartMs: sinceProcessStartMs(now), routerLoading, routerWaitMs: READY_ROUTER_WAIT_MS, directoryReady, directoryWaitMs: READY_DIRECTORY_WAIT_MS });
 }
 // /health/ready is the same check as /health?ready=1, for a healthcheck
 // setting that takes a plain path.
@@ -4855,7 +4859,8 @@ app.get(["/health", "/health/ready"], (req, res) => {
   // directory is still warming would answer "still loading, retry"; during a
   // deploy overlap the previous container is still serving, so it answers
   // not-ready until both are in, each for at most its bound after listen
-  // (READY_ROUTER_WAIT_MS, READY_DIRECTORY_WAIT_MS; 0 turns one off). Plain
+  // (READY_ROUTER_WAIT_MS after listen, READY_DIRECTORY_WAIT_MS after process
+  // start; 0 turns one off). Plain
   // /health from anyone else stays liveness for the monitors.
   const holds = isReadinessRead(req) ? readinessHeld() : [];
   const warming = holds.length > 0;
@@ -5685,10 +5690,11 @@ const scorecard = createScorecard({
 });
 scorecard.start();
 const scorecardOf = (v, operator = false) => scorecardBody(v.raw, { asOf: v.asOf, firstRecordedAt: v.firstRecordedAt, publishTx: operator || scorecardPublishesTx() });
-// The scorecard's first computation has not landed (it names when to retry):
-// a readiness 503, counted as warming, not as a 5xx.
+// The scorecard's first computation is still running (it names when to
+// retry): a readiness 503, counted as warming. Once a computation has failed
+// (e.warming false) the 503 counts as a 5xx.
 const scorecardNotYet = (res, e) => {
-  if (Number(e?.retryAfterSeconds) > 0) markWarming(res);
+  if (e?.warming === true) markWarming(res);
   return res.status(503).set("Retry-After", String(e?.retryAfterSeconds || 30));
 };
 app.get("/api/scorecard", async (req, res) => {
@@ -15828,6 +15834,7 @@ await Promise.race([ledgerFiguresBoot, new Promise((ok) => setTimeout(ok, LEDGER
 void loadDiscoveryRefusals();
 const httpServer = app.listen(PORT, () => {
   listenedAt = Date.now();
+  noteListening(listenedAt);
   // Every gate is mounted by now: a conformance document built earlier is dropped.
   resetConformanceCache();
   resetRefundTermsCache();

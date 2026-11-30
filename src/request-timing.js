@@ -32,13 +32,24 @@ function bucketFor(now) {
   if (b.at !== m) { b.at = m; b.total = 0; b.s5xx = 0; b.paid = 0; b.paid5xx = 0; b.warming = 0; }
   return b;
 }
+// The warm-up exemption lasts WARMING_GRACE_MS (default 10 minutes) after
+// listen (noteListening; process start until then): a store that has not
+// warmed by then is broken, so its 503s still count under `warming` and
+// count as 5xx again, and serving health pages on them.
+const WARMING_GRACE_MS = (() => { const v = Number(process.env.WARMING_GRACE_MS); return Number.isFinite(v) && v >= 0 && String(process.env.WARMING_GRACE_MS ?? "").trim() !== "" ? v : 600_000; })();
+let graceFrom = Math.floor(performance.timeOrigin);
+/** The server listened at `at`: the warm-up exemption runs from here. */
+export function noteListening(at = Date.now()) { graceFrom = at; }
+/** Whether a warming 503 at `now` is still inside the warm-up exemption. */
+export function warmingExempt(now = Date.now(), graceMs = WARMING_GRACE_MS) { return now - graceFrom < graceMs; }
 export function noteResponse(status, paid, now = Date.now(), shed = false, warming = false) {
   const b = bucketFor(now);
   const readiness = warming && status === 503;
+  const exempt = readiness && warmingExempt(now);
   b.total++;
   if (readiness) b.warming++;
-  else if (status >= 500 && !shed) b.s5xx++;
-  if (paid) { b.paid++; if (status >= 500 && !readiness) b.paid5xx++; }
+  if (status >= 500 && !shed && !exempt) b.s5xx++;
+  if (paid) { b.paid++; if (status >= 500 && !exempt) b.paid5xx++; }
 }
 /** Mark this answer as a readiness 503 (a store or cache still warming after
  *  a boot; the answer carries Retry-After): counted under `warming`, not 5xx. */

@@ -3,7 +3,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import assert from "node:assert/strict";
 import http from "node:http";
 import express from "express";
-import { recordTiming, routeTimings, installRequestTimingFetch, requestTimingMiddleware, oldestInFlight, inFlightCount, requestsDuring, __resetTimingForTest, callerKeyOf, currentCallerKey, responseCounts, markWarming } from "../src/request-timing.js";
+import { recordTiming, routeTimings, installRequestTimingFetch, requestTimingMiddleware, oldestInFlight, inFlightCount, requestsDuring, __resetTimingForTest, callerKeyOf, currentCallerKey, responseCounts, markWarming, noteListening, warmingExempt } from "../src/request-timing.js";
 
 let n = 0;
 const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
@@ -140,6 +140,15 @@ ok(loopLagStatus().lastMinute && typeof loopLagStatus().lastMinute.p99 === "numb
   await fetch(`${wb}/plain503`).then((r) => r.text()); await fetch(`${wb}/marked500`).then((r) => r.text()); await settle();
   const at3 = responseCounts(60);
   ok(at3.s5xx - at2.s5xx === 2 && at3.warming === at2.warming, "an unmarked 503, and a 500 even when marked, still count as 5xx");
+  // Past the warm-up grace (default 10 minutes after listen) a store that never
+  // warmed still counts under warming AND as 5xx, so serving health pages.
+  noteListening(Date.now() - 11 * 60_000);
+  ok(!warmingExempt(), "eleven minutes after listen the warm-up exemption has ended");
+  await fetch(`${wb}/warming`, { headers: { "x-paid": "1" } }).then((r) => r.text()); await settle();
+  const at4 = responseCounts(60);
+  ok(at4.warming - at3.warming === 1 && at4.s5xx - at3.s5xx === 1 && at4.paid5xx - at3.paid5xx === 1, `past the grace a warming 503 is counted under warming and as 5xx (${JSON.stringify(at4)})`);
+  noteListening(Date.now());
+  ok(warmingExempt(), "a fresh listen starts the exemption again");
   ws.close();
 }
 
@@ -147,25 +156,38 @@ ok(loopLagStatus().lastMinute && typeof loopLagStatus().lastMinute.p99 === "numb
 {
   const { readdirSync, readFileSync } = await import("node:fs");
   const { join } = await import("node:path");
+  const READY = /still loading|not computed yet|indexing: true|warming/i;
+  // The mark must be code on the same response: on the 503's own line, or in
+  // the statements just around it (a flag set on the thrown error, the helper
+  // that marks before it answers). A comment never counts.
+  const MARKED = /markWarming\(|warming: (?:true|failedAt === null)|\.warming = true|e\?\.warming === true\) markWarming/;
+  const code = (l) => l.replace(/\/\/.*$/, "").replace(/^\s*\*.*$/, "").replace(/\/\*.*?\*\//g, "");
+  const unmarkedIn = (text, name = "snippet") => {
+    const lines = text.split("\n");
+    const out = [];
+    let sites = 0;
+    lines.forEach((l, i) => {
+      const c = code(l);
+      if (!/status\(503\)|statusCode = 503|, 503\)/.test(c)) return;
+      if (!READY.test(lines.slice(Math.max(0, i - 2), i + 4).join("\n"))) return;
+      sites++;
+      if (!MARKED.test(lines.slice(Math.max(0, i - 2), i + 3).map(code).join("\n"))) out.push(`${name}:${i + 1}`);
+    });
+    return { sites, out };
+  };
+  {
+    const commented = unmarkedIn("// markWarming(res) is called below\nreturn res.status(503).json({ error: \"still loading\" });");
+    const marked = unmarkedIn("return markWarming(res).status(503).json({ error: \"still loading\" });");
+    ok(commented.sites === 1 && commented.out.length === 1 && marked.out.length === 0, "the guard is not satisfied by a comment naming the mark; code on the response is");
+  }
   const root = new URL("../src/", import.meta.url).pathname;
   const files = [];
   const walk = (d) => { for (const e of readdirSync(d, { withFileTypes: true })) { const f = join(d, e.name); if (e.isDirectory()) { if (e.name !== "generated") walk(f); } else if (e.name.endsWith(".js") && e.name !== "changelog.js" && e.name !== "pages.js") files.push(f); } };
   walk(root);
-  const READY = /still loading|not computed yet|indexing: true|is warming|still warming/;
-  const MARKED = /markWarming\(|warming: true|\.warming = true|scorecardNotYet\(/;
-  const unmarked = [];
   let sites = 0;
-  for (const f of files) {
-    const lines = readFileSync(f, "utf8").split("\n");
-    lines.forEach((l, i) => {
-      if (!/status\(503\)|statusCode = 503|, 503\)/.test(l) || /^\s*(\/\/|\*)/.test(l)) return;
-      const win = lines.slice(Math.max(0, i - 4), i + 7).join("\n");
-      if (!READY.test(win)) return;
-      sites++;
-      if (!MARKED.test(win)) unmarked.push(`${f.slice(root.length)}:${i + 1}`);
-    });
-  }
-  ok(sites >= 6 && unmarked.length === 0, `every 503 that says a store is still loading is marked warming (${sites} sites${unmarked.length ? `; unmarked: ${unmarked.join(", ")}` : ""})`);
+  const unmarked = [];
+  for (const f of files) { const r = unmarkedIn(readFileSync(f, "utf8"), f.slice(root.length)); sites += r.sites; unmarked.push(...r.out); }
+  ok(sites >= 6 && unmarked.length === 0, `every 503 that says a store is still loading is marked warming in code (${sites} sites${unmarked.length ? `; unmarked: ${unmarked.join(", ")}` : ""})`);
 }
 
 console.log(`test-request-timing: ${n} passed`);
