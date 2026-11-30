@@ -592,7 +592,7 @@ import { pressPage } from "./press-page.js";
 import { sampleJson, sampleMeta, midSentence } from "./sample-reports.js";
 import { createFreeAlerts, alertFormHtml, ALERT_KIND_FOR_REPORT_KIND, hostnameShapedToken } from "./free-alerts.js";
 import { refundLookup, lookupKeys } from "./refund-lookup.js";
-import { refundAnswerStatus } from "./refund-status-word.js";
+import { refundAnswerStatus, REMITTED_ANSWER } from "./refund-status-word.js";
 import { createFollowups } from "./followups.js";
 import { createTweetQueue, tweetQueueOptionsFromEnv } from "./tweet-queue.js";
 import { monitorForKind as fuMonitorForKind } from "./report-upgrade.js";
@@ -1154,7 +1154,8 @@ import { withBudgetCeiling } from "./upstream-deadline.js";
 import { settleBreakerOtherLane } from "./gateway-settle-breaker.js";
 import { PAID_QUOTE_TRUST_MINUTES } from "./paid-quote-trust.js";
 import { createTempoPushDebts, startTempoHeldClaimSweep, tempoLedgerPayerPending, whenTempoLedgerPayerKnown } from "./tempo-push-debts.js";
-import { refundLedgerBackend, recordRefundOwed, refundByEvidence, refundsByTransaction, refundByEvidenceFresh, voidOwedOnClaim, voidOwedOnResend, noteResendAnswerSent, voidOwedForServe, reopenHeldClaim, renoteVoidRefund, renoteOwedRefund, promoteOwedToHangup, restateOwedAsHandlerFailure, receiptProvesCharge, listRefunds, refundAlarmStatus, refundTotals, refundsCreatedBetween, refundLedgerFlush } from "./refund-ledger.js";
+import { refundLedgerBackend, recordRefundOwed, refundByEvidence, refundsByTransaction, refundByEvidenceFresh, voidOwedOnClaim, voidOwedOnResend, noteResendAnswerSent, voidOwedForServe, reopenHeldClaim, renoteVoidRefund, renoteOwedRefund, promoteOwedToHangup, restateOwedAsHandlerFailure, receiptProvesCharge, listRefunds, refundAlarmStatus, refundTotals, refundsCreatedBetween, refundLedgerFlush, owedRowsCreatedBy } from "./refund-ledger.js";
+import { lastReportCutoff, unclaimedReportWord } from "./refund-dormancy.js";
 import { recordServedCall, recordChargedFailure, networkFromPaymentResponse, decodeSettleReceipt, CAIP2_NAMES, getStats, getOperatorBreakdown, dbHealthy, statsPersistent, getDailyCalls, dailyCallsRecordingSince, getDailyUpstreamCalls, getSellerRegistrations, getDailyUpstreamSpend, chargedFailuresGenuineSince, statsFlush, recordReferralAnswer, referralAnswersByDay, recordFreeRoutingAnswer, freeRoutingUsage } from "./stats.js";
 import { timingSafeEqual, createHash, randomUUID, randomBytes } from "node:crypto";
 import { registerMemoryStore, memoryStoreFigures } from "./memory-stores.js";
@@ -5241,6 +5242,20 @@ app.get("/api/gateway-status", async (req, res) => {
         ? { ...r, status, ledger: r.status, card: cardWord, ...awsWord, cardOwedCount: card === null ? null : cardOwed, cardPendingCount: card === null ? null : cardPending, cardAgingCount: card === null ? null : cardAging, ...awsCounts }
         : { status, ledger: r.status, card: cardWord, ...awsWord };
     })(),
+    // Owed refunds listed by the unclaimed-property report for the last June
+    // 30 cutoff (src/refund-dormancy.js unclaimedReportWord): ok when none is
+    // waiting for its remit; due from July 1 while one is, until the
+    // operator's "remit" action records each with the report reference;
+    // overdue once that report's November 1 due date has passed. It reads the
+    // ledger's owed rows (the mirror in database mode). The status Worker and
+    // the heartbeat page on due and overdue. One word only; the report is
+    // /__operator/refunds/dormant.json.
+    unclaimedReport: (() => {
+      try {
+        const now = Date.now();
+        return { status: unclaimedReportWord(owedRowsCreatedBy(lastReportCutoff(now).listedBy), now) };
+      } catch { return { status: "unknown" }; }
+    })(),
     // Recipients our spending wallets paid for the first time
     // (src/outbound-destinations.js): ok / new (expected: a first buy from a
     // newly proven seller) / burst (more first-time recipients inside
@@ -7512,7 +7527,7 @@ app.post("/__operator/seller-funding", express.json(), async (req, res) => {
   res.set("Cache-Control", "no-store").json({ ok: true, wallet: r.wallet, cleared: r.listed, source: r.source ?? null, changed: r.changed });
 });
 // @inline src/server/operator-index.js
-registerOperatorIndex(app, { BASE_URL, operatorAuthed, operatorDossier, operatorHeavyLimited, operatorLedgerLimited, operatorNotFound });
+registerOperatorIndex(app, { BASE_URL, operatorAuthed, operatorDossier, operatorHeavyLimited, operatorLedgerLimited, operatorNotFound, creditsStore: () => _credits });
 app.get("/__operator/ledger-sync.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   if (operatorHeavyLimited(req, res)) return;
@@ -12236,13 +12251,15 @@ app.use(createIdempotency({
     }
     console.warn(`[hangup] resend of a refunded payment not served (${req.method} ${req.path} tx=${charged.tx}; refund #${row.id} ${row.status})`);
     // A row held as blocked reads `held`, as the refund lookup names it.
-    const held = refundAnswerStatus(row.status) === "held";
+    const word = refundAnswerStatus(row.status);
     return { serve: false, status: 402, body: {
       error: "payment_refunded",
-      hint: held
+      hint: word === "held"
         ? "The payment this request carries no longer pays for a request: its first answer was never delivered, and a refund of it is recorded and held for review; it has not been paid. Request the resource again with a fresh payment."
-        : "The payment this request carries was refunded (or is being refunded) because its first answer was never delivered, so it no longer pays for a request. Request the resource again with a fresh payment.",
-      refund: { status: refundAnswerStatus(row.status), lookup: `${BASE_URL}/api/refunds/lookup?tx=${encodeURIComponent(charged.tx)}` },
+        : word === "remitted"
+          ? `The payment this request carries no longer pays for a request: its first answer was never delivered. ${REMITTED_ANSWER} Request the resource again with a fresh payment.`
+          : "The payment this request carries was refunded (or is being refunded) because its first answer was never delivered, so it no longer pays for a request. Request the resource again with a fresh payment.",
+      refund: { status: word, lookup: `${BASE_URL}/api/refunds/lookup?tx=${encodeURIComponent(charged.tx)}` },
     } };
   },
   // The same payment sent again after its settle was cut at the network's
@@ -12336,10 +12353,15 @@ async function settledFirstResend(req, credit) {
     if (row.status === "void") {
       return { serve: false, status: 409, retryAfter: 2, body: { error: "idempotent_request_in_flight", charged: true, hint: "A call carrying this same payment is running, or was already served. Nothing more is charged." } };
     }
+    const word = refundAnswerStatus(row.status);
     return { serve: false, status: 402, body: {
       error: "payment_refunded",
-      hint: "The payment this request carries was refunded (or is being refunded) because the call it paid for failed, so it no longer pays for a request. Request the resource again with a fresh payment.",
-      refund: { status: row.status, lookup: `${BASE_URL}/api/refunds/lookup?tx=${encodeURIComponent(credit.tx)}` },
+      hint: word === "held"
+        ? "The payment this request carries no longer pays for a request: the call it paid for failed, and a refund of it is recorded and held for review; it has not been paid. Request the resource again with a fresh payment."
+        : word === "remitted"
+          ? `The payment this request carries no longer pays for a request: the call it paid for failed. ${REMITTED_ANSWER} Request the resource again with a fresh payment.`
+          : "The payment this request carries was refunded (or is being refunded) because the call it paid for failed, so it no longer pays for a request. Request the resource again with a fresh payment.",
+      refund: { status: word, lookup: `${BASE_URL}/api/refunds/lookup?tx=${encodeURIComponent(credit.tx)}` },
     } };
   }
   const note = isSettleFirstFailedRefund({ note: priorNote }) ? priorNote : typeof credit.note === "string" && isSettleFirstFailedRefund({ note: credit.note }) ? credit.note : settleFirstFailedNote(502);

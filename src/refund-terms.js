@@ -156,7 +156,7 @@ export function refundClauses({ gatewayBatched = false } = {}) {
       // recorded by the operator's remit action with the report reference.
       id: "unclaimed-property",
       section: "Refunds on-chain",
-      text: "An owed amount not repaid within three years is reported and paid to the North Carolina unclaimed property program, where the owner can claim it.",
+      text: "An owed amount not repaid within three years is presumed abandoned under North Carolina law and is then reported and paid to the state's unclaimed property program as that law requires; a claim for it is made to that program.",
       owed: true,
       unclaimedAfterYears: 3,
       remittedTo: "north-carolina-unclaimed-property",

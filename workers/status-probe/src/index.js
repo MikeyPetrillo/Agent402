@@ -643,6 +643,20 @@ The server log carries a [tweet-queue] line for every outcome (ids and status co
       : "/api/gateway-status reports sanctionsReport.status=due: an event in the private sanctions store needs a report within ten business days. Read /__operator/sanctions-events.json, file it as the private procedure says, then mark it filed (POST /__operator/sanctions-events/filed). Auto-closes when the word reads clear."),
   },
   {
+    // Owed refunds the unclaimed-property report for the last June 30 cutoff
+    // lists (unclaimedReport on /api/gateway-status, src/refund-dormancy.js):
+    // due (from July 1 while one is not yet remitted) and overdue (its
+    // November 1 due date has passed) page; ok clears; unknown or absent does
+    // neither. Same title as heartbeat.yml.
+    title: "Scheduled check needs review: unclaimed-report",
+    verdict: ({ gateway: b }) => {
+      const w = b.unclaimedReport?.status;
+      if (w === "due" || w === "overdue") return "bad";
+      return w === "ok" ? "good" : "quiet";
+    },
+    body: ({ gateway: b }) => `/api/gateway-status reports unclaimedReport.status=${b.unclaimedReport?.status === "overdue" ? "overdue" : "due"}. due: an owed refund is presumed abandoned by the last June 30 cutoff and its unclaimed-property report is due before November 1; overdue: that date has passed. Read /__operator/refunds/dormant.json, file the report and pay the state, then record each row with POST /__operator/refunds/update action remit (the report reference and a note). refund-run holds these rows meanwhile. Auto-closes when the word is ok.`,
+  },
+  {
     // Money we owe a buyer (refundsOwed on /api/gateway-status). The refund
     // job is dispatched by hand, so a debt can sit unpaid with nothing else
     // noticing (2026-10-06: 44 debts to one buyer, found by reading the

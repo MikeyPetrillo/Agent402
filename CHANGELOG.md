@@ -8,15 +8,21 @@ carries its own version on npm.
 
 ### 2026-12-01 (Unclaimed refunds)
 Refunds:
-- An owed refund not repaid within three years is reported and paid to the
-  North Carolina unclaimed property program, where the owner can claim it;
-  /terms says so in its refund section.
-- /api/refunds/lookup reads `remitted` for an amount reported that way and
-  says where the owner can claim it.
+- An owed refund not repaid within three years is presumed abandoned under
+  North Carolina law and is then reported and paid to the state's unclaimed
+  property program as that law requires, and a claim for it is made to that
+  program; /terms says so in its refund section.
+- /api/refunds/lookup reads `remitted` for an amount reported that way, says
+  where the owner can claim it and that the owner can write to us for the
+  report reference; the OpenAPI document, /llms-full.txt and the FAQ list
+  `remitted` among the refund statuses.
+- A refused resend of a payment whose refund was reported that way reads
+  `remitted` in `refund.status`, never `owed`.
 Privacy:
 - /privacy keeps the record of an amount reported as unclaimed property for
-  five years after the report, and says that the id of each of the last ten
-  AWS Marketplace sales is held in memory for our own review.
+  five years after the report, and says that no AWS Marketplace buyer id is
+  written to any store or log: the ids of the last ten sales stay in the
+  server's memory, until later sales replace them or it restarts.
 Router:
 - The personal-data rule reads outside listings more accurately: a listing
   named for finding contacts, a decision-maker search, a person's profile
@@ -24,10 +30,15 @@ Router:
   while a detector or redactor that finds emails in given text, a business
   lead search and an audit of a site's contact discovery are not.
 Operations:
-- An operator report lists the owed refunds presumed abandoned by the next
-  unclaimed-property cutoff, with counts and totals and no payer address,
-  and a refund reported to the state is recorded as remitted with its report
-  reference.
+- An operator report lists the owed refunds presumed abandoned by the
+  unclaimed-property cutoff being prepared or filed, with counts and totals
+  and no payer address, and the unspent prepaid credit balances with no
+  activity for three years by that cutoff, as counts and totals; a refund
+  reported to the state is recorded as remitted with its report reference.
+- From July 1 a refund that report lists is held by the refund job until it
+  is recorded as remitted, and the `unclaimedReport` word on
+  /api/gateway-status reads due until then, overdue after November 1; the
+  status probe and the heartbeat page on both.
 Site:
 - /terms and /privacy are dated 2026-12-01.
 

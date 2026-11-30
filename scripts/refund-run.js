@@ -86,10 +86,12 @@ import { isGatewayWire } from "../src/gateway-wire.js";
 import { ALGORAND_MAINNET_CAIP2, canonicalAvmNetwork } from "../src/avm-network.js";
 import { withoutUrls, rpc as verifyRpc, evmTransferredInReceipt } from "../src/payment-verify.js";
 import { installPublicLog, isPublicLog } from "./lib/public-log.js";
+import { listedForReport } from "../src/refund-dormancy.js";
 // Under PUBLIC_LOG=1 (set by the workflow: its log is public) dollar figures print as words.
 installPublicLog();
 
 const GATEWAY_TRANSFER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UNCLAIMED_REPORT_HOLD = "listed by the unclaimed-property report for the last June 30 cutoff - paid to the state, not by us; record it with the remit action";
 export const GATEWAY_NO_ID_HOLD = "Circle Gateway debt with no Gateway transfer id recorded - cannot be proven; resolve by hand from Gateway's transfer history";
 
 // This repo is PUBLIC, so every Actions log is world-readable. The project's
@@ -343,6 +345,7 @@ export function planRefunds(rawRows, {
   includeRepeatHangups = false,
   includeReviewHolds = false,
   senders = {},              // family -> truthy when a key+implementation exists
+  now = Date.now(),          // the unclaimed-property hold reads the last cutoff at this time
 } = {}) {
   // Normalized ONCE at intake so familyOf, the accepts lookup and the row the
   // sender receives all agree on the CAIP-2 form.
@@ -373,6 +376,12 @@ export function planRefunds(rawRows, {
     if (onlyChain && row.network !== onlyChain) { hold("filtered by chain", row); continue; }
     if (onlyRows && !rowFilterMatches(onlyRows, row)) { hold("filtered by row", row); continue; }
     if (row.synthetic && !includeSynthetic) { hold("synthetic (our own canary - opt in to refund it)", row); continue; }
+    // A debt the unclaimed-property report for the last June 30 cutoff lists
+    // (src/refund-dormancy.js listedForReport): from July 1 it is reported and
+    // paid to the state, where the owner claims it, so a repayment from us
+    // would pay the owner twice. Held, with no switch, until the operator's
+    // "remit" action records it; before the caps.
+    if (listedForReport(row, now)) { hold(UNCLAIMED_REPORT_HOLD, row); continue; }
     // A disconnect on a route whose effect outlives the answer: the handler
     // had already acted (a purchase from an outside seller on our wallet, a
     // memory write, an attestation, a stored verdict) when the socket closed,
@@ -1049,7 +1058,7 @@ export async function refundRun({ rows, totals = {}, live = false, planOptions =
   // up to: the reviewer reads amounts from a dry run in an operator terminal
   // or GET /__operator/refunds.json.
   log.log(`refund-run against ${TARGET} - ledger: ${isPublicLog() ? "read (totals in an operator terminal)" : JSON.stringify(totals)}`);
-  const plan = planRefunds(rows, planOptions);
+  const plan = planRefunds(rows, { now, ...planOptions });
   // Each line names the response status the debt was recorded on, so a
   // reviewer reading the dry run can tell a failed answer from a buyer who
   // disconnected (499) before approving a live run.

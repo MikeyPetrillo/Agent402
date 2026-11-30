@@ -102,6 +102,7 @@ export const PREVIOUS_TITLES = Object.freeze({
   "refund-ledger": ["Refund ledger needs attention"],
   "refunds": ["Refunds owed to a buyer are waiting"],
   "sanctions-report": [],
+  "unclaimed-report": [],
   "replay-store-marks": ["Replay store marks PENDING (Redis)"],
   "upstream-caps": [],
   "stock-history-reader": [],

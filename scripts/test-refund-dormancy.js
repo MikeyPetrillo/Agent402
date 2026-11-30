@@ -9,7 +9,17 @@
 //     dormancy period only, takes it out of the owed totals and the refund
 //     alarm, and the row never moves again (claim, release, paid, void, block,
 //     a second remit and a resent debt all leave it);
-//   - refund-run never plans a remitted row.
+//   - refund-run never plans a remitted row;
+//   - from July 1 a row the last cutoff's report lists is held by refund-run
+//     (no switch releases it) until remitted, so the owner is never paid
+//     twice; a younger row is planned as before;
+//   - the unclaimedReport word reads ok, due from July 1 while a listed row is
+//     owed, overdue from November 1, and ok again once every one is remitted;
+//     the status Worker and the heartbeat page on due and overdue;
+//   - during the filing season the report covers the cutoff just passed;
+//   - unspent prepaid credit balances with no activity for three years by the
+//     cutoff are a separate block of counts and totals, no key or email, and
+//     no balance changes.
 // Offline: file backends in a temp directory.
 //
 //   node scripts/test-refund-dormancy.js
@@ -90,6 +100,67 @@ const DAY = 86_400_000;
   const plan = planRefunds(L.listRefunds({ status: "all" }), { senders: { evm: true }, maxEachUsd: 1, maxTotalUsd: 5, maxPerPayerUsd: 5 });
   ok(plan.send.map((r) => r.id).join(",") === String(id(3)) && !Object.values(plan.held).flat().some((r) => r.id === id(1)), `refund-run plans only the owed row, never the remitted one (${plan.send.map((r) => r.id)})`);
   ok(L.owedRowsCreatedBy(Date.now() + DAY).map((r) => r.id).join(",") === String(id(3)), "the report's read takes owed rows only");
+}
+
+// ---- the filing season: report, refund-run hold and the status word ----------------
+{
+  const at = (iso) => Date.parse(iso);
+  const A = "0xAaAa000000000000000000000000000000000001";
+  const LISTED = { id: 11, status: "owed", payer: A, priceUsd: 0.2, network: "eip155:8453", evidence: "0x" + "11".repeat(32), createdAt: at("2024-05-01T00:00:00Z") };
+  const YOUNG = { id: 12, status: "owed", payer: A, priceUsd: 0.3, network: "eip155:8453", evidence: "0x" + "12".repeat(32), createdAt: at("2024-08-01T00:00:00Z") };
+  const SYN = { ...LISTED, id: 13, evidence: "0x" + "13".repeat(32), synthetic: 1 };
+  const JUNE = at("2027-06-15T12:00:00Z"), AUG = at("2027-08-15T12:00:00Z"), OCT31 = at("2027-10-31T23:59:59Z"), NOV1 = at("2027-11-01T00:00:00Z");
+  ok(D.reportCutoff(AUG).cutoff === "2027-06-30" && D.reportCutoff(OCT31).cutoff === "2027-06-30" && D.reportCutoff(NOV1).cutoff === "2028-06-30" && D.reportCutoff(JUNE).cutoff === "2027-06-30", "from July 1 to October 31 the report covers the cutoff just passed, then the next");
+  const rAug = D.dormancyReport([LISTED, YOUNG], AUG);
+  ok(rAug.cutoff === "2027-06-30" && rAug.rows.map((x) => x.id).join() === "11" && rAug.late === 0, `in August the report lists the row dormant by June 30, not marked late, and not the younger one (${rAug.rows.map((x) => x.id)} late ${rAug.late})`);
+  ok(D.listedForReport(LISTED, AUG) && !D.listedForReport(LISTED, JUNE) && !D.listedForReport(YOUNG, AUG) && !D.listedForReport(SYN, AUG) && !D.listedForReport({ ...LISTED, status: "remitted" }, AUG), "a row is listed from July 1 after its cutoff; not before, not a younger, synthetic or remitted row");
+  const opts = { senders: { evm: true }, maxEachUsd: 1, maxTotalUsd: 5, maxPerPayerUsd: 5, includeReviewHolds: true, includeRepeatHangups: true, includeLastingHangups: true, includeSynthetic: true };
+  const { UNCLAIMED_REPORT_HOLD } = await import("./refund-run.js");
+  const pAug = planRefunds([LISTED, YOUNG, SYN], { ...opts, now: AUG });
+  ok(pAug.send.map((r) => r.id).join() === "12,13" && (pAug.held[UNCLAIMED_REPORT_HOLD] || []).map((r) => r.id).join() === "11", `refund-run holds the listed row whatever switch the run sets, and plans the younger and our own synthetic one (${pAug.send.map((r) => r.id)})`);
+  const pDec = planRefunds([LISTED], { ...opts, now: at("2027-12-15T00:00:00Z") });
+  ok(pDec.send.length === 0 && (pDec.held[UNCLAIMED_REPORT_HOLD] || []).length === 1, "and still holds it after November 1, until it is remitted");
+  ok(planRefunds([LISTED], { ...opts, now: JUNE }).send.map((r) => r.id).join() === "11", "CONTROL: before the cutoff's July 1 the same row is planned");
+  ok(D.unclaimedReportWord([], AUG) === "ok" && D.unclaimedReportWord([YOUNG], AUG) === "ok" && D.unclaimedReportWord([LISTED], JUNE) === "ok", "the word reads ok with nothing listed");
+  ok(D.unclaimedReportWord([LISTED, YOUNG], AUG) === "due" && D.unclaimedReportWord([LISTED], OCT31) === "due", "due from July 1 while a listed row is owed");
+  ok(D.unclaimedReportWord([LISTED], NOV1) === "overdue" && D.unclaimedReportWord([LISTED], at("2028-06-01T00:00:00Z")) === "overdue", "overdue once November 1 has passed");
+  ok(D.unclaimedReportWord([{ ...LISTED, status: "remitted" }, YOUNG], AUG) === "ok" && D.unclaimedReportWord([SYN], AUG) === "ok", "ok again once the listed row is remitted; our synthetic rows never page");
+  ok(D.unclaimedReportWord([LISTED], at("2028-07-02T00:00:00Z")) === "due", "a row left unremitted is listed again, late, for the next report and reads due again");
+}
+
+// ---- unspent prepaid credits in the report -------------------------------------
+{
+  const at = (iso) => Date.parse(iso);
+  const NOW = at("2027-08-15T12:00:00Z"); // cutoff 2027-06-30: no activity after 2024-06-30
+  const rec = (o) => ({ keyId: "ck_x", email: "a@example.com", emailKey: "a@example.com", createdAt: "2024-01-01T00:00:00.000Z", lastUsedAt: null, ...o });
+  const recs = [
+    rec({ keyId: "ck_1", balanceMicro: 30_000_000 }),                                                     // $30, dormant: detailed
+    rec({ keyId: "ck_2", balanceMicro: 2_000_000, emailKey: "b@example.com", email: "b@example.com" }),    // $2, dormant: aggregate
+    rec({ keyId: "ck_3", balanceMicro: 5_000_000, emailKey: "c@example.com", lastUsedAt: "2025-01-01T00:00:00.000Z" }), // used since
+    rec({ keyId: "ck_4", balanceMicro: 5_000_000, emailKey: "d@example.com", payments: [{ at: at("2025-03-01T00:00:00Z"), kind: "topup" }] }), // topped up since
+    rec({ keyId: "ck_5", balanceMicro: 0, emailKey: "e@example.com" }),                                   // nothing left
+    rec({ keyId: "ck_6", balanceMicro: 9_000_000, emailKey: "f@example.com", disabled: true, disabledReason: "refunded" }), // returned by card refund
+  ];
+  const before = JSON.stringify(recs);
+  const r = D.dormancyReport([], NOW, { credits: recs });
+  const c = r.credits;
+  ok(c && c.keys === 2 && c.owners === 2 && c.totalUsd === 32 && c.detailed.owners === 1 && c.detailed.totalUsd === 30 && c.aggregate.owners === 1 && c.aggregate.totalUsd === 2 && c.lastActivityBy === "2024-06-30" && c.returnedExcluded === 1, `dormant balances are counted and totaled apart from refunds, owners under $25 in aggregate (${JSON.stringify(c)})`);
+  ok(!/ck_|@example|emailKey|keyId/.test(JSON.stringify(r)), "the credits block carries no key, key id or email");
+  ok(JSON.stringify(recs) === before, "the report changes no balance");
+  ok(!("credits" in D.dormancyReport([], NOW)), "without the credits store the report has no credits block");
+  ok(D.creditActivityAt(rec({ lastUsedAt: "2026-01-01T00:00:00.000Z", payments: [{ at: at("2025-01-01T00:00:00Z") }] })) === at("2026-01-01T00:00:00Z"), "a key's last activity is its latest purchase, top-up or charge");
+}
+
+// ---- the store and the route read the same records --------------------------------
+{
+  const { createCredits } = await import("../src/credits.js");
+  const dir = mkdtempSync(join(tmpdir(), "refund-dormancy-credits-"));
+  const cr = createCredits({ stripe: null, baseUrl: "http://x", storeDir: dir });
+  ok(typeof cr.balanceRecords === "function" && Array.isArray(await cr.balanceRecords()), "the credits store answers its records for the report");
+  const { serverSource } = await import("./lib/server-source.js");
+  const src = serverSource();
+  ok(/creditsStore: \(\) => _credits/.test(src) && /dormancyReport\(owedRowsCreatedBy\(dormancyStart\(reportCutoff\(now\)\.cutoffMs\)\), now, \{ credits \}\)/.test(src), "the operator report reads the credits store and the filing-season cutoff");
+  ok(/unclaimedReport: \(\(\) => \{[\s\S]{0,300}unclaimedReportWord\(owedRowsCreatedBy\(lastReportCutoff\(now\)\.listedBy\), now\)/.test(src), "/api/gateway-status publishes unclaimedReport from the owed rows the last cutoff lists");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
