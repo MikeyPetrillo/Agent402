@@ -3,8 +3,10 @@
 // The refund ledger keeps a row held for review as `blocked`; every public
 // reader (the refund lookup, a refused resend's `refund.status`, the
 // settle-first resend limit) names it `held`. An answer that refuses a
-// refunded payment shows `owed`, `sending`, `paid` or `held`, and reads any
-// other status as `owed`, so it never says less than the lookup it links to.
+// refunded payment shows `owed`, `sending`, `paid`, `held` or `remitted` (an
+// owed amount reported and paid to the state's unclaimed property program),
+// and reads any other status as `owed`, so it never says less than the
+// lookup it links to.
 // scripts/test-refund-status-word.js fails a reader that maps the words on
 // its own.
 
@@ -13,11 +15,15 @@ export function publicRefundStatus(status) {
   return status === "blocked" ? "held" : status;
 }
 
-const ANSWER_WORDS = new Set(["owed", "sending", "paid", "held"]);
+const ANSWER_WORDS = new Set(["owed", "sending", "paid", "held", "remitted"]);
 
 /** The `refund.status` a refused payment's answer carries: owed, sending,
- *  paid or held, anything else owed. */
+ *  paid, held or remitted, anything else owed. */
 export function refundAnswerStatus(status) {
   const w = publicRefundStatus(status);
   return ANSWER_WORDS.has(w) ? w : "owed";
 }
+
+/** The sentence every refused payment's answer gives for a `remitted` row:
+ *  the amount is no longer ours to pay; the state program holds it. */
+export const REMITTED_ANSWER = "Its refund went unclaimed for three years and was reported and paid to the North Carolina unclaimed property program, where the owner can claim it; it is no longer paid by us.";
