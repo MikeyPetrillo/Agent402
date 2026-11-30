@@ -14,7 +14,9 @@
 # still missing then. A route is bought once per absence, never again while it
 # stays missing. Never bought here: quoted and model-priced routes, the
 # route-execute tiers and every route whose effect outlives the answer
-# (scripts/lib/keepalive-plan.js exemptKind). The routes at or under the
+# (scripts/lib/keepalive-plan.js exemptKind), but for one CLEANUP_BUYS lists
+# (its one paid call ends the effect it starts); any other such route is
+# logged as not buyable here and never pages. The routes at or under the
 # weekly ceiling are one buy, refused whole over MAX_ROUTES routes or over the
 # per-run cap (repo variable BAZAAR_PRESENCE_MAX_USD). The routes priced above
 # it (which bazaar-keepalive-tail.yml also buys twice a month) are a second

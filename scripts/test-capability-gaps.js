@@ -806,7 +806,9 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
         }
       }
     }
-    for (const nm of ["email-validate", "Email deliverability", "emailValidate", "mailbox-provider", "Email domain check", "company-enrich", "Wallet enrich", "phone-validate", "send-email", "Enrich JSON"]) {
+    for (const nm of ["email-validate", "Email deliverability", "emailValidate", "mailbox-provider", "Email domain check", "company-enrich", "Wallet enrich", "phone-validate", "send-email", "Enrich JSON",
+      // A phrase never spans a list or clause boundary (src/route-category.js segmentWords).
+      "DNS lookup, email security and SSL/TLS certificate inspection", "Domain lookup; email deliverability", "Contact page crawl / lead time stats", "Email (lookup history)"]) {
       const row = { slug: nm, name: nm };
       ok(handOffFamilyOf(row) === null && routeExcludedCategory({ route: "/api/x", ...row, description: "Returns it." }) === null, `CONTROL a listing named ${nm} is neither hand-off nor personal data`);
     }

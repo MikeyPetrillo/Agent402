@@ -64,6 +64,10 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
   let ready = null;
   let trigram = false;
   const dirty = new Set();
+  // Origins the first full flush (the backfill) must write before the
+  // directory reads as whole: marked with { backfill: true }, cleared by
+  // their first write that lands (a skip on an equal hash counts).
+  const backfillLeft = new Set();
   let flushing = null;
   let sellerKeys = null; // sorted [{ key, ord }] loaded once, kept in step with the table
   const counts = new Map(); // filter key -> { at, matched, described }
@@ -296,8 +300,12 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
     return removed;
   }
 
-  /** Mark an origin changed (the cache set or delete hook). */
-  function markDirty(origin) { dirty.add(origin); }
+  /** Mark an origin changed (the cache set or delete hook). `backfill`: the
+   *  directory is partial until this origin's write lands. */
+  function markDirty(origin, { backfill = false } = {}) {
+    dirty.add(origin);
+    if (backfill) backfillLeft.add(origin);
+  }
 
   /** Write every marked origin, one at a time, yielding between them. */
   async function flush() {
@@ -319,7 +327,7 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
       let failures = 0;
       for (let i = 0; i < batch.length; i++) {
         const origin = batch[i];
-        try { await writeOrigin(origin, rowsForOrigin(origin)); failures = 0; }
+        try { await writeOrigin(origin, rowsForOrigin(origin)); failures = 0; backfillLeft.delete(origin); }
         catch (e) {
           dirty.add(origin);
           log(`[listings] write for ${origin} failed: ${String(e?.message || e).slice(0, 120)}`);
@@ -470,10 +478,12 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
     seed: (keys) => { seeding = seedSellers(keys).catch((e) => { log(`[listings] seller order seed failed: ${String(e?.message || e).slice(0, 120)}`); }); return seeding; },
     oursOrigin: OURS_ORIGIN, oursListing,
     pending: () => dirty.size,
+    /** Backfill origins whose first write has not landed yet. */
+    backfillPending: () => backfillLeft.size,
     /** Test hook: forget the cached counts (the next page counts afresh). */
     _resetCountsForTest: () => { counts.clear(); totalsMemo = null; categoriesMemo.clear(); },
     /** Test hook: the store's counters. */
     _statsForTest: () => ({ ...stats }),
-    status: () => ({ trigram, pending: dirty.size, sellers: sellerKeys ? sellerKeys.length : null, ...stats }),
+    status: () => ({ trigram, pending: dirty.size, backfillPending: backfillLeft.size, sellers: sellerKeys ? sellerKeys.length : null, ...stats }),
   };
 }

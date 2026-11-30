@@ -90,8 +90,18 @@ export function notifySecretFor(signingKey, id) {
   return `a402jobsec_${createHmac("sha256", String(signingKey)).update(`job-notify-secret|${id}`).digest("hex")}`;
 }
 
+/** A refusal reads as one sentence: capitalized, ending in sentence
+ *  punctuation, so a caller can join it to a following sentence (the
+ *  "Nothing was charged." the async and task paths append). */
+export function asSentence(message) {
+  const text = String(message ?? "").trim();
+  if (!text) return text;
+  const head = text[0].toUpperCase() + text.slice(1);
+  return /[.!?]$/.test(head) ? head : `${head}.`;
+}
+
 function refuse(message, statusCode = 400) {
-  return Object.assign(new Error(message), { statusCode });
+  return Object.assign(new Error(asSentence(message)), { statusCode });
 }
 
 export function createJobNotices({

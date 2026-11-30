@@ -16,7 +16,8 @@
 //                         while it stays missing. Exempt kinds are never
 //                         bought (scripts/lib/keepalive-plan.js exemptKind:
 //                         quoted with no fromInput, model-priced, the route-execute tiers and
-//                         every route whose effect outlives the answer). A
+//                         every route whose effect outlives the answer, but
+//                         for the ones CLEANUP_BUYS lists). A
 //                         route at or under the ceiling is bought under one
 //                         pair of caps: the whole buy is refused when it holds
 //                         more than MAX_ROUTES routes or its list prices
@@ -33,7 +34,16 @@
 //                         path); the listing is keyed by path.
 //   whether to page       ONE issue opens when a route is missing on two
 //                         readable checks in a row (the first check bought
-//                         it, or could not), whatever its kind, and when
+//                         it, or could not), whatever its kind but one: a
+//                         lasting-effect route with no cleanup rule (no check
+//                         here can buy it; notBuyableHere) is named in the
+//                         log as not buyable here and never pages. A
+//                         lasting-effect route WITH a cleanup rule
+//                         (keepalive-plan.js CLEANUP_BUYS: browser-session,
+//                         whose example opens a session and closes it in the
+//                         same paid step) is bought like any route, and
+//                         once more when a check before left it unbought as
+//                         lasting-effect. And when
 //                         the listing or our catalog has been unreadable on
 //                         UNREADABLE_PAGE_AFTER checks in a row. It closes
 //                         on a readable check with no repeat miss.
@@ -129,7 +139,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { walkAgreed, BAZAAR_REGISTRY_URL } from "./listing-coverage.js";
 import {
-  exemptKind, aboveCeilingRoutes, usdMicros, microsToUsd, passMicros, spendCapVerdict, routeCountVerdict, capOr,
+  exemptKind, cleanupBuyOf, aboveCeilingRoutes, usdMicros, microsToUsd, passMicros, spendCapVerdict, routeCountVerdict, capOr,
   PRESENCE_MAX_SPEND_USD, PRESENCE_MAX_ROUTES, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD, PRESENCE_ABOVE_CEILING_MAX_ROUTES,
 } from "./lib/keepalive-plan.js";
 import { validateOne } from "./bazaar-validate.js";
@@ -208,15 +218,23 @@ export function issueListedKeys(body) {
 }
 
 /** Why the presence check does not buy a route, or null when it may. A route
- *  above the ceiling may be bought: under its own caps (decide). */
+ *  above the ceiling may be bought: under its own caps (decide). A
+ *  lasting-effect route with a cleanup rule (keepalive-plan.js CLEANUP_BUYS:
+ *  one paid call opens and ends its effect) may be bought. */
 export function presenceExemption(entry) {
   if (entry.mcp) return "mcp listing";
   if (!SLUG_RE.test(entry.slug)) return "unreadable slug";
   if (!(entry.micros > 0)) return "unpriced";
   const kind = exemptKind(entry.row);
+  if (kind === "lasting-effect" && cleanupBuyOf(entry.slug)) return null;
   if (kind) return kind;
   return null;
 }
+
+/** A missing route no check here can buy and no page can help: its effect
+ *  outlives the answer and it has no cleanup rule. It is named in the log as
+ *  not buyable here and never counts toward the page (a hand pass owns it). */
+export const notBuyableHere = (entry) => presenceExemption(entry) === "lasting-effect";
 
 /** The MCP tool listings a presence check may buy, by catalog slug: priced,
  *  live, not an exempt kind (what refresh-bazaar.js MODE=mcp accepts). */
@@ -314,7 +332,7 @@ export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(
     const streak = prevStreak + 1;
     const page = streak >= unreadablePageAfter;
     return {
-      readable: false, buy: [], refused: null, aboveBuy: [], aboveRefused: null, aboveAsked: [], mcpBuy: [], mcpRefused: null, mcpHeld: [], mcpExempt: [], repeat: [], pendingFeed: [], exempt: [], newlyMissing: [], notYetListed: [], mcpMissing: [], mcpRepeat: [], mcpRetiredListed: [], mcpAction: "none", mcpKeepalive,
+      readable: false, buy: [], refused: null, unbuyable: [], aboveBuy: [], aboveRefused: null, aboveAsked: [], mcpBuy: [], mcpRefused: null, mcpHeld: [], mcpExempt: [], repeat: [], pendingFeed: [], exempt: [], newlyMissing: [], notYetListed: [], mcpMissing: [], mcpRepeat: [], mcpRetiredListed: [], mcpAction: "none", mcpKeepalive,
       state: { missing: prevMissing, unreadable: streak, mcpSeen: prevSeen, mcpMissing: prevMcpMissing, absentSince: prevSince },
       action: page && !openIssue ? "open" : "none", cause: page ? "unreadable" : null,
     };
@@ -363,7 +381,11 @@ export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(
   // lost state while a listing is absent: that check holds the issue as is
   // and records no absent listing, so the next readable check decides.
   const mcpAction = mcpRepeat.length ? (mcpOpenIssue ? "none" : "open") : !mcpOpenIssue ? "none" : lost && mcpAbsent.length ? "none" : "close";
-  const repeat = missing.filter(wasMissing);
+  // A route not buyable here is named and remembered, never paged: a repeat
+  // miss of one does not open or keep the issue.
+  const unbuyable = missing.filter((m) => wasMissing(m) && notBuyableHere(m));
+  const repeat = missing.filter((m) => wasMissing(m) && !notBuyableHere(m));
+  const pagingMissing = missing.filter((m) => !notBuyableHere(m));
   const newlyMissing = missing.filter((m) => !wasMissing(m));
   // State lost and the open issue unreadable: no way to tell a repeat, so no buy.
   const held = hold || (lost && openIssue && !(issueListed instanceof Set));
@@ -376,6 +398,9 @@ export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(
   // A route an older check left unbought as above the ceiling (that note is
   // no longer written) is bought now, once: it still pages as a repeat.
   for (const m of repeat) if (prevMissing[m.key] === "above the ceiling" && !presenceExemption(m) && tailSlugs.has(m.slug)) wantAbove.push(m);
+  // A route an earlier check left unbought as lasting-effect that now has a
+  // cleanup rule is bought once now: it still pages as a repeat.
+  for (const m of repeat) if (prevMissing[m.key] === "lasting-effect" && !presenceExemption(m)) (tailSlugs.has(m.slug) ? wantAbove : wantLow).push(m);
   let wantMcp = mcpNew.filter((m) => mcpBuyable.has(m.slug));
   const aboveAsked = [...wantAbove];
   const heldBuy = held ? [...wantLow, ...wantAbove] : [];
@@ -389,13 +414,14 @@ export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(
   const state = { missing: {}, unreadable: 0, mcpSeen: [...seen].sort(), mcpMissing: mcpMissing.filter((m) => !mcpHeld.includes(m)).map((m) => m.key).sort(), absentSince };
   for (const m of repeat) state.missing[m.key] = Object.hasOwn(prevMissing, m.key) ? prevMissing[m.key] : "listed";
   for (const m of exempt) state.missing[m.key] = m.why;
+  for (const m of unbuyable) state.missing[m.key] = "lasting-effect";
   // A held route is not remembered: the next check sees it as new and may buy it.
   for (const m of [...buy, ...above.buy]) state.missing[m.key] = "bought";
   if (low.refused) for (const m of wantLow) state.missing[m.key] = "refused";
   if (above.refused) for (const m of wantAbove) state.missing[m.key] = "refused";
   // Never close on lost state while a route is missing: the issue may be about it.
-  const action = repeat.length ? (openIssue ? "update" : "open") : !openIssue ? "none" : lost && missing.length ? "none" : "close";
-  return { readable: true, buy, refused, aboveBuy: above.buy, aboveRefused: above.refused, aboveAsked, mcpBuy: mcp.buy, mcpRefused: mcp.refused, mcpHeld, mcpExempt, held: heldBuy, repeat, pendingFeed: pendingRoutes, exempt, newlyMissing, notYetListed, mcpMissing, mcpRepeat, mcpRetiredListed, mcpAction, mcpKeepalive, state, action, cause: repeat.length ? "missing" : null };
+  const action = repeat.length ? (openIssue ? "update" : "open") : !openIssue ? "none" : lost && pagingMissing.length ? "none" : "close";
+  return { readable: true, buy, refused, unbuyable, aboveBuy: above.buy, aboveRefused: above.refused, aboveAsked, mcpBuy: mcp.buy, mcpRefused: mcp.refused, mcpHeld, mcpExempt, held: heldBuy, repeat, pendingFeed: pendingRoutes, exempt, newlyMissing, notYetListed, mcpMissing, mcpRepeat, mcpRetiredListed, mcpAction, mcpKeepalive, state, action, cause: repeat.length ? "missing" : null };
 }
 
 const NOTE = {
@@ -452,14 +478,17 @@ export function mcpIssueBody(runUrl = "") {
 /** The log lines for one decision: counts, paths and words, never a figure. */
 export function logLines(d) {
   if (!d.readable) return [`The listing or the catalog could not be read; nothing bought. Unreadable checks in a row: ${d.state.unreadable}.`];
-  const out = [`Routes missing from every pass: ${d.newlyMissing.length + d.repeat.length} (newly missing ${d.newlyMissing.length}, missing on the check before too ${d.repeat.length}).`];
+  const quietRepeat = (d.unbuyable || []).length;
+  const out = [`Routes missing from every pass: ${d.newlyMissing.length + d.repeat.length + quietRepeat} (newly missing ${d.newlyMissing.length}, missing on the check before too ${d.repeat.length + quietRepeat}).`];
   for (const m of d.newlyMissing) {
     if (!PATH_RE.test(m.path)) continue;
     const ex = d.exempt.find((e) => e.key === m.key);
+    if (ex && notBuyableHere(m)) { out.push(`  missing ${m.method} ${m.path} (not buyable here: ${ex.why}; never paged)`); continue; }
     const above = (d.aboveAsked || []).includes(m);
     out.push(`  missing ${m.method} ${m.path}${ex ? ` (not bought: ${ex.why})` : (d.held || []).includes(m) ? " (held: a keep-alive pass is running or queued, or the open issue could not be read)" : above ? " (above the ceiling)" : ""}`);
   }
   for (const m of d.repeat) if (PATH_RE.test(m.path)) out.push(`  still missing ${m.method} ${m.path}`);
+  for (const m of d.unbuyable || []) if (PATH_RE.test(m.path)) out.push(`  still missing ${m.method} ${m.path} (not buyable here: lasting-effect; never paged)`);
   const pend = d.pendingFeed || [];
   if (pend.length) {
     out.push(`Routes absent from the feed that CDP's validator reports indexed within the feed's lag grace (${Math.round(FEED_LAG_GRACE_MS / 3_600_000)} h): ${pend.length}; not missing, not bought, not paged.`);

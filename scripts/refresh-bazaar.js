@@ -107,7 +107,7 @@ import { readFileSync, existsSync, appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { chainOf, routeSellsOn, walkAgreed, BAZAAR_REGISTRY_URL } from "./listing-coverage.js";
 import { requestExampleOf, multipartBodyFrom, MULTIPART_TYPE } from "../src/openapi-request.js";
-import { usdMicros, passMicros, spendCapVerdict, fromInputOf } from "./lib/keepalive-plan.js";
+import { usdMicros, passMicros, spendCapVerdict, fromInputOf, cleanupBuyOf } from "./lib/keepalive-plan.js";
 import { selectMcpListings, isMcpFeedRow, mcpOfferProblems, mcpListingSlugOf, publishedPayTo, usdText, MCP_LISTING_TOOLS } from "./lib/mcp-listings.js";
 import { connectMcp, askMcpOffer, buyMcpListing } from "./lib/mcp-x402-client.js";
 import { slowPreferOf, RESPOND_ASYNC } from "./lib/slow-route-buy.js";
@@ -530,47 +530,7 @@ export async function runMissingMode({ sweep = false } = {}) {
       continue;
     }
     budget.forRoute(t.priceUsd);
-    let lastStatus = 0;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      budget.refused = null;
-      try {
-        const { url, init } = await sweepRequest(t, examples, { headers: heartbeatHeaders() });
-        const res = await buyOnce(payFetch, url, init, { maxSeconds: t.asyncMaxSeconds });
-        lastStatus = res.status;
-        if (res.status === 200) {
-          results.ok++;
-          results.bought.add(t.path);
-          if (i % 50 === 0 || i === missing.length - 1 || res.job) console.log(`  [${i + 1}/${missing.length}] OK ${key}${res.job ? " as a job" : ""}`);
-          break;
-        }
-        if (retryable(res, attempt)) {
-          console.warn(`  RETRY ${key} → HTTP ${res.status} (attempt ${attempt + 1}/3, waiting 5s)`);
-          await new Promise((r) => setTimeout(r, 5000));
-          continue;
-        }
-        const body = res.text ?? (await res.res?.text().catch(() => "")) ?? "";
-        console.warn(`  FAIL ${key} → HTTP ${res.status} ${res.note ? res.note + " " : ""}${body.slice(0, 120)}`);
-        results.fail++;
-        results.errors.push(`${t.path}: HTTP ${res.status}`);
-        results.failedPaths.push(t.path);
-        break;
-      } catch (e) {
-        // A signature our own caps refused is not retried: the next attempt
-        // would meet the same 402 and the same cap.
-        const capRefusal = budget.refused || /refused before sending|selected accept refused/.test(String(e?.message || ""));
-        if (attempt < 2 && !capRefusal) {
-          console.warn(`  RETRY ${key} → ${(e.message || "").slice(0, 80)} (attempt ${attempt + 1}/3, waiting 5s)`);
-          await new Promise((r) => setTimeout(r, 5000));
-          continue;
-        }
-        const msg = capRefusal ? "refused by the spend cap or the route's planned price" : (e && e.message ? e.message : String(e)).slice(0, 160);
-        console.warn(`  FAIL ${key} → ${msg}`);
-        results.fail++;
-        results.errors.push(`${t.path}: ${msg}`);
-        results.failedPaths.push(t.path);
-        break;
-      }
-    }
+    await buyMissingRoute(t, { payFetch, examples, budget, results, headers: heartbeatHeaders(), progress: i % 50 === 0 || i === missing.length - 1 ? `[${i + 1}/${missing.length}] ` : null });
   }
   budget.forRoute(null);
   console.log(`\n${sweep ? "Sweep" : "Registration"} pass complete: ${results.ok} ok, ${results.fail} failed, ${budget.signatures} signature(s).`);
@@ -602,6 +562,72 @@ export async function runMissingMode({ sweep = false } = {}) {
   });
   console[verdict.exitCode === 0 ? "log" : "error"](verdict.message);
   return verdict.exitCode;
+}
+
+/** The body a request init carries, parsed, or null (a GET, a multipart
+ *  body, unparseable JSON). */
+function jsonBodyOf(init) {
+  if (typeof init?.body !== "string") return null;
+  try { return JSON.parse(init.body); } catch { return null; }
+}
+
+/** One missing route's buy, up to three attempts: adds to `results` (ok,
+ *  fail, errors, bought, failedPaths). A lasting-effect route with a cleanup
+ *  rule (keepalive-plan.js CLEANUP_BUYS) is sent only when the rule passes
+ *  its body, before anything is signed, and its 200 counts as bought but the
+ *  run fails unless the answer confirms the effect ended (a session closed).
+ *  Pure over the fetches and the clock it is given, so a test runs it with a
+ *  stub payer. */
+export async function buyMissingRoute(t, { payFetch, examples, budget, results, headers = {}, progress = null, buy = buyOnce, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = console.log, warn = console.warn } = {}) {
+  const key = `${t.method} ${t.path}`;
+  const cleanup = cleanupBuyOf(t.slug);
+  const failed = (why) => { warn(`  FAIL ${key} → ${why}`); results.fail++; results.errors.push(`${t.path}: ${why}`); results.failedPaths.push(t.path); };
+  if (cleanup) {
+    const { init } = await sweepRequest(t, examples, { headers });
+    if (!cleanup.requestClean(jsonBodyOf(init))) { failed("not bought: its request would not end the effect it starts"); return; }
+  }
+  for (let attempt = 0; attempt < 3; attempt++) {
+    budget.refused = null;
+    try {
+      const { url, init } = await sweepRequest(t, examples, { headers });
+      const res = await buy(payFetch, url, init, { maxSeconds: t.asyncMaxSeconds });
+      if (res.status === 200) {
+        results.ok++;
+        results.bought.add(t.path);
+        if (cleanup) {
+          let answer = null;
+          try { answer = res.job ? (res.job.result?.body ?? null) : await res.res?.json(); } catch { answer = null; }
+          if (!cleanup.answerClean(answer)) { failed("bought, but the answer did not confirm the effect ended"); return; }
+          log(`  OK ${key}: bought and closed in the same paid call`);
+          return;
+        }
+        if (progress !== null || res.job) log(`  ${progress || ""}OK ${key}${res.job ? " as a job" : ""}`);
+        return;
+      }
+      if (retryable(res, attempt)) {
+        warn(`  RETRY ${key} → HTTP ${res.status} (attempt ${attempt + 1}/3, waiting 5s)`);
+        await sleep(5000);
+        continue;
+      }
+      const body = res.text ?? (await res.res?.text().catch(() => "")) ?? "";
+      warn(`  FAIL ${key} → HTTP ${res.status} ${res.note ? res.note + " " : ""}${body.slice(0, 120)}`);
+      results.fail++;
+      results.errors.push(`${t.path}: HTTP ${res.status}`);
+      results.failedPaths.push(t.path);
+      return;
+    } catch (e) {
+      // A signature our own caps refused is not retried: the next attempt
+      // would meet the same 402 and the same cap.
+      const capRefusal = budget.refused || /refused before sending|selected accept refused/.test(String(e?.message || ""));
+      if (attempt < 2 && !capRefusal) {
+        warn(`  RETRY ${key} → ${(e.message || "").slice(0, 80)} (attempt ${attempt + 1}/3, waiting 5s)`);
+        await sleep(5000);
+        continue;
+      }
+      failed(capRefusal ? "refused by the spend cap or the route's planned price" : (e && e.message ? e.message : String(e)).slice(0, 160));
+      return;
+    }
+  }
 }
 
 /** Decide whether a `missing` pass actually left work undone.

@@ -628,6 +628,7 @@ import { acpFeed, acpManifest } from "./acp.js";
 import { findTools, findRelatedSellers, markWeakMatches, markMissRows } from "./find.js";
 import { windowOf as payerOriginWindow, ourPayers, splitSalesByOrigin, MAX_DAYS as PAYER_ORIGIN_MAX_DAYS } from "./payer-origin.js";
 import { ownWalletMatch } from "./own-wallets.js";
+import { isRouterCallSlug, recordRouterCall, routerCallStore, routerCallsReport, windowOf as routerCallsWindow, MAX_DAYS as ROUTER_CALLS_MAX_DAYS } from "./router-calls.js";
 import { buildPlanSketch } from "./plan-sketch.js";
 import { recordWish, getWishesAggregate, annotateServedAsync, WISH_SERVED_MIN_SCORE, startWishRotation } from "./wish.js";
 import { setAlgorandCrawlSources, makeIndexerInboundCount, startAlgorandCatalogRefresh } from "./algorand-sellers.js";
@@ -639,7 +640,7 @@ import { ROUTER_UA } from "./user-agents.js";
 import { startRouterPool, routerPoolStatus } from "./router-pool.js";
 import { stopCrawlParse, crawlParseStatus } from "./crawl-parse.js";
 import { discoveryKeptPrevious } from "./x402-index.js";
-import { allPayToOriginsAsync, allPayToPricesAsync, indexMemoryFigures, indexSnapshot, indexSnapshotAsync, warmStartSnapshot, indexCacheVersion, crawlInProgress, sellerDetail, sellerEntry, routableSellerSummaries, routeQueryAsync, startCrawler, validateOriginInput, registerOrigin, allIndexedToolsAsync, indexRowsReady, warmRoutableSellerSummaries, indexedToolCategoriesAsync, configureListingsStore, bazaarQualityEntries, bazaarQualityFor, indexWarmStartInProgress, indexReadiness, quoteIsStale, priceDisagreesWithOrigin, networksNeedLiveVerify, looksLikeListingInjection, screenSellerDetailForServe, servedSellerNameOn, crawlToolsByOrigin, listSuccessions, revokeSuccession, quoteProbeStatsSnapshot, removeOrigin, removalPreview, restoreOrigin, listRemovedOrigins, isRemovedOrigin, REMOVED_ORIGIN_ERROR, brokenListingsSummary, brokenListingsStatus, sellerEntriesForReputation, sellerEntryByKey } from "./x402-index.js";
+import { allPayToOriginsAsync, allPayToPricesAsync, indexMemoryFigures, indexSnapshot, indexSnapshotAsync, warmStartSnapshot, indexCacheVersion, crawlInProgress, sellerDetail, sellerEntry, routableSellerSummaries, routeQueryAsync, startCrawler, validateOriginInput, registerOrigin, allIndexedToolsAsync, indexRowsReady, warmRoutableSellerSummaries, indexedToolCategoriesAsync, configureListingsStore, bazaarQualityEntries, bazaarQualityFor, indexWarmStartInProgress, indexReadiness, directoryReadiness, quoteIsStale, priceDisagreesWithOrigin, networksNeedLiveVerify, looksLikeListingInjection, screenSellerDetailForServe, servedSellerNameOn, crawlToolsByOrigin, listSuccessions, revokeSuccession, quoteProbeStatsSnapshot, removeOrigin, removalPreview, restoreOrigin, listRemovedOrigins, isRemovedOrigin, REMOVED_ORIGIN_ERROR, brokenListingsSummary, brokenListingsStatus, sellerEntriesForReputation, sellerEntryByKey } from "./x402-index.js";
 import { reputationStatus, startSellerReputation, sellerReputation, sellerDeliveryRoutes, toolReputationOf, reputationVersion, TOOL_REPUTATION_LEGEND, requestRecheck, pendingRecheckOrigins, noteOurSideIssue, reputationEnabled, REPUTATION_INTERVAL_MS, RECHECK_PATH } from "./seller-reputation.js";
 import { setCrawlRecheckSource, setOurSideIssueHook, setOurSideControl } from "./x402-index.js";
 import { ourSideControlUrls, readOurSideControl } from "./our-side-control.js";
@@ -1153,7 +1154,7 @@ import { settleBreakerOtherLane } from "./gateway-settle-breaker.js";
 import { PAID_QUOTE_TRUST_MINUTES } from "./paid-quote-trust.js";
 import { createTempoPushDebts, startTempoHeldClaimSweep, tempoLedgerPayerPending, whenTempoLedgerPayerKnown } from "./tempo-push-debts.js";
 import { refundLedgerBackend, recordRefundOwed, refundByEvidence, refundsByTransaction, refundByEvidenceFresh, voidOwedOnClaim, voidOwedOnResend, noteResendAnswerSent, voidOwedForServe, reopenHeldClaim, renoteVoidRefund, renoteOwedRefund, promoteOwedToHangup, restateOwedAsHandlerFailure, receiptProvesCharge, listRefunds, refundAlarmStatus, refundTotals, refundsCreatedBetween, refundLedgerFlush } from "./refund-ledger.js";
-import { recordServedCall, recordChargedFailure, networkFromPaymentResponse, decodeSettleReceipt, CAIP2_NAMES, getStats, getOperatorBreakdown, dbHealthy, statsPersistent, getDailyCalls, dailyCallsRecordingSince, getDailyUpstreamCalls, getSellerRegistrations, getDailyUpstreamSpend, chargedFailuresGenuineSince, statsFlush, recordReferralAnswer, referralAnswersByDay } from "./stats.js";
+import { recordServedCall, recordChargedFailure, networkFromPaymentResponse, decodeSettleReceipt, CAIP2_NAMES, getStats, getOperatorBreakdown, dbHealthy, statsPersistent, getDailyCalls, dailyCallsRecordingSince, getDailyUpstreamCalls, getSellerRegistrations, getDailyUpstreamSpend, chargedFailuresGenuineSince, statsFlush, recordReferralAnswer, referralAnswersByDay, recordFreeRoutingAnswer, freeRoutingUsage } from "./stats.js";
 import { timingSafeEqual, createHash, randomUUID, randomBytes } from "node:crypto";
 import { registerMemoryStore, memoryStoreFigures } from "./memory-stores.js";
 import { publicIndexBootWarnings } from "./facilitator-public-index.js";
@@ -1949,8 +1950,12 @@ function sellerToolVerdicts(detail) {
     // seller proves out says that, as the route rows do (2026-11-03: a
     // seller read its own rows, saw no executeViaCallableNow, and asked).
     const { executeVia, executeViaCallableNow, executeViaLane, executeViaWhenEligible } = v;
+    // The crawled row's own affordance fields never pass through: a row may
+    // carry executeVia from the index, and executeVia appears only on a row
+    // callable now (the legend's rule), so only the verdict's fields are kept.
+    const { executeVia: _v, executeViaCallableNow: _n, executeViaLane: _l, executeViaWhenEligible: _w, ...tool } = t;
     return {
-      ...t, routerDispatchEligible: v.routerDispatchEligible, routerDispatchReason: v.routerDispatchReason, routerDispatchByChain: v.routerDispatchByChain,
+      ...tool, routerDispatchEligible: v.routerDispatchEligible, routerDispatchReason: v.routerDispatchReason, routerDispatchByChain: v.routerDispatchByChain,
       ...(executeVia !== undefined ? { executeVia } : {}),
       ...(executeViaWhenEligible !== undefined ? { executeViaWhenEligible } : {}),
       ...(executeViaCallableNow !== undefined ? { executeViaCallableNow } : {}),
@@ -3839,6 +3844,24 @@ app.get("/__operator/sales-by-payer-origin.json", async (req, res) => {
   const ours = await ourPayers(rows.map((r) => r.payer), (p) => ownWalletMatch(p)).catch(() => null);
   if (!ours) return res.status(503).json({ error: "the internal wallet lists could not be read; no sale is classified" });
   res.json(splitSalesByOrigin(rows, ours, w));
+});
+// Each paid router call over ?days= (default 30, at most 90): what it was
+// charged and by whom (ours or outside, the payer truncated), what the run
+// did (our own tool, an outside seller bought, no seller, refused, failed)
+// and, for an outside purchase, the seller host, the chain, what our wallet
+// paid and whether it delivered; totals per outcome and per seller
+// (src/router-calls.js). Operator only.
+app.get("/__operator/router-calls.json", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store");
+  let w;
+  try { w = routerCallsWindow({ days: req.query?.days }); } catch { return res.status(400).json({ error: `days must be a whole number from 1 to ${ROUTER_CALLS_MAX_DAYS}` }); }
+  let rows;
+  try { rows = await routerCallStore().rows(); } catch { return res.status(503).json({ error: "the router call records could not be read" }); }
+  const payers = [...new Set(rows.filter((r) => r && r.at >= w.fromMs && !r.internal && r.payer).map((r) => r.payer))];
+  const ours = new Map();
+  for (const p of payers) { try { ours.set(p, await ownWalletMatch(p)); } catch { ours.set(p, null); } }
+  res.json(routerCallsReport(rows, w, (p) => (ours.has(p) ? ours.get(p) : null)));
 });
 app.get("/__operator/judge-timing.json", (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
@@ -9326,6 +9349,17 @@ function discoveryGateStatus() {
 // the per-client compute share are read only in serveCachedDiscovery, so no
 // tool route (paid or proof-of-work) ever draws on them.
 const DISCOVERY_LIMIT_SCOPE = "This limit covers only uncached searches on /api/find and /api/route. Tool calls, paid or proof-of-work, are not counted against it.";
+// The free routing surfaces counted per day (src/stats.js
+// recordFreeRoutingAnswer): an answered call (200) from a caller that is not
+// our own traffic (a verified heartbeat token or the status probe, or the
+// operator's token). Counts only: never the query, the caller or the answer.
+const FREE_ROUTING_SURFACE_BY_PATH = new Map([["/api/route", "api-route"], ["/api/find", "api-find"], [WELL_KNOWN_SEARCH_PATH, "well-known-search"]]);
+function countFreeRoutingAnswer(req) {
+  const surface = FREE_ROUTING_SURFACE_BY_PATH.get(req.path);
+  if (!surface) return;
+  if (req.headers["x-operator-token"] !== undefined && operatorElevated(req)) return;
+  try { recordFreeRoutingAnswer(surface); } catch { /* a tally never fails an answer */ }
+}
 async function serveCachedDiscovery(path, policy, input, computeFn, analyticsSlug, req, res) {
   const startedAt = Date.now();
   const synthetic = isSyntheticRequest(req);
@@ -9455,6 +9489,7 @@ async function serveCachedDiscovery(path, policy, input, computeFn, analyticsSlu
     // A client refused earlier today that is now served: a Map lookup, and a
     // mark only when that client is tracked.
     if (status === 200 && !errored && !synthetic) noteDiscoveryServed(clientIp(req));
+    if (status === 200 && !errored && !synthetic && !shed && res.statusCode === 200) countFreeRoutingAnswer(req);
     if (!shed) recordToolCall({ slug: analyticsSlug, latencyMs, cached, errored, status, synthetic }).catch(() => {});
     capturePostHogToolCall({ slug: analyticsSlug, latencyMs, cached, errored, status, synthetic });
   }
@@ -10283,7 +10318,13 @@ app.get("/marketplace/tools", async (req, res) => {
     excludeOrigin: BASE_URL,
     ourTools,
   });
-  htmlCache(res, 300, 900).send(indexToolsPage(BASE_URL, data, await indexedToolCategoriesAsync(BASE_URL), { search, category, source, page }));
+  const categories = await indexedToolCategoriesAsync(BASE_URL);
+  // A directory still loading is not cached: its counts and categories are
+  // what has loaded so far, and the page says so (directoryReadiness).
+  const ready = directoryReadiness();
+  const html = indexToolsPage(BASE_URL, data, categories, { search, category, source, page, loading: ready.ready ? null : ready });
+  if (!ready.ready) return res.set("Retry-After", String(ready.retryAfterSeconds)).set("Cache-Control", "no-store").type("html").send(html);
+  htmlCache(res, 300, 900).send(html);
 });
 // Machine-readable twin. Free, like every other discovery surface here.
 app.get("/api/index/tools", async (req, res) => {
@@ -10304,7 +10345,9 @@ app.get("/api/index/tools", async (req, res) => {
   // itself is only what has loaded. Both counts were already here and correct,
   // which is exactly what makes a consumer that reads `results` alone confident
   // it has seen everything. `complete` is the one boolean that settles it.
-  const ready = indexReadiness();
+  // The directory's own readiness: with the database-backed directory on, the
+  // table is partial until its first full flush lands (directoryReadiness).
+  const ready = directoryReadiness();
   const shown = Array.isArray(data.results) ? data.results.length : 0;
   const more = data.offset + shown < data.matched;
   if (!ready.ready) res.set("Retry-After", String(ready.retryAfterSeconds));
@@ -12020,6 +12063,10 @@ const mcpMountOpts = {
   baseUrl: BASE_URL,
   // The operator's own find_tool searches (X-Operator-Token) record no find-miss.
   quietMiss: (req) => operatorElevated(req),
+  // catalog.find, catalog.search and a resolved catalog.call answered on the
+  // connector are counted with the HTTP routing surfaces (counts only).
+  onRoutingAnswer: (surface) => { try { recordFreeRoutingAnswer(surface); } catch { /* a tally never fails a call */ } },
+  isOwnTraffic: (req) => isSyntheticRequest(req) || (req.headers["x-operator-token"] !== undefined && operatorElevated(req)),
   // catalog.find's capability bridge: the same outside-seller check /api/find runs.
   externalServes: (task) => externalServes(task),
   isComputePayable,
@@ -12730,6 +12777,13 @@ app.post("/__operator/aws/reviewed", express.json(), async (req, res) => {
   res.set("Cache-Control", "private, no-store").json({ ok: true, paymentId: id });
 });
 // The referral gate's counters and its open settlements (operator only).
+// How often the free routing surfaces answer: per surface, today, the last 7
+// and 30 UTC days and all time (src/stats.js freeRoutingUsage). Counts only;
+// never a query, a caller or a match. Operator only.
+app.get("/__operator/free-routing.json", (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store").json(freeRoutingUsage());
+});
 app.get("/__operator/referral.json", (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   res.set("Cache-Control", "private, no-store").json(REFERRAL_GATE
@@ -14094,6 +14148,29 @@ app.use((req, res, next) => {
       // X-PAYMENT-RESPONSE was the v1 name (kept for old middleware versions).
       // getHeader is case-insensitive but NOT prefix-insensitive, so check both.
       const settleReceipt = res.getHeader("PAYMENT-RESPONSE") || res.getHeader("X-PAYMENT-RESPONSE");
+      // A router call's record for the operator's report (src/router-calls.js):
+      // what the run did (noted by the handler), what was charged and by whom.
+      // Off the response path; a paywall 402 (the handler never ran) is none.
+      if (isRouterCallSlug(def.slug) && res.statusCode !== 402) {
+        try {
+          const status = res.statusCode;
+          const charged = !FREE_MODE && status === 200 && outcome.via !== "undelivered" && paidAndSettled(req, res, { settleReceipt });
+          const x402Path = !req.tempoSettled && !req.stripeSettled && !req.creditsSettled;
+          const network = req.tempoSettled ? "tempo" : req.stripeSettled ? "stripe" : req.creditsSettled ? "credits" : networkFromPaymentResponse(settleReceipt);
+          const run = req.__routerRun || null;
+          const book = () => {
+            const payer = req.creditsSettled ? (req.creditsKeyId || null) : req.tempoSettled ? tempoLedgerPayer(req) : req.stripeSettled ? null : payerFromRequest(req) || payerFromPaymentResponse(settleReceipt);
+            recordRouterCall({
+              slug: def.slug, status, charged, run, payer,
+              rail: req.creditsSettled ? "credits" : "usdc",
+              network,
+              priceUsd: charged ? (x402Path ? paidUsdOf(def, req, res, decodeSettleReceipt(settleReceipt)?.network) : settledPriceUsd(def, req, res)) : 0,
+              internal: isSyntheticRequest(req) || isOwnWallet(payer),
+            });
+          };
+          if (charged) whenTempoLedgerPayerKnown(req, "router-calls", book); else setImmediate(book);
+        } catch { /* the report never touches a payment */ }
+      }
       // A final 200 that settled on any rail (or a credits debit) trusts this
       // client address for the paid-quote window (src/paid-quote-trust.js).
       // Never in FREE_MODE, never for a free call: paidAndSettled reads the

@@ -108,6 +108,47 @@ for (const r of CONTROLS) ok(personalDataMatch(r) === null && routeExcludedCateg
   ok(personalDataMatch("") === null && personalDataMatch(null) === null && personalDataMatch({}) === null, "empty input matches nothing");
 }
 
+// A phrase never spans a clause or list boundary: a comma, semicolon, colon,
+// pipe, slash, bracket or sentence end separates two items, so "DNS lookup,
+// email security" is two products and not an "email lookup", in the name
+// alone (the named rule), in the route text (the patterns) and to the
+// hand-off families (src/capability-gaps.js gapNamedBy).
+{
+  const { handOffFamilyOf } = await import("../src/capability-gaps.js");
+  const AXELVIQ_NAME = "DNS lookup, email security and SSL/TLS certificate inspection";
+  const AXELVIQ_DESC = "DNS lookup, DNS records, MX records, SPF and DMARC checks, email security configuration, SSL/TLS certificate inspection and domain infrastructure analysis";
+  const domainRows = [
+    { route: "/v1/domain", slug: "domain", name: AXELVIQ_NAME, description: AXELVIQ_DESC },
+    { route: "/v1/domain", slug: "domain", name: AXELVIQ_NAME, description: "Returns it." },
+    { route: "/v1/domain", slug: "domain", name: "Domain", description: AXELVIQ_DESC },
+    { route: "/v1/x", slug: "x", name: "x", description: "Domain lookup; email deliverability score." },
+    { route: "/v1/x", slug: "x", name: "WHOIS lookup: email security posture", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "DNS lookup (email security)", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Company search / contact page crawl", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "MX lookup | email routing", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Blocklist lookup. Email headers parsed", description: "Returns it." },
+    // The route text alone (no name or slug carries the words): the patterns.
+    { route: "/v1/x", slug: "x", name: "Mail check", description: "Parses the sender email, lookup results cached for an hour" },
+    { route: "/v1/x", slug: "x", name: "Mail check", description: "Phone (lookup by carrier prefix only)" },
+  ];
+  for (const r of domainRows) {
+    ok(personalDataMatch(r) === null && routeExcludedCategory(r) === null && handOffFamilyOf(r) === null,
+      `a phrase across a boundary is not personal data: ${JSON.stringify(r.name)} / ${JSON.stringify(r.description.slice(0, 50))} (matched ${personalDataMatch(r)}, hand-off ${handOffFamilyOf(r)?.id ?? "none"})`);
+  }
+  const realProducts = [
+    { route: "/v1/x", slug: "x", name: "Work email lookup", description: "Returns it." },
+    { route: "/api/workEmailLookup", slug: "workEmailLookup", name: "x", description: "Returns it." },
+    { route: "/v1/x", slug: "email-finder", name: "x", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "People Search", description: "Returns it." },
+    { route: "/v1/people-search", slug: "x", name: "x", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Email address lookup API", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Domain tools, email finder", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "x", description: "MX records | email lookup for any person." },
+    { route: "/v1/x", slug: "x", name: "Lookup (people search)", description: "Returns it." },
+  ];
+  for (const r of realProducts) ok(routeExcludedCategory(r) === "personal_data", `a real person-data product still matches inside its own segment: ${r.slug} / ${JSON.stringify(r.name)} / ${r.route} (${personalDataMatch(r)})`);
+}
+
 // ------------------------------------------------------------- (b) dispatchEligibility
 const ORIGIN = "https://records-and-companies.example";
 const PAYTO = "0x3D7718d5D868AF1Daae41D757244DE73DF72FB53";
@@ -209,13 +250,21 @@ const pool = await import("../src/router-pool.js");
     evmDomainByNetwork: { "eip155:8453": { name: "USD Coin", version: "2" } },
     tools: [PEOPLE_TOOL, COMPANY_TOOL],
   }];
+  const UNPROVEN = "https://unproven-seller.example";
+  const UNPROVEN_TOOL = { seller: UNPROVEN, method: "POST", route: "/v1/forecast", slug: "forecast-pro", name: "Forecast pro", description: "A seven-day weather forecast for a city.", category: "data", tags: [], price: "$0.30", networks: ["eip155:8453"], payToByNetwork: { "eip155:8453": "0x5D7718d5D868AF1Daae41D757244DE73DF72FB55" } };
+  const unprovenEntry = [UNPROVEN, {
+    manifest: { name: "Unproven forecasts", homepage: UNPROVEN }, fetchedAt: now, source: "manifest", error: null, history: [1, 1, 1, 1, 1],
+    payToByNetwork: { "eip155:8453": UNPROVEN_TOOL.payToByNetwork["eip155:8453"] },
+    evmDomainByNetwork: { "eip155:8453": { name: "USD Coin", version: "2" } },
+    tools: [UNPROVEN_TOOL],
+  }];
   const lbFile = join(dir, "leaderboard-snapshot.json");
   writeFileSync(lbFile, JSON.stringify({
     spec: "x402-leaderboard/1", asOf: new Date(now).toISOString(), windowLabel: "7d",
     leaderboard: [{ rank: 1, homepage: ORIGIN, origins: [ORIGIN], wallet: PAYTO.toLowerCase(), wallets: [PAYTO.toLowerCase()], callsSettled: 500, uniqueBuyers: 40 }],
     walletEvidence: { [PAYTO.toLowerCase()]: { callsSettled: 500, uniqueBuyers: 40, origins: [ORIGIN] } },
   }));
-  writeFileSync(join(dir, "x402-index-cache.ndjson"), [JSON.stringify({ savedAt: now, format: "ndjson-v1", origins: 1 }), JSON.stringify(sellerEntry)].join("\n") + "\n");
+  writeFileSync(join(dir, "x402-index-cache.ndjson"), [JSON.stringify({ savedAt: now, format: "ndjson-v1", origins: 2 }), JSON.stringify(sellerEntry), JSON.stringify(unprovenEntry)].join("\n") + "\n");
   // Ready once the index answers for the seeded seller (the cache loads after listen).
   const srv = await bootServer({
     stores: false,
@@ -235,6 +284,16 @@ const pool = await import("../src/router-pool.js");
     ok(pRow && pRow.routerDispatchEligible === false && pRow.routerDispatchReason === "category_excluded" && pRow.routerDispatchByChain?.base?.reason === "category_excluded", `the people-search row shows category_excluded (${JSON.stringify(pRow?.routerDispatchByChain)})`);
     ok(cRow && cRow.routerDispatchEligible === true && cRow.routerDispatchByChain?.base?.eligible === true, `the company-enrichment row of the same seller is eligible (${JSON.stringify(cRow?.routerDispatchByChain)})`);
     ok(detail.legend?.routerDispatchReason?.category_excluded === DISPATCH_REASONS.category_excluded, "the legend served beside the rows explains category_excluded");
+    // executeVia appears only on a row callable now (the legend's own rule):
+    // a row the router will not pay carries executeViaWhenEligible and
+    // executeViaCallableNow: false, whatever field the crawled row brought.
+    const notNow = (r) => r && r.executeVia === undefined && r.executeViaWhenEligible !== undefined && r.executeViaCallableNow === false;
+    ok(notNow(pRow), `the category_excluded row carries no executeVia (${JSON.stringify({ executeVia: pRow?.executeVia, executeViaWhenEligible: pRow?.executeViaWhenEligible, executeViaCallableNow: pRow?.executeViaCallableNow })})`);
+    ok(cRow && cRow.executeVia !== undefined && cRow.executeViaCallableNow === true && cRow.executeViaWhenEligible === undefined, "control: the eligible row of the same seller carries executeVia, callable now");
+    const ur = await fetch(`${base}/api/index?seller=${encodeURIComponent(UNPROVEN)}`);
+    const uDetail = ur.ok ? await ur.json() : null;
+    const uRow = uDetail?.tools?.find((t) => t.slug === "forecast-pro");
+    ok(uRow && uRow.routerDispatchEligible === false && uRow.routerDispatchReason !== "category_excluded" && uRow.executeViaLane === undefined && notNow(uRow), `a row not eligible for another reason (${uRow?.routerDispatchReason}) carries no executeVia either (${JSON.stringify({ executeVia: uRow?.executeVia, executeViaWhenEligible: uRow?.executeViaWhenEligible, executeViaCallableNow: uRow?.executeViaCallableNow })})`);
 
     // /api/route: never ranked; the business route is.
     let people = null;

@@ -57,6 +57,23 @@ export function exemptKind(row) {
   return null;
 }
 
+/** The lasting-effect routes a presence buy may still make, because one paid
+ *  call opens and ends its effect: slug -> { requestClean(body), answerClean(json) }.
+ *  The buy (scripts/refresh-bazaar.js MODE=missing) sends a body only when
+ *  requestClean passes it, before anything is signed, and holds the 200's
+ *  body to answerClean. Every other lasting-effect route stays exempt.
+ *    browser-session: the published example is a goto with "close": true and
+ *    no sessionId, so the one paid step opens a session and ends it; the
+ *    answer says session.closed. */
+export const CLEANUP_BUYS = Object.freeze({
+  "browser-session": Object.freeze({
+    requestClean: (body) => Boolean(body) && typeof body === "object" && !Array.isArray(body) && body.action === "goto" && body.close === true && (body.sessionId === undefined || body.sessionId === null || body.sessionId === ""),
+    answerClean: (json) => json?.session?.closed === true,
+  }),
+});
+/** The cleanup rule for a slug, or null when it has none. */
+export const cleanupBuyOf = (slug) => (typeof slug === "string" && Object.hasOwn(CLEANUP_BUYS, slug) ? CLEANUP_BUYS[slug] : null);
+
 // A slug outside this shape is not bought: the plan's slug list goes into a
 // workflow output and an env value, so it carries only kebab-case names.
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,80}$/;
