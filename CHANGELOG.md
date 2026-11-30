@@ -29,6 +29,9 @@ Tools:
   never types into a field marked or recognized as a password, one-time
   code or payment card, reads robots.txt before every page it opens, and
   does not solve CAPTCHAs or get past bot detection.
+- cert-transparency asks the certificate log again when it returns an empty
+  list, and answers 502 rather than an empty result when the log's empty
+  list came slowly and may not have been finished.
 - Chain tools on a server with a keyed RPC lane read their answers from it
   and from each chain's own public endpoint; the raw relays read only the
   chain's own endpoint and answer 503 with Retry-After when it refuses.
