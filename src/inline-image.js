@@ -229,13 +229,13 @@ export function readInlineImage(value, { field = "image", tool = "this tool", fo
  * the tool reads) holds "heic", any other image as it came.
  * @returns {Promise<Buffer>}
  */
-export async function decodableImage(buffer, { formats, field = "image", tool = "this tool", maxPixels = Infinity, maxSide = Infinity, output = "png" } = {}) {
+export async function decodableImage(buffer, { formats, field = "image", tool = "this tool", maxPixels = Infinity, maxSide = Infinity, output = "png", callBudget = null } = {}) {
   if (sniffImageFormat(buffer) !== "heic") return buffer;
   // With HEIC_DECODE off (src/heic-switch.js) no HEVC decoder runs: the photo
   // is refused here, before the decoder module or its thread is loaded.
   if (!heicDecodeEnabled()) throw heicNotRead(field, tool, formats);
   if (!Array.isArray(formats) || !formats.includes("heic")) return buffer;
-  return (await decodeHeic(buffer, { field, tool, maxPixels, maxSide, output })).buffer;
+  return (await decodeHeic(buffer, { field, tool, maxPixels, maxSide, output, callBudget })).buffer;
 }
 
 /** The 415 a HEIC photo gets on a server that does not set HEIC_DECODE=on. */

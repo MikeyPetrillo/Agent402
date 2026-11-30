@@ -342,5 +342,81 @@ function grid({ rows, columns, outW = columns * 512, outH = rows * 512, tileW = 
   ok(links.ms < 100, `the property-link refusal is quick (${Math.round(links.ms)} ms)`);
 }
 
+// 9. One call's photos share one bound on decode slot time: images-to-pdf
+// with many slow (but in-deadline) HEIC photos is refused 422 naming the
+// bound once its budget is spent, holding a slot no longer than the budget;
+// a call's next photo stands behind another caller's waiting job; a caller
+// whose connection closed leaves the line and its running decode ends (499).
+{
+  const { runAsCallerOf } = await import("../src/dispatch-caller.js");
+  const dir = mkdtempSync(join(tmpdir(), "heic-"));
+  const slow = join(dir, "slow-worker.js");
+  const real = new URL("../src/tools/image-heif-worker.js", import.meta.url).href;
+  writeFileSync(slow, `setTimeout(() => import(${JSON.stringify(real)}), 300);\n`);
+  __setHeicWorkerForTest(slow);
+  heif.__setHeicCallBudgetForTest(1000);
+  const pdfTool = (await import("../src/tools/pdf-kit.js")).PDF_TOOLS.find((t) => t.slug === "images-to-pdf");
+  const photo = dataUrl("image/heic", PHOTO);
+  let held = 0, last = performance.now();
+  const iv = setInterval(() => { const now = performance.now(); held += heicPoolState().running * (now - last); last = now; }, 5);
+  const before = heicPoolState().started;
+  await throwsWith(() => pdfTool.handler({ images: Array(20).fill(photo) }), 422, /may take 1s of decoding in all.*used it up at "images\[\d+\]"/, "images-to-pdf with 20 slow HEIC photos is refused once its call's decode budget is spent");
+  clearInterval(iv);
+  const ran = heicPoolState().started - before;
+  ok(ran < 6, `the call stopped decoding at its budget (${ran} of 20 decodes started)`);
+  ok(held < 1600, `the call held a decode slot for about its budget, not 20 decodes (${Math.round(held)} ms)`);
+  ok(heicPoolState().running === 0 && heicPoolState().waiting === 0, "nothing of the call is left in the pool");
+  // A single decode with a budget: its whole run ends at the budget.
+  const tight = heif.heicCallBudget();
+  tight.spend(tight.totalMs - 50);
+  await throwsWith(() => decodeHeic(PHOTO, { maxPixels: 40e6, callBudget: tight }), 422, /used it up/, "a decode is ended when its call's budget runs out mid-run");
+  heif.__setHeicCallBudgetForTest(null);
+  ok(heif.heicCallBudget().totalMs === heif.HEIC_CALL_BUDGET_MS, "the budget setter restores the default");
+
+  // Turns: two calls hold both slots; a third caller's photo waits, and it is
+  // the next decode to start, before either call's next photo (each of those
+  // is queued behind it). The worker logs the size of each file it starts on.
+  const order = join(dir, "order.log");
+  const logged = join(dir, "logged-worker.js");
+  writeFileSync(logged, `import { appendFileSync } from "node:fs"; import { workerData } from "node:worker_threads"; appendFileSync(${JSON.stringify(order)}, workerData.buffer.length + "\\n"); setTimeout(() => import(${JSON.stringify(real)}), 300);\n`);
+  writeFileSync(order, "");
+  __setHeicWorkerForTest(logged);
+  const asCaller = (ip, fn) => runAsCallerOf({ ip, headers: {} }, fn);
+  const a = asCaller("198.51.100.1", () => pdfTool.handler({ images: Array(3).fill(photo) }));
+  const c = asCaller("198.51.100.3", () => pdfTool.handler({ images: Array(3).fill(photo) }));
+  await new Promise((r) => setTimeout(r, 60));
+  const b = asCaller("198.51.100.2", () => decodeHeic(TEXT, { maxPixels: 40e6 }));
+  const [pa, pc, pb] = await Promise.all([a, c, b]);
+  const starts = readFileSync(order, "utf8").trim().split("\n").map(Number);
+  ok(starts.length === 7 && starts.indexOf(TEXT.length) === 2, `the waiting caller's photo is the next decode to start, ahead of both calls' next photos (start ${starts.indexOf(TEXT.length) + 1} of ${starts.length})`);
+  ok(pa.pages === 3 && pc.pages === 3 && pb.width === 720, "both calls still finish with every page, and the third caller's photo decodes");
+  __setHeicWorkerForTest(slow);
+
+  // A caller who left: its waiting job leaves the line, its running one ends.
+  const gone = new AbortController();
+  const hold1 = decodeHeic(PHOTO, { maxPixels: 40e6 });
+  const hold2 = decodeHeic(PHOTO, { maxPixels: 40e6 });
+  const queued = decodeHeic(PHOTO, { maxPixels: 40e6, signal: gone.signal }).catch((e) => e);
+  await new Promise((r) => setTimeout(r, 30));
+  ok(heicPoolState().waiting === 1, "the third decode waits for a slot");
+  gone.abort();
+  const qe = await queued;
+  ok(qe?.statusCode === 499 && heicPoolState().waiting === 0, `a waiting decode whose caller left is answered 499 and leaves the line (${qe?.statusCode})`);
+  await Promise.all([hold1, hold2]);
+  const left = new AbortController();
+  const runningOne = decodeHeic(PHOTO, { maxPixels: 40e6, signal: left.signal }).catch((e) => e);
+  await new Promise((r) => setTimeout(r, 30));
+  ok(heicPoolState().running === 1, "the decode holds its slot");
+  const t0 = performance.now();
+  left.abort();
+  const re = await runningOne;
+  ok(re?.statusCode === 499 && heicPoolState().running === 0 && performance.now() - t0 < 200, `a running decode whose caller left ends at once and frees its slot (${re?.statusCode}, ${Math.round(performance.now() - t0)} ms)`);
+  const pre = new AbortController(); pre.abort();
+  const startedPre = heicPoolState().started;
+  await throwsWith(() => decodeHeic(PHOTO, { maxPixels: 40e6, signal: pre.signal }), 499, null, "a caller already gone starts no decode");
+  ok(heicPoolState().started === startedPre, "no thread started for it");
+  __setHeicWorkerForTest(null);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -137,7 +137,12 @@ Loaded when a media, document or worker-pool tool file is read.
   encoder's rows and output, `heicDecodeMemoryBytes`) refused 413 past 960 MB and running decodes
   held together to the same 960 MB, the decoded plane encoded in place and the output transferred,
   not copied; at most two at once and the per-caller admission of the
-  other pools (8 waiting, 12 at the hard bound, 503 with Retry-After past it). It answers PNG
+  other pools (8 waiting, 12 at the hard bound, 503 with Retry-After past it). One call that
+  decodes several photos (images-to-pdf) passes one `heicCallBudget()` to each decode: together
+  they hold a slot `HEIC_CALL_BUDGET_MS` (30 s) at most, each decode's run cut to what is left and
+  to the run's ceiling (422 naming the bound; a ceiling cut is a 504), and each photo queues behind
+  jobs already waiting. A caller whose connection closed and whose call is no longer charged
+  (`currentCallerLeftSignal`) leaves the line and its running decode ends (499). It answers PNG
   (JPEG for images-to-pdf), which the tool reads under its own caps; `decodableImage`
   (`src/inline-image.js`) is the one call a tool makes. image-exif reads the EXIF item from the
   boxes (`heifExifBuffer`) and decodes nothing. The decoder is not ffmpeg (whose whitelist stays

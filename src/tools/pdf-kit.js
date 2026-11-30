@@ -10,6 +10,7 @@ import { bad, parsePages } from "./pdf-ops.js";
 import { runPdfOp } from "./pdf-offthread.js";
 import { readInlineImage, isDataUrl, inlineImageSchemaText, decodableImage } from "../inline-image.js";
 import { heicDecodeEnabled, withHeic } from "../heic-switch.js";
+import { heicCallBudget } from "./image-heif.js";
 import { MAX_SRC_PIXELS } from "./image-ops.js";
 
 export { parsePages };
@@ -23,7 +24,7 @@ const MAX_INPUTS = 20;
 // HEIC_DECODE=on (src/heic-switch.js); with it off a HEIC photo answers 415.
 const PDF_INLINE = { formats: withHeic(["png", "jpeg"]), maxBytes: 9_000_000, maxPixels: MAX_SRC_PIXELS };
 const HEIC_ON = heicDecodeEnabled();
-const pageImage = (buf, field) => decodableImage(buf, { formats: PDF_INLINE.formats, field, tool: "images-to-pdf", maxPixels: MAX_SRC_PIXELS, output: "jpeg" });
+const pageImage = (buf, field, callBudget) => decodableImage(buf, { formats: PDF_INLINE.formats, field, tool: "images-to-pdf", maxPixels: MAX_SRC_PIXELS, output: "jpeg", callBudget });
 
 function need(input, field) {
   const v = input[field];
@@ -150,8 +151,11 @@ export const PDF_TOOLS = [
         ...urls.map((u, idx) => (isDataUrl(u) ? { buf: inline(u, `urls[${idx}]`), label: `urls[${idx}]` } : { url: u, label: `urls[${idx}]` })),
         ...images.map((v, idx) => ({ buf: inline(v, `images[${idx}]`), label: `images[${idx}]` })),
       ];
+      // The call's HEIC photos share one bound on decode slot time
+      // (heicCallBudget), each decoded in turn behind other callers' jobs.
+      const callBudget = heicCallBudget();
       const buffers = [];
-      for (const p of plan) buffers.push(await pageImage(p.buf || await fetchBuf(p.url, p.label), p.label));
+      for (const p of plan) buffers.push(await pageImage(p.buf || await fetchBuf(p.url, p.label), p.label, callBudget));
       return imagesToPdf(buffers);
     },
   },

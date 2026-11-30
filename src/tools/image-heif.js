@@ -33,6 +33,8 @@ import { threadEnv } from "./child-env.js";
 import { createPoolAdmission, poolCaller } from "../pool-admission.js";
 import { notChargedHere } from "../not-charged.js";
 import { heicDecodeEnabled, HEIC_CONVERT_TEXT } from "../heic-switch.js";
+import { currentCallerLeftSignal } from "../dispatch-caller.js";
+import { capByCeiling, ceilingPassed, ceilingCutError } from "../run-ceiling.js";
 
 const HEIF_WORKER = fileURLToPath(new URL("./image-heif-worker.js", import.meta.url));
 const require = createRequire(import.meta.url);
@@ -65,6 +67,21 @@ export const HEIC_RUNNING_MEMORY_MAX_BYTES = 960 * 1024 * 1024;
 /** The memory one decode of `pixels` declared pixels is counted at. */
 export function heicDecodeMemoryBytes(pixels) {
   return Math.min(HEIC_MEMORY_MAX_BYTES, MEMORY_BASE_BYTES + MEMORY_PER_PIXEL * pixels) + OUTSIDE_PER_PIXEL * pixels;
+}
+// One call that decodes several photos (images-to-pdf takes 20) holds a slot
+// for each of them in turn: their decodes share this much slot time in all,
+// so one flat-priced call cannot keep a slot for minutes. Each decode's own
+// deadline is cut to what the call has left, and a decode that would start
+// with nothing left is refused (422) before it waits for a slot.
+export const HEIC_CALL_BUDGET_MS = 30_000;
+let callBudgetMs = HEIC_CALL_BUDGET_MS;
+/** Tests: a smaller per-call budget (null restores it). */
+export function __setHeicCallBudgetForTest(ms) { callBudgetMs = ms > 0 ? ms : HEIC_CALL_BUDGET_MS; }
+/** A per-call budget of slot time, passed to every decodeHeic of one call. */
+export function heicCallBudget() {
+  const totalMs = callBudgetMs;
+  let spentMs = 0;
+  return { totalMs, leftMs: () => totalMs - spentMs, spend(ms) { spentMs += Math.max(0, ms); } };
 }
 const QUEUE_MAX = 8;
 const QUEUE_HARD_MAX = 12;
@@ -392,13 +409,30 @@ const waiting = [];
 const admission = createPoolAdmission({ soft: QUEUE_MAX, hard: QUEUE_HARD_MAX, hardBytes: QUEUE_HARD_BYTES });
 const shed = (message) => Object.assign(new Error(message), { statusCode: 503, retryAfter: 5, shed: true });
 const fitsNow = (memory) => running < HEIC_WORKERS_MAX && runningBytes + memory <= HEIC_RUNNING_MEMORY_MAX_BYTES;
-function acquire(who, bytes, memory) {
+const leftError = (signal) => (signal?.reason instanceof Error && signal.reason.statusCode ? signal.reason : err("The connection closed before the HEIC photo was decoded; nothing more ran.", 499));
+function acquire(who, bytes, memory, signal = null) {
+  if (signal?.aborted) return Promise.reject(leftError(signal));
+  // A free slot is taken at once only when nobody waits: a call's next photo
+  // stands behind every job already waiting, which the pool's fairness orders.
   if (waiting.length === 0 && fitsNow(memory)) { running++; runningBytes += memory; admission.hold(who); return Promise.resolve(); }
   const admitted = admission.admit(waiting, who, bytes);
   if (admitted.refused) return Promise.reject(shed(admitted.refused === "own" ? `HEIC decoding is busy, with this caller's earlier images already waiting; send this one once one of them is answered.${notChargedHere()}` : `HEIC decoding is busy; retry in a few seconds.${notChargedHere()}`));
   for (const v of admitted.evicted) { admission.free(v.who); v.reject(shed(`HEIC decoding is busy; retry in a few seconds.${notChargedHere()}`)); }
   admission.hold(who);
-  return new Promise((resolve, reject) => waiting.push({ who, bytes, memory, resolve, reject }));
+  return new Promise((resolve, reject) => {
+    // A caller whose connection closed (and whose call is no longer charged)
+    // leaves the line: its place is freed and nothing of it is decoded.
+    const job = { who, bytes, memory, resolve: () => { signal?.removeEventListener("abort", onLeft); resolve(); }, reject: (e) => { signal?.removeEventListener("abort", onLeft); reject(e); } };
+    function onLeft() {
+      const at = waiting.indexOf(job);
+      if (at < 0) return;
+      waiting.splice(at, 1);
+      admission.free(who);
+      reject(leftError(signal));
+    }
+    signal?.addEventListener("abort", onLeft, { once: true });
+    waiting.push(job);
+  });
 }
 function release(who, memory) {
   admission.free(who);
@@ -432,7 +466,7 @@ export function __setHeicWorkerForTest(path) { workerPath = path || HEIF_WORKER;
  * holding its layout to the tool's caps. Resolves { buffer, contentType,
  * width, height }.
  */
-export async function decodeHeic(buf, { field = "image", tool = "this tool", maxPixels = Infinity, maxSide = Infinity, output = "png", timeoutMs = HEIC_JOB_TIMEOUT_MS, memoryCapBytes: capOverride = null } = {}) {
+export async function decodeHeic(buf, { field = "image", tool = "this tool", maxPixels = Infinity, maxSide = Infinity, output = "png", timeoutMs = HEIC_JOB_TIMEOUT_MS, memoryCapBytes: capOverride = null, callBudget = null, signal = currentCallerLeftSignal() } = {}) {
   if (!heicDecodeEnabled()) throw err(`"${field}" is HEIC; ${tool} does not read HEIC on this server. ${HEIC_CONVERT_TEXT}${notChargedHere()}`, 415, "unsupported-image-format");
   const layout = heifLayout(buf);
   const { width, height } = assertHeifDecodable(layout, { field, tool, maxPixels, maxSide });
@@ -441,15 +475,28 @@ export async function decodeHeic(buf, { field = "image", tool = "this tool", max
   // `memoryCapBytes` lowers the ceiling (tests); it never raises it.
   const memoryCapBytes = Math.min(HEIC_MEMORY_MAX_BYTES, MEMORY_BASE_BYTES + MEMORY_PER_PIXEL * width * height, capOverride > 0 ? capOverride : Infinity);
   const module = await decoderModule().catch(() => { throw err("HEIC decoder is unavailable right now; retry shortly", 503); });
+  const spentText = () => `HEIC photos in one ${tool} call may take ${Math.round(callBudget.totalMs / 1000)}s of decoding in all, and this call used it up at "${field}". Send fewer HEIC photos per call, or send them as JPEG or PNG.${notChargedHere()}`;
+  if (callBudget && callBudget.leftMs() <= 0) throw err(spentText(), 422, "image-too-slow");
+  if (ceilingPassed()) throw ceilingCutError();
   const who = poolCaller();
-  await acquire(who, buf.length, memory);
+  await acquire(who, buf.length, memory, signal);
+  const heldAt = performance.now();
   try {
-    return await runDecode({ module, buf, memoryCapBytes, maxPixels: Math.min(maxPixels, width * height), output: output === "jpeg" ? "jpeg" : "png", timeoutMs, tool });
-  } finally { release(who, memory); }
+    // The whole run (thread start and decode) ends by the call's budget and
+    // the run's ceiling, whichever is sooner.
+    const budgetLeft = callBudget ? callBudget.leftMs() : Infinity;
+    const runMs = capByCeiling(budgetLeft);
+    const cutText = runMs < budgetLeft ? null : callBudget ? spentText() : null;
+    return await runDecode({ module, buf, memoryCapBytes, maxPixels: Math.min(maxPixels, width * height), output: output === "jpeg" ? "jpeg" : "png", timeoutMs: Math.min(timeoutMs, runMs), runMs, cutText, signal, tool });
+  } finally {
+    callBudget?.spend(performance.now() - heldAt);
+    release(who, memory);
+  }
 }
 
-function runDecode({ module, buf, memoryCapBytes, maxPixels, output, timeoutMs, tool }) {
+function runDecode({ module, buf, memoryCapBytes, maxPixels, output, timeoutMs, runMs = Infinity, cutText = null, signal = null, tool }) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(leftError(signal)); return; }
     const worker = new Worker(workerPath, {
       env: threadEnv([]),
       workerData: { module, buffer: buf, memoryCapBytes, maxPixels, output },
@@ -459,13 +506,20 @@ function runDecode({ module, buf, memoryCapBytes, maxPixels, output, timeoutMs, 
     started++;
     worker.once("exit", () => { live--; });
     let done = false;
+    const onLeft = () => finish(reject, leftError(signal));
+    // The run's whole time (the call's budget, the run's ceiling): a ceiling
+    // cut is a 504, a spent budget a 422 that names it.
+    const whole = Number.isFinite(runMs) ? setTimeout(() => finish(reject, cutText ? err(cutText, 422, "image-too-slow") : ceilingCutError()), Math.max(1, runMs)) : null;
     const finish = (fn, v) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      if (whole) clearTimeout(whole);
+      signal?.removeEventListener("abort", onLeft);
       worker.terminate();
       fn(v);
     };
+    signal?.addEventListener("abort", onLeft, { once: true });
     let timer = setTimeout(() => finish(reject, err(`HEIC decoder did not start within ${LOAD_TIMEOUT_MS / 1000}s; retry shortly`, 503)), LOAD_TIMEOUT_MS);
     worker.on("message", (msg) => {
       if (msg.started) {
