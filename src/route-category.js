@@ -37,7 +37,7 @@
 // (routeTextOf), so "/v1/people/search" reads "v1 people search".
 // src/capability-gaps.js reads listing names the same way (gapNamedBy).
 //
-// A bracketed aside ((), [] or {}) is cut OUT of its segment and read as a
+// A bracketed aside is cut OUT of its segment and read as a
 // segment of its own, and the text around it is rejoined: "Find a person's
 // (current) address" reads "find a persons address | current", and "DNS
 // lookup (email security)" reads "dns lookup | email security". The segment
@@ -54,10 +54,43 @@
 // verified) address" is one segment whose aside is cut out as above, and the
 // aside's own contents are then cut at their breaks into segments of their
 // own ("current | verified"). An unclosed bracket holds no break: its aside
-// ends at the next break, as before. Linear in the text.
-export const SEGMENT_BREAK = /[,;|]+|[.!?]+(?=\s|$)/;
-const OPEN_BRACKET = "([{";
-const CLOSE_BRACKET = ")]}";
+// ends at the next break, as before. Linear in the text: a run of sentence
+// ends is matched only from its first character, so a long run with no space
+// after it costs its length once, not its square.
+//
+// A bracket is any Unicode opening or closing punctuation (\p{Ps}, \p{Pe}:
+// () [] {}, fullwidth （） ［］, 【】, 「」 and the rest), angle brackets < >
+// and curly quotes “ ” ‘ ’. Any opener closes with any closer. A straight
+// quote is not one: the apostrophe is dropped before the text is read.
+export const SEGMENT_BREAK = /[,;|]+|(?<![.!?])[.!?]+(?=\s|$)/;
+const OPEN_RE = /[\p{Ps}<\u201c\u2018]/u;
+const CLOSE_RE = /[\p{Pe}>\u201d\u2019]/u;
+const isOpen = (ch) => OPEN_RE.test(ch);
+const isClose = (ch) => CLOSE_RE.test(ch);
+/** Indexes (UTF-16) of the brackets that pair up, by a stack pass: only a
+ *  closed pair holds a break; an unclosed opener and a stray closer do not. */
+function pairedBrackets(text) {
+  const opens = new Set();
+  const closes = new Set();
+  const stack = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (isOpen(ch)) stack.push(i);
+    else if (isClose(ch) && stack.length) { opens.add(stack.pop()); closes.add(i); }
+  }
+  return { opens, closes };
+}
+/** Start indexes of the matches of global `re` in `text` at bracket depth 0. */
+function* topLevelMatches(text, re) {
+  const { opens, closes } = pairedBrackets(text);
+  let depth = 0;
+  let at = 0;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    if (m[0] === "") { re.lastIndex++; continue; }
+    for (; at < m.index; at++) { if (opens.has(at)) depth++; else if (closes.has(at)) depth--; }
+    if (depth === 0) yield m;
+  }
+}
 /** A segment's readings: the outer text with every aside cut, the text with
  *  every aside in line (when there is one), then each aside. */
 function bracketReadings(seg, wordsOf) {
@@ -75,10 +108,10 @@ function bracketReadings(seg, wordsOf) {
     aside = "";
   };
   for (const ch of seg) {
-    if (OPEN_BRACKET.includes(ch)) {
+    if (isOpen(ch)) {
       if (depth === 0) { outer += " "; inline += " "; } else aside += " ";
       depth++;
-    } else if (CLOSE_BRACKET.includes(ch)) {
+    } else if (isClose(ch)) {
       if (depth === 0) { outer += " "; inline += " "; continue; }
       depth--;
       if (depth === 0) closeAside(); else aside += " ";
@@ -92,25 +125,9 @@ function bracketReadings(seg, wordsOf) {
 /** ` seg | seg ` from `s`, each segment read by `wordsOf` (trimmed words). */
 export function segmentWords(s, wordsOf) {
   const text = String(s);
-  // Which brackets close: a stack pass (any kind closes any kind). Only a
-  // closed pair holds a break; an unclosed opener and a stray closer do not.
-  const closes = new Set();
-  const opens = new Set();
-  const stack = [];
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (OPEN_BRACKET.includes(ch)) stack.push(i);
-    else if (CLOSE_BRACKET.includes(ch) && stack.length) { opens.add(stack.pop()); closes.add(i); }
-  }
   const segs = [];
-  const brk = new RegExp(SEGMENT_BREAK.source, "g");
-  let depth = 0;
-  let at = 0; // next index whose bracket is not yet counted
   let from = 0; // start of the open segment
-  for (let m = brk.exec(text); m; m = brk.exec(text)) {
-    if (m[0] === "") { brk.lastIndex++; continue; }
-    for (; at < m.index; at++) { if (opens.has(at)) depth++; else if (closes.has(at)) depth--; }
-    if (depth > 0) continue;
+  for (const m of topLevelMatches(text, new RegExp(SEGMENT_BREAK.source, "g"))) {
     segs.push(text.slice(from, m.index));
     from = m.index + m[0].length;
   }
@@ -217,10 +234,12 @@ function namedPersonalData(field) {
 
 // The first sentence of a description: the product, not every task it
 // mentions ("use before people enrichment", "not for tenant screening").
+// A sentence end inside a closed bracket does not end it ("Find a person's
+// (current. verified) address" is one sentence).
 const LEAD_MAX = 300;
 function leadOf(description) {
   const d = String(description || "").slice(0, NORM_MAX);
-  const m = d.match(/[.!?](?:\s|$)/);
+  const m = topLevelMatches(d, /[.!?](?=\s|$)/g).next().value;
   return (m ? d.slice(0, m.index) : d).slice(0, LEAD_MAX);
 }
 

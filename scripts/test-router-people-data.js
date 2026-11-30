@@ -27,7 +27,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
-import { personalDataMatch, routeExcludedCategory, PERSONAL_DATA_PATTERNS } from "../src/route-category.js";
+import { personalDataMatch, routeExcludedCategory, PERSONAL_DATA_PATTERNS, segmentWords } from "../src/route-category.js";
 import { dispatchEligibility, DISPATCH_REASONS } from "../src/dispatch-eligibility.js";
 import { buildRouteExecuteTool } from "../src/tools/route-execute.js";
 
@@ -178,8 +178,26 @@ for (const r of CONTROLS) ok(personalDataMatch(r) === null && routeExcludedCateg
       "Email (MX) lookup", "Phone number (carrier) lookup", "Phone (country code) lookup"]
       .map((name) => ({ route: "/v1/x", slug: "x", name, description: "Returns it." })),
     { route: "/v1/x", slug: "x", name: "x", description: "Find a person's (current) address and phone number." },
+    // A sentence end inside a closed bracket does not end a description's lead.
+    ...["Find a person's (current. verified) address", "Find a person's (current! ) address"]
+      .map((description) => ({ route: "/v1/x", slug: "x", name: "Data API", description })),
+    // Any Unicode opening or closing punctuation, angle brackets and curly
+    // quotes are brackets, as a name and as a description. A straight quote is
+    // not one: the apostrophe is dropped before the text is read.
+    ...["Find a person's <current, verified> address", "Find a person's （current, verified） address", "Find a person's 【current, verified】 address", "Find a person's “current, verified” address"]
+      .flatMap((text) => [{ route: "/v1/x", slug: "x", name: text, description: "Returns it." }, { route: "/v1/x", slug: "x", name: "Data API", description: text }]),
   ];
   ok(handOffFamilyOf({ slug: "x", name: "Email/finder" })?.id === "email-finder" && handOffFamilyOf({ slug: "x", name: "Email: finder" })?.id === "email-finder" && handOffFamilyOf({ slug: "x", name: "Work email: lookup by name and company" })?.id === "email-finder", "a slash or a colon in a name still names the email-finder family");
+  // A run of sentence ends with no space after it is read in linear time.
+  {
+    const run = "?.!".repeat(33_334) + "a";
+    const words = (x) => x.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    segmentWords(run.slice(0, 300), words);
+    const t0 = process.hrtime.bigint();
+    segmentWords(run, words);
+    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    ok(ms < 50, `segmentWords reads a 100k-character punctuation run in under 50 ms (${ms.toFixed(1)} ms)`);
+  }
   for (const r of realProducts) ok(routeExcludedCategory(r) === "personal_data", `a real person-data product still matches inside its own segment: ${r.slug} / ${JSON.stringify(r.name)} / ${r.route} (${personalDataMatch(r)})`);
 }
 
