@@ -327,8 +327,10 @@ export function personalDataMatch(row) {
     if (named) return named;
   }
   const raw = typeof row === "string" ? row : routeTextOf(row);
-  // The flat reading's text is a prefix-wise part of raw's (its lead never
-  // runs longer), so the raw gate on raw answers for both.
+  // The flat reading holds the same field words as raw, joined by a space
+  // instead of " | ", so near the length cap it can run a few characters
+  // further than raw; the raw gate on raw still decides for both (main read
+  // the same capped text, so this misses nothing main refused).
   if (!rawGate(raw)) return null;
   const flatRaw = typeof row === "string" ? row : routeTextOf(row, firstSentenceOf, " ");
   for (const t of [normalize(raw), normalizeFlat(flatRaw)]) {
