@@ -2690,7 +2690,7 @@ export function revenuePage(baseUrl, snap) {
     <p style="font-size:var(--fs-sm);line-height:1.55;color:var(--muted);margin:0 0 10px;"><a href="/transparency#revenue-figures">How each figure is derived</a>, published so these rails can be checked against the chain.</p>
     <p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 28px;">${ledgerAsOf ? `payments read from the chains as of ${esc(ledgerAsOf)}, refreshed ${revenueLedgerCadence()}&nbsp;· rail status as of ${esc(snap.asOf)}, refreshed ${revenueSnapshotCadence()}` : `rails read as of ${esc(snap.asOf)}, refreshed ${revenueSnapshotCadence()}`}&nbsp;· <a href="/api/revenue">/api/revenue</a>&nbsp;· <a href="/api/revenue/mpp">/api/revenue/mpp</a>&nbsp;· <a href="/api/revenue/daily">/api/revenue/daily</a></p>
     </section>
-    <section>
+    <section data-rv-live="sources">
     ${sourcesSection(snap.bySource)}
     </section>
     <section>

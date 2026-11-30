@@ -18,6 +18,7 @@ import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { revenuePageRange } from "../src/revenue-range.js";
 import { revenuePage } from "../src/revenue-live.js";
+import { buildSourceBreakdown } from "../src/revenue-sources.js";
 
 let pass = 0, fail = 0;
 const check = async (name, fn) => {
@@ -35,6 +36,7 @@ const pageAt = (now, query, extCount) => revenuePage("https://example.test", {
   mpp: {},
   standing: {},
   range: revenuePageRange(query, { firstDay: FIRST, now }),
+  bySource: { allTime: buildSourceBreakdown([{ rail: "usdc", network: "base", wire: "x402", n: extCount, nano: extCount * 1e7 }, { rail: "aws", network: "aws:base", wire: "aws", n: 1, nano: 3e6 }]), recent: { days: 30, ...buildSourceBreakdown([]) } },
 });
 const CHART_JS = readFileSync(new URL("../assets/js/revenue-chart.js", import.meta.url), "utf8");
 const inline = (html) => html.replace('<script src="/js/revenue-chart.js"></script>', `<script>${CHART_JS}</script>`);
@@ -80,7 +82,7 @@ async function boot(query = { range: "7d" }) {
   });
   await check("the server-rendered figures are marked for refresh", () => {
     const names = [...w.document.querySelectorAll("[data-rv-live]")].map((e) => e.getAttribute("data-rv-live"));
-    assert.deepEqual(names, ["head", "rails", "mpp", "decide"]);
+    assert.deepEqual(names, ["head", "sources", "rails", "mpp", "decide"]);
     assert.equal(w.document.querySelector("[data-rv-live] #rvz"), null, "the chart and its range control are never swapped");
   });
   await check("the big live figure is external payments; throughput is the line under it", () => {
@@ -103,6 +105,23 @@ async function boot(query = { range: "7d" }) {
     const series = env.fetched.slice(1);
     assert.equal(series.length, 3, `the fifth minute reads the three series (${env.fetched.join(", ")})`);
     for (const u of series) assert.ok(u.endsWith("?from=2026-10-04&to=2026-10-10"), u);
+  });
+  await check("the by-source section refreshes too, and an opened split stays open", async () => {
+    const sel = '[data-rv-live="sources"]';
+    const split = () => w.document.querySelector(`${sel} details.rv-src-split`);
+    assert.ok(split(), "the section is on the page with its collapsed split");
+    split().open = true;
+    const before = text(sel);
+    env.page = pageAt(NOW + 120_000, { range: "7d" }, 15);
+    await tick();
+    assert.notEqual(text(sel), before, "the figures are new");
+    assert.match(text(sel), /from 16 sales, all-time/);
+    assert.equal(split().open, true, "the split the reader opened is still open");
+    split().open = false;
+    env.page = pageAt(NOW + 180_000, { range: "7d" }, 20);
+    await tick();
+    assert.match(text(sel), /from 21 sales, all-time/);
+    assert.equal(split().open, false, "a closed split stays closed");
   });
   await check("the page read asks for a fresh copy", async () => {
     let init = null;
