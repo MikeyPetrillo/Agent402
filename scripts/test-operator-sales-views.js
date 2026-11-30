@@ -57,6 +57,11 @@ let bad = 0;
 for (const d of [0, 366, 1.5, "x"]) { try { operatorSalesWindow({ days: d }); } catch (e) { if (e.statusCode === 400) bad++; } }
 ok(bad === 4, "days is 1 to 365 or all");
 
+// One payer: the page read seeks the payer index, never the whole window.
+{
+  const plan = ledger.operatorPayerRowsPlan();
+  ok(plan.some((d) => /USING INDEX idx_sales_payer \(payer=\? AND ts>\?\)/.test(d)) && !plan.some((d) => /idx_sales_ext_ts/.test(d)), `the one-payer page seeks idx_sales_payer (${plan.join(" | ")})`);
+}
 // One payer.
 const mixed = await operatorSalesByWalletAsync({ payer: EVM.toUpperCase().replace("0X", "0x"), days: 30 });
 ok(mixed.sales === 3 && mixed.revenueUsd === 0.03, `an EVM payer matches in any case: two sales and the referral sale (${mixed.sales}, $${mixed.revenueUsd})`);

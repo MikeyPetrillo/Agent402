@@ -3008,10 +3008,13 @@ const qOpPayerSlugPage = db.prepare(`
   SELECT payer, slug, COUNT(*) AS n, SUM(CAST(ROUND(${SALE_AMOUNT_SQL} * ${NANO_PER_USD}) AS INTEGER)) AS nano
   ${WINDOW_PAGE} AND internal = 0 AND rail IN ${COUNTED_RAILS_SQL} AND payer IS NOT NULL GROUP BY payer, slug`);
 const OP_PAYER_PAGE = 2000;
+// INDEXED BY pins the payer seek: with no ANALYZE statistics SQLite would
+// walk idx_sales_ext_ts over the whole window and sort it, once per page.
 const qOpPayerRows = db.prepare(`
   SELECT id, ts, slug, rail, network, CAST(ROUND(${SALE_AMOUNT_SQL} * ${NANO_PER_USD}) AS INTEGER) AS nano
-  FROM sales WHERE payer IN (?, ?) AND ts >= ? AND id > ? AND internal = 0 AND rail IN ${COUNTED_RAILS_SQL} AND ${ONCE_SQL}
+  FROM sales INDEXED BY idx_sales_payer WHERE payer IN (?, ?) AND ts >= ? AND id > ? AND internal = 0 AND rail IN ${COUNTED_RAILS_SQL} AND ${ONCE_SQL}
   ORDER BY id LIMIT ${OP_PAYER_PAGE}`);
+export function operatorPayerRowsPlan() { return db.prepare(`EXPLAIN QUERY PLAN ${qOpPayerRows.source}`).all("a", "b", 0, 0).map((r) => r.detail); }
 /** The window an operator sales view names: `days` 1..365 (default 30) or "all". Throws a 400. */
 export function operatorSalesWindow({ days = 30, now = Date.now() } = {}) {
   const raw = days === undefined || days === null || days === "" ? 30 : days;
