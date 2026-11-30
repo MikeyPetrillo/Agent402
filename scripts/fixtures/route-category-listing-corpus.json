@@ -1130,7 +1130,7 @@
 "handOff": null,
 "review": {
 "class": "fixed-false-refusal",
-"note": "whether a business number takes calls"
+"note": "whether a business number takes calls; owner 2026-12-01: tag alone does not refuse"
 }
 },
 {
@@ -3008,7 +3008,7 @@
 "handOff": null,
 "review": {
 "class": "fixed-false-refusal",
-"note": "a restaurant booking link; refused on a tag"
+"note": "a restaurant booking link; refused on a tag; owner 2026-12-01: tag alone does not refuse"
 }
 },
 {
@@ -4078,7 +4078,7 @@
 "handOff": null,
 "review": {
 "class": "fixed-false-refusal",
-"note": "a syntactic phone parser; refused on a keyword tag"
+"note": "a syntactic phone parser; refused on a keyword tag; owner 2026-12-01: tag alone does not refuse"
 }
 },
 {
@@ -6155,11 +6155,11 @@
 ],
 "description": "Validate in real time whether an international E.164 phone number is registered on x, detect x Business x, resolve its x x (`<x>@x`), and return x country/region and x plan metadata. Also mounted at aliases `POST /x/x/validate`, `GET ",
 "main": "personal_data",
-"current": null,
+"current": "personal_data",
 "handOff": null,
 "review": {
-"class": "fixed-false-refusal",
-"note": "a phone-number registration check; refused before on a contact-enrichment tag alone (borderline)"
+"class": "reverse-lookup",
+"note": "a reverse phone lookup: resolves a phone number to its messaging account; refused"
 }
 },
 {
