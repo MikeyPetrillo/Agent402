@@ -88,7 +88,11 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   is released and the run's `signal` is aborted: each board stops at its scan's next yield point
   (a Solana payTo, an MPP feed page or RPC range, a Base log range or funding read), saves its cursors,
   keeps its published board and answers `{ aborted: true }`, which is not a finish; a run asked for
-  while a cut one winds down waits for it, then rebuilds (`scripts/test-board-run-abort.js`). `boardRefresh` on `/api/gateway-status` reads
+  while a cut one winds down waits for it, then rebuilds (`scripts/test-board-run-abort.js`). The Solana board
+  folds a payTo's new payments `FRESH_FOLD_TX` (100) at a time, oldest first, its cursor moving with each
+  fold, and reads the signal before every transaction read, so a backlog longer than one run is taken over
+  several runs; its saves are serialized across turns, a payTo copied in one turn and then an hour per piece
+  (`scripts/test-solana-board-bound.js`). `boardRefresh` on `/api/gateway-status` reads
   `held` after a give-up and `stalled` after three in a row or a run past its bound with none
   finished since (that run's own late finish counts: it clears the word without taking the gate back); the heartbeat and the status Worker page on `stalled` under the `containedTurns`
   issue, which clears only when both words read ok. A boot rebuilds a board only when
