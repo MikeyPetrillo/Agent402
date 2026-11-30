@@ -235,6 +235,12 @@ globalThis.fetch = realFetch;
   const stepOf = (model) => meteredMessagesQuoteUsd({ model, max_tokens: 2000, messages: msg("hi") }).usd - meteredMessagesQuoteUsd({ model, max_tokens: 1000, messages: msg("hi") }).usd;
   const top = "anthropic/claude-fable-5.1", ref = "anthropic/claude-opus-5", rowRatio = costFor(top).completion / costFor(ref).completion;
   ok(rowRatio > 1.1 && Math.abs(stepOf(top) / stepOf(ref) / rowRatio - 1) < 0.01, "metered quote prices an expensive model at its own row, not min'd with the tier-wide max_price");
+  // No admitted row sits above the metered max_price, so the min is read on a
+  // copy of the tier whose max_price is zero: the metered worst case is the same.
+  const { worstCaseUpstreamCost } = await import("../src/tools/llm-gateway-kit.js");
+  const probeBody = { model: top, max_tokens: 1000, messages: msg("hi") }, MT = TIERS["v1-chat-metered"];
+  const own = worstCaseUpstreamCost(probeBody, MT).totalUsd, zeroCap = worstCaseUpstreamCost(probeBody, { ...MT, maxPrice: { prompt: 0, completion: 0 } }).totalUsd;
+  ok(own > 0 && zeroCap === own, "the metered worst case is never min'd with the tier's max_price");
 }
 
 // ---- effort / speed / forced tool_choice on the Messages wire (2026-09-18 audit) ----
