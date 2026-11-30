@@ -373,12 +373,18 @@ const OTHER_LISTED = "0x" + "77".repeat(20);
     const again = await rows();
     ok(again.length === flood.length && again.filter((x) => x.attempts === 2).length === 30 && again.reduce((t, x) => t + x.attempts, 0) === flood.length + 30, `the same 30 again add one attempt each (${again.reduce((t, x) => t + x.attempts, 0)} attempts in ${again.length} rows)`);
     ok(EV.sanctionsReportStatus() === "due" && (await EV.sanctionsEventsOperatorView()).writeLimits?.repeats === 30, "the word reads due and the operator view counts the repeats");
-    const before2 = (await aggs()).reduce((t, x) => t + x.count, 0);
+    // An aggregate row covers one clock hour (the middleware reads the wall
+    // clock), so the 200 are read as per-row growth: one row takes all 200,
+    // whether it is the hour's earlier /ref row or, past the hour, a new one.
+    // Started clear of the boundary, so a run near it does not split them.
+    const toHour = EV.SANCTIONS_AGGREGATE_MS - (Date.now() % EV.SANCTIONS_AGGREGATE_MS);
+    if (toHour < 10_000) await sleep(toHour + 50);
+    const refBefore = new Map((await aggs()).filter((x) => x.routeClass === "ref").map((x) => [x.id, x.count]));
     await Promise.all(Array.from({ length: 200 }, async () => run(strict, await signed3009(flood[0], { primaryType: "ReceiveWithAuthorization" }))));
     await settle();
-    const ag2 = (await aggs()).filter((x) => x.routeClass === "ref");
-    ok(ag2.length === 1 && ag2[0].count - before2 === 200, `200 refusals before verification: counted in one aggregate row (${ag2.length} rows, count ${ag2[0]?.count})`);
-    ok(readFileSync(process.env.SANCTIONS_EVENTS_FILE, "utf8").includes(`"count":${ag2[0].count}`), "the aggregate count is in the stored file");
+    const grew = (await aggs()).filter((x) => x.routeClass === "ref").map((x) => ({ row: x, by: x.count - (refBefore.get(x.id) || 0) })).filter((x) => x.by);
+    ok(grew.length === 1 && grew[0].by === 200, `200 refusals before verification: counted in one aggregate row (${grew.length} rows grew, by ${grew.map((x) => x.by).join("+")})`);
+    ok(readFileSync(process.env.SANCTIONS_EVENTS_FILE, "utf8").includes(`"count":${grew[0]?.row.count}`), "the aggregate count is in the stored file");
 
     // (f) A contract wallet's signature (EIP-1271 / EIP-6492): before verification never a row;
     //     verified on the request, its payer is recorded.
