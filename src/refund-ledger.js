@@ -1161,22 +1161,26 @@ registerSqliteStore("refund-ledger.fileDb", () => fileDb, { note: "refund ledger
 
 /**
  * Retention (src/ledger-retention.js): resolved debts (paid or void) created
- * before `cutoffMs`. An owed, sending or blocked row is never removed (a
+ * before `cutoffMs`, and rows remitted as unclaimed property whose remit
+ * (resolvedAt) is before `remittedBefore` (five years after the report; none
+ * when it is not given). An owed, sending or blocked row is never removed (a
  * blocked row is held property, kept as long as it is blocked). Counts only
  * unless `apply` is true. Resolves { due, removed }.
  */
-export async function pruneResolvedRefundsBefore(cutoffMs, { apply = false } = {}) {
+export async function pruneResolvedRefundsBefore(cutoffMs, { apply = false, remittedBefore = 0 } = {}) {
   const cut = Math.floor(Number(cutoffMs));
   if (!Number.isFinite(cut) || cut <= 0) throw new Error("a cutoff time is required");
+  const rcut = Math.max(0, Math.floor(Number(remittedBefore) || 0));
   if (USE_PG) {
-    const where = `created_at < $1 AND status IN ('paid', 'void')`;
-    const due = Number((await stateQuery(`SELECT count(*)::bigint AS n FROM ${T("refunds")} WHERE ${where}`, [cut])).rows[0].n);
+    const where = `((created_at < $1 AND status IN ('paid', 'void')) OR (status = 'remitted' AND resolved_at IS NOT NULL AND resolved_at < $2))`;
+    const due = Number((await stateQuery(`SELECT count(*)::bigint AS n FROM ${T("refunds")} WHERE ${where}`, [cut, rcut])).rows[0].n);
     if (!apply || !due) return { due, removed: 0 };
-    const r = await stateQuery(`DELETE FROM ${T("refunds")} WHERE ${where}`, [cut]);
-    for (const h of [db, fileDb]) if (h) { try { h.prepare("DELETE FROM refunds WHERE createdAt < ? AND status IN ('paid', 'void')").run(cut); } catch { /* the table is the record */ } }
+    const r = await stateQuery(`DELETE FROM ${T("refunds")} WHERE ${where}`, [cut, rcut]);
+    for (const h of [db, fileDb]) if (h) { try { h.prepare(`DELETE FROM refunds WHERE ${LOCAL_PRUNE}`).run(cut, rcut); } catch { /* the table is the record */ } }
     return { due, removed: r.rowCount };
   }
-  const due = Number(db.prepare("SELECT count(*) AS n FROM refunds WHERE createdAt < ? AND status IN ('paid', 'void')").get(cut).n);
+  const due = Number(db.prepare(`SELECT count(*) AS n FROM refunds WHERE ${LOCAL_PRUNE}`).get(cut, rcut).n);
   if (!apply || !due) return { due, removed: 0 };
-  return { due, removed: db.prepare("DELETE FROM refunds WHERE createdAt < ? AND status IN ('paid', 'void')").run(cut).changes };
+  return { due, removed: db.prepare(`DELETE FROM refunds WHERE ${LOCAL_PRUNE}`).run(cut, rcut).changes };
 }
+const LOCAL_PRUNE = "(createdAt < ? AND status IN ('paid', 'void')) OR (status = 'remitted' AND resolvedAt IS NOT NULL AND resolvedAt < ?)";

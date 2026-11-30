@@ -1,8 +1,9 @@
 // Money records kept for their retention period, then removed.
 //
 //   - sales ledger: 7 years (LEDGER_RETENTION_SALES_YEARS, never under 7)
-//   - refund ledger, resolved rows (paid or void): 7 years; an owed, sending
-//     or blocked row is never removed
+//   - refund ledger, resolved rows (paid or void): 7 years; a row remitted to
+//     North Carolina as unclaimed property: 5 years after its remit (report)
+//     date (G.S. 116B-73(a)); an owed, sending or blocked row is never removed
 //   - sanctions events: 10 years (src/sanctions-events.js; never under 10,
 //     and an event still waiting for its report is never removed)
 //   - payment refusal records: 90 days (src/payment-refusals.js). Not a money
@@ -19,6 +20,8 @@ import { contained } from "./contained-turn.js";
 
 export const SALES_RETENTION_MIN_YEARS = 7;
 export const REFUNDS_RETENTION_MIN_YEARS = 7;
+/** Years a remitted refund row is kept after its remit (report) date. */
+export const REMITTED_RETENTION_YEARS = 5;
 const DAY_MS = 86_400_000;
 
 const yearsOf = (v, min) => { const n = Number(v); return Number.isFinite(n) && n >= min ? Math.floor(n) : min; };
@@ -60,7 +63,7 @@ export async function runLedgerRetention({ now = Date.now(), env = process.env, 
   };
   if (!s.off) {
     await part("sales", () => d.sales(yearsBefore(now, s.salesYears), { apply: s.apply }));
-    await part("refunds", () => d.refunds(yearsBefore(now, s.refundYears), { apply: s.apply }));
+    await part("refunds", () => d.refunds(yearsBefore(now, s.refundYears), { apply: s.apply, remittedBefore: yearsBefore(now, REMITTED_RETENTION_YEARS) }));
     await part("sanctions", () => d.sanctions({ apply: s.apply, now }));
   }
   if (typeof d.refusals === "function") await part("refusals", () => d.refusals({ apply: true, now }));

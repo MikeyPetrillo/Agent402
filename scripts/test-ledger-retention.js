@@ -37,10 +37,15 @@ sales.recordSale({ slug: "hash", priceUsd: 0.001, rail: "usdc", network: "eip155
 refunds.recordRefundOwed({ slug: "hash", network: "eip155:8453", payer: "0x00000000000000000000000000000000000000a1", priceUsd: 0.001, tx: "0x" + "b1".repeat(32), httpStatus: 502 });
 refunds.recordRefundOwed({ slug: "hash", network: "eip155:8453", payer: "0x00000000000000000000000000000000000000a2", priceUsd: 0.002, tx: "0x" + "b2".repeat(32), httpStatus: 502 });
 refunds.recordRefundOwed({ slug: "hash", network: "eip155:8453", payer: "0x00000000000000000000000000000000000000a3", priceUsd: 0.003, tx: "0x" + "b3".repeat(32), httpStatus: 502 });
+refunds.recordRefundOwed({ slug: "hash", network: "eip155:8453", payer: "0x00000000000000000000000000000000000000a5", priceUsd: 0.005, tx: "0x" + "b5".repeat(32), httpStatus: 502 });
 const rows = refunds.listRefunds({ status: "owed", limit: 10 });
 const byPayer = (p) => rows.find((r) => r.payer.endsWith(p));
 refunds.markRefundPaid(byPayer("a1").id, "0x" + "c1".repeat(32));
 refunds.markRefundBlocked(byPayer("a3").id, "payee listed");
+// Remitted as unclaimed property three years and a day after it was booked:
+// kept five years after that remit (report) date.
+const REMIT_AT = NOW + (3 * 366 + 1) * 86_400_000;
+const remitOk = refunds.markRefundRemitted(byPayer("a5").id, "NC-2030-1", "reported", REMIT_AT);
 await sanc.recordSanctionsEvent({ kind: "screen-hit", address: "0x00000000000000000000000000000000000000a4" }, { now: NOW });
 
 const later = NOW + 8 * 365 * 86_400_000; // eight years on: every row above is past seven
@@ -55,9 +60,22 @@ const later = NOW + 8 * 365 * 86_400_000; // eight years on: every row above is 
   const applied = await R.runLedgerRetention({ now: later, env: { LEDGER_RETENTION: "apply" }, log: () => {} });
   ok(applied.parts.sales.removed === 1 && applied.parts.refunds.removed === 1, `applied: the sale and the paid refund are removed (${JSON.stringify(applied.parts)})`);
   const left = refunds.listRefunds({ status: "all", limit: 10 }).map((r) => r.status).sort().join(",");
-  ok(left === "blocked,owed", `an owed and a blocked refund are never removed (${left})`);
+  ok(left === "blocked,owed,remitted", `an owed and a blocked refund are never removed, and a remitted one is kept inside five years of its remit (${left})`);
   const again = await R.runLedgerRetention({ now: later, env: { LEDGER_RETENTION: "apply" }, log: () => {} });
   ok(again.parts.sales.due === 0 && again.parts.refunds.due === 0, "a second pass finds nothing more");
+}
+// ---- a remitted row: five years after its remit (report) date ---------------
+{
+  ok(remitOk === true, "setup: a row remitted as unclaimed property");
+  const justInside = REMIT_AT + 5 * 365 * 86_400_000; // 5 x 365 days falls short of five calendar years (a leap day lies between)
+  const kept = await R.runLedgerRetention({ now: justInside, env: { LEDGER_RETENTION: "apply" }, log: () => {} });
+  ok(kept.parts.refunds.due === 0 && refunds.listRefunds({ status: "remitted" }).length === 1, `a remitted row is kept until five years after its remit (${JSON.stringify(kept.parts.refunds)})`);
+  const past = REMIT_AT + (5 * 366 + 1) * 86_400_000;
+  const dry = await R.runLedgerRetention({ now: past, env: {}, log: () => {} });
+  ok(dry.parts.refunds.due === 1 && dry.parts.refunds.removed === 0 && refunds.listRefunds({ status: "remitted" }).length === 1, "five years after its remit it is due, and a dry run removes nothing");
+  const gone = await R.runLedgerRetention({ now: past, env: { LEDGER_RETENTION: "apply" }, log: () => {} });
+  ok(gone.parts.refunds.removed === 1 && refunds.listRefunds({ status: "remitted" }).length === 0, "the retention job removes it once applied");
+  ok(refunds.listRefunds({ status: "all", limit: 10 }).map((r) => r.status).sort().join(",") === "blocked,owed", "the owed and blocked rows are still kept");
 }
 // ---- a part that fails does not stop the others ----------------------------
 {

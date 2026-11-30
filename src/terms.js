@@ -166,7 +166,7 @@ sessions and the skill packs built on them. When you use them:</p>
 <section>
 <div class="tm-eyebrow">$ GET /terms</div>
 <h1 class="tm-h1">Terms of Service</h1>
-<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-11-30.</p>
+<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-12-01.</p>
 <!--lg-top-->
 </section>
 
@@ -314,7 +314,7 @@ On <code>/api/decide/execute</code> you pay only for what a run spent: on an x40
 <p><b>Refunds on-chain.</b> ${clause("ordinary-failure")} ${clause("charged-but-failed")}
 ${clause("repayment-process")} ${clause("repayment-proof")}
 ${clause("connection-closed-review")} ${clause("unidentified-payer")}
-${clause("sanctions-before-repayment")} ${clause("compliance-refusal-final")} ${clause("rights-by-law")}${cashcatAcceptOn() ? ` ${esc(CASHCAT_REFUND_TERMS)}` : ""}
+${clause("sanctions-before-repayment")} ${clause("compliance-refusal-final")} ${clause("unclaimed-property")} ${clause("rights-by-law")}${cashcatAcceptOn() ? ` ${esc(CASHCAT_REFUND_TERMS)}` : ""}
 A machine-readable copy of these refund terms is published at <a href="${CONFORMANCE_PATH}"><code>${CONFORMANCE_PATH}</code></a>
 (its <code>refundTerms</code>); where the two differ, these terms govern.</p>
 <p><b>By card.</b> Card payments for reports and monitors, for pay-per-call purchases made with a card over MPP, and for prepaid credits are processed by
