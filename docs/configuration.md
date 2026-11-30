@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1176 variables in 117 groups.
+1177 variables in 117 groups.
 
 ## Contents
 
@@ -1740,6 +1740,7 @@ holds it.
 | `RATE_LIMIT_MAX_KEYS` | Rate limit maximum keys. |  | `src/rate-limit.js` |
 | `RATE_LIMIT_REPLICAS` | Number of replicas the per-process rate limits are divided across (default 1). | `1` | `src/decide/ledger.js`, `src/rate-limit.js`, `src/server.js` and 4 more |
 | `RDAP_REGISTRY_DAILY_MAX` | Lookups whois and domain-availability send to one registry's RDAP service per UTC day, per process (default 1000; off lifts it). A lookup past it answers a retryable 503 and is not sent. |  | `src/tools/rdap-registry-limits.js` |
+| `READY_DIRECTORY_WAIT_MS` | How long after listen the deploy readiness read (/health?ready=1, /health/ready, or Railway's healthcheck host) answers not-ready while the seller index and tool directory warm, in milliseconds (default 45000, under the healthcheck timeout); past it readiness reports ready anyway. 0 turns the wait off. |  | `src/server.js` |
 | `READY_ROUTER_WAIT_MS` | Ready router wait, in milliseconds. | `30000` | `src/server.js` |
 | `RECONCILE_GRACE_MS` | Reconcile grace, in milliseconds. |  | `src/settlement-reconcile.js` |
 | `REMOVED_ORIGINS_FILE` | Removed origins file path. |  | `src/x402-index.js` |

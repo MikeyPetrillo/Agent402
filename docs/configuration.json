@@ -763,6 +763,7 @@
     "RATE_LIMIT_REPLICAS": "Number of replicas the per-process rate limits are divided across (default 1).",
     "RDAP_REGISTRY_DAILY_MAX": "Lookups whois and domain-availability send to one registry's RDAP service per UTC day, per process (default 1000; off lifts it). A lookup past it answers a retryable 503 and is not sent.",
     "READY_ROUTER_WAIT_MS": "Ready router wait, in milliseconds.",
+    "READY_DIRECTORY_WAIT_MS": "How long after listen the deploy readiness read (/health?ready=1, /health/ready, or Railway's healthcheck host) answers not-ready while the seller index and tool directory warm, in milliseconds (default 45000, under the healthcheck timeout); past it readiness reports ready anyway. 0 turns the wait off.",
     "RECEIPT_RETIRED_KEYS": "Optional JSON array of earlier public keys still published: [{\"kid\",\"x\",\"validFrom\",\"validUntil\"}], x the raw 32-byte public key in base64url.",
     "RECEIPT_SIGNING_KEY": "Ed25519 private key (base64 of a PKCS8 PEM) that signs paid-answer receipts; unset leaves receipts off.",
     "RECEIPT_SIGNING_KEY_ID": "Key id published with the receipt key; required with RECEIPT_SIGNING_KEY.",

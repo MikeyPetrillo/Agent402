@@ -6,10 +6,34 @@
 // 200 at once.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { bootServer } from "./lib/boot-server.js";
+import http from "node:http";
+import { readFileSync } from "node:fs";
+import { isReadinessRead, readinessHolds, waitMsFrom, RAILWAY_HEALTHCHECK_HOST } from "../src/health-ready.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// A read with Railway's healthcheck Host (fetch does not let a caller set Host).
+const railwayRead = (port) => new Promise((resolve, reject) => {
+  const r = http.get({ host: "127.0.0.1", port, path: "/health", headers: { host: RAILWAY_HEALTHCHECK_HOST }, timeout: 2000 }, (res) => { res.resume(); res.on("end", () => resolve({ status: res.statusCode, warming: res.headers["retry-after"] || null })); });
+  r.on("error", reject); r.on("timeout", () => r.destroy(new Error("timeout")));
+});
+
+// --- the decision (src/health-ready.js) -------------------------------------
+{
+  ok(isReadinessRead({ query: { ready: "1" }, path: "/health", headers: {} }) && isReadinessRead({ query: {}, path: "/health/ready", headers: {} }) && isReadinessRead({ query: {}, path: "/health", headers: { host: "HealthCheck.Railway.App:8080" } }), "readiness reads: ?ready=1, /health/ready, and Railway's healthcheck host on /health");
+  ok(!isReadinessRead({ query: {}, path: "/health", headers: { host: "agent402.tools" } }) && !isReadinessRead({ query: {}, path: "/health", headers: {} }), "plain /health from anyone else is liveness");
+  const D = { routerWaitMs: 30_000, directoryWaitMs: 45_000 };
+  ok(JSON.stringify(readinessHolds({ ...D, sinceListenMs: 1000, directoryReady: false })) === '["directory"]', "a directory still warming holds readiness");
+  ok(readinessHolds({ ...D, sinceListenMs: 44_999, directoryReady: false }).length === 1 && readinessHolds({ ...D, sinceListenMs: 45_000, directoryReady: false }).length === 0, "and releases at its bound, ready or not");
+  ok(readinessHolds({ ...D, sinceListenMs: 1000, directoryReady: true }).length === 0, "a warmed directory holds nothing");
+  ok(JSON.stringify(readinessHolds({ ...D, sinceListenMs: 1000, routerLoading: true, directoryReady: false })) === '["router","directory"]' && readinessHolds({ ...D, sinceListenMs: 31_000, routerLoading: true, directoryReady: false }).join() === "directory", "the router and the directory are held each to its own bound");
+  ok(readinessHolds({ ...D, sinceListenMs: null, directoryReady: false }).length === 0 && readinessHolds({ routerWaitMs: 0, directoryWaitMs: 0, sinceListenMs: 1, routerLoading: true, directoryReady: false }).length === 0, "nothing is held before listen or with both bounds off");
+  ok(waitMsFrom(undefined, 45_000) === 45_000 && waitMsFrom("0", 45_000) === 0 && waitMsFrom("bad", 45_000) === 45_000 && waitMsFrom("2500", 1) === 2500, "the bound reads its variable, 0 turns it off");
+  const srvSrc = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const h = srvSrc.slice(srvSrc.indexOf("function readinessHeld("), srvSrc.indexOf("function readinessHeld(") + 900);
+  ok(/directoryReadiness\(\)\.ready/.test(h) && /directoryWaitMs: READY_DIRECTORY_WAIT_MS/.test(h) && /const holds = isReadinessRead\(req\) \? readinessHeld\(\) : \[\];/.test(srvSrc) && /if \(warming\) markWarming\(res\)/.test(srvSrc), "/health's readiness reads the directory's own readiness under its bound and marks a not-ready answer as warming");
+}
 
 async function boot(env) {
   // The listening line is enough: the samples below start right after listen,
@@ -33,8 +57,9 @@ async function boot(env) {
       const r = await fetch(`http://127.0.0.1:${port}/health?ready=1`, { signal: AbortSignal.timeout(2000) });
       const live = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(2000) });
       const path = await fetch(`http://127.0.0.1:${port}/health/ready`, { signal: AbortSignal.timeout(2000) });
+      const rw = await railwayRead(port);
       if (!listenAt) listenAt = Date.now();
-      seen.push({ at: Date.now() - listenAt, status: r.status, path: path.status, live: live.status, loaded: loadedBefore, loadedAfter: /worker \d+ loaded/.test(srv.log()) });
+      seen.push({ at: Date.now() - listenAt, status: r.status, path: path.status, railway: rw.status, retryAfter: rw.warming, live: live.status, loaded: loadedBefore, loadedAfter: /worker \d+ loaded/.test(srv.log()) });
       if (r.status === 200) break;
     } catch { /* not listening yet */ }
     await wait(150);
@@ -53,6 +78,7 @@ async function boot(env) {
   ok(seen.every((s) => s.live === 200), "plain /health (liveness, the monitors) answers 200 throughout");
   ok(seen[seen.length - 1].path === 200, "/health/ready turns 200 with /health?ready=1 (the path form Railway's setting accepts)");
   ok(seen.some((s) => s.path === 503), "/health/ready is 503 while the worker loads");
+  ok(seen.some((s) => s.railway === 503 && s.retryAfter) && last.railway === 200, "Railway's healthcheck host on plain /health reads readiness too: 503 with Retry-After while held, then 200");
 }
 {
   const { seen } = await boot({ ROUTER_WORKER_TEST_WARM_DELAY_MS: "60000", READY_ROUTER_WAIT_MS: "3000" });

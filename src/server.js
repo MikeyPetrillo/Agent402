@@ -49,6 +49,7 @@ setGlobalDispatcher(new UndiciAgent({ allowH2: false, connect: withDistrust({ fa
 import { loopLagStatus, setStallContext, resetLoopLag, stallsInWindow, recentStalls, longStallVerdict, stallAlarmMsFromEnv } from "./loop-lag.js";
 import { runAsJob, activeJobs } from "./active-jobs.js";
 import { contained, containedTurnsSummary, containedTurnsStatus } from "./contained-turn.js";
+import { isReadinessRead, readinessHolds, waitMsFrom } from "./health-ready.js";
 import { installRequestTimingFetch, requestTimingMiddleware, routeTimings, requestsDuring, inFlightCount, responseCounts, currentRequestScope, markWarming } from "./request-timing.js";
 import { toolFailureMonitor, setIdenticalAnswerReader } from "./tool-failure-monitor.js";
 import { salePathOf, saleRunKeyOf } from "./sale-path.js";
@@ -4831,9 +4832,15 @@ app.get("/marketplaces", (_req, res) => res.redirect(301, "/marketplace"));
 // FREE_MODE). Kept O(1) so a flood of probes can't degrade the service.
 let listenedAt = 0;
 const READY_ROUTER_WAIT_MS = Math.max(0, Number(process.env.READY_ROUTER_WAIT_MS ?? 30_000) || 0);
-function routerWarming(now = Date.now()) {
-  if (!READY_ROUTER_WAIT_MS || !listenedAt || now - listenedAt >= READY_ROUTER_WAIT_MS) return false;
-  try { const st = routerPoolStatus(); return Boolean(st.enabled) && !st.loaded; } catch { return false; }
+// The seller index and tool directory warm after a boot; readiness waits for
+// them up to this bound (src/health-ready.js), well under the healthcheck's
+// timeout, then reports ready anyway.
+const READY_DIRECTORY_WAIT_MS = waitMsFrom(process.env.READY_DIRECTORY_WAIT_MS, 45_000);
+function readinessHeld(now = Date.now()) {
+  let routerLoading = false, directoryReady = true;
+  try { const st = routerPoolStatus(); routerLoading = Boolean(st.enabled) && !st.loaded; } catch { routerLoading = false; }
+  try { directoryReady = directoryReadiness().ready !== false; } catch { directoryReady = true; }
+  return readinessHolds({ sinceListenMs: listenedAt ? now - listenedAt : null, routerLoading, routerWaitMs: READY_ROUTER_WAIT_MS, directoryReady, directoryWaitMs: READY_DIRECTORY_WAIT_MS });
 }
 // /health/ready is the same check as /health?ready=1, for a healthcheck
 // setting that takes a plain path.
@@ -4842,13 +4849,18 @@ app.get(["/health", "/health/ready"], (req, res) => {
     db: dbHealthy(),
     wallet: FREE_MODE || Boolean(WALLET_ADDRESS),
   };
-  // Readiness (`?ready=1`, the deploy healthcheck): right after listen, a
-  // container whose router worker has not loaded yet would score route
-  // queries on its main thread; during a deploy overlap the previous
-  // container is still serving, so it answers not-ready until a worker loads,
-  // for at most READY_ROUTER_WAIT_MS after listen (0 turns it off). Plain
-  // /health stays liveness for the monitors.
-  const warming = (req.query?.ready === "1" || req.path === "/health/ready") && routerWarming();
+  // Readiness (`?ready=1`, /health/ready, or Railway's own healthcheck host):
+  // right after listen, a container whose router worker has not loaded would
+  // score route queries on its main thread, and one whose seller index or tool
+  // directory is still warming would answer "still loading, retry"; during a
+  // deploy overlap the previous container is still serving, so it answers
+  // not-ready until both are in, each for at most its bound after listen
+  // (READY_ROUTER_WAIT_MS, READY_DIRECTORY_WAIT_MS; 0 turns one off). Plain
+  // /health from anyone else stays liveness for the monitors.
+  const holds = isReadinessRead(req) ? readinessHeld() : [];
+  const warming = holds.length > 0;
+  // A not-ready answer is a warm-up, not a failure (src/request-timing.js).
+  if (warming) markWarming(res).set("Retry-After", "2");
   const ok = checks.db && checks.wallet && !warming;
   // Public `meta` carries ONLY toolCount — it's already published on
   // /api/pricing, /openapi.json, and /api/stats, and sync-count.js reads it
