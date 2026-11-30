@@ -12860,7 +12860,7 @@ app.post("/__operator/aws/mark-own-sales", express.json(), async (req, res) => {
     const out = await markAwsSalesInternal(awsMarkRequestOf(req.body));
     if (out.changed > 0) dropSurface("revenue:");
     res.json({ ok: true, ...out });
-  } catch (e) { res.status(e?.statusCode === 400 ? 400 : 500).json({ error: e?.statusCode === 400 ? e.message : "the sales could not be marked" }); }
+  } catch (e) { res.status(e?.statusCode === 400 ? 400 : 500).json({ error: e?.statusCode === 400 ? redactSecrets(e.message) : "the sales could not be marked" }); }
 });
 // The referral gate's counters and its open settlements (operator only).
 // How often the free routing surfaces answer: per surface, today, the last 7
