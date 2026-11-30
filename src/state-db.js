@@ -507,6 +507,11 @@ export const documents = {
     const r = await stateQuery(`SELECT body, version, updated_at FROM ${T("documents")} WHERE name = $1`, [checkName(name)]);
     return r.rows[0] ? { body: r.rows[0].body, version: Number(r.rows[0].version), updatedAt: new Date(r.rows[0].updated_at) } : null;
   },
+  /** The body as JSON text (Postgres renders it; nothing is parsed here), or null when no row exists. */
+  async getText(name) {
+    const r = await stateQuery(`SELECT body::text AS text, version FROM ${T("documents")} WHERE name = $1`, [checkName(name)]);
+    return r.rows[0] ? { text: r.rows[0].text, version: Number(r.rows[0].version) } : null;
+  },
   /** Upsert the whole body. */
   async put(name, body) {
     return documents.putText(name, JSON.stringify(body ?? null));

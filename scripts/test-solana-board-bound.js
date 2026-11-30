@@ -143,6 +143,7 @@ let run1Settled = null, stateAfterCut = null;
 }
 
 // ---- 3. saving a production-sized board holds no long turn --------------------------
+let bigPayTos = null;
 {
   const addr = (i) => `B${i.toString(36)}`.padEnd(44, "x");
   const h0 = Math.floor(nowSec / 3600);
@@ -160,6 +161,7 @@ let run1Settled = null, stateAfterCut = null;
     rows.push({ payTo, origins: [`https://s${p}.example`], credits: 5, payers: 3, stale: false });
   }
   sol.__setSolanaLeaderboardForTest({ at: Date.now(), rows, state, scanned: rows.length, candidates: rows.length });
+  bigPayTos = new Map(rows.map((r) => [r.payTo, new Set(r.origins)]));
   // Nothing serializes the board before the save: a second JSON.stringify of
   // the same objects runs several times faster than the first, which is the
   // one a checkpoint pays.
@@ -182,7 +184,15 @@ let run1Settled = null, stateAfterCut = null;
   const parsed = [];
   for (const b of shapes) { try { parsed.push(JSON.parse((await sol.solanaBoardJsonPieces(b)).join(""))); } catch (e) { parsed.push(`unparsable: ${e.message}`); } }
   ok(shapes.every((b, i) => isDeepStrictEqual(parsed[i], JSON.parse(JSON.stringify(b)))), `every board shape's pieces read back as JSON.stringify's (${JSON.stringify(parsed)})`);
-  // A payTo read while its save is being built: the save keeps the copy it
+  // The sliced read parses what JSON.parse parses: the pieces, Postgres's
+  // spaced rendering, escapes and brackets inside strings, an own __proto__ key.
+  const tricky = { at: 4, rows: [{ payTo: "r", note: "a}\\\"]{," }], state: { ["q\"}"]: { hours: { 1: { n: 1, u: 2, f: ["]}\\", "x\u2028"] } }, lastSig: "\\" }, p2: { v: 2 } }, tail: [true, null, -1.5e3] };
+  const texts = [...shapes.filter(Boolean).map((b) => JSON.stringify(b, null, 1)), JSON.stringify(tricky), JSON.stringify(tricky, null, 2), '{"state":{"__proto__":{"v":1}},"rows":[]}', "  {}  "];
+  const reads = [];
+  for (const t of texts) { try { reads.push(isDeepStrictEqual(await sol.parseSolanaBoardJson(t, { sliceMs: 0 }), JSON.parse(t))); } catch (e) { reads.push(`threw ${e.message}`); } }
+  ok(reads.every((r) => r === true), `the sliced read parses what JSON.parse parses (${reads.join(",")})`);
+  ok(await sol.parseSolanaBoardJson('{"state":{"a":1},"rows":[] x').then(() => false, () => true), "text that is not JSON throws");
+    // A payTo read while its save is being built: the save keeps the copy it
   // took, and a payTo's hours are serialized one per piece (no turn holds a
   // busy payTo's whole month).
   const live = { at: 3, state: { p: { lastSig: "a", hours: Object.fromEntries(Array.from({ length: 400 }, (_, h) => [h, { n: 1, u: 1, f: ["x"] }])) } } };
@@ -192,6 +202,32 @@ let run1Settled = null, stateAfterCut = null;
   const kept = JSON.parse(builtPieces.join("")).state.p;
   ok(kept.lastSig === "a" && kept.hours[399].n === 1 && kept.hours[399].f.length === 1, `a payTo's cursor and totals are saved as of one moment (${kept.lastSig}, ${kept.hours[399].n}, ${kept.hours[399].f.length})`);
   ok(builtPieces.length >= 400, `a payTo's hours are serialized one per piece (${builtPieces.length} pieces for 400 hours)`);
+}
+
+// ---- 4. a run start adopts the stored production-sized board without a long turn ---
+{
+  // This process holds nothing newer than the stored board (a fresh container).
+  sol.__resetSolanaLeaderboardForTest();
+  // No new payment anywhere: the run is the adoption and the save.
+  // Each call answers on a later turn, as a network read does.
+  const quietRpc = async (method) => { await new Promise((r) => setImmediate(r)); return method === "getSignaturesForAddress" ? [] : method === "getTokenAccountsByOwner" ? { value: [] } : null; };
+  const b = bound(50, 3);
+  // The longest text one JSON.parse call takes while the run reads the store
+  // (until it lists its payTos): a fast host parses a whole board inside the
+  // turn bound, so the bound alone does not tell a sliced read from one parse.
+  const realParse = JSON.parse;
+  let longestParse = 0, reading = true;
+  JSON.parse = function (text, ...rest) { if (reading && typeof text === "string") longestParse = Math.max(longestParse, text.length); return realParse.call(this, text, ...rest); };
+  const storedBytes = readFileSync(SOL_FILE).length;
+  const meter = gapMeter(2);
+  await sol.refreshSolanaLeaderboard({ listPayTos: async () => { reading = false; return bigPayTos; }, rpc: quietRpc, creditFromTx, prime: () => {}, windowHours: 168 });
+  await new Promise((r) => setTimeout(r, 10));
+  const { worst } = meter.stop();
+  JSON.parse = realParse;
+  const st = sol._stateForTest();
+  ok(Object.keys(st).length === bigPayTos.size && Object.values(st).filter((x) => Object.keys(x.hours || {}).length === 720).length === 14, `the run started from the stored board's cursors (${Object.keys(st).length} payTos)`);
+  ok(longestParse > 0 && longestParse < storedBytes / 8, `the stored board is parsed a payTo at a time (longest single parse ${(longestParse / 1e6).toFixed(1)} MB of ${(storedBytes / 1e6).toFixed(0)} MB)`);
+  ok(worst < b.ms, `a run start that adopts a ${(readFileSync(SOL_FILE).length / 1e6).toFixed(0)} MB stored board holds no turn past the bound (worst ${worst.toFixed(0)} ms, ${OURS_READING}; ${b.note})`);
 }
 
 clearTimeout(guard);

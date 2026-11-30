@@ -98,6 +98,7 @@ const STATE_VERSION = 2;
 let current = emptyBoard();
 let inFlight = null;
 let inFlightRun = null; // { cut }: the scan in flight, and whether its signal fired
+let cutLeasedRun = null; // the leased call of a run whose signal fired, until it settles (its lease released)
 let timer = null, kick = null, kick2 = null, slotSchedule = null;
 
 function emptyBoard() {
@@ -534,7 +535,7 @@ export function loadPersistedSolanaLeaderboard(file = SOLANA_LB_CACHE_FILE) {
   return false;
 }
 export function __setSolanaLeaderboardForTest(snap) { current = { ...current, ...snap }; }
-export function __resetSolanaLeaderboardForTest() { current = emptyBoard(); inFlight = null; inFlightRun = null; }
+export function __resetSolanaLeaderboardForTest() { current = emptyBoard(); inFlight = null; inFlightRun = null; cutLeasedRun = null; }
 export function _stateForTest() { return current.state; }
 
 /** Rebuild: list payTos, scan incrementally against the persisted per-payTo state, prime the gate, persist. Deduped in flight. */
@@ -549,18 +550,31 @@ const refreshSolanaLeaderboardLeased = leased("solana-leaderboard-refresh", { tt
 // and every boot kick scanned however fresh the saved board was. A tick now
 // first takes the saved board when its finished scan (`at`) is at least as
 // new as ours and younger than `peerFreshMs` (half the interval), and scans
-// only otherwise; the check runs again under the lease. The cursors in the
-// store keep the next scan incremental. Without a state database nothing
-// changes.
+// only otherwise. The check is made under the lease, from the one read of the
+// stored board each run start makes (it used to read the whole board up to
+// three times, each parsed in one turn). The cursors in the store keep the
+// next scan incremental. Without a state database nothing changes.
 export async function refreshSolanaLeaderboard(opts = {}) {
   const peerFreshMs = Number.isFinite(opts.peerFreshMs) ? opts.peerFreshMs : REFRESH_MS / 2;
   // A scan whose signal fired is winding down, not current: wait for it to
   // stop, then rebuild afresh from the cursors it kept. Without the wait the
   // lease reads busy and the cut-short scan stood in for this run.
   // This run's own signal ends the wait (a cut run that never settles).
-  while (inFlight && inFlightRun?.cut) if (!(await windDownUnlessAborted(inFlight, opts.signal))) return { aborted: true };
-  if (!inFlight && await adoptFreshStoredSolanaLeaderboard({ prime: opts.prime, peerFreshMs }).catch(() => false)) return { adopted: true };
-  const r = await refreshSolanaLeaderboardLeased({ ...opts, peerFreshMs });
+  // The wait ends when the cut run's lease is given back too (its leased
+  // call settles after the release), so this run never finds it held.
+  for (;;) {
+    const cut = inFlight && inFlightRun?.cut ? inFlight : cutLeasedRun;
+    if (!cut) break;
+    if (!(await windDownUnlessAborted(cut, opts.signal))) return { aborted: true };
+  }
+  const leasedRun = refreshSolanaLeaderboardLeased({ ...opts, peerFreshMs });
+  const sig = opts.signal;
+  if (sig?.addEventListener) {
+    const onCut = () => { cutLeasedRun = leasedRun; };
+    if (sig.aborted) onCut(); else sig.addEventListener("abort", onCut, { once: true });
+    leasedRun.finally(() => { sig.removeEventListener?.("abort", onCut); if (cutLeasedRun === leasedRun) cutLeasedRun = null; }).catch(() => {});
+  }
+  const r = await leasedRun;
   if (r && r.skipped) await adoptPeerSolanaLeaderboard({ prime: opts.prime }).catch(() => {});
   return r;
 }
@@ -573,9 +587,95 @@ export async function adoptPeerSolanaLeaderboard(opts = {}) {
   if (inFlight) return false;
   return adoptStoredSolanaLeaderboard(opts);
 }
+// The stored board's JSON is read as text and parsed across turns: its
+// top-level fields whole, its `state` one payTo at a time, yielding once a
+// turn has spent PERSIST_SLICE_MS. One JSON.parse of the whole body held the
+// loop for every payTo's hourly buyer lists. Text that is not the shape
+// expected is parsed whole (it throws when it is not JSON).
+const isWs = (c) => c === 32 || c === 10 || c === 13 || c === 9;
+const skipWs = (t, i) => { while (i < t.length && isWs(t.charCodeAt(i))) i++; return i; };
+function stringEnd(t, i) {
+  for (let j = i + 1; ;) {
+    const q = t.indexOf('"', j);
+    if (q < 0) return -1;
+    let b = 0;
+    for (let k = q - 1; t.charCodeAt(k) === 92; k--) b++;
+    if (b % 2 === 0) return q + 1;
+    j = q + 1;
+  }
+}
+function valueEnd(t, i) {
+  const c = t.charCodeAt(i);
+  if (c === 34) return stringEnd(t, i);
+  if (c === 123 || c === 91) {
+    let depth = 0;
+    for (let j = i; j < t.length; j++) {
+      const d = t.charCodeAt(j);
+      if (d === 34) { j = stringEnd(t, j) - 1; if (j < 0) return -1; }
+      else if (d === 123 || d === 91) depth++;
+      else if ((d === 125 || d === 93) && --depth === 0) return j + 1;
+    }
+    return -1;
+  }
+  let j = i;
+  while (j < t.length) { const d = t.charCodeAt(j); if (d === 44 || d === 125 || d === 93 || isWs(d)) break; j++; }
+  return j > i ? j : -1;
+}
+const setOwn = (o, k, v) => Object.defineProperty(o, k, { value: v, writable: true, enumerable: true, configurable: true });
+/** JSON.parse of a stored board, across turns. */
+export async function parseSolanaBoardJson(text, { sliceMs = PERSIST_SLICE_MS, clock = () => performance.now() } = {}) {
+  const whole = () => JSON.parse(text);
+  if (typeof text !== "string") return whole();
+  let t0 = clock();
+  const pace = async () => { if (clock() - t0 >= sliceMs) { await nextTurn(); t0 = clock(); } };
+  // The members of the object at `i` into `into`; each value parsed by `each`. Returns the index after it, or -1.
+  const members = async (i, into, each) => {
+    i = skipWs(text, i + 1);
+    if (text.charCodeAt(i) === 125) return i + 1;
+    for (;;) {
+      if (text.charCodeAt(i) !== 34) return -1;
+      const ke = stringEnd(text, i);
+      if (ke < 0) return -1;
+      const key = JSON.parse(text.slice(i, ke));
+      i = skipWs(text, ke);
+      if (text.charCodeAt(i) !== 58) return -1;
+      i = skipWs(text, i + 1);
+      const end = await each(key, i);
+      if (end < 0) return -1;
+      i = skipWs(text, end);
+      const c = text.charCodeAt(i);
+      if (c === 44) { i = skipWs(text, i + 1); continue; }
+      return c === 125 ? i + 1 : -1;
+    }
+  };
+  const one = (into) => async (key, i) => {
+    const e = valueEnd(text, i);
+    if (e < 0) return -1;
+    setOwn(into, key, JSON.parse(text.slice(i, e)));
+    await pace();
+    return e;
+  };
+  const start = skipWs(text, 0);
+  if (text.charCodeAt(start) !== 123) return whole();
+  const out = {};
+  const end = await members(start, out, async (key, i) => {
+    if (key !== "state" || text.charCodeAt(i) !== 123) return one(out)(key, i);
+    const state = {};
+    const e = await members(i, state, one(state));
+    if (e >= 0) setOwn(out, key, state);
+    return e;
+  });
+  if (end < 0 || skipWs(text, end) !== text.length) return whole();
+  return out;
+}
+let storedReads = 0;
+/** Reads of the stored board this process made (for the test). */
+export const __storedBoardReads = () => storedReads;
 async function readStoredSolanaLeaderboard(file = SOLANA_LB_CACHE_FILE) {
-  const r = await docFor(file).read({ quiet: true });
-  const j = r?.ok && r.exists ? r.body : null;
+  storedReads++;
+  const r = await docFor(file).readText({ quiet: true });
+  if (!r?.ok || !r.exists) return null;
+  const j = r.text != null ? await parseSolanaBoardJson(r.text) : r.body;
   return j && Array.isArray(j.rows) ? j : null;
 }
 function applyStoredSolanaLeaderboard(j, prime) {
@@ -583,7 +683,10 @@ function applyStoredSolanaLeaderboard(j, prime) {
   if (typeof prime === "function") for (const row of current.rows) if (!row.unreadable && !row.stale) { try { prime(row.payTo, row.credits); } catch { /* priming is a nicety */ } }
 }
 async function adoptStoredSolanaLeaderboard({ prime, file = SOLANA_LB_CACHE_FILE } = {}) {
-  const j = await readStoredSolanaLeaderboard(file);
+  return adoptStoredBody(await readStoredSolanaLeaderboard(file), prime);
+}
+/** Take `j` (a stored board already read) when it is newer than ours. */
+function adoptStoredBody(j, prime) {
   if (!j) return false;
   const ours = Math.max(Number(current.stateAt) || 0, Number(current.at) || 0);
   const theirs = Math.max(Number(j.stateAt) || 0, Number(j.at) || 0);
@@ -596,9 +699,8 @@ async function adoptStoredSolanaLeaderboard({ prime, file = SOLANA_LB_CACHE_FILE
  * least as new as ours (an older one is never taken over a newer one held)
  * and younger than `peerFreshMs`. Taken when newer; the scan is skipped.
  */
-async function adoptFreshStoredSolanaLeaderboard({ prime, peerFreshMs, now = Date.now(), file = SOLANA_LB_CACHE_FILE } = {}) {
+function adoptFreshStoredBody(j, { prime, peerFreshMs, now = Date.now(), file = SOLANA_LB_CACHE_FILE } = {}) {
   if (!(peerFreshMs > 0) || docFor(file).backend !== "pg") return false;
-  const j = await readStoredSolanaLeaderboard(file);
   const at = Number(j?.at) || 0, ours = Number(current.at) || 0;
   if (!(at > 0 && now - at < peerFreshMs) || at < ours) return false;
   if (at > ours) applyStoredSolanaLeaderboard(j, prime);
@@ -620,9 +722,11 @@ async function refreshSolanaLeaderboardUnleased({ listPayTos, rpc, creditFromTx,
       // Start from the newest cursors in the store: a restart lands this
       // container on the board it loaded at boot, which a checkpoint of the
       // scan the restart cut off (ours or the other container's) can postdate.
-      await adoptStoredSolanaLeaderboard({ prime }).catch(() => {});
+      // One read of the store per run start serves both checks.
+      const stored = await readStoredSolanaLeaderboard().catch(() => null);
+      adoptStoredBody(stored, prime);
       // A scan that ended while the lease was taken: nothing to read.
-      if (await adoptFreshStoredSolanaLeaderboard({ prime, peerFreshMs }).catch(() => false)) return { adopted: true };
+      if (adoptFreshStoredBody(stored, { prime, peerFreshMs })) return { adopted: true };
       const payTos = await listPayTos();
       const state = (current.state ||= {});
       const budget = { left: run.cut ? 0 : BACKFILL_TX_PER_CYCLE };
