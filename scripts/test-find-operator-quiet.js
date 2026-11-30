@@ -56,6 +56,20 @@ try {
   ok(seen.has(MISS.wrong), "a wrong token is not the operator: its miss records one");
   ok(!seen.has(MISS.mcpTok), "a catalog.find miss with the operator token records no wish");
   ok(seen.has(MISS.mcpNone), "a catalog.find miss without it records one");
+
+  // The board's served check (wishServedScore, handed to the operator console
+  // by bindLate): a wish the catalog serves carries its closest match. With
+  // the binding gone the annotation's TypeError is swallowed and no cluster
+  // carries one, so this reads it on the live board.
+  const served = "convert a json document to yaml";
+  const w = await fetch(`${base}/api/wish`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ need: served }) });
+  await w.text();
+  ok(w.status === 200, `a wish the catalog serves is recorded (status ${w.status})`);
+  const board = await (await fetch(`${base}/__operator/wishes.json?limit=500`, { headers: { "X-Operator-Token": TOKEN } })).json();
+  const hit = (board.clusters || []).find((c) => c.text === served);
+  ok(!!hit && typeof hit.closestMatch?.slug === "string" && hit.closestMatch.score >= 45, `the matching wish cluster carries closestMatch on the operator board (${JSON.stringify(hit?.closestMatch)})`);
+  const html = await (await fetch(`${base}/__operator/wishes`, { headers: { "X-Operator-Token": TOKEN } })).text();
+  ok(!!hit?.closestMatch && html.includes(hit.closestMatch.slug), "the HTML board names the match too");
 } finally {
   await srv.stop();
 }

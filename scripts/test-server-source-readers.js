@@ -134,6 +134,36 @@ for (const m of onDisk) {
   ok(!why, `${m} has no import-time effect (imports, then one exported factory)${why ? `: ${why}` : ""}`);
 }
 
+// A name a module takes from server.js after its call (bindLate) is checked
+// at bind time: a removed or renamed one throws at boot instead of binding
+// undefined for a best-effort reader to swallow. Every bindLate goes through
+// checkLateBindings, with a spec naming exactly the names server.js hands it.
+{
+  const { checkLateBindings } = await import("../src/bind-late.js");
+  const throws = (fn) => { try { fn(); return ""; } catch (e) { return e.message; } };
+  ok(throws(() => checkLateBindings("m", { f: "function", o: ["get"] }, { f: () => 1, o: { get() {} } })) === "", "control: the declared kinds bind");
+  ok(/f is undefined/.test(throws(() => checkLateBindings("m", { f: "function" }, {}))), "a missing function throws, naming it");
+  ok(/o\.get is not a function/.test(throws(() => checkLateBindings("m", { o: ["get"] }, { o: {} }))), "an object without its method throws");
+  ok(/o is null/.test(throws(() => checkLateBindings("m", { o: ["get"] }, { o: null }))), "a null object throws");
+  ok(/x is not a name m takes/.test(throws(() => checkLateBindings("m", {}, { x: 1 }))), "an extra name throws");
+  for (const m of onDisk) {
+    const text = readFileSync(join(REPO_ROOT, m), "utf8");
+    const binds = text.match(/\bbindLate\(late\) \{[^\n]*/g) || [];
+    for (const b of binds) {
+      const taken = /\(\{ ([\w$, ]+) \} = /.exec(b)?.[1].split(/,\s*/).sort().join(",");
+      const checked = /checkLateBindings\("\w+", \{ ([^}]*\]?[^}]*) \}, late\)/.exec(b);
+      const specNames = checked ? [...checked[1].matchAll(/(\w+): /g)].map((x) => x[1]).sort().join(",") : null;
+      ok(!!checked && specNames === taken, `${m}: bindLate checks each name it takes (${taken} vs ${specNames})`);
+    }
+  }
+  const raw = readFileSync(join(REPO_ROOT, "src", "server.js"), "utf8");
+  const takers = onDisk.filter((m) => /\bbindLate\(late\) \{/.test(readFileSync(join(REPO_ROOT, m), "utf8"))).length;
+  ok(takers === (raw.match(/^\w+\.bindLate\(\{ [\w$, ]+ \}\);$/gm) || []).length, `every module that takes late names is handed them by one bindLate call in server.js (${takers})`);
+  for (const call of raw.match(/^\w+\.bindLate\(\{ [\w$, ]+ \}\);$/gm) || []) {
+    ok(onDisk.some((m) => /checkLateBindings\(/.test(readFileSync(join(REPO_ROOT, m), "utf8"))), `server.js ${call} reaches a checked bindLate`);
+  }
+}
+
 const srv = serverSource();
 ok(!/^[ \t]*\/\/ @inline(?:-begin|-end)?\b/m.test(srv), "the inlined server source holds no marker or mark");
 ok(srv.includes("const app = express();") && srv.length >= readFileSync(join(REPO_ROOT, "src", "server.js"), "utf8").length, "serverSource() reads the real src/server.js");

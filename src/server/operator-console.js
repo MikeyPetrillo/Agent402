@@ -24,6 +24,7 @@ import { redactSecrets } from "../tools/redact.js";
 import { rerankEnabled, rerankMisses } from "../discovery-rerank.js";
 import { unattributedMerchants } from "../settlement-proof.js";
 import { x402EconomySnapshot } from "../x402-economy.js";
+import { checkLateBindings } from "../bind-late.js";
 
 export function registerOperatorConsole(app, ctx) {
 const { BASE_URL, CATALOG, NETWORK, OPERATOR_COOKIE, PAID_SLUGS, POW_SLUGS, SOR_MIN_SETTLED_TX, TOOL_PRICES, WALLET_ADDRESS, clientIp, newOperatorSession, noteOperatorAuthFailure, operatorAttemptLimiter, operatorAuthed, operatorCookieSecure, operatorLoginLimiter, operatorNotFound, operatorTokenOk, readCookie, revokeOperatorSession } = ctx;
@@ -221,5 +222,5 @@ function operatorLedgerLimited(req, res) {
   return true;
 }
 // @inline-end
-return { operatorHeavyLimited, operatorLedgerLimited, bindLate(late) { ({ wishServedScore } = late); } };
+return { operatorHeavyLimited, operatorLedgerLimited, bindLate(late) { ({ wishServedScore } = checkLateBindings("operatorConsole", { wishServedScore: "function" }, late)); } };
 }
