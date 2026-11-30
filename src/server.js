@@ -5793,11 +5793,11 @@ app.get("/__operator/revenue.json", revenueApi.operatorHandler);
 const revenueTurn = () => new Promise((r) => setImmediate(r));
 const revenueAllTime = ({ awaitRebuild = false } = {}) => memoSurfaceAsync("revenue:allTime", 60_000, async () => {
   const allTime = await ledgerSummaryAsync(revenueWallets()); await revenueTurn();
+  const mpp = mppSales({ detailed: false });
   const sales = await salesSummaryAsync(); await revenueTurn();
   // Revenue by payment source (src/revenue-sources.js): the shared ledger
   // reading's, else (cold, at boot) one walk of its own across turns.
   const bySource = currentLedgerFigures()?.bySource ?? await salesBySourceAsync({ days: 30 }); await revenueTurn();
-  const mpp = mppSales({ detailed: false });
   return { allTime, sales, bySource, mpp };
 }, { awaitRebuild });
 // The /revenue page's ledger figures, one per turn. The buyer concentration is
