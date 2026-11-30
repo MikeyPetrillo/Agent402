@@ -21,8 +21,9 @@ import {
 } from "../src/onchain-pool-price.js";
 import {
   STOCK_TOKENS, STOCK_TOKEN_TOOLS, STOCK_TOKEN_QUOTE, STOCK_TOKEN_V3_FACTORY, THIN_LIQUIDITY_USD,
-  HOLDER_RESTRICTION, stockTokenLabel, stockTokenPrice,
+  HOLDER_RESTRICTION, stockTokenLabel, stockTokenPrice, chainRpc, STOCK_TOKEN_KEYED_SHARE,
 } from "../src/tools/stock-token-kit.js";
+import { hardCapShareStatus, _resetHardCaps, HARD_CAP_SHARES } from "../src/upstream-hard-caps.js";
 import { __test as dexTest } from "../src/tools/dex-kit.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
@@ -247,6 +248,42 @@ for (const t of STOCK_TOKENS) {
   ok(ex.label === stockTokenLabel("NVDA") && ex.isExchangePrice === false && ex.holderRestriction === HOLDER_RESTRICTION, "published example carries the label and flags");
   ok(def.discovery.inputSchema.properties.symbol.enum.includes(def.discovery.input.symbol), "published example symbol is listed");
   ok(!/\b(real-time|live stock|stock price|tracks|buy|safe|recommended)\b/i.test(def.description), "description makes none of the barred claims");
+}
+
+// ---------------------------------------------------------------------------
+// 10. The tool's bounded share of the keyed lane's daily ceiling
+// ---------------------------------------------------------------------------
+{
+  _resetHardCaps();
+  const KEYED = { ALCHEMY_API_KEY: "test-key-not-real" };
+  const viaLanes = (seen, lanes = []) => async (network, method, params, { urls }) => { lanes.push(urls); return stubRpc({ seen })(method, params); };
+  const share = () => hardCapShareStatus()[STOCK_TOKEN_KEYED_SHARE];
+  ok(STOCK_TOKEN_KEYED_SHARE === "stock-token-price" && HARD_CAP_SHARES.some((sh) => sh.name === "stock-token-price" && sh.of === "alchemy" && sh.env === "STOCK_TOKEN_PRICE_KEYED_DAILY_MAX"), "the tool has its own share of the keyed ceiling");
+  ok(share().budget === Math.floor(300000 * 0.05), `the share defaults to a twentieth of the keyed ceiling (${share().budget})`);
+  const total = HARD_CAP_SHARES.filter((sh) => sh.of === "alchemy").reduce((n, sh) => n + sh.fraction, 0);
+  ok(total < 1, `the keyed ceiling's shares together stay under the whole ceiling (${total.toFixed(2)})`);
+  const seen = [], lanes = [];
+  const before = share().usedToday;
+  const r = await stockTokenPrice({ symbol: "NVDA" }, { rpc: chainRpc(KEYED, { jsonRpc: viaLanes(seen, lanes) }), bars: async () => null });
+  ok(r.symbol === "NVDA" && lanes.every((u) => u.length && u.every((x) => /alchemy\.com/.test(x))), "with a key, every read goes to the keyed lane");
+  ok(seen.length > 0 && share().usedToday - before === seen.length, `each keyed read takes one unit of the share (${share().usedToday - before} units, ${seen.length} reads)`);
+  // A read that never left this process gives its unit back.
+  const refused = Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
+  const atRefuse = share().usedToday;
+  let refusedErr = null;
+  try { await chainRpc(KEYED, { jsonRpc: async () => { throw refused; } })("eth_blockNumber", []); } catch (e) { refusedErr = e; }
+  ok(refusedErr === refused && share().usedToday === atRefuse, "a read refused before it left the process keeps no unit");
+  process.env.STOCK_TOKEN_PRICE_KEYED_DAILY_MAX = "0";
+  try {
+    const seen2 = [];
+    let err = null;
+    try { await stockTokenPrice({ symbol: "NVDA" }, { rpc: chainRpc(KEYED, { jsonRpc: viaLanes(seen2) }), bars: async () => null }); } catch (e) { err = e; }
+    ok(err?.statusCode === 503 && err.shareSpent && Number.isInteger(err.retryAfter) && err.retryAfter >= 1 && err.retryAfter <= 86_400 && /00:00 UTC/.test(err.message) && seen2.length === 0, "a spent share is an uncharged 503 naming the next UTC day, before any read");
+    const seen3 = [];
+    const keyless = await stockTokenPrice({ symbol: "NVDA" }, { rpc: chainRpc({}, { jsonRpc: viaLanes(seen3) }), bars: async () => null });
+    ok(keyless.symbol === "NVDA" && seen3.length > 0, "the public lane (no key) does not draw on the keyed share");
+  } finally { delete process.env.STOCK_TOKEN_PRICE_KEYED_DAILY_MAX; }
+  _resetHardCaps();
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

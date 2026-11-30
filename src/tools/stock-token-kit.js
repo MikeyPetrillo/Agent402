@@ -25,6 +25,8 @@ import { notChargedHere } from "../not-charged.js";
 import { underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 import { publicJsonRpc } from "./chain-kit.js";
 import { keyedOnlyRpcLanesFor } from "../evm-rpcs.js";
+import { hardCapNameForHost, takeHardCapShare, releaseHardCapShare, neverReachedUpstream } from "../upstream-hard-caps.js";
+import { shareSpentError } from "./wallet-evm-reads.js";
 import { readHeadBlock, readBestV3PoolPrice } from "../onchain-pool-price.js";
 import { readStockSwapBody, historyFromBody, stats24hFromBody, stockSwapReaderState, startStockSwapReader } from "../stock-swap-reader.js";
 import { partialFields, clampFields } from "../partial-answer.js";
@@ -103,12 +105,32 @@ function pickSymbol(raw) {
   return t;
 }
 
+/** The keyed share of the tool's reads (src/upstream-hard-caps.js HARD_CAP_SHARES). */
+export const STOCK_TOKEN_KEYED_SHARE = "stock-token-price";
+
 /** The chain's RPC as `rpc(method, params)`: the keyed lane when one is set,
  *  never the public lane then; the public lane only with no key
- *  (src/rpc-terms.js STOCK_TOKEN_RPC_BASIS). */
+ *  (src/rpc-terms.js STOCK_TOKEN_RPC_BASIS). Every read whose lane reaches a
+ *  capped host takes one unit of the tool's share of that ceiling first, and
+ *  gives it back when the read never left this process; a spent share is the
+ *  uncharged 503 naming the next UTC day (shareSpentError). */
 export function chainRpc(env = process.env, { jsonRpc = publicJsonRpc } = {}) {
   const network = { name: "robinhood", subdomain: "robinhood-mainnet" };
-  return (method, params) => jsonRpc(network, method, params, { urls: keyedOnlyRpcLanesFor(STOCK_TOKEN_CHAIN, env) });
+  const urls = keyedOnlyRpcLanesFor(STOCK_TOKEN_CHAIN, env);
+  let capName = null;
+  for (const u of urls) {
+    try { capName = hardCapNameForHost(new URL(u).host); } catch { capName = null; }
+    if (capName) break;
+  }
+  return async (method, params) => {
+    const takenAt = Date.now();
+    if (capName && !takeHardCapShare(STOCK_TOKEN_KEYED_SHARE, capName, takenAt)) throw shareSpentError(takenAt);
+    try { return await jsonRpc(network, method, params, { urls }); }
+    catch (e) {
+      if (capName && (e?.hardCap || neverReachedUpstream(e?.cause ?? e))) releaseHardCapShare(STOCK_TOKEN_KEYED_SHARE, capName, takenAt);
+      throw e;
+    }
+  };
 }
 
 const word = (hex) => {
