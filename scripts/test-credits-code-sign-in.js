@@ -47,7 +47,17 @@ const stripe = {
 };
 const pay = (id) => { sessions[id].payment_status = "paid"; sessions[id].payment_intent = `pi_${id}`; };
 const credLog = [];
-const cr = createCredits({ stripe, baseUrl: "https://agent402.tools", storeDir: DIR, log: (m) => credLog.push(String(m)), now: () => clock, tagSecret: accountSecretFrom("sk_test_fixture") });
+// The store's own timers are captured as it is made (a fake clock for them):
+// the test fires the reveal sweep's interval itself, with no take and no
+// account sweep, so a store that stops arming it fails here.
+const revealTimers = [];
+const cr = (() => {
+  const real = globalThis.setInterval;
+  globalThis.setInterval = (fn, ms, ...rest) => { const t = real(fn, ms, ...rest); if (ms === REVEAL_SWEEP_MS) revealTimers.push(fn); return t; };
+  try { return createCredits({ stripe, baseUrl: "https://agent402.tools", storeDir: DIR, log: (m) => credLog.push(String(m)), now: () => clock, tagSecret: accountSecretFrom("sk_test_fixture") }); }
+  finally { globalThis.setInterval = real; }
+})();
+ok(revealTimers.length === 1, `the credits store arms one reveal sweep every ${REVEAL_SWEEP_MS} ms (${revealTimers.length})`);
 
 // ---- the account, mail and logs captured ------------------------------------
 const mail = [], logs = [];
@@ -238,7 +248,9 @@ const typeCode = (cookie, code, ip = "198.51.100.1") => req("/credits/account/si
   ok(!keptIds().includes(id3), "the take that finds a lapsed reveal deletes it");
   // The buying browser never comes back: nothing takes the reveal and no
   // other reveal is written, yet the sweep deletes it once it lapses.
-  for (const sweepBy of ["credits", "account"]) {
+  const fireRevealTimer = async () => { for (const fn of revealTimers) fn(); await new Promise((r) => setImmediate(r)); };
+  const sweepWith = (by) => (by === "credits" ? cr.sweepReveals() : by === "account" ? acct.sweep() : fireRevealTimer());
+  for (const sweepBy of ["credits", "account", "timer"]) {
     const buyN = await cr.createCheckout("credits-20", { email: `lapse-${sweepBy}@x.com`, revealDigest: sha(nonce) });
     ok(Boolean(buyN?.id), `a purchase whose browser never returns opens checkout (${sweepBy} sweep)`);
     const idN = buyN.id;
@@ -247,10 +259,10 @@ const typeCode = (cookie, code, ip = "198.51.100.1") => req("/credits/account/si
     ok(keptIds().includes(idN), `the webhook's claim keeps the sealed key (${sweepBy} sweep)`);
     const exp = Number(JSON.parse(readFileSync(join(DIR, "_reveals.json"), "utf8"))[idN]?.exp);
     ok(exp > clock && exp + REVEAL_SWEEP_MS <= clock + REVEAL_KEEP_MS, `it lapses one sweep interval before REVEAL_KEEP_MS, so the timer deletes it inside the time /privacy states (${sweepBy} sweep)`);
-    await (sweepBy === "credits" ? cr.sweepReveals() : acct.sweep());
+    await sweepWith(sweepBy);
     ok(keptIds().includes(idN), `a sweep inside its life keeps it (${sweepBy} sweep)`);
     clock += REVEAL_KEEP_MS + 1;
-    await (sweepBy === "credits" ? cr.sweepReveals() : acct.sweep());
+    await sweepWith(sweepBy);
     ok(!keptIds().includes(idN), `the ${sweepBy} sweep deletes a lapsed reveal nobody took`);
   }
   // A purchase started elsewhere (no reveal digest) is answered as before.
