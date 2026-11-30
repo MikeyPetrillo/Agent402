@@ -60,11 +60,12 @@ for (const [file, pin] of Object.entries(PINS)) {
 // tagged "aside" at the SAME date as the untagged row before it is a re-pin of
 // that text under the new hashing, not a change: it holds only while the
 // off render still matches the off history's untagged row at that date and
-// the re-pinned hash is the off render's own (the text that date pinned).
+// the re-pinned hash is the off render's own (the text that date pinned),
+// and once a later row follows it, only as a row main already holds.
 const RENDERED = {
   terms: { off: [["2026-11-23", "dedbcbe56eb589b9"], ["2026-11-24", "8fed2f147ef1ee84"], ["2026-11-25", "696c00279ca432d1"], ["2026-11-28", "30a6542d7c940d08"], ["2026-11-29", "268dbf8f2d3d7d3e"], ["2026-11-30", "de5d235f477f7bd2", "aside"]], on: [["2026-11-23", "6907ed67b19327fe"], ["2026-11-24", "df3b68735a710e89"], ["2026-11-25", "61a8acc63764b77a"], ["2026-11-26", "58e3293b8fb4a807"], ["2026-11-28", "d4c4d34242fcf578"], ["2026-11-29", "6661b6f080742f15"], ["2026-11-30", "ec29b23e9066b10a", "aside"]] },
   privacy: { off: [["2026-11-23", "8eb5da157cfca4c9"], ["2026-11-24", "0b275a7bdc3bc4ee"], ["2026-11-25", "cad695c8dc1c700d"], ["2026-11-26", "2910e5ab1b4758b6"], ["2026-11-27", "78ea72c6271c2e9b"], ["2026-11-28", "8663c916125e9b3c"], ["2026-11-29", "8f70a3e18ba26aa1"], ["2026-11-30", "92fe2c17a6e0d55b", "aside"]], on: [["2026-11-23", "3554b6aa8e5e5916"], ["2026-11-24", "e990e3381282fd66"], ["2026-11-25", "b24420d56f278b75"], ["2026-11-26", "d61fcb07d2c4efc0"], ["2026-11-27", "5216daa1f3d4fc2b"], ["2026-11-28", "5409296ed90bbc1e"], ["2026-11-29", "badaa1aa48e7082c"], ["2026-11-30", "0487143c84ba8c34", "aside"]] },
-  dpa: { off: [["2026-11-25", "f2425114421ddfba"], ["2026-11-25", "9810ba5094e44864", "aside"], ["2026-11-30", "4d9081a64430a054", "aside"]], on: [["2026-11-25", "f2425114421ddfba"], ["2026-11-25", "9810ba5094e44864", "aside"], ["2026-11-30", "4d9081a64430a054", "aside"]] },
+  dpa: { off: [["2026-11-25", "f2425114421ddfba"], ["2026-11-30", "4d9081a64430a054", "aside"]], on: [["2026-11-25", "f2425114421ddfba"], ["2026-11-30", "4d9081a64430a054", "aside"]] },
 };
 {
   const { termsPage } = await import("../src/terms.js");
@@ -77,6 +78,12 @@ const RENDERED = {
   const { configureUpstreamKeys, upstreamKeyPrivacyItem } = await import("../src/upstream-key.js");
   configureUpstreamKeys({ catalog: { a: { slug: "github-repo", price: "$0.005" }, b: { slug: "hash", price: "$0.001" } } });
   const keep = Object.fromEntries(SWITCHES.map((k) => [k, process.env[k]]));
+  // Main's history, where git and main are at hand (a shallow checkout has none).
+  const { execFileSync } = await import("node:child_process");
+  let mainSrc = null;
+  try { mainSrc = execFileSync("git", ["show", "origin/main:scripts/test-legal-dates.js"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); } catch { /* no history in this checkout */ }
+  const mainRows = mainSrc && /const RENDERED = (\{[\s\S]*?\n\});/.exec(mainSrc);
+  const main = mainRows ? Function(`return (${mainRows[1]});`)() : null;
   // The text a reader sees in the page's main content: scripts, styles, tags
   // and the shared site chrome (header, nav, footer) set aside.
   const mainText = (html, { footer = true } = {}) => {
@@ -103,11 +110,20 @@ const RENDERED = {
       if (variant === "off") offRenders[page] = html;
       const repin = (r, i) => i > 0 && r[2] === "aside" && !rows[i - 1][2] && r[0] === rows[i - 1][0];
       ok(rows.every((r, i) => i === 0 || r[0] > rows[i - 1][0] || repin(r, i)), `${page} (${variant}): the history's dates only move forward (a same-date row only re-pins an untagged one with the footer aside)`);
-      // A re-pin is read against the current render only while it is the
-      // newest row: a later dated row is a changed text, which the re-pin
-      // no longer describes (its own row stays as main holds it).
+      // A re-pin is read against the current render while it is the newest
+      // row. Once a later dated row follows it, nothing here can recompute
+      // its text, so it must be a row main's history already holds, hash and
+      // all: a re-pin added below a newer row (or one whose hash was edited)
+      // is refused.
       for (const [i, r] of rows.entries()) {
-        if (!repin(r, i) || i !== rows.length - 1) continue;
+        if (!repin(r, i)) continue;
+        if (i !== rows.length - 1) {
+          if (main) {
+            const held = (main[page]?.[variant] || []).some((x) => x[0] === r[0] && x[1] === r[1] && x[2] === r[2]);
+            ok(held, `${page} (${variant}): the ${r[0]} re-pin is followed by a later row, so main's history must already hold it unchanged`);
+          } else console.log(`note - ${page} (${variant}): the ${r[0]} re-pin is followed by a later row; main's history, which must hold it, is not in this checkout`);
+          continue;
+        }
         const offRow = RENDERED[page].off.find((x) => x[0] === r[0] && !x[2]);
         const off = offRenders[page];
         ok(Boolean(offRow && off) && renderHash(off) === offRow[1] && renderHash(off, true) === r[1], `${page} (${variant}): the ${r[0]} re-pin with the footer aside is the off text that date pinned, unchanged`);
@@ -116,17 +132,14 @@ const RENDERED = {
     }
   }
   for (const [k, v] of Object.entries(keep)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
-  // Main's history, where git and main are at hand: every row main holds is here unchanged.
-  const { execFileSync } = await import("node:child_process");
-  let mainSrc = null;
-  try { mainSrc = execFileSync("git", ["show", "origin/main:scripts/test-legal-dates.js"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); } catch { /* no history in this checkout */ }
-  const mainRows = mainSrc && /const RENDERED = (\{[\s\S]*?\n\});/.exec(mainSrc);
-  if (mainRows) {
-    const main = Function(`return (${mainRows[1]});`)();
+  // Main's history, where git and main are at hand: every row main holds is
+  // here unchanged, matched on its date AND its tag (a same-date re-pin is a
+  // second row at that date, never a rewrite of the first).
+  if (main) {
     const rewritten = [];
-    for (const [page, vs] of Object.entries(main)) for (const [v, rows] of Object.entries(vs)) for (const [d, h] of rows) {
-      const here = (RENDERED[page]?.[v] || []).find((r) => r[0] === d);
-      if (!here || here[1] !== h) rewritten.push(`${page} ${v} ${d}`);
+    for (const [page, vs] of Object.entries(main)) for (const [v, rows] of Object.entries(vs)) for (const [d, h, tag] of rows) {
+      const here = (RENDERED[page]?.[v] || []).find((r) => r[0] === d && (r[2] || "") === (tag || ""));
+      if (!here || here[1] !== h) rewritten.push(`${page} ${v} ${d}${tag ? ` (${tag})` : ""}`);
     }
     ok(rewritten.length === 0, `no row of main's history was rewritten or dropped${rewritten.length ? `: ${rewritten.join(", ")}` : ""}`);
   } else {
