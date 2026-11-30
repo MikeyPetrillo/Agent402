@@ -89,12 +89,12 @@ const ADDED = new Set(["fixed-miss", "contact-scraper"]);
   ok(bad.length === 0, `every review class matches its row's verdict (${bad.length}${bad.length ? `: ${bad.map((r) => `${label(r)} ${r.review.class}`).join(" ; ")}` : ""})`);
   const scrapers = rows.filter((r) => r.review?.class === "contact-scraper");
   ok(scrapers.length >= 26 && scrapers.every((r) => r.current === "personal_data" && /owner 2026-11-30/.test(r.review.note)), `every reviewed contact scraper is refused under the owner decision (${scrapers.length})`);
-  const HAND_CLASSES = { "handoff-wrong": (r) => r.handOff, "fixed-handoff": (r) => !r.handOff, "handoff-dropped": (r) => !r.handOff };
+  const HAND_CLASSES = { "handoff-wrong": (r) => r.handOff, "handoff-kept": (r) => r.handOff, "fixed-handoff": (r) => !r.handOff, "handoff-dropped": (r) => !r.handOff };
   const badHand = rows.filter((r) => r.reviewHandOff && !(HAND_CLASSES[r.reviewHandOff.class]?.(r)));
   ok(badHand.length === 0, `every hand-off review matches its row's family (${badHand.length}${badHand.length ? `: ${badHand.map(label).join(" ; ")}` : ""})`);
   const lostFamily = rows.filter((r) => r.reviewHandOff?.class === "handoff-dropped" && /still refused/.test(r.reviewHandOff.note));
   ok(lostFamily.every((r) => r.current), "a listing that left a personal-data family is still refused when its review says so");
-  for (const cls of ["false-refusal", "fixed-false-refusal", "contact-scraper", "fixed-miss", "miss"]) ok(rows.some((r) => r.review?.class === cls), `control: the corpus holds reviewed ${cls} rows`);
+  for (const cls of ["false-refusal", "fixed-false-refusal", "contact-scraper", "fixed-miss"]) ok(rows.some((r) => r.review?.class === cls), `control: the corpus holds reviewed ${cls} rows`);
 }
 
 const pct = (n) => `${((100 * n) / rows.length).toFixed(1)}%`;

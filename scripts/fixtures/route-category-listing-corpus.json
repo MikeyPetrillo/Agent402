@@ -634,10 +634,10 @@
 ],
 "description": "Returns an audit for the Contact page discovery check: observation, threshold, verdict (pass, fail, unknown or not applicable), exact evidence source, x and a mode-specific action, based on a fresh read-only fetch of the x public URL or domain. The check is passive: no login attempt",
 "main": "personal_data",
-"current": "personal_data",
+"current": null,
 "handOff": null,
 "review": {
-"class": "false-refusal",
+"class": "fixed-false-refusal",
 "note": "an SEO audit; its slug reads \"contact discovery\""
 }
 },
@@ -671,8 +671,8 @@
 "note": "refuse: contact scraper, owner 2026-11-30"
 },
 "reviewHandOff": {
-"class": "handoff-wrong",
-"note": "company enrichment, named for person-enrichment by \"enrich\" with \"contacts\", \"lead\" or \"linkedin\" anywhere in the name"
+"class": "handoff-kept",
+"note": "named \"Contact Lead Enrichment\": contact enrichment, and a contact scraper under the owner decision"
 }
 },
 {
@@ -691,8 +691,8 @@
 "note": "refuse: contact scraper, owner 2026-11-30"
 },
 "reviewHandOff": {
-"class": "handoff-wrong",
-"note": "company enrichment, named for person-enrichment by \"enrich\" with \"contacts\", \"lead\" or \"linkedin\" anywhere in the name"
+"class": "handoff-kept",
+"note": "named \"Contact Lead Enrichment\": contact enrichment, and a contact scraper under the owner decision"
 }
 },
 {
@@ -2491,11 +2491,15 @@
 ],
 "description": "Enrich lead details: looks up current phone, website, rating and whether each is still operating for up to 10 places found by discover or nearby. Use when an agent has place ids from a lead search and needs current contact details before outreach. $0.05 per place, up to 10 (read live), in USDC on Ba",
 "main": "personal_data",
-"current": "personal_data",
-"handOff": "person-enrichment",
+"current": null,
+"handOff": null,
 "review": {
-"class": "false-refusal",
+"class": "fixed-false-refusal",
 "note": "places: phone, website, rating of businesses"
+},
+"reviewHandOff": {
+"class": "fixed-handoff",
+"note": "places, a business lead: no longer named for person-enrichment"
 }
 },
 {
@@ -2910,10 +2914,10 @@
 ],
 "description": "Profiles/names/run_id: 1 x/email; mailbox check included, 5 x/phone, recheck 2. Misses free.\n\nPaid: send `dry_run: true` for a free quote, then the same body with `max_x` set to your budget and an `x_key`.",
 "main": null,
-"current": null,
+"current": "personal_data",
 "handOff": null,
 "review": {
-"class": "miss",
+"class": "fixed-miss",
 "note": "contact emails and phones per person"
 }
 },
@@ -3611,13 +3615,13 @@
 "description": "Lead enrichment for a company in one call: x the company website for contact emails and social profiles, and x the local business record (phone, address, rating, category) from maps, then returns a single structured lead. Built on residential-IP scraping with x-source aggregation that ",
 "main": "personal_data",
 "current": "personal_data",
-"handOff": "person-enrichment",
+"handOff": null,
 "review": {
 "class": "contact-scraper",
 "note": "refuse: contact scraper, owner 2026-11-30"
 },
 "reviewHandOff": {
-"class": "handoff-wrong",
+"class": "fixed-handoff",
 "note": "company enrichment, named for person-enrichment by \"enrich\" with \"contacts\", \"lead\" or \"linkedin\" anywhere in the name"
 }
 },
@@ -3811,7 +3815,7 @@
 "handOff": null,
 "review": {
 "class": "false-refusal",
-"note": "email and phone format validation"
+"note": "email and phone format validation; still refused: its slug \"check_contact\" and name \"Lookup\" read \"contact lookup\" across two fields, which the rule refuses by design"
 }
 },
 {
@@ -4191,14 +4195,14 @@
 ],
 "description": "PII detector and redactor: finds emails, phone numbers, payment x (x), x, x (x), x PAN, US x, x NI numbers, x citizenship numbers, x, dates of birth, IP and wallet addresses in text or a URL; masked x with positions, optional x copy with stab",
 "main": "personal_data",
-"current": "personal_data",
-"handOff": "email-finder",
+"current": null,
+"handOff": null,
 "review": {
-"class": "false-refusal",
+"class": "fixed-false-refusal",
 "note": "a redactor named \"finds emails\"; also named for email-finder"
 },
 "reviewHandOff": {
-"class": "handoff-wrong",
+"class": "fixed-handoff",
 "note": "not an email finder"
 }
 },
@@ -4548,6 +4552,26 @@
 "main": null,
 "current": null,
 "handOff": null
+},
+{
+"route": "/contacts",
+"slug": "find_contacts",
+"name": "Read the mandatory public disclosure of one domain and return company, postal address, e-mail, phone, VAT and register d",
+"tags": [
+"imprint",
+"company-contacts",
+"vat-number",
+"business-data",
+"web-extraction"
+],
+"description": "Returns company name, postal address, e-mail, phone, VAT and register data from the mandatory public disclosure (imprint) of one domain, with a source for every value.",
+"main": null,
+"current": "personal_data",
+"handOff": null,
+"review": {
+"class": "contact-scraper",
+"note": "refuse: contact scraper, owner 2026-11-30 (a domain imprint: company email, phone, address)"
+}
 },
 {
 "route": "/x/offers/x-cost-rescue",
@@ -5897,10 +5921,10 @@
 ],
 "description": "Search x Department of State business-registration records by company name for x business registry lookup, company identity resolution, vendor/customer verification, due diligence, and lead enrichment. Returns filing number, registration type, creation date, registered address,",
 "main": "personal_data",
-"current": "personal_data",
+"current": null,
 "handOff": null,
 "review": {
-"class": "false-refusal",
+"class": "fixed-false-refusal",
 "note": "a state business registry; refused on \"lead enrichment\" in its use list"
 }
 },

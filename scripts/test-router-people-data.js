@@ -79,6 +79,12 @@ const POSITIVES = [
   { route: "/contacts", name: "Website contacts", description: "Extract public business emails, phone numbers and social profiles from a website. Batch-safe contact enrichment for agents." },
   { route: "/v1/x", name: "Emails and phones found on websites", description: "Returns it." },
   { route: "/v1/x", name: "x", description: "Company enrichment by domain: firmographics, contacts, socials and tech stack." },
+  // A finder of contacts named in so many words, and a contact's enrichment
+  // with a lead word between.
+  { route: "/v1/agent/tools/gtm_find_contacts", name: "Find contacts", description: "Profiles and names: 1 credit per email, 5 per phone." },
+  { route: "/v1/x", name: "B2B Contact Lead Enrichment", description: "Returns it." },
+  // A lead or prospect with a person named, or looked up by a person's name.
+  { route: "/v1/x", name: "x", description: "Lead enrichment from a full name and a company." },
   // A named person found or profiled.
   { route: "/v1/x", name: "Find a company decision-maker", description: "Returns one senior person for a business function." },
   { route: "/v1/x", name: "x", description: "Get a person's public LinkedIn profile by profile slug." },
@@ -116,6 +122,13 @@ const CONTROLS = [
   // Enrichment named apart from any person word.
   { route: "/v1/launches", name: "Launch leads: every enriched launch", description: "Startups that launched this week." },
   { route: "/v1/score", name: "Score business websites for CRM enrichment and lead generation", description: "Returns a score." },
+  // A detector finds emails in the text it is given; a company's lead
+  // enrichment in a use list; an audit of a site's contact discovery; a
+  // business lead (places).
+  { route: "/v1/scan/pii", name: "PII detector and redactor: finds emails, phone numbers and IBANs", description: "Masked findings with positions in text or a URL." },
+  { route: "/api/pa-business", name: "Business registry lookup", description: "Search state business-registration records by company name for vendor verification, due diligence, and lead enrichment. Returns filing number and registered address." },
+  { route: "/v1/contact-discovery-audit", slug: "seo_contact_discovery_audit", name: "Contact page audit", description: "Returns an audit of a public website." },
+  { route: "/v1/leads.enrich", name: "Enrich lead details", description: "Looks up current phone, website, rating and whether each place is still operating." },
   // Decision-makers and profiles as prose, not a product.
   { route: "/v1/dash", name: "Dashboard", description: "A weekly dashboard for decision makers in finance." },
   { route: "/v1/user/profile", name: "Account profile", description: "Read your own account profile and settings." },
