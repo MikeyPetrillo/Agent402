@@ -9,6 +9,7 @@ import { ledgerHomePage, cardPayClause, homeDescription, socialCardText } from "
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { CATEGORY_LINE, SUPPORT_LINE, leadSentence } from "../src/positioning.js";
 import { homeProofFigures } from "../src/home-proof.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (cond, msg) => { if (cond) { pass++; console.log(`ok - ${msg}`); } else { fail++; console.error(`FAIL - ${msg}`); } };
@@ -203,7 +204,7 @@ const catalog = {
   ok(html.includes(`${RAILS.length} chains + Tempo live`), "the hero names the x402 chains plus Tempo, one noun for both counts");
 
   const { readFile } = await import("node:fs/promises");
-  const srv = await readFile(new URL("../src/server.js", import.meta.url), "utf8");
+  const srv = serverSource();
   const store = srv.slice(srv.indexOf("const storeSettledCount"), srv.indexOf("const storeSettledCount") + 300);
   const fn = srv.slice(srv.indexOf("function settledOnChainCount()"), srv.indexOf("function settledOnChainCount()") + 900);
   const shared = srv.slice(srv.indexOf("const revenueAllTime = "), srv.indexOf("const revenueAllTime = ") + 400);

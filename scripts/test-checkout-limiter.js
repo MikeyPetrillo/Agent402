@@ -16,6 +16,7 @@
 // still consumes exactly one token (the in-route checks must not double-count).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { bootServer } from "./lib/boot-server.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0;
 let proc = null;
@@ -49,7 +50,7 @@ try {
   // --- one request must consume exactly one token ---
   // The in-route checks still exist for any path the early guard does not
   // cover; on a covered path they must not fire a second time.
-  const src = await (await import("node:fs/promises")).readFile(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const guardAt = src.indexOf("app.use(CHECKOUT_RATE_PATHS");
   // The global parser may be wrapped (unlessBodyUnread), so match either form.
   const parserAt = src.search(/app\.use\((?:unlessBodyUnread\()?express\.json\(\{ limit: "100kb" \}\)/);

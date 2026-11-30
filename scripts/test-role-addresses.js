@@ -7,6 +7,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, failed = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
@@ -40,7 +41,7 @@ ok([...KEPT.keys()].every((f) => tracked.includes(f)), `each kept use is still t
 const { COMPANY_MAILBOXES } = await import("../src/company.js");
 ok(COMPANY_MAILBOXES.operator === HELP && COMPANY_MAILBOXES.security === SECURITY, "the company page's role addresses are help@ and security@");
 ok(read("SECURITY.md").includes(`**${SECURITY}**`) && !read("SECURITY.md").includes(HELP), "SECURITY.md names the security address");
-ok(read("src/security-page.js").includes(`mailto:${SECURITY}`) && new RegExp(`SECURITY_CONTACT_EMAIL[^\\n]*"${SECURITY.replace(".", "\\.")}"`).test(read("src/server.js")), "/security and the security.txt default name the security address");
+ok(read("src/security-page.js").includes(`mailto:${SECURITY}`) && new RegExp(`SECURITY_CONTACT_EMAIL[^\\n]*"${SECURITY.replace(".", "\\.")}"`).test(serverSource()), "/security and the security.txt default name the security address");
 ok(read("src/trust-page.js").includes("COMPANY_MAILBOXES.security"), "/trust sends a vulnerability report to the security address");
 // Support, privacy, legal and corrections go to the help address.
 const helpSurfaces = ["README.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "CLA.md", "TRADEMARKS.md", "NOTICE", ".github/PULL_REQUEST_TEMPLATE.md", "wiki/FAQ.md", "wiki/Seller-Reputation.md", "src/privacy.js", "src/terms.js", "src/pages.js", "src/seo.js", "src/site-org.js", "src/acp.js", "src/discovery.js", "src/crawler-page.js", "src/ledger-chrome.js", "src/payments.js", "src/market-page.js"];

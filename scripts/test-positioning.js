@@ -17,6 +17,7 @@ import { mppMethodsSummary } from "../src/mpp-offers.js";
 import { MCP_SERVER_DESCRIPTION as HOSTED_DESC, mcpInitializeInstructions as hostedInstructions, mcpServerDescription } from "../src/mcp-flagship.js";
 import { MCP_SERVER_DESCRIPTION as STDIO_DESC, mcpInitializeInstructions as stdioInstructions } from "../mcp/output-schemas.js";
 import { pageText, stripInlineTags } from "./lib/html-text.js";
+import { serverSource } from "./lib/server-source.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, fail = 0;
@@ -70,7 +71,7 @@ ok(/\bx402 and MPP\b/.test(CATEGORY_LINE) && categoryLine({ mpp: false }) === "P
   const offLede = pageText(stripInlineTags((off.match(/<p class="hm-lede"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "")).trim();
   ok(offLede === leadSentence({ mpp: false, receipts: false }) && !/MPP/.test(offLede), `with MPP off the home lede offers x402 alone ("${offLede}")`);
   ok(/href="\/what-is-x402"/.test((off.match(/<p class="hm-lede"[^>]*>[\s\S]*?<\/p>/) || [""])[0]), "with MPP off the x402 wire name stays linked");
-  ok(/ledgerHomePage\([^;]*mpp: mppMethodsSummary\(\)\.enabled \}\)/.test(read("src/server.js")), "the \"/\" route passes the MPP switch to the hero");
+  ok(/ledgerHomePage\([^;]*mpp: mppMethodsSummary\(\)\.enabled \}\)/.test(serverSource()), "the \"/\" route passes the MPP switch to the hero");
   ok(/export function ledgerHomePage\([^\n]*\{[^\n]*\breceipts = receiptsServed\(\)(?:,[^\n]*)? \} = \{\}\) \{/.test(read("src/ledger-home.js")), "the hero's receipt clause defaults to the served switch (receiptsServed)");
 }
 

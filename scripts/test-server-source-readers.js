@@ -37,16 +37,20 @@ export function directReads(text) {
   const named = new Set();
   for (const m of text.matchAll(/(?:const|let|var)\s+(\w+)\s*=\s*([^;\n]*)/g)) if (PATH_TEXT.test(m[2])) named.add(m[1]);
   lines.forEach((l, i) => {
-    for (const m of l.matchAll(/readFileSync\(([^\n]*)/g)) {
-      // The call's first argument: up to the comma or paren that closes it.
-      let depth = 0, arg = "";
-      for (const ch of m[1]) {
+    // A call that reads text: a read-named function, or any function handed a
+    // text encoding (an alias such as rf(path, "utf8")).
+    for (const m of l.matchAll(/(?<![\w$])([\w$]+)\(([^\n]*)/g)) {
+      // The call's arguments: up to the paren that closes it.
+      let depth = 0, args = "";
+      for (const ch of m[2]) {
         if (ch === "(") depth++;
         if (ch === ")") { if (depth === 0) break; depth--; }
-        if (ch === "," && depth === 0) break;
-        arg += ch;
+        args += ch;
       }
-      if (PATH_TEXT.test(arg) || named.has(arg.trim())) hits.push([i + 1, l.trim()]);
+      let d = 0, first = "";
+      for (const ch of args) { if (ch === "(") d++; if (ch === ")") d--; if (ch === "," && d === 0) break; first += ch; }
+      const reads = /read/i.test(m[1]) || /^\s*[^,]*,\s*["']utf-?8["']/.test(args.slice(first.length - 1 < 0 ? 0 : first.length - 1));
+      if (reads && (PATH_TEXT.test(first) || named.has(first.trim()))) { hits.push([i + 1, l.trim()]); break; }
     }
   });
   return hits;
@@ -55,6 +59,10 @@ export function directReads(text) {
 // Live controls: the detector flags each direct form and passes the helper.
 ok(directReads(`const s = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");`).length === 1, "control: a direct read by URL is flagged");
 ok(directReads(`const s = fs.readFileSync(join(ROOT, "src", "server.js"), "utf8");`).length === 1, "control: a direct read by joined path is flagged");
+ok(directReads(`const s = await readFile("src/server.js", "utf8");`).length === 1, "control: an fs/promises read is flagged");
+ok(directReads(`const s = read("src/server.js", "utf8");`).length === 1, "control: a read through a local alias is flagged");
+ok(directReads(`const srv = rf(new URL("../src/server.js", import.meta.url), "utf8");`).length === 1, "control: a read through any alias that names an encoding is flagged");
+ok(directReads(`spawn(process.execPath, [fileURLToPath(new URL("../src/server.js", import.meta.url))]);`).length === 0, "control: booting the server is not a read");
 ok(directReads(`const P = join(ROOT, "src/x402-index.js");\nconst s = readFileSync(P, "utf8");`).length === 1, "control: a read through a named path is flagged");
 ok(directReads(`const s = serverSource();\nconst j = readFileSync(join(ROOT, "mcp", "server.json"), "utf8");`).length === 0, "control: the helper and another server file are not flagged");
 
@@ -111,11 +119,16 @@ export function moduleShapeProblem(text) {
   let end = lines.length - 1;
   while (end > i && !lines[end].trim()) end--;
   if (lines[end] !== "}") return "the factory's closing brace does not end the file";
+  // A dynamic import resolves from this file's directory, one below src/: a
+  // sibling of server.js is "../x.js" here, and "./x.js" names nothing.
+  const local = lines.findIndex((l) => /\bimport\(\s*["'`]\.\/(?!server\/)/.test(l));
+  if (local >= 0) return `line ${local + 1} imports "./" from src/server/, where src/ modules are "../": ${lines[local].trim().slice(0, 80)}`;
   return "";
 }
 ok(moduleShapeProblem("// c\nimport { a } from \"../a.js\";\n\nexport function createX(ctx) {\nconst y = 1;\n}\n") === "", "control: an import-and-factory module reads as the shape");
 ok(moduleShapeProblem("import { a } from \"../a.js\";\nsetInterval(a, 1000);\nexport function createX(ctx) {\n}\n") !== "", "control: a statement before the factory is refused");
 ok(moduleShapeProblem("export function createX(ctx) {\n}\nconst cache = new Map();\n") !== "", "control: a statement after the factory is refused");
+ok(moduleShapeProblem("export function createX(ctx) {\napp.post(\"/x\", async () => { await import(\"./refund-ledger.js\"); });\n}\n") !== "", "control: a moved dynamic import still spelled from src/ is refused");
 for (const m of onDisk) {
   const why = moduleShapeProblem(readFileSync(join(REPO_ROOT, m), "utf8"));
   ok(!why, `${m} has no import-time effect (imports, then one exported factory)${why ? `: ${why}` : ""}`);

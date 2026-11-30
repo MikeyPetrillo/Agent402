@@ -8,6 +8,7 @@
 // viaMPPWireInternal only, and that an EXTERNAL settled call still books as
 // before. Runs against the module's /tmp ephemeral DB (no /data here).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { serverSource } from "./lib/server-source.js";
 process.env.STATS_ALLOW_EPHEMERAL = "true";
 const { recordServedCall, getStats } = await import("../src/stats.js");
 let pass = 0, fail = 0;
@@ -37,7 +38,7 @@ ok(c.viaProofOfWork === b.viaProofOfWork + 1 && c.viaUSDCInternal === b.viaUSDCI
 // token. Pinned from source: both halves are one line each.
 {
   const { readFileSync: rf } = await import("node:fs");
-  const srv = rf(new URL("../src/server.js", import.meta.url), "utf8");
+  const srv = serverSource();
   ok(/internal: method === "usdc" && \(isSyntheticRequest\(req\) \|\| isOwnWallet\(payerFromRequest\(req\)\)\)/.test(srv), "the odometer books an own-wallet payer as internal even without the token");
   const rb = rf(new URL("./refresh-bazaar.js", import.meta.url), "utf8");
   ok((rb.match(/headers: \{ \.\.\.heartbeatHeaders\(\)/g) || []).length === 1 && (rb.match(/buyMissingRoute\(t, \{[^}\n]*headers: heartbeatHeaders\(\)/g) || []).length === 1

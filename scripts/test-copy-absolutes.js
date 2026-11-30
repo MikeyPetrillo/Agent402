@@ -80,7 +80,8 @@ const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "
 // read like any page (scripts/build-fixtures.js writes it).
 const SAMPLE_PDF = "assets/fixtures/sample-report.pdf";
 const files = tracked.filter((f) => (TEXT.test(f) || f === SAMPLE_PDF) && !NOT_SURFACES.some(([re]) => re.test(f)));
-const read = (rel) => { try { return readFileSync(join(root, rel), "utf8"); } catch { return null; } };
+// src/server.js is read with its moved src/server/ modules inlined (scripts/lib/server-source.js).
+const read = (rel) => { try { return rel === "src/server.js" ? serverSource() : readFileSync(join(root, rel), "utf8"); } catch { return null; } };
 
 // Rail counts are DERIVED here from src/rails.js, so a rail added there moves
 // what the rule accepts. Package descriptions said "USDC on Base + 11 more
@@ -667,7 +668,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
 // SOURCE here instead: a file that reaches a model upstream must have its tool
 // array in the list, directly or through one alias hop.
 {
-  const server = read("src/server.js") || "";
+  const server = serverSource() || "";
   ok(/MODEL_BACKED_SLUGS/.test(server) && /export function isModelBacked/.test(server),
      "the catalog derives modelBacked from the kits rather than a hand-kept slug list");
 
@@ -1156,7 +1157,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
   ok(wrong.length === 0, `no served module types a "not charged" claim outside the kept list${wrong.length ? ` - ${wrong.join(" || ")}` : ""}`);
   // The sentence is printed where it is true: the direct dispatchers mark a
   // route call, every in-process executor marks its step.
-  ok(/runAsRouteCall\(\(\) => tool\.handler\(input, req\)\)/.test(read("src/server.js") || "") && /runAsRouteCall\(\(\) => entry\.def\.handler\(params, callReq\)\)/.test(read("src/mcp-http.js") || ""),
+  ok(/runAsRouteCall\(\(\) => tool\.handler\(input, req\)\)/.test(serverSource() || "") && /runAsRouteCall\(\(\) => entry\.def\.handler\(params, callReq\)\)/.test(read("src/mcp-http.js") || ""),
      "the HTTP tool route and the hosted connector run the handler as a route call");
   const steps = [["src/tools/decide-kit.js", /runAsStep\(\(\) => Promise\.resolve\(def\.handler\(toolParams\)\)\)/], ["src/tools/decide-kit.js", /runAsStep\(\(\) => router\.handler\(/], ["src/tools/route-execute.js", /runAsStep\(\(\) => def\.handler\(params\)\)/], ["src/tools/skill-runner.js", /runAsStep\(\(\) => handler\(input\)\)/], ["src/tools/bundle-kit.js", /runAsStep\(\(\) => legTool\(slug\)\.handler\(input, ctx\)\)/]];
   for (const [rel, re] of steps) ok(re.test(read(rel) || ""), `${rel} runs its step marked (${re.source.slice(0, 40)})`);

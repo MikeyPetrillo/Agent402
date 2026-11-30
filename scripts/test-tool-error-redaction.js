@@ -386,7 +386,7 @@ try {
   const { stripControlChars } = await import("../src/prepayment-refusal.js");
   const { readFileSync: rf } = await import("node:fs");
   ok(!/[\n\r\u2028\u2029\u0007]/.test(stripControlChars("a\nb\r\u2028c\u2029d\u0007e")), "stripControlChars leaves no newline, carriage return, line or paragraph separator or bell");
-  const server = rf(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const at = server.indexOf("function logToolError(");
   const fn = server.slice(at, at + 4000);
   ok(/console\.error\(`\[tool-error\][^`]*msg=\$\{stripControlChars\(message/.test(fn), "logToolError prints the message through stripControlChars");

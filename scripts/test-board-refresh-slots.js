@@ -5,6 +5,7 @@
 // Offline, on a simulated clock: no timer of the host runs.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
+import { serverSource } from "./lib/server-source.js";
 
 const S = await import("../src/board-refresh-slots.js");
 const cad = await import("../src/refresh-cadence.js");
@@ -58,7 +59,7 @@ ok(cad.cadenceWords(cad.LEADERBOARD_DEFAULT_REFRESH_MS) === "every 12 hours" && 
   const mpp = await import("../src/mpp-leaderboard.js");
   ok(sol.SOLANA_LB_DEFAULT_REFRESH_MS === 12 * H && mpp.MPP_LB_REFRESH_MS === 12 * H && mpp.MPP_LB_STALE_MS === 36 * H, "the Solana and MPP boards read the same 12 hours");
   ok(/scheduleBoardRefresh\(\{\s*board: "base"/.test(read("../src/leaderboard.js")) && /scheduleBoardRefresh\(\{\s*board: "solana"/.test(read("../src/solana-leaderboard.js")) && /scheduleBoardRefresh\(\{\s*board: "mpp"/.test(read("../src/mpp-leaderboard.js")), "each board starts through the slot schedule");
-  ok(/addBoardRefreshQuietCheck\(\(\) => \(crawlInProgress\(\)/.test(read("../src/server.js")), "the server hands in the index crawl check");
+  ok(/addBoardRefreshQuietCheck\(\(\) => \(crawlInProgress\(\)/.test(serverSource()), "the server hands in the index crawl check");
 }
 
 // --- three boards over two days: twice a day each, never two at once ----------------

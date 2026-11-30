@@ -20,6 +20,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync, readdirSync } from "node:fs";
 import { stubGuardResolver, stubGuardLookup, oneV4 } from "./lib/guard-resolver-stub.js";
 import { JSDOM, VirtualConsole } from "jsdom";
+import { serverSource } from "./lib/server-source.js";
 import {
   checkReportGrounding, extractClaims, groundingValues, combineGrounding, groundingNote, shownGroundingNote,
   GROUNDING_CLAIM_CAP, GROUNDING_LIST_CAP,
@@ -314,7 +315,7 @@ for (const [kit, f] of Object.entries(KITS)) {
     ok(/const out = [^;]*\bgrounding\b/s.test(s.replace(/\n\s*\/\/[^\n]*/g, "")), `${f} puts the result on its JSON as "grounding"`);
   }
   const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
-  ok(/shownGroundingNote\(out\?\.grounding\)/.test(read("../src/server.js")), "the card and monitor bundle carries the note when it is switched on");
+  ok(/shownGroundingNote\(out\?\.grounding\)/.test(serverSource()), "the card and monitor bundle carries the note when it is switched on");
   ok((read("../src/human-checkout.js").match(/groundingNote/g) || []).length >= 3, "a delivered and a public card report carry the note");
   ok((read("../src/monitor-scheduler.js").match(/groundingNote/g) || []).length >= 3, "a monitor report carries the note");
   ok(/id="grounding-note"/.test(read("../assets/js/report-view.js")) && /bundle\.groundingNote/.test(read("../assets/js/report-view.js")), "the viewer shows the note and keeps it in the JSON download");

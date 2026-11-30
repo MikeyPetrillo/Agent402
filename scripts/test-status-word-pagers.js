@@ -30,6 +30,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { load as yamlLoad } from "js-yaml";
 import { OPEN_BODY_RE, OPEN_BODY, OPENS_ISSUE_RE } from "./lib/monitor-issue-text.js";
+import { serverSource } from "./lib/server-source.js";
 // A step files its issue through the shared opener (scripts/check-issue.js),
 // whose opening text is OPEN_BODY; a step with its own --body-file sends its
 // saved state instead, so it does not carry the Worker's body.
@@ -238,7 +239,7 @@ await check("Worker: coverageReads pages only on alert=sustained, never on degra
   assert.match(ALARMS.find((x) => x.title === CRT).body({}), /coverageReads\.alert=sustained/, "the body names the word it pages on");
 });
 await check("server: coverageReads publishes status and alert from the verdict, sustained only when the verdict is", async () => {
-  const server = await readFile(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const line = server.split("\n").find((l) => /^\s*coverageReads: /.test(l)) || "";
   assert.match(line, /const v = coverageReadsVerdict\(\); return \{ status: v\.status, alert: v\.sustained === true \? "sustained" : "ok" \};/, line);
   assert.doesNotMatch(server, /coverageReadsWord/, "the server reads the verdict, not the one word");
@@ -959,7 +960,7 @@ await rm(dir, { recursive: true, force: true });
     inflightCover: "operator view only: the in-flight coverage counts behind coverageReads, which pages",
     fundingRunway: "operator view only: a forecast from readings the low-water words already take, each of which pages on its own word (src/funding-runway.js)",
   };
-  const server = await readFile(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const start = server.indexOf('app.get("/api/gateway-status"');
   const open = server.indexOf("  const body = {", start);
   const close = server.indexOf("\n  };\n", open);
