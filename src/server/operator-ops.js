@@ -59,6 +59,7 @@ import { tempoDiscoveryInfo, tempoSelfRecipient } from "../mpp-tempo.js";
 import { tempoRpc } from "../tempo-buyer.js";
 import { upstreamKeyStatus } from "../upstream-key.js";
 import { verifyInboundPayment } from "../payment-verify.js";
+import { checkLateBindings } from "../bind-late.js";
 
 export function registerOperatorOps(app, ctx) {
 const { BASE_URL, CATALOG, DISCOVERY_SNAPSHOTS, QUOTE_TRUST, TRAFFIC, UNPAID_BUDGET, WALLET_ADDRESS, discoveryGateStatus, isOwnWallet, operatorAuthed, operatorHeavyLimited, operatorLedgerLimited, operatorNotFound, surfaceMemo, withDispatchFields } = ctx;
@@ -586,5 +587,5 @@ app.get("/__operator/outbound-destinations.json", async (req, res) => {
   res.set("Cache-Control", "no-store").json(body);
 });
 // @inline-end
-return { searchData, mppReconciler, bindLate(late) { ({ chainSellerViewMemo, datasetSources, discoveryCpuBudget } = late); } };
+return { searchData, mppReconciler, bindLate(late) { ({ chainSellerViewMemo, datasetSources, discoveryCpuBudget } = checkLateBindings("operatorOps", { chainSellerViewMemo: ["stats"], datasetSources: "function", discoveryCpuBudget: ["spent"] }, late)); } };
 }

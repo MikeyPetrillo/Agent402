@@ -1171,10 +1171,14 @@ for (const w of publicIndexBootWarnings()) console.warn(w);
 // DIRECT_UPSTREAM_*: a partly set or invalid direct-upstream switch is named
 // (never its values) once at boot; the upstream stays off until it is whole.
 for (const w of directUpstreamBootWarnings()) console.warn(w);
-// A mapped id that can never take a direct attempt, or family failover the
-// map misses, is named by code and count (the ids come from the secret).
+// A mapped id that can never take a direct attempt is named by code and count
+// (the ids come from the secret). Boot reads no listing, so a family failover
+// the map misses is only an info note here; model-drift checks it against the
+// direct upstream's listing.
 {
-  const gaps = directMapGaps();
+  const all = directMapGaps();
+  const gaps = all.filter((g) => !g.info);
+  if (all.length > gaps.length) console.log(`note: DIRECT_UPSTREAM_MODELS has ${all.length - gaps.length} family failover(s) unmapped, unchecked against the direct upstream's listing at boot`);
   if (gaps.length) {
     const codes = Object.entries(gaps.reduce((a, g) => ({ ...a, [g.code]: (a[g.code] || 0) + 1 }), {})).map(([c, n]) => `${c} x${n}`).join(", ");
     console.warn(`WARNING: DIRECT_UPSTREAM_MODELS has ${gaps.length} gap(s) no direct attempt reaches (${codes}); see directMapGaps in src/tools/llm-gateway-kit.js`);

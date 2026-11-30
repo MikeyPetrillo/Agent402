@@ -7,13 +7,13 @@
 //   node scripts/test-run-test-job.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { load } from "js-yaml";
 import { expandedDeployWorkflow, rawDeployWorkflow } from "./lib/ci-workflow.js";
-import { evalIf, fillExpressions, rewritePort, testCalls } from "./ci/run-test-job.js";
+import { evalIf, fillExpressions, rewritePort, testCalls, runBash, serverStepEnv } from "./ci/run-test-job.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const RUNNER = join(ROOT, "scripts", "ci", "run-test-job.js");
@@ -89,6 +89,46 @@ ok(fillExpressions("${{ github.event.pull_request.head.repo.fork && '1' || '' }}
 ok(fillExpressions("${{ runner.os }}-${{ github.sha }}") === "-", "every other expression reads blank");
 ok(rewritePort("TARGET_URL=http://127.0.0.1:3000 x; curl localhost:3000/a; PORT=3000 node s; PORT=30001", 23456) === "TARGET_URL=http://127.0.0.1:23456 x; curl localhost:23456/a; PORT=23456 node s; PORT=30001", "the CI port is rewritten in every spelling, and only that port");
 ok(rewritePort("sudo dmesg | x || true\n  sudo -n ls", 1) === "sudo -n dmesg | x || true\n  sudo -n ls", "sudo never prompts");
+
+// A step past its timeout is killed as a process group: the shell and what
+// it started in the background, not the shell alone.
+{
+  const dir = mkdtempSync(join(tmpdir(), "run-test-job-pgid-"));
+  try {
+    const pidFile = join(dir, "bg.pid");
+    const script = join(dir, "step.sh");
+    writeFileSync(script, `sleep 300 &\necho $! > ${JSON.stringify(pidFile)}\nsleep 300\n`);
+    const t0 = Date.now();
+    const run = runBash(script, { PATH: process.env.PATH }, { timeoutMs: 800, cwd: dir, logFd: "ignore" });
+    const code = await run.done;
+    ok(run.state.timedOut && code !== 0 && Date.now() - t0 < 30_000, `a step past its timeout ends, failed (exit ${code})`);
+    const bg = existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8").trim()) : 0;
+    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+    let gone = false;
+    for (let i = 0; i < 50 && !gone; i++) { gone = bg > 0 && !alive(bg); if (!gone) await new Promise((r) => setTimeout(r, 100)); }
+    ok(bg > 0 && gone, `the step's background child dies with it (pid ${bg})`);
+    if (bg > 0 && alive(bg)) try { process.kill(bg, "SIGKILL"); } catch {}
+    writeFileSync(join(dir, "quick.sh"), "exit 0\n");
+    const quick = runBash(join(dir, "quick.sh"), { PATH: process.env.PATH }, { cwd: dir, logFd: "ignore" });
+    ok(typeof (await quick.done) === "number" && quick.state.timedOut === false, "a step with no timeout runs to its own end");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+// The server step boots on store files of its own, never the /tmp defaults
+// another local boot uses: each run a fresh directory, over any inherited
+// store path, with the step's own env still last.
+{
+  const a = serverStepEnv({ PATH: "/bin", STATS_DB_DIR: "/tmp/shared" });
+  const b = serverStepEnv({ PATH: "/bin" });
+  ok(typeof a.STATS_DB_DIR === "string" && a.STATS_DB_DIR !== "/tmp/shared" && a.STATS_DB_DIR.startsWith(tmpdir()), `an inherited store path is replaced by the run's own (${a.STATS_DB_DIR})`);
+  ok(a.STATS_DB_DIR !== b.STATS_DB_DIR, "two runs get two store directories");
+  ok(a.STATE_DATABASE_URL === "" && a.PATH === "/bin", "the state database is off and the base env is kept");
+  const c = serverStepEnv({}, { STATS_DB_DIR: "/x" });
+  ok(c.STATS_DB_DIR === "/x", "the step's own env wins");
+  for (const d of [a.STATS_DB_DIR, b.STATS_DB_DIR, dirname(c.TRAFFIC_DIR)]) if (d && d.startsWith(tmpdir())) rmSync(d, { recursive: true, force: true });
+  const src = readFileSync(RUNNER, "utf8");
+  ok(/s\.action === "server" \? serverStepEnv\(base, stepEnv\)/.test(src), "the runner boots the server step with serverStepEnv");
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

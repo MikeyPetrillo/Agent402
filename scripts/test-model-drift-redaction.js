@@ -125,6 +125,7 @@ const redact = (text) => {
     "FAIL - direct upstream: every mapped id can take a direct attempt and every family failover is mapped (successor_unmapped x1, retired x1)",
     "ok - direct upstream: every mapped id can take a direct attempt and every family failover is mapped",
     "note - direct upstream: 1 model-tier pair(s) with no routable OpenRouter endpoint under the tier's bound",
+    "note - direct upstream: 1 family failover(s) unchecked, no listing to read",
     "note - DIRECT_UPSTREAM_URL / DIRECT_UPSTREAM_MODELS unset: the direct-upstream listed-price check is skipped",
   ];
   for (const line of lines) {

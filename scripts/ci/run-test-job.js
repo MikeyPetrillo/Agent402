@@ -22,8 +22,13 @@
 //     for a fork PR (`github.event.pull_request.head.repo.fork` reads true, and
 //     the cost table is optional); --with-secrets reads `${{ secrets.X }}` from
 //     this shell's X (export UPSTREAM_COSTS_JSON to run as a push does).
+//   - every step runs in a process group of its own, and a step past its
+//     timeout-minutes is killed as a group, so a server or helper it started
+//     in the background goes with it.
 //   - the free-mode server step (its run boots `node src/server.js &`) runs in
-//     the background on a free port below 32768; every `localhost:3000`,
+//     the background on a free port below 32768, with every file store in a
+//     temp directory of its own (scripts/lib/own-stores.js), so it never shares
+//     a /tmp store with another local boot; every `localhost:3000`,
 //     `127.0.0.1:3000` and `PORT=3000` in every step is rewritten to that port,
 //     and TARGET_URL names it for every step. `sudo` becomes `sudo -n`.
 //   - `if:` is evaluated for success(), failure(), always() and cancelled();
@@ -40,6 +45,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { load } from "js-yaml";
 import { expandWorkflow, rawDeployWorkflow } from "../lib/ci-workflow.js";
+import { ownStoreEnv } from "../lib/own-stores.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CI_PORT = 3000;
@@ -205,14 +211,24 @@ function baseEnv(runnerTemp) {
   return { ...env, ...(CI_HOST ? { CI: "true" } : {}), RUNNER_TEMP: runnerTemp, GITHUB_WORKSPACE: ROOT };
 }
 
-function runBash(script, env, { logFd = null, detached = false, timeoutMs = 0 } = {}) {
-  const child = spawn(BASH[0], [...BASH[1], script], { cwd: ROOT, env, detached, stdio: logFd === null ? ["ignore", "inherit", "inherit"] : ["ignore", logFd, logFd] });
+/** The server step's environment: the job's, then a store directory of its
+ *  own (after the base, so no inherited store path is shared), then the step's. */
+export function serverStepEnv(base, stepEnv = {}, stores = ownStoreEnv("run-test-job")) {
+  return { ...base, ...stores, ...stepEnv };
+}
+
+/** Run one step's script in a process group of its own (detached), so a
+ *  timeout kills the group: the shell and everything it started. `timedOut`
+ *  reads true once the timeout fired. */
+export function runBash(script, env, { logFd = null, timeoutMs = 0, cwd = ROOT } = {}) {
+  const child = spawn(BASH[0], [...BASH[1], script], { cwd, env, detached: true, stdio: logFd === null ? ["ignore", "inherit", "inherit"] : ["ignore", logFd, logFd] });
+  const state = { timedOut: false };
   const done = new Promise((resolve) => {
     let timer = null;
-    if (timeoutMs) timer = setTimeout(() => { try { process.kill(detached ? -child.pid : child.pid, "SIGKILL"); } catch {} }, timeoutMs);
+    if (timeoutMs) timer = setTimeout(() => { state.timedOut = true; try { process.kill(-child.pid, "SIGKILL"); } catch {} }, timeoutMs);
     child.on("exit", (code, signal) => { if (timer) clearTimeout(timer); resolve(code ?? (signal ? 128 : 1)); });
   });
-  return { child, done };
+  return { child, done, state };
 }
 
 async function waitHealthy(port, ms) {
@@ -248,8 +264,12 @@ async function main() {
     serverPgid = null;
     setTimeout(() => { try { process.kill(-pg, "SIGKILL"); } catch {} }, 3000).unref();
   };
-  for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { stopServer(); process.exit(130); });
-  process.on("exit", stopServer);
+  // A step runs in its own process group, so a Ctrl-C at the terminal does not
+  // reach it: the runner ends the running step's group with its own.
+  let stepPgid = null;
+  const stopStep = () => { if (stepPgid !== null) { try { process.kill(-stepPgid, "SIGKILL"); } catch {} stepPgid = null; } };
+  for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { stopStep(); stopServer(); process.exit(130); });
+  process.on("exit", () => { stopStep(); stopServer(); });
 
   const selected = (s) => s.action === "server" || !o.only.length || o.only.some((t) => s.name.toLowerCase().includes(t));
   const results = [];
@@ -261,8 +281,9 @@ async function main() {
     // --keep-going runs a step as if nothing had failed, and a failure() step once something has.
     const go = o.keepGoing ? evalIf(s.if, false) || evalIf(s.if, failed) : evalIf(s.if, failed);
     if (!go) { results.push({ s, status: "skipped", why: failed ? "after a failure" : "if: false" }); continue; }
-    const env = { ...base };
-    for (const [k, v] of Object.entries(s.env)) env[k] = rewritePort(fillExpressions(v, o), port);
+    const stepEnv = {};
+    for (const [k, v] of Object.entries(s.env)) stepEnv[k] = rewritePort(fillExpressions(v, o), port);
+    const env = s.action === "server" ? serverStepEnv(base, stepEnv) : { ...base, ...stepEnv };
     const script = join(tmp, `step-${s.index}.sh`);
     writeFileSync(script, rewritePort(fillExpressions(s.run, o), port));
     console.log(`\n==> [${s.index}] ${s.name}`);
@@ -270,7 +291,7 @@ async function main() {
     let code;
     if (s.action === "server") {
       const fd = openSync(serverLog, "a");
-      const { child, done } = runBash(script, env, { logFd: fd, detached: true });
+      const { child, done } = runBash(script, env, { logFd: fd });
       serverPgid = child.pid;
       code = await done;
       closeSync(fd);
@@ -278,7 +299,11 @@ async function main() {
       if (code === 0 && !(await waitHealthy(port, 120_000))) code = 1;
       console.log(code === 0 ? `server up on ${target} (log ${serverLog})` : `server did not come up: see ${serverLog}`);
     } else {
-      code = await runBash(script, env, { timeoutMs: s.timeoutMinutes ? s.timeoutMinutes * 60_000 : 0 }).done;
+      const run = runBash(script, env, { timeoutMs: s.timeoutMinutes ? s.timeoutMinutes * 60_000 : 0 });
+      stepPgid = run.child.pid;
+      code = await run.done;
+      stepPgid = null;
+      if (run.state.timedOut) console.log(`step ${s.index} passed its ${s.timeoutMinutes} min timeout: its process group was killed`);
     }
     const secs = Math.round((Date.now() - t0) / 1000);
     results.push({ s, status: code === 0 ? "ok" : "failed", code, secs });
