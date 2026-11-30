@@ -34,7 +34,10 @@ ok(canonicalModel("gpt-4o-mini") === "openai/gpt-4o-mini", "bare gpt name maps t
 ok(canonicalModel("claude-opus-4") === "anthropic/claude-opus-4", "bare claude name maps to anthropic/");
 ok(canonicalModel("gemini-3.5-flash-lite") === "google/gemini-3.5-flash-lite", "bare gemini name maps to google/");
 ok(canonicalModel("o3-mini") === "openai/o3-mini", "bare o3 name maps to openai/");
-ok(canonicalModel("claude-haiku-4-5-20251001") === "anthropic/claude-haiku-4.5" && canonicalModel("claude-sonnet-4-5-20250929") === "anthropic/claude-sonnet-4.5" && canonicalModel("claude-opus-4-1-20250805") === "anthropic/claude-opus-4.1", "Anthropic dated ids (what Claude Code / the SDKs send) resolve to the OpenRouter family id");
+ok(canonicalModel("claude-haiku-4-5-20251001") === "anthropic/claude-haiku-4.5" && canonicalModel("claude-opus-4-1-20250805") === "anthropic/claude-opus-4.1", "Anthropic dated ids (what Claude Code / the SDKs send) resolve to the OpenRouter family id");
+// Sonnet 4.5 retired 2026-11-30 (RETIRING_MODELS): its dated id, a stock SDK
+// default, resolves past the family id to the successor that serves it.
+ok(canonicalModel("claude-sonnet-4-5-20250929") === "anthropic/claude-sonnet-5.5" && canonicalModel("anthropic/claude-sonnet-4.5") === "anthropic/claude-sonnet-5.5", "the retired Sonnet 4.5 dated id resolves to its successor, claude-sonnet-5.5");
 ok(canonicalModel("claude-sonnet-5") === "anthropic/claude-sonnet-5" && canonicalModel("claude-opus-5") === "anthropic/claude-opus-5" && canonicalModel("claude-3-5-sonnet-20241022") === "anthropic/claude-3-5-sonnet", "undated ids untouched; legacy claude-3-5-sonnet-<date> only loses the date");
 // A family prefix that is not an upstream id resolves to its concrete model
 // (2026-08-26: "anthropic/claude-opus" was advertised on /v1/models and
