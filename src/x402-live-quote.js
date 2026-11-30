@@ -117,6 +117,16 @@ export function challengeFromLive402({ header, body } = {}) {
   return null;
 }
 
+/** The accepts array a challenge object holds (challengeFromLive402), by
+ *  the key order acceptsFromLive402 reads, or null. */
+export function acceptsOfChallenge(challenge) {
+  if (!challenge || typeof challenge !== "object") return null;
+  for (const k of ["accepts", "paymentRequirements", "payment_requirements", "requirements"]) {
+    if (Array.isArray(challenge[k]) && challenge[k].length) return challenge[k];
+  }
+  return null;
+}
+
 /**
  * A required x402 extension in the challenge that the router's buyer cannot
  * fill, judged by the same rule the buyer refuses on before it signs

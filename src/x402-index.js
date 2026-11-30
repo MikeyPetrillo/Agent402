@@ -204,7 +204,7 @@ import { RAILS } from "./rails.js";
 import { CHAIN_PAGES } from "./market-page.js";
 import { WELL_KNOWN_PATH, discoveryNote } from "./discovery-note.js";
 import { judgeFreeResponse } from "./tool-judge.js";
-import { acceptsFromLive402, challengeFromLive402, unfillableExtensionOf, quoteFromAccepts, probeMethodsFor, probeAttemptsFor, isQuoteResponse, joinSellerRoute } from "./x402-live-quote.js";
+import { acceptsOfChallenge, challengeFromLive402, unfillableExtensionOf, quoteFromAccepts, probeMethodsFor, probeAttemptsFor, isQuoteResponse, joinSellerRoute } from "./x402-live-quote.js";
 import { evmDomainsOfAccepts, domainTruthFor } from "./evm-usdc-domain.js";
 import { priceToMicroUsd, priceUsdOf, isPricedAboveZero, atomicContext, atomicAmountToDollars, tokenDecimalsOf } from "./price-usd.js";
 // Re-exported: the dataset snapshot, the server and the tests import it from here.
@@ -3201,11 +3201,28 @@ const laneSpan = (name, fn) => timeSpan(name, fn);
 // hashed in the read's continuation, every crawl whose body landed in one
 // poll phase hashed its document in that one iteration. null for no body,
 // with no turn taken.
+// A long document is hashed a slice per lane turn (a multi-megabyte hash is
+// one stretch of tens of ms), with the digest bodyHash gives: a string is cut
+// only between UTF-16 code units that are not a surrogate pair, so each
+// slice encodes to the bytes it holds in the whole.
+const CRAWL_HASH_SLICE = 1 << 20;
 async function crawlBodyHash(body) {
   if (typeof body !== "string" && !Buffer.isBuffer(body)) return null;
   await crawlLaneTurn();
-  return laneSpan("crawl-hash", () => bodyHash(body));
+  if (body.length <= CRAWL_HASH_SLICE) return laneSpan("crawl-hash", () => bodyHash(body));
+  const h = createHash("sha256");
+  for (let i = 0; i < body.length;) {
+    let j = Math.min(body.length, i + CRAWL_HASH_SLICE);
+    if (typeof body === "string" && j < body.length) { const c = body.charCodeAt(j - 1); if (c >= 0xd800 && c <= 0xdbff) j--; }
+    const from = i, to = j;
+    laneSpan("crawl-hash", () => h.update(typeof body === "string" ? body.slice(from, to) : body.subarray(from, to)));
+    i = j;
+    if (i < body.length) await crawlLaneTurn();
+  }
+  return h.digest("hex").slice(0, 16);
 }
+/** Test hook: the crawl's sliced hash of `body`. */
+export function _crawlBodyHashForTest(body) { return crawlBodyHash(body); }
 async function runCrawlLaneAsync(gen, sliceMs = CRAWL_SLICE_MS, onSlice = null) {
   await crawlLaneTurn();
   let from = performance.now();
@@ -6111,6 +6128,10 @@ export async function enrichLiveQuotes(tools, originUrl, { ignoreBudget = false,
           ...(method === "POST" ? { body: reqBody } : {}),
           load: { kind: "quote", gate: gated, chargeTo: originUrl },
         });
+        // Each answer is read in its own lane turn: the probes of every
+        // crawl whose answer landed in one poll phase read their bodies (and
+        // parsed their 402s) in that one iteration.
+        if (laneTurn) await laneTurn();
         // A GET that returns 200 has ANSWERED: the route is not paywalled, and
         // there is nothing a POST can add. Following it with an unpaid POST is
         // a second request to somebody else's endpoint on the exact shape most
@@ -6178,14 +6199,17 @@ export async function enrichLiveQuotes(tools, originUrl, { ignoreBudget = false,
         // manifest or registry row: a v1-style 402 that names "base" must key
         // its payTo under eip155:8453, or allPayToOrigins (which reads that
         // key) never sees the wallet and the Base scan never credits it.
-        const live = acceptsFromLive402({ header: res.headers.get("payment-required"), body: body.slice(0, 64_000) });
-        const quote = quoteFromAccepts(Array.isArray(live)
-          ? live.map((a) => (a && typeof a.network === "string" ? { ...a, network: normalizeNetwork(a.network) } : a))
-          : live);
-        // A required extension the router's buyer cannot fill (the rule it
-        // refuses on before signing), judged on the same 402 and kept on the
-        // row, so the label says so before any buy.
-        const unfillable = quote ? unfillableExtensionOf(challengeFromLive402({ header: res.headers.get("payment-required"), body: body.slice(0, 64_000) })) : null;
+        // The 402 is decoded once: its accepts and, for a quote, a required
+        // extension the router's buyer cannot fill (the rule it refuses on
+        // before signing), kept on the row so the label says so before any buy.
+        const { quote, unfillable } = laneSpan("crawl-probe-answer", () => {
+          const challenge = challengeFromLive402({ header: res.headers.get("payment-required"), body: body.slice(0, 64_000) });
+          const live = acceptsOfChallenge(challenge);
+          const q = quoteFromAccepts(Array.isArray(live)
+            ? live.map((a) => (a && typeof a.network === "string" ? { ...a, network: normalizeNetwork(a.network) } : a))
+            : live);
+          return { quote: q, unfillable: q ? unfillableExtensionOf(challenge) : null };
+        });
         if (quote) { learned = { ...quote, method, unfillableExtension: unfillable }; break probe; }
         // A 402 whose accepts we could not turn into a quote. An MPP-only
         // seller answers with a Payment challenge and no x402 accepts at all:
