@@ -5810,7 +5810,10 @@ app.get("/__operator/revenue.json", revenueApi.operatorHandler);
 // MPP, card, prepaid credits, AWS Marketplace and marketplace listings, the
 // all-time and 30-day windows. Operator only: no public surface carries it
 // (publicRevenueBody drops the field).
-app.get("/__operator/revenue-by-source.json", revenueApi.bySourceHandler);
+app.get("/__operator/revenue-by-source.json", (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  return revenueApi.bySourceHandler(req, res);
+});
 // The all-time ledger totals and the MPP sales, shared by /revenue, /api/revenue
 // and the home page count. Each figure is one synchronous pass, so they are
 // built on separate event-loop turns; built in one turn on a stale-memo
