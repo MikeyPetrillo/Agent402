@@ -46,6 +46,8 @@ const SWITCHED = [
   { route: "X-Agent402-Upstream-Key", env: "UPSTREAM_KEY", on: "on", fn: upstreamKeyEnabled, offs: [undefined, "", "off", "no"] },
   // Job-done notices (src/job-notify.js): off unless JOB_NOTIFY=on exactly.
   { route: "one signed POST", env: "JOB_NOTIFY", on: "on", fn: jobNotifyEnabled, offs: [undefined, "", "off", "yes", "ON"] },
+  // Buying credits by an emailed code (the 2026-11-30 "Credits by code" entry).
+  { route: "six-digit code emailed to you", env: "CREDITS_SALES", on: "on", fn: creditsSalesEnabled, offs: [undefined, "", "off", "no"] },
   // The credits spend view, sold with credits.
   { route: "/credits/spend", env: "CREDITS_SALES", on: "on", fn: creditsSalesEnabled, offs: [undefined, "", "off", "no"] },
 ];

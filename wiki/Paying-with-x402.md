@@ -15,49 +15,53 @@ On Base, an x402 exact payment is a signature (EIP-3009): the facilitator submit
 
 ## What the 402 carries
 
-The payment requirements ride in the `PAYMENT-REQUIRED` response header (base64 JSON),
-which is where the x402 v2 spec puts them and where clients should keep reading them: the
-header is authoritative. The JSON body carries the same PaymentRequired object (`x402Version`,
-`error`, `resource`, `accepts`, `extensions`) beside our own fields (`altPayment` on tools that
-take proof-of-work, and `reason`, `hint` and `retry` when a payment was refused), so a reader of
+The payment requirements ride in the `PAYMENT-REQUIRED` response header (base64 JSON), which is
+where the x402 v2 spec puts them and where clients should keep reading them: the header is
+authoritative. The JSON body carries the same PaymentRequired object (`x402Version`, `error`,
+`resource`, `accepts`, `extensions`) beside our own fields (`altPayment` on tools that take
+proof-of-work, and `reason`, `hint` and `retry` when a payment was refused), so a reader of
 either finds the offer and the two never disagree. While prepaid credits are on sale, a route a
-credits key pays also carries `cardCredits`: the URL of the page that sells them by card. A first-contact body also carries `payment`:
-this request's `price` in dollars on the `network` it names (each `accepts` entry keeps its own
-network's amount), one sentence on paying, `noWallet` on a tool that takes proof-of-work, `quote`
-on a route priced from its body (the model, request size and output cap you sent), and links to
-`/llms.txt`, the pay section of `/agents.md` and the MCP connector. A refused payment's body leaves out the
-header's one-line `error`: its `hint` (or, for an MPP credential, the problem's `detail`) says
-what went wrong, and a client that reads `error` first reads that instead. `retry` says what kind of
-change helps: `same-payment` means send the same payment again after `Retry-After`, with no new
-signature; `watch-transaction` (the body lists `transactions`) and `check-wallet` (it lists none) mean
-the settlement is not confirmed (`reason: "settlement-unconfirmed"`) and the transfer may still land, so
-do not sign a new authorization for that call before the expiry the body names (`authorizationValidBefore`,
-`lastValidRound` or `expirationLedger`), or, when it names none, before the paying wallet shows whether
-the transfer landed, and read `refundStatusUrl` (a free refund lookup) when it is there; the same payment
-sent again, in any encoding, gets the same answer without the call running; `fresh-authorization` means sign a new payment,
-and with `reason: "settled-refund-owed"` the earlier transfer of that payment landed and is booked as owed to the
-paying wallet, repaid after on-chain proof (`transactions` names it, `refundStatusUrl` shows where the repayment
-stands), so that call was charged and not served;
+credits key pays also carries `cardCredits`: the URL of the page that sells them by card. A
+first-contact body also carries `payment`: this request's `price` in dollars on the `network` it
+names (each `accepts` entry keeps its own network's amount), one sentence on paying, `noWallet`
+on a tool that takes proof-of-work, `quote` on a route priced from its body (the model, request
+size and output cap you sent), and links to `/llms.txt`, the pay section of `/agents.md` and the
+MCP connector. A refused payment's body leaves out the header's one-line `error`: its `hint`
+(or, for an MPP credential, the problem's `detail`) says what went wrong, and a client that
+reads `error` first reads that instead. `retry` says what kind of change helps: `same-payment`
+means send the same payment again after `Retry-After`, with no new signature;
+`watch-transaction` (the body lists `transactions`) and `check-wallet` (it lists none) mean the
+settlement is not confirmed (`reason: "settlement-unconfirmed"`) and the transfer may still
+land, so do not sign a new authorization for that call before the expiry the body names
+(`authorizationValidBefore`, `lastValidRound` or `expirationLedger`), or, when it names none,
+before the paying wallet shows whether the transfer landed, and read `refundStatusUrl` (a free
+refund lookup) when it is there; the same payment sent again, in any encoding, gets the same
+answer without the call running; `fresh-authorization` means sign a new payment, and with
+`reason: "settled-refund-owed"` the earlier transfer of that payment landed and is booked as
+owed to the paying wallet, repaid after on-chain proof (`transactions` names it,
+`refundStatusUrl` shows where the repayment stands), so that call was charged and not served;
 `fund-wallet` means the paying wallet holds too little of the asset (`reason:
-"insufficient-funds"`) or has no account for it yet (`reason: "no-token-account"`: no USDC token account
-on Solana, no trustline on Stellar, not opted in on Algorand), so a new signature alone is refused the
-same way: fund the wallet or pay on another listed network, and wait the `Retry-After` before trying the
-same wallet again. That body also carries `needs`: the `network`, `asset` and `amount` (base units, with
-`usd`) the refused call asked for. A Solana refusal body with `requote: true` means the facilitator
-that quote named refused the x402 payment before broadcasting it: nothing was charged, so request the route
-again without a payment header and sign against that fresh 402, which names another facilitator's fee
-payer when one is available. A Solana refusal with `reason: "blockhash-expired"` means the
-x402 payment's transaction names a recent blockhash that was no longer valid when it was checked or settled (a Solana
-transaction lands for about 60 to 90 seconds after its blockhash): nothing was charged on x402, so ask for a
-fresh 402 and build the transaction on a fresh blockhash. Every route's challenge is
-valid under `@x402/core`'s own schemas (CI runs all 500+ routes through the official parser),
-and it carries a typed output schema twice: inside the `bazaar` discovery extension (with the
-input schema and an example) and as `accepts[0].outputSchema` on the first accept, so a client
-that reads the spec's field knows the response shape before it pays. The schema sits on the
-first accept only: a buyer echoes its chosen accept back in the payment, so one copy is what
-keeps the challenge under the header ceiling. The field is not signed, so an echoed accept that
-carries no `outputSchema`, or one from an earlier 402, still matches when every other term is the
-same: a payment signed just before a release that changed a route's output schema is accepted.
+"insufficient-funds"`) or has no account for it yet (`reason: "no-token-account"`: no USDC token
+account on Solana, no trustline on Stellar, not opted in on Algorand), so a new signature alone
+is refused the same way: fund the wallet or pay on another listed network, and wait the
+`Retry-After` before trying the same wallet again. That body also carries `needs`: the
+`network`, `asset` and `amount` (base units, with `usd`) the refused call asked for. A Solana
+refusal body with `requote: true` means the facilitator that quote named refused the x402
+payment before broadcasting it: nothing was charged, so request the route again without a
+payment header and sign against that fresh 402, which names another facilitator's fee payer when
+one is available. A Solana refusal with `reason: "blockhash-expired"` means the x402 payment's
+transaction names a recent blockhash that was no longer valid when it was checked or settled (a
+Solana transaction lands for about 60 to 90 seconds after its blockhash): nothing was charged on
+x402, so ask for a fresh 402 and build the transaction on a fresh blockhash. Every route's
+challenge is valid under `@x402/core`'s own schemas (CI runs all 500+ routes through the
+official parser), and it carries a typed output schema twice: inside the `bazaar` discovery
+extension (with the input schema and an example) and as `accepts[0].outputSchema` on the first
+accept, so a client that reads the spec's field knows the response shape before it pays. The
+schema sits on the first accept only: a buyer echoes its chosen accept back in the payment, so
+one copy is what keeps the challenge under the header ceiling. The field is not signed, so an
+echoed accept that carries no `outputSchema`, or one from an earlier 402, still matches when
+every other term is the same: a payment signed just before a release that changed a route's
+output schema is accepted.
 
 ### A small header limit
 

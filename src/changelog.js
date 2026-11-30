@@ -67,8 +67,8 @@ const ENTRIES = [
     title: "Credits by code",
     shownWhen: creditsSalesEnabled,
     items: [
-      "Credits: On a server that sets `CREDITS_SALES`, buying a credits pack takes a six-digit code emailed to you, typed on the same page; the pack you picked carries through sign-in to card checkout, and the thanks page shows the new key once in the browser that bought it.",
-      "Site: On a server that sets `CREDITS_SALES`, prepaid credits are linked from the header, the menu, the footer, the home page, /pricing and the docs, and a 402 body names the credits page in `cardCredits` on routes a credits key can pay.",
+      "Credits: On a server that sets `CREDITS_SALES=on`, buying a credits pack takes a six-digit code emailed to you, typed on the same page; the pack you picked carries through sign-in to card checkout, and the thanks page shows the new key once in the browser that bought it.",
+      "Site: On a server that sets `CREDITS_SALES=on`, prepaid credits are linked from the header, the menu, the footer, the home page, /pricing and the docs, and a 402 body names the credits page in `cardCredits` on routes a credits key can pay.",
     ],
   },
   {
