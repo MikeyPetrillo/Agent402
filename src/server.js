@@ -628,6 +628,7 @@ import { acpFeed, acpManifest } from "./acp.js";
 import { findTools, findRelatedSellers, markWeakMatches, markMissRows } from "./find.js";
 import { windowOf as payerOriginWindow, ourPayers, splitSalesByOrigin, MAX_DAYS as PAYER_ORIGIN_MAX_DAYS } from "./payer-origin.js";
 import { ownWalletMatch } from "./own-wallets.js";
+import { isRouterCallSlug, recordRouterCall, routerCallStore, routerCallsReport, windowOf as routerCallsWindow, MAX_DAYS as ROUTER_CALLS_MAX_DAYS } from "./router-calls.js";
 import { buildPlanSketch } from "./plan-sketch.js";
 import { recordWish, getWishesAggregate, annotateServedAsync, WISH_SERVED_MIN_SCORE, startWishRotation } from "./wish.js";
 import { setAlgorandCrawlSources, makeIndexerInboundCount, startAlgorandCatalogRefresh } from "./algorand-sellers.js";
@@ -3839,6 +3840,24 @@ app.get("/__operator/sales-by-payer-origin.json", async (req, res) => {
   const ours = await ourPayers(rows.map((r) => r.payer), (p) => ownWalletMatch(p)).catch(() => null);
   if (!ours) return res.status(503).json({ error: "the internal wallet lists could not be read; no sale is classified" });
   res.json(splitSalesByOrigin(rows, ours, w));
+});
+// Each paid router call over ?days= (default 30, at most 90): what it was
+// charged and by whom (ours or outside, the payer truncated), what the run
+// did (our own tool, an outside seller bought, no seller, refused, failed)
+// and, for an outside purchase, the seller host, the chain, what our wallet
+// paid and whether it delivered; totals per outcome and per seller
+// (src/router-calls.js). Operator only.
+app.get("/__operator/router-calls.json", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store");
+  let w;
+  try { w = routerCallsWindow({ days: req.query?.days }); } catch { return res.status(400).json({ error: `days must be a whole number from 1 to ${ROUTER_CALLS_MAX_DAYS}` }); }
+  let rows;
+  try { rows = await routerCallStore().rows(); } catch { return res.status(503).json({ error: "the router call records could not be read" }); }
+  const payers = [...new Set(rows.filter((r) => r && r.at >= w.fromMs && !r.internal && r.payer).map((r) => r.payer))];
+  const ours = new Map();
+  for (const p of payers) { try { ours.set(p, await ownWalletMatch(p)); } catch { ours.set(p, null); } }
+  res.json(routerCallsReport(rows, w, (p) => (ours.has(p) ? ours.get(p) : null)));
 });
 app.get("/__operator/judge-timing.json", (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
@@ -14125,6 +14144,29 @@ app.use((req, res, next) => {
       // X-PAYMENT-RESPONSE was the v1 name (kept for old middleware versions).
       // getHeader is case-insensitive but NOT prefix-insensitive, so check both.
       const settleReceipt = res.getHeader("PAYMENT-RESPONSE") || res.getHeader("X-PAYMENT-RESPONSE");
+      // A router call's record for the operator's report (src/router-calls.js):
+      // what the run did (noted by the handler), what was charged and by whom.
+      // Off the response path; a paywall 402 (the handler never ran) is none.
+      if (isRouterCallSlug(def.slug) && res.statusCode !== 402) {
+        try {
+          const status = res.statusCode;
+          const charged = !FREE_MODE && status === 200 && outcome.via !== "undelivered" && paidAndSettled(req, res, { settleReceipt });
+          const x402Path = !req.tempoSettled && !req.stripeSettled && !req.creditsSettled;
+          const network = req.tempoSettled ? "tempo" : req.stripeSettled ? "stripe" : req.creditsSettled ? "credits" : networkFromPaymentResponse(settleReceipt);
+          const run = req.__routerRun || null;
+          const book = () => {
+            const payer = req.creditsSettled ? (req.creditsKeyId || null) : req.tempoSettled ? tempoLedgerPayer(req) : req.stripeSettled ? null : payerFromRequest(req) || payerFromPaymentResponse(settleReceipt);
+            recordRouterCall({
+              slug: def.slug, status, charged, run, payer,
+              rail: req.creditsSettled ? "credits" : "usdc",
+              network,
+              priceUsd: charged ? (x402Path ? paidUsdOf(def, req, res, decodeSettleReceipt(settleReceipt)?.network) : settledPriceUsd(def, req, res)) : 0,
+              internal: isSyntheticRequest(req) || isOwnWallet(payer),
+            });
+          };
+          if (charged) whenTempoLedgerPayerKnown(req, "router-calls", book); else setImmediate(book);
+        } catch { /* the report never touches a payment */ }
+      }
       // A final 200 that settled on any rail (or a credits debit) trusts this
       // client address for the paid-quote window (src/paid-quote-trust.js).
       // Never in FREE_MODE, never for a free call: paidAndSettled reads the
