@@ -2,7 +2,7 @@
 // src/server.js (or any other refactor that must change nothing a caller or
 // the process can see).
 //
-//   node scripts/split-equivalence.js --capture <out.json> [--root <tree>] [--quick]
+//   node scripts/split-equivalence.js --capture <out.json> [--root <tree>] [--quick] [--operator-reads]
 //   node scripts/split-equivalence.js --compare <a.json> <b.json>
 //   node scripts/split-equivalence.js --self-test        (what CI runs)
 //
@@ -118,8 +118,11 @@ function stubFacilitator() {
 
 // ------------------------------------------------------------ normalize ----
 const ISO = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\b/g;
+// Per-boot values: a static asset's version stamp and a process's random id.
+const ASSET_STAMP = /\?v=[a-z0-9]{6,12}\b/g;
+const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g;
 function normText(s, port) {
-  return String(s).split(`127.0.0.1:${port}`).join("127.0.0.1:PORT").replace(ISO, "<ts>");
+  return String(s).split(`127.0.0.1:${port}`).join("127.0.0.1:PORT").replace(ISO, "<ts>").replace(ASSET_STAMP, "?v=<boot>").replace(UUID, "<uuid>");
 }
 function normValue(v, port) {
   if (typeof v === "string") return normText(v, port);
@@ -208,7 +211,11 @@ async function serverSourceOf(root) {
   return { via: "file", text: readFileSync(join(root, "src", "server.js"), "utf8") };
 }
 
-export async function capture(root, { quick = false, log = () => {} } = {}) {
+// Operator reads left out of --operator-reads: a heap snapshot or a sampling
+// profile costs seconds and answers differently every time.
+const OPERATOR_READ_SKIP = new Set(["/__operator/heap.json", "/__operator/heap-sampling.json"]);
+
+export async function capture(root, { quick = false, operatorReads = false, log = () => {} } = {}) {
   const out = { root: undefined, quick };
   // FREE_MODE boot.
   const free = await boot(root, { FREE_MODE: "true" }, "/health");
@@ -234,6 +241,15 @@ export async function capture(root, { quick = false, log = () => {} } = {}) {
     if (quick) tools = tools.filter((_, i) => i % 10 === 0);
     log(`free tool examples: ${tools.length}`);
     for (const e of tools) reads.push({ key: `${e.method} ${e.path} (example)`, ...(await exampleRequest(root, free.url, spec, e.method, e.path)) });
+    // --operator-reads: every operator GET route without a path parameter,
+    // with the token (a moved handler that lost a name answers 500 here).
+    // Off by default and in the self-test: some of them read upstream state.
+    if (operatorReads) {
+      const listed = (await (await fetch(free.url + "/__operator/routes.json", { headers: { "X-Operator-Token": OP_TOKEN } })).json()).routes || [];
+      const gets = listed.filter((r) => r.method === "GET" && !r.path.includes(":") && !OPERATOR_READ_SKIP.has(r.path));
+      log(`operator reads: ${gets.length}`);
+      for (const r of gets) reads.push({ key: `GET ${r.path} (operator)`, url: free.url + r.path, init: { headers: { "X-Operator-Token": OP_TOKEN } } });
+    }
     await readAll(reads, port, out.http);
   } finally { await free.stop(); }
 
@@ -263,13 +279,16 @@ export async function capture(root, { quick = false, log = () => {} } = {}) {
 
 // -------------------------------------------------------------- compare ----
 // The lines a move adds to server.js around a moved body: the module's import,
-// its factory or register call, the names it hands back, one-line hoisted
-// wrappers that delegate to it, and comments.
+// its factory or register call, the names it hands back, the bindLate call
+// that hands it names declared further down, one-line hoisted wrappers that
+// delegate to it, and comments.
 const WRAPPER_ADDED = [
   /^import \{ [\w, ]+ \} from "\.\/server\/[\w-]+\.js";$/,
   /^const \w+ = create\w+\(\{ [\w$, ]+ \}\);$/,
   /^const \{ [\w$, ]+ \} = \w+;$/,
-  /^register\w+\(app, \{ [\w$, ]+ \}\);$/,
+  /^(?:const \w+ = )?register\w+\(app, \{ [\w$, ]+ \}\);$/,
+  // Names server.js declares below the call, handed over before it listens.
+  /^\w+\.bindLate\(\{ [\w$, ]+ \}\);$/,
   /^(?:export )?(?:async )?function \w+\(([\w, ={}]*)\) \{ return \w+\.\w+\([\w, ]*\); \}$/,
   /^\s*\/\/ /,
   /^\s*$/,
@@ -342,8 +361,10 @@ export function compare(a, b) {
     const addedText = new Set(added.map(([, l]) => l));
     // An `export` the moved code cannot carry inside its factory: the line
     // returns without it, and server.js keeps the export as a wrapper.
-    const exportMoved = (l) => l.startsWith("export ") && addedText.has(l.slice("export ".length));
-    const movedExports = new Set(removed.filter(([, l]) => exportMoved(l)).map(([, l]) => l.slice("export ".length)));
+    // A dynamic import of a sibling module, one directory down: "./x.js" reads "../x.js".
+    const importMoved = (l) => /\bimport\("\.\/[\w-]+\.js"\)/.test(l) && addedText.has(l.replace(/\bimport\("\.\/([\w-]+\.js)"\)/g, 'import("../$1")'));
+    const exportMoved = (l) => (l.startsWith("export ") && addedText.has(l.slice("export ".length))) || importMoved(l);
+    const movedExports = new Set(removed.filter(([, l]) => exportMoved(l)).map(([, l]) => (importMoved(l) ? l.replace(/\bimport\("\.\/([\w-]+\.js)"\)/g, 'import("../$1")') : l.slice("export ".length))));
     for (const [n, l] of removed) (exportMoved(l) ? allowed : problems).push(`server source a:${n} only in a: ${l.slice(0, 200)}`);
     for (const [n, l] of added) (movedExports.has(l) || WRAPPER_ADDED.some((re) => re.test(l)) ? allowed : problems).push(`server source b:${n} only in b: ${l.slice(0, 200)}`);
   }
@@ -351,11 +372,11 @@ export function compare(a, b) {
 }
 
 // ------------------------------------------------------------ self-test ----
-// A copy of the tree as a git worktree would hold it: tracked files only,
-// node_modules a link to this checkout's.
+// A copy of the tree as a commit of it would hold it: tracked files and new
+// ones git does not ignore, node_modules a link to this checkout's.
 function copyTree(label) {
   const dir = mkdtempSync(join(tmpdir(), `split-eq-${label}-`));
-  const files = execFileSync("git", ["ls-files", "-z"], { cwd: ROOT, maxBuffer: 1 << 28 }).toString().split("\0").filter(Boolean);
+  const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: ROOT, maxBuffer: 1 << 28 }).toString().split("\0").filter(Boolean);
   execFileSync("tar", ["-cf", join(dir, ".t.tar"), "--null", "-T", "-"], { cwd: ROOT, input: files.filter((f) => existsSync(join(ROOT, f))).join("\0"), maxBuffer: 1 << 28 });
   execFileSync("tar", ["-xf", ".t.tar"], { cwd: dir });
   rmSync(join(dir, ".t.tar"));
@@ -425,7 +446,7 @@ const flag = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : u
 if (args[0] === "--capture") {
   const out = args[1];
   const root = resolve(flag("--root") || ROOT);
-  const c = await capture(root, { quick: args.includes("--quick"), log: (m) => console.log(m) });
+  const c = await capture(root, { quick: args.includes("--quick"), operatorReads: args.includes("--operator-reads"), log: (m) => console.log(m) });
   writeFileSync(out, JSON.stringify(c));
   console.log(`captured ${c.routes.length} registrations, ${c.evalOrder.length} modules, ${Object.keys(c.http).length} reads -> ${out}`);
 } else if (args[0] === "--compare") {
@@ -438,6 +459,6 @@ if (args[0] === "--capture") {
 } else if (args[0] === "--self-test" || !args.length) {
   await selfTest();
 } else {
-  console.error("usage: --capture <out.json> [--root <tree>] [--quick] | --compare <a.json> <b.json> | --self-test");
+  console.error("usage: --capture <out.json> [--root <tree>] [--quick] [--operator-reads] | --compare <a.json> <b.json> | --self-test");
   process.exit(2);
 }

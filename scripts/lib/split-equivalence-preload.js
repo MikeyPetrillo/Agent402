@@ -45,7 +45,12 @@ const describePath = (p) => {
   if (Array.isArray(p)) return `[${p.map(describePath).join(",")}]`;
   return null;
 };
-const describeFn = (f) => ({ name: f.name || "", len: f.length, src: sha(Function.prototype.toString.call(f)) });
+// A dynamic import of a sibling module is the one text a move must change: a
+// handler moved one directory down reaches src/x.js as "../x.js", not "./x.js".
+// The digest reads both spellings as one, so that rewrite keeps the digest and
+// any other change to the text does not.
+const MOVED_IMPORT = /\bimport\("\.\.\/(?=[\w-]+\.js"\))/g;
+const describeFn = (f) => ({ name: f.name || "", len: f.length, src: sha(Function.prototype.toString.call(f).replace(MOVED_IMPORT, 'import("./')) });
 
 const routes = [];
 const appIds = new WeakMap();
