@@ -121,8 +121,12 @@ const ISO = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\b/g;
 // Per-boot values: a static asset's version stamp and a process's random id.
 const ASSET_STAMP = /\?v=[a-z0-9]{6,12}\b/g;
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g;
+// A clock-hour key with no minutes (tweet-queue.json's currentHour.hour,
+// "2026-11-30T23"): two captures either side of an hour boundary read it
+// differently with nothing changed.
+const ISO_HOUR = /\b\d{4}-\d{2}-\d{2}T\d{2}(?![\d:])/g;
 function normText(s, port) {
-  return String(s).split(`127.0.0.1:${port}`).join("127.0.0.1:PORT").replace(ISO, "<ts>").replace(ASSET_STAMP, "?v=<boot>").replace(UUID, "<uuid>");
+  return String(s).split(`127.0.0.1:${port}`).join("127.0.0.1:PORT").replace(ISO, "<ts>").replace(ISO_HOUR, "<hour>").replace(ASSET_STAMP, "?v=<boot>").replace(UUID, "<uuid>");
 }
 function normValue(v, port) {
   if (typeof v === "string") return normText(v, port);
@@ -413,6 +417,11 @@ async function selfTest() {
   const opts = { quick: true, log: (m) => console.log(`  ${m}`) };
   let fails = 0;
   const check = (cond, msg) => { console.log(`${cond ? "ok" : "FAIL"} - ${msg}`); if (!cond) fails++; };
+  // Two reads either side of an hour boundary normalize the same; a full
+  // timestamp still masks as one, and a date alone is left as data.
+  const tq = (hour) => normValue({ currentHour: { hour, used: false, id: null }, lastTickAt: `${hour}:59:59.000Z`, day: "2026-11-30" }, 0);
+  check(JSON.stringify(tq("2026-11-30T23")) === JSON.stringify(tq("2026-12-01T00")), "a clock-hour key is masked, so an hour boundary is no difference");
+  check(tq("2026-11-30T23").currentHour.hour === "<hour>" && tq("2026-11-30T23").lastTickAt === "<ts>" && tq("2026-11-30T23").day === "2026-11-30", "the hour mask leaves full timestamps to <ts> and dates as they are");
   console.log("capture 1 of this checkout");
   const c1 = await capture(ROOT, opts);
   console.log("capture 2 of this checkout");
