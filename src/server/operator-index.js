@@ -21,7 +21,7 @@ import { refundTotals } from "../refund-ledger.js";
 import { sanctionedRegionsView, sanctionsReportWord } from "../sanctioned-regions.js";
 
 export function registerOperatorIndex(app, ctx) {
-const { BASE_URL, operatorAuthed, operatorDossier, operatorHeavyLimited, operatorLedgerLimited, operatorNotFound } = ctx;
+const { BASE_URL, operatorAuthed, operatorDossier, operatorHeavyLimited, operatorLedgerLimited, operatorNotFound, creditsStore } = ctx;
 // @inline-begin
 // Remove ONE seller origin from the index and the router, permanently (until
 // restored). Exact origin only - no name matching, no wildcards - so a typo
@@ -217,20 +217,28 @@ app.post("/__operator/refunds/update", express.json({ limit: "16kb" }), async (r
   if (verdict !== "updated") return res.status(409).json({ error: "not updated - row missing, already resolved, claimed by another run, not sending (release), or not owed past the dormancy period (remit)" });
   res.json({ ok: true, id: rowId, action, totals: refundTotals() });
 });
-// The unclaimed-property report for the next June 30 cutoff
-// (src/refund-dormancy.js): owed rows presumed abandoned by then, the
+// The unclaimed-property report for the cutoff being prepared or filed
+// (src/refund-dormancy.js reportCutoff: from July 1 to October 31 the June 30
+// just passed, else the next): owed rows presumed abandoned by then, the
 // aggregate and detailed counts and totals for the November 1 report, and
-// each row's id for the "remit" action above. A route rather than a
-// refund-run flag: it reads the whole ledger in this process (refunds.json
+// each row's id for the "remit" action above; and, while prepaid credits are
+// built, `credits`: unspent balances with no activity for three years by the
+// cutoff, as counts and totals (no key, key id or email). A route rather than
+// a refund-run flag: it reads the whole ledger in this process (refunds.json
 // pages at 500), and its answer reaches only an operator terminal, never a
 // workflow log. No payer address in it; owners are counted, never named.
 app.get("/__operator/refunds/dormant.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   if (operatorLedgerLimited(req, res)) return;
-  const { dormancyReport, nextReportCutoff, dormancyStart } = await import("../refund-dormancy.js");
+  const { dormancyReport, reportCutoff, dormancyStart } = await import("../refund-dormancy.js");
   const { owedRowsCreatedBy } = await import("../refund-ledger.js");
   const now = Date.now();
-  const report = dormancyReport(owedRowsCreatedBy(dormancyStart(nextReportCutoff(now).cutoffMs)), now);
+  const store = typeof creditsStore === "function" ? creditsStore() : null;
+  let credits = null;
+  if (store?.balanceRecords) {
+    try { credits = await store.balanceRecords(); } catch { return res.status(503).set("Cache-Control", "private, no-store").json({ error: "the credits store could not be read; the report needs both ledgers, retry shortly" }); }
+  }
+  const report = dormancyReport(owedRowsCreatedBy(dormancyStart(reportCutoff(now).cutoffMs)), now, { credits });
   res.set("Cache-Control", "private, no-store").json(report);
 });
 // @inline-end
