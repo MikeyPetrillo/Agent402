@@ -1,6 +1,7 @@
 // Per-route timing + in-flight list + the [loop-stats] minute line, offline.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
 import http from "node:http";
 import express from "express";
 import { recordTiming, routeTimings, installRequestTimingFetch, requestTimingMiddleware, oldestInFlight, inFlightCount, requestsDuring, __resetTimingForTest, callerKeyOf, currentCallerKey, responseCounts, markWarming, noteListening, warmingExempt } from "../src/request-timing.js";
@@ -180,7 +181,7 @@ ok(loopLagStatus().lastMinute && typeof loopLagStatus().lastMinute.p99 === "numb
     const marked = unmarkedIn("return markWarming(res).status(503).json({ error: \"still loading\" });");
     ok(commented.sites === 1 && commented.out.length === 1 && marked.out.length === 0, "the guard is not satisfied by a comment naming the mark; code on the response is");
   }
-  const root = new URL("../src/", import.meta.url).pathname;
+  const root = fileURLToPath(new URL("../src/", import.meta.url));
   const files = [];
   const walk = (d) => { for (const e of readdirSync(d, { withFileTypes: true })) { const f = join(d, e.name); if (e.isDirectory()) { if (e.name !== "generated") walk(f); } else if (e.name.endsWith(".js") && e.name !== "changelog.js" && e.name !== "pages.js") files.push(f); } };
   walk(root);
