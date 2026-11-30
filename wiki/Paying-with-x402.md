@@ -46,22 +46,22 @@ account on Solana, no trustline on Stellar, not opted in on Algorand), so a new 
 is refused the same way: fund the wallet or pay on another listed network, and wait the
 `Retry-After` before trying the same wallet again. That body also carries `needs`: the
 `network`, `asset` and `amount` (base units, with `usd`) the refused call asked for. A Solana
-refusal body with `requote: true` means the facilitator that quote named refused the x402
-payment before broadcasting it: nothing was charged, so request the route again without a
-payment header and sign against that fresh 402, which names another facilitator's fee payer when
+refusal body with `requote: true` means the facilitator that quote named refused the
+x402 payment before broadcasting it: nothing was charged, so request the route again without
+a payment header and sign against that fresh 402, which names another facilitator's fee payer when
 one is available. A Solana refusal with `reason: "blockhash-expired"` means the x402 payment's
 transaction names a recent blockhash that was no longer valid when it was checked or settled (a
-Solana transaction lands for about 60 to 90 seconds after its blockhash): nothing was charged on
-x402, so ask for a fresh 402 and build the transaction on a fresh blockhash. Every route's
-challenge is valid under `@x402/core`'s own schemas (CI runs all 500+ routes through the
-official parser), and it carries a typed output schema twice: inside the `bazaar` discovery
-extension (with the input schema and an example) and as `accepts[0].outputSchema` on the first
-accept, so a client that reads the spec's field knows the response shape before it pays. The
-schema sits on the first accept only: a buyer echoes its chosen accept back in the payment, so
-one copy is what keeps the challenge under the header ceiling. The field is not signed, so an
-echoed accept that carries no `outputSchema`, or one from an earlier 402, still matches when
-every other term is the same: a payment signed just before a release that changed a route's
-output schema is accepted.
+Solana transaction lands for about 60 to 90 seconds after its blockhash):
+nothing was charged on x402, so ask for a fresh 402 and build the transaction on a fresh
+blockhash. Every route's challenge is valid under `@x402/core`'s own schemas (CI runs all 500+
+routes through the official parser), and it carries a typed output schema twice: inside the
+`bazaar` discovery extension (with the input schema and an example) and as
+`accepts[0].outputSchema` on the first accept, so a client that reads the spec's field knows the
+response shape before it pays. The schema sits on the first accept only: a buyer echoes its
+chosen accept back in the payment, so one copy is what keeps the challenge under the header
+ceiling. The field is not signed, so an echoed accept that carries no `outputSchema`, or one
+from an earlier 402, still matches when every other term is the same: a payment signed just
+before a release that changed a route's output schema is accepted.
 
 ### A small header limit
 
