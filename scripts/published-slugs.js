@@ -23,7 +23,9 @@
 //   node scripts/published-slugs.js --write --history
 //                                              also union every route and pack
 //                                              git history of origin/main
-//                                              ever carried (how the first
+//                                              ever carried in the kits,
+//                                              src/server.js and the modules
+//                                              moved out of it (how the first
 //                                              snapshot was built)
 // Entries are never removed by --write: a route once published stays in the
 // snapshot for good, which is the point.
@@ -31,6 +33,7 @@ import { readFileSync, writeFileSync, realpathSync } from "node:fs";
 import { spawn, execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { getFreePort } from "./lib/free-port.js";
+import { REPO_ROOT, inlinedModules } from "./lib/server-source.js";
 import { RETIRED_TOOLS, RETIRED_PACKS } from "../src/retired-tools.js";
 
 export const SNAPSHOT_URL = new URL("./published-slugs.json", import.meta.url);
@@ -92,9 +95,19 @@ export function loadSnapshot() {
   return { tools: new Set(j.tools || []), packs: new Set(j.packs || []) };
 }
 
+/** The paths whose git history can carry a route or a pack: the kits, the
+ *  pack list, src/server.js, every module under src/server/ (code moved out of
+ *  server.js keeps serving its routes from there), and every module that
+ *  server.js or x402-index.js inlines (scripts/lib/server-source.js), wherever
+ *  it lives. A route added only inside a moved module is still read. */
+export function historyPaths(root) {
+  const inlined = [...inlinedModules("src/server.js", root), ...inlinedModules("src/x402-index.js", root)];
+  return [...new Set(["src/tools", "src/skills.js", "src/server.js", "src/server", ...inlined])];
+}
+
 /** Every /api tool route and skill pack that git history of origin/main carried. */
-export function historySegments(ref = "origin/main") {
-  const log = execFileSync("git", ["log", "-p", "-m", "--first-parent", "--format=", ref, "--", "src/tools", "src/server.js", "src/skills.js"], { maxBuffer: 1 << 30, encoding: "utf8" });
+export function historySegments(ref = "origin/main", { cwd = REPO_ROOT } = {}) {
+  const log = execFileSync("git", ["log", "-p", "-m", "--first-parent", "--format=", ref, "--", ...historyPaths(cwd)], { cwd, maxBuffer: 1 << 30, encoding: "utf8" });
   const paths = [];
   let inSkills = false;
   for (const line of log.split("\n")) {
