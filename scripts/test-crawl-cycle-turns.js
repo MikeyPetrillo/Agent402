@@ -29,6 +29,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { PerformanceObserver } from "node:perf_hooks";
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { bound, gapMeter, OURS_READING } from "./lib/ours-clock.js";
@@ -88,6 +89,16 @@ ok(cache.size === SELLERS && total > 100_000, `control: a production-sized index
 // each cycle (so every origin is read and derived again), answered later.
 const accepts = [{ scheme: "exact", network: "eip155:8453", amount: "5000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0x000000000000000000000000000000000000dEaD", maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } }];
 let ver = 0;
+// Each read's document is built before the cycle that reads it. Built in the
+// stub after the landing, every landed read's body (a JSON.stringify of up to
+// 4500 rows) was built in that one loop iteration, and the turn measured here
+// held the stub's own work, which a body from the network does not cost.
+let bodies = new Map();
+const buildBodies = () => {
+  bodies = new Map();
+  for (const o of origins) bodies.set(o, JSON.stringify({ x402Version: 2, name: new URL(o).host, resources: toolsOf.get(o).map((t) => ({ resource: `${o}${t.route}`, method: t.method, description: `${t.description} v${ver}`, price: "$0.005", accepts })) }));
+};
+buildBodies();
 // Reads answer together, a batch every 15 ms, as a busy network hands one
 // poll phase every crawl whose response arrived meanwhile: the condition that
 // stacked 25 crawls' synchronous work into one loop iteration.
@@ -101,8 +112,7 @@ idx.__setCrawlFetchForTest(async (url, opts) => {
   if (u.pathname !== "/.well-known/x402") throw Object.assign(new Error(`Upstream returned HTTP 404 for ${url}`), { statusCode: 422, upstreamStatus: 404 });
   const etag = `"m-${u.host}-${ver}"`;
   if (opts?.allowNotModified && opts?.validators?.etag === etag) return { notModified: true, finalUrl: url, validators: { etag } };
-  const body = JSON.stringify({ x402Version: 2, name: u.host, resources: toolsOf.get(u.origin).map((t) => ({ resource: `${u.origin}${t.route}`, method: t.method, description: `${t.description} v${ver}`, price: "$0.005", accepts })) });
-  return { html: body, finalUrl: url, validators: { etag } };
+  return { html: bodies.get(u.origin), finalUrl: url, validators: { etag } };
 });
 // The unpaid quote and paywall probes answer in the same batches.
 idx.__setProbeFetchForTest(async () => { await landTogether(); return new Response("{}", { status: 402, headers: { "payment-required": Buffer.from(JSON.stringify({ x402Version: 2, accepts })).toString("base64") } }); });
@@ -143,12 +153,25 @@ let iteration = 0, counting = true;
 const nextIteration = () => { iteration++; if (counting) setImmediate(nextIteration); };
 setImmediate(nextIteration);
 const storesIn = new Map();
+// A crawled document's hash takes a lane turn as its parse does: the hashes
+// of a document (64 KB or more) counted per loop iteration, through the
+// crypto module every hash is made with.
+const crypto = createRequire(import.meta.url)("node:crypto");
+const realCreateHash = crypto.createHash;
+const hashesIn = new Map();
+crypto.createHash = function createHash(...a) {
+  const h = realCreateHash.apply(this, a), update = h.update;
+  h.update = function (data, ...r) { if (data?.length >= 65536) hashesIn.set(iteration, (hashesIn.get(iteration) || 0) + 1); return update.call(this, data, ...r); };
+  return h;
+};
+syncBuiltinESMExports();
 const realSet = cache.set;
 cache.set = function set(origin, v) { storesIn.set(iteration, (storesIn.get(iteration) || 0) + 1); return realSet.call(this, origin, v); };
 await measured("discovery pass", () => idx.__discoverSourceForTest({ name: "Coinbase CDP Bazaar", url: "https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources" }));
 const c1 = await measured("crawl cycle 1", () => idx.__runCrawlCycleForTest());
 ok(c1.crawled >= SELLERS, `control: the first cycle read every origin (${c1.crawled})`);
 ver++;
+buildBodies();
 // Past every revisit wait, so the second cycle reads (and derives) every origin again.
 const realNow = Date.now;
 Date.now = () => realNow() + 25 * 3_600_000;
@@ -156,9 +179,14 @@ const c2 = await measured("crawl cycle 2", () => idx.__runCrawlCycleForTest());
 Date.now = realNow;
 counting = false;
 cache.set = realSet;
+crypto.createHash = realCreateHash;
+syncBuiltinESMExports();
 const mostStores = Math.max(...storesIn.values());
 ok([...storesIn.values()].reduce((a, b) => a + b, 0) >= 2 * SELLERS, `control: both cycles stored their origins (${[...storesIn.values()].reduce((a, b) => a + b, 0)} stores over ${storesIn.size} loop iterations)`);
 ok(mostStores <= 2, `no loop iteration stored more than two crawls' entries (most ${mostStores}): each crawl's derivation and store take a crawl-lane turn`);
+const docHashes = [...hashesIn.values()].reduce((a, b) => a + b, 0), mostHashes = Math.max(0, ...hashesIn.values());
+ok(docHashes >= SELLERS, `control: the cycles hashed the documents they read (${docHashes})`);
+ok(mostHashes <= 2, `no loop iteration hashed more than two documents (most ${mostHashes}): each hash takes a crawl-lane turn`);
 ok(c2.crawled >= SELLERS, `control: the second cycle read every origin again (${c2.crawled})`);
 ok(idx._cacheForTests().get(origins[3]).tools.some((t) => / v1$/.test(t.description)), "control: the second cycle stored the changed documents");
 mpp.seedFromOrigins(origins.slice(0, 300), "x402-crawl");
