@@ -5781,11 +5781,18 @@ if (modelCatalogWanted() && GATEWAY_TOOLS_ENABLED.some((t) => t.slug === "v1-cha
 const revenueApi = revenueApiHandlers({
   snapshot: async () => withFreshRecent(await revenueSnapshot(revenueWallets()), ledgerRecent, ledgerNewestOwn),
   ledger: async () => { const { mpp: _mpp, ...rest } = await revenueAllTime(); return rest; },
+  // Revenue by payment source: one walk across turns, kept a minute; operator only.
+  bySource: () => memoSurfaceAsync("revenue:bySource", 60_000, () => salesBySourceAsync({ days: 30 })),
   authed: (req) => operatorAuthed(req),
   refuse: (req, res) => operatorNotFound(req, res),
 });
 app.get("/api/revenue", revenueApi.publicHandler);
 app.get("/__operator/revenue.json", revenueApi.operatorHandler);
+// Revenue by payment source (src/revenue-sources.js): x402 by chain, CASHCAT,
+// MPP, card, prepaid credits, AWS Marketplace and marketplace listings, the
+// all-time and 30-day windows. Operator only: no public surface carries it
+// (publicRevenueBody drops the field).
+app.get("/__operator/revenue-by-source.json", revenueApi.bySourceHandler);
 // The all-time ledger totals and the MPP sales, shared by /revenue, /api/revenue
 // and the home page count. Each figure is one synchronous pass, so they are
 // built on separate event-loop turns; built in one turn on a stale-memo
@@ -5795,10 +5802,7 @@ const revenueAllTime = ({ awaitRebuild = false } = {}) => memoSurfaceAsync("reve
   const allTime = await ledgerSummaryAsync(revenueWallets()); await revenueTurn();
   const mpp = mppSales({ detailed: false });
   const sales = await salesSummaryAsync(); await revenueTurn();
-  // Revenue by payment source (src/revenue-sources.js): the shared ledger
-  // reading's, else (cold, at boot) one walk of its own across turns.
-  const bySource = currentLedgerFigures()?.bySource ?? await salesBySourceAsync({ days: 30 }); await revenueTurn();
-  return { allTime, sales, bySource, mpp };
+  return { allTime, sales, mpp };
 }, { awaitRebuild });
 // The /revenue page's ledger figures, one per turn. The buyer concentration is
 // the daily series' own figure (one shared read of the payment history) rather
@@ -5811,7 +5815,7 @@ async function buildRevenuePageLedger() {
   try { daily = await memoSurfaceAsync("revenue:daily", 120_000, buildRevenueDaily, { awaitRebuild: true }); } catch { daily = null; }
   const agents = daily?.concentration || ledgerBuyerConcentration(revenueWallets());
   const partial = totals.partial === true || daily?.partial === true;
-  return { allTime: totals.allTime, mpp: totals.mpp, bySource: totals.bySource, card, decide, agents, ...(partial ? { partial: true } : {}) };
+  return { allTime: totals.allTime, mpp: totals.mpp, card, decide, agents, ...(partial ? { partial: true } : {}) };
 }
 // The /revenue series, built across event-loop turns: each figure is one
 // synchronous SQLite pass, and together they held the loop 0.6-1.2 s in one
@@ -10466,7 +10470,7 @@ function chainPageExtras(chainKey) {
 // refreshed past HOST_FIGURES_TTL_MS, and built at boot. A page then only
 // picks its network's row out of it.
 const LEDGER_FIGURE_WINDOWS = [30, HOST_ALL_TIME_DAYS];
-let ledgerFigures = null; // { at, summary: Map(days -> salesSummary), byNetwork: Map(days -> externalByNetwork), bySource: salesBySource }
+let ledgerFigures = null; // { at, summary: Map(days -> salesSummary), byNetwork: Map(days -> externalByNetwork) }
 let ledgerFiguresBuild = null;
 function refreshLedgerFigures() {
   if (!ledgerFiguresBuild) {
@@ -10474,8 +10478,7 @@ function refreshLedgerFigures() {
       const summary = new Map(), byNetwork = new Map();
       for (const days of LEDGER_FIGURE_WINDOWS) summary.set(days, await salesSummaryAsync({ days }));
       for (const days of LEDGER_FIGURE_WINDOWS) byNetwork.set(days, await externalByNetworkAsync({ days }));
-      const bySource = await salesBySourceAsync({ days: 30 });
-      ledgerFigures = { at: Date.now(), summary, byNetwork, bySource };
+      ledgerFigures = { at: Date.now(), summary, byNetwork };
       return ledgerFigures;
     })().finally(() => { ledgerFiguresBuild = null; });
   }

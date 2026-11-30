@@ -879,18 +879,29 @@ export function operatorRevenueBody(snap, ledger = {}) {
   return { ...snap, ...revenueCadenceFields(snap), ...ledger, operatorView: true };
 }
 
+/** Fields no public revenue body carries: the per-source breakdown is an
+ *  operator view (/__operator/revenue-by-source.json), never public. */
+const OPERATOR_ONLY_REVENUE_FIELDS = Object.freeze(["bySource"]);
+const withoutOperatorFields = (o) => {
+  if (!o || typeof o !== "object") return o;
+  const out = { ...o };
+  for (const k of OPERATOR_ONLY_REVENUE_FIELDS) delete out[k];
+  return out;
+};
+
 /** The public view: publicRevenueSnapshot plus the ledger totals. */
 export function publicRevenueBody(snap, ledger = {}) {
-  return { ...publicRevenueSnapshot(snap), ...revenueCadenceFields(snap), ...ledger };
+  return withoutOperatorFields({ ...publicRevenueSnapshot(snap), ...revenueCadenceFields(snap), ...ledger });
 }
 
 /**
- * The two revenue JSON handlers. `snapshot()` resolves the rails snapshot,
- * `ledger()` the ledger totals, `authed(req)` the operator check. The public
+ * The revenue JSON handlers. `snapshot()` resolves the rails snapshot,
+ * `ledger()` the ledger totals, `bySource()` the per-source breakdown (served
+ * only by the operator's bySourceHandler), `authed(req)` the operator check. The public
  * one never carries a balance; the operator one answers anyone else with
  * `refuse(req, res)`, the 404 every other /__operator surface answers.
  */
-export function revenueApiHandlers({ snapshot, ledger, authed, refuse = (_req, res) => res.status(404).json({ ok: false, error: "not-found" }) }) {
+export function revenueApiHandlers({ snapshot, ledger, bySource = null, authed, refuse = (_req, res) => res.status(404).json({ ok: false, error: "not-found" }) }) {
   const fail = (res, e) => res.status(500).json({ error: "revenue snapshot failed", detail: pubErr(e, 120) });
   return {
     publicHandler: async (_req, res) => {
@@ -905,6 +916,15 @@ export function revenueApiHandlers({ snapshot, ledger, authed, refuse = (_req, r
       try {
         res.json(operatorRevenueBody(await snapshot(), await ledger()));
       } catch (e) { fail(res, e); }
+    },
+    // Revenue by payment source (src/revenue-sources.js): operator only.
+    bySourceHandler: async (req, res) => {
+      if (!authed(req)) return refuse(req, res);
+      res.set("Cache-Control", "private, no-store");
+      if (typeof bySource !== "function") return res.status(404).json({ ok: false, error: "not-found" });
+      try {
+        res.json({ operatorView: true, bySource: await bySource() });
+      } catch (e) { res.status(500).json({ error: "revenue by source failed", detail: pubErr(e, 120) }); }
     },
   };
 }
@@ -2356,56 +2376,6 @@ function mppRailsSection(mpp, { wallets = {} } = {}) {
 // Decide monitor: outside use of the paid planner and its execute route.
 // Aggregates from the sales ledger (decideSales), all rails, ours counted
 // apart. The page is public, so no per-call rows.
-/**
- * Revenue by payment source (src/revenue-sources.js buildSourceBreakdown):
- * one row per source, all-time and the recent window, the total first. The
- * per-chain and per-network split sits collapsed under it. Renders nothing
- * without a breakdown (a body built before it existed).
- */
-export function sourcesSection(bs) {
-  const all = bs?.allTime, rec = bs?.recent;
-  if (!all || !Array.isArray(all.sources)) return "";
-  const days = Number(rec?.days || 30);
-  const recBy = new Map((rec?.sources || []).map((s) => [s.source, s]));
-  const money = (n) => { const v = Number(n || 0); return v === 0 ? "$0" : `$${v.toFixed(v >= 1 ? 2 : 3)}`; };
-  const sub = (t) => `<span class="rv-src-sub">${t}</span>`;
-  const detailOf = (s) => {
-    if (s.source === "cashcat") return Number(s.sales) ? sub(`${esc(s.tokenAmount)} ${esc(s.token)}`) : "";
-    if (s.source === "credits") return sub(`packs sold: ${Number(s.packsSold?.sales || 0).toLocaleString()}`) + sub(`worth ${esc(money(s.packsSold?.usd))}`);
-    if (s.source === "card") return Number(s.sales) ? sub(`reports: ${Number(s.reports?.sales || 0).toLocaleString()}`) + sub(`subscriptions: ${Number(s.subscriptions?.sales || 0).toLocaleString()}`) : "";
-    return "";
-  };
-  const row = (s) => {
-    const r = recBy.get(s.source) || {};
-    return `<tr>
-      <td><strong>${esc(s.label)}</strong>${detailOf(s)}</td>
-      <td class="num">${Number(s.sales || 0).toLocaleString()}</td>
-      <td class="num">${esc(money(s.usd))}</td>
-      <td class="num">${esc(money(r.usd))}</td>
-    </tr>`;
-  };
-  const splitRows = [
-    ...(all.sources.find((s) => s.source === "x402")?.byChain || []).map((c) => ["x402", c]),
-    ...(all.sources.find((s) => s.source === "mpp")?.byNetwork || []).map((c) => ["MPP", c]),
-  ].map(([wire, c]) => `<tr><td><strong>${esc(c.name)}</strong> <span style="color:var(--muted);">${esc(wire)}${c.asset ? ` · ${esc(c.asset)}` : ""}</span></td><td class="num">${Number(c.sales || 0).toLocaleString()}</td><td class="num">${esc(money(c.usd))}</td></tr>`).join("\n");
-  return `
-    <div id="rvSources" style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:36px 0 6px;">
-      <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.01em;margin:0;">By payment source</h2>
-      <span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);"><strong style="color:var(--ink);">${esc(money(all.usd))}</strong> from ${Number(all.sales || 0).toLocaleString()} sale${all.sales === 1 ? "" : "s"}, all-time</span>
-    </div>
-    <div class="rv-tablewrap"><table class="rv-table rv-src">
-      <thead><tr><th>Source</th><th class="num">Sales</th><th class="num">Revenue</th><th class="num">Last ${days}d</th></tr></thead>
-      <tbody>${all.sources.map(row).join("\n")}
-      <tr class="rv-src-total"><td><strong>Total</strong></td><td class="num">${Number(all.sales || 0).toLocaleString()}</td><td class="num">${esc(money(all.usd))}</td><td class="num">${esc(money(rec?.usd))}</td></tr></tbody>
-    </table></div>
-    <p style="font-size:var(--fs-sm);color:var(--muted);margin:8px 0 0;">${esc(all.note || "")} ${esc(all.creditsNote || "")}${all.sources.some((s) => s.source === "cashcat") ? " CASHCAT revenue is in dollars at the time of each sale." : ""}</p>
-    ${splitRows ? `<details class="rv-src-split"><summary>x402 by chain, MPP by network</summary>
-    <div class="rv-tablewrap"><table class="rv-table rv-src">
-      <thead><tr><th>Chain</th><th class="num">Sales</th><th class="num">Revenue</th></tr></thead>
-      <tbody>${splitRows}</tbody>
-    </table></div></details>` : ""}`;
-}
-
 export function decideSection(d) {
   if (!d?.allTime) return "";
   const rows = [["decide", "Plans", "POST /api/decide"], ["decide-execute", "Runs", "POST /api/decide/execute"]].map(([k, label, route]) => {
@@ -2690,9 +2660,6 @@ export function revenuePage(baseUrl, snap) {
     <p style="font-size:var(--fs-sm);line-height:1.55;color:var(--muted);margin:0 0 10px;"><a href="/transparency#revenue-figures">How each figure is derived</a>, published so these rails can be checked against the chain.</p>
     <p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 28px;">${ledgerAsOf ? `payments read from the chains as of ${esc(ledgerAsOf)}, refreshed ${revenueLedgerCadence()}&nbsp;· rail status as of ${esc(snap.asOf)}, refreshed ${revenueSnapshotCadence()}` : `rails read as of ${esc(snap.asOf)}, refreshed ${revenueSnapshotCadence()}`}&nbsp;· <a href="/api/revenue">/api/revenue</a>&nbsp;· <a href="/api/revenue/mpp">/api/revenue/mpp</a>&nbsp;· <a href="/api/revenue/daily">/api/revenue/daily</a></p>
     </section>
-    <section data-rv-live="sources">
-    ${sourcesSection(snap.bySource)}
-    </section>
     <section>
     ${revenueChartSection(snap.range)}
     </section>
@@ -2732,14 +2699,7 @@ export function revenuePage(baseUrl, snap) {
 .rv-table th,.rv-table td{padding:8px 12px;border-bottom:1px solid var(--dash);text-align:left;white-space:nowrap;vertical-align:baseline}
 .rv-table th{font-size:var(--fs-2xs);font-weight:600;color:var(--muted);letter-spacing:.04em;text-transform:uppercase}
 .rv-table th.num,.rv-table td.num{text-align:right;font-variant-numeric:tabular-nums}
-.rv-table tbody tr:last-child td{border-bottom:none}
-.rv-table.rv-src{min-width:0}
-@media (max-width:480px){.rv-src th,.rv-src td{padding:6px 6px}.rv-src td:first-child{min-width:9em}}
-.rv-src td:first-child{white-space:normal}
-.rv-src-sub{display:block;font-size:var(--fs-2xs);color:var(--muted);margin-top:2px}
-.rv-src-total td{border-top:1px solid var(--hairline)}
-.rv-src-split{margin-top:10px;font-size:var(--fs-sm)}
-.rv-src-split summary{cursor:pointer;font-family:var(--font-mono);color:var(--muted);margin-bottom:8px}`,
+.rv-table tbody tr:last-child td{border-bottom:none}`,
     body,
   });
 }

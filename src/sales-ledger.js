@@ -2058,13 +2058,14 @@ function* salesSummarySteps({ days = 30, detailed = false } = {}) {
   };
 }
 
-// Revenue by payment source (src/revenue-sources.js), public on /revenue and
-// /api/revenue: external rows on the counted rails, valued at what the buyer
-// paid (SALE_AMOUNT_SQL), plus the prepaid-credits packs sold (PACK_RAIL),
-// which the breakdown shows and never adds. One walk of the whole ledger
-// gives the all-time and the recent window together (`recent` marks a row at
-// or after the window's start). Grouped, never a row: no tx and no payer is
-// selected, so an "aws" or "referral" row is read only as a count and a sum.
+// Revenue by payment source (src/revenue-sources.js), an operator view only
+// (/__operator/revenue-by-source.json): external rows on the counted rails,
+// valued at what the buyer paid (SALE_AMOUNT_SQL), plus the prepaid-credits
+// packs sold (PACK_RAIL), which the breakdown shows and never adds. One walk
+// of the whole ledger gives the all-time and the recent window together
+// (`recent` marks a row at or after the window's start). Grouped, never a
+// row: no tx and no payer is selected, so an "aws" or "referral" row is read
+// only as a count and a sum.
 const qSourcePage = db.prepare(`
   SELECT rail, network, wire, asset, CASE WHEN ts >= ? THEN 1 ELSE 0 END AS recent, COUNT(*) AS n,
          SUM(CAST(ROUND(${SALE_AMOUNT_SQL} * ${NANO_PER_USD}) AS INTEGER)) AS nano

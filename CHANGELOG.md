@@ -20,11 +20,11 @@ Site:
 
 ### 2026-11-30 (Revenue by payment source)
 Revenue:
-- /revenue and /api/revenue break sales down by payment source: x402
-  stablecoins by chain, any other token by its amount and its dollars at the
-  time of sale, MPP, card reports and subscriptions, prepaid credits (packs
-  sold and credits spent, counted once when spent), AWS Marketplace and
-  marketplace listings.
+- An operator view breaks sales down by payment source: x402 stablecoins by
+  chain, any other token by its amount and its dollars at the time of sale,
+  MPP, card reports and subscriptions, prepaid credits (packs sold and credits
+  spent, counted once when spent), AWS Marketplace and marketplace listings.
+  The public pages show totals only.
 - AWS Marketplace sales now count in public totals; no public reader returns
   an AWS sale's payment id or buyer detail.
 Index:

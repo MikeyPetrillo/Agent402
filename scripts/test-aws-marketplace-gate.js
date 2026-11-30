@@ -153,7 +153,7 @@ for (const d of Object.values(DEFS)) d.resaleCleared = true;
 
 // ---- the rail ------------------------------------------------------------------
 // Owner decision 2026-11-30: AWS sales are in the public totals (their own
-// source on /revenue); the row itself stays private (PUBLIC_RAIL_SQL leaves it
+// source only in the operator's by-source view); the row itself stays private (PUBLIC_RAIL_SQL leaves it
 // out of every row reader). scripts/test-revenue-sources.js reads every public
 // reader against a seeded AWS sale.
 ok(PRIVATE_RAILS.includes("aws") && !UNCOUNTED_PRIVATE_RAILS.includes("aws") && COUNTED_RAILS.includes("aws") && isCountedRail("aws") && !isPaidRail("aws") && PUBLIC_RAIL_SQL.includes("'aws'"), "aws is a private rail every public figure counts, no public row reader returns, and no paying-rail reader sees");
