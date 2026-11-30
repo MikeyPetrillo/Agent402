@@ -124,16 +124,12 @@ for (const r of CONTROLS) ok(personalDataMatch(r) === null && routeExcludedCateg
     { route: "/v1/x", slug: "x", name: COMMA_LIST_NAME, description: "Returns it." },
     { route: "/v1/x", slug: "x", name: "Domain", description: COMMA_LIST_DESC },
     { route: "/v1/x", slug: "x", name: "x", description: "Domain lookup; email deliverability score." },
-    { route: "/v1/x", slug: "x", name: "DNS lookup (email security)", description: "Returns it." },
     { route: "/v1/x", slug: "x", name: "Company search / contact page crawl", description: "Returns it." },
     { route: "/v1/x", slug: "x", name: "MX lookup | email routing", description: "Returns it." },
     { route: "/v1/x", slug: "x", name: "Blocklist lookup. Email headers parsed", description: "Returns it." },
     // The route text alone (no name or slug carries the words): the patterns.
     { route: "/v1/x", slug: "x", name: "Mail check", description: "Parses the sender email, lookup results cached for an hour" },
-    { route: "/v1/x", slug: "x", name: "Mail check", description: "Phone (lookup by carrier prefix only)" },
-    // An aside of more words is a qualifier: it never joins the words around it.
-    { route: "/v1/x", slug: "x", name: "Email (lookup history)", description: "Returns it." },
-    { route: "/v1/x", slug: "x", name: "Phone [lookup by carrier prefix only", description: "Returns it." },
+    // A bracket that holds no product word is not one.
     { route: "/v1/x", slug: "x", name: "Weather (people) forecast", description: "Returns it." },
   ];
   for (const r of domainRows) {
@@ -169,7 +165,12 @@ for (const r of CONTROLS) ok(personalDataMatch(r) === null && routeExcludedCateg
     ...["Find a person's (current) address and phone number", "Criminal (arrest) records for any person", "Tenant screening (report) for landlords",
       "Employment screening (API) for HR", "Contact (enrichment) API", "Lead [enrichment] from name and company", "LinkedIn profile (scraper)",
       // Nested, unbalanced and leading brackets cannot hide the product.
-      "People (search", "(People) search", "People ((search))", "People [search) API", "{People} lookup", "People search)", "Skip (trace]"]
+      "People (search", "(People) search", "People ((search))", "People [search) API", "{People} lookup", "People search)", "Skip (trace]",
+      // An aside of several words is read in line too: either reading refuses.
+      "People (search API", "People (search API v2)", "People (search) API", "Tenant screening (report API) for landlords", "Find a person's (current home) address", "Email (finder tool)", "Criminal (arrest and court) records for any person",
+      // The safe side: an aside that qualifies a product name is still read in
+      // line, so these rare listings are refused (the controls they replaced).
+      "DNS lookup (email security)", "Phone (lookup by carrier prefix only)", "Email (lookup history)"]
       .map((name) => ({ route: "/v1/x", slug: "x", name, description: "Returns it." })),
     { route: "/v1/x", slug: "x", name: "x", description: "Find a person's (current) address and phone number." },
   ];

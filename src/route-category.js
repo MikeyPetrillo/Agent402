@@ -40,11 +40,12 @@
 // A bracketed aside ((), [] or {}) is cut OUT of its segment and read as a
 // segment of its own, and the text around it is rejoined: "Find a person's
 // (current) address" reads "find a persons address | current", and "DNS
-// lookup (email security)" reads "dns lookup | email security". An aside of
-// one word is also read in line ("Tenant screening (report)", "Contact
-// (enrichment) API", "(People) search"): one word qualifies nothing. An aside
-// of more words is a qualifier and never joins the words around it ("Phone
-// (lookup by carrier prefix only)", "Email (lookup history)"). Brackets nest
+// lookup (email security)" reads "dns lookup | email security". The segment
+// is also read with every aside in line ("Tenant screening (report)",
+// "People (search API)", "(People) search"), and a pattern that matches
+// either reading refuses: a bracket never hides a product word. The cost is
+// a rare false refusal ("Phone (lookup by carrier prefix only)" is refused),
+// the safe side for this rule. Brackets nest
 // (an inner pair is part of its outer aside, any kind closes any kind), an
 // unclosed bracket's aside runs to the end of its segment ("People (search"
 // reads "people search" in line), and a stray closing bracket is a word
@@ -52,21 +53,17 @@
 export const SEGMENT_BREAK = /[,;|]+|[.!?]+(?=\s|$)/;
 const OPEN_BRACKET = "([{";
 const CLOSE_BRACKET = ")]}";
-/** A segment's readings: the outer text with every aside cut, the outer text
- *  with each one-word aside in line (when there is one), then each aside. */
+/** A segment's readings: the outer text with every aside cut, the text with
+ *  every aside in line (when there is one), then each aside. */
 function bracketReadings(seg, wordsOf) {
   let outer = "";
   let inline = "";
   let aside = "";
   let depth = 0;
-  let hasInline = false;
   const asides = [];
   const closeAside = () => {
     const w = wordsOf(aside);
-    if (w) {
-      asides.push(w);
-      if (!w.includes(" ")) { inline += ` ${w} `; hasInline = true; }
-    }
+    if (w) { asides.push(w); inline += ` ${w} `; }
     aside = "";
   };
   for (const ch of seg) {
@@ -81,7 +78,7 @@ function bracketReadings(seg, wordsOf) {
   }
   if (depth > 0) closeAside();
   const out = [wordsOf(outer)];
-  if (hasInline) out.push(wordsOf(inline));
+  if (asides.length) out.push(wordsOf(inline));
   return out.concat(asides);
 }
 /** ` seg | seg ` from `s`, each segment read by `wordsOf` (trimmed words). */
