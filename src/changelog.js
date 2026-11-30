@@ -75,7 +75,7 @@ const ENTRIES = [
     date: "2026-11-30",
     title: "Revenue by payment source",
     items: [
-      "Revenue: /revenue and /api/revenue break sales down by payment source: x402 stablecoins by chain, any other token by its amount and its dollars at the time of sale, MPP, card reports and subscriptions, prepaid credits (packs sold and credits spent, counted once when spent), AWS Marketplace and marketplace listings.",
+      "Revenue: An operator view breaks sales down by payment source: x402 stablecoins by chain, any other token by its amount and its dollars at the time of sale, MPP, card reports and subscriptions, prepaid credits (packs sold and credits spent, counted once when spent), AWS Marketplace and marketplace listings. The public pages show totals only.",
       "Revenue: AWS Marketplace sales now count in public totals; no public reader returns an AWS sale's payment id or buyer detail.",
       "Index: A route listed by an outside seller is no longer read as a personal-data product because a phrase crosses a comma or a list break in its name or description, and a route the router cannot buy carries no `executeVia`.",
       "Index: While the database-backed directory is still filling after a restart, /api/index/tools and /marketplace/tools answer warm-start with a retry, not a partial total marked ready.",

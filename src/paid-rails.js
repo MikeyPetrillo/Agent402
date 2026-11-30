@@ -66,10 +66,13 @@ export const PAYING_RAILS_SQL = `(${PAYING_RAILS.map((r) => `'${r}'`).join(",")}
 // transaction the payment id, its payer none (the AWS buyer is an opaque id
 // that stays with the gate). It is private like "referral": no public reader
 // returns its row (its payment id, any buyer id). Like "referral" it is
-// COUNTED in every public figure (totals, rankings, the by-source breakdown
-// of src/revenue-sources.js, where it is its own "aws" line with a count and
-// dollars); its per-network key is "aws:base", which names no chain, so no
-// chain's figure reads it. It carries no payer, so no buyer figure reads it.
+// COUNTED in every public figure (totals, rankings; the operator's by-source
+// breakdown, src/revenue-sources.js, shows it as its own "aws" line with a
+// count and dollars); its per-network key is "aws:base", which names no
+// chain, so no chain's figure reads it. It carries no payer, so no buyer
+// figure reads it.
+// A sale from one of our own AWS buyers (AWS_MARKETPLACE_OWN_BUYERS) is booked
+// internal, like any other payment of ours, and no public figure counts it.
 export const PRIVATE_RAILS = Object.freeze(["referral", "aws"]);
 /** Private rails no public figure counts (none today): read only by operator views. */
 export const UNCOUNTED_PRIVATE_RAILS = Object.freeze([]);

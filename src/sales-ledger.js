@@ -795,6 +795,61 @@ export function amendPrivateRailSaleNet(tx, rail, netUsd, payer, slug = null, gr
   catch { return false; }
 }
 
+// One of our own AWS Marketplace buys booked before its buyer was listed in
+// AWS_MARKETPLACE_OWN_BUYERS: an "aws" row carries no payer, so the boot
+// sweep cannot reach it, and the operator marks it internal by its payment id
+// or by a window of at most a day (POST /__operator/aws/mark-own-sales). A
+// dry run lists what would change; nothing but an aws row's internal flag is
+// ever written.
+export const AWS_OWN_SALE_MAX_WINDOW_MS = 86_400_000;
+/** Rows one call marks at most; the answer says `more: true` when others match. */
+export const AWS_OWN_SALE_MAX_ROWS = 50;
+const selectAwsExternal = db.prepare(`SELECT id, ts, slug, price_usd, tx FROM sales /* private-rail */ WHERE rail = 'aws' AND internal = 0 AND ((@tx IS NOT NULL AND tx = @tx) OR (@tx IS NULL AND ts >= @from AND ts < @to)) ORDER BY ts LIMIT ${AWS_OWN_SALE_MAX_ROWS + 1}`);
+const markAwsInternal = db.prepare("UPDATE sales /* private-rail */ SET internal = 1 WHERE rail = 'aws' AND internal = 0 AND id = ?");
+/**
+ * Mark our own AWS Marketplace sales internal. `paymentId` names one row;
+ * else `fromMs`..`toMs` (at most AWS_OWN_SALE_MAX_WINDOW_MS) names the rows in
+ * that window. Returns { apply, matched: [{ ts, slug, priceUsd, paymentIdTail }],
+ * changed, limit, more }: at most `limit` rows per call, and `more: true` when
+ * other rows match, so the operator calls again. Throws a 400 error on an unusable selector. Database mode writes
+ * Postgres and the mirror; file mode the file.
+ */
+export async function markAwsSalesInternal({ paymentId = null, fromMs = null, toMs = null, apply = false } = {}) {
+  const id = paymentId == null ? "" : String(paymentId).trim();
+  const from = Number(fromMs), to = Number(toMs);
+  const bad = (m) => Object.assign(new Error(m), { statusCode: 400 });
+  if (id && !/^[\x21-\x7e]{1,200}$/.test(id)) throw bad("paymentId must be the payment id on the record");
+  if (!id && !(Number.isFinite(from) && Number.isFinite(to) && to > from && to - from <= AWS_OWN_SALE_MAX_WINDOW_MS)) throw bad("name a paymentId, or a from and to at most a day apart");
+  if (USE_PG) await readyP();
+  const found = selectAwsExternal.all({ tx: id || null, from: id ? 0 : from, to: id ? 0 : to });
+  const more = found.length > AWS_OWN_SALE_MAX_ROWS;
+  const rows = found.slice(0, AWS_OWN_SALE_MAX_ROWS);
+  const page = { limit: AWS_OWN_SALE_MAX_ROWS, more };
+  const matched = rows.map((r) => ({ ts: new Date(Number(r.ts)).toISOString(), slug: r.slug, priceUsd: Number(r.price_usd) || 0, paymentIdTail: String(r.tx || "").slice(-6) }));
+  if (apply !== true || !rows.length) return { apply: apply === true, matched, changed: 0, ...page };
+  const ids = rows.map((r) => Number(r.id));
+  if (USE_PG) {
+    const changed = await pgWrite("mark-aws-internal", async () => {
+      const r = await stateQuery(`UPDATE ${T("sales")} SET internal = 1, updated_at = ${PG_NOW_MS} WHERE rail = 'aws' AND internal = 0 AND id = ANY($1::bigint[]) RETURNING *`, [ids]);
+      for (const row of r.rows) { applySale(row); writeThrough(fileSale, saleRowOf(row)); }
+      return r.rows.length;
+    }, 0);
+    return { apply: true, matched, changed, ...page };
+  }
+  let changed = 0;
+  for (const i of ids) changed += markAwsInternal.run(i).changes;
+  return { apply: true, matched, changed, ...page };
+}
+
+/** The mark-own-sales request body as markAwsSalesInternal reads it: `from`
+ *  and `to` as ISO times or ms, and `apply` only when it is the JSON `true`
+ *  (any other value, the string "true" included, is a dry run). */
+export function awsMarkRequestOf(body) {
+  const b = body && typeof body === "object" ? body : {};
+  const at = (v) => (v == null || v === "" ? null : Number.isFinite(Number(v)) ? Number(v) : Date.parse(String(v)));
+  return { paymentId: b.paymentId ?? null, fromMs: at(b.from), toMs: at(b.to), apply: b.apply === true };
+}
+
 /** The newest sale settled by this transaction (hash or signature, as the
  *  receipt carried it), or null. Read by the attest tool: a settlement we did
  *  not record is not ours to attest. */
@@ -2058,13 +2113,14 @@ function* salesSummarySteps({ days = 30, detailed = false } = {}) {
   };
 }
 
-// Revenue by payment source (src/revenue-sources.js), public on /revenue and
-// /api/revenue: external rows on the counted rails, valued at what the buyer
-// paid (SALE_AMOUNT_SQL), plus the prepaid-credits packs sold (PACK_RAIL),
-// which the breakdown shows and never adds. One walk of the whole ledger
-// gives the all-time and the recent window together (`recent` marks a row at
-// or after the window's start). Grouped, never a row: no tx and no payer is
-// selected, so an "aws" or "referral" row is read only as a count and a sum.
+// Revenue by payment source (src/revenue-sources.js), an operator view only
+// (/__operator/revenue-by-source.json): external rows on the counted rails,
+// valued at what the buyer paid (SALE_AMOUNT_SQL), plus the prepaid-credits
+// packs sold (PACK_RAIL), which the breakdown shows and never adds. One walk
+// of the whole ledger gives the all-time and the recent window together
+// (`recent` marks a row at or after the window's start). Grouped, never a
+// row: no tx and no payer is selected, so an "aws" or "referral" row is read
+// only as a count and a sum.
 const qSourcePage = db.prepare(`
   SELECT rail, network, wire, asset, CASE WHEN ts >= ? THEN 1 ELSE 0 END AS recent, COUNT(*) AS n,
          SUM(CAST(ROUND(${SALE_AMOUNT_SQL} * ${NANO_PER_USD}) AS INTEGER)) AS nano

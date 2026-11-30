@@ -49,7 +49,8 @@ setGlobalDispatcher(new UndiciAgent({ allowH2: false, connect: withDistrust({ fa
 import { loopLagStatus, setStallContext, resetLoopLag, stallsInWindow, recentStalls, longStallVerdict, stallAlarmMsFromEnv } from "./loop-lag.js";
 import { runAsJob, activeJobs } from "./active-jobs.js";
 import { contained, containedTurnsSummary, containedTurnsStatus } from "./contained-turn.js";
-import { installRequestTimingFetch, requestTimingMiddleware, routeTimings, requestsDuring, inFlightCount, responseCounts, currentRequestScope } from "./request-timing.js";
+import { isReadinessRead, readinessHolds, waitMsFrom, sinceProcessStartMs, directoryWaitMsFrom } from "./health-ready.js";
+import { installRequestTimingFetch, requestTimingMiddleware, routeTimings, requestsDuring, inFlightCount, responseCounts, currentRequestScope, markWarming, noteListening } from "./request-timing.js";
 import { toolFailureMonitor, setIdenticalAnswerReader } from "./tool-failure-monitor.js";
 import { salePathOf, saleRunKeyOf } from "./sale-path.js";
 import { requestIdMiddleware } from "./request-id.js";
@@ -962,7 +963,7 @@ import { usdcDomainVerdict, usdcDomainMismatchDetail, unsignableByStockBuyer } f
 import { acceptsFromLive402 } from "./x402-live-quote.js";
 import { spend as sharedSpend, refund as sharedRefund, sharedLimitEnabled } from "./shared-limit.js";
 import { x402SalesWindow, operatorSalesByToolAsync, operatorSalesByWalletAsync } from "./sales-ledger.js";
-import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, answerDigestWindow, recordSale, externalSalesForSlugs, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, mppSales, cardSales, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath } from "./sales-ledger.js";
+import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, answerDigestWindow, recordSale, externalSalesForSlugs, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, mppSales, cardSales, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf } from "./sales-ledger.js";
 import { correctServerLedger, summaryOf as saleRepeatsSummary } from "./sale-repeats-correction.js";
 import { createScorecard, scorecardBody, scorecardPage, sampleOk as scorecardSampleOk, scorecardNetworkKey, SCORECARD_MONTHS, SCORECARD_MIN_GROUP, SCORECARD_SAMPLES, scorecardPublishesTx } from "./scorecard.js";
 import { reconcileSettlements } from "./settlement-reconcile.js";
@@ -4831,9 +4832,20 @@ app.get("/marketplaces", (_req, res) => res.redirect(301, "/marketplace"));
 // FREE_MODE). Kept O(1) so a flood of probes can't degrade the service.
 let listenedAt = 0;
 const READY_ROUTER_WAIT_MS = Math.max(0, Number(process.env.READY_ROUTER_WAIT_MS ?? 30_000) || 0);
-function routerWarming(now = Date.now()) {
-  if (!READY_ROUTER_WAIT_MS || !listenedAt || now - listenedAt >= READY_ROUTER_WAIT_MS) return false;
-  try { const st = routerPoolStatus(); return Boolean(st.enabled) && !st.loaded; } catch { return false; }
+// The seller index and tool directory warm after a boot; readiness waits for
+// them until this long after PROCESS start (src/health-ready.js), under the
+// healthcheck's timeout (which runs from container start), then reports
+// ready anyway.
+const READY_DIRECTORY_WAIT_MS = directoryWaitMsFrom(process.env.READY_DIRECTORY_WAIT_MS);
+// Test seam (READY_TEST_HOOKS=1 with READY_TEST_DIRECTORY_COLD=1): the
+// directory reads as still warming, so a booted test sees the hold and its end.
+const READY_TEST_HOOKS = testSeamOn("READY_TEST_HOOKS");
+const READY_TEST_DIRECTORY_COLD = READY_TEST_HOOKS && testSeamOn("READY_TEST_DIRECTORY_COLD");
+function readinessHeld(now = Date.now()) {
+  let routerLoading = false, directoryReady = true;
+  try { const st = routerPoolStatus(); routerLoading = Boolean(st.enabled) && !st.loaded; } catch { routerLoading = false; }
+  try { directoryReady = !READY_TEST_DIRECTORY_COLD && directoryReadiness().ready !== false; } catch { directoryReady = true; }
+  return readinessHolds({ sinceListenMs: listenedAt ? now - listenedAt : null, sinceStartMs: sinceProcessStartMs(now), routerLoading, routerWaitMs: READY_ROUTER_WAIT_MS, directoryReady, directoryWaitMs: READY_DIRECTORY_WAIT_MS });
 }
 // /health/ready is the same check as /health?ready=1, for a healthcheck
 // setting that takes a plain path.
@@ -4842,13 +4854,19 @@ app.get(["/health", "/health/ready"], (req, res) => {
     db: dbHealthy(),
     wallet: FREE_MODE || Boolean(WALLET_ADDRESS),
   };
-  // Readiness (`?ready=1`, the deploy healthcheck): right after listen, a
-  // container whose router worker has not loaded yet would score route
-  // queries on its main thread; during a deploy overlap the previous
-  // container is still serving, so it answers not-ready until a worker loads,
-  // for at most READY_ROUTER_WAIT_MS after listen (0 turns it off). Plain
-  // /health stays liveness for the monitors.
-  const warming = (req.query?.ready === "1" || req.path === "/health/ready") && routerWarming();
+  // Readiness (`?ready=1`, /health/ready, or Railway's own healthcheck host):
+  // right after listen, a container whose router worker has not loaded would
+  // score route queries on its main thread, and one whose seller index or tool
+  // directory is still warming would answer "still loading, retry"; during a
+  // deploy overlap the previous container is still serving, so it answers
+  // not-ready until both are in, each for at most its bound after listen
+  // (READY_ROUTER_WAIT_MS after listen, READY_DIRECTORY_WAIT_MS after process
+  // start; 0 turns one off). Plain
+  // /health from anyone else stays liveness for the monitors.
+  const holds = isReadinessRead(req) ? readinessHeld() : [];
+  const warming = holds.length > 0;
+  // A not-ready answer is a warm-up, not a failure (src/request-timing.js).
+  if (warming) markWarming(res).set("Retry-After", "2");
   const ok = checks.db && checks.wallet && !warming;
   // Public `meta` carries ONLY toolCount — it's already published on
   // /api/pricing, /openapi.json, and /api/stats, and sync-count.js reads it
@@ -5673,17 +5691,24 @@ const scorecard = createScorecard({
 });
 scorecard.start();
 const scorecardOf = (v, operator = false) => scorecardBody(v.raw, { asOf: v.asOf, firstRecordedAt: v.firstRecordedAt, publishTx: operator || scorecardPublishesTx() });
+// The scorecard's first computation is still running (it names when to
+// retry): a readiness 503, counted as warming. Once a computation has failed
+// (e.warming false) the 503 counts as a 5xx.
+const scorecardNotYet = (res, e) => {
+  if (e?.warming === true) markWarming(res);
+  return res.status(503).set("Retry-After", String(e?.retryAfterSeconds || 30));
+};
 app.get("/api/scorecard", async (req, res) => {
   try {
     const { value } = await scorecard.get();
     const elevated = operatorView(req, res);
     if (!elevated) res.set("Cache-Control", "public, max-age=300, stale-while-revalidate=600");
     res.json(scorecardOf(value, elevated));
-  } catch (e) { res.status(503).set("Retry-After", String(e?.retryAfterSeconds || 30)).json({ error: "The scorecard is not computed yet; retry shortly." }); }
+  } catch (e) { scorecardNotYet(res, e).json({ error: "The scorecard is not computed yet; retry shortly." }); }
 });
 app.get("/scorecard", async (_req, res) => {
   try { const { value } = await scorecard.get(); htmlCache(res, 300, 600).send(scorecardPage(BASE_URL, scorecardOf(value))); }
-  catch (e) { res.status(503).set("Retry-After", String(e?.retryAfterSeconds || 30)).type("text").send("The scorecard is not computed yet; retry shortly."); }
+  catch (e) { scorecardNotYet(res, e).type("text").send("The scorecard is not computed yet; retry shortly."); }
 });
 app.get("/glossary", (_req, res) => htmlCache(res, 300, 900).send(glossaryPage(BASE_URL)));
 // x402 & MPP 101 - the presenter-mode walkthrough with the live demo (src/x402-101.js).
@@ -5781,11 +5806,21 @@ if (modelCatalogWanted() && GATEWAY_TOOLS_ENABLED.some((t) => t.slug === "v1-cha
 const revenueApi = revenueApiHandlers({
   snapshot: async () => withFreshRecent(await revenueSnapshot(revenueWallets()), ledgerRecent, ledgerNewestOwn),
   ledger: async () => { const { mpp: _mpp, ...rest } = await revenueAllTime(); return rest; },
+  // Revenue by payment source: one walk across turns, kept a minute; operator only.
+  bySource: () => memoSurfaceAsync("revenue:bySource", 60_000, () => salesBySourceAsync({ days: 30 })),
   authed: (req) => operatorAuthed(req),
   refuse: (req, res) => operatorNotFound(req, res),
 });
 app.get("/api/revenue", revenueApi.publicHandler);
 app.get("/__operator/revenue.json", revenueApi.operatorHandler);
+// Revenue by payment source (src/revenue-sources.js): x402 by chain, CASHCAT,
+// MPP, card, prepaid credits, AWS Marketplace and marketplace listings, the
+// all-time and 30-day windows. Operator only: no public surface carries it
+// (publicRevenueBody drops the field).
+app.get("/__operator/revenue-by-source.json", (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  return revenueApi.bySourceHandler(req, res);
+});
 // The all-time ledger totals and the MPP sales, shared by /revenue, /api/revenue
 // and the home page count. Each figure is one synchronous pass, so they are
 // built on separate event-loop turns; built in one turn on a stale-memo
@@ -5795,10 +5830,7 @@ const revenueAllTime = ({ awaitRebuild = false } = {}) => memoSurfaceAsync("reve
   const allTime = await ledgerSummaryAsync(revenueWallets()); await revenueTurn();
   const mpp = mppSales({ detailed: false });
   const sales = await salesSummaryAsync(); await revenueTurn();
-  // Revenue by payment source (src/revenue-sources.js): the shared ledger
-  // reading's, else (cold, at boot) one walk of its own across turns.
-  const bySource = currentLedgerFigures()?.bySource ?? await salesBySourceAsync({ days: 30 }); await revenueTurn();
-  return { allTime, sales, bySource, mpp };
+  return { allTime, sales, mpp };
 }, { awaitRebuild });
 // The /revenue page's ledger figures, one per turn. The buyer concentration is
 // the daily series' own figure (one shared read of the payment history) rather
@@ -5811,7 +5843,7 @@ async function buildRevenuePageLedger() {
   try { daily = await memoSurfaceAsync("revenue:daily", 120_000, buildRevenueDaily, { awaitRebuild: true }); } catch { daily = null; }
   const agents = daily?.concentration || ledgerBuyerConcentration(revenueWallets());
   const partial = totals.partial === true || daily?.partial === true;
-  return { allTime: totals.allTime, mpp: totals.mpp, bySource: totals.bySource, card, decide, agents, ...(partial ? { partial: true } : {}) };
+  return { allTime: totals.allTime, mpp: totals.mpp, card, decide, agents, ...(partial ? { partial: true } : {}) };
 }
 // The /revenue series, built across event-loop turns: each figure is one
 // synchronous SQLite pass, and together they held the loop 0.6-1.2 s in one
@@ -10466,7 +10498,7 @@ function chainPageExtras(chainKey) {
 // refreshed past HOST_FIGURES_TTL_MS, and built at boot. A page then only
 // picks its network's row out of it.
 const LEDGER_FIGURE_WINDOWS = [30, HOST_ALL_TIME_DAYS];
-let ledgerFigures = null; // { at, summary: Map(days -> salesSummary), byNetwork: Map(days -> externalByNetwork), bySource: salesBySource }
+let ledgerFigures = null; // { at, summary: Map(days -> salesSummary), byNetwork: Map(days -> externalByNetwork) }
 let ledgerFiguresBuild = null;
 function refreshLedgerFigures() {
   if (!ledgerFiguresBuild) {
@@ -10474,8 +10506,7 @@ function refreshLedgerFigures() {
       const summary = new Map(), byNetwork = new Map();
       for (const days of LEDGER_FIGURE_WINDOWS) summary.set(days, await salesSummaryAsync({ days }));
       for (const days of LEDGER_FIGURE_WINDOWS) byNetwork.set(days, await externalByNetworkAsync({ days }));
-      const bySource = await salesBySourceAsync({ days: 30 });
-      ledgerFigures = { at: Date.now(), summary, byNetwork, bySource };
+      ledgerFigures = { at: Date.now(), summary, byNetwork };
       return ledgerFigures;
     })().finally(() => { ledgerFiguresBuild = null; });
   }
@@ -10611,7 +10642,7 @@ app.get("/api/index", (req, res) => {
       const r = indexReadiness();
       const seller = String(req.query.seller).slice(0, 512);
       if (!r.ready) {
-        return res.status(503)
+        return markWarming(res).status(503)
           .set("Retry-After", String(r.retryAfterSeconds))
           .set("Cache-Control", "no-store")
           .json({
@@ -10800,7 +10831,7 @@ app.get("/api/reputation", (req, res) => {
   if (!key) {
     const r = indexReadiness();
     if (!r.ready) {
-      return res.status(503).set("Retry-After", String(r.retryAfterSeconds)).set("Cache-Control", "no-store").json({
+      return markWarming(res).status(503).set("Retry-After", String(r.retryAfterSeconds)).set("Cache-Control", "no-store").json({
         error: `the seller index is still loading on this server (${r.state}), so this is not an answer about ${raw.slice(0, 253)} - retry in ${r.retryAfterSeconds}s`,
         seller: raw.slice(0, 253), indexing: true, indexState: r.state, retryAfterSeconds: r.retryAfterSeconds,
       });
@@ -10860,7 +10891,7 @@ app.post(RECHECK_PATH, async (req, res) => {
   const key = reputationKeyOf(raw);
   if (!key) {
     const r = indexReadiness();
-    if (!r.ready) return res.status(503).set("Retry-After", String(r.retryAfterSeconds)).json({ error: `the seller index is still loading on this server (${r.state}); retry in ${r.retryAfterSeconds}s`, seller: raw.slice(0, 253), retryAfterSeconds: r.retryAfterSeconds });
+    if (!r.ready) return markWarming(res).status(503).set("Retry-After", String(r.retryAfterSeconds)).json({ error: `the seller index is still loading on this server (${r.state}); retry in ${r.retryAfterSeconds}s`, seller: raw.slice(0, 253), retryAfterSeconds: r.retryAfterSeconds });
     return res.status(404).json({ error: "seller not found in the index; list it with POST /api/index/register first", seller: raw.slice(0, 253) });
   }
   if (!reputationEnabled()) return res.status(503).set("Retry-After", "3600").json({ error: "reputation is not measured on this server, so there is nothing to re-check here", seller: key });
@@ -12818,6 +12849,19 @@ app.post("/__operator/aws/reviewed", express.json(), async (req, res) => {
   if (!done) return res.status(404).json({ error: "that payment is not an unresolved entry on the record" });
   res.set("Cache-Control", "private, no-store").json({ ok: true, paymentId: id });
 });
+// Our own AWS Marketplace buys booked as outside sales before their buyer was
+// listed in AWS_MARKETPLACE_OWN_BUYERS: marked internal by payment id, or by a
+// window of at most a day ({"from","to"} ISO times or ms). A dry run unless
+// "apply": true. Works whether or not the gate is built (the rows stay).
+app.post("/__operator/aws/mark-own-sales", express.json(), async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store");
+  try {
+    const out = await markAwsSalesInternal(awsMarkRequestOf(req.body));
+    if (out.changed > 0) dropSurface("revenue:");
+    res.json({ ok: true, ...out });
+  } catch (e) { res.status(e?.statusCode === 400 ? 400 : 500).json({ error: e?.statusCode === 400 ? redactSecrets(e.message) : "the sales could not be marked" }); }
+});
 // The referral gate's counters and its open settlements (operator only).
 // How often the free routing surfaces answer: per surface, today, the last 7
 // and 30 UTC days and all time (src/stats.js freeRoutingUsage). Counts only;
@@ -14494,6 +14538,7 @@ app.use((req, res, next) => {
 // The abandoned records are read back before the listener opens: a deploy is a
 // restart, and a budget every restart refilled would not bound anything.
 import { INFLIGHT_WINDOW_MS as HANGUP_INFLIGHT_WINDOW_MS } from "./hangup-forgiveness.js";
+import { testSeam, testSeamOn } from "./test-seams.js";
 if (!FREE_MODE) {
   try {
     const r = loadHangupForgiveness();
@@ -14973,6 +15018,8 @@ function sendToolError(res, err, slug) {
   toolErrorRetryAfter(res, err, status);
   // A refusal for capacity (a full worker queue) is shed load, not a tool failure.
   if (err?.shed === true && res.locals) res.locals.shed = true;
+  // A list still loading after a boot (a retry with Retry-After) is warming, not a failure.
+  if (err?.warming === true && status === 503) markWarming(res);
   return res.status(status).json({
     error: errorMessage || "request failed",
     ...(slug ? { tool: slug } : {}),
@@ -15563,6 +15610,8 @@ for (const tool of ALL_KIT) {
       toolErrorRetryAfter(res, err, status);
       // A refusal for capacity (a full worker queue) is shed load, not a tool failure.
       if (err?.shed === true) res.locals.shed = true;
+      // A list still loading after a boot (a retry with Retry-After) is warming, not a failure.
+      if (err?.warming === true && status === 503) markWarming(res);
       const provenance = toolErrorFields(err);
       // The stable code a caller branches on (src/stable-error-code.js).
       Object.assign(provenance, errorCodeField(status));
@@ -15783,8 +15832,13 @@ await Promise.race([ledgerFiguresBoot, new Promise((ok) => setTimeout(ok, LEDGER
 // Today's refused search clients, read back so one refused before this start
 // is still found when it is served after it (src/discovery-refusals.js). Not awaited.
 void loadDiscoveryRefusals();
+// Test seam (READY_TEST_HOOKS=1): a boot that spends READY_TEST_LISTEN_DELAY_MS
+// more before it listens, as a slow store load does, so the readiness suite can
+// tell a hold measured from process start from one measured from listen.
+if (READY_TEST_HOOKS) { const ms = Math.min(30_000, Math.max(0, Number(testSeam("READY_TEST_LISTEN_DELAY_MS")) || 0)); if (ms) await new Promise((ok) => setTimeout(ok, ms)); }
 const httpServer = app.listen(PORT, () => {
   listenedAt = Date.now();
+  noteListening(listenedAt);
   // Every gate is mounted by now: a conformance document built earlier is dropped.
   resetConformanceCache();
   resetRefundTermsCache();

@@ -13,6 +13,7 @@
 // feature on" rule as every rollout.
 
 import { timingSafeEqual } from "node:crypto";
+import { markWarming } from "../request-timing.js";
 import { localToolRow, remoteToolRow } from "./tool-rows.js";
 import { routableRemoteEntriesSliced, looksLikeListingInjection, liveProofAt, mppDualStackOrigins, indexReadiness } from "../x402-index.js";
 import { readsAsRoutingDirective, fieldsAtEdges, fieldsGlued } from "../listing-screen.js";
@@ -124,7 +125,7 @@ export function decideIndexExportHandler({ getCatalog, baseUrl, getNetworks, rem
     // our own rows so far) would empty the outside index. Refuse until ready.
     let ready = { ready: true };
     try { ready = getReadiness() || ready; } catch { ready = { ready: false, retryAfterSeconds: 30 }; }
-    if (!ready.ready) return res.status(503).set("Retry-After", String(ready.retryAfterSeconds || 30)).json({ error: "index still loading", state: ready.state || null });
+    if (!ready.ready) return markWarming(res).status(503).set("Retry-After", String(ready.retryAfterSeconds || 30)).json({ error: "index still loading", state: ready.state || null });
     exporting = true;
     let rows = 0;
     try {

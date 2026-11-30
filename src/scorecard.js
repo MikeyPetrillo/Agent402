@@ -156,7 +156,9 @@ export function createScorecard({ compute, env = process.env, now = () => Date.n
     refresh,
     async get() {
       if (cached) return cached;
-      const notYet = (seconds) => Object.assign(new Error("the scorecard is not computed yet"), { retryAfterSeconds: Math.max(1, Math.ceil(seconds)) });
+      // `warming` only while the first computation has not failed: a 503 after
+      // a failed read is a failure, not a warm-up (src/request-timing.js).
+      const notYet = (seconds) => Object.assign(new Error("the scorecard is not computed yet"), { retryAfterSeconds: Math.max(1, Math.ceil(seconds)), warming: failedAt === null });
       if (!inFlight) {
         const wait = failedAt === null ? 0 : failedAt + retryMs - now();
         if (wait > 0) throw notYet(wait / 1000);

@@ -422,10 +422,7 @@
         var fresh=doc.querySelector('[data-rv-live="'+el.getAttribute("data-rv-live")+'"]');
         if(!fresh||fresh.innerHTML===el.innerHTML||el.contains(document.activeElement))return;
         if(sel&&!sel.isCollapsed&&el.contains(sel.anchorNode))return;
-        // A disclosure the reader opened or closed keeps that state across the swap.
-        var open=[].map.call(el.querySelectorAll("details"),function(d){return d.open});
-        el.innerHTML=fresh.innerHTML;
-        [].forEach.call(el.querySelectorAll("details"),function(d,i){if(i<open.length)d.open=open[i]})});
+        el.innerHTML=fresh.innerHTML});
       var nz=doc.getElementById("rvz"),w=state.win;
       if(nz&&w&&w.preset&&nz.dataset.today&&nz.dataset.today!==w.today){
         w.today=nz.dataset.today;if(nz.dataset.first)w.first=nz.dataset.first;state.win=presetWin(w.preset);showWin();rolled=true}

@@ -1,8 +1,8 @@
 // Revenue by payment source: the one classification of a sales-ledger row into
-// the source a reader of /revenue and /api/revenue sees it under. Pure (no
-// store, no network): src/sales-ledger.js salesBySource feeds it grouped rows,
-// and the page and the JSON both render what it returns, so the two can never
-// name a sale differently.
+// the source the operator view (/__operator/revenue-by-source.json) reads it
+// under. Pure (no store, no network): src/sales-ledger.js salesBySource feeds
+// it grouped rows. No public surface carries the breakdown: /revenue,
+// /api/revenue and /transparency show only the totals it adds up to.
 //
 // The sources, in the order they are shown:
 //   x402        stablecoin payments over x402 (USDC, and USDG on Robinhood
@@ -38,7 +38,7 @@ export const MPP_WIRES = Object.freeze(["mpp", "mpp-tempo", "mpp-stripe", "mpp-t
 /** The card wire of a paid subscription invoice (src/stripe-subscriptions.js). */
 export const CARD_SUBSCRIPTION_WIRE = "stripe-subscription";
 
-/** Source keys in display order, with the label the page shows for each. */
+/** Source keys in display order, with the label the operator view shows for each. */
 export const SALE_SOURCES = Object.freeze([
   Object.freeze({ key: "x402", label: "x402 stablecoins" }),
   Object.freeze({ key: "cashcat", label: "CASHCAT on Robinhood Chain" }),
@@ -50,9 +50,8 @@ export const SALE_SOURCES = Object.freeze([
 ]);
 
 export const CREDITS_NOTE = "Prepaid credits count once, when they are spent: a pack sold is shown beside them and is not added to the total.";
-// CASHCAT is named (its row, its note, the explainer's clause) only while the
-// CASHCAT accept is on or the ledger holds a CASHCAT sale: a breakdown that
-// saw one remembers it for the explainer (sales are never removed).
+// CASHCAT has a row only while the CASHCAT accept is on or the ledger holds a
+// CASHCAT sale: a breakdown that saw one remembers it (sales are never removed).
 let cashcatSalesSeen = false;
 /** Whether the CASHCAT source is shown: the accept is on, or a CASHCAT sale is on the books. */
 export function cashcatSourceShown({ accept = cashcatAcceptOn(), sales = 0 } = {}) {
@@ -61,8 +60,7 @@ export function cashcatSourceShown({ accept = cashcatAcceptOn(), sales = 0 } = {
 }
 /** Test hook: forget a CASHCAT sale seen by an earlier breakdown. */
 export function _forgetCashcatSalesForTest() { cashcatSalesSeen = false; }
-// AWS Marketplace is named the same way: its row and the explainer's clauses
-// show only while the AWS gate is offered (src/aws-marketplace-gate.js) or the
+// AWS Marketplace is named the same way: its row shows only while the AWS gate is offered (src/aws-marketplace-gate.js) or the
 // ledger holds an AWS sale, remembered once seen.
 let awsSalesSeen = false;
 /** Whether the AWS Marketplace source is shown: the gate is offered, or an AWS sale is on the books. */
@@ -72,18 +70,7 @@ export function awsSourceShown({ offered = awsMarketplaceOffered(), sales = 0 } 
 }
 /** Test hook: forget an AWS sale seen by an earlier breakdown. */
 export function _forgetAwsSalesForTest() { awsSalesSeen = false; }
-const CASHCAT_CLAUSE = " CASHCAT on Robinhood Chain (its token amount, with dollars at the time of each sale),";
-const AWS_LIST_CLAUSE = ", AWS Marketplace and other marketplace listings.";
-const AWS_SENTENCE = " AWS Marketplace sales are counted as a number of sales and dollars, with no buyer detail and no payment id.";
-/** The /transparency#revenue-figures sentence on the breakdown (plain text, no markup). */
-export function bySourceExplainer({ cashcat = cashcatSourceShown(), aws = awsSourceShown() } = {}) {
-  let s = BY_SOURCE_EXPLAINER;
-  if (!cashcat) s = s.replace(CASHCAT_CLAUSE, "");
-  if (!aws) s = s.replace(AWS_LIST_CLAUSE, " and marketplace listings.").replace(AWS_SENTENCE, "");
-  return s;
-}
-export const BY_SOURCE_EXPLAINER = "By payment source splits the same sales total by how each sale was paid: x402 stablecoins by chain, CASHCAT on Robinhood Chain (its token amount, with dollars at the time of each sale), MPP, card reports and subscriptions, prepaid credits, AWS Marketplace and other marketplace listings. Prepaid credits are counted once, when they are spent; a pack sold is shown beside them and never added. AWS Marketplace sales are counted as a number of sales and dollars, with no buyer detail and no payment id.";
-export const SOURCES_NOTE ="Each sale is counted once, under one source, at the price its buyer paid; the total is the same sales total /api/sales reports for the window.";
+export const SOURCES_NOTE = "Each sale is counted once, under one source, at the price its buyer paid; the total is the same sales total /api/sales reports for the window.";
 
 const ALL_RAILS = [...RAILS, ...GATED_RAILS];
 const RAIL_BY_CAIP = new Map(ALL_RAILS.map((r) => [String(r.caip2 || "").toLowerCase(), r]));

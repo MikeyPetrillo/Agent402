@@ -611,6 +611,7 @@ export function buildSellerDossierTool({
         const e = new Error(`the seller index is still loading on this server (${readiness.state || "loading"}), so "we hold nothing for ${host}" would be a fact about us, not about that seller.${notChargedOn(ctx)} Retry in ${readiness.retryAfterSeconds || 30}s.`);
         e.statusCode = 503;
         e.retryAfter = Number(readiness.retryAfterSeconds) || 30;
+        e.warming = true;
         throw e;
       }
       const origin = detail?.origin || `https://${host}`;

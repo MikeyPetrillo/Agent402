@@ -222,6 +222,7 @@ ok(page.includes("&lt;3") && page.includes("/api/scorecard") && page.includes("N
     const nw = S.createScorecard({ compute: async () => { k++; await sleep(20); return { v: k }; }, waitMs: 0, log: { warn() {} } });
     const r = await Promise.allSettled([nw.get(), nw.get()]);
     ok(k === 1 && r.every((x) => x.status === "rejected" && x.reason.retryAfterSeconds >= 1), `with no wait, first reads answer at once, unready, and start one computation (${k})`);
+    ok(r.every((x) => x.reason.warming === true), "while the first computation runs, the 503 is a warm-up (warming)");
   }
   ok(S.SCORECARD_FIRST_WAIT_MS > 0 && S.SCORECARD_FIRST_WAIT_MS <= 5_000, `the first-read wait is short (${S.SCORECARD_FIRST_WAIT_MS} ms)`);
   const [a, b] = await Promise.all([sc.get(), sc.get()]);
@@ -240,6 +241,11 @@ ok(page.includes("&lt;3") && page.includes("/api/scorecard") && page.includes("N
   const refused = [];
   for (let i = 0; i < 5; i++) { t += 1_000; try { await sc.get(); refused.push(null); } catch (e) { refused.push(e.retryAfterSeconds); } }
   ok(n === 1 && refused.every((r) => Number.isInteger(r) && r >= 1 && r <= 30), `five requests inside the backoff start no ledger read (${n} read; retry after ${refused.join(",")} s)`);
+  ok(first.warming === false, "a 503 after the first computation failed is not a warm-up: it counts as a 5xx");
+  {
+    let w = null; t += 1_000; try { await sc.get(); } catch (e) { w = e; }
+    ok(w && w.warming === false, "nor is one inside the backoff after that failure");
+  }
   ok(refused[0] > refused[4], "the retry time counts down to the end of the backoff");
   t += 30_000; fail = false;
   const got = await sc.get();

@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // Offline: revenue by payment source (src/revenue-sources.js, read by
-// src/sales-ledger.js salesBySource), the breakdown /revenue and /api/revenue
-// show. A seeded ledger holds one sale per source; the breakdown's lines and
-// total are exact, an AWS Marketplace sale is counted in every public total
-// and is its own line, no public reader returns its payment id, and a
-// prepaid-credits pack is shown but counted once, when it is spent.
+// src/sales-ledger.js salesBySource), the breakdown only the operator reads
+// (/__operator/revenue-by-source.json). A seeded ledger holds one sale per
+// source; the breakdown's lines and total are exact, an AWS Marketplace sale
+// is counted in every public total and is its own line, no public reader
+// returns its payment id, a prepaid-credits pack is shown but counted once,
+// when it is spent, and no public surface (/api/revenue, /revenue,
+// /transparency) carries the breakdown.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,7 +27,7 @@ const { CASHCAT } = await import("../src/cashcat-quote.js");
 const { isCountedRail, isPrivateRail, publicRailName } = await import("../src/paid-rails.js");
 const { railsWithOutsideSettlements } = await import("../src/host-entry.js");
 const { RAILS } = await import("../src/rails.js");
-const { revenuePage, revenueApiHandlers, sourcesSection } = await import("../src/revenue-live.js");
+const { revenuePage, revenueApiHandlers, publicRevenueBody } = await import("../src/revenue-live.js");
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -103,31 +105,35 @@ ok(!/referral|"aws:base"/.test(JSON.stringify(bs)), "the breakdown names neither
 const byNet = publicReads.externalByNetwork;
 ok(byNet["aws:base"]?.settlements === 1 && byNet["aws:base"].buyers === 0 && railsWithOutsideSettlements({ "aws:base": byNet["aws:base"] }, RAILS).withOutside.length === 0, "the per-network split keys the AWS sale aws:base, which no chain's figure reads, with no buyer");
 
-// --- the JSON and the page ---
+// --- the operator route carries it; no public surface does ---
 const app = express();
 const snap = { spec: "agent402-revenue/1", asOf: new Date().toISOString(), rails: [] };
-const api = revenueApiHandlers({ snapshot: async () => snap, ledger: async () => ({ sales: sum, bySource: bs }), authed: () => false });
+const OP = "op-token";
+const api = revenueApiHandlers({ snapshot: async () => snap, ledger: async () => ({ sales: sum, bySource: bs }), bySource: async () => bs, authed: (req) => req.headers["x-operator-token"] === OP });
 app.get("/api/revenue", api.publicHandler);
+app.get("/__operator/revenue-by-source.json", api.bySourceHandler);
 const srv = app.listen(0, "127.0.0.1");
 await new Promise((r) => srv.once("listening", r));
 try {
-  const res = await fetch(`http://127.0.0.1:${srv.address().port}/api/revenue`);
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const res = await fetch(`${base}/api/revenue`);
   const text = await res.text();
   const body = JSON.parse(text);
-  ok(res.status === 200 && near(body.bySource?.allTime?.usd, all.usd) && body.bySource.allTime.sources.find((s) => s.source === "aws")?.sales === 1 && body.bySource.recent?.days === 30, "/api/revenue carries bySource.allTime and bySource.recent, the AWS line in them");
+  ok(res.status === 200 && near(body.sales?.totals?.external?.revenueUsd, all.usd) && !("bySource" in body) && !/By payment source|"byChain"|"packsSold"/.test(text), "/api/revenue keeps the sales total and carries no bySource, even when the ledger hands it one");
   ok(!text.includes(AWS_PAYMENT_ID) && !text.includes(REF_TX), "/api/revenue never carries the AWS payment id or a marketplace transaction");
+  const refused = await fetch(`${base}/__operator/revenue-by-source.json`);
+  ok(refused.status === 404 && !/bySource|byChain/.test(await refused.text()), "the operator route answers 404 without the operator token");
+  const op = await fetch(`${base}/__operator/revenue-by-source.json`, { headers: { "x-operator-token": OP } });
+  const opBody = await op.json();
+  ok(op.status === 200 && /no-store/.test(op.headers.get("cache-control") || "") && near(opBody.bySource?.allTime?.usd, all.usd) && opBody.bySource.allTime.sources.find((s) => s.source === "aws")?.sales === 1 && opBody.bySource.recent?.days === 30, "with the token it answers bySource.allTime and bySource.recent, the AWS line in them, never cached");
 } finally { srv.close(); }
+ok(!("bySource" in publicRevenueBody({ ...snap, bySource: bs }, { bySource: bs })), "publicRevenueBody drops bySource from the snapshot and the ledger alike");
 const html = revenuePage("https://example.test", { ...snap, bySource: bs, allTime: {}, card: null, mpp: null, decide: null, agents: null, range: null });
-const sec = sourcesSection(bs);
-ok(html.includes(sec) && /By payment source/.test(sec), "the page renders the by-source section");
-ok(html.indexOf("By payment source") < html.indexOf('id="rvz"') || !html.includes('id="rvz"'), "the short answer sits above the chart");
-for (const s of SALE_SOURCES) ok(sec.includes(`<strong>${s.label}</strong>`), `the page has a row for ${s.label}`);
-ok(sec.includes(">1234.5 CASHCAT<") && sec.includes("CASHCAT revenue is in dollars at the time of each sale."), "the CASHCAT row shows its token amount and that the dollars are at sale");
-ok(sec.includes(">packs sold: 1<") && sec.includes(">worth $20.00<") && sec.includes("count once, when they are spent"), "the credits row shows the pack sold apart from the spent figure");
-ok(/<strong>Total<\/strong><\/td><td class="num">9<\/td><td class="num">\$6\.35<\/td>/.test(sec), "the total row: nine sales, $6.35");
-ok(/<details class="rv-src-split"><summary>x402 by chain, MPP by network<\/summary>/.test(sec) && sec.includes("<strong>Robinhood Chain</strong>") && sec.includes("<strong>Tempo</strong>"), "the chain and network split is collapsed under it");
-ok(!sec.includes(AWS_PAYMENT_ID) && !/referral/i.test(sec) && !/—/.test(sec), "the section names no payment id, no private rail, and uses no em dash");
-ok(sourcesSection(null) === "" && sourcesSection({}) === "", "no breakdown, no section");
+ok(!/By payment source|rvSources|rv-src|data-rv-live="sources"/.test(html) && !html.includes("1234.5 CASHCAT"), "/revenue renders no by-source section");
+{
+  const { transparencyPage } = await import("../src/transparency.js");
+  ok(!/By payment source|by payment source/.test(transparencyPage("https://example.test")), "/transparency describes no by-source breakdown");
+}
 
 // --- the pure pieces ---
 ok(NON_DOLLAR_ASSET_META[CASHCAT.address.toLowerCase()]?.decimals === CASHCAT.decimals && NON_DOLLAR_ASSET_META[CASHCAT.address.toLowerCase()].symbol === CASHCAT.symbol, "the CASHCAT meta the breakdown reads is the quoted token's own");
@@ -137,49 +143,85 @@ ok(saleSourceOf({ rail: "pow" }) === null && saleSourceOf({ rail: "trial" }) ===
 const solo = buildSourceBreakdown([{ rail: "card-prepaid", n: 3, nano: 60e9 }]);
 ok(solo.sales === 0 && solo.usd === 0 && solo.sources.find((s) => s.source === "credits").packsSold.sales === 3, "packs alone add nothing to the total");
 
-// --- CASHCAT is named only while it is accepted or has sales ---
+// --- CASHCAT has a row only while it is accepted or has sales ---
 {
-  const { _forgetCashcatSalesForTest, bySourceExplainer } = await import("../src/revenue-sources.js");
-  const { transparencyPage } = await import("../src/transparency.js");
+  const { _forgetCashcatSalesForTest } = await import("../src/revenue-sources.js");
   _forgetCashcatSalesForTest();
   const usdOnly = [{ rail: "usdc", network: "eip155:8453", n: 2, nano: 1e8 }];
   const off = buildSourceBreakdown(usdOnly, [], { cashcatAccept: false });
-  const offSec = sourcesSection({ allTime: off, recent: { days: 30, ...off } });
-  ok(!off.sources.some((s) => s.source === "cashcat") && !/CASHCAT/.test(offSec), "accept off and no CASHCAT sale: no CASHCAT row and no CASHCAT note");
-  ok(!/CASHCAT/.test(bySourceExplainer()) && !/CASHCAT/.test(transparencyPage("https://example.test")) && /x402 stablecoins by chain, MPP,/.test(bySourceExplainer()), "and /transparency's explainer names no CASHCAT");
+  ok(!off.sources.some((s) => s.source === "cashcat"), "accept off and no CASHCAT sale: no CASHCAT row");
   const on = buildSourceBreakdown(usdOnly, [], { cashcatAccept: true });
-  ok(on.sources.some((s) => s.source === "cashcat" && s.sales === 0) && /CASHCAT revenue is in dollars/.test(sourcesSection({ allTime: on, recent: { days: 30, ...on } })) && /CASHCAT/.test(bySourceExplainer({ cashcat: true })), "accept on: the CASHCAT row and note show, at zero");
+  ok(on.sources.some((s) => s.source === "cashcat" && s.sales === 0), "accept on: the CASHCAT row shows, at zero");
   const sold = buildSourceBreakdown([...usdOnly, { rail: "usdc", network: "robinhood (USDG)", wire: "x402", asset: CASHCAT.address, n: 1, nano: 5e7 }], [], { cashcatAccept: false });
-  ok(sold.sources.find((s) => s.source === "cashcat")?.sales === 1 && /CASHCAT/.test(bySourceExplainer()) && /CASHCAT/.test(transparencyPage("https://example.test")), "accept off with a CASHCAT sale on the books: the row and the explainer show it");
+  ok(sold.sources.find((s) => s.source === "cashcat")?.sales === 1, "accept off with a CASHCAT sale on the books: the row shows it");
   _forgetCashcatSalesForTest();
 }
 
-// --- AWS Marketplace is named only while its gate is offered or it has sales ---
+// --- AWS Marketplace has a row only while its gate is offered or it has sales ---
 {
-  const { _forgetAwsSalesForTest, bySourceExplainer } = await import("../src/revenue-sources.js");
-  const { transparencyPage } = await import("../src/transparency.js");
+  const { _forgetAwsSalesForTest } = await import("../src/revenue-sources.js");
   const { awsMarketplaceOffered } = await import("../src/aws-marketplace-gate.js");
   _forgetAwsSalesForTest();
   const usdOnly = [{ rail: "usdc", network: "eip155:8453", n: 2, nano: 1e8 }];
   const off = buildSourceBreakdown(usdOnly, [], { awsOffered: false });
-  const offSec = sourcesSection({ allTime: off, recent: { days: 30, ...off } });
-  ok(awsMarketplaceOffered() === false && !off.sources.some((s) => s.source === "aws") && !/AWS/.test(offSec) && !/AWS/.test(JSON.stringify(buildSourceBreakdown(usdOnly))), "gate off and no AWS sale: no AWS Marketplace row (the default reads the gate)");
-  ok(!/AWS/.test(bySourceExplainer()) && !/AWS/.test(transparencyPage("https://example.test")) && /prepaid credits and marketplace listings\. Prepaid credits/.test(bySourceExplainer()), `and /transparency's explainer names no AWS (${bySourceExplainer().slice(100, 260)})`);
+  ok(awsMarketplaceOffered() === false && !off.sources.some((s) => s.source === "aws") && !/AWS/.test(JSON.stringify(buildSourceBreakdown(usdOnly))), "gate off and no AWS sale: no AWS Marketplace row (the default reads the gate)");
   const on = buildSourceBreakdown(usdOnly, [], { awsOffered: true });
-  ok(on.sources.some((s) => s.source === "aws" && s.sales === 0) && /AWS Marketplace/.test(sourcesSection({ allTime: on, recent: { days: 30, ...on } })) && /AWS Marketplace and other marketplace listings\..*no buyer detail and no payment id\./.test(bySourceExplainer({ aws: true })), "gate offered: the AWS row and the explainer's clauses show, at zero");
+  ok(on.sources.some((s) => s.source === "aws" && s.sales === 0), "gate offered: the AWS row shows, at zero");
   const sold = buildSourceBreakdown([...usdOnly, { rail: "aws", n: 1, nano: 5e7 }], [], { awsOffered: false });
-  ok(sold.sources.find((s) => s.source === "aws")?.sales === 1 && /AWS Marketplace/.test(bySourceExplainer()) && /AWS Marketplace/.test(transparencyPage("https://example.test")), "gate off with an AWS sale on the books: the row and the explainer show it");
+  ok(sold.sources.find((s) => s.source === "aws")?.sales === 1, "gate off with an AWS sale on the books: the row shows it");
   _forgetAwsSalesForTest();
 }
 
-// --- /transparency#revenue-figures describes the breakdown in the same words ---
+// --- our own AWS buys: booked internal, or marked internal after the fact ---
 {
-  const { transparencyPage } = await import("../src/transparency.js");
-  const { BY_SOURCE_EXPLAINER, bySourceExplainer } = await import("../src/revenue-sources.js");
-  const tp = transparencyPage("https://example.test");
-  const section = tp.slice(tp.indexOf('id="revenue-figures"'));
-  ok(typeof BY_SOURCE_EXPLAINER === "string" && section.includes(bySourceExplainer()), "the transparency page's revenue-figures section carries the by-source sentence");
-  ok(/counted once, when they are spent/.test(BY_SOURCE_EXPLAINER || "") && /dollars at the time of (each|the) sale/.test(BY_SOURCE_EXPLAINER || "") && /AWS Marketplace/.test(BY_SOURCE_EXPLAINER || "") && /no buyer detail/.test(BY_SOURCE_EXPLAINER || "") && !/—/.test(BY_SOURCE_EXPLAINER || ""), "the sentence says credits count once when spent, CASHCAT dollars are at sale, and AWS Marketplace sales carry no buyer detail");
+  const { markAwsSalesInternal, AWS_OWN_SALE_MAX_WINDOW_MS } = ledger;
+  const before = salesBySource({ days: 30 }).allTime;
+  const extBefore = salesSummary({ days: 30 }).totals.external.revenueUsd;
+  recordSale({ slug: "echo", priceUsd: 0.003, quoteUsd: 0.003, rail: "aws", network: "aws:base", payer: null, tx: "awspay-own-listed", wire: "aws", synthetic: true });
+  const afterOwn = salesBySource({ days: 30 }).allTime;
+  ok(afterOwn.sales === before.sales && near(afterOwn.usd, before.usd) && near(salesSummary({ days: 30 }).totals.external.revenueUsd, extBefore), "a sale from a listed own AWS buyer (booked internal) adds nothing to any public total");
+  const dry = await markAwsSalesInternal({ paymentId: AWS_PAYMENT_ID });
+  ok(dry.apply === false && dry.changed === 0 && dry.matched.length === 1 && dry.matched[0].slug === "echo" && dry.matched[0].paymentIdTail === AWS_PAYMENT_ID.slice(-6) && salesBySource({ days: 30 }).allTime.sales === before.sales, `a dry run lists the outside AWS row by its payment id and changes nothing (${JSON.stringify(dry)})`);
+  const done = await markAwsSalesInternal({ paymentId: AWS_PAYMENT_ID, apply: true });
+  const afterMark = salesBySource({ days: 30 }).allTime;
+  ok(done.changed === 1 && afterMark.sales === before.sales - 1 && near(afterMark.usd, before.usd - 0.003) && afterMark.sources.find((x) => x.source === "aws").sales === 0 && near(salesSummary({ days: 30 }).totals.external.revenueUsd, +(extBefore - 0.003).toFixed(4)), `applied: the row is internal and leaves every public total (${afterMark.sales}, $${afterMark.usd})`);
+  ok((await markAwsSalesInternal({ paymentId: AWS_PAYMENT_ID, apply: true })).changed === 0, "marking it again changes nothing");
+  recordSale({ slug: "echo", priceUsd: 0.001, quoteUsd: 0.001, rail: "aws", network: "aws:base", payer: null, tx: "awspay-window-1", wire: "aws" });
+  const now = Date.now();
+  const win = await markAwsSalesInternal({ fromMs: now - 3600_000, toMs: now + 3600_000 });
+  ok(win.matched.length === 1 && win.matched[0].paymentIdTail === "ndow-1", `a window names only the outside aws rows in it (${JSON.stringify(win.matched)})`);
+  const x402Before = salesBySource({ days: 30 }).allTime.sources.find((x) => x.source === "x402");
+  const wdone = await markAwsSalesInternal({ fromMs: now - 3600_000, toMs: now + 3600_000, apply: true });
+  const x402After = salesBySource({ days: 30 }).allTime.sources.find((x) => x.source === "x402");
+  ok(wdone.changed === 1 && x402After.sales === x402Before.sales && near(x402After.usd, x402Before.usd), "applied over a window: only the aws row changed, no other rail's row in the window");
+  let refusedWide = null, refusedNone = null, refusedBad = null;
+  try { await markAwsSalesInternal({ fromMs: now - AWS_OWN_SALE_MAX_WINDOW_MS - 1, toMs: now, apply: true }); } catch (e) { refusedWide = e.statusCode; }
+  try { await markAwsSalesInternal({ apply: true }); } catch (e) { refusedNone = e.statusCode; }
+  try { await markAwsSalesInternal({ paymentId: "has space", apply: true }); } catch (e) { refusedBad = e.statusCode; }
+  ok(refusedWide === 400 && refusedNone === 400 && refusedBad === 400, "a window over a day, no selector, or an unusable payment id is refused with a 400");
+  // apply only when it is the JSON true: the string "true" stays a dry run.
+  const { awsMarkRequestOf, AWS_OWN_SALE_MAX_ROWS } = ledger;
+  ok(awsMarkRequestOf({ paymentId: "p", apply: true }).apply === true && awsMarkRequestOf({ paymentId: "p", apply: "true" }).apply === false && awsMarkRequestOf({ paymentId: "p", apply: 1 }).apply === false && awsMarkRequestOf({ paymentId: "p" }).apply === false && awsMarkRequestOf(null).apply === false, "the request body applies only on the JSON true; \"true\", 1 or nothing is a dry run");
+  const w = awsMarkRequestOf({ from: new Date(now - 60_000).toISOString(), to: String(now + 60_000) });
+  ok(w.fromMs === now - 60_000 && w.toMs === now + 60_000 && w.paymentId === null, "from and to read as ISO times or ms");
+  recordSale({ slug: "echo", priceUsd: 0.001, quoteUsd: 0.001, rail: "aws", network: "aws:base", payer: null, tx: "awspay-string-true", wire: "aws" });
+  const str = await markAwsSalesInternal({ paymentId: "awspay-string-true", apply: "true" });
+  ok(str.apply === false && str.changed === 0 && (await markAwsSalesInternal({ paymentId: "awspay-string-true" })).matched.length === 1, "markAwsSalesInternal with apply \"true\" changes nothing");
+  await markAwsSalesInternal({ paymentId: "awspay-string-true", apply: true });
+  // At most AWS_OWN_SALE_MAX_ROWS rows per call, and the answer says more match.
+  for (let i = 0; i <= AWS_OWN_SALE_MAX_ROWS; i++) recordSale({ slug: "echo", priceUsd: 0.001, quoteUsd: 0.001, rail: "aws", network: "aws:base", payer: null, tx: `awspay-cap-${i}`, wire: "aws" });
+  const t2 = Date.now();
+  const capDry = await markAwsSalesInternal({ fromMs: t2 - 3600_000, toMs: t2 + 3600_000 });
+  ok(AWS_OWN_SALE_MAX_ROWS === 50 && capDry.matched.length === 50 && capDry.more === true && capDry.limit === 50, `one call lists at most 50 rows and says more match (${capDry.matched.length}, more ${capDry.more})`);
+  const capApply = await markAwsSalesInternal({ fromMs: t2 - 3600_000, toMs: t2 + 3600_000, apply: true });
+  {
+    const { readFileSync } = await import("node:fs");
+    const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+    const route = srv.slice(srv.indexOf('app.post("/__operator/aws/mark-own-sales"'), srv.indexOf('app.post("/__operator/aws/mark-own-sales"') + 700);
+    ok(/markAwsSalesInternal\(awsMarkRequestOf\(req\.body\)\)/.test(route) && !/apply:/.test(route), "the operator route reads its body only through awsMarkRequestOf");
+  }
+  const capRest = await markAwsSalesInternal({ fromMs: t2 - 3600_000, toMs: t2 + 3600_000, apply: true });
+  ok(capApply.changed === 50 && capApply.more === true && capRest.changed === 1 && capRest.more === false, `applied: 50 marked with more to come, then the last one (${capApply.changed}, ${capRest.changed}, more ${capRest.more})`);
 }
 
 rmSync(dir, { recursive: true, force: true });

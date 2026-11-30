@@ -125,9 +125,13 @@ export async function runSanctionsStoreCases({ EV, EV2 = null, sdb = null, ok, l
     EV.__setSanctionsStoreHookForTests?.(async (source) => { if (source === "flush") throw new Error("case: store away"); });
     let mid = 0, unsettledMid = 0, row = null;
     const N = 20_000;
+    // One clock reading for every refusal: an aggregate row covers one clock
+    // hour, so a loop read against the wall clock that crosses the hour opens
+    // a second row and splits the count (seen on a run that crossed 20:00 UTC).
+    const at = Date.now();
     try {
       for (let i = 0; i < N; i++) {
-        row = await EV.recordSanctionsAggregate({ kind: "unproven-refusal", reason: "unsigned-field", rail: "bounded", route: "POST /ref/hash" });
+        row = await EV.recordSanctionsAggregate({ kind: "unproven-refusal", reason: "unsigned-field", rail: "bounded", route: "POST /ref/hash" }, { now: at });
         if (i === N / 2) {
           // Unsettled: a shared journal drops a row's older copy only once
           // the newer one is durable, so a few copies may still be waiting:
@@ -262,11 +266,12 @@ export async function runSanctionsStoreCases({ EV, EV2 = null, sdb = null, ok, l
 
     // The same for an hourly count row (a geo-payment aggregate, a report).
     const agg = { kind: "geo-payment", reason: "region-blocked", rail: "elsewhere", route: "POST /api/elsewhere", country: "CU" };
-    const a = await EV2.recordSanctionsAggregate(agg);
-    await EV2.recordSanctionsAggregate(agg);
+    const aggAt = Date.now(); // one hour's row for all five, whatever the wall clock does meanwhile
+    const a = await EV2.recordSanctionsAggregate(agg, { now: aggAt });
+    await EV2.recordSanctionsAggregate(agg, { now: aggAt });
     await EV2.flushSanctionsEvents();
     await EV.markSanctionsEventsFiled({ ids: [a.id], reference: "RS-AGG" });
-    for (let i = 0; i < 3; i++) await EV2.recordSanctionsAggregate({ ...agg, reason: i ? "region-blocked" : "country-blocked" });
+    for (let i = 0; i < 3; i++) await EV2.recordSanctionsAggregate({ ...agg, reason: i ? "region-blocked" : "country-blocked" }, { now: aggAt });
     await EV2.flushSanctionsEvents(); await EV2.flushSanctionsEvents();
     const aggRows = (await sdb.stateQuery(`SELECT body FROM ${sdb.stateDbSchema()}.records WHERE collection = $1 AND body->>'rail' = 'elsewhere' ORDER BY id`, [EV.SANCTIONS_EVENTS_COLLECTION])).rows.map((x) => x.body);
     const aFiled = aggRows.find((r) => r.id === a.id), aNext = aggRows.find((r) => r.id !== a.id);
