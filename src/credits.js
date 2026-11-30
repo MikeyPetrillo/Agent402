@@ -6,7 +6,13 @@
 // Money discipline (mirrors the x402 paywall):
 // - A key is minted only for a Stripe-verified PAID session, exactly once per
 //   session (the session id is indexed; a second claim returns "claimed" and
-//   never re-shows the key).
+//   never re-shows the key). One exception keeps the thanks page whole: a
+//   checkout made on the balance page carries the digest of the buying
+//   browser's reveal nonce (credits_reveal); when another claimer mints it
+//   first (the payment webhook), the key is kept sealed (AES-256-GCM under a
+//   server-keyed derivation) for at most REVEAL_KEEP_MS, shown once to the
+//   claim that presents that nonce and erased in the same step. A claim
+//   without the nonce never sees it.
 // - The gate AUTHORIZES before the handler (balance >= the route's list price)
 //   and DEBITS only on a final 200 (res "finish"); a 4xx/5xx is never charged.
 //   A buyer whose connection closes before the first response byte is not
@@ -37,7 +43,7 @@
 // previous build reads current balances.
 import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { join, basename } from "node:path";
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, createCipheriv, createDecipheriv, timingSafeEqual } from "node:crypto";
 import { sendEmail } from "./email.js";
 import { creditsTopupFields, creditsDailyMaxCents, creditsBalanceMaxCents, creditsTermsVersion, creditsSalesEnabled, purchaseChecks, PURCHASE_REFUSED } from "./credits-sales.js";
 import { shared } from "./shared-limits.js";
@@ -142,6 +148,9 @@ const EU_UK = new Set(["AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR
 const euUkTaxIdRequired = () => !/^(0|false|off|no)$/i.test(String(process.env.CREDITS_EU_UK_REQUIRE_TAX_ID || "").trim());
 const DAY_MS = 86_400_000;
 const SESSION_RE = /^cs_[A-Za-z0-9_]+$/;
+const REVEAL_DIGEST_RE = /^[0-9a-f]{64}$/;
+const REVEAL_NONCE_RE = /^[A-Za-z0-9_-]{43}$/;
+const sameHex = (a, b) => typeof a === "string" && typeof b === "string" && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const MICRO = 1_000_000;
 // A file written this much later than the newest row was written by a build
 // that used the files alone (a rollback); write-through lands within milliseconds.
@@ -190,7 +199,8 @@ export function noteEvent(rec, ev, at = Date.now()) {
 // A balance under LOW_BALANCE_MICRO (with what is held) is low: the
 // low-balance notice is sent once each time a charge takes the balance
 // across it (src/credits-figures.js, which the copy stating it reads).
-import { LOW_BALANCE_MICRO } from "./credits-figures.js";
+import { LOW_BALANCE_MICRO, REVEAL_KEEP_MS } from "./credits-figures.js";
+export { REVEAL_KEEP_MS };
 export { LOW_BALANCE_MICRO };
 export const usdToMicro = (usd) => Math.round(Number(usd) * MICRO);
 
@@ -300,6 +310,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   try { mkdirSync(dir, { recursive: true }); } catch { /* writes fail loudly below */ }
   const SESSIONS = join(dir, "_sessions.json"); // sessionId -> key hash (claim-once)
   const WARNED = join(dir, "_warned.json"); // paymentIntent -> { at } (a fraud warning before any key)
+  const REVEALS = join(dir, "_reveals.json"); // sessionId -> a sealed key for the buying browser's one reveal
   const recPath = (hash) => join(dir, `k_${hash}.json`);
   const usePg = stateDbEnabled();
   const cache = new Map(); // hash -> record (write-through; file backend only)
@@ -679,7 +690,10 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // src/mcp-oauth.js); success must carry {CHECKOUT_SESSION_ID}. Every caller
   // passes the signed-in email and the client address, so the same purchase
   // checks, card authentication and limits apply on every path.
-  async function createCheckout(packKey, { email = null, ip = null, returnTo = null } = {}) {
+  // `revealDigest`: the SHA-256 (hex) of the buying browser's reveal nonce
+  // (src/credits-account.js REVEAL_COOKIE), so a key another claimer mints
+  // first is still shown once, to that browser alone.
+  async function createCheckout(packKey, { email = null, ip = null, returnTo = null, revealDigest = null } = {}) {
     const p = Object.hasOwn(CREDIT_PACKS, String(packKey)) ? CREDIT_PACKS[packKey] : null;
     if (!p) {
       // Self-correcting: an agent cannot guess "credits-20" from a bare 20,
@@ -716,7 +730,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       ],
       // The buyer sees the terms and the credit rules on the pay button's page.
       custom_text: { submit: { message: `By paying you agree to the Terms of Service (${baseUrl}/terms). Credits are for business and developer use, are spent only on Agent402's own services, never expire and carry no fees, and the unspent balance on the key is refunded to this card on request. Prices include North Carolina sales tax where it applies.` } },
-      metadata: { credits_pack: packKey, terms: creditsTermsVersion(), ...(email ? { credits_account: emailKeyOf(email) } : {}) },
+      metadata: { credits_pack: packKey, terms: creditsTermsVersion(), ...(email ? { credits_account: emailKeyOf(email) } : {}), ...(REVEAL_DIGEST_RE.test(String(revealDigest || "")) ? { credits_reveal: revealDigest } : {}) },
       success_url: returnTo?.success || `${baseUrl}/credits/thanks?session={CHECKOUT_SESSION_ID}`,
       cancel_url: returnTo?.cancel || `${baseUrl}/credits?canceled=1`,
       payment_intent_data: { description: `Agent402 credits ${p.label}`, metadata: guard.piMetadata },
@@ -921,8 +935,80 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (paymentIntent && await warnedPayment(paymentIntent)) await fraudWarning(paymentIntent).catch((e) => log(`[credits] fraud warning on ${paymentIntent} after issue not applied (${String(e?.message || e).slice(0, 80)}); Stripe delivers it again`));
   }
 
+  // ---- the one reveal of a key another claimer minted -----------------------
+  // Sealed under a key derived from the server's tag secret (a random one per
+  // process without it), the session and the nonce digest; kept with the
+  // digest and an expiry, taken (read and erased) in one step by the claim
+  // presenting the matching nonce.
+  const revealSecret = tagSecret || randomBytes(32);
+  const revealKey = (sessionId, d) => createHmac("sha256", revealSecret).update(`credits-reveal|${sessionId}|${d}`).digest();
+  function seal(sessionId, d, key) {
+    const iv = randomBytes(12);
+    const c = createCipheriv("aes-256-gcm", revealKey(sessionId, d), iv);
+    const ct = Buffer.concat([c.update(String(key), "utf8"), c.final()]);
+    return { d, iv: iv.toString("base64url"), c: ct.toString("base64url"), t: c.getAuthTag().toString("base64url"), exp: now() + REVEAL_KEEP_MS };
+  }
+  function unseal(sessionId, e) {
+    try {
+      const dc = createDecipheriv("aes-256-gcm", revealKey(sessionId, e.d), Buffer.from(e.iv, "base64url"));
+      dc.setAuthTag(Buffer.from(e.t, "base64url"));
+      return Buffer.concat([dc.update(Buffer.from(e.c, "base64url")), dc.final()]).toString("utf8");
+    } catch { return null; }
+  }
+  const liveReveals = (o, t) => Object.fromEntries(Object.entries(o || {}).filter(([, e]) => Number(e?.exp) > t));
+  async function keepReveal(sessionId, d, key) {
+    const entry = seal(sessionId, d, key);
+    if (usePg) {
+      await stateQuery(
+        `INSERT INTO ${RT()} (collection, id, body) VALUES ($1, '_reveals', jsonb_build_object($2::text, $3::jsonb))
+         ON CONFLICT (collection, id) DO UPDATE SET body = COALESCE((SELECT jsonb_object_agg(k, v) FROM jsonb_each(${RT()}.body) AS e(k, v) WHERE (v->>'exp')::bigint > $4), '{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb), updated_at = now()`,
+        [COLL, sessionId, JSON.stringify(entry), now()]);
+      return;
+    }
+    const idx = liveReveals(readJson(REVEALS), now());
+    idx[sessionId] = entry;
+    if (!writeJsonAtomic(REVEALS, idx)) throw new Error("could not keep the reveal");
+  }
+  // The sealed key for this session when `nd` is its nonce digest, erased in
+  // the same step; null otherwise (no entry, another browser, or expired).
+  async function takeReveal(sessionId, nd) {
+    const t = now();
+    let e = null;
+    if (usePg) {
+      // The target row's own condition (body ? session) is checked again
+      // under the row lock, so two takes at once reveal once.
+      const r = await stateQuery(
+        `UPDATE ${RT()} AS r SET body = r.body - $2::text, updated_at = now()
+         FROM (SELECT body->$2::text AS v FROM ${RT()} WHERE collection = $1 AND id = '_reveals') AS old
+         WHERE r.collection = $1 AND r.id = '_reveals' AND r.body ? $2::text AND r.body->$2::text->>'d' = $3 AND (r.body->$2::text->>'exp')::bigint > $4
+         RETURNING old.v AS v`,
+        [COLL, sessionId, nd, t]);
+      e = r.rows[0]?.v || null;
+    } else {
+      const idx = readJson(REVEALS) || {};
+      const cand = Object.hasOwn(idx, sessionId) ? idx[sessionId] : null;
+      if (!cand || !sameHex(cand.d, nd) || !(Number(cand.exp) > t)) return null;
+      const rest = liveReveals(idx, t);
+      delete rest[sessionId];
+      if (!writeJsonAtomic(REVEALS, rest)) return null;
+      e = cand;
+    }
+    return e && sameHex(e.d, nd) ? unseal(sessionId, e) : null;
+  }
+
   // Claim the key for a paid session: mints ONCE; later claims say "claimed".
-  async function claim(sessionId) {
+  // `reveal`: the claimer's reveal nonce (the thanks page's cookie), which
+  // alone opens a key another claimer minted first, once.
+  async function claim(sessionId, { reveal = null } = {}) {
+    const nd = typeof reveal === "string" && REVEAL_NONCE_RE.test(reveal) ? createHash("sha256").update(reveal).digest("hex") : null;
+    const out = await claimOnce(sessionId, nd);
+    if (nd && out?.status === "claimed" && out.keyId) {
+      const key = await takeReveal(sessionId, nd).catch((e) => { log(`[credits] reveal read failed: ${String(e?.message || e).slice(0, 120)}`); return null; });
+      if (key) return { status: "minted", key, keyId: out.keyId, balanceUsd: out.balanceUsd };
+    }
+    return out;
+  }
+  async function claimOnce(sessionId, nd) {
     if (typeof sessionId !== "string" || !SESSION_RE.test(sessionId)) return { status: "invalid" };
     if (usePg) await readyP();
     const idx = usePg ? (await pgGet("_sessions")) || {} : sessionsIdx();
@@ -941,11 +1027,11 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // A top-up (started from the balance page) adds to the balance it names.
     const topupOf = session.metadata?.credits_topup;
     if (typeof topupOf === "string" && topupOf) return withBuyerLock(buyer, () => topUp({ session, sessionId, packKey, p, paymentIntent, buyer, keyId: topupOf, account: emailKeyOf(session.metadata?.credits_account) }));
-    return withBuyerLock(buyer, () => issue({ session, sessionId, packKey, p, email, loadedMicro, paymentIntent, buyer }));
+    return withBuyerLock(buyer, () => issue({ session, sessionId, packKey, p, email, loadedMicro, paymentIntent, buyer, nd }));
   }
 
   // Decide and issue one paid session, holding the buyer's lock.
-  async function issue({ session, sessionId, packKey, p, email, loadedMicro, paymentIntent, buyer }) {
+  async function issue({ session, sessionId, packKey, p, email, loadedMicro, paymentIntent, buyer, nd = null }) {
     // Re-check the index right before minting (two tabs, or the webhook and
     // the thanks page, claiming at once).
     const again = usePg ? (await pgGet("_sessions")) || {} : sessionsIdx();
@@ -1012,6 +1098,14 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     }
     receipt({ kind: "purchase", email, keyId, cents: p.cents, balanceMicro: rec.balanceMicro, paymentIntent, sessionId });
     log(`[credits] minted key ${keyId} ($${(p.cents / 100).toFixed(2)}) for session ${sessionId}`);
+    // A checkout bound to a browser's reveal nonce shows its key only to that
+    // browser: another claimer (the webhook) mints it, the key is sealed for
+    // the thanks page, and this claimer is answered "claimed".
+    const bound = String(session.metadata?.credits_reveal || "");
+    if (REVEAL_DIGEST_RE.test(bound) && !(nd && sameHex(nd, bound))) {
+      await keepReveal(sessionId, bound, key).catch((e) => log(`[credits] the key for session ${sessionId} could not be kept for its reveal (${String(e?.message || e).slice(0, 80)}); it was emailed`));
+      return { status: "claimed", keyId, balanceUsd: microToUsd(rec.balanceMicro) };
+    }
     return { status: "minted", key, keyId, balanceUsd: microToUsd(rec.balanceMicro) };
   }
   // Our own receipt for a purchase or a top-up (sales on, an email on file).

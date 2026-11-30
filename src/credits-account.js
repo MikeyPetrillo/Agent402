@@ -5,14 +5,25 @@
 // only while credits are on sale (CREDITS_SALES); with sales off every route
 // here falls through as if it did not exist.
 //
-// Sign-in is a link emailed to the purchase address: a signed token (HMAC over
-// the address, an expiry SIGN_IN_TTL_MS out and a random nonce), used once
-// (the nonce is recorded until the expiry). Opening the link shows a button;
-// pressing it (a same-origin POST) spends the token, so a mail scanner that
-// fetches the link signs nobody in. A request for a link answers the same for
-// every well-formed address and every address gets the link (a new buyer
-// signs in before a first purchase); the send runs after the answer, so
-// neither the body nor the timing says whether an address holds a balance. Requests are rate-limited per address and per
+// Sign-in is a six-digit code emailed to the purchase address, typed on the
+// same page (src/email-code.js, the connector sign-in's design). The request
+// answers with an opaque random id in an HttpOnly, SameSite=Strict cookie
+// (CODE_COOKIE); the server keeps only its digest with the address, an HMAC
+// of the code, the expiry SIGN_IN_TTL_MS out and the pack the buyer chose.
+// A code works once, from the browser that asked for it: every attempt is
+// counted before it is compared, per code (its own tries, then it is
+// spent) and per client network (a lockout), from the private table's
+// connector limits (src/credits-guards.js mcpOAuth). The same email also
+// carries a link: a signed token (HMAC over the address, the pack, an expiry
+// and a random nonce), used once (the nonce is recorded until the expiry).
+// Opening the link shows a button; pressing it (a same-origin POST) spends
+// the token, so a mail scanner that fetches the link signs nobody in. A
+// request answers the same for every well-formed address and every address
+// gets the email (a new buyer signs in before a first purchase); the send
+// runs after the answer, so neither the body, the cookie nor the timing says
+// whether an address holds a balance. Neither the code nor the link is ever
+// logged. A pack chosen before signing in rides the sign-in into the session,
+// and the page opens that pack's checkout once signed in. Requests are rate-limited per address and per
 // client address, and the sends draw on hourly budgets from the private
 // table (src/credits-guards.js account): one per client network (an IPv6
 // /64) and one for the whole service, kept in the shared store so every
@@ -36,19 +47,35 @@ import { escapeHtml, headerText } from "./email-text.js";
 import { creditsGuards } from "./credits-guards.js";
 import { shared, createMemoryLimits } from "./shared-limits.js";
 import { limiterKey, wideNetworkKey, retryAfterSecondsOf, retryAfterFromError } from "./rate-limit.js";
+import { createCodeAttempts, newEmailCode, typedCode, CODE_RE } from "./email-code.js";
 
 export const ACCOUNT_PATH = "/credits/account";
 export const ACCOUNT_COOKIE = "a402_acct";
+/** The browser's pending code sign-in (an opaque random id; its digest names the stored code). */
+export const CODE_COOKIE = "a402_acct_code";
+/**
+ * The browser's key-reveal nonce: an opaque random value in an HttpOnly,
+ * SameSite=Lax cookie scoped to /credits, set when a purchase's checkout is
+ * made. The checkout carries only its SHA-256 digest; the thanks page shows
+ * a key minted by someone else (the payment webhook) only to the browser
+ * that presents the nonce (src/credits.js claim).
+ */
+export const REVEAL_COOKIE = "a402_reveal";
+export const REVEAL_COOKIE_PATH = "/credits";
+export const REVEAL_NONCE_RE = /^[A-Za-z0-9_-]{43}$/;
+const REVEAL_COOKIE_MAX_AGE_S = 86_400;
 import { SIGN_IN_TTL_MS, SESSION_IDLE_MS, SESSION_MAX_MS, signInLifeWords, lowBalanceWords, lowBalanceUsd } from "./credits-figures.js";
 export { SIGN_IN_TTL_MS, SESSION_IDLE_MS, SESSION_MAX_MS };
 const TOUCH_MS = 60_000;
 const HOUR_MS = 3_600_000;
-/** A new key is issued only to a session whose sign-in link was used this recently. */
+/** A new key is issued only to a session whose sign-in code or link was used this recently. */
 export const NEW_KEY_FRESH_SIGN_IN_MS = 10 * 60_000;
 /** How often ended sessions and expired link records are deleted from the store. */
 export const ACCOUNT_SWEEP_MS = 10 * 60_000;
-export const SIGN_IN_ANSWER = `A sign-in link is on its way to that address. It works once, for ${signInLifeWords()}.`;
-const LINK_LIFE_NOTE = () => `Sign-in links work once, for ${signInLifeWords()}.`;
+export const SIGN_IN_ANSWER = `A six-digit sign-in code is on its way to that address. Type it here; it works once, for ${signInLifeWords()}.`;
+const LINK_LIFE_NOTE = () => `Sign-in codes and links work once, for ${signInLifeWords()}.`;
+const PACK_RE = /^[a-z0-9-]{1,40}$/;
+const packOf = (v) => (typeof v === "string" && PACK_RE.test(v) ? v : null);
 const EMAIL_RE = /^[^\s@<>"]{1,64}@[^\s@<>"]{1,190}\.[^\s@<>"]{2,}$/;
 const SID_RE = /^[A-Za-z0-9_-]{43}$/;
 const KEY_ID_RE = /^[0-9a-f]{12}$/;
@@ -72,12 +99,16 @@ const mailLink = (url, label) => `<a href="${escapeHtml(url)}" style="color:#0F5
 // design-tokens: literal-end
 const usd = (n) => `$${Number(n || 0).toFixed(2)}`;
 
-export function buildSignInEmail({ link }) {
-  const subject = "Sign in to your Agent402 credits balance";
-  const lead = `Open this link to buy prepaid credits or manage your balance: see what it holds and what it paid for, add to it, set its spending limits, ask for the unspent balance back, or issue a new key. It works once, for ${signInLifeWords()}.`;
+export function buildSignInEmail({ code, link }) {
+  const subject = "Your Agent402 credits sign-in code";
+  const lead = `Type this code on the page where you asked for it to buy prepaid credits or manage your balance. It works once, for ${signInLifeWords()}.`;
+  const alt = "On another device? This link signs you in instead:";
   const why = "You are getting this because someone asked to sign in with this email address at agent402.tools/credits/account. If that was not you, you can ignore this email; nothing changes.";
-  const html = mailWrap(subject, `${mailP(escapeHtml(lead))}${mailP(mailLink(link, "Sign in to your balance"))}${mailFine(escapeHtml(why))}`);
-  const text = `${subject}\n\n${lead}\n\n${link}\n\n${why}\n\nAgent402`;
+  // design-tokens: literal-start (email HTML)
+  const big = `<p style="font-family:monospace;font-size:28px;letter-spacing:.2em;color:#111315">${escapeHtml(code)}</p>`;
+  // design-tokens: literal-end
+  const html = mailWrap(subject, `${mailP(escapeHtml(lead))}${big}${mailP(`${escapeHtml(alt)} ${mailLink(link, "Sign in to your balance")}`)}${mailFine(escapeHtml(why))}`);
+  const text = `${subject}\n\n${lead}\n\n${code}\n\n${alt}\n${link}\n\n${why}\n\nAgent402`;
   return { subject, html, text };
 }
 
@@ -153,8 +184,9 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, stor
   const askedBefore = (pair, t) => { const at = askedPairs.get(pair); return Number.isFinite(at) && t - at < HOUR_MS; };
   const noteAsked = (pair, t) => { askedPairs.delete(pair); askedPairs.set(pair, t); while (askedPairs.size > ASKED_MAX) askedPairs.delete(askedPairs.keys().next().value); };
 
-  function signInToken(email, at = now()) {
-    const body = b64(JSON.stringify({ e: normEmail(email), x: at + SIGN_IN_TTL_MS, n: randomBytes(12).toString("base64url") }));
+  function signInToken(email, at = now(), pack = null) {
+    const p = packOf(pack);
+    const body = b64(JSON.stringify({ e: normEmail(email), x: at + SIGN_IN_TTL_MS, n: randomBytes(12).toString("base64url"), ...(p ? { p } : {}) }));
     return `${body}.${mac("signin", body)}`;
   }
   // The token's claims when its signature holds and it has not expired, else null.
@@ -169,17 +201,31 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, stor
     if (!c || typeof c.e !== "string" || typeof c.n !== "string" || !Number.isFinite(c.x) || c.x < now()) return null;
     return c;
   }
-  const signInLink = (email) => `${accountUrl}/verify?t=${encodeURIComponent(signInToken(email))}`;
+  const signInLink = (email, pack = null) => `${accountUrl}/verify?t=${encodeURIComponent(signInToken(email, now(), pack))}`;
 
   // ---- the sign-in email's send budgets (private table; none set: no send) ----
   const accountGuard = (k) => { const v = Number(creditsGuards()?.account?.[k]); return v > 0 ? v : null; };
   const local = createMemoryLimits({ keyCap: 20_000 });
-  async function spend(name, key) {
-    const k = digest(`${name}|${key}`).slice(0, 40);
-    let r = await limits.counterAdd(`acct-${name}`, k, 1, HOUR_MS).catch(() => ({ ok: false }));
-    if (!r?.ok) r = await local.counterAdd(`acct-${name}`, k, 1, HOUR_MS);
+  const counterKey = (name, key) => digest(`${name}|${key}`).slice(0, 40);
+  async function add(name, key, delta, windowMs) {
+    const k = counterKey(name, key);
+    let r = await limits.counterAdd(`acct-${name}`, k, delta, windowMs).catch(() => ({ ok: false }));
+    if (!r?.ok) r = await local.counterAdd(`acct-${name}`, k, delta, windowMs);
     return Number(r.value) || 0;
   }
+  async function get(name, key) {
+    const k = counterKey(name, key);
+    let r = await limits.counterGet(`acct-${name}`, k).catch(() => ({ ok: false }));
+    if (!r?.ok) r = await local.counterGet(`acct-${name}`, k);
+    return Number(r.value) || 0;
+  }
+  const spend = (name, key) => add(name, key, 1, HOUR_MS);
+  // The code's tries and the network's lockout: the connector sign-in's
+  // bounds from the private table (src/credits-guards.js mcpOAuth). Without
+  // the table no code is compared.
+  const codeGuard = (k) => { const v = Number(creditsGuards()?.mcpOAuth?.[k]); return v > 0 ? v : null; };
+  const codeGuardsSet = () => Boolean(codeGuard("emailCodeTries") && codeGuard("failsPerEmail") && codeGuard("lockoutMs"));
+  const attempts = createCodeAttempts({ add, get, failsMax: () => codeGuard("failsPerEmail"), triesMax: () => codeGuard("emailCodeTries"), lockoutMs: () => codeGuard("lockoutMs"), codeTtlMs: () => SIGN_IN_TTL_MS });
   // The network's budget first, the service-wide one last, so a send the
   // network's budget refused does not spend the service's.
   async function sendRoom(ip) {
@@ -204,26 +250,29 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, stor
   const noticeOffLink = (keyId) => `${baseUrl}/credits/low-balance/off?key=${encodeURIComponent(keyId)}&k=${noticeSig(keyId)}`;
   const noticeOffValid = (keyId, k) => Boolean(secret) && KEY_ID_RE.test(String(keyId || "")) && typeof k === "string" && sameBytes(k, noticeSig(keyId));
 
-  // ---- the store: { sessions: { <sid digest>: { e, exp, idle, touched } }, used: { <nonce>: exp } }
-  // An ended session (idle or past its maximum) and the record of a used link
-  // past its expiry are deleted: by every read and write of the store below
-  // and by a sweep every ACCOUNT_SWEEP_MS, as /privacy says.
+  // ---- the store: { sessions: { <sid digest>: { e, exp, idle, touched, at, pack? } },
+  //   used: { <nonce>: exp }, codes: { <code id digest>: { e, h, x, p?, n } } }
+  // An ended session (idle or past its maximum), the record of a used link
+  // past its expiry and a code past its expiry are deleted: by every read and
+  // write of the store below and by a sweep every ACCOUNT_SWEEP_MS, as /privacy says.
   const live = (s, t) => Boolean(s) && s.exp > t && s.idle > t;
   const prune = (b, t) => {
     b.sessions = Object.fromEntries(Object.entries(b.sessions || {}).filter(([, s]) => live(s, t)));
     b.used = Object.fromEntries(Object.entries(b.used || {}).filter(([, x]) => Number(x) > t));
+    b.codes = Object.fromEntries(Object.entries(b.codes || {}).filter(([, c]) => Number(c?.x) > t));
     return b;
   };
-  const stale = (b, t) => Object.values(b?.sessions || {}).some((s) => !live(s, t)) || Object.values(b?.used || {}).some((x) => !(Number(x) > t));
-  /** Delete every ended session and expired link record now; answers how many went. */
+  const stale = (b, t) => Object.values(b?.sessions || {}).some((s) => !live(s, t)) || Object.values(b?.used || {}).some((x) => !(Number(x) > t)) || Object.values(b?.codes || {}).some((c) => !(Number(c?.x) > t));
+  const rows = (b) => Object.keys(b.sessions || {}).length + Object.keys(b.used || {}).length + Object.keys(b.codes || {}).length;
+  /** Delete every ended session, expired link record and expired code now; answers how many went. */
   async function sweep() {
     const t = now();
     let removed = 0;
     await store.update((b) => {
       if (!b || typeof b !== "object" || !stale(b, t)) return SKIP_UPDATE;
-      const before = Object.keys(b.sessions || {}).length + Object.keys(b.used || {}).length;
+      const before = rows(b);
       prune(b, t);
-      removed = before - Object.keys(b.sessions).length - Object.keys(b.used).length;
+      removed = before - rows(b);
       return b;
     }, { fallback: {} });
     return removed;
@@ -232,8 +281,13 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, stor
   let sweepTimer = null;
   if (store && sweepEveryMs > 0) { sweepTimer = setInterval(sweepQuietly, sweepEveryMs); sweepTimer.unref?.(); }
 
-  /** Ask for a sign-in link. Answers { status, message } at once; the lookup and the send run after. */
-  function requestSignIn(rawEmail, ip) {
+  /**
+   * Ask for a sign-in code (and link). Answers { status, message, pending }
+   * at once (`pending`: the browser's code id, for CODE_COOKIE); the store
+   * write and the send run after, in `work`. `pack`: the pack the buyer
+   * chose, carried into the session.
+   */
+  function requestSignIn(rawEmail, ip, { pack = null } = {}) {
     if (!secret) return { status: 503, message: "Signing in is not available on this server." };
     const ipRl = ipLimiter?.check(String(ip || "?"));
     if (ipRl?.limited) return { status: 429, retryAfter: retryAfterSecondsOf(ipRl.retryAfterSeconds), message: "Too many requests. Please try again in a few minutes." };
@@ -261,6 +315,8 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, stor
       } else mailboxLimiter.check(`m:${mb}`);
     }
     noteAsked(pair, t);
+    const pending = randomBytes(32).toString("base64url");
+    const chosen = packOf(pack);
     const work = (async () => {
       await sweepQuietly();
       const room = await sendRoom(ip);
@@ -269,11 +325,65 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, stor
         else if (room.endsWith("-first")) log(`[credits-account] sign-in emails are being held: the ${room === "global-first" ? "service-wide" : "per-network"} hourly send budget is spent`);
         return false;
       }
-      const sent = await sendEmail({ to: email, ...buildSignInEmail({ link: signInLink(email) }) });
+      // The code is kept as an HMAC under the browser's code id, written
+      // before the mail goes, so a mailed code always has its record.
+      const code = newEmailCode();
+      const id = digest(pending);
+      const at = now();
+      const w = await store.update((b) => {
+        b = prune(b && typeof b === "object" ? b : {}, at);
+        b.codes[id] = { e: email, h: mac("code", `${id}|${email}|${code}`), x: at + SIGN_IN_TTL_MS, n: 0, ...(chosen ? { p: chosen } : {}) };
+        return b;
+      }, { fallback: {} });
+      if (!w?.ok) { log("[credits-account] a sign-in email was not sent: the code could not be stored"); return false; }
+      const sent = await sendEmail({ to: email, ...buildSignInEmail({ code, link: signInLink(email, chosen) }) });
       if (!sent) log("[credits-account] a sign-in email was not sent");
       return sent;
     })().catch((e) => { log(`[credits-account] sign-in request failed: ${String(e?.message || e).slice(0, 160)}`); return false; });
-    return { status: 200, message: SIGN_IN_ANSWER, work };
+    return { status: 200, message: SIGN_IN_ANSWER, pending, work };
+  }
+
+  /**
+   * Type the emailed code, from the browser holding the code id it was
+   * mailed for. Resolves { status: "ok", sid, email } (a new session),
+   * "expired" (no live code for this browser), "bad" (wrong; tries left),
+   * "spent" (no tries left; the code is gone), "locked" (the network is past
+   * its bound) or "unavailable". Each attempt is counted before it is compared.
+   */
+  async function verifyCode(pending, raw, ip) {
+    if (!secret || !codeGuardsSet()) return { status: "unavailable" };
+    if (typeof pending !== "string" || !SID_RE.test(pending)) return { status: "expired" };
+    const id = digest(pending);
+    const net = limiterKey(String(ip || "?"));
+    const r = await store.read().catch(() => null);
+    if (!r?.ok) return { status: "unavailable" };
+    const rec = r.body?.codes && Object.hasOwn(r.body.codes, id) ? r.body.codes[id] : null;
+    if (!rec || !(Number(rec.x) > now())) return { status: "expired" };
+    const turn = await attempts.take(net, id, rec.h);
+    if (turn === "locked") return { status: "locked", retryAfter: Math.ceil(codeGuard("lockoutMs") / 1000) };
+    const code = typedCode(raw);
+    const sid = randomBytes(32).toString("base64url");
+    let verdict = "bad", email = null;
+    const t = now();
+    const w = await store.update((b) => {
+      b = prune(b && typeof b === "object" ? b : {}, t);
+      const c = Object.hasOwn(b.codes, id) ? b.codes[id] : null;
+      if (!c || c.h !== rec.h) { verdict = "expired"; return SKIP_UPDATE; }
+      if (turn === "spent") { delete b.codes[id]; verdict = "spent"; return b; }
+      c.n = (Number(c.n) || 0) + 1;
+      const good = CODE_RE.test(code) && sameBytes(c.h, mac("code", `${id}|${c.e}|${code}`));
+      if (good) {
+        delete b.codes[id];
+        b.sessions[digest(sid)] = { e: c.e, exp: t + SESSION_MAX_MS, idle: t + SESSION_IDLE_MS, touched: t, at: t, ...(packOf(c.p) ? { pack: c.p } : {}) };
+        verdict = "ok"; email = c.e;
+        return b;
+      }
+      if (c.n >= codeGuard("emailCodeTries")) { delete b.codes[id]; verdict = "spent"; } else verdict = "bad";
+      return b;
+    }, { fallback: {} }).catch(() => null);
+    if (!w?.ok && verdict !== "expired") { await attempts.giveBack(net, id, rec.h); return { status: "unavailable" }; }
+    if (verdict === "ok") { await attempts.giveBack(net, id, rec.h); return { status: "ok", sid, email }; }
+    return { status: verdict };
   }
 
   /** Spend a sign-in token: a new session id, or null (bad, expired or already used). */
@@ -288,7 +398,7 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, stor
       if (Object.hasOwn(b.used, c.n)) { fresh = false; return SKIP_UPDATE; }
       fresh = true;
       b.used[c.n] = c.x;
-      b.sessions[digest(sid)] = { e: c.e, exp: t + SESSION_MAX_MS, idle: t + SESSION_IDLE_MS, touched: t, at: t };
+      b.sessions[digest(sid)] = { e: c.e, exp: t + SESSION_MAX_MS, idle: t + SESSION_IDLE_MS, touched: t, at: t, ...(packOf(c.p) ? { pack: c.p } : {}) };
       return b;
     }, { fallback: {} });
     if (!r.ok || !fresh) return null;
@@ -315,7 +425,27 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, stor
     return r.ok ? email : null;
   }
 
-  /** Whether this live session's sign-in link was used within `ms` (read only;
+  /** The pack chosen before signing in that this session still waits to buy, or null (read only). */
+  async function sessionPack(sid) {
+    if (typeof sid !== "string" || !SID_RE.test(sid)) return null;
+    const id = digest(sid);
+    const r = await store.read().catch(() => null);
+    const s = r?.ok && r.body?.sessions && Object.hasOwn(r.body.sessions, id) ? r.body.sessions[id] : null;
+    return live(s, now()) ? packOf(s.pack) : null;
+  }
+  /** The chosen pack is spent: its checkout was asked for once. */
+  async function clearPack(sid) {
+    if (typeof sid !== "string" || !SID_RE.test(sid)) return;
+    const id = digest(sid);
+    await store.update((b) => {
+      const s = b?.sessions && Object.hasOwn(b.sessions, id) ? b.sessions[id] : null;
+      if (!s || !Object.hasOwn(s, "pack")) return SKIP_UPDATE;
+      delete s.pack;
+      return b;
+    }, { fallback: {} });
+  }
+
+  /** Whether this live session's sign-in (code or link) was used within `ms` (read only;
    *  a session stored before the sign-in time was recorded is not fresh). */
   async function signedInWithin(sid, ms) {
     if (typeof sid !== "string" || !SID_RE.test(sid)) return false;
@@ -364,7 +494,7 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, stor
     return sendEmail({ to: email, subject: headerText(m.subject), html: m.html, text: m.text }).catch(() => false);
   }
 
-  return { requestSignIn, redeem, sessionEmail, signedInWithin, signOut, sweep, stopSweep: () => { if (sweepTimer) clearInterval(sweepTimer); sweepTimer = null; }, signInToken, readToken, signInLink, noticeOffLink, noticeOffValid, sendLowBalance, sendSpendLimit, sendReceipt, sendNewKeyNotice, enabled: () => Boolean(secret) };
+  return { requestSignIn, verifyCode, redeem, sessionEmail, sessionPack, clearPack, signedInWithin, signOut, sweep, stopSweep: () => { if (sweepTimer) clearInterval(sweepTimer); sweepTimer = null; }, signInToken, readToken, signInLink, noticeOffLink, noticeOffValid, sendLowBalance, sendSpendLimit, sendReceipt, sendNewKeyNotice, enabled: () => Boolean(secret) };
 }
 
 // ---- HTTP ---------------------------------------------------------------------
@@ -400,6 +530,9 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
   const siteOrigin = (() => { try { return new URL(baseUrl).origin; } catch { return ""; } })();
   const secure = /^https:/i.test(baseUrl);
   const cookie = (v, maxAgeS) => `${ACCOUNT_COOKIE}=${v}; Path=${ACCOUNT_PATH}; HttpOnly; SameSite=Strict; Max-Age=${maxAgeS}${secure ? "; Secure" : ""}`;
+  const codeCookie = (v, maxAgeS) => `${CODE_COOKIE}=${v}; Path=${ACCOUNT_PATH}; HttpOnly; SameSite=Strict; Max-Age=${maxAgeS}${secure ? "; Secure" : ""}`;
+  // Lax: the thanks page is reached by Stripe's redirect, a cross-site navigation.
+  const revealCookie = (v) => `${REVEAL_COOKIE}=${v}; Path=${REVEAL_COOKIE_PATH}; HttpOnly; SameSite=Lax; Max-Age=${REVEAL_COOKIE_MAX_AGE_S}${secure ? "; Secure" : ""}`;
   const noStore = (res) => res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow");
   const form = express.urlencoded({ extended: false, limit: "4kb" });
   const refuseCross = (req, res) => {
@@ -436,9 +569,32 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     if (!salesOn()) return next();
     noStore(res);
     if (refuseCross(req, res)) return;
-    const r = account.requestSignIn(req.body?.email, clientIp(req));
+    const r = account.requestSignIn(req.body?.email, clientIp(req), { pack: req.body?.pack });
     if (r.status === 429) res.set("Retry-After", String(retryAfterSecondsOf(r.retryAfter)));
+    if (r.status === 200 && r.pending) res.setHeader("Set-Cookie", codeCookie(r.pending, Math.floor(SIGN_IN_TTL_MS / 1000)));
     res.status(r.status).json(r.status === 200 ? { ok: true, message: r.message } : { error: r.message });
+  });
+  // The emailed code, typed on the page that asked for it.
+  const CODE_SAID = {
+    bad: [400, "That code did not match. Check the email and try again."],
+    spent: [400, "That code no longer works. Ask for a new one.", true],
+    expired: [400, "That code has expired or was already used. Ask for a new one.", true],
+    locked: [429, "Too many tries. Wait a while, then ask for a new code.", true],
+    unavailable: [503, "Signing in is not available right now. Try again in a moment."],
+  };
+  app.post(`${ACCOUNT_PATH}/sign-in/code`, async (req, res, next) => {
+    if (!salesOn()) return next();
+    noStore(res);
+    if (refuseCross(req, res)) return;
+    const v = await account.verifyCode(readCookie(req, CODE_COOKIE), req.body?.code, clientIp(req)).catch(() => ({ status: "unavailable" }));
+    if (v.status === "ok") {
+      res.setHeader("Set-Cookie", [cookie(v.sid, Math.floor(SESSION_MAX_MS / 1000)), codeCookie("", 0)]);
+      return res.json({ ok: true });
+    }
+    const [status, error, restart] = CODE_SAID[v.status] || CODE_SAID.unavailable;
+    if (status === 429) res.set("Retry-After", String(retryAfterSecondsOf(v.retryAfter)));
+    if (restart) res.setHeader("Set-Cookie", codeCookie("", 0));
+    res.status(status).json({ error, ...(restart ? { restart: true } : {}) });
   });
   app.get(`${ACCOUNT_PATH}/verify`, (req, res, next) => {
     if (!salesOn()) return next();
@@ -468,7 +624,11 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     if (!salesOn()) return next();
     const email = await who(req, res);
     if (!email) return;
-    noStore(res).json({ email, balances: await credits.balancesForEmail(email), packs: packs(), capUsd: capUsd(), lowNoticeUsd: lowBalanceUsd() });
+    // A pack chosen before signing in: the page opens its checkout at once.
+    const chosen = await account.sessionPack(readCookie(req, ACCOUNT_COOKIE)).catch(() => null);
+    const list = packs();
+    const continuePack = chosen && list.some((p) => p.id === chosen) ? chosen : null;
+    noStore(res).json({ email, balances: await credits.balancesForEmail(email), packs: list, capUsd: capUsd(), lowNoticeUsd: lowBalanceUsd(), ...(continuePack ? { continuePack } : {}) });
   });
   app.get(`${ACCOUNT_PATH}/history.json`, async (req, res, next) => {
     if (!salesOn()) return next();
@@ -501,15 +661,25 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
       res.status(500).json({ error: "Could not start checkout. Please try again in a moment." });
     }
   });
-  // A new purchase, made signed in: the checkout is bound to this email.
+  // A new purchase, made signed in: the checkout is bound to this email, and
+  // its key's reveal to this browser (REVEAL_COOKIE: one nonce per browser,
+  // kept across purchases; the checkout carries only its digest).
   app.post(`${ACCOUNT_PATH}/buy`, async (req, res, next) => {
     if (!salesOn()) return next();
     noStore(res);
     if (refuseCross(req, res)) return;
     const email = await who(req, res);
     if (!email) return;
+    // The pack chosen before signing in is asked for once, whatever comes of it.
+    await account.clearPack(readCookie(req, ACCOUNT_COOKIE)).catch(() => {});
     if (limited(req, res)) return;
-    try { res.json({ url: (await credits.createCheckout(req.body?.pack, { email, ip: clientIp(req) })).url }); }
+    const had = readCookie(req, REVEAL_COOKIE);
+    const nonce = REVEAL_NONCE_RE.test(had) ? had : randomBytes(32).toString("base64url");
+    try {
+      const co = await credits.createCheckout(req.body?.pack, { email, ip: clientIp(req), revealDigest: digest(nonce) });
+      res.setHeader("Set-Cookie", revealCookie(nonce));
+      res.json({ url: co.url });
+    }
     catch (e) {
       if (e?.buyerSafe) return retryAfterFromError(res, e).status(e.statusCode || 400).json({ error: String(e.message).slice(0, 300), ...(e.validPacks ? { validPacks: e.validPacks } : {}) });
       log(`[credits-account] checkout failed: ${String(e?.message || e).slice(0, 160)}`);
@@ -574,10 +744,10 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     const email = await who(req, res);
     if (!email) return;
     if (limited(req, res)) return;
-    // A new key is a credential: it is issued only on a fresh sign-in (a link
-    // used in the last NEW_KEY_FRESH_SIGN_IN_MS), not on a long-lived session.
+    // A new key is a credential: it is issued only on a fresh sign-in (a code
+    // or link used in the last NEW_KEY_FRESH_SIGN_IN_MS), not on a long-lived session.
     const fresh = await account.signedInWithin(readCookie(req, ACCOUNT_COOKIE), NEW_KEY_FRESH_SIGN_IN_MS).catch(() => false);
-    if (!fresh) return res.status(403).json({ status: "sign_in_again", error: `Issuing a new key needs a fresh sign-in: request a new sign-in link and use it, then issue the key within ${NEW_KEY_FRESH_SIGN_IN_MS / 60_000} minutes. The current key still works.`, signIn: `${ACCOUNT_PATH}` });
+    if (!fresh) return res.status(403).json({ status: "sign_in_again", error: `Issuing a new key needs a fresh sign-in: sign in again with a new code, then issue the key within ${NEW_KEY_FRESH_SIGN_IN_MS / 60_000} minutes. The current key still works.`, signIn: `${ACCOUNT_PATH}` });
     const id = keyIdOf(req.body?.key);
     let r;
     try { r = id ? await credits.issueNewKey(id, email) : { status: "unknown" }; }

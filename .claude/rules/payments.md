@@ -101,7 +101,15 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   with no key issued. `POST /api/credits/refund` (the key as Bearer) refunds a key's unspent balance
   and disables it; it is served only while `CREDITS_SALES` is on.
 - **Credits purchases:** a purchase is made signed in to `/credits/account` (`POST /credits/account/buy`,
-  bound to that email; `POST /api/credits/checkout` answers 401 with the sign-in pointer); the connector sign-in
+  bound to that email; `POST /api/credits/checkout` answers 401 with the sign-in pointer). The balance page
+  signs in with a six-digit code emailed with a link (`src/email-code.js`, shared with the connector: an HMAC
+  under the asking browser's `a402_acct_code` cookie, single use, its own tries and a per-network lockout from
+  the table's `mcpOAuth` bounds, counted before the compare); a pack chosen on `/credits` rides the sign-in
+  (code or link) into the session and `session.json` names it once (`continuePack`). `/buy` binds the key's
+  reveal to the buying browser: an `a402_reveal` nonce cookie (HttpOnly, Lax, `/credits`), its digest in the
+  checkout's `credits_reveal`; a claim that mints a bound session without that nonce (the webhook) answers
+  `claimed` and keeps the key sealed (`_reveals`, `REVEAL_KEEP_MS`), and `GET /credits/thanks/claim` with the
+  nonce takes it once (a conditional delete on the row). The connector sign-in
   (`src/mcp-oauth.js`) buys only once signed in by its emailed code, through the same `createCheckout` with that
   email and the client address). Every pack
   and top-up checkout requests card authentication and carries neutral digest tags (`ref_*`) on the
