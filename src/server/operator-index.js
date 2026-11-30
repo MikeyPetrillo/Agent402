@@ -238,7 +238,9 @@ app.get("/__operator/refunds/dormant.json", async (req, res) => {
   if (store?.balanceRecords) {
     try { credits = await store.balanceRecords(); } catch { return res.status(503).set("Cache-Control", "private, no-store").json({ error: "the credits store could not be read; the report needs both ledgers, retry shortly" }); }
   }
-  const report = dormancyReport(owedRowsCreatedBy(dormancyStart(reportCutoff(now).cutoffMs)), now, { credits });
+  const rows = owedRowsCreatedBy(dormancyStart(reportCutoff(now).cutoffMs));
+  if (!rows) return res.status(503).set("Cache-Control", "private, no-store").json({ error: "the refund ledger could not be read; retry shortly" });
+  const report = dormancyReport(rows, now, { credits });
   res.set("Cache-Control", "private, no-store").json(report);
 });
 // @inline-end

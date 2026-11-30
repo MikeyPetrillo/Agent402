@@ -834,9 +834,13 @@ function markRemittedFor(id, reference, note, failed, now = Date.now()) {
 }
 /** Owed rows created at or before `createdBy` (ms), payer included: for the
  *  server-side unclaimed-property report only, which never prints a payer.
- *  Database mode: reads the in-memory mirror. */
+ *  Database mode: reads the in-memory mirror. null when the ledger cannot be
+ *  read (a failed query, or database mode before the first pull from
+ *  Postgres has finished), so a reader never takes a failed read for "none
+ *  owed". */
 export function owedRowsCreatedBy(createdBy) {
-  try { return selectOwedCreatedBy.all(Number(createdBy) || 0); } catch { return []; }
+  if (USE_PG && !loaded) return null;
+  try { return selectOwedCreatedBy.all(Number(createdBy) || 0); } catch { return null; }
 }
 
 /**

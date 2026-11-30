@@ -103,9 +103,12 @@ export function listedForReport(row, now = Date.now()) {
 
 /** The public unclaimedReport word from the owed rows: ok when no row is
  *  listed for the last cutoff's report and not yet remitted; due while one
- *  is and that report's due date (November 1) has not come; overdue after. */
+ *  is and that report's due date (November 1) has not come; overdue after;
+ *  unknown when the ledger could not be read (rows is not a list: the read
+ *  returns null then), never ok. */
 export function unclaimedReportWord(rows, now = Date.now()) {
-  const listed = (rows || []).some((r) => listedForReport(r, now));
+  if (!Array.isArray(rows)) return "unknown";
+  const listed = rows.some((r) => listedForReport(r, now));
   if (!listed) return "ok";
   return now < lastReportCutoff(now).dueMs ? "due" : "overdue";
 }

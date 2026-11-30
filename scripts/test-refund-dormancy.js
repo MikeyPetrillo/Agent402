@@ -170,8 +170,32 @@ const DAY = 86_400_000;
   ok(typeof cr.balanceRecords === "function" && Array.isArray(await cr.balanceRecords()), "the credits store answers its records for the report");
   const { serverSource } = await import("./lib/server-source.js");
   const src = serverSource();
-  ok(/creditsStore: \(\) => _credits/.test(src) && /dormancyReport\(owedRowsCreatedBy\(dormancyStart\(reportCutoff\(now\)\.cutoffMs\)\), now, \{ credits \}\)/.test(src), "the operator report reads the credits store and the filing-season cutoff");
+  ok(/creditsStore: \(\) => _credits/.test(src) && /const rows = owedRowsCreatedBy\(dormancyStart\(reportCutoff\(now\)\.cutoffMs\)\);\s*if \(!rows\) return res\.status\(503\)[\s\S]{0,200}dormancyReport\(rows, now, \{ credits \}\)/.test(src), "the operator report reads the credits store and the filing-season cutoff, and answers 503 when the ledger cannot be read");
   ok(/unclaimedReport: \(\(\) => \{[\s\S]{0,300}unclaimedReportWord\(owedRowsCreatedBy\(lastReportCutoff\(now\)\.listedBy\), now\)/.test(src), "/api/gateway-status publishes unclaimedReport from the owed rows the last cutoff lists");
+}
+
+// ---- a failed ledger read is unknown, never ok ------------------------------------
+// The word pages on due and overdue and closes on ok, so a read that failed
+// must not read as "nothing owed". File mode: the query itself fails (the
+// table is renamed under the ledger by a second connection). Database mode:
+// before the first pull from Postgres has finished.
+{
+  const AUG = Date.parse("2027-08-15T12:00:00Z");
+  ok(D.unclaimedReportWord(null, AUG) === "unknown" && D.unclaimedReportWord(undefined, AUG) === "unknown", "the word reads unknown when there are no rows to read, not ok");
+  const { default: Database } = await import("better-sqlite3");
+  const side = new Database(join(process.env.REFUND_DB_DIR, "agent402-refunds.db"));
+  side.exec("ALTER TABLE refunds RENAME TO refunds_away");
+  try {
+    const rows = L.owedRowsCreatedBy(Date.now());
+    ok(rows === null, `a failed ledger query answers null, not an empty list (${JSON.stringify(rows)?.slice(0, 40)})`);
+    ok(D.unclaimedReportWord(L.owedRowsCreatedBy(Date.now()), AUG) === "unknown", "so the gateway-status word reads unknown on a failed read");
+  } finally { side.exec("ALTER TABLE refunds_away RENAME TO refunds"); side.close(); }
+  ok(Array.isArray(L.owedRowsCreatedBy(Date.now())), "control: the same read answers a list once the table is back");
+  const { execFileSync } = await import("node:child_process");
+  const probe = `const L = await import(${JSON.stringify(new URL("../src/refund-ledger.js", import.meta.url).href)}); const D = await import(${JSON.stringify(new URL("../src/refund-dormancy.js", import.meta.url).href)}); const r = L.owedRowsCreatedBy(Date.now()); console.log(JSON.stringify({ rows: r, word: D.unclaimedReportWord(r) })); process.exit(0);`;
+  const out = execFileSync(process.execPath, ["--input-type=module", "-e", probe], { env: { ...process.env, STATE_DATABASE_URL: "postgres://nobody@127.0.0.1:1/none?sslmode=disable", REFUND_DB_DIR: mkdtempSync(join(tmpdir(), "refund-dormancy-pg-")) }, encoding: "utf8", timeout: 30_000 });
+  const got = JSON.parse(out.trim().split("\n").pop());
+  ok(got.rows === null && got.word === "unknown", `database mode before the first pull: the read is null and the word unknown (${JSON.stringify(got)})`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
