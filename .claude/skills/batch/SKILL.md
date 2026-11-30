@@ -92,6 +92,11 @@ On the merged diff (`git diff main...HEAD`), in parallel, each in its own fresh 
 Alongside them:
 - The full suite mirroring every `deploy.yml` lane, in a fresh clone with its own `npm ci`,
   each test given its CI step's environment (real Postgres and Redis where the lane has them).
+- The `test` job's own steps, which no lane file holds (kit suites, booted-server checks):
+  `bash scripts/ci/run-test-job.sh --keep-going` boots the free-mode server on a free port,
+  runs every step in order with its CI env (secrets blank, as a fork PR; `--with-secrets` with
+  `UPSTREAM_COSTS_JSON` exported runs as a push does) and exits nonzero with each failed step's
+  exit code; `--list` shows what it skips and why.
 - Mutation re-checks of every fix in the batch, on copies.
 - Docker image build and smoke: `docker build` then boot the image as
   `.github/workflows/docker-build-check.yml` does and wait for `/health` 200.
@@ -148,7 +153,7 @@ Result: the log has one row per finding with its fixing commit and, for a repeat
 guard or skill step added.
 
 ## Common misses
-- A local full suite that runs only the lane files: deploy.yml also runs steps outside them (the test job's kit-suite step, commit framing); run every deploy.yml `run:` that calls a test, not just `run-step.sh` lanes.
+- A local full suite that runs only the lane files: the `test` job runs suites in steps of its own; run `bash scripts/ci/run-test-job.sh --keep-going` beside the lanes, and commit framing (`COMMIT_RANGE=origin/main..HEAD node scripts/test-commit-message-framing.js`).
 - A dependency or version bump without regenerating what it feeds: THIRD_PARTY_NOTICES.txt, the plugin manifests' version, docs/configuration.md.
 - A piece that pins hashes or snapshots of shared chrome (nav, footer) before another piece changes that chrome: re-pin after the merge.
 - Commit trailers or footers naming an AI (the framing check refuses them).
