@@ -4,6 +4,43 @@ All notable user-facing changes to the Agent402 server and site. Package
 releases are listed under the server version they shipped with; each package
 carries its own version on npm.
 
+## v2.20.0 - 2026-11-30
+
+### 2026-11-30 (Credits by code)
+Credits:
+- On a server that sets `CREDITS_SALES`, buying a credits pack takes a six-
+  digit code emailed to you, typed on the same page; the pack you picked
+  carries through sign-in to card checkout, and the thanks page shows the
+  new key once in the browser that bought it.
+Site:
+- On a server that sets `CREDITS_SALES`, prepaid credits are linked from the
+  header, the menu, the footer, the home page, /pricing and the docs, and a
+  402 body names the credits page in `cardCredits` on routes a credits key
+  can pay.
+
+### 2026-11-30 (Revenue by payment source)
+Revenue:
+- /revenue and /api/revenue break sales down by payment source: x402
+  stablecoins by chain, any other token by its amount and its dollars at the
+  time of sale, MPP, card reports and subscriptions, prepaid credits (packs
+  sold and credits spent, counted once when spent), AWS Marketplace and
+  marketplace listings.
+- AWS Marketplace sales now count in public totals; no public reader returns
+  an AWS sale's payment id or buyer detail.
+Index:
+- A route listed by an outside seller is no longer read as a personal-data
+  product because a phrase crosses a comma or a list break in its name or
+  description, and a route the router cannot buy carries no `executeVia`.
+- While the database-backed directory is still filling after a restart,
+  /api/index/tools and /marketplace/tools answer warm-start with a retry,
+  not a partial total marked ready.
+API:
+- A refused job-done notice URL answers in full sentences.
+Operations:
+- The scheduled marketplace presence check buys a browser-session listing
+  with a session it opens and closes in the same call, and a route that
+  cannot be bought there no longer keeps its issue open.
+
 ## v2.19.0 - 2026-11-29
 
 ### 2026-11-29 (Wallet tools, browser sessions, one-command setup)
