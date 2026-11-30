@@ -24,6 +24,7 @@ process.env.HEIC_DECODE = "on";
 import { readFileSync, writeFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { PNG } from "pngjs";
 
 let pass = 0, fail = 0;
@@ -349,11 +350,7 @@ function grid({ rows, columns, outW = columns * 512, outH = rows * 512, tileW = 
 // whose connection closed leaves the line and its running decode ends (499).
 {
   const { runAsCallerOf } = await import("../src/dispatch-caller.js");
-  const dir = mkdtempSync(join(tmpdir(), "heic-"));
-  const slow = join(dir, "slow-worker.js");
-  const real = new URL("../src/tools/image-heif-worker.js", import.meta.url).href;
-  writeFileSync(slow, `setTimeout(() => import(${JSON.stringify(real)}), 300);\n`);
-  __setHeicWorkerForTest(slow);
+  __setHeicWorkerForTest(fileURLToPath(new URL("./lib/slow-heif-worker.js", import.meta.url)));
   heif.__setHeicCallBudgetForTest(1000);
   const pdfTool = (await import("../src/tools/pdf-kit.js")).PDF_TOOLS.find((t) => t.slug === "images-to-pdf");
   const photo = dataUrl("image/heic", PHOTO);
