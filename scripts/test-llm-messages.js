@@ -227,9 +227,14 @@ globalThis.fetch = realFetch;
     try { await metered.handler(overCap, r); } catch (e) { err = e; }
     ok(err?.statusCode === 400 && /per-call cap/.test(err.message) && seen.length === 1, `over-cap Messages body refused 400 before upstream ${label}`);
   }
-  // The metered quote uses the model's OWN row, which is what rides upstream as the bound.
-  const pro5 = costFor("openai/gpt-5-pro");
-  ok(pro5.completion > TIERS["v1-chat-metered"].maxPrice.completion && meteredMessagesQuoteUsd({ model: "openai/gpt-5-pro", max_tokens: 1000, messages: msg("hi") }).usd > meteredMessagesQuoteUsd({ model: "anthropic/claude-opus-5", max_tokens: 1000, messages: msg("hi") }).usd * 1.5, "metered quote prices an expensive model at its own row, not min'd with the tier-wide max_price");
+  // The metered quote uses the model's OWN row, which is what rides upstream as the bound:
+  // each 1,000 more output tokens adds that model's own completion row, so the
+  // step ratio of two models equals their rows' ratio. claude-fable-5.1 is the
+  // priciest admitted row with no upstream expiration date (gpt-5-pro, the first
+  // stand-in, retires 2026-12-11).
+  const stepOf = (model) => meteredMessagesQuoteUsd({ model, max_tokens: 2000, messages: msg("hi") }).usd - meteredMessagesQuoteUsd({ model, max_tokens: 1000, messages: msg("hi") }).usd;
+  const top = "anthropic/claude-fable-5.1", ref = "anthropic/claude-opus-5", rowRatio = costFor(top).completion / costFor(ref).completion;
+  ok(rowRatio > 1.1 && Math.abs(stepOf(top) / stepOf(ref) / rowRatio - 1) < 0.01, "metered quote prices an expensive model at its own row, not min'd with the tier-wide max_price");
 }
 
 // ---- effort / speed / forced tool_choice on the Messages wire (2026-09-18 audit) ----
