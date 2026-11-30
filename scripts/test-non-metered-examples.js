@@ -1091,7 +1091,11 @@ export async function runVerdictStubControls() {
     g = await sourceRefusalGrade(ct, { status: 502, body: { error: LATE }, paired: new Map([[CT_URL, { status: 200, text: JSON.stringify([{ name_value: "a.agent402.tools" }]), ms: 4_600 }]]) }, keptReadUsed);
     ok(/not excused: .*crt\.sh HTTP 200 in 4\.6 s, inside the tool's 18 s, read beside the call/.test(g?.fail || ""), `control (stub): the read beside the timed-out call answered inside 18 s: FAILS (${g?.fail || g?.skip})`);
     const sweepSrc = readFileSync(fileURLToPath(import.meta.url), "utf8");
-    ok(sweepSrc.includes("const pairUrls = isSkill ? [] : pairedReadUrls(slug);") && /const pairs = pairUrls\.map\(\(u\) => directReadWithin\(u, timeout\)/.test(sweepSrc) && /return withPairs\(await \(async \(\) => \{ try \{/.test(sweepSrc) && sweepSrc.indexOf("const pairs = pairUrls.map(") < sweepSrc.indexOf("const res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeout) });"),
+    // Built from parts, so this check's own text never matches itself.
+    const at = (...parts) => sweepSrc.indexOf(parts.join(""));
+    const pairsAt = at("const pairs = pairUrls.map((u) => ", "directReadWithin(u, timeout)");
+    ok(at("const pairUrls = isSkill ? [] : ", "pairedReadUrls(slug);") > 0 && pairsAt > 0 && at("return withPairs(await (async () => ", "{ try {") > pairsAt
+      && pairsAt < at("const res = await fetch(url, { ...init, ", "signal: AbortSignal.timeout(timeout) });"),
       "control: every attempt starts the paired read before it sends the tool's own request");
     // A skill pack's all-steps-failed 502 (packFailureGrade): graded as its
     // steps', from the answer's fields, against the real packs' declarations.
