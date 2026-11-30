@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (247 scripts, one process each)
+# @step 1: Offline suites (248 scripts, one process each)
 # Client route discovery and output validation (clean-room behavior test, offline)
 t node scripts/test-cleanroom-client-contract.js
 # Paid scan budget (a public route must not spend without limit)
@@ -129,6 +129,8 @@ t node scripts/test-email-postal-address.js
 t node scripts/test-email-unsub-headers.js
 # Prepaid credits are not SOLD by default (no held balance), but existing keys still redeem
 t node scripts/test-credits-sales-gate.js
+# While credits are on sale the home hero, /pricing, /docs, the 402 body and server.describe point at /credits; off, none do
+t node scripts/test-credits-discovery.js
 # Every 429 carries Retry-After: a static scan of src/ plus limiters past their bound on a booted FREE_MODE server
 t node scripts/test-retry-after-429.js
 # Every Stripe client sends the pinned API version, never the SDK default

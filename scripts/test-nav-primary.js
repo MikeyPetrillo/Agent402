@@ -85,6 +85,39 @@ for (const decide of [false, true]) {
   }
 }
 
+// Credits, the card path for a caller with no wallet, is a plain link just
+// before Pricing in the bar, a row in the tap menu and a footer link, only
+// while credits are on sale (creditsSalesEnabled(), read on every render);
+// with sales off none of the three names /credits. The offline table
+// (scripts/lib/credits-guards-table.js) is complete, so the switch decides.
+{
+  const was = process.env.CREDITS_SALES;
+  for (const decide of [false, true]) {
+    setDecideLive(decide);
+    const tag = decide ? ", decide live" : "";
+    for (const sales of [true, false]) {
+      if (sales) process.env.CREDITS_SALES = "on"; else delete process.env.CREDITS_SALES;
+      const page = render("/quickstart");
+      const row = page.desktop.slice(page.desktop.indexOf('class="ml-nav-links"'));
+      const plain = [...row.matchAll(/<a class="ml-nav-link[^"]*" href="([^"]+)">([^<]+)<\/a>/g)].map((m) => `${m[2]} ${m[1]}`);
+      const at = plain.indexOf("Pricing /pricing");
+      if (sales) {
+        ok(at > 0 && plain[at - 1] === "Credits /credits" && plain[at + 1] === "Company /company" && plain[at + 2] === "Status /status", `sales on${tag}: the bar lists Credits as a plain link just before Pricing, Company, Status (plain links: ${plain.join(", ")})`);
+        ok(/<a href="\/credits" class="ml-mm-link">credits · pay by card, no wallet<\/a>/.test(page.mobile), `sales on${tag}: the tap menu lists credits`);
+        ok(/<a href="\/credits" style="[^"]*">credits<\/a><a href="\/pricing"/.test(page.footer), `sales on${tag}: the footer links credits beside pricing`);
+        ok(new Set(primaries(page.nav).map((p) => p.href)).size === 1 && !primaries(page.nav).some((p) => p.href === "/credits"), `sales on${tag}: Credits is a link, and the header keeps its one primary action`);
+        const lit = render("/credits");
+        const on = [...lit.desktop.matchAll(/class="ml-nav-link ml-nav-link-on[^"]*" href="([^"]+)"/g)].map((m) => m[1]);
+        ok(on.length === 1 && on[0] === "/credits" && /class="ml-mm-link ml-mm-active">credits/.test(lit.mobile), `sales on${tag}: /credits lights its own link alone (lit: ${on.join(", ") || "none"})`);
+      } else {
+        ok(at >= 0 && !plain.includes("Credits /credits"), `sales off${tag}: the bar has no Credits link (plain links: ${plain.join(", ")})`);
+        ok(!hrefs(page.mobile).has("/credits") && !hrefs(page.footer).has("/credits") && !hrefs(page.desktop).has("/credits"), `sales off${tag}: no header region or footer links /credits`);
+      }
+    }
+  }
+  if (was === undefined) delete process.env.CREDITS_SALES; else process.env.CREDITS_SALES = was;
+}
+
 // The page-CTA reader the "one call to action per target" suites share
 // (scripts/lib/page-ctas.js): the header action is chrome and is not counted,
 // a page's own button to the same target is, and two in-page buttons to one

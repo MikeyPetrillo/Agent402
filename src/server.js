@@ -12946,7 +12946,16 @@ if (!FREE_MODE) {
   // With the compact option on, the mirror also picks the compact header for
   // a request that asks (src/payment-required-compact.js); the header is
   // swapped by the hook mounted first on the app.
-  if (process.env.PAYMENT_REQUIRED_BODY !== "off") app.use(paymentRequiredBodyMiddleware({ compact: PAYMENT_REQUIRED_COMPACT_ON, termsUrl: `${BASE_URL}/terms` }));
+  // While credits are on sale (and the credits gate is mounted), a 402 on a
+  // route a credits key pays names the card path (`cardCredits`): not on an
+  // identity-bound route or one that buys from an outside seller, which the
+  // credits gate refuses.
+  const cardCreditsFor = (req) => {
+    if (!_credits || !creditsSalesEnabled()) return null;
+    const def = CATALOG[`${req.method} ${req.path}`];
+    return def && !isIdentityBoundRoute(def) && !paysThirdParty(def) ? `${BASE_URL}/credits` : null;
+  };
+  if (process.env.PAYMENT_REQUIRED_BODY !== "off") app.use(paymentRequiredBodyMiddleware({ compact: PAYMENT_REQUIRED_COMPACT_ON, termsUrl: `${BASE_URL}/terms`, cardCredits: cardCreditsFor }));
   // A slow route's 402 recommends Prefer: respond-async (X-Async-Recommended
   // header, `async` block in the JSON body). Mounted after the mirror so its
   // send wrapper runs first and the mirror's protocol keys still win.

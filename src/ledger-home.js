@@ -112,6 +112,10 @@ export function cardPayClause({ credits = creditsSalesEnabled(), storefront = hu
   return "";
 }
 
+/** The hero's text link to /credits beside the primary action, shown only
+ *  while credits are on sale (a link, never a second button). */
+export const HOME_CARD_PATH = "Prepaid credits by card";
+
 /** The social card's subtitle and rail tag (/card.png, /card.svg): the card
  *  clause is scoped by cardPayClause. */
 export function socialCardText(toolCount, opts) {
@@ -136,7 +140,7 @@ export function homeDescription(opts) {
   return `Payments and trust: agents find, pay for and verify paid calls over x402${mpp ? " and MPP" : ""}${receipts ? "; signed receipts on successful direct calls" : ", with no API key or account"}. 500+ tools on the same rails.`;
 }
 
-export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, skillPacks, { settledOnChain = 0, external = null, proof = [], chainsOffered, mpp = true, receipts = receiptsServed() } = {}) {
+export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, skillPacks, { settledOnChain = 0, external = null, proof = [], chainsOffered, mpp = true, receipts = receiptsServed(), credits = creditsSalesEnabled() } = {}) {
   const tools = toolList(catalog);
   const count = tools.length;
   const packCount = Array.isArray(skillPacks) ? skillPacks.length : 42;
@@ -227,6 +231,10 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
 .hm-live-stats { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px 10px; padding: 16px 22px 14px; border-top: 1px solid rgba(255,255,255,.07); }
 .hm-live-stats[hidden] { display: none; }
 .hm-own { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 16px 40px; }
+/* The card path is a text link beside the hero's button: it keeps its own width (the phone rule that
+   stretches each hero action does not apply to it) and centers under the full-width button on a phone. */
+.ml-hero-ctas #hm-card-path { flex: 0 1 auto; }
+@media (max-width: 600px) { .ml-hero-ctas #hm-card-path { margin: 0 auto; } }
 @media (min-width: 601px) and (max-width: 900px) { .hm-own { grid-template-columns: repeat(var(--hm-own-n), auto); justify-content: space-between; column-gap: 18px; } }
 .hm-own-fig { display: flex; flex-direction: column; gap: 6px; text-decoration: none; min-width: 0; }
 .hm-own-v { font-weight: 500; font-size: var(--fs-2xl); line-height: 1; letter-spacing: -.03em; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -298,6 +306,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
         <p class="hm-support" style="margin:0;font-size:var(--fs-base);line-height:1.55;color:var(--muted);text-wrap:pretty;">An x402 payment settles after a successful answer. ${esc(SUPPORT_LINE)}</p>
         <div class="ml-hero-ctas" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
           <a class="btn btn-primary" href="/start">Add to your agent</a>
+          ${credits ? `<a id="hm-card-path" href="/credits" style="font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);">${esc(HOME_CARD_PATH)}</a>` : ""}
         </div>
         <div class="ml-items" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);gap:8px 18px;align-items:center;">
           ${railCountLabel ? `<span style="display:inline-flex;align-items:center;gap:10px;white-space:nowrap;"><span class="ml-dot"></span>${railCountLabel}</span>` : ""}

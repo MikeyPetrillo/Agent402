@@ -81,7 +81,8 @@ try {
   }
 
   // The switches a free-mode boot leaves off but production runs with: the
-  // signed-receipt clause in the home lead, and the Decide section on /docs.
+  // signed-receipt clause in the home lead, the Decide section on /docs, and
+  // credits on sale (the card path in the home hero and the /docs lead).
   // Rendered from this tree's modules over the served catalog.
   {
     const { ledgerHomePage } = await import("../src/ledger-home.js");
@@ -91,17 +92,25 @@ try {
     const { endpoints = [] } = await (await fetch(`${BASE}/api/pricing`)).json();
     const catalog = Object.fromEntries(endpoints.map((t) => [`${t.method} ${t.path}`, { ...t, route: `${t.method} ${t.path}` }]));
     ok(Object.keys(catalog).length > 100, `the served catalog was read (${Object.keys(catalog).length} tools)`);
-    for (const opts of [{ receipts: true, mpp: true }, { receipts: true, mpp: false }, { receipts: false, mpp: true }, { receipts: false, mpp: false }]) {
-      const home = pageWords(ledgerHomePage("https://agent402.tools", catalog, {}, {}, [], opts));
-      ok(home.topWords > 0 && home.topWords <= TOP_MAX["/"] && home.bodyWords <= BODY_MAX, `/ with signed receipts ${opts.receipts ? "on" : "off"} and MPP ${opts.mpp ? "on" : "off"}: ${home.topWords} top words (at most ${TOP_MAX["/"]}), ${home.bodyWords} body words`);
+    for (const credits of [true, false]) for (const opts of [{ receipts: true, mpp: true }, { receipts: true, mpp: false }, { receipts: false, mpp: true }, { receipts: false, mpp: false }]) {
+      const home = pageWords(ledgerHomePage("https://agent402.tools", catalog, {}, {}, [], { ...opts, credits }));
+      ok(home.topWords > 0 && home.topWords <= TOP_MAX["/"] && home.bodyWords <= BODY_MAX, `/ with signed receipts ${opts.receipts ? "on" : "off"}, MPP ${opts.mpp ? "on" : "off"} and credits ${credits ? "on" : "off"} sale: ${home.topWords} top words (at most ${TOP_MAX["/"]}), ${home.bodyWords} body words`);
     }
     const withDecide = { ...catalog, "POST /api/decide": catalog["POST /api/decide"] || { slug: "decide", price: "$0.01", route: "POST /api/decide" } };
-    const docs = ledgerDocsPage("https://agent402.tools", withDecide);
-    const d = pageWords(docs);
     // With no signing key here, the gateway sentence on /docs is the shorter
     // receipts-off form: the words the signed form adds are counted in.
     const signedExtra = receiptsServed() ? 0 : countWords(gatewayProductSentence({ receipts: true })) - countWords(gatewayProductSentence({ receipts: false }));
-    ok(/id="decide"/.test(docs) && d.topWords <= TOP_MAX["/docs"] && d.bodyWords + signedExtra <= BODY_MAX, `/docs with the Decide section and signed receipts: ${d.topWords} top words, ${d.bodyWords + signedExtra} body words`);
+    // /docs reads the credits switch at render (src/credits-sales.js); the
+    // offline table (scripts/lib/credits-guards-table.js) is complete, so the
+    // variable decides.
+    const wasSales = process.env.CREDITS_SALES;
+    for (const credits of [true, false]) {
+      if (credits) process.env.CREDITS_SALES = "on"; else delete process.env.CREDITS_SALES;
+      const docs = ledgerDocsPage("https://agent402.tools", withDecide);
+      const d = pageWords(docs);
+      ok(/id="decide"/.test(docs) && /id="docs-credits"/.test(docs) === credits && d.topWords <= TOP_MAX["/docs"] && d.bodyWords + signedExtra <= BODY_MAX, `/docs with the Decide section, signed receipts and credits ${credits ? "on" : "off"} sale: ${d.topWords} top words, ${d.bodyWords + signedExtra} body words`);
+    }
+    if (wasSales === undefined) delete process.env.CREDITS_SALES; else process.env.CREDITS_SALES = wasSales;
   }
 } finally {
   if (proc) proc.kill("SIGKILL");
