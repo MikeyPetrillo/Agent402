@@ -4839,8 +4839,8 @@ const READY_ROUTER_WAIT_MS = Math.max(0, Number(process.env.READY_ROUTER_WAIT_MS
 const READY_DIRECTORY_WAIT_MS = directoryWaitMsFrom(process.env.READY_DIRECTORY_WAIT_MS);
 // Test seam (READY_TEST_HOOKS=1 with READY_TEST_DIRECTORY_COLD=1): the
 // directory reads as still warming, so a booted test sees the hold and its end.
-const READY_TEST_HOOKS = process.env.READY_TEST_HOOKS === "1";
-const READY_TEST_DIRECTORY_COLD = READY_TEST_HOOKS && process.env.READY_TEST_DIRECTORY_COLD === "1";
+const READY_TEST_HOOKS = testSeamOn("READY_TEST_HOOKS");
+const READY_TEST_DIRECTORY_COLD = READY_TEST_HOOKS && testSeamOn("READY_TEST_DIRECTORY_COLD");
 function readinessHeld(now = Date.now()) {
   let routerLoading = false, directoryReady = true;
   try { const st = routerPoolStatus(); routerLoading = Boolean(st.enabled) && !st.loaded; } catch { routerLoading = false; }
@@ -14538,6 +14538,7 @@ app.use((req, res, next) => {
 // The abandoned records are read back before the listener opens: a deploy is a
 // restart, and a budget every restart refilled would not bound anything.
 import { INFLIGHT_WINDOW_MS as HANGUP_INFLIGHT_WINDOW_MS } from "./hangup-forgiveness.js";
+import { testSeam, testSeamOn } from "./test-seams.js";
 if (!FREE_MODE) {
   try {
     const r = loadHangupForgiveness();
@@ -15834,7 +15835,7 @@ void loadDiscoveryRefusals();
 // Test seam (READY_TEST_HOOKS=1): a boot that spends READY_TEST_LISTEN_DELAY_MS
 // more before it listens, as a slow store load does, so the readiness suite can
 // tell a hold measured from process start from one measured from listen.
-if (READY_TEST_HOOKS) { const ms = Math.min(30_000, Math.max(0, Number(process.env.READY_TEST_LISTEN_DELAY_MS) || 0)); if (ms) await new Promise((ok) => setTimeout(ok, ms)); }
+if (READY_TEST_HOOKS) { const ms = Math.min(30_000, Math.max(0, Number(testSeam("READY_TEST_LISTEN_DELAY_MS")) || 0)); if (ms) await new Promise((ok) => setTimeout(ok, ms)); }
 const httpServer = app.listen(PORT, () => {
   listenedAt = Date.now();
   noteListening(listenedAt);
