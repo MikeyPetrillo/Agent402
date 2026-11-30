@@ -81,6 +81,7 @@ const ENTRIES = [
       "Index: While the database-backed directory is still filling after a restart, /api/index/tools and /marketplace/tools answer warm-start with a retry, not a partial total marked ready.",
       "API: A refused job-done notice URL answers in full sentences.",
       "Operations: The scheduled marketplace presence check buys a browser-session listing with a session it opens and closes in the same call, and a route that cannot be bought there no longer keeps its issue open.",
+      "Operations: The Solana seller board's rebuild stops at its time bound and keeps what it counted, counts new payments in batches as it goes, and saves and reloads the board in small pieces, so a busy wallet's backlog no longer holds the server for a second at a time.",
       "Site: /terms, /privacy and the DPA are dated 2026-11-30 and, with /company, NOTICE, the CLA and the package license files, name Havok Holdings LLC (formerly CardHavok LLC).",
     ],
   },
