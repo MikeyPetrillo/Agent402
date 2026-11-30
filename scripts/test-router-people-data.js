@@ -108,6 +108,47 @@ for (const r of CONTROLS) ok(personalDataMatch(r) === null && routeExcludedCateg
   ok(personalDataMatch("") === null && personalDataMatch(null) === null && personalDataMatch({}) === null, "empty input matches nothing");
 }
 
+// A phrase never spans a clause or list boundary: a comma, semicolon, colon,
+// pipe, slash, bracket or sentence end separates two items, so "DNS lookup,
+// email security" is two products and not an "email lookup", in the name
+// alone (the named rule), in the route text (the patterns) and to the
+// hand-off families (src/capability-gaps.js gapNamedBy).
+{
+  const { handOffFamilyOf } = await import("../src/capability-gaps.js");
+  const AXELVIQ_NAME = "DNS lookup, email security and SSL/TLS certificate inspection";
+  const AXELVIQ_DESC = "DNS lookup, DNS records, MX records, SPF and DMARC checks, email security configuration, SSL/TLS certificate inspection and domain infrastructure analysis";
+  const domainRows = [
+    { route: "/v1/domain", slug: "domain", name: AXELVIQ_NAME, description: AXELVIQ_DESC },
+    { route: "/v1/domain", slug: "domain", name: AXELVIQ_NAME, description: "Returns it." },
+    { route: "/v1/domain", slug: "domain", name: "Domain", description: AXELVIQ_DESC },
+    { route: "/v1/x", slug: "x", name: "x", description: "Domain lookup; email deliverability score." },
+    { route: "/v1/x", slug: "x", name: "WHOIS lookup: email security posture", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "DNS lookup (email security)", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Company search / contact page crawl", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "MX lookup | email routing", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Blocklist lookup. Email headers parsed", description: "Returns it." },
+    // The route text alone (no name or slug carries the words): the patterns.
+    { route: "/v1/x", slug: "x", name: "Mail check", description: "Parses the sender email, lookup results cached for an hour" },
+    { route: "/v1/x", slug: "x", name: "Mail check", description: "Phone (lookup by carrier prefix only)" },
+  ];
+  for (const r of domainRows) {
+    ok(personalDataMatch(r) === null && routeExcludedCategory(r) === null && handOffFamilyOf(r) === null,
+      `a phrase across a boundary is not personal data: ${JSON.stringify(r.name)} / ${JSON.stringify(r.description.slice(0, 50))} (matched ${personalDataMatch(r)}, hand-off ${handOffFamilyOf(r)?.id ?? "none"})`);
+  }
+  const realProducts = [
+    { route: "/v1/x", slug: "x", name: "Work email lookup", description: "Returns it." },
+    { route: "/api/workEmailLookup", slug: "workEmailLookup", name: "x", description: "Returns it." },
+    { route: "/v1/x", slug: "email-finder", name: "x", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "People Search", description: "Returns it." },
+    { route: "/v1/people-search", slug: "x", name: "x", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Email address lookup API", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Domain tools, email finder", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "x", description: "MX records | email lookup for any person." },
+    { route: "/v1/x", slug: "x", name: "Lookup (people search)", description: "Returns it." },
+  ];
+  for (const r of realProducts) ok(routeExcludedCategory(r) === "personal_data", `a real person-data product still matches inside its own segment: ${r.slug} / ${JSON.stringify(r.name)} / ${r.route} (${personalDataMatch(r)})`);
+}
+
 // ------------------------------------------------------------- (b) dispatchEligibility
 const ORIGIN = "https://records-and-companies.example";
 const PAYTO = "0x3D7718d5D868AF1Daae41D757244DE73DF72FB53";

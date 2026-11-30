@@ -21,18 +21,35 @@
 // controls for each, and runs every tool in this host's own catalog as one).
 // A change here changes what the router buys: add a positive AND a control.
 
+// Segments: a phrase never spans a clause or list boundary. A comma,
+// semicolon, colon, pipe, slash, bracket or a sentence end separates two
+// items ("DNS lookup, email security" is two products, not an "email
+// lookup"), so the text is cut there and the segments joined by " | ", which
+// no pattern below crosses: every pattern reads words separated by spaces.
+// A product name has no boundary inside it ("Work email lookup",
+// "workEmailLookup", "email-finder", "/v1/people-search" all keep their
+// phrase in one segment). src/capability-gaps.js reads listing names the
+// same way (gapNamedBy).
+export const SEGMENT_BREAK = /[,;:|/()[\]{}]+|[.!?]+(?=\s|$)/;
+/** ` seg | seg ` from `s`, each segment read by `wordsOf` (trimmed words). */
+export function segmentWords(s, wordsOf) {
+  return ` ${String(s).split(SEGMENT_BREAK).map((seg) => wordsOf(seg)).filter(Boolean).join(" | ")} `;
+}
+
 // Normalized text: lowercase, apostrophes dropped ("person's" -> "persons"),
-// every other run of non-letter/digit characters one space, so a path
-// "/v1/people-search" and prose "People Search" read the same.
+// cut into segments, and within a segment every other run of
+// non-letter/digit characters one space, so a path "/v1/people-search" and
+// prose "People Search" read the same.
 const NORM_MAX = 2000;
+const unicodeWords = (seg) => seg.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 function normalize(s) {
-  return ` ${String(s || "").slice(0, NORM_MAX).toLowerCase().replace(/[\u2019']/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+  return segmentWords(String(s || "").slice(0, NORM_MAX).toLowerCase().replace(/[\u2019']/g, ""), unicodeWords);
 }
 
 // A cheaper gate first, on the raw text: lowercased, apostrophes dropped and
 // cut exactly as normalize() does, with no word boundaries. normalize() only
-// turns other characters into spaces, which splits words and never joins
-// them, so text holding none of these stems cannot pass PREFILTER either, and
+// turns other characters into spaces or segment breaks, which split words
+// and never join them, so text holding none of these stems cannot pass PREFILTER either, and
 // most routes skip the Unicode pass altogether.
 const RAW_STEMS = /people|person|individual|someone|somebody|background|skip|reverse|white|criminal|arrest|conviction|mugshot|inmate|offender|tenant|renter|applicant|employ|relative|associate|live|reside|enrich|caller|cnam|finder|linkedin|prospect|lead|email|contact|phone|candidate/;
 function rawGate(s) {
@@ -69,7 +86,7 @@ export const PERSONAL_DATA_PATTERNS = Object.freeze([
   // A person's criminal or court history.
   { id: "criminal_records", re: /\b(?:criminal|arrest|conviction|incarceration|mugshot) (?:record|records|history|histories|report|reports|sentence|sentences|lookup|look up|check|checks)\b|\binmate (?:search|lookup|look up|locator|records?)\b/ },
   { id: "offender_registry", re: /\bsex offenders?\b|\bmugshots?\b/ },
-  { id: "court_records_of_person", re: /\b(?:court|case|cases|docket|dockets|judgment|judgments|eviction|evictions|bankruptcy|bankruptcies|lien|liens|records)\b[^.]{0,80}\b(?:for|of|on) (?:a |an |any )?(?:person|individual|named person|private person) (?:by name|by full name|by first and last name)\b/ },
+  { id: "court_records_of_person", re: /\b(?:court|case|cases|docket|dockets|judgment|judgments|eviction|evictions|bankruptcy|bankruptcies|lien|liens|records)\b[^.|]{0,80}\b(?:for|of|on) (?:a |an |any )?(?:person|individual|named person|private person) (?:by name|by full name|by first and last name)\b/ },
   // Tenant and employment screening of an applicant.
   { id: "tenant_employment_screening", re: /\b(?:tenant|renter|rental applicant|applicant|pre employment|preemployment|employment) screening (?:report|reports|check|checks|api|search|lookup)\b|\bscreen (?:a |an |any )?(?:tenant|renter|applicant|job applicant|candidate|employee)s?\b|\b(?:employment|employee) (?:verification|history check|background)\b|\b(?:tenant|applicant) background\b/ },
   // A person's address, phone, email, contact details or relatives.
@@ -99,7 +116,8 @@ const NAMED_ENRICH = / (?:enrich|enriches|enriching|enrichment|enriched) /;
 const NAMED_PERSON = / (?:person|persons|people|peoples|contact|contacts|lead|leads|prospect|prospects|individual|individuals|candidate|candidates|linkedin) /;
 const NAME_MAX = 200;
 const splitCase = (s) => s.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2");
-const nameWords = (s) => ` ${s.slice(0, NAME_MAX).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()} `;
+const asciiWords = (seg) => seg.replace(/[^a-z0-9]+/g, " ").trim();
+const nameWords = (s) => segmentWords(s.slice(0, NAME_MAX).toLowerCase(), asciiWords);
 function namedPersonalData(field) {
   if (typeof field !== "string" || !field) return null;
   const s = field.slice(0, NAME_MAX);
