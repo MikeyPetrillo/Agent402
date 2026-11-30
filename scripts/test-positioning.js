@@ -71,7 +71,7 @@ ok(/\bx402 and MPP\b/.test(CATEGORY_LINE) && categoryLine({ mpp: false }) === "P
   ok(offLede === leadSentence({ mpp: false, receipts: false }) && !/MPP/.test(offLede), `with MPP off the home lede offers x402 alone ("${offLede}")`);
   ok(/href="\/what-is-x402"/.test((off.match(/<p class="hm-lede"[^>]*>[\s\S]*?<\/p>/) || [""])[0]), "with MPP off the x402 wire name stays linked");
   ok(/ledgerHomePage\([^;]*mpp: mppMethodsSummary\(\)\.enabled \}\)/.test(read("src/server.js")), "the \"/\" route passes the MPP switch to the hero");
-  ok(/receipts = receiptsServed\(\) \} = \{\}\) \{/.test(read("src/ledger-home.js")), "the hero's receipt clause defaults to the served switch (receiptsServed)");
+  ok(/export function ledgerHomePage\([^\n]*\{[^\n]*\breceipts = receiptsServed\(\)(?:,[^\n]*)? \} = \{\}\) \{/.test(read("src/ledger-home.js")), "the hero's receipt clause defaults to the served switch (receiptsServed)");
 }
 
 // --- machine surfaces ----------------------------------------------------------------
