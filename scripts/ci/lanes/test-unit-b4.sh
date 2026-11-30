@@ -128,7 +128,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (149 scripts, one process each)
+# @step 3: Offline suites (150 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth CLI stops cleanly on SIGTERM/SIGINT: a request in flight is answered, exit 0; past the grace period it is cut, exit 1 (real CLI process)
@@ -253,6 +253,8 @@ t node scripts/test-crawl-cadence.js
 t node scripts/test-ci-gating.js
 # A sharded lane runs every script it names in exactly one shard (dry run of every shard, mutated copies must fail)
 t node scripts/test-ci-shards.js
+# The local runner of deploy.yml's test job plans every step that calls a test, skips only by a listed rule (offline)
+t node scripts/test-run-test-job.js
 t node scripts/test-port-hygiene.js
 # A whole-suite skip fails under CI when its dependency is missing; a split suite runs its rate-free checks without the table (offline)
 t node scripts/test-no-silent-skips.js
