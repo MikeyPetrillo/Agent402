@@ -913,18 +913,31 @@ globalThis.fetch = realFetch;
 // id, so a mapped id that is never sent, and a family failover the map misses,
 // are named instead of staying on OpenRouter without a word.
 {
-  const gaps = (env) => K.directMapGaps(D.directUpstreamConfig({ ...ON, DIRECT_UPSTREAM_MODELS: env }).models).map((g) => `${g.code}:${g.id}`).sort().join(",");
+  const gaps = (env, offered = []) => K.directMapGaps(D.directUpstreamConfig({ ...ON, DIRECT_UPSTREAM_MODELS: env }).models, { offered }).map((g) => `${g.code}:${g.id}`).sort().join(",");
   const [req, [succ]] = Object.entries(K.AVAILABILITY_SUCCESSORS).find(([r]) => r.startsWith("deepseek/"));
-  ok(gaps("deepseek/deepseek-v4.1-flash=a") === `successor_unmapped:${succ}`, `a mapped family whose failover successor is unmapped is a gap (${gaps("deepseek/deepseek-v4.1-flash=a")})`);
-  ok(gaps(`deepseek/deepseek-v4.1-flash=a,${succ}=b`) === "", "mapping the successor closes it");
-  ok(gaps(`${req}=a`) === "", "a mapped requested id keeps the pair covered (its own attempt goes direct first)");
+  const bare = (id) => id.slice(id.indexOf("/") + 1);
+  ok(gaps("deepseek/deepseek-v4.1-flash=a", [bare(succ)]) === `successor_unmapped:${succ}`, `a mapped family whose failover successor the upstream offers, unmapped, is a gap (${gaps("deepseek/deepseek-v4.1-flash=a", [bare(succ)])})`);
+  ok(gaps("deepseek/deepseek-v4.1-flash=a", [succ]) === `successor_unmapped:${succ}`, "a listing that names the full id offers it too");
+  ok(gaps("deepseek/deepseek-v4.1-flash=a", ["deepseek-v4.1-flash"]) === "", "a successor the upstream does not offer is no gap");
+  ok(gaps(`deepseek/deepseek-v4.1-flash=a,${succ}=b`, [bare(succ)]) === "", "mapping the successor closes it");
+  ok(gaps(`${req}=a`, [bare(succ)]) === "", "a mapped requested id keeps the pair covered (its own attempt goes direct first)");
+  // An open-weight id under a vendor prefix says nothing of the vendor's hosted
+  // models: mapping it alone must not demand pairs the upstream never serves.
+  const oss = "openai/gpt-oss-120b";
+  const ossGaps = gaps(`${oss}=gpt-oss-120b`, ["gpt-oss-120b", "gpt-oss-20b"]);
+  ok(!/successor_/.test(ossGaps), `an open-weight vendor id mapped alone demands no hosted-model pair (${ossGaps})`);
+  ok(gaps(`${oss}=gpt-oss-120b`, ["gpt-oss-120b", bare(K.AVAILABILITY_SUCCESSORS["openai/gpt-4o-mini"][0])]).includes(`successor_unmapped:${K.AVAILABILITY_SUCCESSORS["openai/gpt-4o-mini"][0]}`), "the same map is a gap once the upstream offers the vendor's successor");
   const retired = Object.keys(K.RETIRING_MODELS).find((id) => K.retiringModel(id));
   ok(gaps(`${retired}=a`) === `retired:${retired}`, "a mapped id served as its successor before any attempt is a gap");
   ok(gaps("nowhere/model-x=a") === "no_tier:nowhere/model-x", "a mapped id no tier admits is a gap");
-  ok(gaps(`${MODEL}=${MAPPED},qwen/qwen3.8-27b=qwen3.8-27b`).startsWith("successor_unmapped:"), "the suite's own map reads its deepseek failover as unmapped");
+  // No listing (offline, boot): a family failover is info only, never a gap a
+  // caller fails on; retired and no_tier still are.
+  const offline = K.directMapGaps(D.directUpstreamConfig({ ...ON, DIRECT_UPSTREAM_MODELS: `${MODEL}=${MAPPED},qwen/qwen3.8-27b=qwen3.8-27b,nowhere/model-x=a` }).models);
+  ok(offline.some((g) => g.code === "successor_unchecked" && g.info === true && g.id === succ), "with no listing the suite's own map reads its deepseek failover as unchecked info");
+  ok(offline.filter((g) => !g.info).map((g) => g.code).join(",") === "no_tier", "with no listing only retired and no_tier are failures");
   ok(K.directMapGaps(null).length === 0 && K.directMapGaps(new Map()).length === 0, "no map: no gaps");
   const server = serverSource();
-  ok(/const gaps = directMapGaps\(\);[\s\S]{0,400}console\.warn\(`WARNING: DIRECT_UPSTREAM_MODELS has \$\{gaps\.length\} gap/.test(server), "the server names map gaps at boot, by code and count");
+  ok(/const all = directMapGaps\(\);\s*const gaps = all\.filter\(\(g\) => !g\.info\);[\s\S]{0,600}console\.warn\(`WARNING: DIRECT_UPSTREAM_MODELS has \$\{gaps\.length\} gap/.test(server), "the server names map gaps at boot, by code and count");
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

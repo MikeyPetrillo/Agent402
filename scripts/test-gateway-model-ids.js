@@ -741,13 +741,6 @@ for (const [requested, succ] of Object.entries(AVAILABILITY_SUCCESSORS).flatMap(
     // The listing needs no key; a placeholder only satisfies the config parser and is sent nowhere.
     const cfg = directUpstreamConfig({ ...process.env, DIRECT_UPSTREAM_KEY: process.env.DIRECT_UPSTREAM_KEY || "listing-read-sends-no-key" });
     ok(!!cfg, "direct upstream: DIRECT_UPSTREAM_URL and DIRECT_UPSTREAM_MODELS parse");
-    // A mapped id no direct attempt reaches (retired, no tier) and a family
-    // failover the map misses fail here, by code and count only.
-    if (cfg) {
-      const gaps = directMapGaps(cfg.models);
-      const gapCodes = Object.entries(gaps.reduce((a, g) => ({ ...a, [g.code]: (a[g.code] || 0) + 1 }), {})).map(([c, n]) => `${c} x${n}`).join(", ");
-      ok(gaps.length === 0, `direct upstream: every mapped id can take a direct attempt and every family failover is mapped${gapCodes ? ` (${gapCodes})` : ""}`);
-    }
     let listing = null;
     if (cfg) {
       try {
@@ -756,6 +749,17 @@ for (const [requested, succ] of Object.entries(AVAILABILITY_SUCCESSORS).flatMap(
         listing = Array.isArray(j?.data) && j.data.length ? new Map(j.data.filter((m) => typeof m?.id === "string").map((m) => [m.id, m])) : null;
       } catch { listing = null; }
       ok(!!listing, "direct upstream: the public model listing is readable");
+    }
+    // A mapped id no direct attempt reaches (retired, no tier), and a family
+    // failover the map misses whose successor the listing offers, fail here,
+    // by code and count only. With no listing a failover is a note, not a
+    // failure: an unoffered successor is no gap anyone can close.
+    if (cfg) {
+      const all = directMapGaps(cfg.models, { offered: listing ? listing.keys() : null });
+      const gaps = all.filter((g) => !g.info);
+      const gapCodes = Object.entries(gaps.reduce((a, g) => ({ ...a, [g.code]: (a[g.code] || 0) + 1 }), {})).map(([c, n]) => `${c} x${n}`).join(", ");
+      ok(gaps.length === 0, `direct upstream: every mapped id can take a direct attempt and every family failover is mapped${gapCodes ? ` (${gapCodes})` : ""}`);
+      if (all.length > gaps.length) console.log(`note - direct upstream: ${all.length - gaps.length} family failover(s) unchecked, no listing to read`);
     }
     if (cfg && listing) {
       const reasons = {};
