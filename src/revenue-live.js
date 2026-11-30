@@ -2370,9 +2370,9 @@ export function sourcesSection(bs) {
   const money = (n) => { const v = Number(n || 0); return v === 0 ? "$0" : `$${v.toFixed(v >= 1 ? 2 : 3)}`; };
   const sub = (t) => `<span class="rv-src-sub">${t}</span>`;
   const detailOf = (s) => {
-    if (s.source === "cashcat") return Number(s.sales) ? sub(`${esc(s.tokenAmount)} ${esc(s.token)}, dollars at the time of sale`) : "";
-    if (s.source === "credits") return sub(`packs sold: ${Number(s.packsSold?.sales || 0).toLocaleString()} (${esc(money(s.packsSold?.usd))}), counted when spent`);
-    if (s.source === "card") return Number(s.sales) ? sub(`${Number(s.reports?.sales || 0).toLocaleString()} report${s.reports?.sales === 1 ? "" : "s"}, ${Number(s.subscriptions?.sales || 0).toLocaleString()} subscription invoice${s.subscriptions?.sales === 1 ? "" : "s"}`) : "";
+    if (s.source === "cashcat") return Number(s.sales) ? sub(`${esc(s.tokenAmount)} ${esc(s.token)}`) : "";
+    if (s.source === "credits") return sub(`packs sold: ${Number(s.packsSold?.sales || 0).toLocaleString()}`) + sub(`worth ${esc(money(s.packsSold?.usd))}`);
+    if (s.source === "card") return Number(s.sales) ? sub(`reports: ${Number(s.reports?.sales || 0).toLocaleString()}`) + sub(`subscriptions: ${Number(s.subscriptions?.sales || 0).toLocaleString()}`) : "";
     return "";
   };
   const row = (s) => {
@@ -2398,7 +2398,7 @@ export function sourcesSection(bs) {
       <tbody>${all.sources.map(row).join("\n")}
       <tr class="rv-src-total"><td><strong>Total</strong></td><td class="num">${Number(all.sales || 0).toLocaleString()}</td><td class="num">${esc(money(all.usd))}</td><td class="num">${esc(money(rec?.usd))}</td></tr></tbody>
     </table></div>
-    <p style="font-size:var(--fs-sm);color:var(--muted);margin:8px 0 0;">${esc(all.note || "")} ${esc(all.creditsNote || "")}</p>
+    <p style="font-size:var(--fs-sm);color:var(--muted);margin:8px 0 0;">${esc(all.note || "")} ${esc(all.creditsNote || "")} CASHCAT revenue is in dollars at the time of each sale.</p>
     ${splitRows ? `<details class="rv-src-split"><summary>x402 by chain, MPP by network</summary>
     <div class="rv-tablewrap"><table class="rv-table rv-src">
       <thead><tr><th>Chain</th><th class="num">Sales</th><th class="num">Revenue</th></tr></thead>
