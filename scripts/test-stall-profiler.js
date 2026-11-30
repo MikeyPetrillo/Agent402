@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { serverSource } from "./lib/server-source.js";
 
 let n = 0;
 const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
@@ -83,7 +84,7 @@ const { longestBusyRun, startStallProfiler } = await import("../src/stall-profil
   // recurs); the loop-lag monitor it shared the first import with stays.
   ok(!/Profiler\.start\b/.test(boot) && !/BOOT_CPU_PROFILE/.test(boot), "no CPU profile runs at boot, on Railway or with any setting");
   ok(/^import \{ startLoopLagMonitor \} from "\.\/loop-lag\.js";\nstartLoopLagMonitor\(\);$/m.test(boot), "the loop-lag monitor still starts in the module body of the first import");
-  const srv = rf(new URL("../src/server.js", import.meta.url), "utf8");
+  const srv = serverSource();
   ok(/app\.post\("\/__operator\/stall-profile"[\s\S]{0,200}operatorAuthed\(req\)/.test(srv), "the on-demand window is operator-authed");
 }
 

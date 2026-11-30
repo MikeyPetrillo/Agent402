@@ -7,6 +7,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { mkdtempSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { serverSource } from "./lib/server-source.js";
 const dir = mkdtempSync(join(tmpdir(), "email-status-"));
 process.env.EMAIL_STATUS_FILE = join(dir, "email-status.json");
 process.env.EMAIL_FROM = "noreply@example.test";
@@ -66,7 +67,7 @@ ok(providerErrorCode('{"error":{"code":"<script>"}}') === null && providerErrorC
   delete process.env.RESEND_API_KEY;
 }
 
-const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const server = serverSource();
 ok(/email: \(\(\) => \{ try \{ return emailSendStatus\(\{ full \}\)/.test(server), "/api/gateway-status carries the email word");
 const hb = readFileSync(new URL("../.github/workflows/heartbeat.yml", import.meta.url), "utf8");
 ok(/\.email\.status/.test(hb) && /exhausted\|failing\)/.test(hb), "the heartbeat pages on exhausted or failing");

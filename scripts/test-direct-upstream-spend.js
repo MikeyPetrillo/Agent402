@@ -35,6 +35,7 @@ import { join } from "node:path";
 import { load as yamlLoad } from "js-yaml";
 import { urlMatches, isHost } from "./lib/url-host.js";
 import { OPEN_BODY_RE } from "./lib/monitor-issue-text.js";
+import { serverSource } from "./lib/server-source.js";
 
 delete process.env.UPSTREAM_COSTS_JSON;
 delete process.env.UPSTREAM_COSTS_FILE;
@@ -263,7 +264,7 @@ printf '%s\\x1f' "$@" >> "$GH_LOG"; printf '\\x1e' >> "$GH_LOG"
 
 // ---- the caller path: /api/gateway-status reads the module ----------------------
 {
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/directUpstreamSpend: \(\(\) => \{ try \{ return directUpstreamSpendStatus\(\{ full \}\); \} catch \{ return \{ status: "unknown" \}; \} \}\)\(\),/.test(server) && /directUpstreamBalance: \(\(\) => \{ try \{ return directUpstreamBalanceStatus\(\{ full \}\); \} catch \{ return \{ status: "unknown" \}; \} \}\)\(\),/.test(server), "gateway-status publishes both words, full only for the operator");
   ok(/refreshDirectSpendShared\(\)\]\);/.test(server), "gateway-status reads the shared day before the word");
 }

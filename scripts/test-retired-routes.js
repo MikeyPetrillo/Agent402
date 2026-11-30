@@ -9,6 +9,7 @@ import { RETIRED_TOOLS, RETIRED_PACKS, RETIRED_CONVERTERS_AT, retiredEntryFor, r
 import { execFileSync } from "node:child_process";
 import { readFileSync as readTextSync } from "node:fs";
 import { loadSnapshot, envGatedSegments, segmentsOf, accountFor } from "./published-slugs.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0;
 let proc = null; // the booted server, stopped on a failure so it never outlives the test
@@ -117,7 +118,7 @@ ok(Object.values(RETIRED_TOOLS).every((e) => /^\d{4}-\d{2}-\d{2}$/.test(e.retire
 // The boot guard is CALLED, against the real catalog, before any route is served.
 {
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   ok(/assertRetiredRegistryConsistent\(new Set\(Object\.values\(CATALOG\)\.map\(\(d\) => d\.slug\)\)\)/.test(src), "server.js runs the registry guard over the catalog's own slugs at boot");
   ok(src.indexOf("assertRetiredRegistryConsistent(new Set(") < src.indexOf("app.listen("), "...before the server listens");
 }

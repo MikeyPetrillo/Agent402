@@ -5,6 +5,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { evidenceSignals, evidenceWatchList } from "../src/evidence-watch.js";
+import { serverSource } from "./lib/server-source.js";
 
 let failed = 0;
 const ok = (c, m) => { if (c) console.log("ok - " + m); else { failed++; console.log("FAIL - " + m); } };
@@ -25,7 +26,7 @@ ok(clearing === 3, `counts only wallets that clear the floor, ours excluded (got
 ok(listed.length === 1 && listed[0].wallet === "0x" + "1".repeat(40), "lists only the wallet whose payers pay no one else and that shows another signal");
 ok(!evidenceWatchList([row({ multiSellerPayers: null })]).listed.length, "an unknown payer breadth never lists a wallet");
 
-const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const server = serverSource();
 // The route's own handler: from its registration to the next one.
 const routeAt = server.indexOf('app.get("/__operator/evidence-watch.json"');
 const route = server.slice(routeAt, server.indexOf("\napp.", routeAt + 1));

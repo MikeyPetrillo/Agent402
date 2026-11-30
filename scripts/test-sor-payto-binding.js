@@ -26,6 +26,7 @@ import { readFileSync } from "node:fs";
 import { buildEvidenceBinding, baseLiveGate, rowWalletFigures } from "../src/evidence-binding.js";
 import { dispatchEligibility, evidencePayToVerdict, DISPATCH_DETAILS, dispatchLegend } from "../src/dispatch-eligibility.js";
 import { foldBazaarQuality } from "../src/x402-index.js";
+import { serverSource, indexSource } from "./lib/server-source.js";
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 
@@ -142,7 +143,7 @@ ok(typeof DISPATCH_DETAILS.evidence_payto_mismatch === "string" && dispatchLegen
 // --- 7. The call sites, pinned from source: a correct primitive that nothing
 // calls would pass every assertion above.
 {
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const fn = server.slice(server.indexOf("async function resolveExternalSeller("), server.indexOf("async function diagnoseExternalSeller("));
   ok(/const ev = dispatchEvidence\(\);/.test(fn) && /binding: ev\.binding\.get\(norm\(r\.seller\)\)/.test(fn) && /settled: ev\.settled\.get\(norm\(r\.seller\)\)/.test(fn), "the resolver's Base branch reads settled, payers and the binding from dispatchEvidence() onto every candidate");
   ok(/const livePayTo = await readLivePayTo\(\);\s*\n\s*const gate = baseLiveGate\(\{[^\n]*binding: r\.binding, livePayTo \}\)/.test(fn) && fn.indexOf("baseLiveGate({") > fn.indexOf("live = probe.status === 402"), "the resolver re-runs the labelled gate AFTER the probe with the candidate's binding and the live 402's payTo");
@@ -158,7 +159,7 @@ ok(typeof DISPATCH_DETAILS.evidence_payto_mismatch === "string" && dispatchLegen
   ok(/for \(const \[origin, e\] of binding\)/.test(de) && /settled\.set\(origin, e\.settled\)/.test(de) && /payers\.set\(origin, e\.payers\)/.test(de) && !/bazaarQualityEntries|getLeaderboardSnapshot/.test(de), "settled and payers are projections of the binding, never a separate MAX over the raw sources");
   ok(!/function buildSettledByOrigin\(|function buildPayersByOrigin\(/.test(server), "the old per-source MAX builders are gone, so nothing can read the unbound maps");
   ok(!/seed/i.test(builder) && server.split("\n").filter((l) => /SOR_SEED_ORIGINS/.test(l) && !/^\s*\/\//.test(l)).length === 2 && /const seedHint = Object\.hasOwn\(SOR_SEED_ORIGINS, norm\(r\.seller\)\);/.test(server), "the seed reaches nothing but the operator diagnostic's seedHint (never the binding)");
-  const index = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const index = indexSource();
   ok(/foldBazaarQuality\(qualityByOrigin, origin, item\.quality, t\?\.payToByNetwork\?\.\["eip155:8453"\]/.test(index), "the Bazaar quality fold keeps each counted resource's Base payTo beside the counts");
 }
 

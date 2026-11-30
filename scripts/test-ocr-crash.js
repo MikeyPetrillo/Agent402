@@ -43,6 +43,7 @@ import { withPushExceptionText } from "../src/prepayment-refusal.js";
 import { PUSH_EXCEPTION } from "../src/tempo-push-debts.js";
 import { deflateSync, crc32 } from "node:zlib";
 import { OCR_TOOLS, OCR_MAX_PIXELS, OCR_MAX_SIDE, OCR_LARGE_PIXELS, OCR_LARGE_QUEUE_MAX, OCR_LARGE_QUEUE_HARD_MAX, OCR_QUEUE_HARD_MAX, OCR_QUEUE_HARD_MAX_BYTES, OCR_LARGE_WAIT_MS, OCR_LARGE_RETIRE_WAIT_MS, OCR_TURN_MS, OCR_RUN_MAX_MS, OCR_QUEUE_MAX, OCR_QUEUE_MAX_BYTES, OCR_UNPAID_WEIGHT, OCR_FRESH_WINDOW_MS, OCR_WORKER_MAX, __ocrLargeTest, ocrDownscaleSide, imageFormatOf, checkImageHeader, tessdataInstalled, __ocrTest } from "../src/tools/ocr-kit.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -1375,7 +1376,7 @@ async function call(input) {
       // runs the handler inside its caller's key, so any tool that calls other
       // tools' handlers in-process passes the caller on.
       const { readFileSync } = await import("node:fs");
-      const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+      const server = serverSource();
       const mcp = readFileSync(new URL("../src/mcp-http.js", import.meta.url), "utf8");
       ok(!/[^>] tool\.handler\(input, req\)/.test(server.replace(/runAsCallerOf\(req, \(\) => runAsRouteCall\(\(\) => tool\.handler\(input, req\)\)\)/g, "")) && /runAsCallerOf\(req, \(\) => runAsRouteCall\(\(\) => tool\.handler\(input, req\)\)\)/.test(server), "the HTTP tool route runs every handler inside its caller's key");
       ok(/runAsCallerOf\(callReq, \(\) => runAsRouteCall\(\(\) => entry\.def\.handler\(params, callReq\)\)\)/.test(mcp) && !/await entry\.def\.handler\(/.test(mcp), "the MCP connector runs every handler inside its caller's key");

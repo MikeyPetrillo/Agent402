@@ -16,6 +16,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { stubGuardResolver } from "./lib/guard-resolver-stub.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -111,7 +112,7 @@ try {
   ok(fetched.length === 0 && word() === "unknown" && word({}) === "off", "none of the three made a read; the word is unchanged (unknown with a key, off without)");
 
   // The server starts it once it listens, with its own FREE_MODE, and nowhere else.
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const calls = server.split("scheduleOpenMeteoBootRead(").length - 1;
   const listen = server.slice(server.indexOf("listenedAt = Date.now();"), server.indexOf("httpServer.on(\"clientError\""));
   ok(calls === 1 && /scheduleOpenMeteoBootRead\(\{ freeMode: FREE_MODE \}\);/.test(listen), "server.js schedules the read once, in the listen callback, passing FREE_MODE (not awaited, not on a request)");

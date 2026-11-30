@@ -14,6 +14,7 @@
 // Offline: the pages are rendered by their modules, no server.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { JSDOM } from "jsdom";
+import { serverSource } from "./lib/server-source.js";
 const { GUIDE_SITE, GUIDE_SITE_NAME, GUIDE_EXPLAINERS } = await import("../src/ask402-links.js");
 const { learnIndex, learnPage } = await import("../src/learn.js");
 const { howToPayPage } = await import("../src/how-to-pay.js");
@@ -91,7 +92,7 @@ for (const [path, html] of Object.entries({ ...PAGES, "/what-is-x402": whatIsX40
 {
   const { META_TITLE_MAX, META_DESCRIPTION_MAX } = await import("../src/seo-meta.js");
   const { readFileSync } = await import("node:fs");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const { sitemapXml, learnIntegrationUrls } = await import("../src/seo.js");
   const { guidePage } = await import("../src/guides.js");
   const X = GUIDE_EXPLAINERS.x402, M = GUIDE_EXPLAINERS.mpp;

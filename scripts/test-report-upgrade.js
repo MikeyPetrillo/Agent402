@@ -26,6 +26,7 @@ import { rugcheckEnabled } from "../src/rugcheck-switch.js";
 import { monitorsPage } from "../src/monitors-page.js";
 import { reportDeliveryPage } from "../src/human-reports-page.js";
 import { buildReportReadyEmail, buildMonitorEmail } from "../src/email.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log((c ? "ok" : "NOT OK") + " - " + m); };
@@ -100,7 +101,7 @@ ok(monitorsPage("https://agent402.tools", { product: "insider-monitor", target: 
 
 // The prefill route must never take money: structurally, the /monitors handler
 // only renders, and the page module never touches the checkout creator.
-const serverSrc = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const serverSrc = serverSource();
 const handler = serverSrc.match(/app\.get\("\/monitors",[\s\S]*?\n\}\);/)[0];
 ok(/monitorsPage\(BASE_URL, prefill, \{ wallet: Boolean\(_mppSubs\) \}\)/.test(handler), "the /monitors route renders the page with the query prefill");
 ok(!/createCheckout|subscribe|stripe/i.test(handler), "the /monitors GET never creates a checkout session");

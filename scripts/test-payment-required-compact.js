@@ -35,6 +35,7 @@ import {
 } from "../src/payment-required-compact.js";
 import { HEADER_NOTE_KEY, withoutPaymentRequired } from "../src/payment-required-body.js";
 import { CORS_DEFAULT_ALLOW_HEADERS } from "../src/cors.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, proc = null, facilitator = null;
 const serverLog = [];
@@ -117,7 +118,7 @@ const FULL = {
   ok(COMPACT_REQUEST_EXAMPLE === "X-Payment-Compact: 1", "U23 the documented request is X-Payment-Compact: 1");
   // The writeHead hook is mounted before every other middleware, so it runs
   // after every other reader of the header (the MPP shim mints from the full one).
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const at = (needle) => src.indexOf(needle);
   const mount = at("app.use(paymentRequiredCompactMiddleware())");
   const appAt = at("const app = express()");

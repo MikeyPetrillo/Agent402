@@ -17,6 +17,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { payerConcentration, payerBreadth, finalizeLeaderboard, initWalletAccumulator, foldTransfers, CONCENTRATION, PAYER_BREADTH } from "../src/leaderboard.js";
 import { readFileSync } from "node:fs";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -131,7 +132,7 @@ const pm = (o) => new Map(Object.entries(o));
 // 2026-09-13, when the legend went out instantly and the rows were 20 minutes
 // older than the deploy.
 {
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   ok(/availableInThisSnapshot: board\.length \? \("concentration" in board\[0\]\) : null/.test(src),
      "the legend reports whether the SERVED rows carry the fields, derived from the rows themselves");
   ok(/snapshotBuiltAt: snap\.asOf/.test(src), "and when the snapshot was built, so the gap is readable");
@@ -145,7 +146,7 @@ const pm = (o) => new Map(Object.entries(o));
 
 // --- the legend is published, so the flag is reproducible from the two shares
 {
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   ok(/concentrationLegend/.test(src), "/api/leaderboard publishes a concentration legend");
   ok(/payerAddresses: "never published/.test(src), "the legend states that payer addresses are never published");
   ok(/thresholds: CONCENTRATION/.test(src), "and carries the live thresholds, not a typed copy that can drift");

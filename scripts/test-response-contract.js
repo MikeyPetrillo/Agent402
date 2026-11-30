@@ -6,6 +6,7 @@
 // they are not, which is worse than reporting nothing.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { responseContractOf, packResponseContract, unpackResponseContract, responseContractProjection } from "../src/response-contract.js";
+import { indexSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
@@ -193,7 +194,7 @@ for (const kw of ["$ref", "allOf", "anyOf", "oneOf", "not", "if", "patternProper
 // instrument, used because the stronger one is not available here.
 {
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const src = indexSource();
 
   const between = (from, to) => src.slice(src.indexOf(from), src.indexOf(to, src.indexOf(from)));
   const detail = between("export function sellerDetail", "export function indexSnapshot");

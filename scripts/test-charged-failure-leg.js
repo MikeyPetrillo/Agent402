@@ -5,6 +5,7 @@
 process.env.FREE_MODE = "true";
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
+import { serverSource } from "./lib/server-source.js";
 const { recordChargedFailure, chargedFailuresGenuineSince } = await import("../src/stats.js");
 
 let pass = 0, fail = 0;
@@ -18,7 +19,7 @@ recordChargedFailure("test-slug", 500);
 ok(chargedFailuresGenuineSince(t0) === before + 1, "a settled call answered 500 is counted");
 ok(chargedFailuresGenuineSince(1e15) === 0, "the window bounds the count (nothing after its start, nothing counted)");
 
-const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const src = serverSource();
 const leg = src.slice(src.indexOf("chargedFailures: (() => {"), src.indexOf("chargedFailures: (() => {") + 600);
 ok(/const status = n == null \? "unknown" : n > 0 \? "recent" : "ok"/.test(leg), "gateway-status: recent / ok, and unknown when the store cannot be read");
 ok(/full \? \{ status, windowHours: hours, count: n \} : \{ status \}/.test(leg), "gateway-status: the count and window are operator-only; the public read gets the word");

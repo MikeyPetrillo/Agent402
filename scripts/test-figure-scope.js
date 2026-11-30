@@ -27,6 +27,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { indexSource, serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -222,7 +223,7 @@ const tmp = (p) => { const d = mkdtempSync(join(tmpdir(), "a402-scope-")); dirs.
 // I got" against "rows there are" compared two populations and could not tell.
 // ---------------------------------------------------------------------------
 {
-  const src = await readFile(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const block = src.slice(src.indexOf("leaderboard: board.slice(0, top)"), src.indexOf("leaderboard: board.slice(0, top)") + 900);
   ok(/totalSellers: board\.length/.test(block), "totalSellers counts the filtered population the rows came from");
   ok(/totalSellersUnfiltered/.test(block), "the unfiltered board is still published, under its own name");
@@ -297,7 +298,7 @@ const tmp = (p) => { const d = mkdtempSync(join(tmpdir(), "a402-scope-")); dirs.
 // seller can be routable, score above the rows you got, and be absent.
 // ---------------------------------------------------------------------------
 {
-  const src = await readFile(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const src = indexSource();
   const ret = src.slice(src.indexOf("query: q, include: inc, count: results.length"),
                         src.indexOf("query: q, include: inc, count: results.length") + 1400);
   ok(/sellersMatched: sellersScored\.size/.test(ret),
@@ -376,7 +377,7 @@ const tmp = (p) => { const d = mkdtempSync(join(tmpdir(), "a402-scope-")); dirs.
 //     whole board over a band that renders twelve rows.
 // ---------------------------------------------------------------------------
 {
-  const srv = await readFile(new URL("../src/server.js", import.meta.url), "utf8");
+  const srv = serverSource();
   // The series is built by buildRevenueDaily (split across turns) and served by the route.
   const h = srv.slice(srv.indexOf("async function buildRevenueDaily()"), srv.indexOf("async function buildRevenueDaily()") + 1600) + srv.slice(srv.indexOf('app.get("/api/revenue/daily"'), srv.indexOf('app.get("/api/revenue/daily"') + 1200);
   ok(/withScope: true/.test(h) && /daysScope: daily\.scope/.test(h),

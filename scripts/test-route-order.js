@@ -8,11 +8,12 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync } from "node:fs";
 import { ROUTE_ORDER, routeTiebreakLabels } from "../src/route-order.js";
 import { routerRankingSentence } from "../src/routing-proof.js";
+import { indexSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
 
-const src = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+const src = indexSource();
 const start = src.indexOf("const tiebreak = (a, b) => {");
 const end = src.indexOf("\n  };", start);
 ok(start > 0 && end > start, "the tiebreak comparator is found in x402-index.js");

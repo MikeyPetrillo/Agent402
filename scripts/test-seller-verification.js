@@ -13,6 +13,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
+import { serverSource } from "./lib/server-source.js";
 
 let n = 0;
 const ok = (c, m) => { assert.ok(c, m); n++; };
@@ -59,7 +60,7 @@ const row = (o) => ({ origin: "https://s.example", route: "/r", method: "POST", 
   ok(!/BACKUP_S3/.test(wf),
      "the sweep workflow has NO bucket credentials: it runs with a funded spending key, and giving that job write access to our dataset storage would widen what one compromised workflow reaches, for nothing");
   ok(/AGENT402_OPERATOR_TOKEN/.test(wf), "it posts what it observed and the server decides what to keep - the /api/status/probe split");
-  const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const srv = serverSource();
   const i = srv.indexOf('"/__operator/seller-verification"');
   ok(i > 0 && /operatorAuthed\(req\)/.test(srv.slice(i, i + 300)), "and the endpoint that accepts it is operator-authed");
 }

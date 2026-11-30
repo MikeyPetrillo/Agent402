@@ -6,6 +6,7 @@ import { oursMs } from "./lib/ours-clock.js";
 import zlib from "node:zlib";
 import { pdfInfo, mergePdfs, extractPages, rotatePdf, imagesToPdf, parsePages } from "../src/tools/pdf-kit.js";
 import { runPdfOp, pdfPoolState, PDF_WORKERS_MAX, PDF_QUEUE_MAX } from "../src/tools/pdf-offthread.js";
+import { serverSource } from "./lib/server-source.js";
 
 const fail = (m) => { console.error("FAIL:", m); process.exit(1); };
 
@@ -109,7 +110,7 @@ console.log("bounds ✓ (inflation bomb refused off-thread, deadline enforced)")
   const out = await Promise.all(calls);
   if (out.filter((x) => x === "ok").length !== PDF_WORKERS_MAX + PDF_QUEUE_MAX || out.filter((x) => x === 503).length !== 3) fail(`saturated pool answers: ${out.join(",")}`);
   if (!refusals.every((e) => e.statusCode === 503 && e.retryAfter === 5 && e.shed === true)) fail("a busy refusal carries Retry-After 5 and the shed mark (never a tool failure)");
-  const src = (await import("node:fs")).readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   if ((src.match(/if \(err\?\.shed === true[^)]*\) res\.locals\.shed = true;/g) || []).length !== 2) fail("both tool error responders mark a shed refusal for the failure monitor");
   const after = pdfPoolState();
   if (after.running !== 0 || after.waiting !== 0) fail(`slots not returned: ${JSON.stringify(after)}`);

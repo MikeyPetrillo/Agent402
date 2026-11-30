@@ -20,6 +20,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { serverSource, indexSource } from "./lib/server-source.js";
 
 let n = 0;
 const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
@@ -101,7 +102,7 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
   }
   {
     // The caller path: both directory routes await the sliced search.
-    const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+    const srv = serverSource();
     const route = (p) => srv.slice(srv.indexOf(`app.get("${p}"`), srv.indexOf(`app.get("${p}"`) + 900);
     ok(["/marketplace/tools", "/api/index/tools"].every((p) => /await allIndexedToolsAsync\(\{/.test(route(p))) && !/[^.\w]allIndexedTools\(/.test(srv), "the directory routes run the search in slices, never the whole pass");
   }
@@ -307,7 +308,7 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
   }
   for (const [o] of byOrigin) x.__testSetBazaarTools(o, null);
   // The caller path: the board refreshes take the sliced forms.
-  const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const srv = serverSource();
   ok(/crawledWallets: \(chain\) => allPayToOriginsAsync\(/.test(srv) && /crawledPrices: \(chain\) => allPayToPricesAsync\(/.test(srv) && /\.allSolanaPayToOriginsAsync\(\)/.test(srv) && /knownPayToOrigins: await allPayToOriginsAsync\(/.test(srv), "the Base and Solana boards and the discovery-gap read take the sliced scans");
   const lb = readFileSync(new URL("../src/leaderboard.js", import.meta.url), "utf8");
   ok(/await opts\.crawledWallets\(chain\)/.test(lb) && /await opts\.crawledPrices\(chain\)/.test(lb), "and the Base board awaits them");
@@ -523,7 +524,7 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
     ok(worst < GAP_MS, `...and the write never held the loop past ${GAP_MS} ms (worst ${Math.round(worst)} ms)`);
   }
   rmSync(dir, { recursive: true, force: true });
-  const idx = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const idx = indexSource();
   const fn = idx.slice(idx.indexOf("const writeFiles = async () => {"), idx.indexOf("if (stateDbEnabled()) {", idx.indexOf("const writeFiles = async () => {")));
   ok((fn.match(/await writeJoinedInPieces\(/g) || []).length === 2 && !/lines\.join\(/.test(fn), "both cache files are written through the piece writer");
 }
@@ -565,7 +566,7 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
     ok(await x._rowBodyBytesForTest(`[${JSON.stringify(origin)},${t}]`, from, hash) === null, `a body holding an escaped NUL (at ${at}) keeps the text path`);
   }
   ok(await x._rowBodyBytesForTest(`[${JSON.stringify(origin)},${JSON.stringify({ k: "\ud800" + "b".repeat(PIECE) })}]`, from, hash) === null, "a body holding an escaped lone surrogate keeps the text path");
-  const idx = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const idx = indexSource();
   const fn = idx.slice(idx.indexOf("async function persistIndexCacheToStateDb("), idx.indexOf("async function importIndexCacheFile("));
   ok(/await rowBodyBytes\(lines\[indexOf\.get\(ids\[0\]\)\]/.test(fn) && /convert_from\(\$3::bytea, 'UTF8'\)::jsonb/.test(fn), "the single-row upsert sends the piecewise bytes");
   // The boot's warm start holds each row's hash: taken in pieces (the largest
@@ -604,19 +605,19 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
   mp.marketPage("base", "https://agent402.tools", { snapshot: counted, leaderboardSnap: board });
   const onBase = mp.marketSellers("base", counted).filter((s) => !s.local).length;
   ok(reads > 0 && reads <= onBase * 3, `a chain page reads each seller's payTo a bounded number of times (${reads} reads for ${onBase} sellers)`);
-  const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const srv = serverSource();
   ok(/return marketPageAsync\(chainKey, BASE_URL, \{ snapshot: labelled, rail,/.test(srv), "the chain page route builds through the sliced builder");
 }
 
 // --- 2 + 3. source pins
 {
-  const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const srv = serverSource();
   const fn = srv.slice(srv.indexOf("async function buildRevenueDaily()"), srv.indexOf("// Daily revenue series for the /revenue chart"));
   ok((fn.match(/await turn\(\)/g) || []).length >= 5, "the /revenue series yields the event loop between each figure");
   ok(/memoSurfaceAsync\("revenue:daily"/.test(srv), "the /revenue series is served stale while it rebuilds");
   ok(/const events = await externalPaymentEventsForAsync\(w\)/.test(fn) && (fn.match(/\{ events \}/g) || []).length === 6, "the six buyer figures share one read of the payment history");
   ok(/app\.get\("\/__operator\/heap\.json"[\s\S]{0,120}operatorAuthed\(req\)/.test(srv), "the heap read is operator-authed");
-  const idx = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const idx = indexSource();
   ok(/enumerable: false/.test(idx) && !/toolHome: new WeakMap/.test(idx), "per-tool router records are hidden properties, not WeakMap entries");
   ok(/navChainsMemo\.snapshot === snapshot && navChainsMemo\.board === navBoardKey\(board\)/.test(srv), "the chain strip is memoized on the index snapshot and the leaderboard rows");
   // The warming placeholder is a fresh empty list per read: every empty list

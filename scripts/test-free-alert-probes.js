@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { makeFreeAlertProbes, FILING_ALERT_FORMS } from "../src/free-alert-probes.js";
 import { probeCompanyFilings } from "../src/tools/filing-watch-kit.js";
 import { ALERT_KINDS } from "../src/free-alerts.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; } else { fail++; console.error("FAIL:", m); } };
@@ -59,7 +60,7 @@ ok(f.items.some((it) => it.label === "10-Q · filed 2026-09-29" && it.url === "h
 ok(FILING_ALERT_FORMS.every((x) => ALERT_KINDS.filing.cta("TST").includes(x)), "filing alert copy and the probe's forms disagree");
 
 // server.js wires the adapters, not an inline copy.
-const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const src = serverSource();
 ok(/probes:\s*makeFreeAlertProbes\(/.test(src), "server.js does not build the alert probes through makeFreeAlertProbes");
 
 // A baseline taken before the probe began reading older filing files holds a

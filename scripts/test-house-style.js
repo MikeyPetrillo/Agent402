@@ -5,6 +5,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync } from "node:fs";
 import { houseStyleText, houseStyleMarkdown, houseStyleBundle, withHouseStyle } from "../src/house-style.js";
 import { REPORT_TIERS } from "../src/report-tiers.js";
+import { serverSource } from "./lib/server-source.js";
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL: ${m}`); } };
 const EM = "—", EN = "–";
@@ -39,7 +40,7 @@ ok(r.report === "# why: answer\n\ntext - more" && r.echo.q === "why", "withHouse
   ok(houseStyleMarkdown("# A\n\n# B\n\niPad (\u22126%)").includes("(-6%)") && !houseStyleMarkdown("# A\n\n# B\n\nx").includes("# B"), "houseStyleMarkdown drops the re-title and turns a Unicode minus into a hyphen");
 }
 // The catalog wraps EVERY report tier: pinned at the source so a new tier cannot skip it.
-const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const src = serverSource();
 ok(/for \(const def of ALL_KIT\) if \(Object\.hasOwn\(REPORT_TIERS, def\.slug\)[^\n]*withHouseStyle\(def\.handler\)/.test(src), "server.js wraps every REPORT_TIERS handler with withHouseStyle");
 ok(Object.keys(REPORT_TIERS).length >= 15, `REPORT_TIERS lists the report products (${Object.keys(REPORT_TIERS).length})`);
 // A compound joined by an unspaced en dash keeps its hyphen unspaced; a

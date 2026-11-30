@@ -28,6 +28,7 @@ import { runInNewContext } from "node:vm";
 import Database from "better-sqlite3";
 import { bootServer } from "./lib/boot-server.js";
 import { buildRoutePerfFixture } from "./lib/route-perf-fixture.js";
+import { serverSource } from "./lib/server-source.js";
 
 let n = 0;
 const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
@@ -785,7 +786,7 @@ try {
     // operator's sales page awaits the sliced summary, and a cold shared
     // reading starts the sliced build instead of reading in line.
     const { readFileSync } = await import("node:fs");
-    const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+    const src = serverSource();
     const route = src.slice(src.indexOf('app.get("/__operator/sales.json"'), src.indexOf('app.get("/__operator/sales.json"') + 1400);
     ok(/await salesSummaryAsync\(\{ detailed: true \}\)/.test(route) && !/[^a-zA-Z]salesSummary\(/.test(route), "/__operator/sales.json awaits salesSummaryAsync, never the one-turn salesSummary");
     // Its weekly MPP count reads the current week alone: the weekly series

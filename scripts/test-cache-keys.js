@@ -13,6 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CACHEABLE_ROUTES, cacheKeyFor } from "../src/cache.js";
+import { serverSource } from "./lib/server-source.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 let failed = 0;
@@ -91,7 +92,7 @@ ok(keyAt("/api/weather-hourly", { lat: 1, lon: 2 }, at("2026-11-17T09:59:00Z")) 
 ok(cacheKeyFor("/api/x", { q: "a" }, [], { now: at("2026-11-17T00:00:00Z") }) === cacheKeyFor("/api/x", { q: "a" }, [], { now: at("2026-11-18T00:00:00Z") }),
   "a route without a clock slot keys on its input only");
 // The server builds both cache reads through the policy's slot.
-const serverSrc = fs.readFileSync(path.join(root, "src/server.js"), "utf8");
+const serverSrc = serverSource();
 const keyCalls = serverSrc.match(/cacheKeyFor\([^;]*\)/g) || [];
 ok(keyCalls.length >= 2 && keyCalls.every((c) => /clockSlotSeconds/.test(c)), `every server cache key passes the policy's clock slot (${keyCalls.length} calls)`);
 

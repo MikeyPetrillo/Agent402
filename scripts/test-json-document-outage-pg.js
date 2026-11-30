@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requireTestPg } from "./lib/test-pg.js";
 import { startPgRelay } from "./lib/pg-relay.js";
+import { serverSource } from "./lib/server-source.js";
 const { url } = requireTestPg({ label: "test-json-document-outage-pg" });
 const relay = await startPgRelay(url);
 const DIR = mkdtempSync(join(tmpdir(), "json-doc-outage-"));
@@ -220,7 +221,7 @@ await sdb.documents.put("loading-doc", { kept: true });
   ok((await sdb.documents.get("flush-doc")).body.v === 7 && !left.includes("document flush-doc (save pending)"), `the shutdown flush sends the waiting save (${JSON.stringify(left)})`);
   process.env.STATE_STORE_RETRY_MS = prevMs; process.env.STATE_STORE_RETRY_MAX_MS = prevMax;
   const { readFileSync } = await import("node:fs");
-  const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const srv = serverSource();
   const fq = srv.slice(srv.indexOf("function flushStateQueues"), srv.indexOf("function shutdown("));
   ok(/flushJsonDocuments\(/.test(fq), "the server's bounded shutdown flush sends the waiting document saves");
 }

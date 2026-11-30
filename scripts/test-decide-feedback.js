@@ -11,6 +11,7 @@ import { makeFeedbackHandler, makeExecuteHandler, sendObservations } from "../sr
 import { Reliability, WEIGHT } from "../services/decide/reliability.js";
 import { scoreCandidates, reliabilityScore, FEEDBACK_SWING } from "../services/decide/rank.js";
 import { DEFAULTS } from "../src/decide/config.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.log("FAIL -", m); } };
@@ -130,7 +131,7 @@ ok(ledger.db.prepare("SELECT tool_id FROM feedback WHERE decision_id='d1' AND st
 // ---- the MCP path shares the HTTP limiter (feedback moves ranking) ----
 {
   const { readFileSync } = await import("node:fs");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const mcp = readFileSync(new URL("../src/mcp-http.js", import.meta.url), "utf8");
   const wiring = server.slice(server.indexOf("decideFeedback: decideEnabled()"), server.indexOf("decideFeedback: decideEnabled()") + 400);
   ok(/decideFeedbackLimiter\.check\(ctx\.ip/.test(wiring) && /decideFeedback\(args, \{ ip \}\)/.test(mcp), "decide.feedback over MCP is checked against the same per-IP limiter as the HTTP route");
@@ -141,7 +142,7 @@ ok(ledger.db.prepare("SELECT tool_id FROM feedback WHERE decision_id='d1' AND st
   const { singleWriterTopology } = await import("../src/decide/ledger.js");
   ok(singleWriterTopology({}) && singleWriterTopology({ RATE_LIMIT_REPLICAS: "1" }) && !singleWriterTopology({ RATE_LIMIT_REPLICAS: "2" }), "decide stays off when more than one replica is configured");
   const { readFileSync } = await import("node:fs");
-  ok(/if \(!singleWriterTopology\(\)\)/.test(readFileSync(new URL("../src/server.js", import.meta.url), "utf8")), "...and the server consults it before opening the ledger");
+  ok(/if \(!singleWriterTopology\(\)\)/.test(serverSource()), "...and the server consults it before opening the ledger");
 }
 
 console.log(`\ntest-decide-feedback: ${pass} passed, ${fail} failed`);

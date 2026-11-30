@@ -16,6 +16,7 @@ import { strict as assert } from "node:assert";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { serverSource } from "./lib/server-source.js";
 
 const dir = mkdtempSync(join(tmpdir(), "a402-buyers-"));
 process.env.REVENUE_LEDGER_DB = join(dir, "ledger.db");
@@ -426,7 +427,7 @@ check("a transfer under the catalog's cheapest price is not a paying agent", () 
   setPayerDustFloorUsd(0);
 });
 check("the server derives the floor from the catalog's cheapest price, not an address list", () => {
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   assert.ok(/setPayerDustFloorUsd\(Math\.min\(\.\.\.Object\.values\(TOOL_PRICES\)/.test(src));
 });
 

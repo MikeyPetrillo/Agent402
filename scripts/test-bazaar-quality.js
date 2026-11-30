@@ -5,6 +5,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { routeQuery, bazaarItemToTool, bazaarQualityFor, bazaarQualityEntries, _setBazaarQualityForTest, _cacheForTests, indexSnapshot, foldBazaarQuality } from "../src/x402-index.js";
+import { indexSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.log("FAIL -", m); } };
@@ -48,7 +49,7 @@ ok(b && b.bazaar?.payers30d === 50 && b.bazaar?.calls30d === 3, "index snapshot 
   foldBazaarQuality(m, "https://c.example", { l30DaysTotalCalls: 5, l30DaysUniquePayers: 1 }, null);
   ok(m.get("https://c.example").curated === true, "fold: any curated resource marks the origin, and a later plain one does not clear it");
   ok(Object.keys(m.get("https://c.example")).includes("curated"), "fold: curated is an enumerable field (served on index rows)");
-  const src = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const src = indexSource();
   ok(/curated: item\.curated === true && isBazaarDiscoveryUrl\(source\.url\)/.test(src), "fold: curated is read from the Coinbase feed only, never from an open registry's own item");
 }
 {

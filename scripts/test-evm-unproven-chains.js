@@ -9,6 +9,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { serverSource } from "./lib/server-source.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "evm-unproven-chains-test-"));
 process.env.OUTBOUND_LEDGER_FILE = join(scratch, "outbound-spend.ndjson");
@@ -78,7 +79,7 @@ const verdictOn = (chain, over = {}) => dispatchEligibility({ routable: true, ne
   ok(at("arbitrum", { ...row, networks: ["eip155:42161"] })?.unprovenTier !== true, "an unlisted chain's candidate is not");
   const shared = at("celo", { ...row, binding: { byWallet: new Map(), withheld: { byWallet: new Map([[LIVE, { settled: 900, payers: 40 }]]) } } });
   ok(shared?.unprovenTier !== true, `evidence withheld at a shared wallet keeps the candidate out of the lane (${JSON.stringify(shared)})`);
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   ok(!/chain === "base" && r\.unproven/.test(src) && !/chain === "base" && verdict\.chains\.base\?\.unprovenTier/.test(src), "the resolver admits and rechecks an unproven candidate on the chain being paid, not on Base alone");
   ok(/unprovenLaneAtLivePayTo\(\{ chain,/.test(src), "the resolver rechecks through that function with the chain it is paying on");
 }

@@ -13,6 +13,7 @@
 // Offline: no network, no server.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { decodeEntities, stripTags, stripInlineTags } from "./lib/html-text.js";
+import { indexSource } from "./lib/server-source.js";
 process.env.X402_INDEX_CRAWL = "off";
 const { mkdtempSync, readFileSync, rmSync } = await import("node:fs");
 const { tmpdir } = await import("node:os");
@@ -38,7 +39,7 @@ const text = decodeEntities(stripTags(stripInlineTags(html))).replace(/\s+/g, " 
 }
 
 // ---- the page's identity strings are the crawler's ---------------------------
-const idxSrc = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+const idxSrc = indexSource();
 const mppSrc = readFileSync(new URL("../src/mpp-index.js", import.meta.url), "utf8");
 ok(CRAWLER_UA === UA.CRAWLER_UA && text.includes(UA.CRAWLER_UA), "the page quotes the crawler's User-Agent (src/user-agents.js)");
 for (const { token, ua } of UA.SELLER_FACING_USER_AGENTS) ok(text.includes(ua), `the page lists ${token}'s full User-Agent`);

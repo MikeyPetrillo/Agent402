@@ -34,6 +34,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { SUPPORTED_PROTOCOL_VERSIONS, ErrorCode } from "@modelcontextprotocol/sdk/types.js";
 import { SUPPORTED_PROTOCOL_VERSIONS as SUPPORTED_V2 } from "@modelcontextprotocol/server";
+import { serverSource } from "./lib/server-source.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, fail = 0;
@@ -86,7 +87,7 @@ ok(stdio.toolInputBoundRefusal("t", { v: series(MAX) }) === hosted.toolInputBoun
 
 // --- the bound fits the inputs and the parser in front of it -----------------
 {
-  const server = readFileSync(join(ROOT, "src/server.js"), "utf8");
+  const server = serverSource();
   // The global parser may be wrapped (unlessBodyUnread), so match either form.
   const m = server.match(/app\.use\((?:unlessBodyUnread\()?express\.json\(\{ limit: "(\d+)kb" \}\)\)?\);/);
   ok(m, "the global JSON body parser is found in server.js");

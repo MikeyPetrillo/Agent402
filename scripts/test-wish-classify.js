@@ -9,6 +9,7 @@
 //
 //   node scripts/test-wish-classify.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { serverSource } from "./lib/server-source.js";
 let pass = 0;
 // Hermetic: a developer shell's OpenRouter key would turn on the Decision-1
 // fallback (src/decision-one.js); scripts/test-decision-one.js covers it.
@@ -139,7 +140,7 @@ for (const [label, opts] of [["a refused key (401)", { status: 401 }], ["a 500",
 // simplification is to "just run it" on every board load.
 {
   const { readFileSync } = await import("node:fs");
-  const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const srv = serverSource();
   const seg = srv.slice(srv.indexOf("const wishIntentLimiter"), srv.indexOf('app.get("/__operator/wishes.json"') + 600);
   ok(seg.length > 200, "control: the wiring was located in server.js");
 

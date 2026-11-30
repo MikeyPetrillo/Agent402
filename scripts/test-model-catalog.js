@@ -3,6 +3,7 @@
 // carry BEFORE any payment gate (src/model-catalog.js; server.js mounts the
 // check ahead of the gates), and fails open with no fresh list.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { serverSource } from "./lib/server-source.js";
 // Its quotes and caps read the private upstream-cost table: without it they
 // fall to the floor and the checks fail for that reason, so a missing table is
 // named (a failure under CI, a skip locally) instead.
@@ -241,7 +242,7 @@ process.env.MODEL_CATALOG_URL = "http://127.0.0.1:9/api/v1/models";
   // log a coverage refusal through logToolError with the sampler's answer, the
   // console line obeys it, and the "[paid-timing]" line follows the same answer.
   {
-    const server = (await import("node:fs")).readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+    const server = serverSource();
     const fnBody = (name) => { const i = server.indexOf(`\nfunction ${name}(`); return i < 0 ? "" : server.slice(i, server.indexOf("\n}\n", i)); };
     const note = fnBody("noteCoverRefusalLog");
     ok(/print = coverRefusalLogSampler\.allow\(paidCallPayer\(req\) \|\| "", err\?\.coverRefusal\) === true;/.test(note) && /markCoverRefusalLine\(req, print\)/.test(note) && /return print;/.test(note), "noteCoverRefusalLog asks the per-wallet sampler, marks the timing line with its answer and returns it");

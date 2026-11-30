@@ -50,6 +50,7 @@ import { join } from "node:path";
 import { createServer } from "node:http";
 import { generateKeyPairSync } from "node:crypto";
 import { bootServer } from "./lib/boot-server.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, failed = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
@@ -156,7 +157,7 @@ const SPEND_EVM = [...OUR_EVM_WALLETS].find((w) => w.startsWith("0x7706"));
     ok(kept4.every((k) => k === true), `control: any other 429, and a 5xx whatever the request carried, are kept (${kept4.join(",")})`);
     // The server hands the class the admission's error carried to the alarm.
     const { readFileSync } = await import("node:fs");
-    const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+    const server = serverSource();
     ok(/noteVerifiedPaidOutcome\(\{ payer, slug, status, error, attribution, kind: sqlBusy \? SQL_BUSY_KIND : null, coverRefusal: Object\.hasOwn\(req, "__a402CoverRefusal"\) \? req\.__a402CoverRefusal : null, refusal, at \}\)/.test(server)
       && /req\.__a402CoverRefusal = typeof err\?\.coverRefusal === "string" \? err\.coverRefusal : "";/.test(server), "server.js keeps the refusal's class on the request and passes it to the alarm");
   }
@@ -186,7 +187,7 @@ const SPEND_EVM = [...OUR_EVM_WALLETS].find((w) => w.startsWith("0x7706"));
     const budget = faucetGate("0x" + "cd".repeat(20), t0 + 50);
     ok(budget.ok === false && budget.callerLimit !== true, "the service-wide faucet budget is not a caller limit (it stays a failure)");
     const { readFileSync } = await import("node:fs");
-    const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+    const server = serverSource();
     ok(/refusal = answer\?\.has\?\.\(\) \? refusalClassOf\(answer\.body\(\)\) : null/.test(server) && /coverRefusal: [^\n]*, refusal, at \}\)/.test(server), "server.js reads the answer's refusal class and hands it to the alarm");
   }
   // Env: threshold, window, hold.

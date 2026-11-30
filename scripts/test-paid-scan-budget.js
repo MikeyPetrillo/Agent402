@@ -17,6 +17,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { robotsTxt } from "../src/seo.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -35,7 +36,7 @@ ok(/Disallow: \/api\/market\//.test(robots), "the panel endpoint is disallowed t
 ok(/User-agent: Googlebot\nAllow: \//.test(robots),
   "the market pages themselves remain crawlable - only the paid variant is blocked");
 
-const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const src = serverSource();
 
 // 2. The paid path must be budgeted, and the check must come BEFORE the spend.
 ok(/const SQL_SCAN_DAILY_BUDGET/.test(src), "a daily ceiling on paid scans exists");

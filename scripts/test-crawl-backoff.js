@@ -19,6 +19,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { manifestProbeDue, probeDue, noteProbeOutcome, crawlBackoffState, __noteCrawlOutcomeForTest as note } from "../src/x402-index.js";
+import { indexSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -88,7 +89,7 @@ ok(paths.length === 1 && paths[0].path === "/agents.json",
 
 // The structural guard. Gating four paths by hand is how the first three got
 // missed; this fails if a future per-origin probe is added without the gate.
-const src = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+const src = indexSource();
 // probePath's own fetch is the gated one; everything else must go through it.
 const helperStart = src.indexOf("async function probePath(originUrl, path");
 const helperEnd = src.indexOf("\n}", helperStart);

@@ -17,6 +17,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { CHAIN_VERB_ROUTES, CHAIN_OWN_ROUTES, VERBS_NOT_FOLDED, chainVerbOf, chainRouteFor, chainNamespaceMap, chainNamespaceMiddleware, chainVerbAliasesByRoute } from "../src/chain-namespace.js";
+import { serverSource } from "./lib/server-source.js";
 
 const TARGET = process.env.TARGET_URL || "http://localhost:3000";
 let pass = 0, fail = 0;
@@ -76,7 +77,7 @@ ok(chainRouteFor("not-a-verb") === null, "an unknown verb resolves to nothing an
 // all key on req.path, so a rewrite mounted after them would be priced as one
 // route and served as another.
 {
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const mount = src.indexOf("app.use(chainNamespaceMiddleware)");
   ok(mount > 0, "the middleware is mounted");
   const gate = src.indexOf("app.use(x402mw");

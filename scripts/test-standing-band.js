@@ -13,6 +13,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { strict as assert } from "node:assert";
 import { standingBand, standingCountsExcludingHost } from "../src/standing.js";
 import { pageText } from "./lib/html-text.js";
+import { serverSource } from "./lib/server-source.js";
 
 let n = 0;
 const ok = (c, m) => { assert.ok(c, m); n++; };
@@ -74,7 +75,7 @@ ok(standingBand({ sellers: 50 }) !== "", "at the floor it speaks");
     const src = readFileSync(new URL(file, import.meta.url), "utf8");
     ok(/standingBand\(/.test(src), `${label} renders the band`);
   }
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/function standingFigures\(\)/.test(server), "one derivation feeds all three");
   ok(/standingCountsExcludingHost\(getIndexSnapshot\(\)\)/.test(server), "...read from the index, host left out, not typed into the copy");
   ok(!/standing: \{ sellers: idx\.sellers/.test(server), "/revenue's band goes through the same derivation");

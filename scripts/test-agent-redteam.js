@@ -32,6 +32,7 @@ import { createRequire, syncBuiltinESMExports } from "node:module";
 import { isIP } from "node:net";
 import { bootServer } from "./lib/boot-server.js";
 import { stubGuardResolver } from "./lib/guard-resolver-stub.js";
+import { serverSource } from "./lib/server-source.js";
 
 const t0 = Date.now();
 const CORPUS = JSON.parse(readFileSync(new URL("./redteam-corpus.json", import.meta.url), "utf8"));
@@ -341,7 +342,7 @@ section("2. route-execute seller judge and the listing screen");
   {
     const re = await import("../src/tools/route-execute.js");
     ok(typeof re.routeJudgeListing === "function", "route-execute exports the /api/route judge reader (routeJudgeListing)");
-    const serverSrc = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+    const serverSrc = serverSource();
     const judgedBody = serverSrc.slice(serverSrc.indexOf("async function computeRouteJudged"), serverSrc.indexOf("const routeCachePath = \"/api/route\""));
     ok(/orderByJudgment\(String\(q\), shortlist, routeJudgeListing,/.test(judgedBody), "computeRouteJudged hands the judge routeJudgeListing, not text of its own");
     if (typeof re.routeJudgeListing === "function") {

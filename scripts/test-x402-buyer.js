@@ -6,6 +6,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { serverSource } from "./lib/server-source.js";
 // Two cases below settle against a stub seller, and a settled payment writes a
 // per-payment ledger line. Point it at a scratch directory before the buyer
 // module (and the ledger it imports) is loaded, so a test run never writes to
@@ -528,7 +529,7 @@ ok(t3 && /no \w+\/exact\/USDC accept/i.test(t3.message), "F2: non-mainnet-USDC a
 // of the second pin lives in test-route-execute.js).
 {
   const { readFileSync } = await import("node:fs");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const fn = server.slice(server.indexOf("async function resolveExternalSeller("), server.indexOf("async function diagnoseExternalSeller("));
   ok(/evidenceWallets = gate\.evidenceWallets;/.test(fn) && fn.indexOf("evidenceWallets = gate.evidenceWallets;") > fn.indexOf("const gate = baseLiveGate({"),
     "A7: resolveExternalSeller's Base branch sets evidenceWallets from the passed binding gate (the wallets whose own evidence clears)");
@@ -793,7 +794,7 @@ ok(t3 && /no \w+\/exact\/USDC accept/i.test(t3.message), "F2: non-mainnet-USDC a
     ok(BU.unprovenSellerKeys({ payTo: SPLIT, origin: "https://t1.example" }).length === 2, "shared payTo: a predicate that throws keeps both keys (the stricter reading)");
     BU.configureUnprovenSharedPayTos(null);
     ok(BU.unprovenSellerKeys({ payTo: SPLIT, origin: "https://t1.example" }).length === 2, "shared payTo: cleared, the payTo is a key again");
-    const srv = await import("node:fs").then((fs) => fs.readFileSync(new URL("../src/server.js", import.meta.url), "utf8"));
+    const srv = await import("node:fs").then((fs) => serverSource());
     ok(/configureUnprovenSharedPayTos\(\(w\) => sharedPayToStore\(\)\.has\(w\)\)/.test(srv), "shared payTo: the server hands in its shared-payTo store (pin)");
   }
 

@@ -14,6 +14,7 @@ import {
   advertisedMicroUsd,
   priceMatches,
 } from "../src/leaderboard.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (cond, msg) => { if (cond) { pass++; console.log(`ok - ${msg}`); } else { fail++; console.error(`FAIL - ${msg}`); } };
@@ -408,7 +409,7 @@ eq(original.map((r) => r.name), snap, "rankBy does not mutate input array");
   ok(/const crawled = await opts\.crawledWallets\(chain\);\s+const crawledPrices = typeof opts\.crawledPrices === "function" \? await opts\.crawledPrices\(chain\) : null;\s+const \{ merged, added \} = mergeCrawledWallets\(sellers, crawled, chain, crawledPrices\)/.test(lb), "runLeaderboard folds the crawled wallets, and their listed prices, into the scan list");
   ok(lb.indexOf("await opts.crawledWallets(chain)") > lb.indexOf("await extractWalletsFromBazaarAsync({ items }") && lb.includes("await extractWalletsFromBazaarAsync({ items }"), "and does it after the Bazaar extraction, so Bazaar names win");
   ok(!/from "\.\/x402-index\.js"/.test(lb), "the leaderboard still imports nothing from the index");
-  const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const srv = serverSource();
   ok(/startLeaderboardRefresh\(\{[\s\S]{0,300}crawledWallets:/.test(srv), "the server supplies crawledWallets at boot");
   ok(/crawledWallets: \(chain\) => allPayToOriginsAsync\(/.test(srv), "from allPayToOrigins (its sliced form), the same source the Solana board uses");
   ok(/crawledPrices: \(chain\) => allPayToPricesAsync\(/.test(srv), "and the listed prices from allPayToPrices (its sliced form)");

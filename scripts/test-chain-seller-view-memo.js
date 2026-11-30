@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { bootServer } from "./lib/boot-server.js";
+import { serverSource } from "./lib/server-source.js";
 
 // The heap readings need gc(); re-run under --expose-gc when it is absent.
 if (typeof globalThis.gc !== "function") {
@@ -199,7 +200,7 @@ async function main() {
     // admission is read (part A), and the admission the route passes reads
     // the build gauge, which only a build enters. A local build finishes
     // too fast to hold two at once, so the wiring is pinned from source.
-    const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+    const src = serverSource();
     const loop = src.slice(src.indexOf("for (const chainKey of Object.keys(SNAPSHOT_RAIL_LABEL))"), src.indexOf("app.get(\"/api/market/:chain/panel\""));
     const memoCall = loop.slice(loop.indexOf("chainSellerViewMemo.get("));
     ok(/admit: \(\) => chainSellerViewsInFlight\.live\(\) < CHAIN_SELLER_VIEW_MAX_INFLIGHT/.test(memoCall), "admission to a build reads the build cap");

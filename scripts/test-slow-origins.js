@@ -5,6 +5,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { isHost } from "./lib/url-host.js";
+import { indexSource } from "./lib/server-source.js";
 process.env.CRAWL_SLOW_ORIGINS = "https://slow-seller.test/";
 const { originsDueThisCycle } = await import("../src/x402-index.js");
 const { isSlowOrigin, SLOW_ORIGINS, SLOW_ORIGIN_EVERY_CYCLES } = await import("../src/crawl-cadence.js");
@@ -65,7 +66,7 @@ ok(normalDue === cycle, `ordinary origin due every cycle, got ${normalDue} of ${
 
 // The probe guard lives in probePaywall (not exported). Assert the guard is present
 // on the line that filters the probed routes, so a removal fails here.
-const src = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+const src = indexSource();
 ok(/isSlowOrigin\(t\.seller\) && String\(t\.method \|\| "GET"\)\.toUpperCase\(\) !== "GET"/.test(src),
   "probePaywall skips non-GET probes for slow origins");
 

@@ -3,6 +3,7 @@
 // shape as mppIndexSnapshot() returns.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { mppMarketPage } from "../src/mpp-market-page.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (cond, msg) => { if (cond) { pass++; console.log(`ok - ${msg}`); } else { fail++; console.error(`FAIL - ${msg}`); } };
@@ -103,7 +104,7 @@ ok(!xssHtml.includes('href="javascript:'), "a non-http(s) seller-supplied URL ne
   ok(tf.external30d.settlements === 3 && tf.external30d.buyers === 2 && tf.externalAllTime.settlements === 4 && tf.externalAllTime.buyers === 2, "Tempo host figures: 30d and all-time counts, payers counted once, a null payer never a buyer");
   const tempoRow = mppMarketPage("https://agent402.tools", { verifiedSellers: 1, discoveredTotal: 1, sellers: [] }, lb, { host: tf });
   ok(/outside buyers<\/span><span[^>]*>on Tempo \(MPP\)/.test(tempoRow), "MPP board: host row names the Tempo (MPP) scope");
-  const srv = (await import("node:fs")).readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const srv = serverSource();
   ok(/mppMarketPage\(BASE_URL, mppIndexSnapshot\(\), mppLeaderboardSnapshot\(\), \{ host: mppHostFigures\(\) \}\)/.test(srv) && /hostFiguresFromPayments\(externalTempoPayments\(\)/.test(srv), "/mpp-marketplace feeds the host row from external Tempo payments, not the all-rails total");
 }
 console.log(`\n${pass} passed, ${fail} failed`);

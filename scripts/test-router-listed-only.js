@@ -24,6 +24,7 @@
 //   node scripts/test-router-listed-only.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { createHash } from "node:crypto";
+import { serverSource } from "./lib/server-source.js";
 const h = (s) => createHash("sha256").update(s).digest("hex").slice(0, 20);
 const EXCLUDED_DOMAIN = "seller-excluded.example";
 process.env.ROUTER_EXCLUDED_SELLER_HASHES = ` ${h(EXCLUDED_DOMAIN)} ,not-a-digest`;
@@ -121,7 +122,7 @@ const PASSING = { routable: true, networks: ["eip155:8453", "solana:5eykt4UsFv8P
 
 // The resolver drops such a candidate on every chain branch, before judging or probing any.
 {
-  const serverSrc = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const serverSrc = serverSource();
   const fn = serverSrc.slice(serverSrc.indexOf("async function resolveExternalSeller("), serverSrc.indexOf("const { probePublicUrl } = await import(\"./tools/fetch-guard.js\");"));
   const at = fn.indexOf("if (sellerListedOnly(r.url) || sellerListedOnly(r.seller)) {");
   ok(at > fn.indexOf('} else if (chain === "algorand") {') && at > fn.indexOf('} else if (chain === "solana") {') && at < fn.indexOf("await judgeSellerOrder(") && fn.indexOf("await judgeSellerOrder(") > 0, "the resolver filters every chain's listed-only candidates before judging");

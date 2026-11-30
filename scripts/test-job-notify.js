@@ -24,6 +24,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import express from "express";
 import { stubGuardResolver } from "./lib/guard-resolver-stub.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.error("FAIL -", m); } };
@@ -540,7 +541,7 @@ function recorder(status = 200) {
   // The stop route on the real server: GET shows a confirm button, its POST records, the one-click POST
   // answers JSON, a bad token is a 400.
   {
-    const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+    const src = serverSource();
     const getRoute = src.slice(src.indexOf("app.get(JOB_NOTIFY_STOP_PATH,"), src.indexOf("app.post(JOB_NOTIFY_STOP_PATH,"));
     ok(getRoute.length > 0 && !/\.stop\(/.test(getRoute) && /linkOk\(/.test(getRoute) && /app\.post\(JOB_NOTIFY_STOP_PATH,[\s\S]{0,800}jobNotifyStops\(\)\.stop\(/.test(src), "server.js records a stop only on POST (the confirm button and the one-click form); GET checks the link and writes nothing");
   }

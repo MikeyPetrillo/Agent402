@@ -11,6 +11,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import express from "express";
+import { serverSource } from "./lib/server-source.js";
 
 const dir = mkdtempSync(join(tmpdir(), "attest-"));
 process.env.SALES_LEDGER_DB = join(dir, "sales.db");
@@ -44,7 +45,7 @@ eq(ATTEST_SCHEMA.split(",").length, 7, "seven fields");
   const bytes = Buffer.from(await (await fetch(`http://127.0.0.1:${srv.address().port}/j`)).arrayBuffer());
   srv.close();
   eq(createHash("sha256").update(bytes).digest("hex"), responseDigest(body), "sha256(JSON.stringify(result)) equals sha256 of the bytes res.json sent");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(!/app\.set\(\s*["']json (replacer|spaces|escape)["']/.test(server), "server.js sets no json replacer/spaces/escape (the digest assumes Express defaults)");
   // `body` is the object actually sent: the handler's result, plus
   // `ignoredParams` when the request carried shape fields the tool did not apply.
@@ -144,7 +145,7 @@ ok(spent > 0 && spent <= 0.0021, `base wallet booked the estimate (${spent})`);
   ok(req.__externalSpend && typeof req.__externalSpend === "object" && guard.globalExposureUsd() > 0, `the spend handle rides on the request (exposure ${guard.globalExposureUsd()})`);
   guard.resolveSpend(req.__externalSpend, true);
   ok(guard.globalExposureUsd() === 0, "...and resolving it on a settled answer clears the exposure");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/if \(req\.__externalSpend\) \{[\s\S]{0,400}resolveExternalSpend\(handle, res\.statusCode === 200\)/.test(server), "server.js resolves req.__externalSpend on the finish hook by the final status");
 }
 
@@ -188,7 +189,7 @@ ok(spent > 0 && spent <= 0.0021, `base wallet booked the estimate (${spent})`);
   eq(calls.attest, before, "no attestation was signed for the wallet-scoped sale");
   const payments = readFileSync(new URL("../src/payments.js", import.meta.url), "utf8");
   ok(/isIdentityBoundRoute = \(def\) =>[\s\S]*def\?\.slug === "attest"/.test(payments), "attest is identity-bound in payments.js (EVM exact only, so a non-EVM buyer is never charged then refused)");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(server.includes("setIdentityBoundSlugs(new Set(Object.values(CATALOG).filter((d) => d.identityBound)"), "server hands the kit the catalog's own identity-bound slugs");
 }
 

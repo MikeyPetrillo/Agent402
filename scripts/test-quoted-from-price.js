@@ -22,6 +22,7 @@ import { bootServer } from "./lib/boot-server.js";
 import { DEPTHS, priceForDepth } from "../src/decide/config.js";
 import { fromPriceLabel, fromUsdOf } from "../src/quoted-from.js";
 import { exemptKind } from "./lib/keepalive-plan.js";
+import { serverSource } from "./lib/server-source.js";
 
 let B = "";
 const TREASURY = "0x000000000000000000000000000000000000dEaD";
@@ -168,7 +169,7 @@ try {
   // read the list price would serve the same numbers. The source is pinned
   // too: the tier rows take the floor from the one helper the helper checks
   // above cover (a floor under the list price is the from price).
-  const serverSrc = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const serverSrc = serverSource();
   const tiersSrc = serverSrc.slice(serverSrc.indexOf("tiers: Object.entries(CATALOG)"), serverSrc.indexOf('.filter((t) => t.path.startsWith("/v1/"))'));
   ok(tiersSrc.length > 0 && /typeof def\.quote === "function" \? \{ quoted: true, fromUsd: fromUsdOf\(def\) \}/.test(tiersSrc), "the gateway tier rows take fromUsd from fromUsdOf(def), the range's floor, never the list price");
 } catch (e) {

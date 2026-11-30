@@ -31,6 +31,7 @@ import { rawGet } from "./lib/raw-get.js";
 import { whenTempoLedgerPayerKnown } from "../src/tempo-push-debts.js";
 import { paymentRequiredBodyMiddleware, PAYMENT_REQUIRED_OFFER_KEYS } from "../src/payment-required-body.js";
 import { isDeepStrictEqual } from "node:util";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { console.error("FAIL:", m); process.exit(1); } };
@@ -1227,7 +1228,7 @@ relayStub.close();
 // gate PROVED (tempoLedgerPayer), never the client-written source hint, and
 // books an unclaimed push transfer as owed.
 {
-  const srv = (await import("node:fs")).readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const srv = serverSource();
   const hintReads = srv.split("\n").filter((l) => /req\.mppTempoPayer/.test(l) && !/^\s*\/\//.test(l));
   ok(hintReads.length === 0, `server.js never reads the Tempo source hint as a payer (${hintReads.join(" | ")})`);
   ok((srv.match(/tempoLedgerPayer\(req\)/g) || []).length >= 3, "server.js books Tempo sales, hang-up debts and charged-failure debts under tempoLedgerPayer(req)");

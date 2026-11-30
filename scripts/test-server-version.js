@@ -15,6 +15,7 @@ import { pathToFileURL } from "node:url";
 import { SERVER_VERSION, serverVersionFrom } from "../src/server-version.js";
 import { openapiSpec } from "../src/pages.js";
 import { buildOurAgentCard } from "../src/tools/a2a-card.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -30,7 +31,7 @@ ok(serverVersionFrom(pathToFileURL(join(dir, "bad.json"))) === "0.0.0" && server
 const spec = openapiSpec("https://agent402.tools", {});
 ok(spec?.info?.version === pkg, `the OpenAPI document's info.version is ${pkg} (read ${spec?.info?.version})`);
 
-const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const server = serverSource();
 const cardCall = /buildOurAgentCard\(\{([\s\S]*?)\}\)/.exec(server);
 ok(cardCall && /version: SERVER_VERSION/.test(cardCall[1]), "server.js gives the agent card SERVER_VERSION");
 ok(cardCall && !/version: "\d/.test(cardCall[1]), "server.js gives the agent card no literal version");

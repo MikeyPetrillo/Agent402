@@ -21,6 +21,7 @@ import { bootServer } from "./lib/boot-server.js";
 import http from "node:http";
 import { readFileSync } from "node:fs";
 import { expandedDeployWorkflow } from "./lib/ci-workflow.js";
+import { serverSource } from "./lib/server-source.js";
 
 let BASE = "";
 let pass = 0, fail = 0;
@@ -80,7 +81,7 @@ ok(elapsed < 15_000, `exit took ${elapsed}ms - must be seconds, not a window`);
 if (code === "timeout") srv.kill("SIGKILL");
 
 // --- 4. the numbers and the shape ---------------------------------------------
-const srvSrc = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const srvSrc = serverSource();
 const wf = expandedDeployWorkflow();
 const num = (m) => (m ? Number(String(m[1]).replace(/_/g, "")) : NaN);
 const drain = num(srvSrc.match(/const DRAIN_DEADLINE_MS = ([0-9_]+)/));

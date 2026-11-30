@@ -5,6 +5,7 @@
 // paid /ref call recording its receipt's split) is in scripts/test-referral-gate.js.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
+import { serverSource } from "./lib/server-source.js";
 
 const { createReferralLegs, legsRow, totalsByRecipient, LEGS_COLLECTION } = await import("../src/referral-legs.js");
 let pass = 0, fail = 0;
@@ -47,7 +48,7 @@ ok(totalsByRecipient(rows, 2025)[0].units === "999", "another year counts only i
   ok(legs.view().store === "memory" && (await legs.totals(2026)).byRecipient[0].units === "10", "without a database the rows are kept in this process");
 }
 { // Wiring: the server hands the gate the recorder and lists it on the operator view.
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   ok(/recordSplitLegs: \(row\) => REFERRAL_LEGS\?\.record\(row\)/.test(src) && /splitLegs: REFERRAL_LEGS \? REFERRAL_LEGS\.view\(\) : null/.test(src) && /app\.get\("\/__operator\/referral-legs\.json", async \(req, res\) => \{\s*if \(!operatorAuthed\(req\)\) return operatorNotFound\(req, res\);/.test(src), "server.js records each proven split and serves it on operator routes only");
 }
 

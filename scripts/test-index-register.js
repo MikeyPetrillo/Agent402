@@ -4,6 +4,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { validateOriginInput, registerOrigin, isSelfSeller, _selfCheckHostMemoForTest, __testResetSubmitted, __testSetSubmittedCap, __resetForcedCrawlForTest } from "../src/x402-index.js";
+import { indexSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (cond, msg) => { if (cond) { pass++; console.log(`ok - ${msg}`); } else { fail++; console.error(`FAIL - ${msg}`); } };
@@ -87,7 +88,7 @@ ok(isSelfSeller("https://agent402.tools:8443") === false && isSelfSeller("not a 
   memo.clear();
 }
 {
-  const src = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const src = indexSource();
   ok(!/=== "https:\/\/agent402\.tools"/.test(src) && !/o === selfBase/.test(src), "no exact-string self compare is left in the index");
   for (const fn of ["function validateOriginInput(", "function directoryListsEntry(", "function* routableRemoteEntries("]) {
     const at = src.indexOf(fn);

@@ -15,6 +15,7 @@ import {
   reconcileRecords, statusWordFor, createMppReconciler, fetchTransfersFromFeed, fetchTransfersFromRpc,
   CATEGORIES, MISMATCH_CATEGORIES, INFO_CATEGORIES, dayStartMs, EXPLAIN_NOTE_MAX,
 } from "../src/mpp-reconcile.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -407,7 +408,7 @@ delete process.env.MPP_RECONCILE;
 
 // --- source pins: the debts the reconciler counts must actually be recorded --
 {
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const branch = src.slice(src.indexOf("} else if ((req.tempoSettled || req.stripeSettled) && res.statusCode >= 400"));
   ok(branch.length > 0 && /recordRefundOwed\(\{[\s\S]{0,600}wire: req\.tempoSettled \? "mpp-tempo" : "mpp-stripe"/.test(branch.slice(0, 3000)),
     "server.js records a refund debt (wire mpp-tempo / mpp-stripe) when a Tempo/Stripe settle is followed by a >= 400");

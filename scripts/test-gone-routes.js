@@ -20,6 +20,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/guard-dns-offline.js"; // the guard's name lookups answer here, not from the machine's resolver (see the file)
 import assert from "node:assert/strict";
+import { indexSource } from "./lib/server-source.js";
 process.env.X402_INDEX_CRAWL = "off";
 const {
   enrichLiveQuotes, dropGoneRoutes, isRouteGone, markRouteGone, _resetGoneRoutes, GONE_ROUTE_TTL_MS,
@@ -159,7 +160,7 @@ try {
   ok(dropGoneRoutes(back, ORIGIN) === 1 && back.length === 0, "a fresh mark does");
   // The re-registration path clears the origin's marks before it re-reads.
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const src = indexSource();
   const reg = src.indexOf("clearGoneMarks(origin);");
   ok(reg > 0 && reg < src.indexOf("if (forcedCrawlDue(origin))", reg) && src.indexOf("if (forcedCrawlDue(origin))", reg) - reg < 400, "re-registration calls clearGoneMarks before its forced crawl");
 } finally {

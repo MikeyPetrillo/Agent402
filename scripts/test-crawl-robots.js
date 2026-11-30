@@ -14,6 +14,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { robotsForbids, __resetRobotsCacheForTest } from "../src/x402-index.js";
 import { parseRobots, robotsAllows } from "../src/tools/kit.js";
+import { indexSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
@@ -98,7 +99,7 @@ const fetcher = (body) => async () => { hits++; if (body instanceof Error) throw
 // used only because the stronger one is unavailable.
 {
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const src = indexSource();
   const start = src.indexOf("async function probePath(originUrl, path");
   const helper = src.slice(start, src.indexOf("\n}", start));
   ok(/await robotsForbids\(originUrl, path, \{ manifestPublished \}\)/.test(helper),
@@ -153,7 +154,7 @@ const fetcher = (body) => async () => { hits++; if (body instanceof Error) throw
     "same when the rule names us case-insensitively and targets exactly that path");
   // The CALLER: the well-known branch is the only one that may pass the flag.
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const src = indexSource();
   const calls = [...src.matchAll(/fetchOpenapi\((\{[^)]*\})?\)/g)].map((m) => m[1] || "");
   // Three sites: the manifest branch, the unchanged-documents read (reached
   // only when the manifest matches the derived one, so a manifest was read),

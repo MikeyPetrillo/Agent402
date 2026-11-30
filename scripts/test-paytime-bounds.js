@@ -40,6 +40,7 @@ import { registerInflightCoverSettleHook, registerFacilitatorFailureHooks } from
 import { x402ResourceServer } from "@x402/core/server";
 import { buildRouteExecuteTool, SVM_BUDGET_MS_DEFAULT } from "../src/tools/route-execute.js";
 import { bootServer } from "./lib/boot-server.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, proc = null, facilitator = null, orStub = null;
 const serverLog = [];
@@ -600,7 +601,7 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
 
 // 1e. Source pins for the seams the booted part exercises end to end.
 {
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const breaker = readFileSync(new URL("../src/gateway-settle-breaker.js", import.meta.url), "utf8");
   const from = server.indexOf("if (await compositeGuardBlocked(guardKey))");
   const listener = server.slice(from, server.indexOf("let cacheKey = null;", from));

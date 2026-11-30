@@ -46,6 +46,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { bound, gapMeter, timeOurs, OURS_READING } from "./lib/ours-clock.js";
+import { indexSource, serverSource } from "./lib/server-source.js";
 
 Object.assign(process.env, ownStoreEnv("crawl-parse-off-loop"));
 process.env.X402_INDEX_CRAWL = "off";
@@ -404,7 +405,7 @@ const child = (script) => within(new Promise((resolve) => {
   const got = r.code === 0 ? childJson(r.out) : null;
   ok(r.code === 0 && r.closedAt - got.exitAt <= LATE.ms, `a process with a 64 MB list handed to the parse exits ${r.code === 0 ? r.closedAt - got.exitAt : "?"} ms after process.exit (exit ${r.code}${r.signal ? ` ${r.signal}` : ""}; ${LATE.note})`);
   ok(got.offLoopAfterStop === false && got.running === false, "after stopCrawlParse the parser is gone and every later parse stays in place");
-  const server = await (await import("node:fs/promises")).readFile(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const drain = server.slice(server.indexOf("function shutdown(signal"));
   ok(/try \{ stopCrawlParse\(\); \}/.test(drain.slice(0, drain.indexOf("httpServer.close("))), "the server's drain ends the parser before it closes the listener");
 }
@@ -465,7 +466,7 @@ for (const nested of [
 __setCrawlParseForTest(null);
 
 // The parse the existing lane pin reads is still a named span in its lane turn.
-const src = await (await import("node:fs/promises")).readFile(new URL("../src/x402-index.js", import.meta.url), "utf8");
+const src = indexSource();
 ok(/span: \(fn\) => laneSpan\("crawl-parse", fn\)/.test(src) && /turn: crawlLaneTurn/.test(src), "each piece is rebuilt in a crawl-lane turn, as the named span crawl-parse");
 
 idx.stopCrawler?.();

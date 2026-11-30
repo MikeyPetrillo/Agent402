@@ -14,6 +14,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { bootServer } from "./lib/boot-server.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -378,7 +379,7 @@ const base = (amount) => ({ scheme: "exact", network: "eip155:8453", asset: "0x8
   ok(/if \(isBillingRefusalReceipt\(\{ success: false, errorReason: ctx\?\.error\?\.errorReason, errorMessage: failure \}\)\) \{[\s\S]{0,1100}noteAvmSettleRefusal\(\{[^}]*errorReason: ctx\?\.error\?\.errorReason/.test(pay), "the settle-failure hook flips the pause on the refusal itself, gated by the receipt rule and handing the gate the facilitator's own errorReason");
   const brk = readFileSync(new URL("../src/gateway-settle-breaker.js", import.meta.url), "utf8");
   ok(/isWithdrawnSubcentRefusal\(receipt, \{ req \}\)/.test(brk), "the settle breaker hands the gate the request, so it checks the requirement that call paid against");
-  const callSites = (readFileSync(new URL("../src/server.js", import.meta.url), "utf8").match(/startAvmSponsorshipRefresher\(/g) || []).length;
+  const callSites = (serverSource().match(/startAvmSponsorshipRefresher\(/g) || []).length;
   ok(callSites === 0 && (pay.match(/startAvmSponsorshipRefresher\(/g) || []).length === 1, "the status read starts once, at boot, never from a request path");
 }
 

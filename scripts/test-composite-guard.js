@@ -1,6 +1,7 @@
 // Unit test for the composite-spend guard (research/dossier upstream-drain
 // protection). Offline, fast, in CI.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { serverSource } from "./lib/server-source.js";
 process.env.COMPOSITE_GUARD_MAX_FAILS = "3";
 process.env.COMPOSITE_GUARD_WINDOW_MS = "60000";
 process.env.COMPOSITE_GUARD_BLOCK_MS = "600";
@@ -126,7 +127,7 @@ ok(fast.some((a) => a.network.startsWith("solana:")) && fast.some((a) => a.netwo
   ok(!isBillingRefusalReceipt({ success: false, errorReason: "transaction_failed", errorMessage: "rpc quota exceeded" }), "a payment verdict (transaction_failed) is never relabelled by words in its message");
   ok(!isBillingRefusalReceipt({ success: true, errorReason: "free_tier_exhausted" }) && !isBillingRefusalReceipt(null), "a settled or absent receipt is never one");
   const { readFileSync } = await import("node:fs");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const from = server.indexOf("if (await compositeGuardBlocked(guardKey))");
   const listener = server.slice(from, server.indexOf("let cacheKey = null;", from));
   ok(/else if \(st === 402 \|\| st >= 500\) recordCompositeSpendFailure\(guardKey, \{ global: !ownGlobalBound \}\);/.test(listener), "the composite finish listener counts every 402 and 5xx, billing refusals included");

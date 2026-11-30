@@ -20,6 +20,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { serverSource } from "./lib/server-source.js";
 
 const dir = mkdtempSync(join(tmpdir(), "router-sanctions-"));
 process.env.SANCTIONS_PAYOUT_FILE = join(dir, "payout.json");
@@ -35,7 +36,7 @@ const eq = (a, b, m) => { assert.deepEqual(a, b, m); n++; };
 const buyerSrc = readFileSync(new URL("../src/x402-buyer.js", import.meta.url), "utf8");
 const tempoSrc = readFileSync(new URL("../src/tempo-buyer.js", import.meta.url), "utf8");
 const routeSrc = readFileSync(new URL("../src/tools/route-execute.js", import.meta.url), "utf8");
-const serverSrc = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const serverSrc = serverSource();
 const kitSrc = readFileSync(new URL("../src/tools/sanctions-kit.js", import.meta.url), "utf8");
 
 // --- placement: what we verify must be what we sign -------------------------

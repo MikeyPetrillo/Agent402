@@ -8,7 +8,8 @@
 // the first live Tempo SOR buy did, 2026-08-27).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
-const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+import { serverSource } from "./lib/server-source.js";
+const src = serverSource();
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 const start = src.indexOf("async function resolveExternalSeller(");

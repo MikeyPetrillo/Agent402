@@ -11,6 +11,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { requestContractOf, packRequestContract, unpackRequestContract, safeName, requestContractFromInputSchema, requestContractStrength } from "../src/request-contract.js";
 import { responseContractOf, UNSUPPORTED } from "../src/response-contract.js";
+import { indexSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
@@ -167,7 +168,7 @@ for (const kw of ["$ref", "allOf", "oneOf", "not"]) {
 // crawler on import.
 {
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const src = indexSource();
   const between = (from, to) => src.slice(src.indexOf(from), src.indexOf(to, src.indexOf(from)));
   ok(/requestContractProjection\(t\)/.test(between("export function sellerDetail", "export function indexSnapshot")),
     "seller detail carries the request contract");

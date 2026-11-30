@@ -18,6 +18,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { bootServer } from "./lib/boot-server.js";
+import { serverSource } from "./lib/server-source.js";
 
 let passed = 0, failed = 0;
 const ok = (cond, name) => { if (cond) { passed++; console.log(`ok - ${name}`); } else { failed++; console.log(`FAIL - ${name}`); } };
@@ -273,7 +274,7 @@ const realFetch = globalThis.fetch;
 
 // --- the server wiring -----------------------------------------------------------------
 {
-  const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const srv = serverSource();
   const branch = srv.slice(srv.indexOf('} else if (chain === "algorand") {'), srv.indexOf('} else if (chain === "solana") {'));
   ok(/const catalog = await algorandCatalogWithin\(catalogWaitMs\);/.test(branch) && /if \(catalog\.warming\) gateDrops\.byReason\.catalog_warming = 1;/.test(branch),
     "the resolver waits on a cold catalog for catalogWaitMs only, and says when it is still loading");

@@ -32,6 +32,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bootServer } from "./lib/boot-server.js";
+import { serverSource } from "./lib/server-source.js";
 
 const POW_SECRET = "test-paid-quote-trust-secret";
 process.env.POW_SECRET = POW_SECRET;
@@ -260,7 +261,7 @@ function fakeStore() {
 // gate is pinned here and its limiter's figures beside it.
 {
   const { readFileSync } = await import("node:fs");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/if \(meteredTrustedQuoteLimiter\.peek\(trustKey\)\.limited\) return refuseQuote\(\);\n\s*if \(egressKey && meteredTrustedEgressLimiter\.peek\(egressKey\)\.limited\) return refuseQuote\(\);\n\s*if \(!QUOTE_TRUST\.takeMeteredCredit\(trustKey\)\) return refuseQuote\(\);\n\s*meteredTrustedQuoteLimiter\.check\(trustKey\);\n\s*if \(egressKey\) meteredTrustedEgressLimiter\.check\(egressKey\);\n\s*return next\(\);/.test(server),
     "past the plain figure a metered quote reads the client's raised ceiling and the whole egress address's, then needs a credit, then counts against both (a refused quote keeps its credit)");
   ok(/const meteredTrustedEgressLimiter = createRateLimiter\("metered-quote-paid-egress", \{ perMin: PAID_CLIENT_METERED_QUOTES_PER_MIN, perHour: PAID_CLIENT_METERED_QUOTES_PER_HOUR \}\);/.test(server) && /const egressKey = workerEgressAddressKeyOf\(req\);/.test(server),
@@ -300,7 +301,7 @@ function fakeStore() {
   ok(wiki.includes(`blocked for ${Math.round(g.BLOCK_MS / 60_000)} minutes`) && wiki.includes(`at ${g.MAX_FAILS} in ${Math.round(g.WINDOW_MS / 60_000)} minutes`) && wiki.includes(`or at ${g.HARD_MAX_FAILS} whatever it settled`), "the wiki page quotes the same report guard");
   // The large-body unpaid limiter and the guide both read UNPAID_LIMITS (no drift check needed).
   const { UNPAID_LIMITS } = await import("../src/large-body-gate.js");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/perMin:\s*LARGE_BODY_UNPAID_LIMITS\.PER_MIN,\s*perHour:\s*LARGE_BODY_UNPAID_LIMITS\.PER_HOUR/.test(server), "server.js builds the large-body unpaid limiter from UNPAID_LIMITS");
   const lbRow = `${UNPAID_LIMITS.PER_MIN} a minute and ${UNPAID_LIMITS.PER_HOUR.toLocaleString("en-US")} an hour per client address, the same once that address has paid`;
   ok(html.includes(lbRow), `the guide quotes the large-body limit with no paid raise: ${lbRow}`);

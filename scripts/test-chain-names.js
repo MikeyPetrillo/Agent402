@@ -19,6 +19,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { KNOWN_CAIP2, mergeNetworkCounters } from "../src/stats.js";
 import { NETWORKS } from "../src/payments.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -89,7 +90,7 @@ ok(sumBefore === sumAfter, `merging conserves the total (${sumBefore} -> ${sumAf
   ok(pub.rails.find((r) => r.rail === "Optimism")?.name === "OP Mainnet" && chainDisplayName("optimism") === "OP Mainnet", "OP Mainnet is read from the one name source");
   // A chain page's host line ("outside buyers on <chain> only") reads the same source.
   const { readFileSync } = await import("node:fs");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/networkLabel: chainKey \? chainDisplayName\(chainKey\) : null/.test(server), "the chain pages' host figures name the chain with chainDisplayName");
 }
 

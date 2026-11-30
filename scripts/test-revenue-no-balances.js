@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import express from "express";
 import { revenueApiHandlers, publicRevenueSnapshot, lastGoodSnapshot, revenuePage, revenueCadenceFields, liveScanRailLabels, REVENUE_API_MAX_AGE_S } from "../src/revenue-live.js";
 import { REVENUE_SNAPSHOT_TTL_MS } from "../src/refresh-cadence.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -105,7 +106,7 @@ try {
 
 // server.js mounts these handlers on these paths, with the real operator check.
 {
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/app\.get\("\/api\/revenue", revenueApi\.publicHandler\)/.test(server), "server.js serves /api/revenue through the public handler");
   ok(/app\.get\("\/__operator\/revenue\.json", revenueApi\.operatorHandler\)/.test(server), "server.js serves the operator view through the operator handler");
   const decl = server.slice(server.indexOf("const revenueApi = revenueApiHandlers("), server.indexOf("const revenueApi = revenueApiHandlers(") + 600);

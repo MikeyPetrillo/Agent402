@@ -18,6 +18,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
+import { serverSource } from "./lib/server-source.js";
 const { humanReportsPage } = await import("../src/human-reports-page.js");
 const { HUMAN_PRODUCTS } = await import("../src/human-checkout.js");
 
@@ -112,7 +113,7 @@ for (const bad of ["nope", "constructor", "__proto__", "toString", "DOSSIER", "d
 
 // ---- the server never writes the value into the page -------------------------------------
 {
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const route = (server.match(/app\.get\("\/reports", \(([^)]*)\) => ([^\n]*)/) || []);
   ok(route[1] === "_req, res" && /humanReportsPage\(BASE_URL\)\)\);$/.test(route[2] || ""), "GET /reports renders one page whatever the query (the request is not read)");
   ok(humanReportsPage.length === 1, "the page takes the base URL only");

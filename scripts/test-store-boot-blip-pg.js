@@ -16,6 +16,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requireTestPg } from "./lib/test-pg.js";
+import { serverSource } from "./lib/server-source.js";
 const { url, schema } = requireTestPg({ label: "test-store-boot-blip-pg" });
 const sdb = await import("../src/state-db.js");
 
@@ -135,7 +136,7 @@ ok(r.statusAfter?.word === "on" && (r.statusAfter?.unloaded || []).length === 0,
 // The server sets the same probe before its boot wait.
 {
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(join(ROOT, "src/server.js"), "utf8");
+  const src = serverSource();
   const at = src.indexOf("setUnloadedStoresProbe(unloadedStores)"), wait = src.indexOf("await stateStoresReady(");
   ok(at > 0 && wait > at, "src/server.js sets the retrying stores' probe before its boot wait");
 }

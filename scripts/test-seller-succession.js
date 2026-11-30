@@ -43,6 +43,7 @@ import { strict as assert } from "node:assert";
 import { mkdtempSync, rmSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { indexSource } from "./lib/server-source.js";
 
 // stats.js opens a fixed path under its own DATA_DIR, so this drives the real
 // store and uses run-unique origins rather than trying to redirect the file.
@@ -188,7 +189,7 @@ const NEW = `https://api.seller-${TAG}.com`;
   // ran on every call in this block. Pinned from source as well, because the
   // shape of the call is what the static analyzer reads.
   {
-    const src = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+    const src = indexSource();
     // Sized to the whole function rather than a byte count: the window was 900
     // and the comment explaining the fix pushed the guard out of it, which would
     // have read as "the guard is gone".
@@ -286,7 +287,7 @@ const NEW = `https://api.seller-${TAG}.com`;
 // to argue with the consequence instead of just lowering a constant.
 {
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const src = indexSource();
   const limit = Number((src.match(/discoverSuccessions\(\{[^}]*limit = (\d+)/) || [])[1] || 0);
   const { CRAWL_INTERVAL_MS } = await import("../src/crawl-cadence.js");
   const cycleMin = Number(CRAWL_INTERVAL_MS) / 60_000;
@@ -301,7 +302,7 @@ const NEW = `https://api.seller-${TAG}.com`;
 // wrong turns a register call into a way to delist a seller you do not own.
 {
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const src = indexSource();
   const call = /if \(r\?\.ok && r\.via === "cross-served markers"\) r\.predecessorRetired = recordSuccession\(/.test(src);
   ok(call, "retirement is gated on the cross-served-marker proof, which requires control of the OLD origin");
   ok(/via: "shared payout wallet"/.test(src), "the shared-wallet proof still exists (it carries the first-seen date)");

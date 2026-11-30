@@ -10,6 +10,7 @@ import { createHumanCheckout, HUMAN_PRODUCTS, humanCheckoutEnabled, chunkInput, 
 import { rmSync, mkdirSync, mkdtempSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { serverSource } from "./lib/server-source.js";
 
 // Every store this suite writes lives under one fresh temp root of its own,
 // so two runs, or a booted server, never read each other's files.
@@ -120,7 +121,7 @@ ok(stripe._last.allow_promotion_codes === true, "one-shot Checkout accepts promo
   for (let i = 0; i < 100 && delivered.length < 2; i++) await wait(10);
   const out = delivered.find((d) => d.sessionId === "cs_optout"), inn = delivered.find((d) => d.sessionId === "cs_optin");
   ok(out?.followupsOptOut === true && inn?.followupsOptOut === false, `the delivery hook carries the buyer's follow-up choice (${JSON.stringify(delivered.map((d) => [d.sessionId, d.followupsOptOut]))})`);
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   ok(/if \(followupsOptOut !== true\) _followups\.enqueue\(/.test(src), "the server never starts the follow-up sequence for a buyer who opted out");
 }
 let threw = false; try { await hc.createSession("dossier", ""); } catch { threw = true; }
@@ -678,7 +679,7 @@ ok(hc.peek("cs_old") == null && !existsSync(join(DIR, "cs_old.json")) && readFil
   ok(genCalls === before + 1 && sales.length === salesBefore + 1, "a redelivered webhook generates nothing more");
   if (prevSecret === undefined) delete process.env.STRIPE_WEBHOOK_SECRET; else process.env.STRIPE_WEBHOOK_SECRET = prevSecret;
   try { rmSync(subsStore); } catch { /* ignore */ }
-  const serverSrc = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const serverSrc = serverSource();
   ok(/onPaymentSession: \(session\) => \([\s\S]{0,200}session\?\.metadata\?\.product && _humanCheckout \? _humanCheckout\.fulfill\(session\.id\)/.test(serverSrc),
     "server.js wires the webhook's payment-session hook to the report store's fulfill");
   // The dispute-closed hook hands every outcome to the credits store, which

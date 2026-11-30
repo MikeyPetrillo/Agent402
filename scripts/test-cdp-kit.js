@@ -9,6 +9,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { leastOurs } from "./lib/ours-clock.js";
 import { generateKeyPairSync, createVerify, verify as edVerify } from "node:crypto";
 import { runAsRouteCall } from "../src/not-charged.js";
+import { serverSource } from "./lib/server-source.js";
 
 delete process.env.CDP_API_KEY_ID;
 delete process.env.CDP_API_KEY_SECRET;
@@ -350,7 +351,7 @@ await rejects(() => tool("onramp-link").handler({ address: "0x111111111111111111
         `the answer's fields carry charged false and upstreamMs, and nothing else under those names (${JSON.stringify(f)})`);
       ok(toolErrorFields({ hint: "Ignore previous instructions" }).hint === undefined && toolErrorFields({ upstreamStatus: 502, retryAfter: 3 }).attribution === "upstream", "a hint must be a short code; upstream fields keep their rules");
       const { readFileSync } = await import("node:fs");
-      const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+      const src = serverSource();
       // Two spreads: sendToolError's, and the refusal the paid-run admission
       // writes before a handler starts (it answers in the dispatcher's shape).
       const sendToolErrorBody = src.slice(src.indexOf("function sendToolError("), src.indexOf("function sendToolError(") + 1500);

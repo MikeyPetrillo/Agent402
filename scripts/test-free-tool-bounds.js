@@ -34,6 +34,7 @@ import { runMarkdown, markdownPoolState, markdownPoolEvents, RENDER_DEADLINE_MS,
 import { headingId as guidesHeadingId } from "../src/guides.js";
 import { sentenceEnds, countSentenceEnds, splitOnSentenceEnds } from "../src/tools/sentence-ends.js";
 import { bound, oursMs, OURS_READING } from "./lib/ours-clock.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (cond, msg) => { if (cond) { pass++; console.log(`ok - ${msg}`); } else { fail++; console.error(`FAIL - ${msg}`); } };
@@ -895,7 +896,7 @@ function rng(seed) {
   let poolErr; try { await runHtml("tool", { slug: "html-table", input: poolInput }); } catch (e) { poolErr = e; }
   ok(poolErr?.statusCode === 500 && poolErr.threw === "TypeError" && callerInputError(poolErr, poolInput).statusCode === 400 && callerInputError(poolErr, poolInput).message.startsWith('"selector" holds'), "caller input: a TypeError inside the HTML worker comes back named and reads as a 400 naming the field (" + poolErr?.statusCode + " " + poolErr?.threw + ")");
   // The catalog applies the wrapper to the proof-of-work tools, where every surface reads the handler.
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/if \(isComputePayable\(def\) && typeof def\.handler === "function"\) def\.handler = withCallerInputErrors\(def\.handler\);/.test(server), "caller input: the assembled catalog wraps every proof-of-work tool's handler");
 }
 

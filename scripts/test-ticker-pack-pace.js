@@ -27,6 +27,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { serverSource } from "./lib/server-source.js";
 
 process.env.OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || "test-key-not-real";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -80,7 +81,7 @@ const als = new AsyncLocalStorage();
 sf.setSettleFirstAmbient(() => als.getStore()?.settleFirstRequest || null);
 sf.setPaidBeforeRunAmbient(() => sf.scopePaidBeforeRun(als.getStore()));
 {
-  const server = readFileSync(join(ROOT, "src/server.js"), "utf8");
+  const server = serverSource();
   ok(/setSettleFirstAmbient\(\(\) => currentRequestScope\(\)\?\.settleFirstRequest \|\| null\);/.test(server) && /if \(state\) \{ const scope = currentRequestScope\(\); if \(scope\) scope\.settleFirstRequest = req; \}/.test(server)
     && /if \(settleFirst\) \{ disarmSettleFirst\(req\);/.test(server),
   "the server names a run's armed request from the request's own scope, set only where it armed one, and disarms it when the handler ends");

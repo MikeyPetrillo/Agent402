@@ -30,6 +30,7 @@ import { createServer } from "node:http";
 import { mkdtempSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { serverSource } from "./lib/server-source.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "router-paid-outcomes-"));
 process.env.X402_UPSTREAM_BUYER_KEY = "0x" + randomBytes(32).toString("hex");
@@ -723,7 +724,7 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
     "route-execute books a committed candidate at the amount it signed (the cap only when none is named), an uncommitted one at $0");
   ok(/e\?\.paidUnanswered === true \? "; no other seller is tried for this request" : ""/.test(katch), "route-execute's own error names the no-second-seller rule for an unanswered paid request");
   ok(/!spentMaybe && !unanswered && !tempoOutOfTime/.test(katch), "route-execute falls through only when the attempt is neither committed nor unanswered");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/payExternal: \(url, opts\) => \{ const o = \{ \.\.\.opts, memoizeDelivery: true \}; return opts\?\.chain === "tempo" \? payTempo\(url, o\) : payX402\(url, o\); \}/.test(server),
     "only the router's own purchases opt into the memos, on both rails (server.js payExternal)");
   const pay = readFileSync(new URL("../src/x402-buyer.js", import.meta.url), "utf8");

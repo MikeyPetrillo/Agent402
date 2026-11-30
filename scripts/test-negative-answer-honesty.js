@@ -27,6 +27,7 @@ import { readinessOf } from "../src/x402-index.js";
 import { upstreamFailure, retryAfterSeconds, retryTransient } from "../src/tools/fetch-guard.js";
 import { notCallersInput, faultAdvice } from "../src/tool-error-fields.js";
 import { bootServer } from "./lib/boot-server.js";
+import { serverSource } from "./lib/server-source.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, fail = 0;
@@ -121,7 +122,7 @@ const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++;
 // These branches need a loading index or a blocked upstream, neither of which a
 // booted CI server can produce, so they are pinned where they are written.
 {
-  const server = readFileSync(join(ROOT, "src/server.js"), "utf8");
+  const server = serverSource();
   ok(/const r = indexReadiness\(\);[\s\S]{0,600}?res\.status\(503\)/.test(server),
     "the ?seller= miss consults indexReadiness and answers 503 while loading, instead of 404-ing a seller we simply have not read yet");
   ok(/complete: wholeIndex/.test(server) && /const wholeIndex = complete && ready\.ready/.test(server),
