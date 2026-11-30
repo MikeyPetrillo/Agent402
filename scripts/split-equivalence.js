@@ -212,8 +212,10 @@ async function serverSourceOf(root) {
 }
 
 // Operator reads left out of --operator-reads: a heap snapshot or a sampling
-// profile costs seconds and answers differently every time.
-const OPERATOR_READ_SKIP = new Set(["/__operator/heap.json", "/__operator/heap-sampling.json"]);
+// profile costs seconds and answers differently every time, and the alert and
+// follow-up stores live at a fixed /tmp path every local server writes to, so
+// their counts move between two captures for reasons outside the tree.
+const OPERATOR_READ_SKIP = new Set(["/__operator/heap.json", "/__operator/heap-sampling.json", "/__operator/alerts.json", "/__operator/followups.json"]);
 
 export async function capture(root, { quick = false, operatorReads = false, log = () => {} } = {}) {
   const out = { root: undefined, quick };
