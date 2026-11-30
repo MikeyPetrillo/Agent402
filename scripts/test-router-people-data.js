@@ -108,8 +108,8 @@ for (const r of CONTROLS) ok(personalDataMatch(r) === null && routeExcludedCateg
   ok(personalDataMatch("") === null && personalDataMatch(null) === null && personalDataMatch({}) === null, "empty input matches nothing");
 }
 
-// A phrase never spans a clause or list boundary: a comma, semicolon, colon,
-// pipe, slash, bracket or sentence end separates two items, so "DNS lookup,
+// A phrase never spans a clause or list boundary: a comma, semicolon, pipe,
+// bracket, sentence end or a colon after two or more words separates two items, so "DNS lookup,
 // email security" is two products and not an "email lookup", in the name
 // alone (the named rule), in the route text (the patterns) and to the
 // hand-off families (src/capability-gaps.js gapNamedBy).
@@ -145,7 +145,16 @@ for (const r of CONTROLS) ok(personalDataMatch(r) === null && routeExcludedCateg
     { route: "/v1/x", slug: "x", name: "Domain tools, email finder", description: "Returns it." },
     { route: "/v1/x", slug: "x", name: "x", description: "MX records | email lookup for any person." },
     { route: "/v1/x", slug: "x", name: "Lookup (people search)", description: "Returns it." },
+    // A path is words, never segments: a slash in a route is a word separator.
+    ...["/v1/people/search", "/people/lookup", "/v1/background/check", "/v1/phone/lookup", "/v1/email/finder", "/v1/reverse/phone", "/api/people_search", "/v1/people,search"]
+      .map((route) => ({ route, slug: "x", name: "x", description: "Returns it." })),
+    // A slash in a name joins words; a one-word label's colon does too.
+    { route: "/v1/x", slug: "x", name: "People: search", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Email/finder", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Email: finder", description: "Returns it." },
+    { route: "/v1/x", slug: "people/search", name: "x", description: "Returns it." },
   ];
+  ok(handOffFamilyOf({ slug: "x", name: "Email/finder" })?.id === "email-finder" && handOffFamilyOf({ slug: "x", name: "Email: finder" })?.id === "email-finder", "a slash or a one-word label's colon in a name still names the email-finder family");
   for (const r of realProducts) ok(routeExcludedCategory(r) === "personal_data", `a real person-data product still matches inside its own segment: ${r.slug} / ${JSON.stringify(r.name)} / ${r.route} (${personalDataMatch(r)})`);
 }
 

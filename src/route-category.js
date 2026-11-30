@@ -21,19 +21,38 @@
 // controls for each, and runs every tool in this host's own catalog as one).
 // A change here changes what the router buys: add a positive AND a control.
 
-// Segments: a phrase never spans a clause or list boundary. A comma,
-// semicolon, colon, pipe, slash, bracket or a sentence end separates two
-// items ("DNS lookup, email security" is two products, not an "email
-// lookup"), so the text is cut there and the segments joined by " | ", which
-// no pattern below crosses: every pattern reads words separated by spaces.
-// A product name has no boundary inside it ("Work email lookup",
-// "workEmailLookup", "email-finder", "/v1/people-search" all keep their
-// phrase in one segment). src/capability-gaps.js reads listing names the
-// same way (gapNamedBy).
-export const SEGMENT_BREAK = /[,;:|/()[\]{}]+|[.!?]+(?=\s|$)/;
+// Segments: a phrase never spans a clause or list boundary in prose (a
+// name, a tag, a description's lead). A comma, semicolon, pipe, bracket or a
+// sentence end separates two items ("DNS lookup, email security" is two
+// products, not an "email lookup"), so the text is cut there and the
+// segments joined by " | ", which no pattern below crosses: every pattern
+// reads words separated by spaces. A slash is a word separator, never a
+// break ("Email/finder" is an email finder; "SSL/TLS" is two words). A colon
+// breaks after two or more words ("WHOIS lookup: email security" is two
+// items) but not after a one-word label ("People: search" is a people
+// search). A product name has no boundary inside it ("Work email lookup",
+// "workEmailLookup", "email-finder"). A route path is not prose: every
+// character in it that is not a letter or digit is a word separator
+// (routeTextOf), so "/v1/people/search" reads "v1 people search".
+// src/capability-gaps.js reads listing names the same way (gapNamedBy).
+export const SEGMENT_BREAK = /[,;|()[\]{}]+|[.!?]+(?=\s|$)/;
 /** ` seg | seg ` from `s`, each segment read by `wordsOf` (trimmed words). */
 export function segmentWords(s, wordsOf) {
-  return ` ${String(s).split(SEGMENT_BREAK).map((seg) => wordsOf(seg)).filter(Boolean).join(" | ")} `;
+  const out = [];
+  for (const seg of String(s).split(SEGMENT_BREAK)) {
+    // Colons inside a segment: a one-word piece is a label and joins the next.
+    let carry = "";
+    for (const piece of seg.split(/:+/)) {
+      const w = wordsOf(piece);
+      if (!w) continue;
+      const joined = carry ? `${carry} ${w}` : w;
+      if (!w.includes(" ")) { carry = joined; continue; }
+      out.push(joined);
+      carry = "";
+    }
+    if (carry) out.push(carry);
+  }
+  return ` ${out.join(" | ")} `;
 }
 
 // Normalized text: lowercase, apostrophes dropped ("person's" -> "persons"),
@@ -146,6 +165,8 @@ export function routeTextOf(row) {
   if (!row || typeof row !== "object") return "";
   let path = asText(row.route) || asText(row.path);
   if (!path && typeof row.url === "string") { try { path = new URL(row.url).pathname; } catch { path = ""; } }
+  // A path is words, never segments: "/v1/people/search" is "v1 people search".
+  path = path.slice(0, NORM_MAX).replace(/[\u2019']/g, "").replace(/[^\p{L}\p{N}]+/gu, " ");
   const tags = Array.isArray(row.tags) ? row.tags.map(asText).join(" ") : "";
   // An identifier (workEmailLookup, PeopleSearch) reads as its words too.
   const ids = [path, asText(row.slug), asText(row.name)].map((x) => x.slice(0, NAME_MAX)).map((x) => { const y = splitCase(x); return y === x ? "" : y; }).filter(Boolean).join(" | ");
