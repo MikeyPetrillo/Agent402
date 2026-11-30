@@ -961,7 +961,7 @@ import { pageSizeOf, pagingEnvelope, pagingNote } from "./index-paging.js";
 import { usdcDomainVerdict, usdcDomainMismatchDetail, unsignableByStockBuyer } from "./evm-usdc-domain.js";
 import { acceptsFromLive402 } from "./x402-live-quote.js";
 import { spend as sharedSpend, refund as sharedRefund, sharedLimitEnabled } from "./shared-limit.js";
-import { x402SalesWindow } from "./sales-ledger.js";
+import { x402SalesWindow, operatorSalesByToolAsync, operatorSalesByWalletAsync } from "./sales-ledger.js";
 import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, answerDigestWindow, recordSale, externalSalesForSlugs, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, mppSales, cardSales, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath } from "./sales-ledger.js";
 import { correctServerLedger, summaryOf as saleRepeatsSummary } from "./sale-repeats-correction.js";
 import { createScorecard, scorecardBody, scorecardPage, sampleOk as scorecardSampleOk, scorecardNetworkKey, SCORECARD_MONTHS, SCORECARD_MIN_GROUP, SCORECARD_SAMPLES, scorecardPublishesTx } from "./scorecard.js";
@@ -6659,6 +6659,37 @@ app.get("/__operator/sales.json", async (req, res) => {
     res.json({ ...summary, mppAgentsThisWeek, settlementRepeats: saleRepeatStats(), feedback: { byTool: feedbackByTool({ days: 90 }), bad: badFeedback({ days: 30 }) } });
   } catch (err) {
     res.status(500).json({ error: redactSecrets(err?.message) });
+  }
+});
+
+// Outside sales per tool over ?days= (default 30, at most 365, or "all"):
+// every slug with a sale (no cap), its sales, revenue at what the buyer paid,
+// distinct payers, last sale and category; ?q= filters on slug or category.
+// Our own traffic is left out as on /__operator/sales.json; a private rail's
+// sales count, with no row detail. Operator only.
+app.get("/__operator/sales-by-tool.json", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store");
+  try {
+    const q = typeof req.query?.q === "string" ? req.query.q : "";
+    res.json(await operatorSalesByToolAsync({ days: req.query?.days, q, categoryOf: (slug) => CATALOG_BY_SLUG_FOR_REFUSALS().get(slug)?.category ?? null }));
+  } catch (err) {
+    res.status(err?.statusCode === 400 ? 400 : 500).json({ error: redactSecrets(err?.message) });
+  }
+});
+// One payer's outside sales (?payer=, ?days=): per slug (count, revenue,
+// first and last), per rail and network, and a daily count; without ?payer,
+// the top ?limit= payers (default 20, at most 100) by sales with their top 3
+// slugs. An EVM address matches in any case; any other address only exactly
+// as written. Operator only.
+app.get("/__operator/sales-by-wallet.json", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store");
+  try {
+    const payer = typeof req.query?.payer === "string" && req.query.payer.trim() ? req.query.payer.trim().slice(0, 128) : null;
+    res.json(await operatorSalesByWalletAsync({ payer, days: req.query?.days, limit: req.query?.limit }));
+  } catch (err) {
+    res.status(err?.statusCode === 400 ? 400 : 500).json({ error: redactSecrets(err?.message) });
   }
 });
 

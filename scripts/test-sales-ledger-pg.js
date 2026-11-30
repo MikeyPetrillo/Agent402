@@ -358,6 +358,29 @@ try {
     ok(line(all, "credits").packsSold.sales === 1 && line(all, "credits").spent.sales === 1 && line(all, "credits").usd === 0.25 && all.usd === fresh.rev, `the pack is shown, not counted, and the total is the summary's external revenue (${all.usd} vs ${fresh.rev})`);
     ok(!JSON.stringify(fresh.bs).includes("awspay-pg-1"), "the breakdown carries no AWS payment id");
   }
+  // ---- the operator's sales views, from a fresh process reading the table ----
+  {
+    const SOL = "So1AbCdEfGhJkLmNoPqRsTuVwXyZ123456789abcdEF";
+    const SOL2 = SOL.replace("AbCdEf", "aBcDeF");
+    ok((await sl.recordSale({ slug: "op-view", priceUsd: 0.04, rail: "usdc", network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", payer: SOL, tx: "solsig-op-1", wire: "x402" })) === true
+      && (await sl.recordSale({ slug: "op-view", priceUsd: 0.04, rail: "usdc", network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", payer: SOL2, tx: "solsig-op-2", wire: "x402" })) === true
+      && (await sl.recordSale({ slug: "op-view", priceUsd: 9, rail: "usdc", network: "base", payer: BURNER, tx: "0xopours", wire: "x402" })) === true, "the view's sales land");
+    const src = `
+      const sl = await import(${JSON.stringify(join(ROOT, "src/sales-ledger.js"))});
+      const sdb = await import(${JSON.stringify(join(ROOT, "src/state-db.js"))});
+      await sl.salesLedgerReady();
+      const t = await sl.operatorSalesByToolAsync({ days: "all", q: "op-view" });
+      const w = await sl.operatorSalesByWalletAsync({ payer: ${JSON.stringify(SOL)}, days: 30 });
+      const e = await sl.operatorSalesByWalletAsync({ payer: ${JSON.stringify(BUYER.toUpperCase().replace("0X", "0x"))}, days: "all" });
+      console.log(JSON.stringify({ t, w, e }));
+      await sdb.closeStateDb(); process.exit(0);
+    `;
+    const r = childJson(execFileSync(process.execPath, ["--input-type=module", "-e", src], { env: { ...process.env, SALES_LEDGER_DB: join(DIR, "absent5", "agent402-sales.db") }, cwd: ROOT, encoding: "utf8" }));
+    const row = r.t.rows.find((x) => x.slug === "op-view");
+    ok(r.t.rows.length === 1 && row?.sales === 2 && row.revenueUsd === 0.08 && row.payers === 2, `per tool from the table: our own sale left out, two Solana payers kept apart (${JSON.stringify(row)})`);
+    ok(r.w.sales === 1 && r.w.payer === SOL && r.w.bySlug[0]?.slug === "op-view" && r.w.byRail[0]?.network?.startsWith("solana:"), "per wallet from the table: the Solana payer in its own case only");
+    ok(r.e.sales > 0 && r.e.bySlug.length > 0, `an EVM payer in another case reads its sales (${r.e.sales})`);
+  }
 } finally {
   await sdb.__dropStateSchema();
   await sdb.closeStateDb();
