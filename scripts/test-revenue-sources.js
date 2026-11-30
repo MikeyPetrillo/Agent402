@@ -137,6 +137,16 @@ ok(saleSourceOf({ rail: "pow" }) === null && saleSourceOf({ rail: "trial" }) ===
 const solo = buildSourceBreakdown([{ rail: "card-prepaid", n: 3, nano: 60e9 }]);
 ok(solo.sales === 0 && solo.usd === 0 && solo.sources.find((s) => s.source === "credits").packsSold.sales === 3, "packs alone add nothing to the total");
 
+// --- /transparency#revenue-figures describes the breakdown in the same words ---
+{
+  const { transparencyPage } = await import("../src/transparency.js");
+  const { BY_SOURCE_EXPLAINER } = await import("../src/revenue-sources.js");
+  const tp = transparencyPage("https://example.test");
+  const section = tp.slice(tp.indexOf('id="revenue-figures"'));
+  ok(typeof BY_SOURCE_EXPLAINER === "string" && section.includes(BY_SOURCE_EXPLAINER), "the transparency page's revenue-figures section carries the by-source sentence");
+  ok(/counted once, when they are spent/.test(BY_SOURCE_EXPLAINER || "") && /dollars at the time of (each|the) sale/.test(BY_SOURCE_EXPLAINER || "") && /AWS Marketplace/.test(BY_SOURCE_EXPLAINER || "") && /no buyer detail/.test(BY_SOURCE_EXPLAINER || "") && !/—/.test(BY_SOURCE_EXPLAINER || ""), "the sentence says credits count once when spent, CASHCAT dollars are at sale, and AWS Marketplace sales carry no buyer detail");
+}
+
 rmSync(dir, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

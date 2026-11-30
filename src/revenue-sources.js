@@ -47,7 +47,9 @@ export const SALE_SOURCES = Object.freeze([
 ]);
 
 export const CREDITS_NOTE = "Prepaid credits count once, when they are spent: a pack sold is shown beside them and is not added to the total.";
-export const SOURCES_NOTE = "Each sale is counted once, under one source, at the price its buyer paid; the total is the same sales total /api/sales reports for the window.";
+/** The /transparency#revenue-figures sentence on the breakdown (plain text, no markup). */
+export const BY_SOURCE_EXPLAINER = "By payment source splits the same sales total by how each sale was paid: x402 stablecoins by chain, CASHCAT on Robinhood Chain (its token amount, with dollars at the time of each sale), MPP, card reports and subscriptions, prepaid credits, AWS Marketplace and other marketplace listings. Prepaid credits are counted once, when they are spent; a pack sold is shown beside them and never added. AWS Marketplace sales are counted as a number of sales and dollars, with no buyer detail and no payment id.";
+export const SOURCES_NOTE ="Each sale is counted once, under one source, at the price its buyer paid; the total is the same sales total /api/sales reports for the window.";
 
 const ALL_RAILS = [...RAILS, ...GATED_RAILS];
 const RAIL_BY_CAIP = new Map(ALL_RAILS.map((r) => [String(r.caip2 || "").toLowerCase(), r]));
