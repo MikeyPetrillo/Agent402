@@ -37,6 +37,13 @@
 // (routeTextOf), so "/v1/people/search" reads "v1 people search".
 // src/capability-gaps.js reads listing names the same way (gapNamedBy).
 //
+// The segment readings only ADD readings. Every text is also read flat
+// (flatWords): cut only at a comma, semicolon or pipe outside every bracket,
+// with sentence marks, brackets and quotes as word separators, and the lead
+// cut at the first sentence end. A pattern that matches any reading
+// refuses, so the one phrase the segments let through is one a list
+// separator parts ("Blocklist lookup. Email headers parsed" is refused).
+//
 // A bracketed aside is cut OUT of its segment and read as a
 // segment of its own, and the text around it is rejoined: "Find a person's
 // (current) address" reads "find a persons address | current", and "DNS
@@ -46,43 +53,59 @@
 // either reading refuses: a bracket never hides a product word. The cost is
 // a rare false refusal ("Phone (lookup by carrier prefix only)" is refused),
 // the safe side for this rule. Brackets nest
-// (an inner pair is part of its outer aside, any kind closes any kind), an
-// unclosed bracket's aside runs to the end of its segment ("People (search"
-// reads "people search" in line), and a stray closing bracket is a word
-// separator. A break inside a closed aside does not end the segment: the
+// (an inner pair is part of its outer aside), and an unpaired bracket is a
+// word separator ("People (search" reads "people search"). A break inside a closed aside does not end the segment: the
 // text is cut only at bracket depth 0, so "Find a person's (current,
 // verified) address" is one segment whose aside is cut out as above, and the
 // aside's own contents are then cut at their breaks into segments of their
-// own ("current | verified"). An unclosed bracket holds no break: its aside
-// ends at the next break, as before. Linear in the text: a run of sentence
+// own ("current | verified"). An unpaired bracket holds no break. Linear in the text: a run of sentence
 // ends is matched only from its first character, so a long run with no space
 // after it costs its length once, not its square.
 //
-// A bracket is any Unicode opening or closing punctuation (\p{Ps}, \p{Pe}:
-// () [] {}, fullwidth （） ［］, 【】, 「」 and the rest), angle brackets < >
-// and curly quotes “ ” ‘ ’. Any opener closes with any closer. A straight
-// quote is not one: the apostrophe is dropped before the text is read.
+// A bracket is a PAIR: any Unicode opening punctuation (\p{Ps}: (, [, {,
+// fullwidth （ ［, 【, 「, „ and the rest), an angle bracket < or an opening
+// quote (\p{Pi}: “ ‘ « ‹) opens, and any closing punctuation (\p{Pe}), > or a
+// closing quote (\p{Pf}: ” ’ » ›) closes the innermost open one; an opening
+// quote after „ or ‚ closes it („current“). A straight double quote opens
+// after the start, a space or opening punctuation and closes before the end,
+// a space or punctuation; a straight single quote, or ’, between two letters
+// is an apostrophe, never a quote. An opener with no closer and a closer
+// with no opener are not brackets at all: each reads as a space.
 export const SEGMENT_BREAK = /[,;|]+|(?<![.!?])[.!?]+(?=\s|$)/;
-const OPEN_RE = /[\p{Ps}<\u201c\u2018]/u;
-const CLOSE_RE = /[\p{Pe}>\u201d\u2019]/u;
-const isOpen = (ch) => OPEN_RE.test(ch);
-const isClose = (ch) => CLOSE_RE.test(ch);
-/** Indexes (UTF-16) of the brackets that pair up, by a stack pass: only a
- *  closed pair holds a break; an unclosed opener and a stray closer do not. */
+const OPENER = /[\p{Ps}\p{Pi}<]/u;
+const CLOSER = /[\p{Pe}\p{Pf}>]/u;
+const LOW_QUOTE = /[„‚]/;
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+const SPACE = /\s/;
+const PUNCT = /\p{P}/u;
+/** Indexes (UTF-16) of the brackets that pair up, by one stack pass. */
 function pairedBrackets(text) {
   const opens = new Set();
   const closes = new Set();
-  const stack = [];
+  const stack = []; // indexes of open brackets
+  const close = (i) => { opens.add(stack.pop()); closes.add(i); };
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
-    if (isOpen(ch)) stack.push(i);
-    else if (isClose(ch) && stack.length) { opens.add(stack.pop()); closes.add(i); }
+    if (ch === "\"" || ch === "'" || ch === "’") {
+      const prev = text[i - 1];
+      const next = text[i + 1];
+      if (ch !== "\"" && prev !== undefined && next !== undefined && WORD_CHAR.test(prev) && WORD_CHAR.test(next)) continue; // an apostrophe
+      if (ch === "’") { if (stack.length) close(i); continue; }
+      const canClose = next === undefined || SPACE.test(next) || PUNCT.test(next);
+      const canOpen = prev === undefined || SPACE.test(prev) || OPENER.test(prev);
+      if (canClose && stack.length && text[stack[stack.length - 1]] === ch) close(i);
+      else if (canOpen) stack.push(i);
+      continue;
+    }
+    if (/\p{Pi}/u.test(ch) && stack.length && LOW_QUOTE.test(text[stack[stack.length - 1]])) close(i);
+    else if (OPENER.test(ch)) stack.push(i);
+    else if (CLOSER.test(ch) && stack.length) close(i);
   }
   return { opens, closes };
 }
-/** Start indexes of the matches of global `re` in `text` at bracket depth 0. */
-function* topLevelMatches(text, re) {
-  const { opens, closes } = pairedBrackets(text);
+/** The matches of global `re` in `text` at bracket depth 0. */
+function* topLevelMatches(text, re, pairs = pairedBrackets(text)) {
+  const { opens, closes } = pairs;
   let depth = 0;
   let at = 0;
   for (let m = re.exec(text); m; m = re.exec(text)) {
@@ -92,32 +115,33 @@ function* topLevelMatches(text, re) {
   }
 }
 /** A segment's readings: the outer text with every aside cut, the text with
- *  every aside in line (when there is one), then each aside. */
-function bracketReadings(seg, wordsOf) {
+ *  every aside in line (when there is one), then each aside cut at its own
+ *  breaks. `from` is the segment's index in the text `pairs` was read from. */
+function bracketReadings(seg, from, pairs, wordsOf) {
   let outer = "";
   let inline = "";
   let aside = "";
   let depth = 0;
   const asides = [];
-  const closeAside = () => {
-    const w = wordsOf(aside);
-    if (w) {
-      inline += ` ${w} `;
-      for (const part of aside.split(SEGMENT_BREAK)) { const pw = wordsOf(part); if (pw) asides.push(pw); }
-    }
-    aside = "";
-  };
-  for (const ch of seg) {
-    if (isOpen(ch)) {
+  for (let i = 0; i < seg.length; i++) {
+    const ch = seg[i];
+    if (pairs.opens.has(from + i)) {
       if (depth === 0) { outer += " "; inline += " "; } else aside += " ";
       depth++;
-    } else if (isClose(ch)) {
-      if (depth === 0) { outer += " "; inline += " "; continue; }
+    } else if (pairs.closes.has(from + i)) {
       depth--;
-      if (depth === 0) closeAside(); else aside += " ";
+      if (depth > 0) { aside += " "; continue; }
+      const w = wordsOf(aside);
+      if (w) {
+        inline += ` ${w} `;
+        for (const part of aside.split(SEGMENT_BREAK)) { const pw = wordsOf(part); if (pw) asides.push(pw); }
+      }
+      aside = "";
+    } else if (OPENER.test(ch) || CLOSER.test(ch)) {
+      // An unpaired bracket is a space.
+      if (depth === 0) { outer += " "; inline += " "; } else aside += " ";
     } else if (depth === 0) { outer += ch; inline += ch; } else aside += ch;
   }
-  if (depth > 0) closeAside();
   const out = [wordsOf(outer)];
   if (asides.length) out.push(wordsOf(inline));
   return out.concat(asides);
@@ -125,29 +149,52 @@ function bracketReadings(seg, wordsOf) {
 /** ` seg | seg ` from `s`, each segment read by `wordsOf` (trimmed words). */
 export function segmentWords(s, wordsOf) {
   const text = String(s);
-  const segs = [];
+  const pairs = pairedBrackets(text);
+  const out = [];
   let from = 0; // start of the open segment
-  for (const m of topLevelMatches(text, new RegExp(SEGMENT_BREAK.source, "g"))) {
-    segs.push(text.slice(from, m.index));
+  const take = (end) => {
+    // A colon is not a break: wordsOf turns it into a word separator.
+    for (const w of bracketReadings(text.slice(from, end), from, pairs, wordsOf)) if (w) out.push(w);
+  };
+  for (const m of topLevelMatches(text, new RegExp(SEGMENT_BREAK.source, "g"), pairs)) {
+    take(m.index);
     from = m.index + m[0].length;
   }
-  segs.push(text.slice(from));
+  take(text.length);
+  return ` ${out.join(" | ")} `;
+}
+// The flat reading: the text cut only at a list separator (a comma, a
+// semicolon or a pipe) outside every bracket, and nothing else: a sentence
+// mark, a bracket or a quote is a word separator. Every reading above is
+// read beside this one, so a sentence mark, a bracket or a quote never hides
+// a phrase that the words alone would name; only a list separator between
+// two words parts them (scripts/test-route-category-differential.js).
+export function flatWords(s, wordsOf) {
+  const text = String(s);
   const out = [];
-  for (const seg of segs) {
-    // A colon is not a break: wordsOf turns it into a word separator.
-    for (const w of bracketReadings(seg, wordsOf)) if (w) out.push(w);
+  let from = 0;
+  for (const m of topLevelMatches(text, /[,;|]+/g)) {
+    const w = wordsOf(text.slice(from, m.index));
+    if (w) out.push(w);
+    from = m.index + m[0].length;
   }
+  const w = wordsOf(text.slice(from));
+  if (w) out.push(w);
   return ` ${out.join(" | ")} `;
 }
 
 // Normalized text: lowercase, apostrophes dropped ("person's" -> "persons"),
 // cut into segments, and within a segment every other run of
 // non-letter/digit characters one space, so a path "/v1/people-search" and
-// prose "People Search" read the same.
+// prose "People Search" read the same. The apostrophe is dropped inside each
+// segment, after the brackets are paired, so a quote still pairs.
 const NORM_MAX = 2000;
-const unicodeWords = (seg) => seg.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const unicodeWords = (seg) => seg.replace(/[’']/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 function normalize(s) {
-  return segmentWords(String(s || "").slice(0, NORM_MAX).toLowerCase().replace(/[\u2019']/g, ""), unicodeWords);
+  return segmentWords(String(s || "").slice(0, NORM_MAX).toLowerCase(), unicodeWords);
+}
+function normalizeFlat(s) {
+  return flatWords(String(s || "").slice(0, NORM_MAX).toLowerCase(), unicodeWords);
 }
 
 // A cheaper gate first, on the raw text: lowercased, apostrophes dropped and
@@ -222,10 +269,11 @@ const NAME_MAX = 200;
 const splitCase = (s) => s.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2");
 const asciiWords = (seg) => seg.replace(/[^a-z0-9]+/g, " ").trim();
 const nameWords = (s) => segmentWords(s.slice(0, NAME_MAX).toLowerCase(), asciiWords);
+const flatNameWords = (s) => flatWords(s.slice(0, NAME_MAX).toLowerCase(), asciiWords);
 function namedPersonalData(field) {
   if (typeof field !== "string" || !field) return null;
   const s = field.slice(0, NAME_MAX);
-  for (const n of new Set([nameWords(s), nameWords(splitCase(s))])) {
+  for (const n of new Set([nameWords(s), nameWords(splitCase(s)), flatNameWords(s), flatNameWords(splitCase(s))])) {
     if (NAMED_EMAIL_FINDER.test(n)) return "email_lookup";
     if (NAMED_ENRICH.test(n) && NAMED_PERSON.test(n)) return "person_enrichment";
   }
@@ -236,10 +284,18 @@ function namedPersonalData(field) {
 // mentions ("use before people enrichment", "not for tenant screening").
 // A sentence end inside a closed bracket does not end it ("Find a person's
 // (current. verified) address" is one sentence).
+// The flat reading takes the lead up to the first sentence end wherever it
+// is (firstSentenceOf), so it never reads a word past one the other readings
+// stop at.
 const LEAD_MAX = 300;
 function leadOf(description) {
   const d = String(description || "").slice(0, NORM_MAX);
   const m = topLevelMatches(d, /[.!?](?=\s|$)/g).next().value;
+  return (m ? d.slice(0, m.index) : d).slice(0, LEAD_MAX);
+}
+function firstSentenceOf(description) {
+  const d = String(description || "").slice(0, NORM_MAX);
+  const m = d.match(/[.!?](?:\s|$)/);
   return (m ? d.slice(0, m.index) : d).slice(0, LEAD_MAX);
 }
 
@@ -248,7 +304,7 @@ function leadOf(description) {
 // A seller field as text (a crawled listing can put a number, an object or an
 // array where a string belongs; reading one must never throw).
 const asText = (v) => (typeof v === "string" ? v : typeof v === "number" || typeof v === "boolean" ? String(v) : "");
-export function routeTextOf(row) {
+export function routeTextOf(row, lead = leadOf) {
   if (!row || typeof row !== "object") return "";
   let path = asText(row.route) || asText(row.path);
   if (!path && typeof row.url === "string") { try { path = new URL(row.url).pathname; } catch { path = ""; } }
@@ -257,7 +313,7 @@ export function routeTextOf(row) {
   const tags = Array.isArray(row.tags) ? row.tags.map(asText).join(" ") : "";
   // An identifier (workEmailLookup, PeopleSearch) reads as its words too.
   const ids = [path, asText(row.slug), asText(row.name)].map((x) => x.slice(0, NAME_MAX)).map((x) => { const y = splitCase(x); return y === x ? "" : y; }).filter(Boolean).join(" | ");
-  return [path, asText(row.slug), asText(row.name), ids, tags, leadOf(asText(row.description))].join(" | ");
+  return [path, asText(row.slug), asText(row.name), ids, tags, lead(asText(row.description))].join(" | ");
 }
 
 /** The id of the first personal-data pattern the route's own text matches, or null. */
@@ -267,13 +323,17 @@ export function personalDataMatch(row) {
     if (named) return named;
   }
   const raw = typeof row === "string" ? row : routeTextOf(row);
+  // The flat reading's text is a prefix-wise part of raw's (its lead never
+  // runs longer), so the raw gate on raw answers for both.
   if (!rawGate(raw)) return null;
-  const t = normalize(raw);
-  if (!PREFILTER.test(t)) return null;
-  for (const p of PERSONAL_DATA_PATTERNS) {
-    if (!p.re.test(t)) continue;
-    if (p.personOnly && NOT_A_PERSON_SUBJECT.test(t) && !PERSON_SUBJECT.test(t)) continue;
-    return p.id;
+  const flatRaw = typeof row === "string" ? row : routeTextOf(row, firstSentenceOf);
+  for (const t of [normalize(raw), normalizeFlat(flatRaw)]) {
+    if (!PREFILTER.test(t)) continue;
+    for (const p of PERSONAL_DATA_PATTERNS) {
+      if (!p.re.test(t)) continue;
+      if (p.personOnly && NOT_A_PERSON_SUBJECT.test(t) && !PERSON_SUBJECT.test(t)) continue;
+      return p.id;
+    }
   }
   return null;
 }

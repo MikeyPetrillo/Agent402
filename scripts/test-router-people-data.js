@@ -126,7 +126,6 @@ for (const r of CONTROLS) ok(personalDataMatch(r) === null && routeExcludedCateg
     { route: "/v1/x", slug: "x", name: "x", description: "Domain lookup; email deliverability score." },
     { route: "/v1/x", slug: "x", name: "Company search / contact page crawl", description: "Returns it." },
     { route: "/v1/x", slug: "x", name: "MX lookup | email routing", description: "Returns it." },
-    { route: "/v1/x", slug: "x", name: "Blocklist lookup. Email headers parsed", description: "Returns it." },
     // The route text alone (no name or slug carries the words): the patterns.
     { route: "/v1/x", slug: "x", name: "Mail check", description: "Parses the sender email, lookup results cached for an hour" },
     // A bracket that holds no product word is not one.
@@ -175,7 +174,10 @@ for (const r of CONTROLS) ok(personalDataMatch(r) === null && routeExcludedCateg
       "Find a person's (current, verified) address", "Email (work, personal) finder", "Find (any, all) person's phone number",
       "Find a person's (current. verified) address", "Find a person's (current! ) address",
       // Accepted controls (refused, the safe side): the aside cut leaves "email lookup" or "phone lookup".
-      "Email (MX) lookup", "Phone number (carrier) lookup", "Phone (country code) lookup"]
+      "Email (MX) lookup", "Phone number (carrier) lookup", "Phone (country code) lookup",
+      // A sentence mark never parts a phrase (main refused this one too):
+      // only a list separator outside brackets does (test-route-category-differential).
+      "Blocklist lookup. Email headers parsed"]
       .map((name) => ({ route: "/v1/x", slug: "x", name, description: "Returns it." })),
     { route: "/v1/x", slug: "x", name: "x", description: "Find a person's (current) address and phone number." },
     // A sentence end inside a closed bracket does not end a description's lead.

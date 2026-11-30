@@ -1,0 +1,134 @@
+// The personal-data classifier (src/route-category.js) against the one main
+// shipped before it read segments and brackets (frozen at
+// scripts/fixtures/route-category-main-981600ca6.js). The rule it pins: the
+// current classifier refuses every text the frozen one refused, except a
+// phrase parted by a list separator (a comma, a semicolon or a pipe) outside
+// every bracket, the one relaxation the segment reading exists for. A
+// sentence mark, a bracket of any kind, a quote, an unpaired bracket or a
+// sentence end inside a bracket never lets a phrase through.
+//
+// The corpus: every personal-data phrase below (the positives of
+// scripts/test-router-people-data.js, as names and as description leads),
+// with each mark kind inserted at a word gap picked by a fixed seed, and each
+// bracket and quote pair wrapped around two words with a list separator
+// inside, as a route name and as a description. Deterministic; offline.
+//
+//   node scripts/test-route-category-differential.js
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { routeExcludedCategory, segmentWords } from "../src/route-category.js";
+import * as frozen from "./fixtures/route-category-main-981600ca6.js";
+
+let pass = 0;
+let fail = 0;
+const ok = (c, m) => { if (c) pass++; else { fail++; console.log(`FAIL - ${m}`); } };
+
+const PHRASES = [
+  "People search", "Find people by name, phone number or street address", "Person enrich", "Instant background check on any individual",
+  "Skip trace", "Locate a debtor from a name and last known address", "Reverse phone lookup", "Reverse email lookup", "The person behind an email address",
+  "Criminal records and arrest history for a named person across state databases", "List court cases and filings for a person by full name in one county court system",
+  "Tenant screening report", "Employment verification for a named employee", "Get a person's relatives, associates and past addresses from public records",
+  "Contact finder", "Find someone's email and direct dial from their name and company domain", "LinkedIn profile enrichment API for one B2B lead",
+  "Find email", "White pages", "Looks up a person from an email, name or company", "Sex offender registry check by name and ZIP code",
+  "Who lives at this address", "CNAM lookup", "Email Lookup", "Professional Email Search", "Work email lookup from a name and a company domain",
+  "Contact finder for sales teams", "Phone number lookup", "Lead enrichment for a CRM record", "Find a person's work email from a name and a company",
+  "Find a person's current address", "Find any person's phone number", "Email finder", "Inmate search", "Caller name lookup",
+];
+
+const LIST_SEPARATORS = [", ", "; ", " | ", ",", ";", "|"];
+const SENTENCE_MARKS = [". ", "! ", "? ", "... ", "?! ", ".", "!"];
+const SINGLE_BRACKETS = ["(", ")", "[", "]", "{", "}", "<", ">", "（", "）", "【", "】", "「", "」", "“", "”", "‘", "«", "»", "‹", "›", "„", "\"", "'", ") (", ")(", "( ", " )"];
+const PAIRS = [["(", ")"], ["[", "]"], ["{", "}"], ["<", ">"], ["（", "）"], ["［", "］"], ["【", "】"], ["「", "」"], ["“", "”"], ["‘", "’"], ["«", "»"], ["‹", "›"], ["„", "“"], ["\"", "\""], ["'", "'"], ["(", "]"], ["[", ")"], ["⟨", "⟩"], ["❨", "❩"]];
+const PAIR_INNER = [", ", "; ", " | ", ". ", "! ", " "];
+
+// A fixed-seed generator (mulberry32): the same corpus on every run.
+function rng(seed) {
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+const rand = rng(402);
+const pick = (n) => Math.floor(rand() * n);
+
+const cases = [];
+for (const phrase of PHRASES) {
+  const w = phrase.split(" ");
+  if (w.length < 2) continue;
+  for (const mark of [...LIST_SEPARATORS, ...SENTENCE_MARKS, ...SINGLE_BRACKETS]) {
+    const g = 1 + pick(w.length - 1);
+    const text = `${w.slice(0, g).join(" ")}${mark.startsWith(" ") || mark.endsWith(" ") ? mark : ` ${mark}`}${w.slice(g).join(" ")}`;
+    cases.push({ text, mark, exempt: LIST_SEPARATORS.includes(mark) });
+    // The same mark glued to the word before it ("current! address").
+    cases.push({ text: `${w.slice(0, g).join(" ")}${mark.trim()} ${w.slice(g).join(" ")}`, mark: `${mark.trim()}+glued`, exempt: LIST_SEPARATORS.includes(mark) });
+  }
+  for (const [open, close] of PAIRS) {
+    for (const inner of PAIR_INNER) {
+      const i = pick(w.length - 1);
+      const aside = `${w[i]}${inner}${w[i + 1]}`;
+      cases.push({ text: [...w.slice(0, i), `${open}${aside}${close}`, ...w.slice(i + 2)].join(" "), mark: `${open}${inner.trim() || "_"}${close}`, exempt: false });
+    }
+  }
+}
+// The three shapes found open on 1ca73b173, held by name.
+const TARGETED = [
+  // As a description this one ends its lead at "current" (the lead is the first sentence).
+  { text: "Find a person's current! address", mark: "sentence mark in a name", exempt: false, nameOnly: true },
+  { text: "Find a person's )(current, verified)( address", mark: "pair inside stray brackets", exempt: false },
+  { text: `Find a person's ${"(".repeat(50)}current, verified${")".repeat(49)} address`, mark: "50 openers, 49 closers", exempt: false },
+  { text: "Find a person's 'current, verified' address", mark: "straight single quotes", exempt: false },
+  { text: "Find a person's \"current, verified\" address", mark: "straight double quotes", exempt: false },
+  { text: "Find a person's „current, verified“ address", mark: "low and high quotes", exempt: false },
+  { text: "Find a person's «current, verified» address", mark: "guillemets", exempt: false },
+];
+cases.push(...TARGETED);
+ok(cases.length >= 2000 && cases.length <= 12000, `control: the corpus holds a few thousand texts (${cases.length})`);
+
+const asName = (text) => ({ route: "/api/x", slug: "x", name: text, description: "" });
+const asDescription = (text) => ({ route: "/api/x", slug: "x", name: "Data API", description: text });
+let frozenRefused = 0;
+let exempted = 0;
+const missed = [];
+for (const c of cases) {
+  for (const [field, row] of [["name", asName(c.text)], ["description", asDescription(c.text)]]) {
+    if (!frozen.routeExcludedCategory(row)) continue;
+    frozenRefused++;
+    if (c.exempt) { exempted++; continue; }
+    if (!routeExcludedCategory(row)) missed.push(`${field} [${c.mark}] ${JSON.stringify(c.text.slice(0, 90))}`);
+  }
+}
+ok(frozenRefused > 2000, `control: the frozen classifier refuses most of the corpus (${frozenRefused} field readings)`);
+ok(exempted > 0, `control: list-separator cases are in the corpus (${exempted} exempt)`);
+ok(missed.length === 0, `every text the frozen classifier refused is refused now, unless a list separator parts it outside a bracket (${missed.length} missed${missed.length ? `: ${missed.slice(0, 12).join(" ; ")}` : ""})`);
+for (const t of TARGETED) ok(routeExcludedCategory(asName(t.text)) === "personal_data" && (t.nameOnly || routeExcludedCategory(asDescription(t.text)) === "personal_data"), `refused as a name${t.nameOnly ? "" : " and as a description"}: ${t.mark}`);
+
+// The relaxation itself: a phrase parted by a list separator outside every
+// bracket is not personal data (the false positives the segments fixed).
+const LIST_NEGATIVES = [
+  "DNS lookup, email security and SSL/TLS certificate inspection",
+  "DNS lookup, email security settings, certificate checks and mail routing for a domain",
+  "Domain lookup; email deliverability score",
+  "MX lookup | email routing",
+  "Parses the sender email, lookup results cached for an hour",
+];
+for (const t of LIST_NEGATIVES) {
+  ok(routeExcludedCategory(asName(t)) === null && routeExcludedCategory(asDescription(t)) === null, `a list separator outside brackets parts the phrase: ${JSON.stringify(t)}`);
+}
+ok(LIST_NEGATIVES.some((t) => frozen.routeExcludedCategory(asName(t))), "control: the frozen classifier refused at least one of those (the false positive fixed)");
+// Out of scope, noted: a straight single quote between two letters is an
+// apostrophe, so "person's" stays one word and never opens a quote.
+ok(routeExcludedCategory(asName("Find a person's current address")) === "personal_data", "an apostrophe between letters is a word, not a quote");
+
+// Linear time on long hostile runs.
+{
+  const words = (x) => x.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const runs = { punctuation: "?.!".repeat(33_334), openers: "(".repeat(100_000), closers: ")".repeat(100_000), quotes: "\"".repeat(100_000), apostrophes: "a'".repeat(50_000), mixed: "(“, ‘.) ".repeat(14_286) };
+  for (const [k, s] of Object.entries(runs)) {
+    segmentWords(s.slice(0, 300), words);
+    const t0 = process.hrtime.bigint();
+    segmentWords(s, words);
+    routeExcludedCategory({ route: "/a", name: s, description: s });
+    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    ok(ms < 50, `a 100k-character ${k} run reads in under 50 ms (${ms.toFixed(1)} ms)`);
+  }
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
