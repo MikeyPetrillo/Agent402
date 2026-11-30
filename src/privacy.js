@@ -433,7 +433,8 @@ ${walletSignInOn ? `  <li id="wallet-sign-in"><b>Wallet sign-in.</b> You can sig
   are recorded as for any other payment.</li>
 ` : ""}${awsOn ? `  <li id="aws-marketplace"><b>AWS Marketplace.</b> A call bought through AWS Marketplace is paid with a token AWS
   issues; AWS processes your AWS account and billing data under its own privacy notice. We do not store the AWS buyer
-  id: a digest of it, held in memory for one minute, limits request rates. We keep, for ${AWS_UNANSWERED_KEEP_DAYS} days, each AWS
+  id: a digest of it, held in memory for one minute, limits request rates, and the id of each of the last ten sales is held in
+  memory for our own review. We keep, for ${AWS_UNANSWERED_KEEP_DAYS} days, each AWS
   payment that bought no answer (the payment id, the tool, the times, the status, the attempts left and the list
   price), so it can be reviewed and adjusted through AWS.</li>
 ` : ""}${upstreamKeyPrivacyItem()}  <li><b>Payment metadata.</b> Beyond what the payment protocol needs to verify and settle a payment, our

@@ -26,7 +26,7 @@ const PINS = {
   // conformance document reads them too), so that file is hashed with it.
   // Both print the credits figures (src/credits-figures.js), so it is hashed with them.
   "src/terms.js": { date: "2026-12-01", sha: "8300f17cdeed2d5b", with: ["src/refund-terms.js", "src/credits-figures.js", "src/aws-unanswered-copy.js"] },
-  "src/privacy.js": { date: "2026-12-01", sha: "ede8ab0e7db0f455", with: ["src/credits-figures.js"] },
+  "src/privacy.js": { date: "2026-12-01", sha: "94d50031e7b68a4a", with: ["src/credits-figures.js"] },
 };
 let pass = 0, fail = 0;
 const TODAY = new Date().toISOString().slice(0, 10);

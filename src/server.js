@@ -12863,7 +12863,7 @@ app.get("/__operator/aws.json", async (req, res) => {
   const record = AWS_GATE ? await AWS_GATE.unanswered() : null;
   const unanswered = AWS_GATE ? await AWS_GATE.unansweredWord({ noticeMinutes: refundNoticeMinutes(), owedHours: Number(process.env.REFUND_OWED_ALARM_HOURS) || 48 }).catch(() => ({ status: "unknown" })) : null;
   res.set("Cache-Control", "private, no-store").json(AWS_GATE
-    ? { enabled: true, routes: AWS_GATE.slugs(), endpointSlug: AWS_GATE.endpointSlug, notServed: AWS_ROUTES.refused, sinceBoot: AWS_GATE.stats(), unanswered, chargedWithoutAnswerReadable: record.ok, chargedWithoutAnswer: record.entries }
+    ? { enabled: true, routes: AWS_GATE.slugs(), endpointSlug: AWS_GATE.endpointSlug, notServed: AWS_ROUTES.refused, sinceBoot: AWS_GATE.stats(), recentBuyers: AWS_GATE.recentBuyers(), unanswered, chargedWithoutAnswerReadable: record.ok, chargedWithoutAnswer: record.entries }
     : { enabled: false, ...(AWS_ROUTES ? { notServed: AWS_ROUTES.refused } : {}) });
 });
 // The operator's review of an AWS payment that bought no answer (a billing
