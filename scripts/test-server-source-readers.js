@@ -97,6 +97,30 @@ const dir = join(REPO_ROOT, "src", "server");
 const onDisk = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".js")).map((f) => `src/server/${f}`) : [];
 ok(new Set(mods).size === mods.length, `each inlined module has one marker in src/server.js (${mods.length})`);
 ok(onDisk.every((m) => mods.includes(m)) && mods.every((m) => onDisk.includes(m)), `every src/server/ module is inlined and every marker names one (${onDisk.join(", ") || "none yet"})`);
+// A moved module has no import-time effect: imports and comments, then one
+// exported factory whose body ends the file. Its moved lines run only when
+// server.js calls the factory, at the line the code held.
+/** Why a module's text is not that shape, or "" when it is. */
+export function moduleShapeProblem(text) {
+  const lines = text.split("\n");
+  let i = 0;
+  while (i < lines.length && (/^\s*(?:\/\/.*)?$/.test(lines[i]) || /^import [^;]*;$/.test(lines[i]))) i++;
+  if (!/^export function \w+\((?:ctx|app, ctx)\) \{$/.test(lines[i] || "")) return `line ${i + 1} is not the exported factory: ${String(lines[i]).slice(0, 80)}`;
+  const rest = lines.slice(i + 1);
+  if (rest.some((l) => /^export\b/.test(l))) return "a second top-level export";
+  let end = lines.length - 1;
+  while (end > i && !lines[end].trim()) end--;
+  if (lines[end] !== "}") return "the factory's closing brace does not end the file";
+  return "";
+}
+ok(moduleShapeProblem("// c\nimport { a } from \"../a.js\";\n\nexport function createX(ctx) {\nconst y = 1;\n}\n") === "", "control: an import-and-factory module reads as the shape");
+ok(moduleShapeProblem("import { a } from \"../a.js\";\nsetInterval(a, 1000);\nexport function createX(ctx) {\n}\n") !== "", "control: a statement before the factory is refused");
+ok(moduleShapeProblem("export function createX(ctx) {\n}\nconst cache = new Map();\n") !== "", "control: a statement after the factory is refused");
+for (const m of onDisk) {
+  const why = moduleShapeProblem(readFileSync(join(REPO_ROOT, m), "utf8"));
+  ok(!why, `${m} has no import-time effect (imports, then one exported factory)${why ? `: ${why}` : ""}`);
+}
+
 const srv = serverSource();
 ok(!/^[ \t]*\/\/ @inline(?:-begin|-end)?\b/m.test(srv), "the inlined server source holds no marker or mark");
 ok(srv.includes("const app = express();") && srv.length >= readFileSync(join(REPO_ROOT, "src", "server.js"), "utf8").length, "serverSource() reads the real src/server.js");

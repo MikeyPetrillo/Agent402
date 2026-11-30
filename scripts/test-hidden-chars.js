@@ -19,6 +19,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { hiddenCharacters, decodeTagCharacters } from "../src/hidden-chars.js";
+import { inlinedModules } from "./lib/server-source.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -35,7 +36,8 @@ const ALLOW = new Map([]);
 // one of them needs its own ALLOW entry, the same as in prose.
 // The coding-agent plugins (plugins/, their skills) are read like the other
 // markdown trees, and every plugin manifest is scanned whole like a source file.
-const SOURCE_FILES = ["src/mcp-flagship.js", "src/mcp-http.js", "src/server.js", "mcp/index.js"];
+// The modules moved out of src/server.js are scanned with it.
+const SOURCE_FILES = ["src/mcp-flagship.js", "src/mcp-http.js", "src/server.js", ...inlinedModules(), "mcp/index.js"];
 const PLUGIN_MANIFEST = /(^|\/)\.(claude|codex|cursor)-plugin\/[^/]+\.json$|\.plugin\.json$/;
 const PATHS = ["CLAUDE.md", "README.md", ".claude", "wiki", "docs", "mcp/README.md", "client/README.md", "openclaw/README.md", "tollbooth/README.md", "adapters", "plugins", ".claude-plugin", ".codex-plugin", ".cursor-plugin", "openclaw/openclaw.plugin.json", ...SOURCE_FILES];
 const tracked = execFileSync("git", ["ls-files", "-z", "--", ...PATHS], { cwd: ROOT, encoding: "utf8" })
