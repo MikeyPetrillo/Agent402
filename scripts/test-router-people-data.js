@@ -60,6 +60,8 @@ const POSITIVES = [
   { route: "/registry/check", name: "Registry check", description: "Sex offender registry check by name and ZIP code." },
   { route: "/residents", name: "Residents", description: "Who lives at this address: current residents with names and ages." },
   { route: "/v1/lookup", name: "Lookup", description: "Fast lookup.", tags: ["people search", "identity"] },
+  { route: "/v1/lookup", name: "Person lookup kit", description: "Fast lookup.", tags: ["email finder"] },
+  { route: "/v1/lookup", name: "Lookup", description: "Everything about a person in one call.", tags: ["phone number lookup"] },
   { route: "/api/v1/caller-id", name: "Caller ID", description: "CNAM lookup: caller name for any US phone number." },
   // Email, contact and phone lookups, and enrichment of a lead, however the
   // seller words or spells the product (an identifier reads as its words).
@@ -72,6 +74,22 @@ const POSITIVES = [
   { route: "/v1/x", name: "x", description: "Lead enrichment for a CRM record." },
   { route: "/api/leadEnrichment", name: "x", description: "Returns it." },
   { route: "/v1/x", name: "x", description: "Find a person's work email from a name and a company." },
+  // A company's or a business's published contacts read off its website: a
+  // contact page lists named staff as often as role inboxes (owner decision,
+  // 2026-11-30: refused like a contact finder).
+  { route: "/contacts", name: "Website contacts", description: "Extract public business emails, phone numbers and social profiles from a website. Batch-safe contact enrichment for agents." },
+  { route: "/v1/x", name: "Emails and phones found on websites", description: "Returns it." },
+  { route: "/v1/x", name: "x", description: "Company enrichment by domain: firmographics, contacts, socials and tech stack." },
+  // A finder of contacts named in so many words, and a contact's enrichment
+  // with a lead word between.
+  { route: "/v1/agent/tools/gtm_find_contacts", name: "Find contacts", description: "Profiles and names: 1 credit per email, 5 per phone." },
+  { route: "/v1/x", name: "B2B Contact Lead Enrichment", description: "Returns it." },
+  // A lead or prospect with a person named, or looked up by a person's name.
+  { route: "/v1/x", name: "x", description: "Lead enrichment from a full name and a company." },
+  // A named person found or profiled.
+  { route: "/v1/x", name: "Find a company decision-maker", description: "Returns one senior person for a business function." },
+  { route: "/v1/x", name: "x", description: "Get a person's public LinkedIn profile by profile slug." },
+  { route: "/v1/x", name: "x", description: "Look up one public social profile by username." },
 ];
 const CONTROLS = [
   { route: "/api/company-enrich", name: "Company enrich", description: "Org enrich / company enrichment by domain or name. Firmographics pack: name, employees, country, industry, website." },
@@ -95,9 +113,26 @@ const CONTROLS = [
   { route: "/v1/fake/person", name: "Fake person generator", description: "A random fake person (name, address, phone) for test fixtures." },
   { route: "/v1/vision/detect", name: "Object detection", description: "Detect people and person bounding boxes in an image." },
   { route: "/entity-extract", name: "Entity extract", description: "Extract named entities from text: people, organizations, locations, dates and emails." },
-  { route: "/contacts", name: "Website contacts", description: "Extract public business emails, phone numbers and social profiles from a website. Batch-safe contact enrichment for agents." },
   { route: "/extract/resume", name: "Resume parser", description: "Extract structured data from resume text: name, contact info, skills and work experience, so agents can automate applicant screening." },
   { route: "/api/ip-lookup", name: "IP lookup", description: "IP geolocation, ASN, and proxy detection for any address." },
+  // A contact-channel tag (a seller's search keyword) refuses only when the
+  // name or the lead points at a person.
+  { route: "/v1/parse", name: "Parse phone number", description: "Parse, validate and format a phone number.", tags: ["phone number lookup", "validate phone number"] },
+  { route: "/v1/audit", name: "Contact page audit", description: "Audit a public website for a discoverable contact page.", tags: ["contact page discovery", "website audit"] },
+  { route: "/v1/booking", name: "Booking link", description: "Find a restaurant's online booking link from its website.", tags: ["Business phone lookup", "Lead enrichment"] },
+  // Enrichment named apart from any person word.
+  { route: "/v1/launches", name: "Launch leads: every enriched launch", description: "Startups that launched this week." },
+  { route: "/v1/score", name: "Score business websites for CRM enrichment and lead generation", description: "Returns a score." },
+  // A detector finds emails in the text it is given; a company's lead
+  // enrichment in a use list; an audit of a site's contact discovery; a
+  // business lead (places).
+  { route: "/v1/scan/pii", name: "PII detector and redactor: finds emails, phone numbers and IBANs", description: "Masked findings with positions in text or a URL." },
+  { route: "/api/pa-business", name: "Business registry lookup", description: "Search state business-registration records by company name for vendor verification, due diligence, and lead enrichment. Returns filing number and registered address." },
+  { route: "/v1/contact-discovery-audit", slug: "seo_contact_discovery_audit", name: "Contact page audit", description: "Returns an audit of a public website." },
+  { route: "/v1/leads.enrich", name: "Enrich lead details", description: "Looks up current phone, website, rating and whether each place is still operating." },
+  // Decision-makers and profiles as prose, not a product.
+  { route: "/v1/dash", name: "Dashboard", description: "A weekly dashboard for decision makers in finance." },
+  { route: "/v1/user/profile", name: "Account profile", description: "Read your own account profile and settings." },
 ];
 for (const r of POSITIVES) ok(personalDataMatch(r) !== null && routeExcludedCategory(r) === "personal_data", `matches: ${r.route} (${personalDataMatch(r)})`);
 for (const r of CONTROLS) ok(personalDataMatch(r) === null && routeExcludedCategory(r) === null, `does not match: ${r.route}${personalDataMatch(r) ? ` (matched ${personalDataMatch(r)})` : ""}`);

@@ -16,7 +16,7 @@
 // patterns over bounded text; no model, no network.
 
 import { stockToolServed, stockQuoteEnabled } from "./tools/stock-provider.js";
-import { segmentWords } from "./route-category.js";
+import { segmentWords, namedBusinessLeadOnly } from "./route-category.js";
 
 const TEXT_MAX = 500;
 // Lowercase, every run of other characters one space, padded with a space at
@@ -337,11 +337,22 @@ const EMAIL_FINDER_RES = [
   / (?:work|business|professional|corporate) emails? (?:address(?:es)? )?(?:of|for|lookup|look up|finder|search|discovery) /,
 ];
 const asksEmailFinder = (n) => EMAIL_FINDER_RES.some((re) => re.test(n));
-const namedForEmailFinder = (n) => / (?:find|finds|finder|lookup|discovery|search) (?:work )?emails? /.test(n) || / emails? (?:address )?(?:finder|lookup|discovery|search) /.test(n);
+// A detector or redactor "finds emails" in the text it is given: not a finder.
+const DETECTOR_RE = / (?:pii|detector|detectors|detect|detects|detection|redact|redacts|redactor|redaction|mask|masks|masking|anonymize|anonymizes|anonymizer|scrub|scrubs|scrubber) /;
+const namedForEmailFinder = (n) => !DETECTOR_RE.test(n) && (/ (?:find|finds|finder|lookup|discovery|search) (?:work )?emails? /.test(n) || / emails? (?:address )?(?:finder|lookup|discovery|search) /.test(n));
 
 const ENRICH_RE = / (?:enrich|enriches|enriching|enrichment|enriched) /;
 const PERSON_RE = / (?:person|persons|people|peoples|contact|contacts|lead|leads|prospect|prospects|individual|individuals|candidate|candidates|linkedin) /;
 const asksPersonEnrichment = (n) => ENRICH_RE.test(n) && PERSON_RE.test(n);
+// A listing is named for it only when the two words stand together ("Person
+// Enrich", "Bulk Contact Enrichment", "Enrich a person"), never when they
+// merely share a name ("Enrich a company: firmographics, contacts"); the same
+// shape as NAMED_PERSON_ENRICH in src/route-category.js. A query still asks
+// in any word order ("enrich this person's profile").
+const ENRICH_WORD = "(?:enrich|enriches|enriching|enrichment|enriched)";
+const PERSON_WORD = "(?:person|persons|people|peoples|contact|contacts|lead|leads|prospect|prospects|individual|individuals|candidate|candidates|linkedin)";
+const PERSON_ENRICH_NAMED = new RegExp(` ${PERSON_WORD}(?: s)?(?: (?:and|or))?(?: (?:company|companies|business|businesses|organization|organizations))?(?: (?:data|profile|profiles|record|records|details|info))? ${ENRICH_WORD} | ${ENRICH_WORD}(?: (?:a|an|the|any|your|my|one|b2b|bulk|single|full)){0,2} ${PERSON_WORD} `);
+const namedForPersonEnrichment = (n) => PERSON_ENRICH_NAMED.test(n);
 
 // HAND-OFF ONLY. A family that carries `handOff` is listed and never bought:
 // /api/find and /api/route still name the outside sellers named for the job,
@@ -463,7 +474,7 @@ export const CAPABILITY_GAPS = Object.freeze([
     label: "enriching a person's profile",
     terms: Object.freeze(["enrich", "enrichment", "person", "contact"]),
     asks: asksPersonEnrichment,
-    covers: asksPersonEnrichment,
+    covers: namedForPersonEnrichment,
   }),
 ]);
 
@@ -510,7 +521,12 @@ export function handOffGap(query) {
  *  whatever task brought it up. */
 export function handOffFamilyOf(row) {
   if (!row || typeof row !== "object") return null;
-  for (const gap of CAPABILITY_GAPS) if (gap.handOff && gapNamedBy(gap, typeof row.slug === "string" ? row.slug : "", typeof row.name === "string" ? row.name : "")) return gap;
+  for (const gap of CAPABILITY_GAPS) {
+    if (!gap.handOff || !gapNamedBy(gap, typeof row.slug === "string" ? row.slug : "", typeof row.name === "string" ? row.name : "")) continue;
+    // "Enrich lead details" for places: a business lead, not a person.
+    if (gap.id === "person-enrichment" && namedBusinessLeadOnly(row)) continue;
+    return gap;
+  }
   return null;
 }
 

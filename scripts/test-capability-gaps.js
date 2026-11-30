@@ -800,7 +800,7 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
         "Email (finder)", "Work email [lookup] by name", "(Email) finder", "Email (finder",
         // An aside of several words reads in line too.
         "Email (finder tool)", "Work email (lookup by name) API"],
-      "person-enrichment": ["person-enrich", "Person enrichment", "people-enrichment", "contact-enrichment", "Contact enrichment", "enrich-contacts", "leadEnrichment", "LeadEnrich", "enrich_lead", "enrich-person", "Prospect enrichment", "candidate-enrichment", "linkedin-enrich", "enrich_linkedin_profile", "enriched-contacts", "people's enrichment", "Individual enrichment API", "Company enrichment and lead scoring", "People: enrichment", "contact/enrichment",
+      "person-enrichment": ["person-enrich", "Person enrichment", "people-enrichment", "contact-enrichment", "Contact enrichment", "enrich-contacts", "leadEnrichment", "LeadEnrich", "enrich_lead", "enrich-person", "Prospect enrichment", "candidate-enrichment", "linkedin-enrich", "enrich_linkedin_profile", "enriched-contacts", "people's enrichment", "Individual enrichment API", "People: enrichment", "contact/enrichment",
         // A bracketed aside is cut out and read as its own segment.
         "Contact (enrichment) API", "Lead [enrichment] from name and company", "(People) enrichment", "Enrichment (person) API"],
     };
@@ -816,10 +816,23 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
     }
     for (const nm of ["email-validate", "Email deliverability", "emailValidate", "mailbox-provider", "Email domain check", "company-enrich", "Wallet enrich", "phone-validate", "send-email", "Enrich JSON",
       // A phrase never spans a list or clause boundary (src/route-category.js segmentWords).
-      "DNS lookup, email security and SSL/TLS certificate inspection", "Domain lookup; email deliverability", "Contact page crawl / lead time stats"]) {
+      "DNS lookup, email security and SSL/TLS certificate inspection", "Domain lookup; email deliverability", "Contact page crawl / lead time stats",
+      // Enrichment of a person is named only when the two words stand together.
+      "Company enrichment and lead scoring", "Enrich a company: contacts, firmographics", "Launch leads: every enriched launch",
+      // A detector finds emails in the text it is given.
+      "PII detector and redactor: finds emails, phone numbers and IBANs", "Email redactor: finds emails in text"]) {
       const row = { slug: nm, name: nm };
       ok(handOffFamilyOf(row) === null && routeExcludedCategory({ route: "/api/x", ...row, description: "Returns it." }) === null, `CONTROL a listing named ${nm} is neither hand-off nor personal data`);
     }
+  }
+  // A business lead: a name that enriches a lead (never a person or a
+  // contact) on a listing about places is not person-enrichment; the same
+  // name on a listing about no business stays hand-off.
+  {
+    const places = { slug: "leads.enrich", name: "Enrich lead details", description: "Looks up current phone, website, rating and whether each place is still operating." };
+    ok(handOffFamilyOf(places) === null, "a business lead (places) is not named for person-enrichment");
+    ok(handOffFamilyOf({ ...places, description: "Returns it." })?.id === "person-enrichment", "CONTROL the same name with no business named stays person-enrichment");
+    ok(handOffFamilyOf({ ...places, name: "Enrich contact details" })?.id === "person-enrichment", "CONTROL a contact's enrichment on the same listing stays person-enrichment");
   }
   // An email finder of ours, when its key lists it, is named for the job and clears the gap.
   {

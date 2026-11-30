@@ -19,7 +19,7 @@
 //
 //   node scripts/test-route-category-differential.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { routeExcludedCategory, segmentWords } from "../src/route-category.js";
+import { routeExcludedCategory, segmentWords, __routeCategoryGatesForTests as gates } from "../src/route-category.js";
 import * as frozen from "./fixtures/route-category-main-981600ca6.js";
 
 let pass = 0;
@@ -130,9 +130,18 @@ for (const t of TARGETED) ok(routeExcludedCategory(asName(t.text)) === "personal
     }
   }
   const refusedBefore = rows.filter((r) => frozen.routeExcludedCategory(r));
-  const crossMissed = refusedBefore.filter((r) => !routeExcludedCategory(r)).map((r) => JSON.stringify(r).slice(0, 120));
+  // The second relaxation: a contact-channel phrase (an email, phone or
+  // contact lookup, a finder, an enrichment) that needs a tag's words is not
+  // personal data unless the name, the lead or a tag names a person. Each
+  // such row is refused again once a tag names one (before or after its own,
+  // whichever keeps the phrase's words together).
+  const tagRelaxed = (r) => Array.isArray(r.tags) && r.tags.length > 0 && !gates.pointsAtPerson(r) && gates.tagNeedsPerson.has(frozen.personalDataMatch(r))
+    && [[...r.tags, "person"], ["person", ...r.tags]].some((tags) => routeExcludedCategory({ ...r, tags }) === "personal_data");
+  const relaxedRows = refusedBefore.filter((r) => !routeExcludedCategory(r) && tagRelaxed(r));
+  const crossMissed = refusedBefore.filter((r) => !routeExcludedCategory(r) && !tagRelaxed(r)).map((r) => JSON.stringify(r).slice(0, 120));
+  ok(relaxedRows.length > 0 && relaxedRows.every((r) => r.tags.length), `control: the tag relaxation is exercised (${relaxedRows.length} rows) and only on rows with tags`);
   ok(rows.length > 1000 && refusedBefore.length > 500, `control: the cross-field corpus holds ${rows.length} rows, ${refusedBefore.length} refused by the frozen classifier`);
-  ok(crossMissed.length === 0, `a phrase split across two fields is refused whenever the frozen classifier refused it (${crossMissed.length} missed${crossMissed.length ? `: ${crossMissed.slice(0, 8).join(" ; ")}` : ""})`);
+  ok(crossMissed.length === 0, `a phrase split across two fields is refused whenever the frozen classifier refused it, except a contact-channel phrase that needs a tag with no person named (${crossMissed.length} missed${crossMissed.length ? `: ${crossMissed.slice(0, 8).join(" ; ")}` : ""})`);
   for (const r of rows.slice(0, 5)) ok(routeExcludedCategory(r) === "personal_data", `refused across fields: ${JSON.stringify(r)}`);
 }
 
