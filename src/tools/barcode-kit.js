@@ -15,6 +15,7 @@ import { declaredDimensions, assertInflateWithinDeclared } from "./image-ops.js"
 import { runImageOffThread } from "./image-pool.js";
 import { readInlineImage, inlineImageSchemaText, decodableImage } from "../inline-image.js";
 import { heicDecodeEnabled, withHeic } from "../heic-switch.js";
+import { currentCallUnpaid } from "../dispatch-caller.js";
 
 function bad(message) {
   const err = new Error(message);
@@ -40,7 +41,9 @@ async function toImageBuffer(imageField) {
   if (typeof imageField !== "string" || !imageField.trim()) throw bad(`Missing "image" (base64 ${B64_FORMATS}, optionally a data: URL)`);
   const read = readInlineImage(imageField, { tool: "barcode-decode", ...BARCODE_INLINE });
   const format = read.format === "heic" ? "png" : read.format;
-  const buf = await decodableImage(read.buffer, { formats: BARCODE_INLINE.formats, tool: "barcode-decode", maxPixels: MAX_PIXELS });
+  // A HEIC photo is decoded on a paid call only (currentCallUnpaid: a
+  // proof-of-work or free connector call answers 415).
+  const buf = await decodableImage(read.buffer, { formats: BARCODE_INLINE.formats, tool: "barcode-decode", maxPixels: MAX_PIXELS, unpaid: currentCallUnpaid() });
   // The header's size, before any decoder (400s, as this tool always answered).
   const dims = declaredDimensions(buf);
   if (!dims || !(dims.width > 0) || !(dims.height > 0)) throw bad(`could not decode ${format === "png" ? "PNG" : "JPEG"} image: unreadable header`);
@@ -120,7 +123,7 @@ export const BARCODE_TOOLS = [
     // Reads an inline image under its own caps: served free from a large connector message.
     largeInput: true,
     description:
-      `Decode a barcode or QR code from an image. Send a base64 PNG or JPEG (or a data: URL${HEIC_ON ? "; a HEIC photo is read too" : ""}); returns the decoded text and the symbology. Reads QR, DataMatrix, and 1D barcodes (EAN/UPC/Code39/Code128/ITF/Codabar). Deterministic, no network, no model.`,
+      `Decode a barcode or QR code from an image. Send a base64 PNG or JPEG (or a data: URL${HEIC_ON ? "; a HEIC photo is read on a paid call" : ""}); returns the decoded text and the symbology. Reads QR, DataMatrix, and 1D barcodes (EAN/UPC/Code39/Code128/ITF/Codabar). Deterministic, no network, no model.`,
     tags: ["barcode", "qr", "qr-code", "decode", "scanner", "ean", "upc", "datamatrix"],
     discovery: {
       bodyType: "json",
@@ -128,7 +131,7 @@ export const BARCODE_TOOLS = [
       input: { image: "iVBORw0KGgoAAAANSUhEUgAAAGwAAABsCAYAAACPZlfNAAAAAklEQVR4AewaftIAAALNSURBVO3BW2rgUAwFwT7C+99yTz4vImDjvNCgqviBNUaxRinWKMUapVijXHwiCX9N5bskoVO5k4S/pnIq1ijFGqVYoxRrlIuHVH5KEp5IwknlrSScVJ5Q+SlJuFOsUYo1SrFGKdYoF1+QhDdU3lC5k4TflIQ3VN4o1ijFGqVYo1wMloRO5YkkTFSsUYo1SrFGKdYoF4Mk4aTyRBL+F8UapVijFGuUYo1y8QUqv0nlThKeUPkOKr+pWKMUa5RijXLxUBL+WhJOKk+odEk4qTyRhL9UrFGKNUqxRinWKPED/5EkdCr/i2KNUqxRijVKsUa5+EQSOpUuCSeVLgmdyikJncqdJLyVhJPKG0noVO4koVO5U6xRijVKsUaJH3gpCXdU/loSOpVTEjqVLgknlTeS8ITKqVijFGuUYo1SrFEuPpGEJ1S+QxI6lS4JJ5UuCd8lCW8k4Y5Kl4Q7xRqlWKMUa5RijRI/0CThCZVTEjqVLgknlTeS8JNUuiS8ofIdijVKsUYp1ijFGiV+oElCp9Il4aTSJeENlS4JJ5UnktCpnJLwhkqXhDdU7hRrlGKNUqxR4geGSMIbKm8k4Y5Kl4Q7Km8Ua5RijVKsUYo1ysUnkvDXVDqVUxLeSsJJpVO5k4QnVO4koVM5FWuUYo1SrFGKNcrFQyo/JQlvqHRJeELlThLuqLyRhE7lTrFGKdYoxRrl4guS8IbKG0k4qXQqTyThpPKEyikJnUqXhDtJ6FROxRqlWKMUa5RijXIxiMopCZ1Kl4RO5ZSETuWOyhMqpyR0KneKNUqxRinWKMUa5WKQJJxUflISOpVTEp5QOal0SehUTsUapVijFGuUiy9Q+U0qpyR0Kk8k4Y5Kl4STyhtJeKNYoxRrlGKNUqxRLh5Kwl9LwndROSWhS0KnckpCp9Il4aTSJeFOsUYp1ijFGqVYo8QPrDGKNUqxRinWKP8AIFwq4iXMWtcAAAAASUVORK5CYII=" },
       inputSchema: {
         properties: {
-          image: { type: "string", description: `base64-encoded ${B64_FORMATS}, optionally a data: URL. ${inlineImageSchemaText({ ...BARCODE_INLINE, restBodyBytes: 100 * 1024 })}` },
+          image: { type: "string", description: `base64-encoded ${B64_FORMATS}, optionally a data: URL. ${inlineImageSchemaText({ ...BARCODE_INLINE, restBodyBytes: 100 * 1024 })}${HEIC_ON ? " A HEIC photo is decoded on a paid call only." : ""}` },
         },
         required: ["image"],
       },

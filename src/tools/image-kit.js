@@ -23,6 +23,7 @@ import { runImageOffThread, LARGE_JOB_TIMEOUT_MS } from "./image-pool.js";
 import { readInlineImage, isDataUrl, inlineImageSchemaText, decodableImage, sniffImageFormat } from "../inline-image.js";
 import { heifLayout, heifExifBuffer } from "./image-heif.js";
 import { heicDecodeEnabled, withHeic } from "../heic-switch.js";
+import { currentCallUnpaid } from "../dispatch-caller.js";
 
 // The content types resize/convert/thumbnail answer with (raw bytes through
 // the route binder's __binary sentinel, chosen by `format`). Declared on each
@@ -52,7 +53,8 @@ const B64_FORMATS = HEIC_ON ? "PNG/JPEG/BMP/HEIC" : "PNG/JPEG/BMP";
 const INLINE_TEXT = inlineImageSchemaText({ formats: IMAGE_INLINE_FORMATS, maxBytes: IMAGE_INLINE_MAX_BYTES });
 // The proof-of-work tools (resize, convert, thumbnail) keep the global 100 KB
 // body on their HTTP routes: an unpaid body is not read past it there.
-const INLINE_TEXT_FREE = inlineImageSchemaText({ formats: IMAGE_INLINE_FORMATS, maxBytes: IMAGE_INLINE_MAX_BYTES, restBodyBytes: 100 * 1024 });
+// Their HEIC decode runs on a paid call only (transformOffThread).
+const INLINE_TEXT_FREE = `${inlineImageSchemaText({ formats: IMAGE_INLINE_FORMATS, maxBytes: IMAGE_INLINE_MAX_BYTES, restBodyBytes: 100 * 1024 })}${HEIC_ON ? " A HEIC photo is decoded on a paid call only." : ""}`;
 
 // image-exif reads metadata and decodes no pixels, so it takes every format
 // the reader knows and no pixel cap (a stripped or unknown container answers
@@ -61,24 +63,25 @@ const EXIF_INLINE = { formats: ["png", "jpeg", "tiff", "bmp", "gif", "webp", "he
 
 /** The bytes the tool's decoder reads: a HEIC image decoded to PNG under the
  *  pixel cap, any other image as it came (src/inline-image.js decodableImage). */
-function forDecoder(buf, { name = "image", tool, maxPixels = MAX_SRC_PIXELS, formats = IMAGE_INLINE_FORMATS, raw = false } = {}) {
-  return raw ? buf : decodableImage(buf, { formats, field: name, tool: tool || "this tool", maxPixels });
+function forDecoder(buf, { name = "image", tool, maxPixels = MAX_SRC_PIXELS, formats = IMAGE_INLINE_FORMATS, raw = false, unpaid = false } = {}) {
+  return raw ? buf : decodableImage(buf, { formats, field: name, tool: tool || "this tool", maxPixels, unpaid });
 }
 
-function decodeB64(field, { name = "image", tool, maxPixels = MAX_SRC_PIXELS, formats = IMAGE_INLINE_FORMATS, raw = false } = {}) {
+function decodeB64(field, { name = "image", tool, maxPixels = MAX_SRC_PIXELS, formats = IMAGE_INLINE_FORMATS, raw = false, unpaid = false } = {}) {
   if (typeof field !== "string" || !field.trim()) throw bad(`Missing "image" (base64 ${B64_FORMATS}, optionally a data: URL)`);
   // The format and the header's size are read by the pool's own header check
   // (image-headers.js, before any decoder), whose refusals this tool always gave.
   const { buffer } = readInlineImage(field, { field: name, tool: tool || "this tool", formats, maxBytes: IMAGE_INLINE_MAX_BYTES, maxPixels, toolReadsHeader: true });
-  return forDecoder(buffer, { name, tool, maxPixels, formats, raw });
+  return forDecoder(buffer, { name, tool, maxPixels, formats, raw, unpaid });
 }
 
 // The base64-only path for the three compute-payable tools. The bytes are decoded
 // here (native base64, cheap) and everything expensive happens in the worker; the
 // pool applies FREE_MAX_SRC_PIXELS and re-runs the header pre-check before a
-// worker is even handed the job.
+// worker is even handed the job. A HEIC photo is decoded on a paid call only
+// (currentCallUnpaid: a proof-of-work or free connector call answers 415).
 async function transformOffThread(op, image, params) {
-  return runImageOffThread({ op, buffer: await decodeB64(image, { tool: `image-${op}`, maxPixels: FREE_MAX_SRC_PIXELS }), params });
+  return runImageOffThread({ op, buffer: await decodeB64(image, { tool: `image-${op}`, maxPixels: FREE_MAX_SRC_PIXELS, unpaid: currentCallUnpaid() }), params });
 }
 
 // Newer tools accept EITHER a public image URL (fetched via safeFetch — SSRF
@@ -248,7 +251,7 @@ export const IMAGE_TOOLS = [
     // Reads an inline image under its own caps: served free from a large connector message.
     largeInput: true,
     description:
-      `Resize an image to given pixel dimensions. Send a base64 PNG/JPEG/BMP${HEIC_ON ? " (or a HEIC photo)" : ""} and width and/or height (give one to scale proportionally). Returns the resized image. Deterministic, no network.`,
+      `Resize an image to given pixel dimensions. Send a base64 PNG/JPEG/BMP${HEIC_ON ? " (or, on a paid call, a HEIC photo)" : ""} and width and/or height (give one to scale proportionally). Returns the resized image. Deterministic, no network.`,
     tags: ["image", "resize", "scale", "thumbnail", "png", "jpeg"],
     binaryTypes: IMAGE_OUT_TYPES,
     mimeType: MIME.png, // the example sends no format: png
@@ -275,7 +278,7 @@ export const IMAGE_TOOLS = [
     // Reads an inline image under its own caps: served free from a large connector message.
     largeInput: true,
     description:
-      `Convert an image between formats (PNG, JPEG, BMP${HEIC_ON ? "; a HEIC photo is read too" : ""}). Send a base64 image and the target format; returns the converted image. Optional jpeg quality (1-100). Deterministic, no network.`,
+      `Convert an image between formats (PNG, JPEG, BMP${HEIC_ON ? "; a HEIC photo is read on a paid call" : ""}). Send a base64 image and the target format; returns the converted image. Optional jpeg quality (1-100). Deterministic, no network.`,
     tags: ["image", "convert", "format", "png", "jpeg", "bmp"],
     binaryTypes: IMAGE_OUT_TYPES,
     mimeType: MIME.jpeg, // the example converts to jpeg

@@ -417,5 +417,60 @@ function grid({ rows, columns, outW = columns * 512, outH = rows * 512, tileW = 
   __setHeicWorkerForTest(null);
 }
 
+// 10. A proof-of-work tool decodes HEIC on a paid call only: an unpaid call
+// (a free connector call, a proof-of-work or trial call: no payment its gate
+// took) is refused 415 before any decode starts, so free calls never hold
+// the decode threads paid calls use. The same photo on a paid call (x402,
+// Tempo, Stripe, credits), in FREE_MODE, or as a step inside a paid call's
+// scope is decoded.
+{
+  const { runAsCallerOf, isUnpaidRequest } = await import("../src/dispatch-caller.js");
+  const { IMAGE_TOOLS } = await import("../src/tools/image-kit.js");
+  const { BARCODE_TOOLS } = await import("../src/tools/barcode-kit.js");
+  const tool = (slug) => [...IMAGE_TOOLS, ...BARCODE_TOOLS].find((t) => t.slug === slug);
+  const free = () => ({ headers: {}, ip: "203.0.113.9" }); // the connector's free-call request
+  const pow = () => ({ headers: { "x-pow-solution": "solved" }, ip: "203.0.113.9" });
+  const x402 = () => ({ headers: { "payment-signature": "e30=" }, ip: "203.0.113.9" });
+  const tempo = () => Object.assign({ headers: {}, ip: "203.0.113.9" }, { tempoSettling: true });
+  const credits = () => Object.assign({ headers: {}, ip: "203.0.113.9" }, { creditsSettling: true });
+  const inherited = Object.create({ tempoSettling: true, stripeSettling: true, creditsSettling: true }); inherited.headers = {};
+  const prevFree = process.env.FREE_MODE; delete process.env.FREE_MODE;
+  ok(isUnpaidRequest(free()) && isUnpaidRequest(pow()) && !isUnpaidRequest(x402()) && !isUnpaidRequest(tempo()) && !isUnpaidRequest(credits()), "a request is unpaid with no payment its gate took");
+  ok(isUnpaidRequest(inherited), "a settling flag only inherited from a prototype pays nothing");
+  const B64 = PHOTO.toString("base64");
+  const calls = {
+    "image-resize": { image: B64, width: 60 },
+    "image-convert": { image: B64, format: "png" },
+    "image-thumbnail": { image: B64, size: 32 },
+    "barcode-decode": { image: dataUrl("image/heic", fixture("sample-qr.heic")) },
+  };
+  for (const [slug, input] of Object.entries(calls)) {
+    for (const [label, req] of [["a free connector call", free()], ["a proof-of-work call", pow()]]) {
+      const before = heicPoolState().started;
+      try { await runAsCallerOf(req, () => tool(slug).handler(input, req)); ok(false, `${slug}: ${label} with a HEIC photo is refused`); }
+      catch (e) { ok(e?.statusCode === 415 && e?.hint === "heic-needs-paid-call" && /paid call/.test(e.message), `${slug}: ${label} with a HEIC photo is a 415 naming the paid call (${e?.statusCode}: ${String(e?.message).slice(0, 120)})`); }
+      ok(heicPoolState().started === before, `${slug}: ${label} starts no HEIC decode`);
+    }
+    for (const [label, req] of [["an x402 call", x402()], ["a Tempo call", tempo()], ["a credits call", credits()]]) {
+      const r = await runAsCallerOf(req, () => tool(slug).handler(input, req));
+      ok(r && (r.__binary || r.found), `${slug}: ${label} decodes the HEIC photo`);
+    }
+  }
+  // A PNG on an unpaid call is served as always.
+  const png = new PNG({ width: 4, height: 4 }); png.data.fill(200);
+  const small = PNG.sync.write(png).toString("base64");
+  const rp = await runAsCallerOf(free(), () => tool("image-resize").handler({ image: small, width: 2 }));
+  ok(PNG.sync.read(rp.__binary).width === 2, "an unpaid call's PNG is resized as before");
+  // A request made for a step inside a paid call's scope is part of it.
+  const nested = await runAsCallerOf(x402(), () => runAsCallerOf(free(), () => tool("image-resize").handler(calls["image-resize"])));
+  ok(PNG.sync.read(nested.__binary).width === 60, "a step's request inside a paid call's scope decodes the HEIC photo");
+  // FREE_MODE takes no payment and holds nothing back.
+  process.env.FREE_MODE = "true";
+  const fm = await runAsCallerOf(free(), () => tool("image-resize").handler(calls["image-resize"]));
+  ok(PNG.sync.read(fm.__binary).width === 60, "FREE_MODE: a call with no payment decodes the HEIC photo");
+  if (prevFree === undefined) delete process.env.FREE_MODE; else process.env.FREE_MODE = prevFree;
+  ok(/paid call/.test(tool("image-resize").discovery.inputSchema.properties.image.description) && /paid call/.test(tool("image-resize").description) && /paid call/.test(tool("barcode-decode").description), "the proof-of-work tools' listings say HEIC is decoded on a paid call");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

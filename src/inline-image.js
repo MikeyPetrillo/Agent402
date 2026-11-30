@@ -229,12 +229,17 @@ export function readInlineImage(value, { field = "image", tool = "this tool", fo
  * the tool reads) holds "heic", any other image as it came.
  * @returns {Promise<Buffer>}
  */
-export async function decodableImage(buffer, { formats, field = "image", tool = "this tool", maxPixels = Infinity, maxSide = Infinity, output = "png", callBudget = null } = {}) {
+export async function decodableImage(buffer, { formats, field = "image", tool = "this tool", maxPixels = Infinity, maxSide = Infinity, output = "png", callBudget = null, unpaid = false } = {}) {
   if (sniffImageFormat(buffer) !== "heic") return buffer;
   // With HEIC_DECODE off (src/heic-switch.js) no HEVC decoder runs: the photo
   // is refused here, before the decoder module or its thread is loaded.
   if (!heicDecodeEnabled()) throw heicNotRead(field, tool, formats);
   if (!Array.isArray(formats) || !formats.includes("heic")) return buffer;
+  // A proof-of-work tool's unpaid call (src/dispatch-caller.js
+  // currentCallUnpaid) decodes no HEIC: the decode's cost is set by the
+  // pixels the file declares, not by its size, and the decode threads are the
+  // ones paid calls use. The same call paid is decoded.
+  if (unpaid === true) throw heicNeedsPaidCall(field, tool);
   return (await decodeHeic(buffer, { field, tool, maxPixels, maxSide, output, callBudget })).buffer;
 }
 
@@ -243,6 +248,11 @@ export function heicNotRead(field = "image", tool = "this tool", formats = null)
   const list = Array.isArray(formats) ? formats.filter((f) => f !== "heic") : [];
   const reads = list.length ? `${tool} reads ${NAMES_OF(list)}` : `${tool} does not read HEIC on this server`;
   return refuse(`"${field}" is HEIC; ${reads}. ${HEIC_CONVERT_TEXT}${notChargedHere()}`, 415, "unsupported-image-format");
+}
+
+/** The 415 a HEIC photo gets on an unpaid call to a proof-of-work tool. */
+export function heicNeedsPaidCall(field = "image", tool = "this tool") {
+  return refuse(`"${field}" is HEIC; ${tool} decodes a HEIC photo on a paid call (x402 or MPP), not on a free or proof-of-work call. Pay for this call to send the photo as it is, or: ${HEIC_CONVERT_TEXT}${notChargedHere()}`, 415, "heic-needs-paid-call");
 }
 
 function NAMES_OF(formats) {
