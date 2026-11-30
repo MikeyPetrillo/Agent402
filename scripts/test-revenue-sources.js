@@ -137,13 +137,30 @@ ok(saleSourceOf({ rail: "pow" }) === null && saleSourceOf({ rail: "trial" }) ===
 const solo = buildSourceBreakdown([{ rail: "card-prepaid", n: 3, nano: 60e9 }]);
 ok(solo.sales === 0 && solo.usd === 0 && solo.sources.find((s) => s.source === "credits").packsSold.sales === 3, "packs alone add nothing to the total");
 
+// --- CASHCAT is named only while it is accepted or has sales ---
+{
+  const { _forgetCashcatSalesForTest, bySourceExplainer } = await import("../src/revenue-sources.js");
+  const { transparencyPage } = await import("../src/transparency.js");
+  _forgetCashcatSalesForTest();
+  const usdOnly = [{ rail: "usdc", network: "eip155:8453", n: 2, nano: 1e8 }];
+  const off = buildSourceBreakdown(usdOnly, [], { cashcatAccept: false });
+  const offSec = sourcesSection({ allTime: off, recent: { days: 30, ...off } });
+  ok(!off.sources.some((s) => s.source === "cashcat") && !/CASHCAT/.test(offSec), "accept off and no CASHCAT sale: no CASHCAT row and no CASHCAT note");
+  ok(!/CASHCAT/.test(bySourceExplainer()) && !/CASHCAT/.test(transparencyPage("https://example.test")) && /x402 stablecoins by chain, MPP,/.test(bySourceExplainer()), "and /transparency's explainer names no CASHCAT");
+  const on = buildSourceBreakdown(usdOnly, [], { cashcatAccept: true });
+  ok(on.sources.some((s) => s.source === "cashcat" && s.sales === 0) && /CASHCAT revenue is in dollars/.test(sourcesSection({ allTime: on, recent: { days: 30, ...on } })) && /CASHCAT/.test(bySourceExplainer({ cashcat: true })), "accept on: the CASHCAT row and note show, at zero");
+  const sold = buildSourceBreakdown([...usdOnly, { rail: "usdc", network: "robinhood (USDG)", wire: "x402", asset: CASHCAT.address, n: 1, nano: 5e7 }], [], { cashcatAccept: false });
+  ok(sold.sources.find((s) => s.source === "cashcat")?.sales === 1 && /CASHCAT/.test(bySourceExplainer()) && /CASHCAT/.test(transparencyPage("https://example.test")), "accept off with a CASHCAT sale on the books: the row and the explainer show it");
+  _forgetCashcatSalesForTest();
+}
+
 // --- /transparency#revenue-figures describes the breakdown in the same words ---
 {
   const { transparencyPage } = await import("../src/transparency.js");
-  const { BY_SOURCE_EXPLAINER } = await import("../src/revenue-sources.js");
+  const { BY_SOURCE_EXPLAINER, bySourceExplainer } = await import("../src/revenue-sources.js");
   const tp = transparencyPage("https://example.test");
   const section = tp.slice(tp.indexOf('id="revenue-figures"'));
-  ok(typeof BY_SOURCE_EXPLAINER === "string" && section.includes(BY_SOURCE_EXPLAINER), "the transparency page's revenue-figures section carries the by-source sentence");
+  ok(typeof BY_SOURCE_EXPLAINER === "string" && section.includes(bySourceExplainer()), "the transparency page's revenue-figures section carries the by-source sentence");
   ok(/counted once, when they are spent/.test(BY_SOURCE_EXPLAINER || "") && /dollars at the time of (each|the) sale/.test(BY_SOURCE_EXPLAINER || "") && /AWS Marketplace/.test(BY_SOURCE_EXPLAINER || "") && /no buyer detail/.test(BY_SOURCE_EXPLAINER || "") && !/—/.test(BY_SOURCE_EXPLAINER || ""), "the sentence says credits count once when spent, CASHCAT dollars are at sale, and AWS Marketplace sales carry no buyer detail");
 }
 

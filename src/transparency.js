@@ -4,7 +4,7 @@
 // page links to an immutable on-chain record so readers verify, not trust.
 import { ledgerShell, ledgerFooterCompact } from "./ledger-chrome.js";
 import { MAX_CALL_USD } from "./revenue-live.js";
-import { BY_SOURCE_EXPLAINER } from "./revenue-sources.js";
+import { bySourceExplainer } from "./revenue-sources.js";
 import { pageLastmod } from "./page-dates.js";
 
 import { REPO_URL, REPO_SLUG, repoUrl } from "./repo-link.js";
@@ -191,7 +191,7 @@ and these are the receipts:</p>
   not ours (canary, test and funding wallets are excluded) and is per-call sized, at most $${MAX_CALL_USD};
   anything bigger is funding or a test, not a buy. The chart's "Internal" filter shows the excluded traffic
   explicitly rather than hiding it.</li>
-  <li><strong>By payment source</strong>: ${BY_SOURCE_EXPLAINER}</li>
+  <li><strong>By payment source</strong>: ${bySourceExplainer()}</li>
   <li><strong>Throughput</strong> is every settled transaction through our pay rails, our own included. We run
   our own money through the same gates buyers use, continuously: a daily paid canary on every rail, Tempo MPP
   settlements through the day, and weekly full-catalog sweeps. Those are real on-chain transactions, which is the

@@ -27,6 +27,7 @@
 import { RAILS, GATED_RAILS, railKey, chainDisplayName } from "./rails.js";
 import { NON_DOLLAR_ASSET_META } from "./non-dollar-assets.js";
 import { isCountedRail } from "./paid-rails.js";
+import { cashcatAcceptOn } from "./cashcat-accept.js";
 
 /** The rail a prepaid-credits pack purchase is booked on (never counted). */
 export const PACK_RAIL = "card-prepaid";
@@ -47,7 +48,21 @@ export const SALE_SOURCES = Object.freeze([
 ]);
 
 export const CREDITS_NOTE = "Prepaid credits count once, when they are spent: a pack sold is shown beside them and is not added to the total.";
+// CASHCAT is named (its row, its note, the explainer's clause) only while the
+// CASHCAT accept is on or the ledger holds a CASHCAT sale: a breakdown that
+// saw one remembers it for the explainer (sales are never removed).
+let cashcatSalesSeen = false;
+/** Whether the CASHCAT source is shown: the accept is on, or a CASHCAT sale is on the books. */
+export function cashcatSourceShown({ accept = cashcatAcceptOn(), sales = 0 } = {}) {
+  if (Number(sales) > 0) cashcatSalesSeen = true;
+  return Boolean(accept) || Number(sales) > 0 || cashcatSalesSeen;
+}
+/** Test hook: forget a CASHCAT sale seen by an earlier breakdown. */
+export function _forgetCashcatSalesForTest() { cashcatSalesSeen = false; }
 /** The /transparency#revenue-figures sentence on the breakdown (plain text, no markup). */
+export function bySourceExplainer({ cashcat = cashcatSourceShown() } = {}) {
+  return cashcat ? BY_SOURCE_EXPLAINER : BY_SOURCE_EXPLAINER.replace(" CASHCAT on Robinhood Chain (its token amount, with dollars at the time of each sale),", "");
+}
 export const BY_SOURCE_EXPLAINER = "By payment source splits the same sales total by how each sale was paid: x402 stablecoins by chain, CASHCAT on Robinhood Chain (its token amount, with dollars at the time of each sale), MPP, card reports and subscriptions, prepaid credits, AWS Marketplace and other marketplace listings. Prepaid credits are counted once, when they are spent; a pack sold is shown beside them and never added. AWS Marketplace sales are counted as a number of sales and dollars, with no buyer detail and no payment id.";
 export const SOURCES_NOTE ="Each sale is counted once, under one source, at the price its buyer paid; the total is the same sales total /api/sales reports for the window.";
 
@@ -126,7 +141,7 @@ const chainAsset = (key) => RAIL_BY_KEY.get(key)?.asset || null;
  * Returns { sales, usd, sources: [...], note, creditsNote }: `sales` and `usd`
  * add every counted source, never a pack sold.
  */
-export function buildSourceBreakdown(groups = [], tokens = []) {
+export function buildSourceBreakdown(groups = [], tokens = [], { cashcatAccept = cashcatAcceptOn() } = {}) {
   const acc = new Map(SALE_SOURCES.map((s) => [s.key, { sales: 0, nano: 0, chains: new Map(), parts: new Map() }]));
   let totalSales = 0, totalNano = 0;
   for (const g of Array.isArray(groups) ? groups : []) {
@@ -150,7 +165,8 @@ export function buildSourceBreakdown(groups = [], tokens = []) {
   const chains = (a) => [...a.chains.entries()]
     .sort(([ka, x], [kb, y]) => y.nano - x.nano || y.sales - x.sales || (ka < kb ? -1 : ka > kb ? 1 : 0))
     .map(([key, c]) => ({ chain: key, name: chainName(key), ...(chainAsset(key) ? { asset: chainAsset(key) } : {}), sales: c.sales, usd: nanoToUsd4(c.nano) }));
-  const sources = SALE_SOURCES.map(({ key, label }) => {
+  const showCashcat = cashcatSourceShown({ accept: cashcatAccept, sales: acc.get("cashcat").sales });
+  const sources = SALE_SOURCES.filter(({ key }) => key !== "cashcat" || showCashcat).map(({ key, label }) => {
     const a = acc.get(key);
     const line = { source: key, label, sales: a.sales, usd: nanoToUsd4(a.nano) };
     if (key === "x402") line.byChain = chains(a);

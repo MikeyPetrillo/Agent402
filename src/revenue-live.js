@@ -2398,7 +2398,7 @@ export function sourcesSection(bs) {
       <tbody>${all.sources.map(row).join("\n")}
       <tr class="rv-src-total"><td><strong>Total</strong></td><td class="num">${Number(all.sales || 0).toLocaleString()}</td><td class="num">${esc(money(all.usd))}</td><td class="num">${esc(money(rec?.usd))}</td></tr></tbody>
     </table></div>
-    <p style="font-size:var(--fs-sm);color:var(--muted);margin:8px 0 0;">${esc(all.note || "")} ${esc(all.creditsNote || "")} CASHCAT revenue is in dollars at the time of each sale.</p>
+    <p style="font-size:var(--fs-sm);color:var(--muted);margin:8px 0 0;">${esc(all.note || "")} ${esc(all.creditsNote || "")}${all.sources.some((s) => s.source === "cashcat") ? " CASHCAT revenue is in dollars at the time of each sale." : ""}</p>
     ${splitRows ? `<details class="rv-src-split"><summary>x402 by chain, MPP by network</summary>
     <div class="rv-tablewrap"><table class="rv-table rv-src">
       <thead><tr><th>Chain</th><th class="num">Sales</th><th class="num">Revenue</th></tr></thead>
