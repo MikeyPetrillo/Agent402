@@ -57,7 +57,7 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
   const body = `
 <div class="wrap">
   <section class="hero">
-    <div class="eyebrow">Prepaid credits · ${salesEnabled ? "no wallet" : "for existing keys"}</div>
+    <div class="eyebrow">Prepaid credits · ${salesEnabled ? "no wallet" : "issued keys"}</div>
     <h1>${salesEnabled ? "One card, <em>500+ tools.</em>" : "Prepaid credits, <em>for keys already issued.</em>"}</h1>
     <p class="lede">${salesEnabled
       ? "Buy credits once by card and get a key: no wallet, no signature per call. Each paid call is debited at list price only when it succeeds, and the unspent balance is refunded to your card on request. Wallet-scoped routes (memory, usage) and routes that buy from an outside seller take a wallet."
