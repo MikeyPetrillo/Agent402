@@ -86,6 +86,16 @@ export function creditsPrepaymentPhrase() {
 // issued.
 export function creditsKeyQualifier() { return creditsSalesEnabled() ? "" : " already issued"; }
 
+// "No signup, no API key" is the wallet path's while credits are sold: a
+// credits key is a bearer key bought signed in by email. `off` is the copy's
+// own wording while they are not; while they are, the one scoped sentence.
+export const WALLET_NO_SIGNUP = "Paying from a wallet needs no signup and no API key.";
+export function noSignupSentence(off) { return creditsSalesEnabled() ? WALLET_NO_SIGNUP : off; }
+// "No accounts" said of the whole service, scoped the same way.
+export function noAccountsSentence(off) {
+  return creditsSalesEnabled() ? "Paying from a wallet needs no account and no password; prepaid credits are managed by signing in with an emailed code." : off;
+}
+
 // The pointer a credits refusal carries. While packs are on sale it is the
 // top-up page; while they are not, that page sells nothing, so the answer
 // says so and names the paths that do take payment.

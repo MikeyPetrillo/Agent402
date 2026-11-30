@@ -9,7 +9,7 @@
 // this set are ignored, never silently "passing" something unchecked — same
 // honesty rule as agent-kit's JSON-Schema validator. Deterministic, no LLM.
 
-import { creditsSalesEnabled } from "../credits-sales.js";
+import { creditsSalesEnabled, noSignupSentence } from "../credits-sales.js";
 
 const KNOWN_TRANSPORTS = new Set(["JSONRPC", "GRPC", "HTTP+JSON"]);
 const CAPABILITY_FLAGS = ["streaming", "pushNotifications", "stateTransitionHistory"];
@@ -79,7 +79,7 @@ export function buildAgentRegistration({ baseUrl, agentId, toolCount } = {}) {
     name: "Agent402",
     description:
       `Pay-per-call web tools for autonomous agents: ${catalog} settled in ${SETTLE_ASSETS} over x402 or MPP, ` +
-      `${payTail()} No account and no API key.`,
+      `${payTail()} ${noSignupSentence("No account and no API key.")}`,
     image: `${base}/logo.png`,
     // { name, endpoint }, the spec's field names. The first cut used
     // { type, url }, which parses to zero usable services.
@@ -129,7 +129,7 @@ export function buildOurAgentCard({ baseUrl, version, toolCount } = {}) {
     name: "Agent402",
     description:
       `Pay-per-call web tools for autonomous agents: ${catalog} settled in ${SETTLE_ASSETS} over x402 or MPP, ` +
-      `${payTail()} No account and no API key. The same catalog is ` +
+      `${payTail()} ${noSignupSentence("No account and no API key.")} The same catalog is ` +
       `callable over MCP at ${base}/mcp and documented at ${base}/openapi.json.`,
     // A JSON read of every route that answers 200 to a GET: the bare /api
     // redirects to the docs page, which a client following url would land on.

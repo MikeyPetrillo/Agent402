@@ -17,7 +17,7 @@ import { auditRetentionDays, AUDIT_SWEEP_MS } from "./memory-retention.js";
 import { RECEIPT_STORE_DAYS, RECEIPT_FETCH_DAYS } from "./receipt-store.js";
 import { SUBSCRIPTION_RECEIPTS_KEPT } from "./receipt-signing.js";
 import { ADDRESS_MAX_AGE_MS, MAX_SEND_FAILURES, RECORD_KEEP_MS } from "./followups.js";
-import { creditsSalesEnabled, withCreditsSalesDate, mcpOAuthSwitch, CONNECTED_APP_KEEP_DAYS } from "./credits-sales.js";
+import { creditsSalesEnabled, withCreditsSalesDate, mcpOAuthSwitch, creditsConnectorOn, CONNECTED_APP_KEEP_DAYS } from "./credits-sales.js";
 import { signInLifeWords, sessionIdleWords, sessionMaxWords, lowBalanceWords, revealKeepWords, revealCookieWords } from "./credits-figures.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
 import { BROWSER_SESSION_LIMITS } from "./tools/browser-session.js";
@@ -547,7 +547,7 @@ ${walletSignInOn ? `  <li id="wallet-sign-in"><b>Wallet sign-in.</b> You can sig
 </ul>
 
 <h2 id="mcp-connector">The MCP connector (${baseUrl}/mcp)</h2>
-<p>The hosted connector takes no account. An unpaid call carries no identity beyond the connecting IP,
+<p>The hosted connector takes no account${creditsConnectorOn() ? ` to pay from a wallet (connecting an app to a credits balance signs in by email, <a href="#connected-apps">described above</a>)` : ""}. An unpaid call carries no identity beyond the connecting IP,
 which is used for rate limiting and the hashed records described above. A paid call (over x402 or MPP)
 also carries the paying wallet's address, which is recorded as it is for any paid call to the HTTP API.
 Tool calls made through it are processed exactly like the HTTP API.</p>

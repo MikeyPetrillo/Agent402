@@ -276,6 +276,45 @@ ok(/required choice, to request that we start at once/.test(termsText), "terms: 
     ok(!/No signup(?! to pay from a wallet)/.test(prOn) && /No signup\$\{creditsSalesEnabled\(\) \? " to pay from a wallet" : ""\}, no minimum/.test(pricingSrc) && !/No signup, no minimum/.test(pricingSrc), `pricing meta: "No signup" is bare only while credits are off, scoped to a wallet while on`);
   } finally { if (prior === undefined) delete process.env.CREDITS_SALES; else process.env.CREDITS_SALES = prior; }
 }
+// "No signup, no API key" and "No accounts" said of the whole service are the
+// wallet path's while credits (a bearer key bought signed in by email) are on
+// sale (src/credits-sales.js noSignupSentence, noAccountsSentence).
+{
+  const { securityPage } = await import("../src/security-page.js");
+  const { trustPage } = await import("../src/trust-page.js");
+  const { frontDoor } = await import("../src/front-door.js");
+  const { buildAgentRegistration, buildOurAgentCard } = await import("../src/tools/a2a-card.js");
+  const { WALLET_NO_SIGNUP } = await import("../src/credits-sales.js");
+  const catalog = { "POST /api/hash": { slug: "hash", price: "$0.001", category: "text", description: "Hash text." } };
+  const render = () => ({
+    security: strip(securityPage(BASE)), trust: strip(trustPage(BASE)), access: frontDoor(catalog, BASE).access,
+    registration: buildAgentRegistration({ baseUrl: BASE, toolCount: 500 }).description, card: buildOurAgentCard({ baseUrl: BASE, version: "1", toolCount: 500 }).description,
+  });
+  const prior = process.env.CREDITS_SALES, priorOauth = process.env.MCP_OAUTH;
+  try {
+    delete process.env.CREDITS_SALES; delete process.env.MCP_OAUTH;
+    const off = render(), privOff = strip(privacyPage(BASE));
+    process.env.CREDITS_SALES = "on"; process.env.MCP_OAUTH = "on";
+    const on = render(), privOn = strip(privacyPage(BASE));
+    ok(/No accounts and no passwords\./.test(off.security) && /No accounts and no passwords\./.test(off.trust) && /^No account, no API key\./.test(off.access) && /No account and no API key\.$/.test(off.registration) && /No account and no API key\. The same catalog/.test(off.card), "credits off: the bare no-account and no-key sentences are unchanged");
+    const bare = /No accounts and no passwords|No account, no API key|No account and no API key|No signup, no API keys?/;
+    const scoped = /Paying from a wallet needs no account and no password; prepaid credits are managed by signing in with an emailed code\./;
+    ok(Object.values(on).every((t) => !bare.test(t)) && scoped.test(on.security) && scoped.test(on.trust) && on.access.startsWith(WALLET_NO_SIGNUP) && on.registration.endsWith(WALLET_NO_SIGNUP) && on.card.includes(WALLET_NO_SIGNUP), `credits on: each is scoped to paying from a wallet (${Object.entries(on).filter(([, t]) => bare.test(t)).map(([k]) => k).join(", ") || "none bare"})`);
+    ok(/The hosted connector takes no account\. An unpaid call/.test(privOff) && /The hosted connector takes no account to pay from a wallet \(connecting an app to a credits balance signs in by email, described above ?\)\./.test(privOn), "privacy: the connector takes no account, scoped while the credits connector is on");
+  } finally {
+    if (prior === undefined) delete process.env.CREDITS_SALES; else process.env.CREDITS_SALES = prior;
+    if (priorOauth === undefined) delete process.env.MCP_OAUTH; else process.env.MCP_OAUTH = priorOauth;
+  }
+  // The pages rendered elsewhere (the /tools, /skills and chain market pages)
+  // type the bare phrase only as the off-state argument of the scoping call.
+  for (const f of ["src/ledger-catalog.js", "src/skills.js", "src/market-page.js", "src/security-page.js", "src/trust-page.js", "src/front-door.js", "src/tools/a2a-card.js"]) {
+    const src = readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+    const loose = [...src.matchAll(/(?<!Sentence\(")(?:No signup, no API keys?|No accounts and no passwords|No account,? (?:and )?no API key)/g)].map((m) => m[0]);
+    ok(loose.length === 0, `${f}: no bare "no signup / no account" sentence outside the credits switch (${loose.join(" | ") || "none"})`);
+  }
+  const skillsSrc = readFileSync(new URL("../src/skills.js", import.meta.url), "utf8");
+  ok(/per pack, no signup\$\{creditsSalesEnabled\(\) \? " to pay from a wallet" : ""\}\./.test(skillsSrc), "/skills: the description's no-signup clause is scoped while credits are on");
+}
 ok(/under penalty of perjury/.test(cr) && /physical or electronic signature/.test(cr), "terms: the notice elements");
 delete process.env.COMPANY_POSTAL_ADDRESS;
 const termsNoAddr = strip(termsPage(BASE));
