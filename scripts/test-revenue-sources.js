@@ -154,6 +154,24 @@ ok(solo.sales === 0 && solo.usd === 0 && solo.sources.find((s) => s.source === "
   _forgetCashcatSalesForTest();
 }
 
+// --- AWS Marketplace is named only while its gate is offered or it has sales ---
+{
+  const { _forgetAwsSalesForTest, bySourceExplainer } = await import("../src/revenue-sources.js");
+  const { transparencyPage } = await import("../src/transparency.js");
+  const { awsMarketplaceOffered } = await import("../src/aws-marketplace-gate.js");
+  _forgetAwsSalesForTest();
+  const usdOnly = [{ rail: "usdc", network: "eip155:8453", n: 2, nano: 1e8 }];
+  const off = buildSourceBreakdown(usdOnly, [], { awsOffered: false });
+  const offSec = sourcesSection({ allTime: off, recent: { days: 30, ...off } });
+  ok(awsMarketplaceOffered() === false && !off.sources.some((s) => s.source === "aws") && !/AWS/.test(offSec) && !/AWS/.test(JSON.stringify(buildSourceBreakdown(usdOnly))), "gate off and no AWS sale: no AWS Marketplace row (the default reads the gate)");
+  ok(!/AWS/.test(bySourceExplainer()) && !/AWS/.test(transparencyPage("https://example.test")) && /prepaid credits and marketplace listings\. Prepaid credits/.test(bySourceExplainer()), `and /transparency's explainer names no AWS (${bySourceExplainer().slice(100, 260)})`);
+  const on = buildSourceBreakdown(usdOnly, [], { awsOffered: true });
+  ok(on.sources.some((s) => s.source === "aws" && s.sales === 0) && /AWS Marketplace/.test(sourcesSection({ allTime: on, recent: { days: 30, ...on } })) && /AWS Marketplace and other marketplace listings\..*no buyer detail and no payment id\./.test(bySourceExplainer({ aws: true })), "gate offered: the AWS row and the explainer's clauses show, at zero");
+  const sold = buildSourceBreakdown([...usdOnly, { rail: "aws", n: 1, nano: 5e7 }], [], { awsOffered: false });
+  ok(sold.sources.find((s) => s.source === "aws")?.sales === 1 && /AWS Marketplace/.test(bySourceExplainer()) && /AWS Marketplace/.test(transparencyPage("https://example.test")), "gate off with an AWS sale on the books: the row and the explainer show it");
+  _forgetAwsSalesForTest();
+}
+
 // --- /transparency#revenue-figures describes the breakdown in the same words ---
 {
   const { transparencyPage } = await import("../src/transparency.js");

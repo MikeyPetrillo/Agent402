@@ -16,7 +16,8 @@
 //               SOLD (rail "card-prepaid") is shown beside it and never added,
 //               so a pack is counted once, when it is spent (src/paid-rails.js)
 //   aws         sales through the AWS Marketplace listing: a count and dollars,
-//               never a payment id or any buyer detail
+//               never a payment id or any buyer detail; shown only while the
+//               AWS gate is offered or an AWS sale is on the books
 //   marketplace sales through other marketplace listings (the private
 //               "referral" rail and the "marketplace" rail), at what the
 //               buyer paid, under the public name "marketplace"
@@ -28,6 +29,7 @@ import { RAILS, GATED_RAILS, railKey, chainDisplayName } from "./rails.js";
 import { NON_DOLLAR_ASSET_META } from "./non-dollar-assets.js";
 import { isCountedRail } from "./paid-rails.js";
 import { cashcatAcceptOn } from "./cashcat-accept.js";
+import { awsMarketplaceOffered } from "./aws-marketplace-gate.js";
 
 /** The rail a prepaid-credits pack purchase is booked on (never counted). */
 export const PACK_RAIL = "card-prepaid";
@@ -59,9 +61,26 @@ export function cashcatSourceShown({ accept = cashcatAcceptOn(), sales = 0 } = {
 }
 /** Test hook: forget a CASHCAT sale seen by an earlier breakdown. */
 export function _forgetCashcatSalesForTest() { cashcatSalesSeen = false; }
+// AWS Marketplace is named the same way: its row and the explainer's clauses
+// show only while the AWS gate is offered (src/aws-marketplace-gate.js) or the
+// ledger holds an AWS sale, remembered once seen.
+let awsSalesSeen = false;
+/** Whether the AWS Marketplace source is shown: the gate is offered, or an AWS sale is on the books. */
+export function awsSourceShown({ offered = awsMarketplaceOffered(), sales = 0 } = {}) {
+  if (Number(sales) > 0) awsSalesSeen = true;
+  return Boolean(offered) || Number(sales) > 0 || awsSalesSeen;
+}
+/** Test hook: forget an AWS sale seen by an earlier breakdown. */
+export function _forgetAwsSalesForTest() { awsSalesSeen = false; }
+const CASHCAT_CLAUSE = " CASHCAT on Robinhood Chain (its token amount, with dollars at the time of each sale),";
+const AWS_LIST_CLAUSE = ", AWS Marketplace and other marketplace listings.";
+const AWS_SENTENCE = " AWS Marketplace sales are counted as a number of sales and dollars, with no buyer detail and no payment id.";
 /** The /transparency#revenue-figures sentence on the breakdown (plain text, no markup). */
-export function bySourceExplainer({ cashcat = cashcatSourceShown() } = {}) {
-  return cashcat ? BY_SOURCE_EXPLAINER : BY_SOURCE_EXPLAINER.replace(" CASHCAT on Robinhood Chain (its token amount, with dollars at the time of each sale),", "");
+export function bySourceExplainer({ cashcat = cashcatSourceShown(), aws = awsSourceShown() } = {}) {
+  let s = BY_SOURCE_EXPLAINER;
+  if (!cashcat) s = s.replace(CASHCAT_CLAUSE, "");
+  if (!aws) s = s.replace(AWS_LIST_CLAUSE, " and marketplace listings.").replace(AWS_SENTENCE, "");
+  return s;
 }
 export const BY_SOURCE_EXPLAINER = "By payment source splits the same sales total by how each sale was paid: x402 stablecoins by chain, CASHCAT on Robinhood Chain (its token amount, with dollars at the time of each sale), MPP, card reports and subscriptions, prepaid credits, AWS Marketplace and other marketplace listings. Prepaid credits are counted once, when they are spent; a pack sold is shown beside them and never added. AWS Marketplace sales are counted as a number of sales and dollars, with no buyer detail and no payment id.";
 export const SOURCES_NOTE ="Each sale is counted once, under one source, at the price its buyer paid; the total is the same sales total /api/sales reports for the window.";
@@ -141,7 +160,7 @@ const chainAsset = (key) => RAIL_BY_KEY.get(key)?.asset || null;
  * Returns { sales, usd, sources: [...], note, creditsNote }: `sales` and `usd`
  * add every counted source, never a pack sold.
  */
-export function buildSourceBreakdown(groups = [], tokens = [], { cashcatAccept = cashcatAcceptOn() } = {}) {
+export function buildSourceBreakdown(groups = [], tokens = [], { cashcatAccept = cashcatAcceptOn(), awsOffered = awsMarketplaceOffered() } = {}) {
   const acc = new Map(SALE_SOURCES.map((s) => [s.key, { sales: 0, nano: 0, chains: new Map(), parts: new Map() }]));
   let totalSales = 0, totalNano = 0;
   for (const g of Array.isArray(groups) ? groups : []) {
@@ -166,7 +185,8 @@ export function buildSourceBreakdown(groups = [], tokens = [], { cashcatAccept =
     .sort(([ka, x], [kb, y]) => y.nano - x.nano || y.sales - x.sales || (ka < kb ? -1 : ka > kb ? 1 : 0))
     .map(([key, c]) => ({ chain: key, name: chainName(key), ...(chainAsset(key) ? { asset: chainAsset(key) } : {}), sales: c.sales, usd: nanoToUsd4(c.nano) }));
   const showCashcat = cashcatSourceShown({ accept: cashcatAccept, sales: acc.get("cashcat").sales });
-  const sources = SALE_SOURCES.filter(({ key }) => key !== "cashcat" || showCashcat).map(({ key, label }) => {
+  const showAws = awsSourceShown({ offered: awsOffered, sales: acc.get("aws").sales });
+  const sources = SALE_SOURCES.filter(({ key }) => (key !== "cashcat" || showCashcat) && (key !== "aws" || showAws)).map(({ key, label }) => {
     const a = acc.get(key);
     const line = { source: key, label, sales: a.sales, usd: nanoToUsd4(a.nano) };
     if (key === "x402") line.byChain = chains(a);
