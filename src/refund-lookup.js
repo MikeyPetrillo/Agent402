@@ -102,6 +102,7 @@ const NOTES = {
   paid: "Refunded. refundTx is our transfer back to the paying wallet on the same network.",
   void: "This payment was reviewed and no refund is due (for example, the call was delivered after all).",
   held: "A refund is recorded and held for review; it has not been paid.",
+  remitted: "The refund went unclaimed for three years and was reported and paid to the North Carolina Department of State Treasurer as unclaimed property; the owner can claim it there.",
 };
 // The ledger's status as the public answer names it: a row held as blocked
 // reads `held` (recorded, under review, not paid), never `none`.
@@ -143,7 +144,7 @@ export function publicRefundView(tx, row, rows = row ? [row] : []) {
 
 // The row an answer leads with: the one furthest from repaid, so a
 // transaction with a debt still owed never reads as settled.
-const LEAD_ORDER = ["owed", "sending", "blocked", "paid", "void"];
+const LEAD_ORDER = ["owed", "sending", "blocked", "remitted", "paid", "void"];
 
 /** Look one presented transaction up. Throws a 400 for input that is not one
  *  transaction hash; otherwise always answers the same shape. */

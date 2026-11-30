@@ -8253,7 +8253,7 @@ app.get("/__operator/refunds.json", async (req, res) => {
   // "sending" must be listable: a row stranded mid-send is exactly what a human
   // has to resolve, and omitting it meant ?status=sending silently returned the
   // OWED list - the stuck rows were invisible except by paging status=all.
-  const status = ["owed", "sending", "paid", "void", "blocked", "all"].includes(String(req.query.status)) ? String(req.query.status) : "owed";
+  const status = ["owed", "sending", "paid", "void", "blocked", "remitted", "all"].includes(String(req.query.status)) ? String(req.query.status) : "owed";
   res.set("Cache-Control", "no-store").json({
     totals: refundTotals(),
     status,
@@ -8647,7 +8647,7 @@ app.post("/__operator/sanctions-events", express.json({ limit: "16kb" }), async 
 app.post("/__operator/refunds/update", express.json({ limit: "16kb" }), async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   if (operatorLedgerLimited(req, res)) return;   // see refunds.json above
-  const { id, action, tx, note } = req.body || {};
+  const { id, action, tx, note, reference } = req.body || {};
   const rowId = Number(id);
   if (!Number.isInteger(rowId) || rowId <= 0) return res.status(400).json({ error: "id required" });
   // `claim` moves owed -> sending before any broadcast, so a crash between
@@ -8656,17 +8656,36 @@ app.post("/__operator/refunds/update", express.json({ limit: "16kb" }), async (r
   // to owed, after a human has checked the chain and found nothing was sent.
   // `paid` needs the outbound tx; `void` and `release` need a note.
   // `block` holds a row whose payee is on a sanctions list as blocked
-  // property (never sent, never written off; requires a note).
-  if (!["paid", "void", "claim", "release", "block"].includes(action)) return res.status(400).json({ error: 'action must be "claim", "release" (requires note), "paid" (requires tx), "void" (requires note) or "block" (requires note)' });
+  // property (never sent, never written off; requires a note). `remit`
+  // records an owed row past the dormancy period as reported and paid to the
+  // state as unclaimed property (requires the report reference and a note;
+  // src/refund-dormancy.js); nothing else ever sets it.
+  if (!["paid", "void", "claim", "release", "block", "remit"].includes(action)) return res.status(400).json({ error: 'action must be "claim", "release" (requires note), "paid" (requires tx), "void" (requires note), "block" (requires note) or "remit" (requires reference and note)' });
   // 409 is a state conflict and nothing else (the runner reads it as "another
   // run has this row"); a store that did not confirm the write is a 503.
   const { refundRowUpdate } = await import("./refund-ledger.js");
-  const verdict = await refundRowUpdate({ id: rowId, action, tx, note });
+  const verdict = await refundRowUpdate({ id: rowId, action, tx, note, reference });
   res.set("Cache-Control", "private, no-store");
-  if (verdict === "invalid") return res.status(400).json({ error: "evidence missing: paid needs the outbound tx, void, release and block need a note" });
+  if (verdict === "invalid") return res.status(400).json({ error: "evidence missing: paid needs the outbound tx, void, release and block need a note, remit needs a report reference and a note" });
   if (verdict === "store_failed") return res.status(503).json({ error: "the refund ledger did not confirm this write; read the row (refunds.json) before retrying, a write that timed out may have landed" });
-  if (verdict !== "updated") return res.status(409).json({ error: "not updated - row missing, already resolved, claimed by another run, or not sending (release)" });
+  if (verdict !== "updated") return res.status(409).json({ error: "not updated - row missing, already resolved, claimed by another run, not sending (release), or not owed past the dormancy period (remit)" });
   res.json({ ok: true, id: rowId, action, totals: refundTotals() });
+});
+// The unclaimed-property report for the next June 30 cutoff
+// (src/refund-dormancy.js): owed rows presumed abandoned by then, the
+// aggregate and detailed counts and totals for the November 1 report, and
+// each row's id for the "remit" action above. A route rather than a
+// refund-run flag: it reads the whole ledger in this process (refunds.json
+// pages at 500), and its answer reaches only an operator terminal, never a
+// workflow log. No payer address in it; owners are counted, never named.
+app.get("/__operator/refunds/dormant.json", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  if (operatorLedgerLimited(req, res)) return;
+  const { dormancyReport, nextReportCutoff, dormancyStart } = await import("./refund-dormancy.js");
+  const { owedRowsCreatedBy } = await import("./refund-ledger.js");
+  const now = Date.now();
+  const report = dormancyReport(owedRowsCreatedBy(dormancyStart(nextReportCutoff(now).cutoffMs)), now);
+  res.set("Cache-Control", "private, no-store").json(report);
 });
 app.get("/__operator/ledger-sync.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);

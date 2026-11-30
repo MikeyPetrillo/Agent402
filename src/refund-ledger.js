@@ -54,6 +54,7 @@ import { PG_NOW_MS, REFRESH_MS, REFRESH_MARGIN_MS, NEWER_FILE_GRACE_MS, ledgerFi
 import { retryingLoad } from "./store-retry.js";
 import { registerSqliteStore } from "./memory-stores.js";
 import { enableWal } from "./sqlite-wal.js";
+import { dormancyStart } from "./refund-dormancy.js";
 
 const HAS_DATA_DIR = existsSync("/data");
 const DATA_DIR = process.env.REFUND_DB_DIR || (HAS_DATA_DIR ? "/data" : "/tmp");
@@ -79,7 +80,7 @@ for (const h of [db, fileDb]) if (h) h.exec(`
     priceUsd REAL NOT NULL DEFAULT 0,
     httpStatus INTEGER,
     synthetic INTEGER NOT NULL DEFAULT 0,
-    status TEXT NOT NULL DEFAULT 'owed',-- owed | paid | void | blocked
+    status TEXT NOT NULL DEFAULT 'owed',-- owed | sending | paid | void | blocked | remitted
     paidTx TEXT,
     note TEXT,
     createdAt INTEGER NOT NULL,
@@ -165,6 +166,14 @@ const resolveRow = db.prepare(`
   UPDATE refunds SET status = @status, paidTx = @paidTx, note = @note, resolvedAt = @resolvedAt
   WHERE id = @id AND status IN ('owed', 'sending')
 `);
+// Remit an owed row as unclaimed property. See markRefundRemitted().
+const remitRow = db.prepare(`
+  UPDATE refunds SET status = 'remitted', paidTx = NULL, note = @note, resolvedAt = @resolvedAt
+  WHERE id = @id AND status = 'owed' AND createdAt <= @dormantBefore
+`);
+// Owed rows created at or before a time, for the unclaimed-property report
+// (src/refund-dormancy.js). The payer is read for owner grouping only.
+const selectOwedCreatedBy = db.prepare("SELECT id, slug, network, payer, priceUsd, synthetic, createdAt FROM refunds WHERE status = 'owed' AND createdAt <= ? ORDER BY id ASC");
 // Claim a row BEFORE money moves. See claimRefundForSend().
 const claimRow = db.prepare(`
   UPDATE refunds SET status = 'sending', note = @note, resolvedAt = NULL, claimedAt = @claimedAt
@@ -404,7 +413,7 @@ async function importFile() {
   console.log(`[refund-ledger] imported ${n} of ${rows.length} row(s) from ${DB_FILE}`);
   return { bytes, rows: n };
 }
-const RANK = { owed: 0, sending: 1, paid: 2, void: 2, blocked: 2 };
+const RANK = { owed: 0, sending: 1, paid: 2, void: 2, blocked: 2, remitted: 2 };
 const rankOf = (st) => RANK[st] ?? 0;
 const COMPARE_COLS = ["status", "paid_tx", "note", "resolved_at", "http_status", "hangup_reason", "claimed_at"];
 const same = (a, b) => (a == null && b == null) || (a != null && b != null && String(a) === String(b));
@@ -793,6 +802,43 @@ function markBlockedFor(id, note, failed) {
   } catch { return failed; }
 }
 
+/** The latest createdAt a row may have and be remitted at `now`: the
+ *  dormancy period (src/refund-dormancy.js) runs from when the debt accrued. */
+function dormantBefore(now) { return dormancyStart(now); }
+/** A report reference: printable text, 1 to 120 characters. */
+export const usableReportRef = (ref) => typeof ref === "string" && /^[\x20-\x7e]{1,120}$/.test(ref.trim()) && !!ref.trim();
+/** Record an owed debt as reported and paid to the state as unclaimed
+ *  property. Operator only (POST /__operator/refunds/update action "remit"),
+ *  never automatic: requires the report reference and a note, moves an OWED
+ *  row only (never one being sent, paid, void or blocked), and only once the
+ *  dormancy period has run from the row's createdAt. A remitted row is no
+ *  longer owed and never moves again. Database mode: a Promise of the verdict. */
+export function markRefundRemitted(id, reference, note, now = Date.now()) { return markRemittedFor(id, reference, note, false, now); }
+function markRemittedFor(id, reference, note, failed, now = Date.now()) {
+  if (!usableReportRef(reference) || !usableNote(note)) return refuse();
+  const text = `unclaimed property remitted, report ${reference.trim()}: ${note.trim()}`;
+  const cut = dormantBefore(now);
+  if (USE_PG) {
+    return pgWrite("remit", async () => {
+      const r = await stateQuery(
+        `UPDATE ${T("refunds")} SET status = 'remitted', paid_tx = NULL, note = $2, resolved_at = $3, updated_at = ${PG_NOW_MS}
+         WHERE id = $1 AND status = 'owed' AND created_at <= $4 RETURNING *`,
+        [Number(id), noNul(text), now, cut],
+      );
+      return applyOrRefresh(r, "id = $1", [Number(id)]);
+    }, failed);
+  }
+  try {
+    return remitRow.run({ id, note: text, resolvedAt: now, dormantBefore: cut }).changes > 0;
+  } catch { return failed; }
+}
+/** Owed rows created at or before `createdBy` (ms), payer included: for the
+ *  server-side unclaimed-property report only, which never prints a payer.
+ *  Database mode: reads the in-memory mirror. */
+export function owedRowsCreatedBy(createdBy) {
+  try { return selectOwedCreatedBy.all(Number(createdBy) || 0); } catch { return []; }
+}
+
 /**
  * One operator change to a row (POST /__operator/refunds/update), by verdict:
  *  - "updated": the row moved;
@@ -805,7 +851,7 @@ function markBlockedFor(id, note, failed) {
  *    before anything is retried.
  * Every mode: a Promise of it.
  */
-export async function refundRowUpdate({ id, action, tx, note } = {}) {
+export async function refundRowUpdate({ id, action, tx, note, reference } = {}) {
   const rowId = Number(id);
   let v;
   if (action === "paid") { if (!usablePaidTx(tx)) return "invalid"; v = await markPaidFor(rowId, tx, note || null, FAILED); }
@@ -813,6 +859,7 @@ export async function refundRowUpdate({ id, action, tx, note } = {}) {
   else if (action === "claim") v = await claimFor(rowId, note || null, FAILED);
   else if (action === "release") { if (!usableNote(note)) return "invalid"; v = await releaseFor(rowId, note, FAILED); }
   else if (action === "block") { if (!usableNote(note)) return "invalid"; v = await markBlockedFor(rowId, note, FAILED); }
+  else if (action === "remit") { if (!usableReportRef(reference) || !usableNote(note)) return "invalid"; v = await markRemittedFor(rowId, reference, note, FAILED); }
   else return "invalid";
   return v === FAILED ? "store_failed" : v ? "updated" : "conflict";
 }
@@ -1016,6 +1063,7 @@ export function refundTotals() {
     const out = { owed: { n: 0, usd: 0 }, paid: { n: 0, usd: 0 }, void: { n: 0, usd: 0 } };
     out.sending = { n: 0, usd: 0 };   // in-flight or stuck mid-send; needs a human
     out.blocked = { n: 0, usd: 0 };   // payee listed: held as blocked property, never sent
+    out.remitted = { n: 0, usd: 0 };  // reported and paid to the state as unclaimed property
     for (const r of totalsQ.all()) {
       if (out[r.status]) out[r.status] = { n: r.n, usd: Number((r.usd || 0).toFixed(6)), synthetic: r.synth || 0 };
     }

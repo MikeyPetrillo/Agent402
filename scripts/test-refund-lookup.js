@@ -96,6 +96,11 @@ ok(unknown.status === "none" && unknown.found === false && unknown.priceUsd === 
   ok(held.status === "held" && held.found === true && /held for review; it has not been paid/.test(held.note) && held.refundTx === null && held.refunds[0]?.status === "held", `a blocked row reads held, found, unpaid (${held.status})`);
   ok(!/sanction|blocked/i.test(JSON.stringify(held)), "the held answer names no reason");
 }
+{
+  // A row remitted as unclaimed property reads remitted, found, unpaid by us, and says where it went.
+  const rem = publicRefundView("0x" + "68".repeat(32), { status: "remitted", priceUsd: 0.01, network: "eip155:8453", evidence: "0x" + "68".repeat(32), note: "unclaimed property remitted, report NC-1: x" });
+  ok(rem.status === "remitted" && rem.found === true && rem.refundTx === null && /unclaimed property/.test(rem.note) && rem.refunds[0]?.status === "remitted" && !/NC-1/.test(JSON.stringify(rem)), `a remitted row reads remitted with where it went, never none, and no report reference (${rem.status})`);
+}
 const unknownBody = { ...unknown, tx: null }, noneBody = { ...publicRefundView("0x" + "77".repeat(32), null), tx: null };
 ok(JSON.stringify(unknownBody) === JSON.stringify(noneBody), "and the body is identical apart from the echoed tx, so it does not say whether we ever saw the payment");
 
