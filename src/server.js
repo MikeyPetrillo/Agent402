@@ -639,7 +639,7 @@ import { ROUTER_UA } from "./user-agents.js";
 import { startRouterPool, routerPoolStatus } from "./router-pool.js";
 import { stopCrawlParse, crawlParseStatus } from "./crawl-parse.js";
 import { discoveryKeptPrevious } from "./x402-index.js";
-import { allPayToOriginsAsync, allPayToPricesAsync, indexMemoryFigures, indexSnapshot, indexSnapshotAsync, warmStartSnapshot, indexCacheVersion, crawlInProgress, sellerDetail, sellerEntry, routableSellerSummaries, routeQueryAsync, startCrawler, validateOriginInput, registerOrigin, allIndexedToolsAsync, indexRowsReady, warmRoutableSellerSummaries, indexedToolCategoriesAsync, configureListingsStore, bazaarQualityEntries, bazaarQualityFor, indexWarmStartInProgress, indexReadiness, quoteIsStale, priceDisagreesWithOrigin, networksNeedLiveVerify, looksLikeListingInjection, screenSellerDetailForServe, servedSellerNameOn, crawlToolsByOrigin, listSuccessions, revokeSuccession, quoteProbeStatsSnapshot, removeOrigin, removalPreview, restoreOrigin, listRemovedOrigins, isRemovedOrigin, REMOVED_ORIGIN_ERROR, brokenListingsSummary, brokenListingsStatus, sellerEntriesForReputation, sellerEntryByKey } from "./x402-index.js";
+import { allPayToOriginsAsync, allPayToPricesAsync, indexMemoryFigures, indexSnapshot, indexSnapshotAsync, warmStartSnapshot, indexCacheVersion, crawlInProgress, sellerDetail, sellerEntry, routableSellerSummaries, routeQueryAsync, startCrawler, validateOriginInput, registerOrigin, allIndexedToolsAsync, indexRowsReady, warmRoutableSellerSummaries, indexedToolCategoriesAsync, configureListingsStore, bazaarQualityEntries, bazaarQualityFor, indexWarmStartInProgress, indexReadiness, directoryReadiness, quoteIsStale, priceDisagreesWithOrigin, networksNeedLiveVerify, looksLikeListingInjection, screenSellerDetailForServe, servedSellerNameOn, crawlToolsByOrigin, listSuccessions, revokeSuccession, quoteProbeStatsSnapshot, removeOrigin, removalPreview, restoreOrigin, listRemovedOrigins, isRemovedOrigin, REMOVED_ORIGIN_ERROR, brokenListingsSummary, brokenListingsStatus, sellerEntriesForReputation, sellerEntryByKey } from "./x402-index.js";
 import { reputationStatus, startSellerReputation, sellerReputation, sellerDeliveryRoutes, toolReputationOf, reputationVersion, TOOL_REPUTATION_LEGEND, requestRecheck, pendingRecheckOrigins, noteOurSideIssue, reputationEnabled, REPUTATION_INTERVAL_MS, RECHECK_PATH } from "./seller-reputation.js";
 import { setCrawlRecheckSource, setOurSideIssueHook, setOurSideControl } from "./x402-index.js";
 import { ourSideControlUrls, readOurSideControl } from "./our-side-control.js";
@@ -10283,7 +10283,13 @@ app.get("/marketplace/tools", async (req, res) => {
     excludeOrigin: BASE_URL,
     ourTools,
   });
-  htmlCache(res, 300, 900).send(indexToolsPage(BASE_URL, data, await indexedToolCategoriesAsync(BASE_URL), { search, category, source, page }));
+  const categories = await indexedToolCategoriesAsync(BASE_URL);
+  // A directory still loading is not cached: its counts and categories are
+  // what has loaded so far, and the page says so (directoryReadiness).
+  const ready = directoryReadiness();
+  const html = indexToolsPage(BASE_URL, data, categories, { search, category, source, page, loading: ready.ready ? null : ready });
+  if (!ready.ready) return res.set("Retry-After", String(ready.retryAfterSeconds)).set("Cache-Control", "no-store").type("html").send(html);
+  htmlCache(res, 300, 900).send(html);
 });
 // Machine-readable twin. Free, like every other discovery surface here.
 app.get("/api/index/tools", async (req, res) => {
@@ -10304,7 +10310,9 @@ app.get("/api/index/tools", async (req, res) => {
   // itself is only what has loaded. Both counts were already here and correct,
   // which is exactly what makes a consumer that reads `results` alone confident
   // it has seen everything. `complete` is the one boolean that settles it.
-  const ready = indexReadiness();
+  // The directory's own readiness: with the database-backed directory on, the
+  // table is partial until its first full flush lands (directoryReadiness).
+  const ready = directoryReadiness();
   const shown = Array.isArray(data.results) ? data.results.length : 0;
   const more = data.offset + shown < data.matched;
   if (!ready.ready) res.set("Retry-After", String(ready.retryAfterSeconds));

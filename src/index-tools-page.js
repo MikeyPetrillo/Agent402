@@ -135,7 +135,7 @@ function row(t) {
  * @param params     { search, category, page }
  */
 export function indexToolsPage(baseUrl, data, categories, params = {}) {
-  const { search = "", category = "", source = "" } = params;
+  const { search = "", category = "", source = "", loading = null } = params;
   const page = Math.max(1, parseInt(params.page, 10) || 1);
   const pages = Math.max(1, Math.ceil(data.matched / PAGE_SIZE));
   const qs = (over = {}) => {
@@ -159,7 +159,7 @@ export function indexToolsPage(baseUrl, data, categories, params = {}) {
   // (search, source), a later page or an empty result is kept out of the index
   // and its links are still followed.
   const ownCategory = category && Object.hasOwn(CATEGORIES, category) ? CATEGORIES[category] : null;
-  const indexable = !search && !source && page === 1 && data.results.length > 0 && (!category || ownCategory);
+  const indexable = !loading && !search && !source && page === 1 && data.results.length > 0 && (!category || ownCategory);
   const catLabel = ownCategory ? ownCategory.label : category;
   const pageSuffix = page > 1 ? ` (page ${fmtNum(page)})` : "";
   const h1 = ownCategory ? `${catLabel} tools, indexed${pageSuffix}` : `Every tool, indexed${pageSuffix}`;
@@ -184,6 +184,7 @@ export function indexToolsPage(baseUrl, data, categories, params = {}) {
 </div>
 
 <ul class="ix-stats">
+  ${loading ? `<li>The seller index is still ${esc(loading.state)} on this server, so these counts are what has loaded so far. Retry in ${fmtNum(loading.retryAfterSeconds)}s.</li>` : ""}
   <li><b>${fmtNum(data.total)}</b> indexed</li>
   <li><a href="${esc(qs({ source: "ours", page: 1 }))}"><b>${fmtNum(data.ours)}</b> ours</a></li>
   <li><a href="${esc(qs({ source: "third-party", page: 1 }))}"><b>${fmtNum(data.thirdParty)}</b> third-party</a></li>

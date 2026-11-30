@@ -14435,12 +14435,25 @@ function listingRowsForOrigin(origin) {
   }
   return out;
 }
+/** The warm load is over: no warm start is folding rows, and the state
+ *  database's warm load (when this process started one) has landed. */
+const listingsWarmSettled = () => !warmStartInProgress && (!warmLoader || warmLoader.isLoaded());
 function listingsChanged(origin) {
-  listings.markDirty(origin);
+  // Until the warm load lands, every origin it folds is part of the backfill:
+  // the directory is partial until each one's first write lands.
+  listings.markDirty(origin, { backfill: !listingsWarmSettled() });
+  scheduleListingsFlush();
+}
+function scheduleListingsFlush() {
   if (!listingsFlushTimer) {
     listingsFlushTimer = setTimeout(contained("index-listings-flush", () => {
       listingsFlushTimer = null;
-      listings.flush().catch((e) => console.warn(`[listings] flush failed: ${String(e?.message || e).slice(0, 120)}`));
+      // Origins marked while a flush ran (or left by a failed write) wait for
+      // the next one, scheduled here, so the backfill's tail never waits on a
+      // later crawl change to be written.
+      listings.flush()
+        .catch((e) => console.warn(`[listings] flush failed: ${String(e?.message || e).slice(0, 120)}`))
+        .finally(() => { if (listings.pending() > 0) scheduleListingsFlush(); });
     }), LISTINGS_FLUSH_MS);
     listingsFlushTimer.unref?.();
   }
@@ -14470,7 +14483,8 @@ export function configureListingsStore({ excludeOrigin = "", ourTools = null } =
     });
   }
   if (Array.isArray(ourTools)) listings.setOurs(ourTools);
-  for (const origin of cache.keys()) listings.markDirty(origin);
+  for (const origin of cache.keys()) listings.markDirty(origin, { backfill: true });
+  if (cache.size) scheduleListingsFlush();
   if (!listingsReconcileTimer) {
     // Stored origins the cache no longer holds are removed: first a few
     // minutes after boot (the backfill has written by then), then hourly.
@@ -14500,6 +14514,20 @@ export async function reconcileListings() {
   if (!listingsOn() || warmStartInProgress || cache.size === 0 || !warmLoader?.isLoaded()) return null;
   const r = await reconcileListingsLeased();
   return typeof r === "number" ? r : null;
+}
+/**
+ * indexReadiness for the tool directory (/api/index/tools, /marketplace/tools
+ * and their counts and categories). With the database-backed directory on, the
+ * table is partial until the warm load has landed and the first flush has
+ * written every origin it loaded (the backfill), however ready the in-memory
+ * index is: until then it answers warm-start, as the in-memory directory does
+ * while it loads. Off, it is indexReadiness itself.
+ */
+export function directoryReadiness() {
+  const base = indexReadiness();
+  if (!listingsOn() || !base.ready) return base;
+  if (listingsWarmSettled() && listings.backfillPending() === 0) return base;
+  return { ...base, ready: false, state: "warm-start", retryAfterSeconds: 5 };
 }
 /** Test hooks. */
 export function _listingsStoreForTest() { return listings; }
