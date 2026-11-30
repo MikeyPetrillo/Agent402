@@ -199,6 +199,29 @@ ok(solo.sales === 0 && solo.usd === 0 && solo.sources.find((s) => s.source === "
   try { await markAwsSalesInternal({ apply: true }); } catch (e) { refusedNone = e.statusCode; }
   try { await markAwsSalesInternal({ paymentId: "has space", apply: true }); } catch (e) { refusedBad = e.statusCode; }
   ok(refusedWide === 400 && refusedNone === 400 && refusedBad === 400, "a window over a day, no selector, or an unusable payment id is refused with a 400");
+  // apply only when it is the JSON true: the string "true" stays a dry run.
+  const { awsMarkRequestOf, AWS_OWN_SALE_MAX_ROWS } = ledger;
+  ok(awsMarkRequestOf({ paymentId: "p", apply: true }).apply === true && awsMarkRequestOf({ paymentId: "p", apply: "true" }).apply === false && awsMarkRequestOf({ paymentId: "p", apply: 1 }).apply === false && awsMarkRequestOf({ paymentId: "p" }).apply === false && awsMarkRequestOf(null).apply === false, "the request body applies only on the JSON true; \"true\", 1 or nothing is a dry run");
+  const w = awsMarkRequestOf({ from: new Date(now - 60_000).toISOString(), to: String(now + 60_000) });
+  ok(w.fromMs === now - 60_000 && w.toMs === now + 60_000 && w.paymentId === null, "from and to read as ISO times or ms");
+  recordSale({ slug: "echo", priceUsd: 0.001, quoteUsd: 0.001, rail: "aws", network: "aws:base", payer: null, tx: "awspay-string-true", wire: "aws" });
+  const str = await markAwsSalesInternal({ paymentId: "awspay-string-true", apply: "true" });
+  ok(str.apply === false && str.changed === 0 && (await markAwsSalesInternal({ paymentId: "awspay-string-true" })).matched.length === 1, "markAwsSalesInternal with apply \"true\" changes nothing");
+  await markAwsSalesInternal({ paymentId: "awspay-string-true", apply: true });
+  // At most AWS_OWN_SALE_MAX_ROWS rows per call, and the answer says more match.
+  for (let i = 0; i <= AWS_OWN_SALE_MAX_ROWS; i++) recordSale({ slug: "echo", priceUsd: 0.001, quoteUsd: 0.001, rail: "aws", network: "aws:base", payer: null, tx: `awspay-cap-${i}`, wire: "aws" });
+  const t2 = Date.now();
+  const capDry = await markAwsSalesInternal({ fromMs: t2 - 3600_000, toMs: t2 + 3600_000 });
+  ok(AWS_OWN_SALE_MAX_ROWS === 50 && capDry.matched.length === 50 && capDry.more === true && capDry.limit === 50, `one call lists at most 50 rows and says more match (${capDry.matched.length}, more ${capDry.more})`);
+  const capApply = await markAwsSalesInternal({ fromMs: t2 - 3600_000, toMs: t2 + 3600_000, apply: true });
+  {
+    const { readFileSync } = await import("node:fs");
+    const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+    const route = srv.slice(srv.indexOf('app.post("/__operator/aws/mark-own-sales"'), srv.indexOf('app.post("/__operator/aws/mark-own-sales"') + 700);
+    ok(/markAwsSalesInternal\(awsMarkRequestOf\(req\.body\)\)/.test(route) && !/apply:/.test(route), "the operator route reads its body only through awsMarkRequestOf");
+  }
+  const capRest = await markAwsSalesInternal({ fromMs: t2 - 3600_000, toMs: t2 + 3600_000, apply: true });
+  ok(capApply.changed === 50 && capApply.more === true && capRest.changed === 1 && capRest.more === false, `applied: 50 marked with more to come, then the last one (${capApply.changed}, ${capRest.changed}, more ${capRest.more})`);
 }
 
 rmSync(dir, { recursive: true, force: true });
