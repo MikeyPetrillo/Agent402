@@ -76,6 +76,17 @@ function recorder(status = 200) {
     ["https://loop.receiver.test/done", "a name resolving to 127.0.0.1"],
     ["https://nowhere.receiver.test/done", "a name that does not resolve"],
   ]) await refusedWith(n.validate(url), 400, `refused: ${why}`);
+  // The refusal is a whole sentence whatever wrote it (price-webhooks'
+  // parseTarget words its own without a capital or a period).
+  for (const [url, want] of [
+    ["http://hooks.receiver.test/done", "The notify URL must be an https URL."],
+    ["https://user:pw@hooks.receiver.test/done", "The notify URL must not carry credentials (user:pass@host); authenticate the delivery by its signature."],
+    ["", "The notify URL is required: the https URL that receives the signed POST."],
+  ]) {
+    let msg = null;
+    try { await n.validate(url); } catch (e) { msg = e.message; }
+    ok(msg === want, `refusal sentence for ${JSON.stringify(url)}: ${JSON.stringify(msg)}`);
+  }
 }
 
 // 3. One signed POST on a final state; the URL is then gone.
@@ -195,6 +206,16 @@ function recorder(status = 200) {
     const bad = await post({ "X-Agent402-Notify-Url": "https://10.0.0.1/hook" });
     const badBody = await bad.json();
     ok(bad.status === 400 && badBody.error === "notify_url_refused" && readdirSync(dir).filter((f) => f.endsWith(".json")).length === 0, `a private notify URL is a 400 and no job is made (HTTP ${bad.status})`);
+    // Every refusal is one sentence joined to the next: capitalized, ending
+    // in a period before "Nothing was charged." (the parseTarget wording too).
+    for (const [url, sentence] of [
+      ["http://hooks.receiver.test/jobs", "The X-Agent402-Notify-Url header must be an https URL."],
+      ["not a url", "The X-Agent402-Notify-Url header is not a valid URL."],
+    ]) {
+      const rr = await post({ "X-Agent402-Notify-Url": url });
+      const rb = await rr.json();
+      ok(rr.status === 400 && String(rb.hint || "").startsWith(`${sentence} Nothing was charged.`), `a refused notify URL reads as sentences: ${JSON.stringify(String(rb.hint || "").slice(0, 120))}`);
+    }
     const r = await post({ "X-Agent402-Notify-Url": "https://hooks.receiver.test/jobs" });
     const j = await r.json();
     ok(r.status === 202 && j.notify?.secret === notifySecretFor(KEY, j.jobId), `the 202 hands back the notice's secret (HTTP ${r.status})`);
