@@ -6,12 +6,12 @@
 // given, the route-execute handler notes what its run did, and a booted
 // server records its router calls and refuses the report without the token.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, statSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
 
-const { outcomeOf, rowOf, routerCallsReport, truncatePayer, windowOf, createRouterCallStore, OUTCOMES, MAX_DAYS, DEFAULT_DAYS } = await import("../src/router-calls.js");
+const { outcomeOf, rowOf, routerCallsReport, truncatePayer, windowOf, createRouterCallStore, OUTCOMES, MAX_DAYS, DEFAULT_DAYS, MAX_ROWS, MAX_PENDING } = await import("../src/router-calls.js");
 const { noteRouterRun } = await import("../src/tools/route-execute.js");
 
 let pass = 0, fail = 0;
@@ -82,6 +82,73 @@ ok(bad === 5 && windowOf({ now: NOW }).days === DEFAULT_DAYS && windowOf({ days:
     old.record({ slug: "route-execute", status: 404, run: { searched: true } });
     await old.flush();
     ok((await old.rows()).length === 1, "rows past the kept days are pruned on the next write");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+// ---- append-only: a write costs the rows it adds, never the rows stored ----------
+{
+  const dir = mkdtempSync(join(tmpdir(), "router-calls-append-"));
+  try {
+    const file = join(dir, "router-calls.ndjson");
+    // A full store: MAX_ROWS rows already on disk.
+    const full = [];
+    for (let i = 0; i < MAX_ROWS; i++) full.push(rowOf({ at: NOW - (MAX_ROWS - i) * 60_000, slug: "route-execute", status: 200, charged: true, priceUsd: 0.05, rail: "usdc", network: "eip155:8453", payer: OUT_A, run: { kind: "own", ok: true, tool: "hash" } }));
+    writeFileSync(file, full.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    const big = createRouterCallStore({ file, now: () => NOW, pruneEveryMs: 0 });
+    const before = statSync(file).size;
+    big.record({ slug: "route-execute", status: 404, run: { searched: true } });
+    await big.flush();
+    const grew = statSync(file).size - before;
+    const line = JSON.stringify(rowOf({ at: NOW, slug: "route-execute", status: 404, run: { searched: true } })).length + 1;
+    ok(big.stats().writes === 1 && big.stats().rowsWritten === 1 && grew === line, `one call on a full store writes one line (${grew} bytes, a line is ${line}), not the stored rows`);
+    // The same on an empty store: the write is the same size whatever is stored.
+    const smallFile = join(dir, "small.ndjson");
+    const small = createRouterCallStore({ file: smallFile, now: () => NOW, pruneEveryMs: 0 });
+    small.record({ slug: "route-execute", status: 404, run: { searched: true } });
+    await small.flush();
+    ok(statSync(smallFile).size === line && small.stats().rowsWritten === 1, "the write on an empty store is the same one line");
+    // The report reads the same rows the same way.
+    const rows = await big.rows();
+    const expect = routerCallsReport(full.concat([rowOf({ at: NOW, slug: "route-execute", status: 404, run: { searched: true } })]).slice(1), windowOf({ days: 30, now: NOW + 1 }), isOurs);
+    const got = routerCallsReport(rows, windowOf({ days: 30, now: NOW + 1 }), isOurs);
+    ok(JSON.stringify(got) === JSON.stringify(expect), "the report over the stored rows is the report over the same rows given directly");
+    ok(rows.length === MAX_ROWS && rows[rows.length - 1].status === 404, `a read before the prune holds the newest MAX_ROWS lines (${rows.length})`);
+    // Retention: the prune holds MAX_ROWS and the kept days.
+    ok((await big.prune()) === 1 && readFileSync(file, "utf8").trim().split("\n").length === MAX_ROWS, "the prune keeps the newest MAX_ROWS lines");
+    const later = createRouterCallStore({ file, now: () => NOW + 200 * 86_400_000, pruneEveryMs: 0 });
+    ok((await later.prune()) === MAX_ROWS && (await later.rows()).length === 0 && readFileSync(file, "utf8") === "", "rows past the kept days are pruned from the file");
+    // Report output on the seeded fixture, through the store.
+    const seededFile = join(dir, "seeded.ndjson");
+    writeFileSync(seededFile, seeded.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    const seededStore = createRouterCallStore({ file: seededFile, now: () => NOW, pruneEveryMs: 0 });
+    ok(JSON.stringify(routerCallsReport(await seededStore.rows(), windowOf({ days: 30, now: NOW }), isOurs)) === JSON.stringify(rep), "the seeded report read through the store is unchanged");
+    big.stop(); small.stop(); later.stop(); seededStore.stop();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+// ---- a store that never takes a write: bounded pending, doubling retry, few log lines ----
+{
+  const dir = mkdtempSync(join(tmpdir(), "router-calls-fail-"));
+  try {
+    writeFileSync(join(dir, "not-a-dir"), "x");
+    const logs = [];
+    const store = createRouterCallStore({ file: join(dir, "not-a-dir", "router-calls.ndjson"), now: () => NOW, log: (m) => logs.push(m), pruneEveryMs: 0 });
+    const delays = [];
+    for (let i = 0; i < 4; i++) {
+      store.record({ slug: "route-execute", status: 404, run: { searched: true } });
+      ok((await store.flush()) === false, `a write that fails answers false (${i + 1})`);
+      delays.push(store.stats().retryMs);
+    }
+    ok(delays.join() === "1000,2000,4000,8000", `the retry delay doubles (${delays.join()})`);
+    for (let i = 0; i < 6; i++) await store.flush();
+    ok(store.stats().retryMs === 60_000, `and stops at a minute (${store.stats().retryMs})`);
+    ok(logs.length === 1, `ten failed writes log one line (${logs.length})`);
+    for (let i = 0; i < MAX_PENDING + 10; i++) store.record({ slug: "route-execute", status: 404, run: { searched: true } });
+    await store.flush();
+    await store.flush();
+    ok(store.stats().pending === MAX_PENDING && store.stats().dropped === 14, `unwritten rows stay at MAX_PENDING, the oldest dropped and counted (${store.stats().pending}, ${store.stats().dropped})`);
+    ok(logs.length === 2 && /14 unwritten/.test(logs[1]) && store.stats().retryMs === 60_000, `the first drop is logged once, never a line per row or per retry (${logs.length})`);
+    store.stop();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 

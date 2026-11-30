@@ -161,6 +161,7 @@ t node scripts/test-index-large-row-pg.js
 t node scripts/test-index-parts-pg.js
 # The tool directory from the state database
 t node scripts/test-index-listings-pg.js
+t node scripts/test-router-calls-pg.js
 # A re-price outside a crawl reaches the other container; a boot rewrites nothing it read
 t node scripts/test-index-reprice-replicas-pg.js
 # Index side stores merge per key and fold the other container's changes on the pull

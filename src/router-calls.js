@@ -14,12 +14,20 @@
 // was bought. Never the buyer's request body, task text or the seller's
 // answer.
 //
-// Kept as one state document (the file without a database, the row with
-// one), merged through the document's read-modify-write so two containers
-// never drop each other's rows; ROUTER_CALLS_KEEP_DAYS (default 90) and
-// MAX_ROWS bound it. A lost row only leaves a call out of the report, so the
-// write is best effort and never touches a payment.
-import { createJsonDocument } from "./json-document.js";
+// Kept append-only, so a write costs the rows it adds and never the rows
+// already stored: lines of the state database's log_lines stream
+// "router-calls" with one (an INSERT per flush; two containers append side
+// by side and never drop each other's rows), else NDJSON lines appended to
+// ROUTER_CALLS_FILE. The read sorts; ROUTER_CALLS_KEEP_DAYS (default 90) and
+// MAX_ROWS are held by a prune on a timer (and, for the file, once the lines
+// appended since the last prune pass MAX_ROWS), never by a write. Rows not
+// written yet are capped at MAX_PENDING (the oldest dropped and counted) and
+// retried with a doubling delay. A lost row only leaves a call out of the
+// report, so the write is best effort and never touches a payment.
+import { appendFile, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { stateDbEnabled, stateDbSchema, stateQuery } from "./state-db.js";
 
 export const ROUTER_CALL_SLUGS = Object.freeze(["route-execute", "route-execute-plus", "route-execute-mid", "route-execute-max", "route-execute-pro"]);
 const ROUTER_SET = new Set(ROUTER_CALL_SLUGS);
@@ -28,9 +36,12 @@ export const OUTCOMES = Object.freeze(["own_tool", "outside_seller", "no_seller"
 export const MAX_DAYS = 90;
 export const DEFAULT_DAYS = 30;
 const DAY_MS = 86_400_000;
-const MAX_ROWS = 20_000;
+export const MAX_ROWS = 20_000;
+export const MAX_PENDING = 5_000;
+export const PG_STREAM = "router-calls";
 const FLUSH_DELAY_MS = 500;
 const RETRY_MAX_MS = 60_000;
+const PRUNE_EVERY_MS = 60 * 60_000;
 const keepMs = (env = process.env) => {
   const n = Math.floor(Number(env.ROUTER_CALLS_KEEP_DAYS));
   return (Number.isFinite(n) && n >= MAX_DAYS ? n : MAX_DAYS) * DAY_MS;
@@ -150,71 +161,172 @@ export function routerCallsReport(rows, { fromMs, toMs, days }, isOurs = () => f
   };
 }
 
-/** The store: `record` a finished call, `rows` for the report. */
-export function createRouterCallStore({ file = null, now = Date.now, log = null, env = process.env } = {}) {
-  const doc = file ? createJsonDocument({ file, log: (m) => { if (typeof log === "function") log(m); } }) : null;
-  let memory = []; // rows when there is no document
+/** The store: `record` a finished call, `rows` for the report, `prune`
+ *  for retention. `pg`: true for the state database (default: when one is
+ *  configured), false for the file (or memory without one). */
+export function createRouterCallStore({ file = null, now = Date.now, log = null, env = process.env, pg = stateDbEnabled(env), pruneEveryMs = PRUNE_EVERY_MS } = {}) {
+  const say = (m) => { if (typeof log === "function") log(m); };
+  const backend = pg ? "pg" : file ? "file" : "memory";
+  const LINES = () => `${stateDbSchema(env)}.log_lines`;
+  let memory = []; // rows when there is neither
   let pending = [];
   let saveTimer = null, flushing = null, retryMs = 0, failureLogged = false;
-  const prune = (list, t) => {
-    const floor = t - keepMs(env);
-    const kept = list.filter((r) => r && Number(r.at) >= floor);
+  let appendedSincePrune = 0, pruning = null, droppedLogged = 0;
+  const stats = { writes: 0, rowsWritten: 0, dropped: 0, prunes: 0 };
+  // The file's appends and its prune's rewrite run one at a time, so a
+  // rewrite never drops a line appended while it ran.
+  let fileTurn = Promise.resolve();
+  const inTurn = (fn) => { const p = fileTurn.then(fn, fn); fileTurn = p.catch(() => {}); return p; };
+  const floorOf = (t) => t - keepMs(env);
+  const prunedList = (list, t) => {
+    const floor = floorOf(t);
+    const kept = list.filter((r) => r && Number(r.at) >= floor).sort((a, b) => a.at - b.at);
     return kept.length > MAX_ROWS ? kept.slice(kept.length - MAX_ROWS) : kept;
   };
-  const mergeInto = (body, batch, t) => {
-    const cur = body && typeof body === "object" && Array.isArray(body.rows) ? body.rows : [];
-    return { version: 1, rows: prune(cur.concat(batch).sort((a, b) => a.at - b.at), t) };
+  const parseLines = (text) => {
+    const out = [];
+    for (const line of String(text || "").split("\n")) {
+      if (!line) continue;
+      try { const r = JSON.parse(line); if (r && typeof r === "object" && Number.isFinite(Number(r.at))) out.push(r); } catch { /* a torn line is skipped */ }
+    }
+    return out;
   };
+  // One write of `batch`: an INSERT of its rows, or its lines appended.
+  async function append(batch) {
+    if (pg) {
+      const params = [PG_STREAM];
+      const values = batch.map((r) => { params.push(JSON.stringify(r)); return `($1, $${params.length}::jsonb)`; });
+      await stateQuery(`INSERT INTO ${LINES()} (stream, body) VALUES ${values.join(", ")}`, params);
+    } else {
+      await inTurn(async () => {
+        try { mkdirSync(dirname(file), { recursive: true }); } catch { /* the append fails below */ }
+        await appendFile(file, batch.map((r) => JSON.stringify(r)).join("\n") + "\n");
+      });
+    }
+    stats.writes++; stats.rowsWritten += batch.length;
+  }
+  /** Drop rows past the kept days and past MAX_ROWS; answers how many went. */
+  function prune() {
+    if (pruning) return pruning;
+    pruning = (async () => {
+      const t = now();
+      let gone = 0;
+      if (pg) {
+        const byAge = await stateQuery(`DELETE FROM ${LINES()} WHERE stream = $1 AND (body->>'at')::bigint < $2`, [PG_STREAM, floorOf(t)]);
+        const byCount = await stateQuery(
+          `DELETE FROM ${LINES()} WHERE stream = $1 AND id < (SELECT id FROM ${LINES()} WHERE stream = $1 ORDER BY id DESC OFFSET $2 LIMIT 1)`,
+          [PG_STREAM, MAX_ROWS - 1]);
+        gone = (byAge.rowCount || 0) + (byCount.rowCount || 0);
+      } else if (file) {
+        gone = await inTurn(async () => {
+          let text = "";
+          try { text = await readFile(file, "utf8"); } catch (e) { if (e?.code === "ENOENT") return 0; throw e; }
+          const all = parseLines(text);
+          const kept = prunedList(all, t);
+          if (all.length === kept.length && text.split("\n").filter(Boolean).length === all.length) return 0;
+          const tmp = `${file}.${process.pid}.prune`;
+          await writeFile(tmp, kept.map((r) => JSON.stringify(r)).join("\n") + (kept.length ? "\n" : ""));
+          await rename(tmp, file);
+          return all.length - kept.length;
+        });
+      } else {
+        const before = memory.length;
+        memory = prunedList(memory, t);
+        gone = before - memory.length;
+      }
+      appendedSincePrune = 0;
+      stats.prunes++;
+      return gone;
+    })().finally(() => { pruning = null; });
+    return pruning;
+  }
+  const pruneQuietly = () => prune().catch((e) => { say(`[router-calls] prune failed: ${String(e?.message || e).slice(0, 120)}`); return 0; });
+  let pruneTimer = null;
+  if (backend !== "memory" && pruneEveryMs > 0) { pruneTimer = setInterval(pruneQuietly, pruneEveryMs); pruneTimer.unref?.(); }
   function persist(delayMs = FLUSH_DELAY_MS) {
-    if (!doc || saveTimer || flushing) return;
+    if (backend === "memory" || saveTimer || flushing) return;
     saveTimer = setTimeout(() => { saveTimer = null; void flush(); }, delayMs);
     saveTimer.unref?.();
   }
   /** Write every row recorded so far; resolves true once they are stored. */
   function flush() {
-    if (!doc || !pending.length) return Promise.resolve(true);
+    if (backend === "memory" || !pending.length) return Promise.resolve(true);
     if (flushing) return flushing;
     if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
     flushing = (async () => {
       const batch = pending; pending = [];
-      const r = await doc.update((b) => mergeInto(b, batch, now()), { fallback: null });
-      if (!r.ok) {
-        pending = batch.concat(pending);
-        if (!failureLogged && typeof log === "function") { failureLogged = true; log(`[router-calls] could not write ${file}: ${String(r.error || doc.lastError || "").slice(0, 120)}`); }
-        retryMs = retryMs ? Math.min(RETRY_MAX_MS, retryMs * 2) : 1000;
+      try {
+        await append(batch);
+      } catch (e) {
+        pending = capPending(batch.concat(pending));
+        const step = retryMs ? Math.min(RETRY_MAX_MS, retryMs * 2) : 1000;
+        // The first failure is logged; after it, the first drop and then drops at most once per backoff step.
+        if (!failureLogged) { failureLogged = true; say(`[router-calls] could not write the records (${backend}): ${String(e?.message || e).slice(0, 120)}; retrying with a doubling delay`); }
+        else if (stats.dropped > droppedLogged && (step !== retryMs || droppedLogged === 0)) { droppedLogged = stats.dropped; say(`[router-calls] still not written; ${stats.dropped} unwritten record(s) dropped in all (at most ${MAX_PENDING} wait)`); }
+        retryMs = step;
         return false;
       }
       failureLogged = false; retryMs = 0;
+      appendedSincePrune += batch.length;
+      if (backend === "file" && appendedSincePrune > MAX_ROWS) void pruneQuietly();
       return true;
     })().finally(() => { flushing = null; if (pending.length) persist(retryMs || FLUSH_DELAY_MS); });
     return flushing;
+  }
+  // Rows not written yet stay under MAX_PENDING: the oldest are dropped, counted and logged.
+  function capPending(list) {
+    if (list.length <= MAX_PENDING) return list;
+    const over = list.length - MAX_PENDING;
+    stats.dropped += over; // logged by the failed flush, once per backoff step
+    return list.slice(over);
   }
   /** Record one finished call (rowOf's input). Never throws. */
   function record(input) {
     try {
       const row = rowOf({ at: now(), ...input });
       if (!row.slug || !isRouterCallSlug(row.slug)) return false;
-      if (!doc) { memory = prune(memory.concat([row]), now()); return true; }
+      if (backend === "memory") {
+        memory.push(row);
+        if (memory.length > MAX_ROWS * 1.25) memory = prunedList(memory, now());
+        return true;
+      }
       pending.push(row);
+      if (pending.length > MAX_PENDING) pending = capPending(pending);
       persist();
       return true;
     } catch { return false; }
   }
-  /** Every stored row plus the ones not written yet. */
+  /** Every stored row in the kept window (oldest first), plus the ones not written yet. */
   async function rows() {
-    if (!doc) return memory.slice();
-    const r = await doc.read();
-    const stored = r.ok && r.exists && Array.isArray(r.body?.rows) ? r.body.rows : [];
-    if (!r.ok && !pending.length) throw Object.assign(new Error("the router call records could not be read"), { statusCode: 503 });
+    const t = now();
+    if (backend === "memory") return prunedList(memory, t);
+    let stored;
+    try {
+      if (pg) {
+        const r = await stateQuery(
+          `SELECT body FROM ${LINES()} WHERE stream = $1 AND (body->>'at')::bigint >= $2 ORDER BY (body->>'at')::bigint, id LIMIT $3`,
+          [PG_STREAM, floorOf(t), MAX_ROWS * 2]);
+        stored = r.rows.map((x) => x.body);
+      } else {
+        let text = "";
+        try { text = await readFile(file, "utf8"); } catch (e) { if (e?.code !== "ENOENT") throw e; }
+        stored = parseLines(text).filter((r) => Number(r.at) >= floorOf(t)).sort((a, b) => a.at - b.at);
+      }
+    } catch (e) {
+      if (!pending.length) throw Object.assign(new Error("the router call records could not be read"), { statusCode: 503 });
+      stored = [];
+    }
+    if (stored.length > MAX_ROWS) stored = stored.slice(stored.length - MAX_ROWS);
     return stored.concat(pending);
   }
-  return { record, rows, flush };
+  const stop = () => { if (pruneTimer) clearInterval(pruneTimer); pruneTimer = null; if (saveTimer) clearTimeout(saveTimer); saveTimer = null; };
+  return { record, rows, flush, prune, stop, backend, stats: () => ({ ...stats, pending: pending.length, retryMs }) };
 }
 
 let instance = null;
-/** The server's store (ROUTER_CALLS_FILE, or the volume's default). */
+/** The server's store (the state database, else ROUTER_CALLS_FILE or the volume's default). */
 export function routerCallStore() {
-  if (!instance) instance = createRouterCallStore({ file: process.env.ROUTER_CALLS_FILE || "/data/router-calls.json", log: (m) => console.warn(m) });
+  if (!instance) instance = createRouterCallStore({ file: process.env.ROUTER_CALLS_FILE || "/data/router-calls.ndjson", log: (m) => console.warn(m) });
   return instance;
 }
 /** Record one finished router call; best effort, never throws. */
