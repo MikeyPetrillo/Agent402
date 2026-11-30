@@ -23,7 +23,8 @@ let nextId = 1;
 // paid subset (a payment-bearing request to a priced route) with its 5xx.
 // A 503 that says "not ready yet, retry" while a store or cache warms after a
 // boot (markWarming) is load management, not a failure: it is counted under
-// `warming` and in neither 5xx figure, as a shed answer is kept out of s5xx.
+// `warming`, and in neither 5xx figure within WARMING_GRACE_MS after listen,
+// as a shed answer is kept out of s5xx; after that it also counts as 5xx.
 const MINUTES = 60;
 const minuteBuckets = Array.from({ length: MINUTES }, () => ({ at: 0, total: 0, s5xx: 0, paid: 0, paid5xx: 0, warming: 0 }));
 function bucketFor(now) {
@@ -52,7 +53,8 @@ export function noteResponse(status, paid, now = Date.now(), shed = false, warmi
   if (paid) { b.paid++; if (status >= 500 && !exempt) b.paid5xx++; }
 }
 /** Mark this answer as a readiness 503 (a store or cache still warming after
- *  a boot; the answer carries Retry-After): counted under `warming`, not 5xx. */
+ *  a boot; the answer carries Retry-After): counted under `warming`, and not
+ *  as 5xx within WARMING_GRACE_MS after listen; after that it also counts as 5xx. */
 export function markWarming(res) {
   if (res && res.locals) res.locals.warming = true;
   return res;

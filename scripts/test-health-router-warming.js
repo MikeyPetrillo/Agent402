@@ -7,7 +7,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { bootServer } from "./lib/boot-server.js";
 import http from "node:http";
-import { isReadinessRead, readinessHolds, waitMsFrom, RAILWAY_HEALTHCHECK_HOST, READY_DIRECTORY_WAIT_DEFAULT_MS } from "../src/health-ready.js";
+import { isReadinessRead, readinessHolds, waitMsFrom, RAILWAY_HEALTHCHECK_HOST, READY_DIRECTORY_WAIT_DEFAULT_MS, READY_DIRECTORY_WAIT_MAX_MS, directoryWaitMsFrom } from "../src/health-ready.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -30,6 +30,7 @@ const railwayRead = (port) => new Promise((resolve, reject) => {
   ok(readinessHolds({ ...D, sinceListenMs: 1000, sinceStartMs: 5_000, directoryReady: true }).length === 0, "a warmed directory holds nothing");
   ok(JSON.stringify(readinessHolds({ ...D, sinceListenMs: 1000, sinceStartMs: 5_000, routerLoading: true, directoryReady: false })) === '["router","directory"]' && readinessHolds({ ...D, sinceListenMs: 31_000, sinceStartMs: 39_000, routerLoading: true, directoryReady: false }).join() === "directory", "the router and the directory are held each to its own bound");
   ok(readinessHolds({ ...D, sinceListenMs: null, sinceStartMs: 1, directoryReady: false }).length === 0 && readinessHolds({ routerWaitMs: 0, directoryWaitMs: 0, sinceListenMs: 1, sinceStartMs: 1, routerLoading: true, directoryReady: false }).length === 0, "nothing is held before listen or with both bounds off");
+  ok(READY_DIRECTORY_WAIT_MAX_MS === 50_000 && directoryWaitMsFrom("120000") === 50_000 && directoryWaitMsFrom("50001") === 50_000 && directoryWaitMsFrom("30000") === 30_000 && directoryWaitMsFrom(undefined) === 40_000 && directoryWaitMsFrom("bad") === 40_000 && directoryWaitMsFrom("0") === 0, "READY_DIRECTORY_WAIT_MS is held to at most 50000, so no setting runs the hold into the 60 s healthcheck timeout");
   ok(waitMsFrom(undefined, 45_000) === 45_000 && waitMsFrom("0", 45_000) === 0 && waitMsFrom("bad", 45_000) === 45_000 && waitMsFrom("2500", 1) === 2500, "the bound reads its variable, 0 turns it off");
 }
 
@@ -96,10 +97,13 @@ async function boot(env) {
 // /health/ready and Railway's healthcheck host answer 503 until the bound
 // after PROCESS start, then 200; a bound already past at listen holds nothing.
 {
-  const { seen } = await boot({ ROUTER_WORKERS: "0", READY_TEST_HOOKS: "1", READY_TEST_DIRECTORY_COLD: "1", READY_DIRECTORY_WAIT_MS: "20000" });
+  // The boot waits 8 s more before it listens (the seam), so a hold timed
+  // from listen would end near listen + 20 s (about 29 s after spawn) and one
+  // timed from process start near 20 s: the window below tells them apart.
+  const { seen } = await boot({ ROUTER_WORKERS: "0", READY_TEST_HOOKS: "1", READY_TEST_DIRECTORY_COLD: "1", READY_DIRECTORY_WAIT_MS: "20000", READY_TEST_LISTEN_DELAY_MS: "8000" });
   const first = seen[0], last = seen[seen.length - 1];
-  ok(first?.status === 503 && first.path === 503 && first.railway === 503 && first.live === 200, `a cold directory holds readiness (and only readiness) after listen (${JSON.stringify(first)})`);
-  ok(last?.status === 200 && last.path === 200 && last.fromSpawn >= 19_000 && last.fromSpawn < 30_000, `it is released at the bound after process start (${JSON.stringify(last)})`);
+  ok(first?.status === 503 && first.path === 503 && first.railway === 503 && first.live === 200 && first.fromSpawn >= 8_000, `a cold directory holds readiness (and only readiness) after a late listen (${JSON.stringify(first)})`);
+  ok(last?.status === 200 && last.path === 200 && last.fromSpawn >= 19_000 && last.fromSpawn < first.fromSpawn + 20_000 - 3_000, `it is released at the bound after process start, well before listen + the bound (${JSON.stringify({ firstFromSpawn: first?.fromSpawn, last })})`);
 }
 {
   const { seen } = await boot({ ROUTER_WORKERS: "0", READY_TEST_HOOKS: "1", READY_TEST_DIRECTORY_COLD: "1", READY_DIRECTORY_WAIT_MS: "1" });

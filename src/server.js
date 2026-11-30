@@ -49,7 +49,7 @@ setGlobalDispatcher(new UndiciAgent({ allowH2: false, connect: withDistrust({ fa
 import { loopLagStatus, setStallContext, resetLoopLag, stallsInWindow, recentStalls, longStallVerdict, stallAlarmMsFromEnv } from "./loop-lag.js";
 import { runAsJob, activeJobs } from "./active-jobs.js";
 import { contained, containedTurnsSummary, containedTurnsStatus } from "./contained-turn.js";
-import { isReadinessRead, readinessHolds, waitMsFrom, sinceProcessStartMs, READY_DIRECTORY_WAIT_DEFAULT_MS } from "./health-ready.js";
+import { isReadinessRead, readinessHolds, waitMsFrom, sinceProcessStartMs, directoryWaitMsFrom } from "./health-ready.js";
 import { installRequestTimingFetch, requestTimingMiddleware, routeTimings, requestsDuring, inFlightCount, responseCounts, currentRequestScope, markWarming, noteListening } from "./request-timing.js";
 import { toolFailureMonitor, setIdenticalAnswerReader } from "./tool-failure-monitor.js";
 import { salePathOf, saleRunKeyOf } from "./sale-path.js";
@@ -4836,10 +4836,11 @@ const READY_ROUTER_WAIT_MS = Math.max(0, Number(process.env.READY_ROUTER_WAIT_MS
 // them until this long after PROCESS start (src/health-ready.js), under the
 // healthcheck's timeout (which runs from container start), then reports
 // ready anyway.
-const READY_DIRECTORY_WAIT_MS = waitMsFrom(process.env.READY_DIRECTORY_WAIT_MS, READY_DIRECTORY_WAIT_DEFAULT_MS);
+const READY_DIRECTORY_WAIT_MS = directoryWaitMsFrom(process.env.READY_DIRECTORY_WAIT_MS);
 // Test seam (READY_TEST_HOOKS=1 with READY_TEST_DIRECTORY_COLD=1): the
 // directory reads as still warming, so a booted test sees the hold and its end.
-const READY_TEST_DIRECTORY_COLD = process.env.READY_TEST_HOOKS === "1" && process.env.READY_TEST_DIRECTORY_COLD === "1";
+const READY_TEST_HOOKS = process.env.READY_TEST_HOOKS === "1";
+const READY_TEST_DIRECTORY_COLD = READY_TEST_HOOKS && process.env.READY_TEST_DIRECTORY_COLD === "1";
 function readinessHeld(now = Date.now()) {
   let routerLoading = false, directoryReady = true;
   try { const st = routerPoolStatus(); routerLoading = Boolean(st.enabled) && !st.loaded; } catch { routerLoading = false; }
@@ -15830,6 +15831,10 @@ await Promise.race([ledgerFiguresBoot, new Promise((ok) => setTimeout(ok, LEDGER
 // Today's refused search clients, read back so one refused before this start
 // is still found when it is served after it (src/discovery-refusals.js). Not awaited.
 void loadDiscoveryRefusals();
+// Test seam (READY_TEST_HOOKS=1): a boot that spends READY_TEST_LISTEN_DELAY_MS
+// more before it listens, as a slow store load does, so the readiness suite can
+// tell a hold measured from process start from one measured from listen.
+if (READY_TEST_HOOKS) { const ms = Math.min(30_000, Math.max(0, Number(process.env.READY_TEST_LISTEN_DELAY_MS) || 0)); if (ms) await new Promise((ok) => setTimeout(ok, ms)); }
 const httpServer = app.listen(PORT, () => {
   listenedAt = Date.now();
   noteListening(listenedAt);

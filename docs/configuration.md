@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1180 variables in 118 groups.
+1181 variables in 118 groups.
 
 ## Contents
 
@@ -956,10 +956,11 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `READY_DIRECTORY_WAIT_MS` | How long after process start (not listen: the healthcheck timeout runs from container start) the deploy readiness read (/health?ready=1, /health/ready, or Railway's healthcheck host) answers not-ready while the seller index and tool directory warm, in milliseconds (default 40000, under the healthcheck timeout); past it readiness reports ready anyway, and once it has passed nothing is held. 0 turns the wait off. |  | `src/server.js` |
+| `READY_DIRECTORY_WAIT_MS` | How long after process start (not listen: the healthcheck timeout runs from container start) the deploy readiness read (/health?ready=1, /health/ready, or Railway's healthcheck host) answers not-ready while the seller index and tool directory warm, in milliseconds (default 40000, under the healthcheck timeout; a larger value is held to 50000); past it readiness reports ready anyway, and once it has passed nothing is held. 0 turns the wait off. |  | `src/server.js` |
 | `READY_ROUTER_WAIT_MS` | Ready router wait, in milliseconds. | `30000` | `src/server.js` |
 | `READY_TEST_DIRECTORY_COLD` | With READY_TEST_HOOKS=1, the directory reads as still warming so a booted test sees the readiness hold and its end. Never set in production. |  | `src/server.js` |
 | `READY_TEST_HOOKS` | Test seam for the readiness suite: 1 lets READY_TEST_DIRECTORY_COLD act. Never set in production. |  | `src/server.js` |
+| `READY_TEST_LISTEN_DELAY_MS` | With READY_TEST_HOOKS=1, how long the boot waits before it listens (at most 30000), so the readiness suite can tell a hold timed from process start from one timed from listen. Never set in production. |  | `src/server.js` |
 
 ## RECEIPT
 

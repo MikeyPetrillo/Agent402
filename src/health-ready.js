@@ -32,6 +32,14 @@ export function waitMsFrom(value, fallback) {
 
 /** Default end of the directory hold, in ms after process start. */
 export const READY_DIRECTORY_WAIT_DEFAULT_MS = 40_000;
+/** The most READY_DIRECTORY_WAIT_MS may be: a larger value is held to this, so
+ *  no setting can run the hold into the 60 s healthcheck timeout. */
+export const READY_DIRECTORY_WAIT_MAX_MS = 50_000;
+/** READY_DIRECTORY_WAIT_MS as read: the default when unset or unusable, 0 to
+ *  turn the hold off, never above READY_DIRECTORY_WAIT_MAX_MS. */
+export function directoryWaitMsFrom(value) {
+  return Math.min(READY_DIRECTORY_WAIT_MAX_MS, waitMsFrom(value, READY_DIRECTORY_WAIT_DEFAULT_MS));
+}
 
 /**
  * What still holds readiness: [] when ready. `sinceListenMs` is the time since
