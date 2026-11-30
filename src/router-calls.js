@@ -18,7 +18,7 @@
 // already stored: lines of the state database's log_lines stream
 // "router-calls" with one (an INSERT per flush; two containers append side
 // by side and never drop each other's rows), else NDJSON lines appended to
-// ROUTER_CALLS_FILE. The read sorts; ROUTER_CALLS_KEEP_DAYS (default 90) and
+// ROUTER_CALLS_FILE. The read sorts; ROUTER_CALLS_KEEP_DAYS (default 90, at most 90) and
 // MAX_ROWS are held by a prune on a timer (and, for the file, once the lines
 // appended since the last prune pass MAX_ROWS), never by a write. Rows not
 // written yet are capped at MAX_PENDING (the oldest dropped and counted) and
@@ -42,10 +42,17 @@ export const PG_STREAM = "router-calls";
 const FLUSH_DELAY_MS = 500;
 const RETRY_MAX_MS = 60_000;
 const PRUNE_EVERY_MS = 60 * 60_000;
-const keepMs = (env = process.env) => {
-  const n = Math.floor(Number(env.ROUTER_CALLS_KEEP_DAYS));
-  return (Number.isFinite(n) && n >= MAX_DAYS ? n : MAX_DAYS) * DAY_MS;
-};
+// Days a row is kept: ROUTER_CALLS_KEEP_DAYS, a whole number held between the
+// report's default window and its longest one (DEFAULT_DAYS..MAX_DAYS), so a
+// row (it holds the payer) is never kept past MAX_DAYS, the period /privacy
+// states. Unset or unreadable: MAX_DAYS.
+export function keepDaysOf(env = process.env) {
+  const raw = env.ROUTER_CALLS_KEEP_DAYS;
+  const n = Math.floor(Number(raw));
+  if (raw === undefined || raw === null || raw === "" || !Number.isFinite(n)) return MAX_DAYS;
+  return Math.min(MAX_DAYS, Math.max(DEFAULT_DAYS, n));
+}
+const keepMs = (env = process.env) => keepDaysOf(env) * DAY_MS;
 
 const hostOf = (o) => { try { return new URL(String(o)).host.toLowerCase() || null; } catch { return null; } };
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);

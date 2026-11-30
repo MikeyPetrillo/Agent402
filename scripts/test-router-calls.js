@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
 
-const { outcomeOf, rowOf, routerCallsReport, truncatePayer, windowOf, createRouterCallStore, OUTCOMES, MAX_DAYS, DEFAULT_DAYS, MAX_ROWS, MAX_PENDING } = await import("../src/router-calls.js");
+const { outcomeOf, rowOf, routerCallsReport, truncatePayer, windowOf, createRouterCallStore, keepDaysOf, OUTCOMES, MAX_DAYS, DEFAULT_DAYS, MAX_ROWS, MAX_PENDING } = await import("../src/router-calls.js");
 const { noteRouterRun } = await import("../src/tools/route-execute.js");
 
 let pass = 0, fail = 0;
@@ -82,6 +82,23 @@ ok(bad === 5 && windowOf({ now: NOW }).days === DEFAULT_DAYS && windowOf({ days:
     old.record({ slug: "route-execute", status: 404, run: { searched: true } });
     await old.flush();
     ok((await old.rows()).length === 1, "rows past the kept days are pruned on the next write");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+// ---- a row (it holds the payer) is never kept past MAX_DAYS ----------------------
+// /privacy states the period, so ROUTER_CALLS_KEEP_DAYS cannot raise it.
+{
+  ok(MAX_DAYS === 90 && keepDaysOf({}) === 90 && keepDaysOf({ ROUTER_CALLS_KEEP_DAYS: "400" }) === 90 && keepDaysOf({ ROUTER_CALLS_KEEP_DAYS: "45" }) === 45
+    && keepDaysOf({ ROUTER_CALLS_KEEP_DAYS: "5" }) === DEFAULT_DAYS && keepDaysOf({ ROUTER_CALLS_KEEP_DAYS: "x" }) === 90 && keepDaysOf({ ROUTER_CALLS_KEEP_DAYS: "Infinity" }) === 90,
+    "ROUTER_CALLS_KEEP_DAYS is held between the default window and 90 days");
+  const dir = mkdtempSync(join(tmpdir(), "router-calls-keep-"));
+  try {
+    const file = join(dir, "router-calls.ndjson");
+    const seed = createRouterCallStore({ file, now: () => NOW - 100 * 86_400_000, pruneEveryMs: 0 });
+    seed.record({ slug: "route-execute", status: 400, payer: OUT_A });
+    await seed.flush();
+    const long = createRouterCallStore({ file, now: () => NOW, env: { ROUTER_CALLS_KEEP_DAYS: "400" }, pg: false, pruneEveryMs: 0 });
+    ok((await long.prune()) === 1 && (await long.rows()).length === 0, "a row 100 days old is pruned even when ROUTER_CALLS_KEEP_DAYS asks for 400");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
