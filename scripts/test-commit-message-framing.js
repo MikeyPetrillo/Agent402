@@ -30,6 +30,12 @@ import { execFileSync } from "node:child_process";
 // - us measured against them, or the market reasoning behind a decision.
 const RULES = [
   {
+    // Owner rule: no AI attribution in any commit (trailers or footers).
+    name: "AI attribution",
+    re: /^(?:co-authored-by:\s*claude\b|claude-session:)|generated with \[?claude code/im,
+    why: "commit carries an AI attribution trailer or footer",
+  },
+  {
     name: "us-vs-them comparison",
     re: /\b(out-earn|out-earning|out-acquir\w*|out-compet\w*|market share|land ?grab)\b/i,
     why: "compares our standing to someone else's",
@@ -150,6 +156,9 @@ export function violations(message) {
 // pass cases are honest commits that name sellers, use "competing"
 // technically, or merely contain "arrival".
 const MUST_FAIL = [
+  ["Fix a thing\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>", "AI attribution trailer"],
+  ["Fix a thing\n\nClaude-Session: https://claude.ai/code/session_x", "AI session trailer"],
+  ["Fix a thing\n\nGenerated with [Claude Code](https://claude.com/claude-code)", "AI footer"],
   ["our median buyer settles twice, while a comparable seller sells the same tool all day", "ranked-seller framing"],
   ["They have 9,999 buyers against our 1,234; they are out-acquiring us, not out-earning us.", "us-vs-them and our own numbers"],
   ["a rival board's top row is a single gateway wallet", "rival as a framing noun"],
