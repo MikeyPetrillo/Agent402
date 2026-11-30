@@ -106,7 +106,10 @@ const LIMITERS = {
   "mcpo:send-global": { identity: "service", driven: "here" }, "mcpo:register": { identity: "network", driven: "here" }, "mcpo:authorize": { identity: "network", driven: "test-mcp-oauth.js" },
   "mcpo:buy": { identity: "network", driven: "test-mcp-oauth.js" }, "mcpo:token": { identity: "network", driven: "test-mcp-oauth.js" }, "mcpo:token-client": { identity: "caller-text", driven: "test-mcp-oauth.js" },
   // the balance page's send budgets (src/credits-account.js)
-  "acct:send-net": { identity: "network", driven: "here" }, "acct:send-global": { identity: "service", driven: "here" }, "acct:send-wide": { identity: "wide", driven: "here" },
+  "acct:send-net": { identity: "network", driven: "here" },
+  // the emailed code's tries and the network's lockout (src/email-code.js
+  // createCodeAttempts), wired into both sign-ins under their own counters
+  "acct:fails": { identity: "credential", driven: "here" }, "acct:send-global": { identity: "service", driven: "here" }, "acct:send-wide": { identity: "wide", driven: "here" },
   // the /aws windows (src/aws-marketplace-gate.js createAwsRateLimits)
   "aws:q": { identity: "network", driven: "here" }, "aws:pc": { identity: "network", driven: "here" }, "aws:pb": { identity: "buyer", driven: "here" },
 };
@@ -126,6 +129,17 @@ const IDENTITIES = new Set(["network", "wide", "mailbox", "pair", "buyer", "serv
     if (f.endsWith(join("src", "mcp-oauth.js"))) for (const m of s.matchAll(/\b(?:over|add|charge)\(\s*"([a-z0-9-]+)"/g)) note(`mcpo:${m[1]}`, f);
     if (f.endsWith(join("src", "credits-account.js"))) for (const m of s.matchAll(/\bspend\(\s*"([a-z0-9-]+)"/g)) note(`acct:${m[1]}`, f);
     if (f.endsWith(join("src", "aws-marketplace-gate.js"))) for (const m of s.matchAll(/\bhit\(\s*"([a-z]+)"/g)) note(`aws:${m[1]}`, f);
+  }
+  // The code-attempt counters live in src/email-code.js and count through the
+  // counter of each module that wires them, under that module's prefix.
+  {
+    const codeFile = join(ROOT, "src", "email-code.js");
+    const counters = [...readFileSync(codeFile, "utf8").matchAll(/\badd\(\s*"([a-z0-9-]+)"/g)].map((m) => m[1]);
+    ok(counters.length > 0, `the scan reads the code-attempt counters in src/email-code.js (${[...new Set(counters)].join(", ") || "none"})`);
+    for (const [file, prefix] of [["mcp-oauth.js", "mcpo"], ["credits-account.js", "acct"]]) {
+      if (!/\bcreateCodeAttempts\(/.test(readFileSync(join(ROOT, "src", file), "utf8"))) continue;
+      for (const c of counters) note(`${prefix}:${c}`, codeFile);
+    }
   }
   ok(found.size >= 60, `the scan finds the limiters declared in src/ (${found.size})`);
   const unlisted = [...found].filter(([n]) => !Object.hasOwn(LIMITERS, n));
@@ -252,6 +266,31 @@ await drive({
       return async ({ e, ip }) => { const r = a.requestSignIn(e, ip); if (r.work) await r.work; return sent.includes(e); };
     },
   });
+  // Wrong codes in parallel from one network, spread over several codes it
+  // asked for: at most the network's bound is compared (acct:fails).
+  {
+    const fails = 3;
+    useGuardsTable({ ...keep, account: { ...keep.account, sendsGlobalPerHour: 1000, sendsPerNetHour: 1000 }, mcpOAuth: { ...keep.mcpOAuth, failsPerEmail: fails, emailCodeTries: 50, lockoutMs: 3_600_000 } });
+    const mails = [];
+    const a = createCreditsAccount({
+      credits, baseUrl: "https://agent402.tools", secret: accountSecretFrom("sk_test_fixture"), sendEmail: async (m) => { mails.push(m); return true; },
+      store: createJsonDocument({ name: `li-code-${Math.random()}`, file: join(dir, `${Math.random()}.json`), log: () => {} }), limits: createMemoryLimits(),
+      ipLimiter: createLimiter(`li-ip-${Math.random()}`, { perMin: 1000, perHour: 1000 }), emailLimiter: createLimiter(`li-e-${Math.random()}`, { perMin: 1000, perHour: 1000 }),
+      mailboxLimiter: createLimiter(`li-m-${Math.random()}`, { perMin: 1000, perHour: 1000 }), coldLimiter: createLimiter(`li-c-${Math.random()}`, { perMin: 1000, perHour: 1000 }), log: () => {},
+    });
+    const codeOf = (e) => /\n(\d{6})\n/.exec(mails.filter((m) => m.to === e).at(-1)?.text || "")?.[1];
+    const ask = async (e, ip) => { const r = a.requestSignIn(e, ip); if (r.work) await r.work; return { pending: r.pending, code: codeOf(e) }; };
+    const ip = "2001:db8:52:1::1";
+    const open = [];
+    for (let i = 0; i < 3; i++) open.push(await ask(`c${i}@example.com`, i % 2 ? ip.toUpperCase() : ip));
+    const got = await Promise.all(open.flatMap((o) => Array.from({ length: 6 }, (_, i) => a.verifyCode(o.pending, String((Number(o.code) + 1 + i) % 1_000_000).padStart(6, "0"), `2001:db8:52:1::${(i + 2).toString(16)}`))));
+    const compared = got.filter((v) => v.status === "bad" || v.status === "spent").length;
+    ok(open.every((o) => o.code && o.pending) && compared <= fails && compared > 0, `balance-page wrong codes in parallel from one /64: ${compared} compared, bound ${fails} (${[...new Set(got.map((v) => v.status))].join(",")})`);
+    const own = await ask("c0@example.com", "198.18.61.1");
+    const v = await a.verifyCode(own.pending, own.code, "198.18.61.1");
+    ok(v.status === "ok", `CONTROL: a different network still signs in with its own code (${v.status})`);
+    useGuardsTable(keep);
+  }
   useGuardsTable(keep);
 }
 
