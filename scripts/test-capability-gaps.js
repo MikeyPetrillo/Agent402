@@ -794,8 +794,8 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
     const { routeExcludedCategory } = await import("../src/route-category.js");
     const NAMES = {
       "email-finder": ["email-finder", "Email finder", "email-lookup", "Email Lookup", "Professional Email Search", "work-email-search", "workEmailDiscovery", "WorkEmailLookup", "email_search", "find-email", "Find work email", "findEmail", "Email address finder", "email-discovery", "EmailSearch", "search-emails", "lookup-email", "email address lookup", "Bulk email finder API",
-        // A slash and a one-word label's colon join words (src/route-category.js segmentWords).
-        "Email/finder", "Email: finder", "email/lookup"],
+        // A slash and a colon join words (src/route-category.js segmentWords).
+        "Email/finder", "Email: finder", "email/lookup", "Work email: lookup by name and company"],
       "person-enrichment": ["person-enrich", "Person enrichment", "people-enrichment", "contact-enrichment", "Contact enrichment", "enrich-contacts", "leadEnrichment", "LeadEnrich", "enrich_lead", "enrich-person", "Prospect enrichment", "candidate-enrichment", "linkedin-enrich", "enrich_linkedin_profile", "enriched-contacts", "people's enrichment", "Individual enrichment API", "Company enrichment and lead scoring", "People: enrichment", "contact/enrichment"],
     };
     for (const [id, names] of Object.entries(NAMES)) {
@@ -810,7 +810,7 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
     }
     for (const nm of ["email-validate", "Email deliverability", "emailValidate", "mailbox-provider", "Email domain check", "company-enrich", "Wallet enrich", "phone-validate", "send-email", "Enrich JSON",
       // A phrase never spans a list or clause boundary (src/route-category.js segmentWords).
-      "DNS lookup, email security and SSL/TLS certificate inspection", "Domain lookup; email deliverability", "Contact page crawl / lead time stats", "Email (lookup history)", "WHOIS lookup: email security posture"]) {
+      "DNS lookup, email security and SSL/TLS certificate inspection", "Domain lookup; email deliverability", "Contact page crawl / lead time stats", "Email (lookup history)"]) {
       const row = { slug: nm, name: nm };
       ok(handOffFamilyOf(row) === null && routeExcludedCategory({ route: "/api/x", ...row, description: "Returns it." }) === null, `CONTROL a listing named ${nm} is neither hand-off nor personal data`);
     }

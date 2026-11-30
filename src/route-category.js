@@ -28,9 +28,10 @@
 // segments joined by " | ", which no pattern below crosses: every pattern
 // reads words separated by spaces. A slash is a word separator, never a
 // break ("Email/finder" is an email finder; "SSL/TLS" is two words). A colon
-// breaks after two or more words ("WHOIS lookup: email security" is two
-// items) but not after a one-word label ("People: search" is a people
-// search). A product name has no boundary inside it ("Work email lookup",
+// is a word separator too, never a break: "Tenant screening: report" and
+// "Court records: for any person by full name" are one product each, and a
+// rare listing that uses a colon between two items is read as one phrase,
+// the safe side for this rule. A product name has no boundary inside it ("Work email lookup",
 // "workEmailLookup", "email-finder"). A route path is not prose: every
 // character in it that is not a letter or digit is a word separator
 // (routeTextOf), so "/v1/people/search" reads "v1 people search".
@@ -40,17 +41,9 @@ export const SEGMENT_BREAK = /[,;|()[\]{}]+|[.!?]+(?=\s|$)/;
 export function segmentWords(s, wordsOf) {
   const out = [];
   for (const seg of String(s).split(SEGMENT_BREAK)) {
-    // Colons inside a segment: a one-word piece is a label and joins the next.
-    let carry = "";
-    for (const piece of seg.split(/:+/)) {
-      const w = wordsOf(piece);
-      if (!w) continue;
-      const joined = carry ? `${carry} ${w}` : w;
-      if (!w.includes(" ")) { carry = joined; continue; }
-      out.push(joined);
-      carry = "";
-    }
-    if (carry) out.push(carry);
+    // A colon is not a break: wordsOf turns it into a word separator.
+    const w = wordsOf(seg);
+    if (w) out.push(w);
   }
   return ` ${out.join(" | ")} `;
 }

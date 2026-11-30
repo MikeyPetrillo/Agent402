@@ -482,10 +482,9 @@ export function capabilityGap(query, now = Date.now()) {
 // passes over bounded text.
 const splitCase = (s) => s.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2");
 // A name is read in segments (src/route-category.js segmentWords): a phrase
-// never spans a comma, semicolon, pipe, bracket, sentence end or a colon
-// after two or more words, so "DNS lookup, email security" is not named for
-// finding an email; a slash and a one-word label's colon ("Email/finder",
-// "Email: finder") join words and break nothing.
+// never spans a comma, semicolon, pipe, bracket or sentence end, so "DNS
+// lookup, email security" is not named for finding an email; a slash and a
+// colon ("Email/finder", "Work email: lookup") join words and break nothing.
 const normName = (s) => segmentWords(s.toLowerCase(), (seg) => seg.replace(/[^a-z0-9]+/g, " ").trim());
 const namedAs = (gap, raw, max) => {
   const s = String(raw ?? "").slice(0, max);

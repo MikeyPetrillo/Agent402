@@ -109,20 +109,21 @@ for (const r of CONTROLS) ok(personalDataMatch(r) === null && routeExcludedCateg
 }
 
 // A phrase never spans a clause or list boundary: a comma, semicolon, pipe,
-// bracket, sentence end or a colon after two or more words separates two items, so "DNS lookup,
-// email security" is two products and not an "email lookup", in the name
-// alone (the named rule), in the route text (the patterns) and to the
-// hand-off families (src/capability-gaps.js gapNamedBy).
+// bracket or sentence end separates two items, so "DNS lookup, email
+// security" is two products and not an "email lookup", in the name alone
+// (the named rule), in the route text (the patterns) and to the hand-off
+// families (src/capability-gaps.js gapNamedBy). A colon is never a break: a
+// listing that names a person-data product with a colon inside it is still
+// one, and a rare colon between two items reads as one phrase (the safe side).
 {
   const { handOffFamilyOf } = await import("../src/capability-gaps.js");
-  const AXELVIQ_NAME = "DNS lookup, email security and SSL/TLS certificate inspection";
-  const AXELVIQ_DESC = "DNS lookup, DNS records, MX records, SPF and DMARC checks, email security configuration, SSL/TLS certificate inspection and domain infrastructure analysis";
+  const COMMA_LIST_NAME = "DNS lookup, email security and SSL/TLS certificate inspection";
+  const COMMA_LIST_DESC = "DNS lookup, email security settings, certificate checks and mail routing for a domain";
   const domainRows = [
-    { route: "/v1/domain", slug: "domain", name: AXELVIQ_NAME, description: AXELVIQ_DESC },
-    { route: "/v1/domain", slug: "domain", name: AXELVIQ_NAME, description: "Returns it." },
-    { route: "/v1/domain", slug: "domain", name: "Domain", description: AXELVIQ_DESC },
+    { route: "/v1/x", slug: "x", name: COMMA_LIST_NAME, description: COMMA_LIST_DESC },
+    { route: "/v1/x", slug: "x", name: COMMA_LIST_NAME, description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Domain", description: COMMA_LIST_DESC },
     { route: "/v1/x", slug: "x", name: "x", description: "Domain lookup; email deliverability score." },
-    { route: "/v1/x", slug: "x", name: "WHOIS lookup: email security posture", description: "Returns it." },
     { route: "/v1/x", slug: "x", name: "DNS lookup (email security)", description: "Returns it." },
     { route: "/v1/x", slug: "x", name: "Company search / contact page crawl", description: "Returns it." },
     { route: "/v1/x", slug: "x", name: "MX lookup | email routing", description: "Returns it." },
@@ -148,13 +149,18 @@ for (const r of CONTROLS) ok(personalDataMatch(r) === null && routeExcludedCateg
     // A path is words, never segments: a slash in a route is a word separator.
     ...["/v1/people/search", "/people/lookup", "/v1/background/check", "/v1/phone/lookup", "/v1/email/finder", "/v1/reverse/phone", "/api/people_search", "/v1/people,search"]
       .map((route) => ({ route, slug: "x", name: "x", description: "Returns it." })),
-    // A slash in a name joins words; a one-word label's colon does too.
+    // A slash or a colon in a name joins words, after one word or several.
     { route: "/v1/x", slug: "x", name: "People: search", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Skip: trace", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Criminal: records and history lookup", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Tenant screening: report", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Work email: lookup by name and company", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Court records: for any person by full name", description: "Returns it." },
     { route: "/v1/x", slug: "x", name: "Email/finder", description: "Returns it." },
     { route: "/v1/x", slug: "x", name: "Email: finder", description: "Returns it." },
     { route: "/v1/x", slug: "people/search", name: "x", description: "Returns it." },
   ];
-  ok(handOffFamilyOf({ slug: "x", name: "Email/finder" })?.id === "email-finder" && handOffFamilyOf({ slug: "x", name: "Email: finder" })?.id === "email-finder", "a slash or a one-word label's colon in a name still names the email-finder family");
+  ok(handOffFamilyOf({ slug: "x", name: "Email/finder" })?.id === "email-finder" && handOffFamilyOf({ slug: "x", name: "Email: finder" })?.id === "email-finder" && handOffFamilyOf({ slug: "x", name: "Work email: lookup by name and company" })?.id === "email-finder", "a slash or a colon in a name still names the email-finder family");
   for (const r of realProducts) ok(routeExcludedCategory(r) === "personal_data", `a real person-data product still matches inside its own segment: ${r.slug} / ${JSON.stringify(r.name)} / ${r.route} (${personalDataMatch(r)})`);
 }
 
