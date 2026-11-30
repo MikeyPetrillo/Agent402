@@ -25,6 +25,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { priceToMicroUsd } from "../src/x402-index.js";
+import { indexSource } from "./lib/server-source.js";
 
 let n = 0;
 const ok = (c, m) => { assert.ok(c, m); n++; };
@@ -84,7 +85,7 @@ for (const [price, expectParsed, expectKnown, label] of CASES) {
 // "tidying" priceUsd onto the better parser and silently changing a published
 // number from 0 to null for somebody's running code.
 {
-  const src = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const src = indexSource();
   ok(/priceUsd: parsePrice\(t\.price\)/.test(src),
      "/api/route still computes priceUsd with parsePrice - its published meaning does not move");
   ok(/function priceKnownProjection/.test(src) && /priceToMicroUsd\(t\?\.price\) != null/.test(src),

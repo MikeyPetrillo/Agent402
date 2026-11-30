@@ -28,6 +28,7 @@ import {
 } from "../src/mcp-loopback.js";
 import { createMcpMppLoopback } from "../src/mcp-mpp.js";
 import { createIdempotency, noteChargedAfterServe } from "../src/idempotency.js";
+import { serverSource } from "./lib/server-source.js";
 
 let passed = 0, failed = 0;
 const ok = (c, m) => { if (c) { passed++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
@@ -214,14 +215,14 @@ for (const bookFirst of [false, true]) {
 {
   // The restatement is a no-op off a keyed request.
   ok(noteChargedAfterServe({}, { tx: "0x1" }) === false && noteChargedAfterServe(null, { tx: "0x1" }) === false, "no stored answer, nothing restated");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const fn = server.slice(server.indexOf("function recordHangupDebt("), server.indexOf("function recordHangupOutcome("));
   ok(/req\.__a402HangupDebt = row;\s*(\/\/[^\n]*\n\s*)*noteChargedAfterServe\(req, row\);/.test(fn), "server: every booked hang-up debt restates an answer already stored as delivered");
 }
 
 // ---- the server and the connector are wired to it -----------------------------
 {
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const http = readFileSync(new URL("../src/mcp-http.js", import.meta.url), "utf8");
   const fn = server.slice(server.indexOf("function noteToolOutcomeOnClose("), server.indexOf("function noteToolOutcomeOnClose(") + 4000);
   ok(/watchLoopbackOutcome\(req, res, \{\s*settled: \(r\) => r\.statusCode === 200,\s*onSettledCut: \(\) => \{ try \{ recordHangupDebt\(req, res, \{ reason: "connector stopped waiting" \}\);/.test(fn), "server: every catalog answer watches the connector's replay and books a settled answer it stopped waiting for (recordHangupDebt, on the receipt's proof)");

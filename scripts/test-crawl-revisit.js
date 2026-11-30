@@ -16,6 +16,7 @@
 // Offline: no network, no server.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { ownStoreEnv } from "./lib/own-stores.js";
+import { serverSource } from "./lib/server-source.js";
 Object.assign(process.env, ownStoreEnv("crawl-revisit"));
 process.env.X402_INDEX_CRAWL = "off";
 process.env.SELLER_PROBE_DAILY_BUDGET = "60";
@@ -285,7 +286,7 @@ const turn = async (o) => idx.__crawlScheduledForTest(o);
 // ---- the router and the probes name themselves -------------------------------------
 {
   const { readFileSync } = await import("node:fs");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const probeAt = server.slice(server.indexOf("const probeAt = (u, timeoutMs = 6000) =>"), server.indexOf("let probe = await probeAt(r.url);"));
   ok(/sendRouterProbe\(u, \(\) => probePublicUrl\(u, \{/.test(probeAt) && /userAgent: ROUTER_UA/.test(probeAt) && /"X-Agent402-Via": "router"/.test(probeAt),
     "the router's pre-payment probe goes through sendRouterProbe (counted apart, never held: test-router-probe-load), sends the router's User-Agent and says it is the router");

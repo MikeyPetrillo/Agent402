@@ -10,6 +10,7 @@ import { serviceManifest } from "../src/discovery.js";
 import { readFileSync } from "node:fs";
 import { RAILS, railKey } from "../src/rails.js";
 import { fileURLToPath } from "node:url";
+import { serverSource } from "./lib/server-source.js";
 
 const filterBarScript = readFileSync(fileURLToPath(new URL("../assets/js/market-filter-bar.js", import.meta.url)), "utf8");
 
@@ -606,7 +607,7 @@ for (const c of NEW_CHAINS) {
   }
   const allCard = Number((all.match(/SELLERS LISTED<\/div><div[^>]*>([\d,]+)</) || [])[1]);
   ok(allCard === marketOperatorCount(null, snapshot, lb), `all-chains SELLERS LISTED card (${allCard}) = marketOperatorCount(null)`);
-  const srv = readFileSync(fileURLToPath(new URL("../src/server.js", import.meta.url)), "utf8");
+  const srv = serverSource();
   ok(/sellers: marketOperatorCount\(chainKey, snapshot, board\)/.test(srv), "nav dropdown reads marketOperatorCount for its per-chain seller count");
 }
 

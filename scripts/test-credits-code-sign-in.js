@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import express from "express";
+import { serverSource } from "./lib/server-source.js";
 
 const DIR = mkdtempSync(join(tmpdir(), "credits-code-"));
 process.on("exit", () => rmSync(DIR, { recursive: true, force: true }));
@@ -276,7 +277,7 @@ const typeCode = (cookie, code, ip = "198.51.100.1") => req("/credits/account/si
   ok(existsSync(join(DIR, "_reveals.json")), "the reveals are kept beside the key records");
   // The thanks page reads its own route with this browser's cookie.
   const thanks = readFileSync(new URL("../assets/js/credits-thanks.js", import.meta.url), "utf8");
-  const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const srv = serverSource();
   ok(/fetch\("\/credits\/thanks\/claim\?session=" \+ encodeURIComponent\(id\), \{ credentials: "same-origin" \}\)/.test(thanks) && /app\.get\("\/credits\/thanks\/claim", claimRoute\(true\)\)/.test(srv) && /reveal: readCreditsCookie\(req, REVEAL_COOKIE\)/.test(srv), "the thanks page claims through /credits/thanks/claim, which presents the reveal cookie");
 }
 

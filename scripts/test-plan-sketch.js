@@ -20,6 +20,7 @@ import { findTools } from "../src/find.js";
 import { KIT } from "../src/tools/kit.js";
 import { KIT2 } from "../src/tools/kit2.js";
 import { STATS_TOOLS } from "../src/tools/stats-kit.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -127,7 +128,7 @@ ok(!/\bfetch\(|https?:\/\//.test(src.replace(/\/\/.*$/gm, "")), "plan-sketch.js 
 }
 
 // ---- wiring
-const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const server = serverSource();
 const mcp = readFileSync(new URL("../src/mcp-http.js", import.meta.url), "utf8");
 const findFn = server.slice(server.indexOf("const computeFind = async"), server.indexOf("const findCachePath"));
 ok(/const plan = planSketchFor\(q\);[\s\S]{0,80}result\.plan = plan/.test(findFn), "/api/find attaches the sketch");

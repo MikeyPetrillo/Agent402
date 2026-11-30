@@ -28,6 +28,7 @@ import { newBatchScheme, makeBatchStores, selectBatchNetworks, runBatchPass, cre
 import { isMeterable, mediaMeterEnabled } from "../src/gateway-meter.js";
 import { BATCH_ACCEPT_JSON_BYTES, acceptsForItem } from "../src/payments.js";
 import { setBatchOffer, creditHungUpBatchCall, batchNetworksListed, batchSettlementRequested } from "../src/batch-settlement.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -125,7 +126,7 @@ const PAY_TO = "0x000000000000000000000000000000000000dEaD";
   ok(/if \(mediaMeterEnabled\(\)\) setMeterSentinel\(out, upstreamUsd\);/.test(tts), "speech reports what was spoken to the meter only under METERED_MEDIA, through the non-enumerable sentinel");
   ok(/if \(mediaMeterEnabled\(\) && !out\?\.agent402_retried\) setMeterSentinel\(out, upstreamUsd\);/.test(stt), "transcription reports under METERED_MEDIA, never for a transcript billed twice upstream");
   // A channel sale is booked under its own wire, marked settled off chain.
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const wireFn = server.slice(server.indexOf("function x402WireOf(req) {"), server.indexOf("function recordHangupDebt("));
   ok(/if \(isBatchSettlementRequest\(req\)\) return BATCH_WIRE;/.test(wireFn), "a channel call is booked under the x402-batch wire");
   const { settlementKindOf } = await import("../src/gateway-wire.js");

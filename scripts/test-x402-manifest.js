@@ -31,6 +31,7 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { serverSource } from "./lib/server-source.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = 3093;
@@ -110,7 +111,7 @@ try {
   // manifest WITHOUT the block for a deploy. Pinned from source (the canonical
   // route names serveManifest) and on the wire (the three bodies agree, minus
   // the per-request perf block).
-  const src = readFileSync(join(ROOT, "src", "server.js"), "utf8");
+  const src = serverSource();
   ok(/app\.get\("\/\.well-known\/x402",\s*serveManifest\)/.test(src), "canonical /.well-known/x402 is served by serveManifest (source pin)");
   ok(/settlementFacilitators/.test(src.slice(src.indexOf("const serveManifest"), src.indexOf("const serveManifest") + 1200)), "serveManifest carries the settlementFacilitators block (source pin)");
   const strip = (o) => { const c = { ...o }; delete c.performance24h; return JSON.stringify(c); };

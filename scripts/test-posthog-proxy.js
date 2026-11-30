@@ -19,6 +19,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { posthogProxyPathAllowed, posthogProxyTypeAllowed, POSTHOG_LIBRARY_PATHS, noteRefusedPosthogPath, _resetRefusedPosthogPathsForTest } from "../src/posthog-proxy.js";
+import { serverSource } from "./lib/server-source.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = 3131;
@@ -68,7 +69,7 @@ const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - 
   _resetRefusedPosthogPathsForTest();
   ok(posthogProxyTypeAllowed("application/javascript") && posthogProxyTypeAllowed("application/json; charset=utf-8") && posthogProxyTypeAllowed("text/plain") && posthogProxyTypeAllowed(null), "scripts, JSON, text and an absent type are relayed");
   ok(!posthogProxyTypeAllowed("text/html; charset=utf-8") && !posthogProxyTypeAllowed("TEXT/HTML") && !posthogProxyTypeAllowed("application/xhtml+xml") && !posthogProxyTypeAllowed("image/svg+xml") && !posthogProxyTypeAllowed("text/xml"), "an upstream page is never relayed");
-  const src = readFileSync(join(ROOT, "src/server.js"), "utf8");
+  const src = serverSource();
   const route = src.slice(src.indexOf("app.all(/^\\/e\\/(.*)$/"), src.indexOf("app.all(/^\\/e\\/(.*)$/") + 4000);
   const at = (s) => route.indexOf(s);
   ok(at("posthogProxyPathAllowed(") > 0 && at("posthogProxyPathAllowed(") < at("await fetch(upstream"), "the path check runs before the upstream call");

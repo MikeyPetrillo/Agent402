@@ -38,6 +38,7 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { P256, Secp256k1, Hash, Hex } from "ox";
 import { TxEnvelopeTempo, SignatureEnvelope, KeyAuthorization, AccountConfig } from "ox/tempo";
 import { bootServer } from "./lib/boot-server.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { console.error("FAIL:", m); process.exit(1); } };
@@ -932,7 +933,7 @@ async function listen(app) {
     .filter((f) => /import\s*\{[^}]*\bmaySpend\b[^}]*\}\s*from\s*["'][./]*external-spend-guard\.js["']/.test(readFileSync(new URL(`../${f}`, import.meta.url), "utf8")));
   const unmarked = spenders.filter((f) => !/spendsOwnWallet: true/.test(readFileSync(new URL(`../${f}`, import.meta.url), "utf8")));
   ok(spenders.length >= 3 && unmarked.length === 0, `E: every module importing maySpend marks its tool spendsOwnWallet (${spenders.join(", ")}${unmarked.length ? `; unmarked: ${unmarked.join(", ")}` : ""})`);
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/const tempoGate = createTempoGate\(\{[\s\S]{0,2500}verifiedSenderRequired: spendsBeforeSettlement\(def\)/.test(server), "E: the Tempo gate's priceFor passes verifiedSenderRequired from spendsBeforeSettlement");
 }
 

@@ -4,7 +4,9 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (250 scripts, one process each)
+# @step 1: Offline suites (251 scripts, one process each)
+# Scripts read src/server.js and src/x402-index.js through serverSource()/indexSource(), so a moved module is inlined back at its marker (offline)
+t node scripts/test-server-source-readers.js
 # Client route discovery and output validation (clean-room behavior test, offline)
 t node scripts/test-cleanroom-client-contract.js
 # Paid scan budget (a public route must not spend without limit)

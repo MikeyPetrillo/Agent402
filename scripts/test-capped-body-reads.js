@@ -19,6 +19,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { serverSource } from "./lib/server-source.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "capped-body-reads-"));
 process.env.X402_UPSTREAM_BUYER_KEY = "0x" + randomBytes(32).toString("hex");
@@ -267,7 +268,7 @@ const buyer = await import("../src/x402-buyer.js");
 // Source pins where a behavioural drive needs a booted router.
 {
   const { readFileSync } = await import("node:fs");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const fn = server.slice(server.indexOf("async function resolveExternalSeller("), server.indexOf("async function diagnoseExternalSeller("));
   ok(!/probe\.text\(\)/.test(fn) && (fn.match(/readTextCapped\(probe, 4000\)/g) || []).length === 2, "the resolver's two reads of a seller's probe body are capped streams");
   ok(/fetchImpl: async \(url, init\) => \{\s*const \{ ssrfDispatcher \} = await import\("\.\/tools\/fetch-guard\.js"\);\s*return fetch\(url, \{ \.\.\.init, dispatcher: ssrfDispatcher \}\);/.test(server),

@@ -16,6 +16,7 @@ import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { oxUpstreamIsFree, oxUpstreamPricing, __oxTest } from "../src/tools/llm-gateway-kit.js";
+import { serverSource } from "./lib/server-source.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, fail = 0;
@@ -43,7 +44,7 @@ if (typeof setPricing === "function") {
 }
 
 // --- 2. the trial never widens proof-of-work redemption -----------------------
-const server = readFileSync(join(ROOT, "src/server.js"), "utf8");
+const server = serverSource();
 ok(/const powSlug\s*=/.test(server), "server keeps a separate powSlug for redemption");
 ok(/const slug = powSlug \?\? oxTrialSlug;/.test(server), "the trial slug is additive to `slug`, never to `powSlug`");
 ok(/const solution = powSlug \? req\.header\("x-pow-solution"\) : null;/.test(server),

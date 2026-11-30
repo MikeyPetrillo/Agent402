@@ -33,6 +33,7 @@ import { recoverMessageAddress, keccak256, concat, stringToHex, numberToHex } fr
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { bootPaidServer } from "./lib/paid-boot.js";
 import { bootServer } from "./lib/boot-server.js";
+import { serverSource } from "./lib/server-source.js";
 
 const tmp = mkdtempSync(join(tmpdir(), "a402-referral-"));
 process.env.SALES_LEDGER_DB = join(tmp, "sales.db");
@@ -4583,7 +4584,7 @@ try {
     }
     // P7. During a drain a settle ends before the database pool starts closing, with room for its book write.
     {
-      const serverText = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+      const serverText = serverSource();
       const poolClose = /if \(stateDbEnabled\(\)\) setTimeout\(finish, Math\.max\(0, deadlineMs - ([0-9_]+)\)\)/.exec(serverText);
       const poolMs = poolClose ? Number(poolClose[1].replace(/_/g, "")) : NaN;
       ok(Number.isFinite(poolMs) && gateMod.REFERRAL_DRAIN_SETTLE_MARGIN_MS >= poolMs + 3_000, `a settle call in a drain ends ${gateMod.REFERRAL_DRAIN_SETTLE_MARGIN_MS} ms before the drain's deadline, at least 3 s before the state database's pool starts closing (${poolMs} ms before it)`);
@@ -5229,7 +5230,7 @@ try {
         {
           const gateText = readFileSync(new URL("../src/referral-gate.js", import.meta.url), "utf8");
           const rule = gateText.slice(gateText.indexOf("  // ---- the settlement store "), gateText.indexOf("  const OWN_PROBE_MS = "));
-          const serverText = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+          const serverText = serverSource();
           ok(rule.length > 2000 && !/setTimeout\(|setInterval\(|setImmediate\(/.test(rule) && (gateText.match(/await storeHeld\(\)/g) || []).length === 1 && (gateText.match(/await endStoreHoldIfReady\(\)/g) || []).length === 2 && !/storeHeld|storeHold|endStoreHoldIfReady/.test(serverText), "g. the store rule starts no timer, is asked once in the gate's handler and once by the sweep, and the server names it nowhere (nothing on a route outside /ref reads it)");
         }
       }

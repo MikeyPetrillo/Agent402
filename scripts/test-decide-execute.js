@@ -16,6 +16,7 @@ import { buildRouteExecuteTool, EXEC_TIERS } from "../src/tools/route-execute.js
 import { buildDecideTools as buildDecideToolsForWrap } from "../src/tools/decide-kit.js";
 import { makeExecuteHandler, executeQuoteUsd, executeBudgetUsd, makeDecideHandler, makeFeedbackHandler } from "../src/tools/decide-kit.js";
 import { sketchPlan, referencedSteps } from "../src/decide/sketch-plan.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.log("FAIL -", m); } };
@@ -860,7 +861,7 @@ await throwsWith(() => exec({ decisionId: "nope" }, mkReq()), 404, "Unknown deci
   const dq = tools.find((t) => t.slug === "decide"), ex = tools.find((t) => t.slug === "decide-execute");
   ok(dq.quoteMaxUsd === decideConfig().prices.full && dq.quote({ task: "x", depth: "full" }) <= dq.quoteMaxUsd && dq.quote({ task: "x" }) === Number(dq.price.replace("$", "")), `decide lists its default depth's price and quotes up to full's (${dq.price} to $${dq.quoteMaxUsd}); a request that names no depth pays exactly the listed price`);
   ok(ex.quoteMaxUsd === decideConfig().execute.perCallMaxUsd, "execute's ceiling is its per-call budget cap, not the model gateway's");
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   ok(/def\.quoteRange = \{ minUsd: floor, maxUsd: Number\.isFinite\(def\.quoteMaxUsd\)/.test(src), "the published range reads a tool's own quoteMaxUsd");
 }
 

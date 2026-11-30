@@ -18,6 +18,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/file-mode.js"; // file backends: never the caller's database or Redis
 import { provenByChain, unattributedMerchants, merchantsByAddress, baseNetworkPayTo, advertisedPayToEvidence, sharedPayToClaims, payToFromLive402, provenPayToMatches } from "../src/settlement-proof.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -226,7 +227,7 @@ const merchant = (m, payments, payers = 3, volumeUsd = 1) => ({ merchant: m, pay
 // undefined, read it as UNKNOWN, and refuse nothing.
 {
   const { readFileSync } = await import("node:fs");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   // An unproven candidate on an EVM buyer chain (Base since 2026-09-30, the
   // other chains of src/evm-buyer-chains.js since the unproven tier reached
   // them) binds to the address its own live 402 named; every other candidate

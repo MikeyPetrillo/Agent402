@@ -18,6 +18,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { strict as assert } from "node:assert";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { serverSource } from "./lib/server-source.js";
 
 let n = 0;
 const ok = (c, m) => { assert.ok(c, m); n++; };
@@ -299,7 +300,7 @@ const { dispatchEligibility, DISPATCH_REASONS, dispatchLegend } = await import("
 // A memo nothing reads is worse than no memo: it looks like a control. Both
 // readers are asserted here because neither is reachable from an offline test.
 {
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   // Slice to the function's REAL end, not a byte count. This used to take the
   // first 12000 characters, and the live probe sat at ~11900 of a function that
   // has since grown past 24000 - so adding a comment block to the resolver put

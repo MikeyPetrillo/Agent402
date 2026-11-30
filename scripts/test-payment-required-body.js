@@ -46,6 +46,7 @@ import { REJECTION_REASONS } from "../src/payment-reject.js";
 import { meteredClientTimeoutField, meteredTimeoutSentence } from "../src/metered-lead.js";
 import { Agent402 } from "../client/index.js";
 import { x402TestPage } from "../src/x402-test-page.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, proc = null, facilitator = null;
 // Every boot's output, the stopped one's included; a boot that never came up leaves its log tail.
@@ -185,7 +186,7 @@ for (const [label, body] of [["HTML", "<!doctype html><html><body>Pay</body></ht
 }
 // U11 the mount precedes every middleware that can call markMppProblem
 {
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const at = (needle) => src.indexOf(needle);
   const mount = at("app.use(paymentRequiredBodyMiddleware(");
   ok(mount > -1, "U11 server.js mounts paymentRequiredBodyMiddleware");

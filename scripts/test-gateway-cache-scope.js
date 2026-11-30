@@ -43,6 +43,7 @@ import { ALLOWANCE_STATE } from "../src/allowance-state.js";
 import { identityPayerOf } from "../src/payer.js";
 import { createReplayGuard, paymentReplayKey, paymentReplayKeyAsync, consumedHoldFor, SETTLED_HOLD_MS, MAX_SETTLED_VALIDITY_HOLD_MS, MAX_SETTLED_MARK_HOLD_MS, CONSUMED_VALIDITY_MARGIN_MS } from "../src/replay-guard.js";
 import { __setTestClient } from "../src/shared-limit.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, failed = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { failed++; console.log(`FAIL - ${m}`); } };
@@ -511,7 +512,7 @@ try {
 
 // ---- wiring --------------------------------------------------------------
 {
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   ok(/app\.use\(gatewayCacheGate\(\{\s*carriesPaymentAttempt,\s*payTo: WALLET_ADDRESS,\s*get: promptCacheGetShared,/.test(src), "server.js mounts the gate with the receiving wallet and the shared store");
   const gate = src.slice(src.indexOf("app.use(gatewayCacheGate({"), src.indexOf("app.use(gatewayCacheGate({") + 900);
   ok(/paymentHeld: async \(req\) => \{\s*const key = await paymentReplayKeyAsync\(req\);\s*return !key \|\| \(await replayGuard\.held\(key\)\) !== null;/.test(gate), "server.js gives the gate the replay guard's own key and store");

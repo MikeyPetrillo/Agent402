@@ -9,6 +9,7 @@ import { readFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
+import { serverSource, indexSource } from "./lib/server-source.js";
 
 let n = 0;
 const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
@@ -17,7 +18,7 @@ const TOKEN = "surface-memo-operator-token-0123456789";
 // --- from source
 const ledger = readFileSync(new URL("../src/revenue-ledger.js", import.meta.url), "utf8");
 ok(!/FROM transfers WHERE wallet = \?"/.test(ledger) && (ledger.match(/yield pairRead\(chain, wallet\)/g) || []).length === 2 && /FROM transfers WHERE chain = \? AND wallet = \?`\)/.test(ledger), "ledger series read one chain's rows at a time (was every EVM row once per chain)");
-const idx = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+const idx = indexSource();
 ok(/settledHostsMemo\.get\(rows\)/.test(idx) && /settledHostsOf\(getLeaderboardSnapshot\(\)\)\.has\(host\)/.test(idx), "originHasSettled is a set lookup memoized on the leaderboard rows array");
 
 // --- the flattened tool directory is built once per cache state
@@ -28,7 +29,7 @@ ok(/settledHostsMemo\.get\(rows\)/.test(idx) && /settledHostsOf\(getLeaderboardS
   for (let i = 0; i < 50; i++) cache.set(`https://dir${i}.example`, { manifest: { name: `d${i}` }, tools: [{ seller: `https://dir${i}.example`, route: "/a", slug: "a", name: "A tool", description: "a directory row", price: 0.01 }], fetchedAt: Date.now(), error: null, history: [1] });
   const a = x.allIndexedTools({ limit: 5 }), b = x.allIndexedTools({ limit: 5, offset: 5 });
   ok(a.total === b.total && a.total >= 50 && a.results[0] !== b.results[0], `paging reads one memoized directory (${a.total} rows)`);
-  const src = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const src = indexSource();
   ok(/const rows = interleavedIndexRows\(ourTools, excludeOrigin\);/.test(src), "allIndexedTools reads the memoized directory, never re-flattens per request");
 }
 
@@ -51,7 +52,7 @@ try {
   ok(s3.generatedAt !== s1.generatedAt, "a probe write drops the memo, so the next read is rebuilt");
   const m1 = await (await fetch(`${base}/marketplace`)).text(), m2 = await (await fetch(`${base}/marketplace`)).text();
   ok(m1.length > 1000 && m1 === m2, "the rendered marketplace is served from the memo inside the window");
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   // The plain chain page is one memoized build (seller null). A ?seller= view
   // resolves the seller against the index first: an unlisted or local value is
   // the plain page from its memo; a listed seller's view is memoized in the

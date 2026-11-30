@@ -9,6 +9,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { serverSource } from "./lib/server-source.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 let pass = 0, fail = 0;
@@ -67,7 +68,7 @@ for (const f of walkAll(join(ROOT, "src"))) {
 }
 ok(importLeaks.length === 0, `no module outside server.js imports a paying buyer function, by any name${importLeaks.length ? `:\n  ${importLeaks.join("\n  ")}` : ""}`);
 // In server.js the paying functions come in under their own names only.
-const serverSrc = readFileSync(join(ROOT, "src/server.js"), "utf8");
+const serverSrc = serverSource();
 ok(!/\b(payX402|payTempo)\s+as\s+\w+/.test(serverSrc) && !/\{\s*[^}]*\b(payX402|payTempo)\s*:\s*\w+/.test(serverSrc), "server.js does not rename the paying functions");
 
 const unknown = sites.filter((s) => !(s.rel === "src/server.js" && ALLOWED.some((a) => a.match.test(s.text))));

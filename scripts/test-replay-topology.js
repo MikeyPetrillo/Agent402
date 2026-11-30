@@ -7,6 +7,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { mayHaveSiblings, sharedClaimRequired, deployOverlapMs, markListening, windowStartedAt } from "../src/replay-topology.js";
+import { serverSource } from "./lib/server-source.js";
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
 const t0 = 1_000_000_000_000;
@@ -42,7 +43,7 @@ ok(sharedClaimRequired({ env: one, startedAt: t0, now: t0 + 3_600_000, draining:
 // module that exports markListening and a server that never calls it would
 // still count from import).
 {
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const cb = /app\.listen\(PORT, \(\) => \{([\s\S]*?)\n\}\);/.exec(src);
   ok(!!cb && /markListening\(listenedAt\)/.test(cb[1]), "src/server.js calls markListening(listenedAt) inside its app.listen callback");
   ok(/import \{[^}]*\bmarkListening\b[^}]*\} from "\.\/replay-topology\.js"/.test(src), "src/server.js imports markListening from replay-topology.js");

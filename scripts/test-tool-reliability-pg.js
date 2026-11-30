@@ -20,6 +20,7 @@ import pg from "pg";
 import { readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { requireTestPg } from "./lib/test-pg.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -94,7 +95,7 @@ const MIN = R.TOOL_RELIABILITY_MIN_SAMPLE;
 
 // ---- 4. wiring (offline) ----
 {
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/app\.get\(TOOL_RELIABILITY_PATH, async/.test(server) && /toolOutcomesCached\(getToolOutcomes\)/.test(server), "server.js serves the table under its path constant, through the cache");
   ok(/\.\.\.\(toolReliabilityEnabled\(\) \? \{ toolReliability: \{ url: `\$\{BASE_URL\}\$\{TOOL_RELIABILITY_PATH\}`/.test(server), "/api/pricing points to it only while the switch is on");
   ok(/status\(404\)\.json\(\{ error: `No tool with slug/.test(server), "an unknown ?slug is a 404 naming the list");

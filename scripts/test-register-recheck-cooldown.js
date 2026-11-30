@@ -8,6 +8,7 @@
 // injected crawler; example.com only so the SSRF guard's DNS check resolves.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/guard-dns-offline.js"; // the guard's name lookups answer here, not from the machine's resolver (see the file)
+import { serverSource } from "./lib/server-source.js";
 process.env.X402_INDEX_CRAWL = "off";
 const { registerOrigin, __testResetSubmitted, __testSeedCache, __resetForcedCrawlForTest, __shiftRecheckClocksForTest } = await import("../src/x402-index.js");
 
@@ -95,7 +96,7 @@ try {
 // per-IP key folds an IPv6 address to its /64. Pinned from source.
 {
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const route = src.slice(src.indexOf('app.post("/api/index/register"'), src.indexOf("// MPP self-serve listing"));
   ok(/const ip = limiterKey\(req\.ip/.test(route), "the register route keys its per-IP limit through limiterKey (IPv6 /64)");
   ok(/!result\.reverify\.documentsReread && !result\.reverify\.routesRechecked[\s\S]{0,120}regLimiter\.giveBackGlobal\(slot\)/.test(route),

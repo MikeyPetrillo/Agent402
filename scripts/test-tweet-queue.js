@@ -36,6 +36,7 @@ import {
   createTweetQueue, createXPoster, parseTweetQueue, weightedLength, wholeHourMs, hourOf, tweetQueueOptionsFromEnv, defaultStatePath,
 } from "../src/tweet-queue.js";
 import { bootServer } from "./lib/boot-server.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { console.error(`FAIL: ${m}`); process.exit(1); } };
@@ -349,7 +350,7 @@ function mk(items, { clock = T0 + MIN, script = [], raw = null, ...extra } = {})
   ok(offRead.mode === "no_store" && offRead.nextDue?.id === "k1" && offRead.currentHour.used === null, "no /data: the operator read still previews the next item");
   ok(tweetQueueOptionsFromEnv(noFile, { dataDirExists: () => true }).storePath === "/data/tweet-queue-state.json", "on the volume the state file is /data/tweet-queue-state.json");
   ok(tweetQueueOptionsFromEnv({ TWEET_QUEUE_FIRST_TICK_MS: "300" }).firstTickMs === 300 && tweetQueueOptionsFromEnv({ TWEET_QUEUE_FIRST_TICK_MS: "5" }).firstTickMs === 90_000, "the first-tick delay is configurable within bounds");
-  const serverSrc = readFileSync("src/server.js", "utf8");
+  const serverSrc = serverSource();
   ok(/createTweetQueue\(\{ \.\.\.tweetQueueOptionsFromEnv\(process\.env\), isDraining: \(\) => draining \}\)/.test(serverSrc), "the server builds its queue from the environment gate and overrides none of it");
 }
 

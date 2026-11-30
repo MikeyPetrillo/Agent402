@@ -8,6 +8,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { createAsyncJobs, LOOPBACK_HEADER } from "../src/async-jobs.js";
 import { DOSSIER_TOOLS } from "../src/tools/dossier-kit.js";
 import { readFileSync } from "node:fs";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -89,7 +90,7 @@ async function run(fetchImpl, wiring = {}) {
   ok(metered.booked.length === 1 && metered.booked[0].priceUsd === 0.0123, `a metered settle books the meter's amount (${metered.booked[0]?.priceUsd})`);
 }
 ok(typeof LOOPBACK_HEADER === "string", "module loads");
-const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const src = serverSource();
 ok(/createAsyncJobs\(\{[\s\S]{0,120}onChargedFailure: bookAsyncChargedFailure/.test(src) && /createTaskStore\(\{[\s\S]{0,120}onChargedFailure: bookAsyncChargedFailure/.test(src),
   "server.js books both async-job charged failures through the same refund-ledger hook");
 ok(/createAsyncJobs\(\{[\s\S]{0,600}quoteOf: quotedPriceUsd,\s*paidOf: \(\{ basePriceUsd, receipt, meteredUsd, req \}\) => paidPriceUsd\(\{ basePriceUsd, caip2: receipt\?\.network/.test(src),

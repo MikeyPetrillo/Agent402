@@ -23,6 +23,7 @@
 // individually correct.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
+import { indexSource } from "./lib/server-source.js";
 
 const TARGET = process.env.TARGET_URL || "http://127.0.0.1:3000";
 let pass = 0, fail = 0;
@@ -66,7 +67,7 @@ ok(dropped.length === 0,
 // the index holds no third-party rows, so the assertion above only sees our
 // own catalog. Check its RULE statically instead, rather than report coverage
 // this run did not have.
-const src = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+const src = indexSource();
 const externalRow = src.slice(src.indexOf("ours: false,"), src.indexOf("networks: Array.isArray(t?.networks)"));
 ok(/priceUsd: parsePrice\(/.test(externalRow),
   "the external-row projection prices with parsePrice, the same rule as every other surface");

@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
 import { ownStoreEnv } from "./lib/own-stores.js";
+import { serverSource } from "./lib/server-source.js";
 
 let n = 0;
 const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
@@ -257,7 +258,7 @@ const today = async (now = T) => (await report({ now })).days.find((d) => d.day 
 }
 
 // --- 2. source: where the server counts
-const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const src = serverSource();
 {
   const gate = src.slice(src.indexOf("async function serveCachedDiscovery("), src.indexOf("// Remember each /api/route and /api/find answer briefly"));
   for (const rule of ["client-rate", "client-compute", "shared-compute", "inflight", "deadline"]) ok(gate.includes(`refused("${rule}")`), `serveCachedDiscovery counts the ${rule} refusal`);

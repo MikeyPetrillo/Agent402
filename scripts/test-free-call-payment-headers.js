@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
 import { OUR_EVM_WALLETS } from "../src/revenue-live.js";
+import { serverSource } from "./lib/server-source.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, fail = 0;
@@ -30,7 +31,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- wiring
-const src = readFileSync(join(ROOT, "src", "server.js"), "utf8");
+const src = serverSource();
 const helper = /function dropUnverifiedPaymentHeaders\(req\) \{([\s\S]*?)\n\}/.exec(src);
 ok(!!helper, "dropUnverifiedPaymentHeaders is defined");
 ok(helper && ["payment-signature", "x-payment"].every((h) => helper[1].includes(`"${h}"`)), "the helper drops both payment header spellings");

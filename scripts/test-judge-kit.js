@@ -10,6 +10,7 @@
 //
 //   node scripts/test-judge-kit.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { serverSource } from "./lib/server-source.js";
 let pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { console.error("FAIL:", m); process.exit(1); } };
 
@@ -137,7 +138,7 @@ for (const [status, want, why] of [[401, 503, "a refused key is OUR problem, a 5
 // --- registration: a model-backed tool must be DECLARED so ---------------------
 {
   const { readFileSync } = await import("node:fs");
-  const s = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const s = serverSource();
   const mb = s.slice(s.indexOf("const MODEL_BACKED_KITS = ["), s.indexOf("const MODEL_BACKED_KITS = [") + 400);
   ok(/JUDGE_TOOLS/.test(mb), "judge is in MODEL_BACKED_KITS, so /api/pricing publishes modelBacked:true and the manifest claim stays true");
   ok(/const JUDGE_TOOLS_ENABLED = judgeEnabled\(\) \? JUDGE_TOOLS : \[\];/.test(s), "listing is gated on the key: a tool we cannot serve is not advertised (the preview routes too)");

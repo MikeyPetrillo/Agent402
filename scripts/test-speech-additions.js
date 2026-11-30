@@ -17,6 +17,7 @@
 // Offline: fetch is a stub; no vendor is called.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
+import { serverSource } from "./lib/server-source.js";
 
 process.env.OPENAI_API_KEY = "sk-test-not-real";
 process.env.OPENROUTER_API_KEY = "or-test-not-real";
@@ -324,7 +325,7 @@ const speechListed = () => G.modelsList().data.filter((m) => m.x402?.tier === "v
 {
   // server.js marks a tool model-backed by its kit: the speech wire and the
   // transcribe tools are in the list of model-backed kits.
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const kits = server.slice(server.indexOf("const MODEL_BACKED_KITS = ["), server.indexOf("const MODEL_BACKED_SLUGS = "));
   ok(kits.length > 0 && /\.\.\.STT_TOOLS\b/.test(kits) && /\.\.\.GATEWAY_TOOLS_ENABLED\b/.test(kits), "the transcribe tools and the gateway's speech wire are in the model-backed kits");
   ok(/model-backed/.test(S.STT_TOOLS.find((t) => t.slug === "transcribe-pro").description), "and a transcribe description says so");

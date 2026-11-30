@@ -17,6 +17,7 @@ import { HTML_TOOLS } from "../src/tools/html-kit.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
 import { urlMatches } from "./lib/url-host.js";
+import { serverSource } from "./lib/server-source.js";
 
 let fail = 0, pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`ASSERT FAIL - ${m}`); } };
@@ -244,7 +245,7 @@ ok(/no score and no verdict/.test(tool.description), "copy says there is no scor
 // ----------------------------------------------------------------------------
 {
   const { readFileSync } = await import("node:fs");
-  const serverSrc = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const serverSrc = serverSource();
   ok(REQUEST_BODY_MAX_BYTES === 100 * 1024 && /app\.use\(unlessBodyUnread\(express\.json\(\{ limit: "100kb" \}\)\)\);/.test(serverSrc) && !/\/api\/email-guard/.test(serverSrc.slice(serverSrc.indexOf("const LARGE_BODY_ROUTES"), serverSrc.indexOf("LARGE_BODY_ROUTES.push"))), "the request bound is the global 100 KB JSON parser's, and email-guard takes no larger parser");
   const def = EMAIL_GUARD_TOOLS[0];
   const cap = `${MAX_RAW_BYTES.toLocaleString("en-US")} bytes`;

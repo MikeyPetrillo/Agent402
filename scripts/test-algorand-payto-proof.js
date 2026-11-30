@@ -12,6 +12,7 @@ import assert from "node:assert";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { serverSource } from "./lib/server-source.js";
 process.env.OUTBOUND_LEDGER_FILE = join(mkdtempSync(join(tmpdir(), "algo-payto-proof-")), "outbound-spend.ndjson");
 (await import("../src/tools/sanctions-kit.js")).__seedPayoutListForTests();
 const algosdk = (await import("algosdk")).default;
@@ -144,7 +145,7 @@ async function buy(seller, live) {
 // --- the server reaches this builder ----------------------------------------------
 {
   const { readFileSync } = await import("node:fs");
-  const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const srv = serverSource();
   const branch = srv.slice(srv.indexOf('} else if (chain === "algorand") {'), srv.indexOf('} else if (chain === "solana") {'));
   ok(/candidates = algo\.candidates;/.test(branch) && /algorandRouterCandidates\(catalog\.resources, task,/.test(branch), "the resolver's Algorand candidates come from algorandRouterCandidates");
   ok(!/chainProvenPayTo:/.test(branch), "and the branch sets no address of its own");

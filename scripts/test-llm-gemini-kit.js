@@ -11,6 +11,7 @@
 //
 //   node scripts/test-llm-gemini-kit.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { serverSource } from "./lib/server-source.js";
 const {
   LLM_GEMINI_TOOLS, GEMINI_PATH_BY_TIER, GEMINI_TIER_BY_PATH,
   geminiToChat, chatToGemini, meteredGeminiQuoteUsd,
@@ -156,7 +157,7 @@ ok(chatToGemini({}, M).candidates[0].finishReason === "FINISH_REASON_UNSPECIFIED
 // defined by what it does NOT contain.
 {
   const { readFileSync } = await import("node:fs");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const fn = server.slice(server.indexOf("export function geminiAliasParts"), server.indexOf("app.use((req, _res, next) => {", server.indexOf("export function geminiAliasParts")));
   ok(fn.length > 0 && !/\/\^|RegExp|\.exec\(|\.match\(/.test(fn), "the path alias uses no regex at all, so it cannot be made to backtrack");
   ok(/indexOf\(GEMINI_MARK\)/.test(fn) && /endsWith\(GEMINI_SUFFIX\)/.test(fn), "it splits with linear indexOf/endsWith");

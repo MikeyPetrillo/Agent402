@@ -10,12 +10,13 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { bootServer } from "./lib/boot-server.js";
+import { serverSource } from "./lib/server-source.js";
 
 let n = 0;
 const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
 
 // --- 3. placement, from source
-const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const src = serverSource();
 const body = src.slice(src.indexOf("async function serveCachedDiscovery("), src.indexOf('app.get("/api/find"'));
 ok(body.indexOf("cacheGet(cacheKey)") > 0 && body.indexOf("discoveryComputeLimiter.check(") > body.indexOf("cacheGet(cacheKey)"), "the compute limiter runs after the cache lookup, so a cache hit never counts");
 ok(body.indexOf("discoveryComputeLimiter.check(") < body.indexOf("computeFn("), "...and before the compute");

@@ -19,6 +19,7 @@ import { loadPersistedIndexCache, indexSnapshot, sellerDetail, routableSellerSum
 import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { indexSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -85,7 +86,7 @@ ok(snap.totals.respondedOrigins === snap.totals.sellers - 1,
 // reach this line (it needs a live crawl of a dead origin), and the failure it
 // guards is silent: the entry looks healthy, which is the whole problem.
 {
-  const src = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const src = indexSource();
   const branch = src.slice(src.indexOf('source: openapiTools.length ? "openapi-fallback" : "bazaar-fallback"'));
   const head = branch.slice(0, 2400);
   ok(/history: rollHistory\(prev, openapiTools\.length > 0\)/.test(head),

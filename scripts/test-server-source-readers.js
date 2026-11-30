@@ -1,0 +1,106 @@
+// A script that reads src/server.js (or src/x402-index.js) for its text reads
+// it through scripts/lib/server-source.js, so code moved into a src/server/
+// module behind an `// @inline` marker is still where the script looks.
+//
+// 1. No script under scripts/ reads either file directly (a readFileSync whose
+//    path names it, or a constant naming it that a readFileSync then reads),
+//    except the listed ones, which read the file to edit a copy of it or to
+//    read the file as a file.
+// 2. serverSource() inlines a marked module at its marker on a fixture tree,
+//    refuses a module without its marks, and reads the real tree: every
+//    src/server/*.js module is inlined exactly once, and the inlined text
+//    holds no marker.
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
+import { REPO_ROOT, serverSource, indexSource, inlinedModules, inlinedSource } from "./lib/server-source.js";
+
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
+
+// Scripts allowed to read the files directly, each with its reason.
+const DIRECT_READERS = new Map([
+  ["scripts/lib/server-source.js", "the helper itself"],
+  ["scripts/split-equivalence.js", "reads a tree that may predate the helper, and edits a copy to prove it catches a change"],
+  ["scripts/test-server-source-readers.js", "this guard: its controls name the direct forms, and it compares the helper with the file"],
+  ["scripts/test-crash-containment.js", "edits src/x402-index.js in a tree copy it then boots"],
+  ["scripts/test-seller-tool-cap.js", "edits src/x402-index.js in a tree copy it then boots"],
+]);
+
+const PATH_TEXT = /(?:src\/(?:server|x402-index)\.js|"src",\s*"(?:server|x402-index)\.js"|new URL\("(?:server|x402-index)\.js",)/;
+/** Direct reads in one file's text: [line, text] pairs. */
+export function directReads(text) {
+  const hits = [];
+  const lines = text.split("\n");
+  // A constant that names the file, read later by name.
+  const named = new Set();
+  for (const m of text.matchAll(/(?:const|let|var)\s+(\w+)\s*=\s*([^;\n]*)/g)) if (PATH_TEXT.test(m[2])) named.add(m[1]);
+  lines.forEach((l, i) => {
+    for (const m of l.matchAll(/readFileSync\(([^\n]*)/g)) {
+      // The call's first argument: up to the comma or paren that closes it.
+      let depth = 0, arg = "";
+      for (const ch of m[1]) {
+        if (ch === "(") depth++;
+        if (ch === ")") { if (depth === 0) break; depth--; }
+        if (ch === "," && depth === 0) break;
+        arg += ch;
+      }
+      if (PATH_TEXT.test(arg) || named.has(arg.trim())) hits.push([i + 1, l.trim()]);
+    }
+  });
+  return hits;
+}
+
+// Live controls: the detector flags each direct form and passes the helper.
+ok(directReads(`const s = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");`).length === 1, "control: a direct read by URL is flagged");
+ok(directReads(`const s = fs.readFileSync(join(ROOT, "src", "server.js"), "utf8");`).length === 1, "control: a direct read by joined path is flagged");
+ok(directReads(`const P = join(ROOT, "src/x402-index.js");\nconst s = readFileSync(P, "utf8");`).length === 1, "control: a read through a named path is flagged");
+ok(directReads(`const s = serverSource();\nconst j = readFileSync(join(ROOT, "mcp", "server.json"), "utf8");`).length === 0, "control: the helper and another server file are not flagged");
+
+const files = [];
+const walk = (d) => {
+  for (const f of readdirSync(d)) {
+    if (f === "node_modules" || f.startsWith(".")) continue;
+    const p = join(d, f);
+    if (statSync(p).isDirectory()) walk(p); else if (/\.(?:m?js|cjs)$/.test(f)) files.push(p);
+  }
+};
+walk(join(REPO_ROOT, "scripts"));
+const offenders = [];
+for (const f of files) {
+  const rel = relative(REPO_ROOT, f);
+  if (DIRECT_READERS.has(rel)) continue;
+  for (const [n, l] of directReads(readFileSync(f, "utf8"))) offenders.push(`${rel}:${n}: ${l.slice(0, 160)}`);
+}
+for (const o of offenders) console.error(`  direct read: ${o}`);
+ok(offenders.length === 0, `no script reads src/server.js or src/x402-index.js directly; ${offenders.length} found (read it with serverSource() or indexSource() from scripts/lib/server-source.js)`);
+for (const rel of DIRECT_READERS.keys()) ok(existsSync(join(REPO_ROOT, rel)), `the listed direct reader ${rel} exists`);
+
+// The inliner on a fixture tree.
+const tree = mkdtempSync(join(tmpdir(), "server-source-"));
+try {
+  mkdirSync(join(tree, "src", "server"), { recursive: true });
+  writeFileSync(join(tree, "src", "server.js"), ["const a = 1;", "// @inline src/server/m.js", "registerM(app, ctx);", "const z = 26;"].join("\n"));
+  writeFileSync(join(tree, "src", "server", "m.js"), ["export function registerM(app, ctx) {", "const { a } = ctx;", "// @inline-begin", "const b = 2;", "app.get(\"/b\", (req, res) => res.json({ b }));", "// @inline-end", "}"].join("\n"));
+  ok(serverSource(tree) === ["const a = 1;", "const b = 2;", "app.get(\"/b\", (req, res) => res.json({ b }));", "registerM(app, ctx);", "const z = 26;"].join("\n"),
+    "a marker line is replaced by the module's lines between its marks, and the call line stays");
+  writeFileSync(join(tree, "src", "server", "m.js"), "export function registerM() {}\n");
+  let threw = false;
+  try { serverSource(tree); } catch { threw = true; }
+  ok(threw, "a module without its marks is refused, not read as empty");
+} finally { rmSync(tree, { recursive: true, force: true }); }
+
+// The real tree.
+const mods = inlinedModules();
+const dir = join(REPO_ROOT, "src", "server");
+const onDisk = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".js")).map((f) => `src/server/${f}`) : [];
+ok(new Set(mods).size === mods.length, `each inlined module has one marker in src/server.js (${mods.length})`);
+ok(onDisk.every((m) => mods.includes(m)) && mods.every((m) => onDisk.includes(m)), `every src/server/ module is inlined and every marker names one (${onDisk.join(", ") || "none yet"})`);
+const srv = serverSource();
+ok(!/^[ \t]*\/\/ @inline(?:-begin|-end)?\b/m.test(srv), "the inlined server source holds no marker or mark");
+ok(srv.includes("const app = express();") && srv.length >= readFileSync(join(REPO_ROOT, "src", "server.js"), "utf8").length, "serverSource() reads the real src/server.js");
+ok(indexSource() === inlinedSource("src/x402-index.js") && indexSource().length > 0, "indexSource() reads the real src/x402-index.js");
+
+console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

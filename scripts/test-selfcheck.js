@@ -5,6 +5,7 @@
 // a failure. Uses a synthetic catalog of fake handlers — no network.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { runSelfCheck, selfcheckSlugs, SELFCHECK_SLUGS } from "../src/selfcheck.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -148,7 +149,7 @@ ok(r.checked === 5, "checked count matches requested slugs");
 // The route in server.js must be the tested one, not a private cache of its own.
 {
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const m = src.match(/app\.get\("\/api\/selfcheck",\s*createSelfCheckRoute\(/);
   ok(!!m, "server.js mounts /api/selfcheck through createSelfCheckRoute");
   ok(!/SELFCHECK_TTL_MS\s*=/.test(src), "server.js keeps no second self-check cache window of its own");

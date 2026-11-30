@@ -9,6 +9,7 @@ import assert from "node:assert";
 import { pickPayableAccept, avmBuyerConfigured, getUpstreamBuyerAvm, avmBuyerStatus, BUYER_CHAINS } from "../src/x402-buyer.js";
 import { rankAlgorandResources, mergeCrawledResources, proveCrawledResources } from "../src/algorand-sellers.js";
 import { buildRouteExecuteTool, EXTERNAL_CHAIN_BY_NETWORK } from "../src/tools/route-execute.js";
+import { serverSource } from "./lib/server-source.js";
 
 let passed = 0, failed = 0;
 const ok = (cond, name) => { if (cond) { passed++; console.log(`ok - ${name}`); } else { failed++; console.log(`FAIL - ${name}`); } };
@@ -231,7 +232,7 @@ const USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
   ok(/mergeCrawledResources\(out, await sources\.crawledResources\(\)\)/.test(mod), "the catalog build folds in our crawled resources");
   ok(/proveCrawledResources\(out, sources\.countInbound\)/.test(mod), "and proves them from the injected chain read");
   ok(/catch \{ out = resources; \}/.test(mod), "a failure in either half falls back to the facilitator catalog untouched");
-  const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const srv = serverSource();
   ok(/setAlgorandCrawlSources\(\{[\s\S]{0,1600}countInbound:/.test(srv), "the server supplies both halves");
   ok(/countInbound: makeIndexerInboundCount\(getJsonAcross, ALGORAND_INDEXER_BASES\)/.test(srv), "the server's chain read is makeIndexerInboundCount (its behavior is checked above)");
 }
@@ -271,7 +272,7 @@ const USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 // payX402, which re-checks the one accept it is about to sign.
 {
   const { readFileSync } = await import("node:fs");
-  const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const srv = serverSource();
   ok(/algorandRouterCandidates\(catalog\.resources, task,/.test(srv),
      "every Algorand candidate carries the address its proof was counted at (test-algorand-payto-proof.js drives it)");
   // The whole guard, not just its shape: `if (false && ...)` keeps every token

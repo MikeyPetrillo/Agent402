@@ -5,6 +5,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { withNextCall, nextCallFor } from "../src/next-call.js";
 import { readFileSync } from "node:fs";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -31,7 +32,7 @@ ok((await withNextCall(async () => ({ next: "mine" }), next)({})).next === "mine
 ok(Array.isArray(await withNextCall(async () => [1], next)({})), "a non-object answer passes through");
 ok(withNextCall(h, next) === h, "wrapping twice is a no-op");
 
-const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const server = serverSource();
 ok(/const NEXT_CALL = \{ search: "answer", decide: "decide-execute" \}/.test(server), "server.js wires search -> answer and decide -> decide-execute");
 
 console.log(`\n${pass} passed, ${fail} failed`);

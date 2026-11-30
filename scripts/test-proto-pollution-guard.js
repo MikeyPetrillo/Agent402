@@ -7,6 +7,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { serverSource } from "./lib/server-source.js";
 const { requestContractOf, packRequestContract, unpackRequestContract, safeName } = await import("../src/request-contract.js");
 const { probeBodyFor } = await import("../src/x402-live-quote.js");
 
@@ -33,7 +34,7 @@ ok(clean(), "a forged cached contract does not pollute Object.prototype");
 ok(unpackRequestContract(forged)?.required?.body?.every((p) => !/__proto__|constructor|prototype/.test(p)), "unpacking drops the reserved segments too");
 
 // 4. the gate reads own, strictly-true flags only
-const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const src = serverSource();
 ok(/ownTrue\(req, "tempoSettling"\) \|\| ownTrue\(req, "stripeSettling"\) \|\| ownTrue\(req, "creditsSettling"\)/.test(src), "the payment gate checks own true flags");
 ok(!/if \(req\.tempoSettling \|\| req\.stripeSettling \|\| req\.creditsSettling\)/.test(src), "the inheritable truthy check is gone");
 console.log(`test-proto-pollution-guard: ${n} assertions ok`);

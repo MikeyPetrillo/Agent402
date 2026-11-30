@@ -4,6 +4,7 @@
 // must not silently regress. Offline, no server, no secrets.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { serviceManifest, reliabilityReport, settlementFacilitatorsPublic } from "../src/discovery.js";
+import { serverSource } from "./lib/server-source.js";
 
 const fail = (m) => { console.error("FAIL:", m); process.exit(1); };
 const ok = (c, m) => { if (!c) fail(m); };
@@ -189,7 +190,7 @@ ok(r2.onchain.revenueProof === null, "no wallet -> null reliability proof");
   const claim = reliabilityReport({ baseUrl: BASE, network: "base", wallet: WALLET, stats, meteredSkip: ms }).guarantees[0].claim;
   ok(/2 of this server's 4 priced routes/.test(claim), `the CI guarantee states the derived count (${claim})`);
   ok(!/\$\{/.test(claim), "no unrendered template in the claim");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/meteredSkip: meteredSkip\(CATALOG, SKILL_PACKS\)/.test(server), "/api/reliability passes the live catalog's count");
   const sweep = readFileSync(new URL("./test-non-metered-examples.js", import.meta.url), "utf8");
   const flatM = JSON.stringify(m);

@@ -13,6 +13,7 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { originsDueThisCycle, operatorKey, landingTurns } from "../src/x402-index.js";
+import { serverSource, indexSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (cond, msg) => { if (cond) { pass++; console.log(`ok - ${msg}`); } else { fail++; console.log(`FAIL - ${msg}`); } };
@@ -75,7 +76,7 @@ ok(ordered.join() === all.filter((o) => ordered.includes(o)).join(), "input orde
 
 // The register cap: a global limit low enough to refuse ordinary adoption is the
 // growth funnel turning away the people it exists for.
-const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const server = serverSource();
 const m = /REG_GLOBAL_MAX = Math\.max\(30, Number\(process\.env\.INDEX_REGISTER_GLOBAL_MAX \|\| (\d+)\)\)/.exec(server);
 ok(!!m && Number(m[1]) >= 200, `the global register cap is a backstop, not a queue (${m ? m[1] : "not found"}/hour)`);
 ok(/5 submissions per hour per IP/.test(server), "per-IP fairness is still enforced - that is what stops one actor");
@@ -86,7 +87,7 @@ ok(!/regGlobal\.length >= 30\b/.test(server), "the old hardcoded 30/hour global 
 // Verified by mutation: replacing the call site with `const due = ordered` left
 // every assertion above green, which is the same shape as a primitive that stays
 // correct while the caller is quietly handed the wrong value.
-const index = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+const index = indexSource();
 // The outage guard must score what was actually crawled. Once the cap made the
 // crawled set a subset, passing the full list let held-back origins contribute
 // their PREVIOUS verdict - diluting the fraction with stale OKs in the unsafe

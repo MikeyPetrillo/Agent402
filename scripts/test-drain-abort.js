@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import { runInAbortableScope, inAbortableScope, abortInFlightComposites, isDrainAbort, installDrainAwareFetch, activeAbortableScopes, clientGoneSignal, __resetDrainForTest } from "../src/drain-abort.js";
 import { createServer } from "node:http";
 import { clientGoneError, isClientGoneAbort } from "../src/hangup-settlement.js";
+import { serverSource } from "./lib/server-source.js";
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -75,7 +76,7 @@ const f = installDrainAwareFetch({ fetchImpl: async (url, init) => { seen.push({
 }
 // 6. source pins: the scope wraps composites at BOTH doors, shutdown aborts, the error maps to 503
 {
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   ok(/EXPENSIVE_COMPOSITE_SLUGS\.has\(tool\.slug\)\s*\?\s*await runInAbortableScope\(\(\) => runAsCallerOf\(req, \(\) => runAsRouteCall\(\(\) => tool\.handler\(input, req\)\)\)(, \{ signal: clientGoneCtl\.signal \})?\)/.test(src), "the dispatcher runs a composite slug inside the abortable scope");
   ok(/runInAbortableScope\(\(\) => withCompositeContext\(\{ rail: ctx\?\.rail \|\| "card"/.test(src), "the card/monitor generator runs inside the abortable scope too");
   const sd = src.slice(src.indexOf("function shutdown("), src.indexOf("process.on(\"SIGTERM\""));

@@ -7,6 +7,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { serverSource } from "./lib/server-source.js";
 
 const dir = mkdtempSync(join(tmpdir(), "ledger-retention-"));
 process.env.SALES_LEDGER_DB = join(dir, "sales.db");
@@ -73,7 +74,7 @@ const later = NOW + 8 * 365 * 86_400_000; // eight years on: every row above is 
 }
 // ---- wired into the server under a lease, contained, whatever the switch says ----
 {
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const wired = src.split("\n").filter((l) => /startLedgerRetention\(\)/.test(l) && !/^\s*(\/\/|import)/.test(l));
   ok(wired.length === 1 && wired[0].trim() === "startLedgerRetention();", `the server starts the daily pass unconditionally (${JSON.stringify(wired)})`);
   const mod = readFileSync(new URL("../src/ledger-retention.js", import.meta.url), "utf8");

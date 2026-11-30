@@ -5,6 +5,7 @@
 //   node scripts/test-paid-price.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import assert from "node:assert/strict";
+import { serverSource } from "./lib/server-source.js";
 
 process.env.ROBINHOOD_MIN_PRICE_USD = "0.005";
 process.env.NETWORK_PRICE_PREMIUMS = "eip155:10=0.001";
@@ -52,7 +53,7 @@ check("no network or no price falls back to the gated price", () => {
   assert.equal(paidPriceUsd({ basePriceUsd: 0, caip2: RH }), 0);
 });
 check("the server books sales, hang-up debts and charged-failure debts through the paid price", () => {
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const live = (re) => (src.match(re) || []).length;
   assert.equal(live(/^\s*priceUsd: paidUsdOf\(def, req, res, decodeSettleReceipt\(settleReceipt\)\?\.network\),/m), 1, "hang-up debt row");
   assert.equal(live(/^\s*\? paidUsdOf\(def, req, res, decodeSettleReceipt\(settleReceipt\)\?\.network\)/m), 1, "sale row");
@@ -72,7 +73,7 @@ check("a metered sale's quote is the one its chain offered, so it never reads ov
   assert.equal(quotedOnNetworkUsd(null, RH), null);
 });
 check("the sale row books its metered quote through the chain's premium and floor", () => {
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   assert.equal((src.match(/quotedOnNetworkUsd\(req\.__meteredQuoteUsd, decodeSettleReceipt\(settleReceipt\)\?\.network\)/g) || []).length, 1);
 });
 
@@ -85,7 +86,7 @@ check("a forgiveness ticket holds the charge on the chain the verified header na
   assert.equal(ticketPriceUsd({ basePriceUsd: 0.001, paymentHeader: header(OP, 2000) }), 0.002);
   assert.equal(ticketPriceUsd({ basePriceUsd: 0.001, paymentHeader: header(BASE, 1000) }), 0.001);
   assert.equal(ticketPriceUsd({ basePriceUsd: 0.001, paymentHeader: null }), 0.001);
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   assert.equal((src.match(/priceUsd: ticketPriceUsd\(\{ basePriceUsd: quotedPriceUsd\(def, req\), paymentHeader: paymentHeaderOf\(req\) \}\)/g) || []).length, 1);
 });
 

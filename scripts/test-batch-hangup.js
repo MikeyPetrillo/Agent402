@@ -31,6 +31,7 @@ import { createServer, request as httpRequest } from "node:http";
 import { readFileSync } from "node:fs";
 import { bootServer } from "./lib/boot-server.js";
 import { makeEscrowFacilitator, makeChannelBuyer, encodePayment, BASE } from "./lib/batch-channel-rig.js";
+import { serverSource } from "./lib/server-source.js";
 
 process.env.SHARED_LIMITS = "off";
 process.env.HANGUP_FORGIVE_FILE = "off";
@@ -227,7 +228,7 @@ const until = async (cond, ms = 20_000) => { const t0 = Date.now(); while (Date.
 // hungUpBatchCall, with the request's ticket, the route's lasting effect and
 // the booking's reason, and credits a channel nowhere else.
 {
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const start = server.indexOf("function recordHangupDebt(");
   const branch = server.slice(server.indexOf("isBatchSettlementRequest(req)) {", start), server.indexOf("} else if (settleReceipt) {", start));
   ok(/hungUpBatchCall\(req, channelReceipt, \{[\s\S]*forgiven: hangupForgiven\(req\),[\s\S]*spent: hangupTicketAbandoned\(req\),[\s\S]*lastingEffect: defHasLastingEffect\(def\),[\s\S]*reason,/.test(branch), "recordHangupDebt's channel branch decides with the request's ticket, whether its run was counted against the budget, the route's lasting effect and the booking's reason");

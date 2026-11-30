@@ -13,6 +13,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`not ok - ${m}`); } };
@@ -190,7 +191,7 @@ ok(fn(S.slowPaidMsFromEnv) && S.slowPaidMsFromEnv("junk") === 20000, "an unreada
 
 // --- serving health, perf.json and the heartbeat are wired --------------------------
 {
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const at = src.indexOf("function servingHealth()");
   const body = src.slice(at, src.indexOf("\n}\n", at));
   ok(/slowPaidMs: slowPaidMsFromEnv\(process\.env\.ALERT_SLOW_PAID_MS\)/.test(src), "serving health reads its bound from ALERT_SLOW_PAID_MS");

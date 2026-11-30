@@ -21,6 +21,7 @@ import { merchantsQuery } from "../src/x402-economy.js";
 import { OUR_EVM_WALLETS, OUR_SOLANA_WALLETS } from "../src/revenue-live.js";
 import { creditFromTx } from "../src/solana-buyer.js";
 import { buildRouteExecuteTool, EXEC_TIERS } from "../src/tools/route-execute.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -176,7 +177,7 @@ const FLOORS = { minSettled: 50, minPayers: 3 };
   ok(!/'[^']*'[^,)]*'/.test(custom.split("IN (").pop().split(")")[0]), "the list is quoted hex only");
   const econ = readFileSync(new URL("src/x402-economy.js", ROOT), "utf8");
   ok(/const merchRes = await settle\(runSql\(merchantsQuery\(utcStamp\(7 \* DAY_MS\)\)\)\)/.test(econ), "the snapshot builder runs this query for topMerchants (the router's chain join reads them)");
-  const server = readFileSync(new URL("src/server.js", ROOT), "utf8");
+  const server = serverSource();
   const at = server.indexOf("function buildEvidenceBindingByOrigin(");
   const builder = server.slice(at, server.indexOf("\n}\n", at));
   ok(/routerPurchases: routerPurchasesSnapshot\(\)/.test(builder), "the server's binding is built with the router's purchase record");

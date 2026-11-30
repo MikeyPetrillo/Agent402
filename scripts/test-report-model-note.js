@@ -20,6 +20,7 @@ import { HUMAN_PRODUCTS } from "../src/human-checkout.js";
 import { MONITOR_PRODUCTS } from "../src/stripe-subscriptions.js";
 import { SAMPLES, sampleJson } from "../src/sample-reports.js";
 import { buildReportReadyEmail, buildMonitorEmail } from "../src/email.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log((c ? "ok" : "NOT OK") + " - " + m); };
@@ -107,7 +108,7 @@ if (dossier) {
 const hc = readFileSync(new URL("../src/human-checkout.js", import.meta.url), "utf8");
 ok(/function publicView[\s\S]{0,1200}notice: REPORT_MODEL_NOTE/.test(hc), "the public report JSON carries the note");
 ok(/status: "done", kind: p\.kind[\s\S]{0,700}disclaimer: bundle\.disclaimer/.test(hc), "a delivered card report stores the kit's disclaimer");
-const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const srv = serverSource();
 ok(/const _humanGenerate[\s\S]{0,4000}disclaimer: kitDisclaimer\(out\)/.test(srv), "the report bundle carries the kit's disclaimer");
 const ms = readFileSync(new URL("../src/monitor-scheduler.js", import.meta.url), "utf8");
 ok((ms.match(/notify\(\{ to: rec\.email, reason, kind: p\.kind,/g) || []).length === 2, "both monitor report mails name the report kind");

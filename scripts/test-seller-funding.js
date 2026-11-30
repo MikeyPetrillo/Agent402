@@ -21,6 +21,7 @@ import { mkdtempSync, writeFileSync, rmSync, readFileSync, existsSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
+import { serverSource, indexSource } from "./lib/server-source.js";
 
 const dir = mkdtempSync(join(tmpdir(), "seller-funding-"));
 process.env.LEADERBOARD_SNAPSHOT_FILE = join(dir, "leaderboard-snapshot.json");
@@ -1269,7 +1270,7 @@ const SELF_FLAG = /USDC this seller's wallet had sent its payers|USDC that walle
   const split = { calls30d: 510, payers30d: 40, payTos: [LOOP, HONEST] };
   Object.defineProperty(split, "byPayTo", { value: { [LOOP]: { calls: 500, payers: 40 }, [HONEST]: { calls: 10, payers: 6 } }, enumerable: false });
   ok(rankingPayersOf(split, circular) === 6, "with a per-wallet split only the circular wallet's slice is left out");
-  const index = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const index = indexSource();
   ok(/p = rankingPayersOf\(bazaarQualityFor\(seller\), circular\.wallets\)/.test(index) && /cacheVersion, circular\.version\]\)/.test(index), "routeQuery reads it for every seller, and its scoring memo is keyed on the circular set's version");
   // ANOTHER WALLET'S VERDICT NEVER MOVES AN HONEST SELLER'S RANK. The review
   // measured the first cut: a seller with a Solana resource at 200 payers and
@@ -1493,7 +1494,7 @@ const SELF_FLAG = /USDC this seller's wallet had sent its payers|USDC that walle
 
 // --- 11. The call sites, pinned from source ------------------------------------------
 {
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const at = server.indexOf("function buildEvidenceBindingByOrigin(");
   ok(/circularWallets: getLeaderboardCircularWallets\(\)\.wallets,/.test(server.slice(at, server.indexOf("\n}\n", at))), "the router's evidence binding reads the circular set");
   ok(/configureSellerFunding\(\{ cleared: selfFundingClearedStore\(\), skip: \(w\) => sharedPayToStore\(\)\.has\(w\) \}\)/.test(server), "the server hands the rule the operator's clearances and skips the shared settlement contracts");

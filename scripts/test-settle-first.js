@@ -38,6 +38,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import "./lib/file-mode.js";
 import { EventEmitter } from "node:events";
 import { bootPaidWires, sleep } from "./lib/paid-wires-rig.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, rig = null;
 const fail = async (m) => { console.error(`FAIL - ${m}`); for (const l of (rig?.log() || "").split("\n").filter(Boolean).slice(-25)) console.error("  server:", l.slice(0, 300)); await rig?.stop().catch(() => {}); process.exit(1); };
@@ -83,7 +84,7 @@ if (ONLY.includes("1")) {
     ok(held.refund.status === "held" && held.refundOwed === false && held.charged === true && /held for review; it has not been paid/.test(held.hint) && !/blocked|sanction/i.test(JSON.stringify(held)), "a resend past the bound whose refund is held reads held, unpaid, with no reason named");
     {
       const { readFileSync } = await import("node:fs");
-      const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+      const server = serverSource();
       const at = server.indexOf('error: "payment_refunded"');
       ok(at > 0 && /const held = refundAnswerStatus\(row\.status\) === "held";/.test(server.slice(at - 400, at)) && /status: refundAnswerStatus\(row\.status\)/.test(server.slice(at, at + 900)), "a resend of a payment whose refund is held reads held on payment_refunded too (the shared word, src/refund-status-word.js)");
     }

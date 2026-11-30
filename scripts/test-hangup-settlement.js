@@ -48,6 +48,7 @@ import "./lib/credits-guards-table.js"; // a random test credits table (src/cred
 import { createServer, request as httpRequest } from "node:http";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { serverSource } from "./lib/server-source.js";
 const { costsOrStandIn } = await import("./lib/stand-in-costs.js");
 const COSTS = costsOrStandIn("test-hangup-settlement");
 import { join } from "node:path";
@@ -403,7 +404,7 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
     // forgiven, listed or not (decide-execute pays outside sellers).
     const r = {}; const t = reserveHangupForgiveness(r, { keys: ["ip:198.51.100.7"], priceUsd: 0.05, slug: "some-new-wallet-spender", spendsOwnWallet: true });
     ok(t.granted === false && t.reason === "lasting effect", "a def that spends our own wallet takes no ticket, even when its slug is not on the list");
-    const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+    const src = serverSource();
     ok(/reserveHangupForgiveness\(req, \{ keys: hangupForgivenessKeys\(req\), priceUsd: ticketPriceUsd\(\{[^\n]*spendsOwnWallet: def\.spendsOwnWallet === true/.test(src), "the reservation passes the catalog def's spendsOwnWallet");
   }
   _resetHangupForgiveness();
@@ -517,7 +518,7 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
 // 1f. Source pins for the seams the booted test cannot isolate, and for the
 // vendor shape the x402 hook depends on.
 {
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const payments = readFileSync(new URL("../src/payments.js", import.meta.url), "utf8");
   const tempo = readFileSync(new URL("../src/mpp-tempo.js", import.meta.url), "utf8");
   const stripeGate = readFileSync(new URL("../src/mpp-stripe.js", import.meta.url), "utf8");
@@ -1380,7 +1381,7 @@ try {
   // abandons a ticket only when the buyer left before the first byte AND no
   // settlement was sent; a residual-window close releases it.
   {
-    const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+    const server = serverSource();
     ok(/const settle = \(\) => settleHangupTicket\(req, \{ abandoned: clientGoneBeforeFirstByte\(req\) && \(!settleSentWhileConnected\(req\) \|\| isBatchSettlementRequest\(req\)\) \}\);/.test(server), "the ticket is abandoned when gone before the first byte and no settlement was sent, or on a payment channel, whose charge there is given back (pin; the behavior ran above and in scripts/test-batch-hangup.js)");
   }
 

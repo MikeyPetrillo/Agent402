@@ -19,6 +19,7 @@ import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bootServer } from "./lib/boot-server.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -89,7 +90,7 @@ for (const f of ["src/tollbooth-cloud.js", "src/tollbooth-waitlist.js", "assets/
   ok(!existsSync(join(ROOT, "src/operator-leads.js")), "src/operator-leads.js is removed");
   const op = readFileSync(join(ROOT, "src/operator.js"), "utf8");
   ok(!/__operator\/leads/.test(op), "the operator dashboard carries no leads link");
-  const srv = readFileSync(join(ROOT, "src/server.js"), "utf8");
+  const srv = serverSource();
   ok(!/__operator\/leads/.test(srv) && !/operator-leads/.test(srv), "server.js mounts no /__operator/leads route");
   const leads = readFileSync(join(ROOT, "src/leads-db.js"), "utf8");
   ok(!/export (?:async )?function (?:insertLead|listLeads|countLeads)\b/.test(leads), "leads-db.js exports no insert, list or count");

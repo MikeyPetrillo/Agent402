@@ -17,6 +17,7 @@ import { createServer } from "node:http";
 import { Challenge } from "mppx";
 import { bootServer } from "./lib/boot-server.js";
 import { PRICED_BY_MODEL_NOTE } from "../src/tools/llm-gateway-kit.js";
+import { serverSource } from "./lib/server-source.js";
 
 let B = "";
 const PAYER = "0x00000000000000000000000000000000000000b2";
@@ -214,7 +215,7 @@ try {
   // 6. from source: a charged-but-failed debt records the price THIS request was
   // gated at, so a call priced at its model's home tier is owed at that price.
   const { readFileSync } = await import("node:fs");
-  const serverSrc = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const serverSrc = serverSource();
   const debtStart = serverSrc.indexOf("const receipt = decodeSettleReceipt(settleReceipt);");
   const debt = serverSrc.slice(debtStart, serverSrc.indexOf("recordRefundOwed({", debtStart));
   ok(/const priceUsd = paidUsdOf\(def, req, res, receipt\?\.network\);/.test(debt) && !/def\.price/.test(debt) && /function paidUsdOf\([^)]*\) \{\s*return paidPriceUsd\(\{ basePriceUsd: settledPriceUsd\(def, req, res\)/.test(serverSrc), "the charged-failure debt is priced by paidUsdOf over settledPriceUsd (the gated price), never the route's list price");

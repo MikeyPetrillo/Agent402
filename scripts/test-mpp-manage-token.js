@@ -10,6 +10,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync } from "node:fs";
 import { manageTokenFrom, MANAGE_RESPONSE_HEADERS } from "../src/manage-token.js";
 import { bootServer } from "./lib/boot-server.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -24,7 +25,7 @@ ok(MANAGE_RESPONSE_HEADERS["Cache-Control"] === "no-store" && MANAGE_RESPONSE_HE
 
 // ---- the routes use it -----------------------------------------------------
 {
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const block = src.slice(src.indexOf("const mppManageTokenOf = "), src.indexOf("// Monitor scheduler: the recurring fulfillment engine."));
   ok(/const mppManageTokenOf = manageTokenFrom;/.test(block), "the routes read the token through manageTokenFrom");
   ok(/manageTokenOk\(subId, mppManageTokenOf\(req\)\)/.test(block) && /_mppSubs\.cancel\(String\(req\.params\.subId \|\| ""\), mppManageTokenOf\(req\)\)/.test(block), "both status and cancel check that token");

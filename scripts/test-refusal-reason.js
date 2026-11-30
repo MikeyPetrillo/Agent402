@@ -11,6 +11,7 @@
 //
 //   node scripts/test-refusal-reason.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { serverSource } from "./lib/server-source.js";
 const { refusalReason, REFUSAL_REASONS } = await import("../src/refusal-reason.js");
 const { readFileSync } = await import("node:fs");
 
@@ -93,7 +94,7 @@ ok(refusalReason("words this module has never seen", 422, { contentFiltered: "ye
 // telemetry carries the class and not the message.
 {
   const { readFileSync } = await import("node:fs");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/refusalClass = refusalReason\(err\?\.message, status, err\)/.test(server), "the dispatcher classifies the error it caught (source pin)");
   ok(/capturePostHogToolCall\([^)]*refusalReason: refusalClass/.test(server), "and passes the CLASS to telemetry, never err.message (source pin)");
   const ph = readFileSync(new URL("../src/posthog.js", import.meta.url), "utf8");
@@ -236,7 +237,7 @@ ok(strayOther.length === 0,
   `no routing refusal classifies as "other" or not_found${strayOther.length ? ` - ${JSON.stringify(strayOther[0][0].slice(0, 70))}` : ""}`);
 
 // The resolver must actually tally, or the message above can never be reached.
-const serverSrcRaw = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const serverSrcRaw = serverSource();
 // Strip line comments BEFORE testing. Two mutations survived the first cut of
 // these pins: commenting out the increment left the text in place so a bare
 // substring search still matched, and an `a|b` regex whose second alternative

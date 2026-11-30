@@ -9,6 +9,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync } from "node:fs";
 import { bootServer } from "./lib/boot-server.js";
 import { ownStoreEnv } from "./lib/own-stores.js";
+import { serverSource } from "./lib/server-source.js";
 
 let B = "";
 let pass = 0, srv = null;
@@ -271,7 +272,7 @@ try {
   ok(rvA.status === "received" && JSON.stringify(rvA) === JSON.stringify(rvB), "revoking by key answers the same for any key");
 
   // the gate must be read at call time, never latched at boot
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   ok(/if \(!creditsSalesEnabled\(\)\) return res\.status\(503\)/.test(src), "the check runs inside the handler, before Stripe is touched");
 
   console.log(`\n${pass} passed, 0 failed`);

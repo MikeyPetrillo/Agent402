@@ -27,6 +27,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { load as yamlLoad } from "js-yaml";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -105,7 +106,7 @@ const relayerOver = (pub, { screen = async () => "clear", scheme = null } = {}) 
   const keys = R.loadReceiptKeys({ RECEIPT_SIGNING_KEY: Buffer.from(pem).toString("base64"), RECEIPT_SIGNING_KEY_ID: "t1" });
   const v = R.verifyReceipt(R.signReceipt(cc, keys.signer), { keys: keys.keys });
   ok(v.valid === true && v.record.asset === CC, "the asset is inside the signed record (it verifies)");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/isNonDollarAsset\(r\.network, paidToken\.asset\) \? paidToken\.asset : null/.test(server) && /\.\.\.\(asset \? \{ asset \} : \{\}\)/.test(server), "the server names the asset only for a token whose units are not dollars");
 }
 
@@ -161,7 +162,7 @@ const relayerOver = (pub, { screen = async () => "clear", scheme = null } = {}) 
   current = null;
   ok(A.cashcatQuoteStatus({ env: on, now: t + 10 * A.CASHCAT_STALE_MS }).status === "unknown", "...and the window starts over");
   A.__resetCashcat();
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/cashcatQuote: \(\(\) => \{ try \{ return cashcatQuoteStatus\(\{ full \}\); \}/.test(server), "/api/gateway-status carries the word, the reason for the operator only");
 
   // The heartbeat step as written, with stub curl and gh.

@@ -8,12 +8,13 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { fileURLToPath } from "node:url";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const src = readFileSync(join(ROOT, "src/server.js"), "utf8");
+const src = serverSource();
 
 // The env value is read in exactly one place in the shipped tree.
 const reads = [];

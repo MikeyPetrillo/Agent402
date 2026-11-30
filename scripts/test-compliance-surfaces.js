@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { textNamesUrl } from "./lib/url-host.js";
 import { stripScripts, stripTags } from "./lib/html-text.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -142,7 +143,7 @@ ok(strip(thanks).includes(RENEWAL_TERMS), "/monitors/thanks shows the renewal se
 ok(strip(thanks).replace(/&#39;/g, "'").includes(CANCEL_EFFECT), "/monitors/thanks says what canceling does");
 const thanksJs = readFileSync(join(ROOT, "assets/js/monitor-thanks.js"), "utf8");
 ok(/s\.priceText/.test(thanksJs), "/monitors/thanks draws the price sentence /api/monitors/confirm returns");
-const serverSrc = readFileSync(join(ROOT, "src/server.js"), "utf8");
+const serverSrc = serverSource();
 const confirmSrc = serverSrc.slice(serverSrc.indexOf('app.get("/api/monitors/confirm"'), serverSrc.indexOf('app.get("/monitors/manage"'));
 ok(/priceText = r\.status === "active" \? subscriptionPriceText\(r\)/.test(confirmSrc) && /res\.json\(\{[^}]*\.\.\.\(priceText \? \{ priceText \} : \{\}\)[,} ]/.test(confirmSrc), "/api/monitors/confirm derives the price sentence from the subscription record and returns it");
 ok(/s\.signedReceipt/.test(thanksJs) && /signedReceipt: last/.test(confirmSrc), "/monitors/thanks draws the latest period's signed receipt /api/monitors/confirm returns");

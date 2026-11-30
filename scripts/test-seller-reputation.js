@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
 import { bootServer } from "./lib/boot-server.js";
+import { serverSource, indexSource } from "./lib/server-source.js";
 
 const R = await import("../src/seller-reputation.js");
 const { requestTimingMiddleware } = await import("../src/request-timing.js");
@@ -187,7 +188,7 @@ const PRIVATE_KEY_RE = /settle|buyer|payer|wallet|volume|usd|calls30d|payers30d|
     "a settled delivery is recorded only on the router's own purchase");
   const fn = buyer.slice(buyer.indexOf("export function noteSellerDeliveryFailure"), buyer.indexOf("export function noteSellerDeliveryFailure") + 4000);
   ok(fn.indexOf("noteSellerDeliveryOutcome(") > fn.indexOf("(repeats - 1) % DELIVERY_SAME_INPUT_RECOUNT"), "a failure is recorded after the same-request repeat rule, as the memo counts it");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/scope\.isOurs = \(\) => callIsOurs\(req\)/.test(server), "the paid handler marks a call that is ours on its request scope");
   ok(/enabled: x402Crawl\.on && /.test(server), "reputation runs only where the production crawl runs");
 }
@@ -223,7 +224,7 @@ const unlabeled = (t) => String(t).split(LABEL).join("");
   ok(JSON.stringify(importers.sort()) === JSON.stringify(["src/market-page.js", "src/router-benchmarks.js", "src/server.js", "src/tempo-buyer.js", "src/x402-buyer.js", "src/x402-index.js"]), `only the surfaces and the two writers import it, no dispatch, floor or ranking module (${importers.join(", ")})`);
   const buyerSrc = readFileSync(new URL("../src/x402-buyer.js", import.meta.url), "utf8") + readFileSync(new URL("../src/tempo-buyer.js", import.meta.url), "utf8");
   ok(!/import \{[^}]*(sellerReputation|sellerDeliveryRoutes|reputationOf)[^}]*\} from "\.\/seller-reputation\.js"/.test(buyerSrc), "the buyers only write outcomes, never read a score");
-  const idx = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const idx = indexSource();
   const detail = idx.slice(idx.indexOf("export function sellerDetail("), idx.indexOf("export function screenSellerDetailForServe("));
   const uses = (t) => (t.match(/\b(sellerReputation|sellerDeliveryRoutes|toolReputationOf)\(/g) || []).length;
   ok(uses(idx) === uses(detail) && uses(detail) === 3, "the index reads reputation only inside the ?seller= detail, never in routing or eligibility");
@@ -282,9 +283,9 @@ const unlabeled = (t) => String(t).split(LABEL).join("");
   ok(plain.length === 4 && pref.length === 4 && pref.includes(target), `a requested origin takes one of the operator's ${pref.length} places (cap 4), not an extra one`);
   ok(originsDueThisCycle(many, 0, 4, { ...noSlow, prefer: () => true }).length === 4, "every origin requested: still the cap");
   ok(originsDueThisCycle(many, 0, 4, { slowWaiting: (o) => o === target, prefer: (o) => o === target }).every((o) => o !== target), "a slow origin's own wait still holds for a requested read");
-  const idx = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const idx = indexSource();
   ok(/const rechecks = await recheckWantedFor\(\);/.test(idx) && /const ourSide = await closeOurSideVerdict\(oursShare\);\n\s+if \(ourSide\.broad\) \{ try \{ await ourSideIssueHook\(Date\.now\(\), ourSide\);/.test(idx), "runCrawl reads the requested origins and reports a broad failure on our side with its verdict");
-  const srvSrc = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const srvSrc = serverSource();
   ok(/setCrawlRecheckSource\(\(\) => pendingRecheckOrigins\(\)\);/.test(srvSrc) && /setOurSideIssueHook\(\(at, evidence\) => noteOurSideIssue\(at, evidence\)\);/.test(srvSrc) && /setOurSideControl\(\(\) => readOurSideControl\(ourSideControlUrls\(\{ baseUrl: BASE_URL \}\)\)\);/.test(srvSrc), "the server wires the hooks and the control read where reputation starts");
   // The shared meta document: a broad failure is recorded once per day, a
   // re-check is idempotent, and the crawl's pending list carries it.

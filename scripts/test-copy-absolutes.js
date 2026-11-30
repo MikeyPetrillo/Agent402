@@ -36,6 +36,7 @@ import { childJson } from "./lib/child-json.js";
 import { notChargedClaims } from "./lib/not-charged-claims.js";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { serverSource } from "./lib/server-source.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, fail = 0;
@@ -1349,7 +1350,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
   {
     const sft = await import("../src/settle-first-tools.js");
     const tools = [...sft.SETTLE_FIRST_GATEWAY_TOOLS, ...sft.SETTLE_FIRST_SHARED_TOOLS, ...sft.SETTLE_FIRST_CATALOG_TOOLS, ...sft.SETTLE_FIRST_REPORT_TOOLS];
-    const srv = readFileSync(join(root, "src/server.js"), "utf8");
+    const srv = serverSource();
     ok(/const SETTLE_FIRST_SLUGS = settleFirstSlugs\(GATEWAY_TOOLS_ENABLED\);/.test(srv) && /new Set\(SETTLE_FIRST_CATALOG_TOOLS\.map/.test(srv)
       && ["v1-images-edit", "dub", "research", "dossier", "linkedin-article"].every((slug) => tools.some((t) => t.slug === slug)) && !tools.some((t) => t.slug === "decide-execute"),
       "the description check reads the lists server.js arms settle-first from (images edit, dub and the report products included)");
@@ -1385,7 +1386,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
   {
     const { runTimeNote } = await import("../src/evm-validity.js");
     const { asyncAdvice } = await import("../src/slow-routes.js");
-    const srv = readFileSync(join(root, "src/server.js"), "utf8");
+    const srv = serverSource();
     const sf = { slug: "sf", settlesFirst: true, asyncProfile: { slow: true, expectedSeconds: 40, maxSeconds: 75 } };
     const plain = { slug: "plain", asyncProfile: { slow: true, expectedSeconds: 40, maxSeconds: 75 } };
     ok(fam.settleFirstClause(sf) === ` ${fam.SETTLE_FIRST_SENTENCE}` && fam.settleFirstClause(plain) === "" && fam.settleFirstClause({ settlesFirst: "yes" }) === "" && fam.settleFirstClause(null) === "",

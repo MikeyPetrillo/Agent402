@@ -39,6 +39,7 @@ import { dirname, join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { servedChangelogText, CHANGELOG_PATHS } from "./lib/changelog-text.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -82,7 +83,7 @@ const uk = await import("../src/upstream-key.js");
 
 // ---------------- the intake's place in the middleware order ----------------
 {
-  const serverSrc = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const serverSrc = serverSource();
   const mounts = [...serverSrc.matchAll(/^(?:if \([A-Z_]+\) )?app\.use\(([^\n]*)$/gm)].map((m) => m[1]);
   const at = mounts.findIndex((m) => m.startsWith("upstreamKeyIntake()"));
   ok(at >= 1 && mounts[at - 1].startsWith("stripMcpMarker)") && mounts.slice(0, at).every((m) => m.startsWith("stripMcpMarker)") || m.startsWith("paymentRequiredCompactMiddleware()")), `server.js removes the key right after the connector's marker strip: nothing else is mounted before it but the compact-header hook (${mounts.slice(0, at + 1).map((m) => m.slice(0, 32)).join(" | ")})`);

@@ -3,6 +3,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import assert from "node:assert/strict";
 import { bootServer } from "./lib/boot-server.js";
+import { serverSource } from "./lib/server-source.js";
 
 let n = 0;
 const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
@@ -56,7 +57,7 @@ process.env.LOAD_SHED = "off"; ok(shouldShedFree({ inFlight: 10_000, lagMs: 5000
   ok(shedVerdict({ shed: 5000, shedLag: 5000, since: at - 3_700_000 }, 200, at).reasons.length === 0, "counts older than an hour are not read");
   resetShedCounters();
   ok(shedStatus().shed === 0 && shedStatus().chainSellerView === 0 && shedStatus().shedOther === 0, "the hourly reset clears every counter");
-  const src = (await import("node:fs")).readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const fn = src.slice(src.indexOf("function servingHealth()"), src.indexOf("setInterval(() => { try { resetShedCounters(); }"));
   ok(/shedVerdict\(shed, SERVING\.shed1h\)/.test(fn) && /reasons\.push\(\.\.\.shedWords\.reasons\)/.test(fn) && /info: shedWords\.info/.test(fn) && !/reasons\.push\("shedding"\)/.test(fn), "serving health takes its shedding words from shedVerdict: degrading words in reasons, the rest in info");
   ok(/status: reasons\.length \? "degraded" : "ok"/.test(fn), "status still degrades on any reason");
@@ -157,7 +158,7 @@ try {
   ok(statuses.includes(503) && statuses[0] === 200, `past the global CPU budget, uncached searches from DIFFERENT addresses are refused (${statuses.join(",")})`);
   // With the crawler off the index never reads ready, and answers computed then
   // are deliberately not cached, so the ordering is pinned from source instead.
-  const src = (await import("node:fs")).readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const body = src.slice(src.indexOf("async function serveCachedDiscovery("), src.indexOf('app.get("/api/find"'));
   ok(body.indexOf("cacheGet(cacheKey)") < body.indexOf("discoveryCpuBudget.over()") && body.indexOf("discoveryCpuBudget.over()") < body.indexOf("computeFn("), "the CPU budget is checked after the cache lookup and before the compute, so a cache hit is never refused");
   // The in-flight ceiling: sliced router queries can overlap, and a burst

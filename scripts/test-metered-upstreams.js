@@ -26,6 +26,7 @@
 // else must declare what bounds it.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync, readdirSync } from "node:fs";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -146,7 +147,7 @@ ok(reaching.length >= 3,
 
 // The three specific bounds that were each added AFTER an invoice. Losing any
 // one of them re-opens a leak that has already cost real money.
-const server = readFileSync(new URL("server.js", dir), "utf8");
+const server = serverSource();
 ok(/SQL_SCAN_DAILY_BUDGET\) \|\| 0;/.test(server),
   "CDP wallet scans stay OFF by default (the $245.59 lesson)");
 const rev = readFileSync(new URL("revenue-live.js", dir), "utf8");

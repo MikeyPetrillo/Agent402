@@ -5,6 +5,7 @@
 // error for each dropped entry; an in-process watch removes its entry only
 // once it has answered. Offline.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports
+import { serverSource } from "./lib/server-source.js";
 const { createLateWatchLedger, LATE_WATCH_GRACE_MS, LATE_WATCH_GIVE_UP_MS, LATE_WATCH_KEEP_MAX, lateWatchKey } = await import("../src/tempo-late-watches.js");
 const { createJsonDocument } = await import("../src/json-document.js");
 const { watchLateTempoLanding, configureTempoLateWatches, _lateTempoWatchCount } = await import("../src/mpp-tempo.js");
@@ -98,7 +99,7 @@ const DUE = 40 + LATE_WATCH_GRACE_MS + 1;
   // The server wires it: the ledger configured, the sweep started on the gate's
   // booking path, synthetic traffic marked; the gate's watch passes a record.
   const { readFileSync } = await import("node:fs");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const tempo = readFileSync(new URL("../src/mpp-tempo.js", import.meta.url), "utf8");
   ok(/configureTempoLateWatches\(createLateWatchLedger\(\)\);/.test(server) && /startLateWatchSweep\(\{ sweepOnce: \(\) => tempoGate\.sweepLateWatches\(\) \}\)/.test(server) && /syntheticOf: isSyntheticRequest,/.test(server)
     && /__lateWatchSynthetic === "boolean" \? req\.__lateWatchSynthetic : isSyntheticRequest\(req\)/.test(server),

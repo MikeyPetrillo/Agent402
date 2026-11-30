@@ -15,6 +15,7 @@
 // never outlives the code it excuses.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
+import { indexSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.log("FAIL -", m); } };
@@ -158,7 +159,7 @@ const s = "setTimeout(() => inString(), 1)";
   ok(r.sites === 8 && r.wrapped === 2 && r.resolvers === 3 && r.allowed === 1 && r.bare.length === 2 && /drain/.test(r.bare[0]) && /revenueTick/.test(r.bare[1]),
     `the rule classifies a sample: ${r.sites} sites, ${r.wrapped} contained, ${r.resolvers} resolvers, ${r.allowed} allowed, bare: ${r.bare.map((w) => w.split(" ").slice(1).join(" ")).join(" | ")}`);
   // The real drain with its wrapper taken off is caught.
-  const index = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const index = indexSource();
   const stripped = index.replace('const drainSlice = contained("route-index-drain", () => {', "const drainSlice = (() => {");
   ok(stripped !== index && audit(stripped, "src/x402-index.js").bare.some((w) => /setImmediate\(drainSlice\)/.test(w)), "the drain's setImmediate(drainSlice) is reported bare once its contained() wrapper is removed");
 }

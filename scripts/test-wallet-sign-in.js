@@ -14,6 +14,7 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { createSiweMessage } from "viem/siwe";
 import { bootServer } from "./lib/boot-server.js";
 import * as ws from "../src/wallet-sign-in.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.error("FAIL -", m); } };
@@ -165,7 +166,7 @@ const svc = ws.createWalletSignIn({ env, baseUrl: BASE, now });
   const again = await c.revoke(s4.token);
   ok(again?.signedOut === true && again.shared === true && await b.syncRevocation?.(s4.token) === "revoked" && b.sessionOf(s4.token).error === "signed_out", "the repeated sign-out reaches the store, and the other instance refuses the token");
   // The server wires the shared flag store, and reads it before any route.
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   ok(/revocations: sharedLimitsEnabled\(\) \? \{/.test(src) && /sharedLimits\.flagSet\("wsess-out", jti, untilMs\)/.test(src) && /sharedLimits\.flagGet\("wsess-out", jti\)/.test(src), "server.js hands the service the shared flag store when one is configured");
   const mod = readFileSync(new URL("../src/wallet-sign-in.js", import.meta.url), "utf8");
   ok(/app\.use\(\(req, res, next\) => \{[\s\S]{0,400}svc\.syncRevocation\(/.test(mod), "the mounted middleware reads the shared record before any route resolves the session");
@@ -210,7 +211,7 @@ const svc = ws.createWalletSignIn({ env, baseUrl: BASE, now });
     const rd = ws.resolveRouteIdentity(req(), ws.memoryScopeOf(slug), null);
     ok(rd.wallet === me && rd.via === "session", `${slug}: a session reads the wallet's own namespace`);
   }
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const kit = readFileSync(new URL("../src/tools/usage-kit.js", import.meta.url), "utf8");
   ok(/resolveRouteIdentity\(req, memoryScopeOf\(slug\), identityPayerOf\(req\)\)/.test(src), "memory reads the payer first through identityPayerOf");
   ok((kit.match(/resolveRouteIdentity\(req, "(my-usage|receipts)", identityPayerOf\(req\)\)/g) || []).length === 2, "my-usage and receipts read the payer first through identityPayerOf");

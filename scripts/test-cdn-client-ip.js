@@ -25,6 +25,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync } from "node:fs";
 import { bootServer } from "./lib/boot-server.js";
 import { buildCdnRanges, resolveClientIp, inCdnRanges, normalizeIp, cdnClientIpMiddleware, cdnProxyEnabled, cdnOriginSecret, originAuthOk, cdnOriginStatus, refreshCdnOriginShared, __resetCdnOriginStatus, CDN_ORIGIN_UNAUTH_ALERT, ORIGIN_AUTH_HEADER, CLOUDFLARE_IPV4, CLOUDFLARE_IPV6 } from "../src/cdn-client-ip.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0;
 let proc = null;
@@ -161,7 +162,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // The mount in server.js hands the middleware the shared limiter store, so
 // the count behind the word spans the replicas (the "shared" scope above).
 {
-  const serverSrc = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const serverSrc = serverSource();
   ok(/cdnClientIpMiddleware\(\{\s*shared: sharedLimitsEnabled\(\) \? \{[\s\S]{0,400}?sharedLimits\.windowAdd\([\s\S]{0,400}?sharedLimits\.windowRead\(/.test(serverSrc),
     "server.js mounts the resolver with the shared limiter store's window, so the count spans replicas");
   ok(/cdnClientIpMiddleware\(\{[\s\S]{0,1200}?isReplay: isOwnReplay\b/.test(serverSrc) && /replayClientIpMiddleware\(\{ isReplay: isOwnReplay \}\)/.test(serverSrc),

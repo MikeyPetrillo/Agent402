@@ -16,6 +16,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { load as yamlLoad } from "js-yaml";
+import { serverSource } from "./lib/server-source.js";
 
 let failures = 0;
 async function check(name, fn) {
@@ -26,7 +27,7 @@ async function check(name, fn) {
 const TITLE = "Scheduled check needs review: subscription-renewals";
 
 await check("gateway-status carries the word: the engine's read, full only for the operator, off without an engine, unknown when a configured engine failed", () => {
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   assert.ok(/subscriptionRenewals: \(\(\) => \{ try \{ return _mppSubs \? _mppSubs\.renewalsStatus\(\{ full \}\) : \{ status: _mppSubsState === "failed" \? "unknown" : "off" \}; \} catch \{ return \{ status: "unknown" \}; \} \}\)\(\),/.test(server));
   const subs = readFileSync(new URL("../src/mpp-subscriptions.js", import.meta.url), "utf8");
   assert.ok(/function renewalsStatus\(\{ full = false, env = process\.env, at = now\(\) \} = \{\}\) \{\n\s*refreshMirror\(\);\n\s*return renewalsWord\(\[\.\.\.cache\.values\(\)\], \{ hours: renewalUnconfirmedAlertHours\(env\), at, full \}\);/.test(subs), "the engine reads its mirror with the env threshold");
