@@ -7,7 +7,7 @@ import "./lib/offline-stores.js";
 import { readFileSync } from "node:fs";
 
 const { LEGAL_ENTITY_SENTENCE } = await import("../src/legal-entity.js");
-const SENTENCE = "Cardhavok LLC (doing business as Havok Holdings LLC) owns the code in this repository except a small number of trivial lines (seed URLs, a badge line, punctuation) contributed earlier under AGPL-3.0 or MIT, whose authors keep their copyright";
+const SENTENCE = "Havok Holdings LLC (formerly CardHavok LLC) owns the code in this repository except a small number of trivial lines (seed URLs, a badge line, punctuation) contributed earlier under AGPL-3.0 or MIT, whose authors keep their copyright";
 const flat = (t) => t.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[`*>]/g, "").replace(/\s+/g, " ");
 let pass = 0, fail = 0;
 for (const file of ["NOTICE", "README.md", "CONTRIBUTING.md", "src/seo.js"]) {

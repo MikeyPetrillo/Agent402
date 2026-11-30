@@ -38,6 +38,7 @@ import { sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
 import { endedRecordRetentionPublic, offerRetentionPublic } from "./mpp-subscription-retention.js";
 import { publicIndexPrivacyText, publicIndexNoSaleText, withPublicIndexDate, PUBLIC_INDEX_ANCHOR } from "./facilitator-public-index.js";
 import { referralOffered } from "./referral-gate.js";
+import { LEGAL_ENTITY_NAME, FORMER_LEGAL_NAME } from "./legal-entity.js";
 import { walletSignInEnabled } from "./wallet-sign-in.js";
 import { webBotAuthEnabled } from "./web-bot-auth.js";
 import { awsMarketplaceOffered } from "./aws-marketplace-gate.js";
@@ -139,7 +140,7 @@ export function privacyPage(baseUrl) {
 <section>
 <div class="pv-eyebrow">$ GET /privacy</div>
 <h1 class="pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-11-29.</p>
+<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-11-30.</p>
 <!--lg-top-->
 </section>
 
@@ -583,7 +584,7 @@ the record within ${backupKeepDays()} days.</p>
 
 <h2 id="your-rights">Your rights (EU, UK and Switzerland)</h2>
 <p>If you are in the European Economic Area, the United Kingdom or Switzerland, the controller of the data described
-on this page is <strong>Cardhavok LLC</strong>, doing business as <strong>Havok Holdings LLC</strong>
+on this page is <strong>${LEGAL_ENTITY_NAME}</strong> (formerly ${FORMER_LEGAL_NAME})
 (see <a href="/company">/company</a>). Our legal bases are: the contract you enter by paying, for a paid
 call or a purchase, a receipt and a refund; our legitimate interest in running and protecting the service, for the operational logs, the record of refused payments,
 rate limiting, abuse control and, outside the regions above, the page counters; our legal obligations and our
@@ -619,7 +620,7 @@ records in response to valid legal process, and report content where the law req
 and abuse reports: <a href="mailto:help@agent402.tools">help@agent402.tools</a>.</p>
 
 <h2 id="contact">Operator &amp; contact</h2>
-<p>Agent402.Tools is operated by <strong>Cardhavok LLC</strong>, doing business as <strong><a href="https://havok.holdings" rel="noopener">Havok Holdings LLC</a></strong>. Contact: <a href="mailto:help@agent402.tools">help@agent402.tools</a>,
+<p>Agent402.Tools is operated by <strong><a href="https://havok.holdings" rel="noopener">${LEGAL_ENTITY_NAME}</a></strong> (formerly ${FORMER_LEGAL_NAME}). Contact: <a href="mailto:help@agent402.tools">help@agent402.tools</a>,
 <a href="${repoUrl("issues")}" rel="noopener">GitHub issues</a>,
 or <a href="https://x.com/Agent402Tools" rel="noopener">@Agent402Tools on X</a>.</p>
 </div>

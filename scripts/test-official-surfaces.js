@@ -45,7 +45,7 @@ const text = (html) => String(html).replace(/<[^>]+>/g, " ").replace(/&amp;/g, "
 {
   const authors = ["mcp", "client", "tollbooth"].map((d) => String(JSON.parse(readFileSync(join(ROOT, d, "package.json"), "utf8")).author || ""));
   const entity = OFFICIAL_SENTENCE.replace(/^.*published by /, "").replace(/\.$/, "");
-  ok(/ \(doing business as [^)]+\)$/.test(entity) && authors.every((a) => a.startsWith(`${entity} <`)), `the official sentence names the publisher as the package manifests name their author (${entity})`);
+  ok(/ \(formerly [^)]+\)$/.test(entity) && authors.every((a) => a.startsWith(`${entity} <`)), `the official sentence names the publisher as the package manifests name their author (${entity})`);
 }
 
 // --- the list equals the repository ------------------------------------------

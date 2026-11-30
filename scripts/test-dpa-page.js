@@ -28,8 +28,9 @@ const text = doc.querySelector("main").textContent.replace(/\s+/g, " ");
 
 ok(/last updated \d{4}-\d{2}-\d{2}\./.test(text) && text.includes(`last updated ${D.DPA_DATE}.`), `the page prints its date (${D.DPA_DATE})`);
 const { companyPage } = await import("../src/company.js");
+const { LEGAL_ENTITY_NAME, FORMER_LEGAL_NAME } = await import("../src/legal-entity.js");
 const legalName = (companyPage(B).match(/"legalName":"([^"]+)"/) || [])[1];
-ok(legalName && text.includes(`${legalName}, doing business as Havok Holdings LLC`), `the processor is the legal entity /company names (${legalName})`);
+ok(legalName === LEGAL_ENTITY_NAME && text.includes(`${legalName} (formerly ${FORMER_LEGAL_NAME})`) && !/doing business as/.test(text), `the processor is the legal entity /company names, with its former name (${legalName})`);
 ok(/you are the controller/.test(text) && /we are your processor/.test(text) && /independent controller/.test(text), "both roles are stated");
 ok(/Implementing Decision \(EU\) 2021\/914/.test(text) && /Module Two/.test(text) && /Module Three/.test(text), "the EU Standard Contractual Clauses, Modules Two and Three, by reference");
 ok(/International Data Transfer Addendum/.test(text) && /Switzerland/.test(text) && /Federal Act on Data Protection/.test(text), "the UK Addendum and the Swiss adaptation");
@@ -38,7 +39,7 @@ ok(/without undue delay/.test(text) && /customers we can identify and reach/.tes
 ok(!/no less protective than these/.test(text) && /Article 28\(3\)/.test(text), "the sub-processor flow-down says what is true: each provider's own terms, chosen to meet Article 28(3)");
 ok(/Recipients that are not our sub-processors/.test(text) && /Outside sellers/.test(text) && /decide\/execute/.test(text) && /Data sources/.test(text) && /blockchain node provider/.test(text), "outside sellers and data sources are named as recipients");
 ok(/clause 13/.test(text), "an SCC clause 13 supervisory authority is chosen");
-ok(!/Cardhavok LLC/.test(readFileSync(new URL("../src/dpa.js", import.meta.url), "utf8")), "the entity name is read from src/legal-entity.js, never typed");
+{ const dpaSrc = readFileSync(new URL("../src/dpa.js", import.meta.url), "utf8"); ok(!dpaSrc.includes(LEGAL_ENTITY_NAME) && !dpaSrc.includes(FORMER_LEGAL_NAME), "the entity name and its former name are read from src/legal-entity.js, never typed"); }
 ok(text.includes(`at least ${D.DPA_SUBPROCESSOR_REQUEST_DAYS} days`) && /specific prior authorization/.test(text) && /clause 9 option 1/.test(text) && !/option 2|general authorization|changelog/.test(text), "sub-processor changes need the customer's specific prior authorization (SCC clause 9 option 1), consistently");
 ok(/<meta name="robots" content="noindex">/.test(html), "the unlisted page carries noindex");
 ok(!/href="\/status"/.test(html.slice(html.indexOf("Our commitments"), html.indexOf("Sub-processors</h2>"))) && !/post the notice/.test(text), "the breach commitment names no status-page notice");

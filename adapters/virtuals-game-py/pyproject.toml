@@ -9,7 +9,7 @@ description = "Agent402 worker and functions for use with the GAME framework's P
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
-authors = [{ name = "Cardhavok LLC (doing business as Havok Holdings LLC)", email = "mike@agent402.tools" }]
+authors = [{ name = "Havok Holdings LLC (formerly CardHavok LLC)", email = "mike@agent402.tools" }]
 keywords = ["game-sdk", "x402", "mpp", "agentic-commerce", "agentic-finance", "aifi", "agent", "tools", "agent402", "ai-agents"]
 dependencies = ["requests>=2.25"]
 

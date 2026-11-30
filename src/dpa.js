@@ -16,11 +16,11 @@ import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
 import { trustSubprocessors } from "./trust-page.js";
 import { backupKeepDays } from "./backup.js";
 import { COMPANY_MAILBOXES } from "./company.js";
-import { LEGAL_ENTITY_NAME, TRADE_NAME } from "./legal-entity.js";
+import { LEGAL_ENTITY_NAME, FORMER_LEGAL_NAME } from "./legal-entity.js";
 import { companyPostalLine } from "./email.js";
 import { OP_SESSION_TTL_MS, opSessionIdleMs, durationWords } from "./operator-session-limits.js";
 
-export const DPA_DATE = "2026-11-25";
+export const DPA_DATE = "2026-11-30";
 export const DPA_SUBPROCESSOR_REQUEST_DAYS = 30;
 export const DPA_MAILBOX_ROW = Object.freeze({ category: "Mailbox", name: "Zoho Mail", gets: "Messages you send us, including data and rights requests" });
 
@@ -67,7 +67,7 @@ and the terms differ on personal data, this addendum governs; where it and the S
 differ, the Clauses govern.</p>
 
 <h2>1. Parties and roles</h2>
-<p>"We" are <strong>${esc(LEGAL_ENTITY_NAME)}</strong>, doing business as <strong>${esc(TRADE_NAME)}</strong>, the operator of
+<p>"We" are <strong>${esc(LEGAL_ENTITY_NAME)}</strong> (formerly ${esc(FORMER_LEGAL_NAME)}), the operator of
 Agent402 (see <a href="/company">/company</a>). "You" are the business customer. For personal data in what you
 send to a tool or model through the service (tool inputs, prompts, uploaded audio and files, memory
 documents, job and task results), you are the controller (or a processor for your own customer) and we are

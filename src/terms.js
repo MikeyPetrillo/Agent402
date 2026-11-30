@@ -22,7 +22,7 @@ import { upstreamKeyTermsItem, withUpstreamKeyDate } from "./upstream-key.js";
 import { CONFORMANCE_PATH } from "./conformance-path.js";
 import { connectorWires } from "./connector-pay.js";
 import { COMPANY_PHONE } from "./company.js";
-import { LEGAL_ENTITY_NAME, LEGAL_ENTITY_SENTENCE } from "./legal-entity.js";
+import { LEGAL_ENTITY_NAME, LEGAL_ENTITY_SENTENCE, FORMER_LEGAL_NAME } from "./legal-entity.js";
 import { companyPostalLine } from "./email.js";
 import { lowBalanceWords, signInLifeWords } from "./credits-figures.js";
 import { decideConfig } from "./decide/config.js";
@@ -166,7 +166,7 @@ sessions and the skill packs built on them. When you use them:</p>
 <section>
 <div class="tm-eyebrow">$ GET /terms</div>
 <h1 class="tm-h1">Terms of Service</h1>
-<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-11-29.</p>
+<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-11-30.</p>
 <!--lg-top-->
 </section>
 
@@ -454,7 +454,7 @@ warranty disclaimer, liability, and disputes survive any termination of your use
 <a href="/company">/company</a>.</p>
 
 <h2 id="contact">Operator &amp; contact</h2>
-<p>Agent402.Tools is operated by <strong>${LEGAL_ENTITY_NAME}</strong>, doing business as <strong><a href="https://havok.holdings" rel="noopener">Havok Holdings LLC</a></strong>. Contact: <a href="mailto:help@agent402.tools">help@agent402.tools</a>,
+<p>Agent402.Tools is operated by <strong><a href="https://havok.holdings" rel="noopener">${LEGAL_ENTITY_NAME}</a></strong> (formerly ${FORMER_LEGAL_NAME}). Contact: <a href="mailto:help@agent402.tools">help@agent402.tools</a>,
 <a href="${REPO_URL}" rel="noopener">the source repository on GitHub</a>,
 or <a href="https://x.com/Agent402Tools" rel="noopener">@Agent402Tools on X</a>. Accessibility:
 <a href="/accessibility">our accessibility statement</a>.</p>

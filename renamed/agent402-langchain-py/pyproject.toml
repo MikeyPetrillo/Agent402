@@ -9,7 +9,7 @@ description = "Renamed to agent402-structured-tools: this last release depends o
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
-authors = [{ name = "Cardhavok LLC (doing business as Havok Holdings LLC)", email = "mike@agent402.tools" }]
+authors = [{ name = "Havok Holdings LLC (formerly CardHavok LLC)", email = "mike@agent402.tools" }]
 classifiers = ["Development Status :: 7 - Inactive"]
 dependencies = ["agent402-structured-tools>=0.2.0,<0.3"]
 

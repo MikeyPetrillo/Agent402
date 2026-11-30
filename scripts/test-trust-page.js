@@ -239,7 +239,7 @@ ok(llmsFullTxt(BASE, {}).includes(`(${BASE}/trust)`), "llms-full.txt lists /trus
   const html = companyPage(BASE), text = pageText(html);
   ok(text.includes(COMPANY_PHONE.display) && html.includes(`href="tel:${COMPANY_PHONE.tel}"`), "/company prints the business phone with a tel link");
   ok(COMPANY_PHONE.tel.replace(/\D/g, "").endsWith(COMPANY_PHONE.display.replace(/\D/g, "")), "the tel link dials the printed number");
-  ok(LEGAL_ENTITY_SENTENCE === "Cardhavok LLC (doing business as Havok Holdings LLC)" && text.includes(LEGAL_ENTITY_SENTENCE), "/company states the legal entity sentence");
+  ok(LEGAL_ENTITY_SENTENCE === "Havok Holdings LLC (formerly CardHavok LLC)" && text.includes(LEGAL_ENTITY_SENTENCE), "/company states the legal entity sentence");
   ok(/© 2026 /.test(pageText(ledgerFooterCompact())) && pageText(ledgerFooterCompact()).includes("Havok Holdings LLC"), "the brand credit stays Havok Holdings LLC");
   for (const role of ["Email", "Security", "Partnerships and investors", "Phone"]) ok(new RegExp(`<th scope="row">${role}</th>`).test(html), `/company lists the ${role} contact`);
   {

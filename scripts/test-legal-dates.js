@@ -25,8 +25,8 @@ const PINS = {
   // The refund sentences /terms prints live in src/refund-terms.js (the
   // conformance document reads them too), so that file is hashed with it.
   // Both print the credits figures (src/credits-figures.js), so it is hashed with them.
-  "src/terms.js": { date: "2026-11-29", sha: "9a7eb6ffbf5f63db", with: ["src/refund-terms.js", "src/credits-figures.js", "src/aws-unanswered-copy.js"] },
-  "src/privacy.js": { date: "2026-11-29", sha: "5a35248fc11e8345", with: ["src/credits-figures.js"] },
+  "src/terms.js": { date: "2026-11-30", sha: "55047d7fc2071ae5", with: ["src/refund-terms.js", "src/credits-figures.js", "src/aws-unanswered-copy.js"] },
+  "src/privacy.js": { date: "2026-11-30", sha: "e297b7f3b9ad93d2", with: ["src/credits-figures.js"] },
 };
 let pass = 0, fail = 0;
 const TODAY = new Date().toISOString().slice(0, 10);
@@ -62,9 +62,9 @@ for (const [file, pin] of Object.entries(PINS)) {
 // off render still matches the off history's untagged row at that date and
 // the re-pinned hash is the off render's own (the text that date pinned).
 const RENDERED = {
-  terms: { off: [["2026-11-23", "dedbcbe56eb589b9"], ["2026-11-24", "8fed2f147ef1ee84"], ["2026-11-25", "696c00279ca432d1"], ["2026-11-28", "30a6542d7c940d08"], ["2026-11-29", "268dbf8f2d3d7d3e"]], on: [["2026-11-23", "6907ed67b19327fe"], ["2026-11-24", "df3b68735a710e89"], ["2026-11-25", "61a8acc63764b77a"], ["2026-11-26", "58e3293b8fb4a807"], ["2026-11-28", "d4c4d34242fcf578"], ["2026-11-29", "6661b6f080742f15"], ["2026-11-30", "e75862f4d94fd8b4", "aside"]] },
-  privacy: { off: [["2026-11-23", "8eb5da157cfca4c9"], ["2026-11-24", "0b275a7bdc3bc4ee"], ["2026-11-25", "cad695c8dc1c700d"], ["2026-11-26", "2910e5ab1b4758b6"], ["2026-11-27", "78ea72c6271c2e9b"], ["2026-11-28", "8663c916125e9b3c"], ["2026-11-29", "8f70a3e18ba26aa1"]], on: [["2026-11-23", "3554b6aa8e5e5916"], ["2026-11-24", "e990e3381282fd66"], ["2026-11-25", "b24420d56f278b75"], ["2026-11-26", "d61fcb07d2c4efc0"], ["2026-11-27", "5216daa1f3d4fc2b"], ["2026-11-28", "5409296ed90bbc1e"], ["2026-11-29", "badaa1aa48e7082c"], ["2026-11-30", "467f7680e80d7580", "aside"]] },
-  dpa: { off: [["2026-11-25", "f2425114421ddfba"], ["2026-11-25", "9810ba5094e44864", "aside"]], on: [["2026-11-25", "f2425114421ddfba"], ["2026-11-25", "9810ba5094e44864", "aside"]] },
+  terms: { off: [["2026-11-23", "dedbcbe56eb589b9"], ["2026-11-24", "8fed2f147ef1ee84"], ["2026-11-25", "696c00279ca432d1"], ["2026-11-28", "30a6542d7c940d08"], ["2026-11-29", "268dbf8f2d3d7d3e"], ["2026-11-30", "de5d235f477f7bd2", "aside"]], on: [["2026-11-23", "6907ed67b19327fe"], ["2026-11-24", "df3b68735a710e89"], ["2026-11-25", "61a8acc63764b77a"], ["2026-11-26", "58e3293b8fb4a807"], ["2026-11-28", "d4c4d34242fcf578"], ["2026-11-29", "6661b6f080742f15"], ["2026-11-30", "ec29b23e9066b10a", "aside"]] },
+  privacy: { off: [["2026-11-23", "8eb5da157cfca4c9"], ["2026-11-24", "0b275a7bdc3bc4ee"], ["2026-11-25", "cad695c8dc1c700d"], ["2026-11-26", "2910e5ab1b4758b6"], ["2026-11-27", "78ea72c6271c2e9b"], ["2026-11-28", "8663c916125e9b3c"], ["2026-11-29", "8f70a3e18ba26aa1"], ["2026-11-30", "92fe2c17a6e0d55b", "aside"]], on: [["2026-11-23", "3554b6aa8e5e5916"], ["2026-11-24", "e990e3381282fd66"], ["2026-11-25", "b24420d56f278b75"], ["2026-11-26", "d61fcb07d2c4efc0"], ["2026-11-27", "5216daa1f3d4fc2b"], ["2026-11-28", "5409296ed90bbc1e"], ["2026-11-29", "badaa1aa48e7082c"], ["2026-11-30", "0487143c84ba8c34", "aside"]] },
+  dpa: { off: [["2026-11-25", "f2425114421ddfba"], ["2026-11-25", "9810ba5094e44864", "aside"], ["2026-11-30", "4d9081a64430a054", "aside"]], on: [["2026-11-25", "f2425114421ddfba"], ["2026-11-25", "9810ba5094e44864", "aside"], ["2026-11-30", "4d9081a64430a054", "aside"]] },
 };
 {
   const { termsPage } = await import("../src/terms.js");
@@ -103,8 +103,11 @@ const RENDERED = {
       if (variant === "off") offRenders[page] = html;
       const repin = (r, i) => i > 0 && r[2] === "aside" && !rows[i - 1][2] && r[0] === rows[i - 1][0];
       ok(rows.every((r, i) => i === 0 || r[0] > rows[i - 1][0] || repin(r, i)), `${page} (${variant}): the history's dates only move forward (a same-date row only re-pins an untagged one with the footer aside)`);
+      // A re-pin is read against the current render only while it is the
+      // newest row: a later dated row is a changed text, which the re-pin
+      // no longer describes (its own row stays as main holds it).
       for (const [i, r] of rows.entries()) {
-        if (!repin(r, i)) continue;
+        if (!repin(r, i) || i !== rows.length - 1) continue;
         const offRow = RENDERED[page].off.find((x) => x[0] === r[0] && !x[2]);
         const off = offRenders[page];
         ok(Boolean(offRow && off) && renderHash(off) === offRow[1] && renderHash(off, true) === r[1], `${page} (${variant}): the ${r[0]} re-pin with the footer aside is the off text that date pinned, unchanged`);
@@ -137,7 +140,7 @@ const RENDERED = {
 // already authorized. So the page's source, its sub-processor list and its
 // rendered text are pinned to DPA_DATE: any change fails here until the date
 // moves (after the written request the addendum promises) and the pins with it.
-const DPA_PIN = { date: "2026-11-25", sha: "257ed92bccb0db50", subs: "803808ab1b084421" };
+const DPA_PIN = { date: "2026-11-30", sha: "60d5ef9fb79a0535", subs: "803808ab1b084421" };
 {
   const DPA_DATE_RE = /DPA_DATE = "(\d{4}-\d{2}-\d{2})"/;
   const src = readFileSync(new URL("../src/dpa.js", import.meta.url), "utf8");
