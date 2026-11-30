@@ -20,9 +20,9 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 
 let passed = 0, failed = 0;
 const ok = (cond, msg) => {
@@ -39,12 +39,15 @@ ok(pkg.overrides?.jimp?.zod === rootZod, `overrides.jimp.zod matches the root zo
 ok(Number(rootZod.split(".")[0]) >= 4, `root zod is 4.x (${rootZod})`);
 const jimpDirs = readdirSync(join(ROOT, "node_modules/@jimp")).map((d) => join(ROOT, "node_modules/@jimp", d));
 let nested = 0, foreign = 0;
+// Compared by real path: a node_modules that is a link (a worktree sharing
+// one install) resolves to the link's target, which is still the root zod.
+const rootZodDir = realpathSync(join(ROOT, "node_modules/zod")) + sep;
 for (const dir of jimpDirs) {
   if (existsSync(join(dir, "node_modules/zod"))) nested++;
   const declares = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).dependencies?.zod;
   if (!declares) continue;
   const resolved = createRequire(join(dir, "package.json")).resolve("zod");
-  if (!resolved.startsWith(join(ROOT, "node_modules/zod/"))) foreign++;
+  if (!realpathSync(resolved).startsWith(rootZodDir)) foreign++;
 }
 ok(nested === 0, "no zod copy nested under node_modules/@jimp");
 ok(foreign === 0, "every @jimp package that declares zod resolves the root zod");
