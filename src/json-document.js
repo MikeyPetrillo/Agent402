@@ -47,7 +47,7 @@
 // flushJsonDocuments() sends what is waiting (the shutdown flush).
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { mkdir, open, rename, rm } from "node:fs/promises";
+import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import { documents, imports, onStateDbRecovered, setUnloadedStoresProbe, setUnsavedStoresProbe, stateDbEnabled, stateDbSchema, stateQuery, withImportSlot } from "./state-db.js";
 import { envPositive as envMs } from "./env-num.js";
@@ -482,6 +482,42 @@ export function createJsonDocument({ name = null, file = null, log = console.war
       const r = await readRow({ retry, quiet });
       if (r.ok && usePg) setLoadState("ok");
       return r;
+    },
+    /**
+     * One read of the stored body as JSON text, for a caller that parses a
+     * large body across turns: { ok, exists, text, body, version }. `text` is
+     * the stored JSON (the file's bytes, or the row as Postgres renders it);
+     * `body` is set instead when no text was read (the memory backend, a
+     * first import, a re-import of a newer file). One statement on the
+     * database backend; the file is read off the loop. ok:false is an error.
+     */
+    async readText({ quiet = false } = {}) {
+      if (!usePg) {
+        if (!file) return { ok: true, exists: memory !== undefined, text: null, body: memory === undefined ? null : memory, version: null };
+        try { return { ok: true, exists: true, text: await readFile(file, "utf8"), body: null, version: null }; }
+        catch (e) {
+          if (e?.code === "ENOENT") return { ok: true, exists: false, text: null, body: null, version: null };
+          lastError = String(e?.message || e).slice(0, 160);
+          say(`load failed: ${lastError}`);
+          return { ok: false, exists: false, text: null, body: null, version: null, error: lastError };
+        }
+      }
+      try {
+        const row = await documents.getText(docName);
+        let body = null;
+        if (row) body = await reimportIfFileNewer(row);
+        else body = await importOnce();
+        lastError = null;
+        setLoadState("ok");
+        if (row && body === null) return { ok: true, exists: true, text: row.text, body: null, version: row.version };
+        return { ok: true, exists: body !== null, text: null, body, version: null };
+      } catch (e) {
+        lastError = String(e?.message || e).slice(0, 160);
+        const first = loadState !== "failed";
+        setLoadState("failed");
+        if (!quiet || first) alert(`load failed: ${lastError}; saves are held until a load succeeds (re-reading in the background)`);
+        return { ok: false, exists: false, text: null, body: null, version: null, error: lastError };
+      }
     },
     /**
      * The stored body without waiting: file and memory backends only. The

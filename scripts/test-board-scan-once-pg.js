@@ -16,6 +16,8 @@
 //     answer: the tick scans
 //   * the Base scan after an adopt reads only the blocks since the log
 //     cache's cursor: fewer calls than the first read of the window
+//   * a Solana run start reads the stored board once, whether it adopts it
+//     or scans
 //   STATE_DATABASE_URL=postgres://... node scripts/test-board-scan-once-pg.js
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import { requireTestPg } from "./lib/test-pg.js";
@@ -178,7 +180,19 @@ try {
     const A = await import("../src/solana-leaderboard.js?container=a");
     const B = await import("../src/solana-leaderboard.js?container=b");
     const { creditFromTx } = await import("../src/solana-buyer.js");
-    const tick = (M, rpc, extra = {}) => M.refreshSolanaLeaderboard({ listPayTos, rpc: rpc.fn, creditFromTx, prime: () => {}, windowHours: 168, peerFreshMs: 60_000, ...extra });
+    // Reads of the stored board's row, counted per tick (whichever read the build uses).
+    let rowReads = 0;
+    for (const m of ["get", "getText"]) {
+      const orig = sdb.documents[m];
+      if (typeof orig === "function") sdb.documents[m] = function (name, ...rest) { if (name === "solana-leaderboard.json") rowReads++; return orig.call(this, name, ...rest); };
+    }
+    const reads = [];
+    const tick = async (M, rpc, extra = {}) => {
+      rowReads = 0;
+      const r = await M.refreshSolanaLeaderboard({ listPayTos, rpc: rpc.fn, creditFromTx, prime: () => {}, windowHours: 168, peerFreshMs: 60_000, ...extra });
+      reads.push(rowReads);
+      return r;
+    };
     const rpcA = solanaRpc();
     await tick(A, rpcA);
     const sA = A.getSolanaLeaderboardSnapshot();
@@ -206,6 +220,7 @@ try {
     const rpcA3 = solanaRpc();
     const ra3 = await tick(A, rpcA3, { peerFreshMs: 10 });
     ok(!ra3?.adopted && rpcA3.calls.total > 0 && Date.parse(A.getSolanaLeaderboardSnapshot().scannedAt) > Date.parse(sB2.scannedAt), `Solana: a saved board older than the freshness window is not adopted; the tick scans (${rpcA3.calls.total} calls)`);
+    ok(reads.length === 5 && reads.every((n) => n === 1), `Solana: every run start read the stored board once, adopting or scanning (${reads.join(",")})`);
   }
   // ===== MPP =====
   {

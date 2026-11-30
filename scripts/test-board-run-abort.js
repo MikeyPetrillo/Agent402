@@ -145,7 +145,7 @@ const C = await import("../src/leaderboard-log-cache.js");
   const afterCut = log.slice(abortedAt);
   const firstP0 = afterCut.findIndex((e) => e.payTo === P[0]);
   const cutReads = afterCut.slice(0, firstP0 < 0 ? afterCut.length : firstP0);
-  ok(firstP0 > 0 && cutReads.every((e) => e.payTo === P[1]) && !afterCut.slice(firstP0).some((e, i, a) => e.payTo === P[1] && a.slice(i).some((x) => x.payTo === P[0])), `no two scans at once: the cut scan read only the payTo it was on, then the rebuild read in order (${afterCut.map((e) => e.payTo?.slice(3, 4)).join("")})`);
+  ok(firstP0 >= 0 && cutReads.every((e) => e.payTo === P[1] && e.method !== "getTransaction") && !afterCut.slice(firstP0).some((e, i, a) => e.payTo === P[1] && a.slice(i).some((x) => x.payTo === P[0])), `no two scans at once: the cut scan read no transaction after its signal, then the rebuild read in order (${afterCut.map((e) => e.payTo?.slice(3, 4)).join("")})`);
   void run2Settled;
 }
 
