@@ -49,7 +49,12 @@
 // (an inner pair is part of its outer aside, any kind closes any kind), an
 // unclosed bracket's aside runs to the end of its segment ("People (search"
 // reads "people search" in line), and a stray closing bracket is a word
-// separator. One linear pass per segment.
+// separator. A break inside a closed aside does not end the segment: the
+// text is cut only at bracket depth 0, so "Find a person's (current,
+// verified) address" is one segment whose aside is cut out as above, and the
+// aside's own contents are then cut at their breaks into segments of their
+// own ("current | verified"). An unclosed bracket holds no break: its aside
+// ends at the next break, as before. Linear in the text.
 export const SEGMENT_BREAK = /[,;|]+|[.!?]+(?=\s|$)/;
 const OPEN_BRACKET = "([{";
 const CLOSE_BRACKET = ")]}";
@@ -63,7 +68,10 @@ function bracketReadings(seg, wordsOf) {
   const asides = [];
   const closeAside = () => {
     const w = wordsOf(aside);
-    if (w) { asides.push(w); inline += ` ${w} `; }
+    if (w) {
+      inline += ` ${w} `;
+      for (const part of aside.split(SEGMENT_BREAK)) { const pw = wordsOf(part); if (pw) asides.push(pw); }
+    }
     aside = "";
   };
   for (const ch of seg) {
@@ -83,8 +91,32 @@ function bracketReadings(seg, wordsOf) {
 }
 /** ` seg | seg ` from `s`, each segment read by `wordsOf` (trimmed words). */
 export function segmentWords(s, wordsOf) {
+  const text = String(s);
+  // Which brackets close: a stack pass (any kind closes any kind). Only a
+  // closed pair holds a break; an unclosed opener and a stray closer do not.
+  const closes = new Set();
+  const opens = new Set();
+  const stack = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (OPEN_BRACKET.includes(ch)) stack.push(i);
+    else if (CLOSE_BRACKET.includes(ch) && stack.length) { opens.add(stack.pop()); closes.add(i); }
+  }
+  const segs = [];
+  const brk = new RegExp(SEGMENT_BREAK.source, "g");
+  let depth = 0;
+  let at = 0; // next index whose bracket is not yet counted
+  let from = 0; // start of the open segment
+  for (let m = brk.exec(text); m; m = brk.exec(text)) {
+    if (m[0] === "") { brk.lastIndex++; continue; }
+    for (; at < m.index; at++) { if (opens.has(at)) depth++; else if (closes.has(at)) depth--; }
+    if (depth > 0) continue;
+    segs.push(text.slice(from, m.index));
+    from = m.index + m[0].length;
+  }
+  segs.push(text.slice(from));
   const out = [];
-  for (const seg of String(s).split(SEGMENT_BREAK)) {
+  for (const seg of segs) {
     // A colon is not a break: wordsOf turns it into a word separator.
     for (const w of bracketReadings(seg, wordsOf)) if (w) out.push(w);
   }

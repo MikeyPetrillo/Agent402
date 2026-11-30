@@ -170,7 +170,12 @@ for (const r of CONTROLS) ok(personalDataMatch(r) === null && routeExcludedCateg
       "People (search API", "People (search API v2)", "People (search) API", "Tenant screening (report API) for landlords", "Find a person's (current home) address", "Email (finder tool)", "Criminal (arrest and court) records for any person",
       // The safe side: an aside that qualifies a product name is still read in
       // line, so these rare listings are refused (the controls they replaced).
-      "DNS lookup (email security)", "Phone (lookup by carrier prefix only)", "Email (lookup history)"]
+      "DNS lookup (email security)", "Phone (lookup by carrier prefix only)", "Email (lookup history)",
+      // A break inside an aside does not split the sentence around it.
+      "Find a person's (current, verified) address", "Email (work, personal) finder", "Find (any, all) person's phone number",
+      "Find a person's (current. verified) address", "Find a person's (current! ) address",
+      // Accepted controls (refused, the safe side): the aside cut leaves "email lookup" or "phone lookup".
+      "Email (MX) lookup", "Phone number (carrier) lookup", "Phone (country code) lookup"]
       .map((name) => ({ route: "/v1/x", slug: "x", name, description: "Returns it." })),
     { route: "/v1/x", slug: "x", name: "x", description: "Find a person's (current) address and phone number." },
   ];
