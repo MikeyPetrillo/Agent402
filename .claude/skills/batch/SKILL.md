@@ -148,6 +148,7 @@ Result: the log has one row per finding with its fixing commit and, for a repeat
 guard or skill step added.
 
 ## Common misses
+- A local full suite that runs only the lane files: deploy.yml also runs steps outside them (the test job's kit-suite step, commit framing); run every deploy.yml `run:` that calls a test, not just `run-step.sh` lanes.
 - A dependency or version bump without regenerating what it feeds: THIRD_PARTY_NOTICES.txt, the plugin manifests' version, docs/configuration.md.
 - A piece that pins hashes or snapshots of shared chrome (nav, footer) before another piece changes that chrome: re-pin after the merge.
 - Commit trailers or footers naming an AI (the framing check refuses them).
