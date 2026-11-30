@@ -3197,6 +3197,15 @@ async function crawlWalkLaned(name, from, gen) {
 // line (src/active-jobs.js): a stall inside a crawl continuation named
 // nothing, since only the spans and contained turns are recorded.
 const laneSpan = (name, fn) => timeSpan(name, fn);
+// A crawled document's hash (bodyHash) in its own lane turn, as its parse is:
+// hashed in the read's continuation, every crawl whose body landed in one
+// poll phase hashed its document in that one iteration. null for no body,
+// with no turn taken.
+async function crawlBodyHash(body) {
+  if (typeof body !== "string" && !Buffer.isBuffer(body)) return null;
+  await crawlLaneTurn();
+  return laneSpan("crawl-hash", () => bodyHash(body));
+}
 async function runCrawlLaneAsync(gen, sliceMs = CRAWL_SLICE_MS, onSlice = null) {
   await crawlLaneTurn();
   let from = performance.now();
@@ -7544,7 +7553,7 @@ async function crawlReadUnchanged({ originUrl, prev, reuse, manifestRes, manifes
   try { openapiRes = await fetchOpenapi({ manifestPublished: true }); }
   catch (e) { if (e?.landingHeld || e?.keptPrevious) throw e; openapiRes = null; }
   // null = no OpenAPI read; undefined = a 304; else the body's hash.
-  const openapiHash = openapiRes == null ? null : openapiRes.notModified ? undefined : bodyHash(openapiRes.html);
+  const openapiHash = openapiRes == null ? null : openapiRes.notModified ? undefined : await crawlBodyHash(openapiRes.html);
   const openapiSame = openapiRes == null
     ? reuse.openapiKey === "none"
     : openapiRes.notModified ? reuse.openapiKey !== "none" : (openapiHash != null && openapiHash === reuse.openapiKey);
@@ -7715,7 +7724,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     const manifestRes = await probePath(originUrl, WELL_KNOWN_PATH, { maxBytes: MAX_MANIFEST_BYTES });
     // The same manifest as the derivation's: a 304 (its validator is the
     // derived document's), or the same bytes. Its parse waits for a need.
-    const manifestBodyHash = manifestRes.notModified ? undefined : bodyHash(manifestRes.html);
+    const manifestBodyHash = manifestRes.notModified ? undefined : await crawlBodyHash(manifestRes.html);
     const manifestSame = Boolean(reuse) && (manifestRes.notModified || (manifestBodyHash != null && manifestBodyHash === reuse.manifestHash));
     const readManifest = () => probeDocFrom(manifestRes, originUrl, WELL_KNOWN_PATH, { maxBytes: MAX_MANIFEST_BYTES }, () => previousManifestDoc(prev, originUrl));
     const sameRead = manifestSame ? await crawlReadUnchanged({ originUrl, prev, reuse, manifestRes, manifestBodyHash, fetchOpenapi, deadlineAt, forcePaywall, pastDeadline, scheduled }) : null;
@@ -7729,7 +7738,8 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
       ? (prev?.manifestBody ?? null)
       : (validatorFor(originUrl, WELL_KNOWN_PATH) ? await packManifestBody(manifestDoc.body) : null);
     // For the revisit back-off: undefined = a 304 (the same document), else the body's hash.
-    const manifestHash = manifestDoc.reused ? undefined : bodyHash(manifestDoc.body);
+    // The body hashed above when the manifest parsed is that read's (no second hash).
+    const manifestHash = manifestDoc.reused ? undefined : manifestDoc.body === manifestRes.html && manifestBodyHash !== undefined ? manifestBodyHash : await crawlBodyHash(manifestDoc.body);
     manifestDoc.body = null;
     // A manifest that arrives from ANOTHER origin (safeFetch followed a 301/308)
     // is that origin's manifest: the seller retired this hostname and pointed it
@@ -7778,7 +7788,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
           rememberValidator(originUrl, "/openapi.json", null);
           text = (await probePath(originUrl, "/openapi.json", { maxBytes: MAX_OPENAPI_BYTES })).html;
         }
-        openapiHash = bodyHash(text);
+        openapiHash = await crawlBodyHash(text);
         const from = { origin: originUrl, doc: "/openapi.json", chars: text.length };
         const body = await parseInCrawlLane(text, from);
         openapi = body;
@@ -8002,7 +8012,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
       if (err?.landingHeld || err?.keptPrevious) throw err;
       openapiReadError = err;
     }
-    const fallbackOpenapiKey = openapiReadError ? "none" : (bodyHash(openapiText) ?? "none");
+    const fallbackOpenapiKey = openapiReadError ? "none" : ((await crawlBodyHash(openapiText)) ?? "none");
     // The /agents.json and /llms.txt reads made for the reuse check, kept for
     // the passes below (one request per document per read).
     let agentsRead = null, llmsRead = null;
@@ -8021,13 +8031,13 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     if (fallbackReuse && fallbackOpenapiKey === fallbackReuse.openapiKey
       && await registryRowsHashOf(bazaarTools, originUrl) === fallbackReuse.registryHash) {
       if (fallbackReuse.path === "/agents.json" || fallbackReuse.path === "/llms.txt") agentsRead = await readEarly("/agents.json");
-      const agentsNow = agentsRead ? (agentsRead.error ? "none" : (bodyHash(agentsRead.text) ?? "none")) : null;
+      const agentsNow = agentsRead ? (agentsRead.error ? "none" : ((await crawlBodyHash(agentsRead.text)) ?? "none")) : null;
       // /llms.txt is read only when /agents.json reads as it did when derived.
       if (fallbackReuse.path === "/llms.txt" && !oursAt(agentsRead) && agentsNow === fallbackReuse.agentsKey) llmsRead = await readEarly("/llms.txt");
       const docKey = fallbackReuse.path === "/agents.json"
         ? (agentsRead.error ? null : agentsNow)
         : fallbackReuse.path === "/llms.txt"
-          ? (llmsRead && !llmsRead.error ? bodyHash(llmsRead.text) : null)
+          ? (llmsRead && !llmsRead.error ? await crawlBodyHash(llmsRead.text) : null)
           : fallbackOpenapiKey;
       if (docKey != null && docKey === fallbackReuse.docKey
         && (await fallbackReadUnchanged({ originUrl, prev, reuse: fallbackReuse, deadlineAt, forcePaywall, pastDeadline, scheduled })).done) return;
@@ -8069,7 +8079,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
           const agentsRes = await probePath(originUrl, "/agents.json", { maxBytes: MAX_OPENAPI_BYTES, conditional: false });
           text = await fallbackBody(originUrl, "/agents.json", agentsRes, { maxBytes: MAX_OPENAPI_BYTES });
         }
-        agentsKey = bodyHash(text);
+        agentsKey = await crawlBodyHash(text);
         const from = { origin: originUrl, doc: "/agents.json", chars: typeof text === "string" ? text.length : 0 };
         const parsed = await parseInCrawlLane(text, from);
         if (bazaarTools.length || await crawlWalkLaned("signal", from, openapiHasPaymentSignalSteps(parsed))) {
@@ -8100,7 +8110,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
           const llmsRes = await probePath(originUrl, "/llms.txt", { maxBytes: MAX_OPENAPI_BYTES, conditional: false });
           text = await fallbackBody(originUrl, "/llms.txt", llmsRes, { maxBytes: MAX_OPENAPI_BYTES });
         }
-        llmsKey = bodyHash(text);
+        llmsKey = await crawlBodyHash(text);
         const fromLlms = normaliseLlmsTxtTools(text, originUrl);
         if (fromLlms.length) { openapiTools = fromLlms; openapiPath = "/llms.txt"; }
       } catch (e) {
