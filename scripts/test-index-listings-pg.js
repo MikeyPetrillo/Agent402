@@ -477,10 +477,12 @@ try {
     ok(first.written === 2 && first.failed === 1 && (await stored(GOOD[0])) && (await stored(GOOD[1])) && F.backfillPending() === 1, `the other origins are written while one fails (${JSON.stringify(first)}, ${F.backfillPending()} left)`);
     for (let k = 1; k < BACKFILL_GIVE_UP_AFTER; k++) await F.flush();
     ok(F.backfillPending() === 0 && F.status().backfillGivenUp === 1 && F.pending() === 1 && F.status().failingOrigins === 1, `after ${BACKFILL_GIVE_UP_AFTER} failed writes in a row it no longer holds the backfill, and is still retried (${JSON.stringify(F.status())})`);
-    const failLines = logs.filter((m) => m.includes(BAD));
+    // A line names the origin as a URL token; compare that token by equality.
+    const namesBad = (m) => (String(m).match(/https?:\/\/[^\s)"',]+/g) || []).some((u) => u === BAD);
+    const failLines = logs.filter(namesBad);
     ok(failLines.length === 2, `its failures log two lines, the first and the give-up (${failLines.length})`);
     for (let k = 0; k < 5; k++) await F.flush();
-    ok(logs.filter((m) => m.includes(BAD)).length === 2, "later failed retries add no line");
+    ok(logs.filter(namesBad).length === 2, "later failed retries add no line");
   }
 
   // ---- a failing flush backs off: doubling, 1 s to 60 s, a line per step ----
