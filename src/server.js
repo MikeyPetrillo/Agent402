@@ -504,7 +504,7 @@ import { insiderPage, fundPage, dossierPage, hubPage, loadTeaser, normalizeTicke
 import { createMonitorScheduler } from "./monitor-scheduler.js";
 import { createCredits, sellablePacks } from "./credits.js";
 import { creditsPage, creditsThanksPage } from "./credits-page.js";
-import { createCreditsAccount, mountCreditsAccount, accountSecretFrom } from "./credits-account.js";
+import { createCreditsAccount, mountCreditsAccount, accountSecretFrom, readCookie as readCreditsCookie, REVEAL_COOKIE } from "./credits-account.js";
 import { mailboxKey } from "./mailbox-key.js";
 import { refuseCreditsKeyInUrl } from "./credits-key-url.js";
 import { createJsonDocument as createCreditsAccountStore } from "./json-document.js";
@@ -6175,12 +6175,19 @@ if (_credits) {
     try { res.json(await _credits.revokeByKey(key)); }
     catch (e) { console.warn("[credits] revoke failed:", redactSecrets(String(e?.message || e)).slice(0, 200)); res.status(503).json({ status: "error", error: "Could not take the request right now. Retry shortly." }); }
   });
-  app.get("/api/credits/claim", async (req, res) => {
+  // The claim: the API route, and the thanks page's own read under /credits,
+  // which also presents the buying browser's reveal nonce (an HttpOnly cookie
+  // scoped to /credits) so a key the payment webhook minted first is still
+  // shown there once (src/credits.js claim).
+  const claimRoute = (withReveal) => async (req, res) => {
     res.set("Cache-Control", "no-store");
+    if (withReveal) res.set("X-Robots-Tag", "noindex, nofollow");
     if (limitedWithRetryAfter(res, sessionReadLimiter.check(clientIp(req)))) return res.status(429).json({ status: "error", error: "Too many requests, please slow down." });
-    try { res.json(await _credits.claim(String(req.query.session || ""))); }
+    try { res.json(await _credits.claim(String(req.query.session || ""), withReveal ? { reveal: readCreditsCookie(req, REVEAL_COOKIE) } : {})); }
     catch (e) { console.warn("[credits] claim failed:", redactSecrets(String(e?.message || e)).slice(0, 200)); res.status(500).json({ status: "error", error: "Could not claim the key right now." }); }
-  });
+  };
+  app.get("/api/credits/claim", claimRoute(false));
+  app.get("/credits/thanks/claim", claimRoute(true));
   app.get("/api/credits/balance", async (req, res) => {
     res.set("Cache-Control", "no-store");
     const auth = String(req.headers.authorization || "");

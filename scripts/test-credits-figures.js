@@ -10,7 +10,7 @@ import "./lib/offline-stores.js";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { durationWords, SIGN_IN_TTL_MS, SESSION_IDLE_MS, SESSION_MAX_MS, LOW_BALANCE_MICRO } from "../src/credits-figures.js";
+import { durationWords, SIGN_IN_TTL_MS, SESSION_IDLE_MS, SESSION_MAX_MS, LOW_BALANCE_MICRO, REVEAL_KEEP_MS } from "../src/credits-figures.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -52,19 +52,20 @@ function render(swap) {
 const flat = (h) => String(h).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
 
 const base = render([]);
-const now = { link: durationWords(SIGN_IN_TTL_MS), idle: durationWords(SESSION_IDLE_MS), max: durationWords(SESSION_MAX_MS), low: `$${(LOW_BALANCE_MICRO / 1e6).toFixed(2)}` };
+const now = { link: durationWords(SIGN_IN_TTL_MS), idle: durationWords(SESSION_IDLE_MS), max: durationWords(SESSION_MAX_MS), low: `$${(LOW_BALANCE_MICRO / 1e6).toFixed(2)}`, reveal: durationWords(REVEAL_KEEP_MS) };
 const changed = render([
   ["SIGN_IN_TTL_MS = 15 * 60_000", "SIGN_IN_TTL_MS = 25 * 60_000"],
   ["SESSION_IDLE_MS = 30 * 60_000", "SESSION_IDLE_MS = 45 * 60_000"],
   ["SESSION_MAX_MS = 12 * 3600_000", "SESSION_MAX_MS = 9 * 3600_000"],
   ["LOW_BALANCE_MICRO = 2 * 1_000_000", "LOW_BALANCE_MICRO = 3.5 * 1_000_000"],
+  ["REVEAL_KEEP_MS = 60 * 60_000", "REVEAL_KEEP_MS = 2 * 60 * 60_000"],
 ]);
-const next = { link: "25 minutes", idle: "45 minutes", max: "9 hours", low: "$3.50" };
+const next = { link: "25 minutes", idle: "45 minutes", max: "9 hours", low: "$3.50", reveal: "2 hours" };
 // Where each figure is stated: the surface and the words around it (a page
 // states other durations too, so the words pin the sentence).
 const WHERE = [
-  ["link", "privacy", (v) => `works once, for ${v};`], ["link", "privacy", (v) => `would have expired (${v})`], ["link", "terms", (v) => `valid once for ${v}.`],
-  ["link", "signInEmail", (v) => `It works once, for ${v}.`], ["link", "answer", (v) => `It works once, for ${v}.`], ["link", "accountPage", (v) => `The link works once, for ${v}.`],
+  ["link", "privacy", (v) => `work once, for ${v};`], ["reveal", "privacy", (v) => `encrypted for at most ${v} and`], ["link", "privacy", (v) => `would have expired (${v})`], ["link", "terms", (v) => `valid once for ${v}.`],
+  ["link", "signInEmail", (v) => `It works once, for ${v}.`], ["link", "answer", (v) => `it works once, for ${v}.`], ["link", "accountPage", (v) => `The code works once, for ${v}.`],
   ["idle", "privacy", (v) => `ends after ${v} without use`], ["idle", "privacy", (v) => `(${v} without use`],
   ["max", "privacy", (v) => `after ${v} at most`], ["max", "privacy", (v) => `, ${v} at most, or when you sign out)`],
   ["low", "privacy", (v) => `drops under ${v},`], ["low", "terms", (v) => `drops under ${v} unless`], ["low", "lowEmail", (v) => `drops under ${v}.`], ["low", "noticeOff", (v) => `drops under ${v}.`],

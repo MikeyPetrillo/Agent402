@@ -49,7 +49,8 @@
 // a refusal never says which check refused.
 import { mailboxKey } from "./mailbox-key.js";
 import { PLAIN_TOOL_NAMES_VALUE } from "./mcp-flagship.js";
-import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createCodeAttempts, newEmailCode } from "./email-code.js";
 import { SKIP_UPDATE } from "./json-document.js";
 import { shared, createMemoryLimits } from "./shared-limits.js";
 import { envPositive } from "./env-num.js";
@@ -237,29 +238,21 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     return Number(r.value) || 0;
   }
   const over = async (name, key, limit, windowMs = cfg.windowMs()) => (await add(name, key, 1, windowMs)) > limit;
-  // A code attempt is counted BEFORE the code is compared, on two shared
-  // counters: the requester's address (every sign-in it holds together) and
-  // the emailed code (the pending sign-in it was mailed to). Parallel attempts
-  // each take a number, and one numbered past either bound is refused without
-  // a comparison. Nothing is counted per email, so a stranger's guesses never
-  // refuse the owner's own sign-in; an email's guesses are bounded by its
-  // sends, each code mailed carrying its own tries. A right code gives its
-  // numbers back, so signing in never counts toward a lockout.
-  const addressFails = (ip) => `net|${netKey(ip)}`;
-  const codeFails = (rid, h) => `code|${rid}|${h}`;
-  async function locked(ip) {
-    const k = counterKey("fails", addressFails(ip));
-    let r = await limits.counterGet("mcpo-fails", k).catch(() => ({ ok: false }));
-    if (!r?.ok) r = await local.counterGet("mcpo-fails", k);
-    return Number(r.value) >= cfg.failsPerEmail();
+  // A code attempt is counted BEFORE the code is compared (src/email-code.js):
+  // per requester network and per emailed code (the pending sign-in it was
+  // mailed to), never per email, so a stranger's guesses never refuse the
+  // owner's own sign-in; a right code gives its numbers back.
+  async function get(name, key) {
+    const k = counterKey(name, key);
+    let r = await limits.counterGet(`mcpo-${name}`, k).catch(() => ({ ok: false }));
+    if (!r?.ok) r = await local.counterGet(`mcpo-${name}`, k);
+    return Number(r.value) || 0;
   }
+  const attempts = createCodeAttempts({ add, get, failsMax: () => cfg.failsPerEmail(), triesMax: () => cfg.emailCodeTries(), lockoutMs: () => cfg.lockoutMs(), codeTtlMs: () => cfg.emailCodeTtlMs() });
+  const locked = (ip) => attempts.locked(netKey(ip));
   /** "ok" (compare it), "locked" (the address is past its bound) or "spent" (the code is). */
-  async function takeAttempt(ip, rid, h) {
-    if ((await add("fails", addressFails(ip), 1, cfg.lockoutMs())) > cfg.failsPerEmail()) return "locked";
-    if ((await add("fails", codeFails(rid, h), 1, cfg.emailCodeTtlMs())) > cfg.emailCodeTries()) return "spent";
-    return "ok";
-  }
-  const giveBack = (ip, rid, h) => Promise.all([add("fails", addressFails(ip), -1, cfg.lockoutMs()), add("fails", codeFails(rid, h), -1, cfg.emailCodeTtlMs())]).catch(() => {});
+  const takeAttempt = (ip, rid, h) => attempts.take(netKey(ip), rid, h);
+  const giveBack = (ip, rid, h) => attempts.giveBack(netKey(ip), rid, h);
 
   // ---- the stores: one document per kind ----------------------------------------
   const unavailable = () => Object.assign(new Error("connector sign-in store unavailable"), { statusCode: 503 });
@@ -498,7 +491,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     const netToday = await charge("send-net-day", net, DAY_MS);
     const wideToday = await charge("send-wide-day", wideNet, DAY_MS);
     if (await charge("send-global", "all", HOUR_MS) > globalMax && (netToday > 1 || wideToday > 1)) return refuse();
-    const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+    const code = newEmailCode();
     const t = now();
     const set = await requests.change((b) => {
       const r = ownRow(b.reqs, rid);

@@ -357,7 +357,8 @@ ok((await acct.sessionEmail(s3.sid)) === null, "signing out ends the session");
   await r.work;
   ok(counts() === "0/0" && (await ra.sessionEmail(k2.sid)) === null, `a sign-in request deletes ended sessions and expired link records after its answer (${counts()})`);
   await ended();
-  ok((await ra.sweep()) === 4 && counts() === "0/0", `the sweep deletes them with no request at all (${counts()})`);
+  // Two ended sessions, their two used links, and the code the request above mailed (past its life now).
+  ok((await ra.sweep()) === 5 && counts() === "0/0" && Object.keys(doc().codes || {}).length === 0, `the sweep deletes them and the expired code with no request at all (${counts()})`);
   // The timer: an account built with a sweep interval deletes them on its own, and the timer never holds the process open.
   await ended();
   const timed = mk({ sweepEveryMs: 40 });

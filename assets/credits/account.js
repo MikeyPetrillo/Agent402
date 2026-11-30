@@ -1,4 +1,6 @@
-// /credits/account behavior: the sign-in form, and once signed in a new
+// /credits/account behavior: the sign-in form (an email, then the emailed
+// six-digit code on the same page; a pack chosen on /credits rides along and
+// its checkout opens as soon as the code signs in), and once signed in a new
 // purchase and the balances with their history, top-up, spending limits, CSV,
 // refund, new-key and revoke actions. Every
 // value from the server is set as text, never as markup. The key is never put
@@ -38,7 +40,9 @@
       .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { j._status = r.status; return j; }); });
   }
 
-  // ---- signed out: the form from the page's template --------------------------
+  // The pack chosen on /credits (?pack=), carried through the sign-in.
+  var chosenPack = new URLSearchParams(location.search).get("pack") || "";
+  // ---- signed out: the email form, then the code form, from the page's templates
   function signInForm() {
     var tpl = document.getElementById("acct-signin");
     root.textContent = "";
@@ -53,10 +57,38 @@
       err.className = "err";
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { input.setAttribute("aria-invalid", "true"); err.textContent = "Enter your email address."; input.focus(); return; }
       input.removeAttribute("aria-invalid"); btn.disabled = true;
-      post("/sign-in", { email: email }).then(function (j) {
+      post("/sign-in", chosenPack ? { email: email, pack: chosenPack } : { email: email }).then(function (j) {
         btn.disabled = false;
-        if (j._status === 200) { err.className = "acct-msg"; err.textContent = j.message; return; }
+        if (j._status === 200) { codeForm(j.message); return; }
         err.textContent = j.error || "Something went wrong. Please try again.";
+      }).catch(function () { btn.disabled = false; err.textContent = "Something went wrong. Please try again."; });
+    });
+  }
+  function codeForm(sent) {
+    var tpl = document.getElementById("acct-code");
+    if (!tpl) return;
+    root.textContent = "";
+    root.appendChild(tpl.content.cloneNode(true));
+    var note = document.getElementById("code-sent");
+    if (note) note.textContent = sent || "";
+    bind(root);
+    var form = document.getElementById("acct-code-form"), input = document.getElementById("in-code"), err = document.getElementById("err-code");
+    var again = document.getElementById("code-restart");
+    if (again) again.addEventListener("click", signInForm);
+    input.focus();
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var btn = form.querySelector("button");
+      var code = (input.value || "").replace(/[\s-]/g, "");
+      err.className = "err";
+      if (!/^\d{6}$/.test(code)) { input.setAttribute("aria-invalid", "true"); err.textContent = "Enter the six-digit code from the email."; input.focus(); return; }
+      input.removeAttribute("aria-invalid"); btn.disabled = true;
+      post("/sign-in/code", { code: code }).then(function (j) {
+        if (j._status === 200) { load(); return; }
+        btn.disabled = false;
+        err.textContent = j.error || "Something went wrong. Please try again.";
+        if (j.restart) { input.disabled = true; btn.disabled = true; }
+        else { input.value = ""; input.focus(); }
       }).catch(function () { btn.disabled = false; err.textContent = "Something went wrong. Please try again."; });
     });
   }
@@ -200,8 +232,16 @@
     return card;
   }
   // A new balance: each purchase issues its own key, shown once after paying.
-  function buyBlock(packs) {
-    var want = new URLSearchParams(location.search).get("pack");
+  function startCheckout(card, btn, pack) {
+    if (btn) btn.disabled = true;
+    msg(card, "Opening checkout...");
+    post("/buy", { pack: pack }).then(function (j) {
+      if (j.url) { location.href = j.url; return; }
+      if (btn) btn.disabled = false; msg(card, j.error || "Could not start checkout.", true);
+    }).catch(function () { if (btn) btn.disabled = false; msg(card, "Could not start checkout.", true); });
+  }
+  function buyBlock(packs, cont) {
+    var want = cont || chosenPack;
     var card = h("div", { class: "acct-card" });
     var sel = h("select", { id: "buy-pack", disabled: packs.length ? null : true }, packs.length ? packs.map(function (p) { return h("option", { value: p.id, selected: p.id === want ? true : null, text: usd(p.usd) }); }) : [h("option", { text: "Not on sale" })]);
     card.appendChild(h("div", { class: "acct-section", style: "margin-top:0" }, [
@@ -210,15 +250,13 @@
       h("div", { class: "acct-row" }, [
         h("label", { for: "buy-pack" }, ["Pack", sel]),
         h("button", { class: "btn btn-primary", type: "button", disabled: packs.length ? null : true, onclick: function (e) {
-          var btn = e.currentTarget; btn.disabled = true; msg(card, "Opening checkout...");
-          post("/buy", { pack: sel.value }).then(function (j) {
-            if (j.url) { location.href = j.url; return; }
-            btn.disabled = false; msg(card, j.error || "Could not start checkout.", true);
-          }).catch(function () { btn.disabled = false; msg(card, "Could not start checkout.", true); });
+          startCheckout(card, e.currentTarget, sel.value);
         } }, ["Buy with a card"]),
       ]),
     ]));
     card.appendChild(h("div", { class: "acct-msg", "aria-live": "polite" }));
+    // Signed in with a pack chosen before signing in: its checkout opens now.
+    if (cont) startCheckout(card, card.querySelector(".btn-primary"), cont);
     return card;
   }
   // ---- connected apps (the connector sign-in; absent while it is off) ---------
@@ -283,7 +321,8 @@
     var apps = h("div");
     root.appendChild(apps);
     connectedApps(apps);
-    root.appendChild(buyBlock(s.packs || []));
+    var buy = buyBlock(s.packs || [], s.continuePack || "");
+    root.insertBefore(buy, s.continuePack ? apps : null);
     var list = h("div", { class: "acct-bal" });
     root.appendChild(list);
     if (!s.balances.length) list.appendChild(h("p", { class: "lede", text: "No balance is on this email yet." }));

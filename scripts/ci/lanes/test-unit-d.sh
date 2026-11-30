@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (247 scripts, one process each)
+# @step 1: Offline suites (248 scripts, one process each)
 # Client route discovery and output validation (clean-room behavior test, offline)
 t node scripts/test-cleanroom-client-contract.js
 # Paid scan budget (a public route must not spend without limit)
@@ -119,6 +119,8 @@ t node scripts/test-credits-purchase-checks.js
 t node scripts/test-credits-guards.js
 # Credits for people: top-ups within the cap, refunds across payments, email sign-in, history and CSV, a new key, receipts and the low-balance email; absent with sales off.
 t node scripts/test-credits-account.js
+# The balance page code sign-in: single use, tries, lockout, expiry, one answer for every address; the chosen pack leads to its checkout; the thanks page shows a webhook-minted key once to the browser that paid (offline)
+t node scripts/test-credits-code-sign-in.js
 # A key holder's spend view (/credits/spend, GET /api/credits/spend): only the key presented, 401 with no data without one, private and no-store varying on Authorization, values equal to the ledger's (balance, today, limits, reset, activity, connected apps), no credits offer while sales are off (offline, one FREE_MODE boot)
 t node scripts/test-credits-spend.js
 # The credits figures (sign-in link life, session life, low-balance threshold) are read by every sentence that states them: changing one changes the copy (offline)

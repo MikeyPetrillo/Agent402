@@ -116,7 +116,7 @@ Loaded when a connector or front-door file is read.
   first sends too, past it a network's first send of the day comes from a fixed per-mailbox allowance the
   size of the ceiling; one network takes at most `GLOBAL_SHARE` (5%) of the service-wide hourly budget, and
   once that is spent a network with no send today still gets one code; shared counters are read first and
-  counted only for mail that goes out. The balance page's sign-in link is limited per (mailbox, network)
+  counted only for mail that goes out. The balance page's sign-in email (a code and a link) is limited per (mailbox, network)
   with a mailbox ceiling across askers and a fixed first-ask allowance past it, and its service-wide send
   budget still sends a network's first link of the hour. The `/mcp` reader is
   mounted before the connector: a token of ours resolves to a grant (`req.mcpCreditsGrant`) or answers 401
