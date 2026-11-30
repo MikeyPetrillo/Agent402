@@ -128,7 +128,7 @@ import { needsAsyncOrWait } from "./slow-sync-window.js";
 import { PUSH_EXCEPTION } from "./tempo-push-debts.js";
 import { publicPremiumClause as premiumClause } from "./public-networks.js";
 import { paidPriceUsd } from "./paid-price.js";
-import { creditsSalesEnabled, creditsKeyQualifier, creditsConnectorOn, CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsKeyQualifier, creditsConnectorOn, CREDITS_CONNECTOR_PATH, noSignupSentence } from "./credits-sales.js";
 import { connectorNextStep, waitInWords, freeModeServer } from "./next-step-copy.js";
 import { attributionOf, notCallersInput, faultAdvice } from "./tool-error-fields.js";
 import { redactSecrets } from "./tools/redact.js";
@@ -2073,7 +2073,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
               rails: RAILS_PAREN,
               baseGas: BASE_NO_GAS_SENTENCE,
               start: `${baseUrl}/start`,
-              setup: `run the agent402-mcp npm server: \`npx agent402-mcp\` with ${npmEvmSetup} and/or SOLANA_AGENT_KEY=<base58 secret> for Solana. ${NPM_WALLET_WARNING} No signup, no API key.`,
+              setup: `run the agent402-mcp npm server: \`npx agent402-mcp\` with ${npmEvmSetup} and/or SOLANA_AGENT_KEY=<base58 secret> for Solana. ${NPM_WALLET_WARNING} ${noSignupSentence("No signup, no API key.")}`,
               // DERIVED. Both ranges here were hand-typed and kept through two
               // repricings: the pack ceiling was over ten times the real one and
               // the report range stopped a tier short of the priciest product.

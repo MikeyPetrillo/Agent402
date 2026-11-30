@@ -307,10 +307,34 @@ ok(/required choice, to request that we start at once/.test(termsText), "terms: 
   }
   // The pages rendered elsewhere (the /tools, /skills and chain market pages)
   // type the bare phrase only as the off-state argument of the scoping call.
-  for (const f of ["src/ledger-catalog.js", "src/skills.js", "src/market-page.js", "src/security-page.js", "src/trust-page.js", "src/front-door.js", "src/tools/a2a-card.js"]) {
+  for (const f of ["src/ledger-catalog.js", "src/skills.js", "src/market-page.js", "src/security-page.js", "src/trust-page.js", "src/front-door.js", "src/tools/a2a-card.js", "src/pages.js", "src/seo.js", "src/acp.js", "src/mcp-http.js"]) {
     const src = readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
-    const loose = [...src.matchAll(/(?<!Sentence\(")(?:No signup, no API keys?|No accounts and no passwords|No account,? (?:and )?no API key)/g)].map((m) => m[0]);
+    const loose = [...src.matchAll(/(?<!Sentence\(")(?:No (?:human, no )?signup, no API keys?|No accounts and no passwords|No account,? (?:and )?no API key)/g)].map((m) => m[0]);
     ok(loose.length === 0, `${f}: no bare "no signup / no account" sentence outside the credits switch (${loose.join(" | ") || "none"})`);
+  }
+  // The per-tool page, llms.txt and the ACP manifest, rendered both ways.
+  {
+    const { toolPage } = await import("../src/pages.js");
+    const { llmsTxt, llmsFullTxt } = await import("../src/seo.js");
+    const { acpManifest } = await import("../src/acp.js");
+    const tool = { route: "/api/hash", slug: "hash", name: "Hash", category: "text", price: "$0.001", description: "Hash text.", tags: [], discovery: { inputSchema: { type: "object", properties: {} } } };
+    const cat = { "POST /api/hash": tool };
+    const renderMore = () => ({
+      tool: toolPage(BASE, tool, []), llms: llmsTxt(BASE, cat), llmsFull: llmsFullTxt(BASE, cat),
+      acp: acpManifest({ baseUrl: BASE, network: "eip155:8453", networks: ["eip155:8453"], wallet: null, toolCount: 1, powDifficulty: 18 }).payment.note,
+    });
+    const prior = process.env.CREDITS_SALES;
+    try {
+      delete process.env.CREDITS_SALES;
+      const off = renderMore();
+      process.env.CREDITS_SALES = "on";
+      const on = renderMore();
+      ok(/x402 in [^"]*\. No signup, no API key\./.test(off.tool) && /No human, no signup, no API key: the payment is the identity\./.test(off.llmsFull) && /^Send a signed x402 payment header with each API call\. No signup, no API key - the payment IS the authentication\.$/.test(off.acp), "credits off: the tool page, llms-full.txt and the ACP note keep their bare sentence");
+      const bare = /No (?:human, no )?signup, no API keys?/;
+      ok(Object.values(on).every((t) => !bare.test(t)) && on.tool.includes(WALLET_NO_SIGNUP) && on.llmsFull.includes(WALLET_NO_SIGNUP) && on.acp.endsWith(WALLET_NO_SIGNUP), `credits on: the tool page, llms.txt, llms-full.txt and the ACP note scope it to a wallet (${Object.entries(on).filter(([, t]) => bare.test(t)).map(([k]) => k).join(", ") || "none bare"})`);
+      const summaryOf = (t) => t.split("\n").find((l) => l.startsWith("> ")) || "";
+      ok(summaryOf(off.llms).length > 0 && ![summaryOf(off.llms), summaryOf(on.llms)].some((l) => /no signup/i.test(l)), "llms.txt drops the sentence from its summary either way");
+    } finally { if (prior === undefined) delete process.env.CREDITS_SALES; else process.env.CREDITS_SALES = prior; }
   }
   const skillsSrc = readFileSync(new URL("../src/skills.js", import.meta.url), "utf8");
   ok(/per pack, no signup\$\{creditsSalesEnabled\(\) \? " to pay from a wallet" : ""\}\./.test(skillsSrc), "/skills: the description's no-signup clause is scoped while credits are on");

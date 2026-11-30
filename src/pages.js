@@ -41,7 +41,7 @@ import { defHasLastingEffect } from "./hangup-forgiveness.js";
 import { mppOffersFor, mppRailsPhrase, mppOfferShortProse, mppOfferGateClauseIfOffered, mppOfferGateSentenceIfOffered } from "./mpp-offers.js";
 import { tempoOfferedFor, tempoDiscoveryInfo } from "./mpp-tempo.js";
 import { WALLET_ONLY_POLICY_REASON, powCostPhrase } from "./pow.js";
-import { creditsSalesEnabled, creditsConnectorOn } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsConnectorOn, noSignupSentence } from "./credits-sales.js";
 import { paysThirdParty } from "./third-party-routes.js";
 import { ncTaxableKind } from "./nc-sales-tax.js";
 import { crawlIntervalLabel, discoveryIntervalLabel } from "./crawl-cadence.js";
@@ -524,7 +524,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
         "@type": "Offer",
         price: tool.price.replace("$", ""),
         priceCurrency: "USD",
-        description: `${pw.long}, paid over x402 in ${railsOrFor(tool)}${orMpp}. No signup, no API key.${computePayable ? " Or free with proof-of-work (no wallet)." : ""}`,
+        description: `${pw.long}, paid over x402 in ${railsOrFor(tool)}${orMpp}. ${noSignupSentence("No signup, no API key.")}${computePayable ? " Or free with proof-of-work (no wallet)." : ""}`,
       },
     },
     crumbs.ld,
