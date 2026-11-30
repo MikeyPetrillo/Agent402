@@ -74,6 +74,14 @@ for (const [fig, s, words] of WHERE) {
   ok(flat(base[s]).includes(words(now[fig])), `${s} states the ${fig} figure as configured: "${words(now[fig])}"`);
   ok(flat(changed[s]).includes(words(next[fig])) && !flat(changed[s]).includes(words(now[fig])), `${s}: changing the ${fig} figure changes the copy: "${words(next[fig])}"`);
 }
+// "that id" is the session id: the sentence about it follows the sign-in
+// cookie's sentence directly, and the reveal cookie's sentences come after.
+{
+  const p = flat(base.privacy);
+  const acct = p.indexOf("Signing in sets one cookie, a402_acct"), hashOf = p.indexOf("On our server we keep a hash of that id"), reveal = p.indexOf("a402_reveal");
+  const between = acct >= 0 && hashOf > acct ? p.slice(acct, hashOf) : "";
+  ok(acct >= 0 && hashOf > acct && reveal > hashOf && !/\. \S[^.]*\. On our server/.test(p.slice(acct, hashOf + 30)) && between.split(". ").length === 2, `/privacy: "that id" follows the session cookie's sentence, and the reveal cookie comes after it (${JSON.stringify(between.slice(0, 160))})`);
+}
 ok(flat(changed.privacy).includes(`(${next.link})`) && flat(changed.privacy).includes(`${next.idle} without use, ${next.max} at most`), "/privacy's retention sentence reads the changed figures");
 
 // No surface types a figure: the balance page's script reads the threshold
