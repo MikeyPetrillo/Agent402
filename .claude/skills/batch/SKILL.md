@@ -148,6 +148,9 @@ Result: the log has one row per finding with its fixing commit and, for a repeat
 guard or skill step added.
 
 ## Common misses
+- A dependency or version bump without regenerating what it feeds: THIRD_PARTY_NOTICES.txt, the plugin manifests' version, docs/configuration.md.
+- A piece that pins hashes or snapshots of shared chrome (nav, footer) before another piece changes that chrome: re-pin after the merge.
+- Commit trailers or footers naming an AI (the framing check refuses them).
 - A commit subject over 72 characters.
 - A child's JSON read from its last line instead of `childJson`.
 - A test seeding past the per-seller cap without importing `uncapped-sellers.js`.
