@@ -209,6 +209,8 @@ const typeCode = (cookie, code, ip = "198.51.100.1") => req("/credits/account/si
   const rc = cookieNamed(buy, REVEAL_COOKIE);
   const nonce = /^[^=]+=([A-Za-z0-9_-]{43});/.exec(rc)?.[1];
   ok(nonce && /; Path=\/credits; HttpOnly; SameSite=Lax; Max-Age=\d+; Secure$/.test(rc), `the checkout sets the reveal cookie, HttpOnly, SameSite=Lax, scoped to /credits (${rc.replace(/=[A-Za-z0-9_-]{43}/, "=<nonce>")})`);
+  const { REVEAL_COOKIE_MS } = await import("../src/credits-figures.js");
+  ok(new RegExp(`; Max-Age=${REVEAL_COOKIE_MS / 1000}; `).test(rc), `the reveal cookie lasts REVEAL_COOKIE_MS, the life /privacy states (${REVEAL_COOKIE_MS / 1000} s)`);
   const made = creates[0];
   ok(made.metadata.credits_reveal === sha(nonce) && !JSON.stringify(made).includes(nonce), "the checkout carries only the nonce's digest");
   const id = lastId;

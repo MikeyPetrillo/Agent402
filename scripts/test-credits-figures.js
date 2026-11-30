@@ -10,7 +10,7 @@ import "./lib/offline-stores.js";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { durationWords, SIGN_IN_TTL_MS, SESSION_IDLE_MS, SESSION_MAX_MS, LOW_BALANCE_MICRO, REVEAL_KEEP_MS } from "../src/credits-figures.js";
+import { durationWords, SIGN_IN_TTL_MS, SESSION_IDLE_MS, SESSION_MAX_MS, LOW_BALANCE_MICRO, REVEAL_KEEP_MS, REVEAL_COOKIE_MS } from "../src/credits-figures.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -52,19 +52,22 @@ function render(swap) {
 const flat = (h) => String(h).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
 
 const base = render([]);
-const now = { link: durationWords(SIGN_IN_TTL_MS), idle: durationWords(SESSION_IDLE_MS), max: durationWords(SESSION_MAX_MS), low: `$${(LOW_BALANCE_MICRO / 1e6).toFixed(2)}`, reveal: durationWords(REVEAL_KEEP_MS) };
+const now = { link: durationWords(SIGN_IN_TTL_MS), idle: durationWords(SESSION_IDLE_MS), max: durationWords(SESSION_MAX_MS), low: `$${(LOW_BALANCE_MICRO / 1e6).toFixed(2)}`, reveal: durationWords(REVEAL_KEEP_MS), revealCookie: durationWords(REVEAL_COOKIE_MS) };
 const changed = render([
   ["SIGN_IN_TTL_MS = 15 * 60_000", "SIGN_IN_TTL_MS = 25 * 60_000"],
   ["SESSION_IDLE_MS = 30 * 60_000", "SESSION_IDLE_MS = 45 * 60_000"],
   ["SESSION_MAX_MS = 12 * 3600_000", "SESSION_MAX_MS = 9 * 3600_000"],
   ["LOW_BALANCE_MICRO = 2 * 1_000_000", "LOW_BALANCE_MICRO = 3.5 * 1_000_000"],
   ["REVEAL_KEEP_MS = 60 * 60_000", "REVEAL_KEEP_MS = 2 * 60 * 60_000"],
+  ["REVEAL_COOKIE_MS = 24 * 3600_000", "REVEAL_COOKIE_MS = 3 * 24 * 3600_000"],
 ]);
-const next = { link: "25 minutes", idle: "45 minutes", max: "9 hours", low: "$3.50", reveal: "2 hours" };
+const next = { link: "25 minutes", idle: "45 minutes", max: "9 hours", low: "$3.50", reveal: "2 hours", revealCookie: "3 days" };
 // Where each figure is stated: the surface and the words around it (a page
 // states other durations too, so the words pin the sentence).
 const WHERE = [
-  ["link", "privacy", (v) => `work once, for ${v};`], ["reveal", "privacy", (v) => `encrypted for at most ${v} and`], ["link", "privacy", (v) => `would have expired (${v})`], ["link", "terms", (v) => `valid once for ${v}.`],
+  ["link", "privacy", (v) => `work once, for ${v};`], ["reveal", "privacy", (v) => `encrypted for at most ${v} and`],
+  // Each credits cookie's lifetime: the code cookie lasts as long as the code, the reveal cookie its own figure.
+  ["link", "privacy", (v) => `it lasts as long as the code (${v}) and is cleared when you sign in.`], ["revealCookie", "privacy", (v) => `it lasts ${v} from the last purchase you started.`], ["link", "privacy", (v) => `would have expired (${v})`], ["link", "terms", (v) => `valid once for ${v}.`],
   ["link", "signInEmail", (v) => `It works once, for ${v}.`], ["link", "answer", (v) => `it works once, for ${v}.`], ["link", "accountPage", (v) => `The code works once, for ${v}.`],
   ["idle", "privacy", (v) => `ends after ${v} without use`], ["idle", "privacy", (v) => `(${v} without use`],
   ["max", "privacy", (v) => `after ${v} at most`], ["max", "privacy", (v) => `, ${v} at most, or when you sign out)`],
@@ -82,6 +85,8 @@ for (const [fig, s, words] of WHERE) {
   const between = acct >= 0 && hashOf > acct ? p.slice(acct, hashOf) : "";
   ok(acct >= 0 && hashOf > acct && reveal > hashOf && !/\. \S[^.]*\. On our server/.test(p.slice(acct, hashOf + 30)) && between.split(". ").length === 2, `/privacy: "that id" follows the session cookie's sentence, and the reveal cookie comes after it (${JSON.stringify(between.slice(0, 160))})`);
 }
+// The sealed key's hour names the backups that can copy it.
+ok(/we keep the key encrypted for at most [^.]+ and delete it as soon as it is shown\. A nightly backup made in that time keeps the encrypted copy until that backup is deleted \(see Backups below\)\./.test(flat(base.privacy)), "/privacy: the sealed key's window points to the Backups section");
 ok(flat(changed.privacy).includes(`(${next.link})`) && flat(changed.privacy).includes(`${next.idle} without use, ${next.max} at most`), "/privacy's retention sentence reads the changed figures");
 
 // No surface types a figure: the balance page's script reads the threshold

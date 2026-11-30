@@ -42,7 +42,7 @@ export function ledgerPricingPage(baseUrl, catalog) {
 
   const canonical = baseUrl + "/pricing";
   const title = `Pricing - x402 pay-per-call, ${fmtNum(totalCount)} tools | Agent402`;
-  const description = `Two ways to pay: free via proof-of-work, or ${RAILS_SHORT} from ${floor}/call over x402 or MPP. No signup, no minimum; card welcome for reports; monitors are the one subscription. ${fmtNum(freeCount)} tools free, all ${fmtNum(totalCount)} tools from ${floor}.`;
+  const description = `Two ways to pay: free via proof-of-work, or ${RAILS_SHORT} from ${floor}/call over x402 or MPP. No signup${creditsSalesEnabled() ? " to pay from a wallet" : ""}, no minimum; card welcome for reports; monitors are the one subscription. ${fmtNum(freeCount)} tools free, all ${fmtNum(totalCount)} tools from ${floor}.`;
 
   // -- feature-list helpers --------------------------------------------------
   const check = (text) =>

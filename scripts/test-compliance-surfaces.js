@@ -251,6 +251,31 @@ ok(/required choice, to request that we start at once/.test(termsText), "terms: 
     ok(!/countries and regions we do not serve/.test(p) && !/region under U\.S\. sanctions/.test(p) && /we read only the country, in memory, for the analytics choice above, and we do not store or log it/.test(p), "privacy (block off): no region sentence; the country is read only for the analytics choice");
   } finally { if (prior === undefined) delete process.env.SANCTIONS_GEO_BLOCK; else process.env.SANCTIONS_GEO_BLOCK = prior; }
 }
+// Router call records: what is kept, for how long, and who sees it (src/router-calls.js).
+{
+  const { keepDaysOf } = await import("../src/router-calls.js");
+  ok(keepDaysOf() === 90 && /for each call to route-and-execute or one of its tiers, we keep a private record of the time, the tier, the HTTP status, the price, rail and network when the call was charged, the paying wallet address the payment names or, for a call paid with prepaid credits, the credits key's id \(kept whether or not the call was charged\), and what the run did: which of our tools served it, or the host of the outside seller bought from, the chain and whether it delivered; never the request, the task text or the seller's answer\. Only the operator sees it, and each record is deleted 90 days after the call/.test(privacyText)
+    && /A route-and-execute call's record \(the payer's wallet address or credits key id, the outcome and the seller host\) is kept privately for 90 days\./.test(privacyText), "privacy: the router call record, its fields, the operator-only view and its 90 days");
+}
+// "No accounts" and "No signup" are scoped to wallet payments while credits
+// (managed by an email sign-in) are on sale, and unchanged while they are not.
+{
+  const { ledgerPricingPage } = await import("../src/ledger-pricing.js");
+  const catalog = { "POST /api/hash": { slug: "hash", price: "$0.001", category: "text", description: "Hash text." } };
+  const metaOf = (h) => (h.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
+  const prior = process.env.CREDITS_SALES;
+  try {
+    delete process.env.CREDITS_SALES;
+    const pOff = metaOf(privacyPage(BASE));
+    process.env.CREDITS_SALES = "on";
+    const pOn = metaOf(privacyPage(BASE)), prOn = metaOf(ledgerPricingPage(BASE, catalog));
+    ok(/policy: no accounts, Google Analytics/.test(pOff) && /policy: no accounts to pay from a wallet, Google Analytics/.test(pOn), `privacy meta: "no accounts" bare while credits are off, scoped to a wallet while on (${pOn.slice(0, 70)})`);
+    // The shell clips a description to the sentences that fit, so the template
+    // is read too: the sentence that says it is scoped wherever it is shown.
+    const pricingSrc = readFileSync(new URL("../src/ledger-pricing.js", import.meta.url), "utf8");
+    ok(!/No signup(?! to pay from a wallet)/.test(prOn) && /No signup\$\{creditsSalesEnabled\(\) \? " to pay from a wallet" : ""\}, no minimum/.test(pricingSrc) && !/No signup, no minimum/.test(pricingSrc), `pricing meta: "No signup" is bare only while credits are off, scoped to a wallet while on`);
+  } finally { if (prior === undefined) delete process.env.CREDITS_SALES; else process.env.CREDITS_SALES = prior; }
+}
 ok(/under penalty of perjury/.test(cr) && /physical or electronic signature/.test(cr), "terms: the notice elements");
 delete process.env.COMPANY_POSTAL_ADDRESS;
 const termsNoAddr = strip(termsPage(BASE));
