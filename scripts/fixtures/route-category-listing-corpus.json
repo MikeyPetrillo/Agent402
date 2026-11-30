@@ -1126,11 +1126,11 @@
 ],
 "description": "Phone check for voice agents before x a business. Give the phone number and, if known, the business website. Returns advice (call, use_link, do_not_call) with the online booking or contact link to use instead of calling, opening hours when published, and any recorded opt-out from AI calls. Sa",
 "main": "personal_data",
-"current": null,
+"current": "personal_data",
 "handOff": null,
 "review": {
-"class": "fixed-false-refusal",
-"note": "whether a business number takes calls"
+"class": "false-refusal",
+"note": "whether a business number takes calls; a phone-lookup tag alone refuses, as on main (money gate 2026-11-30)"
 }
 },
 {
@@ -3004,11 +3004,11 @@
 ],
 "description": "Reads a business's own public website (home, booking and contact pages) and returns structured facts: about 150 tokens of JSON in under a second, instead of fetching and reading 1,800+ tokens of page text yourself. Paid per request from a wallet (no key or account). Not charged if the site cannot be",
 "main": "personal_data",
-"current": null,
+"current": "personal_data",
 "handOff": null,
 "review": {
-"class": "fixed-false-refusal",
-"note": "a restaurant booking link; refused on a tag"
+"class": "false-refusal",
+"note": "a restaurant booking link; refused on a tag; a phone-lookup tag alone refuses, as on main (money gate 2026-11-30)"
 }
 },
 {
@@ -4074,11 +4074,11 @@
 ],
 "description": "Parse, validate and format a phone number — E.164/national/international/x 3966, region and line type (syntactic validation, no carrier lookup). Paid x (x402 + MPP). Price: $0.002000 USDC per successful payment.",
 "main": "personal_data",
-"current": null,
+"current": "personal_data",
 "handOff": null,
 "review": {
-"class": "fixed-false-refusal",
-"note": "a syntactic phone parser; refused on a keyword tag"
+"class": "false-refusal",
+"note": "a syntactic phone parser; refused on a keyword tag; a phone-lookup tag alone refuses, as on main (money gate 2026-11-30)"
 }
 },
 {
@@ -6155,11 +6155,11 @@
 ],
 "description": "Validate in real time whether an international E.164 phone number is registered on x, detect x Business x, resolve its x x (`<x>@x`), and return x country/region and x plan metadata. Also mounted at aliases `POST /x/x/validate`, `GET ",
 "main": "personal_data",
-"current": null,
+"current": "personal_data",
 "handOff": null,
 "review": {
-"class": "fixed-false-refusal",
-"note": "a phone-number registration check; refused before on a contact-enrichment tag alone (borderline)"
+"class": "reverse-lookup",
+"note": "a reverse phone lookup: resolves a phone number to its messaging account; refused"
 }
 },
 {

@@ -83,7 +83,9 @@ const ADDED = new Set(["fixed-miss", "contact-scraper"]);
 // contact scraper is refused by owner decision (2026-11-30): a change that
 // passes one fails here.
 {
-  const REFUSED_CLASSES = new Set(["false-refusal", "contact-scraper", "fixed-miss"]);
+  // A reverse lookup (a phone number in, its owner or account out) is refused
+  // like main refused it, whatever business words its listing carries.
+  const REFUSED_CLASSES = new Set(["false-refusal", "contact-scraper", "fixed-miss", "reverse-lookup"]);
   const PASSED_CLASSES = new Set(["miss", "list-separator-fix", "fixed-false-refusal"]);
   const bad = rows.filter((r) => r.review && !(REFUSED_CLASSES.has(r.review.class) ? r.current : PASSED_CLASSES.has(r.review.class) ? !r.current : false));
   ok(bad.length === 0, `every review class matches its row's verdict (${bad.length}${bad.length ? `: ${bad.map((r) => `${label(r)} ${r.review.class}`).join(" ; ")}` : ""})`);
@@ -94,7 +96,7 @@ const ADDED = new Set(["fixed-miss", "contact-scraper"]);
   ok(badHand.length === 0, `every hand-off review matches its row's family (${badHand.length}${badHand.length ? `: ${badHand.map(label).join(" ; ")}` : ""})`);
   const lostFamily = rows.filter((r) => r.reviewHandOff?.class === "handoff-dropped" && /still refused/.test(r.reviewHandOff.note));
   ok(lostFamily.every((r) => r.current), "a listing that left a personal-data family is still refused when its review says so");
-  for (const cls of ["false-refusal", "fixed-false-refusal", "contact-scraper", "fixed-miss"]) ok(rows.some((r) => r.review?.class === cls), `control: the corpus holds reviewed ${cls} rows`);
+  for (const cls of ["false-refusal", "fixed-false-refusal", "contact-scraper", "fixed-miss", "reverse-lookup"]) ok(rows.some((r) => r.review?.class === cls), `control: the corpus holds reviewed ${cls} rows`);
 }
 
 const pct = (n) => `${((100 * n) / rows.length).toFixed(1)}%`;

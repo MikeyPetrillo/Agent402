@@ -359,16 +359,29 @@ export function routeTextOf(row, lead = leadOf, sep = " | ") {
 // no business tool is named for (people search, skip tracing, background
 // checks and the rest); for a contact-channel kind (an email, phone or contact
 // lookup, a finder, an enrichment) it refuses only when the route's name, its
-// lead sentence or a tag also names a person ("person", "people", "employee"). A listing whose name or lead
-// names the product is refused whatever its tags say.
-const TAG_NEEDS_PERSON = new Set(["email_lookup", "email_finder", "contact_finder", "phone_lookup", "person_enrichment", "lead_enrichment", "profile_enrichment"]);
+// lead sentence or a tag also names a person ("person", "people", "employee")
+// or a person's data (PERSONAL_OUTPUT). An email or a phone lookup or finder
+// is refused on a tag alone, as before: no tag word tells a reverse lookup
+// from a parser. A listing whose name or lead names the product is refused
+// whatever its tags say.
+const TAG_NEEDS_PERSON = new Set(["contact_finder", "person_enrichment", "lead_enrichment", "profile_enrichment"]);
 // A person named outright, or looked up by a person's name ("from name and
 // company", "by full name"; "by company name" is a company).
 const PERSON_POINTER = /\b(?:person|persons|people|peoples|individual|individuals|someone|someones|somebody|somebodys|employee|employees|candidate|candidates|applicant|applicants|tenant|tenants|renter|renters)\b|\b(?:by|from|with) (?:a |their |his |her )?(?:full |first and last |first |last )?names?\b/;
+// A person's own data named as what the listing returns, whatever subject
+// it is keyed on ("full name, job title, LinkedIn profile and direct phone
+// for a business email", "name, title, company, LinkedIn", "verified email
+// addresses for a domain", "whether a phone number is registered on" a
+// messaging service): a lead or a domain in, a person out. Read as plain
+// words on the name and the lead.
+const PERSONAL_OUTPUT = / (?:full|first and last) names? | names? (?:and )?(?:job )?titles? | job titles? | linkedin (?:profile|profiles|url|urls) | (?:direct|mobile|cell|personal) (?:phones?|dials?|lines?|numbers?|phone numbers?) | personal emails? | verified (?:work |business |professional )?(?:emails?|email addresses) | (?:emails?|email addresses|phone numbers?) (?:of|for) (?:the )?(?:people|employees|staff|team members|executives|decision makers) | phone numbers?(?: [a-z0-9]+){0,4} (?:is |are )?registered (?:on|with) | resolves? (?:a |the |its )?phone numbers? to /;
+function personalOutputs(row) {
+  return [asText(row.name), leadOf(asText(row.description)), firstSentenceOf(asText(row.description))].some((t) => rawGate(t) && PERSONAL_OUTPUT.test(plainWords(t)));
+}
 function pointsAtPerson(row) {
   const tags = Array.isArray(row.tags) ? row.tags.map(asText).join(" | ") : "";
   const t = `${asText(row.name)} | ${tags} | ${leadOf(asText(row.description))}`;
-  return rawGate(t) && (PERSON_POINTER.test(normalize(t)) || PERSON_POINTER.test(normalizeFlat(`${asText(row.name)} | ${tags} | ${firstSentenceOf(asText(row.description))}`)));
+  return personalOutputs(row) || (rawGate(t) && (PERSON_POINTER.test(normalize(t)) || PERSON_POINTER.test(normalizeFlat(`${asText(row.name)} | ${tags} | ${firstSentenceOf(asText(row.description))}`))));
 }
 
 // Published contacts read off a company's or a business's own website (its
@@ -391,8 +404,9 @@ function contactScrape(row) {
   return [asText(row.name), leadOf(asText(row.description)), firstSentenceOf(asText(row.description))].some((t) => rawGate(t) && CONTACT_SCRAPE.test(plainWords(t)));
 }
 
-// A listing about a company, a business or a website that names no person:
-// its lead or prospect words mean a business lead.
+// A listing about a company, a business or a website that names no person
+// and no person's data (pointsAtPerson): its lead or prospect words mean a
+// business lead.
 function aboutBusiness(row) {
   const tags = Array.isArray(row.tags) ? row.tags.map(asText).join(" | ") : "";
   const t = `${asText(row.name)} | ${tags} | ${leadOf(asText(row.description))}`;

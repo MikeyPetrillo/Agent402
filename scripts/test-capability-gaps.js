@@ -825,6 +825,7 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
       ok(handOffFamilyOf(row) === null && routeExcludedCategory({ route: "/api/x", ...row, description: "Returns it." }) === null, `CONTROL a listing named ${nm} is neither hand-off nor personal data`);
     }
   }
+  const { routeExcludedCategory: routeExcludedCategoryOf } = await import("../src/route-category.js");
   // A business lead: a name that enriches a lead (never a person or a
   // contact) on a listing about places is not person-enrichment; the same
   // name on a listing about no business stays hand-off.
@@ -833,6 +834,11 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
     ok(handOffFamilyOf(places) === null, "a business lead (places) is not named for person-enrichment");
     ok(handOffFamilyOf({ ...places, description: "Returns it." })?.id === "person-enrichment", "CONTROL the same name with no business named stays person-enrichment");
     ok(handOffFamilyOf({ ...places, name: "Enrich contact details" })?.id === "person-enrichment", "CONTROL a contact's enrichment on the same listing stays person-enrichment");
+    // A lead named with business words that returns a person's own data is a person.
+    for (const r of [
+      { name: "Lead enrichment API", description: "Returns the full name, job title, LinkedIn profile and direct phone for a business email address." },
+      { name: "Lead Enrich", description: "Enrich a lead by email: name, title, company, LinkedIn." },
+    ]) ok(handOffFamilyOf(r)?.id === "person-enrichment" && routeExcludedCategoryOf(r) === "personal_data", `a lead that returns a person's data stays person-enrichment and refused: ${r.name}`);
   }
   // An email finder of ours, when its key lists it, is named for the job and clears the gap.
   {
