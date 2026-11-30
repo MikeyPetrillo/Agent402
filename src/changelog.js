@@ -66,7 +66,7 @@ const ENTRIES = [
     date: "2026-12-01",
     title: "Unclaimed refunds",
     items: [
-      "Refunds: An owed refund not repaid within three years is reported and paid to the North Carolina unclaimed property program, where the owner can claim it; /terms says so in its refund section.",
+      "Refunds: An owed refund not repaid within three years is presumed abandoned under North Carolina law and is then reported and paid to the state's unclaimed property program as that law requires, and a claim for it is made to that program; /terms says so in its refund section.",
       "Refunds: /api/refunds/lookup reads `remitted` for an amount reported that way and says where the owner can claim it.",
       "Privacy: /privacy keeps the record of an amount reported as unclaimed property for five years after the report, and says that the id of each of the last ten AWS Marketplace sales is held in memory for our own review.",
       "Router: The personal-data rule reads outside listings more accurately: a listing named for finding contacts, a decision-maker search, a person's profile and a website's published contacts are read as personal-data products, while a detector or redactor that finds emails in given text, a business lead search and an audit of a site's contact discovery are not.",

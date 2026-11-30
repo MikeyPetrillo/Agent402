@@ -42,7 +42,7 @@ import { referralOffered } from "./referral-gate.js";
 import { LEGAL_ENTITY_NAME, FORMER_LEGAL_NAME } from "./legal-entity.js";
 import { walletSignInEnabled } from "./wallet-sign-in.js";
 import { webBotAuthEnabled } from "./web-bot-auth.js";
-import { awsMarketplaceOffered } from "./aws-marketplace-gate.js";
+import { awsMarketplaceOffered, RECENT_BUYERS_MAX } from "./aws-marketplace-gate.js";
 import { AWS_UNANSWERED_KEEP_DAYS } from "./aws-unanswered.js";
 import { aiEventsEnabled, exceptionEventsEnabled } from "./posthog-observability.js";
 import { GOOD_READ_MAX_MS, SETTLED_MARK_MS, COVER_WALLETS_MAX, sharedWindowMs } from "./inflight-cover.js";
@@ -432,9 +432,10 @@ ${walletSignInOn ? `  <li id="wallet-sign-in"><b>Wallet sign-in.</b> You can sig
   address each share was paid to, the reviewer's included; all of it is public on chain. A sale, and a refund we owe,
   are recorded as for any other payment.</li>
 ` : ""}${awsOn ? `  <li id="aws-marketplace"><b>AWS Marketplace.</b> A call bought through AWS Marketplace is paid with a token AWS
-  issues; AWS processes your AWS account and billing data under its own privacy notice. We do not store the AWS buyer
-  id: a digest of it, held in memory for one minute, limits request rates, and the id of each of the last ten sales is held in
-  memory for our own review. We keep, for ${AWS_UNANSWERED_KEEP_DAYS} days, each AWS
+  issues; AWS processes your AWS account and billing data under its own privacy notice. We write no AWS buyer id to
+  any store or log: a digest of it, held in memory for one minute, limits request rates, and the ids of the last
+  ${RECENT_BUYERS_MAX} sales stay in this server's memory, until later sales replace them or it restarts, for our own
+  review. We keep, for ${AWS_UNANSWERED_KEEP_DAYS} days, each AWS
   payment that bought no answer (the payment id, the tool, the times, the status, the attempts left and the list
   price), so it can be reviewed and adjusted through AWS.</li>
 ` : ""}${upstreamKeyPrivacyItem()}  <li><b>Payment metadata.</b> Beyond what the payment protocol needs to verify and settle a payment, our

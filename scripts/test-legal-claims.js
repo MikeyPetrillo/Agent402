@@ -129,6 +129,19 @@ ok(/payerBalanceBucket/.test(posthog) && /coarse balance bucket/.test(privacy), 
   ok(JSON.stringify(rr.OUTBOUND_PROOF_FAMILIES) === JSON.stringify(["tempo", "solana"]) && /on Tempo and Solana we also confirm the repayment itself before recording it as paid/.test(terms), "/terms names the chains whose repayment is proven before it is marked paid");
   ok(!/an amount under \$0\.05 may be held/.test(terms), "/terms does not promise a dust floor the runner does not have");
   ok(/REFUND_MIN_USD, "0"/.test(run), "control: the runner's dust floor defaults to off");
+  // "An owed amount not repaid within three years is presumed abandoned under
+  // North Carolina law": the years are the dormancy rule's (src/refund-dormancy.js),
+  // the remit is the law's requirement, never our choice, and a claim goes to
+  // the program (the lookup says the reference is ours to give on request).
+  {
+    const { DORMANCY_YEARS } = await import("../src/refund-dormancy.js");
+    const { publicRefundView } = await import("../src/refund-lookup.js");
+    const words = { 3: "three" };
+    ok(DORMANCY_YEARS === 3 && terms.includes(`An owed amount not repaid within ${words[DORMANCY_YEARS]} years is presumed abandoned under North Carolina law and is then reported and paid to the state's unclaimed property program as that law requires; a claim for it is made to that program.`)
+      && !/where the owner can claim it\./.test(terms), "/terms: an owed amount is presumed abandoned after the dormancy rule's years, remitted as the law requires, and claimed from the program");
+    const note = publicRefundView("0x" + "6a".repeat(32), { status: "remitted", priceUsd: 0.01, network: "eip155:8453", evidence: "0x" + "6a".repeat(32) }).note;
+    ok(/write to us at help@agent402\.tools for the report reference/.test(note), "the lookup's remitted note says the owner can write to us for the report reference");
+  }
   // "Before a repayment is sent we check the receiving address against the published sanctions lists."
   const sol = readFileSync(new URL("./solana-refund-send.js", import.meta.url), "utf8");
   ok(/we check the receiving address against the published sanctions lists; we do not send to a listed address, and a repayment waits while that check cannot be made/.test(terms)
