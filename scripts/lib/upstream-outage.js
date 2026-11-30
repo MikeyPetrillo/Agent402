@@ -76,6 +76,7 @@ const UPSTREAM_SHAPES = [
   // and answers the log's deadline and 5xx or 429 in its own words, as a 502.
   [502, /^The upstream cert transparency logs? did not respond within \d+ s\b/],
   [502, /^crt\.sh returned HTTP (?:5\d\d|429)\b/],
+  [502, /^The certificate log returned an empty list it may not have finished\b/],
 ];
 /** True for the shared fetch helper's upstream-failure answers, and the few
  *  tools' own words for the same failure listed above. */

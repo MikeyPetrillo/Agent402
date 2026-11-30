@@ -88,6 +88,10 @@ export function setCertLogTimingForTests(t = {}) {
 export function certLogTimeoutMessage(windowMs = certLogTiming.windowMs, logs = 1) {
   return `The upstream cert transparency log${logs > 1 ? "s" : ""} did not respond within ${+(windowMs / 1000).toFixed(1)} s; try again later`;
 }
+/** The 502 of an empty list the log answered slowly, or one whose second
+ *  read could not finish: an empty list it may not have finished is not a
+ *  "no certificates" answer. */
+export const CERT_LOG_UNFINISHED_MESSAGE = "The certificate log returned an empty list it may not have finished; try again shortly";
 const HOUR_MS = 3_600_000;
 const certspotterReads = []; // send times (ms) inside the last hour, oldest first
 export function certspotterKey(env = process.env) {
@@ -191,7 +195,7 @@ async function certTransparencyHandler(body) {
   const HEDGE_MS = hedgeMs;
 
   const csKey = certspotterKey();
-  const crtRead = () => fetchJson(crtUrl, "crt.sh").then((rows) => ({ source: "crt.sh", ...mapCrtSh(rowsOf(rows, "crt.sh")) }));
+  const crtRead = () => fetchJson(crtUrl, "crt.sh").then((rows) => ({ source: "crt.sh", ...mapCrtSh(rowsOf(rows, "crt.sh")), doneAt: Date.now() }));
   const crtStarted = Date.now();
   const crtP = crtRead();
   let csP = null;
@@ -209,16 +213,25 @@ async function certTransparencyHandler(body) {
   if (!csKey) {
     // crt.sh alone. A fast upstream failure (its front end answers a backend
     // failure in well under a second) is asked once more; then its failure is
-    // the answer's. A fast EMPTY list is asked once more too: a degraded
-    // backend can answer [] for a domain that holds certificates, a false "no
-    // certificates". A second empty list is the answer (a real empty one, as
-    // far as the log can say); an empty list then a failure is the failure's.
+    // the answer's. An EMPTY list is asked once more however long it took, in
+    // what is left of the window: a degraded backend can answer [] for a
+    // domain that holds certificates, quickly or after many seconds, a false
+    // "no certificates". Only empty lists that each came back quickly are the
+    // answer (a real empty one, as far as the log can say). An empty list
+    // that came back slowly, or whose second read could not finish in the
+    // window, is a 502 that says the list may be unfinished; an empty list
+    // then a failure is the failure's.
     let err = null;
     try { result = await crtP; } catch (e) { err = e; }
+    const firstMs = Date.now() - crtStarted;
     const emptyFirst = result?.total === 0;
-    if ((emptyFirst || (!result && err?.statusCode === 502)) && Date.now() - crtStarted < retryWithinMs) {
+    if (emptyFirst || (!result && err?.statusCode === 502 && firstMs < retryWithinMs)) {
       result = null;
+      const secondStarted = Date.now();
       try { result = await crtRead(); err = null; } catch (e) { err = e; }
+      const slowEmpty = (emptyFirst && firstMs >= retryWithinMs) || Date.now() - secondStarted >= retryWithinMs;
+      if (result?.total === 0 && slowEmpty) throw bad(CERT_LOG_UNFINISHED_MESSAGE, 502);
+      if (!result && emptyFirst && err?.name === "AbortError") throw bad(CERT_LOG_UNFINISHED_MESSAGE, 502);
     }
     if (!result) {
       if (err?.statusCode) throw err;
@@ -246,8 +259,14 @@ async function certTransparencyHandler(body) {
   // With the key, an empty crt.sh list is checked against the second log
   // (under its hourly reads): its certificates answer when it holds any, and
   // otherwise, or when it fails or its reads are spent, the empty list stands.
+  // An empty crt.sh list that came back slowly stands only when the second
+  // log confirms it empty; with that log failing or its reads spent it is the
+  // unfinished list's 502, never a "no certificates".
   if (csKey && result.source === "crt.sh" && result.total === 0) {
-    try { const cs = await fireCertspotter(); if (cs.certs.length) result = cs; } catch { /* the empty list stands */ }
+    const crtSlow = Number(result.doneAt) - crtStarted >= retryWithinMs;
+    let confirmed = false;
+    try { const cs = await fireCertspotter(); confirmed = true; if (cs.certs.length) result = cs; } catch { /* the empty list stands, unless it came slowly */ }
+    if (!confirmed && crtSlow) throw bad(CERT_LOG_UNFINISHED_MESSAGE, 502);
   }
   const { certs, total, source } = result;
 
