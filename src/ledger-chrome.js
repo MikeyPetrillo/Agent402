@@ -7,6 +7,7 @@ import { siteOrgLd, siteOrgId, mppOffered } from "./site-org.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { brandMarkSvg, FAVICON_VERSION } from "./brand-mark.js";
 import { WELL_KNOWN_SEARCH_PATH, SEARCH_ADVERTISED_METHODS } from "./well-known-search-path.js";
+import { creditsSalesEnabled } from "./credits-sales.js";
 // The path of the request a page is being rendered for. A page's canonical is
 // its SECTION (/reports for a paid report at /r/<id>), so analytics decisions
 // that depend on the URL being a bearer link read this instead (server.js runs
@@ -388,10 +389,10 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
 @media (max-width:900px){
 }
 @media (min-width:1101px){ .ml-mobile-menu { display:none !important; } }
-/* The desktop bar holds every word (Decide included when it is live), the theme toggle and the primary
-   action on one row, with room to spare under wider fallback fonts: 16px between words at full width
-   (the inline style), 14px from 1101px up to where the container's full width is free. */
-@media (min-width:1101px) and (max-width:1240px){ .ml-nav-in { gap:16px !important; } .ml-nav-links { gap:14px !important; } }
+/* The desktop bar holds every word (Decide, and Credits while credits are on sale, included), the theme
+   toggle and the primary action on one row, with room to spare under wider fallback fonts: 16px between
+   words at full width (the inline style), 12px from 1101px up to where the container's full width is free. */
+@media (min-width:1101px) and (max-width:1240px){ .ml-nav-in { gap:14px !important; } .ml-nav-links { gap:12px !important; } }
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 body { background: var(--paper); font-family: var(--font-body); color: var(--ink); -webkit-font-smoothing: antialiased; }
@@ -752,8 +753,11 @@ const NAV_ZONES = [
     { href: "/docs", label: "Docs", panel: "docs", align: "end" },
   ],
   // The three a newcomer looks for first, as plain links. Pricing stays in the
-  // Tools panel and Status in the Docs panel too.
+  // Tools panel and Status in the Docs panel too. Credits (the card path for a
+  // caller with no wallet) leads them only while credits are on sale: an item
+  // marked `sales` is read from creditsSalesEnabled() on every render.
   [
+    { href: "/credits", label: "Credits", sales: true },
     { href: "/pricing", label: "Pricing" },
     { href: "/company", label: "Company" },
     { href: "/status", label: "Status" },
@@ -966,13 +970,14 @@ const mmLink = (href, label, active, extra = "", attrs = "") =>
 // tools" sub-items all live here directly). Shown ≤1100px via the hamburger;
 // hidden on desktop. Groups match the desktop dropdown panels one-for-one
 // (Sell / The index / Buy=our-tools / More) - Aug 2026 revamp.
-function mobileMenuHtml(chainInfo, activePath) {
+function mobileMenuHtml(chainInfo, activePath, credits = true) {
   // Chains as a compact 2-column chip grid (12 full-width rows pushed every
   // other destination below the fold on a phone); each still a real <a href>
   // (test-nav-chains asserts every rail's href is present here).
   return `<div id="ml-mobile-menu" class="ml-mobile-menu">
     ${activePath === "" ? "" : `<div class="ml-mm-cta"><a class="btn btn-primary" href="${esc(NAV_PRIMARY_ACTION.href)}">${esc(NAV_PRIMARY_ACTION.label)}</a></div>`}
     <div class="ml-mm-group">
+      ${credits && creditsSalesEnabled() ? mmLink("/credits", "credits · pay by card, no wallet", activePath === "/credits") : ""}
       ${mmLink("/pricing", "pricing", activePath === "/pricing")}
       ${mmLink("/company", "company", activePath === "/company")}
       ${mmLink("/status", "status · uptime", activePath === "/status")}
@@ -1029,10 +1034,11 @@ function mobileMenuHtml(chainInfo, activePath) {
   </div>`;
 }
 
-// The header: Tools, Reports, Marketplace | Sell, Docs | Pricing, Company,
-// Status, then the one primary action (NAV_PRIMARY_ACTION), which the home
-// page leaves to its hero.
-function nav(activePath) {
+// The header: Tools, Reports, Marketplace | Sell, Docs | Credits (while on
+// sale), Pricing, Company, Status, then the one primary action
+// (NAV_PRIMARY_ACTION), which the home page leaves to its hero. `credits`
+// false drops the Credits link on a page whose route credits do not pay.
+function nav(activePath, credits = true) {
   const chainInfo = chainRows();
   const groupHrefs = {
     // Marketplace trigger lights for /marketplace + every chain page - a
@@ -1048,7 +1054,7 @@ function nav(activePath) {
 
   const zone1 = (DECIDE_LIVE ? [DECIDE_NAV_ITEM, ...NAV_ZONES[0]] : NAV_ZONES[0]).map((item) => navItemHtml(item, activePath, chainInfo, groupHrefs)).join("\n      ");
   const zone2 = NAV_ZONES[1].map((item) => navItemHtml(item, activePath, chainInfo, groupHrefs)).join("\n      ");
-  const zone3 = NAV_ZONES[2].map((item) => navItemHtml(item, activePath, chainInfo, groupHrefs)).join("\n      ");
+  const zone3 = NAV_ZONES[2].filter((item) => !item.sales || (credits && creditsSalesEnabled())).map((item) => navItemHtml(item, activePath, chainInfo, groupHrefs)).join("\n      ");
   const cta = activePath === "" ? "" : `<a class="btn btn-primary btn-sm ml-nav-cta" href="${esc(NAV_PRIMARY_ACTION.href)}">${esc(NAV_PRIMARY_ACTION.label)}</a>`;
   const divider = `<span style="width:1px;height:15px;background:var(--hairline);flex:none;"></span>`;
 
@@ -1077,7 +1083,7 @@ function nav(activePath) {
       </button>
     </div>
   </div>
-  ${mobileMenuHtml(chainInfo, activePath)}
+  ${mobileMenuHtml(chainInfo, activePath, credits)}
 </nav>`;
 }
 
@@ -1085,7 +1091,9 @@ function nav(activePath) {
 // Footer - compact single-row (sub-pages)
 // ---------------------------------------------------------------------------
 
-export function ledgerFooterCompact() {
+// `credits` false drops the credits link on a page whose route credits do
+// not pay (a route that buys from an outside seller, an identity-bound route).
+export function ledgerFooterCompact({ credits = true } = {}) {
   // Three rows, deliberately. The previous compact footer carried 31 links in
   // one undifferentiated wall, which is the same failure as labelling eight
   // transactions tx1..tx8: with no hierarchy nothing reads as important and
@@ -1104,7 +1112,7 @@ export function ledgerFooterCompact() {
   <div style="max-width:1180px;margin:0 auto;padding:26px 30px;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
       <a href="/" class="ml-foot-brand" style="display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink);">${brandMark(20, "f")}<span style="font-weight:600;font-size:var(--fs-md);font-family:var(--font-body);letter-spacing:-.01em;">Agent402</span></a>
-      <span class="ml-foot-links"><a href="/reports" style="color:var(--muted);text-decoration:none;">reports</a><a href="/monitors" style="color:var(--muted);text-decoration:none;">monitors</a><a href="/tools" style="color:var(--muted);text-decoration:none;">tools</a>${DECIDE_LIVE ? `<a href="/decide" style="color:var(--muted);text-decoration:none;">decide</a>` : ""}<a href="/pricing" style="color:var(--muted);text-decoration:none;">pricing</a><a href="/marketplace" style="color:var(--muted);text-decoration:none;">marketplace</a><a href="/revenue" style="color:var(--muted);text-decoration:none;">transactions</a><a href="/sell" style="color:var(--muted);text-decoration:none;">sell</a><a href="/docs" style="color:var(--muted);text-decoration:none;">docs</a></span>
+      <span class="ml-foot-links"><a href="/reports" style="color:var(--muted);text-decoration:none;">reports</a><a href="/monitors" style="color:var(--muted);text-decoration:none;">monitors</a><a href="/tools" style="color:var(--muted);text-decoration:none;">tools</a>${DECIDE_LIVE ? `<a href="/decide" style="color:var(--muted);text-decoration:none;">decide</a>` : ""}${credits && creditsSalesEnabled() ? `<a href="/credits" style="color:var(--muted);text-decoration:none;">credits</a>` : ""}<a href="/pricing" style="color:var(--muted);text-decoration:none;">pricing</a><a href="/marketplace" style="color:var(--muted);text-decoration:none;">marketplace</a><a href="/revenue" style="color:var(--muted);text-decoration:none;">transactions</a><a href="/sell" style="color:var(--muted);text-decoration:none;">sell</a><a href="/docs" style="color:var(--muted);text-decoration:none;">docs</a></span>
     </div>
     <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--hairline);">
       <span class="ml-foot-legal"><span>© 2026 <a href="https://havok.holdings" rel="noopener" style="color:var(--muted);text-decoration:underline;">Havok Holdings LLC</a></span></span>
@@ -1316,7 +1324,7 @@ function minimalHeader() {
 export function agentSearchMeta(baseUrl) {
   return `<meta name="agent:search" content="${esc(`${baseUrl || ""}${WELL_KNOWN_SEARCH_PATH}`)}">\n<meta name="agent:search-method" content="${esc(SEARCH_ADVERTISED_METHODS)}">\n`;
 }
-export function ledgerShell({ title: rawTitle, description: rawDescription, canonical, baseUrl, activePath = "", ogImage, jsonLd, extraCss = "", body, robots = "index, follow, max-image-preview:large", mpp = mppOffered(), article = null, minimal = false }) {
+export function ledgerShell({ title: rawTitle, description: rawDescription, canonical, baseUrl, activePath = "", ogImage, jsonLd, extraCss = "", body, robots = "index, follow, max-image-preview:large", mpp = mppOffered(), article = null, minimal = false, credits = true }) {
   // The snippet is derived here, once, for every page (see seo-meta.js): a
   // page author writes the paragraph, the shell serves what a search result
   // and a link preview can actually show.
@@ -1421,7 +1429,7 @@ ${analyticsSnippets(baseUrl, canonical)}
 </head>
 <body style="overflow-x:clip;"><!--email_off-->
 <a class="ml-skip" href="#main">Skip to content</a>
-${minimal ? minimalHeader() : nav(activePath)}
+${minimal ? minimalHeader() : nav(activePath, credits)}
 <main id="main" tabindex="-1">${body}</main>
 <!--/email_off--></body>
 </html>`;

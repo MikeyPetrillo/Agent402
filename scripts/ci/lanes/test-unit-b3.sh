@@ -24,7 +24,7 @@ t node scripts/test-tool-page-words.js
 # Every tool category is a CATEGORIES key (breadcrumb + category page), decide included (offline + booted)
 TARGET_URL=http://localhost:3000 t node scripts/test-tool-categories.js
 
-# @step 2: Offline suites (30 scripts, one process each)
+# @step 2: Offline suites (32 scripts, one process each)
 # Static page renders smoke (every HTML surface returns 200 with the right page-specific title)
 t node scripts/test-static-pages.js
 # Home, /sell and /docs read as short answers first: at most 50 words of paragraph above the first h2 and 700 words in view (boots FREE_MODE, offline)
@@ -55,6 +55,9 @@ t node scripts/test-seo-meta.js
 t node scripts/test-operator-auth.js
 # Every route the booted router registers under /__operator refuses a caller without the token
 t node scripts/test-operator-routes-refuse.js
+# Paid router call report: outcomes, totals per outcome and seller, ours vs outside, no payer whole, operator only (seeded, then booted)
+t node scripts/test-router-calls.js
+t node scripts/test-operator-sales-views.js
 # No repository, build, state or backup file is served, and no error answer carries a stack (boots a FREE_MODE server)
 t node scripts/test-exposed-files.js
 # SQL in src/ binds caller values as parameters; no template interpolates one (static)

@@ -66,10 +66,25 @@ export function creditsAccountPage(baseUrl) {
         <form id="acct-signin-form" novalidate>
           <label class="flabel" for="in-email">Email</label>
           <div class="field"><input id="in-email" name="email" type="email" autocomplete="email" placeholder="e.g. you@company.com" aria-describedby="err-email"></div>
-          <button class="btn btn-primary" type="submit">Email me a sign-in link</button>
+          <button class="btn btn-primary" type="submit">Email me a sign-in code</button>
           <div class="err" id="err-email" aria-live="polite"></div>
         </form>
-        <p class="note">The link works once, for ${signInLifeWords()}. Keys are stored only as a hash, so a lost key cannot be shown again; once signed in you can issue a new one.</p>
+        <p class="note">The code works once, for ${signInLifeWords()}. Keys are stored only as a hash, so a lost key cannot be shown again; once signed in you can issue a new one.</p>
+      </div>
+    </section>
+  </template>
+  <template id="acct-code">
+    <section class="acct-signin">
+      <div class="pcard">
+        <div class="k">Enter your code</div>
+        <p class="acct-msg" id="code-sent" aria-live="polite"></p>
+        <form id="acct-code-form" novalidate>
+          <label class="flabel" for="in-code">Six-digit code</label>
+          <div class="field"><input id="in-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]*" aria-describedby="err-code"></div>
+          <button class="btn btn-primary" type="submit">Sign in</button>
+          <div class="err" id="err-code" aria-live="polite"></div>
+        </form>
+        <p class="note"><button class="btn btn-secondary btn-sm" type="button" id="code-restart">Use another email or send a new code</button></p>
       </div>
     </section>
   </template>
@@ -80,7 +95,7 @@ ${ledgerFooterCompact()}
   return shell({ title: "Your Agent402 credits balance", description: "Sign in by email to buy prepaid credits, see each balance and its history, add to it, set spending limits, export a CSV, ask for the unspent balance back, or issue a new key.", body, baseUrl });
 }
 
-/** The page a sign-in link opens: one button spends the token (a mail scanner's fetch does not). */
+/** The page the email's sign-in link opens: one button spends the token (a mail scanner's fetch does not). */
 export function creditsVerifyPage(baseUrl, token) {
   const body = `
 <div class="wrap" style="padding-top:28px;">

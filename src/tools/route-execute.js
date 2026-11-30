@@ -523,6 +523,24 @@ const traceStep = (req, step, data) => {
   try { trajectoryListener(req, step, data); } catch { /* a listener never changes a payment */ }
 };
 
+// What this run did, noted on the request for the operator's router-call
+// report (src/router-calls.js, recorded by server.js once the settlement is
+// decided): our own tool and whether it answered, or the outside seller last
+// tried, its chain, what our wallet signed over the run and whether the
+// seller delivered. Never the task text, the params or an answer.
+export function noteRouterRun(req, patch) {
+  if (!req || typeof req !== "object") return;
+  try {
+    const cur = req.__routerRun && typeof req.__routerRun === "object" ? req.__routerRun : {};
+    const next = { ...cur, ...patch };
+    if (patch.kind === "external") {
+      next.attempts = (Number(cur.attempts) || 0) + 1;
+      next.spentUsd = (Number(cur.spentUsd) || 0) + (Number(patch.spentUsd) || 0);
+    }
+    req.__routerRun = next;
+  } catch { /* a note never changes a payment */ }
+}
+
 export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TIERS[0], resolveExternal = null, payExternal = null, externalEnabled = () => false, externalChains = () => ["base"], spendingWalletStatus = cachedSpendingWalletStatus, recordPurchase = recordRouterPurchase, retractPurchase = retractRouterPurchase }) {
   const EXEC_PRICE_USD = tier.execPriceUsd;
   const UNDERLYING_MAX_USD = tier.underlyingMaxUsd;
@@ -620,6 +638,8 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
         }
       } else if (typeof input.task === "string" && input.task.trim()) {
         resolvedBy = "task";
+        // A task is searched for a seller: a 404 from here on is "no seller".
+        noteRouterRun(req, { searched: true });
 
         // EXPLICIT external routing (include:"external") — the marketable path:
         // "run this on a tool from the OPEN x402 ecosystem, not our catalog."
@@ -1133,6 +1153,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             // is payX402's own stamp for "the authorization left".
             const spentMaybe = e?.committed === true;
             traceStep(req, "outcome", { origin: ext.seller, ok: false, status: e?.statusCode ?? null, committed: spentMaybe, paidUnanswered: e?.paidUnanswered === true, signedUsd: Number.isFinite(Number(e?.signedUsd)) ? Number(e.signedUsd) : null });
+            noteRouterRun(req, { kind: "external", seller: ext.seller, chain: chainCaip2, delivered: false, sellerPaid: spentMaybe, spentUsd: spentMaybe && Number.isFinite(Number(e?.signedUsd)) ? Number(e.signedUsd) : 0 });
             // A payment that left is the router's purchase whatever the seller
             // answered: recorded against the seller's wallet so its
             // third-party counts are reduced by it (src/router-purchases.js).
@@ -1213,6 +1234,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // Now the real figure is known, so the ceiling stops counting the
           // worst case against this payer.
           adjustSpend(spendHandle, underlyingUsd);
+          noteRouterRun(req, { kind: "external", seller: ext.seller, chain: chainCaip2, delivered: true, sellerPaid: !servedUnpaid, spentUsd: underlyingUsd });
           return {
             receipt: {
               slug: ext.slug,
@@ -1309,7 +1331,9 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
         // Never relay an inner handler's meter sentinel (non-enumerable now,
         // but belt and braces: this object is nested into our own response).
         if (result && typeof result === "object") { try { delete result.__meterUpstreamUsd; } catch { /* frozen */ } }
+        noteRouterRun(req, { kind: "own", tool: def.slug, ok: true });
       } catch (e) {
+        noteRouterRun(req, { kind: "own", tool: def.slug, ok: false });
         // Surface the underlying tool's own error semantics — the buyer paid
         // for a routed execution, and the tool's 4xx is the honest answer.
         const rawSc = e?.statusCode && e.statusCode >= 400 && e.statusCode < 600 ? e.statusCode : 502;

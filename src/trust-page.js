@@ -9,6 +9,7 @@
 // src/, the outside probe's schedule is the Worker's cron, the restore
 // suites sit in a CI lane, and the alarm words are the ones the pagers read.
 import { siteOrgRef } from "./site-org.js";
+import { noAccountsSentence } from "./credits-sales.js";
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
 import { repoUrl } from "./repo-link.js";
 import { backupKeepDays, backupUtcHour, backupStaleHours } from "./backup.js";
@@ -112,7 +113,7 @@ export function trustPage(baseUrl) {
           ["Backups (separate object storage)", "A nightly copy of the state database", `${keep} days`],
           ["Operational logs", "Request paths and status codes", "The hosting platform's log retention"],
         ]),
-        `No accounts and no passwords. Tool inputs are processed in memory and not stored, except where the privacy policy says otherwise.`,
+        `${noAccountsSentence("No accounts and no passwords.")} Tool inputs are processed in memory and not stored, except where the privacy policy says otherwise.`,
       ],
       links: [["/privacy", "Retention"], [repoUrl("blob/main/src/ledger-journal-redis.js"), "Journal code"]],
     },

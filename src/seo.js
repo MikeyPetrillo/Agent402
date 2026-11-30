@@ -48,7 +48,7 @@ import { REPO_URL } from "./repo-link.js";
 import { returningWalletSentence } from "./returning-wallet.js";
 import { upstreamKeyLine, upstreamKeyBrief } from "./upstream-key.js";
 import { slowRouteMarker } from "./slow-routes.js";
-import { creditsSalesEnabled, creditsKeyQualifier } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsKeyQualifier, noSignupSentence } from "./credits-sales.js";
 import { fromPriceLabel } from "./quoted-from.js";
 import { frontDoorMarkdown, AGENTS_MD_PATH, LATE_SETTLE_EXCEPTION, UNCONFIRMED_RECEIPT_EXCEPTION } from "./front-door.js";
 import { connectorPayShort, connectorWires } from "./connector-pay.js";
@@ -630,7 +630,7 @@ function llmsFullBody(baseUrl, catalog) {
 
   return `# Agent402.Tools
 
-> ${leadSentence({ mpp: mppMethodsSummary().enabled, receipts: receiptsServed() })} ${SUPPORT_LINE} The applied layer of Agentic Finance (explainer: /agentic-finance). ${leadCapabilities(catalog)} Call an endpoint, receive an HTTP 402 carrying ${mppMethodsSummary().enabled ? "both offers (x402 PAYMENT-REQUIRED and MPP WWW-Authenticate: Payment)" : "the x402 offer (PAYMENT-REQUIRED)"}, and settle from your own wallet - USDC via x402${mppRailsProse()}${stripeEnabled() ? ", or by **card** on premium tools >= $0.50 (a card payment token over MPP's \`stripe\` charge method - no wallet, no stablecoin)" : ""} - or, on ${powCount} of the ${tools.length} tools, pay with proof-of-work (CPU) and skip the wallet entirely. No human, no signup, no API key: the payment is the identity. Per-call prices from $0.001 (the metered gateway quotes each request from its body) - most tools ${TYPICAL_PRICE_RANGE.text}, with premium AI and media tiers higher and multi-tool packs ${PACK_PRICE_RANGE.text}; every price is in /api/pricing and quoted in the 402.
+> ${leadSentence({ mpp: mppMethodsSummary().enabled, receipts: receiptsServed() })} ${SUPPORT_LINE} The applied layer of Agentic Finance (explainer: /agentic-finance). ${leadCapabilities(catalog)} Call an endpoint, receive an HTTP 402 carrying ${mppMethodsSummary().enabled ? "both offers (x402 PAYMENT-REQUIRED and MPP WWW-Authenticate: Payment)" : "the x402 offer (PAYMENT-REQUIRED)"}, and settle from your own wallet - USDC via x402${mppRailsProse()}${stripeEnabled() ? ", or by **card** on premium tools >= $0.50 (a card payment token over MPP's \`stripe\` charge method - no wallet, no stablecoin)" : ""} - or, on ${powCount} of the ${tools.length} tools, pay with proof-of-work (CPU) and skip the wallet entirely. ${noSignupSentence("No human, no signup, no API key: the payment is the identity.")} Per-call prices from $0.001 (the metered gateway quotes each request from its body) - most tools ${TYPICAL_PRICE_RANGE.text}, with premium AI and media tiers higher and multi-tool packs ${PACK_PRICE_RANGE.text}; every price is in /api/pricing and quoted in the 402.
 
 Base URL: ${baseUrl}
 
@@ -827,7 +827,7 @@ export function llmsTxt(baseUrl, catalog) {
     .replace(/; for example `POST \/v1\/metered\/chat\/completions`, `POST \/v1\/metered\/messages`(;|\))/, "$1")
     .replace(/, or by \*\*card\*\* on premium tools >= \$[\d.]+ \(a card payment token over MPP's `stripe` charge method - no wallet, no stablecoin\)/, "")
     .replace(" (CPU) and skip the wallet entirely.", ".")
-    .replace(" No human, no signup, no API key: the payment is the identity.", "")
+    .replace(` ${noSignupSentence("No human, no signup, no API key: the payment is the identity.")}`, "")
     .replace(" (the metered gateway quotes each request from its body)", "")
     .replace("; every price is in /api/pricing and quoted in the 402.", ".");
   // Settlement chains: the fields /api/pricing lists for the chain prices

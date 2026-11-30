@@ -57,10 +57,10 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
   const body = `
 <div class="wrap">
   <section class="hero">
-    <div class="eyebrow">Prepaid credits · ${salesEnabled ? "500+ tools · no wallet" : "for existing keys"}</div>
+    <div class="eyebrow">Prepaid credits · ${salesEnabled ? "no wallet" : "issued keys"}</div>
     <h1>${salesEnabled ? "One card, <em>500+ tools.</em>" : "Prepaid credits, <em>for keys already issued.</em>"}</h1>
     <p class="lede">${salesEnabled
-      ? "Buy credits once, get a key, and spend it across the pay-per-call tools and reports - per request, at list price, debited only when a call succeeds. For business and developer use; credits are spent only on Agent402's own services, so wallet-scoped routes (memory, usage) and the router's routes that buy from an outside seller need a wallet and refuse a key. <b>No password, no subscription, no wallet.</b> The card-native twin of paying per call in USDC - and no signature per call either, which is the part that matters once an agent is making thousands of them: paying exact over x402 signs an authorization and waits for a settlement every single request, where this is one header."
+      ? "Buy credits once by card and get a key, for business and developer use: no wallet, no signature per call. Each paid call is debited at list price only when it succeeds, and the unspent balance is refunded to your card on request. Wallet-scoped routes (memory, usage) and routes that buy from an outside seller take a wallet."
       : "This page is for holders of a key already issued. Send the key as a Bearer token on a paid route: it is debited per request at list price, only when the call succeeds. Wallet-scoped routes (memory, usage) need a wallet and refuse a key."}</p>
     <div class="trust"><span><span class="dot"></span> Debited only on a successful call</span><span><span class="dot"></span> Never expires</span>${salesEnabled ? '<span><span class="dot"></span> No fees</span><span><span class="dot"></span> Unspent balance refunded on request</span><span><span class="dot"></span> Secured by Stripe</span>' : ""}</div>
   </section>
@@ -68,7 +68,7 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
     <div class="products">${salesEnabled ? cards : closed}</div>
     ${salesEnabled && connector ? connectorNote(baseUrl) : ""}
     ${salesEnabled ? `<p class="note">Already bought credits? <a href="/credits/account">Sign in with your purchase email</a> to see your balance and its history, add to it, ask for the unspent balance back or issue a new key.</p>
-    ` : ""}<p class="note">${salesEnabled ? `You sign in by email before you pay, and your bank may ask you to confirm the payment · your key is shown once after paying and emailed to you · a balance holds at most $${(creditsBalanceMaxCents() / 100).toFixed(0)} · refund the unspent balance to your card with <span style="font-family:var(--font-mono);white-space:nowrap;">POST /api/credits/refund</span> and the key, or from your balance page · ` : ""}keep it secret · balance at <span style="font-family:var(--font-mono);white-space:nowrap;">GET /api/credits/balance</span>${salesEnabled ? ' · <a href="/credits/spend">see a key\'s spend, limits and activity</a>' : ""} · agents with a wallet pay per call over x402 / MPP</p>
+    ` : ""}<p class="note">${salesEnabled ? `You sign in with your email before you pay, and your bank may ask you to confirm the payment · your key is shown once after paying and emailed to you · a balance holds at most $${(creditsBalanceMaxCents() / 100).toFixed(0)} · refund the unspent balance to your card with <span style="font-family:var(--font-mono);white-space:nowrap;">POST /api/credits/refund</span> and the key, or from your balance page · ` : ""}keep it secret · balance at <span style="font-family:var(--font-mono);white-space:nowrap;">GET /api/credits/balance</span>${salesEnabled ? ' · <a href="/credits/spend">see a key\'s spend, limits and activity</a>' : ""} · agents with a wallet pay per call over x402 / MPP</p>
   </section>
   <section>
     <div class="hm-obsidian" style="border-radius:var(--radius);background:var(--obsidian-bg);border:1px solid var(--obsidian-border);color:var(--on-panel);padding:26px 28px;">
@@ -103,7 +103,9 @@ ${ledgerFooterCompact()}
   });
   return ledgerShell({
     title: "Agent402 Credits: prepaid card credits for 500+ tools",
-    description: `Buy ${dollarList(Object.values(packs))} by card, get a key, spend it on 500+ pay-per-call tools and every report at list price. Debited only on success, no fees, unspent balance refunded on request. No account, no wallet.`,
+    // Fits the 155-character snippet whole with every pack listed; no claim
+    // about accounts (a buyer signs in with an email before paying).
+    description: `Buy ${dollarList(Object.values(packs))} by card, get a key and spend it on 500+ paid tools and reports. Debited only on success; unspent balance refunded on request.`,
     canonical: `${baseUrl}/credits`, baseUrl, activePath: "/credits", extraCss: REPORTS_CSS, body,
     jsonLd: { "@context": "https://schema.org", "@type": "Product", "@id": `${baseUrl}/credits#product`, name: "Agent402 prepaid credits", description: "Prepaid card credits for every pay-per-call tool and report, debited per successful call.", image: `${baseUrl}/card.png`, url: `${baseUrl}/credits`, brand: { "@type": "Brand", name: "Agent402" }, offers: Object.entries(packs).map(([key, p]) => ({ "@type": "Offer", name: `${p.label} ($${(p.cents / 100).toFixed(0)})`, price: (p.cents / 100).toFixed(2), priceCurrency: "USD", url: `${baseUrl}/credits`, availability: "https://schema.org/InStock", seller: { "@type": "Organization", name: "Havok Holdings LLC" } })) },
   });

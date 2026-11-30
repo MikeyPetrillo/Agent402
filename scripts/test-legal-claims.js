@@ -49,7 +49,8 @@ ok(/Nightly backups of the state database go to separate object storage/.test(se
   // The section itself: the jump list at the top names its heading first.
   const rightsAt = privacy.lastIndexOf("Your rights (EU, UK and Switzerland)");
   const rights = privacy.slice(rightsAt, privacy.indexOf("Children", rightsAt));
-  ok(legalName && rights.includes(`${legalName} , doing business as Havok Holdings LLC`), `the controller is the legal entity /company names (${legalName})`);
+  const { FORMER_LEGAL_NAME } = await import("../src/legal-entity.js");
+  ok(legalName && rights.replace(/\s+/g, " ").includes(`${legalName} (formerly ${FORMER_LEGAL_NAME})`) && !/doing business as/.test(privacy), `the controller is the legal entity /company names, with its former name (${legalName})`);
   for (const r of ["access", "corrected or erased", "portable form", "object to processing", "withdraw consent", "supervisory authority"]) ok(rights.includes(r), `/privacy lists the right to ${r}`);
   for (const basis of ["contract", "legitimate interest", "consent"]) ok(rights.includes(basis), `/privacy names the ${basis} legal basis`);
   ok(/email help@agent402\.tools/.test(rights) && /processed and stored there/.test(rights) && /United States/.test(rights), "/privacy says how to exercise a right and where data is processed");

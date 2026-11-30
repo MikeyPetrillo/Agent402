@@ -41,7 +41,7 @@ import { defHasLastingEffect } from "./hangup-forgiveness.js";
 import { mppOffersFor, mppRailsPhrase, mppOfferShortProse, mppOfferGateClauseIfOffered, mppOfferGateSentenceIfOffered } from "./mpp-offers.js";
 import { tempoOfferedFor, tempoDiscoveryInfo } from "./mpp-tempo.js";
 import { WALLET_ONLY_POLICY_REASON, powCostPhrase } from "./pow.js";
-import { creditsSalesEnabled, creditsConnectorOn } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsConnectorOn, noSignupSentence } from "./credits-sales.js";
 import { paysThirdParty } from "./third-party-routes.js";
 import { ncTaxableKind } from "./nc-sales-tax.js";
 import { crawlIntervalLabel, discoveryIntervalLabel } from "./crawl-cadence.js";
@@ -482,6 +482,10 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // MPP rides the shim, which mounts only with MPP_SECRET_KEY: a self-host
   // without it offers x402 alone, so the page names only the rails it has.
   const orMpp = mpp ? " or MPP" : "";
+  // Whether a credits key pays this route: never one that buys from an
+  // outside seller or is bound to a wallet's identity. The site's credits
+  // links follow it, so such a page offers credits nowhere.
+  const creditsPay = !(tool.identityBound || paysThirdParty(tool));
   const e = ledgerEsc;
   const title = toolTitle(tool);
   const canonical = `${baseUrl}/tools/${tool.slug}`;
@@ -520,7 +524,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
         "@type": "Offer",
         price: tool.price.replace("$", ""),
         priceCurrency: "USD",
-        description: `${pw.long}, paid over x402 in ${railsOrFor(tool)}${orMpp}. No signup, no API key.${computePayable ? " Or free with proof-of-work (no wallet)." : ""}`,
+        description: `${pw.long}, paid over x402 in ${railsOrFor(tool)}${orMpp}. ${noSignupSentence("No signup, no API key.")}${computePayable ? " Or free with proof-of-work (no wallet)." : ""}`,
       },
     },
     crumbs.ld,
@@ -802,11 +806,12 @@ ${computePayable ? "" : `
   ${relatedLinks ? `<h2 class="tp-h2">Related tools</h2>
   <ul class="tp-links">${relatedLinks}</ul>` : ""}
 </div>
-${ledgerFooterCompact()}
+${ledgerFooterCompact({ credits: creditsPay })}
 ${paidCallScript()}`;
 
   return ledgerShell({
     title,
+    credits: creditsPay,
     description: toolMetaDescription(tool, { computePayable, mpp }),
     canonical,
     baseUrl,

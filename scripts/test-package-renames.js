@@ -27,7 +27,7 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 const json = (p) => JSON.parse(readFileSync(join(ROOT, p), "utf8"));
-const LEGAL = "Copyright (c) 2026 Cardhavok LLC (doing business as Havok Holdings LLC)";
+const LEGAL = "Copyright (c) 2026 Havok Holdings LLC (formerly CardHavok LLC)";
 
 // Marks of other parties that no published package name may carry.
 const MARKS = ["openai", "anthropic", "claude", "google", "gemini", "adk", "langchain", "llamaindex", "llama", "vercel", "ai-sdk", "coinbase", "agentkit", "cdp", "strands", "aws", "bedrock", "agentcore", "eliza", "openclaw", "x402"];
@@ -52,7 +52,7 @@ for (const r of PACKAGE_RENAMES) {
     ok(s.name === r.old && s.version === r.shimVersion, `${tag}: ${shimDir(r)} publishes ${s.name}@${s.version}`);
     ok(JSON.stringify(s.dependencies) === JSON.stringify({ [r.name]: forwardRange(r) }), `${tag}: the forwarding release depends on ${r.name}@${forwardRange(r)} alone`);
     ok(s.files.every((f) => existsSync(join(ROOT, shimDir(r), f))) && !s.scripts, `${tag}: every listed file exists and no install script runs`);
-    ok(readFileSync(join(ROOT, shimDir(r), "LICENSE"), "utf8").includes(LEGAL) && s.license === "MIT", `${tag}: MIT, with the license naming Cardhavok LLC`);
+    ok(readFileSync(join(ROOT, shimDir(r), "LICENSE"), "utf8").includes(LEGAL) && s.license === "MIT", `${tag}: MIT, with the license naming Havok Holdings LLC`);
     ok(readFileSync(join(ROOT, shimDir(r), "README.md"), "utf8").includes(`Renamed to [\`${r.name}\`]`), `${tag}: the README says where it moved`);
     if (p.bin) ok(JSON.stringify(Object.keys(s.bin)) === JSON.stringify([r.old]) && Object.keys(p.bin).includes(r.name), `${tag}: the earlier command name runs the new one`);
   } else {

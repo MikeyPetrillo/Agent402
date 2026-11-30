@@ -93,10 +93,19 @@ try {
 
   // ---- on: backfill, then every query answers the same ----------------------
   process.env.INDEX_LISTINGS_STORE = "pg";
+  ok(x.directoryReadiness().state === "ready" && x.directoryReadiness().ready === true, "off: the directory reads ready once the index is ready");
   ok(x.configureListingsStore({ excludeOrigin: SELF, ourTools }) === true, "on: the store is configured");
   const store = x._listingsStoreForTest();
+  // Until the first full flush (the backfill) lands, the table holds part of
+  // the directory: it reads warm-start with a retry, as the in-memory one does.
+  {
+    const r = x.directoryReadiness();
+    ok(x.indexReadiness().ready === true && r.ready === false && r.state === "warm-start" && r.retryAfterSeconds === 5 && store.backfillPending() > 0,
+      `before the backfill lands the directory reads warm-start, retry 5s (${JSON.stringify(r)}, ${store.backfillPending()} origins left)`);
+  }
   const t0 = performance.now();
   await store.flush();
+  ok(x.directoryReadiness().ready === true && x.directoryReadiness().state === "ready" && store.backfillPending() === 0, "after the backfill lands the directory reads ready");
   const backfillMs = Math.round(performance.now() - t0);
   const st = store.status();
   ok(st.pending === 0 && st.writes >= SELLERS, `backfill wrote every origin (${st.writes} writes, ${backfillMs} ms)`);
@@ -198,6 +207,44 @@ try {
   for (const o of origins.slice(0, 50)) store.markDirty(o);
   await store.flush();
   ok(store.status().writes === writes, "re-marking unchanged origins writes nothing (content hash)");
+
+  // ---- the warm load: every origin it folds is backfill until written -------
+  // The production boot configures the store BEFORE the warm start, so the
+  // cache is empty at configure time and every origin arrives through the
+  // cache's set hook. Until the warm load lands those writes are the backfill;
+  // the flush timer writes them (no flush is called here) and the directory
+  // turns ready only once the load has landed and the last of them is written.
+  {
+    let warmLanded = false;
+    x._setWarmLoaderForTest({ isLoaded: () => warmLanded });
+    const warmOrigins = ["https://warm-a.example", "https://warm-b.example", "https://warm-c.example"];
+    for (const [i, o] of warmOrigins.entries()) cache.set(o, entryFor(5000 + i));
+    const during = x.directoryReadiness();
+    ok(during.ready === false && during.state === "warm-start", `while the warm load is folding origins the directory reads warm-start (${store.backfillPending()} left)`);
+    const waitFor = async (cond, ms) => { const end = Date.now() + ms; while (Date.now() < end && !cond()) await new Promise((r) => setTimeout(r, 50)); return cond(); };
+    ok(await waitFor(() => store.backfillPending() === 0, 8000), "the flush timer writes the warm-loaded origins");
+    ok(x.directoryReadiness().ready === false, "written, but with the warm load not landed the directory still reads warm-start");
+    // Origins folded while one flush runs are written by the next, scheduled
+    // when the running one ends: the backfill's tail never waits on a crawl.
+    cache.set("https://warm-d.example", entryFor(5003));
+    warmLanded = true;
+    ok(x.directoryReadiness().ready === false, "the load landed with an origin unwritten: still warm-start");
+    ok(await waitFor(() => x.directoryReadiness().ready === true, 8000), "the last backfill write lands and the directory reads ready");
+    cache.set("https://warm-e.example", entryFor(5004));
+    ok(x.directoryReadiness().ready === true, "after the warm load, a crawl change is not backfill: the directory stays ready");
+    for (const o of [...warmOrigins, "https://warm-d.example", "https://warm-e.example"]) cache.delete(o);
+    await new Promise((r) => setTimeout(r, 2500));
+    await store.flush();
+    x._resetFlatCacheForTest(); x._resetIndexRowsForTest();
+  }
+  {
+    const { readFileSync } = await import("node:fs");
+    const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+    const toolsApi = server.slice(server.indexOf('app.get("/api/index/tools"'), server.indexOf('app.get("/api/index/tools"') + 2500);
+    const toolsPage = server.slice(server.indexOf('app.get("/marketplace/tools"'), server.indexOf('app.get("/marketplace/tools"') + 2000);
+    ok(/const ready = directoryReadiness\(\);/.test(toolsApi) && /const ready = directoryReadiness\(\);/.test(toolsPage),
+      "/api/index/tools and /marketplace/tools read the directory's readiness, not the index's alone");
+  }
 
   // ---- reconcile: stored origins the cache no longer holds are removed -------
   {
@@ -410,6 +457,46 @@ try {
     for (let off = 0; off < tied.matched; off += 2) tiedPaged.push(...(await B.directory({ offset: off, limit: 2 })).results);
     const tiedIds = tiedPaged.map((r) => `${r.o}#${r.j}`);
     ok(new Set(tiedIds).size === tiedIds.length && tiedIds.length === tied.matched && JSON.stringify(tiedPaged) === JSON.stringify(tied.results), `rows tied on their sort key page exactly once each (${tiedIds.length} of ${tied.matched})`);
+  }
+  // ---- an origin whose write always fails stops holding the directory ------
+  {
+    const { createListingsStore, BACKFILL_GIVE_UP_AFTER } = await import("../src/index-listings-pg.js");
+    const BAD = "https://always-fails.example";
+    const GOOD = ["https://good-one.example", "https://good-two.example"];
+    const rowsOf = (o) => ({ sellerKey: o, sellerName: o, rows: [{ method: "POST", route: "/api/x", t: { route: "/api/x", name: "x" }, flat: { described: true, category: "web", networks: [] } }] });
+    const logs = [];
+    const F = createListingsStore({
+      rowsForOrigin: (o) => { if (o === BAD) throw new Error("write refused"); return rowsOf(o); },
+      keyForOrigin: (o) => o,
+      projectRow: (o, t) => ({ o, t }), collate: (a, b) => (a < b ? -1 : a > b ? 1 : 0), terms: (q) => [q], hayOf: () => "h", log: (m) => logs.push(m),
+    });
+    await F.ensure();
+    for (const o of [BAD, ...GOOD]) F.markDirty(o, { backfill: true });
+    const first = await F.flush();
+    const stored = async (o) => (await sdb.stateQuery(`SELECT count(*)::int AS n FROM ${sdb.stateDbSchema()}.index_listing_origins WHERE origin = $1`, [o])).rows[0].n === 1;
+    ok(first.written === 2 && first.failed === 1 && (await stored(GOOD[0])) && (await stored(GOOD[1])) && F.backfillPending() === 1, `the other origins are written while one fails (${JSON.stringify(first)}, ${F.backfillPending()} left)`);
+    for (let k = 1; k < BACKFILL_GIVE_UP_AFTER; k++) await F.flush();
+    ok(F.backfillPending() === 0 && F.status().backfillGivenUp === 1 && F.pending() === 1 && F.status().failingOrigins === 1, `after ${BACKFILL_GIVE_UP_AFTER} failed writes in a row it no longer holds the backfill, and is still retried (${JSON.stringify(F.status())})`);
+    // A line names the origin as a URL token; compare that token by equality.
+    const namesBad = (m) => (String(m).match(/https?:\/\/[^\s)"',]+/g) || []).some((u) => u === BAD);
+    const failLines = logs.filter(namesBad);
+    ok(failLines.length === 2, `its failures log two lines, the first and the give-up (${failLines.length})`);
+    for (let k = 0; k < 5; k++) await F.flush();
+    ok(logs.filter(namesBad).length === 2, "later failed retries add no line");
+  }
+
+  // ---- a failing flush backs off: doubling, 1 s to 60 s, a line per step ----
+  {
+    const warn = console.warn; const lines = [];
+    console.warn = (m) => lines.push(String(m));
+    try {
+      const seen = [];
+      for (let k = 0; k < 12; k++) { x._noteListingsFlushForTest(false, "failed: database away"); seen.push(x._listingsRetryMsForTest()); }
+      ok(seen.slice(0, 7).join() === "1000,2000,4000,8000,16000,32000,60000" && seen.slice(7).every((v) => v === 60_000), `the retry delay doubles to a minute (${seen.join()})`);
+      ok(lines.length === 7, `twelve failed flushes log one line per step of the delay (${lines.length})`);
+      x._noteListingsFlushForTest(true);
+      ok(x._listingsRetryMsForTest() === 0, "a flush that writes resets the delay");
+    } finally { console.warn = warn; }
   }
 } finally {
   await sdb.__dropStateSchema().catch(() => {});

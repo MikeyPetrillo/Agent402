@@ -9,7 +9,7 @@ Version: CLA v1.0, 2026-11-17
 
 Thank you for your interest in Agent402. This agreement documents the rights
 you grant when you contribute to the project, so that the project, its users
-and Cardhavok LLC (doing business as Havok Holdings LLC) can rely on them. It
+and Havok Holdings LLC (formerly CardHavok LLC) can rely on them. It
 is for your protection as a contributor as well as ours. You keep the
 copyright in your Contributions: this agreement grants a license, not a
 transfer of ownership.
@@ -37,7 +37,7 @@ rights in your work, read section 4 before you agree.
 "You" (or "Your") means the individual who agrees to this agreement by the
 step above.
 
-"Company" means Cardhavok LLC (doing business as Havok Holdings LLC), and its
+"Company" means Havok Holdings LLC (formerly CardHavok LLC), and its
 successors and assigns.
 
 "Contribution" means any original work of authorship, including any

@@ -16,6 +16,7 @@
 // patterns over bounded text; no model, no network.
 
 import { stockToolServed, stockQuoteEnabled } from "./tools/stock-provider.js";
+import { segmentWords } from "./route-category.js";
 
 const TEXT_MAX = 500;
 // Lowercase, every run of other characters one space, padded with a space at
@@ -480,11 +481,16 @@ export function capabilityGap(query, now = Date.now()) {
 // boundary. A row is named for the gap when either reading covers it. Linear
 // passes over bounded text.
 const splitCase = (s) => s.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2");
+// A name is read in segments (src/route-category.js segmentWords): a phrase
+// never spans a comma, semicolon, pipe, bracket or sentence end, so "DNS
+// lookup, email security" is not named for finding an email; a slash and a
+// colon ("Email/finder", "Work email: lookup") join words and break nothing.
+const normName = (s) => segmentWords(s.toLowerCase(), (seg) => seg.replace(/[^a-z0-9]+/g, " ").trim());
 const namedAs = (gap, raw, max) => {
   const s = String(raw ?? "").slice(0, max);
-  if (gap.covers(norm(s))) return true;
+  if (gap.covers(normName(s))) return true;
   const split = splitCase(s);
-  return split !== s && gap.covers(norm(split));
+  return split !== s && gap.covers(normName(split));
 };
 
 /** Whether a row is named for the gap's capability: slug and name only. */

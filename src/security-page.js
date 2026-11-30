@@ -5,7 +5,7 @@
 // SECURITY.md and the Security-Model wiki page (test-static-pages renders it,
 // test-surface-copy keeps the house style).
 import { siteOrgRef } from "./site-org.js";
-import { creditsPrepaymentPhrase, creditsSalesEnabled } from "./credits-sales.js";
+import { creditsPrepaymentPhrase, creditsSalesEnabled, noAccountsSentence } from "./credits-sales.js";
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
 
 import { REPO_URL, repoUrl } from "./repo-link.js";
@@ -26,7 +26,7 @@ const sections = () => [
   {
     h: "What we hold",
     p: [
-      `No accounts and no passwords. Agents pay per call from their own wallets; what we keep is the wallet address and transaction id, both already public on-chain. A card purchase leaves the email Stripe collected, the session id, the input and the finished report, held while the report link or subscription is live. Wallet-keyed memory belongs to its owner and lives until they delete it. Free email alerts send a signed confirmation link to the address given, delete an unconfirmed signup after three days, and drop an address the moment it unsubscribes.`,
+      `${noAccountsSentence("No accounts and no passwords.")} Agents pay per call from their own wallets; what we keep is the wallet address and transaction id, both already public on-chain. A card purchase leaves the email Stripe collected, the session id, the input and the finished report, held while the report link or subscription is live. Wallet-keyed memory belongs to its owner and lives until they delete it. Free email alerts send a signed confirmation link to the address given, delete an unconfirmed signup after three days, and drop an address the moment it unsubscribes.`,
       `Operational logs carry request paths and status codes and are kept for our hosting platform's log retention period. The full inventory, retention per class and the erasure path are in the privacy policy.`,
     ],
     links: [["/privacy", "Privacy policy"], ["/trust", "Trust"]],

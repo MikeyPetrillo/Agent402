@@ -23,16 +23,16 @@ pull request:
 
    > I have read the Agent402 Contributor License Agreement (CLA v1.0, 2026-11-17) in CLA.md and I agree to its terms.
 
-   By contributing, you grant Cardhavok LLC (doing business as Havok Holdings
-   LLC) the copyright and patent license stated in [CLA.md](CLA.md), and you
-   confirm that you have the right to contribute the work. Your agreement also
-   covers what you contributed to this repository before. If someone else
-   authored commits in your pull request, they post the sentence in a comment
-   of their own. A comment does not re-run the check by itself: after
-   agreeing in a comment, the contributor (or a maintainer) re-runs the check
-   or pushes a commit.
+   By contributing, you grant Havok Holdings LLC (formerly CardHavok LLC) the
+   copyright and patent license stated in [CLA.md](CLA.md), and you confirm
+   that you have the right to contribute the work. Your agreement also covers
+   what you contributed to this repository before. If someone else authored
+   commits in your pull request, they post the sentence in a comment of their
+   own. A comment does not re-run the check by itself: after agreeing in a
+   comment, the contributor (or a maintainer) re-runs the check or pushes a
+   commit.
 
-Why both: Cardhavok LLC (doing business as Havok Holdings LLC) owns the code
+Why both: Havok Holdings LLC (formerly CardHavok LLC) owns the code
 in this repository except a small number of trivial lines (seed URLs, a badge
 line, punctuation) contributed earlier under AGPL-3.0 or MIT, whose authors
 keep their copyright, and offers Agent402 under AGPL-3.0 and MIT. The
@@ -48,8 +48,8 @@ Your contribution is also licensed under the license of the component you
 change: AGPL-3.0-or-later for the server (the repository root, where most
 tool contributions land) and MIT for the packages that carry their own MIT
 `LICENSE` (`client/`, `mcp/`, `tollbooth/`, `openclaw/`, `adapters/*` and
-`facilitator/`). The "Agent402" name and logo are trademarks of Cardhavok
-LLC (doing business as Havok Holdings LLC); see [TRADEMARKS.md](TRADEMARKS.md). Ownership and third-party
+`facilitator/`). The "Agent402" name and logo are trademarks of Havok
+Holdings LLC (formerly CardHavok LLC); see [TRADEMARKS.md](TRADEMARKS.md). Ownership and third-party
 notices are in [NOTICE](NOTICE).
 
 ## List your x402 seller

@@ -1,6 +1,7 @@
 // /credits/thanks behavior: claim the key ONCE for the paid session and show it
-// with a copy button. A later visit shows "already claimed" (the key is never
-// re-shown). External file (site CSP drops inline script).
+// with a copy button, also when the payment webhook claimed it first (the
+// browser that paid holds the one reveal). A later visit shows "already
+// claimed" (the key is never re-shown). External file (site CSP drops inline script).
 (function () {
   var app = document.getElementById("app");
   var id = app && app.getAttribute("data-session");
@@ -34,7 +35,9 @@
     app.innerHTML = '<div class="status"><h2>Purchase not found</h2><p><a href="/credits">Back to credits</a></p></div>';
   }
   if (!id) { render({ status: "not_found" }); return; }
-  fetch("/api/credits/claim?session=" + encodeURIComponent(id))
+  // The thanks page's own read sends this browser's reveal cookie, so a key
+  // the payment webhook minted first is still shown here, once.
+  fetch("/credits/thanks/claim?session=" + encodeURIComponent(id), { credentials: "same-origin" })
     .then(function (r) { return r.json(); })
     .then(render)
     .catch(function () { render({ status: "not_found" }); });

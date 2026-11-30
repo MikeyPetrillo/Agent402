@@ -793,8 +793,16 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
   {
     const { routeExcludedCategory } = await import("../src/route-category.js");
     const NAMES = {
-      "email-finder": ["email-finder", "Email finder", "email-lookup", "Email Lookup", "Professional Email Search", "work-email-search", "workEmailDiscovery", "WorkEmailLookup", "email_search", "find-email", "Find work email", "findEmail", "Email address finder", "email-discovery", "EmailSearch", "search-emails", "lookup-email", "email address lookup", "Bulk email finder API"],
-      "person-enrichment": ["person-enrich", "Person enrichment", "people-enrichment", "contact-enrichment", "Contact enrichment", "enrich-contacts", "leadEnrichment", "LeadEnrich", "enrich_lead", "enrich-person", "Prospect enrichment", "candidate-enrichment", "linkedin-enrich", "enrich_linkedin_profile", "enriched-contacts", "people's enrichment", "Individual enrichment API", "Company enrichment and lead scoring"],
+      "email-finder": ["email-finder", "Email finder", "email-lookup", "Email Lookup", "Professional Email Search", "work-email-search", "workEmailDiscovery", "WorkEmailLookup", "email_search", "find-email", "Find work email", "findEmail", "Email address finder", "email-discovery", "EmailSearch", "search-emails", "lookup-email", "email address lookup", "Bulk email finder API",
+        // A slash and a colon join words (src/route-category.js segmentWords).
+        "Email/finder", "Email: finder", "email/lookup", "Work email: lookup by name and company",
+        // A one-word bracketed aside reads in line; an unclosed one runs to the end.
+        "Email (finder)", "Work email [lookup] by name", "(Email) finder", "Email (finder",
+        // An aside of several words reads in line too.
+        "Email (finder tool)", "Work email (lookup by name) API"],
+      "person-enrichment": ["person-enrich", "Person enrichment", "people-enrichment", "contact-enrichment", "Contact enrichment", "enrich-contacts", "leadEnrichment", "LeadEnrich", "enrich_lead", "enrich-person", "Prospect enrichment", "candidate-enrichment", "linkedin-enrich", "enrich_linkedin_profile", "enriched-contacts", "people's enrichment", "Individual enrichment API", "Company enrichment and lead scoring", "People: enrichment", "contact/enrichment",
+        // A bracketed aside is cut out and read as its own segment.
+        "Contact (enrichment) API", "Lead [enrichment] from name and company", "(People) enrichment", "Enrichment (person) API"],
     };
     for (const [id, names] of Object.entries(NAMES)) {
       const gap = byId(id);
@@ -806,7 +814,9 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
         }
       }
     }
-    for (const nm of ["email-validate", "Email deliverability", "emailValidate", "mailbox-provider", "Email domain check", "company-enrich", "Wallet enrich", "phone-validate", "send-email", "Enrich JSON"]) {
+    for (const nm of ["email-validate", "Email deliverability", "emailValidate", "mailbox-provider", "Email domain check", "company-enrich", "Wallet enrich", "phone-validate", "send-email", "Enrich JSON",
+      // A phrase never spans a list or clause boundary (src/route-category.js segmentWords).
+      "DNS lookup, email security and SSL/TLS certificate inspection", "Domain lookup; email deliverability", "Contact page crawl / lead time stats"]) {
       const row = { slug: nm, name: nm };
       ok(handOffFamilyOf(row) === null && routeExcludedCategory({ route: "/api/x", ...row, description: "Returns it." }) === null, `CONTROL a listing named ${nm} is neither hand-off nor personal data`);
     }

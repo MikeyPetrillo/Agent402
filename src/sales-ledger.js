@@ -59,6 +59,8 @@ import { ARRIVALS, arrivalOfSale } from "./funnel.js";
 import { enableWal } from "./sqlite-wal.js";
 import { isOneSaleSettlement, oneSaleScopeSql, repeatRowsSql } from "./sale-repeats.js";
 import { x402SalesSql } from "./payer-origin.js";
+import { buildSourceBreakdown, PACK_RAIL, MPP_WIRES } from "./revenue-sources.js";
+import { NON_DOLLAR_ASSET_META } from "./non-dollar-assets.js";
 
 const HAS_DATA_DIR = existsSync("/data");
 const DB_PATH = process.env.SALES_LEDGER_DB || join(HAS_DATA_DIR ? "/data" : "/tmp", "agent402-sales.db");
@@ -2056,6 +2058,52 @@ function* salesSummarySteps({ days = 30, detailed = false } = {}) {
   };
 }
 
+// Revenue by payment source (src/revenue-sources.js), public on /revenue and
+// /api/revenue: external rows on the counted rails, valued at what the buyer
+// paid (SALE_AMOUNT_SQL), plus the prepaid-credits packs sold (PACK_RAIL),
+// which the breakdown shows and never adds. One walk of the whole ledger
+// gives the all-time and the recent window together (`recent` marks a row at
+// or after the window's start). Grouped, never a row: no tx and no payer is
+// selected, so an "aws" or "referral" row is read only as a count and a sum.
+const qSourcePage = db.prepare(`
+  SELECT rail, network, wire, asset, CASE WHEN ts >= ? THEN 1 ELSE 0 END AS recent, COUNT(*) AS n,
+         SUM(CAST(ROUND(${SALE_AMOUNT_SQL} * ${NANO_PER_USD}) AS INTEGER)) AS nano
+  ${WINDOW_PAGE} AND internal = 0 AND (rail IN ${COUNTED_RAILS_SQL} OR rail = '${PACK_RAIL}')
+  GROUP BY rail, network, wire, asset, recent`);
+// The token amounts of the external sales paid in a non-dollar token
+// (CASHCAT), summed in BigInt: an 18-decimal amount does not fit a SQL sum.
+const MPP_WIRES_SQL = "(" + MPP_WIRES.map((w) => "'" + w + "'").join(",") + ")";
+const NON_DOLLAR_ASSETS_SQL = "(" + Object.keys(NON_DOLLAR_ASSET_META).map((a) => "'" + a + "'").join(",") + ")";
+const qSourceTokensPage = db.prepare(`
+  SELECT asset, token_amount AS units, CASE WHEN ts >= ? THEN 1 ELSE 0 END AS recent
+  ${WINDOW_PAGE} AND internal = 0 AND rail IN ${COUNTED_RAILS_SQL} AND token_amount IS NOT NULL
+    AND LOWER(asset) IN ${NON_DOLLAR_ASSETS_SQL}
+    AND (wire IS NULL OR wire NOT IN ${MPP_WIRES_SQL})`);
+/** { allTime, recent: { days, ... } }: each a buildSourceBreakdown answer. */
+// Database mode: reads the in-memory mirror; exact for this process's landed writes, at most REFRESH_MS (15 s) behind another container's.
+export function salesBySource({ days = 30, now = Date.now() } = {}) { return runSteps(salesBySourceSteps({ days, now })); }
+/** salesBySource, spread over event-loop turns on elapsed time (same answer). */
+export function salesBySourceAsync({ days = 30, now = Date.now() } = {}) { return runStepsAsync(salesBySourceSteps({ days, now })); }
+function* salesBySourceSteps({ days = 30, now = Date.now() } = {}) {
+  const d = Math.max(1, Math.floor(Number(days)) || 30);
+  const recentSince = now - d * 86_400_000;
+  const groups = new Map();
+  const tokens = [];
+  yield* windowPages(0, (a, b) => {
+    for (const r of qSourcePage.all(recentSince, a, b, 0)) {
+      const key = [r.rail, r.network, r.wire, r.asset, r.recent].join("\u0000");
+      const g = groups.get(key);
+      if (g) { g.n += r.n; g.nano += Number(r.nano) || 0; } else groups.set(key, { rail: r.rail, network: r.network, wire: r.wire, asset: r.asset, recent: r.recent, n: r.n, nano: Number(r.nano) || 0 });
+    }
+    for (const t of qSourceTokensPage.all(recentSince, a, b, 0)) tokens.push(t);
+  });
+  const all = [...groups.values()];
+  return {
+    allTime: buildSourceBreakdown(all, tokens),
+    recent: { days: d, ...buildSourceBreakdown(all.filter((g) => g.recent), tokens.filter((t) => t.recent)) },
+  };
+}
+
 // External card sales per named source (operator only): one-off reports and
 // subscription invoices, counted apart. A sale that named no source is under
 // `noSource`.
@@ -2940,4 +2988,123 @@ export async function pruneSalesBefore(cutoffMs, { apply = false } = {}) {
   db.prepare("DELETE FROM sale_feedback WHERE sale_id IN (SELECT id FROM sales WHERE ts < ?)").run(cut);
   const removed = db.prepare("DELETE FROM sales WHERE ts < ?").run(cut).changes;
   return { due, removed };
+}
+
+// ---- operator sales views (/__operator/sales-by-tool.json, /__operator/sales-by-wallet.json)
+// Outside sales only (internal = 0), counted rails (the private ones too, at
+// what the buyer paid: SALE_AMOUNT_SQL), each row once (ONCE_SQL). A private
+// rail is named as a public figure names it (publicRailName) and no row's
+// payment id is returned. The whole-window reads walk the ledger a page of
+// row ids at a time (windowPages, yielding between pages); the one-payer read
+// walks that payer's rows through the payer index a page at a time.
+export const OPERATOR_SALES_MAX_DAYS = 365;
+const DAY = 86_400_000;
+const qOpSlugPage = db.prepare(`
+  SELECT slug, COUNT(*) AS n, SUM(CAST(ROUND(${SALE_AMOUNT_SQL} * ${NANO_PER_USD}) AS INTEGER)) AS nano, MAX(ts) AS last_ts
+  ${WINDOW_PAGE} AND internal = 0 AND rail IN ${COUNTED_RAILS_SQL} GROUP BY slug`);
+const qOpSlugPayersPage = db.prepare(`
+  SELECT DISTINCT slug, payer ${WINDOW_PAGE} AND internal = 0 AND rail IN ${COUNTED_RAILS_SQL} AND payer IS NOT NULL`);
+const qOpPayerSlugPage = db.prepare(`
+  SELECT payer, slug, COUNT(*) AS n, SUM(CAST(ROUND(${SALE_AMOUNT_SQL} * ${NANO_PER_USD}) AS INTEGER)) AS nano
+  ${WINDOW_PAGE} AND internal = 0 AND rail IN ${COUNTED_RAILS_SQL} AND payer IS NOT NULL GROUP BY payer, slug`);
+const OP_PAYER_PAGE = 2000;
+// INDEXED BY pins the payer seek: with no ANALYZE statistics SQLite would
+// walk idx_sales_ext_ts over the whole window and sort it, once per page.
+const qOpPayerRows = db.prepare(`
+  SELECT id, ts, slug, rail, network, CAST(ROUND(${SALE_AMOUNT_SQL} * ${NANO_PER_USD}) AS INTEGER) AS nano
+  FROM sales INDEXED BY idx_sales_payer WHERE payer IN (?, ?) AND ts >= ? AND id > ? AND internal = 0 AND rail IN ${COUNTED_RAILS_SQL} AND ${ONCE_SQL}
+  ORDER BY id LIMIT ${OP_PAYER_PAGE}`);
+export function operatorPayerRowsPlan() { return db.prepare(`EXPLAIN QUERY PLAN ${qOpPayerRows.source}`).all("a", "b", 0, 0).map((r) => r.detail); }
+/** The window an operator sales view names: `days` 1..365 (default 30) or "all". Throws a 400. */
+export function operatorSalesWindow({ days = 30, now = Date.now() } = {}) {
+  const raw = days === undefined || days === null || days === "" ? 30 : days;
+  if (String(raw).toLowerCase() === "all") return { days: "all", since: 0, from: null, to: new Date(now).toISOString() };
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > OPERATOR_SALES_MAX_DAYS) throw Object.assign(new Error(`days must be a whole number from 1 to ${OPERATOR_SALES_MAX_DAYS}, or all`), { statusCode: 400 });
+  return { days: n, since: now - n * DAY, from: new Date(now - n * DAY).toISOString(), to: new Date(now).toISOString() };
+}
+/** The spellings a payer is stored under: an EVM address in any case reads
+ *  its lowercase form (and as written); anything else (base58, Stellar) only
+ *  exactly as written, never case-folded. */
+export function payerSpellings(payer) {
+  const p = String(payer || "").trim();
+  if (!p) return null;
+  return /^0x[0-9a-fA-F]{40}$/.test(p) ? [p.toLowerCase(), p] : [p, p];
+}
+const isoOf = (ms) => (ms == null ? null : new Date(Number(ms)).toISOString());
+function* salesByToolSteps({ days = 30, q = "", categoryOf = () => null, now = Date.now() } = {}) {
+  const w = operatorSalesWindow({ days, now });
+  const acc = new Map(); // slug -> { n, nano, last, payers:Set }
+  yield* windowPages(w.since, (a, b) => {
+    for (const r of qOpSlugPage.all(a, b, w.since)) {
+      const s = acc.get(r.slug) || { n: 0, nano: 0, last: 0, payers: new Set() };
+      s.n += r.n; s.nano += Number(r.nano) || 0; s.last = Math.max(s.last, Number(r.last_ts) || 0);
+      acc.set(r.slug, s);
+    }
+    for (const r of qOpSlugPayersPage.all(a, b, w.since)) acc.get(r.slug)?.payers.add(r.payer);
+  });
+  const needle = String(q || "").trim().toLowerCase().slice(0, 80);
+  const tools = [];
+  for (const [slug, s] of acc) {
+    let category = null;
+    try { category = categoryOf(slug) ?? null; } catch { category = null; }
+    if (needle && !slug.toLowerCase().includes(needle) && !String(category || "").toLowerCase().includes(needle)) continue;
+    tools.push({ slug, category, sales: s.n, revenueUsd: nanoToUsd4(s.nano), payers: s.payers.size, lastAt: isoOf(s.last) });
+  }
+  tools.sort((x, y) => y.sales - x.sales || y.revenueUsd - x.revenueUsd || (x.slug < y.slug ? -1 : 1));
+  const total = tools.reduce((t, x) => ({ sales: t.sales + x.sales, nano: t.nano + Math.round(x.revenueUsd * NANO_PER_USD) }), { sales: 0, nano: 0 });
+  return { days: w.days, from: w.from, to: w.to, q: needle || null, tools: tools.length, sales: total.sales, revenueUsd: nanoToUsd4(total.nano), rows: tools };
+}
+/** Every slug with outside sales in the window (no cap): sales, revenue at
+ *  buyer price, distinct payers, last sale and category; `q` filters on slug
+ *  or category. Yields between pages. */
+export function operatorSalesByToolAsync(opts = {}) { return runStepsAsync(salesByToolSteps(opts)); }
+function* salesByWalletSteps({ payer, days = 30, now = Date.now() } = {}) {
+  const w = operatorSalesWindow({ days, now });
+  const sp = payerSpellings(payer);
+  if (!sp) throw Object.assign(new Error("payer is required"), { statusCode: 400 });
+  const slugs = new Map(), rails = new Map(), daily = new Map();
+  let after = 0, n = 0, nano = 0;
+  for (;;) {
+    const page = qOpPayerRows.all(sp[0], sp[1], w.since, after);
+    for (const r of page) {
+      after = r.id; n++; nano += Number(r.nano) || 0;
+      const s = slugs.get(r.slug) || { sales: 0, nano: 0, first: r.ts, last: r.ts };
+      s.sales++; s.nano += Number(r.nano) || 0; s.first = Math.min(s.first, r.ts); s.last = Math.max(s.last, r.ts);
+      slugs.set(r.slug, s);
+      const rk = `${publicRailName(r.rail)}\u0000${r.network ?? ""}`;
+      const rv = rails.get(rk) || { rail: publicRailName(r.rail), network: r.network ?? null, sales: 0, nano: 0 };
+      rv.sales++; rv.nano += Number(r.nano) || 0; rails.set(rk, rv);
+      const day = new Date(r.ts).toISOString().slice(0, 10);
+      daily.set(day, (daily.get(day) || 0) + 1);
+    }
+    yield;
+    if (page.length < OP_PAYER_PAGE) break;
+  }
+  return {
+    payer: String(payer).trim(), days: w.days, from: w.from, to: w.to, sales: n, revenueUsd: nanoToUsd4(nano),
+    bySlug: [...slugs].map(([slug, s]) => ({ slug, sales: s.sales, revenueUsd: nanoToUsd4(s.nano), firstAt: isoOf(s.first), lastAt: isoOf(s.last) })).sort((x, y) => y.sales - x.sales || (x.slug < y.slug ? -1 : 1)),
+    byRail: [...rails.values()].map((r) => ({ rail: r.rail, network: r.network, sales: r.sales, revenueUsd: nanoToUsd4(r.nano) })).sort((x, y) => y.sales - x.sales),
+    daily: [...daily].sort(([a], [b]) => (a < b ? -1 : 1)).map(([day, sales]) => ({ day, sales })),
+  };
+}
+function* topPayersSteps({ days = 30, limit = 20, now = Date.now() } = {}) {
+  const w = operatorSalesWindow({ days, now });
+  const lim = Math.max(1, Math.min(100, Math.floor(Number(limit)) || 20));
+  const acc = new Map(); // payer -> { n, nano, slugs: Map(slug -> n) }
+  yield* windowPages(w.since, (a, b) => {
+    for (const r of qOpPayerSlugPage.all(a, b, w.since)) {
+      const p = acc.get(r.payer) || { n: 0, nano: 0, slugs: new Map() };
+      p.n += r.n; p.nano += Number(r.nano) || 0; p.slugs.set(r.slug, (p.slugs.get(r.slug) || 0) + r.n);
+      acc.set(r.payer, p);
+    }
+  });
+  const rows = [...acc].sort((x, y) => y[1].n - x[1].n || y[1].nano - x[1].nano || (x[0] < y[0] ? -1 : 1)).slice(0, lim)
+    .map(([payer, p]) => ({ payer, sales: p.n, revenueUsd: nanoToUsd4(p.nano), topSlugs: [...p.slugs].sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1)).slice(0, 3).map(([slug, sales]) => ({ slug, sales })) }));
+  return { days: w.days, from: w.from, to: w.to, payers: acc.size, limit: lim, rows };
+}
+/** One payer's outside sales (per slug, per rail and network, per UTC day),
+ *  or without a payer the top `limit` payers by sales with their top 3 slugs. */
+export function operatorSalesByWalletAsync({ payer = null, days = 30, limit = 20, now = Date.now() } = {}) {
+  return runStepsAsync(payer ? salesByWalletSteps({ payer, days, now }) : topPayersSteps({ days, limit, now }));
 }

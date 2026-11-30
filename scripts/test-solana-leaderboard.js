@@ -152,14 +152,17 @@ const idx = await import("../src/x402-index.js");
   const { fn: fn2 } = chainRpc(chain2);
   const r2 = await lb.readPayToIncremental(P, st, { rpc: fn2, creditFromTx: buyer.creditFromTx, budget: { left: 0 }, now: (nowSec + 70001) * 1000 });
   ok(r2.windows["30d"].callsSettled === 7000 && st.lastSig === newer[0].signature, `2,000 new payments across pages are all read with a zero backfill allowance (30d total ${r2.windows["30d"].callsSettled})`);
-  // A failure part-way through new payments folds NOTHING and leaves the cursor, so the retry cannot double count.
+  // A failure part-way through new payments folds only the whole batches older
+  // than the failed one (FRESH_FOLD_TX at a time, oldest first) and leaves the
+  // cursor at the newest of them, so the retry cannot double count.
   const newest = mkChain(300, nowSec + 80000, 1).map((c) => ({ ...c, signature: `m${c.signature}` }));
   const chain3 = [...newest, ...chain2];
   const before30 = r2.windows["30d"].callsSettled, cursor = st.lastSig;
   const bad = chainRpc(chain3, { failTx: (sig) => sig === newest[150].signature });
   const threw = await lb.readPayToIncremental(P, st, { rpc: bad.fn, creditFromTx: buyer.creditFromTx, budget: { left: 0 }, now: (nowSec + 80001) * 1000 }).then(() => false, () => true);
   const after = lb.summarizeHours(st.hours, { now: (nowSec + 80001) * 1000, coveredFrom: 0 })["30d"].callsSettled;
-  ok(threw && after === before30 && st.lastSig === cursor, "a read that fails part-way folds nothing and keeps the cursor");
+  const foldN = lb.FRESH_FOLD_TX, failedAt = 150, foldedBefore = Math.floor((300 - 1 - failedAt) / foldN) * foldN;
+  ok(threw && after === before30 + foldedBefore && st.lastSig === (foldedBefore ? newest[300 - foldedBefore].signature : cursor), `a read that fails part-way folds only the batches older than it and moves the cursor with them (${after - before30} of 300 folded, ${foldedBefore} expected)`);
   const good = chainRpc(chain3);
   const r3 = await lb.readPayToIncremental(P, st, { rpc: good.fn, creditFromTx: buyer.creditFromTx, budget: { left: 0 }, now: (nowSec + 80001) * 1000 });
   ok(r3.windows["30d"].callsSettled === before30 + 300, "and the retry counts each of those payments exactly once");

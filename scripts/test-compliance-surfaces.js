@@ -210,7 +210,8 @@ ok(/required choice, to request that we start at once/.test(termsText), "terms: 
     [/at a time we agree in writing/, "an audit's time, agreed with the customer who asks for it"],
     [/We email a receipt for each purchase and top-up, and a notice once each time a balance drops under .+ unless you turn that notice off/, "the credits code's own sends (src/credits.js receipt, src/credits-account.js low-balance email), shown only while credit sales are on"],
     [/We email a receipt for each purchase and top-up, and a notice once each time a balance drops under .+, and a notice when a call is refused by a daily spending limit you set \(at most once a day\); both can be turned off/, "privacy: the same sends plus the spend-limit email (src/credits-account.js buildSpendLimitEmail), shown only while credit sales are on"],
-    [/signed in at \/credits\/account with your email: a link we email you, valid once for/, "a sign-in link sent on the reader's own request"],
+    [/signed in at \/credits\/account with your email: a code we email you \(or the link beside it\), valid once for/, "a sign-in code and link sent on the reader's own request (src/credits-account.js, src/email-code.js)"],
+    [/When our payment notice creates the key before the thanks page loads, we keep the key encrypted for at most .+ and delete it as soon as it is shown\./, "privacy: Stripe's payment notice (its webhook) creates the key; the sealed copy lapses within REVEAL_KEEP_MS (src/credits.js, src/credits-figures.js)"],
     [/bought and managed signed in by email at \/credits\/account/, "sign-in by email, on the reader's own request"],
     [/a job or task you start with a job-done notice keeps what the notice needs in the server's memory only|Both are optional and used only to send that one notice\.|Each is deleted once its notice is sent or given up, the job is canceled, or the job's record expires|The notice names the job's id and final status|An email notice is sent through the same transactional email provider as our other mail|Each notice email carries a link to a page whose button stops all job-done email to that address/, "privacy: the one job-done notice a caller asks for on its own call, to the URL or address it names (src/job-notify.js)"],
   ];
@@ -249,6 +250,94 @@ ok(/required choice, to request that we start at once/.test(termsText), "terms: 
     ok(!/We do not serve requests from/.test(t) && !/comprehensive U\.S\. sanctions/.test(t) && !/refused before its payment is verified or settled/.test(t), "terms (block off): no region sentence");
     ok(!/countries and regions we do not serve/.test(p) && !/region under U\.S\. sanctions/.test(p) && /we read only the country, in memory, for the analytics choice above, and we do not store or log it/.test(p), "privacy (block off): no region sentence; the country is read only for the analytics choice");
   } finally { if (prior === undefined) delete process.env.SANCTIONS_GEO_BLOCK; else process.env.SANCTIONS_GEO_BLOCK = prior; }
+}
+// Router call records: what is kept, for how long, and who sees it (src/router-calls.js).
+{
+  const { keepDaysOf } = await import("../src/router-calls.js");
+  ok(keepDaysOf() === 90 && /for each call to route-and-execute or one of its tiers, we keep a private record of the time, the tier, the HTTP status, the price, rail and network when the call was charged, the paying wallet address the payment names or, for a call paid with prepaid credits, the credits key's id \(kept whether or not the call was charged\), and what the run did: which of our tools served it, or the host of the outside seller bought from, the chain and whether it delivered; never the request, the task text or the seller's answer\. Only the operator sees it, and each record is deleted 90 days after the call/.test(privacyText)
+    && /A route-and-execute call's record \(the payer's wallet address or credits key id, the outcome and the seller host\) is kept privately for 90 days\./.test(privacyText), "privacy: the router call record, its fields, the operator-only view and its 90 days");
+}
+// "No accounts" and "No signup" are scoped to wallet payments while credits
+// (managed by an email sign-in) are on sale, and unchanged while they are not.
+{
+  const { ledgerPricingPage } = await import("../src/ledger-pricing.js");
+  const catalog = { "POST /api/hash": { slug: "hash", price: "$0.001", category: "text", description: "Hash text." } };
+  const metaOf = (h) => (h.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
+  const prior = process.env.CREDITS_SALES;
+  try {
+    delete process.env.CREDITS_SALES;
+    const pOff = metaOf(privacyPage(BASE));
+    process.env.CREDITS_SALES = "on";
+    const pOn = metaOf(privacyPage(BASE)), prOn = metaOf(ledgerPricingPage(BASE, catalog));
+    ok(/policy: no accounts, Google Analytics/.test(pOff) && /policy: no accounts to pay from a wallet, Google Analytics/.test(pOn), `privacy meta: "no accounts" bare while credits are off, scoped to a wallet while on (${pOn.slice(0, 70)})`);
+    // The shell clips a description to the sentences that fit, so the template
+    // is read too: the sentence that says it is scoped wherever it is shown.
+    const pricingSrc = readFileSync(new URL("../src/ledger-pricing.js", import.meta.url), "utf8");
+    ok(!/No signup(?! to pay from a wallet)/.test(prOn) && /No signup\$\{creditsSalesEnabled\(\) \? " to pay from a wallet" : ""\}, no minimum/.test(pricingSrc) && !/No signup, no minimum/.test(pricingSrc), `pricing meta: "No signup" is bare only while credits are off, scoped to a wallet while on`);
+  } finally { if (prior === undefined) delete process.env.CREDITS_SALES; else process.env.CREDITS_SALES = prior; }
+}
+// "No signup, no API key" and "No accounts" said of the whole service are the
+// wallet path's while credits (a bearer key bought signed in by email) are on
+// sale (src/credits-sales.js noSignupSentence, noAccountsSentence).
+{
+  const { securityPage } = await import("../src/security-page.js");
+  const { trustPage } = await import("../src/trust-page.js");
+  const { frontDoor } = await import("../src/front-door.js");
+  const { buildAgentRegistration, buildOurAgentCard } = await import("../src/tools/a2a-card.js");
+  const { WALLET_NO_SIGNUP } = await import("../src/credits-sales.js");
+  const catalog = { "POST /api/hash": { slug: "hash", price: "$0.001", category: "text", description: "Hash text." } };
+  const render = () => ({
+    security: strip(securityPage(BASE)), trust: strip(trustPage(BASE)), access: frontDoor(catalog, BASE).access,
+    registration: buildAgentRegistration({ baseUrl: BASE, toolCount: 500 }).description, card: buildOurAgentCard({ baseUrl: BASE, version: "1", toolCount: 500 }).description,
+  });
+  const prior = process.env.CREDITS_SALES, priorOauth = process.env.MCP_OAUTH;
+  try {
+    delete process.env.CREDITS_SALES; delete process.env.MCP_OAUTH;
+    const off = render(), privOff = strip(privacyPage(BASE));
+    process.env.CREDITS_SALES = "on"; process.env.MCP_OAUTH = "on";
+    const on = render(), privOn = strip(privacyPage(BASE));
+    ok(/No accounts and no passwords\./.test(off.security) && /No accounts and no passwords\./.test(off.trust) && /^No account, no API key\./.test(off.access) && /No account and no API key\.$/.test(off.registration) && /No account and no API key\. The same catalog/.test(off.card), "credits off: the bare no-account and no-key sentences are unchanged");
+    const bare = /No accounts and no passwords|No account, no API key|No account and no API key|No signup, no API keys?/;
+    const scoped = /Paying from a wallet needs no account and no password; prepaid credits are managed by signing in with an emailed code\./;
+    ok(Object.values(on).every((t) => !bare.test(t)) && scoped.test(on.security) && scoped.test(on.trust) && on.access.startsWith(WALLET_NO_SIGNUP) && on.registration.endsWith(WALLET_NO_SIGNUP) && on.card.includes(WALLET_NO_SIGNUP), `credits on: each is scoped to paying from a wallet (${Object.entries(on).filter(([, t]) => bare.test(t)).map(([k]) => k).join(", ") || "none bare"})`);
+    ok(/The hosted connector takes no account\. An unpaid call/.test(privOff) && /The hosted connector takes no account to pay from a wallet \(connecting an app to a credits balance signs in by email, described above ?\)\./.test(privOn), "privacy: the connector takes no account, scoped while the credits connector is on");
+  } finally {
+    if (prior === undefined) delete process.env.CREDITS_SALES; else process.env.CREDITS_SALES = prior;
+    if (priorOauth === undefined) delete process.env.MCP_OAUTH; else process.env.MCP_OAUTH = priorOauth;
+  }
+  // The pages rendered elsewhere (the /tools, /skills and chain market pages)
+  // type the bare phrase only as the off-state argument of the scoping call.
+  for (const f of ["src/ledger-catalog.js", "src/skills.js", "src/market-page.js", "src/security-page.js", "src/trust-page.js", "src/front-door.js", "src/tools/a2a-card.js", "src/pages.js", "src/seo.js", "src/acp.js", "src/mcp-http.js"]) {
+    const src = readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+    const loose = [...src.matchAll(/(?<!Sentence\(")(?:No (?:human, no )?signup, no API keys?|No accounts and no passwords|No account,? (?:and )?no API key)/g)].map((m) => m[0]);
+    ok(loose.length === 0, `${f}: no bare "no signup / no account" sentence outside the credits switch (${loose.join(" | ") || "none"})`);
+  }
+  // The per-tool page, llms.txt and the ACP manifest, rendered both ways.
+  {
+    const { toolPage } = await import("../src/pages.js");
+    const { llmsTxt, llmsFullTxt } = await import("../src/seo.js");
+    const { acpManifest } = await import("../src/acp.js");
+    const tool = { route: "/api/hash", slug: "hash", name: "Hash", category: "text", price: "$0.001", description: "Hash text.", tags: [], discovery: { inputSchema: { type: "object", properties: {} } } };
+    const cat = { "POST /api/hash": tool };
+    const renderMore = () => ({
+      tool: toolPage(BASE, tool, []), llms: llmsTxt(BASE, cat), llmsFull: llmsFullTxt(BASE, cat),
+      acp: acpManifest({ baseUrl: BASE, network: "eip155:8453", networks: ["eip155:8453"], wallet: null, toolCount: 1, powDifficulty: 18 }).payment.note,
+    });
+    const prior = process.env.CREDITS_SALES;
+    try {
+      delete process.env.CREDITS_SALES;
+      const off = renderMore();
+      process.env.CREDITS_SALES = "on";
+      const on = renderMore();
+      ok(/x402 in [^"]*\. No signup, no API key\./.test(off.tool) && /No human, no signup, no API key: the payment is the identity\./.test(off.llmsFull) && /^Send a signed x402 payment header with each API call\. No signup, no API key - the payment IS the authentication\.$/.test(off.acp), "credits off: the tool page, llms-full.txt and the ACP note keep their bare sentence");
+      const bare = /No (?:human, no )?signup, no API keys?/;
+      ok(Object.values(on).every((t) => !bare.test(t)) && on.tool.includes(WALLET_NO_SIGNUP) && on.llmsFull.includes(WALLET_NO_SIGNUP) && on.acp.endsWith(WALLET_NO_SIGNUP), `credits on: the tool page, llms.txt, llms-full.txt and the ACP note scope it to a wallet (${Object.entries(on).filter(([, t]) => bare.test(t)).map(([k]) => k).join(", ") || "none bare"})`);
+      const summaryOf = (t) => t.split("\n").find((l) => l.startsWith("> ")) || "";
+      ok(summaryOf(off.llms).length > 0 && ![summaryOf(off.llms), summaryOf(on.llms)].some((l) => /no signup/i.test(l)), "llms.txt drops the sentence from its summary either way");
+    } finally { if (prior === undefined) delete process.env.CREDITS_SALES; else process.env.CREDITS_SALES = prior; }
+  }
+  const skillsSrc = readFileSync(new URL("../src/skills.js", import.meta.url), "utf8");
+  ok(/per pack, no signup\$\{creditsSalesEnabled\(\) \? " to pay from a wallet" : ""\}\./.test(skillsSrc), "/skills: the description's no-signup clause is scoped while credits are on");
 }
 ok(/under penalty of perjury/.test(cr) && /physical or electronic signature/.test(cr), "terms: the notice elements");
 delete process.env.COMPANY_POSTAL_ADDRESS;

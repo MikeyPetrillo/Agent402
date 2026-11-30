@@ -58,6 +58,8 @@ export function ownStoreEnv(label = "server") {
     // The referral gate's open-settlement book (src/referral-book.js).
     REFERRAL_BOOK_FILE: join(dir, "referral-settlements.json"),
     REFERRAL_ANSWER_DIR: join(dir, "referral-answers"),
+    // The paid router call records (src/router-calls.js).
+    ROUTER_CALLS_FILE: join(dir, "router-calls.ndjson"),
     // The card stores' record directories (src/credits.js, src/human-checkout.js).
     CREDITS_DIR: join(dir, "credits"),
     // The issued receipts kept for audit reports (src/receipt-store.js).

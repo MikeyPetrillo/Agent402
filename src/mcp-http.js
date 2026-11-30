@@ -128,7 +128,7 @@ import { needsAsyncOrWait } from "./slow-sync-window.js";
 import { PUSH_EXCEPTION } from "./tempo-push-debts.js";
 import { publicPremiumClause as premiumClause } from "./public-networks.js";
 import { paidPriceUsd } from "./paid-price.js";
-import { creditsSalesEnabled, creditsKeyQualifier, creditsConnectorOn, CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsKeyQualifier, creditsConnectorOn, CREDITS_CONNECTOR_PATH, noSignupSentence } from "./credits-sales.js";
 import { connectorNextStep, waitInWords, freeModeServer } from "./next-step-copy.js";
 import { attributionOf, notCallersInput, faultAdvice } from "./tool-error-fields.js";
 import { redactSecrets } from "./tools/redact.js";
@@ -497,7 +497,7 @@ export function mcpServerCard({ baseUrl, path = "/mcp", serverName = "agent402",
   };
 }
 
-export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = () => {}, onPaidCutoff = () => {}, getLeaderboard = null, getMppLeaderboard = null, mppLoopback = null, x402Loopback = null, creditsLoopback = null, payWires = null, decideFeedback = null, taskStore = null, taskStoreDir = null, path = "/mcp", profile = null, maxToolInputElements = MCP_MAX_TOOL_INPUT_ELEMENTS, serverCardAliases = [], offerCacheMax = OFFER_CACHE_MAX, quietMiss = () => false, externalServes = null }) {
+export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = () => {}, onPaidCutoff = () => {}, getLeaderboard = null, getMppLeaderboard = null, mppLoopback = null, x402Loopback = null, creditsLoopback = null, payWires = null, decideFeedback = null, taskStore = null, taskStoreDir = null, path = "/mcp", profile = null, maxToolInputElements = MCP_MAX_TOOL_INPUT_ELEMENTS, serverCardAliases = [], offerCacheMax = OFFER_CACHE_MAX, quietMiss = () => false, externalServes = null, onRoutingAnswer = () => {}, isOwnTraffic = () => false }) {
   // The wires this mount takes in the call. `payWires` is the boot's own
   // account (src/connector-pay.js connectorWires, the source the pages read):
   // a wire it denies has no loopback here, so the capability advertisement,
@@ -835,7 +835,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     } catch { return false; }
   }
 
-  function buildServer(ip, signal, heartbeatToken = null, { skillsCaps = false, reqHeaders = {}, paymentCall = false, quiet = false, grant = null, plainNames = false, largeBody = false } = {}) {
+  function buildServer(ip, signal, heartbeatToken = null, { skillsCaps = false, reqHeaders = {}, paymentCall = false, quiet = false, grant = null, plainNames = false, largeBody = false, ownTraffic = false } = {}) {
     const plainText = (t) => (plainNames ? plainToolText(t) : t);
     const server = new Server(
       {
@@ -1691,7 +1691,21 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       return notify || notifyMail ? { ...created, _meta: { [NOTIFY_RESULT_META]: { ...(notify || {}), ...(notifyMail || {}) } } } : created;
     }
 
-    server.setRequestHandler("tools/call", async (req, ctx) => {
+    // The routing tools answered for a caller that is not our own traffic are
+    // counted per surface (onRoutingAnswer, src/stats.js): a result that is
+    // not an error, and for catalog.call only a call whose slug resolved to a
+    // catalog tool. Counts only: never the query, the caller or the match.
+    const ROUTING_SURFACES = { "catalog.find": "mcp-catalog-find", "catalog.search": "mcp-catalog-search", "catalog.call": "mcp-catalog-call" };
+    const countedCall = (handler) => async (req, ctx) => {
+      const out = await handler(req, ctx);
+      try {
+        const name = resolveListedName(req.params?.name);
+        const surface = Object.hasOwn(ROUTING_SURFACES, name) ? ROUTING_SURFACES[name] : null;
+        if (surface && !ownTraffic && out && !out.isError && (name !== "catalog.call" || callTargetOf(name, req.params?.arguments || {}).entry)) onRoutingAnswer(surface);
+      } catch { /* a tally never fails a call */ }
+      return out;
+    };
+    server.setRequestHandler("tools/call", countedCall(async (req, ctx) => {
       const { name: rawName, arguments: args = {} } = req.params;
       const name = resolveListedName(rawName);
       const overBound = toolInputBoundRefusal(rawName, args, maxToolInputElements);
@@ -1920,7 +1934,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
                 tagline: p.tagline,
               })),
             },
-            paidAccess: `Every tool, no rate limit: pay per call in ${RAILS_PAREN} via the x402 protocol - npx agent402-mcp with AGENT_KEY (EVM) and/or SOLANA_AGENT_KEY (Solana), or a prepaid credits key${creditsKeyQualifier()} (AGENT402_CREDITS_KEY), or any x402 HTTP client - or over MPP (Machine Payments Protocol) with an mppx client, settling USDC on Base/Celo or ${tempoCurrencyPhrase()} natively on Tempo. No signup, no API key; most tools ${TYPICAL_PRICE_RANGE.text} per call${gatewayRange ? `, LLM gateway tiers ${gatewayRange}` : ""}, multi-tool skill packs ${PACK_PRICE_RANGE.text}.`,
+            paidAccess: `Every tool, no rate limit: pay per call in ${RAILS_PAREN} via the x402 protocol - npx agent402-mcp with AGENT_KEY (EVM) and/or SOLANA_AGENT_KEY (Solana), or a prepaid credits key${creditsKeyQualifier()} (AGENT402_CREDITS_KEY), or any x402 HTTP client - or over MPP (Machine Payments Protocol) with an mppx client, settling USDC on Base/Celo or ${tempoCurrencyPhrase()} natively on Tempo. Paying from a wallet needs no signup and no API key; most tools ${TYPICAL_PRICE_RANGE.text} per call${gatewayRange ? `, LLM gateway tiers ${gatewayRange}` : ""}, multi-tool skill packs ${PACK_PRICE_RANGE.text}.${creditsSalesEnabled() ? ` No wallet? Prepaid credits are sold by card at ${baseUrl}/credits.` : ""}`,
             ...(sellersListed ? { ecosystem: "Call sellers.list to see which x402 sellers (any wallet, not just this host) are settling the most USDC (primarily on Base) in the last 24h, or sellers.list with wire=mpp for MPP sellers ranked by on-chain USDC.e transfers on Tempo - discovers the live economy beyond this catalog." } : {}),
             missingATool: "Call demand.request (or POST /api/wish) with what you needed. We cluster and track demand - repeated requests get built.",
             docs: `${baseUrl}/llms.txt`,
@@ -2059,7 +2073,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
               rails: RAILS_PAREN,
               baseGas: BASE_NO_GAS_SENTENCE,
               start: `${baseUrl}/start`,
-              setup: `run the agent402-mcp npm server: \`npx agent402-mcp\` with ${npmEvmSetup} and/or SOLANA_AGENT_KEY=<base58 secret> for Solana. ${NPM_WALLET_WARNING} No signup, no API key.`,
+              setup: `run the agent402-mcp npm server: \`npx agent402-mcp\` with ${npmEvmSetup} and/or SOLANA_AGENT_KEY=<base58 secret> for Solana. ${NPM_WALLET_WARNING} ${noSignupSentence("No signup, no API key.")}`,
               // DERIVED. Both ranges here were hand-typed and kept through two
               // repricings: the pack ceiling was over ten times the real one and
               // the report range stopped a tier short of the priciest product.
@@ -2308,7 +2322,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         if (err instanceof McpError) throw err;
         return { content: [{ type: "text", text: `Agent402: ${mcpErrorText(err)}` }], isError: true };
       }
-    });
+    }));
 
     return server;
   }
@@ -2533,7 +2547,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       // _ and - only, for a host that refuses a dot in a tool name
       // (plainToolName); every call resolves either spelling.
       const plainNames = req.query?.tool_names === PLAIN_TOOL_NAMES_VALUE;
-      const serverOpts = { skillsCaps, reqHeaders: req.headers, paymentCall, quiet, grant: creditsLoopback ? req.mcpCreditsGrant || null : null, plainNames, largeBody: readOnLargePath(req) };
+      let ownTraffic = quiet;
+      try { ownTraffic = quiet || Boolean(isOwnTraffic(req)); } catch { ownTraffic = true; }
+      const serverOpts = { skillsCaps, reqHeaders: req.headers, paymentCall, quiet, ownTraffic, grant: creditsLoopback ? req.mcpCreditsGrant || null : null, plainNames, largeBody: readOnLargePath(req) };
       // Client disconnect: abort in-flight handler work AND close the transport
       // (F14) — not just close the transport while the handler keeps running.
       res.on("close", () => { ac.abort(); try { transport?.close(); } catch { /* already closing */ } });

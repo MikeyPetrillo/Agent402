@@ -20,7 +20,7 @@ export const creditsSalesEnabled = () => creditsSalesSwitch() && creditsGuardsRe
 
 // The terms version a credits checkout records (the date printed on /terms;
 // scripts/test-nc-sales-tax.js checks they match).
-export const TERMS_VERSION = "2026-11-29";
+export const TERMS_VERSION = "2026-11-30";
 
 // The most one buyer may buy in any 24 hours (CREDITS_DAILY_MAX_USD, default
 // $50), in cents. Read at call time; src/credits.js enforces it, and a pack
@@ -62,7 +62,7 @@ export const creditsBalanceMaxCents = () => {
 // and this one (never a day after today, UTC), and a credits checkout records
 // that printed date as the terms version the buyer accepted. With sales off
 // the pages keep their own dates.
-export const CREDITS_SALES_TERMS_DATE = "2026-11-24";
+export const CREDITS_SALES_TERMS_DATE = "2026-11-30";
 export function creditsLegalDate(own, today = new Date().toISOString().slice(0, 10)) {
   if (!creditsSalesEnabled()) return own;
   return CREDITS_SALES_TERMS_DATE > own && CREDITS_SALES_TERMS_DATE <= today ? CREDITS_SALES_TERMS_DATE : own;
@@ -85,6 +85,16 @@ export function creditsPrepaymentPhrase() {
 // any key ("a prepaid credits key"); while they are not, only one already
 // issued.
 export function creditsKeyQualifier() { return creditsSalesEnabled() ? "" : " already issued"; }
+
+// "No signup, no API key" is the wallet path's while credits are sold: a
+// credits key is a bearer key bought signed in by email. `off` is the copy's
+// own wording while they are not; while they are, the one scoped sentence.
+export const WALLET_NO_SIGNUP = "Paying from a wallet needs no signup and no API key.";
+export function noSignupSentence(off) { return creditsSalesEnabled() ? WALLET_NO_SIGNUP : off; }
+// "No accounts" said of the whole service, scoped the same way.
+export function noAccountsSentence(off) {
+  return creditsSalesEnabled() ? "Paying from a wallet needs no account and no password; prepaid credits are managed by signing in with an emailed code." : off;
+}
 
 // The pointer a credits refusal carries. While packs are on sale it is the
 // top-up page; while they are not, that page sells nothing, so the answer

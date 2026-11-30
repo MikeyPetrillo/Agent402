@@ -9,6 +9,7 @@
 //   GET /acp/manifest — service metadata (who, what, how to buy)
 
 import { toolList, CATEGORIES } from "./pages.js";
+import { noSignupSentence } from "./credits-sales.js";
 
 /**
  * ACP product feed — each tool in the catalog becomes an ACP product with
@@ -76,7 +77,7 @@ export function acpManifest({ baseUrl, network, networks, wallet, toolCount, pow
       primary_network: network,
       pay_to: wallet || null,
       non_custodial: true,
-      note: "Send a signed x402 payment header with each API call. No signup, no API key - the payment IS the authentication.",
+      note: `Send a signed x402 payment header with each API call. ${noSignupSentence("No signup, no API key - the payment IS the authentication.")}`,
     },
     free_tier: {
       protocol: "proof-of-work",

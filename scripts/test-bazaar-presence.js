@@ -21,7 +21,7 @@ import {
   DEFAULT_ABOVE_MAX_ROUTES, DEFAULT_ABOVE_MAX_SPEND_USD, mcpCatalogRows, mcpCapUsd, mcpBuyableSlugs,
 } from "./bazaar-presence.js";
 import { validateOne } from "./bazaar-validate.js";
-import { aboveCeilingRoutes, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD, PRESENCE_MAX_SPEND_USD } from "./lib/keepalive-plan.js";
+import { aboveCeilingRoutes, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD, PRESENCE_MAX_SPEND_USD, CLEANUP_BUYS, cleanupBuyOf } from "./lib/keepalive-plan.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -215,6 +215,78 @@ const slugsOf = (list) => list.map((r) => r.slug).sort();
   ok(slugsOf(d.buy).join() === "memory-read", `the GET sharing a path with an exempt POST is bought (${slugsOf(d.buy).join()})`);
   ok(d.exempt.some((e) => e.slug === "memory-write" && e.why === "lasting-effect"), "the POST on that path stays exempt");
   ok(d.state.missing["GET /api/memory"] === "bought" && d.state.missing["POST /api/memory"] === "lasting-effect", "the state keys each by method and path");
+}
+
+// --- lasting-effect routes: one with a clean close is bought, the rest never page ---
+{
+  const le = { endpoints: [row("browser-session", "$0.005"), row("memory-write", "$0.001"), row("keep", "$0.001")] };
+  const paths = le.endpoints.map((r) => r.path);
+  const minus = (...s) => paths.filter((p) => !s.some((x) => p === `/api/${x}`));
+  const rd = (...s) => reading([minus(...s), minus(...s)], le);
+  ok(Object.keys(CLEANUP_BUYS).join() === "browser-session" && cleanupBuyOf("browser-session") && !cleanupBuyOf("memory-write"), "the cleanup allowlist is explicit: browser-session alone");
+  const first = decide({ reading: rd("browser-session", "memory-write"), prev: null });
+  ok(slugsOf(first.buy).join() === "browser-session", `browser-session (a session opened and closed in one paid call) is bought (${slugsOf(first.buy).join()})`);
+  ok(first.exempt.some((e) => e.slug === "memory-write" && e.why === "lasting-effect") && first.state.missing["POST /api/memory-write"] === "lasting-effect", "a lasting-effect route with no cleanup rule stays exempt and remembered");
+  ok(logLines(first).some((l) => l === "  missing POST /api/memory-write (not buyable here: lasting-effect; never paged)"), "the log names it as not buyable here");
+  const second = decide({ reading: rd("browser-session", "memory-write"), prev: first.state });
+  ok(second.buy.length === 0 && second.repeat.map((m) => m.slug).join() === "browser-session" && second.action === "open", "browser-session still missing after its buy pages, like any bought route");
+  ok(!issueBody(second).includes("/api/memory-write") && second.unbuyable.map((m) => m.slug).join() === "memory-write", "the route not buyable here is left out of the issue");
+  // The production case: only a lasting-effect route with no cleanup rule is
+  // missing, check after check. It never opens the issue, and an open one closes.
+  let s1 = decide({ reading: rd("memory-write"), prev: null }).state;
+  const quiet = [];
+  for (let i = 0; i < 3; i++) { const d = decide({ reading: rd("memory-write"), prev: s1 }); quiet.push(d.action); s1 = d.state; }
+  ok(quiet.every((a) => a === "none"), `a non-closable lasting-effect route missing check after check never opens the issue (${quiet.join(",")})`);
+  ok(s1.missing["POST /api/memory-write"] === "lasting-effect", "and it stays remembered");
+  const closes = decide({ reading: rd("memory-write"), prev: s1, openIssue: true });
+  ok(closes.action === "close", `an open issue closes while only a route not buyable here is missing (${closes.action})`);
+  ok(logLines(closes).some((l) => l === "  still missing POST /api/memory-write (not buyable here: lasting-effect; never paged)") && /missing on the check before too 1\)/.test(logLines(closes)[0]), "the log still names it on every check and counts it");
+  const lostQuiet = decide({ reading: rd("memory-write"), prev: null, openIssue: true, issueListed: new Set(["POST /api/memory-write"]) });
+  ok(lostQuiet.action === "close", `lost state: an issue listing only a route not buyable here closes (${lostQuiet.action})`);
+  // The state an older check left (browser-session unbought as lasting-effect)
+  // buys it once now; it still pages until it is listed.
+  const legacy = decide({ reading: rd("browser-session"), prev: { missing: { "POST /api/browser-session": "lasting-effect" }, unreadable: 0 }, openIssue: true });
+  ok(slugsOf(legacy.buy).join() === "browser-session" && legacy.action === "update" && legacy.state.missing["POST /api/browser-session"] === "bought", "browser-session left unbought by an older check is bought once now, and still pages");
+  ok(decide({ reading: rd("browser-session"), prev: legacy.state, openIssue: true }).buy.length === 0, "and not again on the check after");
+  ok(decide({ reading: rd(), prev: legacy.state, openIssue: true }).action === "close", "listed again: the issue closes");
+  const capped = decide({ reading: rd("browser-session"), prev: null, maxSpendUsd: "0.001" });
+  ok(capped.buy.length === 0 && capped.refused, "its buy stays under the run's spend cap");
+}
+
+// --- the buy itself: browser-session opens and closes in the same paid call ---
+{
+  const { buyMissingRoute } = await import("./refresh-bazaar.js");
+  const { BROWSER_SESSION_TOOLS } = await import("../src/tools/browser-session-kit.js");
+  const published = BROWSER_SESSION_TOOLS.find((t) => t.slug === "browser-session").discovery.input;
+  const t = { slug: "browser-session", method: "POST", path: "/api/browser-session", priceUsd: 0.005, asyncMaxSeconds: null };
+  const key = "POST /api/browser-session";
+  const examplesWith = (body) => { const m = new Map([[key, body]]); m.multipart = new Map(); return m; };
+  const results = () => ({ ok: 0, fail: 0, errors: [], bought: new Set(), failedPaths: [] });
+  const budget = { refused: null };
+  const quietLog = { log: () => {}, warn: () => {} };
+  const stub = (answer) => {
+    const calls = [];
+    const payFetch = async (url, init) => { calls.push({ url, body: JSON.parse(init.body) }); return new Response(JSON.stringify(answer), { status: 200, headers: { "content-type": "application/json" } }); };
+    return { calls, payFetch };
+  };
+  ok(CLEANUP_BUYS["browser-session"].requestClean(published), `the published example opens and closes in one call (${JSON.stringify(published)})`);
+  const closed = stub({ session: { id: "bs_x", opened: true, closed: true, closedReason: "closed" }, step: { action: "goto", ok: true } });
+  const r1 = results();
+  await buyMissingRoute(t, { payFetch: closed.payFetch, examples: examplesWith(published), budget, results: r1, ...quietLog });
+  ok(closed.calls.length === 1 && closed.calls[0].body.close === true && closed.calls[0].body.action === "goto" && !closed.calls[0].body.sessionId, "one paid call is sent, a goto with close: true and no sessionId");
+  ok(r1.ok === 1 && r1.fail === 0 && r1.bought.has(t.path), "the route is bought, and the answer confirms the session closed");
+  const open = stub({ session: { id: "bs_x", opened: true, closed: false }, step: { action: "goto", ok: true } });
+  const r2 = results();
+  await buyMissingRoute(t, { payFetch: open.payFetch, examples: examplesWith(published), budget, results: r2, ...quietLog });
+  ok(r2.bought.has(t.path) && r2.fail === 1 && /did not confirm/.test(r2.errors.join()), "an answer that leaves the session open fails the run (bought, so never sent again)");
+  const leaky = stub({ session: { closed: true } });
+  const r3 = results();
+  await buyMissingRoute(t, { payFetch: leaky.payFetch, examples: examplesWith({ action: "goto", url: "https://agent402.tools/" }), budget, results: r3, ...quietLog });
+  ok(leaky.calls.length === 0 && r3.fail === 1 && r3.ok === 0, "an example that would leave the session open is refused before anything is signed");
+  const other = stub({ ok: true });
+  const r4 = results();
+  await buyMissingRoute({ ...t, slug: "cheap-a", path: "/api/cheap-a" }, { payFetch: other.payFetch, examples: new Map([["POST /api/cheap-a", { a: 1 }]]), budget, results: r4, ...quietLog });
+  ok(other.calls.length === 1 && r4.ok === 1 && r4.fail === 0, "control: a route with no cleanup rule is bought as before");
 }
 
 // --- routes above the ceiling: bought once per absence under caps of their own ---

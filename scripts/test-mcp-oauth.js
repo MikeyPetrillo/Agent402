@@ -1000,7 +1000,7 @@ try {
   ok(spoof.status === 402 && !spoof.headers.get("x-credits-balance"), "a grant header sent from outside is not read (the unpaid 402)");
 
   // ---- the balance page: connected apps ----
-  const isLink = (m) => /Sign in to your Agent402 credits balance/.test(m.subject || "");
+  const isLink = (m) => /\/credits\/account\/verify\?t=/.test(m.text || "");
   const before = mails.filter((m) => m.to === "buyer@example.com" && isLink(m)).length;
   await fetch(`${B}/credits/account/sign-in`, { method: "POST", headers: { "content-type": "application/json", ...same }, body: JSON.stringify({ email: "buyer@example.com" }) });
   const link = (/(https:\/\/\S+\/credits\/account\/verify\?t=\S+)/.exec((await waitMail("buyer@example.com", before + 1, isLink))?.text || "") || [])[1];

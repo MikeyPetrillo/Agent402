@@ -5,7 +5,9 @@
 // concurrent holds on a balance that covers one leave exactly one holder, a
 // hold becomes spend only on a final 200 and comes back on anything else;
 // while signed receipts are served, a final 200 is debited before its answer
-// ends and the history names the debit's id.
+// ends and the history names the debit's id; a key the webhook minted first
+// for a checkout bound to a browser's reveal nonce is shown once, to two
+// concurrent reads with that nonce from two containers, and never without it.
 // Requires STATE_DATABASE_URL (CI fails without it).
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import { looseCreditsChecks } from "./lib/credits-loose-checks.js"; // wide purchase checks (see the file)
@@ -16,7 +18,7 @@ import { EventEmitter } from "node:events";
 import { requireTestPg } from "./lib/test-pg.js";
 requireTestPg({ label: "test-credits-pg" });
 const sdb = await import("../src/state-db.js");
-const { createCredits, hashKey, usdToMicro, emailKeyOf, ensureCreditsIndexes, CREDITS_INDEXES, CREDITS_LOOKUP_SQL } = await import("../src/credits.js");
+const { createCredits, REVEAL_KEEP_MS, hashKey, usdToMicro, emailKeyOf, ensureCreditsIndexes, CREDITS_INDEXES, CREDITS_LOOKUP_SQL } = await import("../src/credits.js");
 const { reserveHangupForgiveness, hangupForgiven } = await import("../src/hangup-forgiveness.js");
 
 let pass = 0, fail = 0;
@@ -68,6 +70,52 @@ try {
   ok((await rowRec(HASH))?.balanceMicro === 20_000_000 && (await sdb.stateQuery(`SELECT count(*)::int AS n FROM ${sdb.stateDbSchema()}.records WHERE collection = 'credits' AND id LIKE 'k\\_%' ESCAPE '\\'`)).rows[0].n === 2, "the minted key is one row; the losing claim left no orphan row");
   ok(JSON.parse(readFileSync(join(DIR, "_sessions.json"), "utf8")).cs_new === HASH && fileRec(HASH).balanceMicro === 20_000_000, "the claim is written through to the directory (index and key file)");
   ok((await B.balance(KEY))?.balanceUsd === 20, "the other instance reads the row, not a cache");
+
+  // ---- (2b) the thanks page's one reveal, on the rows -----------------------
+  {
+    const { createHash } = await import("node:crypto");
+    const nonce = "N".repeat(43);
+    sessions.cs_rev = { id: "cs_rev", mode: "payment", payment_status: "paid", payment_intent: "pi_rev", customer_details: { email: "rev@example.com" }, metadata: { credits_pack: "credits-20", credits_reveal: createHash("sha256").update(nonce).digest("hex") } };
+    const tagSecret = Buffer.from("reveal-test-secret");
+    const R1 = createCredits({ stripe, baseUrl: "https://agent402.tools", storeDir: DIR, log: quiet, tagSecret });
+    const R2 = createCredits({ stripe, baseUrl: "https://agent402.tools", storeDir: DIR, log: quiet, tagSecret });
+    await R1.ready(); await R2.ready();
+    const hook = await R1.claim("cs_rev");
+    ok(hook.status === "claimed" && !hook.key && hook.keyId, "the webhook mints first and is not answered the key");
+    const row = (await sdb.stateQuery(`SELECT body FROM ${sdb.stateDbSchema()}.records WHERE collection = 'credits' AND id = '_reveals'`)).rows[0]?.body || {};
+    ok(row.cs_rev && !/a402_/.test(JSON.stringify(row)), "the kept key is a sealed row entry, never text");
+    ok(!(await R2.claim("cs_rev")).key && !(await R2.claim("cs_rev", { reveal: "M".repeat(43) })).key, "a read without the nonce or with another one gets nothing");
+    const [r1, r2] = await Promise.all([R1.claim("cs_rev", { reveal: nonce }), R2.claim("cs_rev", { reveal: nonce })]);
+    const shown = [r1, r2].filter((r) => r.key);
+    ok(shown.length === 1 && shown[0].status === "minted" && shown[0].keyId === hook.keyId && (await R2.balance(shown[0].key))?.balanceUsd === 20, `two concurrent reads with the nonce from two containers: exactly one gets the working key (${r1.status}, ${r2.status})`);
+    const after = (await sdb.stateQuery(`SELECT body FROM ${sdb.stateDbSchema()}.records WHERE collection = 'credits' AND id = '_reveals'`)).rows[0]?.body || {};
+    ok(!after.cs_rev && !(await R1.claim("cs_rev", { reveal: nonce })).key, "the sealed key is erased once shown");
+    // A reveal nobody takes is deleted once it lapses: by a take that finds
+    // it, and by the sweep, with no other reveal ever written.
+    {
+      let clock = Date.now();
+      const T = createCredits({ stripe, baseUrl: "https://agent402.tools", storeDir: DIR, log: quiet, tagSecret, now: () => clock });
+      await T.ready();
+      const revealsRow = async () => (await sdb.stateQuery(`SELECT body FROM ${sdb.stateDbSchema()}.records WHERE collection = 'credits' AND id = '_reveals'`)).rows[0]?.body || {};
+      for (const [sid, how] of [["cs_lapse_take", "take"], ["cs_lapse_sweep", "sweep"]]) {
+        sessions[sid] = { id: sid, mode: "payment", payment_status: "paid", payment_intent: `pi_${sid}`, customer_details: { email: "lapse@example.com" }, metadata: { credits_pack: "credits-20", credits_reveal: createHash("sha256").update(nonce).digest("hex") } };
+        const h = await T.claim(sid);
+        ok(h.status === "claimed" && (await revealsRow())[sid], `the webhook's claim keeps a sealed row entry (${how})`);
+        await T.sweepReveals();
+        ok((await revealsRow())[sid], `a sweep inside its life keeps it (${how})`);
+        clock += REVEAL_KEEP_MS + 1;
+        if (how === "take") ok(!(await T.claim(sid, { reveal: nonce })).key, "a take past its life shows nothing");
+        else await T.sweepReveals();
+        ok(!(await revealsRow())[sid], `a lapsed reveal nobody took is deleted from the row by the ${how}`);
+        // The later sections count the keys they made.
+        const hash = (await sdb.stateQuery(`SELECT body->>$1 AS h FROM ${sdb.stateDbSchema()}.records WHERE collection = 'credits' AND id = '_sessions'`, [sid])).rows[0]?.h;
+        ok(Boolean(hash), `the claim indexed its key (${how})`);
+        await sdb.stateQuery(`DELETE FROM ${sdb.stateDbSchema()}.records WHERE collection = 'credits' AND id = $1`, [`k_${hash}`]);
+      }
+    }
+    // The later sections count the keys they made.
+    if (shown[0]) await sdb.stateQuery(`DELETE FROM ${sdb.stateDbSchema()}.records WHERE collection = 'credits' AND id = $1`, [`k_${hashKey(shown[0].key)}`]);
+  }
 
   // ---- (3) holds: two concurrent, one balance ------------------------------
   const [h1, h2] = await Promise.all([A.authorize(KEY, 19.5), B.authorize(KEY, 19.5)]);

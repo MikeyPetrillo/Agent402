@@ -9,6 +9,7 @@ import { ledgerShell, ledgerFooterCompact, esc, fmtNum, codeBlock } from "./ledg
 import { toolList, CATEGORIES } from "./pages.js";
 import { isComputePayable, powCostPhrase } from "./pow.js";
 import { RAILS_OR } from "./rails.js";
+import { noSignupSentence } from "./credits-sales.js";
 import { isPhoneReady, PHONE_READY_DEFINITION } from "./phone-ready.js";
 
 /**
@@ -102,7 +103,7 @@ export function ledgerCatalogPage(baseUrl, catalog, skillPacks, query = {}) {
   // ---- SEO ----
   const canonical = baseUrl + "/tools";
   const title = `${fmtNum(count)} pay-per-call tools for AI agents - Agent402 Tools`;
-  const description = `${fmtNum(count)} tools an AI agent can call and pay for per request in USDC. ${fmtNum(freeCount)} run free on proof-of-work. No signup, no API keys. Browse by category, or describe a task and let the router resolve it.`;
+  const description = `${fmtNum(count)} tools an AI agent can call and pay for per request in USDC. ${fmtNum(freeCount)} run free on proof-of-work. ${noSignupSentence("No signup, no API keys.")} Browse by category, or describe a task and let the router resolve it.`;
 
   const orgLd = siteOrgLd(baseUrl);
   const breadcrumbLd = { "@type": "BreadcrumbList", itemListElement: [

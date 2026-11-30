@@ -334,6 +334,53 @@ try {
     const fresh = childJson(execFileSync(process.execPath, ["--input-type=module", "-e", src], { env: { ...process.env, SALES_LEDGER_DB: join(DIR, "absent3", "agent402-sales.db") }, cwd: ROOT, encoding: "utf8" }));
     ok(fresh.sources?.ask402?.sales === 1, `a fresh process reads the source from the table (${JSON.stringify(fresh.sources)})`);
   }
+
+  // ---- revenue by payment source (src/revenue-sources.js) over the database ----
+  {
+    ok((await sl.recordSale({ slug: "echo", priceUsd: 0.003, quoteUsd: 0.003, rail: "aws", network: "aws:base", payer: null, tx: "awspay-pg-1", wire: "aws" })) === true, "an AWS Marketplace sale lands");
+    ok((await sl.recordSale({ slug: "credits:starter", priceUsd: 20, rail: "card-prepaid", network: "stripe", payer: "key_pg", tx: "pi_pack_pg", wire: "stripe-checkout" })) === true, "a credits pack sale lands");
+    ok((await sl.recordSale({ slug: "hash", priceUsd: 0.25, rail: "credits", network: "stripe", payer: "key_pg", tx: null, wire: "credits" })) === true, "a credits debit lands");
+    const here = sl.salesBySource({ days: 30 });
+    const line = (b, k) => b.sources.find((s) => s.source === k);
+    const src = `
+      const sl = await import(${JSON.stringify(join(ROOT, "src/sales-ledger.js"))});
+      const sdb = await import(${JSON.stringify(join(ROOT, "src/state-db.js"))});
+      await sl.salesLedgerReady();
+      console.log(JSON.stringify({ bs: await sl.salesBySourceAsync({ days: 30 }), rev: sl.salesSummary({ days: 30 }).totals.external.revenueUsd }));
+      await sdb.closeStateDb(); process.exit(0);
+    `;
+    const fresh = childJson(execFileSync(process.execPath, ["--input-type=module", "-e", src], { env: { ...process.env, SALES_LEDGER_DB: join(DIR, "absent4", "agent402-sales.db") }, cwd: ROOT, encoding: "utf8" }));
+    const all = fresh.bs.allTime;
+    // The mirror here still holds 0xfile1 ($0.001, x402 on Base), deleted from the table above; every other line is the same.
+    const rest = (b) => JSON.stringify(b.sources.filter((s) => s.source !== "x402"));
+    ok(rest(fresh.bs.allTime) === rest(here.allTime) && line(here.allTime, "x402").sales - line(all, "x402").sales === 1 && Math.abs(line(here.allTime, "x402").usd - line(all, "x402").usd - 0.001) < 1e-9, "a fresh process reads the same breakdown from the table as this process's mirror, less the row only the mirror holds");
+    ok(line(all, "cashcat").sales === 1 && line(all, "cashcat").tokenAmount === "0.125" && line(all, "aws").sales === 1 && line(all, "aws").usd === 0.003, `the CASHCAT token amount and the AWS line come back from Postgres (${JSON.stringify([line(all, "cashcat"), line(all, "aws")])})`);
+    ok(line(all, "credits").packsSold.sales === 1 && line(all, "credits").spent.sales === 1 && line(all, "credits").usd === 0.25 && all.usd === fresh.rev, `the pack is shown, not counted, and the total is the summary's external revenue (${all.usd} vs ${fresh.rev})`);
+    ok(!JSON.stringify(fresh.bs).includes("awspay-pg-1"), "the breakdown carries no AWS payment id");
+  }
+  // ---- the operator's sales views, from a fresh process reading the table ----
+  {
+    const SOL = "So1AbCdEfGhJkLmNoPqRsTuVwXyZ123456789abcdEF";
+    const SOL2 = SOL.replace("AbCdEf", "aBcDeF");
+    ok((await sl.recordSale({ slug: "op-view", priceUsd: 0.04, rail: "usdc", network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", payer: SOL, tx: "solsig-op-1", wire: "x402" })) === true
+      && (await sl.recordSale({ slug: "op-view", priceUsd: 0.04, rail: "usdc", network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", payer: SOL2, tx: "solsig-op-2", wire: "x402" })) === true
+      && (await sl.recordSale({ slug: "op-view", priceUsd: 9, rail: "usdc", network: "base", payer: BURNER, tx: "0xopours", wire: "x402" })) === true, "the view's sales land");
+    const src = `
+      const sl = await import(${JSON.stringify(join(ROOT, "src/sales-ledger.js"))});
+      const sdb = await import(${JSON.stringify(join(ROOT, "src/state-db.js"))});
+      await sl.salesLedgerReady();
+      const t = await sl.operatorSalesByToolAsync({ days: "all", q: "op-view" });
+      const w = await sl.operatorSalesByWalletAsync({ payer: ${JSON.stringify(SOL)}, days: 30 });
+      const e = await sl.operatorSalesByWalletAsync({ payer: ${JSON.stringify(BUYER.toUpperCase().replace("0X", "0x"))}, days: "all" });
+      console.log(JSON.stringify({ t, w, e }));
+      await sdb.closeStateDb(); process.exit(0);
+    `;
+    const r = childJson(execFileSync(process.execPath, ["--input-type=module", "-e", src], { env: { ...process.env, SALES_LEDGER_DB: join(DIR, "absent5", "agent402-sales.db") }, cwd: ROOT, encoding: "utf8" }));
+    const row = r.t.rows.find((x) => x.slug === "op-view");
+    ok(r.t.rows.length === 1 && row?.sales === 2 && row.revenueUsd === 0.08 && row.payers === 2, `per tool from the table: our own sale left out, two Solana payers kept apart (${JSON.stringify(row)})`);
+    ok(r.w.sales === 1 && r.w.payer === SOL && r.w.bySlug[0]?.slug === "op-view" && r.w.byRail[0]?.network?.startsWith("solana:"), "per wallet from the table: the Solana payer in its own case only");
+    ok(r.e.sales > 0 && r.e.bySlug.length > 0, `an EVM payer in another case reads its sales (${r.e.sales})`);
+  }
 } finally {
   await sdb.__dropStateSchema();
   await sdb.closeStateDb();

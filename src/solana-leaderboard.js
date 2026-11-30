@@ -75,6 +75,10 @@ const NO_ACCOUNT_RECHECK_MS = Number(process.env.SOLANA_LB_NO_ACCOUNT_RECHECK_MS
 // the keyed lane. Two keeps the queue about two slots deep.
 const TX_CONCURRENCY = Math.max(1, Math.min(32, Number(process.env.SOLANA_LB_TX_CONCURRENCY) || 2));
 const SIG_PAGE = 1000;
+// New payments are folded this many transactions at a time, oldest first, the
+// cursor moving with each fold, so a backlog longer than one run can read is
+// taken over several runs instead of being read again from the start by each.
+export const FRESH_FOLD_TX = 100;
 const STALE_MS = 3 * REFRESH_MS;
 // How often a running scan saves its cursors (0 = after every payTo).
 const CHECKPOINT_MS = process.env.SOLANA_LB_CHECKPOINT_MS != null ? Math.max(0, Number(process.env.SOLANA_LB_CHECKPOINT_MS) || 0) : 5 * 60_000;
@@ -94,6 +98,7 @@ const STATE_VERSION = 2;
 let current = emptyBoard();
 let inFlight = null;
 let inFlightRun = null; // { cut }: the scan in flight, and whether its signal fired
+let cutLeasedRun = null; // the leased call of a run whose signal fired, until it settles (its lease released)
 let timer = null, kick = null, kick2 = null, slotSchedule = null;
 
 function emptyBoard() {
@@ -164,9 +169,14 @@ function mergeHours(into, from) {
  * totals only once every read in it has succeeded, and the cursor moves with
  * the fold, so a failure part-way leaves nothing half-counted - the next
  * cycle repeats that batch.
+ *
+ * `signal` is the run's (src/board-refresh-slots.js): once it fires the read
+ * stops before its next transaction read, folds nothing it has not finished,
+ * and answers with `cut: true` (the folds made so far and their cursors stay).
  */
-export async function readPayToIncremental(payTo, st, { rpc, creditFromTx, windowMs = 168 * 3600e3, now = Date.now(), noAccountRecheckMs = NO_ACCOUNT_RECHECK_MS, txConcurrency = TX_CONCURRENCY, budget = { left: BACKFILL_TX_PER_CYCLE }, backfillDays = BACKFILL_DAYS, scanId = null, stuckScans = STUCK_READ_SCANS } = {}) {
+export async function readPayToIncremental(payTo, st, { rpc, creditFromTx, windowMs = 168 * 3600e3, now = Date.now(), noAccountRecheckMs = NO_ACCOUNT_RECHECK_MS, txConcurrency = TX_CONCURRENCY, budget = { left: BACKFILL_TX_PER_CYCLE }, backfillDays = BACKFILL_DAYS, scanId = null, stuckScans = STUCK_READ_SCANS, signal = null, freshFoldTx = FRESH_FOLD_TX } = {}) {
   let rpcCalls = 0, txReads = 0;
+  const cut = () => !!signal?.aborted;
   const call = async (m, p) => { rpcCalls++; return rpc(m, p); };
   const nowSec = Math.floor(now / 1000);
   // State from the capped design (an event list) is dropped and re-read.
@@ -199,9 +209,12 @@ export async function readPayToIncremental(payTo, st, { rpc, creditFromTx, windo
     if (!st.ata) return finish();
   }
 
+  // Reads every transaction of `sigs` into `into`; false when the run's
+  // signal stopped it part-way (`into` is then not to be folded).
   const readTxs = async (sigs, into) => {
     const live = sigs.filter((s) => !s.err);
     for (let off = 0; off < live.length; off += txConcurrency) {
+      if (cut()) return false;
       const chunk = live.slice(off, off + txConcurrency);
       const got = await Promise.all(chunk.map(async (s) => {
         const args = [s.signature, { encoding: "jsonParsed", maxSupportedTransactionVersion: 1 }];
@@ -241,10 +254,14 @@ export async function readPayToIncremental(payTo, st, { rpc, creditFromTx, windo
         if (v?.credited) addTo(into, chunk[i].blockTime || tx.blockTime, v.amount, v.funder);
       });
     }
-    return live.length;
+    return true;
   };
 
   // 1. NEW payments since the cursor: every page, every transaction, no cap.
+  // Folded oldest first, FRESH_FOLD_TX at a time, the cursor moving with each
+  // fold: a backlog used to be folded only once all of it was read, so one a
+  // run could not finish (a busy payTo after missed rebuilds) was read again
+  // from the start by every run, and the run's signal was not read inside it.
   if (st.lastSig) {
     const fresh = [];
     let before;
@@ -259,25 +276,30 @@ export async function readPayToIncremental(payTo, st, { rpc, creditFromTx, windo
         fresh.push(s);
       }
       if (stop || !page.length) break;
+      if (cut()) return { ...finish(), cut: true };
       before = page[page.length - 1].signature;
     }
-    if (fresh.length) {
+    for (let end = fresh.length; end > 0; end -= freshFoldTx) {
+      const batch = fresh.slice(Math.max(0, end - freshFoldTx), end);
       const delta = {};
-      await readTxs(fresh, delta);
+      if (!(await readTxs(batch, delta))) return { ...finish(), cut: true };
       mergeHours(st.hours, delta);
-      st.lastSig = fresh[0].signature;
+      st.lastSig = batch[0].signature;
     }
   }
 
   // 2. BACKFILL, newest to oldest from where the first read began, paced by
   // the cycle's shared allowance. Committed a page at a time.
   while (!st.bfDone && budget.left > 0) {
+    if (cut()) return { ...finish(), cut: true };
     const params = { limit: Math.min(SIG_PAGE, budget.left) };
     if (st.bfBefore) params.before = st.bfBefore;
     const page = (await call("getSignaturesForAddress", [st.ata, params])) || [];
     const inRange = page.filter((s) => Number(s.blockTime || 0) >= st.bfFrom);
     const delta = {};
-    budget.left -= await readTxs(inRange, delta);
+    // A page cut part-way is not folded: its cursor stays, the next run reads it.
+    if (!(await readTxs(inRange, delta))) return { ...finish(), cut: true };
+    budget.left -= inRange.filter((s) => !s.err).length;
     mergeHours(st.hours, delta);
     if (!st.bfBefore && !st.lastSig && page.length) st.lastSig = page[0].signature;
     if (page.length) st.bfBefore = page[page.length - 1].signature;
@@ -321,10 +343,15 @@ export async function scanSolanaSellers(payTos, { readFn, concurrency = CONCURRE
           // retry would only read the payTo's signatures again): the row is
           // kept as it was, marked stale, and the next scan reads it.
           if (e0?.backgroundBudgetSpent) { held++; throw e0; }
+          // Past the run's bound a failed read is not retried: the scan stops.
+          if (signal?.aborted) { aborted = true; return; }
           await new Promise((res) => setTimeout(res, retryPauseMs)); r = await readFn(payTo);
         }
         rpcCalls += Number(r?.rpcCalls) || 0;
         txReads += Number(r?.read) || 0;
+        // A payTo whose read the signal stopped part-way (its last one
+        // included) is not a finished row: the scan stops, the board stays.
+        if (r?.cut) { aborted = true; return; }
         // `stale` is set EXPLICITLY on every row, including the happy path.
         // It used to appear only on the carried-over error branch below, so a
         // freshly read row carried no such key at all - which reads as "we do
@@ -421,12 +448,65 @@ export function getSolanaLeaderboardSnapshot({ self = null, now = Date.now(), wi
   };
 }
 
+// The board's JSON is built across turns, yielding once a turn has spent
+// PERSIST_SLICE_MS. The whole body in one JSON.stringify held the loop for
+// the size of every payTo's hourly buyer lists, at each checkpoint of a scan.
+// A payTo's state is copied in one turn first (its hours and their buyer
+// lists, a shallow copy), so its cursor and the totals that cursor moved are
+// saved together even while the scan reads that payTo; the copy is then
+// serialized an hour at a time.
+export const PERSIST_SLICE_MS = 8;
+const nextTurn = () => new Promise((r) => setImmediate(r));
+/** The strings whose concatenation is the board's JSON (as JSON.parse reads it), built across turns. */
+export async function solanaBoardJsonPieces(board, { sliceMs = PERSIST_SLICE_MS, clock = () => performance.now() } = {}) {
+  const { state, ...top } = board || {};
+  if (!state || typeof state !== "object" || Array.isArray(state)) return [JSON.stringify(board ?? null)];
+  const head = JSON.stringify(top);
+  const pieces = [head.length > 2 ? `${head.slice(0, -1)},"state":{` : `{"state":{`];
+  let first = true, t0 = clock();
+  const pace = async () => { if (clock() - t0 >= sliceMs) { await nextTurn(); t0 = clock(); } };
+  for (const k of Object.keys(state)) {
+    const st = state[k];
+    const hours = st && typeof st === "object" && !Array.isArray(st) ? st.hours : undefined;
+    if (!hours || typeof hours !== "object" || Array.isArray(hours)) {
+      const j = JSON.stringify(st);
+      if (j !== undefined) { pieces.push(`${first ? "" : ","}${JSON.stringify(k)}:${j}`); first = false; }
+      await pace();
+      continue;
+    }
+    // One turn: the copy this payTo is saved from.
+    const { hours: _h, ...rest } = st;
+    const restJson = JSON.stringify(rest);
+    const copy = Object.entries(hours).map(([h, b]) => [h, b && typeof b === "object" && Array.isArray(b.f) ? { ...b, f: b.f.slice() } : b]);
+    pieces.push(`${first ? "" : ","}${JSON.stringify(k)}:{"hours":{`);
+    first = false;
+    let firstHour = true;
+    for (const [h, b] of copy) {
+      const j = JSON.stringify(b);
+      if (j !== undefined) { pieces.push(`${firstHour ? "" : ","}${JSON.stringify(h)}:${j}`); firstHour = false; }
+      await pace();
+    }
+    pieces.push(restJson.length > 2 ? `},${restJson.slice(1)}` : "}}");
+  }
+  pieces.push("}}");
+  return pieces;
+}
+// Saves land in call order: each waits for the one before it, so an older
+// board built over more turns never lands after a newer one.
+let saveChain = Promise.resolve(true);
+function saveBoard(file) {
+  const board = current;
+  const run = saveChain.then(async () => docFor(file).saveSerialized(board, await solanaBoardJsonPieces(board))).then((r) => r === true, () => false);
+  saveChain = run;
+  return run;
+}
+/** Save the board and its cursors (serialized across turns). Resolves true once stored. */
 export function persistSolanaLeaderboard(file = SOLANA_LB_CACHE_FILE) {
   // `stateAt` dates the cursors (a checkpoint moves them without a new
   // board), so a reader can tell the newest copy apart from an older one
   // that carries the same `at`.
   current.stateAt = Date.now();
-  try { docFor(file).saveSync(current); } catch { /* the volume is best-effort; the next scan rebuilds */ }
+  try { return saveBoard(file); } catch { return Promise.resolve(false); /* the next scan rebuilds */ }
 }
 /**
  * Save the cursors of the scan in progress (and the board as it stands):
@@ -440,7 +520,7 @@ export function checkpointSolanaLeaderboard({ file = SOLANA_LB_CACHE_FILE } = {}
   if (!inFlight) return false;
   if (!leaseStillHeld(LEASE_NAME)) return false;
   current.stateAt = Date.now();
-  try { return docFor(file).save(current).then((r) => r === true, () => false); } catch { return false; }
+  try { return saveBoard(file); } catch { return false; }
 }
 export function loadPersistedSolanaLeaderboard(file = SOLANA_LB_CACHE_FILE) {
   const d = docFor(file);
@@ -455,7 +535,7 @@ export function loadPersistedSolanaLeaderboard(file = SOLANA_LB_CACHE_FILE) {
   return false;
 }
 export function __setSolanaLeaderboardForTest(snap) { current = { ...current, ...snap }; }
-export function __resetSolanaLeaderboardForTest() { current = emptyBoard(); inFlight = null; inFlightRun = null; }
+export function __resetSolanaLeaderboardForTest() { current = emptyBoard(); inFlight = null; inFlightRun = null; cutLeasedRun = null; }
 export function _stateForTest() { return current.state; }
 
 /** Rebuild: list payTos, scan incrementally against the persisted per-payTo state, prime the gate, persist. Deduped in flight. */
@@ -470,18 +550,31 @@ const refreshSolanaLeaderboardLeased = leased("solana-leaderboard-refresh", { tt
 // and every boot kick scanned however fresh the saved board was. A tick now
 // first takes the saved board when its finished scan (`at`) is at least as
 // new as ours and younger than `peerFreshMs` (half the interval), and scans
-// only otherwise; the check runs again under the lease. The cursors in the
-// store keep the next scan incremental. Without a state database nothing
-// changes.
+// only otherwise. The check is made under the lease, from the one read of the
+// stored board each run start makes (it used to read the whole board up to
+// three times, each parsed in one turn). The cursors in the store keep the
+// next scan incremental. Without a state database nothing changes.
 export async function refreshSolanaLeaderboard(opts = {}) {
   const peerFreshMs = Number.isFinite(opts.peerFreshMs) ? opts.peerFreshMs : REFRESH_MS / 2;
   // A scan whose signal fired is winding down, not current: wait for it to
   // stop, then rebuild afresh from the cursors it kept. Without the wait the
   // lease reads busy and the cut-short scan stood in for this run.
   // This run's own signal ends the wait (a cut run that never settles).
-  while (inFlight && inFlightRun?.cut) if (!(await windDownUnlessAborted(inFlight, opts.signal))) return { aborted: true };
-  if (!inFlight && await adoptFreshStoredSolanaLeaderboard({ prime: opts.prime, peerFreshMs }).catch(() => false)) return { adopted: true };
-  const r = await refreshSolanaLeaderboardLeased({ ...opts, peerFreshMs });
+  // The wait ends when the cut run's lease is given back too (its leased
+  // call settles after the release), so this run never finds it held.
+  for (;;) {
+    const cut = inFlight && inFlightRun?.cut ? inFlight : cutLeasedRun;
+    if (!cut) break;
+    if (!(await windDownUnlessAborted(cut, opts.signal))) return { aborted: true };
+  }
+  const leasedRun = refreshSolanaLeaderboardLeased({ ...opts, peerFreshMs });
+  const sig = opts.signal;
+  if (sig?.addEventListener) {
+    const onCut = () => { cutLeasedRun = leasedRun; };
+    if (sig.aborted) onCut(); else sig.addEventListener("abort", onCut, { once: true });
+    leasedRun.finally(() => { sig.removeEventListener?.("abort", onCut); if (cutLeasedRun === leasedRun) cutLeasedRun = null; }).catch(() => {});
+  }
+  const r = await leasedRun;
   if (r && r.skipped) await adoptPeerSolanaLeaderboard({ prime: opts.prime }).catch(() => {});
   return r;
 }
@@ -494,9 +587,95 @@ export async function adoptPeerSolanaLeaderboard(opts = {}) {
   if (inFlight) return false;
   return adoptStoredSolanaLeaderboard(opts);
 }
+// The stored board's JSON is read as text and parsed across turns: its
+// top-level fields whole, its `state` one payTo at a time, yielding once a
+// turn has spent PERSIST_SLICE_MS. One JSON.parse of the whole body held the
+// loop for every payTo's hourly buyer lists. Text that is not the shape
+// expected is parsed whole (it throws when it is not JSON).
+const isWs = (c) => c === 32 || c === 10 || c === 13 || c === 9;
+const skipWs = (t, i) => { while (i < t.length && isWs(t.charCodeAt(i))) i++; return i; };
+function stringEnd(t, i) {
+  for (let j = i + 1; ;) {
+    const q = t.indexOf('"', j);
+    if (q < 0) return -1;
+    let b = 0;
+    for (let k = q - 1; t.charCodeAt(k) === 92; k--) b++;
+    if (b % 2 === 0) return q + 1;
+    j = q + 1;
+  }
+}
+function valueEnd(t, i) {
+  const c = t.charCodeAt(i);
+  if (c === 34) return stringEnd(t, i);
+  if (c === 123 || c === 91) {
+    let depth = 0;
+    for (let j = i; j < t.length; j++) {
+      const d = t.charCodeAt(j);
+      if (d === 34) { j = stringEnd(t, j) - 1; if (j < 0) return -1; }
+      else if (d === 123 || d === 91) depth++;
+      else if ((d === 125 || d === 93) && --depth === 0) return j + 1;
+    }
+    return -1;
+  }
+  let j = i;
+  while (j < t.length) { const d = t.charCodeAt(j); if (d === 44 || d === 125 || d === 93 || isWs(d)) break; j++; }
+  return j > i ? j : -1;
+}
+const setOwn = (o, k, v) => Object.defineProperty(o, k, { value: v, writable: true, enumerable: true, configurable: true });
+/** JSON.parse of a stored board, across turns. */
+export async function parseSolanaBoardJson(text, { sliceMs = PERSIST_SLICE_MS, clock = () => performance.now() } = {}) {
+  const whole = () => JSON.parse(text);
+  if (typeof text !== "string") return whole();
+  let t0 = clock();
+  const pace = async () => { if (clock() - t0 >= sliceMs) { await nextTurn(); t0 = clock(); } };
+  // The members of the object at `i` into `into`; each value parsed by `each`. Returns the index after it, or -1.
+  const members = async (i, into, each) => {
+    i = skipWs(text, i + 1);
+    if (text.charCodeAt(i) === 125) return i + 1;
+    for (;;) {
+      if (text.charCodeAt(i) !== 34) return -1;
+      const ke = stringEnd(text, i);
+      if (ke < 0) return -1;
+      const key = JSON.parse(text.slice(i, ke));
+      i = skipWs(text, ke);
+      if (text.charCodeAt(i) !== 58) return -1;
+      i = skipWs(text, i + 1);
+      const end = await each(key, i);
+      if (end < 0) return -1;
+      i = skipWs(text, end);
+      const c = text.charCodeAt(i);
+      if (c === 44) { i = skipWs(text, i + 1); continue; }
+      return c === 125 ? i + 1 : -1;
+    }
+  };
+  const one = (into) => async (key, i) => {
+    const e = valueEnd(text, i);
+    if (e < 0) return -1;
+    setOwn(into, key, JSON.parse(text.slice(i, e)));
+    await pace();
+    return e;
+  };
+  const start = skipWs(text, 0);
+  if (text.charCodeAt(start) !== 123) return whole();
+  const out = {};
+  const end = await members(start, out, async (key, i) => {
+    if (key !== "state" || text.charCodeAt(i) !== 123) return one(out)(key, i);
+    const state = {};
+    const e = await members(i, state, one(state));
+    if (e >= 0) setOwn(out, key, state);
+    return e;
+  });
+  if (end < 0 || skipWs(text, end) !== text.length) return whole();
+  return out;
+}
+let storedReads = 0;
+/** Reads of the stored board this process made (for the test). */
+export const __storedBoardReads = () => storedReads;
 async function readStoredSolanaLeaderboard(file = SOLANA_LB_CACHE_FILE) {
-  const r = await docFor(file).read({ quiet: true });
-  const j = r?.ok && r.exists ? r.body : null;
+  storedReads++;
+  const r = await docFor(file).readText({ quiet: true });
+  if (!r?.ok || !r.exists) return null;
+  const j = r.text != null ? await parseSolanaBoardJson(r.text) : r.body;
   return j && Array.isArray(j.rows) ? j : null;
 }
 function applyStoredSolanaLeaderboard(j, prime) {
@@ -504,7 +683,10 @@ function applyStoredSolanaLeaderboard(j, prime) {
   if (typeof prime === "function") for (const row of current.rows) if (!row.unreadable && !row.stale) { try { prime(row.payTo, row.credits); } catch { /* priming is a nicety */ } }
 }
 async function adoptStoredSolanaLeaderboard({ prime, file = SOLANA_LB_CACHE_FILE } = {}) {
-  const j = await readStoredSolanaLeaderboard(file);
+  return adoptStoredBody(await readStoredSolanaLeaderboard(file), prime);
+}
+/** Take `j` (a stored board already read) when it is newer than ours. */
+function adoptStoredBody(j, prime) {
   if (!j) return false;
   const ours = Math.max(Number(current.stateAt) || 0, Number(current.at) || 0);
   const theirs = Math.max(Number(j.stateAt) || 0, Number(j.at) || 0);
@@ -517,9 +699,8 @@ async function adoptStoredSolanaLeaderboard({ prime, file = SOLANA_LB_CACHE_FILE
  * least as new as ours (an older one is never taken over a newer one held)
  * and younger than `peerFreshMs`. Taken when newer; the scan is skipped.
  */
-async function adoptFreshStoredSolanaLeaderboard({ prime, peerFreshMs, now = Date.now(), file = SOLANA_LB_CACHE_FILE } = {}) {
+function adoptFreshStoredBody(j, { prime, peerFreshMs, now = Date.now(), file = SOLANA_LB_CACHE_FILE } = {}) {
   if (!(peerFreshMs > 0) || docFor(file).backend !== "pg") return false;
-  const j = await readStoredSolanaLeaderboard(file);
   const at = Number(j?.at) || 0, ours = Number(current.at) || 0;
   if (!(at > 0 && now - at < peerFreshMs) || at < ours) return false;
   if (at > ours) applyStoredSolanaLeaderboard(j, prime);
@@ -541,9 +722,11 @@ async function refreshSolanaLeaderboardUnleased({ listPayTos, rpc, creditFromTx,
       // Start from the newest cursors in the store: a restart lands this
       // container on the board it loaded at boot, which a checkpoint of the
       // scan the restart cut off (ours or the other container's) can postdate.
-      await adoptStoredSolanaLeaderboard({ prime }).catch(() => {});
+      // One read of the store per run start serves both checks.
+      const stored = await readStoredSolanaLeaderboard().catch(() => null);
+      adoptStoredBody(stored, prime);
       // A scan that ended while the lease was taken: nothing to read.
-      if (await adoptFreshStoredSolanaLeaderboard({ prime, peerFreshMs }).catch(() => false)) return { adopted: true };
+      if (adoptFreshStoredBody(stored, { prime, peerFreshMs })) return { adopted: true };
       const payTos = await listPayTos();
       const state = (current.state ||= {});
       const budget = { left: run.cut ? 0 : BACKFILL_TX_PER_CYCLE };
@@ -552,7 +735,7 @@ async function refreshSolanaLeaderboardUnleased({ listPayTos, rpc, creditFromTx,
       // it last failed in, and a new process must not read its own first
       // scan as that one.
       const scanId = `${Date.now()}.${++scanSeq}`;
-      const read = readFn || ((payTo) => readPayToIncremental(payTo, (state[payTo] ||= {}), { rpc, creditFromTx, windowMs: windowHours * 3600_000, budget, scanId }));
+      const read = readFn || ((payTo) => readPayToIncremental(payTo, (state[payTo] ||= {}), { rpc, creditFromTx, windowMs: windowHours * 3600_000, budget, scanId, signal }));
       let lastCheckpoint = Date.now();
       const onRow = () => {
         if (Date.now() - lastCheckpoint < checkpointMs) return;
@@ -579,7 +762,7 @@ async function refreshSolanaLeaderboardUnleased({ listPayTos, rpc, creditFromTx,
       }
       current = { ...next, state };
       if (typeof prime === "function") for (const r of next.rows) if (!r.unreadable && !r.stale) { try { prime(r.payTo, r.credits); } catch { /* priming is a nicety */ } }
-      persistSolanaLeaderboard();
+      await persistSolanaLeaderboard();
       console.log(`[solana-leaderboard] scanned ${next.scanned} payTos in ${next.durationMs}ms with ${next.rpcCalls} RPC calls, ${next.txReads} tx reads: ${next.rows.filter((r) => r.credits > 0).length} active, ${next.errors} unreadable`);
     } catch (e) {
       console.warn(`[solana-leaderboard] rebuild failed (previous board kept): ${String(e?.message || e).slice(0, 120)}`);

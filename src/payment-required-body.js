@@ -63,6 +63,12 @@
 // (`terms`, the /terms URL, and `termsNote`), so an agent that reads only the
 // 402 meets them before it pays. Body only: the header is never touched.
 //
+// THE CARD PATH. While prepaid credits are on sale, a mirrored 402 on a route
+// a credits key pays also names the card path (`cardCredits`: the /credits
+// URL), so a caller with no wallet learns there is one. The
+// server decides per request (`cardCredits(req)`, read at call time from the
+// switch that sells credits); body only, like the terms.
+//
 // Rollback lever: PAYMENT_REQUIRED_BODY=off and server.js does not mount it.
 import { decodeB64Json } from "./payment-reject.js";
 import { COMPACT_REQUEST_EXAMPLE, compactPaymentRequired, markCompactHeader, wantsCompactHeader } from "./payment-required-compact.js";
@@ -81,6 +87,17 @@ export const TERMS_NOTE_KEY = "termsNote";
 export function termsFields(termsUrl) {
   if (typeof termsUrl !== "string" || !termsUrl) return {};
   return { [TERMS_KEY]: termsUrl, [TERMS_NOTE_KEY]: `Paying for this call accepts the Terms of Service at ${termsUrl}.` };
+}
+
+/** The body field that names the card path while credits are on sale: the
+ *  URL of /credits, where prepaid credits are bought by card (the key, sent as
+ *  a Bearer token, pays this call). A bare URL, so the 402's own fields stay
+ *  inside their size budget on the largest report routes. */
+export const CARD_CREDITS_KEY = "cardCredits";
+/** The `cardCredits` field for a credits page URL, or {} without one. */
+export function cardCreditsFields(creditsUrl) {
+  if (typeof creditsUrl !== "string" || !creditsUrl) return {};
+  return { [CARD_CREDITS_KEY]: creditsUrl };
 }
 
 /** The protocol keys that make up the offer. `error` is deliberately not
@@ -137,6 +154,7 @@ export function withoutPaymentRequired(doc) {
   delete out[HEADER_NOTE_KEY];
   delete out[TERMS_KEY];
   delete out[TERMS_NOTE_KEY];
+  delete out[CARD_CREDITS_KEY];
   return out;
 }
 
@@ -152,7 +170,7 @@ export function headerNoteFor(req, headerValue, statusCode) {
 }
 
 /** Express middleware. See the header comment for the mount-order rule. */
-export function paymentRequiredBodyMiddleware({ compact = false, termsUrl = null } = {}) {
+export function paymentRequiredBodyMiddleware({ compact = false, termsUrl = null, cardCredits = null } = {}) {
   const terms = termsFields(termsUrl);
   return function paymentRequiredBody(req, res, next) {
     const origSend = res.send;
@@ -161,7 +179,9 @@ export function paymentRequiredBodyMiddleware({ compact = false, termsUrl = null
         if (typeof chunk === "string" && MIRRORED_STATUSES.has(res.statusCode) && !res.headersSent) {
           const header = res.getHeader("PAYMENT-REQUIRED");
           const h = compact && decodePaymentRequired(header) ? headerNoteFor(req, header, res.statusCode) : null;
-          const merged = mergePaymentRequiredBody(chunk, header, { ...terms, ...(h ? { [HEADER_NOTE_KEY]: h.note } : {}) });
+          let card = {};
+          if (res.statusCode === 402 && typeof cardCredits === "function") { try { card = cardCreditsFields(cardCredits(req)); } catch { card = {}; } }
+          const merged = mergePaymentRequiredBody(chunk, header, { ...terms, ...card, ...(h ? { [HEADER_NOTE_KEY]: h.note } : {}) });
           if (merged !== null) {
             chunk = merged;
             if (h?.compactValue) markCompactHeader(res, header, h.compactValue);

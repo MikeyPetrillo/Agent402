@@ -13,6 +13,7 @@
 import { fitTitle, META_TITLE_MAX } from "./seo-meta.js";
 import { ledgerShell, ledgerFooterCompact, decideLive, esc, safeHref, breadcrumbNavFromLd, codeBlock } from "./ledger-chrome.js";
 import { x402RailsFor, RAILS } from "./rails.js";
+import { noSignupSentence } from "./credits-sales.js";
 import { onGatedRailOffered } from "./gated-rails.js";
 import { CATEGORIES } from "./pages.js";
 import { CHAIN_ORDER, chainChipTitle } from "./chain-logos.js";
@@ -1159,7 +1160,7 @@ ${ledgerFooterCompact()}`;
   return ledgerShell({
     // A long chain name takes the shorter form rather than a clamp mid-phrase.
     title: fitTitle([`Agent402 on ${C.chainName}: pay-per-call tools for AI agents`, `Agent402 on ${C.chainName}: tools for AI agents`], META_TITLE_MAX),
-    description: `Agent402 on ${C.chainName}: ${tools.length} pay-per-call tools for AI agents, settled in ${C.asset} on ${C.chainName}.${C.mpp ? " x402 and MPP (Machine Payments Protocol) both accepted." : ""} No signup, no API keys - the wallet is the account.`,
+    description: `Agent402 on ${C.chainName}: ${tools.length} pay-per-call tools for AI agents, settled in ${C.asset} on ${C.chainName}.${C.mpp ? " x402 and MPP (Machine Payments Protocol) both accepted." : ""} ${noSignupSentence("No signup, no API keys - the wallet is the account.")}`,
     canonical: `${baseUrl}/${chainKey}`,
     baseUrl,
     activePath: `/${chainKey}`,

@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (247 scripts, one process each)
+# @step 1: Offline suites (250 scripts, one process each)
 # Client route discovery and output validation (clean-room behavior test, offline)
 t node scripts/test-cleanroom-client-contract.js
 # Paid scan budget (a public route must not spend without limit)
@@ -119,6 +119,8 @@ t node scripts/test-credits-purchase-checks.js
 t node scripts/test-credits-guards.js
 # Credits for people: top-ups within the cap, refunds across payments, email sign-in, history and CSV, a new key, receipts and the low-balance email; absent with sales off.
 t node scripts/test-credits-account.js
+# The balance page code sign-in: single use, tries, lockout, expiry, one answer for every address; the chosen pack leads to its checkout; the thanks page shows a webhook-minted key once to the browser that paid (offline)
+t node scripts/test-credits-code-sign-in.js
 # A key holder's spend view (/credits/spend, GET /api/credits/spend): only the key presented, 401 with no data without one, private and no-store varying on Authorization, values equal to the ledger's (balance, today, limits, reset, activity, connected apps), no credits offer while sales are off (offline, one FREE_MODE boot)
 t node scripts/test-credits-spend.js
 # The credits figures (sign-in link life, session life, low-balance threshold) are read by every sentence that states them: changing one changes the copy (offline)
@@ -129,6 +131,8 @@ t node scripts/test-email-postal-address.js
 t node scripts/test-email-unsub-headers.js
 # Prepaid credits are not SOLD by default (no held balance), but existing keys still redeem
 t node scripts/test-credits-sales-gate.js
+# While credits are on sale the home hero, /pricing, /docs, the 402 body and server.describe point at /credits; off, none do
+t node scripts/test-credits-discovery.js
 # Every 429 carries Retry-After: a static scan of src/ plus limiters past their bound on a booted FREE_MODE server
 t node scripts/test-retry-after-429.js
 # Every Stripe client sends the pinned API version, never the SDK default
@@ -390,6 +394,8 @@ t node scripts/test-first-call-allowance-returned.js
 t node scripts/test-board-refresh-slots.js
 # A board rebuild past its bound stops at its next checkpoint, keeps its cursors and its published board, and the next run resumes (offline, in-memory chains)
 t node scripts/test-board-run-abort.js
+# The Solana board: a boot rebuild over a backlog it cannot finish stops at its bound with its folds and cursor kept, the next resumes and clears the word, and a production-sized save holds no long turn (offline, in-memory chain, temp file)
+t node scripts/test-solana-board-bound.js
 t node scripts/test-attest-kit.js
 # One mirror pull in flight; a fresh lookup during a running pull waits and pulls again (offline)
 t node scripts/test-single-flight.js

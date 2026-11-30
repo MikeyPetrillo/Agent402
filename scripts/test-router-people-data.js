@@ -27,7 +27,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
-import { personalDataMatch, routeExcludedCategory, PERSONAL_DATA_PATTERNS } from "../src/route-category.js";
+import { personalDataMatch, routeExcludedCategory, PERSONAL_DATA_PATTERNS, segmentWords } from "../src/route-category.js";
 import { dispatchEligibility, DISPATCH_REASONS } from "../src/dispatch-eligibility.js";
 import { buildRouteExecuteTool } from "../src/tools/route-execute.js";
 
@@ -106,6 +106,101 @@ for (const r of CONTROLS) ok(personalDataMatch(r) === null && routeExcludedCateg
   ok(unused.length === 0, `every pattern family has a positive here (${unused.join(", ") || "all covered"})`);
   ok(personalDataMatch({ route: "/x", name: "x", description: "Relatives of a person by name." }) === "relatives" && personalDataMatch({ route: "/x", name: "Individual lookup", description: "x" }) === "individual_lookup", "the two remaining families match their own wording");
   ok(personalDataMatch("") === null && personalDataMatch(null) === null && personalDataMatch({}) === null, "empty input matches nothing");
+}
+
+// A phrase never spans a clause or list boundary: a comma, semicolon, pipe,
+// bracket or sentence end separates two items, so "DNS lookup, email
+// security" is two products and not an "email lookup", in the name alone
+// (the named rule), in the route text (the patterns) and to the hand-off
+// families (src/capability-gaps.js gapNamedBy). A colon is never a break: a
+// listing that names a person-data product with a colon inside it is still
+// one, and a rare colon between two items reads as one phrase (the safe side).
+{
+  const { handOffFamilyOf } = await import("../src/capability-gaps.js");
+  const COMMA_LIST_NAME = "DNS lookup, email security and SSL/TLS certificate inspection";
+  const COMMA_LIST_DESC = "DNS lookup, email security settings, certificate checks and mail routing for a domain";
+  const domainRows = [
+    { route: "/v1/x", slug: "x", name: COMMA_LIST_NAME, description: COMMA_LIST_DESC },
+    { route: "/v1/x", slug: "x", name: COMMA_LIST_NAME, description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Domain", description: COMMA_LIST_DESC },
+    { route: "/v1/x", slug: "x", name: "x", description: "Domain lookup; email deliverability score." },
+    { route: "/v1/x", slug: "x", name: "Company search / contact page crawl", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "MX lookup | email routing", description: "Returns it." },
+    // The route text alone (no name or slug carries the words): the patterns.
+    { route: "/v1/x", slug: "x", name: "Mail check", description: "Parses the sender email, lookup results cached for an hour" },
+    // A bracket that holds no product word is not one.
+    { route: "/v1/x", slug: "x", name: "Weather (people) forecast", description: "Returns it." },
+  ];
+  for (const r of domainRows) {
+    ok(personalDataMatch(r) === null && routeExcludedCategory(r) === null && handOffFamilyOf(r) === null,
+      `a phrase across a boundary is not personal data: ${JSON.stringify(r.name)} / ${JSON.stringify(r.description.slice(0, 50))} (matched ${personalDataMatch(r)}, hand-off ${handOffFamilyOf(r)?.id ?? "none"})`);
+  }
+  const realProducts = [
+    { route: "/v1/x", slug: "x", name: "Work email lookup", description: "Returns it." },
+    { route: "/api/workEmailLookup", slug: "workEmailLookup", name: "x", description: "Returns it." },
+    { route: "/v1/x", slug: "email-finder", name: "x", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "People Search", description: "Returns it." },
+    { route: "/v1/people-search", slug: "x", name: "x", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Email address lookup API", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Domain tools, email finder", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "x", description: "MX records | email lookup for any person." },
+    { route: "/v1/x", slug: "x", name: "Lookup (people search)", description: "Returns it." },
+    // A path is words, never segments: a slash in a route is a word separator.
+    ...["/v1/people/search", "/people/lookup", "/v1/background/check", "/v1/phone/lookup", "/v1/email/finder", "/v1/reverse/phone", "/api/people_search", "/v1/people,search"]
+      .map((route) => ({ route, slug: "x", name: "x", description: "Returns it." })),
+    // A slash or a colon in a name joins words, after one word or several.
+    { route: "/v1/x", slug: "x", name: "People: search", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Skip: trace", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Criminal: records and history lookup", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Tenant screening: report", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Work email: lookup by name and company", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Court records: for any person by full name", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Email/finder", description: "Returns it." },
+    { route: "/v1/x", slug: "x", name: "Email: finder", description: "Returns it." },
+    { route: "/v1/x", slug: "people/search", name: "x", description: "Returns it." },
+    // A bracketed aside is cut out of its sentence and read as its own
+    // segment; the words around it are rejoined, and a one-word aside is
+    // also read in line (src/route-category.js segmentWords).
+    ...["Find a person's (current) address and phone number", "Criminal (arrest) records for any person", "Tenant screening (report) for landlords",
+      "Employment screening (API) for HR", "Contact (enrichment) API", "Lead [enrichment] from name and company", "LinkedIn profile (scraper)",
+      // Nested, unbalanced and leading brackets cannot hide the product.
+      "People (search", "(People) search", "People ((search))", "People [search) API", "{People} lookup", "People search)", "Skip (trace]",
+      // An aside of several words is read in line too: either reading refuses.
+      "People (search API", "People (search API v2)", "People (search) API", "Tenant screening (report API) for landlords", "Find a person's (current home) address", "Email (finder tool)", "Criminal (arrest and court) records for any person",
+      // The safe side: an aside that qualifies a product name is still read in
+      // line, so these rare listings are refused (the controls they replaced).
+      "DNS lookup (email security)", "Phone (lookup by carrier prefix only)", "Email (lookup history)",
+      // A break inside an aside does not split the sentence around it.
+      "Find a person's (current, verified) address", "Email (work, personal) finder", "Find (any, all) person's phone number",
+      "Find a person's (current. verified) address", "Find a person's (current! ) address",
+      // Accepted controls (refused, the safe side): the aside cut leaves "email lookup" or "phone lookup".
+      "Email (MX) lookup", "Phone number (carrier) lookup", "Phone (country code) lookup",
+      // A sentence mark never parts a phrase (main refused this one too):
+      // only a list separator outside brackets does (test-route-category-differential).
+      "Blocklist lookup. Email headers parsed"]
+      .map((name) => ({ route: "/v1/x", slug: "x", name, description: "Returns it." })),
+    { route: "/v1/x", slug: "x", name: "x", description: "Find a person's (current) address and phone number." },
+    // A sentence end inside a closed bracket does not end a description's lead.
+    ...["Find a person's (current. verified) address", "Find a person's (current! ) address"]
+      .map((description) => ({ route: "/v1/x", slug: "x", name: "Data API", description })),
+    // Any Unicode opening or closing punctuation, angle brackets and curly
+    // quotes are brackets, as a name and as a description. A straight quote is
+    // not one: the apostrophe is dropped before the text is read.
+    ...["Find a person's <current, verified> address", "Find a person's （current, verified） address", "Find a person's 【current, verified】 address", "Find a person's “current, verified” address"]
+      .flatMap((text) => [{ route: "/v1/x", slug: "x", name: text, description: "Returns it." }, { route: "/v1/x", slug: "x", name: "Data API", description: text }]),
+  ];
+  ok(handOffFamilyOf({ slug: "x", name: "Email/finder" })?.id === "email-finder" && handOffFamilyOf({ slug: "x", name: "Email: finder" })?.id === "email-finder" && handOffFamilyOf({ slug: "x", name: "Work email: lookup by name and company" })?.id === "email-finder", "a slash or a colon in a name still names the email-finder family");
+  // A run of sentence ends with no space after it is read in linear time.
+  {
+    const run = "?.!".repeat(33_334) + "a";
+    const words = (x) => x.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    segmentWords(run.slice(0, 300), words);
+    const t0 = process.hrtime.bigint();
+    segmentWords(run, words);
+    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    ok(ms < 50, `segmentWords reads a 100k-character punctuation run in under 50 ms (${ms.toFixed(1)} ms)`);
+  }
+  for (const r of realProducts) ok(routeExcludedCategory(r) === "personal_data", `a real person-data product still matches inside its own segment: ${r.slug} / ${JSON.stringify(r.name)} / ${r.route} (${personalDataMatch(r)})`);
 }
 
 // ------------------------------------------------------------- (b) dispatchEligibility
@@ -209,13 +304,21 @@ const pool = await import("../src/router-pool.js");
     evmDomainByNetwork: { "eip155:8453": { name: "USD Coin", version: "2" } },
     tools: [PEOPLE_TOOL, COMPANY_TOOL],
   }];
+  const UNPROVEN = "https://unproven-seller.example";
+  const UNPROVEN_TOOL = { seller: UNPROVEN, method: "POST", route: "/v1/forecast", slug: "forecast-pro", name: "Forecast pro", description: "A seven-day weather forecast for a city.", category: "data", tags: [], price: "$0.30", networks: ["eip155:8453"], payToByNetwork: { "eip155:8453": "0x5D7718d5D868AF1Daae41D757244DE73DF72FB55" } };
+  const unprovenEntry = [UNPROVEN, {
+    manifest: { name: "Unproven forecasts", homepage: UNPROVEN }, fetchedAt: now, source: "manifest", error: null, history: [1, 1, 1, 1, 1],
+    payToByNetwork: { "eip155:8453": UNPROVEN_TOOL.payToByNetwork["eip155:8453"] },
+    evmDomainByNetwork: { "eip155:8453": { name: "USD Coin", version: "2" } },
+    tools: [UNPROVEN_TOOL],
+  }];
   const lbFile = join(dir, "leaderboard-snapshot.json");
   writeFileSync(lbFile, JSON.stringify({
     spec: "x402-leaderboard/1", asOf: new Date(now).toISOString(), windowLabel: "7d",
     leaderboard: [{ rank: 1, homepage: ORIGIN, origins: [ORIGIN], wallet: PAYTO.toLowerCase(), wallets: [PAYTO.toLowerCase()], callsSettled: 500, uniqueBuyers: 40 }],
     walletEvidence: { [PAYTO.toLowerCase()]: { callsSettled: 500, uniqueBuyers: 40, origins: [ORIGIN] } },
   }));
-  writeFileSync(join(dir, "x402-index-cache.ndjson"), [JSON.stringify({ savedAt: now, format: "ndjson-v1", origins: 1 }), JSON.stringify(sellerEntry)].join("\n") + "\n");
+  writeFileSync(join(dir, "x402-index-cache.ndjson"), [JSON.stringify({ savedAt: now, format: "ndjson-v1", origins: 2 }), JSON.stringify(sellerEntry), JSON.stringify(unprovenEntry)].join("\n") + "\n");
   // Ready once the index answers for the seeded seller (the cache loads after listen).
   const srv = await bootServer({
     stores: false,
@@ -235,6 +338,16 @@ const pool = await import("../src/router-pool.js");
     ok(pRow && pRow.routerDispatchEligible === false && pRow.routerDispatchReason === "category_excluded" && pRow.routerDispatchByChain?.base?.reason === "category_excluded", `the people-search row shows category_excluded (${JSON.stringify(pRow?.routerDispatchByChain)})`);
     ok(cRow && cRow.routerDispatchEligible === true && cRow.routerDispatchByChain?.base?.eligible === true, `the company-enrichment row of the same seller is eligible (${JSON.stringify(cRow?.routerDispatchByChain)})`);
     ok(detail.legend?.routerDispatchReason?.category_excluded === DISPATCH_REASONS.category_excluded, "the legend served beside the rows explains category_excluded");
+    // executeVia appears only on a row callable now (the legend's own rule):
+    // a row the router will not pay carries executeViaWhenEligible and
+    // executeViaCallableNow: false, whatever field the crawled row brought.
+    const notNow = (r) => r && r.executeVia === undefined && r.executeViaWhenEligible !== undefined && r.executeViaCallableNow === false;
+    ok(notNow(pRow), `the category_excluded row carries no executeVia (${JSON.stringify({ executeVia: pRow?.executeVia, executeViaWhenEligible: pRow?.executeViaWhenEligible, executeViaCallableNow: pRow?.executeViaCallableNow })})`);
+    ok(cRow && cRow.executeVia !== undefined && cRow.executeViaCallableNow === true && cRow.executeViaWhenEligible === undefined, "control: the eligible row of the same seller carries executeVia, callable now");
+    const ur = await fetch(`${base}/api/index?seller=${encodeURIComponent(UNPROVEN)}`);
+    const uDetail = ur.ok ? await ur.json() : null;
+    const uRow = uDetail?.tools?.find((t) => t.slug === "forecast-pro");
+    ok(uRow && uRow.routerDispatchEligible === false && uRow.routerDispatchReason !== "category_excluded" && uRow.executeViaLane === undefined && notNow(uRow), `a row not eligible for another reason (${uRow?.routerDispatchReason}) carries no executeVia either (${JSON.stringify({ executeVia: uRow?.executeVia, executeViaWhenEligible: uRow?.executeViaWhenEligible, executeViaCallableNow: uRow?.executeViaCallableNow })})`);
 
     // /api/route: never ranked; the business route is.
     let people = null;
