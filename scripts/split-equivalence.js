@@ -23,10 +23,10 @@
 // scripts/lib/server-source.js (moved bodies inlined back), else the file.
 //
 // A compare reads two captures and lists every difference. Allowed, and
-// printed as such: modules present only in b that evaluate after every module
-// both captures share (a new module imported last), and source lines of a
-// module-registration wrapper (an `// @inline` marker's call line, the import
-// of a src/server/ module). Exit 1 on any other difference.
+// printed as such: a src/server/ module only b loads, while every module both
+// load keeps its evaluation order, and the source lines a move adds around a
+// moved body (WRAPPER_ADDED: the module's import, its factory or register
+// call, one-line hoisted wrappers, comments). Exit 1 on any other difference.
 //
 // Why CI runs --self-test and not a compare against main: a compare against
 // main (or a committed baseline) fails on every intended change, a new route or
@@ -262,27 +262,41 @@ export async function capture(root, { quick = false, log = () => {} } = {}) {
 }
 
 // -------------------------------------------------------------- compare ----
-const WRAPPER_LINE = /\/\/ @inline src\/server\/|from "\.\/server\/[\w-]+\.js"|^\s*$/;
+// The lines a move adds to server.js around a moved body: the module's import,
+// its factory or register call, the names it hands back, one-line hoisted
+// wrappers that delegate to it, and comments.
+const WRAPPER_ADDED = [
+  /^import \{ [\w, ]+ \} from "\.\/server\/[\w-]+\.js";$/,
+  /^const \w+ = create\w+\(\{ [\w$, ]+ \}\);$/,
+  /^const \{ [\w$, ]+ \} = \w+;$/,
+  /^register\w+\(app, \{ [\w$, ]+ \}\);$/,
+  /^(?:export )?(?:async )?function \w+\(([\w, ={}]*)\) \{ return \w+\.\w+\([\w, ]*\); \}$/,
+  /^\s*\/\/ /,
+  /^\s*$/,
+];
 
-/** Line diff by longest common subsequence over a window around each change
- *  (the files are long and nearly equal: trim the common head and tail). */
+/** Line diff of two texts (git's own diff, so a far-apart pair of changes in
+ *  a long file is two small hunks): the [lineNumber, text] pairs only in a,
+ *  and only in b. */
 function lineDiff(a, b) {
-  let s = 0;
-  while (s < a.length && s < b.length && a[s] === b[s]) s++;
-  let ea = a.length, eb = b.length;
-  while (ea > s && eb > s && a[ea - 1] === b[eb - 1]) { ea--; eb--; }
-  const A = a.slice(s, ea), B = b.slice(s, eb);
-  if (A.length * B.length > 4e7) return { removed: A.map((l, i) => [s + i + 1, l]), added: B.map((l, i) => [s + i + 1, l]) };
-  const dp = Array.from({ length: A.length + 1 }, () => new Uint32Array(B.length + 1));
-  for (let i = A.length - 1; i >= 0; i--) for (let j = B.length - 1; j >= 0; j--) dp[i][j] = A[i] === B[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-  const removed = [], added = [];
-  let i = 0, j = 0;
-  while (i < A.length && j < B.length) {
-    if (A[i] === B[j]) { i++; j++; } else if (dp[i + 1][j] >= dp[i][j + 1]) { removed.push([s + i + 1, A[i]]); i++; } else { added.push([s + j + 1, B[j]]); j++; }
-  }
-  while (i < A.length) { removed.push([s + i + 1, A[i]]); i++; }
-  while (j < B.length) { added.push([s + j + 1, B[j]]); j++; }
-  return { removed, added };
+  const dir = mkdtempSync(join(tmpdir(), "split-eq-diff-"));
+  try {
+    writeFileSync(join(dir, "a"), a.join("\n") + "\n");
+    writeFileSync(join(dir, "b"), b.join("\n") + "\n");
+    let out = "";
+    try { out = execFileSync("git", ["diff", "--no-index", "--no-color", "--unified=0", "a", "b"], { cwd: dir, maxBuffer: 1 << 28 }).toString(); }
+    catch (e) { if (e.status !== 1) throw e; out = e.stdout.toString(); }
+    const removed = [], added = [];
+    let na = 0, nb = 0;
+    for (const line of out.split("\n")) {
+      const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+      if (h) { na = Number(h[1]); nb = Number(h[2]); continue; }
+      if (line.startsWith("---") || line.startsWith("+++")) continue;
+      if (line.startsWith("-")) removed.push([na++, line.slice(1)]);
+      else if (line.startsWith("+")) added.push([nb++, line.slice(1)]);
+    }
+    return { removed, added };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
 export function compare(a, b) {
@@ -297,8 +311,11 @@ export function compare(a, b) {
       break;
     }
   }
-  // Module evaluation order: shared modules keep their order; a module only b
-  // has must evaluate after every shared module but the entry (src/server.js).
+  // Module evaluation order: the modules both captures load evaluate in the
+  // same order. A module only b loads is allowed anywhere: its place follows
+  // from the import graph (a module that waits on a top-level await elsewhere
+  // evaluates later), and a src/server/ module has no import-time effect to
+  // reorder (scripts/test-server-source-readers.js holds its shape).
   const inA = new Set(a.evalOrder), inB = new Set(b.evalOrder);
   const sharedB = b.evalOrder.filter((m) => inA.has(m));
   const sharedA = a.evalOrder.filter((m) => inB.has(m));
@@ -308,11 +325,9 @@ export function compare(a, b) {
     const k = sharedA.findIndex((m, i) => m !== sharedB[i]);
     problems.push(`module evaluation order differs at #${k}: a ${sharedA[k]}, b ${sharedB[k]}`);
   }
-  const lastShared = Math.max(...b.evalOrder.map((m, i) => (inA.has(m) && m !== "src/server.js" ? i : -1)));
   for (const [i, m] of b.evalOrder.entries()) {
     if (inA.has(m)) continue;
-    if (i > lastShared) allowed.push(`new module ${m} evaluates after every shared module`);
-    else problems.push(`new module ${m} evaluates at #${i}, before shared module ${b.evalOrder[lastShared]}`);
+    (/^src\/server\/[\w-]+\.js$/.test(m) ? allowed : problems).push(`new module ${m} evaluates at #${i}, after ${b.evalOrder[i - 1]}; every shared module keeps its order`);
   }
   // HTTP answers.
   const keys = new Set([...Object.keys(a.http), ...Object.keys(b.http)]);
@@ -324,8 +339,13 @@ export function compare(a, b) {
   // Server source (moved bodies inlined back when the tree can).
   if (a.serverSource && b.serverSource) {
     const { removed, added } = lineDiff(a.serverSource.lines, b.serverSource.lines);
-    for (const [n, l] of removed) (WRAPPER_LINE.test(l) ? allowed : problems).push(`server source a:${n} only in a: ${l.slice(0, 200)}`);
-    for (const [n, l] of added) (WRAPPER_LINE.test(l) || /= create\w+\(/.test(l) || /^register\w+\(app, /.test(l) ? allowed : problems).push(`server source b:${n} only in b: ${l.slice(0, 200)}`);
+    const addedText = new Set(added.map(([, l]) => l));
+    // An `export` the moved code cannot carry inside its factory: the line
+    // returns without it, and server.js keeps the export as a wrapper.
+    const exportMoved = (l) => l.startsWith("export ") && addedText.has(l.slice("export ".length));
+    const movedExports = new Set(removed.filter(([, l]) => exportMoved(l)).map(([, l]) => l.slice("export ".length)));
+    for (const [n, l] of removed) (exportMoved(l) ? allowed : problems).push(`server source a:${n} only in a: ${l.slice(0, 200)}`);
+    for (const [n, l] of added) (movedExports.has(l) || WRAPPER_ADDED.some((re) => re.test(l)) ? allowed : problems).push(`server source b:${n} only in b: ${l.slice(0, 200)}`);
   }
   return { problems, allowed };
 }
