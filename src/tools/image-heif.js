@@ -460,6 +460,9 @@ export function heicPoolState() { return { running, waiting: waiting.length, run
 let workerPath = HEIF_WORKER;
 /** Tests: run decodes on another worker script (null restores the decoder). */
 export function __setHeicWorkerForTest(path) { workerPath = path || HEIF_WORKER; }
+let onStart = null;
+/** Tests: called with each decode's file size as its thread starts, in slot order (null clears it). */
+export function __onHeicStartForTest(fn) { onStart = typeof fn === "function" ? fn : null; }
 
 /**
  * Decode a HEIC image to PNG (or JPEG, `output: "jpeg"`) for a tool, after
@@ -504,6 +507,7 @@ function runDecode({ module, buf, memoryCapBytes, maxPixels, output, timeoutMs, 
     });
     live++;
     started++;
+    onStart?.(buf.length);
     worker.once("exit", () => { live--; });
     let done = false;
     const onLeft = () => finish(reject, leftError(signal));
