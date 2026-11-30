@@ -28,6 +28,7 @@ import {
   uptimeFrom, dailyFrom, incidentsFrom, stateFrom, stateFromSources,
 } from "./status-store.js";
 import { RAILS, railKey } from "./rails.js";
+import { cashcatAcceptOn } from "./cashcat-accept.js";
 
 import { REPO_URL } from "./repo-link.js";
 const REPO = REPO_URL;
@@ -100,6 +101,23 @@ export const RAIL_COMPONENTS = [
     staleAfterMs: DAILY,
   },
 ];
+
+// CASHCAT on Robinhood Chain (src/cashcat-accept.js) is a second asset on a
+// rail in RAILS, so it is not derived above. Its row is keyed to the paid
+// canary's CASHCAT leg ("rail_" + "robinhood-cashcat") and shown, with the
+// same daily bound and the same behind-its-peers rule as every rail row, only
+// while the CASHCAT accept is on (statusSnapshot's cashcatOn).
+export const CASHCAT_RAIL_COMPONENT = Object.freeze({
+  key: "rail_robinhood-cashcat",
+  label: "Robinhood Chain (CASHCAT)",
+  blurb: "Real CASHCAT settlement on Robinhood Chain through Permit2, proven daily by the paid canary.",
+  asset: "CASHCAT",
+  staleAfterMs: DAILY,
+});
+/** The rail rows shown now: every rail, plus CASHCAT while its accept is on. */
+export function railComponentsNow(cashcatOn = cashcatAcceptOn()) {
+  return cashcatOn ? [...RAIL_COMPONENTS, CASHCAT_RAIL_COMPONENT] : RAIL_COMPONENTS;
+}
 
 // A rail the latest paid canary run did not reach. One run proves every rail
 // within minutes of each other, so a rail whose newest reading is more than
@@ -209,7 +227,7 @@ export const STRIP_DAYS = 30;
 // same page from a reference implementation of the reads and compare the two
 // (scripts/test-status-store-scale.js); production always uses the store.
 const STORE_READS = Object.freeze({ probeRows, probeCounts, latestByComponent, latestBySource, earliestObservation, totalObservations, statusPersistent });
-export function statusSnapshot({ baseUrl = "", nowMs = Date.now(), historyDays = STRIP_DAYS, live = {}, store = STORE_READS } = {}) {
+export function statusSnapshot({ baseUrl = "", nowMs = Date.now(), historyDays = STRIP_DAYS, live = {}, store = STORE_READS, cashcatOn = cashcatAcceptOn() } = {}) {
   const latest = new Map(store.latestByComponent().map((r) => [r.component, r]));
   const since = nowMs - historyDays * DAY;
   // Rows read once per component and render; the incidents below reuse api's.
@@ -251,7 +269,7 @@ export function statusSnapshot({ baseUrl = "", nowMs = Date.now(), historyDays =
   // overall to "outage" (same doctrine as the existing aggregate "rails"
   // component and CORE_STATUS_KEYS below). They DO still feed overallState()
   // so a real per-chain outage is visible as "degraded", not silently absorbed.
-  const railComponents = markRailsBehindPeers(RAIL_COMPONENTS.map(toComponent));
+  const railComponents = markRailsBehindPeers(railComponentsNow(cashcatOn).map(toComponent));
 
   // Incidents come from the availability component: the one with full history.
   const incidents = incidentsFrom(rowsByKey.get("api") ?? store.probeRows("api", since)).slice(0, 25);
@@ -379,7 +397,7 @@ function componentRow(c) {
 // The rails read as one table: each chain's word, asset, daily strip and
 // window figure, the same values its card carried. A rail's blurb is the one
 // sentence the section lead says for all of them.
-const RAIL_ASSET = new Map(RAIL_COMPONENTS.map((c) => [c.key, c.asset]));
+const RAIL_ASSET = new Map([...RAIL_COMPONENTS, CASHCAT_RAIL_COMPONENT].map((c) => [c.key, c.asset]));
 function railRow(c) {
   const w = c.windows[`${STRIP_DAYS}d`];
   const asset = RAIL_ASSET.get(c.key);

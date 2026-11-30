@@ -71,9 +71,36 @@ export const HARD_CAPS = [
 // src/solana-history-rpc.js). Those reads go to the public lane first; past
 // this budget the keyed lane is not tried for them, and the views serve what
 // they hold with its age.
+//
+// `stock-swap-reader`: the stock token swap reader's getLogs on the keyed lane
+// (src/stock-swap-reader.js). Past this budget, or once the day's ceiling count
+// reaches nine tenths of the ceiling (hardCapNear), the reader stops for the
+// tick and resumes from its stored range later.
+//
+// `token-top-traders`: that paid tool's keyed reads (src/tools/token-traders-kit.js),
+// one unit per HTTP request to the keyed host. Its calls make many reads each,
+// so a busy day of them stops at this share and never spends the ceiling the
+// other tools' keyed reads need; past it the call answers a 503 that charges
+// nothing and names the next UTC day.
+//
+// `wallet-positions`, `wallet-pnl`: those paid tools' keyed reads
+// (src/tools/wallet-evm-reads.js countingRpc), one unit per read. Each call
+// makes up to a few dozen reads, so a busy day of them stops at its share and
+// never spends the ceiling the other tools' keyed reads need; past it the call
+// answers a 503 that charges nothing and names the next UTC day.
+//
+// `stock-token-price`: that paid tool's keyed reads (src/tools/stock-token-kit.js
+// chainRpc), one unit per read: a call makes a fixed handful (the head block,
+// four per listed pool, two token flags), and past its share the call answers
+// the same uncharged 503 naming the next UTC day.
 export const HARD_CAP_SHARES = [
   { name: "cover-reads", of: "alchemy", env: "INFLIGHT_COVER_READS_DAILY_MAX", fraction: 0.2 },
   { name: "history-background", of: "alchemy", env: "SOLANA_HISTORY_BACKGROUND_KEYED_DAILY_MAX", fraction: 0.05 },
+  { name: "stock-swap-reader", of: "alchemy", env: "STOCK_SWAP_READER_KEYED_DAILY_MAX", fraction: 0.03 },
+  { name: "token-top-traders", of: "alchemy", env: "TOKEN_TOP_TRADERS_KEYED_DAILY_MAX", fraction: 0.15 },
+  { name: "wallet-positions", of: "alchemy", env: "WALLET_POSITIONS_KEYED_DAILY_MAX", fraction: 0.1 },
+  { name: "wallet-pnl", of: "alchemy", env: "WALLET_PNL_KEYED_DAILY_MAX", fraction: 0.1 },
+  { name: "stock-token-price", of: "alchemy", env: "STOCK_TOKEN_PRICE_KEYED_DAILY_MAX", fraction: 0.05 },
 ];
 
 const SYNC_MS = () => Math.max(1_000, Number(process.env.HARDCAP_SYNC_MS) || 5_000);
@@ -111,30 +138,84 @@ export function hardCapShareOf(sh, env = process.env) {
 }
 
 /**
+ * True when `name`'s day has reached `fraction` of its ceiling (nothing is
+ * taken or counted): a background reader that yields before paid calls would
+ * meet the ceiling. False with the ceiling off or unknown.
+ */
+export function hardCapNear(name, fraction, now = Date.now()) {
+  try {
+    const c = byName.get(name);
+    if (!c) return false;
+    const cap = hardCapOf(c);
+    if (cap === null) return false;
+    return seenToday(rowOf(c, now)) >= Math.floor(cap * Math.min(1, Math.max(0, Number(fraction) || 0)));
+  } catch { return false; }
+}
+
+/**
  * Take one unit of share `name` for a call that reaches the capped upstream
  * `capName` (null or another upstream: nothing to take, true). False when the
  * day's share is spent (counted as a refusal). Synchronous.
  */
-export function takeHardCapShare(name, capName, now = Date.now()) {
+export function takeHardCapShare(name, capName, now = Date.now(), units = 1) {
   const sh = shareByName.get(name);
   if (!sh || !capName || sh.of !== capName) return true;
   const budget = hardCapShareOf(sh);
   if (budget === null) return true;
+  const n = unitsOf(units);
   const s = rowOf(sh, now);
-  if (seenToday(s) >= budget) { s.refused++; return false; }
-  s.local++; s.unflushed++;
+  if (seenToday(s) + n > budget) { s.refused++; return false; }
+  s.local += n; s.unflushed += n;
   return true;
 }
 
 /** Give back a share unit taken at `takenAt` for a call that was not made. */
-export function releaseHardCapShare(name, capName, takenAt = Date.now(), now = Date.now()) {
+export function releaseHardCapShare(name, capName, takenAt = Date.now(), now = Date.now(), units = 1) {
   const sh = shareByName.get(name);
   if (!sh || !capName || sh.of !== capName || hardCapShareOf(sh) === null) return false;
   const s = rowOf(sh, now);
-  if (utcDay(takenAt) !== s.day || s.local <= 0) return false;
-  s.local--; s.unflushed--; s.released++;
+  const n = Math.min(unitsOf(units), s.local);
+  if (utcDay(takenAt) !== s.day || n <= 0) return false;
+  s.local -= n; s.unflushed -= n; s.released += n;
   return true;
 }
+
+/**
+ * The per-request count of one read's units of share `name`, for a reader
+ * that may send more than one request for it (publicJsonRpc's retry on a
+ * single lane, its next endpoint). The caller takes the read's first unit
+ * itself (takeHardCapShare, before the read); these hooks (publicJsonRpc's
+ * `sendHooks`) let that unit stand for the first request to the capped host,
+ * take one more before each further one (`spentError()` thrown when the share
+ * is spent, so that request is never sent), and give one back for each that
+ * never left this process. `failed(err)` is the read's own fallback when no
+ * request reached the capped host: the unit is given back when the read was
+ * refused before it left (a reader that does not call the hooks keeps the
+ * one-unit-per-read count).
+ */
+export function shareReadSends(name, capName, takenAt = Date.now(), spentError = () => new Error("share spent")) {
+  let held = 1, first = false;
+  const capped = (url) => { try { return hardCapNameForHost(new URL(url).host) === capName; } catch { return false; } };
+  const unsentErr = (e) => e?.hardCap || neverReachedUpstream(e?.cause ?? e);
+  return {
+    before(url) {
+      if (!capped(url)) return;
+      if (!first) { first = true; return; }
+      if (!takeHardCapShare(name, capName, takenAt)) throw spentError();
+      held++;
+    },
+    unsent(url, e) {
+      if (capped(url) && held > 0 && unsentErr(e)) { releaseHardCapShare(name, capName, takenAt); held--; }
+    },
+    failed(e) {
+      if (!first && held > 0 && unsentErr(e)) { releaseHardCapShare(name, capName, takenAt, Date.now(), held); held = 0; }
+    },
+  };
+}
+
+// A unit count: a whole number of at least one (a JSON-RPC batch of N calls
+// is N units of a ceiling counted per call).
+function unitsOf(u) { const n = Math.floor(Number(u)); return Number.isFinite(n) && n >= 1 ? n : 1; }
 
 /** Counts only, for the operator view: each share's day. */
 export function hardCapShareStatus(now = Date.now()) {
@@ -162,17 +243,18 @@ function seenToday(s) { return Math.max(0, s.local, (s.shared ?? 0) + s.unflushe
  * (and counts it), false when the ceiling is reached (and counts a refusal).
  * Synchronous: no store round trip on the caller's path.
  */
-export function takeHardCap(name, now = Date.now()) {
+export function takeHardCap(name, now = Date.now(), units = 1) {
   const c = byName.get(name);
   if (!c) return true;
   const cap = hardCapOf(c);
   if (cap === null) return true;
+  const n = unitsOf(units);
   // A unit the call's settle point already took for it (hardCapHold): used,
   // not taken again.
-  if (useHeldUnit(name)) return true;
+  if (n === 1 && useHeldUnit(name)) return true;
   const s = rowOf(c, now);
-  if (seenToday(s) >= cap) { s.refused++; return false; }
-  s.local++; s.unflushed++;
+  if (seenToday(s) + n > cap) { s.refused++; return false; }
+  s.local += n; s.unflushed += n;
   return true;
 }
 
@@ -206,7 +288,8 @@ const NEVER_SENT_CODES = new Set([
 ]);
 /**
  * True only when `err` shows the call never left this process. Reads the
- * error and up to four causes (fetch wraps the socket error as `cause`).
+ * error and up to four causes (fetch wraps the socket error as `cause`;
+ * upstreamFetch's unreachable answer holds it as `transportError`).
  * `abortedAtCall`: the caller's signal was already aborted when the call was made.
  */
 export function neverReachedUpstream(err, { abortedAtCall = false } = {}) {
@@ -216,7 +299,8 @@ export function neverReachedUpstream(err, { abortedAtCall = false } = {}) {
     if (typeof e.code === "string" && NEVER_SENT_CODES.has(e.code)) return true;
     // A happy-eyeballs failure carries one error per address tried.
     if (Array.isArray(e.errors) && e.errors.length && e.errors.every((x) => typeof x?.code === "string" && NEVER_SENT_CODES.has(x.code))) return true;
-    e = e.cause;
+    // upstreamFetch's unreachable answer keeps the transport error it wraps.
+    e = e.cause ?? e.transportError;
   }
   return false;
 }
@@ -244,14 +328,15 @@ export function upstreamRefusedBeforeWork(x) {
  * Give back the unit a call took at `takenAt`, for a call that never reached
  * the upstream or that the upstream refused before any work. A unit taken on an earlier UTC day is not given back to today.
  */
-export function releaseHardCap(name, takenAt = Date.now(), now = Date.now()) {
+export function releaseHardCap(name, takenAt = Date.now(), now = Date.now(), units = 1) {
   const c = byName.get(name);
   if (!c || hardCapOf(c) === null) return false;
   const s = rowOf(c, now);
-  if (utcDay(takenAt) !== s.day || s.local <= 0) return false;
+  const n = Math.min(unitsOf(units), s.local);
+  if (utcDay(takenAt) !== s.day || n <= 0) return false;
   // unflushed may pass below zero when the unit was already flushed: the next
   // sync books the difference to the shared counter.
-  s.local--; s.unflushed--; s.released++;
+  s.local -= n; s.unflushed -= n; s.released += n;
   return true;
 }
 

@@ -18,6 +18,33 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
 
+// ---- 0. no tool types the sentence ----
+// A tool prints the charge claim through notChargedOn / notChargedHere, so a
+// step never claims it; a typed "Nothing was charged." in a tool kit is
+// printed whether the call was a route call or a step. Every string in
+// src/tools is read (comments set aside); the two typed ones below are
+// answers that are only ever a route's own (each kept with its reason).
+{
+  const { readdirSync, readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const KEPT = {
+    // The decide 404 is answered by the route (server.js) and by decide's own run, never by a step.
+    "decide-kit.js": 1,
+    // The gateway's input-too-large answer is built for the /v1 route's own refusal.
+    "llm-gateway-kit.js": 1,
+  };
+  const dir = join(ROOT, "src", "tools");
+  const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, "").split("\n").map((l) => l.replace(/^\s*\/\/.*$/, "").replace(/\s\/\/ .*$/, "")).join("\n");
+  const found = {};
+  for (const f of readdirSync(dir).filter((n) => n.endsWith(".js"))) {
+    const n = (stripComments(readFileSync(join(dir, f), "utf8")).match(/Nothing was charged/g) || []).length;
+    if (n) found[f] = n;
+  }
+  const extra = Object.entries(found).filter(([f, n]) => n > (KEPT[f] || 0)).map(([f, n]) => `${f} (${n})`);
+  ok(extra.length === 0, `no tool kit types the charge sentence; it is printed through notChargedOn or notChargedHere${extra.length ? `: typed in ${extra.join(", ")}` : ""}`);
+  ok(Object.keys(KEPT).every((f) => found[f] === KEPT[f]), `the kept typed sentences are still the ones named (${JSON.stringify(found)})`);
+}
+
 // ---- 1. the marks ----
 {
   const req = { headers: {}, ip: "203.0.113.4" };

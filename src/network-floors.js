@@ -47,6 +47,28 @@ export function robinhoodRelayerMinUnits(env = process.env) {
   return usdToBaseUnits(robinhoodRelayerMinPriceUsd(env), 6);
 }
 
+// A CASHCAT payment on Robinhood Chain (src/cashcat-accept.js) is settled by
+// our own relayer only, through the Permit2 proxy, and its gas is paid by us
+// whatever the price. So the CASHCAT accept is offered only on routes priced
+// at least ROBINHOOD_CASHCAT_MIN_PRICE_USD (default
+// ROBINHOOD_CASHCAT_MIN_PRICE_DEFAULT_USD: the Permit2 settle costs more gas
+// than a USDG transfer, so its own figure, never the USDG minimum), and the
+// relayer refuses a CASHCAT settle under it with nothing sent. A cheaper route
+// keeps every other accept, USDG included. Same reading rules; "0": any price.
+export const ROBINHOOD_CASHCAT_MIN_PRICE_DEFAULT_USD = 0.01;
+
+/** The least route price, in USD, that carries the CASHCAT accept. */
+export function robinhoodCashcatMinPriceUsd(env = process.env) {
+  const raw = env.ROBINHOOD_CASHCAT_MIN_PRICE_USD;
+  if (raw === undefined || String(raw).trim() === "") return ROBINHOOD_CASHCAT_MIN_PRICE_DEFAULT_USD;
+  const usd = Number(raw);
+  if (!Number.isFinite(usd) || usd < 0) {
+    console.warn(`[payments] ROBINHOOD_CASHCAT_MIN_PRICE_USD ignored (malformed or negative): "${raw}"; using ${ROBINHOOD_CASHCAT_MIN_PRICE_DEFAULT_USD}`);
+    return ROBINHOOD_CASHCAT_MIN_PRICE_DEFAULT_USD;
+  }
+  return usd;
+}
+
 // Our own Ink relayer (the same client, src/robinhood-relayer.js, with its own
 // key INK_RELAYER_KEY) pays the gas of the Ink sales it settles, so it takes a
 // sale only when its price is at least INK_RELAYER_MIN_PRICE_USD (default

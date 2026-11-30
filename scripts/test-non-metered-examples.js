@@ -297,7 +297,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // (/api/reliability); re-exported here for the scripts that import it.
 import { METERED_SLUGS, meteredPackSlugs } from "../src/metered-slugs.js";
 import { isFredMaintenancePage, fredMaintenanceError } from "../src/tools/macro-kit.js";
-import { packOutageVerdict, upstreamOutageVerdict, bundleOutageVerdict, upstreamFailureLogPath, failuresBetween, directReadStatus, hollowAnswerVerdict, sourceAllowanceVerdict, declaredSourceVerdict, directReadAnswer } from "./lib/upstream-outage.js";
+import { packOutageVerdict, upstreamOutageVerdict, bundleOutageVerdict, upstreamFailureLogPath, failuresBetween, directReadStatus, hollowAnswerVerdict, sourceAllowanceVerdict, declaredSourceVerdict, directReadAnswer, directReadWithin, pairedReadUrls, pairedReadWithin } from "./lib/upstream-outage.js";
 import { CG_API_HOSTS } from "../src/tools/coingecko-endpoint.js";
 import { BUNDLE_LEGS } from "../src/tools/bundle-kit.js";
 
@@ -594,9 +594,9 @@ export async function hollowGrade(t, hollow, read) {
 // a run, kept for every tool.
 const sourceReads = new Map();
 const sourceReadOnce = (url) => { if (!sourceReads.has(url)) sourceReads.set(url, directReadAnswer(url)); return sourceReads.get(url); };
-export async function sourceRefusalGrade(t, r, read = sourceReadOnce, root) {
+export async function sourceRefusalGrade(t, r, read = sourceReadOnce, root, readWithin = r?.paired ? pairedReadWithin(r.paired) : undefined) {
   const opts = { read, ...(root ? { root } : {}) };
-  const v = (await declaredSourceVerdict({ slug: t.slug, ...opts })) || (await sourceAllowanceVerdict({ slug: t.slug, error: r.body?.error, ...opts }));
+  const v = (await declaredSourceVerdict({ slug: t.slug, error: r.body?.error, ...(readWithin ? { readWithin } : {}), ...opts })) || (await sourceAllowanceVerdict({ slug: t.slug, error: r.body?.error, ...opts }));
   if (!v) return null;
   if (v.verdict === "upstream") return { skip: `${t.slug}: answered ${r.status} "${errText(r.body, r.threw).slice(0, 80)}", and ${v.evidence} (upstream, not our defect)` };
   return { fail: `${String(t.method).toUpperCase()} ${t.path} (${t.slug}) → ${r.status} ${errText(r.body, r.threw).slice(0, 160)} [not excused: ${v.reason}]` };
@@ -606,13 +606,14 @@ export async function sourceRefusalGrade(t, r, read = sourceReadOnce, root) {
 // steps in fields (`pack`, `failedSteps`). It is graded as its steps', by the
 // shared rule (scripts/lib/upstream-outage.js packOutageVerdict): excused, and
 // named, only when every failed step that ran is excused by the single-tool
-// rules above against a host the pack itself declares, and every other failed
-// step never ran. One step that failed for a reason of ours fails the pack.
+// rules above against a host the pack itself declares (or the server's own
+// failure log holds its upstream failure inside the call: serverLogStepVerdict),
+// and every other failed step never ran. One step that failed for a reason of ours fails the pack.
 // Resolves null for any other answer.
-export async function packFailureGrade(t, r, read = sourceReadOnce, root) {
+export async function packFailureGrade(t, r, read = sourceReadOnce, root, readWithin) {
   const pack = String(t.path || "").startsWith("/api/skill/") ? t.path.slice("/api/skill/".length) : null;
   if (!pack) return null;
-  const v = await packOutageVerdict({ pack, status: r.status, body: r.body, read, ...(root ? { root } : {}) });
+  const v = await packOutageVerdict({ pack, status: r.status, body: r.body, read, t0: r.t0, t1: r.t1, ...(readWithin ? { readWithin } : {}), ...(root ? { root } : {}) });
   if (!v) return null;
   if (v.verdict === "upstream") return { skip: `${t.slug}: answered ${r.status} with no step served, and ${v.evidence} (upstream, not our defect)` };
   return { fail: `${String(t.method).toUpperCase()} ${t.path} (${t.slug}) → ${r.status} ${errText(r.body, r.threw).slice(0, 160)} [not excused: ${v.reason}]` };
@@ -636,9 +637,15 @@ async function callExample(path, method, op, slug) {
   }
 
   let lastStart = 0;
+  // The runner's read of each declared source with timeout words, started
+  // beside every attempt (pairedReadUrls): a timeout is graded by the read
+  // made at the same moment, not by one made after the call.
+  const pairUrls = isSkill ? [] : pairedReadUrls(slug);
   const attempt = async () => {
     lastStart = Date.now();
-    try {
+    const pairs = pairUrls.map((u) => directReadWithin(u, timeout).then((p) => [u, p]));
+    const withPairs = async (out) => (pairs.length ? { ...out, paired: new Map(await Promise.all(pairs)) } : out);
+    return withPairs(await (async () => { try {
       const res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeout) });
       const ct = res.headers.get("content-type") || "";
       let body = null;
@@ -651,7 +658,7 @@ async function callExample(path, method, op, slug) {
       return { status: res.status, body, threw: null, contentType: ct };
     } catch (e) {
       return { status: 0, body: null, threw: e.message || String(e) };
-    }
+    } })());
   };
 
   // ESCALATING RETRY FOR THE UPSTREAM-5xx CLASS.
@@ -1054,6 +1061,42 @@ export async function runVerdictStubControls() {
       g = await sourceRefusalGrade(ct, { status: 502, body: { error } }, crtAnswers);
       ok(Boolean(g?.fail), `control (stub): "${error}" FAILS while crt.sh answers the runner`);
     }
+    // crt.sh's timeout: the runner's fresh read of the same query, held to the
+    // tool's own window, decides; the run's kept read is not consulted.
+    const { certLogTimeoutMessage, CERT_LOG_WINDOW_MS } = await import("../src/tools/network-kit2.js");
+    const LATE = certLogTimeoutMessage(CERT_LOG_WINDOW_MS);
+    const asked = [];
+    const within = (answer) => async (url, ms) => { asked.push([url, ms]); return answer(ms); };
+    const keptReadUsed = async () => { throw new Error("the run's kept read was used for a timeout"); };
+    g = await sourceRefusalGrade(ct, { status: 502, body: { error: LATE } }, keptReadUsed, undefined, within((ms) => ({ status: 0, text: "", ms })));
+    ok(/declares crt\.sh, which gives the runner's direct read of the same request no answer within the tool's 18 s too/.test(g?.skip || "")
+      && asked.at(-1)?.[0] === "https://crt.sh/?q=%25.agent402.tools&output=json&exclude=expired" && asked.at(-1)?.[1] === CERT_LOG_WINDOW_MS,
+      `control (stub): cert-transparency timed out and the runner's same crt.sh query, held to the tool's window, times out too: excused, named (${g?.skip || g?.fail}; ${JSON.stringify(asked.at(-1))})`);
+    g = await sourceRefusalGrade(ct, { status: 502, body: { error: LATE } }, keptReadUsed, undefined, within(() => ({ status: 404, text: "<html>404</html>", ms: 400 })));
+    ok(/refuses the runner's direct read of the same request \(HTTP 404\) within the tool's 18 s too/.test(g?.skip || ""), `control (stub): cert-transparency timed out and the runner's same query is refused inside the window: excused (${g?.skip || g?.fail})`);
+    g = await sourceRefusalGrade(ct, { status: 502, body: { error: LATE } }, keptReadUsed, undefined, within(() => ({ status: 200, text: JSON.stringify([{ name_value: "a.agent402.tools" }]), ms: 9_000 })));
+    ok(/not excused: .*crt\.sh HTTP 200 in 9 s, inside the tool's 18 s/.test(g?.fail || ""), `control (stub): cert-transparency timed out but the runner's same query answers inside the window: FAILS (${g?.fail || g?.skip})`);
+    g = await sourceRefusalGrade(ct, { status: 502, body: { error: LATE } }, crtRefuses, undefined, within(() => ({ status: 200, text: JSON.stringify([{ name_value: "a.agent402.tools" }]), ms: 300 })));
+    ok(Boolean(g?.fail), "control (stub): a timeout is judged by the timed read alone: a refused kept read does not excuse it while the same query answers inside the window");
+    // The read made BESIDE the call decides, not one made after it: crt.sh
+    // answers one request in seconds and runs the next past any deadline.
+    const CT_URL = "https://crt.sh/?q=%25.agent402.tools&output=json&exclude=expired";
+    ok(JSON.stringify(pairedReadUrls("cert-transparency")) === JSON.stringify([CT_URL]) && pairedReadUrls("cpi-yoy").length === 0 && pairedReadUrls("dns-lookup").length === 0,
+      "control: the sweep reads crt.sh beside each cert-transparency call (the one declared host with timeout words), and nothing beside other tools");
+    const laterAnswers = async () => ({ status: 200, text: JSON.stringify([{ name_value: "a.agent402.tools" }]), ms: 4_600 });
+    g = await sourceRefusalGrade(ct, { status: 502, body: { error: LATE }, paired: new Map([[CT_URL, { status: 200, text: "[]", ms: 19_500 }]]) }, keptReadUsed, undefined, pairedReadWithin(new Map([[CT_URL, { status: 200, text: "[]", ms: 19_500 }]]), laterAnswers));
+    ok(/no answer within the tool's 18 s too, read beside the call/.test(g?.skip || ""), `control (stub): the read beside the timed-out call ran past 18 s too, though a later read answers in 4.6 s: excused, named (${g?.skip || g?.fail})`);
+    g = await sourceRefusalGrade(ct, { status: 502, body: { error: LATE }, paired: new Map([[CT_URL, { status: 0, text: "", ms: 25_000 }]]) }, keptReadUsed);
+    ok(/read beside the call/.test(g?.skip || ""), `control (stub): with no readWithin given, the sweep grades the read recorded beside the call (${g?.skip || g?.fail})`);
+    g = await sourceRefusalGrade(ct, { status: 502, body: { error: LATE }, paired: new Map([[CT_URL, { status: 200, text: JSON.stringify([{ name_value: "a.agent402.tools" }]), ms: 4_600 }]]) }, keptReadUsed);
+    ok(/not excused: .*crt\.sh HTTP 200 in 4\.6 s, inside the tool's 18 s, read beside the call/.test(g?.fail || ""), `control (stub): the read beside the timed-out call answered inside 18 s: FAILS (${g?.fail || g?.skip})`);
+    const sweepSrc = readFileSync(fileURLToPath(import.meta.url), "utf8");
+    // Built from parts, so this check's own text never matches itself.
+    const at = (...parts) => sweepSrc.indexOf(parts.join(""));
+    const pairsAt = at("const pairs = pairUrls.map((u) => ", "directReadWithin(u, timeout)");
+    ok(at("const pairUrls = isSkill ? [] : ", "pairedReadUrls(slug);") > 0 && pairsAt > 0 && at("return withPairs(await (async () => ", "{ try {") > pairsAt
+      && pairsAt < at("const res = await fetch(url, { ...init, ", "signal: AbortSignal.timeout(timeout) });"),
+      "control: every attempt starts the paired read before it sends the tool's own request");
     // A skill pack's all-steps-failed 502 (packFailureGrade): graded as its
     // steps', from the answer's fields, against the real packs' declarations.
     const bake = { slug: "skill-forecasting-bake-off", method: "post", path: "/api/skill/forecasting-bake-off" };

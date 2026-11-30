@@ -34,7 +34,10 @@ ok(canonicalModel("gpt-4o-mini") === "openai/gpt-4o-mini", "bare gpt name maps t
 ok(canonicalModel("claude-opus-4") === "anthropic/claude-opus-4", "bare claude name maps to anthropic/");
 ok(canonicalModel("gemini-3.5-flash-lite") === "google/gemini-3.5-flash-lite", "bare gemini name maps to google/");
 ok(canonicalModel("o3-mini") === "openai/o3-mini", "bare o3 name maps to openai/");
-ok(canonicalModel("claude-haiku-4-5-20251001") === "anthropic/claude-haiku-4.5" && canonicalModel("claude-sonnet-4-5-20250929") === "anthropic/claude-sonnet-4.5" && canonicalModel("claude-opus-4-1-20250805") === "anthropic/claude-opus-4.1", "Anthropic dated ids (what Claude Code / the SDKs send) resolve to the OpenRouter family id");
+ok(canonicalModel("claude-haiku-4-5-20251001") === "anthropic/claude-haiku-4.5" && canonicalModel("claude-opus-4-1-20250805") === "anthropic/claude-opus-4.1", "Anthropic dated ids (what Claude Code / the SDKs send) resolve to the OpenRouter family id");
+// Sonnet 4.5 retired 2026-11-30 (RETIRING_MODELS): its dated id, a stock SDK
+// default, resolves past the family id to the successor that serves it.
+ok(canonicalModel("claude-sonnet-4-5-20250929") === "anthropic/claude-sonnet-5.5" && canonicalModel("anthropic/claude-sonnet-4.5") === "anthropic/claude-sonnet-5.5", "the retired Sonnet 4.5 dated id resolves to its successor, claude-sonnet-5.5");
 ok(canonicalModel("claude-sonnet-5") === "anthropic/claude-sonnet-5" && canonicalModel("claude-opus-5") === "anthropic/claude-opus-5" && canonicalModel("claude-3-5-sonnet-20241022") === "anthropic/claude-3-5-sonnet", "undated ids untouched; legacy claude-3-5-sonnet-<date> only loses the date");
 // A family prefix that is not an upstream id resolves to its concrete model
 // (2026-08-26: "anthropic/claude-opus" was advertised on /v1/models and
@@ -194,7 +197,7 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   const capOf = (model) => { const b = { model, messages: msg1("hi"), max_tokens: tier.maxTokens, n: 4 }; clampToMargin(b, tier, 0); return b.max_tokens; };
   // The served link: the first nano fallback whose clamp at n=4 sits below the
   // requested model's; every link before it fails.
-  const capRequested = capOf("openai/gpt-5-nano");
+  const capRequested = capOf("openai/gpt-6-luna");
   const LOWER = tier.fallbacks.find((m) => capOf(m) < capRequested);
   const capFallback = LOWER ? capOf(LOWER) : capRequested;
   ok(capFallback < capRequested, `setup: at n=4 the fallback link clamps lower than the requested model (${capFallback} < ${capRequested})`);
@@ -207,9 +210,9 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
     return { ok: true, status: 200, text: async () => JSON.stringify({ id: "gen-fit", object: "chat.completion", model: body.model, choices: [{ index: 0, message: { role: "assistant", content: "OK" }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } }) };
   };
   const nano = LLM_GATEWAY_TOOLS.find((t) => t.slug === "v1-chat-nano");
-  const res = await nano.handler({ model: "openai/gpt-5-nano", messages: msg1("hi"), max_tokens: tier.maxTokens, n: 4, reasoning: { max_tokens: budget } });
+  const res = await nano.handler({ model: "openai/gpt-6-luna", messages: msg1("hi"), max_tokens: tier.maxTokens, n: 4, reasoning: { max_tokens: budget } });
   const first = outbound[0], served = outbound.find((b) => b.model === LOWER);
-  ok(res.model === LOWER && first?.model === "openai/gpt-5-nano" && first.reasoning?.max_tokens === budget && first.max_tokens === capRequested, `the requested link carries the buyer's budget under its own cap (${first?.reasoning?.max_tokens} under ${first?.max_tokens})`);
+  ok(res.model === LOWER && first?.model === "openai/gpt-6-luna" && first.reasoning?.max_tokens === budget && first.max_tokens === capRequested, `the requested link carries the buyer's budget under its own cap (${first?.reasoning?.max_tokens} under ${first?.max_tokens})`);
   // The served body's own cap (its normalized input estimate may land a token
   // off capOf's): lower than the requested link's, and at or under the budget,
   // so a budget sent unfitted would sit at or above it.
@@ -708,17 +711,20 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   // Reasoning defaults + wire compat (2026-08-19). Measured live: gpt-5-nano at
   // max_tokens 64/256 with default or "low" effort -> finish_reason "length",
   // EMPTY content (a paid empty answer); "minimal" answered.
+  // The nano link below is gemini-3.1-flash-lite: an exact-id row with the
+  // same efforts (minimal..high), minimal by default on nano, and no upstream
+  // expiration date (gpt-5-nano, the first stand-in, retires 2026-12-11).
   const { validateReasoning, defaultReasoningFor, isEmptyLength, REASONING_MODELS, reasoningProfile } = await import("../src/tools/llm-gateway-kit.js");
   ok(REASONING_MODELS.length >= 6 && REASONING_MODELS.every((r) => (r.id || r.prefix) && Array.isArray(r.efforts) && r.efforts.length), "reasoning table has entries with efforts");
-  ok(reasoningProfile("google/gemini-3.5-flash-lite").id === "google/gemini-3.5-flash-lite" && reasoningProfile("google/gemini-3.5-flash").id === "google/gemini-3.5-flash" && reasoningProfile("google/gemini-3.1-flash-lite-image") === null && reasoningProfile("openai/gpt-5-nano:batch")?.id === "openai/gpt-5-nano" && reasoningProfile("openai/gpt-5.6-sol-pro")?.prefix === "openai/gpt-5.6-", "exact-id rows never bleed into sibling models (flash-lite-image), :variants match, family prefix rows match the family");
-  ok(JSON.stringify(defaultReasoningFor("openai/gpt-5-nano", "v1-chat-nano")) === '{"effort":"minimal"}' && JSON.stringify(defaultReasoningFor("openai/gpt-5.6-luna", "v1-chat-auto")) === '{"effort":"low"}' && JSON.stringify(defaultReasoningFor("anthropic/claude-sonnet-5", "v1-chat-pro")) === '{"effort":"low"}' && defaultReasoningFor("anthropic/claude-opus-5", "v1-chat-premium") === null && defaultReasoningFor("deepseek/deepseek-chat", "v1-chat-nano") === null, "default effort: budget tiers lowest non-none, pro low, premium model default, non-reasoning models untouched");
+  ok(reasoningProfile("google/gemini-3.5-flash-lite").id === "google/gemini-3.5-flash-lite" && reasoningProfile("google/gemini-3.5-flash").id === "google/gemini-3.5-flash" && reasoningProfile("google/gemini-3.1-flash-lite-image") === null && reasoningProfile("google/gemini-3.1-flash-lite:batch")?.id === "google/gemini-3.1-flash-lite" && reasoningProfile("openai/gpt-5.6-sol-pro")?.prefix === "openai/gpt-5.6-", "exact-id rows never bleed into sibling models (flash-lite-image), :variants match, family prefix rows match the family");
+  ok(JSON.stringify(defaultReasoningFor("google/gemini-3.1-flash-lite", "v1-chat-nano")) === '{"effort":"minimal"}' && JSON.stringify(defaultReasoningFor("openai/gpt-5.6-luna", "v1-chat-auto")) === '{"effort":"low"}' && JSON.stringify(defaultReasoningFor("anthropic/claude-sonnet-5", "v1-chat-pro")) === '{"effort":"low"}' && defaultReasoningFor("anthropic/claude-opus-5", "v1-chat-premium") === null && defaultReasoningFor("deepseek/deepseek-chat", "v1-chat-nano") === null, "default effort: budget tiers lowest non-none, pro low, premium model default, non-reasoning models untouched");
   ok(JSON.stringify(validateReasoning({ reasoning_effort: "low" }, TIERS["v1-chat-nano"])) === '{"effort":"low"}' && validateReasoning({}, TIERS["v1-chat-nano"]) === undefined, "reasoning_effort (OpenAI wire) folds into reasoning.effort; absent -> undefined");
   for (const badR of [{ reasoning: { effort: "ultra" } }, { reasoning: { budget: 5 } }, { reasoning: { max_tokens: 99999 } }, { reasoning: "low" }]) {
     let e = null; try { validateReasoning(badR, TIERS["v1-chat-nano"]); } catch (x) { e = x; }
     ok(e?.statusCode === 400 && /reasoning/.test(e.message), `reasoning ${JSON.stringify(badR.reasoning)} -> self-explaining 400 (${e?.message?.slice(0, 50)})`);
   }
   ok(vr({ model: "deepseek/deepseek-chat", messages: msg1(), max_completion_tokens: 77 }, "v1-chat-nano").max_tokens === 77, "max_completion_tokens (newer OpenAI SDKs) is honoured as the output cap");
-  ok(promptCacheKey("v1-chat-nano", { model: "openai/gpt-5-nano", messages: msg1(), reasoning: { effort: "high" } }) !== promptCacheKey("v1-chat-nano", { model: "openai/gpt-5-nano", messages: msg1() }), "a buyer reasoning preference is part of the cache key (it changes the answer)");
+  ok(promptCacheKey("v1-chat-nano", { model: "google/gemini-3.1-flash-lite", messages: msg1(), reasoning: { effort: "high" } }) !== promptCacheKey("v1-chat-nano", { model: "google/gemini-3.1-flash-lite", messages: msg1() }), "a buyer reasoning preference is part of the cache key (it changes the answer)");
   // outbound: default injected per link, buyer preference wins, non-reasoning link carries none
   seen = null;
   const seenAll = [];
@@ -726,11 +732,11 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
     seen = JSON.parse(init.body); seenAll.push(seen);
     return { ok: true, status: 200, text: async () => JSON.stringify({ id: "gen-r", model: seen.model, choices: [{ index: 0, message: { role: "assistant", content: "OK" }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } }) };
   };
-  await nano.handler({ model: "openai/gpt-5-nano", messages: msg1(), max_tokens: 64 }, fakeReqC);
-  ok(seen.reasoning?.effort === "minimal", "gpt-5-nano on nano gets reasoning.effort minimal by default");
-  const fitOut = await nano.handler({ model: "openai/gpt-5-nano", messages: msg1(), max_tokens: TIERS["v1-chat-nano"].maxTokens, reasoning: { effort: "high", exclude: true } }, fakeReqC);
+  await nano.handler({ model: "google/gemini-3.1-flash-lite", messages: msg1(), max_tokens: 64 }, fakeReqC);
+  ok(seen.reasoning?.effort === "minimal", "gemini-3.1-flash-lite on nano gets reasoning.effort minimal by default");
+  const fitOut = await nano.handler({ model: "google/gemini-3.1-flash-lite", messages: msg1(), max_tokens: TIERS["v1-chat-nano"].maxTokens, reasoning: { effort: "high", exclude: true } }, fakeReqC);
   ok(seen.reasoning?.effort === "high" && seen.reasoning?.exclude === true && fitOut.agent402_reasoning_adjusted === undefined, "a buyer reasoning object that fits its cap rides through unchanged, with no adjustment field");
-  const smallOut = await nano.handler({ model: "openai/gpt-5-nano", messages: msg1(), max_tokens: 64, reasoning: { effort: "high", exclude: true } }, fakeReqC);
+  const smallOut = await nano.handler({ model: "google/gemini-3.1-flash-lite", messages: msg1(), max_tokens: 64, reasoning: { effort: "high", exclude: true } }, fakeReqC);
   ok(seen.reasoning?.effort === "low" && seen.reasoning?.exclude === true && seen.max_tokens === 64 && JSON.stringify(smallOut.agent402_reasoning_adjusted) === '{"field":"reasoning.effort","requested":"high","used":"low","reason":"max_tokens"}', `a buyer effort too high for a small cap is sent at the fitted effort and disclosed (${JSON.stringify(smallOut.agent402_reasoning_adjusted)})`);
   await nano.handler({ model: "deepseek/deepseek-chat", messages: msg1(), max_tokens: 64 }, fakeReqC);
   ok(seen.reasoning === undefined && seen.plugins === undefined && seen.provider?.require_parameters === undefined, "non-reasoning, unstructured call: no reasoning, no plugins, no require_parameters");
@@ -745,16 +751,16 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   seenAll.length = 0;
   globalThis.fetch = async (url, init) => {
     const b = JSON.parse(init.body); seenAll.push(b.model);
-    const empty = b.model === "openai/gpt-5-nano";
+    const empty = b.model === "google/gemini-3.1-flash-lite";
     return { ok: true, status: 200, text: async () => JSON.stringify({ id: "gen-e", model: b.model, choices: [{ index: 0, message: { role: "assistant", content: empty ? "" : "answer" }, finish_reason: empty ? "length" : "stop" }], usage: { prompt_tokens: 1, completion_tokens: 64, completion_tokens_details: { reasoning_tokens: empty ? 64 : 0 } } }) };
   };
-  const outE = await nano.handler({ model: "openai/gpt-5-nano", messages: msg1(), max_tokens: 64 }, fakeReqC);
-  ok(outE.choices[0].message.content === "answer" && JSON.stringify(seenAll) === JSON.stringify(["openai/gpt-5-nano", "deepseek/deepseek-v4.1-flash"]), `a length+empty answer is never served: the chain walked on, and the same model's default-tier retry was skipped (tried ${seenAll.join(" -> ")})`);
+  const outE = await nano.handler({ model: "google/gemini-3.1-flash-lite", messages: msg1(), max_tokens: 64 }, fakeReqC);
+  ok(outE.choices[0].message.content === "answer" && JSON.stringify(seenAll) === JSON.stringify(["google/gemini-3.1-flash-lite", "deepseek/deepseek-v4.1-flash"]), `a length+empty answer is never served: the chain walked on, and the same model's default-tier retry was skipped (tried ${seenAll.join(" -> ")})`);
   globalThis.fetch = async (url, init) => {
     const b = JSON.parse(init.body);
     return { ok: true, status: 200, text: async () => JSON.stringify({ id: "gen-e2", model: b.model, choices: [{ index: 0, message: { role: "assistant", content: "" }, finish_reason: "length" }], usage: { prompt_tokens: 1, completion_tokens: 64 } }) };
   };
-  await nano.handler({ model: "openai/gpt-5-nano", messages: msg1(), max_tokens: 64 }, fakeReqC).then(
+  await nano.handler({ model: "google/gemini-3.1-flash-lite", messages: msg1(), max_tokens: 64 }, fakeReqC).then(
     () => ok(false, "an end-to-end empty chain must not serve"),
     (e) => ok(e.statusCode === 502 && /no content within the output cap/.test(e.message), `chain empty end-to-end -> 502 (settlement cancelled), self-explaining (${e.message.slice(0, 60)})`),
   );
@@ -1504,10 +1510,11 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   const mid = meteredQuoteUsd({ model: "anthropic/claude-opus-5", messages: [{ role: "user", content: "write an essay" }], max_tokens: 2000 });
   const more = meteredQuoteUsd({ model: "anthropic/claude-opus-5", messages: [{ role: "user", content: "write an essay" }], max_tokens: 4000 });
   ok(mid.usd > M.price && more.usd > mid.usd, "the quote grows with max_tokens on a priced model");
-  // gpt-5-pro is the priciest admitted row; the -fast Claude ids left the catalog 2026-07-24.
-  const huge = meteredQuoteUsd({ model: "openai/gpt-5-pro", messages: [{ role: "user", content: "x ".repeat(95000) }], max_tokens: 8192, n: 2 });
+  // claude-fable-5.1 is the priciest admitted row with no upstream expiration
+  // date (gpt-5-pro, priced above it, retires 2026-12-11).
+  const huge = meteredQuoteUsd({ model: "anthropic/claude-fable-5.1", messages: [{ role: "user", content: "x ".repeat(95000) }], max_tokens: 8192, n: 2 });
   ok(huge.overCap === true && huge.usd === METERED_MAX_QUOTE_USD, `a body over the cap quotes the cap ($${METERED_MAX_QUOTE_USD}) and is flagged`);
-  let refused = null; try { validateRequest({ model: "openai/gpt-5-pro", messages: [{ role: "user", content: "x ".repeat(95000) }], max_tokens: 8192, n: 2 }, "v1-chat-metered"); } catch (e) { refused = e; }
+  let refused = null; try { validateRequest({ model: "anthropic/claude-fable-5.1", messages: [{ role: "user", content: "x ".repeat(95000) }], max_tokens: 8192, n: 2 }, "v1-chat-metered"); } catch (e) { refused = e; }
   ok(refused?.statusCode === 400 && /per-call cap/.test(refused.message), "the handler refuses an over-cap body with a 400 (nothing charged) naming the cap");
   const bad = meteredQuoteUsd({ model: "nope/x", messages: [{ role: "user", content: "hi" }] });
   ok(bad.invalid === true && bad.usd === M.price, "an invalid body quotes the floor and is flagged (the handler's own 400 refuses it)");

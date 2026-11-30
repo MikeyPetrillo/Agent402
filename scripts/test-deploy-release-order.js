@@ -199,6 +199,27 @@ ok(!pub.some((n) => /MCP Registry/.test(n)) && Boolean(registryStep), "the MCP R
   const probeDirs = probe ? probe[1].trim().split(/\s+/) : [];
   const probes = (d) => probeDirs.includes(d) || (d.startsWith("adapters/") && probeDirs.includes("adapters/*/"));
   ok(publishDirs.length > 0 && publishDirs.every(probes), `the trusted-publisher probe reads every directory a publish step enters (${probeDirs.join(" ")}; missing ${publishDirs.filter((d) => !probes(d)).join(",") || "none"})`);
+  // A publish step holds the job's OIDC credential and nothing else: no
+  // secret in its env, its run text or the job's env, and no job, workflow
+  // or step env binding that npm would read as a token ahead of the exchange.
+  // The one publish-job step that reads a secret is the ClawHub release, and
+  // it runs no npm publish.
+  const readsSecret = (o) => /\bsecrets\s*[.[]/i.test(JSON.stringify(o ?? {}));
+  const liveRun = (st) => String(st.run || "").split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+  const publishSteps = steps.filter((st) => /\bnpm publish\b/.test(liveRun(st)));
+  ok(publishSteps.length >= 2 && publishSteps.every((st) => !readsSecret(st.env) && !readsSecret(st.with) && !/\bsecrets\s*[.[]/i.test(String(st.run || ""))), `no npm publish step reads a secret (${publishSteps.filter((st) => readsSecret(st.env) || /\bsecrets\s*[.[]/i.test(String(st.run || ""))).map((st) => st.name).join(", ") || "none"} of ${publishSteps.length})`);
+  ok(!readsSecret(job.env) && !readsSecret(wf.env) && !readsSecret(job.defaults), "the publish job and the workflow hold no secret in their env");
+  const secretSteps = steps.filter((st) => readsSecret(st.env) || readsSecret(st.with) || /\bsecrets\s*[.[]/i.test(String(st.run || "")));
+  ok(secretSteps.length === 1 && /ClawHub/.test(String(secretSteps[0].name)) && !/\bnpm publish\b/.test(String(secretSteps[0].run || "")), `the ClawHub release is the only publish-job step that reads a secret, and it runs no npm publish (${secretSteps.map((st) => st.name).join(", ")})`);
+  const npmEnv = (o) => Object.keys(o || {}).filter((k) => /^NODE_AUTH_TOKEN$|^NPM_TOKEN$|^NPM_CONFIG_.*AUTH/i.test(k));
+  const bound = [...npmEnv(wf.env), ...npmEnv(job.env), ...steps.flatMap((st) => npmEnv(st.env))];
+  ok(bound.length === 0, `no env binding in the publish job names an npm token variable (${bound.join(", ") || "none"})`);
+  // setup-node writes an auth line that reads NODE_AUTH_TOKEN; with no token
+  // bound it expands empty, and the preflight that deletes it runs before the
+  // first publish.
+  const preflightAt = steps.findIndex((st) => /sed -i\.bak '\/_authToken\/d'/.test(String(st.run || "")));
+  const firstPublishAt = steps.findIndex((st) => /\bnpm publish\b/.test(liveRun(st)));
+  ok(preflightAt >= 0 && preflightAt < firstPublishAt, `the empty auth line is deleted before the first publish (preflight ${preflightAt}, first publish ${firstPublishAt})`);
 }
 
 // The consumer-install audit reads the npm registry and its advisory feed, so

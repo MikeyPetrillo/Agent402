@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (30 scripts, one process each)
+# @step 1: Offline suites (38 scripts, one process each)
 # Production image carries every script the server needs at runtime (derived from source, not listed)
 t node scripts/test-image-runtime-scripts.js
 # /api/pow/challenge envelope (free-tier gate — full shape + slug scoping + 404s)
@@ -45,6 +45,8 @@ t node scripts/test-idempotency-pow-binding.js
 t node scripts/test-gateway-cache-scope.js
 # Image-kit tests (resize, convert, thumbnail — jimp, exact dims)
 t node scripts/test-image.js
+# Inline images (data: URL or base64): decoded-size 413 before decode, magic-byte and declared-type 415, header pixel-bomb 413, no lookup or fetch, the connector's large-body parser and the wallet-only image routes (offline, FREE_MODE boot, port 0)
+t node scripts/test-inline-image.js
 # jimp on the root zod 4 (no nested zod 3; outputs and option checks match the zod 3 baseline)
 t node scripts/test-jimp-zod.js
 # MCP search_tools — live-catalog smoke test (locks top-1 for agent queries)

@@ -385,5 +385,34 @@ try {
 } finally {
   await srv.stop();
 }
+// Each operator route checks the credential itself as well (defense in depth
+// beside the /__operator mount's gate): a handler registered on the app reads
+// operatorAuthed and answers operatorNotFound first, so removing the mount's
+// check never opens one. The sign-in form, sign-in and sign-out are the routes
+// reachable without the token; revenue.json's handler lives in its module and
+// makes the same check there (src/revenue-live.js operatorHandler).
+{
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const OPEN = new Set(["/__operator/login", "/__operator/logout"]);
+  const re = /app\.(get|post|put|delete|patch|all)\(\s*"(\/__operator\/[^"]+)"\s*,([\s\S]{0,300})/g;
+  const missing = [];
+  let routes = 0, m;
+  while ((m = re.exec(src))) {
+    routes++;
+    const [, , path, head] = m;
+    if (OPEN.has(path)) continue;
+    if (path === "/__operator/revenue.json") { if (!/operatorHandler/.test(head)) missing.push(path); continue; }
+    // The handler is the first arrow function (body parsers may come first).
+    const at = head.search(/(?:async\s*)?\(req, res(?:, next)?\) => \{/);
+    const body = at < 0 ? "" : head.slice(head.indexOf("{", at) + 1);
+    if (!/^\s*if \(!operatorAuthed\(req(?:, \{[^}]*\})?\)\) return operatorNotFound\(req, res\);/.test(body)) missing.push(path);
+  }
+  ok(routes >= 50, `the operator routes in src/server.js are found (${routes})`);
+  ok(missing.length === 0, `every operator route checks operatorAuthed first, beside the mount's gate${missing.length ? `: ${missing.join(", ")}` : ""}`);
+  const rev = readFileSync(new URL("../src/revenue-live.js", import.meta.url), "utf8");
+  ok(/operatorHandler: async \(req, res\) => \{\s*if \(!isOperator\(req\)\)|operatorHandler: async \(req, res\) => \{\s*if \(!\w+\(req\)\) return/.test(rev), "revenue.json's handler checks the operator itself");
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

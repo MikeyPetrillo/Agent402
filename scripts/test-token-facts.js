@@ -358,5 +358,26 @@ const reason = (f, field) => f.limits.find((l) => l.field === field)?.reason || 
   ok(dexOk.r?.totalPairs === 30, "thirty DEX pairs still read");
 }
 
+// The keyed lane alone: one retry after a short pause, then a not-charged 503
+// with Retry-After; any other lane list walks as before.
+{
+  const KEYED = "https://avax-mainnet.g.alchemy.com/v2/test-key";
+  const state = () => ({ lanes: [KEYED], requests: 0, deadline: Date.now() + 10_000 });
+  let n = 0;
+  globalThis.fetch = async () => (n++ === 0 ? new Response("{}", { status: 429 }) : new Response(JSON.stringify([{ jsonrpc: "2.0", id: 1, result: "0x01" }]), { status: 200 }));
+  try {
+    const t0 = Date.now();
+    const out = await rpcBatch(state(), [{ method: "eth_chainId", params: [] }], "chain id");
+    ok(out?.[0]?.result === "0x01" && n === 2 && Date.now() - t0 >= 300, `the one keyed lane is retried once after a pause (${n} requests)`);
+    n = 0;
+    globalThis.fetch = async () => { n++; return new Response("{}", { status: 503 }); };
+    let e = null; try { await rpcBatch(state(), [{ method: "eth_chainId", params: [] }], "chain id"); } catch (x) { e = x; }
+    ok(e?.statusCode === 503 && e.retryAfter > 0 && n === 2, `a keyed lane that fails twice answers 503 with Retry-After (${e?.statusCode} ${e?.retryAfter}, ${n} requests)`);
+    n = 0;
+    let c = null; try { await rpcBatch({ lanes: ["https://rpc.operator.test", KEYED], requests: 0, deadline: Date.now() + 10_000 }, [{ method: "eth_chainId", params: [] }], "chain id"); } catch (x) { c = x; }
+    ok(n === 2 && c?.statusCode === 502 && c.retryAfter === undefined, `(control) a list of two lanes walks each once and keeps its answer (${n}, ${c?.statusCode})`);
+  } finally { globalThis.fetch = realFetch; }
+}
+
 console.log(`\ntest-token-facts: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

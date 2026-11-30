@@ -23,10 +23,11 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 {
   const src = readFileSync(new URL("../src/tools/render.js", import.meta.url), "utf8");
   const contexts = (src.match(/newContext\(/g) || []).length;
-  ok(contexts === 2, `two newContext call sites (inSlot and rasterizeSvg), found ${contexts}`);
+  ok(contexts === 3, `three newContext call sites (inSlot, rasterizeSvg and the browser-session page), found ${contexts}`);
+  ok(/newContext\(\{ viewport, userAgent: DESKTOP_UA, serviceWorkers: "block", acceptDownloads: false \}\)/.test(src), "the browser-session page's context blocks service workers and downloads");
   ok(/\.\.\.\(contextOptions \|\| \{\}\),\s*\/\/[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*serviceWorkers: "block",/.test(src), "withPage sets serviceWorkers: block after the caller's options (not overridable)");
   ok(/newContext\(\{ viewport: \{ width, height \}, serviceWorkers: "block" \}\)/.test(src), "rasterizeSvg's context blocks service workers");
-  ok((src.match(/await refuseWebSockets\(context\)/g) || []).length === 2, "withPage and html-frames both refuse WebSockets");
+  ok((src.match(/await refuseWebSockets\(context\)/g) || []).length === 3, "withPage, html-frames and the browser-session page all refuse WebSockets");
 }
 
 let wsUpgrades = 0;

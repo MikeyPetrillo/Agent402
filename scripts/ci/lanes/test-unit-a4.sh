@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (18 scripts, one process each)
+# @step 1: Offline suites (21 scripts, one process each)
 # Offsite backup (stub S3 — consistent sqlite snapshots, cache excluded, budget holds visibly, bill guard refuses over-cap, retention prunes date prefixes — offline)
 t node scripts/test-backup.js
 # backup-restore.js gives back every object shape the nightly run writes (offline)
@@ -36,7 +36,7 @@ t node scripts/test-error-attribution.js
 t node scripts/test-solana-kit-deps.js
 t node scripts/test-workflow-client-pins.js
 
-# @step 2: Offline suites (65 scripts, one process each)
+# @step 2: Offline suites (101 scripts, one process each)
 # images-fast kit (offline)
 t node scripts/test-images-fast-kit.js
 # Image to video: inputs, SSRF and pixel-bomb refusals, filter 422, parked resend (offline)
@@ -151,6 +151,14 @@ t node scripts/test-late-settlements.js
 t node scripts/test-pending-settle.js
 # Our own Robinhood settler: our sales only, verify refusals, one nonce per relayer across replicas, a never-mined send stops the chain, listed facilitators first, gas check,
 t node scripts/test-own-relayer.js
+# CASHCAT on Robinhood Chain (off by default): amount math from the chain's pools, no quote means no CASHCAT accept (USDG stays), boot refuses a missing Permit2 proxy, our relayer submits only the proxy settle for the exact sale, list-price booking, no surface names it while off
+t node scripts/test-cashcat-accept.js
+# CASHCAT on a paid boot (stub chain): the accept last, surfaces name it only while on, a Permit2 payload signed by a random key with the installed client settles through our relayer with the exact proxy calldata, the sale books USD with token columns, a lost receipt is booked for the late read
+t node scripts/test-cashcat-paid.js
+# The paid canary's CASHCAT leg (stub service and chain, random key): skips when not offered or the burner is short, one bounded approve to Permit2 only when the allowance is short, a Permit2 payment under the right domain and amount, refused above the cap, failures graded like the USDG leg
+t node scripts/test-canary-cashcat.js
+# CASHCAT parity with the stablecoin rails: the payer screen first, cover on balance and Permit2 allowance, receipts name the token, Permit2 fields checked with no read, the cashcatQuote word and its paging, the /status CASHCAT rail row while on, Permit2-only approval copy
+t node scripts/test-cashcat-parity.js
 # Our own Ink settler (INK_RELAYER_KEY): listed facilitators first, ours last and only after a refusal that moved nothing; minimum, payer screen, compliance finality, gas row, own key
 t node scripts/test-ink-relayer.js
 t node scripts/test-settle-compliance.js
@@ -219,7 +227,7 @@ t node scripts/test-leaderboard-page.js
 # MPP index self-serve registration + snapshot honesty tests (offline)
 t node scripts/test-mpp-index.js
 
-# @step 3: Offline suites (36 scripts, one process each)
+# @step 3: Offline suites (43 scripts, one process each)
 # Ledger-backed rail transfers (empty ledger must fall back, never render zero)
 t node scripts/test-ledger-recent.js
 # The shared HTML escapers escape the single quote; leaderboard notes are escaped per note
@@ -276,6 +284,12 @@ t node scripts/test-self-listing-exclusion.js
 t node scripts/test-ocr-crash.js
 # OCR language workers stay under their cap, evicted ones are terminated, data is read only from the local directory
 t node scripts/test-ocr-workers.js
+# HEIC photos decode in their own thread under the tool caps; pixel bombs, damaged files, deadline and memory ceiling
+t node scripts/test-image-heic.js
+# HEIC_DECODE off (the default): HEIC photos answer 415 with no decoder loaded, no listing offers HEIC, image-exif still answers
+t node scripts/test-heic-switch.js
+# A worker module imported outside a worker thread leaves its importer running with its console intact; check-bazaar.mjs walks every tool module to its verdict (offline)
+t node scripts/test-worker-module-import.js
 # Secretless worker isolation (F02/F04/F06 — worker auth/dispatch, client round-trip, secret-guard refuses to boot with a payment secret — offline)
 t node scripts/test-worker-isolation.js
 # Render-worker wake retries (connection refused / edge 502 while the worker starts are retried in the deadline; a worker answer is final - offline)
@@ -299,7 +313,7 @@ t node scripts/test-tempo-gas-sponsorship.js
 # Tempo buyer: a minted credential must move exactly the capped quote to the checked recipient, refused before it is sent; our paying scripts sign tempo/charge under the per-call
 t node scripts/test-tempo-credential-check.js
 
-# @step 4: Offline suites (28 scripts, one process each)
+# @step 4: Offline suites (48 scripts, one process each)
 # MPP leaderboard (live-offer recipients via mppx codec, one batched Tempo getLogs per chunk, grouping/ranking/priming, split-on-error + stale-keeps-previous, page badges - offline)
 t node scripts/test-mpp-leaderboard.js
 # Agent-kit tests (token-count, text-chunk, json-validate, jsonl)

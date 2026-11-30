@@ -1,3 +1,5 @@
+import { jobNotices, NOTIFY_META, NOTIFY_RESULT_META, NOTIFY_EMAIL_META, NOTIFY_EMAIL_FIELD } from "./job-notify.js";
+import { readOnLargePath } from "./mcp-large-body.js";
 import { frontDoorJson } from "./front-door.js";
 import { emptyWalletGuide } from "./next-step.js";
 import { stripHiddenCharacters, quotedCallerText } from "./hidden-chars.js";
@@ -176,6 +178,17 @@ import { mcpX402Entries, mcpX402PathOf, MCP_X402_PREFIX, isFixedPriceDef } from 
 import { decodesAsMppCredential, decodesAsX402Payment } from "./payment-attempt.js";
 import { openLoopbackCall, closeLoopbackCall, cutLoopbackCall, openGrantHandle } from "./mcp-loopback.js";
 import { BASE_NO_GAS_SENTENCE } from "./base-no-gas.js";
+// The global parser's limit: a free tool's input through the connector
+// stays under it unless the tool declares largeInput.
+const MCP_FREE_BODY_MAX_KB = 100;
+// catalog.search reads this much of its query, and this many distinct terms.
+export const SEARCH_QUERY_MAX = 500;
+export const SEARCH_TERMS_MAX = 64;
+/** The query catalog.search reads and its distinct terms, both bounded. */
+export function searchTermsOf(query) {
+  const q = withoutAttributions(String(query ?? "").slice(0, SEARCH_QUERY_MAX));
+  return { q, terms: [...new Set(q.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean))].slice(0, SEARCH_TERMS_MAX) };
+}
 
 // serverInfo reports the agent402-mcp package version in the deployed build
 // (mcp/package.json, which the image copies) with the server's build as
@@ -195,6 +208,8 @@ const FIND_WEAK_SCORE = 3;
 // quote in it cannot close the quote and continue as the server's own
 // sentence), hidden characters removed and the length bounded.
 const quotedEcho = (v, max = 80) => quotedCallerText(v, max);
+// /api/find's words for the same hand-off (markWeakMatches, src/find.js).
+const ROUTE_ACROSS_HINT = "none of these results does this task; an indexed seller does - call routeAcross";
 const WISH_HINT_TEXT = "Nothing matched well? Tell us what you needed via POST /api/wish - we cluster demand and build what keeps coming up.";
 
 // Per-IP sliding-window rate limit for tool executions (search/info are free).
@@ -482,7 +497,7 @@ export function mcpServerCard({ baseUrl, path = "/mcp", serverName = "agent402",
   };
 }
 
-export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = () => {}, onPaidCutoff = () => {}, getLeaderboard = null, getMppLeaderboard = null, mppLoopback = null, x402Loopback = null, creditsLoopback = null, payWires = null, decideFeedback = null, taskStore = null, taskStoreDir = null, path = "/mcp", profile = null, maxToolInputElements = MCP_MAX_TOOL_INPUT_ELEMENTS, serverCardAliases = [], offerCacheMax = OFFER_CACHE_MAX, quietMiss = () => false }) {
+export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = () => {}, onPaidCutoff = () => {}, getLeaderboard = null, getMppLeaderboard = null, mppLoopback = null, x402Loopback = null, creditsLoopback = null, payWires = null, decideFeedback = null, taskStore = null, taskStoreDir = null, path = "/mcp", profile = null, maxToolInputElements = MCP_MAX_TOOL_INPUT_ELEMENTS, serverCardAliases = [], offerCacheMax = OFFER_CACHE_MAX, quietMiss = () => false, externalServes = null }) {
   // The wires this mount takes in the call. `payWires` is the boot's own
   // account (src/connector-pay.js connectorWires, the source the pages read):
   // a wire it denies has no loopback here, so the capability advertisement,
@@ -721,8 +736,10 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   // below), and `matched` is how many tools scored at all, which is the number
   // the answer was silently withholding.
   function searchTools(query, limit = 10) {
-    const q = withoutAttributions(String(query || ""));
-    const terms = q.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    // Read as /api/find reads a task (src/find.js): the first SEARCH_QUERY_MAX
+    // characters, each term once, at most SEARCH_TERMS_MAX terms, so the
+    // scoring pass (terms x tools) is bounded whatever the caller sends.
+    const { q, terms } = searchTermsOf(query);
     applyFrontDoorTerms(terms, q);
     // The buyer's words the catalog names another way, as /api/find reads
     // them (src/find-synonyms.js): "readclean" reaches the article extractor.
@@ -818,7 +835,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     } catch { return false; }
   }
 
-  function buildServer(ip, signal, heartbeatToken = null, { skillsCaps = false, reqHeaders = {}, paymentCall = false, quiet = false, grant = null, plainNames = false } = {}) {
+  function buildServer(ip, signal, heartbeatToken = null, { skillsCaps = false, reqHeaders = {}, paymentCall = false, quiet = false, grant = null, plainNames = false, largeBody = false } = {}) {
     const plainText = (t) => (plainNames ? plainToolText(t) : t);
     const server = new Server(
       {
@@ -1111,6 +1128,10 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       let params = isNamed ? args : args.params;
       if (typeof params === "string") { try { params = JSON.parse(params); } catch { params = {}; } }
       if (!params || typeof params !== "object" || Array.isArray(params)) { const { slug: _drop, ...rest } = args || {}; params = rest && Object.keys(rest).length ? rest : {}; }
+      // A job-done email address (src/job-notify.js) is no tool input: it is
+      // taken out here, before any loopback carries the input.
+      let notifyEmailArg;
+      if (Object.hasOwn(params, NOTIFY_EMAIL_FIELD)) { const { [NOTIFY_EMAIL_FIELD]: e, ...rest } = params; notifyEmailArg = e; params = rest; }
       const startedAt = Date.now();
       const idempotencyKey = meta?.["org.agent402/idempotency-key"];
 
@@ -1118,7 +1139,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       // (src/slow-routes.js: the slow ones and the async-capable ones).
       const taskEligible = Boolean(tasks) && (EXPENSIVE_COMPOSITE_SLUGS.has(entry.def.slug) || Boolean(entry.def.asyncProfile)) && clientDeclaresTasks({ _meta: { [CLIENT_CAPABILITIES_META]: declaredCapabilities } });
       if (taskEligible) {
-        const handle = await runAsTask(entry, meta, params, credentialHeader, ip, isNamed, startedAt, idempotencyKey);
+        const handle = await runAsTask(entry, meta, params, credentialHeader, ip, isNamed, startedAt, idempotencyKey, notifyEmailArg);
         if (handle) return handle;
         // Fell through: the run finished (or was refused) inside the gate window,
         // so answer synchronously exactly as a blocking call would.
@@ -1507,7 +1528,22 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
      * A task is never minted for a call that has not cleared the paywall, and no
      * work is started twice: the SAME in-flight request becomes the task's run.
      */
-    async function runAsTask(entry, meta, params, credentialHeader, ip, isNamed, startedAt, idempotencyKey) {
+    async function runAsTask(entry, meta, params, credentialHeader, ip, isNamed, startedAt, idempotencyKey, notifyEmailArg) {
+      // A job-done notice (src/job-notify.js): its URL is checked before
+      // anything runs, so a refused one refuses the call unpaid.
+      let notifyTarget = null;
+      if (meta && typeof meta === "object" && meta[NOTIFY_META] !== undefined) {
+        try { notifyTarget = await jobNotices().validate(String(meta[NOTIFY_META]), `_meta["${NOTIFY_META}"]`); }
+        catch (e) { return { content: [{ type: "text", text: `${mcpErrorText(e)} Nothing was started and no payment was claimed.` }], isError: true }; }
+      }
+      // An email notice: the tool argument (taken out of the tool's input) or
+      // _meta; one address, never echoed in a result or a log.
+      let notifyEmail = null;
+      const emailRaw = notifyEmailArg !== undefined ? notifyEmailArg : meta?.[NOTIFY_EMAIL_META];
+      if (emailRaw !== undefined) {
+        try { notifyEmail = jobNotices().validateEmail(emailRaw, NOTIFY_EMAIL_FIELD); }
+        catch (e) { return { content: [{ type: "text", text: `${mcpErrorText(e)} Nothing was started and no payment was claimed.` }], isError: true }; }
+      }
       // Capacity is checked BEFORE anything is spent. Over the ceiling we refuse
       // cheaply rather than starting a run we cannot hand back.
       if (tasks.atCapacity()) {
@@ -1534,7 +1570,13 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         if (!progressTaskId) { progressHeld = patch; return undefined; }
         return tasks.update?.(progressTaskId, withMessage(patch));
       });
-      const progressSink = registerProgressSink(progressWriter);
+      // The handler's start (the gate verified the payment) admits the
+      // task's notices (src/job-notify.js); a run the gate refuses after the
+      // window sends none. The task id exists only after the window, so the
+      // start is held until then.
+      let handlerStarted = false;
+      const admitNotices = () => { if (progressTaskId) { try { jobNotices().admit(progressTaskId); } catch { /* notices never fail a run */ } } };
+      const progressSink = registerProgressSink((patch) => { if (patch?.phase === "running") { handlerStarted = true; admitNotices(); } return progressWriter(patch); });
       const endProgress = () => { progressWriter.cancel(); progressSink.release(); };
       // The run's key: sent on the loopback (the route books it on the sale it
       // makes for this run) and kept on the task record, so a run a restart
@@ -1582,6 +1624,13 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         };
       }
 
+      // The notices are held before the completion path is attached, so a run
+      // that ends while the email's registration awaits still finds them.
+      const notify = notifyTarget ? jobNotices().register(rec.taskId, notifyTarget, { kind: "mcp-task", ttlMs: tasks.TTL_MS }) : null;
+      const notifyMail = notifyEmail ? await jobNotices().registerEmail(rec.taskId, notifyEmail, { kind: "mcp-task", ttlMs: tasks.TTL_MS, client: ip }) : null;
+      notifyEmail = null;
+      if (handlerStarted) admitNotices();
+
       settled.then(async ({ r, e }) => {
         endProgress();
         if (e) {
@@ -1623,6 +1672,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         // proves (src/mcp-mpp.js tempoSettleProof).
         const mppReceipt = receiptFromHeader(r.headers?.get?.("payment-receipt"));
         const settle = settleReceiptFromHeader(r.headers?.get?.("payment-response")) || tempoSettleProof(mppReceipt, credentialHeader);
+        // A served 200 passed the gate whatever its progress said.
+        if (Number(r?.status) === 200) admitNotices();
         await tasks.complete(rec.taskId, out, { receipt: settle || mppReceipt, priceUsd: taskPaidUsd(entry.def, credentialHeader, settle) });
       }).catch(async (err) => {
         // `settled` never rejects, so this is a throw inside the completion
@@ -1636,7 +1687,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         } catch { /* a terminal record is never rewritten */ }
       });
 
-      return createTaskResult(rec);
+      const created = createTaskResult(rec);
+      return notify || notifyMail ? { ...created, _meta: { [NOTIFY_RESULT_META]: { ...(notify || {}), ...(notifyMail || {}) } } } : created;
     }
 
     server.setRequestHandler("tools/call", async (req, ctx) => {
@@ -1644,6 +1696,14 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       const name = resolveListedName(rawName);
       const overBound = toolInputBoundRefusal(rawName, args, maxToolInputElements);
       if (overBound) throw new McpError(ErrorCode.InvalidParams, overBound);
+      // A message over the global 100 KB parser's limit reaches a catalog tool
+      // only (catalog.call or a flagship by name; below, a free one only when
+      // it declares largeInput): the connector's own tools (search, find,
+      // describe, wishes, sellers) read short text, so their work stays
+      // bounded by what a 100 KB message carries, whatever the tool name.
+      if (largeBody && !callTargetOf(name, args).entry) {
+        return { content: [{ type: "text", text: `This message is larger than ${MCP_FREE_BODY_MAX_KB} KB, and ${quotedEcho(rawName)} takes an input of up to ${MCP_FREE_BODY_MAX_KB} KB. Nothing was run or charged.` }], isError: true };
+      }
       // A request the transport counted on the payment bucket meets the
       // normal bucket too, unless this call reaches a paywall replay with its
       // payment: a credential on a discovery tool, an unknown tool or a free
@@ -1749,13 +1809,23 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
               executable: Boolean(catalog["POST /api/decide/execute"]),
             });
           } catch { plan = null; }
+          // The capability bridge (the same one /api/find runs): a task no tool
+          // of ours does, that an indexed outside seller does, is handed the
+          // router link instead of a wish. `externalServes(task)` is the
+          // server's own check (src/server.js), absent on a mount without one.
+          let routeAcross = null;
+          if (weak && !plan && !relatedSellers && taskStr.trim() && typeof externalServes === "function") {
+            try { if (await externalServes(taskStr)) routeAcross = `${baseUrl}/api/route?q=${encodeURIComponent(taskStr)}&include=external`; } catch { routeAcross = null; }
+          }
+          const routeFields = routeAcross ? { weakMatches: true, hint: ROUTE_ACROSS_HINT, routeAcross } : null;
+          if (routeAcross) for (const row of results) row.weak = true;
           if (plan) {
             for (const st of plan.steps) {
               if (st.match === "strong") continue;
               // An operator's own search (a valid X-Operator-Token) is not demand.
               if (!quiet) try { recordWish({ need: st.task, source: "find-miss", ip }); } catch { /* best-effort */ }
             }
-          } else if (weak && taskStr.trim() && !relatedSellers && !quiet) {
+          } else if (weak && taskStr.trim() && !relatedSellers && !routeAcross && !quiet) {
             try { recordWish({ need: taskStr.trim(), source: "find-miss", ip }); } catch { /* best-effort */ }
           }
           if (plan && !results.length && !r.packs?.length) {
@@ -1765,8 +1835,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             return mcpJsonResult({
               task: taskStr,
               results: [],
-              message: `No tool matched "${taskStr}". Browse the catalog: ${baseUrl}/tools. ${WISH_HINT_TEXT}`,
-              ...(weak && !relatedSellers ? { hint: WISH_HINT_TEXT } : {}),
+              message: routeAcross ? `No tool here does "${taskStr}"; an indexed outside seller does: ${routeAcross}` : `No tool matched "${taskStr}". Browse the catalog: ${baseUrl}/tools. ${WISH_HINT_TEXT}`,
+              ...(routeFields || (weak && !relatedSellers ? { hint: WISH_HINT_TEXT } : {})),
             });
           }
           return mcpJsonResult({
@@ -1790,7 +1860,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             ...(plan ? { plan } : {}),
             // The stated conversion direction and whether any tool serves it (src/find.js).
             ...(r.direction ? { direction: r.direction } : {}),
-            ...(weak && !relatedSellers && !plan ? { hint: WISH_HINT_TEXT } : {}),
+            ...(routeFields || (weak && !relatedSellers && !plan ? { hint: WISH_HINT_TEXT } : {})),
             usage: `Run catalog.call with the chosen {slug, params}. Free results execute here; paid tools are ${inCallWires ? `payable here, in the call, over ${inCallWires}, or` : "paid"} via the agent402-mcp npm server (a wallet, or a prepaid credits key${creditsKeyQualifier()}).`,
           });
         }
@@ -1824,7 +1894,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             // Flagship-first positioning: the front door's first call,
             // evergreen 500+ catalog, models and reports named beside the tools.
             startHere: {
-              firstJob: `${frontDoor.firstCall}${catalog["POST /api/decide"] ? " A job with more than one step: call decide.plan, then decide.execute (the plan fee is credited toward the run)." : ""} Otherwise catalog.find with your task. Agent402 sells three things on one key: deterministic utilities (no model in that serving path), a metered model gateway on four wires (OpenAI chat, OpenAI Responses, Anthropic Messages, Gemini; /v1/metered), and finished report products. Flagship tools first, 500+ long-tail tools via catalog.find / catalog.search / catalog.call.`,
+              firstJob: `${frontDoor.firstCall}${catalog["POST /api/decide"] ? " A job with more than one step: call decide.plan, then decide.execute (the plan fee is credited toward the run)." : ""} Otherwise catalog.find with your task. The catalog leads with live web search (slug search), answers with citations (slug answer, model-backed), page rendering in a headless browser (slug render) and the model tiers: a metered model gateway on four wires (OpenAI chat, OpenAI Responses, Anthropic Messages, Gemini; /v1/metered, model-backed). Then deterministic utilities (no model in that serving path) and finished report products (model-backed). Flagship tools first, 500+ long-tail tools via catalog.find / catalog.search / catalog.call.`,
               flagships: [...flagshipSet].map((slug) => ({
                 mcpName: mcpNameOf(slug),
                 slug,
@@ -2081,6 +2151,13 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
               || { content: [{ type: "text", text: walletRequiredText(entry.def) }], isError: true };
           }
           return await payOverMpp(entry, req.params, args, isNamed, ip, signal, ctx?.mcpReq?.envelope?.[CLIENT_CAPABILITIES_META]);
+        }
+        // A free (proof-of-work) tool is served from a message over the
+        // global 100 KB parser's limit only when it declares largeInput (it
+        // reads an inline image under its own caps): a free tool's work is
+        // otherwise bounded by what a 100 KB message carries.
+        if (largeBody && !entry.def.largeInput) {
+          return { content: [{ type: "text", text: `This message is larger than ${MCP_FREE_BODY_MAX_KB} KB, and ${entry.def.slug} takes an input of up to ${MCP_FREE_BODY_MAX_KB} KB. Send it in parts of ${MCP_FREE_BODY_MAX_KB} KB or less. Nothing was run or charged.` }], isError: true };
         }
         const toolBudget = mcpLimiter.check(ip);
         if (toolBudget.limited) {
@@ -2456,7 +2533,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       // _ and - only, for a host that refuses a dot in a tool name
       // (plainToolName); every call resolves either spelling.
       const plainNames = req.query?.tool_names === PLAIN_TOOL_NAMES_VALUE;
-      const serverOpts = { skillsCaps, reqHeaders: req.headers, paymentCall, quiet, grant: creditsLoopback ? req.mcpCreditsGrant || null : null, plainNames };
+      const serverOpts = { skillsCaps, reqHeaders: req.headers, paymentCall, quiet, grant: creditsLoopback ? req.mcpCreditsGrant || null : null, plainNames, largeBody: readOnLargePath(req) };
       // Client disconnect: abort in-flight handler work AND close the transport
       // (F14) — not just close the transport while the handler keeps running.
       res.on("close", () => { ac.abort(); try { transport?.close(); } catch { /* already closing */ } });

@@ -254,6 +254,26 @@ const utcDay = (t) => new Date(t).toISOString().slice(0, 10);
 // A key's per-grant day records: only today's are kept.
 const pruneGrantDays = (days, day) => Object.fromEntries(Object.entries(days || {}).filter(([, g]) => g?.d === day));
 export const microToUsd = (m) => Math.round(Number(m) / 100) / 10000; // 4 dp
+// The next 00:00 UTC after `t`: when a daily limit and a grant's daily cap reset.
+export const nextUtcMidnight = (t) => { const d = new Date(t); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1)).toISOString(); };
+// A key's current UTC day as its holder sees it: what was spent today, what is
+// held for calls still running, the holder's own limits, what the daily limit
+// leaves and when it resets. Read from the same fields the gate checks
+// (daySpent, heldMicro, limits), so the page and the refusal agree.
+export function todayOf(rec, t) {
+  const day = utcDay(t);
+  const spent = rec?.daySpent && rec.daySpent.d === day ? Number(rec.daySpent.m) || 0 : 0;
+  const held = Number(rec?.heldMicro) || 0;
+  const lim = rec?.limits || {};
+  const daily = Number(lim.dailyMicro) || 0, perCall = Number(lim.perCallMicro) || 0;
+  return { day, spentUsd: microToUsd(spent), heldUsd: microToUsd(held), dailyLimitUsd: daily > 0 ? microToUsd(daily) : null, perCallLimitUsd: perCall > 0 ? microToUsd(perCall) : null, leftTodayUsd: daily > 0 ? microToUsd(Math.max(0, daily - spent - held)) : null, resetsAt: nextUtcMidnight(t) };
+}
+// What one connector grant spent and holds on a key today (rec.grantDays).
+export function grantDayOf(rec, grantId, t) {
+  const g = rec?.grantDays && Object.hasOwn(rec.grantDays, grantId) ? rec.grantDays[grantId] : null;
+  const live = g && g.d === utcDay(t);
+  return { spentTodayUsd: live ? microToUsd(Number(g.s) || 0) : 0, heldUsd: live ? microToUsd(Number(g.h) || 0) : 0, resetsAt: nextUtcMidnight(t) };
+}
 
 /**
  * @param {object} deps
@@ -2415,7 +2435,33 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (untracked > 0) holds.push({ at: rec.lastUsedAt || rec.createdAt, type: "hold", tool: null, amountUsd: microToUsd(untracked) });
     const byTool = Object.entries(rec.byTool || {}).map(([tool, v]) => ({ tool, calls: Number(v?.n) || 0, spentUsd: microToUsd(Number(v?.m) || 0) })).sort((a, b) => b.spentUsd - a.spentUsd || a.tool.localeCompare(b.tool));
     const rr = rec.refundRequest;
-    return { keyId: rec.keyId, balance: balanceOf(rec), holds, rows, byTool, historyFrom: rows.length >= HISTORY_MAX ? rows[rows.length - 1].at : null, ...(rr ? { refund: { state: rr.state === "done" ? "refunded" : "pending", amountUsd: (Number(rr.cents) || 0) / 100, requestedAt: new Date(Number(rr.at) || 0).toISOString() } } : {}) };
+    return { keyId: rec.keyId, balance: balanceOf(rec), today: todayOf(rec, now()), holds, rows, byTool, historyFrom: rows.length >= HISTORY_MAX ? rows[rows.length - 1].at : null, ...(rr ? { refund: { state: rr.state === "done" ? "refunded" : "pending", amountUsd: (Number(rr.cents) || 0) / 100, requestedAt: new Date(Number(rr.at) || 0).toISOString() } } : {}) };
+  }
+  /** The holder's spend view for a key presented as itself (GET /api/credits/spend):
+   *  the balance, today against the limits and when they reset, the newest
+   *  `limit` entries (holds first) and each connector grant's day on this key.
+   *  `grantsOf(keyId)` names the grants bound to the key id (src/mcp-oauth.js
+   *  grantsForKey: { id, app, capUsd, createdAt, lastUsedAt }); the grant id
+   *  is not answered. Only this key's own record is read; null for a key that
+   *  is not one. */
+  async function spendView(keyString, { limit = 50, grantsOf = null } = {}) {
+    if (typeof keyString !== "string" || !KEY_RE.test(keyString)) return null;
+    const rec = await readRec(hashKey(keyString));
+    // A revoked key reads nothing here: the holder revoked it because it may
+    // have leaked, so its history, holds and connected apps stay closed to it.
+    if (!rec || !rec.keyId || (rec.disabled && rec.disabledReason === "revoked")) return null;
+    const t = now();
+    const n = Math.max(1, Math.min(HISTORY_MAX, Math.floor(Number(limit)) || 50));
+    const history = Array.isArray(rec.history) ? rec.history : [];
+    const rows = history.slice(-n).reverse().map((h) => ({ at: new Date(Number(h.t) || 0).toISOString(), type: String(h.k || ""), tool: h.slug ?? null, amountUsd: microToUsd(Number(h.m) || 0) }));
+    const holds = Object.values(rec.holds || {}).map((h) => ({ at: new Date(Number(h.at) || 0).toISOString(), type: "hold", tool: h?.s?.slug ?? null, amountUsd: microToUsd(Number(h.m) || 0) }));
+    const grants = typeof grantsOf === "function" ? await Promise.resolve(grantsOf(rec.keyId)).catch(() => []) : [];
+    const apps = (Array.isArray(grants) ? grants : []).map((g) => {
+      const d = grantDayOf(rec, g.id, t);
+      const capMicro = usdToMicro(Number(g.capUsd) || 0);
+      return { app: String(g.app || ""), capUsd: microToUsd(capMicro), spentTodayUsd: d.spentTodayUsd, heldUsd: d.heldUsd, leftTodayUsd: microToUsd(Math.max(0, capMicro - usdToMicro(d.spentTodayUsd) - usdToMicro(d.heldUsd))), resetsAt: d.resetsAt, connectedAt: g.createdAt || null, lastUsedAt: g.lastUsedAt || null };
+    });
+    return { keyId: rec.keyId, balance: balanceOf(rec), today: todayOf(rec, t), holds, rows, more: history.length > n, apps };
   }
   /** The refund on request for a balance the signed-in email holds (the same path as presenting the key). */
   async function requestRefundFor(keyId, email) {
@@ -2485,5 +2531,5 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const pick = (xs) => { const hit = xs.find((x) => x.rec && x.rec.keyId === keyId); return hit ? microToUsd(hit.rec.balanceMicro) : null; };
     return usePg ? allKeys().then(pick) : pick(allKeys());
   }
-  return { authorizeGrant, grantSpentToday, sessionOwner, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, billingByKeyId, refusalsToRefund, markRefusalRefunded, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, backend: usePg ? "pg" : "file" };
+  return { authorizeGrant, grantSpentToday, sessionOwner, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, billingByKeyId, refusalsToRefund, markRefusalRefunded, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, backend: usePg ? "pg" : "file" };
 }

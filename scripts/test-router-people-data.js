@@ -60,6 +60,17 @@ const POSITIVES = [
   { route: "/residents", name: "Residents", description: "Who lives at this address: current residents with names and ages." },
   { route: "/v1/lookup", name: "Lookup", description: "Fast lookup.", tags: ["people search", "identity"] },
   { route: "/api/v1/caller-id", name: "Caller ID", description: "CNAM lookup: caller name for any US phone number." },
+  // Email, contact and phone lookups, and enrichment of a lead, however the
+  // seller words or spells the product (an identifier reads as its words).
+  { route: "/api/email-lookup", name: "Email Lookup", description: "Returns it." },
+  { route: "/v1/search", name: "Professional Email Search", description: "Returns it." },
+  { route: "/api/workEmailDiscovery", name: "x", description: "Returns it." },
+  { route: "/v1/x", name: "x", description: "Work email lookup from a name and a company domain." },
+  { route: "/v1/x", name: "x", description: "Contact finder for sales teams." },
+  { route: "/v1/x", name: "x", description: "Phone number lookup: owner name and line type." },
+  { route: "/v1/x", name: "x", description: "Lead enrichment for a CRM record." },
+  { route: "/api/leadEnrichment", name: "x", description: "Returns it." },
+  { route: "/v1/x", name: "x", description: "Find a person's work email from a name and a company." },
 ];
 const CONTROLS = [
   { route: "/api/company-enrich", name: "Company enrich", description: "Org enrich / company enrichment by domain or name. Firmographics pack: name, employees, country, industry, website." },
@@ -184,8 +195,8 @@ const pool = await import("../src/router-pool.js");
   const { algorandRouterCandidates } = await import("../src/algorand-sellers.js");
   const ac = algorandRouterCandidates([{ url: "https://a.example/p", origin: "https://a.example", path: "/p", method: "GET", description: "people search", priceUsd: 0.01, verifs: 900, facilitatorPayTo: "A".repeat(58) }], "people search", { capUsd: 1, minVerifs: 50, network: "algorand" }).candidates[0];
   ok(tc.description === "people search" && tc.tags.join() === "people" && /\.map\(tempoCandidateOf\)/.test(fn) && ac?.description === "people search" && /candidates = algo\.candidates;/.test(fn), "Tempo and Algorand candidates carry their own text to that filter");
-  ok(/routeText: r, \.\.\.\(chain === "base" \? \{ usdcDomain:/.test(fn) && /routeText: r, binding: r\.binding, livePayTo \}\)/.test(serverSrc), "the EVM pre-probe gate and the live gate both read the route text");
-  ok(/rowLevel \? \{ priceUsd: row\.priceUsd \?\? null, urlTemplate: !!row\.urlTemplate, routeText: row \}/.test(serverSrc), "every public route row's label reads the route text (withDispatchFields)");
+  ok(/routeText: r, unfillableExtension: r\.unfillableExtension \|\| null, \.\.\.\(chain === "base" \? \{ usdcDomain:/.test(fn) && /routeText: r, binding: r\.binding, livePayTo \}\)/.test(serverSrc), "the EVM pre-probe gate and the live gate both read the route text");
+  ok(/rowLevel \? \{ priceUsd: row\.priceUsd \?\? null, urlTemplate: !!row\.urlTemplate, routeText: row, unfillableExtension: row\.unfillableExtension \|\| null \}/.test(serverSrc), "every public route row's label reads the route text (withDispatchFields)");
 }
 
 // ------------------------------------------------------------- (d) a booted server

@@ -95,6 +95,7 @@ const LIMITERS = {
   "route-judge": { identity: "network", driven: "here" }, "wallet-session": { identity: "network", driven: "here" },
   "credits-sign-in": { identity: "network", driven: "here" }, "credits-sign-in-email": { identity: "pair", driven: "here" },
   "credits-sign-in-mailbox": { identity: "mailbox", driven: "here" }, "credits-sign-in-mailbox-first": { identity: "mailbox", driven: "here" },
+  "notify-stop": { identity: "network", driven: "test-job-notify.js" },
   // registration limiters (src/registration-limits.js, keyed on limiterKey(req.ip) by server.js)
   "reg:reputation-recheck": { identity: "network", driven: "test-register-recheck-cooldown.js" }, "reg:x402": { identity: "network", driven: "test-registration-limits-redis.js" }, "reg:mpp": { identity: "network", driven: "test-registration-limits-redis.js" },
   // the connector sign-in's counters (src/mcp-oauth.js)

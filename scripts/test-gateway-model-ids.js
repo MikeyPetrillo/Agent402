@@ -18,6 +18,13 @@
 //
 // It FAILS on network error rather than skipping: a skipped guard is the same
 // silent green that let every one of those ship.
+//
+// Exit codes (scripts/lib/model-drift-result.js): 0 clean, 3 when the ONLY
+// failing assertion is rule 4b's stale-high one (it prints the fixed line
+// guard-result=stale-high-only), 1 for any other failure. A stale-high row
+// moves with every upstream repricing, so the workflow pages on exit 3 only
+// when the previous run also ended stale high only; every other failure,
+// including a row UNDER the live price, pages on the first run.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import {
@@ -51,6 +58,7 @@ import { modelCostRows } from "../src/tools/llm-gateway-kit.js";
 import { PRIORITY_ENDPOINT_TAG, parseDirectPricing, listedNotCheaperAnywhere } from "../src/gateway-direct-pricebook.js";
 import { directUpstreamConfig } from "../src/gateway-direct-upstream.js";
 import { advertisedIds, advertisedExpiring } from "./lib/advertised-expiry.js";
+import { guardExitCode, STALE_HIGH_ONLY_EXIT, STALE_HIGH_ONLY_MARKER } from "./lib/model-drift-result.js";
 requireUpstreamCosts("test-gateway-model-ids");
 
 // STEALTH listings (stealth/ox-alpha) are the ONE id class this guard must not
@@ -67,8 +75,10 @@ const warn = (m) => console.log(`WARN - ${m}`);
 // CI logs are public: name the model only. Run locally for the full detail.
 const brief = (short, full) => (process.env.CI ? short : full);
 
-let pass = 0, fail = 0;
-const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
+// `kind` "stale-high" marks rule 4b's finding, the one failure that may wait
+// a run before it pages (see the exit codes above).
+let pass = 0, fail = 0, staleHighFail = 0;
+const ok = (c, m, kind) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; if (kind === "stale-high") staleHighFail++; console.error(`FAIL - ${m}`); } };
 
 async function catalog(url, minEntries) {
   const res = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(30_000) });
@@ -477,7 +487,7 @@ ok(under.length === 0, `MODEL_COST never underestimates a live admitted model's 
   const high = staleHighRows(owned);
   console.log(`rule 4b: ${owned.size} cost row(s) graded against the servable models they own`);
   ok(owned.size > 0, "rule 4b graded at least one cost row (zero would mean the read is blind)");
-  ok(high.length === 0, `no MODEL_COST row sits more than ${Math.round(STALE_HIGH_TOLERANCE * 100)}% above the dearest live endpoint of every servable model it owns${high.length ? `:\n    ${high.map(describeStaleHigh).join("\n    ")}` : ""}`);
+  ok(high.length === 0, `no MODEL_COST row sits more than ${Math.round(STALE_HIGH_TOLERANCE * 100)}% above the dearest live endpoint of every servable model it owns${high.length ? `:\n    ${high.map(describeStaleHigh).join("\n    ")}` : ""}`, "stale-high");
 }
 // 4c (graded in the loop above). Row key, unit, direction and the prompt size
 //     only: never a rate, in CI or locally.
@@ -811,4 +821,6 @@ for (const [requested, succ] of Object.entries(AVAILABILITY_SUCCESSORS).flatMap(
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+const exitCode = guardExitCode({ failed: fail, staleHighFailed: staleHighFail });
+if (exitCode === STALE_HIGH_ONLY_EXIT) console.log(STALE_HIGH_ONLY_MARKER);
+process.exit(exitCode);

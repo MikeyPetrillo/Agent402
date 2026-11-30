@@ -1,0 +1,73 @@
+{
+  "name": "agent402-worker-functions",
+  "version": "0.1.0",
+  "description": "Agent402 worker and functions for use with the GAME framework: search, find and call Agent402's 500+ pay-per-call web tools (x402 or MPP; Agentic Finance), plus the flagship tools as their own functions. Pays over x402 in USDC from a spending key under a per-call ceiling, or with a prepaid credits key for Agent402's own services; the pure-CPU tools are free via proof-of-work.",
+  "type": "module",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node test.js"
+  },
+  "keywords": [
+    "game-sdk",
+    "x402",
+    "ai-agents",
+    "agent-tools",
+    "usdc",
+    "base",
+    "proof-of-work",
+    "http-402",
+    "micropayments",
+    "agent402",
+    "tool-discovery",
+    "agentic-commerce",
+    "agentic-finance",
+    "aifi",
+    "mpp"
+  ],
+  "author": "Cardhavok LLC (doing business as Havok Holdings LLC)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MikeyPetrillo/Agent402.git",
+    "directory": "adapters/virtuals-game"
+  },
+  "homepage": "https://agent402.tools",
+  "dependencies": {
+    "agent402-client": ">=0.12.2 <1.0.0"
+  },
+  "peerDependencies": {
+    "@virtuals-protocol/game": ">=0.1.14 <0.2",
+    "@x402/evm": ">=2.0.0 <3",
+    "@x402/fetch": ">=2.0.0 <3",
+    "viem": ">=2.0.0 <3"
+  },
+  "peerDependenciesMeta": {
+    "@virtuals-protocol/game": {
+      "optional": true
+    },
+    "@x402/evm": {
+      "optional": true
+    },
+    "@x402/fetch": {
+      "optional": true
+    },
+    "viem": {
+      "optional": true
+    }
+  }
+}

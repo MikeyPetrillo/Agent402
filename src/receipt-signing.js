@@ -215,8 +215,12 @@ export function requestDigest(method, pathWithQuery, body) {
 /** sha256 hex of the answer bytes (before any content encoding). */
 export function responseDigest(bytes) { return sha256hex(bytes ?? Buffer.alloc(0)); }
 
-/** The canonical record, keys in a fixed order. */
-export function buildReceiptRecord({ iss = null, method, path, slug = null, requestSha256, responseSha256, priceUsd = null, rail, network = null, payer = null, settlement = null, replay = false, now = Date.now(), id = null }) {
+/** The canonical record, keys in a fixed order. `asset` (the token's
+ *  address) is present only for a payment in a token whose base units are not
+ *  dollars (CASHCAT on Robinhood Chain, src/non-dollar-assets.js), so a
+ *  receipt names what moved when priceUsd alone would not; every other
+ *  receipt carries exactly the keys it always did. */
+export function buildReceiptRecord({ iss = null, method, path, slug = null, requestSha256, responseSha256, priceUsd = null, rail, network = null, payer = null, settlement = null, replay = false, now = Date.now(), id = null, asset = null }) {
   const price = Number.isFinite(Number(priceUsd)) && priceUsd !== null && priceUsd !== "" ? String(Number(Number(priceUsd).toFixed(8))) : null;
   const rid = id || (settlement
     ? b64u(createHash("sha256").update(`${rail}|${network}|${settlement}|${requestSha256}|${responseSha256}`).digest()).slice(0, 22)
@@ -237,6 +241,7 @@ export function buildReceiptRecord({ iss = null, method, path, slug = null, requ
     payer: cap(payer),
     settlement: cap(settlement),
     replay: !!replay,
+    ...(typeof asset === "string" && asset ? { asset: cap(asset) } : {}),
   };
 }
 
@@ -500,7 +505,7 @@ export function receiptSignerMiddleware({ describe, iss = null, signer = () => r
         iss, method: sentMethod, path: req.path, slug: d.slug,
         requestSha256: requestDigest(sentMethod, `${req.path}${q >= 0 ? url.slice(q) : ""}`, req.body),
         responseSha256: bytesDigest,
-        priceUsd: d.priceUsd, rail: d.rail, network: d.network, payer: d.payer, settlement: d.settlement, replay: d.replay,
+        priceUsd: d.priceUsd, rail: d.rail, network: d.network, payer: d.payer, settlement: d.settlement, replay: d.replay, asset: d.asset ?? null,
       });
       const jws = signReceipt(record, s);
       if (jws.length > RECEIPT_MAX_BYTES) return null;

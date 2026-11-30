@@ -133,6 +133,24 @@ for (const [input, field] of [[{}, "vat"], [{ vat: "" }, "vat"], [{ vat: " .- " 
 }
 
 
+// csv-lint's error list is capped (CSV_LINT_MAX_ERRORS) with its count and
+// the partial-answer fields; the rows are read one at a time, so a long input
+// with a bad row per line stays bounded in memory.
+{
+  const { CSV_LINT_MAX_ERRORS } = await import("../src/tools/validation-kit.js");
+  const n = CSV_LINT_MAX_ERRORS * 3;
+  const r = run("csv-lint", { text: '"\n'.repeat(n) });
+  ok(r.rows === n && r.errors.length === CSV_LINT_MAX_ERRORS && r.errorCount === n && r.errorsTruncated === true && r.truncated === true && r.complete === false && r.matched === n && r.returned === CSV_LINT_MAX_ERRORS && r.valid === false,
+    `csv-lint lists at most ${CSV_LINT_MAX_ERRORS} errors and says the list is cut, in fields (${r.errors.length} of ${r.errorCount})`);
+  ok(r.errors[0] === "Row 1: unclosed quote" && r.errors.at(-1) === `Row ${CSV_LINT_MAX_ERRORS}: unclosed quote`, "the listed errors are the first ones, in row order");
+  const small = run("csv-lint", { text: 'a,b\n1\n"x,y\n' });
+  ok(small.errors.length === 3 && small.errorCount === undefined && small.truncated === undefined && small.errors[0] === "Row 3: unclosed quote", `an uncut answer keeps its shape: unclosed quotes first, then column counts, no partial fields (${JSON.stringify(small.errors)})`);
+  const before = process.memoryUsage().heapUsed;
+  const big = run("csv-lint", { text: '"\n'.repeat(2_000_000) });
+  const grew = (process.memoryUsage().heapUsed - before) / 1048576;
+  ok(big.errors.length === CSV_LINT_MAX_ERRORS && grew < 60, `4 MB of bad rows: the answer holds ${big.errors.length} errors and the heap grew ${grew.toFixed(0)} MB`);
+}
+
 console.log(`\nvalidation-kit: ${pass}/${pass + fail} PASS`);
 if (fail) { console.error(`${fail} assertion(s) FAILED`); process.exit(1); }
 

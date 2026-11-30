@@ -38,6 +38,8 @@ export function ownStoreEnv(label = "server") {
     SELLER_DELIVERY_FILE: join(dir, "seller-delivery-outcomes.json"),
     SELLER_REPUTATION_META_FILE: join(dir, "seller-reputation-meta.json"),
     DISCOVERY_REFUSALS_FILE: join(dir, "discovery-refusals.json"),
+    // The stock token swap bars (src/stock-swap-reader.js).
+    STOCK_TOKEN_BARS_FILE: join(dir, "stock-token-swap-bars.json"),
     // Price webhook registrations, kept prices and queued deliveries (src/price-webhooks.js).
     PRICE_WEBHOOKS_FILE: join(dir, "price-webhooks.json"),
     SANCTIONS_EVENTS_FILE: join(dir, "sanctions-events.jsonl"),

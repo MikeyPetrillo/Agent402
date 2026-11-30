@@ -29,7 +29,7 @@ export const PACKAGE_DIRS = [
   "mcp", "tollbooth", "client", "openclaw",
   "adapters/openai-tools", "adapters/anthropic-tools", "adapters/ai-sdk", "adapters/langchain",
   "adapters/openai-agents", "adapters/llamaindex", "adapters/strands", "adapters/agentkit",
-  "adapters/eliza", "adapters/google-adk",
+  "adapters/eliza", "adapters/google-adk", "adapters/virtuals-game",
 ];
 
 /** The file an SBOM is written under: the package name, a scope folded in. */

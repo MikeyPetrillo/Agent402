@@ -76,6 +76,7 @@ const UPSTREAM_SHAPES = [
   // and answers the log's deadline and 5xx or 429 in its own words, as a 502.
   [502, /^The upstream cert transparency logs? did not respond within \d+ s\b/],
   [502, /^crt\.sh returned HTTP (?:5\d\d|429)\b/],
+  [502, /^The certificate log returned an empty list it may not have finished\b/],
 ];
 /** True for the shared fetch helper's upstream-failure answers, and the few
  *  tools' own words for the same failure listed above. */
@@ -292,6 +293,27 @@ export async function directReadFails(url, opts) {
   return st === 0 || st >= 500 || st === 429;
 }
 
+/** The failed request the booted server recorded in [t0, t1] to one of
+ *  `hosts` (conditions 2 and 3 above): { row } for the latest keyless GET of
+ *  the shape `shapeSlug`'s definition builds, else { reason }. Of the class
+ *  the answer names: with `refused` (an access status) a row of that exact
+ *  status, otherwise no answer at all or an answer of 500 and above. A 4xx
+ *  the upstream gave our request (a URL or input we built wrong) is never of
+ *  either class. */
+export function loggedUpstreamFailure({ shapeSlug, refused = null, hosts, t0, t1, logPath = upstreamFailureLogPath(), root = ROOT }) {
+  const ofClass = (r) => (refused ? r.status === refused : (r.error || r.status >= 500));
+  const rows = failuresBetween(t0, t1, logPath).filter((r) => hosts.has(String(r.host).toLowerCase()) && ofClass(r));
+  if (!rows.length) return { reason: refused ? `no request refused with HTTP ${refused} recorded during the call` : "no failed upstream request recorded during the call" };
+  // The log is the whole server's: a tool beside this one that reads the
+  // same host and fails in the same window records its own rows, so the row
+  // read is the latest one of this tool's own shape. With none of that shape,
+  // the latest row is the one judged (and fails below).
+  const row = rows.findLast((r) => !r.keyed && r.url && r.method === "GET" && requestMatchesDefinition(shapeSlug, r.url, root)) || rows[rows.length - 1];
+  if (row.keyed || !row.url || row.method !== "GET") return { reason: `the failed request to ${row.host} is keyed or not a GET` };
+  if (!requestMatchesDefinition(shapeSlug, row.url, root)) return { reason: `the failed request to ${row.host} is not the shape the tool's definition builds (a URL we built wrong is ours)` };
+  return { row };
+}
+
 /** The verdict on a failed answer: { verdict: "upstream", evidence } when the
  *  conditions above hold (an outage, or an access refusal the runner is given
  *  too), else { verdict: "fail", reason }. */
@@ -299,16 +321,9 @@ export async function upstreamOutageVerdict({ slug, shapeSlug = slug, status, bo
   if (!refused && !isUpstreamErrorShape(status, body)) return { verdict: "fail", reason: "not an upstream-error answer" };
   const hosts = upstreamHostsForSlug(slug, root);
   if (!hosts.size) return { verdict: "fail", reason: "no upstream host in the tool's definition" };
-  const ofClass = (r) => (refused ? r.status === refused : (r.error || r.status >= 500));
-  const rows = failuresBetween(t0, t1, logPath).filter((r) => hosts.has(String(r.host).toLowerCase()) && ofClass(r));
-  if (!rows.length) return { verdict: "fail", reason: refused ? `no request refused with HTTP ${refused} recorded during the call` : "no failed upstream request recorded during the call" };
-  // The log is the whole server's: a tool beside this one that reads the
-  // same host and fails in the same window records its own rows, so the row
-  // read is the latest one of this tool's own shape. With none of that shape,
-  // the latest row is the one judged (and fails below).
-  const row = rows.findLast((r) => !r.keyed && r.url && r.method === "GET" && requestMatchesDefinition(shapeSlug, r.url, root)) || rows[rows.length - 1];
-  if (row.keyed || !row.url || row.method !== "GET") return { verdict: "fail", reason: `the failed request to ${row.host} is keyed or not a GET` };
-  if (!requestMatchesDefinition(shapeSlug, row.url, root)) return { verdict: "fail", reason: `the failed request to ${row.host} is not the shape the tool's definition builds (a URL we built wrong is ours)` };
+  const logged = loggedUpstreamFailure({ shapeSlug, refused, hosts, t0, t1, logPath, root });
+  if (logged.reason) return { verdict: "fail", reason: logged.reason };
+  const { row } = logged;
   const opts = row.accept ? { accept: row.accept } : undefined;
   if (refused) {
     const got = await readStatus(row.url, opts);
@@ -363,6 +378,19 @@ export async function directReadAnswer(url) {
     return { status: res.status, text };
   } catch {
     return { status: 0, text: "" };
+  }
+}
+/** The runner's own keyless direct GET of `url` held to `deadlineMs`, the
+ *  bound the tool's own read of it has: { status, text, ms }, status 0 when
+ *  no whole answer arrived inside the deadline (or none at all). */
+export async function directReadWithin(url, deadlineMs) {
+  const started = Date.now();
+  try {
+    const res = await fetch(url, { headers: { "User-Agent": RUNNER_UA, Accept: "application/json" }, signal: AbortSignal.timeout(deadlineMs) });
+    const text = await res.text();
+    return { status: res.status, text, ms: Date.now() - started };
+  } catch {
+    return { status: 0, text: "", ms: Date.now() - started };
   }
 }
 /** The verdict on a step's spent-allowance answer: null when `error` is no
@@ -428,28 +456,78 @@ export async function hollowAnswerVerdict({ slug, input, read = directReadAnswer
 // of them a source the runner can read for itself below, is graded by that
 // read alone when it fails: excused when the runner's own direct read of a
 // declared host is refused or fails right now, and failed when every one
-// answers. The failure's words never decide either way, so the same source
+// answers. The failure's words never decide the verdict (a timeout's words
+// choose only the read made, below), so the same source
 // state gets the same verdict in every pack and sweep that reaches the tool.
 // One read of each source a run (the caller's `read` keeps it). A tool that
 // declares no host, or a host with no read here, is not graded by this rule
 // (null): the caller's other rules grade it.
+//
+// A TIMEOUT IS COMPARED WITH A READ HELD TO THE SAME DEADLINE. A host's entry
+// may name the words its tool answers when its own read of the host ran past
+// its deadline (`timeout`, a pattern whose first group is that deadline in
+// seconds, as the tool states it). For that answer the run's kept read is not
+// the evidence: the runner makes a fresh direct read of the same request,
+// held to the tool's own deadline (`readWithin`), and the tool is excused
+// only when that read also gets no whole answer inside it, or is refused.
+// A host that answers the runner inside the deadline still fails the tool.
+// A source whose latency differs request to request (one query answers in
+// under a second, the next runs past any deadline) is only compared at the
+// same moment: a sweep starts the runner's read beside each of the tool's own
+// calls (pairedReadUrls) and grades the last call by the read made beside it
+// (pairedReadWithin), never by a read made after the call ended.
 export const RUNNER_SOURCE_READS = Object.freeze({
   // The keyless BLS read SOURCE_ALLOWANCES makes, judged the same way.
   "api.bls.gov": { url: SOURCE_ALLOWANCES[0].url, refuses: SOURCE_ALLOWANCES[0].refuses },
   // The crt.sh query cert-transparency builds for its published example
   // (HOLLOW_READS): a 404 (its front end's mislabelled backend failure), a
   // 5xx, a non-JSON or a non-list answer, or no rows, is refused.
-  "crt.sh": { url: HOLLOW_READS["cert-transparency"].url({ domain: "agent402.tools" }), refuses: HOLLOW_READS["cert-transparency"].hollow },
+  // Its timeout answer names the call's window (certLogTimeoutMessage in
+  // src/tools/network-kit2.js).
+  "crt.sh": { url: HOLLOW_READS["cert-transparency"].url({ domain: "agent402.tools" }), refuses: HOLLOW_READS["cert-transparency"].hollow,
+    timeout: /^The upstream cert transparency logs? did not respond within (\d+(?:\.\d+)?) s\b/ },
 });
+/** The read URLs of `slug`'s declared hosts that have timeout words: the
+ *  requests a sweep makes beside each of the tool's own calls (pairedReadWithin). */
+export function pairedReadUrls(slug, root = ROOT, reads = RUNNER_SOURCE_READS) {
+  if (!declaresUpstreamHosts(slug, root)) return [];
+  return [...upstreamHostsForSlug(slug, root)].filter((h) => Object.hasOwn(reads, h) && reads[h].timeout).map((h) => reads[h].url);
+}
+/** A `readWithin` over reads made at the same moment as the tool's call
+ *  (Map url -> { status, text, ms }): a read that took longer than the
+ *  deadline is no answer within it. A URL with no paired read is read fresh. */
+export function pairedReadWithin(paired, fresh = directReadWithin) {
+  return async (url, deadlineMs) => {
+    const p = paired?.get?.(url);
+    if (!p) return fresh(url, deadlineMs);
+    return p.status === 0 || Number(p.ms) > deadlineMs ? { status: 0, text: "", ms: p.ms, paired: true } : { ...p, paired: true };
+  };
+}
+/** The deadline (ms) a source's timeout words name, else null. */
+export function timeoutDeadlineMs(entry, error) {
+  const m = entry?.timeout?.exec(String(error || ""));
+  const s = m ? Number(m[1]) : NaN;
+  return Number.isFinite(s) && s > 0 ? Math.round(s * 1000) : null;
+}
 /** The verdict on a failed answer of a tool that declares its sources: null
  *  when the rule does not apply (see above), else
  *  { verdict: "upstream", evidence } or { verdict: "fail", reason }. */
-export async function declaredSourceVerdict({ slug, read = directReadAnswer, root = ROOT, reads = RUNNER_SOURCE_READS }) {
+export async function declaredSourceVerdict({ slug, error = null, read = directReadAnswer, readWithin = directReadWithin, root = ROOT, reads = RUNNER_SOURCE_READS }) {
   if (!declaresUpstreamHosts(slug, root)) return null;
   const hosts = [...upstreamHostsForSlug(slug, root)];
   if (!hosts.length || !hosts.every((h) => Object.hasOwn(reads, h))) return null;
   const seen = [];
   for (const h of hosts) {
+    const deadline = timeoutDeadlineMs(reads[h], error);
+    if (deadline) {
+      const { status, text, ms, paired = false } = await readWithin(reads[h].url, deadline);
+      const secs = `${+(deadline / 1000).toFixed(1)} s`;
+      if (status === 0 || reads[h].refuses(status, text)) {
+        return { verdict: "upstream", hosts: [h], evidence: `${slug} declares ${h}, which ${status === 0 ? "gives the runner's direct read of the same request no answer within" : `refuses the runner's direct read of the same request (HTTP ${status}) within`} the tool's ${secs} too${paired ? ", read beside the call" : ""}` };
+      }
+      seen.push(`${h} HTTP ${status} in ${+(Number(ms || 0) / 1000).toFixed(1)} s, inside the tool's ${secs}${paired ? ", read beside the call" : ""}`);
+      continue;
+    }
     const { status, text } = await read(reads[h].url);
     if (reads[h].refuses(status, text)) {
       let said = "";
@@ -459,6 +537,47 @@ export async function declaredSourceVerdict({ slug, read = directReadAnswer, roo
     seen.push(`${h} HTTP ${status}`);
   }
   return { verdict: "fail", reason: `${slug}'s declared source answers the runner's direct read (${seen.join(", ")})` };
+}
+
+// A PACK STEP'S UPSTREAM FAILURE IS READ FROM THE SERVER'S OWN RECORD.
+// A source can fail the server's read and answer the runner's read a minute
+// later (a flap): the runner's read alone then calls the step ours. A failed
+// pack step is also excused when the booted server's failure log
+// (upstream-failure-log-preload.js) holds the failure itself, by the strict
+// sweep's rule for a call (loggedUpstreamFailure above), that is ALL of:
+//
+//   1. the step answered one of the upstream-error shapes (isUpstreamErrorShape),
+//      or a source's rate limit (a 429, legRefusalStatus); our own 500, a
+//      validation error, a 4xx the tool relays, an access refusal (401, 403)
+//      never qualify;
+//   2. a failed request to a host the step's tool names (upstreamHostsForSlug),
+//      and the pack declares where it declares any, was recorded inside the
+//      step's call window, of the class the answer names: no answer or 500
+//      and above for an upstream error, the exact 429 for a rate limit;
+//   3. that request was keyless, a GET, and the shape the tool's definition
+//      builds.
+//
+// No window, an empty log, another host's row, a 4xx row, or a row outside
+// the window excuses nothing.
+/** The verdict on a failed pack step from the server's failure log: null when
+ *  no window is given (no record to read), else
+ *  { verdict: "upstream", hosts, evidence } or { verdict: "fail", reason }. */
+export function serverLogStepVerdict({ slug, statusCode, error, packHosts = null, t0, t1, logPath = upstreamFailureLogPath(), root = ROOT }) {
+  if (!Number.isFinite(t0) || !Number.isFinite(t1)) return null;
+  const body = { error: String(error || "") };
+  const status = Number(statusCode);
+  const shaped = isUpstreamErrorShape(status, body);
+  // A rate limit is read by its exact status: the shared helper's or a leg
+  // helper's refusal, or a tool's own upstream answer that names HTTP 429.
+  const refused = legRefusalStatus(status, body) === 429 || (shaped && /\bHTTP 429\b/.test(body.error)) ? 429 : null;
+  if (!refused && !shaped) return { verdict: "fail", reason: `server log not read: the step's answer (${status || "no status"}) is not an upstream-error answer` };
+  let hosts = upstreamHostsForSlug(slug, root);
+  if (packHosts?.size) hosts = new Set([...hosts].filter((h) => packHosts.has(h)));
+  if (!hosts.size) return { verdict: "fail", reason: `server log not read: ${slug} names no upstream host${packHosts?.size ? " the pack declares" : ""}` };
+  const logged = loggedUpstreamFailure({ shapeSlug: slug, refused, hosts, t0, t1, logPath, root });
+  if (logged.reason) return { verdict: "fail", reason: `server log: ${logged.reason}` };
+  const { row } = logged;
+  return { verdict: "upstream", hosts: [row.host], evidence: `server log: ${row.host} answered the server ${row.status ? `HTTP ${row.status}` : row.error} during the step (a keyless GET of the request ${slug}'s definition builds)` };
 }
 
 // A SKILL PACK'S FAILURE IS ITS STEPS'. A pack runs other catalog tools (its
@@ -476,7 +595,9 @@ export async function declaredSourceVerdict({ slug, read = directReadAnswer, roo
 //      tool, read from the step's own answer: its tool declares sources the
 //      runner reads for itself (declaredSourceVerdict), or it answered a
 //      source's fixed sentence (sourceAllowanceVerdict), and the runner's own
-//      direct read of that source is refused too;
+//      direct read of that source is refused too, or the server's own
+//      failure log holds the step's upstream failure inside the call's window
+//      (serverLogStepVerdict);
 //   3. the host so read is one the PACK declares (a literal `upstreamHosts`
 //      in its entry in src/tools/skill-runner.js);
 //   4. at least one step is excused that way, and every other failed step
@@ -501,7 +622,7 @@ export function packUpstreamHosts(pack, root = ROOT) {
 /** The verdict on a pack's all-steps-failed answer: null when the answer is
  *  not one (the caller grades it by its other rules), else
  *  { verdict: "upstream", evidence } or { verdict: "fail", reason }. */
-export async function packOutageVerdict({ pack, status, body, read = directReadAnswer, root = ROOT }) {
+export async function packOutageVerdict({ pack, status, body, read = directReadAnswer, readWithin = directReadWithin, root = ROOT, t0, t1, logPath = upstreamFailureLogPath() }) {
   const steps = body?.failedSteps;
   if (![502, 503, 504].includes(status) || typeof body?.pack !== "string" || !Array.isArray(steps) || !steps.length) return null;
   if (body.pack !== pack) return { verdict: "fail", reason: `the answer names the pack ${String(body.pack).slice(0, 40)}, not ${pack}` };
@@ -515,9 +636,14 @@ export async function packOutageVerdict({ pack, status, body, read = directReadA
   for (const s of steps) {
     const slug = String(s?.slug || "");
     if (fed(s)) continue;
-    const v = (await declaredSourceVerdict({ slug, read, root })) || (await sourceAllowanceVerdict({ slug, error: s?.error, read, root }));
-    if (!v) return { verdict: "fail", reason: `step ${slug} failed for a reason that is no declared source's refusal (ours): ${String(s?.error || "").slice(0, 120)}` };
-    if (v.verdict !== "upstream") return { verdict: "fail", reason: `step ${slug}: ${v.reason}` };
+    let v = (await declaredSourceVerdict({ slug, error: s?.error, read, readWithin, root })) || (await sourceAllowanceVerdict({ slug, error: s?.error, read, root }));
+    // The runner's read answers (or there is none): the server's own record
+    // of the failure during this call is the other input.
+    const logged = v?.verdict === "upstream" ? null : serverLogStepVerdict({ slug, statusCode: s?.statusCode, error: s?.error, packHosts: declared, t0, t1, logPath, root });
+    if (logged?.verdict === "upstream") v = logged;
+    const also = logged ? `; ${logged.reason}` : "";
+    if (!v) return { verdict: "fail", reason: `step ${slug} failed for a reason that is no declared source's refusal (ours): ${String(s?.error || "").slice(0, 120)}${also}` };
+    if (v.verdict !== "upstream") return { verdict: "fail", reason: `step ${slug}: ${v.reason}${also}` };
     const undeclared = (v.hosts || []).filter((h) => !declared.has(h));
     if (!v.hosts?.length || undeclared.length) return { verdict: "fail", reason: `step ${slug} read ${undeclared.join(", ") || "a host"} the pack ${pack} does not declare` };
     evidence.push(`${slug}: ${v.evidence}`);

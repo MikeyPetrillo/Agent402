@@ -59,6 +59,7 @@ const skipBrave = process.env.BRAVE_LIVE_TEST !== "1";
 const NETWORK = new Set([
   "/v1/images/fast", "/v1/images/pro", "/v1/images/edits", "/v1/videos/generations", "/api/image-animate",  // llm-images-fast-kit.js
   "/api/asset-transfers", "/api/token-balances", "/api/token-allowance", "/api/tx-receipt", "/api/block-receipts", "/api/token-price-history", "/api/wallet-transfers-multichain",  // alchemy-data-kit.js
+  "/api/token-top-traders",  // token-traders-kit.js (keyed lane only; 503 without ALCHEMY_API_KEY)
    // farcaster-social-kit.js
   "/api/coin-price-by-contract", "/api/coin-profile", "/api/coin-history", "/api/coin-ohlc", "/api/coin-market-chart-range", "/api/coin-categories", "/api/global-defi", "/api/exchanges", "/api/exchange-tickers", "/api/exchange-rates", "/api/coin-search",
   "/api/rwa-list", "/api/rwa-markets", "/api/rwa-asset", "/api/rwa-issuers", "/api/rwa-issuer",  // crypto-markets-kit.js
@@ -156,6 +157,11 @@ const NETWORK = new Set([
   // (503 without them — the CI test env has none; scripts/test-cdp-live.js
   // covers the real calls where the secrets exist).
   "/api/wallet-balances", "/api/testnet-fund", "/api/onramp-link",
+  // wallet-portfolio-kit: chain reads through the keyed lane (none in CI).
+  "/api/wallet-positions", "/api/wallet-pnl",
+  // stock-token-kit: history reads the bars its swap reader builds; CI runs no
+  // reader, so the example answers an uncharged 503 (metered-slugs.js).
+  "/api/stock-token-history",
   "/api/onchain-sql", "/api/onchain-sql-schema", 
   "/api/x402-quote", "/api/usdc-balance", "/api/tx-status", "/api/gas-estimate", "/api/x402-verify", "/api/ens-resolve",
   // Macro-kit: all routes hit live upstreams (Treasury Fiscal Data, ECB,

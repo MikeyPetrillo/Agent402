@@ -26,6 +26,7 @@ import { IDEM_MAX_BODY_LABEL } from "./idempotency-limits.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { batchOfferPublic } from "./batch-settlement.js";
 import { CHAIN_PAGES } from "./market-page.js";
+import { robinhoodAssetText } from "./cashcat-accept.js";
 import { EXEC_TIERS } from "./tools/route-execute.js";
 import { stripeEnabled } from "./mpp-stripe.js";
 import { mppMethodsProse, mppMethodsSummary, visaCliMppSentence } from "./mpp-offers.js";
@@ -525,6 +526,28 @@ function chainClauses() {
   return `\nPrices by chain: ${[floor, premium].filter(Boolean).join("; ")}. /api/pricing lists ${fields}.\n`;
 }
 
+// The capability list the summary leads with: live web search, answers with
+// citations, page rendering and the model tiers, then company filings and the
+// rest of the catalog. Each route is read from the catalog and a tool it does
+// not list is left out; a model-backed tool says so.
+const LEAD_TOOLS = [
+  ["search", "live web search"],
+  ["answer", "answers with citations"],
+  ["render", "page rendering"],
+];
+const FILINGS_SLUG = "edgar-filings";
+export function leadCapabilities(catalog) {
+  const routes = new Map();
+  for (const [key, def] of Object.entries(catalog || {})) if (def && typeof def.slug === "string" && !routes.has(def.slug)) routes.set(def.slug, { path: key.split(" ")[1], modelBacked: def.modelBacked === true });
+  const parts = LEAD_TOOLS.filter(([slug]) => routes.has(slug))
+    .map(([slug, label]) => `${label} (\`${routes.get(slug).path}\`${routes.get(slug).modelBacked ? ", model-backed" : ""})`);
+  if (routes.has("v1-chat-metered")) parts.push("metered model tiers on four wires (OpenAI chat, OpenAI Responses, Anthropic Messages and Gemini; for example `POST /v1/metered/chat/completions`, `POST /v1/metered/messages`; model-backed)");
+  const filings = routes.has(FILINGS_SLUG) ? `filings (\`${routes.get(FILINGS_SLUG).path}\`), public data and ` : "";
+  const rest = `${filings}the rest via \`/api/find\`: deterministic utilities and report products (model-backed)`;
+  if (!parts.length) return `${rest.charAt(0).toUpperCase()}${rest.slice(1)}.`;
+  return `**The catalog leads with** ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0]}. Then ${rest}.`;
+}
+
 function llmsFullBody(baseUrl, catalog) {
   const identityBoundList = identityBoundListOf(catalog);
   // Route prices in this text are READ FROM THE CATALOG at render time. They
@@ -602,12 +625,12 @@ function llmsFullBody(baseUrl, catalog) {
   // public index (FACILITATOR_PUBLIC_INDEX_CHAINS) says so on its line.
   const indexed = new Set(publicIndexChains());
   const chainItems = Object.entries(CHAIN_PAGES)
-    .map(([key, c]) => `- [${c.chainName}](${baseUrl}/${key}): ${c.asset} (\`${c.caip2}\`)${indexed.has(key) ? `; the facilitator that settles it publishes each settlement on its public index (${baseUrl}/privacy#${PUBLIC_INDEX_ANCHOR})` : ""}`)
+    .map(([key, c]) => `- [${c.chainName}](${baseUrl}/${key}): ${c.caip2 === "eip155:4663" ? robinhoodAssetText(c.asset) : c.asset} (\`${c.caip2}\`)${indexed.has(key) ? `; the facilitator that settles it publishes each settlement on its public index (${baseUrl}/privacy#${PUBLIC_INDEX_ANCHOR})` : ""}`)
     .join("\n");
 
   return `# Agent402.Tools
 
-> ${leadSentence({ mpp: mppMethodsSummary().enabled, receipts: receiptsServed() })} ${SUPPORT_LINE} The applied layer of Agentic Finance (explainer: /agentic-finance). **First job: company filings and public data** (\`/api/edgar-filings\`, \`/api/edgar-company-facts\`) - then the catalog via \`/api/find\`: deterministic utilities, a metered model gateway on four wires (OpenAI chat, OpenAI Responses, Anthropic Messages and Gemini; for example \`POST /v1/metered/chat/completions\`, \`POST /v1/metered/messages\`) and finished report products. Call an endpoint, receive an HTTP 402 carrying ${mppMethodsSummary().enabled ? "both offers (x402 PAYMENT-REQUIRED and MPP WWW-Authenticate: Payment)" : "the x402 offer (PAYMENT-REQUIRED)"}, and settle from your own wallet - USDC via x402${mppRailsProse()}${stripeEnabled() ? ", or by **card** on premium tools >= $0.50 (a card payment token over MPP's \`stripe\` charge method - no wallet, no stablecoin)" : ""} - or, on ${powCount} of the ${tools.length} tools, pay with proof-of-work (CPU) and skip the wallet entirely. No human, no signup, no API key: the payment is the identity. Per-call prices from $0.001 (the metered gateway quotes each request from its body) - most tools ${TYPICAL_PRICE_RANGE.text}, with premium AI and media tiers higher and multi-tool packs ${PACK_PRICE_RANGE.text}; every price is in /api/pricing and quoted in the 402.
+> ${leadSentence({ mpp: mppMethodsSummary().enabled, receipts: receiptsServed() })} ${SUPPORT_LINE} The applied layer of Agentic Finance (explainer: /agentic-finance). ${leadCapabilities(catalog)} Call an endpoint, receive an HTTP 402 carrying ${mppMethodsSummary().enabled ? "both offers (x402 PAYMENT-REQUIRED and MPP WWW-Authenticate: Payment)" : "the x402 offer (PAYMENT-REQUIRED)"}, and settle from your own wallet - USDC via x402${mppRailsProse()}${stripeEnabled() ? ", or by **card** on premium tools >= $0.50 (a card payment token over MPP's \`stripe\` charge method - no wallet, no stablecoin)" : ""} - or, on ${powCount} of the ${tools.length} tools, pay with proof-of-work (CPU) and skip the wallet entirely. No human, no signup, no API key: the payment is the identity. Per-call prices from $0.001 (the metered gateway quotes each request from its body) - most tools ${TYPICAL_PRICE_RANGE.text}, with premium AI and media tiers higher and multi-tool packs ${PACK_PRICE_RANGE.text}; every price is in /api/pricing and quoted in the 402.
 
 Base URL: ${baseUrl}
 
@@ -692,14 +715,15 @@ ${flatTiersLine()}
 - [/health](${baseUrl}/health): health check
 
 ## Connect via MCP
-- [Start here](${baseUrl}/start): connect Claude on a computer or a phone, Claude Code or Cursor
+- [Start here](${baseUrl}/start): connect Claude (computer or phone), Claude Code, Codex, Cursor or OpenCode
 - [Things you can do](${baseUrl}/recipes): prompts to copy, each with the tool it runs and its price
 - [Hosted MCP connector](${baseUrl}/mcp): flagship-first remote MCP (search/answer/render/${stockQuoteEnabled() ? "quote/" : ""}transcribe/memory + catalog.find / catalog.call for the 500+ long tail). Install one-liners:
   - Claude Code: \`claude mcp add --transport http -s user agent402 ${baseUrl}/mcp\`
   - Cursor: add to \`~/.cursor/mcp.json\` → \`{"mcpServers":{"agent402":{"url":"${baseUrl}/mcp"}}}\`
+  - Codex: \`codex mcp add agent402 --url ${baseUrl}/mcp\`; OpenCode: ${baseUrl}/start#opencode
   - ${connectorPayShort()}
   - Every host, verified config blocks (Claude Code, Cursor, VS Code, Windsurf, Cline, Roo Code, OpenAI Codex CLI, Gemini CLI, Continue, ElizaOS, Bedrock AgentCore, any OpenAI or Anthropic SDK): [/guides/agent-hosts](${baseUrl}/guides/agent-hosts). Shortlinks: agent402.sh/claude, /cursor, /vscode, /windsurf, /cline, /roo, /codex, /gemini. Install script: \`curl -fsSL agent402.sh/install | sh\`
-- [agent402-mcp](https://www.npmjs.com/package/agent402-mcp): npm MCP server with payment underneath (\`npx -y agent402-mcp@0.17.2\`, optional \`AGENT_KEY\` for USDC via x402 or \`AGENT402_CREDITS_KEY\` for a prepaid credits key${creditsKeyQualifier()}). Claude Code: \`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.17.2\`
+- [agent402-mcp](https://www.npmjs.com/package/agent402-mcp): npm MCP server with payment underneath (\`npx -y agent402-mcp@0.18.0\`; \`init\` sets up Claude Code, Codex, Cursor, OpenCode; optional \`AGENT_KEY\` for USDC via x402 or \`AGENT402_CREDITS_KEY\` for a prepaid credits key${creditsKeyQualifier()}). Claude Code: \`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.18.0\`
 ${listedPlatformIntegrations().map((p) => `- [${p.name}](${baseUrl}/integrations/${p.slug}): ${p.llms}`).join("\n")}
 
 ## Framework adapters (zero-dependency npm)
@@ -713,6 +737,7 @@ ${listedPlatformIntegrations().map((p) => `- [${p.name}](${baseUrl}/integrations
 - [agent402-action-provider](https://www.npmjs.com/package/agent402-action-provider): AgentKit action provider (CDP, Privy, ZeroDev, viem wallets)
 - [agent402-runner-tools](https://www.npmjs.com/package/agent402-runner-tools): with the OpenAI Agents SDK
 - [agent402-actions-plugin](https://www.npmjs.com/package/agent402-actions-plugin): elizaOS plugin: find and call tools, paid over x402 from an EVM wallet or with a credits key
+- [agent402-worker-functions](https://www.npmjs.com/package/agent402-worker-functions): with the GAME framework: a worker of catalog and flagship functions, paid over x402 from a spending key
 - [agent402-model-provider](https://www.npmjs.com/package/agent402-model-provider): OpenClaw model provider: the auto-routed tier and explicit models through a local proxy, paid over x402 or with a credits key
 
 ## Skill packs (a whole job, one payment)
@@ -799,7 +824,7 @@ export function llmsTxt(baseUrl, catalog) {
   // routes in the metered section below. /llms-full.txt keeps the summary whole.
   const summary = full.find((l) => l.startsWith("> "))
     .replace(" (explainer: /agentic-finance)", "")
-    .replace(/; for example `POST \/v1\/metered\/chat\/completions`, `POST \/v1\/metered\/messages`\)/, ")")
+    .replace(/; for example `POST \/v1\/metered\/chat\/completions`, `POST \/v1\/metered\/messages`(;|\))/, "$1")
     .replace(/, or by \*\*card\*\* on premium tools >= \$[\d.]+ \(a card payment token over MPP's `stripe` charge method - no wallet, no stablecoin\)/, "")
     .replace(" (CPU) and skip the wallet entirely.", ".")
     .replace(" No human, no signup, no API key: the payment is the identity.", "")
@@ -812,7 +837,7 @@ export function llmsTxt(baseUrl, catalog) {
   const shortChains = (text) => text.replace(/(\nPrices by chain: [^\n]*?\.) \/api\/pricing lists [^\n]*\./, "$1");
   const shortAdapters = (text) => text.split("\n").map((l) => l.replace(/^(- \[[^\]]+\]\([^)\s]+\)): ([^:]+): .+$/, "$1: $2")).join("\n");
   // The npm server's own Claude Code line is in /llms-full.txt (the hosted one-liner above stays).
-  const shortHosts = (text) => text.replace(/flagship-first remote MCP \([^)]*\)\. Install one-liners:/, "remote MCP: flagship tools, with catalog.find and catalog.call for the rest. Install:").replace(/Every host, verified config blocks \([^)]*\): /, "Every host, verified config blocks: ").replace(/ Shortlinks: agent402\.sh\/claude(?:, \/\w+)*\./, "").replace(/(\(https:\/\/www\.npmjs\.com\/package\/agent402-mcp\)[^\n]*\)\.) Claude Code: `[^`\n]*`/, "$1");
+  const shortHosts = (text) => text.replace(/flagship-first remote MCP \([^)]*\)\. Install one-liners:/, "remote MCP: flagship tools, then catalog.find and catalog.call. Install:").replace(/Every host, verified config blocks \([^)]*\): /, "Every host, verified config blocks: ").replace(/ Shortlinks: agent402\.sh\/claude(?:, \/\w+)*\./, "").replace(": prompts to copy, each with the tool it runs and its price", ": prompts to copy, each with its tool and price").replace(/(\(https:\/\/www\.npmjs\.com\/package\/agent402-mcp\)[^\n]*\)\.) Claude Code: `[^`\n]*`/, "$1").replace("(https://www.npmjs.com/package/agent402-mcp): npm MCP server with payment underneath (", "(https://www.npmjs.com/package/agent402-mcp): npm MCP server (");
   const platformLinks = new Set(listedPlatformIntegrations().map((p) => `- [${p.name}](${baseUrl}/integrations/${p.slug})`));
   const shortPlatforms = (text) => text.split("\n").map((l) => { const head = l.slice(0, l.indexOf("): ") + 1); return platformLinks.has(head) ? head : l; }).join("\n");
   // The optional reading list lives in /llms-full.txt; the short index stays under 15 KB.
@@ -835,6 +860,7 @@ export function llmsTxt(baseUrl, catalog) {
     [`- [/api/search-news](`, `- [/api/search-news](${baseUrl}/api/search-news): live news search`],
     [`- [/api/mpp-leaderboard](`, `- [/api/mpp-leaderboard](${baseUrl}/api/mpp-leaderboard): MPP sellers ranked by USDC.e received on Tempo`],
     [`- [/api/reliability](`, `- [/api/reliability](${baseUrl}/api/reliability): reliability report, a verification URL per claim`],
+    [`- [/api/reputation](`, (line) => { const m = line.match(/^(- \[[^\]]+\]\([^)\s]+\)): (.+)$/); return m ? `${m[1]}: ${surfaceClause(m[2]).replace(" as this server measured it (", ", measured here (")}` : line; }],
     [`- [/api/pricing](`, `- [/api/pricing](${baseUrl}/api/pricing): every endpoint with its price, as JSON`],
     [`- [/.well-known/x402](`, `- [/.well-known/x402](${baseUrl}/.well-known/x402): one-fetch service manifest`],
     [`- [/api/index](`, `- [/api/index](${baseUrl}/api/index): the crawled x402 seller index, one page per call; one origin with \`?seller=<host>\``],
@@ -844,18 +870,18 @@ export function llmsTxt(baseUrl, catalog) {
     [`- [/api/decide](`, (line) => {
       const depth = (line.match(/ Depth quick \$[\d.]+ \/ plan \$[\d.]+ \/ full \$[\d.]+\./) || [""])[0];
       const execute = (line.match(/ The fee returns as a [^.]*`POST \/api\/decide\/execute`, which runs the plan [^.]*\./) || [""])[0];
-      return `- [/api/decide](${baseUrl}/api/decide): a paid decision: a call-ready plan for a job over this catalog and outside x402 sellers${depth ? `.${depth.replace(/\.$/, "")}` : ""}${execute ? `.${execute}` : ""}`;
+      return `- [/api/decide](${baseUrl}/api/decide): a paid decision: a call-ready plan for a job over this catalog and outside x402 sellers${depth ? `.${depth.replace(/\.$/, "")}` : ""}${execute ? `.${execute.replace("(it buys from outside sellers with our wallet, so a prepaid", "(a prepaid")}` : ""}`;
     }],
     // The tier prices stay here (each tier's route and price, from the catalog).
     [`- [/api/route/execute](`, (line) => {
       const tiers = (line.match(/ Proportional tiers: .* naming the tier that fits/) || [""])[0];
-      return `- [/api/route/execute](${baseUrl}/api/route/execute): the SOR that also PAYS: buys the best tool's answer from a proven x402 seller and resells it with a receipt${tiers ? `.${tiers}` : ""}`;
+      return `- [/api/route/execute](${baseUrl}/api/route/execute): the SOR that also PAYS: buys the best tool's answer from a proven x402 seller and resells it with a receipt${tiers ? `.${tiers.replace(" - an over-cap task gets a self-correcting 409 naming the tier that fits", "; a 409 names the tier that fits")}` : ""}`;
     }],
     [`- [/api/scorecard](`, `- [/api/scorecard](${baseUrl}/api/scorecard): monthly buyer scorecard`],
     [`- [/mcp/server-card](`, `- [/mcp/server-card](${baseUrl}/mcp/server-card): MCP server card`],
     [`- [/api/refunds](`, `- [/api/refunds](${baseUrl}/api/refunds?tx=): free refund status of one transaction's payments`],
     // The counting method, the filters and the SDK and MCP readers are in /llms-full.txt.
-    [`- [/api/leaderboard](`, `- [/api/leaderboard](${baseUrl}/api/leaderboard): x402 sellers ranked by Base USDC settled (\`eth_getLogs\`; \`?top=N\`, \`?sort=usd|calls\`); SDK \`topSellers()\`, MCP \`sellers.list\` (listed on hosted /mcp only with \`AGENT402_SHOW_ROUTER=1\`)`],
+    [`- [/api/leaderboard](`, `- [/api/leaderboard](${baseUrl}/api/leaderboard): x402 sellers ranked by Base USDC settled (\`eth_getLogs\`, \`?sort=usd|calls\`); SDK \`topSellers()\`, MCP \`sellers.list\` (listed on hosted /mcp only with \`AGENT402_SHOW_ROUTER=1\`)`],
   ];
   const surfaceBrief = (line) => {
     const hit = brief.find(([prefix]) => line.startsWith(prefix));
@@ -876,6 +902,9 @@ export function llmsTxt(baseUrl, catalog) {
       .replace(` ${gatewayProductSentence({ receipts: receiptsServed() })}`, "")
       .replace(" (the input estimated from its tokens with headroom, plus your `max_tokens`, at the model's list price plus a fee)", "")
       .replace(", which takes a few seconds on most calls and longer for long answers", "")
+      .replace(" a client that disconnects after the payment settles is charged without the answer (the charge is recorded as owed and reviewed for a refund)", " a client that disconnects after it settles is charged without the answer (recorded as owed, reviewed for a refund)")
+      .replace(", no key and no account,", ",")
+      .replace("Flat tiers stay as the predictable-price option: one price", "Flat tiers: one price")
       .trimEnd();
     if (name === "Settlement chains") return shortChains(full.slice(start, end).join("\n").trimEnd());
     if (name === "Framework adapters (zero-dependency npm)") return shortAdapters(full.slice(start, end).join("\n").trimEnd());
@@ -900,16 +929,19 @@ ${summary}
 
 Base URL: ${baseUrl}
 
-The full text, every skill pack and tool by category: ${baseUrl}/llms-full.txt. Glossary: ${baseUrl}/glossary. The category explained: ${baseUrl}/agentic-finance. x402 and MPP explained, for people: ${GUIDE_SITE}.
+The full text, every pack and tool by category: ${baseUrl}/llms-full.txt. Glossary: ${baseUrl}/glossary. Agentic finance: ${baseUrl}/agentic-finance. x402 and MPP explained, for people: ${GUIDE_SITE}.
 
 ${[
     // The Tempo currencies are named in the MPP methods line just below.
     frontDoorMarkdown(catalog, baseUrl).replace(" (Tempo settles in its own stablecoins)", ""),
+    // The methods sentence is the helper's own, word for word
+    // (scripts/test-mpp-discovery-parity.js); the withheld challenge's header
+    // is in /llms-full.txt.
     mppMethodsProse(),
-    mppMethodsSummary().enabled ? mppOfferGateSentence() : "",
+    mppMethodsSummary().enabled ? mppOfferGateSentence().replace(", with no `WWW-Authenticate: Payment` challenge,", ",") : "",
     visaCliMppSentence(),
     // Each price beside its route says where it comes from.
-    mppFlagshipLlmsBlock(catalog, { compact: true }).replace(" Prices are the catalog's; what each answers is in /llms-full.txt, and the list", " The list"),
+    mppFlagshipLlmsBlock(catalog, { compact: true }).replace(" Prices are the catalog's; what each answers is in /llms-full.txt, and the list", " The list").replace(": a good first call for a new MPP client.", ": a first call for a new MPP client."),
     gatewayNanopaymentsLine(),
     paymentChannelsLine(),
     upstreamKeyBrief(catalog),

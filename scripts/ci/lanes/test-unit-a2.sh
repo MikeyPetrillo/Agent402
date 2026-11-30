@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (15 scripts, one process each)
+# @step 1: Offline suites (19 scripts, one process each)
 # /.well-known/x402 manifest contract (envelope + payment + capabilities + discovery)
 t node scripts/test-x402-manifest.js
 # MPP subscription rail-canary gate (canary product is never advertised and is mintable only for a heartbeat-token caller; boots a real server, spends nothing)
@@ -43,7 +43,7 @@ t node scripts/test-memory-fnv1a.js
 # Security regressions (proto-pollution, input-DoS, 500-hardening)
 t node scripts/test-security.js
 
-# @step 2: Offline suites (5 scripts, one process each)
+# @step 2: Offline suites (6 scripts, one process each)
 # "Settlement reconciliation (facilitator said paid vs chain says landed — offline)"
 t node scripts/test-settlement-reconcile.js
 # "Tollbooth x402 middleware mode + MPP (real @x402/express settles after the handler; real mppx client buys over the MPP wire; stub facilitator — offline)"
@@ -108,6 +108,8 @@ t node scripts/test-state-db.js
 t node scripts/test-stores-pg.js
 # The Solana activity scans' stored state: one row a wallet, written in chunks under a lease, read one wallet at a time, bounded.
 t node scripts/test-solana-activity-store-pg.js
+# The stock token swap reader on the database: one replica walks under the lease, a restart resumes from the row, a tick saves nothing over a newer row.
+t node scripts/test-stock-swap-reader-pg.js
 # Two boots on one state database against a stub chain set: the second reads every EVM scan's state back from Postgres instead of chain history.
 t node scripts/test-evm-boot-resume-pg.js
 # The sanctions lists' stored copies on the database: the row from pieces, the write-through off the loop on a stalled disk, saves in order.
@@ -303,7 +305,7 @@ t node scripts/test-programmatic-gate-wait.js
 # Seller registration conversion/churn table (first_seen immutable, last_settled_seen sticky — offline)
 t node scripts/test-seller-registrations.js
 
-# @step 6: Offline suites (44 scripts, one process each)
+# @step 6: Offline suites (45 scripts, one process each)
 # Composite-spend guard (research/dossier upstream-drain protection)
 t node scripts/test-composite-guard.js
 t node scripts/test-run-time-note.js
@@ -376,6 +378,8 @@ t node scripts/test-signing-halt.js
 t node scripts/test-buyer-rejection-diagnostics.js
 # A paid request with no answer keeps its hold and ends the request
 t node scripts/test-router-paid-outcomes.js
+# The upstream buyer attaches one x402 payment-identifier id per purchase, resends a lost answer under it, and refuses a requirement it cannot fill before signing
+t node scripts/test-payment-identifier-buyer.js
 # Seller-written and caller-chosen bodies are read as capped streams: reading stops at the cap instead of buffering the whole body first (offline, pull-counted streams)
 t node scripts/test-capped-body-reads.js
 # Hidden page content (comments, display:none, white-on-white, zero-width text) is reported by every HTML-to-text tool and quoted when it reads as an instruction to an AI; the

@@ -7,7 +7,7 @@
 // stubbing globalThis.fetch (the handler passes ssrfDispatcher, but the call is
 // the global fetch) — no network, deterministic.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { NETWORK_TOOLS2, CERTSPOTTER_HOURLY_MAX, takeCertspotterRead, resetCertspotterReads, CERT_LOG_WINDOW_MS, setCertLogTimingForTests, certLogTimeoutMessage } from "../src/tools/network-kit2.js";
+import { NETWORK_TOOLS2, CERTSPOTTER_HOURLY_MAX, takeCertspotterRead, resetCertspotterReads, CERT_LOG_WINDOW_MS, setCertLogTimingForTests, certLogTimeoutMessage, CERT_LOG_UNFINISHED_MESSAGE } from "../src/tools/network-kit2.js";
 import { isUpstreamErrorShape } from "./lib/upstream-outage.js";
 import { HANDLER_BUDGET_MS } from "../src/upstream-deadline.js";
 import { CRTSH_ATTRIBUTION, CYMRU_ATTRIBUTION, withoutAnswerOnlyFields } from "../src/data-attribution.js";
@@ -281,6 +281,45 @@ try {
     slowStub((url, init) => { reads++; return slow(9000 / SCALE, () => errRes(502))(url, init); });
     const slowFail = await timed();
     ok(slowFail.e?.statusCode === 502 && reads === 1 && /crt\.sh returned HTTP 502/.test(slowFail.e.message), `a slow failure is the answer's 502 after one read (${reads} reads)`);
+    // A slow EMPTY list is never sold as "no certificates": it is asked once
+    // more in what is left of the window, and stands only as two quick ones.
+    reads = 0;
+    slowStub((url, init) => (++reads === 1 ? slow(6000 / SCALE, () => jsonRes([]))(url, init) : Promise.resolve(jsonRes(CRT_ROWS))));
+    const slowThenRows = await timed();
+    ok(slowThenRows.r?.count === 1 && reads === 2, `a slow empty list, then rows: asked again and the rows serve (${slowThenRows.r ? `count ${slowThenRows.r.count}` : slowThenRows.e?.message}, ${reads} reads)`);
+    reads = 0;
+    slowStub((url, init) => { reads++; return slow(6000 / SCALE, () => jsonRes([]))(url, init); });
+    const slowTwice = await timed();
+    ok(slowTwice.e?.statusCode === 502 && slowTwice.e.message === CERT_LOG_UNFINISHED_MESSAGE && reads === 2 && isUpstreamErrorShape(502, { error: slowTwice.e.message }),
+      `a slow empty list twice: a 502 saying the list may be unfinished, in the upstream-error shape (${slowTwice.e?.statusCode ?? `served count ${slowTwice.r?.count}`} ${slowTwice.e?.message ?? ""}, ${reads} reads)`);
+    reads = 0;
+    slowStub((url, init) => (++reads === 1 ? Promise.resolve(jsonRes([])) : slow(6000 / SCALE, () => jsonRes([]))(url, init)));
+    const fastThenSlow = await timed();
+    ok(fastThenSlow.e?.message === CERT_LOG_UNFINISHED_MESSAGE && reads === 2, `a quick empty list, then a slow one: the unfinished list's 502 (${fastThenSlow.e?.message ?? `served count ${fastThenSlow.r?.count}`})`);
+    reads = 0;
+    slowStub((url, init) => (++reads === 1 ? slow(17500 / SCALE, () => jsonRes([]))(url, init) : slow(6000 / SCALE, () => jsonRes(CRT_ROWS))(url, init)));
+    const noRoom = await timed();
+    ok(noRoom.e?.statusCode === 502 && noRoom.e.message === CERT_LOG_UNFINISHED_MESSAGE && noRoom.ms < win + 90 && reads === 2, `a slow empty list with no room left for its second read: the unfinished list's 502 at the window, never "no certificates" (${noRoom.e?.message ?? `served count ${noRoom.r?.count}`} at ${noRoom.ms * SCALE} ms scaled)`);
+    reads = 0;
+    slowStub(() => { reads++; return Promise.resolve(jsonRes([])); });
+    const fastTwice = await timed();
+    ok(fastTwice.r?.count === 0 && fastTwice.r.subdomains.length === 0 && reads === 2, `two quick empty lists stay a 200 with count 0 (${fastTwice.r ? `count ${fastTwice.r.count}` : fastTwice.e?.message}, ${reads} reads)`);
+    reads = 0;
+    slowStub((url, init) => (++reads === 1 ? Promise.resolve(errRes(404)) : slow(6000 / SCALE, () => jsonRes([]))(url, init)));
+    const failThenSlowEmpty = await timed();
+    ok(failThenSlowEmpty.e?.message === CERT_LOG_UNFINISHED_MESSAGE, `a quick failure, then a slow empty list: the unfinished list's 502 (${failThenSlowEmpty.e?.message ?? `served count ${failThenSlowEmpty.r?.count}`})`);
+    // With the key: a slow empty crt.sh list stands only when the second log confirms it.
+    process.env.CERTSPOTTER_API_KEY = KEY;
+    resetCertspotterReads();
+    slowStub(slow(6000 / SCALE, () => jsonRes([])), () => Promise.resolve(errRes(503)));
+    const keySlowEmpty = await timed();
+    ok(keySlowEmpty.e?.message === CERT_LOG_UNFINISHED_MESSAGE, `key held, a slow empty crt.sh list while the second log fails: the unfinished list's 502 (${keySlowEmpty.e?.message ?? `served count ${keySlowEmpty.r?.count}`})`);
+    resetCertspotterReads();
+    slowStub(slow(6000 / SCALE, () => jsonRes([])), () => Promise.resolve(jsonRes([])));
+    const keyConfirmed = await timed();
+    ok(keyConfirmed.r?.count === 0, `key held, a slow empty crt.sh list the second log confirms empty: count 0 (${keyConfirmed.r ? keyConfirmed.r.source : keyConfirmed.e?.message})`);
+    delete process.env.CERTSPOTTER_API_KEY;
+    resetCertspotterReads();
     // With the key: both logs silent is one window too, and says "logs".
     process.env.CERTSPOTTER_API_KEY = KEY;
     resetCertspotterReads();

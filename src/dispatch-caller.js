@@ -102,6 +102,31 @@ export function currentCallerLeftSignal() {
   return scope.getStore()?.left?.() || null;
 }
 
+/** True when the current call runs for a request that pays nothing on a
+ *  server that charges for calls: a proof-of-work or trial call, a free call
+ *  over the hosted connector, a first-call allowance (isUnpaidRequest). False
+ *  in FREE_MODE (nothing is paid there and nothing is held back) and for a
+ *  call with no request behind it. A tool keeps work whose cost the input
+ *  sets far past what a free call is for (the HEIC decode, src/inline-image.js)
+ *  to paid calls by reading this; nobody is refused a paid call by it. */
+export function currentCallUnpaid() {
+  return scope.getStore()?.unpaid === true;
+}
+
+/** True when `req` carries no payment its gate accepted, on a server that
+ *  charges for calls. The gates leave a payment on the request only when they
+ *  took it: the x402 paywall verifies a PAYMENT-SIGNATURE (or X-PAYMENT)
+ *  before any handler runs, and the proof-of-work, trial and allowance gates
+ *  drop every payment header before theirs does; the Tempo, Stripe and credits
+ *  gates set their own flag on the request (own property, strictly true). */
+export function isUnpaidRequest(req) {
+  if (!isRequest(req) || freeModeOn()) return false;
+  const own = (k) => Object.hasOwn(req, k) && req[k] === true;
+  if (own("tempoSettling") || own("stripeSettling") || own("creditsSettling") || own("creditsSettled")) return false;
+  const h = req.headers && typeof req.headers === "object" ? req.headers : {};
+  return !(h["payment-signature"] || h["x-payment"]);
+}
+
 /** Every caller key the current request-less call runs for, or null. */
 export function currentDispatchCallerKeys() {
   return scope.getStore()?.keys || null;
@@ -154,5 +179,10 @@ export function runAsCallerOf(req, fn) {
     check();
     return leftCtl.signal;
   };
-  return scope.run(Object.freeze({ keys, capKey, onSettled, left }), fn);
+  // A step an in-process executor runs inside this scope is the request's own
+  // call: it pays exactly when the request did, and a request made for a step
+  // inside a paid call's scope is part of that paid call.
+  const outer = scope.getStore();
+  const unpaid = outer && outer !== IN_PROCESS_SCOPE && outer.unpaid === false ? false : isUnpaidRequest(req);
+  return scope.run(Object.freeze({ keys, capKey, onSettled, left, unpaid }), fn);
 }

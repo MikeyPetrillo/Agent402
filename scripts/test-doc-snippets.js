@@ -112,6 +112,7 @@ const THIRD_PARTY = {
   "@coinbase/cdp-sdk/x402": ["CdpX402Client"],
   "@coinbase/x402": ["createFacilitatorConfig", "facilitator"],
   "zod": ["z"],
+  "@virtuals-protocol/game": ["GameAgent", "GameWorker", "GameFunction"],
 };
 
 // ---- pages -------------------------------------------------------------------

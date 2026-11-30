@@ -29,6 +29,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { PerformanceObserver } from "node:perf_hooks";
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { bound, gapMeter, OURS_READING } from "./lib/ours-clock.js";
@@ -88,6 +89,19 @@ ok(cache.size === SELLERS && total > 100_000, `control: a production-sized index
 // each cycle (so every origin is read and derived again), answered later.
 const accepts = [{ scheme: "exact", network: "eip155:8453", amount: "5000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0x000000000000000000000000000000000000dEaD", maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } }];
 let ver = 0;
+// Each read's document is built before its read lands, one document per
+// loop iteration. Built in the stub after the landing, every landed read's
+// body (a JSON.stringify of up to 4500 rows) was built in that one iteration,
+// and the turn measured here held the stub's own work, which a body from the
+// network does not cost; built ahead for every origin, the cycle ran on a
+// heap holding every document at once.
+let building = Promise.resolve();
+const bodyFor = (o) => {
+  const v = ver;
+  const p = building.then(() => new Promise((r) => setImmediate(r))).then(() => JSON.stringify({ x402Version: 2, name: new URL(o).host, resources: toolsOf.get(o).map((t) => ({ resource: `${o}${t.route}`, method: t.method, description: `${t.description} v${v}`, price: "$0.005", accepts })) }));
+  building = p.then(() => {}, () => {});
+  return p;
+};
 // Reads answer together, a batch every 15 ms, as a busy network hands one
 // poll phase every crawl whose response arrived meanwhile: the condition that
 // stacked 25 crawls' synchronous work into one loop iteration.
@@ -96,16 +110,27 @@ const lander = setInterval(() => { const go = landing; landing = []; for (const 
 const landTogether = () => new Promise((r) => landing.push(r));
 idx.__setCrawlFetchForTest(async (url, opts) => {
   const u = new URL(url);
+  const etag = `"m-${u.host}-${ver}"`;
+  const manifest = u.pathname === "/.well-known/x402", same = opts?.allowNotModified && opts?.validators?.etag === etag;
+  const html = manifest && !same ? await bodyFor(u.origin) : null;
   await landTogether();
   // Every crawl also asks for /openapi.json, and the 404s land together too.
-  if (u.pathname !== "/.well-known/x402") throw Object.assign(new Error(`Upstream returned HTTP 404 for ${url}`), { statusCode: 422, upstreamStatus: 404 });
-  const etag = `"m-${u.host}-${ver}"`;
-  if (opts?.allowNotModified && opts?.validators?.etag === etag) return { notModified: true, finalUrl: url, validators: { etag } };
-  const body = JSON.stringify({ x402Version: 2, name: u.host, resources: toolsOf.get(u.origin).map((t) => ({ resource: `${u.origin}${t.route}`, method: t.method, description: `${t.description} v${ver}`, price: "$0.005", accepts })) });
-  return { html: body, finalUrl: url, validators: { etag } };
+  if (!manifest) throw Object.assign(new Error(`Upstream returned HTTP 404 for ${url}`), { statusCode: 422, upstreamStatus: 404 });
+  if (same) return { notModified: true, finalUrl: url, validators: { etag } };
+  return { html, finalUrl: url, validators: { etag } };
 });
 // The unpaid quote and paywall probes answer in the same batches.
-idx.__setProbeFetchForTest(async () => { await landTogether(); return new Response("{}", { status: 402, headers: { "payment-required": Buffer.from(JSON.stringify({ x402Version: 2, accepts })).toString("base64") } }); });
+// Each answer counts the loop iteration its 402 header is read in.
+const PAY = Buffer.from(JSON.stringify({ x402Version: 2, accepts })).toString("base64");
+const answersIn = new Map();
+let iterationNow = () => 0;
+idx.__setProbeFetchForTest(async () => {
+  await landTogether();
+  const res = new Response("{}", { status: 402, headers: { "payment-required": PAY } });
+  const h = res.headers, get = h.get.bind(h);
+  h.get = (k) => { if (String(k).toLowerCase() === "payment-required") { const it = iterationNow(); answersIn.set(it, (answersIn.get(it) || 0) + 1); } return get(k); };
+  return res;
+});
 const ITEMS = 60_000;
 idx.__setDiscoveryFetchForTest(async (url) => {
   await new Promise((r) => setTimeout(r, 2));
@@ -142,7 +167,20 @@ async function measured(label, fn) {
 let iteration = 0, counting = true;
 const nextIteration = () => { iteration++; if (counting) setImmediate(nextIteration); };
 setImmediate(nextIteration);
+iterationNow = () => iteration;
 const storesIn = new Map();
+// A crawled document's hash takes a lane turn as its parse does: the hashes
+// of a document (64 KB or more) counted per loop iteration, through the
+// crypto module every hash is made with.
+const crypto = createRequire(import.meta.url)("node:crypto");
+const realCreateHash = crypto.createHash;
+const hashesIn = new Map();
+crypto.createHash = function createHash(...a) {
+  const h = realCreateHash.apply(this, a), update = h.update;
+  h.update = function (data, ...r) { if (data?.length >= 65536) hashesIn.set(iteration, (hashesIn.get(iteration) || 0) + 1); return update.call(this, data, ...r); };
+  return h;
+};
+syncBuiltinESMExports();
 const realSet = cache.set;
 cache.set = function set(origin, v) { storesIn.set(iteration, (storesIn.get(iteration) || 0) + 1); return realSet.call(this, origin, v); };
 await measured("discovery pass", () => idx.__discoverSourceForTest({ name: "Coinbase CDP Bazaar", url: "https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources" }));
@@ -156,9 +194,17 @@ const c2 = await measured("crawl cycle 2", () => idx.__runCrawlCycleForTest());
 Date.now = realNow;
 counting = false;
 cache.set = realSet;
+crypto.createHash = realCreateHash;
+syncBuiltinESMExports();
 const mostStores = Math.max(...storesIn.values());
 ok([...storesIn.values()].reduce((a, b) => a + b, 0) >= 2 * SELLERS, `control: both cycles stored their origins (${[...storesIn.values()].reduce((a, b) => a + b, 0)} stores over ${storesIn.size} loop iterations)`);
 ok(mostStores <= 2, `no loop iteration stored more than two crawls' entries (most ${mostStores}): each crawl's derivation and store take a crawl-lane turn`);
+const docHashes = [...hashesIn.values()].reduce((a, b) => a + b, 0), mostHashes = Math.max(0, ...hashesIn.values());
+ok(docHashes >= SELLERS, `control: the cycles hashed the documents they read (${docHashes})`);
+const answers = [...answersIn.values()].reduce((a, b) => a + b, 0), mostAnswers = Math.max(0, ...answersIn.values());
+ok(answers >= SELLERS, `control: the cycles read the probes' 402 answers (${answers})`);
+ok(mostAnswers <= 2, `no loop iteration read more than two probe answers (most ${mostAnswers}): each answer takes a crawl-lane turn`);
+ok(mostHashes <= 2, `no loop iteration hashed more than two documents (most ${mostHashes}): each hash takes a crawl-lane turn`);
 ok(c2.crawled >= SELLERS, `control: the second cycle read every origin again (${c2.crawled})`);
 ok(idx._cacheForTests().get(origins[3]).tools.some((t) => / v1$/.test(t.description)), "control: the second cycle stored the changed documents");
 mpp.seedFromOrigins(origins.slice(0, 300), "x402-crawl");
@@ -172,6 +218,17 @@ clearInterval(lander);
 
 for (const r of results.filter((x) => x.label !== "index save")) ok(r.worst <= LIMIT.ms, `${r.label}: no turn held the loop past ${LIMIT.ms} ms (longest ${r.worst.toFixed(0)} ms)`);
 
+// A long document is hashed a slice per lane turn, to the digest one hash
+// gives: a surrogate pair across a slice edge, a long Buffer, a short body.
+{
+  const { bodyHash } = await import("../src/seller-load.js");
+  const edge = (1 << 20) - 1;
+  const paired = "a".repeat(edge) + "\u{1F600}" + "b\u00e9".repeat(900_000) + "\u{1F600}";
+  const docs = [paired, Buffer.from(paired), "x".repeat(3 << 20), "short \u00e9"];
+  let same = 0;
+  for (const d of docs) if ((await idx._crawlBodyHashForTest(d)) === bodyHash(d)) same++;
+  ok(same === docs.length, `the sliced crawl hash is the document's bodyHash (${same} of ${docs.length})`);
+}
 // The crawl's steps are named spans: a stall inside one says which.
 const src = await (await import("node:fs/promises")).readFile(new URL("../src/x402-index.js", import.meta.url), "utf8");
 ok(/const manifestPass = async \(fn\) => \{ await crawlLaneTurn\(\); return laneSpan\(passSpan, fn\); \};/.test(src), "each manifest pass takes a crawl-lane turn and is a named span");

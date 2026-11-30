@@ -19,6 +19,8 @@ import { cdnSyncLeftMs } from "../cdn-sync-window.js";
 import { evmCredentialBudgetMs } from "../evm-validity.js";
 import { freeModeOn } from "../payer.js";
 import { notChargedOn } from "../not-charged.js";
+import { readInlineImage, isDataUrl, inlineImageSchemaText, decodableImage } from "../inline-image.js";
+import { heicDecodeEnabled, withHeic } from "../heic-switch.js";
 import { existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -28,7 +30,6 @@ function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
 }
 
-const MAX_B64 = 12_000_000; // ~9 MB encoded — same cap as image-kit
 const MAX_FETCH = 8 * 1024 * 1024; // 8 MB cap when fetching from a URL
 
 // Language data is read from a local directory, never fetched at request time:
@@ -229,18 +230,22 @@ export const __ocrTest = {
   async shutdown() { standIns.clear(); for (const [lang, entry] of [...workers]) dropEntry(lang, entry); },
 };
 
-function decodeImageInput(input) {
-  if (typeof input !== "string" || !input.trim()) {
-    throw bad('Missing "image" (base64 PNG/JPEG, optionally a data: URL)');
-  }
-  let b64 = input.trim();
-  const m = b64.match(/^data:image\/[a-z+]+;base64,(.*)$/is);
-  if (m) b64 = m[1];
-  b64 = b64.replace(/\s+/g, "");
-  if (b64.length > MAX_B64) throw bad(`image too large (${b64.length} base64 chars; max ${MAX_B64})`);
-  const buf = Buffer.from(b64, "base64");
-  if (buf.length < 8) throw bad("image data too small");
-  return buf;
+// An inline image ("image", or a data: URL in "url"): the shared reader
+// (src/inline-image.js) holds the decoded size and the declared type to the
+// bytes before any decode, and fetches nothing; the format and the header's
+// size are then read by imageFormatOf and checkImageHeader below, before the
+// engine sees a byte. On a server that sets HEIC_DECODE=on (src/heic-switch.js),
+// a HEIC photo is decoded to PNG first (src/tools/image-heif.js,
+// its declared size held to the engine's caps before the decode), and the PNG
+// then takes the same path.
+export const OCR_INLINE_MAX_BYTES = 9_000_000; // the 12,000,000 base64 characters this field always took
+// then takes the same path; with it off a HEIC photo answers 415.
+const OCR_INLINE_FORMATS = withHeic(["png", "jpeg", "gif", "bmp", "tiff", "webp", "pnm"]);
+function decodeImageInput(input, field = "image") {
+  return heicForEngine(readInlineImage(input, { field, tool: "image-ocr", formats: OCR_INLINE_FORMATS, maxBytes: OCR_INLINE_MAX_BYTES, toolReadsHeader: true }).buffer, field);
+}
+function heicForEngine(buf, field) {
+  return decodableImage(buf, { formats: OCR_INLINE_FORMATS, field, tool: "image-ocr", maxPixels: OCR_MAX_PIXELS, maxSide: OCR_MAX_SIDE });
 }
 
 // Tesseract supports a long list of languages by 3-letter ISO 639-2 code.
@@ -269,7 +274,7 @@ export function imageFormatOf(buf) {
   return null;
 }
 
-export const OCR_FORMATS_TEXT = "PNG, JPEG, GIF, BMP, TIFF, WebP or PNM";
+export const OCR_FORMATS_TEXT = heicDecodeEnabled() ? "PNG, JPEG, GIF, BMP, TIFF, WebP, PNM or HEIC" : "PNG, JPEG, GIF, BMP, TIFF, WebP or PNM";
 
 // The engine decodes the whole image into memory before it reads a line, and a
 // small file can declare a huge canvas (a 150 KB PNG declaring 30000x30000
@@ -796,15 +801,15 @@ export const OCR_TOOLS = [
     category: "data",
     price: "$0.006",
     description:
-      `Extract text from an image (${OCR_FORMATS_TEXT}, up to ${OCR_MAX_MEGAPIXELS} megapixels and ${OCR_MAX_SIDE.toLocaleString("en-US")} pixels a side): returns the full text, overall confidence (0-100), and per-line bounding boxes. Send either {image: base64} or {url: 'https://…'}. Pure-CPU Tesseract via tesseract.js - no upstream API, no keys. Default lang 'eng'; pass 'lang' (ISO 639-2) for others.`,
+      `Extract text from an image (${OCR_FORMATS_TEXT}, up to ${OCR_MAX_MEGAPIXELS} megapixels and ${OCR_MAX_SIDE.toLocaleString("en-US")} pixels a side): returns the full text, overall confidence (0-100), and per-line bounding boxes. Send either {image: base64 or a data: URL} or {url: 'https://…'}; an inline image is read as sent and nothing is fetched for it. Pure-CPU Tesseract via tesseract.js - no upstream API, no keys. Default lang 'eng'; pass 'lang' (ISO 639-2) for others.`,
     tags: ["ocr", "image", "text-extraction", "tesseract", "scanned-document", "receipt", "extract", "text"],
     discovery: {
       bodyType: "json",
       input: { url: "https://agent402.tools/fixtures/sample-text.png" },
       inputSchema: {
         properties: {
-          image: { type: "string", description: `Base64 ${OCR_FORMATS_TEXT} (data: URL prefix accepted), up to ${OCR_MAX_MEGAPIXELS} megapixels and ${OCR_MAX_SIDE} pixels a side. Either this or url is required.` },
-          url: { type: "string", description: `HTTPS URL to fetch the image from (max 8 MB, same pixel limits). Either this or image is required.` },
+          image: { type: "string", description: `Base64 ${OCR_FORMATS_TEXT} (data: URL prefix accepted), up to ${OCR_MAX_MEGAPIXELS} megapixels and ${OCR_MAX_SIDE} pixels a side. Either this or url is required. ${inlineImageSchemaText({ formats: OCR_INLINE_FORMATS, maxBytes: OCR_INLINE_MAX_BYTES })}` },
+          url: { type: "string", description: `HTTPS URL to fetch the image from (max 8 MB, same pixel limits), or a data: URL, read inline and never fetched. Either this or image is required.` },
           lang: { type: "string", description: "Language code, ISO 639-2. Default 'eng'. Supported: eng, spa, fra, deu, ita, por, nld, rus, pol, tur, chi_sim, chi_tra, jpn, kor, ara, hin, tha, vie, ukr, ell." },
         },
       },
@@ -841,15 +846,19 @@ async function readImageText(i, req) {
   let buf;
   let from;
   if (i.image) {
-    buf = decodeImageInput(i.image);
+    buf = await decodeImageInput(i.image);
     from = '"image"';
+  } else if (isDataUrl(i.url)) {
+    // A photo sent as a data: URL where a URL is expected: read inline, never fetched.
+    buf = await decodeImageInput(i.url, "url");
+    from = '"url"';
   } else if (i.url) {
     const url = String(i.url).trim();
     if (!/^https?:\/\//i.test(url)) throw bad('"url" must be http(s)');
     await assertRobotsAllow(url);
     const { buffer } = await safeFetch(url, { binary: true, maxBytes: MAX_FETCH });
     if (!buffer || buffer.length < 8) throw bad("fetched image too small or empty", 502);
-    buf = buffer;
+    buf = await heicForEngine(buffer, "url");
     from = "The file at that URL";
   } else {
     throw bad('Provide either "image" (base64) or "url"');
@@ -859,7 +868,7 @@ async function readImageText(i, req) {
   if (!fmt) throw notAnImage(buf, from);
   const { width, height } = checkImageHeader(buf, fmt);
   // What this call holds while it waits: the image, and its base64 text when sent that way.
-  const heldBytes = buf.length + (typeof i.image === "string" ? i.image.length : 0);
+  const heldBytes = buf.length + (typeof i.image === "string" ? i.image.length : isDataUrl(i.url) ? i.url.length : 0);
   const data = await doRecognize(buf, lang, fmt, width * height, ocrCallerOf(req), req, heldBytes);
   const lines = ocrLines(data);
   return {

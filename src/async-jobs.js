@@ -44,6 +44,7 @@ import { SETTLED_FIRST_FAILURE_NOTE } from "./settle-first-body.js";
 import { JOB_PUSH_EXCEPTION } from "./tempo-push-debts.js";
 import { PROGRESS_HEADER, registerProgressSink, throttledProgressWriter, progressView } from "./job-progress.js";
 import { newRunKey } from "./mcp-tasks.js";
+import { jobNotices as defaultJobNotices, NOTIFY_HEADER, NOTIFY_EMAIL_HEADER, NOTIFY_EMAIL_FIELD } from "./job-notify.js";
 
 /** What a failed run's job says about the charge. The loopback answer is the
  *  source, read at the top level and under `details` (the Tempo gate's
@@ -154,7 +155,7 @@ const listPriceUsd = (def) => Number(String(def?.price ?? "").replace(/[^0-9.]/g
 /** Jobs one client address may have running at once (the default below). */
 export const ASYNC_JOBS_PER_CLIENT = 4;
 export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store, fetchImpl = fetch, maxPerIp = ASYNC_JOBS_PER_CLIENT, basePath = "/api/jobs", log = console.log, onChargedFailure = null, profileOfSlug = () => null, pushException = (req, message) => message,
-  quoteOf = listPriceUsd, paidOf = ({ basePriceUsd, meteredUsd }) => (Number(meteredUsd) > 0 ? Number(meteredUsd) : basePriceUsd) }) {
+  quoteOf = listPriceUsd, paidOf = ({ basePriceUsd, meteredUsd }) => (Number(meteredUsd) > 0 ? Number(meteredUsd) : basePriceUsd), notices = null }) {
   if (!port || !store || typeof asyncRouteOf !== "function") throw new Error("createAsyncJobs: port, store and asyncRouteOf are required");
   const loopbackToken = randomBytes(24).toString("hex");
   liveLoopbackTokens.add(loopbackToken);
@@ -200,6 +201,23 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
     const ip = String(req.ip || "");
     if ((perIp.get(ip) || 0) >= maxPerIp) return res.status(429).set("Retry-After", "30").json({ error: "async_jobs_per_client", hint: pushException(req, `At most ${maxPerIp} jobs may run at once per client. Collect a finished one first. ${NOT_CHARGED}`) });
 
+    // A job-done notice (src/job-notify.js): the URL is checked before the
+    // job is made, so a refused one refuses the call before anything runs.
+    const notifyRaw = req.headers[NOTIFY_HEADER];
+    let notifyTarget = null;
+    if (notifyRaw !== undefined) {
+      try { notifyTarget = await (notices || defaultJobNotices()).validate(String(notifyRaw), "X-Agent402-Notify-Url header"); }
+      catch (e) { return res.status(e.statusCode || 400).set("Cache-Control", "no-store").json({ error: "notify_url_refused", hint: pushException(req, `${e.message} ${NOT_CHARGED}`) }); }
+    }
+    // An email notice: the body field (taken out before the tool sees its
+    // input) or the header; one address, never echoed.
+    const bodyObj = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : null;
+    const emailRaw = bodyObj && Object.hasOwn(bodyObj, NOTIFY_EMAIL_FIELD) ? bodyObj[NOTIFY_EMAIL_FIELD] : req.headers[NOTIFY_EMAIL_HEADER];
+    let notifyEmail = null;
+    if (emailRaw !== undefined) {
+      try { notifyEmail = (notices || defaultJobNotices()).validateEmail(emailRaw, bodyObj && Object.hasOwn(bodyObj, NOTIFY_EMAIL_FIELD) ? NOTIFY_EMAIL_FIELD : "X-Agent402-Notify-Email header"); }
+      catch (e) { return res.status(e.statusCode || 400).set("Cache-Control", "no-store").json({ error: "notify_email_refused", hint: pushException(req, `${e.message} ${NOT_CHARGED}`) }); }
+    }
     const ctl = new AbortController();
     let rec = null;
     // The run's key rides on the record (never on the wire) and on the
@@ -209,6 +227,9 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
     try { rec = await store.create({ slug: def.slug, controller: ctl, runKey }); } catch { rec = null; }
     if (!rec) return res.status(503).json({ error: "async_unavailable", hint: pushException(req, `A job could not be recorded. Send the call with Prefer: wait=<seconds> (the route's maxSeconds) instead of Prefer: respond-async to wait on this connection. ${NOT_CHARGED}`) });
     perIp.set(ip, (perIp.get(ip) || 0) + 1);
+    const notify = notifyTarget ? (notices || defaultJobNotices()).register(rec.taskId, notifyTarget, { kind: "job", statusUrl: `${basePath}/${rec.taskId}`, ttlMs: store.TTL_MS }) : null;
+    const notifyMail = notifyEmail ? await (notices || defaultJobNotices()).registerEmail(rec.taskId, notifyEmail, { kind: "job", statusUrl: `${basePath}/${rec.taskId}`, ttlMs: store.TTL_MS, client: ip }) : null;
+    notifyEmail = null;
 
     const headers = {};
     for (const h of FORWARD) if (req.headers[h] !== undefined) headers[h] = String(req.headers[h]);
@@ -220,9 +241,14 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
     // on the loopback (src/job-progress.js); writes are throttled and never
     // reopen a terminal record.
     const progressWriter = throttledProgressWriter((patch) => store.update?.(rec.taskId, patch));
-    const progressSink = registerProgressSink(progressWriter);
+    // The handler's start (the gate verified the payment or the proof of
+    // work) admits the job's notices (src/job-notify.js): a job whose replay
+    // the gate refuses sends none.
+    const admitNotices = () => { if (notify || notifyMail) { try { (notices || defaultJobNotices()).admit(rec.taskId); } catch { /* notices never fail a run */ } } };
+    const progressSink = registerProgressSink((patch) => { if (patch?.phase === "running") admitNotices(); return progressWriter(patch); });
     headers[PROGRESS_HEADER] = progressSink.key;
-    const body = JSON.stringify(req.body ?? {});
+    const { [NOTIFY_EMAIL_FIELD]: _notifyEmail, ...toolInput } = bodyObj || {};
+    const body = JSON.stringify(bodyObj ? toolInput : (req.body ?? {}));
     // `port` may be a function: the bound port, read once the server listens
     // (a boot on PORT=0 binds another).
     const url = `http://${host}:${typeof port === "function" ? port() : port}${req.originalUrl}`;
@@ -248,6 +274,7 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
         for (const h of KEEP) { const v = r.headers.get(h); if (v) kept[h] = v; }
         endProgress();
         if (r.status === 200) {
+          admitNotices();
           const receipt = decodeReceipt(kept["payment-response"]);
           await store.complete(rec.taskId, { httpStatus: 200, headers: kept, body: payload }, { receipt, priceUsd: paidUsd(receipt, kept["x-metered-usd"]) });
         } else {
@@ -279,6 +306,8 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
 
     const statusUrl = `${basePath}/${rec.taskId}`;
     const doc = publicJob(rec, { basePath, profile: profileOfSlug(def.slug) });
+    // The notice the caller asked for (never the address itself).
+    if (notify || notifyMail) doc.notify = { ...(notify || {}), ...(notifyMail || {}) };
     res.status(202).set({ Location: statusUrl, "Preference-Applied": "respond-async", "Retry-After": String(doc.pollIntervalSeconds || Math.max(1, Math.round(store.POLL_MS / 1000))), "Cache-Control": "no-store" })
       .json({ ...doc, message: `Running ${def.slug}. Poll ${statusUrl} (free), waiting Retry-After seconds between polls, until status is completed or failed (state shows queued, running, succeeded or failed). Payment settles only when the result is ready${JOB_PUSH_EXCEPTION}; on x402 a failed run is not charged. ${SETTLE_FIRST_SENTENCE}`.trim() });
   }

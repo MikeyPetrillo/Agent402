@@ -11,6 +11,7 @@ import { queryTerms, singularCandidates, versionTerms, arithmeticAsk, TERM_FALSE
 import { phraseAliasHits } from "./phrase-aliases.js";
 import { applySynonyms, FIND_OPERATION_WORDS, FIND_OPERATION_SAME } from "./find-synonyms.js";
 import { withoutAttributions } from "./data-attribution.js";
+import { taskKeyNouns } from "./find-key-noun.js";
 // An advice disclaimer ("Information, not investment advice.") is a notice,
 // not what a tool does: like an attribution sentence it is left out of the
 // text a tool is ranked on, so "investment decision" never finds a report by
@@ -202,9 +203,11 @@ const OPENING_CLEAR_SCORE = 30;
  */
 export function applyFrontDoorTerms(terms, q, { opening = true } = {}) {
   const ql = String(q || "").toLowerCase();
-  // Web search: "search the web", "google X", "look up online", "web search for"
+  // Web search: "search the web", "google X", "look up online", "web search for".
+  // "google" or "bing" before one of its own products ("google maps places",
+  // "bing maps") names that product, not a web search.
   if (!terms.includes("web-search") && (
-    /\b(search\s+the\s+web|web\s+search|search\s+online|google\s+|bing\s+|look\s+up\s+online|look\s+up\s+on\s+the\s+web|find\s+on\s+the\s+web)\b/.test(ql)
+    /\b(search\s+the\s+web|web\s+search|search\s+online|(?:google|bing)\s+(?!(?:maps?|places|sheets?|docs?|drive|calendar|ads|analytics|cloud|play|photos|translate|flights|workspace|gmail|firebase|fonts|my\s+business|business\s+profile|search\s+console)\b)|look\s+up\s+online|look\s+up\s+on\s+the\s+web|find\s+on\s+the\s+web)\b/.test(ql)
     || /\b(search|look\s+up)\s+(for\s+)?(pages?|sites?|urls?|links?)\b/.test(ql)
   )) {
     terms.push("web-search");
@@ -710,14 +713,17 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
   // The words of a question or search opening ("what is", "search for") ask
   // how, never what: they never define the task either.
   const defining = own.filter((t) => !isValueTerm(t) && !(currencyIntent && FIAT_CODES.has(t)) && !(openingDoor && openingDoor.words.includes(t)));
+  const top = results.length ? all.find((e) => e.t.slug === results[0].slug) : null;
+  // Check the FULL catalog record, tags included: the API response omits
+  // `tags`, so a tool whose match lives in a tag would read as a miss there.
+  const coversWord = (term) => !!top && (inText(top.slug, term) || inText(top.hay, term) || top.tagSet.has(term) || (nameForm.has(term) && formNames(top, nameForm.get(term))));
+  // A word a synonym stands in for is covered when its catalog word is.
+  const covers = (term) => coversWord(term) || (standsFor.get(term) || []).some(coversWord);
+  // A web search, a cited answer or the news, asked as such: the rest of the
+  // query is the topic, a value the tool takes.
+  const doorTop = !!top && doorTerms.some((d) => top.tagSet.has(d) || top.slug === d);
   if (results.length && defining.length) {
     rarestTerm = defining.reduce((a, b) => (idf.get(b) > idf.get(a) ? b : a));
-    const top = all.find((e) => e.t.slug === results[0].slug);
-    // Check the FULL catalog record, tags included: the API response omits
-    // `tags`, so a tool whose match lives in a tag would read as a miss there.
-    const coversWord = (term) => !!top && (inText(top.slug, term) || inText(top.hay, term) || top.tagSet.has(term) || (nameForm.has(term) && formNames(top, nameForm.get(term))));
-    // A word a synonym stands in for is covered when its catalog word is.
-    const covers = (term) => coversWord(term) || (standsFor.get(term) || []).some(coversWord);
     rarestTermCovered = covers(rarestTerm);
     // An uncovered rarest term is often an incidental word that no tool
     // mentions ("claims" in "decode jwt token and extract claims", "statute" in
@@ -778,7 +784,7 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
     // A web search, a cited answer or the news, asked as such ("search for X",
     // "how does X work"): the rest of the query is the topic, a value the
     // tool takes, so its words never decide whether the query was served.
-    if (!rarestTermCovered && top && doorTerms.some((d) => top.tagSet.has(d) || top.slug === d)) rarestTermCovered = true;
+    if (!rarestTermCovered && doorTop) rarestTermCovered = true;
     // An operation the top hit never mentions, in its own word or one a tool
     // doing it writes instead (src/find-synonyms.js), keeps the query a miss,
     // whichever rule above read it as served.
@@ -814,6 +820,32 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
   const gapCovered = !!gap && scored.some((x) => gapNamedBy(gap, x[1].slug, x[1].name));
   if (gap && !gapCovered) rarestTermCovered = false;
 
+  // THE THING ASKED FOR (src/find-key-noun.js). "youtube video transcript"
+  // ranked a video search first on "youtube" and "video" and read as served:
+  // every rule above weighs the query's words, and the two that narrow the
+  // task outweighed the one that names it. The head of the task's object
+  // phrase, and the owner a possessive names ("a person's work email"), must
+  // each be covered by the top hit (slug, name, description, tags, a
+  // synonym's catalog word); otherwise the hit answers another task and the
+  // query reads as a miss, which marks the rows weak and, where an indexed
+  // seller covers it, points at the router. A front-door tool asked as such
+  // takes the rest of the query as its topic and is not read, and neither is a
+  // capability family a named tool covers (the family's list decided it).
+  let keyNouns = null;
+  if (results.length && rarestTermCovered && !doorTop && !gapCovered) {
+    const { head, possessor } = taskKeyNouns(q);
+    const ownSet = new Set(own);
+    const needs = [head, possessor]
+      .map((w) => (w && Object.hasOwn(corrected, w) ? corrected[w] : w))
+      .filter((w) => w && ownSet.has(w) && !isValueTerm(w) && !(currencyIntent && FIAT_CODES.has(w)));
+    if (needs.length) {
+      // A plural is covered by its singular ("prices" by a tool about a price).
+      const missing = needs.filter((w) => !covers(w) && !singularCandidates(w).some(coversWord) && !(FIND_OPERATION_SAME.get(w) || []).some(coversWord));
+      keyNouns = { words: needs, covered: missing.length === 0 };
+      if (missing.length) rarestTermCovered = false;
+    }
+  }
+
   return {
     query: String(query),
     // `count` is what this answer CARRIES. It read as "this is how many tools
@@ -833,6 +865,7 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
     ...(Object.keys(corrected).length ? { corrected } : {}),
     ...(direction ? { direction } : {}),
     ...(gap ? { capabilityGap: gap.id, capabilityGapCovered: gapCovered } : {}),
+    ...(keyNouns ? { keyNouns: keyNouns.words, keyNounsCovered: keyNouns.covered } : {}),
   };
 }
 

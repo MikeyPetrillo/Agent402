@@ -21,6 +21,7 @@ import { toolList, CATEGORIES } from "./pages.js";
 import { SKILL_PACKS } from "./skills.js";
 import { mppMethodsSummary } from "./mpp-offers.js";
 import { railKey, liveRails } from "./rails.js";
+import { cashcatAcceptOn } from "./cashcat-accept.js";
 import { agentReportPriceRange, cardReportPriceRange, reportLadderProse } from "./report-tiers.js";
 import { HUMAN_PRODUCTS } from "./human-checkout.js";
 import { MONITOR_PRODUCTS } from "./stripe-subscriptions.js";
@@ -93,7 +94,7 @@ export function serviceManifest({ baseUrl, network, networks, wallet, walletName
   const rails = liveRails().filter((r) => enabled.has(railKey(r)));
   const usdcRails = rails.filter((r) => r.asset === "USDC").map((r) => r.name);
   const otherRails = rails.filter((r) => r.asset !== "USDC");
-  const railsNote = `x402 settlements use ${[usdcRails.length ? `USDC on ${usdcRails.join(", ")}` : "", ...otherRails.map((o) => `${o.asset}${o.asset === "USDG" ? " (Global Dollar)" : ""} on ${o.name}`)].filter(Boolean).join("; plus ")}.${rails.some((r) => r.chainId) ? " Gas is sponsored by the facilitator on EVM chains - callers need only the stablecoin." : ""}`;
+  const railsNote = `x402 settlements use ${[usdcRails.length ? `USDC on ${usdcRails.join(", ")}` : "", ...otherRails.map((o) => `${o.asset}${o.asset === "USDG" ? " (Global Dollar)" : ""}${o.asset === "USDG" && cashcatAcceptOn() ? " or CASHCAT" : ""} on ${o.name}`)].filter(Boolean).join("; plus ")}.${rails.some((r) => r.chainId) ? " Gas is sponsored by the facilitator on EVM chains - callers need only the stablecoin." : ""}${cashcatAcceptOn() && rails.some((r) => r.caip2 === "eip155:4663") ? " CASHCAT on Robinhood Chain is paid through Permit2: the wallet approves Permit2 once (its own gas), then signs each payment." : ""}`;
   // Prices named in prose are read from the price table, never typed.
   const usdOf = (slug) => (prices && Number(prices[slug]) > 0 ? exactUsd(Number(prices[slug])) : null);
   const chatFrom = usdOf("v1-chat-nano"), embedAt = usdOf("v1-embeddings");

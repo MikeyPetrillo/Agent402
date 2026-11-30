@@ -294,6 +294,22 @@ try {
     ok(fresh.mcp?.sales === 1 && fresh["agent402-client"]?.sales === 1 && fresh.unknown?.sales === nullRows, `a fresh process reads the paths from the table, NULL as "unknown" (${JSON.stringify({ mcp: fresh.mcp?.sales, client: fresh["agent402-client"]?.sales, unknown: fresh.unknown?.sales, nullRows })})`);
   }
 
+  // ---- the token a sale was paid in and its base units (src/paid-price.js paidTokenOf) ----
+  {
+    const CC = "0x020bfC650A365f8BB26819deAAbF3E21291018b4";
+    ok((await sl.recordSale({ slug: "hash", priceUsd: 0.005, rail: "usdc", network: "robinhood", payer: BUYER, tx: "0xtok1", wire: "x402", asset: CC, tokenAmount: "125000000000000000" })) === true, "a token sale lands");
+    ok((await sl.recordSale({ slug: "hash", priceUsd: 0.005, rail: "usdc", network: "robinhood", payer: BUYER, tx: "0xtok2", wire: "x402", asset: "not an address!", tokenAmount: "12.5" })) === true, "a sale with unreadable token fields lands");
+    const rows = await q(`SELECT tx, asset, token_amount, price_usd FROM ${S}.sales WHERE tx IN ('0xtok1', '0xtok2', '0xfile2') ORDER BY tx`);
+    const t1 = rows.find((r) => r.tx === "0xtok1"), t2 = rows.find((r) => r.tx === "0xtok2"), old = rows.find((r) => r.tx === "0xfile2");
+    ok(t1?.asset === CC && t1?.token_amount === "125000000000000000" && Number(t1.price_usd) === 0.005, `Postgres keeps the token and its base units beside the USD price (${JSON.stringify(t1)})`);
+    ok(t2 && t2.asset === null && t2.token_amount === null, "unreadable token fields are stored as NULL");
+    ok(old && old.asset === null && old.token_amount === null, "an imported row from before the columns reads NULL");
+    const f = new Database(FILE, { readonly: true });
+    const w = f.prepare("SELECT asset, token_amount FROM sales WHERE tx = '0xtok1'").get();
+    f.close();
+    ok(w?.asset === CC && w?.token_amount === "125000000000000000", "the write-through file carries them too");
+  }
+
   // ---- a card sale's named source: a column in the table, the mirror and the file ----
   {
     ok((await sl.recordSale({ slug: "dossier", priceUsd: 2, rail: "card", network: "stripe", payer: null, tx: "pi_src_pg", wire: "stripe-checkout", source: "ask402" })) === true, "a card sale with a source lands");

@@ -15,7 +15,7 @@
 //
 //   node scripts/test-find-ranking.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { STOCK_SLUGS, stockToolServed } from "../src/tools/stock-provider.js";
+import { STOCK_SLUGS, stockToolServed, stockQuoteEnabled } from "../src/tools/stock-provider.js";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -183,7 +183,6 @@ const ROUTE_TOP1 = [
   ["bond price",                    "bond-price"],
   ["current bond price",            "bond-price"],
   ["current gold price",            "bond-price"],
-  ["current stock price",           "bond-price"],
   ["current price",                 "bond-price"],
   ["token price",                   "token-price"],
   ["token price history",           "token-price-history"],
@@ -230,9 +229,24 @@ const FIND_TOP1 = [
 // Answers that read as a miss before the phrases and still do: a phrase never
 // turns a qualified or a neighboring task into a confident pick.
 const FIND_STILL_WEAK = ["current gold price", "current stock price", "current price", "jpy volatility", "implied volatility", "bitcoin implied volatility", "tip calculator dollars"];
+// THE THING ASKED FOR (src/find-key-noun.js): the top hit covers the task's
+// modifiers ("youtube", "video", "work") and not the head of its object phrase
+// or the owner it names, so the answer is a miss with every row weak. (A
+// YouTube transcript is a capability family, src/capability-gaps.js, which
+// decides it first: a miss there, test-capability-gaps.js.)
+const KEY_NOUN_WEAK = [["youtube video likes", "likes"], ["google maps places", null], ["person's work email", "person"]];
+// Controls: the head is covered, the answer stays strong and its tool first.
+const KEY_NOUN_STRONG = [["dns lookup", "dns-lookup"], ["web search", "search"], ["pdf to markdown", "pdf-to-markdown"], ["youtube video search", "search-videos"], ["email validation", "email-validate"]];
 // A stock's price history has no tool while no stock tool is listed: a miss
 // on both surfaces, named as the gap, never a coin tool as a confident pick.
 const STOCK_GAP = ["stock price history", "historical stock prices", "AAPL price history"];
+// A stock's current price: no tool here answers it (stock-quote is never
+// listed), and the tokenized-stock token tools read a token's pool price, not
+// the share's. So the query is a miss on find and route, every row weak, and
+// the token tool is never the served pick; a query that names the token still
+// reaches it.
+const STOCK_PRICE_GAP = ["current stock price", "stock price", "AAPL price", "NVDA stock price today", "stock quote"];
+const STOCK_TOKEN_SERVED = ["stock token price", "tokenized stock price NVDA"];
 
 const routeAnswer = async (q, k = 5) => {
   const r = await fetch(`${BASE}/api/route?q=${encodeURIComponent(q)}&include=local&top=${k}`);
@@ -291,6 +305,16 @@ try {
     const j = await findAnswer(q);
     ok(findMiss(j), `find "${q}" still reads as a miss (top ${j.results?.[0]?.slug || "none"}, covered ${j.rarestTermCovered})`);
   }
+  for (const [q, word] of KEY_NOUN_WEAK) {
+    const j = await findAnswer(q);
+    ok(j.weakMatches === true && (j.results || []).length > 0 && j.results.every((x) => x.weak === true) && j.rarestTermCovered === false
+      && (word === null || (j.keyNouns || []).includes(word) && j.keyNounsCovered === false),
+      `find "${q}" is a weak match, every row weak${word ? `, "${word}" uncovered` : ""} (top ${j.results?.[0]?.slug || "none"}, key ${JSON.stringify(j.keyNouns)}, weak ${j.weakMatches})`);
+  }
+  for (const [q, expected] of KEY_NOUN_STRONG) {
+    const j = await findAnswer(q);
+    ok(j.results?.[0]?.slug === expected && !findMiss(j) && j.keyNounsCovered !== false, `find "${q}" stays strong on ${expected} (got ${j.results?.[0]?.slug}, key ${JSON.stringify(j.keyNouns)} covered ${j.keyNounsCovered})`);
+  }
   if (!stockToolServed("stock-history")) {
     for (const q of STOCK_GAP) {
       const f = await findAnswer(q), r = await routeAnswer(q);
@@ -300,6 +324,21 @@ try {
     for (const q of ["token price history", "crypto price history", "BTC price history", "treasury yield history"]) {
       const f = await findAnswer(q), r = await routeAnswer(q);
       ok(!("capabilityGap" in f) && !("capabilityGap" in r) && !findMiss(f) && r.weakMatches !== true, `"${q}" carries no gap field and reads as served on find and route`);
+    }
+  }
+
+  // stock-quote is never listed (src/tools/stock-provider.js), whatever the provider switch says.
+  if (!stockQuoteEnabled()) {
+    for (const q of STOCK_PRICE_GAP) {
+      const f = await findAnswer(q), r = await routeAnswer(q);
+      ok(f.capabilityGap === "stock-price" && f.capabilityGapCovered === false && findMiss(f), `find "${q}" is a miss named stock-price (top ${f.results?.[0]?.slug || "none"}, gap ${f.capabilityGap})`);
+      ok(r.capabilityGap === "stock-price" && r.weakMatches === true && (r.results || []).every((x) => x.weak === true) && /a stock's current price/.test(r.hint || ""),
+        `route "${q}" is a miss named stock-price, every row weak, a token price never the pick (top ${r.results?.[0]?.slug || "none"}, gap ${r.capabilityGap}, weak ${r.weakMatches})`);
+    }
+    for (const q of STOCK_TOKEN_SERVED) {
+      const f = await findAnswer(q), r = await routeAnswer(q);
+      ok(!("capabilityGap" in f) && !("capabilityGap" in r) && f.results?.[0]?.slug === "stock-token-price" && r.results?.[0]?.slug === "stock-token-price" && r.weakMatches !== true,
+        `"${q}" names the token: stock-token-price is served on find and route (find ${f.results?.[0]?.slug}, route ${r.results?.[0]?.slug}, weak ${r.weakMatches})`);
     }
   }
 

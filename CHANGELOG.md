@@ -4,6 +4,165 @@ All notable user-facing changes to the Agent402 server and site. Package
 releases are listed under the server version they shipped with; each package
 carries its own version on npm.
 
+## v2.19.0 - 2026-11-29
+
+### 2026-11-29 (Wallet tools, browser sessions, one-command setup)
+Tools:
+- New: wallet-positions returns an EVM address's native and listed-token
+  balances on Base, Ethereum, Arbitrum, OP Mainnet and Polygon valued from
+  on-chain pool prices, its Aave v3 collateral, debt and health factor, and
+  its Uniswap v3 positions with an in-range flag; a chain it could not read
+  is listed with its state, never as empty.
+- New: wallet-pnl returns an address's realized and unrealized profit and
+  loss per token over a recent window from its transfers and swaps, on an
+  average-cost basis, including trades paid in or for the native coin; a lot
+  it cannot price is null with the reason, and the answer gives the window
+  it covered and what it skipped. Information only, not investment advice.
+- New: token-top-traders lists the most active traders of a token by volume
+  over a recent block window on Base or Ethereum, read from its Uniswap
+  pools' swaps, with each wallet's buys, sells, net amount and trade count.
+  Data only, not a rating or a recommendation.
+- New: browser-session runs a paid multi-step browser session: open a page,
+  then click, type, wait, extract text, links or a table, and take
+  screenshots, one paid step at a time, each answering the page's state. A
+  session belongs to the wallet that opened it, lasts at most ten minutes,
+  never types into a field marked or recognized as a password, one-time
+  code or payment card, reads robots.txt before every page it opens, and
+  does not solve CAPTCHAs or get past bot detection.
+- cert-transparency asks the certificate log again when it returns an empty
+  list, and answers 502 rather than an empty result when the log's empty
+  list came slowly and may not have been finished.
+- Chain tools on a server with a keyed RPC lane read their answers from it
+  and from each chain's own public endpoint; the raw relays read only the
+  chain's own endpoint and answer 503 with Retry-After when it refuses.
+Router:
+- /api/find and the connector's catalog.find mark a task as a weak match
+  when the top result does not cover the thing asked for, and tasks this
+  server does not sell (video transcripts, Reddit, map places, SMS, voice
+  calls, physical mail) point to an indexed outside seller named for the job
+  when there is one.
+Packages:
+- agent402-mcp 0.18.0: `npx agent402-mcp init` sets up Claude Code, Codex,
+  Cursor and OpenCode in one command, showing each config change before it
+  writes it, can create a fresh local spending key and prints only its
+  address, and finishes with one free test call. Install steps for Codex and
+  OpenCode are on /start, the README and the wiki.
+- New: agent402-worker-functions for JavaScript and Python gives a GAME
+  agent this server's search, find and call functions and one function per
+  flagship tool. The JavaScript package pays through agent402-client under
+  its spend caps; the Python package pays through the caller's own x402
+  fetch, with its ceilings checked against listed prices. Proof-of-work
+  tools run free in both.
+Site:
+- The stop link in a job-done or follow-up email, and the unsubscribe link
+  in a free alert email, open a confirm page; the button on it stops the
+  mail, and a mail app's one-click unsubscribe still works.
+Operations:
+- A slow unpaid request body is cut only when another request needs its
+  room, so a large connector message on a slow link completes.
+- The model price check waits one more run before it pages on a cost row
+  that only sits too high, and pages on every other result at once.
+
+### 2026-11-29 (Stock token prices, inline images, phone filters)
+Site:
+- /start's phone card has an Add to Claude install link, a copy button for
+  the connector address, a QR code of the install link for a desktop screen
+  and the first prompt that checks the connection, followed by a captioned
+  video of the phone steps that loads only its poster until it is played.
+- /tools filters for free tools, paid tools and tools that work on a phone;
+  the filters work from the page address with no script.
+- Google Analytics counts the steps of the phone setup on /start (that a
+  step was shown or a copy button was used, never what was copied), and
+  sends nothing after analytics consent is withdrawn.
+Tools:
+- New: stock-token-price returns a listed tokenized-stock token's price on
+  Robinhood Chain from this server's own reads of its USDG pools at one
+  block, with the token's own multiplier and pause flag and the pool's
+  balances; 24-hour change, volume, high and low come from stored swap bars and
+  are null with a reason when the bars do not span the window. A token
+  price, not an exchange price; information only, not investment advice.
+- New: stock-token-history returns daily UTC open, high, low, close and
+  volume for a listed tokenized-stock token, built from its pools' swaps by
+  a background reader; when the stored bars cover fewer days than asked, the
+  answer says partial with the reason. A token price, not an exchange price.
+- Image, OCR and barcode tools take an image inline, as a data: URL or
+  base64, as well as by URL, and images-to-pdf takes a list of inline
+  images; an inline image's size, format and pixel header are checked before
+  it is decoded, and nothing is fetched for it.
+- us-macro-series reads its Federal Reserve Board H.10 exchange-rate and
+  H.15 interest-rate series from each release's own XML file, read as a
+  stream, as it reads H.6.
+Index:
+- A seller whose documents are unchanged since the last crawl, its llms.txt,
+  a registry-only listing and a fallback document included, keeps its listed
+  routes and labels without a new parse or a new stored row.
+- A route whose own 402 requires the x402 payment-identifier extension in a
+  shape the router's buyer cannot fill carries `unfillableExtension` on its
+  /api/index and /api/route rows and reads `extension_unsupported`, so the
+  router does not buy it; the reason describes what the router can pay,
+  nothing counts against the seller, and a buyer that can fill the
+  declaration pays the route directly.
+Router:
+- A purchase from an outside seller whose 402 declares the x402
+  payment-identifier extension carries one id of its own, sent with every
+  resend of that payment; a declaration this buyer cannot satisfy is refused
+  before anything is signed.
+Operations:
+- A seller board rebuild that reaches its time bound stops at its next
+  checkpoint and keeps its cursors and its published board; a run that
+  finishes past its bound takes the board's word off stalled.
+- The scheduled marketplace presence check also buys, once per absence and
+  under a run cap of its own, a listed route priced above the keep-alive
+  ceiling and a hosted connector listing that dropped out.
+
+### 2026-11-29 (HEIC photos)
+Tools:
+- On a server that sets `HEIC_DECODE=on` (off by default), the image tools,
+  image-ocr, barcode-decode and images-to-pdf read HEIC photos sent inline or
+  by URL; with it off a HEIC photo answers 415, uncharged, and asks for JPEG
+  or PNG. image-exif reads a HEIC photo's EXIF without decoding it either
+  way.
+
+### 2026-11-29 (Pay in CASHCAT on Robinhood Chain)
+Payments:
+- On a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`, the 402 of a
+  flat-priced route on Robinhood Chain can also carry an accept in CASHCAT,
+  paid through Permit2 and settled by this server's own relayer, at the
+  route's price converted at the chain's own pool prices. A pool whose spot
+  price strays from its ten-minute average or that holds balances worth less
+  than a floor is not used, two price paths that disagree give no price, and with
+  no price that 402 leaves the CASHCAT accept out while every other accept
+  stays offered.
+- The CASHCAT accept is offered only on routes priced at least
+  `ROBINHOOD_CASHCAT_MIN_PRICE_USD`, a floor of its own that /api/pricing
+  names beside the token, and a cheaper route keeps its USDG accept. Gas this
+  server's relayer spends on a CASHCAT settle that is mined and does not sell
+  is counted per payer and for everyone over a rolling window; past a bound
+  the CASHCAT accept is left out of that payer's 402s, or every 402, until the
+  window moves past it, USDG stays offered, nobody is refused, and the
+  cashcatQuote word on /api/gateway-status reads paused while every 402 is
+  without it.
+
+### 2026-11-29 (Job-done notices)
+API:
+- On a server that sets `JOB_NOTIFY=on`, an async job or a connector task
+  can name an https URL for one signed POST, or one email address for one
+  plain message, sent when it ends; the notice names the job and its final
+  status, never the result, and the URL or address is kept in memory only
+  until it is sent or the job expires. A notice is sent only for a run whose
+  payment or proof of work was accepted, and each email carries a link that
+  stops all job-done email to that address.
+
+### 2026-11-29 (Credits spend view)
+Site:
+- On a server that sets `CREDITS_SALES=on`, a credits key holder can read
+  the key's balance, today's spend against its limits and when they reset,
+  its latest activity and each connected app's day at /credits/spend, and
+  /start's phone card links there.
+- On a server that sets `CREDITS_SALES=on`, /credits/spend links a wallet
+  payer to the my-usage tool, which reads that wallet's own paid calls,
+  receipts and refunds.
+
 ## v2.18.0 - 2026-11-28
 
 ### 2026-11-28 (Shorter pages, clearer answers)

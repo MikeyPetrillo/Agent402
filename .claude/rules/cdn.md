@@ -18,6 +18,7 @@ paths:
 Loaded when an edge, job or fetch-guard file is read.
 
 - **Async jobs:** `Prefer: respond-async` on a paid slow route (`runSeconds`, from `EVM_RUN_SECONDS`) answers 202 and a job link (`src/async-jobs.js`, mounted before every payment gate); the call is replayed over 127.0.0.1 with the buyer's payment and settles only on a final 200 (a Tempo push transfer is final before the run); `GET /api/jobs/:id` serves it. Jobs report progress: `status` keeps working/completed/failed, `state` is queued/running/succeeded/failed with `stage`, `progress`, `etaSeconds` and `Retry-After` (`src/job-progress.js`); which routes are slow, and what the 402, /api/pricing, /openapi.json and /llms-full.txt say about them, comes from `src/slow-routes.js`.
+- **Job-done notices:** `JOB_NOTIFY=on` (exactly; off by default) lets an async job or an MCP task name one https URL (`X-Agent402-Notify-Url`, `_meta["org.agent402/notify-url"]`) and one email address (`notifyEmail`, `X-Agent402-Notify-Email`, `_meta["org.agent402/notify-email"]`) for one notice when it ends (`src/job-notify.js`), held in memory only. Nothing is sent unless the run was admitted: its handler started past the gate (`reportHandlerStarted`) or it answered a served 200; a refused payment sends nothing. Mail is bounded per address and per client (`limiterKey`, an IPv6 client by its /64), every mail carries a stop link whose token t is the address's HMAC under the signing key, signed by s = HMAC(key, "stop-mac|" + t) (`src/job-notify-stops.js`, `/notify/stop`, limited per client 6/min and 40/h; a link whose s does not verify is a 400 and writes nothing; one row per token in the records collection `job-notify-stops`, or a file per token under `JOB_NOTIFY_STOPS_DIR`), and the stop list is read before every send (an unread list sends nothing).
   A Tempo push credential's transfer is final before the call, so neither sync window refuses it directly: `src/slow-sync-window.js` and `src/cdn-sync-window.js` park the refusal on the request with `deferSyncWindowRefusal` and the Tempo gate answers it from `syncWindowRefusalOf(req)` in its push input check (the transfer booked as owed until the same credential returns with the header); server.js defers only while `tempoGateMounted` is true, set right after the gate mounts, so with no gate the windows refuse as for any other payment. That deferred answer applies to a slow route that offers Tempo, of which the current catalog has none: every slow route is long-running (`isLongRunningSlug`), so `tempoOfferedFor` is false there and the gate's binding check refuses the push credential first (`routeRefusal`: long-running, identity-bound, priced above the challenge, free), asks the relay whether the transfer pays the challenge and books a confirmed one as owed the same way; `scripts/test-tempo-push-debts.js` pins that no slow route offers Tempo, so a change that adds one is noticed and covers the deferred path there.
   Through the CDN proxy (`req.viaCdn`), a paid call without the header to a route whose run budget is past `CDN_SYNC_MAX_SECONDS` (default 90) runs as a job only for a client that follows a 202 on its own (agent402-client 0.8.16+) and is otherwise refused with a 504 before any gate, while LLM attempts, image fallback links and route-execute's seller waits are bounded by `cdnSyncLeftMs(req)` (`src/cdn-sync-window.js`).
 - **Client address:** `trust proxy` is `TRUST_PROXY_HOPS` (`src/trust-proxy.js`): unset or invalid reads 0 with a boot warning (req.ip is the socket address and no X-Forwarded-For counts), production sets 1; with 0, a genuine loopback replay (MCP marker or async-job token) takes the buyer address it carries. `src/cdn-client-ip.js` redefines `req.ip` right after `trust proxy`: CF-Connecting-IP is the client only when the edge-reported peer is inside the embedded CDN ranges (plus `CF_IP_RANGES_EXTRA`) and the header parses as an address; from any other peer it is ignored. `CDN_PROXY` (`cloudflare` or `on`, default off) turns the resolver and the CDN sync window on, and while on a peer's CF-Connecting-IP counts (and the request is `req.viaCdn`) only when it also carries `CDN_ORIGIN_SECRET` in `X-Origin-Auth` (constant-time compare, stripped before handlers), so off or without the secret `req.ip` is the trust-proxy address. Read the client address only through `req.ip`.
@@ -27,8 +28,27 @@ Loaded when an edge, job or fetch-guard file is read.
   body whose price does not read it without reading it, rate-limits the unpaid ones that are
   parsed, and reserves each parse against one in-flight budget (`LARGE_BODY_INFLIGHT_MAX_MB`,
   default 256; 503 with Retry-After when spent), of which one client address holds at most a
-  quarter (never less than two of the largest route's bodies). A slow body is bounded by the
-  server's `HTTP_REQUEST_TIMEOUT_MS`.
+  quarter (never less than two of the largest route's bodies). `/mcp` draws its unpaid parses
+  from its own pool (half the budget; a connector payment rides in the body, so every large
+  `/mcp` message is unpaid at the gate) and reserves four times its body size, the memory one
+  message measured; the image routes keep their own pool. An unpaid body read slower than
+  `UNPAID_MIN_READ_BYTES_PER_SEC` after `UNPAID_READ_GRACE_MS` gives its place up only when
+  another caller needs it: before a newcomer would be refused busy, or while the other
+  reservations in its pool (or the whole budget) hold `UNPAID_READ_HIGH_WATER` (three quarters)
+  of it; it is then answered 408 `body-read-too-slow` with Retry-After 1 and its place is freed.
+  A slow sender alone under those marks (a `/mcp` call with a photo on a phone uplink) is read to
+  the end, bounded only by the server's `HTTP_REQUEST_TIMEOUT_MS`. A credential header is not
+  verified at the gate, so it exempts no body under pressure: a header-paid body meets the same
+  read floor, cut only before a newcomer would be refused busy (never by the high-water check),
+  and its per-address pool share holds only under pressure (with the budget under its high-water
+  mark a buyer's second large upload is admitted; when another address's newcomer would be
+  refused, the over-share body is answered busy); a real buyer at or above the floor's rate
+  within its share is never cut. `/mcp` (`paymentInBody`) reads every large message as unpaid whatever its headers.
+  Before a newcomer would be refused busy, a held body (any kind, past the grace) whose own rate
+  cannot bring the rest of its declared size (the route's limit when chunked) in before the server's
+  request timeout (`HTTP_REQUEST_TIMEOUT_MS`, `httpRequestTimeoutMs()`, read by server.js and the gate)
+  gives its place up too (408 naming the request limit): it would be ended unserved. A holder that
+  finishes inside the timeout keeps its place, and the newcomer is then answered busy.
 - **Outbound fetches:** every buyer-supplied URL goes through `src/tools/fetch-guard.js`. A name
   that does not resolve and a private address get one neutral 400 (a host a kit reads on its own passes `ownUpstream: true` to `safeFetch` or `assertPublicUrl`, and the same refusal is our 503, `attribution: "ours"`, `hint: "our-egress"`, Retry-After 5: `ownUpstreamUnresolved`); a resolver that cannot answer
   (EAI_AGAIN and the other transient codes, or a lookup past `DNS_LOOKUP_TIMEOUT_MS`, default 10 s)

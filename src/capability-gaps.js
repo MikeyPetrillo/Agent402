@@ -15,7 +15,7 @@
 // with controls in scripts/test-capability-gaps.js. Deterministic, bounded
 // patterns over bounded text; no model, no network.
 
-import { stockToolServed } from "./tools/stock-provider.js";
+import { stockToolServed, stockQuoteEnabled } from "./tools/stock-provider.js";
 
 const TEXT_MAX = 500;
 // Lowercase, every run of other characters one space, padded with a space at
@@ -238,6 +238,125 @@ const STOCK_SERIES_NAME_RE = / (?:history|historical|historic|bars|candles|candl
 const STOCK_OTHER_JOB_RE = / (?:split|splits|dividend|dividends|earnings|insider|insiders|filing|filings|news|sentiment|forecast|forecasts|prediction|predictions|option|options|holdings|ownership|buyback|buybacks|screener|tokenized|token|tokens) /;
 const namedForStockPriceHistory = (n) => STOCK_NAME_RE.test(n) && STOCK_SERIES_NAME_RE.test(n) && !COIN_RE.test(n) && !STOCK_OTHER_JOB_RE.test(n);
 
+// ---- a stock's current price ----
+// No tool here answers a stock's price now (stock-quote is never listed,
+// src/tools/stock-provider.js). The listed tokenized-stock tools read a
+// TOKEN's pool price on a chain, which trades around the clock and can differ
+// from the share price, so a task that asks for the stock's own price is a
+// miss, never answered with a token price as if it were the share's.
+// The same positive shape: a stock word or a listed ticker, a price or quote
+// word, and only words that say when ("current", "live") or function words.
+// Any other word (token, tokenized, chain, history, news) is another job and
+// is ranked and served as before, so "stock token price" still reaches the
+// token tool.
+const STOCK_QUOTE_WORD_RE = /^(?:price|prices|quote|quotes)$/;
+const STOCK_NOW_WORDS = new Set(["current", "currently", "latest", "live", "now", "today", "todays", "realtime", "real", "time", "intraday", "right", "trading", "per", "how", "much", "s"]);
+function asksStockPrice(n) {
+  const w = n.trim().split(" ");
+  if (w.length > ASK_MAX_WORDS) return false;
+  let stocks = 0, prices = 0;
+  for (const t of w) {
+    if (STOCK_WORD_RE.test(t) || STOCK_TICKERS.has(t)) stocks++;
+    else if (STOCK_QUOTE_WORD_RE.test(t)) prices++;
+    else if (!ASK_WORDS.has(t) && !STOCK_NOW_WORDS.has(t)) return false; // any other word: another job
+  }
+  return stocks >= 1 && prices >= 1;
+}
+// A row named for it: a stock word and a price or quote word in its slug or
+// name, and no coin, token, series or other-job word (a token's pool price
+// is not a stock's price).
+const STOCK_QUOTE_NAME_RE = / (?:price|prices|quote|quotes) /;
+const namedForStockPrice = (n) => STOCK_NAME_RE.test(n) && STOCK_QUOTE_NAME_RE.test(n) && !COIN_RE.test(n) && !STOCK_SERIES_NAME_RE.test(n) && !STOCK_OTHER_JOB_RE.test(n);
+
+// ---- tasks whose data or delivery this host does not sell ----
+// Each of these is a job an outside seller may sell and this catalog does
+// not: a YouTube video's transcript, Reddit's posts and comments, Google Maps
+// places and reviews, a person's work email or profile, and delivery to a
+// phone or a mailbox (an SMS, a voice call, a letter). Without a family, a
+// near-named tool of ours took the pick ("youtube video transcript" ranked the
+// video search, "make a voice call" the speech tools, "find work email of a
+// person" the email validators), so the caller was handed a tool that cannot
+// do the job and the router hand-off (/api/find's routeAcross, /api/route's
+// named-first order, route-and-execute's named-only external pick) never ran.
+// Each `asks` needs the task's defining words together; a word alone (a
+// "transcript" of audio, a "call" of a contract, a "letter" count) is another
+// job and is ranked as before. A row is named for one only by its slug or
+// name. Whether the router then BUYS from a named seller is its own rule
+// (src/route-category.js: a seller of personal data about individuals is
+// listed, never bought); a family only says that no tool of ours does it.
+const YOUTUBE_RE = / (?:youtube|youtu be|yt) /;
+const TRANSCRIPT_RE = / (?:transcripts?|transcribe|transcribed|transcribing|transcriptions?|captions?|closed captions?|subtitles?|subs) /;
+const asksYoutubeTranscript = (n) => YOUTUBE_RE.test(n) && TRANSCRIPT_RE.test(n);
+
+const REDDIT_RE = / (?:reddit|reddits|subreddit|subreddits|redditor|redditors) /;
+const asksReddit = (n) => REDDIT_RE.test(n);
+
+const GOOGLE_MAPS_RE = / google (?:maps?|places|place|my business|business profiles?|reviews?|local) /;
+const asksGoogleMaps = (n) => GOOGLE_MAPS_RE.test(n);
+
+// Sending, not reading: a text message's sentiment or an SMS's length is a
+// text job this catalog serves.
+const SEND = "(?:send|sends|sending|sent|deliver|delivers|delivering|blast|blasts|broadcast|broadcasts|dispatch|text)";
+const SMS_WORD = "(?:sms|smses|mms|text messages?)";
+const SMS_DET = "(?:(?:an?|the|bulk|mass|this|my|our|automated|transactional) )*";
+// A bare "text" is a message only beside a phone ("send text to a phone
+// number"); "send text to the summarizer" is another job.
+const PHONE_RE = / (?:phone|phones|mobile|cell|cellphone|number|numbers) /;
+const SMS_RES = [
+  new RegExp(` ${SEND} ${SMS_DET}${SMS_WORD} `),
+  / (?:bulk|mass) (?:sms|mms|text messages?) /,
+  / (?:sms|mms) (?:api|gateway|gateways|provider|providers|delivery|sender|sending|notifications?|alerts?|otp|verification codes?|2fa|campaigns?) /,
+  / (?:send|text) (?:an? |the )?(?:otp|verification code|one time code|2fa code) (?:by|via|over|as) (?:sms|text) /,
+];
+const BARE_TEXT_RE = new RegExp(` ${SEND} ${SMS_DET}texts? `);
+const asksSms = (n) => SMS_RES.some((re) => re.test(n)) || (BARE_TEXT_RE.test(n) && PHONE_RE.test(n));
+
+// Placing a call, never transcribing or summarizing one a caller recorded.
+const CALL_VERB = "(?:make|makes|making|place|places|placing|dial|dials|dialing|initiate|initiates|start|starts|automate|automates|trigger|triggers)";
+const VOICE_RES = [
+  new RegExp(` ${CALL_VERB} (?:(?:an?|the|automated|outbound|ai|robo) )*(?:phone|voice|telephone|outbound) calls? `),
+  / (?:robocall|robocalls|robo calls?) /,
+  / call (?:a |an |the |this |my )?(?:phone|mobile|cell|telephone|landline) (?:numbers? )?/,
+  / (?:outbound|automated|ai) (?:phone|voice) calls? /,
+];
+const NOT_PLACING_RE = / (?:transcrib[a-z]*|transcripts?|recordings?|recorded|summar[a-z]*|analy[sz][a-z]*|sentiment) /;
+const asksVoiceCall = (n) => VOICE_RES.some((re) => re.test(n)) && !NOT_PLACING_RE.test(n);
+
+const MAIL_RES = [
+  / (?:physical|snail|postal|certified|direct|paper|printed) mail /,
+  / (?:send|sends|sending|mail|mails|mailing|print and mail|print and send|post) (?:an? |the |this |my )?(?:physical |paper |printed |certified )?(?:letters?|postcards?) (?!(?:of|count|counts|frequency|case|grade|template|templates|writing|writer)\b)/,
+  / (?:mail|mails|mailing) (?:it|them|this|a document|documents|an invoice|invoices) (?:to|by) (?:post|mail|an address|a street address) /,
+];
+const asksPhysicalMail = (n) => MAIL_RES.some((re) => re.test(n));
+
+// A person's or a domain's work email, found; never an address checked.
+const EMAIL_FINDER_RES = [
+  / emails? (?:address(?:es)? )?(?:finder|finders|lookup|look up|discovery) /,
+  / (?:find|finds|finding|get|gets|lookup|look up|discover|guess) (?:(?:a|an|the|someones|someone s|a persons|a person s|their|his|her|my|the persons|employees|people s|peoples) )?(?:work |business |professional |corporate |company )?emails? (?:address(?:es)? )?(?:of|for|by|from|at) /,
+  / (?:work|business|professional|corporate) emails? (?:address(?:es)? )?(?:of|for|lookup|look up|finder|search|discovery) /,
+];
+const asksEmailFinder = (n) => EMAIL_FINDER_RES.some((re) => re.test(n));
+const namedForEmailFinder = (n) => / (?:find|finds|finder|lookup|discovery|search) (?:work )?emails? /.test(n) || / emails? (?:address )?(?:finder|lookup|discovery|search) /.test(n);
+
+const ENRICH_RE = / (?:enrich|enriches|enriching|enrichment|enriched) /;
+const PERSON_RE = / (?:person|persons|people|peoples|contact|contacts|lead|leads|prospect|prospects|individual|individuals|candidate|candidates|linkedin) /;
+const asksPersonEnrichment = (n) => ENRICH_RE.test(n) && PERSON_RE.test(n);
+
+// HAND-OFF ONLY. A family that carries `handOff` is listed and never bought:
+// /api/find and /api/route still name the outside sellers named for the job,
+// so a buyer can pay one directly, and route-and-execute never buys one with
+// this host's wallet, whatever the task's wording (the task's family, or a
+// candidate's slug or name named for one). Three reasons, each said in the
+// refusal: delivery to a phone or a mailbox the router cannot check consent
+// for, data whose source does not allow automated access or resale, and
+// personal data about an individual.
+const HAND_OFF_MESSAGING = "the router does not send messages, calls or mail for a buyer, since it cannot check that the people reached agreed to be contacted";
+const HAND_OFF_SOURCE = "the router does not buy that data for a buyer, since its source does not allow automated access or resale";
+// A person's work email or profile is personal data about that person. The
+// category rule (src/route-category.js) also reads such a listing's words, but
+// a family named for the job is never left to how a seller words its product.
+const HAND_OFF_PERSONAL = "the router does not buy personal data about an individual for a buyer, such as a person's email address or profile";
+
 export const CAPABILITY_GAPS = Object.freeze([
   Object.freeze({
     id: "ip-geolocation",
@@ -268,6 +387,83 @@ export const CAPABILITY_GAPS = Object.freeze([
     asks: (n) => asksStockPriceHistory(n) && !stockToolServed("stock-history"),
     covers: namedForStockPriceHistory,
   }),
+  Object.freeze({
+    id: "stock-price",
+    label: "a stock's current price",
+    terms: Object.freeze(["stock", "quote"]),
+    // The shape first: the switch is read only for a query that has it.
+    asks: (n) => asksStockPrice(n) && !stockQuoteEnabled(),
+    covers: namedForStockPrice,
+  }),
+  Object.freeze({
+    id: "youtube-transcript",
+    handOff: HAND_OFF_SOURCE,
+    label: "a YouTube video's transcript",
+    terms: Object.freeze(["youtube", "transcript"]),
+    asks: asksYoutubeTranscript,
+    covers: asksYoutubeTranscript,
+  }),
+  Object.freeze({
+    id: "reddit",
+    handOff: HAND_OFF_SOURCE,
+    label: "Reddit posts and comments",
+    terms: Object.freeze(["reddit", "subreddit"]),
+    asks: asksReddit,
+    covers: asksReddit,
+  }),
+  Object.freeze({
+    id: "google-maps",
+    handOff: HAND_OFF_SOURCE,
+    label: "Google Maps places and reviews",
+    terms: Object.freeze(["google", "maps", "places"]),
+    asks: asksGoogleMaps,
+    covers: asksGoogleMaps,
+  }),
+  Object.freeze({
+    id: "sms",
+    handOff: HAND_OFF_MESSAGING,
+    label: "sending an SMS",
+    terms: Object.freeze(["sms", "text"]),
+    asks: asksSms,
+    // A slug or name says SMS in so many words ("sms-send", "Send SMS").
+    covers: (n) => / (?:sms|mms|text messages?) /.test(n),
+  }),
+  Object.freeze({
+    id: "voice-call",
+    handOff: HAND_OFF_MESSAGING,
+    label: "placing a phone call",
+    terms: Object.freeze(["call", "voice", "phone"]),
+    asks: asksVoiceCall,
+    covers: (n) => / (?:phone|voice|telephone|outbound) calls? /.test(n) || / (?:robocall|dialer|call phone|place call|make call) /.test(n),
+  }),
+  Object.freeze({
+    id: "physical-mail",
+    handOff: HAND_OFF_MESSAGING,
+    label: "sending physical mail",
+    terms: Object.freeze(["mail", "letter", "postcard"]),
+    asks: asksPhysicalMail,
+    covers: (n) => / (?:postcards?|letters? mail|mail letters?|send letters?|physical mail|postal mail|print mail|certified mail|direct mail) /.test(n),
+  }),
+  Object.freeze({
+    id: "email-finder",
+    handOff: HAND_OFF_PERSONAL,
+    // Its sellers are personal data, which /api/route never ranks.
+    routeListed: false,
+    label: "finding a person's work email",
+    terms: Object.freeze(["email", "finder"]),
+    asks: asksEmailFinder,
+    covers: namedForEmailFinder,
+  }),
+  Object.freeze({
+    id: "person-enrichment",
+    handOff: HAND_OFF_PERSONAL,
+    // Its sellers are personal data, which /api/route never ranks.
+    routeListed: false,
+    label: "enriching a person's profile",
+    terms: Object.freeze(["enrich", "enrichment", "person", "contact"]),
+    asks: asksPersonEnrichment,
+    covers: asksPersonEnrichment,
+  }),
 ]);
 
 /** The gap family a query asks for, or null (nearly every query). `now` is
@@ -278,9 +474,38 @@ export function capabilityGap(query, now = Date.now()) {
   return null;
 }
 
+// A listing's slug or name read as words, two ways: as written (norm, which
+// splits snake and kebab case and keeps a brand like "YouTube" one word), and
+// with an identifier (sendSms, SendSMS, bulkSMS, SMSSender) split at each case
+// boundary. A row is named for the gap when either reading covers it. Linear
+// passes over bounded text.
+const splitCase = (s) => s.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2");
+const namedAs = (gap, raw, max) => {
+  const s = String(raw ?? "").slice(0, max);
+  if (gap.covers(norm(s))) return true;
+  const split = splitCase(s);
+  return split !== s && gap.covers(norm(split));
+};
+
 /** Whether a row is named for the gap's capability: slug and name only. */
 export function gapNamedBy(gap, slug, name) {
-  return !!gap && (gap.covers(norm(String(slug ?? "").slice(0, 120))) || gap.covers(norm(String(name ?? "").slice(0, 200))));
+  return !!gap && (namedAs(gap, slug, 120) || namedAs(gap, name, 200));
+}
+
+/** The hand-off-only family a task asks for, or null: route-and-execute buys
+ *  nothing for it (the family's `handOff` says why). */
+export function handOffGap(query) {
+  const gap = capabilityGap(query);
+  return gap && gap.handOff ? gap : null;
+}
+
+/** The hand-off-only family a listing is NAMED for (its slug or its name,
+ *  each alone), or null: such a listing is never bought by the router,
+ *  whatever task brought it up. */
+export function handOffFamilyOf(row) {
+  if (!row || typeof row !== "object") return null;
+  for (const gap of CAPABILITY_GAPS) if (gap.handOff && gapNamedBy(gap, typeof row.slug === "string" ? row.slug : "", typeof row.name === "string" ? row.name : "")) return gap;
+  return null;
 }
 
 /** The words a refusal names a gap by (its label), from the id an answer carries. */

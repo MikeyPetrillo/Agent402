@@ -149,6 +149,29 @@ jobs:
           fi
           echo "Scanning $RANGE"
           COMMIT_RANGE="$RANGE" node scripts/test-commit-message-framing.js
+      - name: MCP Registry tools record changes only with a version bump
+        # mcp/server.json records the tools the connector describes
+        # (scripts/mcp-registry-tools.js; mcp/test.js fails while it is
+        # stale). The registry keeps one entry per version and publish-registry
+        # sends only a version it does not hold, so a changed record must come
+        # with a new version. git alone, over this push's range (this job has
+        # full history).
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "push" ]; then
+            echo "Event is $EVENT_NAME (not push) - no range to compare."
+            exit 0
+          fi
+          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            BASE="$AFTER~1"
+          else
+            BASE="$BEFORE"
+          fi
+          node scripts/mcp-registry-bump.js "$BASE" "$AFTER"
       - id: parse
         name: Parse markers from commit subject lines only
         env:
@@ -1053,7 +1076,7 @@ jobs:
           node adapters/eliza/test-runtime.js
           ELIZA_CORE_VERSION=beta node adapters/eliza/test-runtime.js
 
-      - name: Offline suites (11 scripts, one process each)
+      - name: Offline suites (16 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a 1
 
       - name: Tollbooth tests (pay-per-crawl gate — node + edge/Web-Crypto)
@@ -1198,10 +1221,10 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (7 scripts, one process each)
+      - name: Offline suites (23 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 1
 
-      - name: Offline suites (20 scripts, one process each)
+      - name: Offline suites (43 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 2
 
   test-unit-a2:
@@ -1306,14 +1329,14 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (15 scripts, one process each)
+      - name: Offline suites (19 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a2 1
 
       # The live-catalog guard (scripts/test-gateway-model-ids.js) runs every 6
       # hours in model-drift.yml, not on a push: an upstream price change is
       # not a defect in the change under review.
 
-      - name: Offline suites (5 scripts, one process each)
+      - name: Offline suites (6 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a2 2
 
       - name: "Replay guard, cross-replica (REAL redis — two guard instances prove shared claim/settle/release; fails open to local state on a redis outage — 2026-08-16)"
@@ -1405,7 +1428,7 @@ jobs:
         if: matrix.shard == 1
         run: node scripts/test-payment-guide.js
 
-      - name: Offline suites (44 scripts, one process each)
+      - name: Offline suites (45 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a2 6
 
   test-unit-a4:
@@ -1542,14 +1565,14 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (18 scripts, one process each)
+      - name: Offline suites (21 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 1
 
       - name: x402 Bazaar discovery shape (POST→bodyType, GET→queryParams, example types match schema)
         if: matrix.shard == 1
         run: node scripts/check-bazaar.mjs
 
-      - name: Offline suites (63 scripts, one process each)
+      - name: Offline suites (101 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 2
 
       - name: Crawl backoff (stop re-probing an origin that keeps saying no)
@@ -1558,7 +1581,7 @@ jobs:
 
       - name: OCR language data for the OCR suites (pinned, hash-checked; the server never downloads it)
         run: node scripts/fetch-tessdata.js tessdata eng spa fra deu
-      - name: Offline suites (36 scripts, one process each)
+      - name: Offline suites (43 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 3
 
       - name: Socket supply-chain scan (dependency behaviour, not just versions)
@@ -1567,7 +1590,7 @@ jobs:
           SOCKET_API_TOKEN: ${{ secrets.SOCKET_API_TOKEN }}
         run: node scripts/socket-check.js
 
-      - name: Offline suites (27 scripts, one process each)
+      - name: Offline suites (48 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 4
 
   test-unit-b:
@@ -1717,7 +1740,7 @@ jobs:
         # event loop from inside the server.
         run: node scripts/test-redos-request-headers.js
 
-      - name: Offline suites (4 scripts, one process each)
+      - name: Offline suites (5 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b 2
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -1842,7 +1865,7 @@ jobs:
       - name: Tool-count sync (static surfaces match the live catalog total — no count drift)
         run: node scripts/sync-count.js --check
 
-      - name: Offline suites (17 scripts, one process each)
+      - name: Offline suites (30 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b3 2
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -1942,7 +1965,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (30 scripts, one process each)
+      - name: Offline suites (38 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b2 1
 
   test-unit-b4:
@@ -2050,7 +2073,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (43 scripts, one process each)
+      - name: Offline suites (50 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 1
 
       - name: "Redis integration (the REAL client against a REAL server — cap-of-1, refund, cache round trip; the gap that made a redis major bump undecidable)"
@@ -2073,7 +2096,7 @@ jobs:
         if: matrix.shard == 1
         run: X402_INDEX_CRAWL=off node scripts/test-crawl-robots.js
 
-      - name: Offline suites (123 scripts, one process each)
+      - name: Offline suites (149 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 3
 
   test-unit-d:
@@ -2158,7 +2181,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (166 scripts, one process each)
+      - name: Offline suites (247 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 1
 
       - name: Search-kit tests (Brave web/news/images/suggest — validation always runs; live calls opt-in via BRAVE_LIVE_TEST=1, otherwise paid-canary covers post-deploy)
@@ -2167,7 +2190,7 @@ jobs:
         env:
           BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
 
-      - name: Offline suites (42 scripts, one process each)
+      - name: Offline suites (49 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 2
 
       - name: Crawl revalidates instead of re-downloading (ETag/If-None-Match, 304 is success not an upstream error - offline)
@@ -2307,7 +2330,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             AGENT402_SHOW_ROUTER=1 X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (16 scripts, one process each)
+      - name: Offline suites (20 scripts, one process each)
         run: bash scripts/ci/run-step.sh test 1
 
       - name: Previously-orphaned kit suites (offline, no upstream spend)
@@ -2517,7 +2540,7 @@ jobs:
           kill $SRV_PID 2>/dev/null || true
           exit $rc
 
-      - name: Adapter tests (openai-tools + anthropic-tools + ai-sdk + langchain + openai-agents + llamaindex + strands + google-adk + langchain-py)
+      - name: Adapter tests (openai-tools + anthropic-tools + ai-sdk + langchain + openai-agents + llamaindex + strands + google-adk + virtuals-game + langchain-py + virtuals-game-py)
         # Installs framework packages from the registry: no secret in this env.
         env:
           UPSTREAM_COSTS_JSON: ""
@@ -2561,6 +2584,7 @@ jobs:
             node contracts/compile.js )
           git diff --exit-code -- examples/agentkit-data-to-deploy/contracts/artifact.json
           AGENT402_BASE_URL=http://127.0.0.1:3091 node adapters/eliza/test.js
+          AGENT402_BASE_URL=http://127.0.0.1:3091 node adapters/virtuals-game/test.js
           # Paid calls in the zero-dependency adapters and the OpenClaw proxy refuse redirects (offline, loopback)
           node scripts/test-adapter-paid-redirects.js
           # Python adapter (agent402-structured-tools): requests-only keeps CI lean; the
@@ -2568,6 +2592,10 @@ jobs:
           # so this locks the spec + free proof-of-work call behavior.
           python3 -m pip install --quiet requests
           AGENT402_BASE_URL=http://127.0.0.1:3091 python3 adapters/langchain-py/test.py
+          # Python GAME adapter (agent402-worker-functions): the SDK at the extra's exact
+          # pin, wheels only (no build step runs); under CI the test fails without it.
+          python3 -m pip install --quiet --only-binary=:all: "game-sdk==0.1.5"
+          AGENT402_BASE_URL=http://127.0.0.1:3091 python3 adapters/virtuals-game-py/test.py
           kill $ADAPTER_PID 2>/dev/null || true
 
       - name: Proof-of-work tier (gate bypass with payments enabled)
@@ -2707,7 +2735,7 @@ jobs:
           SOLANA_402=$(jq -r '[.accepts[]? | select((.network // "") | startswith("solana:"))] | length' /tmp/402req.json 2>/dev/null || echo 0)
           [ "$SOLANA_402" -ge 1 ] || { echo "402 accepts is missing the Solana option despite SOLANA_WALLET_ADDRESS being set"; exit 1; }
 
-      - name: Offline suites (3 scripts, one process each)
+      - name: Offline suites (4 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-paid 1
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -2780,7 +2808,7 @@ jobs:
           node mcp/test.js
 
 
-      - name: Offline suites (11 scripts, one process each)
+      - name: Offline suites (35 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-paid2 1
 
 
@@ -2979,7 +3007,12 @@ jobs:
           OPENROUTER_API_KEY: ""
           OPENAI_API_KEY: ""
         run: |
-          X402_SYNC_ON_START=false X402_INDEX_CRAWL=off FREE_MODE=true PORT=3097 node src/server.js > /tmp/a402-packs.log 2>&1 &
+          # This server's own upstream failure log (its own file, so no other
+          # server's rows are read): a pack step whose source failed this
+          # server during the call is excused by that record
+          # (scripts/lib/pack-sweep-grade.js, serverLogStepVerdict).
+          export UPSTREAM_FAILURE_LOG="$RUNNER_TEMP/pack-upstream-failures.jsonl"
+          X402_SYNC_ON_START=false X402_INDEX_CRAWL=off FREE_MODE=true PORT=3097 node --import ./scripts/lib/upstream-failure-log-preload.js src/server.js > /tmp/a402-packs.log 2>&1 &
           PACK_PID=$!
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:3097/health >/dev/null && break || sleep 1; done
           curl -sf http://127.0.0.1:3097/health >/dev/null || { echo "keyless server failed to boot"; cat /tmp/a402-packs.log; kill $PACK_PID; exit 1; }
@@ -3249,6 +3282,9 @@ jobs:
       - name: A refused redirect of the page's navigation answers 400; one proxy refusal text (real Chromium)
         run: node scripts/test-render-redirect-refusal.js
 
+      - name: Browser sessions bound to the payer, guarded egress, bounds and hang-up close (real Chromium)
+        run: node scripts/test-browser-session.js
+
       - name: html-frames runs in its own jitless browser, no WebAssembly, failures bounded per payer (real Chromium)
         run: node scripts/test-html-frames-isolation.js
       # html-frames through the server: a payer's failed documents are bounded (free-mode boot, port 0)
@@ -3401,7 +3437,7 @@ jobs:
           COINGECKO_API_KEY: ""
         run: npm ci
 
-      - name: Offline suites (64 scripts, one process each)
+      - name: Offline suites (95 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-pricing 1
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -3557,7 +3593,7 @@ jobs:
           # a main push with no before): empty, so the gate runs (fail-open).
           DIFF_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || (github.event_name == 'push' && (github.ref == 'refs/heads/main' && github.event.before || github.ref != 'refs/heads/main' && 'main')) || '' }}
 
-      - name: Offline suites (4 scripts, one process each)
+      - name: Offline suites (6 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-c 1
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -3624,7 +3660,7 @@ jobs:
           for i in $(seq 1 40); do curl -sf http://127.0.0.1:3000/health >/dev/null 2>&1 && break; sleep 1; done
           curl -sf http://127.0.0.1:3000/health >/dev/null || { echo "server never became healthy"; tail -40 /tmp/unit-c-srv.log; exit 1; }
 
-      - name: Offline suites (20 scripts, one process each)
+      - name: Offline suites (32 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-c2 1
 
   publish-gate:
@@ -3825,6 +3861,11 @@ jobs:
       - name: Gate agent402-dev-kit-tools (tests run with NO npm token in env)
         run: |
           AGENT402_BASE_URL=http://127.0.0.1:3090 node adapters/google-adk/test.js
+
+      - name: Gate agent402-worker-functions (tests run with NO npm token in env)
+        run: |
+          # Test self-bootstraps agent402-client + the pinned GAME SDK (scripts off).
+          AGENT402_BASE_URL=http://127.0.0.1:3090 node adapters/virtuals-game/test.js
 
       - name: Stop adapter-test server
         if: always()
@@ -4214,6 +4255,20 @@ jobs:
           else
             npm publish --provenance --access public
             echo "published agent402-dev-kit-tools@$VERSION → https://www.npmjs.com/package/agent402-dev-kit-tools"
+          fi
+
+      - name: Publish agent402-worker-functions to npm
+        run: |
+          cd adapters/virtuals-game
+          VERSION=$(node -p "require('./package.json').version")
+          # Idempotent. The FIRST version is published from a maintainer login
+          # (OIDC cannot create a package that does not exist yet); the trusted
+          # publisher on npmjs.com carries every version after it.
+          if npm view "agent402-worker-functions@$VERSION" version >/dev/null 2>&1; then
+            echo "agent402-worker-functions@$VERSION is already on npm, nothing to do"
+          else
+            npm publish --provenance --access public
+            echo "published agent402-worker-functions@$VERSION -> https://www.npmjs.com/package/agent402-worker-functions"
           fi
 
       # The earlier names' last releases (renamed/, scripts/lib/package-renames.js):

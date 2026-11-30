@@ -871,21 +871,11 @@ const hex = (n) => (n >>> 0).toString(16).padStart(8, "0");
 // "started", under their own ceiling. In a process of its own, so the pool
 // has no warm real worker to hand the job to.
 {
-  const script = `
-    import { runImageOffThread, __setImageWorkerForTest } from ${JSON.stringify(new URL("../src/tools/image-pool.js", import.meta.url).href)};
-    __setImageWorkerForTest(${JSON.stringify(fileURLToPath(new URL("./lib/slow-load-image-worker.js", import.meta.url)))});
-    const png = Buffer.from(${JSON.stringify(srcB64)}, "base64");
-    const run = async (params) => { const t0 = Date.now(); try { return { out: await runImageOffThread({ op: "resize", buffer: png, params, timeoutMs: 150 }), ms: Date.now() - t0 }; } catch (e) { return { code: e.statusCode, msg: e.message, ms: Date.now() - t0 }; } };
-    const [slow, stuck] = await Promise.all([run({ loadMs: 600 }), run({ hang: true })]);
-    console.log(JSON.stringify({ slow, stuck }));
-    process.exit(0);`;
-  // A file, not --eval: a worker inherits the parent's execArgv.
+  // A file, not --eval: a worker inherits the parent's execArgv. The PNG goes
+  // in on stdin; the runner's source is fixed.
   const { spawnSync } = await import("node:child_process");
-  const { mkdtempSync, writeFileSync: writeScript } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const file = `${mkdtempSync(`${tmpdir()}/a402-image-deadline-`)}/run.mjs`;
-  writeScript(file, script);
-  const r = spawnSync(process.execPath, [file], { encoding: "utf8", timeout: 60_000 });
+  const runner = fileURLToPath(new URL("./lib/image-deadline-run.js", import.meta.url));
+  const r = spawnSync(process.execPath, [runner], { input: Buffer.from(srcB64, "base64"), encoding: "utf8", timeout: 60_000 });
   let got = null; try { got = childJson(r.stdout); } catch { /* reported below */ }
   ok(got?.slow?.out?.loadedIn === 600, `a worker that takes 600 ms to load its modules still runs a job given 150 ms: the deadline starts when the job does (${JSON.stringify(got?.slow) ?? r.stderr.slice(-300)})`);
   ok(got?.stuck?.code === 503 && /timed out \(>150ms\)/.test(got.stuck.msg || "") && got.stuck.ms < 30_000, `a job stuck after it started is still ended at its own deadline (${JSON.stringify(got?.stuck) ?? r.stderr.slice(-300)})`);

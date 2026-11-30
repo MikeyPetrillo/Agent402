@@ -33,7 +33,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { bootServer } from "./lib/boot-server.js";
 
-const { startPage, startApps, START_PATH, START_FIRST_PROMPT, START_PHONE_ID, START_TEAM_NOTE } = await import("../src/start-page.js");
+const { startPage, startApps, START_PATH, START_FIRST_PROMPT, START_PHONE_ID, START_TEAM_NOTE, START_FREE_PLAN_NOTE } = await import("../src/start-page.js");
 const { FREE_TIER_SLUGS } = await import("../src/free-tier.js");
 const { createHash } = await import("node:crypto");
 const { BASE_NO_GAS_SENTENCE, BASE_NO_GAS_SHORT, BASE_NO_GAS_PLAIN } = await import("../src/base-no-gas.js");
@@ -66,7 +66,7 @@ const creditsOnly = plain(startPage(ORIGIN, catalog, { credits: true, connector:
 const CONNECTOR_URL = `${ORIGIN}/mcp/credits`;
 
 const apps = startApps(ORIGIN);
-ok(apps.map((a) => a.name).join() === "On your phone,Claude desktop,Cursor,Claude Code", `one step per app, in order (${apps.map((a) => a.name).join(", ")})`);
+ok(apps.map((a) => a.name).join() === "On your phone,Claude desktop,Cursor,Claude Code,Codex,OpenCode", `one step per app, in order (${apps.map((a) => a.name).join(", ")})`);
 {
   // The phone path, in both switch states, from the same list the page renders.
   const offHtml = startPage(ORIGIN, catalog, { credits: false, connector: false, storefront: false });
@@ -75,8 +75,53 @@ ok(apps.map((a) => a.name).join() === "On your phone,Claude desktop,Cursor,Claud
   const cardOf = (html) => { const at = html.indexOf(`id="${START_PHONE_ID}"`); return at < 0 ? "" : plain(html.slice(at, html.indexOf('<div id="', at + 10) > 0 ? html.indexOf('<div id="', at + 10) : html.indexOf("</section>", at))); };
   ok(phoneOff?.copy === install.hostedUrl && cardOf(offHtml).includes(install.hostedUrl) && !cardOf(offHtml).includes("/mcp/credits"), "sales off: the phone card pastes the hosted connector address");
   ok(phoneOn?.copy === CONNECTOR_URL && cardOf(onHtml).includes(CONNECTOR_URL), "credits and the sign-in on: the phone card pastes the credits connector address");
-  ok(phoneOff && !/card|credit/i.test(`${phoneOff.step} ${phoneOff.after} ${phoneOff.then} ${phoneOff.promptLabel}`) && /free tools run from your phone with no wallet/.test(phoneOff.then) && /paid tools run from a computer with a wallet/.test(phoneOff.then), "sales off: the phone steps say what runs with no wallet and offer no card or credits");
-  ok(phoneOn && /A card pays for most paid tools/.test(phoneOn.then) && /sign in with your email/.test(phoneOn.after) && cardOf(onHtml).includes("A card pays for most paid tools"), "credits and the sign-in on: the phone steps say a card pays for paid tools after an email sign-in");
+  ok(phoneOff && !/card|credit/i.test(`${phoneOff.step} ${phoneOff.manual} ${phoneOff.then} ${phoneOff.promptLabel} ${phoneOff.success} ${phoneOff.pay}`) && /free tools run from your phone/.test(phoneOff.then) && /crypto wallet/.test(phoneOff.pay) && /<a href="#fund"[^>]*>crypto wallet<\/a>/.test(offHtml), "sales off: the phone steps say what runs free, the pay step points at the wallet section, and nothing offers a card or credits");
+  ok(phoneOn && /A card pays for most paid tools/.test(phoneOn.then) && /sign in with your email/i.test(phoneOn.after) && cardOf(onHtml).includes("A card pays for most paid tools") && phoneOn.pay === null, "credits and the sign-in on: the phone steps say a card pays for paid tools after an email sign-in");
+  // The phone card ends on a Contact link, under both columns, to the mailbox the footer's contact link opens, in both switch states.
+  const rawCard = (html) => { const at = html.indexOf(`<div id="${START_PHONE_ID}"`), end = html.indexOf(`<div id="${START_PHONE_ID}-video"`, at); return at < 0 || end < 0 ? "" : html.slice(at, end); };
+  const footContact = (html) => (/<footer[\s\S]*?<a href="(mailto:[^"]+)"[^>]*>\s*contact\s*<\/a>/i.exec(html) || [])[1];
+  const cardContact = (html) => [...rawCard(html).matchAll(/<a href="([^"]+)"[^>]*data-st-contact[^>]*>([^<]*)<\/a>/g)].map((m) => [m[1], m[2]]);
+  for (const [label, html] of [["sales off", offHtml], ["credits and the sign-in on", onHtml]]) {
+    const c = cardContact(html), f = footContact(html);
+    ok(f === "mailto:help@agent402.tools" && c.length === 1 && c[0][0] === f && c[0][1] === "Contact" && /<p class="st-contact"[^>]*><a [^>]*data-st-contact[^>]*>Contact<\/a><\/p>\s*<\/div>\s*$/.test(rawCard(html).trim()), `${label}: the phone card ends on one Contact link to the footer's contact target (${c.map((x) => x.join(" ")).join(", ") || "none"}; footer ${f})`);
+  }
+  ok(/\.st-contact a\{[^}]*display:inline-flex[^}]*min-height:44px/.test(offHtml), "the phone card's Contact link is a 44 px tap target");
+  {
+    // The install link is the app publisher's documented prefill link, its address percent-encoded.
+    const { connectorInstallLink, START_FIRST_ANSWER_PREFIX } = await import("../src/start-page.js");
+    const want = `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Agent402&connectorUrl=${encodeURIComponent(install.hostedUrl)}`;
+    const u = new URL(phoneOff.install);
+    ok(phoneOff.install === want && connectorInstallLink(install.hostedUrl) === want && u.searchParams.get("connectorUrl") === install.hostedUrl && offHtml.includes(`href="${want.replace(/&/g, "&amp;")}"`) && />Add to Claude</.test(offHtml), `the phone card's Add to Claude opens the documented install link for the hosted address (${phoneOff.install})`);
+    ok(new URL(phoneOn.install).searchParams.get("connectorUrl") === CONNECTOR_URL, "credits and the sign-in on: the install link carries the credits connector address");
+    ok(START_FIRST_ANSWER_PREFIX === createHash("sha256").update(START_FIRST_PROMPT.input.text).digest("hex").slice(0, 8) && phoneOff.success.includes(START_FIRST_ANSWER_PREFIX) && cardOf(offHtml).includes(START_FIRST_ANSWER_PREFIX), `the phone card says what a working answer starts with (${START_FIRST_ANSWER_PREFIX})`);
+    {
+      // The phone walkthrough: right after the phone card, preload none, no autoplay, captions track, files on disk.
+      const { START_VIDEO } = await import("../src/start-page.js");
+      const { existsSync, statSync } = await import("node:fs");
+      const tag = (offHtml.match(/<div id="phone-video" class="st-video"><video ([^>]*)>([\s\S]*?)<\/video><\/div>/) || []);
+      const after = offHtml.indexOf('id="phone-video"') > offHtml.indexOf(`id="${START_PHONE_ID}"`) && offHtml.indexOf('id="phone-video"') < offHtml.indexOf('id="claude-desktop"');
+      ok(tag[1] && after && /\bcontrols\b/.test(tag[1]) && /\bmuted\b/.test(tag[1]) && /\bplaysinline\b/.test(tag[1]) && /preload="none"/.test(tag[1]) && !/autoplay/i.test(tag[1]) && tag[1].includes(`width="${START_VIDEO.width}" height="${START_VIDEO.height}"`) && /poster="\/media\/phone-walkthrough\.jpg\?v=/.test(tag[1]), "the walkthrough video follows the phone card: controls, muted, inline, preload none, no autoplay, sized, with a poster");
+      ok(tag[2] && /<track kind="captions" src="\/media\/phone-walkthrough\.vtt\?v=[^"]+" srclang="en" label="English">/.test(tag[2]) && /type="video\/webm"/.test(tag[2]) && /type="video\/mp4"/.test(tag[2]), "it carries a WebM, an MP4 fallback and an English captions track");
+      const dir = join(ROOT, "assets/media");
+      ok(["webm", "mp4"].every((f) => existsSync(join(dir, `phone-walkthrough.${f}`)) && statSync(join(dir, `phone-walkthrough.${f}`)).size < 1_000_000) && existsSync(join(dir, "phone-walkthrough.jpg")), "the video files are committed and each under 1 MB");
+      const vtt = readFileSync(join(dir, "phone-walkthrough.vtt"), "utf8");
+      // No figure in a frame: the recording stays on /start's phone card, every step reads the viewport's text
+      // and stops the build on a count, a price or a floor figure, and the page is never changed for it.
+      const builder = readFileSync(join(ROOT, "scripts/build-phone-walkthrough.js"), "utf8");
+      const gotos = [...builder.matchAll(/page\.goto\(`\$\{BASE\}([^`]*)`/g)].map((m) => m[1]);
+      const steps = (builder.match(/^cue\(/gm) || []).length, guarded = (builder.match(/await noFigure\(/g) || []).length;
+      ok(gotos.length === 1 && gotos[0] === "/start#phone" && steps >= 5 && guarded >= steps && !/addStyleTag|addInitScript|\.evaluate\([^)]*style/.test(builder), `the walkthrough records only /start's phone card and checks every step's frame for figures (${guarded} checks, ${steps} steps), never restyling the page`);
+      const figure = /\$\s?\d|\b\d[\d,]*\+?\s+(?:tools?|routes?|packs?|sellers?)\b|\bfloor\b/i;
+      ok(!figure.test(vtt) && !/tools page|Works on phone/i.test(vtt) && START_VIDEO.label === "Video of the phone steps on the Start here page", "the captions and the label name no count, price or floor figure and no other page");
+      ok(/^WEBVTT\n/.test(vtt) && vtt.split("\n").filter((l) => l.includes(" --> ")).length >= 5 && !/\u2014/.test(vtt) && vtt.includes("Copy address") && vtt.includes(START_FIRST_ANSWER_PREFIX), "the captions describe each step (Copy address, the answer's prefix) with no em dash");
+    }
+    ok(/<figure class="st-qr" data-st-qr><svg [^>]*role="img"/.test(offHtml) && !/<img[^>]+qr/i.test(offHtml), "the QR code is inline SVG drawn on the server, no image request");
+  }
+  {
+    const phoneOf = (h) => { const i = h.indexOf(`id="${START_PHONE_ID}"`); return i < 0 ? "" : h.slice(i, h.indexOf(`id="${START_PHONE_ID}-video"`, i)); };
+    const src = readFileSync(join(ROOT, "src/start-page.js"), "utf8");
+    ok([offHtml, onHtml].every((h) => plain(phoneOf(h)).includes(START_FREE_PLAN_NOTE)) && /claude\.com\/docs\/connectors\/custom\/add-unlisted/.test(src) && /claude\.com\/docs\/connectors\/building\/directory-vs-custom/.test(src), "the phone card says Claude's Free plan allows one custom connector, and the source cites the publisher's pages for it and the install link");
+  }
   ok([offHtml, onHtml].every((h) => plain(h).includes(START_TEAM_NOTE)) && readFileSync(join(ROOT, "wiki/MCP-Connector.md"), "utf8").includes("an Owner adds it under Organization settings → Connectors → Add → Custom → *Web*"), "both switch states: /start says an Owner adds the connector on Team and Enterprise plans, and the wiki gives that path");
   // The meta description offers card payment only while a card offer is on the page.
   const metaOf = (html) => (html.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
@@ -84,22 +129,24 @@ ok(apps.map((a) => a.name).join() === "On your phone,Claude desktop,Cursor,Claud
   const creditsNoConnHtml = startPage(ORIGIN, catalog, { credits: true, connector: false, storefront: false });
   ok(metaOf(offHtml) && !/card/i.test(metaOf(offHtml)) && /with USDC on Base/.test(metaOf(offHtml)), `every switch off: the meta description offers no card (${metaOf(offHtml)})`);
   ok([onHtml, storeOnlyHtml, creditsNoConnHtml].every((h) => /pay by card or with USDC on Base/.test(metaOf(h))), "the card storefront or credits on sale: the meta description offers card payment");
-  ok(phoneOff && /claude\.ai/.test(phoneOff.step) && /Add custom connector/.test(phoneOff.step) && /Claude app/.test(phoneOff.then), "the phone steps add the connector in the browser and use it in the Claude app");
+  ok(phoneOff && /claude\.ai/.test(phoneOff.step) && /Add custom connector/.test(phoneOff.manual) && /Claude app/.test(phoneOff.then), "the phone steps add the connector in the browser and use it in the Claude app");
   ok(FREE_TIER_SLUGS.has(START_FIRST_PROMPT.slug) && isComputePayable({ slug: START_FIRST_PROMPT.slug, route: "POST /api/x", price: "$0.001" }), `the first prompt's tool is on the free list (${START_FIRST_PROMPT.slug})`);
   ok(phoneOff?.prompt === START_FIRST_PROMPT.text && cardOf(offHtml).includes(START_FIRST_PROMPT.text) && cardOf(onHtml).includes(START_FIRST_PROMPT.text), "the phone card ends on the first prompt, in both states");
-  ok(/data-name="the connector address"/.test(offHtml) && /data-name="the first prompt"/.test(offHtml), "the address and the prompt sit in code blocks (each gets a copy button)");
+  ok(/<code id="st-connector-url">[^<]+<\/code><button type="button" class="btn btn-secondary st-copy" data-st-copy="st-connector-url"[^>]* hidden>Copy address<\/button>/.test(offHtml) && /data-name="the first prompt"/.test(offHtml), "the address has its own Copy address button (shown by script) and the prompt sits in a code block");
   const ld = JSON.parse(jsonLdBlocks(offHtml).find((j) => /"HowTo"/.test(j)));
   const step = ld.step.find((x) => x.name === "On your phone");
   ok(step && step.text.includes(install.hostedUrl) && step.text.includes(START_FIRST_PROMPT.text) && !/credit/i.test(JSON.stringify(ld)), "the page's structured data carries the phone step and offers no credits with sales off");
   ok(/<p class="st-ask"[^>]*>Ask this to check the connection:<\/p>\s*<div class="ml-code[^"]*" data-name="the first prompt"/.test(offHtml) && phoneOff.promptLabel === "Ask this to check the connection:", "the prompt's label is its own line, directly above the prompt block");
   const { CONNECTOR_MENU_STEP } = await import("../src/start-page.js");
-  ok(apps.find((a) => a.id === "claude-desktop").step === CONNECTOR_MENU_STEP && /Customize, then Connectors/.test(CONNECTOR_MENU_STEP) && /Customize, then Connectors/.test(phoneOff.step), "the desktop and phone steps name the same menu path");
+  ok(apps.find((a) => a.id === "claude-desktop").step === CONNECTOR_MENU_STEP && /Customize, then Connectors/.test(CONNECTOR_MENU_STEP) && /Customize, then Connectors/.test(phoneOff.manual), "the desktop and phone steps name the same menu path");
   const printed = ["README.md", "wiki/MCP-Connector.md", "wiki/Getting-Started.md", "mcp/README.md", "llms-install.md"].map((f) => [f, readFileSync(join(ROOT, f), "utf8")]);
   ok(printed.every(([, t]) => !/Settings\s*(→|>|,|->)\s*(open )?Connectors/.test(t)) && printed.filter(([, t]) => /Customize → Connectors/.test(t)).length === printed.length, `every printed copy of the menu path agrees (${printed.filter(([, t]) => !/Customize → Connectors/.test(t)).map(([f]) => f).join(", ") || "all"})`);
 }
 ok(apps.find((a) => a.id === "claude-desktop").copy === install.hostedUrl && allOff.includes(install.hostedUrl), "Claude desktop pastes the hosted connector address from the install hints");
 ok(apps.find((a) => a.id === "claude-code").copy === install.claudeCodeHosted && allOff.includes(install.claudeCodeHosted), "Claude Code runs the hosted install line from the install hints");
 ok(apps.find((a) => a.id === "cursor").copy === `"agent402": ${JSON.stringify(install.cursorMcpJson.mcpServers.agent402, null, 2)}` && allOff.includes('"url": "https://agent402.tools/mcp"'), "Cursor adds the install hints' agent402 entry, the server alone");
+ok(apps.find((a) => a.id === "codex").copy === install.codexHosted && /^codex mcp add agent402 --url \S+\/mcp$/.test(install.codexHosted) && allOff.includes(install.codexHosted), "Codex runs the hosted install line from the install hints");
+ok(apps.find((a) => a.id === "opencode").copy === `"agent402": ${JSON.stringify(install.opencodeJson.mcp.agent402, null, 2)}` && install.opencodeJson.mcp.agent402.type === "remote" && install.opencodeJson.mcp.agent402.url === install.hostedUrl, "OpenCode adds the install hints' remote agent402 entry under mcp");
 // Each config step says "add this agent402 entry under mcpServers", so the block is that entry, never the wrapper around it.
 for (const [label, html] of [["all off", allOff], ["all on", allOn]]) ok(!/"mcpServers"/.test(html), `${label}: no config block repeats the mcpServers wrapper the step names`);
 ok(/^claude mcp add --transport http -s user agent402 \S+\/mcp$/.test(install.claudeCodeHosted) && / -s user /.test(install.claudeCodeNpm), `the hosted Claude Code line adds the server for the user, like the npm line (${install.claudeCodeHosted})`);
@@ -146,8 +193,11 @@ ok(allOn.includes("Pay from a wallet") && allOn.includes("Buy USDC on Base") && 
   ok(w.setup === `${install.npm} setup` && allOn.includes(w.setup) && allOff.includes(w.setup), `the wallet section gives the setup command (${w.setup})`);
   ok(/Node\.js/.test(allOff) && /keychain/.test(allOff), "it says the npm server needs Node.js and keeps the key in the keychain");
   ok(cfg.command === "npx" && cfg.args.join(" ").includes(`agent402-mcp@${AGENT402_MCP_VERSION}`) && !cfg.env, "the Claude desktop wallet config runs the pinned npm server and carries no key");
-  ok(w.apps.map((a) => a.name).sort().join() === "Claude Code,Claude desktop,Cursor" && w.apps.every((a) => allOff.includes(a.copy.split("\n")[0].trim())), "every app the page names has a wallet setup on the page");
+  ok(w.apps.map((a) => a.name).sort().join() === "Claude Code,Claude desktop,Codex,Cursor,OpenCode" && w.apps.every((a) => allOff.includes(a.copy.split("\n")[0].trim())), "every app the page names has a wallet setup on the page");
   ok(w.apps.find((a) => a.id === "wallet-claude-code").copy === install.claudeCodeNpm, "Claude Code's wallet line is the install hints' npm line");
+  ok(w.apps.find((a) => a.id === "wallet-codex").copy === install.codexNpmToml && install.codexNpmToml.includes(`agent402-mcp@${AGENT402_MCP_VERSION}`) && !/AGENT_KEY/.test(install.codexNpmToml), "Codex's wallet config is the install hints' pinned table and carries no key");
+  const ocWallet = JSON.parse(`{${w.apps.find((a) => a.id === "wallet-opencode").copy}}`).agent402;
+  ok(ocWallet.type === "local" && ocWallet.command.join(" ") === `npx -y agent402-mcp@${AGENT402_MCP_VERSION}` && !ocWallet.environment, "OpenCode's wallet config runs the pinned npm server and carries no key");
   // Card first while credits and the connector are on.
   const on = startPage(ORIGIN, catalog, { credits: true, connector: true, storefront: true });
   const appsOn = startApps(ORIGIN, { connector: true });
@@ -307,6 +357,37 @@ try {
 } finally {
   try { await client2?.close(); } catch {}
   await srv2.stop();
+}
+
+// The phone path links the credits spend view only while credits are on sale.
+{
+  const { SPEND_PATH } = await import("../src/credits-spend.js");
+  const phoneCard = (html) => html.slice(html.indexOf(`id="${START_PHONE_ID}"`), html.indexOf(`id="${START_PHONE_ID}-video"`));
+  const spendLink = new RegExp(`<p [^>]*data-st-spend>[^<]*<a href="${SPEND_PATH}"`);
+  const cases = [
+    [{ credits: true, connector: true, storefront: true }, true],
+    [{ credits: true, connector: false, storefront: false }, true],
+    [{ credits: false, connector: false, storefront: true }, false],
+    [{ credits: false, connector: true, storefront: false }, false],
+  ];
+  ok(cases.every(([o, want]) => spendLink.test(phoneCard(startPage(ORIGIN, catalog, o))) === want), "the phone card links /credits/spend only while credits are on sale");
+  ok(cases.every(([o, want]) => startPage(ORIGIN, catalog, o).includes(`href="${SPEND_PATH}"`) === want), "no other part of /start links /credits/spend while credits are off");
+}
+
+// The page's title, meta description and the /llms.txt line that links it name
+// every client the page has a card for, and /llms.txt links the OpenCode card absolutely.
+{
+  const html = startPage("https://agent402.tools", {});
+  const title = (html.match(/<title>([^<]*)<\/title>/) || [])[1] || "";
+  const desc = (html.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
+  for (const name of ["Claude", "Codex", "Cursor", "OpenCode"]) {
+    ok(title.includes(name) && desc.includes(name), `/start's title and description name ${name} ("${title}")`);
+  }
+  const { llmsTxt } = await import("../src/seo.js");
+  const llms = llmsTxt("https://agent402.tools", {});
+  const line = llms.split("\n").find((l) => l.startsWith("- [Start here]")) || "";
+  ok(["Claude Code", "Codex", "Cursor", "OpenCode"].every((n) => line.includes(n)), `/llms.txt's Start here line names every client (${line})`);
+  ok(llms.includes("OpenCode: https://agent402.tools/start#opencode") && !/OpenCode: \/start/.test(llms), "/llms.txt links the OpenCode card absolutely");
 }
 
 console.log(`\n${pass} passed, ${failed} failed`);

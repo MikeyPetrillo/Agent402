@@ -50,6 +50,20 @@ export function evmRpcFor(network, env = process.env) {
   return (env[`EVM_RPC_${id}`] || env[`REFUND_RPC_${id}`] || EVM_RPCS[n] || alchemyRpcFor(n, env) || EVM_RPC_BACKUPS[n]?.[0] || "").trim() || null;
 }
 
+/** The lanes for a read that rests on the keyed lane whenever there is one
+ *  (STOCK_TOKEN_RPC_BASIS in src/rpc-terms.js): with ALCHEMY_API_KEY set, the
+ *  operator's overrides and the keyed lane only, never a PublicNode host; with
+ *  no key, every permitted lane (the public default first). */
+export function keyedOnlyRpcLanesFor(network, env = process.env) {
+  const keyed = alchemyRpcFor(String(network || ""), env);
+  const all = evmRpcLanesFor(network, env);
+  if (!keyed) return all;
+  const id = String(network).split(":")[1];
+  const isPublicNode = (u) => { try { return /(^|\.)publicnode\.com$/i.test(new URL(u).hostname); } catch { return true; } };
+  return [env[`EVM_RPC_${id}`], env[`REFUND_RPC_${id}`], keyed]
+    .map((u) => String(u || "").trim()).filter((u, i, a) => u && a.indexOf(u) === i && !isPublicNode(u));
+}
+
 /** Every permitted lane for an EVM network: the operator's override, the
  *  public default, the keyed lane and the backups, each once. */
 export function evmRpcLanesFor(network, env = process.env) {

@@ -19,6 +19,7 @@ import { ADDRESS_MAX_AGE_MS, MAX_SEND_FAILURES, RECORD_KEEP_MS } from "./followu
 import { creditsSalesEnabled, withCreditsSalesDate, mcpOAuthSwitch, CONNECTED_APP_KEEP_DAYS } from "./credits-sales.js";
 import { signInLifeWords, sessionIdleWords, sessionMaxWords, lowBalanceWords } from "./credits-figures.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
+import { BROWSER_SESSION_LIMITS } from "./tools/browser-session.js";
 import { WINDOW_MS as LATE_SETTLE_WINDOW_MS, MAX_AGE_MS as LATE_SETTLE_MAX_AGE_MS } from "./late-settlements.js";
 import { WINDOW_MS as SETTLE_FAILURE_WINDOW_MS } from "./gateway-settle-breaker.js";
 import { settledHoldText, settledValidityHoldText, CONSUMED_VALIDITY_MARGIN_MS } from "./replay-guard.js";
@@ -138,7 +139,7 @@ export function privacyPage(baseUrl) {
 <section>
 <div class="pv-eyebrow">$ GET /privacy</div>
 <h1 class="pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-11-28.</p>
+<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-11-29.</p>
 <!--lg-top-->
 </section>
 
@@ -154,7 +155,7 @@ page view stands alone; our server relays the
 events and forwards only their body and content type, so your IP address is not passed on to the
 analytics provider. It keeps no session
 replay: nothing you click, type or see on a page is recorded. Pages also run
-<b>Google Analytics</b> (advertising features off) to count visits, see how people find the site and count clicks that start a report or monitor checkout (the product name only, never what you type). It sets a measurement cookie
+<b>Google Analytics</b> (advertising features off) to count visits, see how people find the site and count clicks that start a report or monitor checkout (the product name only, never what you type), and count the steps of the phone setup on /start (that a step was shown or a copy button was used, never what was copied). It sets a measurement cookie
 (<code>_ga</code>) and Google receives your IP address and browser details under
 <a href="https://policies.google.com/privacy" rel="noopener">Google's privacy policy</a>. Advertising
 features, ad personalization and Google signals are off; Google Analytics keeps its event and user data for 2 months. If you
@@ -178,6 +179,12 @@ so every claim below is verifiable in code.</p>
   in memory to compute the response. It is not stored, except in these cases:
   <ul>
     <li>the <code>/api/memory</code> tools, whose purpose <i>is</i> storage (see below);</li>
+    <li id="browser-sessions">a <code>browser-session</code> keeps, in memory only, the open page with the site's own cookies and storage, any text you
+    typed into it and its history, tied to a hash of the paying wallet (never the address), until the session ends: when
+    you close it, after ${Math.round(BROWSER_SESSION_LIMITS.idleMs / 60000)} minutes without a step, or at ${Math.round(BROWSER_SESSION_LIMITS.lifetimeMs / 60000)} minutes at most; the page and all of it are then
+    discarded. An ended session leaves a record of the wallet hash and why it ended for ${Math.round(BROWSER_SESSION_LIMITS.tombstoneMs / 60000)} minutes, so
+    its next step can say so. Typed text is never logged or echoed (an answer gives only its length). A step's answer,
+    a screenshot included, is kept like any paid answer (below);</li>
     <li>when a tool fetches a URL you name, the host name in it (never the path, the query or who asked)
     is counted per minute, so we can answer a site that asks how often we called it; the counts are
     deleted after two days;</li>
@@ -199,6 +206,23 @@ so every claim below is verifiable in code.</p>
     for the run that the sales ledger also books on the sale made for it, so a run a restart cut off can be checked
     against its own sale; the record is deleted ${jobs.keptFor} after the job was created. It is stored in the state database, so a nightly backup
     made inside that time copies it (see Backups below);</li>
+    <li>a job or task you start with a job-done notice keeps what the notice needs in the server's memory only,
+    never in the job record, the state database or a backup: a notify URL (the <code>X-Agent402-Notify-Url</code>
+    header, or the connector's <code>org.agent402/notify-url</code>), or one email address
+    (<code>notifyEmail</code>, the <code>X-Agent402-Notify-Email</code> header, or the connector's
+    <code>org.agent402/notify-email</code>). Both are optional and used only to send that one notice. Each is
+    deleted once its notice is sent or given up, the job is canceled, or the job's record expires (${jobs.keptFor}
+    after it was created), whichever comes first. The notice names the job's id and final status (and, for an email,
+    the link to a completed result), never the result itself or who asked. An email notice is sent through the same
+    transactional email provider as our other mail (ZeptoMail, with Resend as a fallback); to keep it from reaching
+    an inbox that did not ask, the server counts recent notices per address and per client address under a keyed
+    hash (never the address itself) for one day. The provider keeps its own delivery log of each message, the address
+    included, under its own retention: ZeptoMail states it stores email logs for 60 days, and Resend that it retains
+    email data for 30 days. Each notice email carries a link to a page whose button stops all job-done email to that
+    address (opening the link alone changes nothing); pressing it, or a mail app's one-click unsubscribe, stores a
+    keyed hash of the address (never the address) on a stop list, kept for as long as job-done notices are offered so
+    the stop lasts, and checked before every notice email; a nightly backup made in that time copies the list (see
+    Backups below);</li>
     <li>for a decision bought on <code>/api/decide</code>, we keep the task you describe, the plan we
     returned, the paying wallet and any feedback you report on its steps, for 30 days;</li>
     <li>a registration on <code>/api/price-webhook</code> keeps the URL you register, the tools it watches
@@ -344,7 +368,7 @@ so every claim below is verifiable in code.</p>
   billing country, state and postal code, any business tax ID you enter, your answers to the checkout's business-use and
   terms questions, and Stripe's fingerprint of the card (a token, never the card number). We use the billing address to
   apply sales tax, the tax ID to sell to a business in the EU or the UK, and the email and card fingerprint to enforce the
-  daily purchase limit.${creditsSalesEnabled() ? ` When you ask for a key's unspent balance back, the key's record also keeps the amount refunded, when you asked, and Stripe's id for the refund, so the refund is sent once and can be traced. <span id="credits-sign-in">The purchase email is also how you buy and manage a balance: at <a href="/credits/account">/credits/account</a> you ask for a sign-in link and we send it to the address you enter (a purchase is made signed in, so a first purchase starts the same way, and the answer is the same for every address). The link carries a signed token that works once, for ${signInLifeWords()}; we keep a record that it was used until it would have expired. Signing in sets one cookie, <code>a402_acct</code>, limited to /credits/account: it holds a random session id and scripts cannot read it. On our server we keep a hash of that id with your email and the time you signed in (a new key is issued only within ten minutes of it), and the session ends after ${sessionIdleWords()} without use, after ${sessionMaxWords()} at most, or when you sign out. A key's record also keeps its history (each charge with the tool and the amount, top-ups with the payment that made them, refunds, and when a new key was issued), shown only to you on that page and as a CSV you download, the spending limits you set on it, whether you revoked its key, whether you turned off the low-balance email, and, when a payment that loaded it is disputed or reported as possibly fraudulent, that state, the card network's reference for it and what became of the balance. To protect purchases we keep short-lived counts under keyed digests of purchase details, and pass Stripe digests with each payment, never the details themselves. We email a receipt for each purchase and top-up, and a notice once each time a balance drops under ${lowBalanceWords()}, and a notice when a call is refused by a daily spending limit you set (at most once a day); both can be turned off with the link in them or on the page.</span>` : ""}${creditsSalesEnabled() && mcpOAuthSwitch() ? ` <span id="connected-apps">When you connect an app to your credits (the connector sign-in), we email a six-digit code to the address you give (a purchase made there is made signed in, as on the balance page); we keep an HMAC of the code until it is used or expires, and a cookie, <code>a402_oauth</code>, limited to /oauth, ties the sign-in to your browser until it ends. For each app you connect we keep the name the app gave, the email, the balance's key id, the daily cap you set, when you connected it, when it was last used and the first two parts of the network address it was last used from, and hashes of its tokens. The page lists them. A connected app's record is kept while it stays connected; disconnecting it ends its tokens at once, and its record is deleted ${CONNECTED_APP_KEEP_DAYS} days later.</span>` : ""} For a monitor
+  daily purchase limit.${creditsSalesEnabled() ? ` When you ask for a key's unspent balance back, the key's record also keeps the amount refunded, when you asked, and Stripe's id for the refund, so the refund is sent once and can be traced. <span id="credits-sign-in">The purchase email is also how you buy and manage a balance: at <a href="/credits/account">/credits/account</a> you ask for a sign-in link and we send it to the address you enter (a purchase is made signed in, so a first purchase starts the same way, and the answer is the same for every address). The link carries a signed token that works once, for ${signInLifeWords()}; we keep a record that it was used until it would have expired. Signing in sets one cookie, <code>a402_acct</code>, limited to /credits/account: it holds a random session id and scripts cannot read it. On our server we keep a hash of that id with your email and the time you signed in (a new key is issued only within ten minutes of it), and the session ends after ${sessionIdleWords()} without use, after ${sessionMaxWords()} at most, or when you sign out. A key's record also keeps its history (each charge with the tool and the amount, top-ups with the payment that made them, refunds, and when a new key was issued), shown only to you on that page and as a CSV you download, and to whoever presents the key itself at <a href="/credits/spend">/credits/spend</a> (its balance, today's spend against its limits, its latest activity and each connected app's day), the spending limits you set on it, whether you revoked its key, whether you turned off the low-balance email, and, when a payment that loaded it is disputed or reported as possibly fraudulent, that state, the card network's reference for it and what became of the balance. To protect purchases we keep short-lived counts under keyed digests of purchase details, and pass Stripe digests with each payment, never the details themselves. We email a receipt for each purchase and top-up, and a notice once each time a balance drops under ${lowBalanceWords()}, and a notice when a call is refused by a daily spending limit you set (at most once a day); both can be turned off with the link in them or on the page.</span>` : ""}${creditsSalesEnabled() && mcpOAuthSwitch() ? ` <span id="connected-apps">When you connect an app to your credits (the connector sign-in), we email a six-digit code to the address you give (a purchase made there is made signed in, as on the balance page); we keep an HMAC of the code until it is used or expires, and a cookie, <code>a402_oauth</code>, limited to /oauth, ties the sign-in to your browser until it ends. For each app you connect we keep the name the app gave, the email, the balance's key id, the daily cap you set, when you connected it, when it was last used and the first two parts of the network address it was last used from, and hashes of its tokens. The page lists them. A connected app's record is kept while it stays connected; disconnecting it ends its tokens at once, and its record is deleted ${CONNECTED_APP_KEEP_DAYS} days later.</span>` : ""} For a monitor
   we also keep the subject you asked us to watch (a domain, ticker, fund, token or query), your email,
   the most recent 12 reports we generated and ${periodReceipts}, for the life of the subscription. The input you give a report (a ticker, a
   domain, a research question) is stored with the paid session so the report can be generated once and
@@ -464,7 +488,7 @@ ${walletSignInOn ? `  <li id="wallet-sign-in"><b>Wallet sign-in.</b> You can sig
   or document being deleted or expiring, the entries that name it lose the key name and values (the wallet,
   action and time stay, so the log still verifies), and a namespace with no keys, documents or grants left
   loses its whole log.</li>
-  <li><b>Free email alerts.</b> If you enter an email on a free report page to be told when a company, fund, domain or product changes, we store that address, the subject you chose and the dates we checked and emailed, and we send you a confirmation link first: nothing is watched and nothing else is sent until you click it. Alert emails go out at most once a day, only when something changed, through the same transactional provider, and every one carries a one-click unsubscribe link that ends the alert and stops all email. We do not use the address for anything else and do not share it.</li>
+  <li><b>Free email alerts.</b> If you enter an email on a free report page to be told when a company, fund, domain or product changes, we store that address, the subject you chose and the dates we checked and emailed, and we send you a confirmation link first: nothing is watched and nothing else is sent until you click it. Alert emails go out at most once a day, only when something changed, through the same transactional provider, and every one carries an unsubscribe link to a page whose button ends the alert and stops all email (opening the link alone changes nothing), and the one-click unsubscribe a mail app offers does the same. We do not use the address for anything else and do not share it.</li>
 </ul>
 
 <h2 id="third-parties">Third parties</h2>

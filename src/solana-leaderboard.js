@@ -48,7 +48,7 @@ import { trackStoreReady, leased, leaseStillHeld } from "./state-db.js";
 const { docs, docFor } = createDocumentCache();
 import { scanCoverage } from "./partial-answer.js";
 import { registerMemoryStore } from "./memory-stores.js";
-import { scheduleBoardRefresh, SLOT_PEER_FRESH_MS, BOARD_REFRESH_MS } from "./board-refresh-slots.js";
+import { scheduleBoardRefresh, SLOT_PEER_FRESH_MS, BOARD_REFRESH_MS, windDownUnlessAborted } from "./board-refresh-slots.js";
 
 export const SOLANA_LB_CACHE_FILE = process.env.SOLANA_LB_CACHE_FILE || "/data/solana-leaderboard.json";
 // Twice a day at the board's fixed slots (src/board-refresh-slots.js): the
@@ -93,6 +93,7 @@ const STATE_VERSION = 2;
 
 let current = emptyBoard();
 let inFlight = null;
+let inFlightRun = null; // { cut }: the scan in flight, and whether its signal fired
 let timer = null, kick = null, kick2 = null, slotSchedule = null;
 
 function emptyBoard() {
@@ -293,7 +294,7 @@ export async function readPayToIncremental(payTo, st, { rpc, creditFromTx, windo
  * then the previous row is kept marked stale (one hiccup never zeroes a
  * proven seller).
  */
-export async function scanSolanaSellers(payTos, { readFn, concurrency = CONCURRENCY, now = Date.now(), previous = current.rows, maxPayTos = MAX_PAYTOS, windowHours = null, retryPauseMs = RETRY_PAUSE_MS, onRow = null } = {}) {
+export async function scanSolanaSellers(payTos, { readFn, concurrency = CONCURRENCY, now = Date.now(), previous = current.rows, maxPayTos = MAX_PAYTOS, windowHours = null, retryPauseMs = RETRY_PAUSE_MS, onRow = null, signal = null } = {}) {
   const prevBy = new Map((previous || []).map((r) => [r.payTo, r]));
   const all = [...payTos.entries()];
   // How many there WERE to scan, kept beside how many we read. Without it the
@@ -301,10 +302,14 @@ export async function scanSolanaSellers(payTos, { readFn, concurrency = CONCURRE
   const candidates = all.length;
   const list = all.slice(0, maxPayTos);
   const rows = [];
-  let errors = 0, cursor = 0, rpcCalls = 0, txReads = 0, held = 0;
+  let errors = 0, cursor = 0, rpcCalls = 0, txReads = 0, held = 0, aborted = false;
   const started = now;
   const worker = async () => {
     for (;;) {
+      // The run's signal (src/board-refresh-slots.js) is read before each
+      // payTo: a scan past its bound stops here, every row read so far has
+      // moved its cursor, and the caller keeps the published board.
+      if (signal?.aborted) { if (cursor < list.length) aborted = true; return; }
       const entry = list[cursor++];
       if (!entry) return;
       const [payTo, origins] = entry;
@@ -341,6 +346,7 @@ export async function scanSolanaSellers(payTos, { readFn, concurrency = CONCURRE
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, concurrency) }, worker));
+  if (aborted) return { aborted: true, read: rows.length, of: list.length, durationMs: Date.now() - started, rpcCalls, txReads };
   return { at: Date.now(), rows, scanned: list.length, candidates, scanCap: maxPayTos, errors, heldForBudget: held, windowHours, durationMs: Date.now() - started, warm: false, rpcCalls, txReads };
 }
 
@@ -449,7 +455,7 @@ export function loadPersistedSolanaLeaderboard(file = SOLANA_LB_CACHE_FILE) {
   return false;
 }
 export function __setSolanaLeaderboardForTest(snap) { current = { ...current, ...snap }; }
-export function __resetSolanaLeaderboardForTest() { current = emptyBoard(); inFlight = null; }
+export function __resetSolanaLeaderboardForTest() { current = emptyBoard(); inFlight = null; inFlightRun = null; }
 export function _stateForTest() { return current.state; }
 
 /** Rebuild: list payTos, scan incrementally against the persisted per-payTo state, prime the gate, persist. Deduped in flight. */
@@ -469,6 +475,11 @@ const refreshSolanaLeaderboardLeased = leased("solana-leaderboard-refresh", { tt
 // changes.
 export async function refreshSolanaLeaderboard(opts = {}) {
   const peerFreshMs = Number.isFinite(opts.peerFreshMs) ? opts.peerFreshMs : REFRESH_MS / 2;
+  // A scan whose signal fired is winding down, not current: wait for it to
+  // stop, then rebuild afresh from the cursors it kept. Without the wait the
+  // lease reads busy and the cut-short scan stood in for this run.
+  // This run's own signal ends the wait (a cut run that never settles).
+  while (inFlight && inFlightRun?.cut) if (!(await windDownUnlessAborted(inFlight, opts.signal))) return { aborted: true };
   if (!inFlight && await adoptFreshStoredSolanaLeaderboard({ prime: opts.prime, peerFreshMs }).catch(() => false)) return { adopted: true };
   const r = await refreshSolanaLeaderboardLeased({ ...opts, peerFreshMs });
   if (r && r.skipped) await adoptPeerSolanaLeaderboard({ prime: opts.prime }).catch(() => {});
@@ -514,8 +525,17 @@ async function adoptFreshStoredSolanaLeaderboard({ prime, peerFreshMs, now = Dat
   if (at > ours) applyStoredSolanaLeaderboard(j, prime);
   return true;
 }
-async function refreshSolanaLeaderboardUnleased({ listPayTos, rpc, creditFromTx, readFn = null, prime, windowHours = 168, checkpointMs = CHECKPOINT_MS, peerFreshMs = 0 } = {}) {
+async function refreshSolanaLeaderboardUnleased({ listPayTos, rpc, creditFromTx, readFn = null, prime, windowHours = 168, checkpointMs = CHECKPOINT_MS, peerFreshMs = 0, signal = null } = {}) {
   if (inFlight) return inFlight;
+  const run = { cut: !!signal?.aborted };
+  let budgetRef = null;
+  const onAbort = () => {
+    run.cut = true;
+    // A payTo's backfill stops at its next page, as when the budget runs out.
+    if (budgetRef) budgetRef.left = 0;
+  };
+  signal?.addEventListener?.("abort", onAbort, { once: true });
+  inFlightRun = run;
   inFlight = (async () => {
     try {
       // Start from the newest cursors in the store: a restart lands this
@@ -526,7 +546,8 @@ async function refreshSolanaLeaderboardUnleased({ listPayTos, rpc, creditFromTx,
       if (await adoptFreshStoredSolanaLeaderboard({ prime, peerFreshMs }).catch(() => false)) return { adopted: true };
       const payTos = await listPayTos();
       const state = (current.state ||= {});
-      const budget = { left: BACKFILL_TX_PER_CYCLE };
+      const budget = { left: run.cut ? 0 : BACKFILL_TX_PER_CYCLE };
+      budgetRef = budget;
       // Unique across restarts too: a stuck record is persisted with the scan
       // it last failed in, and a new process must not read its own first
       // scan as that one.
@@ -538,7 +559,15 @@ async function refreshSolanaLeaderboardUnleased({ listPayTos, rpc, creditFromTx,
         lastCheckpoint = Date.now();
         checkpointSolanaLeaderboard();
       };
-      const next = await scanSolanaSellers(payTos, { readFn: read, windowHours, onRow });
+      const next = await scanSolanaSellers(payTos, { readFn: read, windowHours, onRow, signal });
+      if (next.aborted) {
+        // Cut short at its bound: the published board stays as it was and
+        // the cursors the rows read so far moved are saved with it, so the
+        // next scan resumes from them.
+        await checkpointSolanaLeaderboard();
+        console.warn(`[solana-leaderboard] scan stopped at its bound after ${next.read} of ${next.of} payTos: board kept, cursors saved`);
+        return { aborted: true };
+      }
       // Forget state for payTos no longer listed (bounded memory).
       for (const k of Object.keys(state)) if (!payTos.has(k)) delete state[k];
       if (!leaseStillHeld(LEASE_NAME)) {
@@ -554,7 +583,7 @@ async function refreshSolanaLeaderboardUnleased({ listPayTos, rpc, creditFromTx,
       console.log(`[solana-leaderboard] scanned ${next.scanned} payTos in ${next.durationMs}ms with ${next.rpcCalls} RPC calls, ${next.txReads} tx reads: ${next.rows.filter((r) => r.credits > 0).length} active, ${next.errors} unreadable`);
     } catch (e) {
       console.warn(`[solana-leaderboard] rebuild failed (previous board kept): ${String(e?.message || e).slice(0, 120)}`);
-    } finally { inFlight = null; }
+    } finally { inFlight = null; inFlightRun = null; signal?.removeEventListener?.("abort", onAbort); }
   })();
   return inFlight;
 }
@@ -571,7 +600,7 @@ export function startSolanaLeaderboard({ listPayTos, rpc, creditFromTx, prime, w
     if (slotSchedule) return;
     slotSchedule = scheduleBoardRefresh({
       board: "solana",
-      run: ({ slot }) => (slot ? refreshSolanaLeaderboard({ listPayTos, rpc, creditFromTx, prime, windowHours, peerFreshMs: SLOT_PEER_FRESH_MS }) : run()),
+      run: ({ slot, signal }) => refreshSolanaLeaderboard({ listPayTos, rpc, creditFromTx, prime, windowHours, signal, ...(slot ? { peerFreshMs: SLOT_PEER_FRESH_MS } : {}) }),
       snapshotAt: () => Number(current.at) || 0,
       bootDelayMs: delayMs,
       secondKickMs: 12 * 60_000,

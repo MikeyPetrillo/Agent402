@@ -66,6 +66,7 @@ import { ownFirstAttemptOf } from "./robinhood-order.js";
 import { pendingNotedTxsFor, takePendingAnswers, peekPendingAnswers, receiptUsesAuthorization } from "./pending-settle.js";
 import { stripControlChars as oneLine } from "./prepayment-refusal.js";
 import { x402McpEntryOf, mcpX402SlugOfToolName } from "./mcp-x402-routes.js";
+import { isNonDollarAsset } from "./non-dollar-assets.js";
 
 const ADDR = /^0x[0-9a-fA-F]{40}$/;
 const TX = /^0x[0-9a-fA-F]{64}$/;
@@ -237,6 +238,10 @@ export function lateSettleCandidate(ctx) {
     };
   }
   if (!txOk(req.network, tx)) return null;
+  // A token whose base units are not dollars (CASHCAT on Robinhood Chain)
+  // carries the USD price the request was sold at, the figure a debt for it
+  // is owed in (src/cashcat-accept.js stashes it on the request).
+  const usdPrice = isNonDollarAsset(req.network, req.asset) ? Number(String(ctx?.transportContext?.request?.adapter?.req?.__cashcatUsd ?? "").replace(/^\$/, "")) : null;
   // The EIP-3009 nonce (an exact payment), read before a transaction never
   // found is closed: another transaction may have used the authorization.
   const nonce = railOf(req.network) === "evm" && ctx?.paymentPayload?.payload?.authorization && NONCE.test(String(auth.nonce || "")) ? String(auth.nonce).toLowerCase() : null;
@@ -251,6 +256,7 @@ export function lateSettleCandidate(ctx) {
     resource: ctx?.paymentPayload?.resource?.url || null,
     ...(lateSlugOfTwin(ctx) ? { slug: lateSlugOfTwin(ctx) } : {}),
     validBefore: validBeforeOf(auth.validBefore ?? auth.deadline),
+    ...(Number.isFinite(usdPrice) && usdPrice > 0 ? { usd: usdPrice } : {}),
     // A payment our relayer settled first (the facilitator read dry) named
     // its transaction as the primary's answer: the entry says whose it is.
     via: ctx?.__a402LateTx?.via || (ownFirstAttemptOf(ctx?.paymentPayload, req.network) ? "own relayer" : "primary"),
@@ -537,6 +543,7 @@ export function createLateSettleBook({
         amount: String(c.amount), validBefore: validBeforeOf(c.validBefore), slug: typeof c.slug === "string" && SLUG_RE.test(c.slug) ? c.slug : slugOf(c.resource), via: String(c.via || "primary").slice(0, 60),
         ...(!byAuth && NONCE.test(String(c.authNonce || "")) ? { authNonce: String(c.authNonce).toLowerCase() } : {}),
         ...(c.unconfirmed === true ? { unconfirmed: true } : {}),
+        ...(Number.isFinite(Number(c.usd)) && Number(c.usd) > 0 ? { usd: Number(c.usd) } : {}),
         at: t, nextCheckAt: t + FIRST_CHECK_MS, checks: 0, unreadable: 0, failures: 0, state: "pending",
       };
       const r = await put(entry);
@@ -663,10 +670,15 @@ export function createLateSettleBook({
       if (outcome === "booked_owed") {
         evidence = e.tx || given;
         if (!evidence) return { ok: false, error: "booked_owed needs tx: the transfer that landed (the entry names none)" };
-        let dec = decimals == null || decimals === "" ? null : Number(decimals);
+        // A token whose base units are not dollars is owed at the USD price
+        // recorded when it was sold (the reconcile pass's rule), never a
+        // figure derived from its amount and decimals.
+        const nonDollar = isNonDollarAsset(e.network, e.asset);
+        if (nonDollar && !(Number(e.usd) > 0)) return { ok: false, error: "no USD price recorded for this non-dollar token payment; the entry is kept for a person to repay by hand" };
+        let dec = nonDollar || decimals == null || decimals === "" ? null : Number(decimals);
         if (dec != null && !(Number.isInteger(dec) && dec >= 0 && dec <= 36)) return { ok: false, error: "decimals must be an integer from 0 to 36" };
-        if (dec == null && railOf(e.network) !== "evm") return { ok: false, error: "pass decimals for a transfer on this network" };
-        if (dec == null) {
+        if (!nonDollar && dec == null && railOf(e.network) !== "evm") return { ok: false, error: "pass decimals for a transfer on this network" };
+        if (!nonDollar && dec == null) {
           try {
             const url = rpcFor(e.network);
             dec = Number(BigInt(await call(url, "eth_call", [{ to: e.asset, data: "0x313ce567" }, "latest"]) || "0x0"));
@@ -674,9 +686,9 @@ export function createLateSettleBook({
           if (!(Number.isInteger(dec) && dec >= 0 && dec <= 36)) return { ok: false, error: "the token's decimals could not be read; pass decimals" };
         }
         await recordOwed({
-          slug: e.slug, network: e.network, payer: e.payer, priceUsd: Number(e.amount) / 10 ** dec,
+          slug: e.slug, network: e.network, payer: e.payer, priceUsd: nonDollar ? Number(e.usd) : Number(e.amount) / 10 ** dec,
           tx: evidence, httpStatus: 402, wire: "x402",
-          note: `${SETTLED_AFTER_402}: booked by an operator: ${note.trim().slice(0, 120)}`,
+          note: `${SETTLED_AFTER_402}: booked by an operator${nonDollar ? `; paid in token ${e.asset}, ${e.amount} base units` : ""}: ${note.trim().slice(0, 120)}`,
         });
         if (!(await owedRecorded(evidence).catch(() => false))) return { ok: false, error: "the refund ledger did not take the debt; the entry is kept" };
       }
@@ -835,11 +847,16 @@ export function createLateSettleBook({
         out.served++;
         return;
       }
-      const decimals = await decimalsOf();
+      // A token whose base units are not dollars is owed at the USD price
+      // it was sold at, never a figure read from its token amount; with no
+      // such price the entry stays for a person (unresolved), never guessed.
+      const nonDollar = isNonDollarAsset(e.network, e.asset);
+      if (nonDollar && !(Number(e.usd) > 0)) throw new Error("no USD price recorded for a non-dollar token payment");
+      const decimals = nonDollar ? null : await decimalsOf();
       await recordOwed({
-        slug: e.slug, network: e.network, payer: e.payer, priceUsd: Number(e.amount) / 10 ** decimals,
+        slug: e.slug, network: e.network, payer: e.payer, priceUsd: nonDollar ? Number(e.usd) : Number(e.amount) / 10 ** decimals,
         tx: e.tx, httpStatus: 402, wire: "x402",
-        note: `${SETTLED_AFTER_402}: the transfer landed on chain after the buyer was refused`,
+        note: `${SETTLED_AFTER_402}: the transfer landed on chain after the buyer was refused${nonDollar ? `; paid in token ${e.asset}, ${e.amount} base units` : ""}`,
       });
       // Dropped only once the ledger holds the debt (a new row or one
       // already there for this tx); a write that did not land is retried.

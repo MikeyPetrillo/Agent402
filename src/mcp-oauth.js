@@ -416,6 +416,20 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     }
     return out.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
   }
+  // The grants bound to one key id, for the key holder's spend view
+  // (GET /api/credits/spend): the app's name, its cap and dates only; no
+  // email, network or token. The caller has already proved the key.
+  async function grantsForKey(keyId) {
+    const k = String(keyId || "");
+    if (!/^[0-9a-f]{12}$/.test(k)) return [];
+    const b = await view();
+    const out = [];
+    for (const [id, g] of Object.entries(b.grants)) {
+      if (g.keyId !== k || g.revokedAt) continue;
+      out.push({ id, app: g.clientName, capUsd: g.capUsd, createdAt: g.createdAt, lastUsedAt: g.lastUsedAt || null });
+    }
+    return out.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  }
   async function revokeForEmail(email, id) {
     const e = normEmail(email);
     if (!ID_RE.test(String(id || ""))) return false;
@@ -1026,5 +1040,5 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     });
   }
 
-  return { enabled, mount, resolveBearer, grantsForEmail, revokeForEmail, setCapForEmail, _view: view, _mintAccessForTest: () => mint(ACCESS_PREFIX) };
+  return { enabled, mount, resolveBearer, grantsForEmail, grantsForKey, revokeForEmail, setCapForEmail, _view: view, _mintAccessForTest: () => mint(ACCESS_PREFIX) };
 }

@@ -82,10 +82,20 @@ export const METERED_SLUGS = new Set([
   "block-receipts", "token-price-history",
   "nft-holdings", "nft-metadata", "gas-snapshot",
   "dex-pair", "dex-pool", "dex-quote",
+  // token-traders-kit.js: getLogs and transaction reads on the keyed lane only.
+  "token-top-traders",
   "nft-collection", "nft-floor",
   "l2-gas-comparison",
   // wallet-balances: the keyed EVM lane and the configured Solana RPC.
   "wallet-balances",
+  // wallet-positions, wallet-pnl: archive reads and wide log ranges need the
+  // keyed lane, which CI does not hold.
+  "wallet-positions", "wallet-pnl",
+  // stock-token-history reads the bars its background reader builds from
+  // historical logs (the keyed lane or EVM_RPC_4663); CI runs no reader, and
+  // with nothing stored and no reader it answers an uncharged 503
+  // (scripts/test-stock-token-history.js covers it offline).
+  "stock-token-history",
   // CDP (Coinbase Developer Platform keys). onchain-sql-schema is served from
   // a schema kept here and needs no key, so the sweeps drive it.
   "testnet-fund", "onramp-link", "onchain-sql",

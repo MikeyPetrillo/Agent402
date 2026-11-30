@@ -317,7 +317,7 @@ const res = await fetch("https://agent402.tools/api/hash", {
 
 Or skip all of this: paste \`https://agent402.tools/mcp\` into Claude as a
 custom connector and the free tier just works, or run
-\`npx -y agent402-mcp@0.17.2\` with an \`AGENT_KEY\` for the full catalog with spend
+\`npx -y agent402-mcp@0.18.0\` with an \`AGENT_KEY\` for the full catalog with spend
 caps enforced before any payment is signed.
 
 ## Why this matters
@@ -593,6 +593,7 @@ curl -s https://agent402.tools/v1/models \\
 |---|---|---|
 | 400 | the input was refused before the tool ran; the body carries \`expected\`, \`required\`, \`example\` and \`howToCall\` (method, URL and a ready body) | fix the request from \`howToCall\`; not charged on x402 |
 | 402 | the quote, or a refused payment; the first-contact 402 body carries the offer, \`howToCall\` and, on a job route, \`async\` | pay, or fund the wallet the refusal names |
+| 408 | a request body arrived too slowly while other callers needed its place (\`body-read-too-slow\`); a slow body with room to spare is read to the end, and a body sent at a normal upload speed is never cut this way | resend at a normal upload speed after \`Retry-After\`; nothing ran, and not charged on x402 |
 | 409 | the same keyed call is still running | wait \`Retry-After\`, then resend the same key with the same payment header to get its answer |
 | 422 | the tool cannot serve this input (an image too large to read, a body that is not an image), or a URL you supplied answered with a 4xx (\`attribution: "caller"\`) or refused this server's access (\`attribution: "upstream-access"\`) | read \`error\` and the \`howToCall\` note; not charged on x402 |
 | 429 | one of the limits above, or a wallet whose balance does not cover its paid calls in flight (below); the input is fine | wait \`Retry-After\` and retry the same call, or add funds when \`fix\` says so; not charged on x402 |
@@ -2161,7 +2162,7 @@ claude mcp add --transport http -s user agent402 https://agent402.tools/mcp
 Paid tools from a wallet, through the stdio server:
 
 \`\`\`bash
-claude mcp add agent402 -e AGENT_KEY=0x... -- npx -y agent402-mcp@0.17.2
+claude mcp add agent402 -e AGENT_KEY=0x... -- npx -y agent402-mcp@0.18.0
 \`\`\`
 
 **Use a new wallet holding only a few dollars of USDC. Never your main wallet.**
@@ -2175,7 +2176,7 @@ Or in \`.mcp.json\` at the project root:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.17.2"],
+      "args": ["-y", "agent402-mcp@0.18.0"],
       "env": { "AGENT_KEY": "\${AGENT_KEY}" }
     }
   }
@@ -2198,7 +2199,7 @@ Paid tools from a wallet:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.17.2"],
+      "args": ["-y", "agent402-mcp@0.18.0"],
       "env": { "AGENT_KEY": "0x..." }
     }
   }
@@ -2427,7 +2428,7 @@ prompted input (VS Code stores it, the file never carries it):
     "agent402": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.17.2"],
+      "args": ["-y", "agent402-mcp@0.18.0"],
       "env": { "AGENT_KEY": "\${input:agent402-key}" }
     }
   }
@@ -2453,7 +2454,7 @@ interpolation is Windsurf's own):
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.17.2"],
+      "args": ["-y", "agent402-mcp@0.18.0"],
       "env": { "AGENT_KEY": "\${env:AGENT_KEY}" }
     }
   }
@@ -2480,7 +2481,7 @@ Paid tools from a wallet:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.17.2"],
+      "args": ["-y", "agent402-mcp@0.18.0"],
       "env": { "AGENT_KEY": "0x..." },
       "disabled": false,
       "autoApprove": []
@@ -2518,7 +2519,7 @@ Paid tools from a wallet:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.17.2"],
+      "args": ["-y", "agent402-mcp@0.18.0"],
       "env": { "AGENT_KEY": "0x..." },
       "alwaysAllow": [],
       "disabled": false
@@ -2542,7 +2543,7 @@ Or in \`~/.codex/config.toml\`, paid tools from a wallet through the stdio serve
 \`\`\`toml
 [mcp_servers.agent402]
 command = "npx"
-args = ["-y", "agent402-mcp@0.17.2"]
+args = ["-y", "agent402-mcp@0.18.0"]
 env = { AGENT_KEY = "0x..." }
 \`\`\`
 
@@ -2586,7 +2587,7 @@ Or in \`~/.gemini/settings.json\` (\`httpUrl\` is the Streamable HTTP key;
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.17.2"],
+      "args": ["-y", "agent402-mcp@0.18.0"],
       "env": { "AGENT_KEY": "0x..." }
     }
   }

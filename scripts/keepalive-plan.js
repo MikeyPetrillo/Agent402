@@ -25,11 +25,18 @@
 //       names no MCP tool listing refuses the whole list (exit 2).
 //   node scripts/keepalive-plan.js low-water
 //       Prints the burner low-water mark in whole USD: one tail pass (and
-//       one MCP listings pass while BAZAAR_MCP_KEEPALIVE is "on") plus the
-//       margin, never under FLOOR_USD.
+//       one MCP listings pass while BAZAAR_MCP_KEEPALIVE is "on"), plus the
+//       most one presence check may sign (presenceCheckMicros: its three
+//       buys, each at its cap), plus the margin, never under FLOOR_USD. The
+//       heartbeat reads the balance every few minutes and a presence check
+//       runs every few hours, so a balance that crosses the mark pages while
+//       one more presence check and one more tail pass still fit.
 //
 // Env: TARGET_URL (default https://agent402.tools), MAX_SPEND_USD, MAX_ROUTES,
-// FLOOR_USD, ASKED, BAZAAR_MCP_KEEPALIVE.
+// FLOOR_USD, ASKED, BAZAAR_MCP_KEEPALIVE, and for low-water the presence
+// caps as the repo variables give them (empty: their defaults):
+// BAZAAR_PRESENCE_MAX_USD, BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD,
+// BAZAAR_PRESENCE_MCP_MAX_USD.
 //
 // The run logs are public: nothing here prints a total, a cap or a price, only
 // route counts, slugs and whether a cap held (the low-water mark goes to the
@@ -40,13 +47,28 @@ import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import {
   aboveCeilingRoutes, passMicros, microsToUsd, spendCapVerdict, routeCountVerdict,
-  priceSnapshot, changedPriceRoutes, burnerLowWaterUsd, PRICE_CHANGE_MAX_ROUTES,
+  priceSnapshot, changedPriceRoutes, burnerLowWaterUsd, PRICE_CHANGE_MAX_ROUTES, usdMicros, capOr,
+  PRESENCE_MAX_SPEND_USD, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD,
 } from "./lib/keepalive-plan.js";
 import { mcpListingRoutes, mcpListingSlugsOf, selectMcpListings, MCP_LISTING_TOOLS } from "./lib/mcp-listings.js";
 
 /** The MCP listings pass: every MCP tool listing live in the catalog that is
  *  priced and not an exempt kind. */
 export const mcpPassRoutes = (pricing) => mcpListingRoutes(pricing).filter((r) => !r.exempt && r.micros > 0);
+
+/** The most one presence check (scripts/bazaar-presence.js) may sign, in
+ *  micro-USD: the route buy and the buy above the ceiling each at its cap (the
+ *  most its process may sign, retries included), and the MCP listing buy at
+ *  its cap or the live listings' list prices together, whichever is less (it
+ *  signs no more than the listings it buys, each once). Caps as the repo
+ *  variables give them; empty reads as the presence check's default. */
+export function presenceCheckMicros(pricing, { routeCapUsd, aboveCapUsd, mcpCapUsd } = {}) {
+  const pool = passMicros(mcpPassRoutes(pricing));
+  const mcpCap = capOr(mcpCapUsd, null);
+  return usdMicros(capOr(routeCapUsd, PRESENCE_MAX_SPEND_USD))
+    + usdMicros(capOr(aboveCapUsd, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD))
+    + (mcpCap === null ? pool : Math.min(usdMicros(mcpCap), pool));
+}
 
 async function readPricing(target) {
   const r = await fetch(`${target.replace(/\/+$/, "")}/api/pricing`, { signal: AbortSignal.timeout(30_000) });
@@ -80,7 +102,8 @@ export async function run(argv, { env = process.env, log = console.log, err = co
   if (cmd === "low-water") {
     // The MCP listings pass draws on the burner only while its schedule is on.
     const mcpOn = String(env.BAZAAR_MCP_KEEPALIVE || "").trim() === "on";
-    const pass = microsToUsd(passMicros(aboveCeilingRoutes(pricing)) + (mcpOn ? passMicros(mcpPassRoutes(pricing)) : 0));
+    const presence = presenceCheckMicros(pricing, { routeCapUsd: env.BAZAAR_PRESENCE_MAX_USD, aboveCapUsd: env.BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD, mcpCapUsd: env.BAZAAR_PRESENCE_MCP_MAX_USD });
+    const pass = microsToUsd(passMicros(aboveCeilingRoutes(pricing)) + (mcpOn ? passMicros(mcpPassRoutes(pricing)) : 0) + presence);
     log(String(burnerLowWaterUsd(pass, { floorUsd: Number(env.FLOOR_USD) || 0 })));
     return 0;
   }

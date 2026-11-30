@@ -13,11 +13,11 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1155 variables in 116 groups.
+1173 variables in 117 groups.
 
 ## Contents
 
-[AGENT402](#agent402) · [ALERT](#alert) · [ALGORAND](#algorand) · [ANALYTICS](#analytics) · [ANSWER](#answer) · [ARC](#arc) · [ATTEST](#attest) · [AVM](#avm) · [AWS](#aws) · [BACKUP](#backup) · [BASE](#base) · [BAZAAR](#bazaar) · [BROKEN](#broken) · [BUDGET](#budget) · [CDN](#cdn) · [CDP](#cdp) · [CELO](#celo) · [CIRCLE](#circle) · [COINGECKO](#coingecko) · [COMPOSITE](#composite) · [CRAWL](#crawl) · [CREDITS](#credits) · [DATABENTO](#databento) · [DECIDE](#decide) · [DECISION](#decision) · [DIRECT](#direct) · [DISCOVERY](#discovery) · [EMAIL](#email) · [EMBEDDINGS](#embeddings) · [EVM](#evm) · [EXTERNAL](#external) · [FACILITATOR](#facilitator) · [FIRST](#first) · [FLOOR](#floor) · [FREE](#free) · [FUNDING](#funding) · [FUNNEL](#funnel) · [GATEWAY](#gateway) · [HANGUP](#hangup) · [HARDCAP](#hardcap) · [HTML](#html) · [HTTP](#http) · [HUMAN](#human) · [INDEX](#index) · [INFLIGHT](#inflight) · [INK](#ink) · [JUDGE](#judge) · [LATE](#late) · [LAZY](#lazy) · [LEADERBOARD](#leaderboard) · [LEDGER](#ledger) · [LOOP](#loop) · [MCP](#mcp) · [MEMORY](#memory) · [MONAD](#monad) · [MPP](#mpp) · [MTA](#mta) · [NETWORK](#network) · [OCR](#ocr) · [ONCHAIN](#onchain) · [OPEN](#open) · [OPENROUTER](#openrouter) · [OUR](#our) · [OUTBOUND](#outbound) · [OX](#ox) · [PAYAI](#payai) · [PAYMENT](#payment) · [PENDING](#pending) · [POSTHOG](#posthog) · [POW](#pow) · [PRICE](#price) · [PROGRAMMATIC](#programmatic) · [RAILWAY](#railway) · [RECEIPT](#receipt) · [REDIS](#redis) · [REFERRAL](#referral) · [REFUND](#refund) · [RENDER](#render) · [RERANK](#rerank) · [RETURNING](#returning) · [REVENUE](#revenue) · [ROBINHOOD](#robinhood) · [ROUTE](#route) · [ROUTER](#router) · [RUGCHECK](#rugcheck) · [SANCTIONS](#sanctions) · [SEARCH](#search) · [SELLER](#seller) · [SETTLE](#settle) · [SHARED](#shared) · [SHED](#shed) · [SIWE](#siwe) · [SOLANA](#solana) · [SOLVADOR](#solvador) · [SOR](#sor) · [SQL](#sql) · [STALL](#stall) · [STATE](#state) · [STATUS](#status) · [STELLAR](#stellar) · [STRIPE](#stripe) · [SVM](#svm) · [TEMPO](#tempo) · [TOOL](#tool) · [TOP](#top) · [TRAFFIC](#traffic) · [TRIAL](#trial) · [TWEET](#tweet) · [TWITTER](#twitter) · [TYPESAFE](#typesafe) · [UPSTREAM](#upstream) · [WALLET](#wallet) · [WISH](#wish) · [X](#x) · [X402](#x402) · [Other](#other)
+[AGENT402](#agent402) · [ALERT](#alert) · [ALGORAND](#algorand) · [ANALYTICS](#analytics) · [ANSWER](#answer) · [ARC](#arc) · [ATTEST](#attest) · [AVM](#avm) · [AWS](#aws) · [BACKUP](#backup) · [BASE](#base) · [BAZAAR](#bazaar) · [BROKEN](#broken) · [BUDGET](#budget) · [CDN](#cdn) · [CDP](#cdp) · [CELO](#celo) · [CIRCLE](#circle) · [COINGECKO](#coingecko) · [COMPOSITE](#composite) · [CRAWL](#crawl) · [CREDITS](#credits) · [DATABENTO](#databento) · [DECIDE](#decide) · [DECISION](#decision) · [DIRECT](#direct) · [DISCOVERY](#discovery) · [EMAIL](#email) · [EMBEDDINGS](#embeddings) · [EVM](#evm) · [EXTERNAL](#external) · [FACILITATOR](#facilitator) · [FIRST](#first) · [FLOOR](#floor) · [FREE](#free) · [FUNDING](#funding) · [FUNNEL](#funnel) · [GATEWAY](#gateway) · [HANGUP](#hangup) · [HARDCAP](#hardcap) · [HTML](#html) · [HTTP](#http) · [HUMAN](#human) · [INDEX](#index) · [INFLIGHT](#inflight) · [INK](#ink) · [JUDGE](#judge) · [LATE](#late) · [LAZY](#lazy) · [LEADERBOARD](#leaderboard) · [LEDGER](#ledger) · [LOOP](#loop) · [MCP](#mcp) · [MEMORY](#memory) · [MONAD](#monad) · [MPP](#mpp) · [MTA](#mta) · [NETWORK](#network) · [OCR](#ocr) · [ONCHAIN](#onchain) · [OPEN](#open) · [OPENROUTER](#openrouter) · [OUR](#our) · [OUTBOUND](#outbound) · [OX](#ox) · [PAYAI](#payai) · [PAYMENT](#payment) · [PENDING](#pending) · [POSTHOG](#posthog) · [POW](#pow) · [PRICE](#price) · [PROGRAMMATIC](#programmatic) · [RAILWAY](#railway) · [RECEIPT](#receipt) · [REDIS](#redis) · [REFERRAL](#referral) · [REFUND](#refund) · [RENDER](#render) · [RERANK](#rerank) · [RETURNING](#returning) · [REVENUE](#revenue) · [ROBINHOOD](#robinhood) · [ROUTE](#route) · [ROUTER](#router) · [RUGCHECK](#rugcheck) · [SANCTIONS](#sanctions) · [SEARCH](#search) · [SELLER](#seller) · [SETTLE](#settle) · [SHARED](#shared) · [SHED](#shed) · [SIWE](#siwe) · [SOLANA](#solana) · [SOLVADOR](#solvador) · [SOR](#sor) · [SQL](#sql) · [STALL](#stall) · [STATE](#state) · [STATUS](#status) · [STELLAR](#stellar) · [STOCK](#stock) · [STRIPE](#stripe) · [SVM](#svm) · [TEMPO](#tempo) · [TOOL](#tool) · [TOP](#top) · [TRAFFIC](#traffic) · [TRIAL](#trial) · [TWEET](#tweet) · [TWITTER](#twitter) · [TYPESAFE](#typesafe) · [UPSTREAM](#upstream) · [WALLET](#wallet) · [WISH](#wish) · [X](#x) · [X402](#x402) · [Other](#other)
 
 ## AGENT402
 
@@ -171,7 +171,7 @@ holds it.
 | `BASE_NOTIFICATIONS_API_KEY` | Base notifications API key (a credential, set on the host); /health reports only whether it is set. |  | `src/server.js` |
 | `BASE_RPCS` | Base RPC endpoints. |  | `src/leaderboard.js` |
 | `BASE_SEPOLIA_DENIM_ACTIVATION_TIMESTAMP` | Base sepolia denim activation timestamp. |  | `src/chain-block-time.js` |
-| `BASE_URL` | Public origin of this deployment, used in links, examples, the canonical host and operator Origin checks. | `https://agent402.tools` | `src/answer-share.js`, `src/data-attribution.js`, `src/mpp-stripe.js` and 5 more |
+| `BASE_URL` | Public origin of this deployment, used in links, examples, the canonical host and operator Origin checks. | `https://agent402.tools` | `src/answer-share.js`, `src/data-attribution.js`, `src/job-notify.js` and 6 more |
 
 ## BAZAAR
 
@@ -565,7 +565,7 @@ holds it.
 | --- | --- | --- | --- |
 | `HTTP_HEADERS_TIMEOUT_MS` | HTTP headers timeout, in milliseconds. |  | `src/server.js` |
 | `HTTP_KEEPALIVE_TIMEOUT_MS` | HTTP keepalive timeout, in milliseconds. |  | `src/server.js` |
-| `HTTP_REQUEST_TIMEOUT_MS` | HTTP request timeout, in milliseconds. |  | `src/server.js` |
+| `HTTP_REQUEST_TIMEOUT_MS` | HTTP request timeout, in milliseconds. The large-body gate reads the same value: when a newcomer would be refused busy, a held body that cannot finish before it at its own read rate gives its place up (408). |  | `src/large-body-gate.js` |
 
 ## HUMAN
 
@@ -1089,6 +1089,14 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `ROBINHOOD_AMBIGUOUS_WAIT_MS` | Robinhood ambiguous wait, in milliseconds. |  | `src/robinhood-outage.js` |
+| `ROBINHOOD_CASHCAT_ACCEPT` | on offers CASHCAT beside USDG on Robinhood Chain (Permit2, settled by our own relayer) once the boot gate confirms the contracts on chain; anything else: off. |  | `src/cashcat-accept.js` |
+| `ROBINHOOD_CASHCAT_MAX_DRIFT` | Largest spot against ten-minute TWAP gap (fraction) a pool may show and still price CASHCAT. |  | `src/cashcat-quote.js` |
+| `ROBINHOOD_CASHCAT_MAX_SPREAD` | Largest gap (fraction) between the direct and WETH-hop CASHCAT prices before no quote is given. |  | `src/cashcat-quote.js` |
+| `ROBINHOOD_CASHCAT_MIN_POOL_USD` | Counter-side balance, in USD, a pool must hold to price CASHCAT. |  | `src/cashcat-quote.js` |
+| `ROBINHOOD_CASHCAT_MIN_PRICE_USD` | Least route price, in USD, that carries the CASHCAT accept on Robinhood Chain; the own relayer refuses a CASHCAT settle under it (0: any). |  | `src/changelog.js`, `src/network-floors.js`, `src/robinhood-relayer.js` |
+| `ROBINHOOD_CASHCAT_PRICE_MOVE_BPS` | How far CASHCAT's price may move against a quote this server issued (basis points of the route's price) before an x402 payment at that quote is refused, with nothing settled. |  | `src/cashcat-accept.js` |
+| `ROBINHOOD_CASHCAT_QUOTE_MAX_AGE_SECONDS` | Oldest CASHCAT price quote a 402 uses; older, the CASHCAT accept is left out. |  | `src/cashcat-quote.js` |
+| `ROBINHOOD_CASHCAT_QUOTE_REFRESH_SECONDS` | Least time between CASHCAT price reads (made on demand, never waited for). |  | `src/cashcat-quote.js` |
 | `ROBINHOOD_FACILITATOR_URL` | Robinhood Chain facilitator URL. |  | `src/facilitator-public-index.js`, `src/payments.js` |
 | `ROBINHOOD_FALLBACK_RECHECK_MS` | Robinhood fallback recheck, in milliseconds. |  | `src/payments.js` |
 | `ROBINHOOD_MIN_PRICE_USD` | Price floor on Robinhood Chain, in USD (unset or 0: none, the list price is quoted). |  | `src/changelog.js`, `src/network-floors.js` |
@@ -1387,6 +1395,16 @@ holds it.
 | `STELLAR_HORIZON_URLS` | Stellar horizon URLs. |  | `src/revenue-live.js` |
 | `STELLAR_WALLET_ADDRESS` | Stellar address that receives USDC on the Stellar rail. |  | `src/own-wallets.js`, `src/payments.js`, `src/revenue-live.js` and 1 more |
 
+## STOCK
+
+| Variable | Purpose | Default | Read in |
+| --- | --- | --- | --- |
+| `STOCK_DATA_PROVIDER` | Stock data provider behind stock-history, daily venue bars at least 24 hours old (off lists none; stock-quote is never listed). |  | `src/tools/stock-provider.js` |
+| `STOCK_SWAP_READER_KEYED_DAILY_MAX` | The stock token swap reader's daily share of the keyed lane's shared call ceiling (getLogs requests; default three hundredths of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). The reader also stops for the day's rest once that ceiling's count reaches nine tenths of it. |  | `src/upstream-hard-caps.js` |
+| `STOCK_TOKEN_BARS_FILE` | File holding the stock token swap bars without a state database (default /data/stock-token-swap-bars.json, the temp directory without a volume). |  | `src/stock-swap-reader.js` |
+| `STOCK_TOKEN_HISTORY_READER` | on runs the background stock token swap reader (the bars behind stock-token-history and the 24-hour fields of stock-token-price); off stops it. Unset follows the crawl switch rules: on in a production boot, off under CI and elsewhere. It also needs a lane that serves historical logs on Robinhood Chain (the keyed lane or EVM_RPC_4663). |  | `src/stock-swap-reader.js` |
+| `STOCK_TOKEN_PRICE_KEYED_DAILY_MAX` | The stock-token-price tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one twentieth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call answers 503 with Retry-After at the next UTC day and charges nothing. |  | `src/upstream-hard-caps.js` |
+
 ## STRIPE
 
 | Variable | Purpose | Default | Read in |
@@ -1555,6 +1573,8 @@ holds it.
 | `WALLET_CHUNK` | Wallet chunk. | `200` | `src/leaderboard.js` |
 | `WALLET_DAILY_LEDGER_FILE` | Wallet daily ledger file path. | `/data/wallet-daily-spend.json` | `src/external-spend-guard.js` |
 | `WALLET_ENS` | Wallet ENS. | `agent402.base.eth` | `src/server.js` |
+| `WALLET_PNL_KEYED_DAILY_MAX` | The wallet-pnl tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one tenth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call answers 503 with Retry-After at the next UTC day and charges nothing. |  | `src/upstream-hard-caps.js` |
+| `WALLET_POSITIONS_KEYED_DAILY_MAX` | The wallet-positions tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one tenth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call answers 503 with Retry-After at the next UTC day and charges nothing. |  | `src/upstream-hard-caps.js` |
 
 ## WISH
 
@@ -1615,7 +1635,7 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `ACCEPT_OUTPUT_SCHEMA` | Accept output schema. |  | `src/accept-output-schema.js` |
-| `ALCHEMY_API_KEY` | Key for the on-chain data host behind chain reads (a credential, set on the host). |  | `src/leaderboard.js`, `src/payer-operators.js`, `src/revenue-live.js` and 9 more |
+| `ALCHEMY_API_KEY` | Key for the on-chain data host behind chain reads (a credential, set on the host). |  | `src/leaderboard.js`, `src/payer-operators.js`, `src/revenue-live.js` and 11 more |
 | `APOLLO_API_KEY` | Apollo API key (a credential, set on the host). |  | `src/tools/b2b-enrich-kit.js` |
 | `AUDIO_DECODE_SLOTS` | Audio decode slots. |  | `src/tools/media-kit.js` |
 | `BING_SITE_URL` | Bing site URL. | `https://agent402.tools/` | `src/search-data.js` |
@@ -1661,6 +1681,7 @@ holds it.
 | `GSC_SERVICE_ACCOUNT_JSON` | Search Console service account JSON. |  | `src/search-data.js` |
 | `GSC_SITE_URL` | Search Console site URL. | `sc-domain:agent402.tools` | `src/search-data.js` |
 | `HEAP_SAMPLING` | Heap sampling. |  | `src/boot-profile.js` |
+| `HEIC_DECODE` | on decodes HEIC (HEVC-coded) photos for the image tools, image-ocr, barcode-decode and images-to-pdf, when the optional decoder package (libheif-js) is installed; unset or any other value runs no HEVC decoder and a HEIC photo sent to them answers 415 (image-exif reads HEIC EXIF either way). |  | `src/heic-switch.js` |
 | `HL_STALE_MAX_MS` | Hl stale maximum, in milliseconds. |  | `src/tools/hyperliquid-shared.js` |
 | `HOST_FIGURES_TTL_MS` | Host figures lifetime, in milliseconds. |  | `src/server.js` |
 | `HUNTER_API_KEY` | Hunter API key (a credential, set on the host). |  | `src/tools/b2b-enrich-kit.js` |
@@ -1670,6 +1691,8 @@ holds it.
 | `INDEXNOW_KEY` | Indexnow key (a credential, set on the host). |  | `src/server.js` |
 | `JEV_DAILY_MAX_TOKENS` | Jev daily maximum tokens. |  | `src/tool-judge.js` |
 | `JEV_MODEL` | Jev model. | `jev-1.14.0` | `src/discovery-rerank.js`, `src/tool-judge.js`, `src/tools/judge-kit.js` and 1 more |
+| `JOB_NOTIFY` | Job-done notices (on, exactly; off by default): an async job or MCP task may name an optional https URL for one signed POST, or one optional email address for one plain message, when it ends (src/job-notify.js); either is held in memory until sent or the job expires. |  | `src/job-notify.js` |
+| `JOB_NOTIFY_STOPS_DIR` | Directory for the job-done email stop list, one file per stopped address's keyed hash (never an address), when no state database is configured; memory when unset (src/job-notify-stops.js). With a state database each stop is one row in its records table. |  | `src/job-notify-stops.js` |
 | `JUPITER_API_BASE` | Jupiter API base. |  | `src/tools/solana-intel-kit.js` |
 | `JUPITER_API_KEY` | Jupiter API key (a credential, set on the host). |  | `src/tools/solana-intel-kit.js` |
 | `KALSHI_TOOLS` | on lists the prediction-market tools that read the Kalshi API; unset or any other value leaves them unlisted and their routes answer a free 503. |  | `src/kalshi-switch.js` |
@@ -1738,9 +1761,9 @@ holds it.
 | `SPAN_BLOCKS` | Span blocks. |  | `src/leaderboard.js` |
 | `STATS_ALLOW_EPHEMERAL` | Stats allow ephemeral. |  | `src/router-pool.js`, `src/stats.js` |
 | `STATS_DB_DIR` | Stats database directory. |  | `src/router-pool.js`, `src/stats.js` |
-| `STOCK_DATA_PROVIDER` | Stock data provider behind stock-history, daily venue bars at least 24 hours old (off lists none; stock-quote is never listed). |  | `src/tools/stock-provider.js` |
 | `SUBSCRIPTIONS_REPLAY_MS` | Subscriptions replay, in milliseconds. |  | `src/stripe-subscriptions.js` |
 | `TELEMETRY_ID_SECRET` | Telemetry id secret (a credential, set on the host). |  | `src/payments.js`, `src/posthog.js`, `src/subject-wallet.js` and 1 more |
+| `TOKEN_TOP_TRADERS_KEYED_DAILY_MAX` | The token-top-traders tool's daily share of the keyed lane's shared call ceiling (HTTP requests to the keyed host; default fifteen hundredths of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call answers 503 with Retry-After at the next UTC day, before any read. |  | `src/upstream-hard-caps.js` |
 | `TRANSCRIBE_LONG` | Set to on to list and serve the thirty-minute transcription tier (/api/transcribe-long). |  | `src/tools/stt-kit.js` |
 | `TREASURY_YIELD_BUDGET_MS` | Treasury yield budget, in milliseconds. |  | `src/tools/macro-kit.js` |
 | `TREASURY_YIELD_REFRESH` | Treasury yield refresh. |  | `src/tools/macro-kit.js` |
@@ -1758,7 +1781,7 @@ holds it.
 
 | Pattern | Purpose | Read in |
 | --- | --- | --- |
-| `EVM_RPC_<X>` | EVM RPC endpoint. | `src/evm-rpcs.js` |
+| `EVM_RPC_<X>` | EVM RPC endpoint. | `src/evm-rpcs.js`, `src/tools/token-traders-kit.js`, `src/tools/wallet-evm-reads.js` |
 | `REFUND_RPC_<X>` | Refund RPC endpoint. | `src/evm-rpcs.js` |
 | `REVENUE_LEDGER_FROM_<X>` | Revenue ledger from. | `src/revenue-ledger.js` |
 | `SOR_WALLET_DAILY_MAX_USD_<X>` | Router wallet daily maximum, in USD. | `src/external-spend-guard.js` |

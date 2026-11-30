@@ -35,6 +35,7 @@ const USDC_DECIMALS = 6;
 import { evmDomainsOfAccepts, domainTruthFor } from "./evm-usdc-domain.js";
 import { unpackRequestContract } from "./request-contract.js";
 import { boundedProbeExample, MAX_EXAMPLE_BYTES } from "./probe-example.js";
+import { paymentIdentifierPlan, PAYMENT_IDENTIFIER } from "./payment-identifier-buyer.js";
 const USDC_NAME = /^(usdc|usd coin)$/i;
 
 /**
@@ -89,6 +90,53 @@ export function acceptsFromLive402({ header, body } = {}) {
     if (hit) return hit;
   }
   return null;
+}
+
+/**
+ * The 402's challenge object itself (the one holding `accepts`), read the
+ * way acceptsFromLive402 reads the array: header first, then the body, one
+ * wrapper deep. Null when no challenge object holds accepts.
+ */
+export function challengeFromLive402({ header, body } = {}) {
+  const holds = (o) => o && typeof o === "object" && ["accepts", "paymentRequirements", "payment_requirements", "requirements"].some((k) => Array.isArray(o[k]) && o[k].length);
+  const dig = (obj) => {
+    if (!obj || typeof obj !== "object") return null;
+    if (holds(obj)) return obj;
+    for (const k of ["payment", "x402", "paymentRequired", "payment_required", "data", "error"]) {
+      if (holds(obj[k])) return obj[k];
+    }
+    return null;
+  };
+  if (typeof header === "string" && header.trim()) {
+    try { const hit = dig(JSON.parse(Buffer.from(header.trim(), "base64").toString("utf8"))); if (hit) return hit; } catch { /* fall through */ }
+  }
+  if (typeof body === "string" && body.trim()) {
+    try { const hit = dig(JSON.parse(body)); if (hit) return hit; } catch { /* unreadable */ }
+  }
+  if (body && typeof body === "object") return dig(body);
+  return null;
+}
+
+/** The accepts array a challenge object holds (challengeFromLive402), by
+ *  the key order acceptsFromLive402 reads, or null. */
+export function acceptsOfChallenge(challenge) {
+  if (!challenge || typeof challenge !== "object") return null;
+  for (const k of ["accepts", "paymentRequirements", "payment_requirements", "requirements"]) {
+    if (Array.isArray(challenge[k]) && challenge[k].length) return challenge[k];
+  }
+  return null;
+}
+
+/**
+ * A required x402 extension in the challenge that the router's buyer cannot
+ * fill, judged by the same rule the buyer refuses on before it signs
+ * (src/payment-identifier-buyer.js): `{ extension, reason }`, or null when
+ * there is none (absent, optional, or fillable).
+ */
+export function unfillableExtensionOf(challenge) {
+  if (!challenge || typeof challenge !== "object") return null;
+  const plan = paymentIdentifierPlan(challenge);
+  return plan.kind === "unsupported" ? { extension: PAYMENT_IDENTIFIER, reason: String(plan.reason) } : null;
 }
 
 /** Is this accepts entry denominated in USDC? Checked by NAME (what x402 v2

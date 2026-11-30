@@ -32,7 +32,11 @@ function sources(dir, out = []) {
   }
   return out;
 }
-const files = sources(fileURLToPath(new URL("../src", import.meta.url)));
+// The changelog is a record of what shipped: an entry naming a retired id
+// (often the entry that announced its successor) stays true after the date
+// and is no request, so src/changelog.js is not read.
+const files = sources(fileURLToPath(new URL("../src", import.meta.url))).filter((f) => !f.endsWith("/src/changelog.js"));
+if (!files.some((f) => f.endsWith("/src/tools/llm-gateway-kit.js"))) { console.log("FAIL the scan does not read src/tools/llm-gateway-kit.js"); process.exit(1); }
 const RETIREMENT_KEY = /(["'`])[^"'`\n]+\1:\s*\{\s*until:/g;
 // An air-quality pollutant code ("o3" is ozone) is a contract value, not a
 // model id: a quoted value under a `pollutant` key is not read.

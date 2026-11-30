@@ -53,6 +53,8 @@ export const CLIENT_PACKAGES = Object.freeze([
   "agent402-runner-tools",
   "agent402-function-calling",
   "agent402-agent-loop-tools",
+  "agent402-worker-functions",
+  "agent402-worker-functions-py",
 ]);
 const PACKAGE_SET = new Set(CLIENT_PACKAGES);
 const TOKEN_RE = /^[A-Za-z0-9./-]{1,40}$/;

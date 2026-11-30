@@ -1,6 +1,7 @@
 // Unit tests for the one-call tool resolver (/api/find). Pure, no network.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { findTools, applyFrontDoorTerms } from "../src/find.js";
+import { taskKeyNouns } from "../src/find-key-noun.js";
 import { API_TOOLS } from "../src/tools/api-kit.js";
 import { CRYPTO_TOOLS } from "../src/tools/crypto-kit.js";
 import { MEV_AND_L2_TOOLS } from "../src/tools/mev-and-l2-kit.js";
@@ -736,6 +737,40 @@ JSON.parse(JSON.stringify(findTools(CATALOG, "extract", { baseUrl: "https://agen
   ok(slugs("address label")[0] === "address-label" && slugs("addr")[0] === "address-label" && slugs("address")[0] === "address-label", "CONTROL: address and addr queries find the address tool as before");
   ok(slugs("candle statistics")[0] === "coin-ohlc" && slugs("mean range and outliers")[0] === "stats" && !slugs("mean range and outliers").includes("coin-ohlc"), `CONTROL: a candle query finds the candle tool, and "and" in a statistics task does not (${slugs("mean range and outliers").join(", ")})`);
   ok(slugs("pad")[0] === "pad-string" && slugs("label")[0] === "address-label" && slugs("stat").includes("stats") && slugs("stat").includes("coin-ohlc"), "CONTROL: every other word is a plain substring (pad, label, stat)");
+}
+
+// THE THING ASKED FOR: the head of a task's object phrase, and the owner a
+// possessive names, must be covered by the top hit, or the query is a miss.
+{
+  const kn = (q) => taskKeyNouns(q);
+  ok(kn("youtube video transcript").head === "transcript", `the head is the last content word (${JSON.stringify(kn("youtube video transcript"))})`);
+  ok(kn("person's work email").head === "email" && kn("person's work email").possessor === "person" && kn("a person\u2019s phone number").possessor === "person", "a possessive names the owner, either apostrophe");
+  ok(kn("dns lookup").head === "dns" && kn("whois api").head === "whois" && kn("ens lookup tool").head === "ens", "a word for the act of looking is skipped for the one before it");
+  ok(kn("decode a base64 string into plaintext").head === null && kn("query a month of solana instructions").head === null && kn("parse and validate a json configuration file").head === null, "a sentence (a linking word after its first word) gives no head");
+  ok(kn("readclean https://example.com/post").head === "readclean" && kn("validate me@x.com").head === null, "a URL, an address or a host is never the head");
+  ok(kn("").head === null && kn({ toString: () => "dns" }).head === "dns" && (kn("x".repeat(5000)).head || "").length <= 500 && kn(`${"word ".repeat(2000)}transcript`).head === "word", "empty, object and long input are bounded (the first 24 words of the first 500 characters)");
+  const cat = [
+    { slug: "search-videos", name: "Video search", description: "Ranked YouTube and web video results: title, url, creator.", category: "search", tags: ["video", "youtube"] },
+    { slug: "email-validate", name: "Validate an email", description: "Email syntax and MX check.", category: "email", tags: ["email", "work"] },
+    { slug: "dns-lookup", name: "DNS lookup", description: "Resolve DNS records for a domain.", category: "network", tags: ["dns"] },
+    { slug: "transcribe", name: "Transcribe audio", description: "Speech to a transcript.", category: "audio", tags: ["speech"] },
+    { slug: "person-name", name: "Parse a name", description: "Split a person name into parts.", category: "text", tags: ["name"] },
+    { slug: "birthday", name: "Birthday", description: "Age of a person from a birth date.", category: "time", tags: ["age"] },
+  ];
+  const yt = findTools(cat, "youtube video likes");
+  ok(yt.results[0]?.slug === "search-videos" && yt.rarestTermCovered === false && yt.keyNounsCovered === false && (yt.keyNouns || []).join() === "likes", `a top hit that covers the modifiers and not the head is a miss (top ${yt.results[0]?.slug}, ${JSON.stringify(yt.keyNouns)})`);
+  // A task a capability family names (src/capability-gaps.js) is decided by
+  // the family first: the miss stands and the head is not read again.
+  const ytGap = findTools(cat, "youtube video transcript");
+  ok(ytGap.results[0]?.slug === "search-videos" && ytGap.rarestTermCovered === false && ytGap.capabilityGap === "youtube-transcript" && !("keyNouns" in ytGap), `a family's task is a miss through the family (${ytGap.capabilityGap}, ${JSON.stringify(ytGap.keyNouns)})`);
+  const em = findTools(cat, "person's work email");
+  ok(em.results[0]?.slug === "email-validate" && em.rarestTermCovered === false && (em.keyNouns || []).includes("person") && em.keyNounsCovered === false, `a top hit that covers the head and not the owner is a miss (rarest ${em.rarestTerm}, ${JSON.stringify(em.keyNouns)})`);
+  const vs = findTools(cat, "youtube video search");
+  ok(vs.results[0]?.slug === "search-videos" && vs.rarestTermCovered === true && vs.keyNounsCovered === true, `CONTROL: the same tool asked for what it does is served (${JSON.stringify(vs.keyNouns)})`);
+  const dl = findTools(cat, "dns lookup");
+  ok(dl.results[0]?.slug === "dns-lookup" && dl.rarestTermCovered === true && dl.keyNounsCovered === true, "CONTROL: dns lookup is served");
+  const tr = findTools(cat, "decode audio into a transcript");
+  ok(!("keyNouns" in tr), "CONTROL: a sentence carries no key-noun field");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

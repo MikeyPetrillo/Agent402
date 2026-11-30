@@ -16,17 +16,25 @@
 // only while credits are on sale and the connector sign-in is on
 // (creditsConnectorOn). Counts and prices come from the
 // catalog and the product table at render time.
-import { ledgerShell, ledgerFooterCompact, esc, codeBlock } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, codeBlock, jsSrc, ASSET_VERSION } from "./ledger-chrome.js";
 import { siteOrgRef } from "./site-org.js";
 import { mcpInstallHints } from "./mcp-flagship.js";
 import { isComputePayable } from "./pow.js";
 import { creditsSalesEnabled, creditsConnectorOn, CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
+import { SPEND_PATH } from "./credits-spend.js";
 import { HUMAN_PRODUCTS, humanCheckoutEnabled } from "./human-checkout.js";
 import { cardReportPriceRange } from "./report-tiers.js";
 import { BASE_NO_GAS_PLAIN } from "./base-no-gas.js";
 import { WALLET_NEW_COMMAND } from "./get-a-wallet.js";
 import { CHAIN_PAGES } from "./market-page.js";
+import { qrSvg } from "./qr-svg.js";
+import { COMPANY_MAILBOXES } from "./company.js";
+import { createHash } from "node:crypto";
 
+// The config files the app steps name (shown as code on the page).
+const CURSOR_CONFIG = "~/.cursor/mcp.json";
+const CODEX_CONFIG = "~/.codex/config.toml";
+const OPENCODE_CONFIG = "~/.config/opencode/opencode.json";
 export const START_PATH = "/start";
 export const START_TITLE = "Start here";
 
@@ -47,6 +55,8 @@ const block = (text, name, style = "margin:auto 0 0") => codeBlock(`<code>${esc(
 // scripts/test-start-page.js runs it through a local /mcp).
 export const START_FIRST_PROMPT = { slug: "hash", input: { text: "hello" }, text: "Use Agent402 to get the SHA-256 hash of the word hello." };
 export const START_PHONE_ID = "phone";
+// The phone walkthrough (assets/media/, made by scripts/build-phone-walkthrough.js at this size).
+export const START_VIDEO = { width: 390, height: 844, label: "Video of the phone steps on the Start here page" };
 // The menu path in the Claude desktop app and on claude.ai, as the app's own
 // connector documentation gives it; /docs prints this step for both.
 export const CONNECTOR_MENU_STEP = "In the sidebar, open Customize, then Connectors. Choose Add, then Add custom connector, name it Agent402 and paste this address:";
@@ -62,26 +72,61 @@ export const CONNECTOR_MENU_STEP = "In the sidebar, open Customize, then Connect
 // Claude's Team and Enterprise plans: an Owner adds a custom connector for the
 // organization (Organization settings, Connectors), and members connect to it.
 export const START_TEAM_NOTE = "On Team and Enterprise plans, an Owner adds the connector.";
+// The app publisher's own page on adding a connector by URL
+// (https://claude.com/docs/connectors/custom/add-unlisted, read 2026-11-28):
+// "On the Free plan, you can add one custom connector."
+export const START_FREE_PLAN_NOTE = "Claude's Free plan allows one custom connector.";
 
-export function startApps(baseUrl, { connector = false } = {}) {
+// The app publisher's documented install link for a custom connector
+// (https://claude.com/docs/connectors/building/directory-vs-custom, "Custom
+// connector install link", read 2026-11-28): it opens the Add custom
+// connector dialog with the name and address filled in, and the person still
+// reviews both and chooses Add.
+export const CONNECTOR_INSTALL_BASE = "https://claude.ai/customize/connectors";
+export function connectorInstallLink(url, name = "Agent402") {
+  return `${CONNECTOR_INSTALL_BASE}?modal=add-custom-connector&connectorName=${encodeURIComponent(name)}&connectorUrl=${encodeURIComponent(url)}`;
+}
+
+// What a working connection answers to the first prompt: the start of the
+// SHA-256 hash of its input, computed here so the page and the tool agree.
+export const START_FIRST_ANSWER_PREFIX = createHash("sha256").update(START_FIRST_PROMPT.input.text).digest("hex").slice(0, 8);
+
+// The phone path's pointer to a credits key's spend view, shown only while
+// credits are on sale (the view's balance and limits exist only then).
+export const START_SPEND_SENTENCE = "See what your credits key spent today, against its limits, at";
+
+export function startApps(baseUrl, { connector = false, creditsOnSale = false } = {}) {
   const install = mcpInstallHints(baseUrl);
   const credits = `${baseUrl}${CREDITS_CONNECTOR_PATH}`;
   const url = connector ? credits : install.hostedUrl;
   return [
     {
+      // The free path names no payment word until its last line (pay), the
+      // one step where a person pays (scripts/test-phone-ux.js reads it).
       id: START_PHONE_ID, name: "On your phone", copyName: "the connector address",
-      step: "In your phone's browser, sign in at claude.ai and open Customize, then Connectors. Choose Add, then Add custom connector, name it Agent402 and paste this address:",
+      step: "In your phone's browser, tap Add to Claude, sign in at claude.ai if asked, then choose Continue and Add.",
+      install: connectorInstallLink(url),
+      plan: START_FREE_PLAN_NOTE,
+      manual: "Or open Customize, then Connectors in claude.ai. Choose Add, then Add custom connector, name it Agent402 and paste this address:",
       copy: url,
-      after: connector ? "Choose Continue, then Add, and sign in with your email when Claude asks." : "Choose Continue, then Add.",
+      after: connector ? "Sign in with your email when Claude asks." : null,
+      qr: "Scan on your phone",
       then: `In the Claude app, select + in a chat and find Agent402 under Connectors. ${connector
         ? "A card pays for most paid tools from your credits balance, and the free tools run there too."
-        : "The free tools run from your phone with no wallet; paid tools run from a computer with a wallet (below)."}`,
+        : "The free tools run from your phone at no cost."}`,
       promptLabel: "Ask this to check the connection:",
       prompt: START_FIRST_PROMPT.text,
+      success: `It works when Claude answers with a hash that starts with ${START_FIRST_ANSWER_PREFIX}.`,
+      pay: connector ? null : "Paid tools are paid per call in USDC from a crypto wallet that you set up once on a computer.",
+      spend: creditsOnSale ? `${START_SPEND_SENTENCE} ${SPEND_PATH}.` : null,
     },
     { id: "claude-desktop", name: "Claude desktop", step: CONNECTOR_MENU_STEP, copy: url },
     { id: "cursor", name: "Cursor", step: "In ~/.cursor/mcp.json, add this agent402 entry under mcpServers:", copy: entry(connector ? { url: credits } : install.cursorMcpJson.mcpServers.agent402) },
     { id: "claude-code", name: "Claude Code", step: "Run this in a terminal:", copy: connector ? install.claudeCodeHosted.replace(install.hostedUrl, credits) : install.claudeCodeHosted },
+    // Codex and OpenCode take the hosted address with no sign-in step, so
+    // their cards keep it whatever the credits connector says.
+    { id: "codex", name: "Codex", step: "Run this in a terminal:", copy: install.codexHosted },
+    { id: "opencode", name: "OpenCode", step: `In ${OPENCODE_CONFIG}, add this agent402 entry under mcp:`, copy: entry(install.opencodeJson.mcp.agent402) },
   ];
 }
 
@@ -101,6 +146,8 @@ export function walletSetup(baseUrl) {
       { id: "wallet-claude-code", name: "Claude Code", step: "Run this in a terminal:", copy: install.claudeCodeNpm },
       { id: "wallet-claude-desktop", name: "Claude desktop", step: "In Settings, open Developer, choose Edit Config, and add this agent402 entry under mcpServers in claude_desktop_config.json, then restart Claude:", copy: config },
       { id: "wallet-cursor", name: "Cursor", step: "In ~/.cursor/mcp.json, add this agent402 entry under mcpServers:", copy: config },
+      { id: "wallet-codex", name: "Codex", step: `In ${CODEX_CONFIG}, add:`, copy: install.codexNpmToml },
+      { id: "wallet-opencode", name: "OpenCode", step: `In ${OPENCODE_CONFIG}, add this agent402 entry under mcp:`, copy: entry(install.opencodeNpmJson.mcp.agent402) },
     ],
     warning: install.walletWarning,
   };
@@ -113,45 +160,70 @@ export function walletSetup(baseUrl) {
  */
 export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled(), connector = creditsConnectorOn(), storefront = humanCheckoutEnabled() } = {}) {
   const canonical = `${baseUrl}${START_PATH}`;
-  const title = "Start here - add Agent402 to Claude or Cursor";
+  const title = "Start here - add Agent402 to Claude, Codex, Cursor or OpenCode";
   // The card clause reads the same switches as the body's card offers.
-  const description = `Add Agent402 to Claude desktop, Claude Code, Cursor or Claude on your phone. See what runs with no wallet, then pay ${storefront || credits ? "by card or " : ""}with USDC on Base.`;
+  const description = `Add Agent402 to Claude (desktop or phone), Claude Code, Codex, Cursor or OpenCode. See what runs with no wallet, then pay ${storefront || credits ? "by card or " : ""}with USDC on Base.`;
   const tools = Object.values(catalog || {}).filter((d) => d && d.slug);
   const powCount = tools.filter(isComputePayable).length;
   const reportRange = storefront ? cardReportPriceRange(HUMAN_PRODUCTS) : null;
   const viaCredits = Boolean(credits && connector);
-  const apps = startApps(baseUrl, { connector: viaCredits });
+  const apps = startApps(baseUrl, { connector: viaCredits, creditsOnSale: Boolean(credits) });
   const wallet = walletSetup(baseUrl);
   const explorer = CHAIN_PAGES.base.explorerUrl;
   const hosted = mcpInstallHints(baseUrl).hostedUrl;
-  const stepHtml = (a) => esc(a.step).replace(esc("~/.cursor/mcp.json"), code("~/.cursor/mcp.json")).replace("claude_desktop_config.json", code("claude_desktop_config.json"));
+  const stepHtml = (a) => [CURSOR_CONFIG, CODEX_CONFIG, OPENCODE_CONFIG, "claude_desktop_config.json"].reduce((h, p) => h.replace(esc(p), code(p)), esc(a.step));
   const CARD = 'class="st-card" style="display:flex;flex-direction:column;border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);padding:18px 20px;"';
   // An app card's block follows its sentence; a wallet card's block sits on the row's shared baseline.
+  // The phone card: an install link, the address with a thumb-size copy
+  // button (shown by start-phone.js; with no script the address is plain,
+  // selectable text), a QR code of the install link for a desktop screen,
+  // the first prompt and what its answer looks like, the pay step, then, under
+  // both columns, a Contact link to the footer's mailbox.
   const card = (a, blockStyle) => a.prompt ? `<div id="${esc(a.id)}" ${CARD}>
         <h3 ${H3}>${esc(a.name)}</h3>
         <div class="st-cols">
           <div>
-            <p ${P}>${stepHtml(a)}</p>
-            ${block(a.copy, a.copyName, "margin:0 0 12px")}
-            <p ${P}>${esc(a.after)}</p>
+            <div class="st-head">
+              <div>
+                <p ${P}>${esc(a.step)}</p>
+                <p class="st-act" style="margin:0 0 16px;"><a class="btn btn-primary" href="${esc(a.install)}" rel="noopener" data-st-install>Add to Claude</a></p>
+                ${a.plan ? `<p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:0 0 16px;">${esc(a.plan)}</p>` : ""}
+              </div>
+              <figure class="st-qr" data-st-qr>${qrSvg(a.install, { label: "QR code that opens Add to Claude with the Agent402 address filled in" })}<figcaption>${esc(a.qr)}</figcaption></figure>
+            </div>
+            <p ${P}>${esc(a.manual)}</p>
+            <div class="st-url"><code id="st-connector-url">${esc(a.copy)}</code><button type="button" class="btn btn-secondary st-copy" data-st-copy="st-connector-url" aria-describedby="st-copy-say" hidden>Copy address</button></div>
+            <span id="st-copy-say" class="st-say" role="status" aria-live="polite"></span>
+            ${a.after ? `<p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:12px 0 0;">${esc(a.after)}</p>` : ""}
           </div>
           <div>
             <p ${P}>${esc(a.then)}</p>
             <p class="st-ask" style="color:var(--ink);font-size:var(--fs-base);font-weight:600;line-height:1.6;margin:0 0 8px;">${esc(a.promptLabel)}</p>
-            ${block(a.prompt, "the first prompt", "margin:0")}
+            ${block(a.prompt, "the first prompt", "margin:0 0 12px")}
+            <p ${P} data-st-success>${esc(a.success)}</p>
+            ${a.pay ? `<p ${P} data-pay-step>${esc(a.pay).replace("crypto wallet", `<a href="#fund" ${A}>crypto wallet</a>`)}</p>` : ""}
+            ${a.spend ? `<p ${P} data-st-spend>${esc(START_SPEND_SENTENCE)} <a href="${SPEND_PATH}" ${A}>${SPEND_PATH}</a>.</p>` : ""}
           </div>
         </div>
+        <p class="st-contact" style="margin:0;"><a href="mailto:${esc(COMPANY_MAILBOXES.operator)}" data-st-contact>Contact</a></p>
       </div>` : `<div id="${esc(a.id)}" ${CARD}>
         <h3 ${H3}>${esc(a.name)}</h3>
         <p ${P}>${stepHtml(a)}</p>
         ${block(a.copy, `${a.name} setup`, blockStyle)}
       </div>`;
-  const appCards = apps.map((a) => card(a, "margin:0")).join("\n      ");
+  // The phone steps on video, under the phone card: no autoplay and
+  // preload="none", so nothing but the poster loads before a tap. The
+  // captions track is not marked default (a browser fetches a default track
+  // with the page); start-phone.js shows it on the first play. Width and
+  // height reserve the box before the poster loads.
+  const media = (f) => `/media/${f}?v=${ASSET_VERSION}`;
+  const phoneVideo = `<div id="${START_PHONE_ID}-video" class="st-video"><video controls muted playsinline preload="none" width="${START_VIDEO.width}" height="${START_VIDEO.height}" poster="${media("phone-walkthrough.jpg")}" aria-label="${esc(START_VIDEO.label)}"><source src="${media("phone-walkthrough.webm")}" type="video/webm"><source src="${media("phone-walkthrough.mp4")}" type="video/mp4"><track kind="captions" src="${media("phone-walkthrough.vtt")}" srclang="en" label="English"></video></div>`;
+  const appCards = apps.map((a) => card(a, "margin:0") + (a.id === START_PHONE_ID ? `\n      ${phoneVideo}` : "")).join("\n      ");
   const walletCards = wallet.apps.map((a) => card(a)).join("\n      ");
 
   const appsLead = (viaCredits
     ? `<p class="ml-measure" ${P}>This address pays for most paid tools from a credits balance you buy by card: the app asks you to sign in with your email, and you set a daily cap. Free tools run there too. To use only the free tools, give the app ${code(hosted)} instead.</p>`
-    : `<p class="ml-measure" ${P}>This connector runs the free tools with no wallet and no signup.${credits ? " Paid tools take a credits key or a wallet (below)." : " Paid tools take a wallet (below)."}</p>`)
+    : `<p class="ml-measure" ${P}>This connector runs the free tools with no signup.${credits ? " Paid tools take a credits key (below)." : ""}</p>`)
     .replace("</p>", ` ${esc(START_TEAM_NOTE)}</p>`);
 
   const noWallet = [
@@ -181,7 +253,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
     </section>`;
 
   const pageLd = { "@context": "https://schema.org", "@type": "HowTo", name: title, description, url: canonical, author: siteOrgRef(baseUrl),
-    step: [...apps, ...wallet.apps].map((a) => ({ "@type": "HowToStep", name: a.name, text: [a.step, a.copy, ...(a.prompt ? [a.after, a.then, a.promptLabel, a.prompt] : [])].join(" ") })) };
+    step: [...apps, ...wallet.apps].map((a) => ({ "@type": "HowToStep", name: a.name, text: (a.prompt ? [a.step, a.manual, a.copy, a.after, a.then, a.promptLabel, a.prompt, a.success, a.pay, a.spend] : [a.step, a.copy]).filter(Boolean).join(" ") })) };
 
   const body = `
   <div style="max-width:1180px;margin:0 auto;padding:50px 30px 64px;">
@@ -204,13 +276,19 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
 
     ${walletSection}
   </div>
-  ${ledgerFooterCompact()}`;
+  ${ledgerFooterCompact()}
+  <script src="${jsSrc("start-phone.js")}" defer></script>`;
 
   // The copy buttons are this page's only body buttons, and a newcomer taps them
-  // on a phone: each is a 44px target. The phone card is the first row, its
+  // on a phone: each is a 44px target, as is the phone card's Contact link. The phone card is the first row, its
   // browser steps beside its app steps; the one-line terminal command has the
   // last row to itself, so no card is stretched to a taller neighbor. At phone
   // width everything stacks.
-  const extraCss = `main .ml-code-copy{min-height:44px;min-width:44px}.st-tok{white-space:nowrap}#${START_PHONE_ID},#claude-code{grid-column:1/-1}.st-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px}@media (max-width:900px){.st-grid,.st-cols{grid-template-columns:minmax(0,1fr)!important}}`;
+  const extraCss = `main .ml-code-copy{min-height:44px;min-width:44px}.st-contact a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink);font-size:var(--fs-base);text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:3px}.st-tok{white-space:nowrap}#${START_PHONE_ID},#${START_PHONE_ID}-video,#claude-code,#codex,#opencode{grid-column:1/-1}.st-video video{display:block;width:100%;max-width:280px;height:auto;aspect-ratio:390/844;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card-zebra)}.st-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px}@media (max-width:900px){.st-grid,.st-cols{grid-template-columns:minmax(0,1fr)!important}}`
+    // The address and its copy button: one row, the button a 48px thumb
+    // target that reads Copied after a copy; stacked full width on a phone.
+    // The QR code is for a desktop screen, so a phone or a tablet (1100px and
+    // under, where it would narrow the steps beside it) does not show it.
+    + `.st-url{display:flex;align-items:stretch;gap:8px;margin:0}.st-url code{flex:1 1 auto;min-width:0;display:flex;align-items:center;font-family:var(--font-mono);font-size:var(--fs-md);color:var(--ink);background:var(--card-zebra);border:1px solid var(--hairline);border-radius:var(--radius);padding:10px 12px;overflow-wrap:anywhere}.st-copy{min-height:48px;min-width:132px}.st-copy[hidden]{display:none}.st-copy.is-done{border-color:var(--accent);color:var(--accent)}.st-act .btn{min-height:48px}.st-say{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.st-head{display:flex;align-items:flex-start;gap:20px}.st-head>div{flex:1 1 auto;min-width:0}.st-qr{flex:0 0 132px;margin:0 0 16px}.st-qr svg{display:block;width:132px;height:132px;border-radius:var(--radius)}.st-qr figcaption{color:var(--muted);font-size:var(--fs-sm);line-height:1.4;margin-top:6px;white-space:nowrap}@media (max-width:1100px){.st-qr{display:none}}@media (max-width:900px){.st-url{margin-bottom:12px}}@media (max-width:600px){.st-url{flex-direction:column}.st-copy{width:100%}.st-act .btn{width:100%}}`;
   return ledgerShell({ title, description, canonical, baseUrl, activePath: START_PATH, jsonLd: [pageLd], extraCss, body });
 }

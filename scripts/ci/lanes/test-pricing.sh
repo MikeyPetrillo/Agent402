@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (63 scripts, one process each)
+# @step 1: Offline suites (95 scripts, one process each)
 # Moved here from test-unit-a (2026-08-25 rebalance): the pricing lane was
 # one 4.5-minute test; with that test bounded (see countTokensBounded in
 # llm-gateway-kit.js) it had four minutes of headroom.
@@ -17,6 +17,8 @@ t node scripts/test-macro-kit.js
 # No macro tool serves FRED data; us-macro-series and the computed tools read BLS, the New York Fed and Treasury; third-party series screened by their notes (offline)
 t node scripts/test-fred-terms.js
 t node scripts/test-fred-series-sources.js
+# H.6, H.10 and H.15 read from each release's own XML file: extracts match the retired packages' rows; entity declarations, oversize members and series refused (offline)
+t node scripts/test-frb-release-files.js
 t node scripts/test-bls-run-cap.js
 t node scripts/test-macro-computed-sources.js
 # Open-Meteo answers carry the credit with links to Open-Meteo and the CC BY 4.0 licence; fema-disasters carries the OpenFEMA disclaimer, endpoint and access date (stubbed upstream - offline)

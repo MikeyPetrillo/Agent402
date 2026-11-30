@@ -13,6 +13,9 @@ import jpeg from "jpeg-js";
 import { loadZxing, loadJsQR } from "./lazy-deps.js";
 import { declaredDimensions, assertInflateWithinDeclared } from "./image-ops.js";
 import { runImageOffThread } from "./image-pool.js";
+import { readInlineImage, inlineImageSchemaText, decodableImage } from "../inline-image.js";
+import { heicDecodeEnabled, withHeic } from "../heic-switch.js";
+import { currentCallUnpaid } from "../dispatch-caller.js";
 
 function bad(message) {
   const err = new Error(message);
@@ -27,24 +30,23 @@ const MAX_PIXELS = 4096 * 4096;
 // Runs on the main thread and reads only the container header: the pixel cap
 // is checked against the declared width and height, so an oversized or
 // unreadable image is refused before any decoder allocates its canvas.
-function toImageBuffer(imageField) {
-  if (typeof imageField !== "string" || !imageField.trim()) throw bad('Missing "image" (base64 PNG or JPEG, optionally a data: URL)');
-  let b64 = imageField.trim();
-  const m = b64.match(/^data:image\/(png|jpe?g);base64,(.*)$/is);
-  if (m) b64 = m[2];
-  b64 = b64.replace(/\s+/g, "");
-  if (b64.length > MAX_B64) throw bad(`image too large (${b64.length} base64 chars; max ${MAX_B64})`);
-  let buf;
-  try { buf = Buffer.from(b64, "base64"); } catch { throw bad("image is not valid base64"); }
-  if (buf.length < 8) throw bad("image data too small to be a PNG or JPEG");
-
-  const isPng = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
-  const isJpg = buf[0] === 0xff && buf[1] === 0xd8;
-  if (!isPng && !isJpg) throw bad("unsupported image format - provide a PNG or JPEG");
+// The shared inline reader (src/inline-image.js): the decoded size, the
+// format and the header's size are held to the caps before any decoder. A
+// HEIC photo is decoded to PNG under the same pixel cap (src/tools/image-heif.js)
+// on a server that sets HEIC_DECODE=on (src/heic-switch.js); with it off, 415.
+const BARCODE_INLINE = { formats: withHeic(["png", "jpeg"]), maxBytes: Math.floor((MAX_B64 * 3) / 4) };
+const HEIC_ON = heicDecodeEnabled();
+const B64_FORMATS = HEIC_ON ? "PNG, JPEG or HEIC" : "PNG or JPEG";
+async function toImageBuffer(imageField) {
+  if (typeof imageField !== "string" || !imageField.trim()) throw bad(`Missing "image" (base64 ${B64_FORMATS}, optionally a data: URL)`);
+  const read = readInlineImage(imageField, { tool: "barcode-decode", ...BARCODE_INLINE });
+  const format = read.format === "heic" ? "png" : read.format;
+  // A HEIC photo is decoded on a paid call only (currentCallUnpaid: a
+  // proof-of-work or free connector call answers 415).
+  const buf = await decodableImage(read.buffer, { formats: BARCODE_INLINE.formats, tool: "barcode-decode", maxPixels: MAX_PIXELS, unpaid: currentCallUnpaid() });
+  // The header's size, before any decoder (400s, as this tool always answered).
   const dims = declaredDimensions(buf);
-  if (!dims || !(dims.width > 0) || !(dims.height > 0)) {
-    throw bad(`could not decode ${isPng ? "PNG" : "JPEG"} image: unreadable header`);
-  }
+  if (!dims || !(dims.width > 0) || !(dims.height > 0)) throw bad(`could not decode ${format === "png" ? "PNG" : "JPEG"} image: unreadable header`);
   if (dims.width * dims.height > MAX_PIXELS) throw bad(`image too large (${dims.width}x${dims.height}; max ${MAX_PIXELS} px)`);
   return buf;
 }
@@ -118,8 +120,10 @@ export async function decodeBarcodeBuffer(buf) {
 export const BARCODE_TOOLS = [
   {
     route: "POST /api/barcode-decode", name: "Barcode / QR decode", slug: "barcode-decode", category: "data", price: "$0.001",
+    // Reads an inline image under its own caps: served free from a large connector message.
+    largeInput: true,
     description:
-      "Decode a barcode or QR code from an image. Send a base64 PNG or JPEG (or a data: URL); returns the decoded text and the symbology. Reads QR, DataMatrix, and 1D barcodes (EAN/UPC/Code39/Code128/ITF/Codabar). Deterministic, no network, no model.",
+      `Decode a barcode or QR code from an image. Send a base64 PNG or JPEG (or a data: URL${HEIC_ON ? "; a HEIC photo is read on a paid call" : ""}); returns the decoded text and the symbology. Reads QR, DataMatrix, and 1D barcodes (EAN/UPC/Code39/Code128/ITF/Codabar). Deterministic, no network, no model.`,
     tags: ["barcode", "qr", "qr-code", "decode", "scanner", "ean", "upc", "datamatrix"],
     discovery: {
       bodyType: "json",
@@ -127,14 +131,14 @@ export const BARCODE_TOOLS = [
       input: { image: "iVBORw0KGgoAAAANSUhEUgAAAGwAAABsCAYAAACPZlfNAAAAAklEQVR4AewaftIAAALNSURBVO3BW2rgUAwFwT7C+99yTz4vImDjvNCgqviBNUaxRinWKMUapVijXHwiCX9N5bskoVO5k4S/pnIq1ijFGqVYoxRrlIuHVH5KEp5IwknlrSScVJ5Q+SlJuFOsUYo1SrFGKdYoF1+QhDdU3lC5k4TflIQ3VN4o1ijFGqVYo1wMloRO5YkkTFSsUYo1SrFGKdYoF4Mk4aTyRBL+F8UapVijFGuUYo1y8QUqv0nlThKeUPkOKr+pWKMUa5RijXLxUBL+WhJOKk+odEk4qTyRhL9UrFGKNUqxRinWKPED/5EkdCr/i2KNUqxRijVKsUa5+EQSOpUuCSeVLgmdyikJncqdJLyVhJPKG0noVO4koVO5U6xRijVKsUaJH3gpCXdU/loSOpVTEjqVLgknlTeS8ITKqVijFGuUYo1SrFEuPpGEJ1S+QxI6lS4JJ5UuCd8lCW8k4Y5Kl4Q7xRqlWKMUa5RijRI/0CThCZVTEjqVLgknlTeS8JNUuiS8ofIdijVKsUYp1ijFGiV+oElCp9Il4aTSJeENlS4JJ5UnktCpnJLwhkqXhDdU7hRrlGKNUqxR4geGSMIbKm8k4Y5Kl4Q7Km8Ua5RijVKsUYo1ysUnkvDXVDqVUxLeSsJJpVO5k4QnVO4koVM5FWuUYo1SrFGKNcrFQyo/JQlvqHRJeELlThLuqLyRhE7lTrFGKdYoxRrl4guS8IbKG0k4qXQqTyThpPKEyikJnUqXhDtJ6FROxRqlWKMUa5RijXIxiMopCZ1Kl4RO5ZSETuWOyhMqpyR0KneKNUqxRinWKMUa5WKQJJxUflISOpVTEp5QOal0SehUTsUapVijFGuUiy9Q+U0qpyR0Kk8k4Y5Kl4STyhtJeKNYoxRrlGKNUqxRLh5Kwl9LwndROSWhS0KnckpCp9Il4aTSJeFOsUYp1ijFGqVYo8QPrDGKNUqxRinWKP8AIFwq4iXMWtcAAAAASUVORK5CYII=" },
       inputSchema: {
         properties: {
-          image: { type: "string", description: "base64-encoded PNG or JPEG, optionally a data: URL" },
+          image: { type: "string", description: `base64-encoded ${B64_FORMATS}, optionally a data: URL. ${inlineImageSchemaText({ ...BARCODE_INLINE, restBodyBytes: 100 * 1024 })}${HEIC_ON ? " A HEIC photo is decoded on a paid call only." : ""}` },
         },
         required: ["image"],
       },
       output: { example: { found: true, format: "QR_CODE", text: "AGENT402", decoder: "zxing" } },
     },
     handler: async (i) => {
-      const buf = toImageBuffer(i.image);
+      const buf = await toImageBuffer(i.image);
       return runImageOffThread({ op: "barcode", buffer: buf, maxPixels: MAX_PIXELS });
     },
   },

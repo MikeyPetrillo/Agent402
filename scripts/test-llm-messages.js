@@ -227,9 +227,22 @@ globalThis.fetch = realFetch;
     try { await metered.handler(overCap, r); } catch (e) { err = e; }
     ok(err?.statusCode === 400 && /per-call cap/.test(err.message) && seen.length === 1, `over-cap Messages body refused 400 before upstream ${label}`);
   }
-  // The metered quote uses the model's OWN row, which is what rides upstream as the bound.
-  const pro5 = costFor("openai/gpt-5-pro");
-  ok(pro5.completion > TIERS["v1-chat-metered"].maxPrice.completion && meteredMessagesQuoteUsd({ model: "openai/gpt-5-pro", max_tokens: 1000, messages: msg("hi") }).usd > meteredMessagesQuoteUsd({ model: "anthropic/claude-opus-5", max_tokens: 1000, messages: msg("hi") }).usd * 1.5, "metered quote prices an expensive model at its own row, not min'd with the tier-wide max_price");
+  // The metered quote uses the model's OWN row, which is what rides upstream as the bound:
+  // each 1,000 more output tokens adds that model's own completion row, so the
+  // step ratio of two models equals their rows' ratio. claude-fable-5.1 is the
+  // priciest admitted row with no upstream expiration date (gpt-5-pro, the first
+  // stand-in, retires 2026-12-11).
+  // rawUsd is the quote before the per-call cap, so a table whose dear row
+  // reaches the cap still shows the row it priced.
+  const stepOf = (model) => meteredMessagesQuoteUsd({ model, max_tokens: 2000, messages: msg("hi") }).rawUsd - meteredMessagesQuoteUsd({ model, max_tokens: 1000, messages: msg("hi") }).rawUsd;
+  const top = "anthropic/claude-fable-5.1", ref = "anthropic/claude-opus-5", rowRatio = costFor(top).completion / costFor(ref).completion;
+  ok(rowRatio > 1.1 && Math.abs(stepOf(top) / stepOf(ref) / rowRatio - 1) < 0.01, "metered quote prices an expensive model at its own row, not min'd with the tier-wide max_price");
+  // No admitted row sits above the metered max_price, so the min is read on a
+  // copy of the tier whose max_price is zero: the metered worst case is the same.
+  const { worstCaseUpstreamCost } = await import("../src/tools/llm-gateway-kit.js");
+  const probeBody = { model: top, max_tokens: 1000, messages: msg("hi") }, MT = TIERS["v1-chat-metered"];
+  const own = worstCaseUpstreamCost(probeBody, MT).totalUsd, zeroCap = worstCaseUpstreamCost(probeBody, { ...MT, maxPrice: { prompt: 0, completion: 0 } }).totalUsd;
+  ok(own > 0 && zeroCap === own, "the metered worst case is never min'd with the tier's max_price");
 }
 
 // ---- effort / speed / forced tool_choice on the Messages wire (2026-09-18 audit) ----

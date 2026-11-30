@@ -11,6 +11,7 @@ paths:
   - "src/tools/frame-diff.js"
   - "src/tools/child-env.js"
   - "src/tools/image-*.js"
+  - "src/inline-image.js"
   - "src/tools/markdown-*.js"
   - "scripts/fetch-tessdata.js"
   - "Dockerfile"
@@ -112,6 +113,40 @@ Loaded when a media, document or worker-pool tool file is read.
   state for a PNG) and leaves a larger file
   to the worker, which runs the whole check before it decodes. `scripts/test-image.js` ends
   with a seeded fuzz of every format (300 mutated files each, about a second).
+- **HEIC:** off unless `HEIC_DECODE=on` and the decoder package is installed (`libheif-js`
+  is an optional dependency: `npm ci --omit=optional` leaves the HEVC decoder out, and the
+  switch then reads off; the image keeps it, since `--omit=optional` would also drop the
+  platform binaries other packages need and the switch is flipped without a rebuild)
+  (`src/heic-switch.js`, read only through
+  `heicDecodeEnabled()`; `withHeic()` adds "heic" to a kit's inline formats). Off, a HEIC photo
+  sent to a tool that decodes pixels answers 415 from `decodableImage` / `decodeHeic` before the
+  decoder module or a thread is loaded, asking the caller to convert it to JPEG or PNG on their
+  own device (this server never converts it), and no description, schema or changelog line
+  offers HEIC (the changelog entry has `shownWhen`). image-exif reads HEIC EXIF either way. On:
+  `src/tools/image-heif.js` reads a HEIF file's boxes on the main thread (bounded box,
+  item and extent counts, every length against the file) and refuses before any decode: a primary
+  image that is not HEVC (`hvc1`) or a grid of HEVC tiles (415), a declared size past the tool's
+  caps for the primary, the grid's output and every other image item (413), a grid whose tiles
+  do not cover its canvas the way the format lays them out (413) or do not match its layout (400),
+  and coded data outside the file (400). The decode (`image-heif-worker.js`, libheif and libde265
+  compiled to WebAssembly, the `libheif-js` package, LGPL-3.0, notice in THIRD_PARTY_NOTICES.txt)
+  runs in a fresh worker thread per image with a fresh decoder instance (nothing one image left in
+  the decoder's memory reaches the next), its linear memory held to 48 MB plus 8 bytes a declared
+  pixel (512 MB at most; a grow past it fails the decode, 422), a 15 s deadline that terminates
+  the thread (422), a total per decode of that ceiling plus 9 bytes a declared pixel (the
+  encoder's rows and output, `heicDecodeMemoryBytes`) refused 413 past 960 MB and running decodes
+  held together to the same 960 MB, the decoded plane encoded in place and the output transferred,
+  not copied; at most two at once and the per-caller admission of the
+  other pools (8 waiting, 12 at the hard bound, 503 with Retry-After past it). One call that
+  decodes several photos (images-to-pdf) passes one `heicCallBudget()` to each decode: together
+  they hold a slot `HEIC_CALL_BUDGET_MS` (30 s) at most, each decode's run cut to what is left and
+  to the run's ceiling (422 naming the bound; a ceiling cut is a 504), and each photo queues behind
+  jobs already waiting. A caller whose connection closed and whose call is no longer charged
+  (`currentCallerLeftSignal`) leaves the line and its running decode ends (499). It answers PNG
+  (JPEG for images-to-pdf), which the tool reads under its own caps; `decodableImage`
+  (`src/inline-image.js`) is the one call a tool makes. image-exif reads the EXIF item from the
+  boxes (`heifExifBuffer`) and decodes nothing. The decoder is not ffmpeg (whose whitelist stays
+  audio-only). Suites: `scripts/test-image-heic.js` (switch on), `scripts/test-heic-switch.js` (off).
 - **TIFF:** the tools use the first image, so `tiffLayout` reads that one directory the way the
   decoder does and bounds it (pixels, sample bytes, tile, tag value counts against the file's
   length), and the decoder is given `tiffDecoderView`: a copy of the file in which that

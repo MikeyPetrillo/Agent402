@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (47 scripts, one process each)
+# @step 1: Offline suites (50 scripts, one process each)
 # "Router Sybil resistance (M6 — Attack IV: per-seller diversity cap, metadata-injection listings dropped)"
 t node scripts/test-router-sybil.js
 # Data-kit tests (barcode-lookup, fx-rate, weather-forecast — live keyless APIs)
@@ -128,7 +128,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (123 scripts, one process each)
+# @step 3: Offline suites (149 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth CLI stops cleanly on SIGTERM/SIGINT: a request in flight is answered, exit 0; past the grace period it is cut, exit 1 (real CLI process)
@@ -193,6 +193,10 @@ t node scripts/test-crawl-politeness.js
 t node scripts/test-seller-load.js
 # The real crawl backs off unchanged origins, waits out Retry-After and a spent budget, never touches a skipped entry, never holds the router (offline)
 t node scripts/test-crawl-revisit.js
+# A scheduled read of unchanged documents parses and derives nothing, keeps its rows and labels, and writes no stored row (offline)
+t node scripts/test-crawl-unchanged-reuse.js
+# The document and price cadences stated to sellers keep their defaults: 30-minute cycle, back-off to 12 h, slow origins 6 h, prices weekly (offline)
+t node scripts/test-seller-cadence-defaults.js
 # A registration never spends a domain's day, a turn we skipped moves the listing hold, a held probe notes nothing, the slow cycle is by the clock (offline)
 t node scripts/test-crawl-own-limits.js
 # Live price reads keep their weekly clock across crawls; a route above every router tier is read weekly at most; the paywall probe asks the cheapest route (offline)

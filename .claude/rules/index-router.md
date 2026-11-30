@@ -114,6 +114,22 @@ Loaded when an index, discovery, router or buyer file is read.
   slice ends them (`scripts/test-crawl-cycle-heap-turns.js` lists them apart and bounds the rest);
   a stall inside such a window carries `gc-marking` among its turns (`markingDuring`, `src/loop-lag.js`;
   the stall ring keeps it beside three named turns).
+- **Unchanged documents:** a scheduled manifest-branch read whose manifest and OpenAPI are the ones
+  the entry was derived from (a 304, or the same body hash) and whose registry rows hash the same parses
+  nothing and runs no derivation pass: the stored rows stand, and the quote probes (writing a copy of any
+  row they change, `copyOnWrite`), the paywall verdict, `fetchedAt`, history and the revisit wait still run
+  (`crawlReadUnchanged`). The rows stand only when a derivation would give them back: checked when the
+  entry is derived (`reuseCheckSteps`: the carry, gone-mark drop, hold and ask carries replayed on a copy of
+  the document rows) and on each reuse for the clock (`reuseLapsed`). A capped listing, an unscheduled read,
+  an entry stored by anything else, and the read after a probe wrote a row derive in full. The fallback
+  branch does the same for an OpenAPI, /agents.json or /llms.txt seller (same bytes by hash, each surface
+  read before it as it was when derived, no read of ours left incomplete: its reads are
+  unconditional; `fallbackReadUnchanged`, checked against the fallback's own passes), and for a
+  registry-only seller whose every read was the seller's own answer and whose registry rows hash the same
+  (its entry still reads `bazaar-fallback`, `originResponded: false`, this read's `fallbackErrors`). In the route index a
+  row the store kept, under the same decoration context, keeps its decorated copy with no copy built to
+  compare (`decoratesSame`; a row written in place is decorated again). Counts: `crawlDerivations` in the
+  `index` block of `/__operator/heap.json` (`scripts/test-crawl-unchanged-reuse.js`).
 - **Our User-Agents:** `src/user-agents.js` is the one list of what each component sends to a
   seller, rendered on /crawler: `Agent402-Crawler` (document and registry reads; robots.txt is
   matched on it, and an `Agent402` group still applies), `Agent402-Probe` (paywall, quote and
@@ -219,6 +235,16 @@ Loaded when an index, discovery, router or buyer file is read.
   memory) still applies under it (`scripts/test-route-probe-interval.js`, a week of crawls on a
   fake clock).
 - **Sellers the router lists and never buys from (`src/router-listed-only.js`):** a seller on the list keeps its rows in discovery and reads `listed_only` on every chain (first in `REASON_PRECEDENCE`, `src/dispatch-eligibility.js`; the seller's own page says there is nothing to fix on the listing); only route-and-execute, which buys and hands the answer on, refuses it. The list names no one: each entry is a digest of a lowercased registrable domain (the one `scripts/gen-third-party-hashes.js` writes), a host matches by itself or any parent of two labels or more, and `ROUTER_EXCLUDED_SELLER_HASHES` (a comma list of digests) adds entries at runtime (`scripts/test-router-listed-only.js`). Every public surface (the legend, the refusal bodies, `/sell`, the changelog) says only that the router lists the seller and does not buy from it, and that a buyer can pay it directly: no surface gives a reason, and the same suite fails one that does.
+- **A required extension the router cannot fill:** the quote probe judges each route's live 402 by the
+  rule the buyer refuses on before signing (`paymentIdentifierPlan`, `src/payment-identifier-buyer.js`,
+  through `unfillableExtensionOf` in `src/x402-live-quote.js`) and records `unfillableExtension`
+  (`{ extension, reason }`, the reason our fixed text) on the row: set by a read that sees one, removed
+  by a read that does not, carried across rebuilds beside the EIP-712 domain (so an unchanged entry stays
+  reusable), and projected on the route rows and `?seller=` rows. `dispatchEligibility` reads it as
+  `extension_unsupported` on every EVM chain, in the resolver's pre-probe gate, the unproven lane and
+  every label: about what this router can pay, no detail, no strike or penalty on the seller
+  (`scripts/test-dispatch-eligibility.js`, `scripts/test-crawl-unchanged-reuse.js`,
+  `scripts/test-route-index-retention.js`, `scripts/test-payment-identifier-buyer.js`).
 - **Paywall probe:** one unpaid request per seller checks that its paid route answers a 402,
   on a rotation capped at `X402_PAYWALL_PROBES_PER_CYCLE` sellers per crawl cycle (default 25; 0 turns
   every paywall probe off, re-checks included). The verdict is kept apart from crawl health: it reports
@@ -270,8 +296,8 @@ Loaded when an index, discovery, router or buyer file is read.
   as Base, so a seller's day and the lane's day are one day across chains.
   `unprovenLaneAtLivePayTo` (`src/dispatch-eligibility.js`) reads the lane's verdict at the
   address the live 402 names on the paying chain. Suite: `scripts/test-evm-unproven-chains.js`.
-- **Capability gaps:** `src/capability-gaps.js` is one named list (`CAPABILITY_GAPS`; today three
-  families: `ip-geolocation`, the time zone or local time of an IP included, `coin-price-on-date`,
+- **Capability gaps:** `src/capability-gaps.js` is one named list (`CAPABILITY_GAPS`; among them the
+  families `ip-geolocation`, the time zone or local time of an IP included, `coin-price-on-date`,
   a coin's price on a past date, which needs a coin word, a price word and a past date or "historical"
   and never a statistic, forecast or alert word, and `stock-price-history`, a stock word or a ticker
   on the closed `STOCK_TICKERS` list with a price word and a history word and no other content word,
@@ -285,8 +311,22 @@ Loaded when an index, discovery, router or buyer file is read.
   and `capabilityGapCovered` on any answer to a gap query that scored a row; on a miss
   `/api/route` and `/api/find` add `weakMatches: true`, `weak: true` on every row and a `hint`
   (`/api/find` gets there through `rarestTermCovered: false`, which its weak-match marking
-  reads). A new
-  family adds `asks`, `covers`, `terms` and a case with controls in
+  reads). Beside those, the families of tasks whose data or delivery this host does not sell
+  (`youtube-transcript`, `reddit`, `google-maps`, `sms`, `voice-call`, `physical-mail`,
+  `email-finder`, `person-enrichment`): each needs the task's defining words together, so a
+  near-named tool of ours (the video search, the speech tools, the email validators) is never the
+  pick and the hand-off reaches a seller named for the job. Whether the router buys from it is
+  its own rule: a seller of personal data about individuals is excluded (`categoryExcluded`), so
+  `email-finder` and `person-enrichment` read as a miss with no outside pick. Those two are also
+  hand-off only (`handOff`, `routeListed: false`): route-and-execute refuses the task with the
+  `hand_off_only` 404 before any seller is resolved and skips a listing named for
+  either at buy time, and `src/route-category.js` reads every name those families accept
+  (identifiers split at case boundaries) as personal data, so neither layer rests on the
+  other's wording (the cross-check in `scripts/test-capability-gaps.js`). The hosted
+  connector's `catalog.find` runs the same outside-seller check `/api/find` does (`externalServes`,
+  passed to `mountMcp`): a weak answer that an indexed seller serves carries `routeAcross` and
+  `/api/find`'s hint, every row weak, and records no wish (`scripts/test-mcp-find-route-across.js`).
+  A new family adds `asks`, `covers`, `terms` and a case with controls in
   `scripts/test-capability-gaps.js`.
 - **Phrase aliases and arithmetic in words:** `src/phrase-aliases.js` is an opt-in table
   (`PHRASE_ALIASES`, slug to phrases) beside the curated `aliases`, read by `/api/find` and

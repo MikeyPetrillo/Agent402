@@ -127,13 +127,17 @@ async function monitorsForm(opts = {}) {
 
 // --- every GA event a site script sends is one of the key events ----------------
 {
-  const KEY_EVENTS = new Set(["report_buy_click", "checkout_started", "monitor_subscribe_click", "monitor_checkout_started"]);
+  // The phone setup card on /start (assets/js/start-phone.js) counts its two
+  // copy buttons, with no parameters.
+  const KEY_EVENTS = new Set(["report_buy_click", "checkout_started", "monitor_subscribe_click", "monitor_checkout_started", "connector_url_copy", "test_prompt_copy"]);
   const { readdirSync } = await import("node:fs");
   const sent = [];
   for (const f of readdirSync(new URL("../assets/js/", import.meta.url)).filter((f) => f.endsWith(".js"))) {
     for (const m of src(f).matchAll(/\bga\("([a-z_]+)"/g)) sent.push([f, m[1]]);
   }
   ok(sent.length >= 8 && sent.every(([, ev]) => KEY_EVENTS.has(ev)), `site scripts send only the named key events to GA (${sent.length} call sites)`);
+  const phone = src("start-phone.js");
+  ok([...phone.matchAll(/\bga\("(connector_url_copy|test_prompt_copy)"([^)]*)\)/g)].length === 2 && [...phone.matchAll(/\bga\("(?:connector_url_copy|test_prompt_copy)"\)/g)].length === 2, "the /start copy buttons send their event with no parameters");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

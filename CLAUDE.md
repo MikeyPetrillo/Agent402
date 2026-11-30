@@ -341,13 +341,17 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   of each route whose fixed price changed (default 5), and
   `BAZAAR_PRICE_CHANGE_MAX_ROUTES` its route count (default 25; raised for one repricing
   deploy, then unset). `CANARY_BURNER_LOW_USD` (default 1) is now a floor: the heartbeat's burner low-water
-  mark is one above-ceiling keep-alive pass plus a margin, read from the live catalog
+  mark is one above-ceiling keep-alive pass plus the most one presence check may sign (its three
+  buys at their caps, read from the same repo variables) plus a margin, read from the live catalog
   (`scripts/keepalive-plan.js low-water`), never under it, and the variable alone when the
   catalog cannot be read.
 - `bazaar-presence.yml` reads the CDP listing every four hours (`scripts/bazaar-presence.js`, two
   full passes at least) and buys each route missing from every pass once per absence through
   `refresh-bazaar.js` MODE=missing with an explicit slug list (`REQUIRE_SLUGS=1`); exempt kinds
-  and routes above the ceiling are never bought there. A route the feed lacks that CDP's validator
+  are never bought there. A route priced above the ceiling is a second buy in a process of its own,
+  refused whole over three routes or over the repo variable `BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD`
+  (unset: the default in `scripts/lib/keepalive-plan.js`), which is also the most that process may
+  sign. A route the feed lacks that CDP's validator
   reports valid and indexed, with a crawl at most 6 hours before the check and the route first found
   absent at most 6 hours before it (`FEED_LAG_GRACE_MS`: the feed lags a fresh crawl), is not
   missing, bought or paged, and the log names it; an invalid route, an older or future crawl, a
@@ -368,7 +372,10 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   and closes when a run buys them (`scripts/mcp-listings-issue.js`). The presence check reads the
   listings (`/mcp#<tool>`), names in its log each one that was listed and left, pages on one
   missing two checks in a row under its own issue (fixed text, never the route issue) whatever
-  that switch says, and never buys one;
+  that switch says, and buys one that was listed and left once per absence through MODE=mcp with
+  an explicit list, refused whole over the repo variable `BAZAAR_PRESENCE_MCP_MAX_USD` (unset: the
+  live listings' list prices together). The three presence buys run in the one job that holds
+  the keep-alive concurrency group, each only on main;
   `bazaar-validate.js --mcp` checks the offers. A listing retired by a deliberate flagship change
   (`RETIRED_MCP_LISTING_TOOLS`) is logged as expected while it stays in the feed and never counted.
 - The heartbeat also pages (one issue) on a security advisory in triage longer than the repo
@@ -379,7 +386,9 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   text (no id, age or count), never commented on while open; ids and ages go to the job log.
 - `model-drift.yml` runs the live-catalog guard (`scripts/test-gateway-model-ids.js`) every 6 hours,
   never on a push, and keeps one issue open while it fails (a cost row under its dearest live
-  endpoint, or more than 15% above it for every servable model the row owns); its output is
+  endpoint, or more than 15% above it for every servable model the row owns); a run whose only
+  failure is stale-high waits for the next run and pages only when that one reads the same
+  (`scripts/model-drift-page.js`; a missing or stale previous result pages); its output is
   redacted before the log and never reaches the issue (`scripts/test-model-drift-redaction.js`).
 - `bazaar-rank.yml` checks weekly that our own routes answer our main discovery queries
   (`scripts/bazaar-rank-monitor.js`) and keeps one issue open naming each absent query; a query
@@ -520,7 +529,9 @@ Actions secrets), never in the repo. Rollout switches are generally "key present
 (for example `MPP_SECRET_KEY`, `TEMPO_API_KEY`, `STRIPE_SECRET_KEY`, `OPENROUTER_API_KEY`,
 `X_BEARER_TOKEN`). `STOCK_DATA_PROVIDER` (`off` default, `databento`) selects the stock data adapter
 (`src/tools/stock-provider.js`); it is active only with its own key, else the stock tools and packs are unlisted. `KALSHI_TOOLS=on`
-(`src/kalshi-switch.js`) lists the Kalshi tools; unset, they are unlisted and answer 503. `UPSTREAM_KEY=on`
+(`src/kalshi-switch.js`) lists the Kalshi tools; unset, they are unlisted and answer 503. `HEIC_DECODE=on`
+(`src/heic-switch.js`) decodes HEIC photos for the image tools when the optional decoder package is installed; unset, no HEVC decoder runs, a HEIC photo
+answers 415 and no listing or changelog line offers HEIC (image-exif reads its EXIF either way). `UPSTREAM_KEY=on`
 (`src/upstream-key.js`) turns bring your own key on; unset, no route takes a key and no surface mentions it. `COINGECKO_API_TIER` (`demo`, the default, or `pro`) picks the CoinGecko
 host and key header for `COINGECKO_API_KEY` (`src/tools/coingecko-endpoint.js`, the only file
 that names them): a paid key needs `pro`, and a keyless call uses the public host whatever the

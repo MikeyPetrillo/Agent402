@@ -67,6 +67,7 @@ export const DISPATCH_REASONS = Object.freeze({
   gateway_rail_unsupported: "the seller's accept on this chain is signed under Circle Gateway's EIP-712 domain (extra.name \"GatewayWalletBatched\", extra.verifyingContract the GatewayWallet), not under the token's own, and settles through a batch facilitator - a deliberate, working rail that this router's stock x402 signer cannot produce a credential for; nothing for the seller to fix, and it becomes eligible the day the router speaks the rail",
   payment_method_unsupported: "the seller's accept on this chain asks the buyer to send a transfer and prove it afterwards (extra.paymentMethod such as \"direct-transfer\"), which no stock x402 buyer does - this router signs an authorization for the facilitator to settle - so no buyer of ours can pay the route",
   usdc_domain_mismatch: "the seller's USDC accept on this chain advertises an EIP-712 domain name that is not the token's own (Base USDC signs under \"USD Coin\"; Monad, Celo and Sei USDC under \"USDC\"), so a stock x402 buyer - this router included - signs an authorization the facilitator refuses and nothing settles; the seller has to fix the accept before anyone can pay it",
+  extension_unsupported: "this route's 402 requires an x402 extension (payment-identifier) in a shape this router's buyer cannot fill, so the router never signs a payment for it; a statement about what this router can pay, not about the seller, and nothing counts against the seller's record. A buyer that can fill the declaration can pay the route directly",
   listed_only: "the router lists this seller and does not buy from it; a buyer can pay it directly",
   category_excluded: "routes that sell personal data about individuals are listed but not bought by the router",
   delivery_failing: "twice within the memo window, this router paid this seller on this chain for two different requests and the call did not deliver (a 5xx answer carrying no settle receipt, or an error answer after the seller took the payment), so it is skipped until that memo expires or a call to it succeeds. Settlement history is evidence about the past; this is what happened the last times someone actually paid",
@@ -95,12 +96,12 @@ export function unprovenLaneAtLivePayTo({ chain, row, livePayTo, minSettled, min
   const domain = row.evmDomainByNetwork?.[caip2] || null;
   const v = dispatchEligibility({
     routable: true, networks: row.networks, settled: row.settled, payers: row.payers, priceUsd: row.priceUsd, urlTemplate: !!row.urlTemplate,
-    spendChains: [chain], minSettled, minPayers, routeText: row, evidence: row.binding || undefined,
+    spendChains: [chain], minSettled, minPayers, routeText: row, evidence: row.binding || undefined, unfillableExtension: row.unfillableExtension || null,
     ...(chain === "base" ? { usdcDomain: domain, livePayTo } : { usdcDomainByChain: { [chain]: domain }, livePayToByChain: { [chain]: livePayTo } }),
   });
   return v.chains?.[chain] || { eligible: false, reason: v.reason };
 }
-const REASON_PRECEDENCE = ["listed_only", "category_excluded", "crawl_failed", "network_unknown", "no_supported_route", "route_malformed", "url_template", "price_unknown", "usdc_domain_mismatch", "gateway_rail_unsupported", "payment_method_unsupported", "delivery_failing", "settlement_self_funded", "settlement_required"];
+const REASON_PRECEDENCE = ["listed_only", "category_excluded", "crawl_failed", "network_unknown", "no_supported_route", "route_malformed", "url_template", "price_unknown", "extension_unsupported", "usdc_domain_mismatch", "gateway_rail_unsupported", "payment_method_unsupported", "delivery_failing", "settlement_self_funded", "settlement_required"];
 // `detail` values a settlement_required verdict can carry beyond the gate's
 // own sentence. Documented in the legend under routerDispatchDetail.
 export const DISPATCH_DETAILS = Object.freeze({
@@ -263,8 +264,11 @@ export function spendChainsOf(networks = []) {
  *                                     read by src/route-category.js; a route in an excluded category is
  *                                     category_excluded on every chain, whatever else is true of it. Omit/null
  *                                     = a seller-level verdict, which no single route's category decides.
+ * @param {object|null} [o.unfillableExtension] row-level: the crawl's reading of a required x402 extension this
+ *                                     route's 402 declares in a shape the router's buyer cannot fill
+ *                                     ({ extension, reason }); extension_unsupported on every EVM chain. Omit/null = none.
  */
-export function dispatchEligibility({ routable, networks = [], settled = 0, payers, priceUsd, urlTemplate = false, spendChains = ["base"], minSettled = 50, minPayers = 3, local = false, evidence, livePayTo = null, usdcDomain = null, livePayToByChain = null, usdcDomainByChain = null, deliveryFailing = null, unprovenMaxUsd = baseUnprovenAllowanceUsd(), unprovenMaxUsdByChain = evmUnprovenAllowanceByChain(), routeText = null, seller = null } = {}) {
+export function dispatchEligibility({ routable, networks = [], settled = 0, payers, priceUsd, urlTemplate = false, spendChains = ["base"], minSettled = 50, minPayers = 3, local = false, evidence, livePayTo = null, usdcDomain = null, livePayToByChain = null, usdcDomainByChain = null, deliveryFailing = null, unprovenMaxUsd = baseUnprovenAllowanceUsd(), unprovenMaxUsdByChain = evmUnprovenAllowanceByChain(), routeText = null, seller = null, unfillableExtension = null } = {}) {
   if (local) return { eligible: true, reason: "local_catalog", chains: {} };
   const livePayToBase = livePayTo, usdcDomainBase = usdcDomain;
   const byChain = {};
@@ -318,6 +322,11 @@ export function dispatchEligibility({ routable, networks = [], settled = 0, paye
     // So the input carries the observation, and the output never echoes it.
     if (failing) { byChain[c] = { eligible: false, reason: "delivery_failing" }; continue; }
     if (isEvmBuyerChain(c)) {
+      // A required x402 extension the buyer cannot fill (the crawl's reading
+      // of this route's 402, by the rule x402-buyer.js refuses on before it
+      // signs): not payable by this router on any EVM chain, whatever the
+      // history. Our limit, not the seller's defect: no detail, no penalty.
+      if (unfillableExtension && typeof unfillableExtension === "object") { byChain[c] = { eligible: false, reason: "extension_unsupported" }; continue; }
       // THE EVM FAMILY (Base and every chain src/evm-buyer-chains.js lists):
       // the same domain refusal and the same settlement gate, read at the
       // wallet that chain's 402 names. Off Base the observation and the
@@ -419,6 +428,7 @@ export function dispatchLegend({ spendChains = ["base"], settlementNetting = sel
     // while none is listed.
     ...(Object.keys(evmUnprovenAllowanceByChain()).length ? { "routerDispatchByChain.<chain>.unprovenTier": `the same tier on each other EVM chain this host lists for it (${Object.keys(evmUnprovenAllowanceByChain()).join(", ")}): present and true on that chain's verdict of settlement_required when the floor is the only thing in the way and this route's price is within the verdict's unprovenMaxUsd. A buy there counts toward the same daily caps as a Base one, and the row carries executeViaLane: "unproven".` } : {}),
     "routerDispatchReason.settlement_self_funded": "read only while settlementNetting is on (off, every wallet's settlement count is its gross count and this verdict is never given). Measured from the chain by this host: the wallet's own outbound USDC transfers are read beside its inbound payments, in chain order. USDC the wallet sent a payer is set against that payer's later payments to it, first in first out, until it is spent: that much of those payments is self-funded, and a payment at least half covered this way does not count as a settlement. Money a payer sends the wallet that is too large to count as a call pays that back first, and a later transfer returning it covers nothing. A transfer the seller makes to a payer that fits inside that payer's own earlier payments not yet refunded is a refund: the refunded payments, newest first, are not counted at all, neither as settlements nor as self-funded, and only what is left over covers later payments, up to its own amount. Third-party counts of the same wallet include the same payments, so they are reduced by the payments found self-funded and by the payers that paid only with the wallet's own money, over the days those counts cover; where more than half of the dollars a wallet received were self-funded, they are not counted at all.",
+    unfillableExtension: "present on a route row whose own 402 requires an x402 extension (today the payment-identifier) in a shape this router's buyer cannot fill ({ extension, reason }); the row reads extension_unsupported on every EVM chain. It describes what this router can pay, not the seller.",
     evmDomainByNetwork: "the EIP-712 domain (asset + extra.name) each of the seller's EVM accepts advertised on its 402; the router label refuses a Base accept whose name is not the token's own (usdc_domain_mismatch) because no stock x402 signature under it can verify.",
     routerDispatchDetail: { ...DISPATCH_DETAILS, _note: "settlement_required may carry one of these in routerDispatchByChain.base.detail beside the gate's own sentence; settlement history is kept per wallet and counts for an origin only when the wallet its own 402 asks to be paid at clears the floor on that wallet's own history, which the router checks live before it signs and again on the payment it signs; a wallet this host lists as a settlement contract shared by many sellers credits its own history to none of them" },
     executeVia: "present only on a row the router will pay right now: the route-execute tier (and price) that runs it. Its absence on a priced row is deliberate.",

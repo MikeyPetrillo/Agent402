@@ -133,6 +133,9 @@ const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer",
   // Read only with MCP_OAUTH=on and credits on sale (off on the boots below).
   const mcpOAuth = await import("../src/mcp-oauth.js");
   const creditsAccount = await import("../src/credits-account.js");
+  // Read only beside Prefer: respond-async on a paid call with JOB_NOTIFY=on (off on the boots below).
+  const jobNotify = await import("../src/job-notify.js");
+  const priceWebhooks = await import("../src/price-webhooks.js");
   // Read only while the load gate sheds (src/discovery-snapshots.js), which the boots below never do.
   const snapshots = (await import("../src/discovery-snapshots.js")).createDiscoverySnapshots();
   snapshots.keep("/llms.txt", Buffer.from("x"), { etag: '"a"' });
@@ -174,6 +177,8 @@ const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer",
     // Read only on a request that carries a buyer's key: the scheme it arrived over.
     "upstream-key arrivedInClear (x-forwarded-proto, forwarded, cf-visitor, x-forwarded-for)": (v) => upstreamKey.arrivedInClear({ headers: { "x-forwarded-proto": v, forwarded: v, "cf-visitor": v, "x-forwarded-for": v }, socket: { remoteAddress: "127.0.0.1" }, ip: "127.0.0.1" }, { hops: 1 }),
     "mcp-http lenientMcpAccept (accept)": (v) => mcpHttp.lenientMcpAccept(v),
+    "job-notify checkedEmail (x-agent402-notify-email)": (v) => jobNotify.checkedEmail(v),
+    "job-notify URL rules (x-agent402-notify-url)": (v) => { try { return priceWebhooks.parseTarget(v); } catch (e) { if (e?.statusCode === 400) return null; throw e; } },
     "consent-region consentRegionRoute (cf-ipcountry)": (v) => consentRegion.consentRegionRoute({ get: () => v }, { set() { return this; }, json() { return this; } }),
     // Read only on the trusted CDN path (CDN_PROXY on), which the boots below run without.
     "sanctioned-regions sanctionedLocationOf (cf-ipcountry, cf-region-code, cf-region)": (v) => sanctionedRegions.sanctionedLocationOf({ headers: { "cf-ipcountry": v, "cf-region-code": v, "cf-region": v } }, { trusted: true }),

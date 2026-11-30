@@ -15,6 +15,7 @@ import sha3 from "js-sha3"; // CommonJS — default import, then destructure
 const { keccak256 } = sha3;
 import { ssrfDispatcher } from "./fetch-guard.js";
 import { redactSecrets } from "./redact.js";
+import { answerRpcLanes } from "../rpc-terms.js";
 
 // Documented Base addresses (docs.base.org/get-started/launch-b20-token).
 const REGISTRY = "0x8453000000000000000000000000000000000001";
@@ -34,11 +35,17 @@ const SEL = {
   cap: "0x355274ea", // optional on B20 — best-effort
 };
 
-const BASE_RPCS = [
-  ...(process.env.ALCHEMY_API_KEY ? [`https://base-mainnet.g.alchemy.com/v2/${process.env.ALCHEMY_API_KEY}`] : []),
-  "https://mainnet.base.org",
-  "https://base-rpc.publicnode.com",
-];
+/** The Base lanes, in order: the keyed lane first when ALCHEMY_API_KEY is
+ *  set, then Base's own endpoint; PublicNode only on a server with no key
+ *  (src/rpc-terms.js answerRpcLanes). */
+export function b20BaseRpcs(env = process.env) {
+  const key = String(env.ALCHEMY_API_KEY || "").trim();
+  return answerRpcLanes([
+    ...(key ? [`https://base-mainnet.g.alchemy.com/v2/${key}`] : []),
+    "https://mainnet.base.org",
+    "https://base-rpc.publicnode.com",
+  ], "eip155:8453", env);
+}
 
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
@@ -49,7 +56,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function rpc(method, params, { passes = 2 } = {}) {
   let lastErr;
   for (let attempt = 0; attempt < passes; attempt++) {
-    for (const url of BASE_RPCS) {
+    for (const url of b20BaseRpcs()) {
       try {
         const r = await fetch(url, {
           method: "POST",

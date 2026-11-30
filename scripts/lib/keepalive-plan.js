@@ -10,8 +10,10 @@
 //     KEEPALIVE_CEILING_USD that is not an exempt kind;
 //   - the deploy job's one buy of each route whose fixed price changed
 //     (scripts/keepalive-plan.js changed, from deploy.yml), same exempt kinds;
-//   - the heartbeat's burner low-water mark, one above-ceiling pass plus a
-//     margin (burnerLowWaterUsd).
+//   - the presence check's buys of a route that left the listing
+//     (scripts/bazaar-presence.js), under the presence caps below;
+//   - the heartbeat's burner low-water mark, one above-ceiling pass and one
+//     presence check's most plus a margin (burnerLowWaterUsd).
 //
 // Money is counted in integer micro-USD: a sum of float dollars drifts.
 import { hasLastingEffect } from "../../src/lasting-effect-slugs.js";
@@ -119,6 +121,29 @@ export function changedPriceRoutes(before, after) {
   }
   return out.sort((a, b) => a.micros - b.micros || a.slug.localeCompare(b.slug));
 }
+
+/** The presence check's own caps (scripts/bazaar-presence.js,
+ *  .github/workflows/bazaar-presence.yml), kept here so the heartbeat's
+ *  low-water mark (scripts/keepalive-plan.js low-water) reads the same
+ *  defaults without an install. Each is the most one check may sign for its
+ *  kind of buy:
+ *    PRESENCE_MAX_SPEND_USD               routes at or under the ceiling
+ *                                         (repo variable BAZAAR_PRESENCE_MAX_USD);
+ *    PRESENCE_ABOVE_CEILING_MAX_SPEND_USD routes above the ceiling (repo
+ *                                         variable BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD),
+ *                                         at most PRESENCE_ABOVE_CEILING_MAX_ROUTES a check;
+ *  the MCP tool listings' cap (BAZAAR_PRESENCE_MCP_MAX_USD) has no figure of
+ *  its own: unset, it is the live listings' list prices together, one buy of
+ *  each. */
+export const PRESENCE_MAX_SPEND_USD = 2;
+export const PRESENCE_MAX_ROUTES = 10;
+export const PRESENCE_ABOVE_CEILING_MAX_SPEND_USD = 3;
+export const PRESENCE_ABOVE_CEILING_MAX_ROUTES = 3;
+
+/** A cap as given (a repo variable's text), or `fallback` when it is unset or
+ *  empty. Anything else is kept as given, so a cap that is not a positive
+ *  number refuses (spendCapVerdict) rather than falling back. */
+export const capOr = (v, fallback) => (v === undefined || v === null || String(v).trim() === "" ? fallback : v);
 
 /** The margin over one pass: a quarter of it, never under MIN_MARGIN_USD
  *  (the rest of the burner's scheduled buying between top-ups). */

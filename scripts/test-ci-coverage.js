@@ -20,7 +20,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expandedDeployWorkflow, laneManifestProblems } from "./lib/ci-workflow.js";
+import { expandedDeployWorkflow, laneManifestProblems, sectionScriptCount, stepScriptCounts } from "./lib/ci-workflow.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const WORKFLOWS = join(ROOT, ".github", "workflows");
@@ -51,6 +51,25 @@ const workflowText = readdirSync(WORKFLOWS)
 const manifest = laneManifestProblems();
 ok(manifest.length === 0, manifest.length ? `scripts/ci/lanes and deploy.yml agree: ${manifest.join("; ")}` : "every scripts/ci/lanes section is run by exactly one deploy.yml step of its own lane");
 ok(workflowText.length > 0, "workflow files are readable");
+
+// A step name that states a script count ("Offline suites (N scripts, ...)") is
+// what a reader of the run page trusts: it states the scripts its section runs,
+// in deploy.yml and in the section's own "# @step N:" header.
+ok(sectionScriptCount(["# c", "t node a.js", "X=1 t node b.js", "t env A=1 node c.js", "docker exec x redis-cli PING", "", "  t bash d.sh"]) === 4, "a section's script count is its `t` lines, a VAR=value prefix included, and nothing else");
+const counts = stepScriptCounts();
+// The reader must reach every step whose name states a count, read here from
+// the raw file by its own pattern (none skipped, none read blind).
+const statedNames = (readFileSync(join(WORKFLOWS, "deploy.yml"), "utf8").match(/^\s*- name: .*\(\d+ scripts?\b/gm) || []).length;
+ok(statedNames > 0 && counts.length === statedNames, `deploy.yml runner steps that state a script count are read (${counts.length} of ${statedNames})`);
+const wrongCount = counts.filter((c) => c.stated !== c.actual).map((c) => `${c.job} step ${c.step} "${c.name}" runs ${c.actual}`);
+ok(wrongCount.length === 0, wrongCount.length ? `every step name's script count is the scripts its section runs: ${wrongCount.join("; ")}` : "every deploy.yml step name's script count is the scripts its section runs");
+const wrongHeader = [];
+for (const c of counts) {
+  const header = readFileSync(join(ROOT, "scripts", "ci", "lanes", `${c.lane}.sh`), "utf8").split("\n").find((l) => new RegExp(`^# @step ${c.step}:? `).test(l)) || "";
+  const h = /\((\d+) scripts?\b/.exec(header);
+  if (h && Number(h[1]) !== c.actual) wrongHeader.push(`${c.lane}.sh @step ${c.step} says ${h[1]}, runs ${c.actual}`);
+}
+ok(wrongHeader.length === 0, wrongHeader.length ? `every lane section header's script count is true: ${wrongHeader.join("; ")}` : "every lane section header's script count is the scripts it runs");
 
 const orphaned = scripts.filter((f) => !EXEMPT.has(f) && !workflowText.includes(`scripts/${f}`));
 ok(

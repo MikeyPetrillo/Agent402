@@ -90,13 +90,13 @@ ok(out.output[0].content[0].text === "Hello there." && !("cost" in out.usage) &&
   ok(ev?.properties.tier === "v1-chat:responses" && ev?.properties.upstreamUsd === 0.0000021 && ev?.properties.promptTokens === 9, "margin telemetry recorded under <tier>:responses");
 }
 seen = [];
-await bySlug("v1-chat-nano-responses").handler({ model: "openai/gpt-5-nano", input: "hi", max_output_tokens: 64 }, fakeReq);
-ok(seen[0].b.reasoning?.effort === "minimal" && seen[0].b.provider?.sort === "price" && seen[0].b.service_tier === "flex", "nano + gpt-5-nano: default reasoning effort minimal, price sort, flex-first");
+await bySlug("v1-chat-nano-responses").handler({ model: "google/gemini-3.1-flash-lite", input: "hi", max_output_tokens: 64 }, fakeReq);
+ok(seen[0].b.reasoning?.effort === "minimal" && seen[0].b.provider?.sort === "price" && seen[0].b.service_tier === "flex", "nano + gemini-3.1-flash-lite: default reasoning effort minimal, price sort, flex-first");
 seen = [];
-const rFits = await bySlug("v1-chat-nano-responses").handler({ model: "openai/gpt-5-nano", input: "hi", max_output_tokens: TIERS["v1-chat-nano"].maxTokens, reasoning: { effort: "high" } }, fakeReq);
+const rFits = await bySlug("v1-chat-nano-responses").handler({ model: "google/gemini-3.1-flash-lite", input: "hi", max_output_tokens: TIERS["v1-chat-nano"].maxTokens, reasoning: { effort: "high" } }, fakeReq);
 ok(seen[0].b.reasoning?.effort === "high" && rFits.agent402_reasoning_adjusted === undefined, "a buyer reasoning effort that fits its cap is sent as given, with no adjustment field");
 seen = [];
-const rSmall = await bySlug("v1-chat-nano-responses").handler({ model: "openai/gpt-5-nano", input: "hi", max_output_tokens: 64, reasoning: { effort: "high" } }, fakeReq);
+const rSmall = await bySlug("v1-chat-nano-responses").handler({ model: "google/gemini-3.1-flash-lite", input: "hi", max_output_tokens: 64, reasoning: { effort: "high" } }, fakeReq);
 ok(seen[0].b.reasoning?.effort === "low" && seen[0].b.max_output_tokens === 64 && JSON.stringify(rSmall.agent402_reasoning_adjusted) === '{"field":"reasoning.effort","requested":"high","used":"low","reason":"max_output_tokens"}', `a buyer effort too high for a small cap is sent at the fitted effort and disclosed (${JSON.stringify(rSmall.agent402_reasoning_adjusted)})`);
 // Premium leaves a reasoning model at its own effort unless the budget is
 // under the tier's reasoning room; then effort low (smallBudgetEffort).
@@ -108,9 +108,9 @@ await bySlug("v1-chat-premium-responses").handler({ model: "anthropic/claude-opu
 ok(seen[0].b.reasoning === undefined, "premium + the tier default budget: the model's own effort");
 // failover + paid-empty on nano (has fallbacks)
 seen = [];
-globalThis.fetch = async (url, init) => { const b = JSON.parse(init.body); seen.push(b.model + (b.service_tier ? ":flex" : "")); return { ok: true, status: 200, text: async () => JSON.stringify(b.model === "openai/gpt-5-nano" ? reply(b.model, { status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [{ type: "reasoning", summary: [] }] }) : reply(b.model)) }; };
-const pe = await bySlug("v1-chat-nano-responses").handler({ model: "openai/gpt-5-nano", input: "hi", max_output_tokens: 64 }, fakeReq);
-ok(pe.output[0].content[0].text === "Hello there." && seen.join(",") === "openai/gpt-5-nano:flex,deepseek/deepseek-v4.1-flash", `incomplete-with-nothing-said is never served: chain walked on, same-model default retry skipped (${seen.join(" -> ")})`);
+globalThis.fetch = async (url, init) => { const b = JSON.parse(init.body); seen.push(b.model + (b.service_tier ? ":flex" : "")); return { ok: true, status: 200, text: async () => JSON.stringify(b.model === "google/gemini-3.1-flash-lite" ? reply(b.model, { status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [{ type: "reasoning", summary: [] }] }) : reply(b.model)) }; };
+const pe = await bySlug("v1-chat-nano-responses").handler({ model: "google/gemini-3.1-flash-lite", input: "hi", max_output_tokens: 64 }, fakeReq);
+ok(pe.output[0].content[0].text === "Hello there." && seen.join(",") === "google/gemini-3.1-flash-lite:flex,deepseek/deepseek-v4.1-flash", `incomplete-with-nothing-said is never served: chain walked on, same-model default retry skipped (${seen.join(" -> ")})`);
 globalThis.fetch = async (url, init) => { const b = JSON.parse(init.body); return { ok: true, status: 200, text: async () => JSON.stringify(reply(b.model, { status: "failed", error: { code: "server_error", message: "boom" } })) }; };
 await baseTool.handler({ model: "openai/gpt-4o-mini", input: "hi" }, fakeReq).then(() => ok(false, "failed status must not serve"), (e) => ok(e.statusCode === 502 && /boom/.test(e.message), "status failed -> 502 with the upstream message"));
 // stream: nested response.usage scrubbed end to end
@@ -153,9 +153,10 @@ await baseTool.handler({ model: "openai/gpt-4o-mini", input: "hi" }, fakeReq).th
   let belt = null;
   try { await metered.handler(bigger, { ...fakeReq, __meteredQuoteUsd: qs.usd }); } catch (e) { belt = e; }
   ok(belt?.statusCode === 400 && /quoted at/.test(belt.message) && seen.length === 1, "metered belt: a body quoting above the gated price is refused 400 before any upstream call");
-  // gpt-5-pro (the priciest admitted row): the -fast Claude ids left the catalog 2026-07-24, and a
+  // claude-fable-5.1 (the priciest admitted row with no upstream expiration date; gpt-5-pro
+  // retires 2026-12-11): a
   // model that fell back to a cheaper family row would quote UNDER the cap here.
-  const overCap = { model: "openai/gpt-5-pro", max_output_tokens: 8192, input: "\u4e2d".repeat(190_000) };
+  const overCap = { model: "anthropic/claude-fable-5.1", max_output_tokens: 8192, input: "\u4e2d".repeat(190_000) };
   const qo = meteredResponsesQuoteUsd(overCap);
   ok(qo.overCap === true && qo.usd === TIERS["v1-chat-metered"].maxQuoteUsd, `an over-cap body quotes the cap ($${qo.usd}) and is flagged overCap`);
   for (const [label, r] of [["with the gate's stashed quote", { ...fakeReq, __meteredQuoteUsd: qo.usd }], ["with no request (in-process caller)", undefined]]) {

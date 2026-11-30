@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (174 scripts, one process each)
+# @step 1: Offline suites (247 scripts, one process each)
 # Client route discovery and output validation (clean-room behavior test, offline)
 t node scripts/test-cleanroom-client-contract.js
 # Paid scan budget (a public route must not spend without limit)
@@ -59,6 +59,12 @@ t node scripts/test-glossary.js
 t node scripts/test-x402-leaderboard.js
 # x402-kit tests (transfer-auth typed data + live Base RPC reads)
 t node scripts/test-x402-kit.js
+# Stock token pool price (sqrtPriceX96 both orders, label and flags, thin pools, 400/5xx, curated list against recorded chain answers - offline)
+t node scripts/test-stock-token-price.js
+# Wallet positions and PnL (model chain: multicall batches, pool prices, Aave and LP reads, average-cost ledger, log walk splits and budget, lanes never PublicNode - offline)
+t node scripts/test-wallet-portfolio.js
+# Stock token swap bars (Swap log decode both orders, UTC day and hour edges, resume after restart with no double count or gap, bounded reads per tick and day, the lease, history partial fields, 24-hour fields null with the reason - offline)
+t node scripts/test-stock-token-history.js
 # Algorand marketplace page tests (offline, fixture snapshot)
 t node scripts/test-algorand-page.js
 # Homepage tests (offline, fixture snapshot)
@@ -113,6 +119,8 @@ t node scripts/test-credits-purchase-checks.js
 t node scripts/test-credits-guards.js
 # Credits for people: top-ups within the cap, refunds across payments, email sign-in, history and CSV, a new key, receipts and the low-balance email; absent with sales off.
 t node scripts/test-credits-account.js
+# A key holder's spend view (/credits/spend, GET /api/credits/spend): only the key presented, 401 with no data without one, private and no-store varying on Authorization, values equal to the ledger's (balance, today, limits, reset, activity, connected apps), no credits offer while sales are off (offline, one FREE_MODE boot)
+t node scripts/test-credits-spend.js
 # The credits figures (sign-in link life, session life, low-balance threshold) are read by every sentence that states them: changing one changes the copy (offline)
 t node scripts/test-credits-figures.js
 # CAN-SPAM: every outbound email carries the physical postal address
@@ -239,6 +247,8 @@ t node scripts/test-payer-header-order.js
 t node scripts/test-refund-monitor.js
 # Model-drift redaction (no dollar figure, bare decimal or exponent reaches the log or issue; stale-high grader on stub rows; offline)
 t node scripts/test-model-drift-redaction.js
+# Model-drift hold (a stale-high-only run pages only after another; every other failure pages at once; offline)
+t node scripts/test-model-drift-hold.js
 # Bazaar register verdict (harvester lag is not a failure; a failed or unpaid route is — offline)
 t node scripts/test-bazaar-verdict.js
 # Bazaar feed read (two full passes must agree, a third on disagreement; only routes absent from every pass are bought; short pages never end a walk, offline)
@@ -350,6 +360,8 @@ t node scripts/test-safe-regex.js
 t node scripts/test-regex-budget.js
 # Sales ledger unit tests (named sales, internal/external classification, revenue math — offline)
 t node scripts/test-sales-ledger.js
+# x402 sales split into our own wallets and outside wallets per UTC day: provenance only, counts only, read-only on a seeded ledger, refused when the wallet lists cannot be read; the CLI refused under CI; operator-only route (offline)
+t node scripts/test-sales-by-payer-origin.js
 # One settlement, one sale: the writer does not write a second sale for a Solana signature, every counting reader reads a file with repeat rows as the file without them, the operator script's dry run changes nothing (offline)
 t node scripts/test-sale-repeats.js
 # Referral sales in the sales figures: once, outside, under the slug, at the gross (never the net, never named); the on-chain buyer behind the split contract; the operator reconciliation against a seeded book
@@ -376,6 +388,8 @@ t node scripts/test-mcp-x402-routes.js
 t node scripts/test-first-call-allowance-returned.js
 # The seller boards rebuild at fixed slots, one at a time, never beside a crawl or under a high heap; a boot rebuilds only a missed slot (offline, simulated clock)
 t node scripts/test-board-refresh-slots.js
+# A board rebuild past its bound stops at its next checkpoint, keeps its cursors and its published board, and the next run resumes (offline, in-memory chains)
+t node scripts/test-board-run-abort.js
 t node scripts/test-attest-kit.js
 # One mirror pull in flight; a fresh lookup during a running pull waits and pulls again (offline)
 t node scripts/test-single-flight.js
@@ -441,6 +455,8 @@ t node scripts/test-mcp-find-latest-version.js
 t node scripts/test-registry-proof-check.js
 # The MCP Registry name is the domain's everywhere; the earlier name stays only on a listed line (offline)
 t node scripts/test-registry-name.js
+# The MCP Registry tools record in mcp/server.json changes only with a version bump (the markers job runs scripts/mcp-registry-bump.js over the push; offline)
+t node scripts/test-mcp-registry-bump.js
 # Stripe Link canary (run by hand from the operator's machine on the Link CLI's local session, scripts/link-canary-local.sh): reads every CLI answer shape, says why it stops, never hands a token to the CLI, and the wrapper's flags and refusals (offline)
 t node scripts/test-stripe-link-canary.js
 # FFmpeg video-decode lockout (R-06: every ffmpeg and ffprobe call passes an audio-only -codec_whitelist before -i, so the MagicYUV video decoder never opens; offline)
@@ -473,7 +489,7 @@ t node scripts/test-barcode.js
 # Lazy tool dependencies stay out of the boot graph; first call of each tool still answers (boots a server)
 t node scripts/test-lazy-deps.js
 
-# @step 2: Offline suites (42 scripts, one process each)
+# @step 2: Offline suites (49 scripts, one process each)
 # Demand-radar seller intel (signalType, near-threshold, noise flag, wallet-only — offline)
 t node scripts/test-demand-radar.js
 # Correctness corpus harness (expectation checking + outcome classification, offline)
@@ -508,6 +524,8 @@ t node scripts/test-ox-trial.js
 t node scripts/test-openrouter-attribution.js
 # alchemy-data kit (offline)
 t node scripts/test-alchemy-data-kit.js
+# token-top-traders kit (Swap logs to per-wallet rows, stubbed fetch, offline)
+t node scripts/test-token-traders-kit.js
 # llm-context kit (Brave grounding context, stubbed fetch, no live Brave call, offline)
 t node scripts/test-llm-context-kit.js
 # search-lite (Brave web search sample: validation + output shaping, stubbed fetch, no live Brave call, offline)

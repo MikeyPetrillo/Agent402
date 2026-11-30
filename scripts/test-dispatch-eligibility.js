@@ -268,5 +268,29 @@ ok(dispatchEligibility({ local: true }).reason === "local_catalog" && dispatchEl
   ok(r2.includes("tier's $1.00 underlying cap (route-execute; cheapest route $2.00)"), `the proven blocker prints the tier cap and cheapest route through usdFigure (${r2})`);
 }
 
+// A required x402 extension the router's buyer cannot fill, read from the
+// route's own 402: not payable by our router, no penalty on the seller, and
+// an optional or fillable declaration (no field) changes nothing.
+{
+  const UNF = { extension: "payment-identifier", reason: "the challenge is x402 v1, whose payment payload carries no extensions" };
+  const proven = { routable: true, networks: ["eip155:8453", SOL], settled: 999, payers: 9, priceUsd: 0.01, spendChains: all };
+  const v = dispatchEligibility({ ...proven, networks: ["eip155:8453"], unfillableExtension: UNF });
+  ok(v.eligible === false && v.reason === "extension_unsupported" && v.chains.base.reason === "extension_unsupported" && !("detail" in v.chains.base),
+    `a proven Base seller whose route requires an unfillable extension reads extension_unsupported, with no detail (got ${JSON.stringify(v.chains.base)})`);
+  const clean = dispatchEligibility({ ...proven, networks: ["eip155:8453"] });
+  ok(clean.eligible === true && clean.reason === "eligible", "the same row with no unfillable extension (absent, optional or fillable) stays eligible");
+  const nul = dispatchEligibility({ ...proven, networks: ["eip155:8453"], unfillableExtension: null });
+  ok(nul.eligible === true, "a null observation decides nothing");
+  ok(typeof DISPATCH_REASONS.extension_unsupported === "string" && /not about the seller/.test(DISPATCH_REASONS.extension_unsupported), "the reason is documented and says it is about this router, not the seller");
+  ok(typeof dispatchLegend().unfillableExtension === "string" && /extension_unsupported/.test(dispatchLegend().unfillableExtension), "the legend explains unfillableExtension and names the reason it feeds");
+  // The resolver's pre-probe gate and the row label both hand the field over.
+  const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  ok(/routeText: r, unfillableExtension: r\.unfillableExtension \|\| null,/.test(srv), "the resolver's pre-probe gate passes the route's unfillable extension, so it is not dispatched");
+  ok(/routeText: row, unfillableExtension: row\.unfillableExtension \|\| null/.test(srv), "withDispatchFields hands the row's unfillable extension to the label");
+  const { unprovenLaneAtLivePayTo } = await import("../src/dispatch-eligibility.js");
+  const lane = unprovenLaneAtLivePayTo({ chain: "base", row: { networks: ["eip155:8453"], settled: 0, payers: 0, priceUsd: 0.01, unfillableExtension: UNF, evmDomainByNetwork: { "eip155:8453": { name: "USD Coin", version: "2" } } }, livePayTo: "0x" + "a".repeat(40), minSettled: 50, minPayers: 3 });
+  ok(lane && lane.reason === "extension_unsupported" && lane.unprovenTier !== true, "the unproven lane does not admit a route whose 402 requires an unfillable extension");
+}
+
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

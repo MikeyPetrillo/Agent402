@@ -50,7 +50,7 @@ export function evidencePayerCount(payerSet, recipient, ours = OUR_EVM_WALLETS) 
 }
 import { tempoFeedEnabled, emptyFeedState, syncTempoTransfers, feedStats, feedHistoryDays, persistFeedStateAsync, loadFeedState, feedCovers, loadFeedStateAsync, feedStateUnread } from "./tempo-transfers.js";
 import { registerMemoryStore } from "./memory-stores.js";
-import { scheduleBoardRefresh, SLOT_PEER_FRESH_MS, BOARD_REFRESH_MS } from "./board-refresh-slots.js";
+import { scheduleBoardRefresh, SLOT_PEER_FRESH_MS, BOARD_REFRESH_MS, windDownUnlessAborted } from "./board-refresh-slots.js";
 
 // Transfer-feed window when the Tempo data API is the source (a time window,
 // not a block window): 24h. The RPC path keeps its ~15h block window.
@@ -195,7 +195,7 @@ function ecosystemTotals(active) {
  *  `.history`; ranking is by 7-day transfers (>= window transfers once
  *  seeded), then window transfers - proven/routable stay on the WINDOW count,
  *  the floor the router spends against. */
-export async function computeMppLeaderboard({ snapshot = mppIndexSnapshot(), rpcFn = tempoRpc, now = Date.now(), self = null, history = null, feed = null } = {}) {
+export async function computeMppLeaderboard({ snapshot = mppIndexSnapshot(), rpcFn = tempoRpc, now = Date.now(), self = null, history = null, feed = null, signal = null } = {}) {
   const rows = rankableRecipients(snapshot, { self });
   // ---- Source A (since 2026-08-19): Tempo's transfer feed, when a synced
   // feed state is supplied. No RPC, a 24h time window, history from the
@@ -255,6 +255,8 @@ export async function computeMppLeaderboard({ snapshot = mppIndexSnapshot(), rpc
   if (rows.length) {
     const topics = rows.map((r) => addrTopic(r.recipient));
     for (let a = from; a <= latest; a += CHUNK_BLOCKS) {
+      // A rebuild past its bound stops before its next range (nothing here is kept: the scan reads the whole window).
+      if (signal?.aborted) return { aborted: true };
       const b = Math.min(latest, a + CHUNK_BLOCKS - 1);
       const logs = await fetchLogsSplitting(rpcFn, topics, a, b);
       for (const log of logs) {
@@ -311,6 +313,7 @@ export async function computeMppLeaderboard({ snapshot = mppIndexSnapshot(), rpc
 let current = null;
 let timer = null;
 let inFlight = null;
+let inFlightRun = null; // { cut }: the rebuild in flight, and whether its signal fired
 
 export function persistMppLeaderboard(file = MPP_LB_CACHE_FILE) {
   if (!current) return false;
@@ -350,6 +353,10 @@ const refreshMppLeaderboardLeased = leased("mpp-leaderboard-refresh", { ttlMs: 2
 // runs again under the lease. Without a state database nothing changes.
 export async function refreshMppLeaderboard(opts = {}) {
   const peerFreshMs = Number.isFinite(opts.peerFreshMs) ? opts.peerFreshMs : MPP_LB_REFRESH_MS / 2;
+  // A rebuild whose signal fired is winding down, not current: wait for it to
+  // stop, then rebuild afresh (one at a time; the lease would read busy).
+  // This run's own signal ends the wait (a cut run that never settles).
+  while (inFlight && inFlightRun?.cut) if (!(await windDownUnlessAborted(inFlight, opts.signal))) return { aborted: true };
   if (!inFlight && await adoptFreshPeerMppLeaderboard({ peerFreshMs }).catch(() => false)) return { adopted: true };
   const r = await refreshMppLeaderboardLeased({ ...opts, peerFreshMs });
   if (r && r.skipped) await adoptPeerMppLeaderboard().catch(() => {});
@@ -381,8 +388,15 @@ async function adoptFreshPeerMppLeaderboard({ peerFreshMs, now = Date.now(), fil
   if (at > ours) current = j;
   return true;
 }
-function refreshMppLeaderboardUnleased({ peerFreshMs = 0, ...opts } = {}) {
+function refreshMppLeaderboardUnleased({ peerFreshMs = 0, signal = null, ...opts } = {}) {
   if (inFlight) return inFlight;
+  const run = { cut: !!signal?.aborted };
+  const onAbort = () => { run.cut = true; };
+  signal?.addEventListener?.("abort", onAbort, { once: true });
+  inFlightRun = run;
+  // Cut short at its bound: the published board stays as it was (the feed
+  // pages read so far are saved with their cursor).
+  const stopped = () => { console.warn("[mpp-leaderboard] rebuild stopped at its bound: board kept"); return { aborted: true }; };
   inFlight = (async () => {
     try {
       // A rebuild that ended while the lease was taken: nothing to read.
@@ -404,7 +418,7 @@ function refreshMppLeaderboardUnleased({ peerFreshMs = 0, ...opts } = {}) {
           // recipients in the current index snapshot + our own payTo; every
           // other address keeps counts only for 48h (bounded state).
           const track = new Set(rankableRecipients(opts.snapshot ?? mppIndexSnapshot(), { self: opts.self ?? null }).map((r) => r.recipient));
-          const r = await syncTempoTransfers(feedState, { token: TEMPO_USDC, track, now: opts.now });
+          const r = await syncTempoTransfers(feedState, { token: TEMPO_USDC, track, now: opts.now, signal });
           await persistFeedStateAsync(feedState);
           const covers = feedCovers(feedState, { windowMs: MPP_LB_FEED_WINDOW_MS, now: opts.now });
           feed = covers ? feedState : null; // until the cold backfill covers the window, the RPC scan keeps serving (never under-count)
@@ -417,16 +431,20 @@ function refreshMppLeaderboardUnleased({ peerFreshMs = 0, ...opts } = {}) {
           feed = feedCovers(feedState, { windowMs: MPP_LB_FEED_WINDOW_MS, now: opts.now }) ? feedState : null;
         }
       }
-      current = await computeMppLeaderboard({ ...opts, feed, history: opts.history ?? current?.history ?? null });
+      if (run.cut) return stopped();
+      const next = await computeMppLeaderboard({ ...opts, feed, history: opts.history ?? current?.history ?? null, signal });
+      if (run.cut || next?.aborted) return stopped();
+      current = next;
       persistMppLeaderboard();
     } catch (e) {
+      if (run.cut) return stopped();
       // Public on /api/mpp-leaderboard and rendered on /mpp-marketplace: an RPC
       // or API error message can quote the request URL (and a key in it).
       const msg = redactSecrets(String(e?.message || e)).slice(0, 200);
       if (current) current = { ...current, lastError: msg };
       else current = { generatedAt: 0, window: null, chain: "tempo", chainId: 4217, asset: "USDC.e", assetAddress: TEMPO_USDC, provenFloor: tempoMinSettled(), recipients: 0, activeRecipients: 0, totals: { transfers: 0, volumeUsdc: 0 }, rows: [], stale: true, lastError: msg };
       console.warn(`[mpp-leaderboard] rebuild failed, serving previous snapshot: ${msg}`);
-    } finally { inFlight = null; }
+    } finally { inFlight = null; inFlightRun = null; signal?.removeEventListener?.("abort", onAbort); }
     return current;
   })();
   return inFlight;
@@ -454,14 +472,14 @@ export function startMppLeaderboard({ self = null, delayMs = 120_000 } = {}) {
   // after it catches sellers whose first probe was slow.
   timer = scheduleBoardRefresh({
     board: "mpp",
-    run: ({ slot }) => refreshMppLeaderboard(slot ? { self, peerFreshMs: SLOT_PEER_FRESH_MS } : { self }),
+    run: ({ slot, signal }) => refreshMppLeaderboard(slot ? { self, signal, peerFreshMs: SLOT_PEER_FRESH_MS } : { self, signal }),
     snapshotAt: () => Number(current?.generatedAt) || 0,
     bootDelayMs: delayMs,
     secondKickMs: 8 * 60 * 1000,
   });
 }
 export function stopMppLeaderboard() { if (timer) timer.stop(); timer = null; }
-export function __testReset() { current = null; inFlight = null; feedState = null; stopMppLeaderboard(); }
+export function __testReset() { current = null; inFlight = null; inFlightRun = null; feedState = null; stopMppLeaderboard(); }
 
 // Operator heap read (/__operator/heap.json `stores`).
 registerMemoryStore("mpp-leaderboard.current", () => current, { note: "MPP leaderboard" });

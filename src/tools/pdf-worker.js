@@ -35,8 +35,12 @@ const fn = PDF_OPS[op];
 try {
   if (!fn) throw bad(`unknown PDF operation: ${op}`, 500);
   // Structured clone delivers Uint8Array views; pdf-lib and the magic-byte
-  // checks want Buffers.
-  const bufs = buffers.map((b) => Buffer.from(b.buffer, b.byteOffset, b.byteLength));
+  // checks want Buffers. pdf-lib's JPEG reader reads the view's whole
+  // ArrayBuffer from its start, so a view into a shared pool (a small Buffer
+  // decoded from base64 or copied) is copied to a buffer of its own first.
+  const bufs = buffers.map((b) => (b.byteOffset === 0 && b.byteLength === b.buffer.byteLength
+    ? Buffer.from(b.buffer, 0, b.byteLength)
+    : Buffer.from(new Uint8Array(b).buffer)));
   const result = op === "merge" || op === "imagesToPdf" ? await fn(bufs, ...args) : await fn(bufs[0], ...args);
   // pdf-lib's parser can swallow an error thrown while decoding an object it
   // treats as invalid, so the cap is checked again once the transform returns.

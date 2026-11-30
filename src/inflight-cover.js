@@ -209,6 +209,7 @@
 import { paymentHeaderOf } from "./payer.js";
 import { shared, sharedLimitsEnabled, sharedWrite, noteSharedLimitsDegraded } from "./shared-limits.js";
 import { decodePaymentHeader } from "./payment-header.js";
+import { isPermit2OnlyAsset, PERMIT2_CONTRACT } from "./non-dollar-assets.js";
 import { isGatewayBatchedRequest } from "./gateway-wire.js";
 import { tempoCoverTermsOf, nonEvmCoverTermsOf, readRailBalance } from "./rail-cover.js";
 import { RAILS, GATED_RAILS, railKey } from "./rails.js";
@@ -693,11 +694,20 @@ export function coverTermsOf(headerValue) {
   return { payer: payer.toLowerCase(), network, asset, atomic: BigInt(value) };
 }
 
-/** balanceOf(owner) on the paying chain, or null when it cannot be read. */
-export async function readTokenBalance({ network, asset, payer }) {
+/**
+ * balanceOf(owner) on the paying chain, or null when it cannot be read. For a
+ * token paid only through Permit2 (CASHCAT, src/non-dollar-assets.js) every
+ * run draws on the owner's Permit2 allowance too, so the answer is the lower
+ * of the balance and allowance(owner, Permit2): runs the allowance cannot
+ * cover together could never all settle, exactly as with a short balance.
+ * `rpcCallImpl` is a test seam.
+ */
+export async function readTokenBalance({ network, asset, payer }, { rpcCallImpl = null } = {}) {
   const chain = CHAIN_BY_CAIP2[network];
   if (!chain) return null;
-  const { EVM, rpcCall } = await import("./revenue-live.js");
+  const live = await import("./revenue-live.js");
+  const EVM = live.EVM;
+  const rpcCall = rpcCallImpl || live.rpcCall;
   const cfg = EVM[chain];
   const token = asset || cfg?.token;
   if (!cfg || !token || !HEX_ADDR.test(token)) return null;
@@ -708,7 +718,14 @@ export async function readTokenBalance({ network, asset, payer }) {
   const data = "0x70a08231" + payer.slice(2).toLowerCase().padStart(64, "0");
   const hex = await rpcCall(rpcs, "eth_call", [{ to: token, data }, "latest"], READ_TIMEOUT_MS);
   if (typeof hex !== "string" || !/^0x[0-9a-fA-F]{1,64}$/.test(hex)) return null;
-  return BigInt(hex);
+  const balance = BigInt(hex);
+  if (!isPermit2OnlyAsset(network, token)) return balance;
+  // allowance(owner, Permit2) = 0xdd62ed3e; unreadable reads as no balance read.
+  const allowData = "0xdd62ed3e" + payer.slice(2).toLowerCase().padStart(64, "0") + PERMIT2_CONTRACT.slice(2).padStart(64, "0");
+  const ahex = await rpcCall(rpcs, "eth_call", [{ to: token, data: allowData }, "latest"], READ_TIMEOUT_MS);
+  if (typeof ahex !== "string" || !/^0x[0-9a-fA-F]{1,64}$/.test(ahex)) return null;
+  const allowance = BigInt(ahex);
+  return allowance < balance ? allowance : balance;
 }
 
 /** The payer's balance of the paying token, by rail. */

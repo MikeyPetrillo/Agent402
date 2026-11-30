@@ -196,6 +196,21 @@ const MP3 = Buffer.concat([Buffer.from("ID3"), Buffer.alloc(20_000, 3)]);
       ok(!r4.stored && /other users can write/.test(r4.reason) && r4.reason.includes(open) && readdirSync(open).length === 0, `a config folder with mode ${m.toString(8)} is refused and nothing is written (${JSON.stringify(r4)})`);
       chmodSync(open, 0o700);
     }
+    // The read side holds the same rule (the server's own key read and the
+    // keychain's file fallback): a key file in a folder others can write, a
+    // file open to others, a link, or another user's file is never read.
+    const planted = (dirMode, fileMode, { link = false } = {}) => {
+      const d = tmp("keys");
+      if (link) { const real = join(tmp("victim"), "k"); writeFileSync(real, key); chmodSync(real, 0o600); symlinkSync(real, join(d, "wallet-key")); }
+      else { writeFileSync(join(d, "wallet-key"), key); chmodSync(join(d, "wallet-key"), fileMode); }
+      chmodSync(d, dirMode);
+      return d;
+    };
+    const reads = [["a world-writable folder", planted(0o777, 0o600)], ["a group-writable folder", planted(0o770, 0o600)], ["a key file mode 644", planted(0o700, 0o644)], ["a linked key file", planted(0o700, 0o600, { link: true })]]
+      .map(([label, d]) => [label, K.readStoredKey({ kind: "file", dir: d, run }), K.readStoredKey({ kind: "macos", dir: d, run: () => ({ status: 44, stdout: "" }) })]);
+    ok(reads.every(([, a, b]) => a === null && b === null), `a planted key file is never read, by the file store or the keychain's fallback (${reads.map(([l, a, b]) => `${l}: ${a === null && b === null ? "refused" : "READ"}`).join("; ")})`);
+    const mine = planted(0o700, 0o600);
+    ok(K.readStoredKey({ kind: "file", dir: mine, run }) === key && K.readStoredKey({ kind: "file", dir: mine, run, uid: process.getuid() + 1 }) === null, "a private key file of this user's is read; the same file read as another user is not");
   }
   console.log("key-store.js: macOS, Windows, Secret Service and file stores; key on stdin only ✓");
 }

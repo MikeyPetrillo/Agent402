@@ -670,6 +670,19 @@ The server log carries a [tweet-queue] line for every outcome (ids and status co
     body: () => "/api/gateway-status reports revenueLive.status=stale: the live revenue snapshot (/api/revenue asOf) is past its refresh period and grace, or misses a rail that is offered. Read /api/revenue freshness and the server log for the scan; a failed scan retries after a short backoff. Auto-closes when the word reads fresh or due.",
   },
   {
+    // The stock token swap reader (stockTokenHistory on /api/gateway-status,
+    // src/stock-swap-reader.js): stalled (no advance for a long while while
+    // it is on) pages; ok and behind (backfilling, or a little past its lag,
+    // still advancing) clear; off, unknown or absent do neither.
+    title: "Scheduled check needs review: stock-history-reader",
+    verdict: ({ gateway: b }) => {
+      const w = b.stockTokenHistory?.status;
+      if (w === "stalled") return "bad";
+      return w === "ok" || w === "behind" ? "good" : "quiet";
+    },
+    body: () => "/api/gateway-status reports stockTokenHistory.status=stalled: the stock token swap reader has stored no advance for a long while. Read the server log for its [stock-swap-reader] lines (a lane refusal, the keyed lane's daily ceiling, the day's read budget, the lease). It resumes from its stored range. Auto-closes when the word reads ok or behind.",
+  },
+  {
     // A prepaid credits purchase refused by the daily limit or the EU/UK tax
     // ID rule issues no key and is refunded by card; a refund that failed is
     // owed by hand (creditsRefunds on /api/gateway-status), as is a refund a
@@ -812,6 +825,14 @@ Auto-closes when nothing is owed.`,
     title: "Scheduled check needs review: robinhood-settler",
     verdict: ({ gateway: b }) => wordVerdict(b.robinhoodSettler?.status, ["relayer"], ["ok", "off"]),
     body: () => `${failureWordBody("robinhoodSettler", "relayer")} relayer means the listed Robinhood Chain facilitator's settlement signer has read dry for longer than ROBINHOOD_RELAYER_FIRST_ALERT_HOURS (default 6), so our own relayer settles every Robinhood sale first and pays its gas; the operator detail (robinhoodOrder) names the facilitator and since when.`,
+  },
+  {
+    // The CASHCAT accept on Robinhood Chain (cashcatQuote,
+    // src/cashcat-accept.js): stale, refused and paused page, ok and off clear,
+    // unknown does neither. Title matches heartbeat.yml's.
+    title: "Scheduled check needs review: cashcat-quote",
+    verdict: ({ gateway: b }) => wordVerdict(b.cashcatQuote?.status, ["stale", "refused", "paused"], ["ok", "off"]),
+    body: ({ gateway: b } = {}) => `/api/gateway-status reports cashcatQuote.status=${b?.cashcatQuote?.status === "refused" ? "refused" : b?.cashcatQuote?.status === "paused" ? "paused" : "stale"}. The detail is on the operator read of /api/gateway-status (operator token). Auto-closes when the word is ok or off. stale means ROBINHOOD_CASHCAT_ACCEPT is on and no current pool quote has held for 15 minutes, so the CASHCAT accept is out of every 402 (USDG is unchanged); refused means the switch is on and the boot gate refused it; paused means failed CASHCAT settles spent the gas breaker's bound for everyone, so the CASHCAT accept is out of every 402 until the window moves past them (USDG is unchanged). The server log has the [cashcat] line.`,
   },
   {
     // A wallet-billed monitor renewal unconfirmed (its send's landing

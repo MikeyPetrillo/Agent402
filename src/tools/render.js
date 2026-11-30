@@ -271,6 +271,31 @@ async function refuseWebSockets(context) {
   await context.routeWebSocket(() => true, (ws) => Promise.resolve(ws.close({ code: 1008, reason: "blocked" })).catch(() => {}));
 }
 
+// The browser does its own DNS resolution, so an upfront assertPublicUrl is
+// not enough (rebinding, redirects, subresources). Every request a context's
+// pages make is checked at request time with the same public-IP policy;
+// `blocked()` true aborts everything (a tripped byte budget).
+async function guardContextRequests(context, blocked = () => false) {
+  await context.route("**/*", async (route) => {
+    try {
+      if (blocked()) return await route.abort("blockedbyclient");
+      const u = new URL(route.request().url());
+      if ((u.protocol === "http:" || u.protocol === "https:") && !(await guard.hostIsPublic(u.hostname))) {
+        return await route.abort("blockedbyclient");
+      }
+      await route.continue();
+    } catch {
+      await route.abort("blockedbyclient").catch(() => {});
+    }
+  });
+}
+
+// A window the page opens is closed as it appears: its first request is not
+// one context.route sees. Only `page` is kept.
+function closeOtherWindows(context, page) {
+  if (typeof context.on === "function") context.on("page", (p) => { if (p !== page) p.close().catch(() => {}); });
+}
+
 // Load one public URL in the pool. `contextOptions` overrides the default
 // desktop viewport/UA; `beforeGoto({ page, context, cdp })` runs after the
 // guards are installed and before navigation (listeners that must see the
@@ -286,26 +311,10 @@ async function withPage(rawUrl, fn, { signal, contextOptions = null, beforeGoto 
     serviceWorkers: "block",
   }, async (context) => {
     await refuseWebSockets(context);
-    // The browser does its own DNS resolution, so the upfront assertPublicUrl
-    // is not enough (rebinding, redirects, subresources). Re-validate every
-    // request the page makes at request time with the same public-IP policy.
     let overBudget = false;
-    await context.route("**/*", async (route) => {
-      try {
-        if (overBudget) return await route.abort("blockedbyclient");
-        const u = new URL(route.request().url());
-        if ((u.protocol === "http:" || u.protocol === "https:") && !(await guard.hostIsPublic(u.hostname))) {
-          return await route.abort("blockedbyclient");
-        }
-        await route.continue();
-      } catch {
-        await route.abort("blockedbyclient").catch(() => {});
-      }
-    });
+    await guardContextRequests(context, () => overBudget);
     const page = await context.newPage();
-    // A window the page opens is closed as it appears: its first request is
-    // not one context.route sees. Only the page opened here is kept.
-    if (typeof context.on === "function") context.on("page", (p) => { if (p !== page) p.close().catch(() => {}); });
+    closeOtherWindows(context, page);
     // F03: count ACTUAL transferred bytes via CDP, not Content-Length. A
     // chunked / streamed / no-Content-Length response reports zero to the
     // old header-based accounting and bypasses the cap; WebSocket/EventSource
@@ -1004,6 +1013,50 @@ export async function rasterizeSvg(svg, size = 512) {
     return await page.screenshot({ type: "png", clip: { x: 0, y: 0, width, height } });
   } finally {
     await context.close().catch(() => {});
+  }
+}
+
+/** The up-front check of a URL a browser session is asked to load: the same
+ *  network guard every pool navigation uses. */
+export function assertBrowserUrl(rawUrl) {
+  return guard.assertPublicUrl(rawUrl);
+}
+
+/**
+ * Open one long-lived page for a browser session (src/tools/browser-session.js)
+ * under the same egress rules as every pool page: the validating egress proxy
+ * the browser launches behind, the per-request public-host check, WebSockets
+ * and service workers refused, downloads off, other windows closed as they
+ * open, dialogs dismissed, and the main navigation's hops recorded for
+ * nav.assertAllowed(). Bytes are counted for the session's whole life; at a
+ * cap every request is refused and `onTrip` runs. The caller owns the
+ * context and closes it. It holds no pool slot: the session module bounds
+ * how many are open.
+ */
+export async function openGuardedSessionPage({ viewport = { width: 1280, height: 800 }, perResourceMax = PER_RESOURCE_MAX, byteBudget = PAGE_BYTE_BUDGET, onTrip = () => {} } = {}) {
+  const browser = await getBrowser("pages");
+  const context = await browser.newContext({ viewport, userAgent: DESKTOP_UA, serviceWorkers: "block", acceptDownloads: false });
+  try {
+    await refuseWebSockets(context);
+    let overBudget = false;
+    await guardContextRequests(context, () => overBudget);
+    const page = await context.newPage();
+    closeOtherWindows(context, page);
+    page.on("dialog", (d) => d.dismiss().catch(() => {}));
+    page.on("download", (d) => d.cancel().catch(() => {}));
+    const budget = makeByteBudget(perResourceMax, byteBudget, () => { overBudget = true; try { onTrip("bytes"); } catch { /* */ } });
+    let cdp = null;
+    try {
+      cdp = await context.newCDPSession(page);
+      await cdp.send("Network.enable");
+      cdp.on("Network.dataReceived", (e) => budget.account(e.requestId, e.encodedDataLength || e.dataLength || 0));
+      cdp.on("Network.webSocketFrameReceived", (e) => budget.account(`ws:${e.requestId}`, e.response?.payloadData?.length || 0));
+    } catch { cdp = null; }
+    const nav = watchMainNavigation(page);
+    return { context, page, nav, cdp, budget };
+  } catch (e) {
+    await context.close().catch(() => {});
+    throw e;
   }
 }
 

@@ -4,7 +4,8 @@
 // (evm-rpc, eth-call, block-number and the other node reads) which ride keyless
 // public RPC endpoints with failover, the Alchemy lane LAST when the key is
 // set, so they answer on every deployment. Wallet-only (egress = external
-// quota), never PoW-eligible.
+// quota), never PoW-eligible. With the key set no read is served from a
+// PublicNode host (src/rpc-terms.js PAID_ANSWER_RPC_BASIS, chainReadLanes).
 //
 // Supported networks: ethereum, base, polygon, arbitrum, optimism. Mainnets only.
 // The raw relays (evm-rpc, eth-call, event-logs, and chain-storage in
@@ -17,6 +18,8 @@
 
 import { ssrfDispatcher } from "./fetch-guard.js";
 import { redactSecrets } from "./redact.js";
+import { answerRpcLanes } from "../rpc-terms.js";
+import { notChargedHere } from "../not-charged.js";
 // ERC-20 decimals on a raw uint256 decimal string (raw "1500000000" with 6
 // decimals -> "1500"), trailing fractional zeros trimmed.
 import { formatUnits } from "./alchemy-data-kit.js";
@@ -179,10 +182,40 @@ export const PUBLIC_RPCS = Object.freeze({
 // chain answers 400 naming Base (pickRelayNetwork); the named reads keep every
 // chain above. mainnet.base.org refuses every eth_getLogs (measured), so
 // event-logs, and eth-call's eth_getLogs, read Base's public node behind it
-// (EVENT_LOGS_RPCS).
+// (EVENT_LOGS_RPCS) on a server with no key. With the key set, event-logs (a
+// shaped, decoded answer: derived data) reads the keyed Base lane in
+// PublicNode's place (EVENT_LOGS_KEYED: chainReadLanes adds it), while
+// eth-call's eth_getLogs, a raw relay, reads mainnet.base.org alone
+// (rawRelayLanes) and answers a not-charged 503 with Retry-After when it
+// refuses. No raw relay ever takes the keyed lane.
 export const RELAY_NETWORK = "base";
 export const BASE_RELAY_RPCS = Object.freeze(["https://mainnet.base.org"]);
 export const EVENT_LOGS_RPCS = Object.freeze(["https://mainnet.base.org", "https://base-rpc.publicnode.com"]);
+export const EVENT_LOGS_KEYED = true;
+export const RAW_RELAY_RETRY_AFTER_S = 30;
+// A keyed-lane-only read's retry pause and its busy answer's Retry-After.
+const isKeyedLane = (u) => { try { return /\.g\.alchemy\.com$/i.test(new URL(u).hostname); } catch { return false; } };
+export const SINGLE_LANE_RETRY_PAUSE_MS = 400;
+export const SINGLE_LANE_RETRY_AFTER_S = 10;
+
+/** The lanes a raw relay (evm-rpc, eth-call, chain-storage) reads for
+ *  `method`: never the keyed lane, and on a server with the key set never a
+ *  PublicNode host, so eth_getLogs there is Base's own endpoint alone. */
+export function rawRelayLanes(method, env = process.env) {
+  return chainReadLanes(RELAY_NETWORK, env, { urls: method === "eth_getLogs" ? EVENT_LOGS_RPCS : BASE_RELAY_RPCS, keyed: false });
+}
+
+/** The lanes a chain read walks, in order. `urls` replaces the network's
+ *  public list (the relays' lanes); `keyed` adds the keyed lane with the key
+ *  set (default: only for the network's own list). With ALCHEMY_API_KEY set no
+ *  PublicNode host is in it (src/rpc-terms.js answerRpcLanes). */
+export function chainReadLanes(name, env = process.env, { urls = null, keyed = !urls } = {}) {
+  const network = Object.hasOwn(NETWORKS, name) ? NETWORKS[name] : null;
+  // A caller's own list on a chain this kit does not name (the stock token
+  // tools' keyed-only lanes) is filtered the same way, with no lane added.
+  if (!network) return urls ? answerRpcLanes([...urls], null, env, { keyed: false }) : [];
+  return answerRpcLanes(urls ? [...urls] : [...PUBLIC_RPCS[name]], `eip155:${network.chainId}`, env, { keyed });
+}
 
 /** The network a raw relay reads: Base, or a 400 that names Base and the
  *  named reads that serve the other chains. */
@@ -196,23 +229,33 @@ export function pickRelayNetwork(value, slug) {
 }
 
 /** JSON-RPC read with failover. `urls` replaces the lane list (the relays'
- *  Base-only lane: no other endpoint and no keyed lane is asked). */
-export async function publicJsonRpc(network, method, params, { urls: onlyUrls = null } = {}) {
-  const key = process.env.ALCHEMY_API_KEY;
-  const urls = onlyUrls ? [...onlyUrls] : [
-    ...PUBLIC_RPCS[network.name],
-    ...(key ? [`https://${network.subdomain}.g.alchemy.com/v2/${key}`] : []),
-  ];
+ *  Base-only lane: no other endpoint and no keyed lane is asked unless
+ *  `keyed`). The lanes are chainReadLanes': no PublicNode host with the key set. */
+// `sendHooks` (optional) sees every request this read sends: `before(url)`
+// runs before it leaves (a throw ends the read with that error, nothing
+// sent), and `unsent(url, err)` after one that failed in transport, so a
+// caller counting a bounded share per request (src/upstream-hard-caps.js
+// shareReadSends) counts the retry and the next endpoint too.
+export async function publicJsonRpc(network, method, params, { urls: onlyUrls = null, keyed = !onlyUrls, sendHooks = null } = {}) {
+  const urls = chainReadLanes(network.name, process.env, { urls: onlyUrls, keyed });
+  if (!urls.length) throw bad(`no chain RPC lane is configured for ${network.name} on this deployment`, 503);
+  const keyedOnly = urls.length === 1 && isKeyedLane(urls[0]);
   let lastErr;
   // Each endpoint read runs under its own cap AND what is left of the handler
   // budget; the walk stops when the budget cannot hold another read, so a
   // list of stalled nodes ends as one deadline answer, never one cap per node.
   let tried = 0;
   walk: for (let attempt = 0; attempt < 2; attempt++) {
+    // A single lane (the keyed lane alone, for a chain whose public endpoint
+    // is not served with the key set: Ethereum, Polygon, OP Mainnet,
+    // Avalanche, Robinhood Chain) gets its one retry after a short pause, so a
+    // transient refusal is not met again at once.
+    if (attempt > 0 && keyedOnly && lastErr && !budgetSpent()) await new Promise((r) => setTimeout(r, SINGLE_LANE_RETRY_PAUSE_MS));
     for (const url of urls) {
       if (tried++ && budgetSpent()) break walk;
       let res, text;
       const ctx = { label: "Chain RPC", step: method, timeoutMs: EVM_RPC_TIMEOUT_MS, tag: "[chain]" };
+      if (sendHooks && typeof sendHooks.before === "function") sendHooks.before(url);
       try {
         res = await upstreamFetch(url, {
           method: "POST",
@@ -221,7 +264,10 @@ export async function publicJsonRpc(network, method, params, { urls: onlyUrls = 
           dispatcher: ssrfDispatcher,
         }, ctx);
         text = await bodyUnderDeadline(res.text(), ctx);
-      } catch (e) { lastErr = e; continue; } // deadline / transport -> next endpoint
+      } catch (e) {
+        if (sendHooks && typeof sendHooks.unsent === "function") sendHooks.unsent(url, e);
+        lastErr = e; continue; // deadline / transport -> next endpoint
+      }
       let data;
       try { data = JSON.parse(text); } catch { lastErr = new Error(`non-JSON from upstream (HTTP ${res.status})`); continue; }
       if (data.error) {
@@ -260,6 +306,12 @@ export async function publicJsonRpc(network, method, params, { urls: onlyUrls = 
   // own error keeps the 502.
   if (isUpstreamFailure(lastErr)) throw lastErr;
   if (!lastErr && budgetSpent()) throw budgetSpentError("Chain RPC", method, currentBudget()?.totalMs ?? EVM_RPC_TIMEOUT_MS);
+  // The keyed lane, the only one, refused or failed twice (a rate limit, a provider refusal,
+  // an unreadable answer): the chain is busy for us, not the caller's
+  // mistake. A not-charged 503 with Retry-After, never a 502.
+  if (keyedOnly) {
+    throw Object.assign(bad(`Chain data for ${network.name} is busy right now; retry in ${SINGLE_LANE_RETRY_AFTER_S} s.${notChargedHere()}`, 503), { retryAfter: SINGLE_LANE_RETRY_AFTER_S, attribution: "upstream" });
+  }
   throw bad(`RPC upstream unavailable for ${network.name}${lastErr ? ` (${redactSecrets(String(lastErr.message)).slice(0, 120)})` : ""}`, 502);
 }
 
@@ -764,7 +816,19 @@ export const CHAIN_TOOLS = [
       const params = Array.isArray(i.params) ? i.params : [];
       const network = pickRelayNetwork(i.network, "eth-call");
       // eth_getLogs reads event-logs' lanes: mainnet.base.org refuses it.
-      const result = await publicJsonRpc(network, method, params, { urls: method === "eth_getLogs" ? EVENT_LOGS_RPCS : BASE_RELAY_RPCS });
+      const urls = rawRelayLanes(method);
+      let result;
+      try {
+        result = await publicJsonRpc(network, method, params, { urls, keyed: false });
+      } catch (e) {
+        // Base's own endpoint refusing eth_getLogs (its plan's limit, e.g.
+        // -32011 "request limit reached") on a server where it is the one lane:
+        // a not-charged 503 with Retry-After, never another lane.
+        if (method === "eth_getLogs" && urls.length === 1 && /provider refused|request limit|rate limit|too many/i.test(String(e?.message || ""))) {
+          throw Object.assign(bad(`eth_getLogs on Base is busy at its public endpoint; retry in ${RAW_RELAY_RETRY_AFTER_S} s, or use event-logs.${notChargedHere()}`, 503), { retryAfter: RAW_RELAY_RETRY_AFTER_S, attribution: "upstream" });
+        }
+        throw e;
+      }
       return { network: network.name, method, result };
     },
   },
@@ -1071,7 +1135,7 @@ export const CHAIN_TOOLS = [
         }
         topic0 = i.topic0.trim().toLowerCase();
       }
-      const latestHex = await publicJsonRpc(network, "eth_blockNumber", [], { urls: EVENT_LOGS_RPCS });
+      const latestHex = await publicJsonRpc(network, "eth_blockNumber", [], { urls: EVENT_LOGS_RPCS, keyed: EVENT_LOGS_KEYED });
       const latest = Number(BigInt(latestHex));
       const toBlock = i.toBlock === undefined || i.toBlock === "latest" ? latest : takeBlockNumber(i.toBlock, "toBlock");
       const pinnedFrom = i.fromBlock !== undefined;
@@ -1086,7 +1150,7 @@ export const CHAIN_TOOLS = [
           fromBlock: "0x" + from.toString(16),
           toBlock: "0x" + toBlock.toString(16),
           ...(topic0 ? { topics: [topic0] } : {}),
-        }], { urls: EVENT_LOGS_RPCS });
+        }], { urls: EVENT_LOGS_RPCS, keyed: EVENT_LOGS_KEYED });
       let raw;
       try {
         raw = await fetchRange(fromBlock);

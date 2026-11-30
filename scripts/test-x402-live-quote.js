@@ -5,7 +5,7 @@
 // textbook 402. If these assertions pass against anything less than that real
 // challenge, they are not testing what went wrong.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { acceptsFromLive402, quoteFromAccepts, probeMethodsFor, isQuoteResponse } from "../src/x402-live-quote.js";
+import { acceptsFromLive402, acceptsOfChallenge, challengeFromLive402, quoteFromAccepts, probeMethodsFor, isQuoteResponse } from "../src/x402-live-quote.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -187,6 +187,30 @@ const HEADER = Buffer.from(JSON.stringify({ x402Version: 2, accepts: [REAL_ACCEP
   ok(!both || both.price == null, `an accept whose amount and maxAmountRequired disagree has no price (got ${both && both.price}); v1 signs maxAmountRequired, so the smaller figure must never stand as the quote`);
   const agree = quoteFromAccepts([{ ...v1, amount: "25000" }]);
   ok(agree && agree.price === 0.025, "both fields with the same value price normally");
+}
+
+// The crawl decodes a 402 once (challengeFromLive402) and reads its accepts
+// from that object: the same array acceptsFromLive402 reads, every shape.
+{
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64");
+  const A = [REAL_ACCEPT], B = [{ ...REAL_ACCEPT, amount: "1" }];
+  const cases = [
+    { header: HEADER },
+    { header: b64({ paymentRequirements: A }) },
+    { header: b64({ payment: { requirements: A } }) },
+    { header: b64({ accepts: [] }), body: JSON.stringify({ x402: { accepts: B } }) },
+    { header: "not base64 json", body: JSON.stringify({ accepts: B }) },
+    { header: b64({ accepts: A }), body: JSON.stringify({ accepts: B }) },
+    { body: JSON.stringify({ data: { payment_requirements: B } }) },
+    { body: { error: { accepts: A } } },
+    { body: JSON.stringify({ accepts: [], requirements: B }) },
+    { body: "{}" },
+    { body: "" },
+    {},
+  ];
+  let same = 0;
+  for (const c of cases) if (JSON.stringify(acceptsOfChallenge(challengeFromLive402(c))) === JSON.stringify(acceptsFromLive402(c))) same++;
+  ok(same === cases.length, `the accepts of the decoded challenge are acceptsFromLive402's in every shape (${same} of ${cases.length})`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

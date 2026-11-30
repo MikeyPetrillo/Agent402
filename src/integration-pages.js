@@ -80,6 +80,13 @@ export const ADAPTER_CONFIG = {
     { option: "fetch", type: "typeof fetch", desc: "A payment-wrapped fetch (@x402/fetch for x402, mppx for MPP) that pays wallet-only tools.", example: `agent402Tools({ freeOnly: false, fetch: payFetch })` },
     { option: "baseUrl", type: "string", desc: "Point to a self-hosted Agent402 instance.", example: `agent402Tools({ baseUrl: "https://my-agent402.example.com" })` },
   ],
+  worker: [
+    { option: "walletKey", type: "string", desc: "A hex spending key that pays wallet-only tools over x402 (needs @x402/fetch, @x402/evm and viem).", example: `agent402Worker({ walletKey: process.env.AGENT402_WALLET_KEY })` },
+    { option: "maxPerCallUsd", type: "number | \"off\"", desc: "Refuse any single payment above this, checked on the payment that is signed (default 5).", example: `agent402Worker({ maxPerCallUsd: 0.05 })` },
+    { option: "dailyLimitUsd", type: "number", desc: "Refuse once the worker's rolling 24-hour paid spend would pass this (opt-in).", example: `agent402Worker({ dailyLimitUsd: 1 })` },
+    { option: "slugs", type: "string[]", desc: "Catalog tools to expose as their own functions (default: the flagship tools; [] for none).", example: `agent402Worker({ slugs: ["weather-current", "render"] })` },
+    { option: "baseUrl", type: "string", desc: "Point to a self-hosted Agent402 instance.", example: `agent402Worker({ baseUrl: "https://my-agent402.example.com" })` },
+  ],
   meta: [
     { option: "fetch", type: "typeof fetch", desc: "A payment-wrapped fetch (@x402/fetch for x402, mppx for MPP) that agent402_call uses for wallet-only tools.", example: `agent402Tools({ fetch: payFetch })` },
     { option: "fetchImpl", type: "typeof fetch", desc: "The plain fetch used for the unpaid lookups (find, route, about) and proof-of-work calls. Defaults to the global fetch.", example: `agent402Tools({ fetchImpl: globalThis.fetch })` },
@@ -501,6 +508,102 @@ bun add @x402/fetch @x402/evm viem
     guides: ["agent-hosts", "x402-and-mpp"],
   },
   {
+    slug: "virtuals-game",
+    markOwner: "Virtuals Protocol",
+    forName: "the GAME framework",
+    meta: "A GAME worker of Agent402 functions: search, find and call the catalog and flagship tools, free by proof-of-work or in USDC over x402, capped per call.",
+    name: "GAME framework",
+    short: "GAME",
+    pkg: "agent402-worker-functions",
+    dir: "adapters/virtuals-game",
+    docsSlug: "virtuals-game",
+    shape: "worker",
+    worksWith: ["@virtuals-protocol/game 0.1.14", "GameAgent", "GameWorker"],
+    what: "A `GameWorker` of `GameFunction`s for a GAME agent: four catalog functions (search, find, call, about) and one function per flagship tool the server lists. GAME hands arguments as text; each is read into the type the tool's schema names, and a value that does not read fails before any call.",
+    install: "npm install agent402-worker-functions @virtuals-protocol/game@0.1.14",
+    example: `import { GameAgent } from "@virtuals-protocol/game";
+import { agent402Worker } from "agent402-worker-functions";
+
+const worker = await agent402Worker();
+const agent = new GameAgent(process.env.GAME_API_KEY, {
+  name: "Researcher",
+  goal: "Answer questions with live web data",
+  description: "Finds and runs Agent402 tools",
+  workers: [worker],
+});
+await agent.init();
+await agent.step({ verbose: true });`,
+    walletExample: `// a fresh spending key made for this agent alone, holding a small USDC balance on Base
+// (npm install @x402/fetch @x402/evm viem)
+const worker = await agent402Worker({
+  walletKey: process.env.AGENT402_WALLET_KEY,
+  maxPerCallUsd: 0.05,   // refuse any single payment above this
+  dailyLimitUsd: 1,      // rolling 24-hour ceiling
+});`,
+    noWalletExample: `// no key: find, search and about are free, and agent402_call pays pure-CPU tools with proof-of-work
+const worker = await agent402Worker({ slugs: [] });`,
+    exposes: [
+      "`agent402_search` (free): catalog tools whose text contains every query word; a capped list says so in fields.",
+      "`agent402_find` (free): a task in, the best-matching tools out, with price, input schema and a ready example.",
+      "`agent402_call`: runs a tool by slug; free-tier tools pay with proof-of-work, wallet-only tools pay over x402.",
+      "`agent402_about` (free): what the service is, live tool counts and this worker's spend.",
+      "One function per flagship tool the server lists; `agent402FunctionSpecs()` returns every function as a plain object with no framework dependency.",
+    ],
+    payment: [
+      "Free tier: compute-payable tools settle with a sha256 proof-of-work solved in-process. No wallet, no API key.",
+      "Wallet-only tools: `walletKey` (a hex spending key; peers `@x402/fetch @x402/evm viem`) or your own `payFetch` and `x402Client` pay in USDC over x402.",
+      "`maxPerCallUsd` (default 5; 0 or \"off\" turns it off) is checked on the payment that is signed; `dailyLimitUsd` and `maxPerHostUsd` are opt-in and count every call the worker makes.",
+      `\`creditsKey\`: ${CREDITS_HELD} (\`a402_...\`) pays wallet-only tools on Agent402's own services without a wallet.`,
+    ],
+    tools: ["weather-current", "render", "pdf-to-markdown", "hash", "dns-lookup"],
+    guides: ["agent-hosts", "create-agent-wallet"],
+  },
+  {
+    slug: "virtuals-game-python",
+    markOwner: "Virtuals Protocol",
+    forName: "the GAME Python SDK",
+    meta: "Agent402 functions for the GAME Python SDK: a WorkerConfig with catalog and flagship functions, free by proof-of-work or paid through your x402 fetch.",
+    name: "GAME framework (Python)",
+    short: "GAME (Python)",
+    pkg: "agent402-worker-functions",
+    registry: "pypi",
+    dir: "adapters/virtuals-game-py",
+    what: "The Python package: a `WorkerConfig` whose action space holds game_sdk `Function`s for the four catalog functions (search, find, call, about) and the flagship tools. Pure-CPU tools are free through the built-in proof-of-work; wallet-only tools settle in USDC through a signing callable you pass in.",
+    install: `pip install "agent402-worker-functions[game]"`,
+    lang: "python",
+    example: `import os
+from game_sdk.game.agent import Agent
+from agent402_worker_functions import agent402_worker_config
+
+worker = agent402_worker_config()
+agent = Agent(
+    api_key=os.environ["GAME_API_KEY"],
+    name="Researcher",
+    agent_goal="Answer questions with live web data",
+    agent_description="Finds and runs Agent402 tools",
+    get_agent_state_fn=lambda result, state: {},
+    workers=[worker],
+)
+agent.compile()
+agent.step()`,
+    walletExample: `# x402_fetch: a callable with the requests-style signature
+# (method, url, **kwargs) -> requests.Response that signs the USDC payment
+# from a fresh spending key holding a small balance
+worker = agent402_worker_config(x402_fetch=my_signed_fetch, max_per_call_usd=0.05, daily_limit_usd=1)`,
+    exposes: [
+      "`agent402_search`, `agent402_find` and `agent402_about` (free), and `agent402_call` (pays per tool).",
+      "One function per flagship tool the server lists, its input fields as arguments.",
+      "`agent402_function_specs()` returns every function as a plain dict with no game-sdk dependency.",
+    ],
+    payment: [
+      "Pure-CPU tools settle with proof-of-work: no wallet, no API key.",
+      "Wallet-only tools need `x402_fetch`; without it a call to one fails with `payment_required` before any payment is made, and the free tier keeps working.",
+      "`max_per_call_usd` (default 5) and the opt-in `daily_limit_usd` are checked against the listed price before `x402_fetch` is used.",
+    ],
+    tools: ["weather-current", "render", "hash", "uuid", "dns-lookup"],
+    guides: ["agent-hosts", "x402-and-mpp"],
+  },
+  {
     slug: "mcp",
     meta: `agent402-mcp: an MCP server for Claude, Cursor and any MCP client, paying for tools with a wallet${CREDITS_ON ? ", a prepaid credits key" : ""} or proof-of-work.`,
     name: "MCP server",
@@ -508,13 +611,13 @@ bun add @x402/fetch @x402/evm viem
     pkg: "agent402-mcp",
     dir: "mcp",
     what: "An MCP server for any MCP client (Claude Desktop, Claude Code, Cursor and others). Flagship tools are listed as first-class MCP tools and the rest of the catalog is reachable through `catalog.search`, `catalog.find` and `catalog.call`, with skill packs surfaced as MCP prompts. The hosted connector at /mcp needs no install at all.",
-    install: "npx -y agent402-mcp@0.17.2",
+    install: "npx -y agent402-mcp@0.18.0",
     lang: "json",
     example: `{
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.17.2"],
+      "args": ["-y", "agent402-mcp@0.18.0"],
       "env": { "AGENT_KEY": "0xYOUR_EVM_PRIVATE_KEY" }
     }
   }
@@ -527,7 +630,7 @@ claude mcp add --transport http -s user agent402 https://agent402.tools/mcp
 
 # Claude Code, local server paying from a wallet
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
-claude mcp add agent402 -e AGENT_KEY=0x... -- npx -y agent402-mcp@0.17.2
+claude mcp add agent402 -e AGENT_KEY=0x... -- npx -y agent402-mcp@0.18.0
 
 # no AGENT_KEY: the local server still runs the pure-CPU tools by proof-of-work`,
     exposes: [

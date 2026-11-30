@@ -1,8 +1,9 @@
 // token-facts: the facts token-safety and token-risk report about an EVM token,
 // computed here from sources whose terms allow it:
 //
-//   chain RPC (the commercial-use lanes of src/evm-rpcs.js and the PublicNode
-//   endpoints of src/rpc-terms.js; the keyed lane last):
+//   chain RPC (the commercial-use lanes of src/evm-rpcs.js, the chain's own
+//   endpoint for BNB Smart Chain and Gnosis, the PublicNode endpoints only on
+//   a server with no key, and the keyed lane last; tokenRpcLanes):
 //     eth_call       name, symbol, decimals, totalSupply, owner()/getOwner(),
 //                    pendingOwner(), balances (owner share, LP burn share)
 //     eth_getStorageAt  the EIP-1967 implementation, admin and beacon slots,
@@ -23,7 +24,7 @@ import { decodeAbiParameters, encodeFunctionData, formatUnits, hexToString, pars
 import { upstreamFetch, bodyUnderDeadline } from "../upstream-deadline.js";
 import { readBytesCapped, declaredLength, discardBody, decodeUtf8 } from "../capped-body.js";
 import { evmRpcLanesFor } from "../evm-rpcs.js";
-import { PUBLICNODE_RPCS, alchemyRpcFor } from "../rpc-terms.js";
+import { PUBLICNODE_RPCS, CHAIN_OWN_RPCS, alchemyRpcFor, answerRpcLanes } from "../rpc-terms.js";
 
 const bad = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 
@@ -42,13 +43,14 @@ export const TOKEN_CHAINS = Object.freeze({
 export const TOKEN_CHAIN_NAMES = Object.freeze(Object.keys(TOKEN_CHAINS));
 
 /** The RPC lanes for `chain`, in the order they are tried: the PublicNode
- *  endpoint, then the operator override, the public default and the keyed
- *  lane (src/evm-rpcs.js), each once. */
+ *  endpoint, then the operator override, the public default, the chain's own
+ *  endpoint and the keyed lane (src/evm-rpcs.js), each once. With
+ *  ALCHEMY_API_KEY set no PublicNode host is in it and the keyed lane closes
+ *  it on every chain Alchemy serves (src/rpc-terms.js answerRpcLanes). */
 export function tokenRpcLanes(chain, env = process.env) {
   const c = TOKEN_CHAINS[chain];
   if (!c) return [];
-  return [PUBLICNODE_RPCS[chain], ...evmRpcLanesFor(`eip155:${c.id}`, env)]
-    .map((u) => String(u || "").trim()).filter((u, i, a) => u && a.indexOf(u) === i);
+  return answerRpcLanes([PUBLICNODE_RPCS[chain], ...evmRpcLanesFor(`eip155:${c.id}`, env), CHAIN_OWN_RPCS[chain]], `eip155:${c.id}`, env);
 }
 /** The keyed lane that reads a whole Transfer history, or null. */
 export const holderLogLane = (chain, env = process.env) => (TOKEN_CHAINS[chain] ? alchemyRpcFor(`eip155:${TOKEN_CHAINS[chain].id}`, env) : null);
@@ -153,7 +155,14 @@ export async function readJsonCapped(res, maxBytes, ctx, what) {
  *  HTTP failure, a rate limit, an unreadable body) is passed over. */
 export async function rpcBatch(state, calls, step, { lanes = state.lanes, timeoutMs = RPC_READ_MS, maxBytes = RPC_MAX_BYTES } = {}) {
   let last = null;
-  for (const url of lanes) {
+  // The keyed lane alone (a chain whose public endpoint is not served with
+  // the key set): one retry after a short pause, then a not-charged 503 with
+  // Retry-After (src/tools/chain-kit.js publicJsonRpc reads the same rule).
+  const keyedOnly = lanes.length === 1 && isKeyedLane(lanes[0]);
+  const walk = keyedOnly ? [lanes[0], lanes[0]] : lanes;
+  for (let n = 0; n < walk.length; n++) {
+    const url = walk[n];
+    if (n > 0 && keyedOnly) await new Promise((r) => setTimeout(r, SINGLE_LANE_RETRY_PAUSE_MS));
     if (state.requests >= MAX_RPC_REQUESTS) throw Object.assign(bad(`the chain read's request budget (${MAX_RPC_REQUESTS}) was spent before ${step}`, 503), { attribution: "ours", budgetSpent: true });
     const left = state.deadline - Date.now();
     if (left < 500) throw Object.assign(bad(`the chain read's time budget was spent before ${step}`, 503), { attribution: "ours", budgetSpent: true });
@@ -177,8 +186,12 @@ export async function rpcBatch(state, calls, step, { lanes = state.lanes, timeou
       last = e;
     }
   }
+  if (keyedOnly && last && !last.budgetSpent) throw Object.assign(bad(`chain data is busy right now for ${step}; retry in ${SINGLE_LANE_RETRY_AFTER_S} s`, 503), { attribution: "upstream", retryAfter: SINGLE_LANE_RETRY_AFTER_S });
   throw last || bad(`no chain RPC lane for ${step}`, 503);
 }
+const isKeyedLane = (u) => { try { return /\.g\.alchemy\.com$/i.test(new URL(u).hostname); } catch { return false; } };
+const SINGLE_LANE_RETRY_PAUSE_MS = 400;
+export const SINGLE_LANE_RETRY_AFTER_S = 10;
 const resultOf = (e) => (e && !e.error && isHex(e.result) ? e.result : null);
 const callOf = (to, d, from) => ({ method: "eth_call", params: [{ ...(from ? { from } : {}), to, data: d }, "latest"] });
 

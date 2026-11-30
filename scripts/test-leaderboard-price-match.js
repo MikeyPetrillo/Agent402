@@ -114,7 +114,10 @@ const row = (prices, transfers) => aggregateLeaderboard(transfers, seller(prices
 // page sentence that prints it read nothing (measured live 2026-09-22 11:10Z).
 {
   const src = readFileSync(new URL("../src/leaderboard.js", import.meta.url), "utf8");
-  const result = src.slice(src.indexOf("const ranked = finalizeLeaderboard(byWallet"), src.indexOf("const ranked = finalizeLeaderboard(byWallet") + 1500);
+  // From the ranking to the snapshot's own leaderboard field, however much the
+  // scan does between them.
+  const rankedAt = src.indexOf("const ranked = finalizeLeaderboard(byWallet");
+  const result = src.slice(rankedAt, src.indexOf("leaderboard: ranked,", rankedAt));
   ok(/maxCallUsd: opts\.maxCallUsd,\s*\n\s*priceMatchMaxUsd: opts\.priceMatchMaxUsd,/.test(result), "the built snapshot carries priceMatchMaxUsd beside maxCallUsd");
   const empty = src.slice(src.indexOf("const emptySnapshot"), src.indexOf("const emptySnapshot") + 600);
   ok(/priceMatchMaxUsd: opts\.priceMatchMaxUsd/.test(empty), "...and so does the empty snapshot");

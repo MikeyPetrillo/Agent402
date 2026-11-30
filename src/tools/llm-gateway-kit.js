@@ -919,10 +919,11 @@ export const RETIRING_MODELS = Object.freeze({
   // family prefix still admits the id; its successor is the same family's
   // current model, priced below it.
   "anthropic/claude-sonnet-4": { until: "2026-10-15", use: "anthropic/claude-sonnet-5.5" },
-  // Claude Sonnet 4.5 retires 2026-11-30 (Anthropic's model deprecations page,
-  // replacement claude-sonnet-5-5). SCHEDULED: served as itself until that
-  // day, then by the family's current model. Anthropic's dated id
-  // (claude-sonnet-4-5-20250929, a stock SDK default) resolves to this entry.
+  // Claude Sonnet 4.5 retired 2026-11-30 (Anthropic's model deprecations page,
+  // replacement claude-sonnet-5-5). It was served as itself until that day,
+  // and from it by the family's current model, the swap named. Anthropic's
+  // dated id (claude-sonnet-4-5-20250929, a stock SDK default) resolves to
+  // this entry.
   "anthropic/claude-sonnet-4.5": { until: "2026-11-30", use: "anthropic/claude-sonnet-5.5", asItselfUntil: true },
   // Claude Opus 4.5 retires 2027-01-22 (Anthropic's model deprecations page,
   // notice of 2026-11-23, replacement claude-opus-5-5). The premium and

@@ -102,6 +102,9 @@ example: [`0xae8e3e40…f826`](https://robinhoodchain.blockscout.com/tx/0xae8e3e
 
 - The **paid canary** makes one real $0.001 USDG settlement daily (pinned to
   the chain via accepts filtering - no silent Base fallback).
+- While a route's 402 on Robinhood Chain also offers CASHCAT, the same
+  canary pays one call in CASHCAT through Permit2 and reads the transfer to
+  the treasury on chain; on a day it is not offered, the leg is skipped.
 - The **heartbeat** decodes the live 402 on every run and opens an issue
   if the rail drops out of the offer while the `ROBINHOOD_FACILITATOR_URL`
   secret says it should be there.

@@ -203,6 +203,8 @@ export const WALLET_ONLY_SLUGS = new Set([
   "linkedin-article",              // linkedin-article-kit.js: research + Opus + image generation, metered
   "v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-videos", "image-animate",  // llm-images-fast-kit.js (OpenRouter spend)
   "asset-transfers", "token-balances", "token-allowance", "tx-receipt", "block-receipts", "token-price-history", "wallet-transfers-multichain",  // alchemy-data-kit.js (egress)
+  "token-top-traders",  // token-traders-kit.js (egress: the keyed lane)
+  "wallet-positions", "wallet-pnl",  // wallet-portfolio-kit.js: chain reads (egress)
   // chain-rpc-kit.js: one JSON-RPC read each (Alchemy CU when keyed, a public
   // node otherwise) - egress, so never free-tier.
   "chain-nonce", "chain-storage", "chain-pending", "chain-total-supply", "chain-erc1155-balance",
@@ -231,6 +233,7 @@ export const WALLET_ONLY_SLUGS = new Set([
   "extract", "meta", "dns", "render", "screenshot", "pdf", "multi-search",
   // Browser pool (a held Chromium slot per call): browser-measure-kit.js.
   "page-speed", "html-frames",
+  "browser-session",  // browser-session-kit.js: a held Chromium page per session (egress)
   "memory-write", "memory-read", "memory-incr", "memory-cas", "memory-grant", "memory-revoke",
   "memory-grants", "memory-log", "memory-remember", "memory-recall", "memory-forget",
   "http-check", "tls-cert", "whois", "domain-availability", "robots-check", "sitemap",
@@ -363,7 +366,7 @@ export const WALLET_ONLY_SLUGS = new Set([
   // Dex-kit: 3 on-chain RPC readers (dex-pair, dex-pool, dex-quote read
   // through chain-kit's transport and share its quota). All wallet-only for
   // the same reasons as their underlying upstream.
-  "dex-pair", "dex-pool", "dex-quote",
+  "dex-pair", "dex-pool", "dex-quote", "stock-token-price",
   // Prediction-market-kit: Kalshi. Keyless but external HTTP; PoW would let
   // one client farm the per-IP rate limits we share with everyone else.
   "kalshi-markets", "kalshi-event", "kalshi-live-data", "kalshi-weather-index",

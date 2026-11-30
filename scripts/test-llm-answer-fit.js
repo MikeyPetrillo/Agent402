@@ -67,8 +67,10 @@ const trail = (wire, sent) => sent.map((b) => `${b.model}@${wire.effortOf(b) ?? 
 const PREMIUM = "v1-chat-premium";
 const OPUS = "anthropic/claude-opus-5";       // premium, reasoning mandatory, no "none"
 const NANO = "v1-chat-nano";
-const GPT5N = "openai/gpt-5-nano";            // nano, reasoning mandatory, lowest effort "minimal"
-ok(tierAllows(PREMIUM, OPUS) && tierAllows(NANO, GPT5N) && !reasoningProfile(OPUS).efforts.includes("none") && lowestEffortFor(GPT5N) === "minimal" && lowestEffortFor(OPUS) === "low", "fixture models: premium Opus 5 and nano gpt-5-nano reason on every call");
+// nano, reasoning mandatory, lowest effort "minimal", no upstream expiration
+// date (gpt-5-nano, the first fixture, retires 2026-12-11)
+const FLASH_LITE = "google/gemini-3.1-flash-lite";
+ok(tierAllows(PREMIUM, OPUS) && tierAllows(NANO, FLASH_LITE) && !reasoningProfile(OPUS).efforts.includes("none") && lowestEffortFor(FLASH_LITE) === "minimal" && lowestEffortFor(OPUS) === "low", "fixture models: premium Opus 5 and nano gemini-3.1-flash-lite reason on every call");
 {
   const t = TIERS[PREMIUM].defaultMaxTokens;
   ok(smallBudgetThreshold(PREMIUM) === t && smallBudgetThreshold(NANO) === Math.min(DEFAULT_MAX_TOKENS, TIERS[NANO].maxTokens), "the threshold is the tier's own default output budget, within its maximum");
@@ -82,7 +84,7 @@ ok(tierAllows(PREMIUM, OPUS) && tierAllows(NANO, GPT5N) && !reasoningProfile(OPU
   }
   ok(agree, "a buyer effort is fitted at exactly the budgets where a buyer with no preference gets the small-budget effort");
   ok(fitEffortToBudget(OPUS, PREMIUM, "xhigh", t - 1) === "low" && fitEffortToBudget(OPUS, PREMIUM, "max", 64) === "low" && fitEffortToBudget(OPUS, PREMIUM, "medium", t - 1) === "low", "under the threshold every effort above low is sent as low");
-  ok(fitEffortToBudget(OPUS, PREMIUM, "low", 64) === "low" && fitEffortToBudget(GPT5N, NANO, "minimal", 64) === "minimal" && fitEffortToBudget("openai/gpt-5.6-luna", NANO, "none", 64) === "none", "an effort at or below low is never changed (the fit only lowers)");
+  ok(fitEffortToBudget(OPUS, PREMIUM, "low", 64) === "low" && fitEffortToBudget(FLASH_LITE, NANO, "minimal", 64) === "minimal" && fitEffortToBudget("openai/gpt-5.6-luna", NANO, "none", 64) === "none", "an effort at or below low is never changed (the fit only lowers)");
   ok(fitEffortToBudget(OPUS, PREMIUM, "high", t) === "high" && fitEffortToBudget(OPUS, PREMIUM, "max", TIERS[PREMIUM].maxTokens) === "max", "at or above the threshold the buyer's effort is sent as given");
   ok(fitEffortToBudget("deepseek/deepseek-chat", NANO, "high", 64) === "high", "a model with no table row keeps the buyer's effort");
   ok(fitEffortToBudget("x-ai/grok-4.6", "v1-chat-pro", "high", 64) === "high" && reasoningForLink({ effort: "high", max_tokens: 60 }, "x-ai/grok-4.6", "v1-chat-pro", 64).note === null, "a model whose reasoning bills outside the cap keeps the buyer's effort and budget (the cap bounds only its answer)");
@@ -94,8 +96,8 @@ ok(tierAllows(PREMIUM, OPUS) && tierAllows(NANO, GPT5N) && !reasoningProfile(OPU
   ok(same(r.reasoning, { effort: "low", exclude: true }) && same(r.note, { field: "reasoning.effort", requested: "high", used: "low", reason: "max_tokens" }), "reasoningForLink: fitted effort, other fields kept, disclosure shaped {field, requested, used, reason}");
   const rb = reasoningForLink({ max_tokens: 500 }, OPUS, PREMIUM, 512);
   ok(same(rb.reasoning, { max_tokens: 384 }) && same(rb.note, { field: "reasoning.max_tokens", requested: 500, used: 384, reason: "max_tokens" }), "reasoningForLink: a budget that leaves no room is lowered and disclosed");
-  ok(same(reasoningForLink(undefined, GPT5N, NANO, 64), { reasoning: { effort: "minimal" }, note: null }), "a buyer with no preference gets the tier default and no disclosure");
-  ok(lowestEffortRetry({ effort: "minimal" }, undefined, GPT5N) === null && lowestEffortRetry({ effort: "low" }, { effort: "low" }, OPUS) === null && lowestEffortRetry({ effort: "high" }, { effort: "high" }, "deepseek/deepseek-chat") === null && lowestEffortRetry({ enabled: false }, { enabled: false }, OPUS) === null, "no recovery plan when the attempt was already at the model's lowest effort, reasoning was off, or the model has no row");
+  ok(same(reasoningForLink(undefined, FLASH_LITE, NANO, 64), { reasoning: { effort: "minimal" }, note: null }), "a buyer with no preference gets the tier default and no disclosure");
+  ok(lowestEffortRetry({ effort: "minimal" }, undefined, FLASH_LITE) === null && lowestEffortRetry({ effort: "low" }, { effort: "low" }, OPUS) === null && lowestEffortRetry({ effort: "high" }, { effort: "high" }, "deepseek/deepseek-chat") === null && lowestEffortRetry({ enabled: false }, { enabled: false }, OPUS) === null, "no recovery plan when the attempt was already at the model's lowest effort, reasoning was off, or the model has no row");
   ok(same(lowestEffortRetry({ effort: "low" }, { effort: "high" }, "openai/gpt-5.6-luna"), { reasoning: { effort: "none" }, note: { field: "reasoning.effort", requested: "high", used: "none", reason: "empty_answer_retry" } }), 'the recovery plan is the lowest listed effort, "none" where the table lists it');
   ok(same(lowestEffortRetry(undefined, undefined, OPUS).note, { field: "reasoning.effort", requested: "default", used: "low", reason: "empty_answer_retry" }) && same(lowestEffortRetry({ max_tokens: 300 }, { max_tokens: 400 }, OPUS), { reasoning: { effort: "low" }, note: { field: "reasoning.max_tokens", requested: 400, used: "low", reason: "empty_answer_retry" } }), 'a buyer with no effort reads requested "default"; a budget is replaced by the effort');
 }
@@ -158,38 +160,38 @@ for (const [name, w] of Object.entries(WIRES)) {
 // ---- (c): one same-model retry at the lowest effort, served once ----
 for (const [name, w] of Object.entries(WIRES)) {
   const tool = w.tool(NANO);
-  // gpt-5-nano at 64 tokens, buyer effort high: fitted to low; low comes back
+  // gemini-3.1-flash-lite at 64 tokens, buyer effort high: fitted to low; low comes back
   // empty; the one retry at minimal answers.
   let sent = stub(w, (b) => ({ empty: w.effortOf(b) !== "minimal", cost: w.effortOf(b) === "minimal" ? 0.000002 : EMPTY_COST }));
   let resolved = 0;
-  const out = await settled(tool.handler(w.body(GPT5N, 64, "high"), req()).then((d) => { resolved++; return d; }));
-  ok(sent.length === 2 && sent.every((b) => b.model === GPT5N) && w.effortOf(sent[0]) === "low" && w.effortOf(sent[1]) === "minimal", `${name} (c): an empty-for-length first answer gets exactly one same-model try at the lowest effort (${trail(w, sent)})`);
+  const out = await settled(tool.handler(w.body(FLASH_LITE, 64, "high"), req()).then((d) => { resolved++; return d; }));
+  ok(sent.length === 2 && sent.every((b) => b.model === FLASH_LITE) && w.effortOf(sent[0]) === "low" && w.effortOf(sent[1]) === "minimal", `${name} (c): an empty-for-length first answer gets exactly one same-model try at the lowest effort (${trail(w, sent)})`);
   ok(resolved === 1 && w.said(out) && same(out.agent402_reasoning_adjusted, { field: w.field, requested: "high", used: "minimal", reason: "empty_answer_retry" }), `${name} (c): the second answer is the one served, once, with the field (${JSON.stringify(out.agent402_reasoning_adjusted)})`);
   ok(out.__meterUpstreamUsd === 0.000002 && out.usage?.cost === undefined && !out.__threw, `${name} (c): the answer is metered at the served run alone, and no billing field leaves`);
   // (e) the retry is the same request with a lower effort: never a larger cap
   ok(sent[1][w.cap] === sent[0][w.cap] && sent[1][w.cap] === 64 && same(sent[1].provider, sent[0].provider) && sent[1].service_tier === sent[0].service_tier, `${name} (e): the retry carries the same cap, provider bound and service tier as the first try`);
   // a buyer with no preference on a model already at its lowest effort: no retry, the chain walks as before
-  sent = stub(w, (b) => ({ empty: b.model === GPT5N }));
+  sent = stub(w, (b) => ({ empty: b.model === FLASH_LITE }));
   if (name !== "messages") {
-    const walked = await settled(tool.handler(w.body(GPT5N, 64), req()));
-    ok(sent.filter((b) => b.model === GPT5N).length === 1 && w.said(walked) && walked.agent402_reasoning_adjusted === undefined, `${name}: an attempt already at the lowest effort is not retried (${trail(w, sent)})`);
+    const walked = await settled(tool.handler(w.body(FLASH_LITE, 64), req()));
+    ok(sent.filter((b) => b.model === FLASH_LITE).length === 1 && w.said(walked) && walked.agent402_reasoning_adjusted === undefined, `${name}: an attempt already at the lowest effort is not retried (${trail(w, sent)})`);
   }
 }
 
 // ---- (d): two empties walk the chain as before; never a second retry ----
 for (const [name, w] of Object.entries(WIRES)) {
   const tool = w.tool(NANO);
-  let sent = stub(w, (b) => ({ empty: b.model === GPT5N }));
-  const out = await settled(tool.handler(w.body(GPT5N, 64, "high"), req()));
-  const own = sent.filter((b) => b.model === GPT5N);
-  ok(own.length === 2 && w.effortOf(own[1]) === "minimal" && sent.length === 3 && sent[2].model !== GPT5N && w.said(out) && out.model !== GPT5N, `${name} (d): a second empty answer walks the chain, and the same model's default-tier attempt stays skipped (${trail(w, sent)})`);
+  let sent = stub(w, (b) => ({ empty: b.model === FLASH_LITE }));
+  const out = await settled(tool.handler(w.body(FLASH_LITE, 64, "high"), req()));
+  const own = sent.filter((b) => b.model === FLASH_LITE);
+  ok(own.length === 2 && w.effortOf(own[1]) === "minimal" && sent.length === 3 && sent[2].model !== FLASH_LITE && w.said(out) && out.model !== FLASH_LITE, `${name} (d): a second empty answer walks the chain, and the same model's default-tier attempt stays skipped (${trail(w, sent)})`);
   ok(out.agent402_reasoning_adjusted === undefined || out.agent402_reasoning_adjusted.reason !== "empty_answer_retry", `${name} (d): an answer served by a later link does not claim the retry`);
   // every link empty: the existing uncharged 502, and one retry in the whole call
   sent = stub(w, () => ({ empty: true }));
-  const e = await tool.handler(w.body(GPT5N, 64, "high"), req()).then(() => null, (x) => x);
+  const e = await tool.handler(w.body(FLASH_LITE, 64, "high"), req()).then(() => null, (x) => x);
   ok(e?.statusCode === 502 && e.message === w.emptyMessage, `${name} (d): end-to-end empty is the 502 with its message (${String(e?.message).slice(0, 60)})`);
   const models = [...new Set(sent.map((b) => b.model))];
-  ok(sent.length === models.length + 1 && sent.filter((b) => b.model === GPT5N).length === 2, `${name} (d): ${sent.length} upstream runs for ${models.length} chain models, one recovery try in the whole call`);
+  ok(sent.length === models.length + 1 && sent.filter((b) => b.model === FLASH_LITE).length === 2, `${name} (d): ${sent.length} upstream runs for ${models.length} chain models, one recovery try in the whole call`);
 }
 // A routed chain (auto tier) walks several reasoning models: the retry is
 // spent on the first link that comes back empty and no later link gets one.
@@ -210,18 +212,18 @@ for (const [name, w] of Object.entries(WIRES)) {
   const tool = w.tool(NANO);
   // The empty run reports a cost of the whole tier price: another run is not
   // covered, so the chain walks without a retry.
-  let sent = stub(w, (b) => ({ empty: b.model === GPT5N, cost: b.model === GPT5N ? TIERS[NANO].price : EMPTY_COST }));
-  const out = await settled(tool.handler(w.body(GPT5N, 64, "high"), req()));
-  ok(sent.filter((b) => b.model === GPT5N).length === 1 && w.said(out), `${name}: no retry when the call's price does not cover another run (${trail(w, sent)})`);
+  let sent = stub(w, (b) => ({ empty: b.model === FLASH_LITE, cost: b.model === FLASH_LITE ? TIERS[NANO].price : EMPTY_COST }));
+  const out = await settled(tool.handler(w.body(FLASH_LITE, 64, "high"), req()));
+  ok(sent.filter((b) => b.model === FLASH_LITE).length === 1 && w.said(out), `${name}: no retry when the call's price does not cover another run (${trail(w, sent)})`);
   // Ten settleable seconds left on the payment: the first attempt runs, a
   // further one is not started (PAYMENT_WINDOW_MIN_START_MS).
   sent = stub(w, () => ({ empty: true }));
   const shortWindow = req({ validBefore: String(Math.floor(Date.now() / 1000) + 6 + 10) });
-  const e = await tool.handler(w.body(GPT5N, 64, "high"), shortWindow).then(() => null, (x) => x);
+  const e = await tool.handler(w.body(FLASH_LITE, 64, "high"), shortWindow).then(() => null, (x) => x);
   ok(sent.length === 1 && e?.statusCode === 504, `${name}: no retry when the payment window leaves no time for another attempt (${sent.length} run, ${e?.statusCode})`);
 }
 {
-  const probe = { model: GPT5N, max_tokens: 64, messages: msgs() };
+  const probe = { model: FLASH_LITE, max_tokens: 64, messages: msgs() };
   const tier = TIERS[NANO];
   const worst = worstCaseUpstreamCost(probe, tier, 0).totalUsd;
   const budget = tier.price * MARGIN;

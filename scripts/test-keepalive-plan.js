@@ -18,11 +18,12 @@ import { load } from "js-yaml";
 import {
   KEEPALIVE_CEILING_USD, usdMicros, exemptKind, fromInputOf, aboveCeilingRoutes, passMicros, spendCapVerdict, routeCountVerdict,
   priceSnapshot, changedPriceRoutes, burnerLowWaterUsd, PRICE_CHANGE_MAX_ROUTES,
+  PRESENCE_MAX_SPEND_USD, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD,
 } from "./lib/keepalive-plan.js";
 import { LASTING_EFFECT_SLUG_LIST } from "../src/lasting-effect-slugs.js";
 import { LASTING_EFFECT_SLUG_LIST as SERVER_LASTING, defHasLastingEffect } from "../src/hangup-forgiveness.js";
 import { signedSpendBudget } from "./refresh-bazaar.js";
-import { run } from "./keepalive-plan.js";
+import { run, presenceCheckMicros, mcpPassRoutes } from "./keepalive-plan.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -146,9 +147,25 @@ const DOLLAR_FIGURE = /\$\s?\d/;
   ok(burnerLowWaterUsd(15.801) === 21, `one pass of $15.801 plus the $5 minimum margin is $21 (${burnerLowWaterUsd(15.801)})`);
   ok(burnerLowWaterUsd(40) === 50 && burnerLowWaterUsd(0) === 5 && burnerLowWaterUsd(15) === 20, "the margin is a quarter of the pass, never under $5, rounded up to a dollar");
   ok(burnerLowWaterUsd(15.801, { floorUsd: 30 }) === 30 && burnerLowWaterUsd(15.801, { floorUsd: 2 }) === 21, "never under the repo variable's floor");
-  const logs = [];
-  const code = await run(["low-water"], { env: { FLOOR_USD: "2" }, log: (m) => logs.push(m), err: () => {}, fetchPricing: async () => ({ endpoints: CATALOG }) });
-  ok(code === 0 && logs.join("") === "8", `the CLI prints the mark alone, from the live tail pass (${logs.join("")})`);
+  const lw = async (env, endpoints = CATALOG) => { const logs = []; const code = await run(["low-water"], { env, log: (m) => logs.push(m), err: () => {}, fetchPricing: async () => ({ endpoints }) }); return code === 0 ? logs.join("") : `exit ${code}`; };
+  // The tail pass alone is the 8 of before; one presence check's most at the
+  // default caps (route buy, buy above the ceiling; no MCP listing here) adds
+  // PRESENCE_MAX_SPEND_USD + PRESENCE_ABOVE_CEILING_MAX_SPEND_USD before the margin.
+  const tailOnly = burnerLowWaterUsd(passMicros(aboveCeilingRoutes(CATALOG)) / 1e6);
+  ok(tailOnly === 8, `control: the tail pass alone gives the mark of before (${tailOnly})`);
+  const want = burnerLowWaterUsd(passMicros(aboveCeilingRoutes(CATALOG)) / 1e6 + PRESENCE_MAX_SPEND_USD + PRESENCE_ABOVE_CEILING_MAX_SPEND_USD);
+  const got = await lw({ FLOOR_USD: "2" });
+  ok(got === String(want) && want > tailOnly, `the CLI prints the mark alone: the tail pass plus one presence check's most at the default caps (${got}, want ${want})`);
+  ok(await lw({ FLOOR_USD: "2", BAZAAR_PRESENCE_MAX_USD: "", BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD: "", BAZAAR_PRESENCE_MCP_MAX_USD: "" }) === String(want), "empty repo variables read as the presence check's defaults");
+  const raised = await lw({ FLOOR_USD: "2", BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD: "20" });
+  ok(Number(raised) === burnerLowWaterUsd(passMicros(aboveCeilingRoutes(CATALOG)) / 1e6 + PRESENCE_MAX_SPEND_USD + 20), `a raised cap above the ceiling raises the mark (${raised})`);
+  // The MCP listing buy: at most the live listings' list prices together, less under a lower cap.
+  const withMcp = [...CATALOG, row("pdf-to-markdown", "$0.02"), row("weather-current", "$0.003")];
+  const pool = passMicros(mcpPassRoutes(withMcp));
+  ok(pool === 23_000, `control: two live MCP listings (${pool})`);
+  ok(presenceCheckMicros(withMcp, {}) === usdMicros(PRESENCE_MAX_SPEND_USD) + usdMicros(PRESENCE_ABOVE_CEILING_MAX_SPEND_USD) + pool, "unset, the MCP buy counts its listings' list prices together");
+  ok(presenceCheckMicros(withMcp, { mcpCapUsd: "0.01" }) - presenceCheckMicros(withMcp, { mcpCapUsd: "0" }) === 10_000 && presenceCheckMicros(withMcp, { mcpCapUsd: "5" }) === presenceCheckMicros(withMcp, {}), "a set MCP cap counts itself, never more than the listings");
+  ok(presenceCheckMicros(withMcp, { routeCapUsd: "1", aboveCapUsd: "4" }) === 1_000_000 + 4_000_000 + pool, "each cap counts as given");
 }
 
 // --- the caller path: refresh-bazaar buys exactly the plan, under the cap ----
@@ -291,6 +308,15 @@ async function signedPass({ routes, cap, maxPrice = "2" }) {
   const burnerRun = String(Object.values(load(hb).jobs || {}).flatMap((j) => j.steps || []).find((st) => /Canary burner balance watch/.test(st.name || ""))?.run || "");
   ok(/\$WARN_USD/.test(burnerRun) && !burnerRun.split("\n").some((l) => /(?:echo|--body)\s+["']?[^"'\n]*\$\{?WARN_USD\b/.test(l)), "the burner balance step never echoes its derived mark");
   ok(/keepalive-plan\.js low-water/.test(hb) && /FLOOR_USD: \$\{\{ vars\.CANARY_BURNER_LOW_USD/.test(hb) && /WARN_USD="\$FLOOR_USD"/.test(hb), "the burner alarm reads the derived mark, floored by the repo variable, which also stands in when the catalog is unreadable");
+  {
+    const burnerStep = Object.values(load(hb).jobs || {}).flatMap((j) => j.steps || []).find((st) => /Canary burner balance watch/.test(st.name || "")) || {};
+    const pres = load(read(".github/workflows/bazaar-presence.yml")).jobs.presence.env;
+    for (const v of ["BAZAAR_PRESENCE_MAX_USD", "BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD", "BAZAAR_PRESENCE_MCP_MAX_USD"]) {
+      ok(burnerStep.env?.[v] === `\${{ vars.${v} }}`, `the burner alarm hands low-water the repo variable ${v} as it is (empty reads as the default)`);
+      ok(Object.values(pres).some((x) => new RegExp(`vars\\.${v}\\b`).test(String(x))), `the presence check reads the same repo variable ${v}`);
+    }
+    ok(/vars\.BAZAAR_PRESENCE_MAX_USD \|\| '(\d+)'/.exec(read(".github/workflows/bazaar-presence.yml"))?.[1] === String(PRESENCE_MAX_SPEND_USD), "the presence workflow's route cap default is the one low-water counts");
+  }
   const claude = read("CLAUDE.md");
   ok(/`BAZAAR_PRICE_CHANGE_MAX_USD`/.test(claude) && /`BAZAAR_PRICE_CHANGE_MAX_ROUTES`[^\n]*default 25/.test(claude) && /`CANARY_BURNER_LOW_USD`[^\n]*floor/.test(claude), "CLAUDE.md documents both repo variables");
 }

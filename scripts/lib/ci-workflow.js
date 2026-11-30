@@ -108,3 +108,31 @@ export function laneManifestProblems(root = ROOT) {
   }
   return problems;
 }
+
+/** The script calls one lane section makes: each line that runs `t` (after any VAR=value prefix). */
+export function sectionScriptCount(body) {
+  return body.filter((l) => /^\s*(?:\w+=\S+\s+)*t\s/.test(l)).length;
+}
+
+/**
+ * Every runner step whose name states a script count ("(N scripts" or "(1 script"):
+ * [{ job, lane, step, name, stated, actual }]. A step name with no count is not listed.
+ */
+export function stepScriptCounts(root = ROOT) {
+  const wf = load(rawDeployWorkflow(root)) || {};
+  const cache = new Map();
+  const out = [];
+  for (const [job, j] of Object.entries(wf.jobs || {})) {
+    for (const s of j?.steps || []) {
+      const m = /^bash scripts\/ci\/run-step\.sh (\S+) (\S+)\s*$/.exec(String(s?.run || "").trim());
+      if (!m) continue;
+      const [, lane, step] = m;
+      if (!cache.has(lane)) cache.set(lane, laneSections(lane, root));
+      const body = cache.get(lane).get(step) || [];
+      const c = /\((\d+) scripts?\b/.exec(String(s.name || ""));
+      if (!c) continue;
+      out.push({ job, lane, step, name: s.name, stated: Number(c[1]), actual: sectionScriptCount(body) });
+    }
+  }
+  return out;
+}

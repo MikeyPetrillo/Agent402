@@ -17,9 +17,13 @@
 import { safeFetch } from "./fetch-guard.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import {
-  bad, MAX_SRC_PIXELS, declaredDimensions, sniffFormat, MIME,
+  bad, MAX_SRC_PIXELS, FREE_MAX_SRC_PIXELS, declaredDimensions, sniffFormat, MIME,
 } from "./image-ops.js";
 import { runImageOffThread, LARGE_JOB_TIMEOUT_MS } from "./image-pool.js";
+import { readInlineImage, isDataUrl, inlineImageSchemaText, decodableImage, sniffImageFormat } from "../inline-image.js";
+import { heifLayout, heifExifBuffer } from "./image-heif.js";
+import { heicDecodeEnabled, withHeic } from "../heic-switch.js";
+import { currentCallUnpaid } from "../dispatch-caller.js";
 
 // The content types resize/convert/thumbnail answer with (raw bytes through
 // the route binder's __binary sentinel, chosen by `format`). Declared on each
@@ -34,42 +38,68 @@ const IMAGE_OUT_TYPES = [...new Set(Object.values(MIME))];
 // this module.
 export { declaredDimensions, sniffFormat };
 
-const MAX_B64 = 12_000_000; // ~9 MB encoded
+// An inline image: the shared reader (src/inline-image.js) holds the decoded
+// size (the 12,000,000 base64 characters this field always took) and the
+// declared type to the bytes before any decode, and fetches nothing.
+export const IMAGE_INLINE_MAX_BYTES = 9_000_000;
+const MAX_B64 = 12_000_000; // the largest base64 answer turned into a data URI
+// On a server that sets HEIC_DECODE=on (src/heic-switch.js), HEIC (a phone
+// camera's photo) is decoded to PNG before the tool reads it
+// (src/tools/image-heif.js), its declared size held to the tool's pixel cap
+// first; with it off a HEIC photo answers 415 and no listing names HEIC.
+const IMAGE_INLINE_FORMATS = withHeic(["png", "jpeg", "bmp", "gif", "tiff"]);
+const HEIC_ON = heicDecodeEnabled();
+const B64_FORMATS = HEIC_ON ? "PNG/JPEG/BMP/HEIC" : "PNG/JPEG/BMP";
+const INLINE_TEXT = inlineImageSchemaText({ formats: IMAGE_INLINE_FORMATS, maxBytes: IMAGE_INLINE_MAX_BYTES });
+// The proof-of-work tools (resize, convert, thumbnail) keep the global 100 KB
+// body on their HTTP routes: an unpaid body is not read past it there.
+// Their HEIC decode runs on a paid call only (transformOffThread).
+const INLINE_TEXT_FREE = `${inlineImageSchemaText({ formats: IMAGE_INLINE_FORMATS, maxBytes: IMAGE_INLINE_MAX_BYTES, restBodyBytes: 100 * 1024 })}${HEIC_ON ? " A HEIC photo is decoded on a paid call only." : ""}`;
 
-function decodeB64(field) {
-  if (typeof field !== "string" || !field.trim()) throw bad('Missing "image" (base64 PNG/JPEG/BMP, optionally a data: URL)');
-  let b64 = field.trim();
-  const m = b64.match(/^data:image\/[a-z+]+;base64,(.*)$/is);
-  if (m) b64 = m[1];
-  b64 = b64.replace(/\s+/g, "");
-  if (b64.length > MAX_B64) throw bad(`image too large (${b64.length} base64 chars; max ${MAX_B64})`);
-  const buf = Buffer.from(b64, "base64");
-  if (buf.length < 8) throw bad("image data too small");
-  return buf;
+// image-exif reads metadata and decodes no pixels, so it takes every format
+// the reader knows and no pixel cap (a stripped or unknown container answers
+// empty); a HEIC file's EXIF item is read from its boxes, never decoded.
+const EXIF_INLINE = { formats: ["png", "jpeg", "tiff", "bmp", "gif", "webp", "heic"], maxPixels: Infinity, raw: true };
+
+/** The bytes the tool's decoder reads: a HEIC image decoded to PNG under the
+ *  pixel cap, any other image as it came (src/inline-image.js decodableImage). */
+function forDecoder(buf, { name = "image", tool, maxPixels = MAX_SRC_PIXELS, formats = IMAGE_INLINE_FORMATS, raw = false, unpaid = false } = {}) {
+  return raw ? buf : decodableImage(buf, { formats, field: name, tool: tool || "this tool", maxPixels, unpaid });
+}
+
+function decodeB64(field, { name = "image", tool, maxPixels = MAX_SRC_PIXELS, formats = IMAGE_INLINE_FORMATS, raw = false, unpaid = false } = {}) {
+  if (typeof field !== "string" || !field.trim()) throw bad(`Missing "image" (base64 ${B64_FORMATS}, optionally a data: URL)`);
+  // The format and the header's size are read by the pool's own header check
+  // (image-headers.js, before any decoder), whose refusals this tool always gave.
+  const { buffer } = readInlineImage(field, { field: name, tool: tool || "this tool", formats, maxBytes: IMAGE_INLINE_MAX_BYTES, maxPixels, toolReadsHeader: true });
+  return forDecoder(buffer, { name, tool, maxPixels, formats, raw, unpaid });
 }
 
 // The base64-only path for the three compute-payable tools. The bytes are decoded
 // here (native base64, cheap) and everything expensive happens in the worker; the
 // pool applies FREE_MAX_SRC_PIXELS and re-runs the header pre-check before a
-// worker is even handed the job.
-function transformOffThread(op, image, params) {
-  return runImageOffThread({ op, buffer: decodeB64(image), params });
+// worker is even handed the job. A HEIC photo is decoded on a paid call only
+// (currentCallUnpaid: a proof-of-work or free connector call answers 415).
+async function transformOffThread(op, image, params) {
+  return runImageOffThread({ op, buffer: await decodeB64(image, { tool: `image-${op}`, maxPixels: FREE_MAX_SRC_PIXELS, unpaid: currentCallUnpaid() }), params });
 }
 
 // Newer tools accept EITHER a public image URL (fetched via safeFetch — SSRF
 // guard, 5MB cap, 15s timeout) OR the same base64 "image" field as the
 // original tools. URL capability = egress, so these slugs are wallet-only.
-async function inputBuffer(i) {
+async function inputBuffer(i, tool, inline = {}) {
+  // A data: URL where a URL is expected is an inline image: read, never fetched.
+  if (isDataUrl(i.url)) return decodeB64(i.url, { name: "url", tool, ...inline });
   if (typeof i.url === "string" && i.url.trim()) {
     await assertRobotsAllow(i.url.trim());
     const { buffer } = await safeFetch(i.url.trim(), { binary: true });
     if (buffer.length < 8) throw bad("fetched resource is too small to be an image");
-    return buffer;
+    return forDecoder(buffer, { name: "url", tool, ...inline });
   }
   if (typeof i.image !== "string" || !i.image.trim()) {
-    throw bad('Provide "url" (public image URL) or "image" (base64 PNG/JPEG/BMP)');
+    throw bad(`Provide "url" (public image URL) or "image" (base64 ${B64_FORMATS})`);
   }
-  return decodeB64(i.image);
+  return decodeB64(i.image, { tool, ...inline });
 }
 
 // --- minimal EXIF (TIFF IFD) parser -----------------------------------------
@@ -218,8 +248,10 @@ const EXAMPLE_IMAGE_URL = "https://agent402.tools/fixtures/sample-photo.jpg";
 export const IMAGE_TOOLS = [
   {
     route: "POST /api/image-resize", name: "Image resize", slug: "image-resize", category: "web", price: "$0.001",
+    // Reads an inline image under its own caps: served free from a large connector message.
+    largeInput: true,
     description:
-      "Resize an image to given pixel dimensions. Send a base64 PNG/JPEG/BMP and width and/or height (give one to scale proportionally). Returns the resized image. Deterministic, no network.",
+      `Resize an image to given pixel dimensions. Send a base64 PNG/JPEG/BMP${HEIC_ON ? " (or, on a paid call, a HEIC photo)" : ""} and width and/or height (give one to scale proportionally). Returns the resized image. Deterministic, no network.`,
     tags: ["image", "resize", "scale", "thumbnail", "png", "jpeg"],
     binaryTypes: IMAGE_OUT_TYPES,
     mimeType: MIME.png, // the example sends no format: png
@@ -229,7 +261,7 @@ export const IMAGE_TOOLS = [
       input: { image: "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAJUlEQVR4AYXBAQEAIAyAMKSSnUxrJ99AtrXPfXxIkCBBggQJEgZ5JwJ01a+JcwAAAABJRU5ErkJggg==", width: 256 },
       inputSchema: {
         properties: {
-          image: { type: "string", description: "base64 image (PNG/JPEG/BMP), optionally a data: URL" },
+          image: { type: "string", description: `base64 image (${B64_FORMATS}), optionally a data: URL. ${INLINE_TEXT_FREE}` },
           width: { type: "number", description: "target width in px (1-4096)" },
           height: { type: "number", description: "target height in px (1-4096)" },
           format: { type: "string", description: "output format: png (default), jpeg, bmp" },
@@ -243,8 +275,10 @@ export const IMAGE_TOOLS = [
   },
   {
     route: "POST /api/image-convert", name: "Image convert", slug: "image-convert", category: "web", price: "$0.003",
+    // Reads an inline image under its own caps: served free from a large connector message.
+    largeInput: true,
     description:
-      "Convert an image between formats (PNG, JPEG, BMP). Send a base64 image and the target format; returns the converted image. Optional jpeg quality (1-100). Deterministic, no network.",
+      `Convert an image between formats (PNG, JPEG, BMP${HEIC_ON ? "; a HEIC photo is read on a paid call" : ""}). Send a base64 image and the target format; returns the converted image. Optional jpeg quality (1-100). Deterministic, no network.`,
     tags: ["image", "convert", "format", "png", "jpeg", "bmp"],
     binaryTypes: IMAGE_OUT_TYPES,
     mimeType: MIME.jpeg, // the example converts to jpeg
@@ -254,7 +288,7 @@ export const IMAGE_TOOLS = [
       input: { image: "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAJUlEQVR4AYXBAQEAIAyAMKSSnUxrJ99AtrXPfXxIkCBBggQJEgZ5JwJ01a+JcwAAAABJRU5ErkJggg==", format: "jpeg", quality: 80 },
       inputSchema: {
         properties: {
-          image: { type: "string", description: "base64 image, optionally a data: URL" },
+          image: { type: "string", description: `base64 image, optionally a data: URL. ${INLINE_TEXT_FREE}` },
           format: { type: "string", description: "png | jpeg | bmp" },
           quality: { type: "number", description: "jpeg quality 1-100 (default 80)" },
         },
@@ -269,6 +303,8 @@ export const IMAGE_TOOLS = [
   },
   {
     route: "POST /api/image-thumbnail", name: "Image thumbnail", slug: "image-thumbnail", category: "web", price: "$0.001",
+    // Reads an inline image under its own caps: served free from a large connector message.
+    largeInput: true,
     description:
       "Make a square thumbnail of an image - scales and center-crops to NxN (default 128). Send a base64 image and optional size. Returns the thumbnail. Deterministic, no network.",
     tags: ["image", "thumbnail", "crop", "square", "preview"],
@@ -280,7 +316,7 @@ export const IMAGE_TOOLS = [
       input: { image: "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAJUlEQVR4AYXBAQEAIAyAMKSSnUxrJ99AtrXPfXxIkCBBggQJEgZ5JwJ01a+JcwAAAABJRU5ErkJggg==", size: 128 },
       inputSchema: {
         properties: {
-          image: { type: "string", description: "base64 image, optionally a data: URL" },
+          image: { type: "string", description: `base64 image, optionally a data: URL. ${INLINE_TEXT_FREE}` },
           size: { type: "number", description: "square edge in px, 1-1024 (default 128)" },
           format: { type: "string", description: "output format: png (default), jpeg, bmp" },
         },
@@ -294,27 +330,29 @@ export const IMAGE_TOOLS = [
   {
     route: "POST /api/image-exif", name: "Image EXIF", slug: "image-exif", category: "web", price: "$0.003",
     description:
-      "Extract EXIF metadata from an image (camera make/model, timestamps, exposure, orientation, GPS). Send a public image URL or a base64 image; JPEG, PNG (eXIf chunk), and TIFF carry EXIF. Stripped images return an empty exif object, not an error.",
+      "Extract EXIF metadata from an image (camera make/model, timestamps, exposure, orientation, GPS). Send a public image URL or a base64 image; JPEG, PNG (eXIf chunk), TIFF and HEIC carry EXIF. Stripped images return an empty exif object, not an error.",
     tags: ["image", "exif", "metadata", "camera", "gps", "jpeg"],
     discovery: {
       bodyType: "json",
       input: { url: EXAMPLE_IMAGE_URL },
       inputSchema: {
         properties: {
-          url: { type: "string", description: "public http(s) image URL (fetched server-side, 5MB cap)" },
-          image: { type: "string", description: "alternative: base64 image, optionally a data: URL" },
+          url: { type: "string", description: "public http(s) image URL (fetched server-side, 5MB cap), or a data: URL, which is read inline and is never fetched" },
+          image: { type: "string", description: `alternative: base64 image, optionally a data: URL. ${INLINE_TEXT}` },
         },
       },
       output: { example: { format: "jpeg", width: 120, height: 80, bytes: 1654, hasExif: true, exif: { Make: "Agent402", Model: "Fixture Camera", Orientation: 1, DateTime: "2026:10:07 12:00:00", DateTimeOriginal: "2026:10:07 12:00:00" }, gps: { latitude: 51.477222, longitude: -0.0005 } } },
     },
     handler: async (i) => {
-      const buf = await inputBuffer(i);
-      const format = sniffFormat(buf);
+      const buf = await inputBuffer(i, "image-exif", EXIF_INLINE);
+      const heic = sniffImageFormat(buf) === "heic";
+      const format = heic ? "heic" : sniffFormat(buf);
       // Size comes from the container header, never a decode: this tool reports
       // metadata, so it has no reason to allocate the pixel canvas.
-      const dims = declaredDimensions(buf);
+      let dims = null;
+      if (heic) { try { const l = heifLayout(buf); dims = l.width > 0 ? { width: l.width, height: l.height } : null; } catch { dims = null; } } else dims = declaredDimensions(buf);
       const width = dims ? dims.width : null, height = dims ? dims.height : null;
-      const tiff = extractExifBuffer(buf);
+      const tiff = heic ? heifExifBuffer(buf) : extractExifBuffer(buf);
       const parsed = tiff ? parseTiff(tiff) : null;
       const exif = parsed ? parsed.exif : {};
       const gps = parsed && Object.keys(parsed.gps).length ? gpsDecimal(parsed.gps) : null;
@@ -331,8 +369,8 @@ export const IMAGE_TOOLS = [
       input: { url: EXAMPLE_IMAGE_URL, colors: 3 },
       inputSchema: {
         properties: {
-          url: { type: "string", description: "public http(s) image URL (fetched server-side, 5MB cap)" },
-          image: { type: "string", description: "alternative: base64 image, optionally a data: URL" },
+          url: { type: "string", description: "public http(s) image URL (fetched server-side, 5MB cap), or a data: URL, which is read inline and is never fetched" },
+          image: { type: "string", description: `alternative: base64 image, optionally a data: URL. ${INLINE_TEXT}` },
           colors: { type: "number", description: "palette size, 1-10 (default 5)" },
         },
       },
@@ -341,7 +379,7 @@ export const IMAGE_TOOLS = [
     handler: async (i) => {
       // Decode and sampling run in the image worker: the decode is synchronous
       // CPU, and this tool admits the larger wallet-only source cap.
-      return runImageOffThread({ op: "dominant-color", buffer: await inputBuffer(i), params: { colors: i.colors }, maxPixels: MAX_SRC_PIXELS, timeoutMs: LARGE_JOB_TIMEOUT_MS });
+      return runImageOffThread({ op: "dominant-color", buffer: await inputBuffer(i, "image-dominant-color"), params: { colors: i.colors }, maxPixels: MAX_SRC_PIXELS, timeoutMs: LARGE_JOB_TIMEOUT_MS });
     },
   },
   {
@@ -354,8 +392,8 @@ export const IMAGE_TOOLS = [
       input: { url: EXAMPLE_IMAGE_URL, left: 10, top: 10, width: 60, height: 40, dataUri: true },
       inputSchema: {
         properties: {
-          url: { type: "string", description: "public http(s) image URL (fetched server-side, 5MB cap)" },
-          image: { type: "string", description: "alternative: base64 image, optionally a data: URL" },
+          url: { type: "string", description: "public http(s) image URL (fetched server-side, 5MB cap), or a data: URL, which is read inline and is never fetched" },
+          image: { type: "string", description: `alternative: base64 image, optionally a data: URL. ${INLINE_TEXT}` },
           left: { type: "number", description: "crop box left edge in px (default 0)" },
           top: { type: "number", description: "crop box top edge in px (default 0)" },
           width: { type: "number", description: "crop box width in px (required with height for a crop)" },
@@ -372,7 +410,7 @@ export const IMAGE_TOOLS = [
     handler: async (i) => {
       // Decode, crop and encode run in the image worker (synchronous CPU).
       const { width, height, ...out } = await runImageOffThread({
-        op: "crop", buffer: await inputBuffer(i), maxPixels: MAX_SRC_PIXELS, timeoutMs: LARGE_JOB_TIMEOUT_MS,
+        op: "crop", buffer: await inputBuffer(i, "image-crop"), maxPixels: MAX_SRC_PIXELS, timeoutMs: LARGE_JOB_TIMEOUT_MS,
         params: { width: i.width, height: i.height, left: i.left, top: i.top, x: i.x, y: i.y, rotate: i.rotate, flip: i.flip, format: i.format, quality: i.quality },
       });
       if (!i.dataUri) return out;

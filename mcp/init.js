@@ -1,0 +1,352 @@
+// `npx agent402-mcp init`: one command from nothing to a working setup.
+//
+//   1. Wallet (only when asked): makes a FRESH spending key on this computer
+//      (./wallet-new.js makeWallet: the OS credential store, else a 0600
+//      file), prints its address and never the key. It never asks for, reads
+//      out or replaces a key: one already stored is kept and only its address
+//      is shown. Without a wallet the free proof-of-work tools still run.
+//   2. Clients: adds this package, pinned to its own version, to Claude Code
+//      (through `claude mcp add`), Codex (~/.codex/config.toml), Cursor
+//      (~/.cursor/mcp.json) and OpenCode (~/.config/opencode/opencode.json).
+//      Each change is shown exactly before it is made and needs a yes (or
+//      --yes); a file it edits is backed up beside itself first. An agent402
+//      entry already there is never rewritten, and a file it cannot read as
+//      plain JSON is never touched.
+//   3. Proof: one free proof-of-work tool call through this package's own
+//      server over stdio, with no wallet (nothing can be paid).
+//   4. Funding: how to put a small USDC balance on the wallet's address.
+// The spend caps stay as the package sets them; init writes none.
+import { readFileSync, writeFileSync, existsSync, copyFileSync, statSync, mkdirSync, renameSync, chmodSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { homedir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { runCommand } from "./key-store.js";
+import { makeWallet, untrustedKeyText } from "./wallet-new.js";
+import { DAY_CAP_HOW } from "./spend-ledger.js";
+import { openStdioSession, resultText } from "./stdio-call.js";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+export const VERSION = JSON.parse(readFileSync(join(HERE, "package.json"), "utf8")).version;
+export const CLIENTS = ["claude-code", "codex", "cursor", "opencode"];
+const CLIENT_NAMES = { "claude-code": "Claude Code", codex: "Codex", cursor: "Cursor", opencode: "OpenCode" };
+export const SERVER_NAME = "agent402";
+export const PROOF_SLUG = "hash";
+export const PROOF_TEXT = "agent402";
+
+export const INIT_USAGE = `Usage: npx -y agent402-mcp@${VERSION} init [options]
+
+Sets up agent402-mcp for your MCP clients, then proves it with one free call.
+
+  --wallet            make a new spending wallet on this computer (never replaces one already stored)
+  --no-wallet         skip the wallet: free proof-of-work tools only
+  --clients=<list>    any of ${CLIENTS.join(",")} (default: the ones found on this computer)
+  --yes, -y           make every change shown without asking
+  --no-check          skip the free proof-of-work call
+  --help, -h          print this and change nothing`;
+
+/** Parse init's arguments. Returns { ok, opts } or { ok: false, error }. */
+export function parseInitArgs(argv) {
+  const opts = { wallet: null, clients: null, yes: false, check: true, help: false };
+  for (const a of argv) {
+    if (a === "--help" || a === "-h") opts.help = true;
+    else if (a === "--yes" || a === "-y") opts.yes = true;
+    else if (a === "--wallet") opts.wallet = true;
+    else if (a === "--no-wallet") opts.wallet = false;
+    else if (a === "--no-check") opts.check = false;
+    else if (a.startsWith("--clients=")) {
+      const list = a.slice("--clients=".length).split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+      const bad = list.filter((c) => !CLIENTS.includes(c));
+      if (bad.length || !list.length) return { ok: false, error: `--clients takes any of ${CLIENTS.join(", ")}${bad.length ? ` (not ${bad.join(", ")})` : ""}` };
+      opts.clients = [...new Set(list)];
+    } else return { ok: false, error: `unknown option ${a.slice(0, 40)}` };
+  }
+  return { ok: true, opts };
+}
+
+// --- each client's entry ----------------------------------------------------
+
+/** The stdio entry every client runs: this package, pinned to this version. */
+export function npxArgs(version = VERSION) { return ["-y", `agent402-mcp@${version}`]; }
+export function claudeCodeArgs(version = VERSION) { return ["mcp", "add", SERVER_NAME, "-s", "user", "--", "npx", ...npxArgs(version)]; }
+export function codexBlock(version = VERSION) {
+  return `[mcp_servers.${SERVER_NAME}]\ncommand = "npx"\nargs = [${npxArgs(version).map((a) => JSON.stringify(a)).join(", ")}]\n`;
+}
+export function cursorEntry(version = VERSION) { return { command: "npx", args: npxArgs(version) }; }
+export function opencodeEntry(version = VERSION) { return { type: "local", command: ["npx", ...npxArgs(version)], enabled: true }; }
+
+/** Where each file-backed client keeps its config. */
+export function clientPaths({ home = homedir(), env = process.env } = {}) {
+  const codexHome = String(env.CODEX_HOME || "").trim() || join(home, ".codex");
+  const xdg = String(env.XDG_CONFIG_HOME || "").trim() || join(home, ".config");
+  return {
+    codexDir: codexHome,
+    codex: join(codexHome, "config.toml"),
+    cursorDir: join(home, ".cursor"),
+    cursor: join(home, ".cursor", "mcp.json"),
+    opencodeDir: join(xdg, "opencode"),
+    opencode: join(xdg, "opencode", "opencode.json"),
+    opencodeJsonc: join(xdg, "opencode", "opencode.jsonc"),
+  };
+}
+
+/** Which clients look installed here. */
+export function detectClients({ home = homedir(), env = process.env, run = runCommand } = {}) {
+  const p = clientPaths({ home, env });
+  const found = [];
+  if (!run("claude", ["--version"]).missing) found.push("claude-code");
+  if (existsSync(p.codexDir)) found.push("codex");
+  if (existsSync(p.cursorDir)) found.push("cursor");
+  if (existsSync(p.opencodeDir) || !run("opencode", ["--version"]).missing) found.push("opencode");
+  return found;
+}
+
+const readText = (path) => { try { return readFileSync(path, "utf8"); } catch { return null; } };
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/** A JSON file's object, {} when absent, or null when it is not plain JSON holding an object. */
+function readJsonObject(path) {
+  const t = readText(path);
+  if (t == null) return {};
+  if (!t.trim()) return {};
+  try { const v = JSON.parse(t); return v && typeof v === "object" && !Array.isArray(v) ? v : null; } catch { return null; }
+}
+
+/** The codex table for our server, as written, or null. */
+function codexTable(text) {
+  const lines = text.split(/\r?\n/);
+  const head = lines.findIndex((l) => /^\s*\[\s*mcp_servers\s*\.\s*(?:agent402|"agent402")\s*\]\s*(?:#.*)?$/.test(l));
+  if (head < 0) return /(^|\n)\s*mcp_servers\s*\.\s*(?:agent402|"agent402")\s*[.=]/.test(text) || /(^|\n)\s*\[\s*mcp_servers\s*\.\s*(?:agent402|"agent402")\s*\./.test(text) ? "" : null;
+  const out = [lines[head].trim()];
+  for (let i = head + 1; i < lines.length && !/^\s*\[/.test(lines[i]); i++) if (lines[i].trim() && !lines[i].trim().startsWith("#")) out.push(lines[i].trim());
+  return `${out.join("\n")}\n`;
+}
+
+/**
+ * The change for one client: { client, kind, where, show, state, apply? }.
+ * state: "add" (apply makes it), "same" (already set), "conflict" (an
+ * agent402 entry that differs: left as is), "unreadable" (left as is),
+ * "missing" (the client's command is not installed).
+ */
+export function planClient(client, { home = homedir(), env = process.env, run = runCommand, version = VERSION } = {}) {
+  const p = clientPaths({ home, env });
+  if (client === "claude-code") {
+    const cmd = `claude ${claudeCodeArgs(version).join(" ")}`;
+    if (run("claude", ["--version"]).missing) return { client, kind: "command", where: "the claude command", show: cmd, state: "missing" };
+    const got = run("claude", ["mcp", "get", SERVER_NAME]);
+    if (got.status === 0) {
+      const state = got.stdout.includes(`agent402-mcp@${version}`) ? "same" : "conflict";
+      return { client, kind: "command", where: "Claude Code (user scope)", show: cmd, state };
+    }
+    return { client, kind: "command", where: "Claude Code (user scope)", show: cmd, state: "add", apply: () => {
+      const r = run("claude", claudeCodeArgs(version));
+      if (r.status !== 0) throw new Error(`claude mcp add exited ${r.status ?? "without a status"}`);
+    } };
+  }
+  if (client === "codex") {
+    const path = p.codex;
+    const text = readText(path);
+    const block = codexBlock(version);
+    const existing = text == null ? null : codexTable(text);
+    if (existing != null) return { client, kind: "file", where: path, show: block.trimEnd(), state: existing === block ? "same" : "conflict" };
+    const next = text == null || !text.trim() ? block : `${text}${text.endsWith("\n") ? "" : "\n"}\n${block}`;
+    return { client, kind: "file", where: path, show: block.trimEnd(), state: "add", apply: () => writeConfig(path, next, text != null) };
+  }
+  if (client === "cursor" || client === "opencode") {
+    const isCursor = client === "cursor";
+    let path = isCursor ? p.cursor : p.opencode;
+    // OpenCode also reads opencode.jsonc; one with comments is never rewritten.
+    if (!isCursor && !existsSync(path) && existsSync(p.opencodeJsonc)) path = p.opencodeJsonc;
+    const key = isCursor ? "mcpServers" : "mcp";
+    const entry = isCursor ? cursorEntry(version) : opencodeEntry(version);
+    const show = JSON.stringify({ [key]: { [SERVER_NAME]: entry } }, null, 2);
+    const obj = readJsonObject(path);
+    if (obj == null || (obj[key] != null && (typeof obj[key] !== "object" || Array.isArray(obj[key])))) return { client, kind: "file", where: path, show, state: "unreadable" };
+    const had = existsSync(path);
+    if (obj[key] && Object.prototype.hasOwnProperty.call(obj[key], SERVER_NAME)) return { client, kind: "file", where: path, show, state: same(obj[key][SERVER_NAME], entry) ? "same" : "conflict" };
+    const next = { ...(!isCursor && !had ? { $schema: "https://opencode.ai/config.json" } : {}), ...obj, [key]: { ...(obj[key] || {}), [SERVER_NAME]: entry } };
+    return { client, kind: "file", where: path, show, state: "add", apply: () => writeConfig(path, `${JSON.stringify(next, null, 2)}\n`, had) };
+  }
+  throw new Error(`unknown client ${client}`);
+}
+
+/** A copy of `path` beside it, named for this moment; returns its path. */
+export function backupFile(path, now = new Date()) {
+  const stamp = now.toISOString().replace(/[:.]/g, "-");
+  let dest = `${path}.agent402-backup-${stamp}`;
+  if (existsSync(dest)) dest = `${dest}-${randomBytes(3).toString("hex")}`;
+  copyFileSync(path, dest);
+  try { chmodSync(dest, statSync(path).mode & 0o777); } catch { /* the copy keeps the default mode */ }
+  return dest;
+}
+
+/** Write `text` to `path` through a temp file and a rename; a file that was there is backed up first. */
+function writeConfig(path, text, existed) {
+  let backup = null;
+  let mode = 0o600;
+  if (existed) { backup = backupFile(path); try { mode = statSync(path).mode & 0o777; } catch { /* keep 0600 */ } }
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const tmp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+  writeFileSync(tmp, text, { mode, flag: "wx" });
+  renameSync(tmp, path);
+  return backup;
+}
+
+// --- the proof call ---------------------------------------------------------
+
+/**
+ * One free proof-of-work call through this package's own server: no wallet,
+ * no credits key and no key store, so nothing can be paid. Resolves
+ * { ok: true } or { ok: false, reason }.
+ */
+export async function proofCall({ env = process.env, timeoutMs = 90_000 } = {}) {
+  const childEnv = { ...env, AGENT_KEY: "", SOLANA_AGENT_KEY: "", AGENT402_CREDITS_KEY: "", AGENT402_KEY_STORE: "off" };
+  const s = openStdioSession(process.execPath, [join(HERE, "index.js")], { env: childEnv, timeoutMs, clientVersion: VERSION });
+  try {
+    await s.initialize();
+    const r = await s.callTool("catalog.call", { slug: PROOF_SLUG, params: { text: PROOF_TEXT, algo: "sha256" } });
+    const text = resultText(r);
+    const want = createHash("sha256").update(PROOF_TEXT).digest("hex");
+    if (!r?.isError && text.toLowerCase().includes(want)) return { ok: true };
+    return { ok: false, reason: (text.split("\n").find((l) => l.trim()) || "the call returned no answer").slice(0, 240) };
+  } catch (e) {
+    return { ok: false, reason: String(e?.message || e).slice(0, 240) };
+  } finally { s.close(); }
+}
+
+// --- prompts ----------------------------------------------------------------
+
+/** One visible line from `input`, or null at its end. Text after the line
+ *  (answers typed ahead) is kept for the next read. */
+const leftover = new WeakMap();
+export function readLine(input) {
+  return new Promise((resolve) => {
+    let buf = leftover.get(input) || "";
+    const take = () => {
+      const i = buf.search(/\r\n|\r|\n/);
+      if (i < 0) return buf.length > 256 ? (leftover.set(input, ""), buf.slice(0, 256)) : undefined;
+      const line = buf.slice(0, i);
+      leftover.set(input, buf.slice(i + (buf.startsWith("\r\n", i) ? 2 : 1)));
+      return line;
+    };
+    const first = take();
+    if (first !== undefined) return resolve(first);
+    const done = (v) => { input.removeListener("data", onData); input.removeListener("end", onEnd); input.pause(); resolve(v); };
+    const onData = (chunk) => { buf += String(chunk); const v = take(); if (v !== undefined) done(v); };
+    const onEnd = () => { leftover.set(input, ""); done(buf.length ? buf : null); };
+    input.setEncoding?.("utf8");
+    input.on("data", onData); input.once("end", onEnd);
+    input.resume();
+  });
+}
+
+// --- the command ------------------------------------------------------------
+
+/**
+ * Run `init`. Returns the process exit code.
+ * @param {{argv?: string[], input?: NodeJS.ReadStream, output?: NodeJS.WriteStream, env?: object, home?: string, run?: Function, platform?: string, proof?: Function, generate?: Function}} o
+ */
+export async function runInit({ argv = [], input = process.stdin, output = process.stdout, env = process.env, home = homedir(), run = runCommand, platform = process.platform, proof = proofCall, generate } = {}) {
+  const say = (s = "") => output.write(`${s}\n`);
+  const parsed = parseInitArgs(argv);
+  if (!parsed.ok) { say(parsed.error); say(INIT_USAGE); return 1; }
+  const o = parsed.opts;
+  if (o.help) { say(INIT_USAGE); return 0; }
+  const interactive = !!input.isTTY && !o.yes;
+  const ask = async (q) => { if (o.yes) return true; if (!interactive) return false; output.write(`${q} [y/N] `); const a = await readLine(input); return /^\s*y(es)?\s*$/i.test(a || ""); };
+  let failed = false;
+
+  say(`Agent402 setup (agent402-mcp ${VERSION}).`);
+  say("");
+
+  // 1) Wallet.
+  let wantWallet = o.wallet;
+  if (wantWallet == null) {
+    if (interactive) wantWallet = await ask("Make a new spending wallet on this computer for paid tools? Without one, the free proof-of-work tools still run.");
+    else wantWallet = false;
+  }
+  let address = null;
+  let existingAddress = null;
+  if (wantWallet) {
+    const w = makeWallet({ env, run, platform, ...(generate ? { generate } : {}) });
+    for (const n of w.notes) say(n);
+    if (w.made) {
+      address = w.address;
+      say(`New wallet made on this computer: ${address}`);
+      say(`The key is stored in ${w.where} and is never shown.`);
+      if (w.warning) say(`Warning: ${w.warning}.`);
+    } else if (w.reason === "exists") {
+      // Shown for reference, never as a funding address: this run did not make it.
+      existingAddress = w.address;
+      say(`A wallet key is already stored (wallet ${w.address}). It was kept as it is: a new key would replace it, and the funds in that wallet would be out of reach.`);
+    } else if (w.reason === "untrusted") {
+      say(untrustedKeyText(w.detail));
+      failed = true;
+    } else if (w.reason === "off") {
+      say("AGENT402_KEY_STORE=off turns every key store off, so no wallet was made. Unset it and run init --wallet again.");
+      failed = true;
+    } else {
+      say(`Could not store a new key: ${w.detail}. No wallet was made.`);
+      failed = true;
+    }
+  } else {
+    say("Wallet: skipped. The free proof-of-work tools run without one.");
+  }
+  say("");
+
+  // 2) Clients.
+  const targets = o.clients || detectClients({ home, env, run });
+  if (!targets.length) {
+    say(`No MCP client was found here. Pick one with --clients=${CLIENTS.join(",")}, or add this by hand:`);
+    say(`  Claude Code: claude ${claudeCodeArgs().join(" ")}`);
+    say(`  Codex (~/.codex/config.toml):\n${codexBlock().trimEnd().split("\n").map((l) => `    ${l}`).join("\n")}`);
+    say(`  Cursor (~/.cursor/mcp.json): ${JSON.stringify({ mcpServers: { [SERVER_NAME]: cursorEntry() } })}`);
+    say(`  OpenCode (~/.config/opencode/opencode.json): ${JSON.stringify({ mcp: { [SERVER_NAME]: opencodeEntry() } })}`);
+  }
+  let pendingWrites = 0;
+  for (const c of targets) {
+    const name = CLIENT_NAMES[c];
+    let plan;
+    try { plan = planClient(c, { home, env, run }); } catch (e) { say(`${name}: could not read its config (${e?.code || e?.message}); nothing was changed.`); failed = true; continue; }
+    const block = plan.show.split("\n").map((l) => `    ${l}`).join("\n");
+    if (plan.state === "same") { say(`${name}: already set in ${plan.where}; nothing to change.`); continue; }
+    if (plan.state === "missing") { say(`${name}: the claude command was not found. Once it is installed, run:\n    ${plan.show}`); continue; }
+    if (plan.state === "conflict") { say(`${name}: ${plan.where} already has an "${SERVER_NAME}" entry that differs from this one. It was left as it is; to use this setup, replace it with:\n${block}`); continue; }
+    if (plan.state === "unreadable") { say(`${name}: ${plan.where} is not plain JSON this setup can edit safely (comments, or an unexpected shape). It was left as it is; add this yourself:\n${block}`); continue; }
+    say(plan.kind === "command" ? `${name}: will run\n${block}` : `${name}: will add to ${plan.where}${existsSync(plan.where) ? " (a backup is made first; every other setting is kept)" : " (a new file)"}:\n${block}`);
+    if (!(await ask(`Make this change for ${name}?`))) {
+      say(interactive ? `${name}: skipped.` : `${name}: not changed (no terminal to ask; run again with --yes to make it).`);
+      if (!interactive) pendingWrites++;
+      continue;
+    }
+    try {
+      const backup = plan.apply();
+      say(`${name}: done.${backup ? ` Backup: ${backup}` : ""}`);
+    } catch (e) { say(`${name}: the change failed (${String(e?.message || e).slice(0, 160)}).`); failed = true; }
+  }
+  say("");
+
+  // 3) Proof.
+  if (o.check) {
+    say("Checking the setup with one free proof-of-work call through the server (no wallet, nothing paid)...");
+    const r = await proof({ env });
+    if (r.ok) say(`Check passed: ${PROOF_SLUG} answered through agent402-mcp ${VERSION}.`);
+    else { say(`Check failed: ${r.reason}`); failed = true; }
+    say("");
+  }
+
+  // 4) Next steps.
+  if (address) {
+    say(`To use paid tools, send a small balance of USDC on the Base network to ${address}.`);
+    say("A Base payment needs no ETH: you sign an authorization and the facilitator pays the network fee. Keep only what you mean to spend there; it is a spending wallet, not savings.");
+    say("The per-call cap the package sets by default stays on (AGENT402_MAX_PER_CALL).");
+    say(DAY_CAP_HOW);
+  } else if (existingAddress) {
+    say(`This run did not make the stored wallet, so it gives no funding address. The server uses that wallet (${existingAddress}) whenever AGENT_KEY is not set; fund it only if it is a wallet you set up yourself.`);
+  } else {
+    say(`Paid tools need a wallet. Make one later with: npx -y agent402-mcp@${VERSION} init --wallet`);
+  }
+  if (pendingWrites) say(`${pendingWrites} change(s) were shown and not made. Run again with --yes to make them.`);
+  say("Restart your MCP client to load the server.");
+  return failed ? 1 : 0;
+}

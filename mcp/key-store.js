@@ -12,7 +12,7 @@
 // AGENT402_KEY_STORE picks the store: auto (default), macos, windows,
 // secret-tool, file, or off (never read one).
 import { spawnSync } from "node:child_process";
-import { readFileSync, renameSync, unlinkSync, openSync, writeSync, fsyncSync, fchmodSync, closeSync, statSync, constants as fsConstants } from "node:fs";
+import { readFileSync, renameSync, unlinkSync, openSync, writeSync, fsyncSync, fchmodSync, closeSync, statSync, lstatSync, constants as fsConstants } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { ensureConfigDir } from "./config-dir.js";
@@ -129,9 +129,39 @@ export function storeKey(key, { kind, dir, run = runCommand, stagingName = null 
   return { stored: false, kind, reason: `no key store (${KEY_STORE_ENV}=off)` };
 }
 
-/** The stored key text, or null when none is stored or the store cannot be read. */
-export function readStoredKey({ kind, dir, run = runCommand } = {}) {
-  const fromFile = () => { try { return readFileSync(keyFile(dir), "utf8").trim() || null; } catch { return null; } };
+const currentUid = () => (typeof process.getuid === "function" ? process.getuid() : null);
+
+/**
+ * Why the key file in `dir` is not trusted, or null (trusted, or no file).
+ * The same rule storing applies, on the read side too: the config folder must
+ * be this user's and closed to other users' writes, and the key file a plain
+ * file (never a link) owned by this user that no other user can read or
+ * write. A file another local user planted is never read, so its wallet is
+ * never used or shown. `uid` and `platform` are for tests.
+ */
+export function keyFileProblem(dir, { uid = currentUid(), platform = process.platform } = {}) {
+  if (!dir) return null;
+  const path = keyFile(dir);
+  let st;
+  try { st = lstatSync(path); } catch (e) { return e?.code === "ENOENT" ? null : `the key file ${path} could not be checked (${e?.code || e?.message})`; }
+  if (platform === "win32") return null;
+  if (st.isSymbolicLink()) return `the key file ${path} is a link, not a file this package wrote`;
+  if (!st.isFile()) return `${path} is not a plain file`;
+  let d;
+  try { d = statSync(dir); } catch (e) { return `the config folder ${dir} could not be checked (${e?.code || e?.message})`; }
+  if ((uid !== null && d.uid !== uid) || (d.mode & 0o022) !== 0) return `other users can write to the config folder ${dir}`;
+  if (uid !== null && st.uid !== uid) return `the key file ${path} belongs to another user`;
+  if ((st.mode & 0o077) !== 0) return `the key file ${path} is open to other users (mode ${(st.mode & 0o777).toString(8)}, not 600)`;
+  return null;
+}
+
+/** The stored key text, or null when none is stored, the store cannot be
+ *  read, or the key file fails keyFileProblem (never read then). */
+export function readStoredKey({ kind, dir, run = runCommand, uid = currentUid() } = {}) {
+  const fromFile = () => {
+    if (keyFileProblem(dir, { uid })) return null;
+    try { return readFileSync(keyFile(dir), "utf8").trim() || null; } catch { return null; }
+  };
   if (kind === "off") return null;
   if (kind === "file") return fromFile();
   let r = null;
