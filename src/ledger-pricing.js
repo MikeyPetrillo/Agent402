@@ -5,6 +5,7 @@
 import { ledgerShell, ledgerFooterCompact, esc, fmtNum } from "./ledger-chrome.js";
 import { toolList } from "./pages.js";
 import { isComputePayable, powCostPhrase } from "./pow.js";
+import { isIdentityBoundRoute } from "./payments.js";
 import { RAILS_OR, RAILS_SHORT, RAILS_COUNT } from "./rails.js";
 import { tempoEnabled } from "./mpp-tempo.js";
 // Monitors cost what MONITOR_PRODUCTS says they cost. This page said "$3 a
@@ -39,6 +40,8 @@ export function ledgerPricingPage(baseUrl, catalog) {
   const floorPrices = tools.map(priceNum).filter((n) => Number.isFinite(n) && n > 0);
   const floor = floorPrices.length ? fmtUsd(Math.min(...floorPrices)) : "$0.001";
   const freeCount = tools.filter(isComputePayable).length;
+  // Tools keyed on the signed payer are sold on the EVM rails alone (src/payments.js).
+  const identityCount = tools.filter(isIdentityBoundRoute).length;
 
   const canonical = baseUrl + "/pricing";
   const title = `Pricing - x402 pay-per-call, ${fmtNum(totalCount)} tools | Agent402`;
@@ -138,7 +141,8 @@ export function ledgerPricingPage(baseUrl, catalog) {
         <p style="font-size:var(--fs-base);line-height:1.5;color:var(--on-panel-muted);margin:0 0 12px;">An x402 or MPP client signs the stablecoin payment from the agent's own wallet and retries, settling in seconds.</p>
         <p id="chains" style="font-size:var(--fs-sm);line-height:1.5;color:var(--on-panel-muted);margin:0 0 20px;">x402 takes ${esc(RAILS_OR)}${tempoEnabled() ? "; MPP also settles natively on Tempo" : ""}.</p>
         <div style="display:flex;flex-direction:column;gap:10px;font-size:var(--fs-md);color:var(--on-panel);border-top:1px solid var(--panel-rule-2);padding-top:18px;">
-          ${check(`All ${fmtNum(totalCount)} tools, including browser & memory`)}
+          ${check(`All ${fmtNum(totalCount)} tools on an EVM chain, including browser & memory`)}
+          ${identityCount ? check(`${fmtNum(identityCount)} wallet-identity ${identityCount === 1 ? "tool takes" : "tools (memory among them) take"} an EVM payment only`) : ""}
           ${check("A fixed price per tool call; metered model calls settle actual usage under the quote")}
           ${check("Non-custodial on this rail - you sign, we hold no balance")}
           ${check("Spend caps refuse a runaway model before paying")}
