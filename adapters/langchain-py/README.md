@@ -72,3 +72,5 @@ before any work.
 langchain-core needed.
 
 MIT © Havok Holdings LLC · [github.com/MikeyPetrillo/Agent402](https://github.com/MikeyPetrillo/Agent402)
+
+Calls to the hosted service at agent402.tools are subject to its [Terms of Service](https://agent402.tools/terms).

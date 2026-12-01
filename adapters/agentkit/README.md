@@ -99,3 +99,5 @@ https://agent402.tools/tools · agent-readable docs: https://agent402.tools/llms
 MIT. Maintained by Havok Holdings LLC.
 
 Spend ceilings (`maxPerCallUsd`, `dailyLimitUsd`, `maxPerHostUsd`) are measured against one client per wallet provider for the life of the actions, so the daily ceiling holds across calls. `creditsKey` (a prepaid `a402_...` key) pays wallet-only tools without a wallet.
+
+Calls to the hosted service at agent402.tools are subject to its [Terms of Service](https://agent402.tools/terms).

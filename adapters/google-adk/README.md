@@ -118,3 +118,5 @@ USDG on Robinhood Chain (14 chains in all). Prices come from the live catalog at
 ## License
 
 MIT - part of [Agent402](https://github.com/MikeyPetrillo/Agent402).
+
+Calls to the hosted service at agent402.tools are subject to its [Terms of Service](https://agent402.tools/terms).

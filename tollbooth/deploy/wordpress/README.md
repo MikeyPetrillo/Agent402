@@ -16,7 +16,7 @@ free.
 
 ## What it does (and doesn't)
 
-- Mirrors the same 25-UA classifier, mode flags (`observe` / `bots` /
+- Mirrors the same crawler user-agent classifier, mode flags (`observe` / `bots` /
   `all` / `strict`), and stats vocabulary as the
   [`agent402-tollbooth`](https://www.npmjs.com/package/agent402-tollbooth)
   npm package. An agency running mixed WordPress + Node clients sees one

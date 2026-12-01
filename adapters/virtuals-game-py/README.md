@@ -119,3 +119,5 @@ ceilings are checked with nothing sent anywhere else. Under CI a missing
 ## License
 
 This package is **MIT** (Havok Holdings LLC) - see the [LICENSE](LICENSE) in this directory. It lives in the Agent402 monorepo, whose **server** is AGPL-3.0; GitHub's repository-level license badge reports that one, not the package's. `game-sdk` is MIT; its own dependencies are `pydantic` (MIT), `requests` (Apache-2.0) and `typing-extensions` (PSF-2.0).
+
+Calls to the hosted service at agent402.tools are subject to its [Terms of Service](https://agent402.tools/terms).
