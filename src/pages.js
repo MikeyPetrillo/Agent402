@@ -26,7 +26,6 @@ import { ledgerShell, ledgerFooterCompact, esc as ledgerEsc, breadcrumbTrail, co
 import { getWalletShortHtml } from "./get-a-wallet.js";
 import { firstFit } from "./seo-meta.js";
 import { SKILL_PACKS, PACK_PRICE_RANGE } from "./skills.js";
-import { guidesNaming } from "./guides.js";
 import { TYPICAL_PRICE_RANGE } from "./typical-price-range.js";
 import { agentReportPriceRange, cardReportPriceRange, reportLadderProse } from "./report-tiers.js";
 import { MONITOR_PRODUCTS } from "./stripe-subscriptions.js";
@@ -479,6 +478,12 @@ function cutWords(text, n) {
 /** Lead budget in prose words (scripts/test-tool-page-words.js holds every page to it). */
 export const TOOL_LEAD_MAX_WORDS = 45;
 
+// The guides that name a tool, supplied by the server (src/guides.js
+// guidesNaming): the guides module sits above this one in the import graph,
+// so it is handed in rather than imported. Unset, a tool page lists none.
+let toolGuidesProvider = () => [];
+export function setToolGuidesProvider(fn) { toolGuidesProvider = typeof fn === "function" ? fn : () => []; }
+
 export function toolPage(baseUrl, tool, related, { computePayable = false, powDifficulty = 0, cacheTtl = null, otherMethodRouted = false, mpp = true } = {}) {
   // MPP rides the shim, which mounts only with MPP_SECRET_KEY: a self-host
   // without it offers x402 alone, so the page names only the rails it has.
@@ -672,7 +677,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
 
   // The guides whose text names this tool's route or page: the worked
   // examples a reader of the tool can follow.
-  const inGuides = guidesNaming(tool);
+  const inGuides = toolGuidesProvider(tool) || [];
   const guidesHtml = inGuides.length
     ? `<h2 class="tp-h2">Guides that use this tool</h2>
   <ul class="tp-links">${inGuides.map((g) => `<li><a href="/guides/${e(g.slug)}">${e(g.title)}</a></li>`).join("")}</ul>`
