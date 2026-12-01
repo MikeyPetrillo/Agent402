@@ -108,6 +108,14 @@ const exampleOf = (pr) => pr?.extensions?.bazaar?.info?.output?.example;
 export const REMOVED_SAMPLE_FIELDS = Object.freeze({
   "token-safety": Object.freeze(["verdict", "because", "blocking", "warnings"]),
   "coin-history": Object.freeze(["symbol", "name"]),
+  // 2026-12-01: the market tools answer figures computed here. The fields
+  // below held the source's own text, counts, shares or image and left with
+  // that change (its market figures left through WITHDRAWN_SOURCE_FIELDS).
+  "crypto-global": Object.freeze(["activeCryptocurrencies", "markets"]),
+  "global-defi": Object.freeze(["defiDominancePct"]),
+  "coin-profile": Object.freeze(["description", "sentimentUpPct", "watchlistUsers"]),
+  "rwa-asset": Object.freeze(["image", "webSlug", "lastUpdated"]),
+  "coin-categories": Object.freeze([]),
 });
 
 /** A base listing's text with each reworded source credit in its current

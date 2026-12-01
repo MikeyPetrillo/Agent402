@@ -81,8 +81,6 @@
   "GET /api/qr",
   "GET /api/random",
   "GET /api/rwa-issuer",
-  "GET /api/rwa-issuers",
-  "GET /api/rwa-list",
   "GET /api/sahm-rule",
   "GET /api/sanctions/name",
   "GET /api/sanctions/wallet",

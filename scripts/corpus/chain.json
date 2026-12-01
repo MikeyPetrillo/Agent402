@@ -11,13 +11,17 @@
    "expect": {
     "equals": {
      "currency": "eur",
-     "count": 1
+     "count": 1,
+     "coins.ethereum.sizeBand": null
     },
     "gt": {
-     "coins.ethereum.price": 100
+     "coins.ethereum.price": 100,
+     "coins.ethereum.turnoverPct": 0
     },
     "populated": [
-     "coins.ethereum.marketCap"
+     "coins.ethereum.turnoverBand",
+     "coins.ethereum.move24h",
+     "method"
     ]
    },
    "paceKey": "coingecko",
@@ -85,7 +89,8 @@
      "check": "^(hyperliquid-oracle|unavailable)$"
     },
     "populated": [
-     "coins.solana.price"
+     "coins.solana.price",
+     "coins.solana.sizeBand"
     ],
     "falsy": [
      "coins.solana.stale"
@@ -176,19 +181,31 @@
   },
   {
    "slug": "crypto-global",
-   "name": "eur denominated",
+   "name": "dominance and breadth, whatever the currency",
    "input": {
     "currency": "eur"
    },
    "expect": {
+    "equals": {
+     "currency": "eur"
+    },
     "gt": {
-     "totalMarketCap": 100000000000,
      "btcDominancePct": 20,
-     "activeCryptocurrencies": 1000
+     "turnoverPct": 0.1,
+     "breadth.coinsRead": 100,
+     "top10CapSharePct": 50
     },
     "lt": {
-     "btcDominancePct": 90
-    }
+     "btcDominancePct": 90,
+     "top10CapSharePct": 100
+    },
+    "matches": {
+     "capMove24h": "^(sharp-down|down|flat|up|sharp-up)$"
+    },
+    "populated": [
+     "breadth.hhi",
+     "method"
+    ]
    },
    "paceKey": "coingecko",
    "pace": 5000
@@ -201,8 +218,13 @@
     "gte": {
      "count": 3
     },
+    "equals": {
+     "coins[0].trendRank": 1
+    },
     "populated": [
-     "coins[0]"
+     "coins[0]",
+     "coins[0].id",
+     "summary.attention"
     ]
    },
    "paceKey": "coingecko",
@@ -233,9 +255,11 @@
      "prices[0].price": 1000
     },
     "populated": [
-     "prices[2].price",
-     "prices[0].change24h"
-    ]
+     "prices[2].price"
+    ],
+    "matches": {
+     "prices[0].move24h": "^(sharp-down|down|flat|up|sharp-up)$"
+    }
    },
    "paceKey": "coingecko",
    "pace": 5000

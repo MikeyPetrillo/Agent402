@@ -8,21 +8,21 @@
 // and every answer carries the token facts notice.
 //
 // Composes the KEYLESS Solana intel we already own (src/tools/solana-intel-kit.js,
-// RugCheck + DexScreener + Jupiter) in-process, so the ONLY metered upstream is
+// our own chain reads + RugCheck + DexScreener) in-process, so the ONLY metered upstream is
 // a single synthesis call. Nothing here is a recommendation: the brief reports
 // what the feeds say and what those signals can and cannot tell you.
 //
-// Probe legs (5 handler calls, 6 upstream requests, all keyless):
+// Probe legs (4 handler calls, all keyless):
 //   sol-token-report   RugCheck full report - authorities, supply, holders +
 //                      concentration, deepest markets, lockers, facts. This is
 //                      the SAME upstream document sol-token-holders reads, so
 //                      holder concentration comes from here and that slug is
 //                      deliberately NOT called a second time.
-//   sol-token-safety   RugCheck summary + Jupiter audit - LP lock, authorities
-//   sol-token-pairs    DexScreener - live pairs, liquidity, 24h volume, age
-//   token index        Jupiter token index - profile, 24h stats
-//                      (tokenIndexLookup, an input here, not a catalog route)
-//   sol-price          the deepest DEX pair's price, decimals and slot on chain
+//   sol-token-safety   the mint account on chain + RugCheck summary - LP lock,
+//                      authorities, name and symbol
+//   sol-token-pairs    a public pair index, computed rows - where the token
+//                      trades, depth bands, shares, buy share, turnover, age
+//   sol-price          a USD price computed from a pool account on chain
 //
 // Same skeleton as token-risk / recall-report: settleWithin() fan-out -> thin-evidence
 // refusal -> grounding-strict Opus synthesis -> numbered sources -> data
@@ -39,8 +39,8 @@ import { stepProgress } from "../job-progress.js";
 import { completeSynthesis, proseOf, reportChat, costOf, settleWithin } from "../report-synthesis.js";
 import { checkReportGrounding, sanitizeReportProse } from "../report-grounding.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
-import { SOLANA_INTEL_TOOLS, MINTS, jupiterBase, tokenIndexLookup } from "./solana-intel-kit.js";
-import { attribute, addCredit, RUGCHECK_ATTRIBUTION } from "../data-attribution.js";
+import { SOLANA_INTEL_TOOLS, MINTS } from "./solana-intel-kit.js";
+import { addCredit, RUGCHECK_ATTRIBUTION } from "../data-attribution.js";
 import { markUntrusted } from "./provenance.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { testSeamOn } from "../test-seams.js";
@@ -71,6 +71,18 @@ export const TOKEN_BRIEF_TIERS = {
 };
 
 const PROBE_TIMEOUT_MS = 25_000;
+// The probe legs one brief runs (see the header).
+const PROBE_LEGS = 4;
+// What a brief carries as null, and why: no source this server reads gives it.
+const NOT_COMPUTED = Object.freeze({
+  circulatingSupply: "not computed: circulating supply needs a list of locked and team wallets no source here gives",
+  firstPool: "not computed: the first pool is not read",
+  marketCapUsd: "not computed: it needs a circulating supply",
+  fdvUsd: "not computed here; price times the supply above gives it",
+  change24hPct: "not computed: no price history is kept; momentum24h is the band",
+  dev: "not computed: the chain does not name a token's developer wallet",
+  stats24h: "not computed: per-trader flow statistics are not read; the pair rows carry buy shares and turnover",
+});
 const SYNTH_TIMEOUT_MS = 120_000;
 
 // Base58 (no 0, O, I, l), 32-44 chars - the same shape solana-intel-kit
@@ -148,11 +160,12 @@ export const TOKEN_SIGNAL_KEYS = Object.freeze(["mintAuthority", "freezeAuthorit
 export async function probeTokenBrief(mintInput) {
   const mint = normMint(mintInput);
   const safety = await H("sol-token-safety")({ mint });
-  // NB the probe's concentration bucket comes from Jupiter's own top-holder
-  // share (the cheap summary carries it), which is a DIFFERENT measure from the
-  // RugCheck top-10 share the paid brief reports. It is only ever compared with
-  // itself across probes, so a bucket crossing still means "concentration
-  // moved"; never compare a probe bucket with a brief bucket.
+  // NB the probe's concentration bucket is the ten largest token ACCOUNTS'
+  // share read on chain (pool and locker accounts included), a DIFFERENT
+  // measure from the report's top-10 holder share the paid brief leads with.
+  // It is only ever compared with itself across probes, so a bucket crossing
+  // still means "concentration moved"; never compare a probe bucket with a
+  // brief bucket.
   const auth = authorityBucket(safety?.authorities?.mintAuthorityDisabled, safety?.authorities?.freezeAuthorityDisabled);
   const signals = {
     mintAuthority: auth.mint,
@@ -196,19 +209,17 @@ function makeTokenBriefHandlerInner(tierSlug) {
     const user = safeUser(req);
 
     // 1) PROBES - keyless, parallel, each non-fatal.
-    const [reportR, safetyR, pairsR, lookupR, priceR] = await Promise.all([
+    const [reportR, safetyR, pairsR, priceR] = await Promise.all([
       settleWithin(H("sol-token-report")({ mint, marketLimit: t.markets, holderLimit: 20 }), PROBE_TIMEOUT_MS),
       settleWithin(H("sol-token-safety")({ mint }), PROBE_TIMEOUT_MS),
       settleWithin(H("sol-token-pairs")({ mint, limit: t.pairs }), PROBE_TIMEOUT_MS),
-      settleWithin(tokenIndexLookup(mint, 1), PROBE_TIMEOUT_MS),
       settleWithin(H("sol-price")({ mints: [mint] }), PROBE_TIMEOUT_MS),
     ]);
     const report = reportR.ok ? reportR.data : null;
     const safety = safetyR.ok ? safetyR.data : null;
     const pairs = pairsR.ok ? pairsR.data : null;
-    const jup = lookupR.ok ? (lookupR.data?.tokens || []).find((x) => x?.mint === mint) || null : null;
-    const priceRow = priceR.ok ? priceR.data?.prices?.[mint] || null : null;
-    const probes = { report: reportR.ok, safety: safetyR.ok, pairs: pairsR.ok, lookup: lookupR.ok, price: priceR.ok };
+    const priceRow = priceR.ok && priceR.data?.prices?.[mint] ? { ...priceR.data.prices[mint], method: priceR.data.priceFrom?.[mint] ?? null } : null;
+    const probes = { report: reportR.ok, safety: safetyR.ok, pairs: pairsR.ok, price: priceR.ok };
     const okLegs = Object.values(probes).filter(Boolean).length;
 
     // 2) THIN-EVIDENCE REFUSAL. Three separate bars, none of which a paying
@@ -221,35 +232,39 @@ function makeTokenBriefHandlerInner(tierSlug) {
     // The name and symbol are the minter's own text: normalized and capped once
     // here (src/token-claims.js tokenLabel), so the prompt, the delivered
     // header, the claim check and the evidence all read the same value.
-    const name = tokenLabel(report?.token?.name ?? jup?.name ?? safety?.token?.name, TOKEN_NAME_MAX);
-    const symbol = tokenLabel(report?.token?.symbol ?? jup?.symbol ?? safety?.token?.symbol, TOKEN_SYMBOL_MAX);
+    const name = tokenLabel(report?.token?.name ?? safety?.token?.name, TOKEN_NAME_MAX);
+    const symbol = tokenLabel(report?.token?.symbol ?? safety?.token?.symbol, TOKEN_SYMBOL_MAX);
     const pairSymbol = (v) => tokenLabel(v, TOKEN_SYMBOL_MAX) || "?";
-    if (!report && !safety && !jup) {
-      throw bad(`Could not resolve Solana mint "${mint}" on RugCheck, Jupiter or DexScreener (report: ${String(reportR.error || "").slice(0, 80)}). Confirm it is an SPL token mint address, not a wallet or a pair address.${notChargedHere()}`, 422);
+    // A source that answered "no such mint" (its 422) is the buyer's input;
+    // sources that did not answer at all are an outage, never blamed on it.
+    const refusedInput = (r) => !r.ok && r.status === 422;
+    if (!report && !safety && (refusedInput(reportR) || refusedInput(safetyR))) {
+      throw bad(`Could not resolve Solana mint "${mint}" on chain or in the public token report (report: ${String(reportR.error || "").slice(0, 80)}). Confirm it is an SPL token mint address, not a wallet or a pair address.${notChargedHere()}`, 422);
     }
-    if (okLegs < Math.ceil(5 / 3)) {
-      throw bad(`Only ${okLegs} of 5 public Solana sources answered for "${mint}" - not enough to write a due-diligence brief.${notChargedHere()} Please retry shortly.`, 502);
+    if (okLegs < Math.ceil(PROBE_LEGS / 3) || (!report && !safety)) {
+      throw bad(`Only ${okLegs} of ${PROBE_LEGS} Solana sources answered for "${mint}" - not enough to write a due-diligence brief.${notChargedHere()} Please retry shortly.`, 502);
     }
     const holderRows = Array.isArray(report?.holders?.rows) ? report.holders.rows : [];
     const conc = report?.holders?.concentration || null;
     const pairRows = Array.isArray(pairs?.pairs) ? pairs.pairs : [];
     const marketRows = Array.isArray(report?.markets?.rows) ? report.markets.rows : [];
-    const priceUsd = n(priceRow?.priceUsd) ?? n(jup?.priceUsd) ?? n(report?.priceUsd);
-    const hasMarket = pairRows.length > 0 || marketRows.length > 0 || n(report?.totalMarketLiquidityUsd) != null || n(jup?.liquidityUsd) != null || priceUsd != null;
+    const priceUsd = n(priceRow?.priceUsd) ?? n(report?.priceUsd);
+    const hasMarket = pairRows.length > 0 || marketRows.length > 0 || n(report?.totalMarketLiquidityUsd) != null || priceUsd != null;
     // NB holder ROWS, not the concentration totals: RugCheck's shaping sums an
     // empty holder list to 0.00%, so "top10Pct is a number" is true even when
     // nothing was returned. A zero that means "no data" must never satisfy an
     // evidence bar.
-    const hasHolders = holderRows.length > 0 || n(jup?.audit?.topHoldersPct) != null;
+    const chainTopPct = n(safety?.holders?.topHoldersPct);
+    const hasHolders = holderRows.length > 0 || chainTopPct != null;
     if (!hasMarket && !hasHolders) {
       throw bad(`"${mint}"${symbol ? ` (${symbol})` : ""} has no market data and no holder data on any public Solana source - there is nothing to write a due-diligence brief from.${notChargedHere()}`, 422);
     }
 
     // 3) DERIVED FACTS (all traceable to a probe above; nothing invented).
-    const mintDisabled = safety?.authorities?.mintAuthorityDisabled ?? jup?.audit?.mintAuthorityDisabled ?? (report?.authorities?.mint ? report.authorities.mint.revoked : null);
-    const freezeDisabled = safety?.authorities?.freezeAuthorityDisabled ?? jup?.audit?.freezeAuthorityDisabled ?? (report?.authorities?.freeze ? report.authorities.freeze.revoked : null);
+    const mintDisabled = safety?.authorities?.mintAuthorityDisabled ?? (report?.authorities?.mint ? report.authorities.mint.revoked : null);
+    const freezeDisabled = safety?.authorities?.freezeAuthorityDisabled ?? (report?.authorities?.freeze ? report.authorities.freeze.revoked : null);
     const lpLockedPct = n(safety?.lpLockedPct);
-    const top10 = n(conc?.top10Pct) ?? n(jup?.audit?.topHoldersPct);
+    const top10 = n(conc?.top10Pct) ?? chainTopPct;
     const buckets = {
       ...authorityBucket(mintDisabled, freezeDisabled),
       lpLocked: lpLockedBucket(lpLockedPct),
@@ -265,15 +280,13 @@ function makeTokenBriefHandlerInner(tierSlug) {
     //    probe failure. A failed leg NEVER becomes a silent zero.
     const identityBlock = [
       `Mint ${mint}`,
-      `Name ${quotedTokenLabel(name, TOKEN_NAME_MAX)} (symbol ${quotedTokenLabel(symbol, TOKEN_SYMBOL_MAX)}; both chosen by the minter, quoted as data), decimals ${report?.token?.decimals ?? jup?.decimals ?? "unknown"}`,
-      `Supply ${report?.token?.supply ?? jup?.totalSupply ?? "unknown"} (circulating ${jup?.circulatingSupply ?? "unknown"})`,
-      `Holder count ${report?.totalHolders ?? jup?.holderCount ?? "unknown"}`,
-      `Launchpad ${report?.launchpad ?? jup?.launchpad ?? "none reported"}; first detected ${report?.detectedAt || "unknown"}; first pool ${jup?.firstPool?.id || "unknown"} created ${jup?.firstPool?.createdAt || "unknown"}`,
-      `Price ${priceUsd == null ? "unknown" : `$${readablePrice(priceUsd)}`}${priceRow ? " (deepest DEX pair)" : ""}; 24h change ${readablePct(priceRow?.priceChange24hPct ?? jup?.stats24h?.priceChangePct)}`,
-      `Market cap ${jup?.marketCapUsd ?? "unknown"}; FDV ${jup?.fdvUsd ?? "unknown"}`,
-      `Links: website ${jup?.website || (pairRows.find((p) => p.websites?.length)?.websites?.[0]) || "none listed"}; twitter ${jup?.twitter || "none listed"}; socials on DexScreener ${[...new Set(pairRows.flatMap((p) => p.socials || []))].slice(0, 3).join(", ") || "none listed"}`,
+      `Name ${quotedTokenLabel(name, TOKEN_NAME_MAX)} (symbol ${quotedTokenLabel(symbol, TOKEN_SYMBOL_MAX)}; both chosen by the minter, quoted as data), decimals ${report?.token?.decimals ?? safety?.token?.decimals ?? "unknown"}`,
+      `Supply ${report?.token?.supply ?? "unknown"}`,
+      `Holder count ${report?.totalHolders ?? "unknown"}`,
+      `Launchpad ${report?.launchpad ?? "none reported"}; first detected ${report?.detectedAt || "unknown"}`,
+      `Price ${priceUsd == null ? "unknown" : `$${readablePrice(priceUsd)}`}${priceRow ? ` (computed from pool ${priceRow.pool || "account"} on chain, ${priceRow.method || "pool price"})` : ""}; 24h momentum band ${priceRow?.momentum24h || "unknown"}`,
+      `Profile on the pair index: ${pairRows.some((p) => p.hasProfile) ? "filled in on at least one pair" : "none filled in"}`,
       probes.report ? "" : `NOTE: RugCheck report probe FAILED: ${String(reportR.error).slice(0, 120)}`,
-      probes.lookup ? "" : `NOTE: Jupiter lookup probe FAILED: ${String(lookupR.error).slice(0, 120)}`,
     ].filter(Boolean).join("\n");
 
     const authorityBlock = [
@@ -281,12 +294,11 @@ function makeTokenBriefHandlerInner(tierSlug) {
       `Freeze authority: ${freezeDisabled === true ? "REVOKED (holder accounts cannot be frozen)" : freezeDisabled === false ? `LIVE - address ${report?.authorities?.freeze?.address || safety?.authorities?.freezeAuthority || "unknown"} can freeze token accounts` : "unknown"}`,
       `Metadata mutable: ${report?.token?.metadataMutable ?? "unknown"}; update authority ${report?.token?.updateAuthority || "unknown"}`,
       `Token program ${report?.token?.tokenProgram || safety?.tokenProgram || "unknown"}; transfer fee ${report?.transferFee ? `${report.transferFee.pct}% (max ${report.transferFee.maxAmount})` : "none reported"}`,
-      `Creator ${report?.creator || "unknown"}; creator balance ${report?.creatorBalance ?? "unknown"}; dev wallet ${jup?.dev || "unknown"}; dev balance ${jup?.audit?.devBalancePct == null ? "unknown" : `${jup.audit.devBalancePct}%`}; dev mints ${jup?.audit?.devMints ?? "unknown"}`,
+      `Creator ${report?.creator || "unknown"}; creator balance ${report?.creatorBalance ?? "unknown"}`,
     ].join("\n");
 
     const marketLines = marketRows.slice(0, t.markets).map((m, i) => `${i + 1}. ${m.type || "?"} pool ${m.pool || "?"} - liquidity ${usd(m.liquidityUsd)}, LP locked ${pct(m.lpLockedPct)} (${usd(m.lpLockedUsd)}), LP providers ${m.lpProviders ?? "?"}`).join("\n");
-    const pairLines = pairRows.slice(0, t.pairs).map((p, i) => `${i + 1}. ${p.dex || "?"} ${pairSymbol(p.base?.symbol)}/${pairSymbol(p.quote?.symbol)} ${p.pairAddress || "?"} - liquidity ${usd(p.liquidityUsd)}, volume 24h ${usd(p.volume?.h24)} / 6h ${usd(p.volume?.h6)} / 1h ${usd(p.volume?.h1)}, price change 24h ${p.priceChangePct?.h24 ?? "?"}% / 1h ${p.priceChangePct?.h1 ?? "?"}%, buys/sells 24h ${p.txns24h?.buys ?? "?"}/${p.txns24h?.sells ?? "?"}, 6h ${p.txns6h?.buys ?? "?"}/${p.txns6h?.sells ?? "?"}, 1h ${p.txns1h?.buys ?? "?"}/${p.txns1h?.sells ?? "?"}, age ${p.ageHours ?? "?"}h, profile ${p.hasProfile ? "yes" : "no"}`).join("\n");
-    const jupFlow = (label, st) => (st ? `Jupiter ${label}: buy ${usd(st.buyVolumeUsd)} (organic ${usd(st.buyOrganicVolumeUsd)}), sell ${usd(st.sellVolumeUsd)} (organic ${usd(st.sellOrganicVolumeUsd)}), ${st.numBuys ?? "?"} buys / ${st.numSells ?? "?"} sells, ${st.numTraders ?? "?"} traders (${st.numOrganicBuyers ?? "?"} organic buyers), net buyers ${st.numNetBuyers ?? "?"}, price ${st.priceChangePct ?? "?"}%, holders ${st.holderChangePct ?? "?"}%, liquidity ${st.liquidityChangePct ?? "?"}%, volume ${st.volumeChangePct ?? "?"}%` : "");
+    const pairLines = pairRows.slice(0, t.pairs).map((p, i) => `${i + 1}. ${p.dex || "?"} ${pairSymbol(p.base?.symbol)}/${pairSymbol(p.quote?.symbol)} ${p.pairAddress || "?"} - depth rank ${p.liquidityRank ?? "?"}, liquidity band ${p.signals?.liquidityBand || "unknown"}, share of the token's pair liquidity ${pct(p.liquiditySharePct)}, price deviation from the median across pairs ${pct(p.priceDeviationPct)}, momentum 24h ${p.momentum?.h24 || "unknown"} / 1h ${p.momentum?.h1 || "unknown"}, buy share of transactions 24h ${p.flow?.buyShare24h ?? "unknown"} / 1h ${p.flow?.buyShare1h ?? "unknown"}, volume trend ${p.flow?.volumeTrend || "unknown"}, 24h turnover (volume over liquidity) ${p.signals?.turnover24h ?? "unknown"}, age ${p.ageHours ?? "?"}h, flags ${(p.signals?.flags || []).join(", ") || "none"}`).join("\n");
     const lockerRows = Array.isArray(report?.lockers?.rows) ? report.lockers.rows.slice(0, t.lockers) : [];
     const lockerLines = lockerRows.map((l, i) => `${i + 1}. ${l.type || "?"} ${l.account || "?"} - ${usd(l.usdLocked)} locked until ${l.unlockDate || "unknown"}`).join("\n") + (report?.lockers?.total > lockerRows.length ? `\n(${lockerRows.length} of ${report.lockers.total} lockers shown)` : "");
     const liquidityBlock = [
@@ -295,16 +307,14 @@ function makeTokenBriefHandlerInner(tierSlug) {
       `Markets known to RugCheck: ${report?.markets?.total ?? "unknown"}`,
       marketLines ? `Deepest pools:\n${marketLines}` : "Deepest pools: none reported",
       lockerLines ? `Lockers:\n${lockerLines}` : `Lockers: ${report?.lockers?.total ? `${report.lockers.total} reported, no rows returned` : "none reported"}`,
-      pairs ? `DexScreener pairs: ${pairs.totalPairs ?? 0} total, combined liquidity ${usd(pairs.totals?.liquidityUsd)}, 24h volume ${usd(pairs.totals?.volume24hUsd)}, 24h transactions ${pairs.totals?.txns24h ?? "unknown"}` : `DexScreener probe FAILED: ${String(pairsR.error).slice(0, 120)}`,
+      pairs ? `DexScreener pairs: ${pairs.totalPairs ?? 0} total; combined depth band ${pairs.totals?.liquidityBand || "unknown"}, 24h turnover ${pairs.totals?.turnover24h ?? "unknown"}, 24h buy share ${pairs.totals?.buyShare24h ?? "unknown"}; deepest pair holds ${pct(pairs.analysis?.topPairSharePct)} of the pair liquidity, concentration index ${pairs.analysis?.concentration ?? "unknown"}, ${pairs.analysis?.dexCount ?? "?"} DEXes` : `DexScreener probe FAILED: ${String(pairsR.error).slice(0, 120)}`,
       pairLines ? `Pairs (deepest first):\n${pairLines}` : "",
-      jupFlow("24h", jup?.stats24h), jupFlow("6h", jup?.stats6h), jupFlow("1h", jup?.stats1h),
-      jup?.stats24h && jup.stats24h.buyVolumeUsd != null && jup.stats24h.buyOrganicVolumeUsd != null && jup.stats24h.buyVolumeUsd > 0 ? `Organic share of 24h buy volume (Jupiter's wash-trade signal): ${Math.round((jup.stats24h.buyOrganicVolumeUsd / jup.stats24h.buyVolumeUsd) * 100)}% - a low share means most volume is not from organic buyers.` : "",
     ].filter(Boolean).join("\n");
 
     const holderLines = holderRows.slice(0, t.holders).map((h, i) => `${i + 1}. owner ${h.owner || "?"} (account ${h.tokenAccount || "?"}) - ${pct(h.pct)}${h.label ? ` [${h.label.type || "labelled"}: ${tokenLabel(h.label.name, TOKEN_NAME_MAX) || ""}]` : " [unlabelled wallet]"}${h.insider ? " [INSIDER-FLAGGED]" : ""}`).join("\n");
     const holderBlock = holderRows.length
-      ? `${holderLines}\nConcentration: top 1 ${pct(conc?.top1Pct)}, top 5 ${pct(conc?.top5Pct)}, top 10 ${pct(conc?.top10Pct)}, top 20 ${pct(conc?.top20Pct)}; top 10 EXCLUDING labelled pool/locker accounts ${pct(conc?.top10PctExcludingPools)} [bucket: ${buckets.topHolders}]. Insider-flagged holders ${conc?.insiderHolders ?? "unknown"}; labelled pool/locker accounts in the top 20 ${conc?.labeledPoolOrLockerAccounts ?? "unknown"}. Jupiter's own top-holder share: ${pct(jup?.audit?.topHoldersPct)}.`
-      : `No holder rows available (${probes.report ? "RugCheck returned none" : `RugCheck report probe FAILED: ${String(reportR.error).slice(0, 120)}`}).${n(jup?.audit?.topHoldersPct) != null ? ` Jupiter reports a top-holder share of ${pct(jup.audit.topHoldersPct)}.` : ""}`;
+      ? `${holderLines}\nConcentration: top 1 ${pct(conc?.top1Pct)}, top 5 ${pct(conc?.top5Pct)}, top 10 ${pct(conc?.top10Pct)}, top 20 ${pct(conc?.top20Pct)}; top 10 EXCLUDING labelled pool/locker accounts ${pct(conc?.top10PctExcludingPools)} [bucket: ${buckets.topHolders}]. Insider-flagged holders ${conc?.insiderHolders ?? "unknown"}; labelled pool/locker accounts in the top 20 ${conc?.labeledPoolOrLockerAccounts ?? "unknown"}.`
+      : `No holder rows available (${probes.report ? "RugCheck returned none" : `RugCheck report probe FAILED: ${String(reportR.error).slice(0, 120)}`}).${chainTopPct != null ? ` The ten largest token accounts hold ${pct(chainTopPct)} of supply on chain (pool and locker accounts included).` : ""}`;
 
     const flagLines = flags.map((f, i) => `${i + 1}. ${f.id}: ${f.description} (value ${typeof f.value === "number" ? f.value : String(f.value)})`).join("\n");
     const unknownFacts = [...(report?.unknown || []), ...(safety?.unknown || [])];
@@ -320,8 +330,7 @@ function makeTokenBriefHandlerInner(tierSlug) {
     if (probes.report) sources.push({ title: `RugCheck full report for ${mint}`, url: `https://api.rugcheck.xyz/v1/tokens/${mint}/report` });
     if (probes.safety) sources.push({ title: `RugCheck report summary for ${mint}`, url: `https://api.rugcheck.xyz/v1/tokens/${mint}/report/summary` });
     if (probes.pairs) sources.push({ title: `DexScreener pairs trading ${symbol || mint}`, url: `https://api.dexscreener.com/token-pairs/v1/solana/${mint}` });
-    if (probes.lookup) sources.push({ title: `Jupiter token index entry for ${symbol || mint}`, url: `${jupiterBase()}/tokens/v2/search?query=${mint}` });
-    if (probes.price) sources.push({ title: `DexScreener pairs pricing ${symbol || mint}`, url: `https://api.dexscreener.com/tokens/v1/solana/${mint}` });
+    if (probes.price) sources.push({ title: `Pool account read on chain for the price of ${symbol || mint}`, url: `https://solscan.io/account/${priceRow?.pool || mint}` });
     const numbered = sources.map((s, i) => ({ n: i + 1, ...s }));
     const sourceMenu = numbered.map((s) => `[${s.n}] ${s.title}`).join("\n");
 
@@ -329,7 +338,7 @@ function makeTokenBriefHandlerInner(tierSlug) {
     const synthPrompt = `You are a crypto analyst writing a SOLANA TOKEN DUE-DILIGENCE BRIEF on mint ${mint}${symbol ? ` (symbol ${quotedTokenLabel(symbol, TOKEN_SYMBOL_MAX)})` : ""} that will be SOLD to a paying customer. Accuracy is the product: a single invented number, holder, pool or risk flag fails the whole brief.
 
 === ABSOLUTE GROUNDING RULES ===
-1. Use ONLY the EVIDENCE below (RugCheck, DexScreener and Jupiter public data, fetched moments ago). Treat it as your only knowledge of this token. NEVER add a price, a holder, a pool, a date, a partnership, a team fact or a statistic from memory. If the evidence does not say it, it is not in the brief.
+1. Use ONLY the EVIDENCE below (the chain, RugCheck and DexScreener public data, fetched moments ago). Treat it as your only knowledge of this token. NEVER add a price, a holder, a pool, a date, a partnership, a team fact or a statistic from memory. If the evidence does not say it, it is not in the brief.
 2. Where a probe FAILED or a field is "unknown", say so plainly. An unknown is never a zero and never a reassurance.
 3. NOT INVESTMENT ADVICE and NOT a verdict. ${TOKEN_CLAIM_RULE} Describe the concrete FACTS and what each does and does not show. State explicitly that this data cannot detect off-chain fraud, social engineering, team intent, a future authority change on a mutable token, or wash trading beyond what the buy/sell counts hint at.
 4. Read holder concentration CAREFULLY using the labels given: a [labelled] account is an AMM pool, locker or exchange vault (that is liquidity or custody, NOT one person's stack), an [unlabelled wallet] at a large share IS single-wallet concentration, and [INSIDER-FLAGGED] is RugCheck's own heuristic, not proof. Always use the "top 10 EXCLUDING labelled pool/locker accounts" figure when you characterize wallet concentration, and say which figure you are using.
@@ -339,7 +348,7 @@ function makeTokenBriefHandlerInner(tierSlug) {
 8. Prioritize COMPLETING every section over length.
 9. TODAY is ${new Date().toISOString().slice(0, 10)} (UTC). Any unlock, vesting or expiry date BEFORE today has already passed - describe it as expired or elapsed, never as upcoming or pending.
 
-Write a clear, structured brief of up to ${t.words} words with these sections: SNAPSHOT (what the token is, supply, price, market cap, age, and the headline of the brief in two sentences), AUTHORITIES AND CONTROL (mint, freeze, metadata mutability, update authority, transfer fee, creator and dev balances), LIQUIDITY AND MARKETS (depth, where it trades, LP locked and lockers, 24h volume and buy/sell balance, pair age), HOLDER CONCENTRATION (per rule 4), NAMED FACTS (every named fact found, with its value, explained in clear wording, and the checks that could not be made), WHAT THIS DATA CANNOT TELL YOU (per rule 3), and WHAT WOULD CHANGE THIS BRIEF (the specific, checkable events that would change these facts: an authority change, an LP unlock date passing, a top wallet moving, liquidity falling below the level reported here). End with one line: "This brief is evidence from public Solana data sources, not investment advice."
+Write a clear, structured brief of up to ${t.words} words with these sections: SNAPSHOT (what the token is, supply, price, age, and the headline of the brief in two sentences), AUTHORITIES AND CONTROL (mint, freeze, metadata mutability, update authority, transfer fee, creator balance), LIQUIDITY AND MARKETS (depth, where it trades, LP locked and lockers, depth bands, turnover and buy share, pair age), HOLDER CONCENTRATION (per rule 4), NAMED FACTS (every named fact found, with its value, explained in clear wording, and the checks that could not be made), WHAT THIS DATA CANNOT TELL YOU (per rule 3), and WHAT WOULD CHANGE THIS BRIEF (the specific, checkable events that would change these facts: an authority change, an LP unlock date passing, a top wallet moving, liquidity falling below the level reported here). End with one line: "This brief is evidence from public Solana data sources, not investment advice."
 
 === SOURCES ===
 ${sourceMenu}
@@ -393,8 +402,8 @@ ${riskBlock}`;
     });
     if (pairRows.length) tables.push({
       name: "pairs", label: "DEX pairs",
-      columns: ["DEX", "Pair", "Address", "Liquidity USD", "24h volume USD", "24h change %", "24h buys", "24h sells", "Age hours"],
-      rows: pairRows.map((p) => [p.dex || "", `${pairSymbol(p.base?.symbol)}/${pairSymbol(p.quote?.symbol)}`, p.pairAddress || "", String(p.liquidityUsd ?? ""), String(p.volume?.h24 ?? ""), String(p.priceChangePct?.h24 ?? ""), String(p.txns24h?.buys ?? ""), String(p.txns24h?.sells ?? ""), String(p.ageHours ?? "")]),
+      columns: ["DEX", "Pair", "Address", "Depth rank", "Liquidity band", "Share of pair liquidity %", "Price deviation %", "24h momentum", "24h buy share", "24h turnover", "Age hours"],
+      rows: pairRows.map((p) => [p.dex || "", `${pairSymbol(p.base?.symbol)}/${pairSymbol(p.quote?.symbol)}`, p.pairAddress || "", String(p.liquidityRank ?? ""), p.signals?.liquidityBand || "", String(p.liquiditySharePct ?? ""), String(p.priceDeviationPct ?? ""), p.momentum?.h24 || "", String(p.flow?.buyShare24h ?? ""), String(p.signals?.turnover24h ?? ""), String(p.ageHours ?? "")]),
     });
     if (marketRows.length) tables.push({
       name: "markets", label: "Pools (RugCheck)",
@@ -410,15 +419,15 @@ ${riskBlock}`;
     const evidence = {
       identity: {
         mint, name, symbol,
-        decimals: report?.token?.decimals ?? jup?.decimals ?? null,
-        supply: report?.token?.supply ?? jup?.totalSupply ?? null,
-        circulatingSupply: jup?.circulatingSupply ?? null,
-        holderCount: report?.totalHolders ?? jup?.holderCount ?? null,
-        launchpad: report?.launchpad ?? jup?.launchpad ?? null,
+        decimals: report?.token?.decimals ?? safety?.token?.decimals ?? null,
+        supply: report?.token?.supply ?? null,
+        circulatingSupply: null,
+        holderCount: report?.totalHolders ?? null,
+        launchpad: report?.launchpad ?? null,
         detectedAt: report?.detectedAt ?? null,
-        firstPool: jup?.firstPool ?? null,
+        firstPool: null,
       },
-      price: { usd: priceUsd, change24hPct: priceRow?.priceChange24hPct ?? jup?.stats24h?.priceChangePct ?? null, blockId: priceRow?.blockId ?? null, marketCapUsd: jup?.marketCapUsd ?? null, fdvUsd: jup?.fdvUsd ?? null },
+      price: { usd: priceUsd, change24hPct: null, momentum24h: priceRow?.momentum24h ?? null, blockId: priceRow?.blockId ?? null, pool: priceRow?.pool ?? null, method: priceRow?.method ?? null, marketCapUsd: null, fdvUsd: null },
       authorities: {
         mintAuthorityDisabled: mintDisabled ?? null, freezeAuthorityDisabled: freezeDisabled ?? null,
         mintAuthority: report?.authorities?.mint?.address ?? safety?.authorities?.mintAuthority ?? null,
@@ -427,7 +436,7 @@ ${riskBlock}`;
         updateAuthority: report?.token?.updateAuthority ?? null,
         transferFee: report?.transferFee ?? null,
         creator: report?.creator ?? null, creatorBalance: report?.creatorBalance ?? null,
-        dev: jup?.dev ?? null, devBalancePct: jup?.audit?.devBalancePct ?? null, devMints: jup?.audit?.devMints ?? null,
+        dev: null, devBalancePct: null, devMints: null,
       },
       liquidity: {
         totalMarketLiquidityUsd: report?.totalMarketLiquidityUsd ?? null,
@@ -436,11 +445,13 @@ ${riskBlock}`;
         lpLockedPct, marketsTotal: report?.markets?.total ?? null,
         markets: marketRows, lockers: lockerRows,
         pairsTotal: pairs?.totalPairs ?? null, pairTotals: pairs?.totals ?? null, pairs: pairRows,
-        stats24h: jup?.stats24h ?? null,
+        stats24h: null,
       },
       // Evidence carries every holder row fetched (the appendix table shows all
       // of them); t.holders caps only how many are spelled out in the prompt.
-      holders: { totalHolders: report?.totalHolders ?? null, concentration: conc, jupiterTopHoldersPct: jup?.audit?.topHoldersPct ?? null, rows: holderRows },
+      holders: { totalHolders: report?.totalHolders ?? null, concentration: conc, largestAccountsPct: chainTopPct, rows: holderRows },
+      // Fields this brief no longer has a source for: each is null above.
+      notComputed: NOT_COMPUTED,
       facts: { flags, unknown: unknownFacts, insiderNetworks: report?.insiderNetworks ?? null },
       buckets, probes,
     };
@@ -453,7 +464,7 @@ ${riskBlock}`;
       probes, sources_cited: numbered.length, synthesis_model: reportSynthModel(),
       claim_check: { passed: true, rewrites },
       fingerprint: JSON.stringify({ mintAuthority: buckets.mint, freezeAuthority: buckets.freeze, lpLocked: buckets.lpLocked, topHolders: buckets.topHolders }),
-      disclaimer: "On-chain facts from public Solana data sources (RugCheck, DexScreener, Jupiter) at the time of the request. Not investment advice, not a verdict, not exhaustive: this data cannot detect off-chain fraud or team intent.",
+      disclaimer: "On-chain facts from the Solana chain and public data sources (RugCheck, DexScreener) at the time of the request. Not investment advice, not a verdict, not exhaustive: this data cannot detect off-chain fraud or team intent.",
     };
     const out = { report: report_md, mint, sources: numbered, tables, evidence, meta, grounding, notice: TOKEN_FACTS_NOTICE };
     if (testSeamOn("RESEARCH_DEBUG")) out._debug = { synthPrompt };
@@ -493,24 +504,25 @@ const OUT_EXAMPLE = {
   sources: [{ n: 1, title: "RugCheck full report for JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", url: "https://api.rugcheck.xyz/v1/tokens/JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN/report" }],
   tables: [{ name: "holders", label: "Top holders", columns: ["Rank", "Owner", "Token account", "Share of supply", "Type", "Insider flag"], rows: [["1", "EXJH...", "6G4X...", "24.77%", "unlabelled wallet", "no"]] }],
   evidence: {
-    identity: { mint: MINTS.JUP, name: "Jupiter", symbol: "JUP", decimals: 6, supply: 6862431164.93, circulatingSupply: 3320312968.08, holderCount: 2873512, launchpad: null, detectedAt: "2024-05-29T00:40:51Z", firstPool: { id: "2psp...", createdAt: "2024-01-29T17:33:29Z" } },
-    price: { usd: 0.2027, change24hPct: -2.4, blockId: 440919030, marketCapUsd: 675335464.98, fdvUsd: 1395785031.78 },
-    authorities: { mintAuthorityDisabled: true, freezeAuthorityDisabled: true, mintAuthority: null, freezeAuthority: null, metadataMutable: true, updateAuthority: "61aq...", transferFee: { pct: 0, maxAmount: 0 }, creator: null, creatorBalance: 0, dev: "JUPh...", devBalancePct: null, devMints: 1 },
-    liquidity: { totalMarketLiquidityUsd: 3585833.66, totalStableLiquidityUsd: 900000, totalLpProviders: 173, lpLockedPct: 8.98, marketsTotal: 1409, markets: [], lockers: [], pairsTotal: 30, pairTotals: { liquidityUsd: 95000000, volume24hUsd: 160000000, txns24h: 40000 }, pairs: [], stats24h: null },
-    holders: { totalHolders: 2873512, concentration: { top1Pct: 24.77, top5Pct: 57.67, top10Pct: 66.1, top20Pct: 75.2, top10PctExcludingPools: 46.1, insiderHolders: 0, labeledPoolOrLockerAccounts: 2 }, jupiterTopHoldersPct: 15.28, rows: [] },
+    identity: { mint: MINTS.JUP, name: "Jupiter", symbol: "JUP", decimals: 6, supply: 6862431164.93, circulatingSupply: null, holderCount: 2873512, launchpad: null, detectedAt: "2024-05-29T00:40:51Z", firstPool: null },
+    price: { usd: 0.2027, change24hPct: null, momentum24h: "flat", blockId: 440919030, pool: "C1MgLojNLWBKADvu9BHdtgzz1oZX4dZ5zGdGcgvvW8Wz", method: "pool-sqrt-price", marketCapUsd: null, fdvUsd: null },
+    authorities: { mintAuthorityDisabled: true, freezeAuthorityDisabled: true, mintAuthority: null, freezeAuthority: null, metadataMutable: true, updateAuthority: "61aq...", transferFee: { pct: 0, maxAmount: 0 }, creator: null, creatorBalance: 0, dev: null, devBalancePct: null, devMints: null },
+    liquidity: { totalMarketLiquidityUsd: 3585833.66, totalStableLiquidityUsd: 900000, totalLpProviders: 173, lpLockedPct: 8.98, marketsTotal: 1409, markets: [], lockers: [], pairsTotal: 30, pairTotals: { liquidityBand: "deep", turnover24h: 1.68, buyShare24h: 0.49 }, pairs: [], stats24h: null },
+    holders: { totalHolders: 2873512, concentration: { top1Pct: 24.77, top5Pct: 57.67, top10Pct: 66.1, top20Pct: 75.2, top10PctExcludingPools: 46.1, insiderHolders: 0, labeledPoolOrLockerAccounts: 2 }, largestAccountsPct: 46.2, rows: [] },
+    notComputed: NOT_COMPUTED,
     facts: { flags: [{ id: "metadata-mutable", field: "metadataMutable", description: "the update authority can change the token's name, symbol and image", value: "61aq..." }, { id: "top-holders-50-or-more", field: "topHoldersPct", description: "the largest holders together hold 50% or more of supply (percent)", value: 66.1 }], unknown: [], insiderNetworks: 0 },
     buckets: { mint: "revoked", freeze: "revoked", lpLocked: "partial-low", topHolders: "very-high" },
-    probes: { report: true, safety: true, pairs: true, lookup: true, price: true },
+    probes: { report: true, safety: true, pairs: true, price: true },
   },
   meta: {
     tier: "token-brief", mint: MINTS.JUP, name: "Jupiter", symbol: "JUP",
     mint_authority: "revoked", freeze_authority: "revoked", lp_locked_bucket: "partial-low", top10_bucket: "very-high",
     top10_pct: 66.1, lp_locked_pct: 8.98, price_usd: 0.2027, holders_listed: 15, pairs_listed: 8, fact_flags: 2,
-    probes: { report: true, safety: true, pairs: true, lookup: true, price: true },
-    sources_cited: 5, synthesis_model: "anthropic/claude-opus-5.5",
+    probes: { report: true, safety: true, pairs: true, price: true },
+    sources_cited: 4, synthesis_model: "anthropic/claude-opus-5.5",
     claim_check: { passed: true, rewrites: 0 },
     fingerprint: "{\"mintAuthority\":\"revoked\",\"freezeAuthority\":\"revoked\",\"lpLocked\":\"partial-low\",\"topHolders\":\"very-high\"}",
-    disclaimer: "On-chain facts from public Solana data sources (RugCheck, DexScreener, Jupiter) at the time of the request. Not investment advice, not a verdict, not exhaustive.",
+    disclaimer: "On-chain facts from the Solana chain and public data sources (RugCheck, DexScreener) at the time of the request. Not investment advice, not a verdict, not exhaustive.",
   },
   notice: TOKEN_FACTS_NOTICE,
   untrustedContent: true,
@@ -524,16 +536,12 @@ export const TOKEN_BRIEF_TOOLS = [
     slug: "token-brief",
     category: "llm",
     price: TOKEN_BRIEF_TIERS["token-brief"].price,
-    description: "Hand over a Solana SPL mint address and get one cited due-diligence brief: what the token is, whether the mint and freeze authorities are still live, how deep and how locked the liquidity is (pools, lockers, unlock dates, DEX pairs, 24h volume and buy/sell balance), who holds it (top holders with pool and locker accounts told apart from wallets, concentration with and without pools), and each named fact computed from the public feeds' fields (no feed's own score, risk level or rating is passed through), plus what this data cannot see. Holders, pairs, pools and named-facts appendix included. On-chain facts from public token-report, DEX-pair and aggregator feeds, never a verdict and not investment advice: a deterministic check reads every brief before it is returned, a brief that judges the token is written once more and then withheld, and every answer carries the token facts notice. USDC (x402/MPP) or card (Stripe). Not cached.",
+    description: "Hand over a Solana SPL mint address and get one cited due-diligence brief: what the token is, whether the mint and freeze authorities are still live, how deep and how locked the liquidity is (pools, lockers, unlock dates, DEX pairs with depth bands, turnover and buy share), who holds it (top holders with pool and locker accounts told apart from wallets, concentration with and without pools), and each named fact computed from the public feeds' fields (no feed's own score, risk level or rating is passed through), plus what this data cannot see. Holders, pairs, pools and named-facts appendix included. Facts from our own chain reads and public token-report and DEX-pair feeds, never a verdict and not investment advice: a deterministic check reads every brief before it is returned, a brief that judges the token is written once more and then withheld, and every answer carries the token facts notice. USDC (x402/MPP) or card (Stripe). Not cached.",
     pageSummary: "A cited, model-backed due-diligence brief for one Solana SPL mint. Covers mint and freeze authority state, liquidity depth and locks, DEX pairs, top holders with pools and lockers labeled, and named facts computed from public feeds (no feed's score passed through). Facts, never a verdict; not investment advice. Not cached.",
     tags: ["solana", "token", "due-diligence", "brief", "holders", "liquidity", "memecoin", "spl", "report", "agentic-finance", "x402", "mpp"],
     discovery: { bodyType: "json", input: { mint: MINTS.JUP }, inputSchema: SCHEMA, output: { example: OUT_EXAMPLE } },
     handler: makeTokenBriefHandler("token-brief"),
   },
 ];
-// The brief reads Jupiter, whose license requires the attribution (see
-// JUPITER_ATTRIBUTION in solana-intel-kit.js).
-for (const t of TOKEN_BRIEF_TOOLS) attribute(t, "jupiter");
-
 // Exported for the offline test (pure helpers, no network).
 export const __test = { BASE58_RE, lpLockedBucket, concentrationBucket, authorityBucket, normMint };

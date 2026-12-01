@@ -9,7 +9,7 @@
 // Dependency-free: src/payments.js, src/skills.js and the tool kits import it.
 
 // The terms behind each sentence: CoinGecko in src/tools/coingecko-rate.js;
-// Jupiter in src/tools/solana-intel-kit.js; Open-Meteo and GeoNames in
+// Open-Meteo and GeoNames in
 // src/tools/weather-kit.js; NVD in
 // src/tools/cve-kit.js; the ECB's reuse terms, which ask that the ECB be
 // cited as the source of its reference rates
@@ -42,7 +42,6 @@ import { keepAnswerCharges } from "./answer-charges.js";
 export const COINGECKO_API_URL = "https://www.coingecko.com/en/api";
 export const COINGECKO_ATTRIBUTION = `Powered by CoinGecko (${COINGECKO_API_URL}).`;
 export const COINGECKO_CREDIT = COINGECKO_ATTRIBUTION;
-export const JUPITER_ATTRIBUTION = "Powered by Jupiter.";
 export const OPEN_METEO_ATTRIBUTION = "Weather data by Open-Meteo.com (CC BY 4.0).";
 // The licence (https://open-meteo.com/en/licence) asks for a link to
 // Open-Meteo and a link to the licence next to its data: every answer of a
@@ -191,7 +190,6 @@ export const SOURCIFY_SIGDB_ATTRIBUTION = "Signatures from the Sourcify signatur
 /** Source key (a tool's `attribution` field) -> the sentence its terms require. */
 export const ATTRIBUTIONS = Object.freeze({
   coingecko: COINGECKO_ATTRIBUTION,
-  jupiter: JUPITER_ATTRIBUTION,
   "open-meteo": OPEN_METEO_ATTRIBUTION,
   nvd: NVD_NOTICE,
   ecb: ECB_ATTRIBUTION,

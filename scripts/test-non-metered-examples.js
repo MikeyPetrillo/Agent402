@@ -99,7 +99,7 @@ const COINGECKO_SLUGS = new Set([
   "coin-price-by-contract", "coin-profile", "coin-history", "coin-ohlc", "coin-market-chart-range",
   "coin-categories", "global-defi", "exchanges", "exchange-tickers", "exchange-rates", "coin-search",
   "price-coingecko",
-  "rwa-list", "rwa-markets", "rwa-asset", "rwa-issuers", "rwa-issuer",
+  "rwa-markets", "rwa-asset", "rwa-issuer",
   // crypto-screens-kit.js: the computed answers whose endpoints answer keyless
   // (its two pool tools need a key and are in METERED_SLUGS).
   "funding-screener", "stablecoin-depeg-watch", "exchange-spread", "defi-screener", "chain-board",
@@ -528,21 +528,23 @@ function upstreamAnswersRunner(label) {
   return runnerProbeMemo.get(label);
 }
 
-// A KEYLESS UPSTREAM THAT REFUSES SHARED RUNNER ADDRESSES. Jupiter's keyless
-// endpoint answers GitHub-hosted runners with an intermittent 503 while it
-// serves production, and the sweep failed deploys on it. The tool says so in
-// its own words: "<Label> upstream error (HTTP 5xx)" as a 502, a shape only
-// the tool's upstream helper writes, naming the upstream and the status it
-// returned. For an upstream listed here, that answer is retried once after a
-// short delay and, if it comes back the same, reported with its evidence as
-// an upstream refusal instead of failing the lane. Anything else stays a
-// failure: our own 5xx (a 500, a 502 in any other words), a 4xx, and the
-// same shape from an upstream not on this list.
-export const SHARED_IP_LIMITED_UPSTREAMS = new Set(["Jupiter"]);
-export function upstreamRefusalOf(status, body) {
+// A KEYLESS UPSTREAM THAT REFUSES SHARED RUNNER ADDRESSES. A keyless endpoint
+// can answer shared CI runners with an intermittent 503 while it serves
+// production. A tool says so in its own words: "<Label> upstream error (HTTP
+// 5xx)" as a 502, a shape only the tool's upstream helper writes, naming the
+// upstream and the status it returned. For an upstream listed here, that
+// answer is retried once after a short delay and, if it comes back the same,
+// reported with its evidence as an upstream refusal instead of failing the
+// lane. Anything else stays a failure: our own 5xx (a 500, a 502 in any other
+// words), a 4xx, and the same shape from an upstream not on this list.
+// The list is EMPTY: the one upstream it was written for is no longer read,
+// so every such answer fails the lane. An entry is added only with the
+// measurement that shows the refusal is the runner's address and not ours.
+export const SHARED_IP_LIMITED_UPSTREAMS = new Set([]);
+export function upstreamRefusalOf(status, body, listed = SHARED_IP_LIMITED_UPSTREAMS) {
   if (status !== 502) return null;
   const m = /^(.+?) upstream error \(HTTP (5\d\d)\)$/.exec(String(body?.error || ""));
-  if (!m || !SHARED_IP_LIMITED_UPSTREAMS.has(m[1])) return null;
+  if (!m || !listed.has(m[1])) return null;
   return { label: m[1], upstreamStatus: Number(m[2]) };
 }
 const UPSTREAM_REFUSAL_RETRY_MS = 3000;
@@ -839,8 +841,8 @@ function runControls() {
       "control: only CoinGecko-backed slugs are ever sampled");
     ok(!COINGECKO_SLUGS.has("lending-rates") && !COINGECKO_SLUGS.has("perp-funding"),
       "control: tools on other upstreams (contract reads, a perp venue) are NOT in the CoinGecko family - they stay swept");
-    ok(COINGECKO_SLUGS.has("crypto-price") && COINGECKO_SLUGS.has("coin-search") && !COINGECKO_SLUGS.has("coins-list") && COINGECKO_SLUGS.size === 29,
-      `control: the family is the full 29 keyless CoinGecko-backed slugs (got ${COINGECKO_SLUGS.size})`);
+    ok(COINGECKO_SLUGS.has("crypto-price") && COINGECKO_SLUGS.has("coin-search") && !COINGECKO_SLUGS.has("coins-list") && !COINGECKO_SLUGS.has("rwa-list") && COINGECKO_SLUGS.size === 27,
+      `control: the family is the full 27 keyless CoinGecko-backed slugs (got ${COINGECKO_SLUGS.size})`);
     ok(coingeckoSample("x", 99).size === COINGECKO_SLUGS.size,
       "control: raising the sample past the family size sweeps all of them, so the cap is a budget and not a lock");
   }
@@ -941,19 +943,23 @@ function runControls() {
     "control: a relayed 5xx is a candidate only for a listed slug, only as a 502 naming a 5xx (another slug, a 4xx, our own 500 or other words still fail)");
   // Upstream refusals: only a listed keyless upstream, only the tool's own
   // "<Label> upstream error (HTTP 5xx)" 502, is reported instead of failing.
-  ok(upstreamRefusalOf(502, { error: "Jupiter upstream error (HTTP 503)" })?.label === "Jupiter",
-    "control: a tool's own Jupiter 5xx (as its 502) is an upstream-refusal candidate");
-  ok(upstreamRefusalOf(502, { error: "Jupiter upstream error (HTTP 503)" })?.upstreamStatus === 503,
+  // The list is empty, so the controls pass their own.
+  const LISTED = new Set(["Zzsource"]);
+  ok(SHARED_IP_LIMITED_UPSTREAMS.size === 0 && upstreamRefusalOf(502, { error: "Zzsource upstream error (HTTP 503)" }) === null && upstreamRefusalOf(502, { error: "RugCheck upstream error (HTTP 503)" }) === null,
+    "control: no upstream is listed, so no tool's relayed 5xx is excused");
+  ok(upstreamRefusalOf(502, { error: "Zzsource upstream error (HTTP 503)" }, LISTED)?.label === "Zzsource",
+    "control: a tool's own 5xx for a listed upstream (as its 502) is an upstream-refusal candidate");
+  ok(upstreamRefusalOf(502, { error: "Zzsource upstream error (HTTP 503)" }, LISTED)?.upstreamStatus === 503,
     "control: the refusal carries the status the upstream returned, as evidence");
-  ok(upstreamRefusalOf(500, { error: "internal" }) === null && upstreamRefusalOf(502, { error: "internal" }) === null,
+  ok(upstreamRefusalOf(500, { error: "internal" }, LISTED) === null && upstreamRefusalOf(502, { error: "internal" }, LISTED) === null,
     "control: our own 5xx (a 500, or a 502 in our words) is NOT a refusal and still fails");
-  ok(upstreamRefusalOf(500, { error: "Jupiter upstream error (HTTP 503)" }) === null,
+  ok(upstreamRefusalOf(500, { error: "Zzsource upstream error (HTTP 503)" }, LISTED) === null,
     "control: the shape only counts on the 502 the upstream helper answers with");
-  ok(upstreamRefusalOf(502, { error: "Jupiter upstream error (HTTP 404)" }) === null,
+  ok(upstreamRefusalOf(502, { error: "Zzsource upstream error (HTTP 404)" }, LISTED) === null,
     "control: an upstream 4xx is not a refusal");
-  ok(upstreamRefusalOf(502, { error: "DeFiLlama upstream error (HTTP 503)" }) === null && upstreamRefusalOf(502, { error: "Chain upstream error (HTTP 503)" }) === null,
+  ok(upstreamRefusalOf(502, { error: "DeFiLlama upstream error (HTTP 503)" }, LISTED) === null && upstreamRefusalOf(502, { error: "Chain upstream error (HTTP 503)" }, LISTED) === null,
     "control: the same shape from an upstream not listed as shared-IP-limited still fails");
-  ok(upstreamRefusalOf(502, { error: "Jupiter upstream error (HTTP 503) and more" }) === null && upstreamRefusalOf(502, { error: "not Jupiter upstream error (HTTP 503)" }) === null,
+  ok(upstreamRefusalOf(502, { error: "Zzsource upstream error (HTTP 503) and more" }, LISTED) === null && upstreamRefusalOf(502, { error: "not Zzsource upstream error (HTTP 503)" }, LISTED) === null,
     "control: the whole message must be the tool's own shape, not a fragment of it");
   ok(isStrictFailure(503, { error: "capacity" }, null) === true,
     "control: HTTP 503 is a hard fail");

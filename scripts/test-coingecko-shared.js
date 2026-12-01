@@ -190,11 +190,15 @@ const okCount = (rs) => rs.filter((r) => r.status === 200).length;
   const b1 = await search(B, "cached-q");
   ok(b1.status === 200 && b1.body?.cached === true && upstream === 1, `crypto-markets-kit: the same read on B is served from A's answer with zero upstream requests (cached ${b1.body?.cached}, upstream ${upstream})`);
   ok(b1.body?.fetchedAt === a1.body?.fetchedAt, "and B reports when the upstream actually answered");
+  // What the shared cache serves: each row's id, price and upstream timestamp.
+  // The check fields beside them are computed per call (the age, and the
+  // second source's own read), so they are not part of the comparison.
+  const cachedPart = (body) => body?.prices?.map(({ id, price, lastUpdated }) => ({ id, price, lastUpdated }));
   const p1 = await pricePf(A, ["bitcoin"]);
   ok(p1.status === 200 && upstream === 2, `price-feed-kit: the first read on A goes upstream (${p1.status}, upstream ${upstream})`);
   await wait(150);
   const p2 = await pricePf(B, ["bitcoin"]);
-  ok(p2.status === 200 && upstream === 2 && JSON.stringify(p2.body?.prices) === JSON.stringify(p1.body?.prices), `price-feed-kit: B is served from A's answer with zero upstream requests (upstream ${upstream})`);
+  ok(p2.status === 200 && upstream === 2 && JSON.stringify(cachedPart(p2.body)) === JSON.stringify(cachedPart(p1.body)), `price-feed-kit: B is served from A's answer with zero upstream requests (upstream ${upstream})`);
   const c1 = await priceCk(A, "BTC");
   ok(c1.status === 200 && upstream === 3, `crypto-kit: the first read on A goes upstream (${c1.status}, upstream ${upstream})`);
   await wait(150);

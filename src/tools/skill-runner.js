@@ -1353,7 +1353,7 @@ export const PACK_STEPS = {
     ],
   },
 
-  // DeFi dashboard: DeFi market cap and dominance + ETH price + Base gas + global stats.
+  // DeFi dashboard: DeFi's share and turnover + ETH price + Base gas + global structure.
   "defi-dashboard": {
     mode: "fanout",
     steps: [

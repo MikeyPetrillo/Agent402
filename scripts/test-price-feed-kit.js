@@ -8,6 +8,11 @@ import { PRICE_FEED_TOOLS, clearPriceFeedCache } from "../src/tools/price-feed-k
 import { resetPriceCheck, CHECK_SOURCE } from "../src/tools/crypto-kit.js";
 import { __hlShared } from "../src/tools/hyperliquid-shared.js";
 import { resetCgRateLimit } from "../src/tools/crypto-markets-kit.js";
+import { RAW_SOURCE_FIELDS, RESALE_BARRED } from "../src/resale-terms.js";
+// Every key of an answer, at any depth, that names a source figure or series
+// (src/resale-terms.js), apart from the two this route keeps: the `prices`
+// list (its row container) and each row's `price`.
+const rawBeyondPrice = (v, path = "", acc = []) => { if (Array.isArray(v)) v.forEach((x) => rawBeyondPrice(x, `${path}[]`, acc)); else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { const at = path ? `${path}.${k}` : k; if (RAW_SOURCE_FIELDS.includes(k) && at !== "prices" && at !== "prices[].price") acc.push(at); rawBeyondPrice(x, at, acc); } return acc; };
 
 const h = (slug) => PRICE_FEED_TOOLS.find((t) => t.slug === slug).handler;
 let fail = 0, pass = 0, liveOk = 0, liveErr = 0;
@@ -74,11 +79,11 @@ await throws(h("price-coingecko")({ ids: " , " }), 400, "price-coingecko: blank 
     if (u.hostname === "api.hyperliquid.xyz") {
       return new Response(JSON.stringify([
         { universe: [{ name: "BTC" }, { name: "ETH" }, { name: "SOL", isDelisted: true }] },
-        [{ oraclePx: "60000" }, { oraclePx: "2000" }, { oraclePx: "100" }],
+        [{ oraclePx: "60000", prevDayPx: "48000" }, { oraclePx: "2000" }, { oraclePx: "100" }],
       ]), { status: hlStatus, headers: { "content-type": "application/json" } });
     }
     const vs = u.searchParams.get("vs_currencies");
-    const all = { bitcoin: { [vs]: 60030, last_updated_at: nowS - 5 }, ethereum: { [vs]: 1990, last_updated_at: nowS - 3600 }, solana: { [vs]: 101, last_updated_at: nowS - 5 }, "jupiter-exchange-solana": { [vs]: 1, last_updated_at: nowS - 5 } };
+    const all = { bitcoin: { [vs]: 60030, [`${vs}_24h_change`]: -7.7713, last_updated_at: nowS - 5 }, ethereum: { [vs]: 1990, last_updated_at: nowS - 3600 }, solana: { [vs]: 101, last_updated_at: nowS - 5 }, "jupiter-exchange-solana": { [vs]: 1, last_updated_at: nowS - 5 } };
     const body = Object.fromEntries(u.searchParams.get("ids").split(",").filter((id) => all[id]).map((id) => [id, all[id]]));
     return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
   };
@@ -97,7 +102,13 @@ await throws(h("price-coingecko")({ ids: " , " }), 400, "price-coingecko: blank 
     ok(btc.stale === false && eth.stale === true, "price-coingecko: stale reads the upstream timestamp against the 10 minute bound");
     ok(sol.divergencePct === null && sol.stale === false, "price-coingecko: a delisted reference market gives null, never a number");
     ok(miss.price === null && miss.stale === null && miss.divergencePct === null && r.unknown?.[0] === "not-a-coin-zz", "price-coingecko: an unknown id keeps its null row, check fields null");
-    ok(r.count === 4 && btc.id === "bitcoin" && btc.price === 60030 && typeof btc.lastUpdated === "string" && "change24h" in btc, "price-coingecko: the row keeps id, price, change24h and lastUpdated");
+    ok(r.count === 4 && btc.id === "bitcoin" && btc.price === 60030 && typeof btc.lastUpdated === "string" && !("change24h" in btc) && btc.move24h === null, "price-coingecko: the row keeps id, price and lastUpdated; the 24h change is withdrawn and its band is null unless asked");
+    ok(rawBeyondPrice(r).length === 0, `price-coingecko: the answer carries no source figure beyond the price (${rawBeyondPrice(r).join(", ") || "none"})`);
+    ok(btc.agreement === "agree" && eth.agreement === "drift" && sol.agreement === null && btc.referenceChange24hPct === 25 && eth.referenceChange24hPct === null && btc.ageSeconds >= 5 && btc.ageSeconds < 15, `price-coingecko: agreement, the second source's own 24h change and the age are computed (${btc.agreement}, ${btc.referenceChange24hPct}, ${btc.ageSeconds})`);
+    ok(/divergencePct/.test(r.method) && /change24h is withdrawn/.test(r.withdrawn), "price-coingecko: the answer states its formulas and what was withdrawn");
+    fresh();
+    const banded = await h("price-coingecko")({ ids: ["bitcoin"], include24hChange: true });
+    ok(banded.prices[0].move24h === "sharp-down" && !/7\.7713/.test(JSON.stringify(banded)) && rawBeyondPrice(banded).length === 0, `price-coingecko: include24hChange fills the 24h move as a band, never the percent (${banded.prices[0].move24h})`);
     ok(hosts[0] !== "api.hyperliquid.xyz" && hlReads() === 1, "price-coingecko: one reference read, after the price read");
     fresh();
     const eur = await h("price-coingecko")({ ids: ["bitcoin"], vsCurrency: "eur" });
@@ -112,6 +123,9 @@ await throws(h("price-coingecko")({ ids: " , " }), 400, "price-coingecko: blank 
     await throws(h("price-coingecko")({ ids: ["not-a-coin-zz"] }), 404, "price-coingecko: every id unknown");
     ok(hlReads() === 0, "price-coingecko: a refused answer spends no reference read");
     const ex = PRICE_FEED_TOOLS[0].discovery.output.example;
+    ok(rawBeyondPrice(ex).length === 0 && !ex.prices.some((p) => "change24h" in p), `price-coingecko: the published example carries no source figure beyond the price (${rawBeyondPrice(ex).join(", ") || "none"})`);
+    ok(PRICE_FEED_TOOLS[0].resale === RESALE_BARRED && PRICE_FEED_TOOLS[0].resaleCleared !== true, "price-coingecko still answers a price: barred from resale, never cleared");
+    ok(/Powered by CoinGecko \(https:\/\/www\.coingecko\.com\/en\/api\)\./.test(PRICE_FEED_TOOLS[0].description) && /not a market-data feed/.test(PRICE_FEED_TOOLS[0].description) && /^Powered by CoinGecko/.test(r.credit), "price-coingecko: the description and the answer carry the source credit, and the description says the answer is computed");
     ok(ex.check === "hyperliquid-oracle" && ex.prices.every((p) => typeof p.stale === "boolean" && typeof p.divergencePct === "number"), "price-coingecko: the published example shows the check fields");
     ok(/stale/.test(PRICE_FEED_TOOLS[0].description) && /divergencePct/.test(PRICE_FEED_TOOLS[0].description), "price-coingecko: the description names the check fields");
   } finally { globalThis.fetch = realFetch; resetPriceCheck(); __hlShared.clear(); }

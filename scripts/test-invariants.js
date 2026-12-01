@@ -23,7 +23,7 @@ const FIXTURES = {
   "fema-disasters":     { good: { count: 3, disasters: [{ disasterNumber: 4812 }] }, bad: { count: 0, disasters: [] } },
   "stock-quote":        { good: { symbol: "AAPL", price: 200.5 }, bad: { symbol: "AAPL", price: 0 } },
   "treasury-debt":      { good: { totalPublicDebtOutstanding: 39e12 }, bad: { totalPublicDebtOutstanding: 5 } },
-  "crypto-global":      { good: { totalMarketCap: 2e12, btcDominancePct: 52 }, bad: { totalMarketCap: 0, btcDominancePct: 0 } },
+  "crypto-global":      { good: { turnoverPct: 3.8, btcDominancePct: 52 }, bad: { turnoverPct: 0, btcDominancePct: 0 } },
   "whois":              { good: { domain: "example.com", registered: true, ageDays: 11424 }, bad: { domain: "example.com", registered: true, ageDays: null } },
 };
 
