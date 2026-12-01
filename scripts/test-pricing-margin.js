@@ -23,6 +23,7 @@ process.env.POSTHOG_TEST_CAPTURE = "1";
 
 const {
   TIERS,
+  costFor,
   MARGIN,
   worstCaseUpstreamCost,
   clampToMargin,
@@ -684,6 +685,54 @@ for (const r of table) {
   clampToMargin(probe, TIERS[servedTierFor("v1-chat", probe.model, { __meteredQuoteUsd: TIERS["v1-chat-premium"].price })], 0);
   const wc = worstCaseUpstreamCost(probe, TIERS["v1-chat-premium"], 0).totalUsd;
   ok(wc <= MARGIN * TIERS["v1-chat-premium"].price + 1e-9, `a premium model reached through the base route is clamped under the premium bound`);
+}
+
+// ---------------------------------------------------------------------------
+// Summarize: priced under the chat tier it calls in-process, so that tier's
+// clamp (sized to the tier's own price) does not bound it. The kit fits each
+// call itself; here every model the tier may serve a summary from is priced on
+// hostile full-size documents, with the kit's own body and the runtime's
+// pricing function. Messages carry no figure.
+console.log("\n# summarize - worst-case upstream vs its own price, per failover link");
+{
+  const S = await import("../src/tools/summarize-kit.js");
+  const { clipForSummary } = await import("../src/tools/pdf-summarize-kit.js");
+  const def = S.SUMMARIZE_TOOLS[0];
+  const price = Number(def.price.replace("$", ""));
+  const fee = upstreamCosts().fees.settlementPerCall;
+  const budget = S.summaryCostBudgetUsd();
+  const chain = S.summaryChain();
+  ok(Number.isFinite(fee) && fee > 0 && budget > 0 && budget <= (price - fee) * S.SUMMARY_COST_SHARE + 1e-12 && S.SUMMARY_COST_SHARE < 1, "summarize: the budget is a share under one of the list price less one settlement");
+  ok(chain.length >= 2 && chain.every((m) => costFor(m)), `summarize: the table prices every model the tier may serve it from (${chain.length} links)`);
+  ok(TIERS["v1-chat"].price > price, "summarize: control, the inner tier is priced above this route, so its clamp alone is not the bound");
+  const fill = (unit) => unit.repeat(Math.ceil(S.TEXT_MAX_CHARS / unit.length)).slice(0, S.TEXT_MAX_CHARS);
+  const docs = {
+    prose: fill("The quarterly report describes revenue, costs and the outlook for the year ahead. "),
+    "dense CJK": denseText(S.TEXT_MAX_CHARS),
+    punctuation: fill("!@#$%^&*()_+-=[]{}|;:,.<>?/~"),
+    emoji: fill("\u{1F9EA}\u{1F4A5}\u{1F300}\u{1F9FF}"),
+    "mixed digits": fill("7f3a9c1e-0b2d 48151623 42 x9Zq "),
+  };
+  for (const [name, text] of Object.entries(docs)) {
+    const { clipped } = clipForSummary(text);
+    let fit = null, err = null;
+    try { fit = S.fitSummaryToPrice(clipped, 500); } catch (e) { err = e; }
+    ok(fit && !err, `summarize: a full-size ${name} document is fitted, not refused`);
+    if (!fit) continue;
+    ok(fit.body.max_tokens === S.SUMMARY_MAX_OUTPUT_TOKENS && fit.body.max_tokens >= 1024, `summarize (${name}): the call carries the explicit output cap`);
+    for (const model of chain) {
+      const wc = worstCaseUpstreamCost({ ...fit.body, model }, TIERS["v1-chat"], 0).totalUsd;
+      ok(wc <= budget + 1e-12 && wc + fee < price, `summarize (${name}) on ${model}: worst-case upstream plus one settlement is under the list price, with the margin`);
+    }
+    if (name === "prose") ok(fit.shrunk === false, "summarize: ordinary prose at the full input size is not cut");
+  }
+  // The published example's size of call is far inside the budget on every link.
+  const small = S.fitSummaryToPrice("word ".repeat(1500), def.discovery.input.maxWords);
+  ok(small.shrunk === false && chain.every((m) => worstCaseUpstreamCost({ ...small.body, model: m }, TIERS["v1-chat"], 0).totalUsd <= budget / 2), "summarize: a page of the published example's size costs at most half the budget on every link, uncut");
+  // Control: with no output cap and no fit, the dearest link on the densest document is over the budget (the inequality above can fail).
+  const raw = { ...S.fitSummaryToPrice("x", 500).body, max_tokens: TIERS["v1-chat"].maxTokens };
+  raw.messages = [raw.messages[0], { role: "user", content: clipForSummary(docs.punctuation).clipped }];
+  ok(chain.some((m) => worstCaseUpstreamCost({ ...raw, model: m }, TIERS["v1-chat"], 0).totalUsd + fee > price), "summarize: control, the unfitted call at the tier's own cap is over this price on some link");
 }
 
 console.log(`\n${failed ? "FAILED" : "OK"}: ${passed} passed, ${failed} failed`);

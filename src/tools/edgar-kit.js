@@ -357,7 +357,7 @@ export const EDGAR_TOOLS = [
     name: "EDGAR XBRL company-facts (all tags)",
     slug: "edgar-company-facts",
     category: "data",
-    price: "$0.005",
+    price: "$0.004",
     description:
       "All XBRL concepts reported by a company, as a compact summary per tag by default. Pass tags=Revenues,Assets for full time series of just those. Revenue tags vary: banks such as JPMorgan file Revenues; most others (Apple, since 2019) file RevenueFromContractWithCustomerExcludingAssessedTax.",
     tags: ["edgar", "sec", "xbrl", "financials", "fundamentals", "facts", "company"],
@@ -953,7 +953,7 @@ EDGAR_TOOLS.push(
     name: "EDGAR insider trades (Form 4)",
     slug: "edgar-insider-trades",
     category: "data",
-    price: "$0.005",
+    price: "$0.004",
     description:
       "Recent Form 4 insider transactions filed against a company (officer, director, or 10% holder trades). Backed by EDGAR's full-text search (efts.sec.gov) filtered by subject-company CIK - Form 4 is owned by each insider's CIK, not the company's, so this is the only single-call path. ?ticker=AAPL&days=30",
     tags: ["edgar", "sec", "insider", "form-4", "trades", "officers", "directors", "transactions"],
@@ -1015,7 +1015,7 @@ EDGAR_TOOLS.push(
     name: "EDGAR 13F-HR holdings (institutional positions)",
     slug: "edgar-13f-holdings",
     category: "data",
-    price: "$0.005",
+    price: "$0.004",
     description:
       "Top holdings from an institutional investment manager's most recent 13F-HR filing (managers >$100M AUM file quarterly). Parses the standard SEC informationtable.xml attached to the filing - returns issuer, CUSIP, shares, USD value, and voting authority for each position. Sorted by USD value, descending. Source: data.sec.gov + filing archive. ?cik=1067983 (Berkshire) or ?ticker=BRK-B",
     tags: ["edgar", "sec", "13F", "13F-HR", "holdings", "institutional", "fund", "hedge-fund", "portfolio"],

@@ -1215,7 +1215,7 @@ const CATALOG = {
     name: "Page metadata",
     slug: "meta",
     category: "web",
-    price: "$0.002",
+    price: "$0.001",
     description:
       "Fetch page metadata for a URL: title, description, OpenGraph, Twitter cards, canonical URL, favicon.",
     tags: ["metadata", "opengraph", "seo"],
