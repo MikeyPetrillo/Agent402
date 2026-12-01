@@ -1019,6 +1019,7 @@
     "SOR_BASE_UNPROVEN_SELLER_DAILY_USD": "Router base unproven seller daily, in USD.",
     "SOR_CHAIN_REFUSAL_OURS_MIN": "Router chain refusal ours minimum.",
     "SOR_CHAIN_REFUSAL_WINDOW_MS": "Router chain refusal window, in milliseconds.",
+    "SOR_CHAIN_JOIN_MERCHANTS": "How far down the Base merchant ranking (settled payments over 7 days, our own wallets left out) the router's chain join reads for settlement evidence, from the same query the published top twelve come from (12 to 2000; default 500).",
     "SOR_EVM_CHAINS": "Router EVM chains.",
     "SOR_EVM_UNPROVEN_CHAINS": "EVM chains other than Base on which the router tries a seller below the settlement floor under the unproven ceiling (comma separated names or CAIP-2 ids; unset = Base only).",
     "SOR_EVM_UNPROVEN_MAX_USD": "Router unproven ceiling per call on the chains SOR_EVM_UNPROVEN_CHAINS lists, in USD (default 0.01; 0 or off switches them off).",

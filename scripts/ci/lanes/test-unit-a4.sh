@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (23 scripts, one process each)
+# @step 1: Offline suites (24 scripts, one process each)
 # Offsite backup (stub S3 — consistent sqlite snapshots, cache excluded, budget holds visibly, bill guard refuses over-cap, retention prunes date prefixes — offline)
 t node scripts/test-backup.js
 # backup-restore.js gives back every object shape the nightly run writes (offline)
@@ -19,6 +19,8 @@ t node scripts/test-receipt-verify-tool.js
 t node scripts/test-receipt-verify-package.js
 # The package's own standalone checks (no repo imports, no network)
 t node receipt-verify/test.js
+# The router's chain join reads further down the merchant ranking the published top twelve come from (SOR_CHAIN_JOIN_MERCHANTS, default 500, one query), never serializes those rows with the public snapshot, and credits a lower-ranked seller only by the same rules: its own payTo, enough distinct payers, no shared payTo (offline)
+t node scripts/test-chain-join-wider.js
 # The audit report: the paying wallet's rows on every rail and nobody else's, kept receipts that verify, a summary receipt over the report and the CSV that fails on tamper, caps and cursors, receipts kept on a final 200 only and swept (offline)
 t node scripts/test-audit-report.js
 t node scripts/test-feedback-kit.js

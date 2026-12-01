@@ -928,7 +928,7 @@ import { setPayerDustFloorUsd, externalPaymentEventsForAsync, startRevenueLedger
 import { parseRevenueRange, hasRangeQuery, inWindow, revenueSeriesFirstDay, rangedRevenueDaily, revenueWindowTotals, revenuePageRange, carryPartial } from "./revenue-range.js";
 import { upstreamCostsLoaded, upstreamCostsSummary, upstreamCostsGaps, upstreamCostsStatus } from "./upstream-costs.js";
 import { creditsGuardsWord } from "./credits-guards.js";
-import { x402EconomySnapshot, economySnapshotCached, warmEconomySnapshot, economyHistoryFlush } from "./x402-economy.js";
+import { x402EconomySnapshot, economySnapshotCached, chainJoinMerchants, warmEconomySnapshot, economyHistoryFlush } from "./x402-economy.js";
 import { provenByChain, unattributedMerchants, advertisedPayToEvidence, payToFromLive402, provenPayToMatches, meetsRouterGate, sharedPayToClaims } from "./settlement-proof.js";
 import { buildEvidenceBinding, baseLiveGate } from "./evidence-binding.js";
 import { routerPurchasesSnapshot, routerPurchaseStore } from "./router-purchases.js";
@@ -1722,10 +1722,11 @@ const norm = (u) => String(u || "").replace(/\/+$/, "").toLowerCase();
 // wallet's figures, never a MAX of one wallet's calls beside another wallet's
 // payers.
 //
-// READ THE CHAIN-JOIN BOUND BEFORE RELYING ON IT (2026-09-19): topMerchants
-// comes from a query that ends `ORDER BY payments DESC LIMIT 12`
-// (x402-economy.js), so the join only ever sees the twelve busiest x402
-// merchants on Base. What covers the tail is the leaderboard fold, whose scan
+// READ THE CHAIN-JOIN BOUND BEFORE RELYING ON IT (2026-09-19): the join reads
+// chainJoinMerchants (x402-economy.js), the same `ORDER BY payments DESC`
+// ranking the published topMerchants takes its twelve from, read down to
+// SOR_CHAIN_JOIN_MERCHANTS rows (default 500), so it sees that many of the
+// busiest x402 merchants on Base. What covers the tail is the leaderboard fold, whose scan
 // seeds its wallet set from our own crawl's payTos (mergeCrawledWallets) and
 // keeps a row per wallet with no rank cap.
 //
@@ -1781,7 +1782,8 @@ outboundDestinationStore().load();
 routerPurchaseStore().load();
 function buildChainProven() {
   const econ = economySnapshotCached();
-  return econ?.topMerchants?.length ? provenByChain({ sellers: routableSellerSummaries(), merchants: econ.topMerchants }) : new Map();
+  const merchants = chainJoinMerchants(econ);
+  return merchants.length ? provenByChain({ sellers: routableSellerSummaries(), merchants }) : new Map();
 }
 // origin -> the address whose observed settlements earned that origin its
 // chain-derived proven-ness. Used at probe time and again at pay time to check
