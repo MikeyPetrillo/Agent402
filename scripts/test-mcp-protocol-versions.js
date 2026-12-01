@@ -28,7 +28,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { SUPPORTED_PROTOCOL_VERSIONS, PROTOCOL_VERSION_META_KEY } from "@modelcontextprotocol/server";
 import { bootServer } from "./lib/boot-server.js";
-import { legacyEnvelopeClaim, MODERN_PROTOCOL_VERSION, mcpServerCard } from "../src/mcp-http.js";
+import { legacyEnvelopeClaim, MODERN_PROTOCOL_VERSION, mcpServerCard, MCP_CACHE_HINTS } from "../src/mcp-http.js";
+const noCacheFields = (r) => r != null && !("ttlMs" in r) && !("cacheScope" in r);
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -89,6 +90,9 @@ ok(toolNames(base).includes("catalog.call") && HASH && /payment/i.test(walletTex
 for (const v of SUPPORTED_PROTOCOL_VERSIONS) {
   const init = await rpc("initialize", { protocolVersion: v, capabilities: {}, clientInfo: { name: "versions", version: "1" } }, 10);
   ok(init.status === 200 && init.body?.result?.protocolVersion === v, `${v}: initialize is answered with ${v} (${init.status} ${init.body?.result?.protocolVersion})`);
+  // The 2026-07-28 cache fields never reach a 2025-era answer.
+  const prompts = await rpc("prompts/list", undefined, 14, { "mcp-protocol-version": v });
+  ok(noCacheFields(init.body?.result) && prompts.status === 200 && Array.isArray(prompts.body?.result?.prompts) && noCacheFields(prompts.body.result), `${v}: initialize and prompts/list carry no ttlMs or cacheScope`);
   const shapes = [
     ["header only", () => ({}), { "mcp-protocol-version": v }],
     ["header and _meta claim", () => ({ _meta: { [PROTOCOL_VERSION_META_KEY]: v } }), { "mcp-protocol-version": v }],
@@ -97,6 +101,7 @@ for (const v of SUPPORTED_PROTOCOL_VERSIONS) {
   ];
   for (const [label, extra, headers] of shapes) {
     const list = await rpc("tools/list", extra(), 11, { ...headers, "mcp-method": "tools/list" });
+    ok(noCacheFields(list.body?.result), `${v} ${label}: tools/list carries no ttlMs or cacheScope`);
     ok(list.status === 200 && JSON.stringify(toolNames(list)) === baseNames && list.body?.result?.resultType === undefined, `${v} ${label}: tools/list is the 2025-era listing (${list.status}${list.body?.error ? ` ${list.body.error.message}` : ""})`);
     const call = await rpc("tools/call", { name: "catalog.call", arguments: HASH_ARGS, ...extra() }, 12, { ...headers, "mcp-method": "tools/call", "mcp-name": "catalog.call" });
     ok(call.status === 200 && hashOf(call) === HASH && call.body?.result?.isError !== true, `${v} ${label}: a free tools/call runs (${call.status}${call.body?.error ? ` ${call.body.error.message}` : ""})`);
@@ -115,6 +120,18 @@ for (const v of SUPPORTED_PROTOCOL_VERSIONS) {
   ok(list.status === 200 && list.body?.result?.resultType === "complete" && JSON.stringify(toolNames(list)) === baseNames, `2026-07-28: tools/list answers resultType complete with the same tools (${list.status})`);
   const call = await rpc("tools/call", { name: "catalog.call", arguments: HASH_ARGS, _meta: env }, 21, h("tools/call", "catalog.call"));
   ok(call.status === 200 && call.body?.result?.resultType === "complete" && hashOf(call) === HASH, `2026-07-28: a free tools/call answers resultType complete (${call.status})`);
+  // The cacheable results of the revision carry both cache fields, at the
+  // values this server states per operation; a result outside that list
+  // (tools/call) carries neither.
+  const cached = (r, method) => r?.ttlMs === MCP_CACHE_HINTS[method].ttlMs && r?.cacheScope === MCP_CACHE_HINTS[method].cacheScope;
+  ok(["tools/list", "prompts/list", "resources/list", "resources/templates/list", "resources/read", "server/discover"].every((m) => Number.isSafeInteger(MCP_CACHE_HINTS[m]?.ttlMs) && MCP_CACHE_HINTS[m].ttlMs >= 0 && ["public", "private"].includes(MCP_CACHE_HINTS[m].cacheScope)),
+    "every cacheable operation of the revision has a stated ttlMs (a whole number from 0) and cacheScope (public or private)");
+  ok(cached(list.body?.result, "tools/list"), `2026-07-28: tools/list carries ttlMs and cacheScope (${list.body?.result?.ttlMs}, ${list.body?.result?.cacheScope})`);
+  const prompts = await rpc("prompts/list", { _meta: env }, 23, h("prompts/list"));
+  ok(prompts.status === 200 && Array.isArray(prompts.body?.result?.prompts) && cached(prompts.body.result, "prompts/list"), `2026-07-28: prompts/list carries ttlMs and cacheScope (${prompts.status})`);
+  const discover = await rpc("server/discover", { _meta: env }, 24, h("server/discover"));
+  ok(discover.status === 200 && discover.body?.result?.capabilities && cached(discover.body.result, "server/discover"), `2026-07-28: server/discover carries ttlMs and cacheScope (${discover.status})`);
+  ok(noCacheFields(call.body?.result), "2026-07-28: a tools/call result is not cacheable and carries neither field");
   const mismatch = await rpc("tools/list", { _meta: { ...env, [PROTOCOL_VERSION_META_KEY]: "2025-06-18" } }, 22, h("tools/list"));
   ok(mismatch.status === 400 && mismatch.body?.error, `a 2025-06-18 claim under a 2026-07-28 header is still refused (${mismatch.status} ${mismatch.body?.error?.code})`);
 }
