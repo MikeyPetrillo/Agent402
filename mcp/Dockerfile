@@ -18,6 +18,11 @@ COPY mcp/package.json mcp/package-lock.json ./
 # --ignore-scripts: the mcp deps are pure JS, so no dependency lifecycle
 # script needs to run during install and none can execute during it.
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+# The image carries its license text and says what it is (OCI annotations).
+LABEL org.opencontainers.image.title="agent402-mcp" \
+      org.opencontainers.image.vendor="Havok Holdings LLC" \
+      org.opencontainers.image.licenses="MIT"
+COPY mcp/LICENSE ./LICENSE
 # Every file index.js imports (scripts/test-mcp-dockerfiles.js checks this list).
 COPY mcp/index.js mcp/async-job.js mcp/known-assets.js mcp/networks.js mcp/output-schemas.js mcp/discovery.js mcp/pow-solver.js mcp/wallet-key.js mcp/config-dir.js mcp/spend-ledger.js mcp/key-store.js mcp/media-output.js mcp/setup.js mcp/wallet-new.js mcp/init.js mcp/stdio-call.js mcp/README.md ./
 # The stdio server writes nothing to disk, so the copied files stay root-owned
