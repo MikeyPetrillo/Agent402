@@ -610,6 +610,7 @@
     "MONAD_USDC_EIP712_VERSION": "Monad USDC EIP-712 version.",
     "MONITOR_MANAGE_SECRET": "Monitor manage secret (a credential, set on the host).",
     "MONITOR_SCHEDULER": "off stops the scheduler that runs recurring monitors.",
+    "MONITOR_TERMS_NOTICE_DATE": "A day (YYYY-MM-DD, not after today): each monitor subscription that began before it is emailed once that its terms changed that day. Unset sends nothing.",
     "MPPSCAN_API_URL": "Mppscan API URL.",
     "MPPSCAN_DISCOVERY_URL": "Mppscan discovery URL.",
     "MPP_CANARY_SWEEP_AFTER_MS": "MPP canary sweep after, in milliseconds.",

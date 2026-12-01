@@ -446,6 +446,63 @@ ok(describeDomainChanges(null, { grade: "A" }).length === 0, "no baseline = no c
   try { rmSync(store2); } catch { /* ignore */ }
 }
 
+// --- the yearly reminder, the terms notice, and no price change to give notice of ---
+{
+  const { buildMonitorEmail } = await import("../src/email.js");
+  const { readFileSync } = await import("node:fs");
+  const store3 = join("/tmp", `test-monitors-notices-${process.pid}.json`);
+  try { rmSync(store3); } catch { /* first run */ }
+  const t0 = Date.parse("2026-01-10T12:00:00Z");
+  let tclock = t0, mailOn = true, termsDay;
+  const recs = new Map([
+    ["sub_card", { subId: "sub_card", status: "active", product: "domain-monitor", target: "card.example", email: "c@example.com", createdAt: new Date(t0).toISOString() }],
+    ["sub_promo", { subId: "sub_promo", status: "active", product: "domain-monitor", target: "promo.example", email: "o@example.com", firstPeriodCents: 100, renewalCents: 700, createdAt: new Date(t0).toISOString() }],
+    ["sub_wallet", { subId: "sub_wallet", status: "active", product: "domain-monitor", target: "wallet.example", email: "w@example.com", createdAt: new Date(t0 + 100 * DAY).toISOString() }],
+    ["sub_nomail", { subId: "sub_nomail", status: "active", product: "domain-monitor", target: "quiet.example", createdAt: new Date(t0).toISOString() }],
+  ]);
+  const mail = [];
+  const mk3 = (ownerId) => createMonitorScheduler({ subs: { listActive: () => [...recs.values()], get: (id) => recs.get(id) || null }, generate, probeDomain, normDomain, latestFiling, resolveManager, notify: async (m) => { if (!mailOn) return false; mail.push(m); return true; }, probeRecalls, probeIpos, probeInsiderFilings, baseUrl: "https://agent402.tools", storePath: store3, now: () => tclock, ownerId, log: () => {}, sleep: async () => {},
+    billingFor: (id) => (id === "sub_wallet" ? { rail: "mpp", manageUrl: "https://agent402.tools/api/mpp/monitors/sub_wallet?token=t", cancelUrl: "https://agent402.tools/api/mpp/monitors/sub_wallet/cancel?token=t" } : null), termsNoticeDate: () => termsDay });
+  let s3 = mk3("N1");
+  const of = (reason) => mail.filter((m) => m.reason === reason);
+  tclock = t0 + 300 * DAY; await s3.tick();
+  ok(of("renewal-reminder").length === 0 && of("terms-updated").length === 0, "no yearly reminder in a subscription's first 300 days, and no terms notice while no day is set");
+  tclock = t0 + 352 * DAY; mailOn = false; await s3.tick();
+  ok(of("renewal-reminder").length === 0, "mail off: the reminder is not recorded as sent");
+  mailOn = true; await s3.tick();
+  const r1 = of("renewal-reminder");
+  ok(r1.length === 2 && r1.some((m) => m.to === "c@example.com" && m.priceCents === 500) && r1.some((m) => m.to === "o@example.com" && m.priceCents === 700), `13 days before the anniversary each year-old subscription gets one reminder at its renewal price, on the tick after mail returns (${JSON.stringify(r1.map((m) => [m.to, m.priceCents]))})`);
+  ok(!r1.some((m) => m.to === undefined || m.to === "w@example.com"), "a younger subscription and one with no email get none");
+  tclock += DAY; await s3.tick(); tclock += 30 * DAY; await s3.tick();
+  s3 = mk3("N2"); await s3.tick();
+  ok(of("renewal-reminder").length === 2, "one reminder a year: not again the next day, a month later, or from a fresh instance reading the store");
+  tclock = t0 + (365 + 100 - 10) * DAY; await s3.tick();
+  ok(of("renewal-reminder").length === 3 && of("renewal-reminder")[2].to === "w@example.com" && of("renewal-reminder")[2].rail === "mpp", "the wallet subscription's reminder follows its own start date");
+  tclock = t0 + (2 * 365 - 5) * DAY; await s3.tick();
+  ok(of("renewal-reminder").filter((m) => m.to === "c@example.com").length === 2, "the second year's reminder is sent before the second anniversary");
+  const e = buildMonitorEmail({ ...r1.find((m) => m.to === "c@example.com") });
+  ok(/yearly reminder/i.test(e.subject) && /card\.example/.test(e.text) && /\$5 a month, billed in advance/.test(e.text) && /renews each month until you cancel/i.test(e.text) && /Cancel anytime online/.test(e.text) && /Manage or cancel/.test(e.text) && /no partial refund/.test(e.text), "the reminder names the monitor, the price and period, and how to cancel");
+  const ew = buildMonitorEmail({ ...of("renewal-reminder")[2] });
+  ok(/POST request to https:\/\/agent402\.tools\/api\/mpp\/monitors\/sub_wallet\/cancel/.test(ew.text), "a wallet subscriber's reminder gives its own cancel endpoint");
+  // The terms notice.
+  const before = mail.length;
+  for (const bad of ["soon", "2027-13-40", "2099-01-01", ""]) { termsDay = bad; await s3.tick(); }
+  ok(mail.length === before, "a terms day that is not a calendar day, or is after today, sends nothing");
+  termsDay = new Date(t0 + 50 * DAY).toISOString().slice(0, 10); await s3.tick();
+  const tn = of("terms-updated");
+  ok(tn.length === 2 && tn.every((m) => m.termsDate === termsDay && m.reportUrl === "https://agent402.tools/terms") && !tn.some((m) => m.to === "w@example.com"), `each subscription that began before the day is told once; one that began after it is not (${JSON.stringify(tn.map((m) => m.to))})`);
+  await s3.tick(); s3 = mk3("N3"); await s3.tick();
+  ok(of("terms-updated").length === 2, "the same day is never sent twice");
+  termsDay = new Date(t0 + 400 * DAY).toISOString().slice(0, 10); await s3.tick();
+  ok(of("terms-updated").length === 5, "a later day is a new notice, now to all three");
+  const et = buildMonitorEmail({ ...tn[0] });
+  ok(/terms/i.test(et.subject) && et.text.includes(`changed on ${tn[0].termsDate}`) && /price of your subscription does not change/.test(et.text) && /Read the terms: https:\/\/agent402\.tools\/terms/.test(et.text) && !/Open the report/.test(et.text) && /cancel/i.test(et.text) && /Read the terms →/.test(et.html), "the terms notice names the day, says the price is kept, links the terms and says how to cancel");
+  // "The price of an active subscription does not change" (/terms): nothing updates one.
+  const subSrc = ["../src/stripe-subscriptions.js", "../src/monitor-scheduler.js", "../src/mpp-subscriptions.js", "../src/mpp-subscribe-route.js"].map((f) => readFileSync(new URL(f, import.meta.url), "utf8")).join("\n");
+  ok(!/subscriptions\.update\s*\(|subscriptionItems\.|prices\.(create|update)\s*\(/.test(subSrc), "no subscription module updates a live subscription or its price, so there is no price change to give notice of");
+  try { rmSync(store3); } catch { /* ignore */ }
+}
+
 try { rmSync(STORE); } catch { /* ignore */ }
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
