@@ -456,6 +456,7 @@
     "selector-lookup",
     "seller-dossier",
     "seller-payability",
+    "seller-reputation",
     "semver",
     "settlement-calendar",
     "sharpe-ratio",

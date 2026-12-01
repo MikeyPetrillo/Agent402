@@ -223,12 +223,12 @@ const unlabeled = (t) => String(t).split(LABEL).join("");
   walk(srcDir, "src/");
   // A module moved out of src/server.js (src/server/) imports for it.
   const importerSet = [...new Set(importers.map((f) => (f.startsWith("src/server/") ? "src/server.js" : f)))];
-  ok(JSON.stringify(importerSet.sort()) === JSON.stringify(["src/market-page.js", "src/router-benchmarks.js", "src/server.js", "src/tempo-buyer.js", "src/x402-buyer.js", "src/x402-index.js"]), `only the surfaces and the two writers import it, no dispatch, floor or ranking module (${importers.join(", ")})`);
+  ok(JSON.stringify(importerSet.sort()) === JSON.stringify(["src/market-page.js", "src/router-benchmarks.js", "src/server.js", "src/tempo-buyer.js", "src/tools/seller-reputation-kit.js", "src/x402-buyer.js", "src/x402-index.js"]), `only the surfaces (the paid detail tool among them) and the two writers import it, no dispatch, floor or ranking module (${importers.join(", ")})`);
   const buyerSrc = readFileSync(new URL("../src/x402-buyer.js", import.meta.url), "utf8") + readFileSync(new URL("../src/tempo-buyer.js", import.meta.url), "utf8");
   ok(!/import \{[^}]*(sellerReputation|sellerDeliveryRoutes|reputationOf)[^}]*\} from "\.\/seller-reputation\.js"/.test(buyerSrc), "the buyers only write outcomes, never read a score");
   const idx = indexSource();
   const detail = idx.slice(idx.indexOf("export function sellerDetail("), idx.indexOf("export function screenSellerDetailForServe("));
-  const uses = (t) => (t.match(/\b(sellerReputation|sellerDeliveryRoutes|toolReputationOf)\(/g) || []).length;
+  const uses = (t) => (t.match(/\b(sellerReputation|sellerDeliveryRoutes|toolReputationOf|toolReputationSummaryOf)\(/g) || []).length;
   ok(uses(idx) === uses(detail) && uses(detail) === 3, "the index reads reputation only inside the ?seller= detail, never in routing or eligibility");
 }
 
@@ -377,10 +377,19 @@ const unlabeled = (t) => String(t).split(LABEL).join("");
     const a = await get(`/api/reputation?seller=scored.example`);
     const rep = a.json?.reputation;
     ok(a.r.status === 200 && /public/.test(a.r.headers.get("cache-control") || "") && /max-age=300/.test(a.r.headers.get("cache-control") || ""), `200 with a public cache header (${a.r.headers.get("cache-control")})`);
-    ok(rep?.metrics?.manifestUptime?.status === "scored" && rep.metrics.manifestUptime.sampleSize === 21, `a seller past every minimum is scored (manifest n=${rep?.metrics?.manifestUptime?.sampleSize})`);
-    ok(rep?.metrics?.paywallUptime?.status === "scored" && rep?.metrics?.delivery?.status === "scored" && rep.metrics.delivery.score === 0.833, `paywall and delivery scored (delivery ${rep?.metrics?.delivery?.score})`);
-    ok(rep?.metrics?.priceMatchesListing?.status === "scored" && rep.metrics.priceMatchesListing.sampleSize === 3 && rep.metrics.priceMatchesListing.score === 0.667, `price matches listing read from the live index (${rep?.metrics?.priceMatchesListing?.score})`);
-    ok(rep?.overall?.status === "scored" && rep.overall.score > 0 && rep.overall.score <= 1, `overall scored (${rep?.overall?.score})`);
+    // The free summary: a verdict and a word per metric, no score or sample.
+    ok(rep?.metrics?.manifestUptime?.status === "scored" && rep.metrics.manifestUptime.level === "high" && !("sampleSize" in rep.metrics.manifestUptime) && !("score" in rep.metrics.manifestUptime), `a seller past every minimum reads a word, no score or sample (${JSON.stringify(rep?.metrics?.manifestUptime)})`);
+    ok(rep?.metrics?.paywallUptime?.status === "scored" && rep?.metrics?.delivery?.status === "scored" && rep.metrics.delivery.level === "medium", `paywall and delivery scored (delivery ${rep?.metrics?.delivery?.level})`);
+    ok(rep?.metrics?.priceMatchesListing?.status === "scored" && rep.metrics.priceMatchesListing.level === "medium", `price matches listing read from the live index (${rep?.metrics?.priceMatchesListing?.level})`);
+    ok(["high", "medium", "low"].includes(rep?.verdict) && !("overall" in (rep || {})), `the verdict is a word (${rep?.verdict})`);
+    ok(String(a.json?.reputationDetail || "").endsWith(`/api/seller-reputation?seller=${encodeURIComponent(SCORED)}`), "the summary names the paid detail route");
+    // The paid detail (FREE_MODE here, so no payment): the scores and samples behind the words.
+    const det = await get(`/api/seller-reputation?seller=scored.example`);
+    ok(det.r.status === 200 && det.json?.listed === true && det.json.reputation?.metrics?.manifestUptime?.sampleSize === 21 && det.json.reputation.metrics.delivery.score === 0.833 && det.json.reputation.metrics.priceMatchesListing.score === 0.667, `the detail carries the scores and samples (${det.r.status}, manifest n=${det.json?.reputation?.metrics?.manifestUptime?.sampleSize})`);
+    ok(det.json?.latency?.samples > 0 && det.json.latency.buckets.length > 1 && det.json.history?.days?.length > 0 && det.json.routes?.rows?.find((t) => t.route === "/api/t0")?.reputation?.delivery?.sampleSize === 5, "the detail carries latency buckets, the history and each route's sample");
+    ok(!/uniqueBuyers|callsSettled/.test(det.text) && keysOf(det.json).filter((k) => PRIVATE_KEY_RE.test(k)).length === 0, "no payment, buyer or settlement count on the detail, though the stored record carried two");
+    const detSelf = await get(`/api/seller-reputation?seller=agent402.tools`);
+    ok(detSelf.r.status === 200 && detSelf.json?.self === true, "the detail's published example (this host) answers 200 and says it does not score itself");
     ok(rep?.recordState === "ready" && typeof rep?.methodDoc === "string" && /wiki\/Seller-Reputation$/.test(rep.methodDoc), "the record names its state and its method document");
     const leaked = keysOf(a.json).filter((k) => PRIVATE_KEY_RE.test(k));
     ok(leaked.length === 0 && !/uniqueBuyers|callsSettled/.test(a.text), `no payment, buyer or settlement count on the answer, though the stored record carried two (${leaked.join(",") || "none"})`);
@@ -390,7 +399,7 @@ const unlabeled = (t) => String(t).split(LABEL).join("");
     ok(a.json?.complete === true && a.json?.returned === 3 && a.json?.matched === 3, "a whole tool list says it is complete");
 
     const thin = await get(`/api/reputation?seller=https://thin.example/`);
-    ok(thin.r.status === 200 && thin.json?.reputation?.overall?.status === "not-enough-data" && thin.json.reputation.metrics.manifestUptime.sampleSize === 1, "a seller with one crawl reads not-enough-data with its sample size");
+    ok(thin.r.status === 200 && thin.json?.reputation?.verdict === "not-enough-data" && thin.json.reputation.metrics.manifestUptime.status === "not-enough-data" && thin.json.reputation.metrics.manifestUptime.level === null, "a seller with one crawl reads not-enough-data");
 
     const big = await get(`/api/reputation?seller=big.example`);
     ok(big.r.status === 200 && big.json?.tools?.length === 200 && big.json.truncated === true && big.json.complete === false && big.json.matched === 900 && big.json.returned === 200,
@@ -432,11 +441,11 @@ const unlabeled = (t) => String(t).split(LABEL).join("");
     ok(answers.every((s) => s === 400 || s === 404) && Date.now() - tH < 3000, `hostile values answer 400 or 404 quickly (${answers.join(",")}, ${Date.now() - tH} ms)`);
 
     const detail = await get(`/api/index?seller=scored.example`);
-    ok(detail.json?.reputation?.overall?.status === "scored" && typeof detail.json?.toolReputationLegend === "string", "?seller= carries the seller's reputation and the per-route legend");
+    ok(["high", "medium", "low"].includes(detail.json?.reputation?.verdict) && !("score" in (detail.json?.reputation?.metrics?.manifestUptime || {})) && typeof detail.json?.toolReputationLegend === "string", "?seller= carries the seller's reputation summary and the per-route legend");
     ok(detail.json?.tools?.every((t) => t.reputation && t.reputation.price && t.reputation.delivery && !("method" in t.reputation.delivery)), "each ?seller= row carries a compact reputation (its method in the legend)");
     ok(keysOf(detail.json?.reputation).filter((k) => PRIVATE_KEY_RE.test(k)).length === 0, "the ?seller= reputation block has no payment, buyer or settlement key");
 
-    ok(rep?.metrics?.delivery?.label === LABEL && rep.metrics.delivery.method.startsWith(LABEL) && !NOT_BUYER_WORDING.test(unlabeled(JSON.stringify(rep.metrics.delivery))), "/api/reputation's delivery metric carries the label and no buyer, sale or settlement wording");
+    ok(rep?.metrics?.delivery?.label === LABEL && det.json?.reputation?.metrics?.delivery?.method?.startsWith(LABEL) && !NOT_BUYER_WORDING.test(unlabeled(JSON.stringify(rep.metrics.delivery))), "/api/reputation's delivery metric carries the label (the detail its method) and no buyer, sale or settlement wording");
     ok(t0?.reputation?.delivery?.label === LABEL && a.json.toolReputationLegend.includes(LABEL), "/api/reputation's route rows and legend carry the label");
     ok(detail.json?.reputation?.metrics?.delivery?.label === LABEL && detail.json.tools.every((t) => t.reputation.delivery.label === LABEL), "?seller= carries the label on the metric and every row");
     const page = await get(`/base?seller=scored.example`);
@@ -444,7 +453,7 @@ const unlabeled = (t) => String(t).split(LABEL).join("");
     const escLabel = LABEL.replace(/'/g, "&#39;");
     ok(line.includes(`delivered (${escLabel})`), "the seller card line labels delivery");
     ok(!NOT_BUYER_WORDING.test(line.split(escLabel).join("")), "the seller card line has no other buyer, sale or settlement wording");
-    ok(page.r.status === 200 && page.text.includes('id="seller-reputation"') && page.text.includes("/api/reputation?seller=scored.example") && /overall \d+%/.test(page.text), "the seller card shows the reputation line with a link to the data");
+    ok(page.r.status === 200 && page.text.includes('id="seller-reputation"') && page.text.includes("/api/reputation?seller=scored.example") && /overall (high|medium|low)/.test(page.text), "the seller card shows the reputation line with a link to the data");
     const thinPage = await get(`/base?seller=thin.example`);
     ok(thinPage.text.includes("overall: not enough data"), "a thin seller's card says not enough data");
 

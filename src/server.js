@@ -642,7 +642,7 @@ import { startRouterPool, routerPoolStatus } from "./router-pool.js";
 import { stopCrawlParse, crawlParseStatus } from "./crawl-parse.js";
 import { discoveryKeptPrevious } from "./x402-index.js";
 import { allPayToOriginsAsync, allPayToPricesAsync, indexMemoryFigures, indexSnapshot, indexSnapshotAsync, warmStartSnapshot, indexCacheVersion, crawlInProgress, sellerDetail, sellerEntry, routableSellerSummaries, routeQueryAsync, startCrawler, validateOriginInput, registerOrigin, allIndexedToolsAsync, indexRowsReady, warmRoutableSellerSummaries, indexedToolCategoriesAsync, configureListingsStore, bazaarQualityEntries, bazaarQualityFor, indexWarmStartInProgress, indexReadiness, directoryReadiness, quoteIsStale, priceDisagreesWithOrigin, networksNeedLiveVerify, looksLikeListingInjection, screenSellerDetailForServe, servedSellerNameOn, crawlToolsByOrigin, listSuccessions, revokeSuccession, quoteProbeStatsSnapshot, removeOrigin, removalPreview, restoreOrigin, listRemovedOrigins, isRemovedOrigin, REMOVED_ORIGIN_ERROR, brokenListingsSummary, brokenListingsStatus, sellerEntriesForReputation, sellerEntryByKey } from "./x402-index.js";
-import { reputationStatus, startSellerReputation, sellerReputation, sellerDeliveryRoutes, toolReputationOf, reputationVersion, TOOL_REPUTATION_LEGEND, requestRecheck, pendingRecheckOrigins, noteOurSideIssue, reputationEnabled, REPUTATION_INTERVAL_MS, RECHECK_PATH } from "./seller-reputation.js";
+import { reputationStatus, startSellerReputation, sellerReputation, sellerDeliveryRoutes, reputationSummaryOf, toolReputationSummaryOf, sellerReputationDetail, reputationVersion, TOOL_REPUTATION_SUMMARY_LEGEND, requestRecheck, pendingRecheckOrigins, noteOurSideIssue, reputationEnabled, REPUTATION_INTERVAL_MS, RECHECK_PATH } from "./seller-reputation.js";
 import { setCrawlRecheckSource, setOurSideIssueHook, setOurSideControl } from "./x402-index.js";
 import { ourSideControlUrls, readOurSideControl } from "./our-side-control.js";
 import { CRAWL_INTERVAL_MS as REPUTATION_CRAWL_INTERVAL_MS } from "./crawl-cadence.js";
@@ -1061,6 +1061,7 @@ import { buildRouteExecuteTool, EXEC_TIERS, routeJudgeListing } from "./tools/ro
 import { runAsCallerOf } from "./dispatch-caller.js";
 import { buildSellerTrustTool } from "./tools/seller-trust.js";
 import { buildSellerDossierTool } from "./tools/seller-dossier.js";
+import { buildSellerReputationTool } from "./tools/seller-reputation-kit.js";
 import { buildSellerPayabilityTool } from "./tools/seller-payability-kit.js";
 import { buildFlightTools, parseFlightSellers } from "./tools/flights-kit.js";
 import { deliveryObservation } from "./response-observation.js";
@@ -2758,6 +2759,25 @@ let operatorDossier = null;
   // operator reads the record we hold, with the loading caveat as a field,
   // rather than the 503 a paying buyer correctly gets.
   operatorDossier = (origin) => tool.handler({ origin }, { operator: true });
+}
+
+// Seller reputation, the paid detail (src/tools/seller-reputation-kit.js):
+// the scores, sample sizes, latency buckets, per-route outcomes and history
+// behind the free summary /api/reputation serves. The same lookups that
+// route reads, injected, so the two never describe different records.
+{
+  const tool = buildSellerReputationTool({
+    resolveKey: (raw) => reputationKeyOf(raw),
+    getEntry: (key) => sellerEntryByKey(key),
+    getDetail: (key, opts) => sellerReputationDetail(key, opts),
+    getRoutes: (key) => sellerDeliveryRoutes(key),
+    routeUrl: (key, route) => sellerRouteUrl(key, route),
+    isSelf: (raw) => isSelfSellerQuery(raw, BASE_URL),
+    readiness: () => indexReadiness(),
+  });
+  if (CATALOG[tool.route]) throw new Error(`Duplicate route: ${tool.route}`);
+  CATALOG[tool.route] = tool;
+  ALL_KIT.push(tool);
 }
 
 // Seller payability check - the LIVE counterpart to the dossier above. The
@@ -9727,17 +9747,20 @@ app.get("/api/reputation", (req, res) => {
     const rows = tools.slice(0, REPUTATION_TOOLS_CAP).map((t) => ({
       method: typeof t?.method === "string" ? t.method : null,
       route: typeof t?.route === "string" ? t.route : null,
-      reputation: toolReputationOf(t, { routes, url: sellerRouteUrl(key, t?.route) }),
+      reputation: toolReputationSummaryOf(t, { routes, url: sellerRouteUrl(key, t?.route) }),
     }));
     const body = {
       seller: key,
-      reputation: sellerReputation(key, { now }),
+      // The free summary: a verdict and a word per metric, never a score,
+      // sample size or count; the paid seller-reputation tool has the detail.
+      reputation: reputationSummaryOf(sellerReputation(key, { now })),
       toolCount: tools.length,
       toolsCap: REPUTATION_TOOLS_CAP,
       ...partialFields(tools.length, rows.length),
       tools: rows,
-      toolReputationLegend: TOOL_REPUTATION_LEGEND,
+      toolReputationLegend: TOOL_REPUTATION_SUMMARY_LEGEND,
       sellerDetail: `${BASE_URL}/api/index?seller=${encodeURIComponent(key)}`,
+      reputationDetail: `${BASE_URL}/api/seller-reputation?seller=${encodeURIComponent(key)}`,
     };
     hit = { at: now, stamp, body };
     reputationMemo.delete(key);

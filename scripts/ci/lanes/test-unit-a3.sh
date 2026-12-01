@@ -53,7 +53,7 @@ t node scripts/test-mcp-oauth-pages.js
 # Class guard, per-key limits: every spelling of an address or mailbox is one key, every limiter in src/ registered with its identity, and the limiters batches 6 and 7 touched hold their bound rotated across a /64, a /48, mailbox spellings and payment headers, sequentially and in parallel (offline, bare express, port 0)
 t node scripts/test-limiter-identity.js
 
-# @step 2: Offline suites (43 scripts, one process each)
+# @step 2: Offline suites (44 scripts, one process each)
 # /llms.txt content lock (tool count + discovery URLs + PoW/MCP/wallet signals)
 t node scripts/test-llms-txt.js
 # Every HTML page names /llms.txt (head link + Link header); /api/pricing and the x402 manifest name EVM-only routes
@@ -101,6 +101,8 @@ t env AGENT402_SHOW_ROUTER=1 node scripts/test-listing-text-serve.js
 t node scripts/test-seller-docs-url.js
 # Seller reputation: scoring math and minimum samples, the fold (our own failed reads, robots, registry-only records and verdict-less probes left out), store bounds, the delivery recorder's exclusions (off unless the production crawl runs, outside a request, a request that is ours), no payment/buyer/settlement field; /api/reputation cache header, capped rows, refusals and hostile values, ?seller= and the seller card (boots a server on a seeded index)
 t node scripts/test-seller-reputation.js
+# Seller reputation free summary and paid detail: the summary carries a verdict and a word per metric and no count; the seller-reputation tool answers the scores, samples, latency buckets, history and route rows, wallet-only, and 402s unpaid while /api/reputation stays free (boots a paid-mode server on a stub facilitator)
+t node scripts/test-seller-reputation-paid.js
 # Reputation output and copy state measurements, never a judgment word (offline)
 t node scripts/test-reputation-wording.js
 # The listing screen's necessary-word hints answer exactly as the unhinted reading (implication per pattern on a generated corpus, agreement on the honest fixture; offline)
