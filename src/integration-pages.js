@@ -629,9 +629,11 @@ claude mcp add --transport http -s user agent402 https://agent402.tools/mcp
 
 # Claude Code, local server paying from a wallet
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
-claude mcp add agent402 -e AGENT_KEY=0x... -- npx -y agent402-mcp@0.19.0
+# setup asks for the key once (hidden) and stores it in the OS keychain
+npx -y agent402-mcp@0.19.0 setup
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.19.0
 
-# no AGENT_KEY: the local server still runs the pure-CPU tools by proof-of-work`,
+# no stored key: the local server still runs the pure-CPU tools by proof-of-work`,
     exposes: [
       "Flagship tools under dotted names: `pdf.markdown`, `macro.series`, `weather.current`, `browser.render`, " + (stockQuoteEnabled() ? "`market.quote`, " : "") + "`audio.transcribe`, `memory.read`, `memory.write`.",
       "`catalog.search` / `catalog.find` + `catalog.call` for the rest of the catalog, keeping the context window small.",
@@ -774,7 +776,7 @@ AGENT402_CREDITS_KEY=a402_... npx agent402-model-provider setup --write
 # no OpenClaw? run the proxy alone and point any OpenAI client at it;
 # install it with its wallet peers in one folder and run it from there
 npm i agent402-model-provider @x402/fetch @x402/evm viem
-export AGENT402_WALLET_KEY=0x...   # an EVM key holding USDC on Base
+npx agent402-model-provider setup   # makes a wallet key file (0600) and prints the address to fund with USDC on Base
 npx agent402-model-provider proxy   # http://127.0.0.1:8412/v1, model "auto"`,
     exposes: [
       "`auto` (routed per prompt) plus every model id from GET /v1/models.",

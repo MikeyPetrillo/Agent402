@@ -54,17 +54,16 @@ const COMPARE = [
 const FAQS = [
   ["What is x402?", "x402 is an open payment protocol that finally uses HTTP status code 402 Payment Required. A client asks for a resource, gets a price back, pays in a stablecoin, and the same request goes through. It lets a program buy one thing with one extra request (the quote, then the paid retry), with no subscription, no checkout page and no account."],
   ["What is MPP, the Machine Payments Protocol?", "MPP gives HTTP a native Payment authorization scheme, published as an IETF Internet-Draft. The server answers 402 with a WWW-Authenticate: Payment challenge, the client retries with Authorization: Payment credentials, and the settled response returns a Payment-Receipt header. It is a second wire for the same idea as x402: its evm method settles the same EIP-3009 USDC authorization, and its tempo method settles natively on Tempo."],
-  ["What is the difference between x402 and MPP?", "They differ in wire format, not in economics. x402 carries payment requirements in a PAYMENT-REQUIRED header and the payment in a PAYMENT-SIGNATURE header; MPP uses standard HTTP authentication headers, WWW-Authenticate: Payment and Authorization: Payment, plus a Payment-Receipt on success. The price is the same either way: MPP's evm method settles the same EIP-3009 USDC authorization through the same facilitator, and its tempo method settles natively on Tempo. A server can answer both on one route, which is what Agent402 does, so the buyer's client chooses."],
+  ["What is the difference between x402 and MPP?", "They differ in wire format, not in economics. x402 carries payment requirements in a PAYMENT-REQUIRED header and the payment in a PAYMENT-SIGNATURE header; MPP uses standard HTTP authentication headers, WWW-Authenticate: Payment and Authorization: Payment, plus a Payment-Receipt on success. The price is the same either way, and Agent402 answers both on one route, so the buyer's client chooses."],
   ["What are agentic payments?", "Agentic payments are purchases made by software rather than people. An AI agent cannot sign up for twenty APIs, because it has no email, no credit card and no way to accept terms, but it can pay a fraction of a cent per call from its own wallet. The wallet is the identity, so there is nothing to register and no key to rotate."],
   ["Why was HTTP 402 unused for thirty years?", "HTTP reserved 402 Payment Required in 1997 as a placeholder for a digital cash system that never arrived. Card payments needed a redirect, a session and a human, none of which fit inside a single HTTP response. Stablecoins made a one-round-trip machine payment practical, so the status code finally has a payment system to describe."],
-  ["Do I need a wallet or crypto to call an x402 API?", `Not always. Some servers, including Agent402, offer a proof-of-work tier where your own machine solves a single-use sha256 puzzle instead of paying, costing ${powCostPhrase()}. On Agent402 that covers the tools marked computePayable on /api/pricing; every other tool needs a wallet, and quotes its price in the 402 challenge before anything is charged.`],
-  ["Which blockchains settle x402 payments?", `It depends on the server. Agent402 settles x402 on ${RAIL_COUNT} chains: ${railList()}. Gas is sponsored by the facilitator on EVM chains, so callers need only the stablecoin. Base is the chain most public x402 indexes measure; the settlement table on this page shows where calls actually land.`],
+  ["Do I need a wallet or crypto to call an x402 API?", `Not always. Some servers, including Agent402, offer a proof-of-work tier where your own machine solves a single-use sha256 puzzle instead of paying, costing ${powCostPhrase()}. On Agent402 that covers the tools marked computePayable on /api/pricing; every other tool is paid per call, and quotes its price in the 402 challenge before anything is charged.`],
+  ["Which blockchains settle x402 payments?", `It depends on the server. Agent402 settles x402 on ${RAIL_COUNT} chains: ${railList()}. Gas is sponsored by the facilitator on EVM chains, so callers need only the stablecoin.`],
   ["How do I sell an API over x402?", "Put an x402 paywall in front of your endpoint so unpaid requests answer 402 with your price and payment terms, then register the origin with a public index so buyers and routers can find you. See /sell for Agent402's own free, no-signup listing flow and how it prices routed calls."],
-  ["Is an x402 payment refundable if the call fails?", `On a correctly implemented server the payment only completes alongside a successful response, so a failed x402 call is not charged; here a payment that lands late is repaid after on-chain proof. ${SETTLE_FIRST_SENTENCE} Because settlement happens on a public chain, both sides can verify independently what was actually paid rather than relying on an invoice.`],
+  ["Is an x402 payment refundable if the call fails?", `On a correctly implemented server the payment only completes alongside a successful response, so a failed x402 call is not charged; here a payment that lands late is repaid after on-chain proof. ${SETTLE_FIRST_SENTENCE}`],
 ];
 
 const TOC = [
-  ["#402", "The status code nobody used"],
   ["#how", "How a paid request works"],
   ["#compare", "x402 vs MPP, side by side"],
   ["#agentic", "What agentic payments are"],
@@ -178,7 +177,7 @@ table{border-collapse:collapse;width:100%}
       <div>
         <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.94;margin:0 0 24px;color:var(--ink);">How <span style="color:var(--accent);">x402</span> settles a paid request</h1>
         <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 20px;"><strong style="color:var(--ink);font-weight:700;">x402 is an open protocol that lets software pay for a single HTTP request in stablecoins.</strong> The server answers <span style="font-family:var(--font-mono);font-size:var(--fs-lg);">402 Payment Required</span> with a price, the client signs a payment, and the same request completes. <strong style="color:var(--ink);font-weight:700;">MPP, the Machine Payments Protocol, is a second protocol for that same handshake</strong>, carried in standard HTTP authentication headers.</p>
-        <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0;">No subscription, no checkout page, no account. That matters because an AI agent cannot open one: paying per call is the only purchase an autonomous program can actually make on its own. Both protocols are the wire underneath <a href="/agentic-finance" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">Agentic Finance</a>, agents that pay and get paid on their own; every term on this page is defined in the <a href="/glossary" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">glossary</a>. New to all of it? Start with the <a href="/101" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">ten-minute 101</a>. For an explainer on each protocol, read ${guideLink(GUIDE_EXPLAINERS.x402, "What is x402?")} and ${guideLink(GUIDE_EXPLAINERS.mpp, "What is MPP?")} on ${GUIDE_SITE_NAME}.</p>
+        <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0;">No subscription, no checkout page, no account. Both protocols are the wire underneath <a href="/agentic-finance" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">Agentic Finance</a>, agents that pay and get paid on their own; every term is defined in the <a href="/glossary" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">glossary</a>. New to all of it? Start with the <a href="/101" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">ten-minute 101</a>. For an explainer on each protocol, read ${guideLink(GUIDE_EXPLAINERS.x402, "What is x402?")} and ${guideLink(GUIDE_EXPLAINERS.mpp, "What is MPP?")} on ${GUIDE_SITE_NAME}.</p>
       </div>
       <div style="border:1px solid var(--hairline);background:var(--panel);">
         <div style="padding:12px 18px;border-bottom:1px solid var(--panel-rule-2);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">ON THIS PAGE</div>
@@ -188,16 +187,10 @@ table{border-collapse:collapse;width:100%}
   </div>
 </header>
 
-<section id="402" style="max-width:900px;margin:0 auto;padding:64px 30px 0;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">01 / HISTORY</div>
-  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 20px;color:var(--ink);">The status code the web reserved and never used.</h2>
-  <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);margin:0;">HTTP/1.1 reserved <span style="font-family:var(--font-mono);font-size:var(--fs-base);color:var(--ink);">402 Payment Required</span> in 1997 for future use, and almost no server sent it for roughly thirty years: card payments need a redirect, a session and a human, none of which fit in one HTTP response. A signed stablecoin authorization fits in a header and settles inside a single round trip, so x402 finally gives the status code a payment system.</p>
-</section>
-
 <section id="how" style="max-width:1180px;margin:0 auto;padding:64px 30px 0;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">02 / THE HANDSHAKE</div>
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">01 / THE HANDSHAKE</div>
   <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 20px;color:var(--ink);">How a paid request actually works.</h2>
-  <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 32px;">Four steps, two requests from the caller's point of view: the quote and the paid retry. Nothing here requires a browser, a human, or an account.</p>
+  <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 32px;">Four steps, two requests from the caller's point of view: the quote and the paid retry.</p>
   <div class="wx-2col" style="display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid var(--hairline);">
     <div style="background:var(--card);border-right:1px solid var(--hairline);">${stepsHtml}</div>
     ${codeBlock(`<span style="color:var(--on-panel-faint);"># 1. the agent asks, without paying
@@ -216,13 +209,12 @@ PAYMENT-SIGNATURE: eyJ4NDAyVmVyc2lvbiI6MiwicGF5bG9hZCI6&hellip;
 PAYMENT-RESPONSE: eyJzdWNjZXNzIjp0cnVlLCJ0cmFuc2FjdGlvbiI6&hellip;
 <span style="color:var(--on-panel-faint);">{ "algo": "sha256", "hex": "&hellip;" }</span>`, { label: "on the wire", html: true, wrap: true, size: "xs", style: "margin:0;border:0" })}
   </div>
-  <p style="font-size:var(--fs-base);line-height:1.65;color:var(--faint);max-width:820px;margin:22px 0 0;">The payment settles only alongside a successful response, so a failed x402 call is not charged; a payment that lands late is repaid after on-chain proof. ${SETTLE_FIRST_SENTENCE} Because settlement lands on a public chain, both sides can check afterwards what was actually paid instead of trusting an invoice.</p>
 </section>
 
 <section id="compare" style="max-width:1180px;margin:0 auto;padding:64px 30px 0;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">03 / COMPARISON</div>
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">02 / COMPARISON</div>
   <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 20px;color:var(--ink);">x402 vs MPP, side by side.</h2>
-  <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 30px;">They differ in wire format, not in economics: same price, same settlement rule. MPP's evm method carries the same signed authorization to the same facilitator, and its tempo method settles natively on Tempo. A server can answer both on one route, which is what Agent402 does, so the buyer's client decides which dialect to speak.</p>
+  <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 30px;">They differ in wire format, not in economics: same price, same settlement rule. Agent402 answers both on one route, so the buyer's client decides which to speak.</p>
   <div class="wx-scroll">
     <table style="font-size:var(--fs-base);border:1px solid var(--hairline);background:var(--card);">
       <thead><tr style="border-bottom:1px solid var(--hairline);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);"><th scope="col" style="text-align:left;font-weight:700;padding:13px 18px;">&nbsp;</th><th scope="col" style="text-align:left;font-weight:700;padding:13px 18px;color:var(--accent);">x402</th><th scope="col" style="text-align:left;font-weight:700;padding:13px 18px;color:var(--accent);">MPP</th></tr></thead>
@@ -232,19 +224,18 @@ PAYMENT-RESPONSE: eyJzdWNjZXNzIjp0cnVlLCJ0cmFuc2FjdGlvbiI6&hellip;
 </section>
 
 <section id="agentic" style="max-width:900px;margin:0 auto;padding:64px 30px 0;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">04 / AGENTIC PAYMENTS</div>
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">03 / AGENTIC PAYMENTS</div>
   <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 20px;color:var(--ink);">What agentic payments are</h2>
   <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);margin:0 0 24px;"><strong style="color:var(--ink);font-weight:700;">Agentic payments are purchases made by software rather than people.</strong> An AI agent working a task needs a live page, a filing or a conversion, and it cannot confirm an email, hold a card or accept terms of service. It can pay a fraction of a cent per call from a wallet it controls, unattended, and the payment is the identity.</p>
   <div style="border-left:2px solid var(--accent);padding:4px 0 4px 20px;">
     <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--ink);margin:0;font-weight:500;">The practical test of an agentic payment: could the software complete the purchase with no human awake? If a human has to approve, register, or paste a key, it is not agentic.</p>
   </div>
-  <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);margin:24px 0 0;">The economy that forms on top of these payments is <a href="/agentic-finance" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">Agentic Finance</a>, and Agent402 is built as its applied layer.</p>
 </section>
 
 <section id="chains" style="max-width:1180px;margin:0 auto;padding:64px 30px 0;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">05 / SETTLEMENT</div>
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">04 / SETTLEMENT</div>
   <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 20px;color:var(--ink);">Which chains settle x402 payments?</h2>
-  <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 30px;">The protocol is chain-agnostic; each server picks what it accepts. Agent402 settles x402 on ${RAIL_COUNT} chains, so a buyer pays on whichever chain it already holds stablecoins on. Gas is sponsored by the facilitator on EVM chains, which means a caller needs only the stablecoin and no native gas token. Counts below are real settled calls per rail.</p>
+  <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 30px;">Each server picks the chains it accepts. Agent402 settles x402 on ${RAIL_COUNT} chains, and the facilitator sponsors gas on EVM chains, so a caller needs only the stablecoin. Counts are settled calls per rail.</p>
   <div class="wx-scroll">
     <table style="font-size:var(--fs-base);border:1px solid var(--hairline);background:var(--card);">
       <thead><tr style="border-bottom:1px solid var(--hairline);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);"><th scope="col" style="text-align:left;font-weight:700;padding:13px 18px;">chain</th><th scope="col" style="text-align:left;font-weight:700;padding:13px 18px;">asset</th><th scope="col" style="text-align:left;font-weight:700;padding:13px 18px;">caip-2</th><th scope="col" style="text-align:right;font-weight:700;padding:13px 18px;">calls settled</th></tr></thead>
@@ -256,9 +247,9 @@ PAYMENT-RESPONSE: eyJzdWNjZXNzIjp0cnVlLCJ0cmFuc2FjdGlvbiI6&hellip;
 
 <section id="who" style="background:var(--panel);margin-top:64px;border-top:1px solid var(--hairline);border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:56px 30px;">
-    <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent-lit);margin-bottom:12px;">06 / ADOPTION</div>
+    <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent-lit);margin-bottom:12px;">05 / ADOPTION</div>
     <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 20px;color:var(--on-panel);">Who is actually settling x402 payments?</h2>
-    <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--on-panel-muted);max-width:820px;margin:0 0 30px;">Not a forecast: a ranking of real sellers by Base USDC settled volume, built by crawling public x402 sellers and reading the chain. Agent402's own row is left out, so the table is evidence from other sellers.</p>
+    <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--on-panel-muted);max-width:820px;margin:0 0 30px;">Sellers ranked by Base USDC settled volume, from crawling public x402 sellers and reading the chain. Agent402's own row is left out.</p>
     <div class="wx-scroll">
       <table style="font-family:var(--font-mono);font-size:var(--fs-sm);border:1.5px solid var(--panel-rule-2);background:var(--panel);">
         <thead><tr style="border-bottom:1px solid var(--panel-rule-2);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--on-panel-faint);"><th scope="col" style="text-align:left;font-weight:400;padding:12px 18px;width:40px;">#</th><th scope="col" style="text-align:left;font-weight:400;padding:12px 18px;">seller</th><th scope="col" style="text-align:right;font-weight:400;padding:12px 18px;">usdc settled</th><th scope="col" style="text-align:right;font-weight:400;padding:12px 18px;">calls</th><th scope="col" style="text-align:right;font-weight:400;padding:12px 18px;">buyers</th></tr></thead>
@@ -274,9 +265,8 @@ PAYMENT-RESPONSE: eyJzdWNjZXNzIjp0cnVlLCJ0cmFuc2FjdGlvbiI6&hellip;
 </section>
 
 <section id="start" style="max-width:1180px;margin:0 auto;padding:64px 30px 0;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">07 / GET STARTED</div>
-  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 20px;color:var(--ink);">Start on either side of the 402.</h2>
-  <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 30px;">x402 has two sides, and both are open. Charge for what you serve, or pay for what you need.</p>
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">06 / GET STARTED</div>
+  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 30px;color:var(--ink);">Start on either side of the 402.</h2>
   <div class="wx-2col" style="display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid var(--hairline);">
     <div style="padding:26px;border-right:1px solid var(--hairline);background:var(--card);display:flex;flex-direction:column;">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:16px;">SELL</div>
@@ -301,7 +291,7 @@ PAYMENT-RESPONSE: eyJzdWNjZXNzIjp0cnVlLCJ0cmFuc2FjdGlvbiI6&hellip;
 </section>
 
 <section id="faq" style="max-width:900px;margin:0 auto;padding:64px 30px 56px;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">08 / QUESTIONS</div>
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">07 / QUESTIONS</div>
   <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 30px;color:var(--ink);">Questions people and agents ask.</h2>
   <div style="display:flex;flex-direction:column;gap:0;border-top:1px solid var(--hairline);">${faqHtml}</div>
 </section>

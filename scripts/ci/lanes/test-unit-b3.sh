@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (10 scripts, one process each)
+# @step 1: Offline suites (13 scripts, one process each)
 # /api/skill-packs.json shape (what stdio agent402-mcp consumes at startup)
 t node scripts/test-skill-packs-json.js
 # /api/stats envelope (M2M economy counters — rail breakdown, revenue proof, tools floor)
@@ -21,6 +21,12 @@ t node scripts/test-tool-page-content.js
 t node scripts/test-tool-page-mpp.js
 # Tool pages keep to a word budget: lead 45 prose words, body 250 (code, tables and the tool's own description left out; boots FREE_MODE with MPP and Tempo configured, offline)
 t node scripts/test-tool-page-words.js
+# A directory row shows a tool's one line: a whole sentence within the word budget, never a cut ending in an ellipsis (category pages, /markets; boots FREE_MODE)
+t node scripts/test-tool-lines.js
+# No page module or wiki page puts a wallet key on a command line; the seven that did show the setup command (offline)
+t node scripts/test-no-key-on-command-line.js
+# Explainers, guides, /crawler, /contribute and /markets keep to a prose word budget under their count before the trim (boots FREE_MODE)
+t node scripts/test-explainer-page-words.js
 # Every tool category is a CATEGORIES key (breadcrumb + category page), decide included (offline + booted)
 TARGET_URL=http://localhost:3000 t node scripts/test-tool-categories.js
 
