@@ -25,6 +25,7 @@ import { join } from "node:path";
 import express from "express";
 import { stubGuardResolver } from "./lib/guard-resolver-stub.js";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.error("FAIL -", m); } };
@@ -220,7 +221,7 @@ function recorder(status = 200) {
     const r = await post({ "X-Agent402-Notify-Url": "https://hooks.receiver.test/jobs" });
     const j = await r.json();
     ok(r.status === 202 && j.notify?.secret === notifySecretFor(KEY, j.jobId), `the 202 hands back the notice's secret (HTTP ${r.status})`);
-    for (let i = 0; i < 100 && rec.calls.length === 0; i++) await new Promise((res) => setTimeout(res, 20));
+    await waitUntil(() => rec.calls.length > 0, { stepMs: 20 });
     const body = rec.calls[0] ? JSON.parse(rec.calls[0].body) : {};
     ok(rec.calls.length === 1 && body.id === j.jobId && body.status === "completed" && body.statusUrl === `/api/jobs/${j.jobId}` && verifySignature(j.notify.secret, rec.calls[0].headers[SIGNATURE_HEADER], rec.calls[0].body), "the job's notice is sent once, signed, naming its status link");
     const plain = await post({});
@@ -311,7 +312,7 @@ function recorder(status = 200) {
     await nf.registerEmail(a.taskId, ADDR, { ttlMs: store.TTL_MS, client: "192.0.2.1" });
     nf.admit(a.taskId);
     const done = await store.complete(a.taskId, { content: [{ type: "text", text: "the result" }] });
-    for (let i = 0; i < 50 && nf.hasEmail(a.taskId); i++) await new Promise((r) => setTimeout(r, 10));
+    await waitUntil(() => !nf.hasEmail(a.taskId), { stepMs: 10 });
     const recd = await store.get(a.taskId);
     ok(done === true && recd?.status === "completed" && tries === 2 && !nf.hasEmail(a.taskId), `a failing mail (two tries) leaves the job completed and the address gone (tries ${tries})`);
     const files = readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => readFileSync(join(dir, f), "utf8"));
@@ -340,7 +341,7 @@ function recorder(status = 200) {
       const text = await r.text();
       const j = JSON.parse(text);
       ok(r.status === 202 && j.notify?.email === "will-send" && !text.toLowerCase().includes("inbox.receiver.test"), "the 202 says a mail will be sent and never shows the address");
-      for (let i = 0; i < 100 && sent.length === 0; i++) await new Promise((res) => setTimeout(res, 20));
+      await waitUntil(() => sent.length > 0, { stepMs: 20 });
       ok(sent.length === 1 && sent[0].to === ADDR && sent[0].text.includes(j.jobId), "the job's message is sent once to the address");
       ok(seen.length === 1 && seen[0] === JSON.stringify({ q: 1 }), `the tool's input never carries the address (${seen[0]})`);
       const status = await (await fetch(`http://127.0.0.1:${port}/api/jobs/${j.jobId}`)).text().catch(() => "");
@@ -384,7 +385,7 @@ function recorder(status = 200) {
   const server = await new Promise((r) => { const sv = app.listen(0, "127.0.0.1", () => r(sv)); });
   port = server.address().port;
   const post = (path, body, headers = {}) => fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Prefer: "respond-async", "X-Pow-Solution": "bogus", ...headers }, body: JSON.stringify(body) });
-  const waitDone = async (id) => { for (let i = 0; i < 100; i++) { const j = await (await fetch(`http://127.0.0.1:${port}/api/jobs/${id}`).catch(() => null))?.json?.().catch(() => null); if (!j || j.status !== "working") break; await new Promise((r) => setTimeout(r, 20)); } await new Promise((r) => setTimeout(r, 30)); };
+  const waitDone = async (id) => { await waitUntil(async () => { const j = await (await fetch(`http://127.0.0.1:${port}/api/jobs/${id}`).catch(() => null))?.json?.().catch(() => null); return !j || j.status !== "working"; }, { stepMs: 20 }); await new Promise((r) => setTimeout(r, 30)); };
   app.get("/api/jobs/:id", jobs.statusHandler);
   try {
     let accepted = 0;
@@ -404,7 +405,7 @@ function recorder(status = 200) {
     const r = await post("/ran-failed", { notifyEmail: ADDR }, { "X-Forwarded-For": "198.51.100.40" });
     const j = await r.json();
     await waitDone(j.jobId);
-    for (let i = 0; i < 50 && mails.length === 0; i++) await new Promise((res) => setTimeout(res, 20));
+    await waitUntil(() => mails.length > 0, { stepMs: 20 });
     ok(r.status === 202 && mails.length === 1 && mails[0].to === ADDR && /status: failed/.test(mails[0].text), `a run whose handler started and then failed is mailed (${mails.length})`);
   } finally { await new Promise((r) => server.close(r)); __setJobNoticesForTest(null); rmSync(dir, { recursive: true, force: true }); }
 

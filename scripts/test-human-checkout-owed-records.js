@@ -20,6 +20,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHumanCheckout } from "../src/human-checkout.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -187,9 +188,9 @@ try {
     await wait(200);
     ok(ids(await hc2.owedRefunds()).join() === "cs_cap_full", "control: stop() before the first run leaves the record owed");
     hc2.start({ firstMs: 20, intervalMs: 3_600_000 });
-    for (let i = 0; i < 100 && ids(await hc2.owedRefunds()).length; i++) await wait(20);
+    await waitUntil(async () => ids(await hc2.owedRefunds()).length === 0, { stepMs: 20 });
     hc2.stop();
-    ok(ids(await hc2.owedRefunds()).length === 0, "the read-back's first run after start() records the dashboard refund");
+    ok(ids(await hc2.owedRefunds()).length === 0, "the read-back's first run after start() records the dashboard refund inside the 60 s deadline");
   }
 
   // ---- a pending refund is not a refund -------------------------------------
@@ -272,12 +273,12 @@ try {
     const hcT = mk(dir);
     hcT.start({ firstMs: 10, intervalMs: 3_600_000, pendingIntervalMs: 40 });
     try {
-      for (let i = 0; i < 100 && (await hcT.owedRefunds()).find((x) => x.id === "cs_t_pend")?.pending !== true; i++) await wait(10);
-      ok((await hcT.owedRefunds()).find((x) => x.id === "cs_t_pend")?.pending === true, "setup: the first (full) pass marks the pending refund");
+      await waitUntil(async () => (await hcT.owedRefunds()).find((x) => x.id === "cs_t_pend")?.pending === true, { stepMs: 10 });
+      ok((await hcT.owedRefunds()).find((x) => x.id === "cs_t_pend")?.pending === true, "setup: the first (full) pass marks the pending refund inside the 60 s deadline");
       // Stripe finishes it; the plain one is refunded by hand at the same time.
       pend.refunds[0].status = "succeeded";
       plain.refunds = [{ id: "re_t_plain", status: "succeeded", created: 3 }]; plain.fullyRefunded = true;
-      for (let i = 0; i < 100 && ids(await hcT.owedRefunds()).includes("cs_t_pend"); i++) await wait(10);
+      await waitUntil(async () => !ids(await hcT.owedRefunds()).includes("cs_t_pend"), { stepMs: 10 });
       ok(!ids(await hcT.owedRefunds()).includes("cs_t_pend"), "a short pass records the pending refund once Stripe finishes it, long before the next full pass");
       await wait(150);
       ok(ids(await hcT.owedRefunds()).includes("cs_t_plain"), "control: a record not marked pending waits for the next full pass");

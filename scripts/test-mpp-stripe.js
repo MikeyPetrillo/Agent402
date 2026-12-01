@@ -30,6 +30,7 @@ import { createReplayGuard } from "../src/replay-guard.js";
 import { fullAnswerMiddleware } from "../src/full-answer.js";
 import { rawGet } from "./lib/raw-get.js";
 import { __setTestClient } from "../src/shared-limit.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { console.error("FAIL:", m); process.exit(1); } };
@@ -414,7 +415,7 @@ for (const seam of [true, false]) {
   try {
     captureMs = 600;
     const first = post(tokenCred("spt_slow"));
-    for (let i = 0; i < 40 && capturing === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    await waitUntil(() => capturing !== 0, { stepMs: 10 });
     const midCapture = capturing === 1;
     const nine = await Promise.all(Array.from({ length: 9 }, () => post(tokenCred("spt_slow"))));
     const one = await first;

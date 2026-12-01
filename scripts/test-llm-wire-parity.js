@@ -33,6 +33,7 @@ import { _setModelCatalogForTest } from "../src/model-catalog.js";
 import { readFileSync } from "node:fs";
 import { perReplica } from "../src/rate-limit.js";
 import { METERED_UNPAID_QUOTES_PER_MIN } from "../src/unpaid-quote-budget.js";
+import { waitUntil } from "./lib/wait-until.js";
 const { costsOrStandIn } = await import("./lib/stand-in-costs.js");
 const COSTS = costsOrStandIn("test-llm-wire-parity");
 
@@ -341,8 +342,8 @@ try {
     TEMPO_API_KEY: "", STRIPE_SECRET_KEY: "",
   } });
   let ready = false;
-  for (let i = 0; i < 160 && !ready; i++) { ready = (await fetch(`${paid.url}/api/search?q=x`)).status === 402; if (!ready) await sleep(250); }
-  if (!ready) throw new Error("the x402 gate never answered a 402");
+  ready = await waitUntil(async () => (await fetch(`${paid.url}/api/search?q=x`)).status === 402, { stepMs: 250 });
+  if (!ready) throw new Error("the x402 gate did not answer a 402 inside the 60 s deadline");
   await sleep(300);
   const M = "v1-chat-metered";
   // A payment built from the route's own 402 offer for a servable body: its

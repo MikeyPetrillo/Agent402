@@ -20,6 +20,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stubGuardResolver } from "./lib/guard-resolver-stub.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const TMP = mkdtempSync(join(tmpdir(), "a402-mcp-task-notify-"));
 process.env.REFUND_DB_DIR = TMP;
@@ -90,12 +91,8 @@ const CAPS = { "io.modelcontextprotocol/clientCapabilities": { extensions: { [TA
 const ADDR = "reader@inbox.receiver.test";
 const call = (meta, params) => rpc("tools/call", { name: "catalog.call", arguments: { slug: "research", params }, _meta: { ...CAPS, ...meta } });
 async function untilDone(taskId) {
-  for (let i = 0; i < 100; i++) {
-    const r = await rpc("tasks/get", { taskId, _meta: CAPS });
-    if (r.json.result?.status && r.json.result.status !== "working") return r;
-    await sleep(50);
-  }
-  return null;
+  let r = null;
+  return await waitUntil(async () => { r = await rpc("tasks/get", { taskId, _meta: CAPS }); return r.json.result?.status && r.json.result.status !== "working"; }, { stepMs: 50 }) ? r : null;
 }
 
 try {
@@ -111,7 +108,7 @@ try {
   ok(seen.length === 1 && seen[0] === JSON.stringify({ q: "hello" }), `the tool's input never carries the address (${seen[0]})`);
   const done = await untilDone(handle.taskId);
   ok(done?.json.result?.status === "completed" && !done.text.toLowerCase().includes("inbox.receiver.test"), "the task completes and tasks/get never shows the address");
-  for (let i = 0; i < 50 && (posts.length < 1 || mails.length < 1); i++) await sleep(20);
+  await waitUntil(() => posts.length >= 1 && mails.length >= 1, { stepMs: 20 });
   const body = posts[0] ? JSON.parse(posts[0].body) : {};
   ok(posts.length === 1 && posts[0].url === "https://hooks.receiver.test/tasks" && body.id === handle.taskId && body.kind === "mcp-task" && body.status === "completed", "one POST names the task and its status");
   ok(posts[0] && verifySignature(told.secret, posts[0].headers[SIGNATURE_HEADER], posts[0].body), "the POST's signature verifies with the handed-back secret");
@@ -145,7 +142,7 @@ try {
   const p0 = posts.length, m0 = mails.length;
   const sf = await call({ [NOTIFY_META]: "https://hooks.receiver.test/started" }, { q: "s", notifyEmail: "starter@inbox.receiver.test" });
   const sdone = sf.json.result?.taskId ? await untilDone(sf.json.result.taskId) : null;
-  for (let i = 0; i < 50 && (posts.length === p0 || mails.length === m0); i++) await sleep(20);
+  await waitUntil(() => posts.length !== p0 && mails.length !== m0, { stepMs: 20 });
   ok(sf.json.result?.resultType === "task" && sdone && posts.length === p0 + 1 && mails.length === m0 + 1 && mails[mails.length - 1].to === "starter@inbox.receiver.test", `a task whose handler started inside the window and then failed sends its notice and its mail (${posts.length - p0} posts, ${mails.length - m0} mails)`);
   answerStatus = 200;
   // 6. A run that ends just after the gate window, while the email's
@@ -155,7 +152,7 @@ try {
   const p1 = posts.length, m1 = mails.length;
   const fastRun = await call({ [NOTIFY_META]: "https://hooks.receiver.test/fast" }, { q: "fast", notifyEmail: "quick@inbox.receiver.test" });
   const fdone2 = fastRun.json.result?.taskId ? await untilDone(fastRun.json.result.taskId) : null;
-  for (let i = 0; i < 50 && (posts.length === p1 || mails.length === m1); i++) await sleep(20);
+  await waitUntil(() => posts.length !== p1 && mails.length !== m1, { stepMs: 20 });
   ok(fastRun.json.result?.resultType === "task" && fdone2?.json.result?.status === "completed" && posts.length === p1 + 1 && mails.length === m1 + 1 && mails[mails.length - 1].to === "quick@inbox.receiver.test", `a run that ends while its email registers still sends its notice and its mail (${posts.length - p1} posts, ${mails.length - m1} mails)`);
   ok(!notices.has(fastRun.json.result?.taskId) && !notices.hasEmail(fastRun.json.result?.taskId), "...and holds nothing after");
   delayMs = 400; mailCheckMs = 0;

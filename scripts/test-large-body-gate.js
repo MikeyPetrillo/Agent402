@@ -17,6 +17,7 @@ import { EventEmitter } from "node:events";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createLargeBodyGate, unlessBodyUnread, UNPAID_BODY_MAX_BYTES } from "../src/large-body-gate.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, fail = 0;
@@ -440,9 +441,9 @@ srv.stdout.on("data", (d) => { log += d; });
 srv.stderr.on("data", (d) => { log += d; });
 try {
   let B = null;
-  for (let i = 0; i < 180 && !B; i++) { const m = log.match(/listening on :(\d+)/); if (m) B = `http://127.0.0.1:${m[1]}`; else await sleep(500); }
+  await waitUntil(() => { const m = log.match(/listening on :(\d+)/); if (m) B = `http://127.0.0.1:${m[1]}`; return !!m; }, { deadlineMs: 120_000, stepMs: 500 });
   if (!B) throw new Error(`server never came up:\n${log.slice(-600)}`);
-  for (let i = 0; i < 60; i++) { try { if ((await fetch(`${B}/health`)).ok) break; } catch { /* not yet */ } await sleep(500); }
+  await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
 
   const post = async (path, body, headers = {}) => {
     const r = await fetch(B + path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
@@ -487,7 +488,7 @@ try {
   // 2. An unpaid large image edit gets the same 402 as a small one, unread.
   const small = JSON.stringify({ prompt: "make it blue", images: ["data:image/png;base64,AAAA"] });
   // The paywall answers once the facilitator's supported kinds are loaded.
-  for (let i = 0; i < 60 && (await post("/v1/images/edits", small)).status !== 402; i++) await sleep(500);
+  await waitUntil(async () => (await post("/v1/images/edits", small)).status === 402, { stepMs: 500 });
   const img = Buffer.alloc(1800 * 1024, 7).toString("base64");
   const big = JSON.stringify({ prompt: "make it blue", images: ["data:image/png;base64," + img] });
   const q1 = await post("/v1/images/edits", small);

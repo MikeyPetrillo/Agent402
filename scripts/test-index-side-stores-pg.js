@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requireTestPg } from "./lib/test-pg.js";
+import { waitUntil } from "./lib/wait-until.js";
 requireTestPg({ label: "test-index-side-stores-pg" });
 
 process.env.X402_INDEX_CRAWL = "off";
@@ -27,9 +28,9 @@ try {
   for (const m of [A, B]) {
     await Promise.all([m.loadSuccessions(), m.loadGoneRoutes(), m.loadSubmittedSeeds()]);
     m.loadRemovedOrigins();
-    for (let i = 0; i < 200 && !m.removalsKnown(); i++) await new Promise((r) => setTimeout(r, 20));
+    await waitUntil(() => m.removalsKnown(), { stepMs: 20 });
   }
-  ok(A.removalsKnown() && B.removalsKnown(), "both containers loaded every side store");
+  ok(A.removalsKnown() && B.removalsKnown(), "both containers loaded every side store inside the 60 s deadline");
   const settle = async () => { await A.__sideStoresSettledForTest(); await B.__sideStoresSettledForTest(); };
 
   // ---- gone-route marks --------------------------------------------------------

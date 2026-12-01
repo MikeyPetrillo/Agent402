@@ -13,6 +13,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { NOT_CHARGED, notChargedOn, notChargedHere, isRouteCall, runAsRouteCall, runAsStep, claimLater, claimNow } from "../src/not-charged.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 let pass = 0, fail = 0;
@@ -218,9 +219,9 @@ proc.stdout.on("data", (d) => portFrom(String(d)));
 proc.stderr.on("data", (d) => portFrom(String(d)));
 const stop = () => { try { proc.kill("SIGTERM"); } catch { /* gone */ } };
 try {
-  for (let i = 0; i < 240 && !base; i++) await new Promise((r) => setTimeout(r, 250));
-  if (!base) throw new Error("server did not report its port");
-  for (let i = 0; i < 120; i++) { try { if ((await fetch(`${base}/health`)).ok) break; } catch { /* booting */ } await new Promise((r) => setTimeout(r, 500)); }
+  await waitUntil(() => !!base, { deadlineMs: 120_000, stepMs: 250 });
+  if (!base) throw new Error("server did not report its port inside the 120 s deadline");
+  await waitUntil(async () => { try { return (await fetch(`${base}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
   const post = async (path, body) => { const r = await fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); return { status: r.status, j: await r.json().catch(() => null) }; };
   const direct = await post("/api/x-user", { username: "agent402" });
   ok(direct.status === 503 && /X data tools are temporarily unavailable\. Nothing was charged\.$/.test(direct.j?.error || ""), `the route binder's call prints the sentence (${direct.status} ${direct.j?.error})`);

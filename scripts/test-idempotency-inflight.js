@@ -14,6 +14,7 @@ import { createCredits } from "../src/credits.js";
 import { createIdempotency, implicitReplayAllowed } from "../src/idempotency.js";
 import { paymentNonceIdentityOf } from "../src/payer.js";
 import { hasLastingEffect } from "../src/hangup-forgiveness.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 // A regression here tends to hang (a duplicate that reaches the handler parks on the
@@ -51,7 +52,7 @@ const call = (body, idem) => fetch(`${B}/api/slow`, {
   body: JSON.stringify(body),
 });
 const spent = () => cr.balance(KEY).spentUsd;
-const waitFor = async (cond) => { for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => setTimeout(r, 5)); };
+const waitFor = (cond) => waitUntil(cond, { stepMs: 5 });
 
 try {
   // 1. The first keyed call is still running when its copy arrives.

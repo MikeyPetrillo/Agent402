@@ -11,12 +11,12 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
+import { waitUntil } from "./lib/wait-until.js";
 
 const PORT = 3079;
 const B = `http://127.0.0.1:${PORT}`;
 const SECRET = "test-mpp-canary-secret";
 const POW = "test-pow-canary-secret";
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { console.error("FAIL:", m); if (proc) proc.kill(); process.exit(1); } };
 
@@ -41,8 +41,8 @@ let proc = spawn(process.execPath, ["src/server.js"], {
 
 try {
   let up = false;
-  for (let i = 0; i < 60; i++) { try { if ((await fetch(`${B}/health`)).ok) { up = true; break; } } catch { /* booting */ } await sleep(500); }
-  ok(up, "server booted");
+  up = await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
+  ok(up, "server booted inside the 120 s deadline");
 
   // The engine must actually be mounted, or every assertion below passes
   // vacuously against a server that has no subscriptions at all.

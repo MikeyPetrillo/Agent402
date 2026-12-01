@@ -41,6 +41,7 @@ import { join } from "node:path";
 import { bootPaidServer } from "./lib/paid-boot.js";
 import { guardsTable, useGuardsTable } from "./lib/credits-guards-table.js";
 import "./lib/credits-loose-checks.js"; // wide purchase checks: this suite tests the sign-in, not them
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -671,7 +672,7 @@ const mailSink = createServer((req, res) => {
 await new Promise((r) => mailSink.listen(0, "127.0.0.1", r));
 const isCode = (m) => /sign-in code/.test(m.subject || "");
 const codeMails = (to) => mails.filter((m) => m.to === to && isCode(m));
-const waitMail = async (to, n, which = isCode) => { for (let i = 0; i < 100; i++) { const got = mails.filter((m) => m.to === to && which(m)); if (got.length >= n) return got[n - 1]; await new Promise((r) => setTimeout(r, 50)); } return null; };
+const waitMail = async (to, n, which = isCode) => { let got = []; return await waitUntil(() => (got = mails.filter((m) => m.to === to && which(m))).length >= n, { stepMs: 50 }) ? got[n - 1] : null; };
 
 // Lifetimes from the environment; the limits from this run's private table
 // (scripts/lib/credits-guards-table.js), read back from it, never typed.

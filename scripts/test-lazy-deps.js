@@ -33,6 +33,7 @@ import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
 import { LAZY_PACKAGES, MAIN_THREAD_PACKAGES } from "../src/tools/lazy-deps.js";
 import { bound } from "./lib/ours-clock.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -97,8 +98,8 @@ async function boot(extraEnv) {
   // The hook writes the graph from a timer armed during the entry module's
   // evaluation; under a loaded runner that timer can fire after the listen
   // line, so wait for the file itself rather than assume the order.
-  for (let i = 0; i < 300 && !existsSync(s.graphFile); i++) await new Promise((r) => setTimeout(r, 50));
-  if (!existsSync(s.graphFile)) throw new Error(`boot graph never written to ${s.graphFile}; server log tail: ${s.log.slice(-1500)}`);
+  await waitUntil(() => existsSync(s.graphFile), { stepMs: 50 });
+  if (!existsSync(s.graphFile)) throw new Error(`boot graph not written to ${s.graphFile} inside the 60 s deadline; server log tail: ${s.log.slice(-1500)}`);
   return s;
 }
 

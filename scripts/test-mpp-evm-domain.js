@@ -28,6 +28,7 @@ import { Challenge, Credential, PaymentRequest, x402 } from "mppx";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { diagnoseEvmAuthorizationDomain, domainMismatchDetail } from "../src/mpp-evm-domain.js";
 import { mppChallengesSuppressed, noteWrongDomainSigner, mppFallbackStatus, _resetMppFallback, _setMppFallbackLogger } from "../src/mpp-fallback.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const PORT = 3105;
 const FAC_PORT = 3106;
@@ -50,7 +51,6 @@ let proc = null;
 let facilitator = null;
 const fail = (m) => { console.error("FAIL:", m); proc?.kill("SIGKILL"); facilitator?.close(); process.exit(1); };
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m); };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- stub facilitator: counts every verify/settle so "never asked" is provable ----
 const facCalls = { verify: 0, settle: 0 };
@@ -122,13 +122,13 @@ proc.stderr?.on("data", keep);
 proc.on("exit", (code, sig) => { if (code) keep(`\n[server exited code=${code} sig=${sig}]`); });
 
 let booted = false;
-for (let i = 0; i < 120; i++) { try { if ((await fetch(`${B}/health`)).ok) { booted = true; break; } } catch {} await sleep(500); }
+booted = await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
 // A boot that never happened must SAY so. Falling through to the first fetch
 // reported "TypeError: fetch failed" with no cause - which is how a corrupt
 // /tmp/agent402.db (every server-booting test shares that one path) looks
 // exactly like a paywall bug. Measured locally 2026-08-31.
 if (!booted) {
-  console.error(`server never answered /health on ${B} within 60s. Server said:\n${serverLog || "<nothing>"}`);
+  console.error(`server did not answer /health on ${B} inside the 120 s deadline. Server said:\n${serverLog || "<nothing>"}`);
   process.exit(1);
 }
 

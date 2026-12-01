@@ -27,6 +27,7 @@ import dnsPromises from "node:dns/promises";
 import { register, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { waitUntil } from "./lib/wait-until.js";
 
 // The shared controls read their mode at import: Redis mode, with the client
 // injected below (nothing connects). Short deadlines keep the holds short.
@@ -267,8 +268,8 @@ if (firstCallAllowanceConfig().enabled) {
   let started = 0;
   const run = (ctx) => new Promise((r) => { started++; ctx.signal.addEventListener("abort", () => r("stopped")); });
   const ticks = Promise.all([sdb.withLease("loop-deadline-hangs", { ttlMs: 5000, log: () => {} }, run), sdb.withLease("loop-deadline-kept", { ttlMs: 5000, log: () => {} }, run)]);
-  for (let i = 0; i < 400 && started < 2; i++) await new Promise((r) => setTimeout(r, 5));
-  ok(started === 2, "lease release: both leases are acquired on the state database's pool");
+  await waitUntil(() => started >= 2, { stepMs: 5 });
+  ok(started === 2, "lease release: both leases are acquired on the state database's pool inside the 60 s deadline");
   const t0 = performance.now();
   const n0 = await sdb.releaseHeldLeases({ timeoutMs: 100 });
   ok(n0 === 0 && deletes.hangs === 1 && deletes.kept === 1 && performance.now() - t0 < 700, `lease release: a release that never answers still ends at the deadline, and a failed one is kept (${n0} released, ${Math.round(performance.now() - t0)} ms)`);

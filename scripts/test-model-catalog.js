@@ -20,6 +20,7 @@ import { PUSH_EXCEPTION } from "../src/tempo-push-debts.js";
 import { upstreamCostsLoaded } from "../src/upstream-costs.js";
 import { METERED_UNPAID_QUOTES_PER_MIN } from "../src/unpaid-quote-budget.js";
 import { Challenge, Credential } from "mppx";
+import { waitUntil } from "./lib/wait-until.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let pass = 0, fail = 0;
@@ -343,11 +344,11 @@ try {
   B = srv.url;
   // The x402 gate answers 402s once it has read the facilitator's /supported.
   let ready = false;
-  for (let i = 0; i < 120 && !ready; i++) { ready = (await fetch(`${B}/api/search?q=x`)).status === 402; if (!ready) await sleep(250); }
-  if (!ready) throw new Error("the x402 gate never answered a 402");
-  for (let i = 0; i < 40 && !catalogReads; i++) await sleep(100);
+  ready = await waitUntil(async () => (await fetch(`${B}/api/search?q=x`)).status === 402, { stepMs: 250 });
+  if (!ready) throw new Error("the x402 gate did not answer a 402 inside the 60 s deadline");
+  await waitUntil(() => catalogReads > 0, { stepMs: 100 });
   await sleep(200);
-  ok(catalogReads >= 1, "the server read the live list at boot");
+  ok(catalogReads >= 1, "the server read the live list at boot, inside the 60 s deadline");
   const post = (model, content = `hi ${PROMPT_MARK}`) => fetch(`${B}/v1/metered/chat/completions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model, messages: [{ role: "user", content }], max_tokens: 5 }) });
   const logBefore = logAll().length;
   const r1 = await post(BAD);
