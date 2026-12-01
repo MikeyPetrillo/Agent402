@@ -40,8 +40,8 @@ const CHECKLIST = [
   { area: "access", item: "session cookie: HttpOnly, SameSite=Strict, Secure over HTTPS, Path scope, idle and absolute lifetime, server-side revocation", guards: [
     ["scripts/test-operator-auth.js", "cookie is HttpOnly", "SameSite=Strict (CSRF-safe)", "a login over HTTPS sets a Secure, HttpOnly, SameSite=Strict cookie", "scoped to Path=/__operator", "a session unused for longer than the idle window has ended", "the cookie keeps the 8-hour absolute lifetime"],
   ] },
-  { area: "access", item: "emailed links expire or are signed (manage link 7 days, unconfirmed alert signup forgotten, manage token kept out of caches and referrers)", guards: [
-    ["scripts/test-monitor-manage-link.js", "the link expires in 7 days", "refuses an expired or unsigned sub link"],
+  { area: "access", item: "emailed links expire or are signed (manage link 30 days, unconfirmed alert signup forgotten, manage token kept out of caches and referrers)", guards: [
+    ["scripts/test-monitor-manage-link.js", "the link expires in 30 days", "refuses an expired or unsigned sub link", "at its expiry the link opens no portal"],
     ["scripts/test-free-alerts.js", "unconfirmed signups are forgotten after their TTL"],
     ["scripts/test-mpp-manage-token.js", "MANAGE_RESPONSE_HEADERS"],
   ] },

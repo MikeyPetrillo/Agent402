@@ -16,7 +16,7 @@ every setting is listed in [configuration.md](configuration.md). To report a vul
 | Password hashing | Not applicable: no password is stored. The operator credential is a token exchanged for an opaque session id, and buyers authenticate by signature. | `scripts/test-security-checklist.js` (no password library or password column in `src/`) |
 | Admin routes | Every operator route lives under `/__operator/*`, is registered on the app itself so `/__operator/routes.json` lists it (`src/operator-routes.js`), and answers 404 without the token. The operator view of a public surface reads `X-Operator-Token` only and is `private, no-store`. | `scripts/test-operator-routes-refuse.js`, `scripts/test-cors.js` |
 | Session cookies | HttpOnly, SameSite=Strict, Secure over HTTPS, scoped to `Path=/__operator`, ended after an idle window (`OPERATOR_SESSION_IDLE_SECONDS`) inside an 8-hour absolute lifetime, and revocable on the server. | `scripts/test-operator-auth.js` |
-| Reset and emailed links | No password reset exists. Emailed manage links are signed and expire (7 days); an unconfirmed alert signup is forgotten; manage tokens are kept out of caches and referrers. | `scripts/test-monitor-manage-link.js`, `scripts/test-free-alerts.js`, `scripts/test-mpp-manage-token.js` |
+| Reset and emailed links | No password reset exists. Emailed manage links are signed and expire (30 days; an expired one emails a fresh link to the address on file); an unconfirmed alert signup is forgotten; manage tokens are kept out of caches and referrers. | `scripts/test-monitor-manage-link.js`, `scripts/test-free-alerts.js`, `scripts/test-mpp-manage-token.js` |
 
 ## Secrets
 

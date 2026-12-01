@@ -500,7 +500,7 @@ function hangupForgivenessKeys(req) {
 import { mppProblem, sendMppProblem } from "./mpp-problem.js";
 import { settleReceiptHeaderGuard } from "./facilitator-diagnostics.js";
 import { monitorsPage, monitorThanksPage } from "./monitors-page.js";
-import { createManageLinkHandler, subManageMessage } from "./monitor-manage-link.js";
+import { createManageLinkHandler, createManageOpenHandler, createFreshLinkHandler, subManageMessage, reportManageMessage, manageExpiryAt } from "./monitor-manage-link.js";
 import { insiderPage, fundPage, dossierPage, hubPage, loadTeaser, normalizeTicker, normalizeManagerSlug, isSeededTicker, seededManager, programmaticThinReady } from "./programmatic-pages.js";
 import { createMonitorScheduler } from "./monitor-scheduler.js";
 import { createCredits, sellablePacks } from "./credits.js";
@@ -511,7 +511,7 @@ import { refuseCreditsKeyInUrl } from "./credits-key-url.js";
 import { createJsonDocument as createCreditsAccountStore } from "./json-document.js";
 import { creditsAccountPage, creditsVerifyPage, creditsNoticePage, creditsNoticeOffPage } from "./credits-account-page.js";
 import { mountCreditsSpend } from "./credits-spend.js";
-import { sendMonitorEmail, emailSendStatus, subscriptionPriceText } from "./email.js";
+import { sendMonitorEmail, emailSendStatus, emailEnabled, subscriptionPriceText } from "./email.js";
 import { probeDomain, normDomain } from "./tools/domain-audit-kit.js";
 import { latest13fFiling, resolveManager as edgarResolveManager } from "./tools/edgar-kit.js";
 import { resolveSpend as resolveExternalSpend, globalUnsettledStatus } from "./external-spend-guard.js";
@@ -587,7 +587,7 @@ import { conformanceDocumentCached, resetConformanceCache, CONFORMANCE_PATH } fr
 import { refundTermsFullDocumentCached, resetRefundTermsCache, REFUND_TERMS_PATH } from "./refund-terms-doc.js";
 import { toolReliabilityDocument, toolOutcomesCached, toolReliabilityEnabled, TOOL_RELIABILITY_PATH, TOOL_RELIABILITY_WINDOW_HOURS, TOOL_RELIABILITY_MIN_SAMPLE } from "./tool-reliability.js";
 import { crawlerPage } from "./crawler-page.js";
-import { companyPage } from "./company.js";
+import { companyPage, COMPANY_MAILBOXES } from "./company.js";
 import { pressPage } from "./press-page.js";
 import { sampleJson, sampleMeta, midSentence } from "./sample-reports.js";
 import { createFreeAlerts, alertFormHtml, ALERT_KIND_FOR_REPORT_KIND, hostnameShapedToken } from "./free-alerts.js";
@@ -1157,7 +1157,7 @@ import { createTempoPushDebts, startTempoHeldClaimSweep, tempoLedgerPayerPending
 import { refundLedgerBackend, recordRefundOwed, refundByEvidence, refundsByTransaction, refundByEvidenceFresh, voidOwedOnClaim, voidOwedOnResend, noteResendAnswerSent, voidOwedForServe, reopenHeldClaim, renoteVoidRefund, renoteOwedRefund, promoteOwedToHangup, restateOwedAsHandlerFailure, receiptProvesCharge, listRefunds, refundAlarmStatus, refundTotals, refundsCreatedBetween, refundLedgerFlush, owedRowsCreatedBy } from "./refund-ledger.js";
 import { lastReportCutoff, unclaimedReportWordShared } from "./refund-dormancy.js";
 import { recordServedCall, recordChargedFailure, networkFromPaymentResponse, decodeSettleReceipt, CAIP2_NAMES, getStats, getOperatorBreakdown, dbHealthy, statsPersistent, getDailyCalls, dailyCallsRecordingSince, getDailyUpstreamCalls, getSellerRegistrations, getDailyUpstreamSpend, chargedFailuresGenuineSince, statsFlush, recordReferralAnswer, referralAnswersByDay, recordFreeRoutingAnswer, freeRoutingUsage } from "./stats.js";
-import { timingSafeEqual, createHash, randomUUID, randomBytes } from "node:crypto";
+import { timingSafeEqual, createHash, createHmac, randomUUID, randomBytes } from "node:crypto";
 import { registerMemoryStore, memoryStoreFigures } from "./memory-stores.js";
 import { publicIndexBootWarnings } from "./facilitator-public-index.js";
 import { directUpstreamBootWarnings, directUpstreamReport } from "./gateway-direct-upstream.js";
@@ -6449,6 +6449,23 @@ app.post("/monitors/manage-link", express.urlencoded({ extended: false, limit: "
   labelOf: (product) => MONITOR_PRODUCTS_ALL[product]?.label || "monitor",
   ipLimiter: manageLinkIpLimiter, emailLimiter: manageLinkEmailLimiter, clientIp, page: alertPage,
 }));
+// The one action on an expired manage link: email a fresh link to the address
+// on file for that subscription. Mounted with or without Stripe, like the form
+// above, and it shares the form's per-address limit, so the two together
+// cannot flood one inbox.
+const freshLinkIpLimiter = createRateLimiter("manage-fresh", { perMin: 6, perHour: 40 });
+// Keyed on the SUBSCRIPTION (hashed), applied after the answer is written.
+const freshLinkSubLimiter = createRateLimiter("manage-fresh-sub", { perMin: 1, perHour: 2 });
+app.post("/monitors/manage/fresh", express.urlencoded({ extended: false, limit: "4kb" }), createFreshLinkHandler({
+  tokenOk: _manageTokenOk,
+  subIdOfReport: async (reportId) => (_monitors ? _monitors.subIdOfReportFresh(reportId) : null),
+  manageableSub: (subId) => (_subs ? _subs.manageableById(subId) : Promise.resolve(null)),
+  send: faSendEmail,
+  linkFor: (subId, exp) => `${BASE_URL}/monitors/manage?sub=${encodeURIComponent(subId)}&exp=${exp}&k=${_manageToken(subManageMessage(subId, exp))}`,
+  labelOf: (product) => MONITOR_PRODUCTS_ALL[product]?.label || "monitor",
+  ipLimiter: freshLinkIpLimiter, subLimiter: freshLinkSubLimiter, emailLimiter: manageLinkEmailLimiter, clientIp, page: alertPage,
+  mailOn: emailEnabled, supportEmail: COMPANY_MAILBOXES.operator,
+}));
 // Monitoring subscriptions - JSON routes + pages. The webhook is
 // mounted EARLY (raw body) above. Provisioning is belt-and-suspenders: the
 // confirm route records the sub from the paid session; the webhook keeps the
@@ -6486,40 +6503,33 @@ if (_subs) {
   // Explicit manage/cancel: mint the Stripe Customer Portal at click time, then
   // redirect. (The session id is the buyer's bearer for this purchase.)
   // Two bearers reach the portal: the checkout session id (the thanks page) or
-  // a delivered report id PLUS its keyed manage token `k` (the subscriber's
-  // email only). The bare report id is deliberately NOT enough: subscribers are
-  // told to share report links, and the portal shows card/billing details.
-  app.get("/monitors/manage", async (req, res) => {
-    if (limitedWithRetryAfter(res, sessionReadLimiter.check(clientIp(req)))) return res.status(429).type("text").send("Too many requests");
-    try {
-      let customer = null;
-      if (req.query.report && _monitors) {
-        const reportId = String(req.query.report || "");
-        if (!_manageTokenOk(reportId, req.query.k)) return res.redirect("/monitors");
-        // Both reads see the other container's writes: the report may have
-        // been delivered, and the subscription recorded, over there.
-        const subId = await _monitors.subIdOfReportFresh(reportId);
-        let rec = subId ? _subs.get(subId) : null;
-        if (subId && !rec) { await _subs.reload().catch(() => 0); rec = _subs.get(subId); }
-        if (rec?.customer) customer = rec.customer;
-      } else if (req.query.sub) {
-        // A link from the "Already subscribed?" form: keyed over the
-        // subscription id and an expiry (unix seconds).
-        const subId = String(req.query.sub || "").slice(0, 100);
-        const exp = Number(req.query.exp);
-        if (!Number.isSafeInteger(exp) || exp * 1000 < Date.now() || !_manageTokenOk(subManageMessage(subId, exp), req.query.k)) return res.redirect("/monitors#manage");
-        let rec = _subs.get(subId);
-        if (!rec) { await _subs.reload().catch(() => 0); rec = _subs.get(subId); }
-        if (rec?.customer) customer = rec.customer;
-      } else {
-        const r = await _subs.recordFromSession(String(req.query.session || ""));
-        if (r.status === "active" && r.customer) customer = r.customer;
-      }
-      if (!customer) return res.redirect("/monitors");
-      const { url } = await _subs.portalSession(customer);
-      res.redirect(url);
-    } catch { res.redirect("/monitors"); }
-  });
+  // a keyed manage link from the subscriber's email (over a delivered report
+  // id, or over the subscription id from the "Already subscribed?" form), each
+  // with its expiry. The bare report id is deliberately NOT enough: subscribers
+  // are told to share report links, and the portal shows card/billing details.
+  // An expired link renders the fresh-link page (src/monitor-manage-link.js).
+  app.get("/monitors/manage", createManageOpenHandler({
+    tokenOk: _manageTokenOk,
+    // Both reads see the other container's writes: the report may have been
+    // delivered, and the subscription recorded, over there.
+    subIdOfReport: async (reportId) => (_monitors ? _monitors.subIdOfReportFresh(reportId) : null),
+    customerOfSub: async (subId) => {
+      let rec = _subs.get(subId);
+      if (!rec) { await _subs.reload().catch(() => 0); rec = _subs.get(subId); }
+      return rec?.customer || null;
+    },
+    customerOfSession: async (sessionId) => {
+      const r = await _subs.recordFromSession(sessionId);
+      return r.status === "active" && r.customer ? r.customer : null;
+    },
+    portal: (customer) => _subs.portalSession(customer),
+    limited: (req, res) => {
+      if (!limitedWithRetryAfter(res, sessionReadLimiter.check(clientIp(req)))) return false;
+      res.status(429).type("text").send("Too many requests");
+      return true;
+    },
+    page: alertPage, mailOn: emailEnabled, supportEmail: COMPANY_MAILBOXES.operator,
+  }));
   // Delivered monitor reports: same page + viewer as one-shot reports, served
   // from the scheduler's store (no Stripe session - the report id is the bearer).
   app.get("/m/:reportId", (req, res) => res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow").type("html").send(reportDeliveryPage(String(req.params.reportId || ""), { api: "/api/m/", waitCopy: "Loading your monitor report.", baseUrl: BASE_URL, robots: "noindex, nofollow" })));
@@ -6619,7 +6629,9 @@ if (_allSubs) {
       manageUrlFor: (reportId) => {
         const subId = _monitors?.subIdOfReport(reportId);
         if (_mppSubs && subId && _mppSubs.isMine(subId)) return `${BASE_URL}/api/mpp/monitors/${encodeURIComponent(subId)}?token=${_mppSubs.manageToken(subId)}`;
-        return `${BASE_URL}/monitors/manage?report=${encodeURIComponent(reportId)}&k=${_manageToken(reportId)}`;
+        // Issued when the email is built, so it expires 30 days after that send.
+        const exp = manageExpiryAt(Date.now());
+        return `${BASE_URL}/monitors/manage?report=${encodeURIComponent(reportId)}&exp=${exp}&k=${_manageToken(reportManageMessage(reportId, exp))}`;
       },
       // How each subscriber cancels, for every email: a wallet subscriber by
       // a POST to its cancel endpoint (manage token in the link) or by
