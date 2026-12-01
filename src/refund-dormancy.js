@@ -144,7 +144,7 @@ export function unclaimedReportWord(rows, now = Date.now(), { credits = [] } = {
   for (const r of rows) if (r?.status !== "blocked" && listedForReport(r, now)) starts.push(Number(r.createdAt));
   for (const rec of credits) if (creditListedForReport(rec, now)) starts.push(creditActivityAt(rec));
   if (!starts.length) return "ok";
-  const oldestDue = listingOf(Math.min(...starts)).dueMs;
+  const oldestDue = listingOf(starts.reduce((a, b) => (b < a ? b : a))).dueMs;
   return now < oldestDue ? "due" : "overdue";
 }
 

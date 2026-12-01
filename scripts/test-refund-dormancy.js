@@ -146,6 +146,11 @@ const DAY = 86_400_000;
   ok(D.unclaimedReportWord([], AUG) === "ok" && D.unclaimedReportWord([YOUNG], AUG) === "ok" && D.unclaimedReportWord([LISTED], JUNE) === "ok", "the word reads ok with nothing listed");
   ok(D.unclaimedReportWord([LISTED, YOUNG], AUG) === "due" && D.unclaimedReportWord([LISTED], OCT31) === "due", "due from July 1 while a listed row is owed");
   ok(D.unclaimedReportWord([LISTED], NOV1) === "overdue" && D.unclaimedReportWord([LISTED], at("2028-06-01T00:00:00Z")) === "overdue", "overdue once November 1 has passed");
+  { // a very large set of listed rows still yields a word (a spread into Math.min throws past ~125k arguments)
+    const many = Array.from({ length: 200000 }, () => LISTED);
+    let w; try { w = D.unclaimedReportWord(many, AUG); } catch (e) { w = `threw ${e.name}`; }
+    ok(w === "due", `200,000 listed rows still read due (${w})`);
+  }
   ok(D.unclaimedReportWord([{ ...LISTED, status: "remitted" }, YOUNG], AUG) === "ok" && D.unclaimedReportWord([SYN], AUG) === "ok", "ok again once the listed row is remitted; our synthetic rows never page");
   ok(D.unclaimedReportWord([LISTED], at("2028-07-02T00:00:00Z")) === "overdue", "a row left unremitted past its report's due date stays overdue the next July, never due again");
   // The oldest listing decides: a row booked 2023-06-30 was first listed by the
