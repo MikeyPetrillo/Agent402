@@ -27,7 +27,7 @@ The `@x402/*` and `viem` packages pay wallet-only tools from your wallet; the fr
 
 ```js
 import OpenAI from "openai";
-import { agent402Tools } from "agent402-function-calling";
+import { agent402Toolkit } from "agent402-function-calling";
 import { wrapFetchWithPayment } from "@x402/fetch";
 import { x402Client } from "@x402/core/client";
 import { registerExactEvmScheme } from "@x402/evm/exact/client";
@@ -41,7 +41,7 @@ const openai = new OpenAI();
 
 // Pick the tools you want the model to know about. Smaller list = better tool-selection.
 // Web search, then a cited answer: both wallet-only, paid per call through payFetch.
-const { tools, execute } = await agent402Tools({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch });
+const { tools, execute } = await agent402Toolkit({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch });
 
 const messages = [{ role: "user", content: "Search the web for x402 payment protocol adoption, then answer with citations: what is the x402 payment protocol?" }];
 for (let turn = 0; turn < 4; turn++) {
@@ -59,19 +59,21 @@ for (let turn = 0; turn < 4; turn++) {
 **No wallet yet?** The pure-CPU tools (hash, uuid, base64, markdown, JSON and more) run free with proof-of-work and no wallet. Leave out `fetch`; the default (`freeOnly: true`) keeps only those tools:
 
 ```js
-const { tools, execute } = await agent402Tools({ slugs: ["hash", "uuid", "json-to-csv"] });
+const { tools, execute } = await agent402Toolkit({ slugs: ["hash", "uuid", "json-to-csv"] });
 ```
 
 ## Use with Assistants v2 or the Responses API
 
-The shape returned by `agent402Tools()` is the same OpenAI function-calling JSON used by every flavor of the OpenAI API. Pass `tools` directly to `assistants.create({ tools })` or to `responses.create({ tools })`.
+`agent402Toolkit()` returns a toolkit, `{ tools, execute, client }`: `tools` is the same OpenAI function-calling JSON used by every flavor of the OpenAI API, and `execute(name, args)` runs a tool call the model made. Pass `tools` directly to `assistants.create({ tools })` or to `responses.create({ tools })`.
+
+`agent402Toolkit` is the name from this release on; `agent402Tools`, the earlier name, is the same function and stays exported.
 
 ## More wallet-only tools
 
 The rest of the wallet-only catalog (browser, network, memory) is paid the same way: list the slugs beside `freeOnly: false` and the same `payFetch`.
 
 ```js
-const { tools, execute } = await agent402Tools({
+const { tools, execute } = await agent402Toolkit({
   slugs: ["extract", "render", "screenshot"],
   freeOnly: false,
   fetch: payFetch,
@@ -87,7 +89,7 @@ call over one is refused before anything is signed, with a
 `SpendingLimitError`:
 
 ```js
-const { tools, execute } = await agent402Tools({
+const { tools, execute } = await agent402Toolkit({
   slugs: ["search", "answer"], freeOnly: false, fetch: payFetch,
   x402Client: client,      // the @x402/core client payFetch wraps: caps hold at signing
   maxPerCallUsd: 0.05,     // per call
@@ -103,7 +105,7 @@ const { tools, execute } = await agent402Tools({
 Point at your own instance:
 
 ```js
-const { tools, execute } = await agent402Tools({ baseUrl: "https://agent402.example.com" });
+const { tools, execute } = await agent402Toolkit({ baseUrl: "https://agent402.example.com" });
 ```
 
 ## Trust & `baseUrl`
