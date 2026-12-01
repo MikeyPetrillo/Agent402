@@ -24,7 +24,7 @@ t node scripts/test-tool-page-words.js
 # Every tool category is a CATEGORIES key (breadcrumb + category page), decide included (offline + booted)
 TARGET_URL=http://localhost:3000 t node scripts/test-tool-categories.js
 
-# @step 2: Offline suites (32 scripts, one process each)
+# @step 2: Offline suites (36 scripts, one process each)
 # Static page renders smoke (every HTML surface returns 200 with the right page-specific title)
 t node scripts/test-static-pages.js
 # Home, /sell and /docs read as short answers first: at most 50 words of paragraph above the first h2 and 700 words in view (boots FREE_MODE, offline)
@@ -84,3 +84,11 @@ t node scripts/test-stellar-facilitator-status.js
 t node scripts/test-ci-facilitator-scope.js
 # A composite report is refused (503, not charged) while draining - a late request on a busy keep-alive socket must not start a 4-minute run into the deadline
 t node scripts/test-drain-refuses-composites.js
+# the Python packages ship py.typed and keep test.py out of the sdist (offline)
+t node scripts/test-python-package-contents.js
+# site surfaces from one free-mode boot: distinct tool names, feeds, manifest, page headers (port 0, no network)
+t node scripts/test-site-surfaces.js
+# per-package version tags at the publish commit (stub gh and stub registry on port 0)
+t node scripts/test-package-tags.js
+# wiki reference pages (model provider, Stellar facilitator, glossary) match the code (offline)
+t node scripts/test-wiki-reference-pages.js

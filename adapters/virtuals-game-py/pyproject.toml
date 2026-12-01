@@ -25,3 +25,8 @@ path = "agent402_worker_functions/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["agent402_worker_functions"]
+
+# The source distribution carries the package and its metadata; the
+# repository test script is not part of it.
+[tool.hatch.build.targets.sdist]
+exclude = ["/test.py"]

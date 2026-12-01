@@ -21,6 +21,7 @@
 - [[Content Pipeline|Content-Pipeline]]
 - [[MCP Connector]]
 - [[Adapters]]
+- [[Model Provider|Model-Provider]] - for use with OpenClaw
 - [[agent402-client]] - the buyer SDK
 - [[Amazon Bedrock AgentCore|AWS-Bedrock-AgentCore]]
 - [[Decide]] - describe a job, get a plan
@@ -58,6 +59,8 @@
 - [[Architecture]]
 - [[Security Model]]
 - [[Operations]]
+- [[Stellar Facilitator|Stellar-Facilitator]]
+- [[Glossary]]
 - [[Self-Hosting]]
 - [[Configuration]] - every setting
 - [[Tempo (operator setup)|Tempo]]

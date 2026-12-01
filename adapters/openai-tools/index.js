@@ -160,14 +160,26 @@ export async function agent402Tools({ baseUrl = DEFAULT_BASE, slugs, freeOnly = 
     const pr = await discoveryFetch(globalThis.fetch, `Could not load ${baseUrl}/api/pricing`, `${baseUrl}/api/pricing`, () => ({ signal: AbortSignal.timeout(15000) }));
     const pricing = await pr.json();
     const free = new Set((pricing.endpoints || []).filter((e) => e.computePayable).map((e) => e.slug));
+    const freeTools = tools.filter((t) => free.has(slugByName.get(t.function.name)));
+    warnWholeCatalog(wanted, freeTools.length);
     return {
       client,
-      tools: tools.filter((t) => free.has(slugByName.get(t.function.name))),
+      tools: freeTools,
       execute: makeExecute(client, slugByName),
     };
   }
 
+  warnWholeCatalog(wanted, tools.length);
   return { client, tools, execute: makeExecute(client, slugByName) };
+}
+
+/** The tool count above which a list built without `slugs` is named on
+ *  stderr: a model picks worse from a long list, and a chat API refuses a
+ *  request carrying more tool definitions than it accepts. */
+export const WHOLE_CATALOG_WARN_AT = 64;
+function warnWholeCatalog(wanted, count) {
+  if (wanted || count <= WHOLE_CATALOG_WARN_AT) return;
+  console.warn(`[agent402-function-calling] agent402Tools() was called without "slugs" and returned ${count} tool definitions. Pass { slugs: [...] } with the tools this agent needs: a model picks better from a short list, and a request carrying this many definitions may be refused.`);
 }
 
 function makeExecute(client, slugByName) {

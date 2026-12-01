@@ -20,11 +20,14 @@ Guide: https://agent402.tools/guides/openclaw-model-provider
 
 ```bash
 openclaw plugins install agent402-model-provider
-npx agent402-model-provider setup --write        # no key? it mints a wallet and prints the address to fund
+npm i @x402/fetch @x402/evm viem                 # wallet payment (optional peers; skip with a credits key)
+npx agent402-model-provider setup --write        # no key? with the wallet packages present it generates a wallet and prints the address to fund
 openclaw gateway restart
 ```
 
-With no credits key and no `AGENT402_WALLET_KEY`, `setup` generates an EVM
+The wallet packages are optional peers, so nothing installs them for you:
+without them `setup` generates no wallet and prints what to install.
+With them, no credits key and no `AGENT402_WALLET_KEY`, `setup` generates an EVM
 wallet into `~/.openclaw/agent402/wallet.key` (0600, the only copy, never
 printed) and prints its address: send it USDC on Base and every call is paid
 from it over x402. `agent402-model-provider wallet` shows the address and balance;

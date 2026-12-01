@@ -70,10 +70,12 @@ const GITHUB_ICON_SVG = `<svg width="19" height="19" viewBox="0 0 16 16" fill="c
 // the ?v= literal whenever the logo art changes or old marks linger for weeks.
 // ---------------------------------------------------------------------------
 
+// Preloads name only the faces the first screen of every page sets: body 400,
+// the 500 of the nav and buttons, the mono of labels and the display serif.
+// The heavier heading weights load when a heading asks for them (swap), so
+// they do not compete with the stylesheet and the first image for priority.
 export const LEDGER_HEAD = `<link rel="preload" href="/fonts/geist-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/geist-500-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/fonts/geist-600-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/fonts/geist-700-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/geist-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <style>
@@ -112,7 +114,8 @@ export const LEDGER_HEAD = `<link rel="preload" href="/fonts/geist-400-latin.wof
 <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=${FAVICON_VERSION}">
 <link rel="icon" type="image/png" sizes="512x512" href="/favicon.ico?v=${FAVICON_VERSION}">
 <link rel="shortcut icon" href="/favicon.ico?v=${FAVICON_VERSION}">
-<link rel="apple-touch-icon" href="/logo.png?v=3">`;
+<link rel="apple-touch-icon" href="/logo.png?v=3">
+<link rel="manifest" href="/manifest.webmanifest">`;
 
 // ---------------------------------------------------------------------------
 // Design-token CSS + base reset + keyframes + shared chrome styles

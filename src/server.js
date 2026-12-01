@@ -4,6 +4,7 @@ import "./tls-distrust-boot.js"; // refuse TLS chains through a distrusted inter
 import { SERVER_VERSION } from "./server-version.js";
 import { mtaStsPolicy } from "./mta-sts.js";
 import { securityHeaders, answerClientError, addApiHeaderPrefix } from "./security-headers.js";
+import { lastModifiedMiddleware } from "./last-modified.js";
 import { operatorRoutesOf } from "./operator-routes.js";
 import { createLargeBodyGate, largeBodyInflightMaxBytes, httpRequestTimeoutMs, unlessBodyUnread, UNPAID_LIMITS as LARGE_BODY_UNPAID_LIMITS } from "./large-body-gate.js";
 import { createMcpLargeJson } from "./mcp-large-body.js";
@@ -600,6 +601,7 @@ import { refundTermsFullDocumentCached, resetRefundTermsCache, REFUND_TERMS_PATH
 import { toolReliabilityDocument, toolOutcomesCached, toolReliabilityEnabled, TOOL_RELIABILITY_PATH, TOOL_RELIABILITY_WINDOW_HOURS, TOOL_RELIABILITY_MIN_SAMPLE } from "./tool-reliability.js";
 import { crawlerPage } from "./crawler-page.js";
 import { companyPage } from "./company.js";
+import { refundsPage, supportPage, REFUNDS_PATH, SUPPORT_PATH } from "./help-pages.js";
 import { pressPage } from "./press-page.js";
 import { sampleJson, sampleMeta, midSentence } from "./sample-reports.js";
 import { createFreeAlerts, alertFormHtml, ALERT_KIND_FOR_REPORT_KIND, hostnameShapedToken } from "./free-alerts.js";
@@ -911,11 +913,13 @@ import { corsMiddleware, allowCorsPrefix } from "./cors.js";
 import { WELL_KNOWN_SEARCH_PATH, wellKnownSearchBodyGate, wellKnownSearchHandler } from "./well-known-search.js";
 import { MODERATE_TOOLS } from "./tools/moderate-kit.js";
 import { CDP_TOOLS } from "./tools/cdp-kit.js";
-import { toolPage, openapiSpec, toolList, CATEGORIES, faqPage, categoryPage, relatedTools } from "./pages.js";
+import { toolPage, openapiSpec, toolList, CATEGORIES, faqPage, categoryPage, relatedTools, setToolGuidesProvider } from "./pages.js";
 import { isBinaryListing, listingMimeTypeOf, responseTypesOf } from "./tool-media-type.js";
 import { createIdempotency, implicitReplayAllowed, chargedReplayVerdict, noteChargedAfterServe, RESEND_SERVED_NOTE } from "./idempotency.js";
 import { mountMcp, mcpClientsSeenSinceBoot } from "./mcp-http.js";
-import { guidesIndex, guidePage, guideTitles, BUYING_AT_VOLUME_PATH, MOVED_GUIDES } from "./guides.js";
+import { guidesIndex, guidePage, guideTitles, guidesNaming, BUYING_AT_VOLUME_PATH, MOVED_GUIDES } from "./guides.js";
+// Tool pages link the guides whose text names their route.
+setToolGuidesProvider(guidesNaming);
 import { skillsIndex, skillPackPage, skillPacksJson, SKILL_PACKS, STOCK_CORE_PACK_SLUGS, packServedInFull, buildPromptMessages, skillPackOfToolSlug } from "./skills.js";
 import { docsPage, docsApi, DOCS_SITE_ROUTES, docsSlugs } from "./docs.js";
 import { changelogPage, changelogArchivePage, changelogRss } from "./changelog.js";
@@ -924,7 +928,8 @@ import { payPerCallApiPage, paidMcpToolsPage, comparePage, insiderTradesApiPage,
 import { categoryMarkdown, categoriesMarkdownIndex } from "./category-markdown.js";
 import { apiExplorerPage } from "./api-explorer.js";
 import { sdkPlaygroundPage } from "./sdk-playground.js";
-import { blogIndex, blogPost } from "./blog.js";
+import { blogIndex, blogPost, blogRss, BLOG_FEED_PATH } from "./blog.js";
+import { webManifest, WEB_MANIFEST_PATH } from "./web-manifest.js";
 import { contributePage } from "./contribute.js";
 import { workflowsPage } from "./workflows.js";
 import { badgeSvg } from "./badges.js";
@@ -4239,6 +4244,9 @@ app.use(compression({
 // After the compressor: the discovery documents' plain bytes are kept for the
 // load gate above (src/discovery-snapshots.js).
 app.use(DISCOVERY_SNAPSHOTS.capture);
+// Last-Modified on the pages dated by their own text (guides, posts,
+// articles, wiki docs, legal pages), from the date the sitemap gives them.
+app.use(lastModifiedMiddleware());
 // Anthropic-SDK base-URL convention: every Anthropic client (the SDK, Claude
 // Code, the Agent SDK) appends `/v1/messages` to ANTHROPIC_BASE_URL, so a
 // buyer pointing one at a TIER (`https://agent402.tools/v1/metered`) posts to
@@ -5579,6 +5587,10 @@ app.get("/x402-test", (_req, res) => htmlCache(res, 300, 900).send(x402TestPage(
 // Dev shortlinks (agent402.sh/<word> redirects here path-preserved) + the install script.
 mountShortlinks(app, BASE_URL);
 app.get("/security", (_req, res) => htmlCache(res, 300, 900).send(securityPage(BASE_URL)));
+// /refunds prints the terms' refund clauses from the refund terms document;
+// /support lists where each kind of question is answered (src/help-pages.js).
+app.get(REFUNDS_PATH, (_req, res) => htmlCache(res, 300, 900).send(refundsPage(BASE_URL, refundTermsFullDocumentCached(BASE_URL, { freeMode: FREE_MODE }))));
+app.get(SUPPORT_PATH, (_req, res) => htmlCache(res, 300, 900).send(supportPage(BASE_URL)));
 app.get("/trust", (_req, res) => htmlCache(res, 300, 900).send(trustPage(BASE_URL)));
 app.get("/company", (_req, res) => htmlCache(res, 300, 900).send(companyPage(BASE_URL)));
 // /company is the entity page, so /about answers there rather than as a second, thinner page.
@@ -6706,6 +6718,8 @@ app.get(/^\/docs\/[^/]+$/i, (req, res, next) => {
 });
 app.get("/docs/api/explorer", (_req, res) => htmlCache(res, 300, 900).send(apiExplorerPage(BASE_URL)));
 app.get("/blog", (_req, res) => htmlCache(res, 300, 900).send(blogIndex(BASE_URL)));
+app.get(BLOG_FEED_PATH, (_req, res) => { res.setHeader("Cache-Control", "public, max-age=600"); res.type("application/rss+xml").send(blogRss(BASE_URL)); });
+app.get(WEB_MANIFEST_PATH, (_req, res) => { res.setHeader("Cache-Control", "public, max-age=86400"); res.type("application/manifest+json").send(JSON.stringify(webManifest())); });
 // The catalog-milestone post was renamed 2026-08-18 (its old slug carried an
 // exact tool count the evergreen rule forbids on served pages); keep the URL.
 app.get("/blog/1000-tools-milestone", (_req, res) => res.redirect(301, "/blog/catalog-milestone"));

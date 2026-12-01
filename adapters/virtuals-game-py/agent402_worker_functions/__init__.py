@@ -557,7 +557,7 @@ def agent402_functions(**kwargs) -> dict:
 
 
 def agent402_worker_config(id: str = "agent402_worker", worker_description: Optional[str] = None,
-                           instruction: Optional[str] = None, **kwargs):
+                           instruction: Optional[str] = None, **kwargs: Any) -> Any:
     """A game_sdk WorkerConfig holding every function (needs game-sdk). Its state
     carries this worker's spend and ceilings, so the planner sees what was paid."""
     *_, WorkerConfig = _game()

@@ -939,6 +939,9 @@ function paramsObject(raw, where) {
   return { ok: false, text: `${where} "params" must be an object of the tool's inputs, or a JSON string of one (got ${Array.isArray(raw) ? "an array" : typeof raw}).` };
 }
 
+/** How many tools the last searchTools call scored at all, before its limit:
+ *  the `matched` a list answer states beside the rows it holds. */
+let lastSearchMatched = 0;
 function searchTools(query, limit = 10) {
   const q = String(query || "");
   const terms = q.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
@@ -956,6 +959,7 @@ function searchTools(query, limit = 10) {
     if (score > 0) scored.push([score, t]);
   }
   scored.sort((a, b) => b[0] - a[0]);
+  lastSearchMatched = scored.length;
   return scored.slice(0, limit).map(([, t]) => ({
     slug: t.slug,
     method: t.method,
@@ -1246,12 +1250,17 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
     if (name === "catalog.search") {
       const q = String(args.query ?? "").trim();
       const results = searchTools(q, searchLimit(args.limit));
+      // The same four fields the hosted connector's search carries: how many
+      // rows this answer holds and how many tools matched before the limit.
+      const matched = lastSearchMatched;
+      const partial = { returned: results.length, matched, complete: results.length >= matched, truncated: results.length < matched, limitMax: MAX_SEARCH_RESULTS };
       const workflows = rankWorkflows(q, 2);
       if (!results.length && !workflows.length) {
         // A caller that passed no query is told which argument to pass, not
         // shown an empty string in quotes.
         return mcpJsonResult({
           results: [],
+          ...partial,
           message: q
             ? `No tools matched "${q}". Browse the catalog at ${BASE}/tools or ${BASE}/api/pricing.`
             : `catalog.search needs a "query" argument: what the tool should do (for example "convert miles to kilometers"). Browse the catalog at ${BASE}/tools or ${BASE}/api/pricing.`,
@@ -1259,6 +1268,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
       }
       return mcpJsonResult({
         results,
+        ...partial,
         ...(workflows.length ? { workflows, workflowsUsage: "prompts/get { name: workflows[i].promptName, arguments: { …per-pack args } } returns the full Claude-ready task template." } : {}),
         usage: "catalog.call {\"slug\": …, \"params\": …}",
       });
@@ -1342,7 +1352,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
           claudeCodeHosted: `claude mcp add --transport http -s user agent402 ${BASE}/mcp`,
           claudeCodeNpm: `claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}`,
           cursorHosted: { mcpServers: { agent402: { url: `${BASE}/mcp` } } },
-          npm: "npx -y agent402-mcp@0.18.0",
+          npm: `npx -y agent402-mcp@${AGENT402_MCP_VERSION}`,
           init: `npx -y agent402-mcp@${AGENT402_MCP_VERSION} init`,
           codexHosted: `codex mcp add agent402 --url ${BASE}/mcp`,
           opencodeHosted: { mcp: { agent402: { type: "remote", url: `${BASE}/mcp`, enabled: true } } },
@@ -1365,7 +1375,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
         install: {
           claudeCodeHosted: `claude mcp add --transport http -s user agent402 ${BASE}/mcp`,
           claudeCodeNpm: `claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}`,
-          npm: "npx -y agent402-mcp@0.18.0",
+          npm: `npx -y agent402-mcp@${AGENT402_MCP_VERSION}`,
           init: `npx -y agent402-mcp@${AGENT402_MCP_VERSION} init`,
           codexHosted: `codex mcp add agent402 --url ${BASE}/mcp`,
           opencodeHosted: { mcp: { agent402: { type: "remote", url: `${BASE}/mcp`, enabled: true } } },
@@ -1509,6 +1519,13 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
       const p = paramsObject(args.params, "catalog.call");
       if (!p.ok) return { content: [{ type: "text", text: p.text }], isError: true };
       input = p.value;
+      // A caller that left the envelope out and put the tool's inputs beside
+      // the slug ({ slug, text }) gets them as the params, as the hosted
+      // connector does; an explicit params always wins.
+      if (args.params === undefined || args.params === null || args.params === "") {
+        const { slug: _slug, params: _params, ...rest } = args;
+        if (Object.keys(rest).length) input = rest;
+      }
     }
     const out = await callEndpoint(tool, input, { onProgress: progressNotifier(req, extra) });
     // call_tool: wrap structuredContent in {slug, result} to match META_OUTPUT_SCHEMAS["catalog.call"]

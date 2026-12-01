@@ -1865,7 +1865,7 @@ jobs:
       - name: Tool-count sync (static surfaces match the live catalog total — no count drift)
         run: node scripts/sync-count.js --check
 
-      - name: Offline suites (32 scripts, one process each)
+      - name: Offline suites (36 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b3 2
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -5846,3 +5846,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TARGET_SHA: ${{ github.sha }}
         run: node scripts/github-release.js
+      # Each published package's current version gets a tag at the commit npm
+      # records it was published from (scripts/package-tags.js). A read that
+      # fails is a warning: the next run makes the tag.
+      - name: Tag each published package version at its publish commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: node scripts/package-tags.js

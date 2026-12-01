@@ -111,15 +111,22 @@ curl -i "https://agent402.tools/api/answer?q=what+is+the+x402+payment+protocol"<
 
 <p class="qs-alt"><strong>No wallet yet?</strong> The pure-CPU tools (hash, uuid, base64, markdown-to-html, json-to-csv and more) run free with proof-of-work and no wallet:</p>
 <span class="qs-label">Pay with proof-of-work (free, no wallet)</span>
-<div class="ml-code" style="margin:0 0 20px"><pre><code># Grab a challenge: { "challenge", "difficulty", "token", ... }
-curl -s "https://agent402.tools/api/pow/challenge?slug=hash"
-
-# Find an integer nonce so sha256("&lt;challenge&gt;:&lt;nonce&gt;") has at least
-# &lt;difficulty&gt; leading zero bits, then send the TOKEN (not the challenge):
-curl -X POST https://agent402.tools/api/hash \\
-  -H "Content-Type: application/json" \\
-  -H "X-Pow-Solution: &lt;token&gt;:&lt;nonce&gt;" \\
-  -d '{"text":"hello world","algo":"sha256"}'</code></pre></div>
+<div class="ml-code" style="margin:0 0 20px"><pre><code id="qs-pow-run"># One command, no packages (Node 18+): fetch a challenge, solve it, call the tool.
+node -e '
+const { createHash } = require("node:crypto");
+const lz = (b) =&gt; { let t = 0; for (const x of b) { if (!x) { t += 8; continue; } t += Math.clz32(x) - 24; break; } return t; };
+(async () =&gt; {
+  const c = await (await fetch("https://agent402.tools/api/pow/challenge?slug=hash")).json();
+  let n = 0;
+  while (lz(createHash("sha256").update(c.challenge + ":" + n).digest()) &lt; c.difficulty) n++;
+  const r = await fetch("https://agent402.tools/api/hash", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Pow-Solution": c.token + ":" + n },
+    body: JSON.stringify({ text: "hello world", algo: "sha256" }),
+  });
+  console.log(r.status, await r.text());
+})();'</code></pre></div>
+<p class="qs-alt">The puzzle: an integer nonce so that sha256("&lt;challenge&gt;:&lt;nonce&gt;") has at least &lt;difficulty&gt; leading zero bits, sent as <code>X-Pow-Solution: &lt;token&gt;:&lt;nonce&gt;</code> (the token, not the challenge).</p>
 
 <div class="qs-next">
 <div class="qs-next-title">What to try next</div>

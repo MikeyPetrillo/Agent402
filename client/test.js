@@ -1784,6 +1784,37 @@ const fakeRouter = () => {
   let err2 = null;
   try { await c2.call("paid", { a: 1 }); } catch (e) { err2 = e; }
   ok(err2 && !(err2 instanceof WalletRequiredError) && err2.code !== "WALLET_REQUIRED" && err2.status === 500, `control: a 500 with no wallet is not a WalletRequiredError (${err2?.name}, ${err2?.status})`);
+  // Every named error is one family: an Agent402Error with a stable code, its
+  // own class and name kept, still an Error; a passed-through server failure
+  // is not in it.
+  {
+    const mod = await import("./index.js");
+    const { Agent402Error, ERROR_CODES } = mod;
+    ok(typeof Agent402Error === "function" && Object.isFrozen(ERROR_CODES), "Agent402Error and ERROR_CODES are exported");
+    ok(err instanceof Agent402Error && err.code === ERROR_CODES.WalletRequiredError, "a WalletRequiredError is an Agent402Error");
+    ok(err2 && !(err2 instanceof Agent402Error), "control: a passed-through 500 is not an Agent402Error");
+    const named = Object.keys(mod).filter((k) => /Error$/.test(k) && k !== "Agent402Error" && typeof mod[k] === "function");
+    ok(named.length === Object.keys(ERROR_CODES).length && named.every((k) => ERROR_CODES[k]), `every exported error class has a code (${named.join(", ")})`);
+    ok(new Set(Object.values(ERROR_CODES)).size === named.length, "the codes are distinct");
+    const made = {
+      WalletRequiredError: () => new mod.WalletRequiredError("extract"),
+      SpendingLimitError: () => new mod.SpendingLimitError("over the cap", { limit: "maxPerCallUsd", code: "SOMETHING_ELSE" }),
+      PaymentRedirectError: () => new mod.PaymentRedirectError("extract", "https://example.com/a", { status: 302, headers: new Headers({ location: "/b" }) }),
+      ResponseTooLargeError: () => new mod.ResponseTooLargeError(10, 5, { slug: "extract", paid: true, source: "maxResponseBytes" }),
+      OutputValidationError: () => new mod.OutputValidationError("refused", { slug: "extract", paid: true }),
+      GatewayPendingError: () => new mod.GatewayPendingError("extract", "header"),
+      RequestTimeoutError: () => new mod.RequestTimeoutError(1000, "extract"),
+      AsyncJobPendingError: () => new mod.AsyncJobPendingError("still running", { jobUrl: "https://example.com/job", slug: "extract" }),
+    };
+    for (const k of named) {
+      const e = made[k]?.();
+      ok(e instanceof mod[k] && e instanceof Agent402Error && e instanceof Error && e.name === k && e.code === ERROR_CODES[k] && typeof e.message === "string" && e.message.length > 0 && typeof e.stack === "string",
+        `${k}: an Agent402Error named ${k} with code ${ERROR_CODES[k]} (${e?.name}, ${e?.code})`);
+    }
+    const job = made.AsyncJobPendingError();
+    ok(job.jobUrl === "https://example.com/job" && job.mayBeCharged === true && job.slug === "extract", "AsyncJobPendingError keeps its own fields");
+    ok(made.SpendingLimitError().limit === "maxPerCallUsd", "SpendingLimitError keeps its details, and a detail named code does not replace the code");
+  }
 }
 
 // Offline: every request the SDK issues carries its own User-Agent product

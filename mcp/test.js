@@ -654,6 +654,37 @@ try {
     console.log("catalog.search clamps limit to 1..25 ✓");
   }
 
+  // catalog.search states how many tools matched and how many it holds.
+  {
+    const read = async (limit) => JSON.parse(text(await client.callTool({ name: "catalog.search", arguments: { query: "convert text hash encode decode json date", limit } })));
+    const cut = await read(3);
+    if (cut.returned !== 3 || !(cut.matched > 3) || cut.complete !== false || cut.truncated !== true || cut.limitMax !== 25) fail(`catalog.search at limit 3 must say it is cut: ${JSON.stringify({ returned: cut.returned, matched: cut.matched, complete: cut.complete, truncated: cut.truncated, limitMax: cut.limitMax })}`);
+    const none = JSON.parse(text(await client.callTool({ name: "catalog.search", arguments: { query: "zzzqqqxxyy" } })));
+    if (none.returned !== 0 || none.matched !== 0 || none.complete !== true || none.truncated !== false) fail(`catalog.search with no match must say the empty list is complete: ${JSON.stringify(none).slice(0, 200)}`);
+    console.log("catalog.search carries returned/matched/complete/truncated ✓");
+  }
+
+  // catalog.call given the tool's inputs beside the slug (no params envelope) runs with them.
+  {
+    const flat = await client.callTool({ name: "catalog.call", arguments: { slug: "hash", text: "hello world" } });
+    if (flat.isError || !text(flat).includes("b94d27b9")) fail(`catalog.call with flattened inputs must run: ${text(flat).slice(0, 300)}`);
+    const both = await client.callTool({ name: "catalog.call", arguments: { slug: "hash", text: "ignored", params: { text: "hello world" } } });
+    if (both.isError || !text(both).includes("b94d27b9")) fail(`catalog.call with an explicit params must use it: ${text(both).slice(0, 300)}`);
+    console.log("catalog.call accepts flattened inputs ✓");
+  }
+
+  // server.describe's install lines carry the package's own version, never a typed one.
+  {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(join(ROOT, "mcp", "index.js"), "utf8");
+    const typed = src.match(/agent402-mcp@\d+\.\d+\.\d+/g) || [];
+    if (typed.length) fail(`mcp/index.js types a package version (${typed.join(", ")}); read AGENT402_MCP_VERSION`);
+    const d = JSON.parse(text(await client.callTool({ name: "server.describe", arguments: {} })));
+    const version = JSON.parse(readFileSync(join(ROOT, "mcp", "package.json"), "utf8")).version;
+    if (d.install?.npm !== `npx -y agent402-mcp@${version}`) fail(`server.describe install.npm must name ${version}: ${d.install?.npm}`);
+    console.log("server.describe install lines derive the version ✓");
+  }
+
   // catalog.call takes params as an object or as a JSON string of one.
   {
     const asString = await client.callTool({ name: "catalog.call", arguments: { slug: "hash", params: JSON.stringify({ text: "hello world" }) } });

@@ -181,16 +181,35 @@ export class Agent402 {
 }
 export default Agent402;
 
+/** The `code` of each named error, by class name. */
+export const ERROR_CODES: Readonly<{
+  WalletRequiredError: "WALLET_REQUIRED";
+  SpendingLimitError: "SPENDING_LIMIT";
+  PaymentRedirectError: "PAYMENT_REDIRECT";
+  ResponseTooLargeError: "RESPONSE_TOO_LARGE";
+  OutputValidationError: "OUTPUT_VALIDATION";
+  GatewayPendingError: "GATEWAY_PENDING";
+  RequestTimeoutError: "REQUEST_TIMEOUT";
+  AsyncJobPendingError: "ASYNC_JOB_PENDING";
+}>;
+/** The base class of every error this SDK throws by name: catch the family
+ *  with `instanceof Agent402Error` and branch on `code`. An error passed
+ *  through from a server answer (a plain Error with `status`) is not one. */
+export class Agent402Error extends Error {
+  constructor(message?: string, options?: { cause?: unknown });
+  code?: string;
+}
 /** A wallet-only tool was called with no way to pay (no `fetch` that pays
  *  over x402 or MPP, no `creditsKey`). Nothing was signed or charged. */
-export class WalletRequiredError extends Error {
+export class WalletRequiredError extends Agent402Error {
   name: "WalletRequiredError";
   code: "WALLET_REQUIRED";
   slug: string;
   status: 402;
   paid: false;
 }
-export class SpendingLimitError extends Error {
+export class SpendingLimitError extends Agent402Error {
+  code: "SPENDING_LIMIT";
   /** Which cap refused: "maxPerCallUsd", "dailyLimitUsd", "maxPerHostUsd", "knownAsset" or "signing". */
   limit: string;
   slug?: string;
@@ -218,26 +237,30 @@ export interface ChargedCallFailure extends Error {
   transaction?: string;
   refundStatusUrl?: string;
 }
-export class PaymentRedirectError extends Error {
+export class PaymentRedirectError extends Agent402Error {
+  code: "PAYMENT_REDIRECT";
   slug: string;
   status: number | null;
   location: string | null;
   paid: false;
 }
-export class ResponseTooLargeError extends Error {
+export class ResponseTooLargeError extends Agent402Error {
+  code: "RESPONSE_TOO_LARGE";
   size: number;
   cap: number;
   slug?: string;
   paid: boolean;
   source?: string;
 }
-export class OutputValidationError extends Error {
+export class OutputValidationError extends Agent402Error {
+  code: "OUTPUT_VALIDATION";
   slug?: string;
   contractId?: string;
   paid: boolean;
   cacheHit: boolean;
 }
-export class GatewayPendingError extends Error {
+export class GatewayPendingError extends Agent402Error {
+  code: "GATEWAY_PENDING";
   slug: string;
   /** The signed payment: resend it as PAYMENT-SIGNATURE, never a new signature. */
   paymentHeader: string;
@@ -245,12 +268,14 @@ export class GatewayPendingError extends Error {
   paid: "unknown";
   retryAfterSeconds: number | null;
 }
-export class RequestTimeoutError extends Error {
+export class RequestTimeoutError extends Agent402Error {
+  code: "REQUEST_TIMEOUT";
   timeoutMs: number;
   slug: string | null;
   paid: false | "unknown";
 }
-export class AsyncJobPendingError extends Error {
+export class AsyncJobPendingError extends Agent402Error {
+  code: "ASYNC_JOB_PENDING";
   jobUrl?: string;
   slug?: string;
   job: unknown;

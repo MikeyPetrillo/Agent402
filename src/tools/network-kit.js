@@ -239,7 +239,9 @@ export const NETWORK_TOOLS = [
   // ceiling (src/tools/dns.js), so it is marked endsAtCeiling below.
   {
     route: "GET /api/dns",
-    name: "DNS lookup",
+    // Its own name: dns-lookup (the ten-type POST) is "DNS lookup", and two
+    // tool pages under one title read as one tool.
+    name: "DNS records",
     slug: "dns",
     category: "network",
     price: "$0.001",

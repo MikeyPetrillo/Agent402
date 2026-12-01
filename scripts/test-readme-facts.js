@@ -61,6 +61,22 @@ const decideSection = readme.slice(readme.indexOf("## Decide"), readme.indexOf("
 ok(decideVars.length >= 2 && decideVars.every((v) => decideSection.includes(`\`${v}\``)), `the README's Decide section names ${decideVars.join(" and ")}`);
 ok(/start:decide/.test(decideSection) && /404/.test(decideSection), "it names the service's start script and what the route answers without them");
 
+// --- contents line ---
+// The first screen ends with one line of links to the README's main sections:
+// each is a real heading of this file, in the order the sections appear.
+{
+  const { headingSlugs } = await import("./doc-links.js");
+  const firstSection = readme.indexOf("\n## ");
+  const line = readme.slice(0, firstSection).split("\n").find((l) => l.startsWith("**Contents:**")) || "";
+  const anchors = [...line.matchAll(/\]\(#([^)]+)\)/g)].map((m) => m[1]);
+  const slugs = headingSlugs(readme);
+  ok(anchors.length >= 12, `the README's first screen has a contents line (${anchors.length} sections)`);
+  const dead = anchors.filter((a) => !slugs.has(a));
+  ok(dead.length === 0, `every contents link is a heading of the README${dead.length ? `; dead: ${dead.join(", ")}` : ""}`);
+  const order = [...slugs].filter((x) => anchors.includes(x));
+  ok(JSON.stringify(order) === JSON.stringify(anchors), "the contents line follows the order of the sections");
+}
+
 // --- wiki Home and orphans ---
 const wikiLinks = (t) => [...t.matchAll(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g)].map((m) => (m[2] || m[1]).trim().replace(/ /g, "-"));
 const home = read("wiki/Home.md");

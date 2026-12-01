@@ -78,6 +78,8 @@ export const PAGE_SOURCES = {
   "/trust": ["src/trust-page.js"],
   "/crawler": ["src/crawler-page.js"],
   "/company": ["src/company.js"],
+  "/refunds": ["src/help-pages.js", "src/refund-terms.js"],
+  "/support": ["src/help-pages.js"],
   "/press": ["src/press-page.js"],
   "/proof": ["src/proof.js"],
   "/scorecard": ["src/scorecard.js"],

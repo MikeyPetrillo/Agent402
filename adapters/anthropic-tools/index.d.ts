@@ -41,3 +41,5 @@ export function agent402Tools(opts?: Agent402ToolOptions): Promise<{ client: Age
 export function agent402Execute(opts?: ExecuteOptions): Agent402Execute;
 
 export default agent402Tools;
+/** The tool count above which a list built without `slugs` is named on stderr. */
+export const WHOLE_CATALOG_WARN_AT: number;
