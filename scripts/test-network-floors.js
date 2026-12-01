@@ -15,6 +15,7 @@ import { childJson } from "./lib/child-json.js";
 import { strict as assert } from "node:assert";
 import { networkPriceFloors, applyNetworkFloor, networkFloorUsd, ROBINHOOD_CAIP2, ROBINHOOD_MIN_PRICE_DEFAULT_USD, ROBINHOOD_RELAYER_MIN_PRICE_DEFAULT_USD, robinhoodRelayerMinPriceUsd, robinhoodRelayerMinUnits } from "../src/network-floors.js";
 import { acceptsForItem, priceForNetwork, parseNetworkPremiums, premiumUsdByNetworkName, premiumClause } from "../src/payments.js";
+import { serverSource } from "./lib/server-source.js";
 
 let failures = 0;
 const check = async (name, fn) => {
@@ -128,9 +129,9 @@ await check("every surface that states a floor reads the same map, and states no
   const { readFileSync } = await import("node:fs");
   const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
   // Every offered chain's floor, by public name (a ROBINHOOD_MIN_PRICE_USD or NETWORK_PRICE_FLOORS entry).
-  assert.match(src("server.js"), /publicNetworks\(\)\.map\(\(n\) => \[n, networkFloorUsd\(PAY_NETWORKS\[n\]\)\]\)\.filter\(\(\[, usd\]\) => usd > 0\)/, "/api/pricing");
-  assert.match(src("server.js"), /\{ minPriceUsdByNetwork: floors \}/, "/api/pricing");
-  assert.match(src("server.js"), /floorUsd: caip2 \? networkFloorUsd\(caip2\) : 0/, "chain page extras");
+  assert.match(serverSource(), /publicNetworks\(\)\.map\(\(n\) => \[n, networkFloorUsd\(PAY_NETWORKS\[n\]\)\]\)\.filter\(\(\[, usd\]\) => usd > 0\)/, "/api/pricing");
+  assert.match(serverSource(), /\{ minPriceUsdByNetwork: floors \}/, "/api/pricing");
+  assert.match(serverSource(), /floorUsd: caip2 \? networkFloorUsd\(caip2\) : 0/, "chain page extras");
   // llms.txt states every floor once, in the x402 paragraph, from the floors
   // map; the chain list stays chain: asset (CAIP-2) only (test-legal-claims
   // pins that shape).
@@ -162,7 +163,7 @@ await check("the premium map and clause derive from NETWORK_PRICE_PREMIUMS, by p
   assert.match(clause, /on Robinhood Chain every call quotes \$0\.002 above its list price/);
   const { readFileSync } = await import("node:fs");
   const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
-  assert.match(src("server.js"), /premiumUsdByNetwork: offered/, "/api/pricing publishes premiumUsdByNetwork beside minPriceUsdByNetwork");
+  assert.match(serverSource(), /premiumUsdByNetwork: offered/, "/api/pricing publishes premiumUsdByNetwork beside minPriceUsdByNetwork");
   assert.match(src("seo.js"), /\$\{premiumClause\(\)\}/, "llms-full.txt");
   assert.doesNotMatch(src("seo.js"), /premiums\.get\(c\.caip2\)/, "the chain bullets stay bare; the premium is stated in the x402 paragraph");
   assert.match(src("pages.js"), /premiumUsdByNetwork: premium/, "openapi x-payment-info");

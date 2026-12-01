@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { stripTags } from "./lib/html-text.js";
 import { ncTaxReport, ncTaxableKind, isNcBilling, taxIncludedPortion, monthBounds, NC_TAXABLE_SLUGS } from "../src/nc-sales-tax.js";
 import { TERMS_VERSION, creditsTermsVersion } from "../src/credits-sales.js";
+import { serverSource } from "./lib/server-source.js";
 
 let failed = 0;
 const ok = (c, m) => { if (c) console.log("ok - " + m); else { failed++; console.log("FAIL - " + m); } };
@@ -80,7 +81,7 @@ ok(termsDate === TERMS_VERSION, `TERMS_VERSION is the date in the /terms source 
 }
 // G.S. 105-164.7(2): the tax-included statement on each taxable tool's page.
 ok(/if \(ncTaxableKind\(tool\.slug\)\) facts\.push\(`Sales tax: the price includes North Carolina sales tax/.test(src("pages.js")), "taxable tool pages state the price includes NC sales tax");
-ok(/ncTaxReport\(rows/.test(src("server.js")) && /externalSalesForSlugs\(Object\.keys\(NC_TAXABLE_SLUGS\)/.test(src("server.js")), "the operator report is built from the sales ledger");
+ok(/ncTaxReport\(rows/.test(serverSource()) && /externalSalesForSlugs\(Object\.keys\(NC_TAXABLE_SLUGS\)/.test(serverSource()), "the operator report is built from the sales ledger");
 
 console.log(failed ? `${failed} failed` : "all passed");
 // Every kind of taxable call is one the /terms sentence names, so a new kind
