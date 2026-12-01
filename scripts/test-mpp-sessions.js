@@ -135,6 +135,21 @@ await test("the challenge carries the request mppx's own hook resolves", async (
   const clean = (o) => JSON.parse(JSON.stringify(o));
   assert.deepEqual(clean(hand), clean(hooked));
   assert.equal(list.filter((c) => c.intent === "session").length, 1);
+  // One mint serves the 402s of the next seconds (a Map read each), then a fresh one.
+  const again = s.buyer.sessionChallengeOf(await fetch(`${s.app.base}/api/ok`));
+  assert.equal(again.id, ch.id, "the same challenge is reused inside the window");
+  assert.notEqual(s.buyer.sessionChallengeOf(await fetch(`${s.app.base}/api/cheap`)).id, ch.id, "another price has its own");
+  const t0 = Date.now();
+  const m1 = sessions.mintSessionChallenge({ priceUsd: 0.5, description: "d", realm: "localhost", secretKey: SECRET, now: t0 });
+  assert.equal(sessions.mintSessionChallenge({ priceUsd: 0.5, description: "d", realm: "localhost", secretKey: SECRET, now: t0 + 19_000 }), m1);
+  const m2 = sessions.mintSessionChallenge({ priceUsd: 0.5, description: "d", realm: "localhost", secretKey: SECRET, now: t0 + 21_000 });
+  assert.notEqual(m2, m1);
+  assert.ok(Date.parse(Challenge.deserializeList(m2)[0].expires) - (t0 + 21_000) >= 299_000, "a reused challenge has nearly its whole life left");
+  for (let i = 0; i < 300; i++) sessions.mintSessionChallenge({ priceUsd: 0.5, description: "d", realm: "localhost", secretKey: SECRET, now: t0 + 21_000 });
+  const N = 100_000; let t = process.hrtime.bigint();
+  for (let i = 0; i < N; i++) sessions.mintSessionChallenge({ priceUsd: 0.5, description: "d", realm: "localhost", secretKey: SECRET, now: t0 + 21_000 });
+  const us = Number(process.hrtime.bigint() - t) / 1e3 / N;
+  assert.ok(us < 10, `a reused challenge costs ${us.toFixed(2)} us`);
   // A 402 whose headers are nearly full keeps its other offers and leaves the session one out.
   const big = await fetch(`${s.app.base}/api/big`);
   assert.equal(big.status, 402);

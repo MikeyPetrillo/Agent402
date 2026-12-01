@@ -152,7 +152,7 @@ export function __setMppSessionStoreForTests(store) { storeOverride = store; eng
 export function __mppSessionStoreForTests() { return getEngine()?.store || null; }
 /** Tests: forget the engine and every cached read. */
 export function __resetMppSessionsForTests() {
-  engine = null; operatorFor = null; payerCache.clear(); agg = { at: 0, unsettled: 0n, open: 0 };
+  engine = null; operatorFor = null; mintCache.clear(); payerCache.clear(); agg = { at: 0, unsettled: 0n, open: 0 };
   Object.assign(health, { lastSweepAt: 0, lastSweepOk: 0, sweepFailures: 0, settleFailures: 0, storeFailedAt: 0, operatorLow: false, unrecovered: 0, unrecoveredAt: 0, startedAt: Date.now() });
 }
 
@@ -289,16 +289,36 @@ export function sessionChallengeRequest({ priceUsd, currency, description = null
   };
 }
 
+// Unpaid 402s are the highest-volume answer: a session challenge is minted
+// once per (route price, description) and reused for a few seconds, never
+// once per request. Reuse is safe for this intent: nothing is keyed on the
+// challenge id (a voucher must raise the channel's accepted total, an opening
+// transaction is spent on chain), and a reused challenge always has nearly
+// its whole life left.
+const MINT_REUSE_MS = 20_000;
+const MINT_CACHE_MAX = 2_000;
+const mintCache = new Map(); // key -> { header, until }
+
 /** Mint the session challenges for a price (a WWW-Authenticate value), or null. */
-export function mintSessionChallenge({ priceUsd, description, realm, secretKey, timeoutSeconds = 300, nonce = randomUUID() }) {
+export function mintSessionChallenge({ priceUsd, description, realm, secretKey, timeoutSeconds = 300, nonce = null, now = Date.now() }) {
   const e = getEngine();
   if (!e || !secretKey || !(Number(priceUsd) > 0)) return null;
-  const expires = new Date(Date.now() + timeoutSeconds * 1000);
-  return currenciesOf().map((currency, i) => Challenge.serialize(Challenge.fromMethod(e.methods[i] || e.methods[0], {
+  const key = nonce === null ? `${realm}|${priceUsd}|${description || ""}|${timeoutSeconds}|${e.account.address}|${recipientOf()}|${currenciesOf().join(",")}|${mppSessionConfig().suggestedDepositUsd}` : null;
+  const hit = key ? mintCache.get(key) : null;
+  if (hit && now < hit.until) return hit.header;
+  const base = nonce ?? randomUUID();
+  const expires = new Date(now + timeoutSeconds * 1000);
+  const header = currenciesOf().map((currency, i) => Challenge.serialize(Challenge.fromMethod(e.methods[i] || e.methods[0], {
     realm, expires, secretKey,
-    meta: { [NONCE_KEY]: `${nonce}${i ? `.${i}` : ""}` },
+    meta: { [NONCE_KEY]: `${base}${i ? `.${i}` : ""}` },
     request: sessionChallengeRequest({ priceUsd, currency, description }),
   }))).join(", ");
+  if (key) {
+    if (hit) mintCache.delete(key);
+    else if (mintCache.size >= MINT_CACHE_MAX) mintCache.delete(mintCache.keys().next().value);
+    mintCache.set(key, { header, until: now + MINT_REUSE_MS });
+  }
+  return header;
 }
 
 // A 402's headers share one budget (a common client reads at most 16 KB of
