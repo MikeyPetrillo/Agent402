@@ -908,7 +908,8 @@ import { payPerCallApiPage, paidMcpToolsPage, comparePage, insiderTradesApiPage,
 import { categoryMarkdown, categoriesMarkdownIndex } from "./category-markdown.js";
 import { apiExplorerPage } from "./api-explorer.js";
 import { sdkPlaygroundPage } from "./sdk-playground.js";
-import { blogIndex, blogPost } from "./blog.js";
+import { blogIndex, blogPost, blogRss, BLOG_FEED_PATH } from "./blog.js";
+import { webManifest, WEB_MANIFEST_PATH } from "./web-manifest.js";
 import { contributePage } from "./contribute.js";
 import { workflowsPage } from "./workflows.js";
 import { badgeSvg } from "./badges.js";
@@ -7160,6 +7161,8 @@ app.get(/^\/docs\/[^/]+$/i, (req, res, next) => {
 });
 app.get("/docs/api/explorer", (_req, res) => htmlCache(res, 300, 900).send(apiExplorerPage(BASE_URL)));
 app.get("/blog", (_req, res) => htmlCache(res, 300, 900).send(blogIndex(BASE_URL)));
+app.get(BLOG_FEED_PATH, (_req, res) => { res.setHeader("Cache-Control", "public, max-age=600"); res.type("application/rss+xml").send(blogRss(BASE_URL)); });
+app.get(WEB_MANIFEST_PATH, (_req, res) => { res.setHeader("Cache-Control", "public, max-age=86400"); res.type("application/manifest+json").send(JSON.stringify(webManifest())); });
 // The catalog-milestone post was renamed 2026-08-18 (its old slug carried an
 // exact tool count the evergreen rule forbids on served pages); keep the URL.
 app.get("/blog/1000-tools-milestone", (_req, res) => res.redirect(301, "/blog/catalog-milestone"));

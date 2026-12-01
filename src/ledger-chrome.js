@@ -114,7 +114,8 @@ export const LEDGER_HEAD = `<link rel="preload" href="/fonts/geist-400-latin.wof
 <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=${FAVICON_VERSION}">
 <link rel="icon" type="image/png" sizes="512x512" href="/favicon.ico?v=${FAVICON_VERSION}">
 <link rel="shortcut icon" href="/favicon.ico?v=${FAVICON_VERSION}">
-<link rel="apple-touch-icon" href="/logo.png?v=3">`;
+<link rel="apple-touch-icon" href="/logo.png?v=3">
+<link rel="manifest" href="/manifest.webmanifest">`;
 
 // ---------------------------------------------------------------------------
 // Design-token CSS + base reset + keyframes + shared chrome styles

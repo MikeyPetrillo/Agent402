@@ -96,6 +96,46 @@ try {
     const home = (await text("/guides/x402-in-5-minutes")).body;
     ok(/href="https:\/\/agent402\.tools\/api\/stats"/.test(home), "control: a guide links the free GET /api/stats, the path the POST stats tool shares");
   }
+
+  // 5. The blog has a feed: one item per post, each linking the post's own
+  //    page (which answers 200), newest first, and the blog index links it.
+  {
+    const { r, body } = await text("/blog.xml");
+    ok(r.status === 200 && /application\/rss\+xml/.test(r.headers.get("content-type") || "") && body.startsWith("<?xml"), `/blog.xml is an RSS document (${r.status} ${r.headers.get("content-type")})`);
+    const items = [...body.matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m) => ({
+      link: (m[1].match(/<link>([^<]+)<\/link>/) || [])[1], guid: (m[1].match(/<guid isPermaLink="true">([^<]+)<\/guid>/) || [])[1],
+      date: Date.parse((m[1].match(/<pubDate>([^<]+)<\/pubDate>/) || [])[1]), title: (m[1].match(/<title>([^<]+)<\/title>/) || [])[1],
+    }));
+    const index = (await text("/blog")).body;
+    const posts = [...new Set([...index.matchAll(/href="(\/blog\/[a-z0-9-]+)"/g)].map((m) => m[1]))];
+    ok(posts.length >= 3 && items.length === posts.length, `the feed holds one item per post on /blog (${items.length} of ${posts.length})`);
+    ok(items.every((i) => i.link && i.link === i.guid && i.link.startsWith(`${BASE}/blog/`) && i.title && Number.isFinite(i.date)), "every item has a title, a date and its post's address as link and guid");
+    ok(posts.every((p) => items.some((i) => i.link === `${BASE}${p}`)), "every post on /blog is in the feed");
+    ok(items.every((i, n) => n === 0 || items[n - 1].date >= i.date), "the feed is newest first");
+    const first = await get(new URL(items[0].link).pathname);
+    ok(first.status === 200, `the first item's page answers 200 (${first.status})`);
+    ok(/href="\/blog\.xml"/.test(index), "/blog links its feed");
+    ok(!/[<&](?!amp;|lt;|gt;|\/?(?:rss|channel|item|title|link|guid|pubDate|description|language|atom:link|\?xml)[ >\/?])/.test(body.replace(/<\?xml[^>]*\?>/, "")), "the feed's text is escaped");
+  }
+
+  // 6. The web manifest: linked from every page's head, valid JSON under the
+  //    manifest media type, colors equal to the light theme's --paper token,
+  //    and each icon it names is served under the type it states.
+  {
+    const head = (await text("/guides")).body;
+    ok(/<link rel="manifest" href="\/manifest\.webmanifest">/.test(head), "a page's head links the manifest");
+    const r = await get("/manifest.webmanifest");
+    const m = await r.json().catch(() => null);
+    ok(r.status === 200 && /application\/manifest\+json/.test(r.headers.get("content-type") || "") && m?.name === "Agent402" && m.start_url === "/", `/manifest.webmanifest is a manifest (${r.status} ${r.headers.get("content-type")})`);
+    const css = readFileSync(join(ROOT, "src", "ledger-chrome.js"), "utf8");
+    const paper = (css.slice(css.indexOf("\n:root {\n")).match(/--paper:\s*([^;]+);/) || [])[1];
+    ok(paper && m?.background_color === paper && m.theme_color === paper, `the manifest's colors are the light theme's --paper (${m?.background_color} vs ${paper})`);
+    for (const icon of m?.icons || []) {
+      const ir = await get(icon.src);
+      ok(ir.status === 200 && (ir.headers.get("content-type") || "").startsWith(icon.type), `${icon.src} is served as ${icon.type} (${ir.status} ${ir.headers.get("content-type")})`);
+    }
+    ok((m?.icons || []).length === 2, "the manifest names two icons");
+  }
 } finally {
   await srv.stop();
 }
