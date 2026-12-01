@@ -8,6 +8,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 process.env.X402_INDEX_CRAWL = "off";
 import assert from "node:assert/strict";
+import { schedstatRequired } from "./lib/ours-clock.js"; // under CI on Linux only (see the file)
 import { readFileSync } from "node:fs";
 import { PerformanceObserver } from "node:perf_hooks";
 const { routeQuery, routeQueryAsync, _routeSortYieldsForTest, _cacheForTests, _setBazaarQualityForTest, warmRouteIndex, _routeIndexSettledForTest } = await import("../src/x402-index.js");
@@ -45,7 +46,7 @@ const threadCpuMs = () => { const u = process.threadCpuUsage(); return (u.user +
 const SCHEDSTAT = (() => { const p = `/proc/self/task/${process.pid}/schedstat`; try { return /^\d+ \d+ \d+/.test(readFileSync(p, "utf8")) ? p : null; } catch { return null; } })();
 const oursMs = SCHEDSTAT ? () => performance.now() - Number(readFileSync(SCHEDSTAT, "utf8").split(" ")[1]) / 1e6 : threadCpuMs;
 const HOLD = SCHEDSTAT ? "ours" : "of thread CPU";
-if (process.env.CI) assert.ok(SCHEDSTAT, "under CI the main thread's schedstat must be readable, so a blocking wait is measured");
+if (schedstatRequired()) assert.ok(SCHEDSTAT, "under CI the main thread's schedstat must be readable, so a blocking wait is measured");
 // A collector pause inside a gap is the runtime's, not a step of the query:
 // it lands in whichever form happens to be running, and the yielding form
 // gives it more places to land. Each gap is read less the pauses inside it

@@ -22,6 +22,9 @@
 //     for a fork PR (`github.event.pull_request.head.repo.fork` reads true, and
 //     the cost table is optional); --with-secrets reads `${{ secrets.X }}` from
 //     this shell's X (export UPSTREAM_COSTS_JSON to run as a push does).
+//   - a step that installs with pip gets a Python virtual environment of the
+//     run's own first on PATH (pipStepEnv): a system Python marked externally
+//     managed refuses the install the step makes on a CI runner.
 //   - every step runs in a process group of its own, and a step past its
 //     timeout-minutes is killed as a group, so a server or helper it started
 //     in the background goes with it.
@@ -37,8 +40,8 @@
 //     --list. A step no rule covers and the runner cannot evaluate stops the plan.
 // scripts/test-run-test-job.js holds --list to the workflow: every run step that
 // calls a test is planned to run, never skipped.
-import { readFileSync, writeFileSync, mkdtempSync, openSync, closeSync, rmSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { readFileSync, writeFileSync, mkdtempSync, openSync, closeSync, rmSync, existsSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -211,6 +214,26 @@ function baseEnv(runnerTemp) {
   return { ...env, ...(CI_HOST ? { CI: "true" } : {}), RUNNER_TEMP: runnerTemp, GITHUB_WORKSPACE: ROOT };
 }
 
+/** True for a step whose script installs a Python package with pip. */
+export const stepInstallsWithPip = (run) => /\bpython3 -m pip install\b/.test(String(run || ""));
+
+/**
+ * A Python environment of the run's own for a step that installs with pip.
+ * A system Python marked externally managed (PEP 668: Homebrew's, a recent
+ * Debian's) refuses `pip install`, so the step's python3 is a virtual
+ * environment under RUNNER_TEMP, first on PATH; the step's own script is run
+ * as written. Returns the env to merge ({} when python3 has no venv module:
+ * the step then runs against the system Python, as on a CI runner).
+ */
+export function pipStepEnv(env, runnerTemp, { run = spawnSync } = {}) {
+  const dir = join(runnerTemp, "python-venv");
+  if (!existsSync(join(dir, "bin", "python3"))) {
+    const made = run("python3", ["-m", "venv", dir], { env, stdio: "ignore", timeout: 120_000 });
+    if (!made || made.status !== 0) return {};
+  }
+  return { PATH: `${join(dir, "bin")}:${env.PATH || ""}`, VIRTUAL_ENV: dir };
+}
+
 /** The server step's environment: the job's, then a store directory of its
  *  own (after the base, so no inherited store path is shared), then the step's. */
 export function serverStepEnv(base, stepEnv = {}, stores = ownStoreEnv("run-test-job")) {
@@ -284,6 +307,7 @@ async function main() {
     const stepEnv = {};
     for (const [k, v] of Object.entries(s.env)) stepEnv[k] = rewritePort(fillExpressions(v, o), port);
     const env = s.action === "server" ? serverStepEnv(base, stepEnv) : { ...base, ...stepEnv };
+    if (stepInstallsWithPip(s.run)) Object.assign(env, pipStepEnv(env, tmp));
     const script = join(tmp, `step-${s.index}.sh`);
     writeFileSync(script, rewritePort(fillExpressions(s.run, o), port));
     console.log(`\n==> [${s.index}] ${s.name}`);

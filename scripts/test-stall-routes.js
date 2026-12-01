@@ -17,6 +17,7 @@
 //      serve equal a direct read of the ledger.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import assert from "node:assert/strict";
+import { schedstatRequired } from "./lib/ours-clock.js"; // under CI on Linux only (see the file)
 import { mkdtempSync, readFileSync as readProcFile, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,7 +51,7 @@ const queuedMs = () => Number(readProcFile(SCHEDSTAT, "utf8").split(" ")[1]) / 1
 const oursMs = SCHEDSTAT ? () => performance.now() - queuedMs() : threadCpuMs;
 const HOLD_READING = SCHEDSTAT ? "wall time less run-queue wait" : "thread CPU";
 console.log(`# loop holds read as ${HOLD_READING}${SCHEDSTAT ? "" : " (no schedstat here: a blocking wait reads as 0)"}`);
-if (process.env.CI) assert.ok(SCHEDSTAT, "under CI the main thread's schedstat must be readable, so a blocking wait is measured");
+if (schedstatRequired()) assert.ok(SCHEDSTAT, "under CI the main thread's schedstat must be readable, so a blocking wait is measured");
 // Same-machine baseline: a fixed job of the kind the builders do (objects
 // built, serialized, parsed, sorted), the fastest of three runs so one
 // collector pause does not decide it. Every loop-hold bound below is the

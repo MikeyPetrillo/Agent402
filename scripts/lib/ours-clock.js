@@ -6,8 +6,8 @@
 // loop" bound fails with none of our work in the gap. A bound here reads the
 // time that was ours: wall time less the run-queue wait, from the thread's
 // schedstat (Linux, where CI runs), or this thread's CPU time where that file
-// is missing (a blocking wait then reads as 0, so under CI the file is
-// required). The same reading as scripts/test-stall-routes.js.
+// is missing (a blocking wait then reads as 0, so under CI on Linux the file
+// is required). The same reading as scripts/test-stall-routes.js.
 //
 // A fixed bound still assumes a machine; `bound(floor, k)` is the larger of a
 // floor (what a laptop reads, with room) and k times a same-machine baseline
@@ -20,7 +20,13 @@ const SCHEDSTAT = (() => { const p = `/proc/self/task/${process.pid}/schedstat`;
 const queuedMs = () => Number(readFileSync(SCHEDSTAT, "utf8").split(" ")[1]) / 1e6;
 export const oursMs = SCHEDSTAT ? () => performance.now() - queuedMs() : threadCpuMs;
 export const OURS_READING = SCHEDSTAT ? "wall time less run-queue wait" : "thread CPU";
-if (process.env.CI && !SCHEDSTAT) throw new Error("ours-clock: under CI the main thread's schedstat must be readable, so a blocking wait is measured");
+/** Whether a run must have schedstat: under CI on Linux, where CI runs and
+ *  the file exists. A host with no such file (macOS, with CI set by a local
+ *  run of the gate) reads thread CPU, as it does with CI unset. */
+export function schedstatRequired({ ci = process.env.CI, platform = process.platform } = {}) {
+  return Boolean(ci) && platform === "linux";
+}
+if (schedstatRequired() && !SCHEDSTAT) throw new Error("ours-clock: under CI the main thread's schedstat must be readable, so a blocking wait is measured");
 
 // Objects built, serialized, parsed, sorted: the fastest of three runs, so one
 // collector pause does not decide it. About 16 ms on a laptop.
