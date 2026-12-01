@@ -12,6 +12,10 @@
 //   webhook keeps status/renewals/cancellations in sync (the reliable path).
 // - The webhook is only VERIFIED when STRIPE_WEBHOOK_SECRET is set; until then
 //   it refuses unverified events (never trusts an unsigned body).
+// - The handler reads every release of the pinned API's train: an endpoint's
+//   API version is set on Stripe's side, apart from the version our own
+//   requests send (src/stripe-api-version.js), and the two move at
+//   different moments.
 // Rollout switch = STRIPE_SECRET_KEY (same key as the one-shot checkout).
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -118,7 +122,13 @@ export function publicReceipts(rec) {
 export function subscriptionsEnabled() {
   return Boolean((process.env.STRIPE_SECRET_KEY || "").trim());
 }
-const webhookSecret = () => (process.env.STRIPE_WEBHOOK_SECRET || "").trim();
+// The signing secrets a delivery may be verified with. Each webhook endpoint
+// on Stripe's side has its own secret and its own API version, and an
+// endpoint's version cannot be edited: moving it means a second endpoint
+// beside the first. While both deliver, STRIPE_WEBHOOK_SECRET_NEXT holds the
+// second endpoint's secret; once the first endpoint is disabled the second
+// secret moves into STRIPE_WEBHOOK_SECRET and the extra variable is unset.
+const webhookSecrets = () => [process.env.STRIPE_WEBHOOK_SECRET, process.env.STRIPE_WEBHOOK_SECRET_NEXT].map((s) => (s || "").trim()).filter(Boolean);
 
 const STORE_PATH = () => join(existsSync("/data") ? "/data" : "/tmp", "stripe-subscriptions.json");
 const MAX_STORE = 20000;
@@ -526,16 +536,20 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
   // secret it refuses (401), and a bad signature 400s.
   const seenEvents = new Map();
   async function handleWebhook(rawBody, signature) {
-    const secret = webhookSecret();
+    const secrets = webhookSecrets();
     const now = new Date().toISOString();
     bump("received");
-    if (!secret) { bump("unconfigured", { lastRejectAt: now, lastRejectReason: "unconfigured" }); const e = new Error("Webhook not configured (STRIPE_WEBHOOK_SECRET unset)"); e.statusCode = 401; throw e; }
-    let event;
-    try { event = stripe.webhooks.constructEvent(rawBody, signature, secret); }
+    if (!secrets.length) { bump("unconfigured", { lastRejectAt: now, lastRejectReason: "unconfigured" }); const e = new Error("Webhook not configured (STRIPE_WEBHOOK_SECRET unset)"); e.statusCode = 401; throw e; }
+    // A delivery is verified with the secret of the endpoint that sent it:
+    // each configured secret is tried, and the first that verifies wins.
+    let event, verified = false;
+    for (const secret of secrets) {
+      try { event = stripe.webhooks.constructEvent(rawBody, signature, secret); verified = true; break; } catch { /* the next secret */ }
+    }
     // A fixed answer: the library's own message can describe the signing
     // secret (its length and last characters), and this answer goes to
     // whoever sent the request.
-    catch { bump("rejected", { lastRejectAt: now, lastRejectReason: "bad-signature" }); const e = new Error("Webhook signature verification failed"); e.statusCode = 400; throw e; }
+    if (!verified) { bump("rejected", { lastRejectAt: now, lastRejectReason: "bad-signature" }); const e = new Error("Webhook signature verification failed"); e.statusCode = 400; throw e; }
     const type = String(event.type || "unknown").slice(0, 64);
     if (Object.hasOwn(tally.byType, type) || Object.keys(tally.byType).length < MAX_TYPES) { tally.byType[type] = (tally.byType[type] || 0) + 1; if (TPG) delta.byType[type] = (delta.byType[type] || 0) + 1; }
     bump("verified", { lastAt: now, lastType: type });
@@ -547,9 +561,12 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
     const eventKey = event.id ? String(event.id).slice(0, 80) : null;
     if (eventKey) {
       if (seenEvents.has(eventKey)) return { received: true, type, duplicate: true };
+      // Remembered before the first wait: two endpoints (one per API version)
+      // deliver the same event id at the same moment, and the second one must
+      // find the first already here.
+      seenEvents.set(eventKey, Date.now());
       const prior = await shared.flagGet("stripe-event", eventKey).catch(() => null);
       if (prior?.ok && prior.until > Date.now()) return { received: true, type, duplicate: true };
-      seenEvents.set(eventKey, Date.now());
       await shared.flagSet("stripe-event", eventKey, Date.now() + 86_400_000).catch(() => null);
       if (seenEvents.size > 5000) for (const [k, t] of seenEvents) { if (Date.now() - t > 86_400_000 || seenEvents.size > 5000) seenEvents.delete(k); else break; }
     }
@@ -806,7 +823,7 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
   // Operator surface: is Stripe delivering, and are we accepting? A snapshot
   // (never the live object), counts + timestamps only.
   function webhookStats() {
-    return { ...tally, byType: { ...tally.byType }, configured: Boolean(webhookSecret()) };
+    return { ...tally, byType: { ...tally.byType }, configured: webhookSecrets().length > 0 };
   }
 
   return { createCheckout, recordFromSession, handleWebhook, portalSession, listActive, listDisputed, get, findManageableByEmail, refreshStatus, webhookStats, reload, replayPending, ready: () => ready, _store: store };

@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1181 variables in 118 groups.
+1182 variables in 118 groups.
 
 ## Contents
 
@@ -1426,6 +1426,7 @@ holds it.
 | `STRIPE_PROFILE_ID` | Stripe profile id. |  | `src/mpp-stripe.js` |
 | `STRIPE_SECRET_KEY` | Turns on card checkout, monitors and the card wire (a credential, set on the host). |  | `src/human-checkout.js`, `src/mpp-stripe.js`, `src/server.js` and 2 more |
 | `STRIPE_WEBHOOK_SECRET` | Verifies Stripe webhook signatures (a credential, set on the host). |  | `src/stripe-subscriptions.js` |
+| `STRIPE_WEBHOOK_SECRET_NEXT` | A second Stripe webhook signing secret, accepted beside `STRIPE_WEBHOOK_SECRET` while two webhook endpoints deliver (a move of the endpoint's API version); unset afterwards (a credential, set on the host). |  | `src/stripe-subscriptions.js` |
 
 ## SVM
 

@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (252 scripts, one process each)
+# @step 1: Offline suites (253 scripts, one process each)
 # Scripts read src/server.js and src/x402-index.js through serverSource()/indexSource(), so a moved module is inlined back at its marker (offline)
 t node scripts/test-server-source-readers.js
 # Client route discovery and output validation (clean-room behavior test, offline)
@@ -139,6 +139,8 @@ t node scripts/test-credits-discovery.js
 t node scripts/test-retry-after-429.js
 # Every Stripe client sends the pinned API version, never the SDK default
 t node scripts/test-stripe-api-version.js
+# The Stripe webhook reads both releases' event shapes, verifies either endpoint's secret, and applies an event once
+t node scripts/test-stripe-webhook-versions.js
 # Fetch-guard error attribution (upstream 4xx→422, 5xx→502; media Content-Type fail-fast)
 t node scripts/test-fetch-guard.js
 t node scripts/test-ssrf-literal-ip.js
