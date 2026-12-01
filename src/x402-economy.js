@@ -285,7 +285,9 @@ const ourWalletsSql = (wallets = OUR_EVM_WALLETS) => [...wallets].map((a) => `'$
 // same one query, so a seller below the top twelve whose own wallet clears the
 // settlement floor (payments and distinct payers, our wallets left out) is
 // credited by the same rule. The longer list is held in this module only and
-// is never part of the published snapshot.
+// is never part of the published snapshot. The data service prices this read
+// per query, whatever the row count (its documentation, "Pricing & Rate
+// Limits"), so the longer read is the same one billed query as the twelve.
 export const TOP_MERCHANTS_PUBLISHED = 12;
 const CHAIN_JOIN_ROWS = Symbol("chainJoinRows");
 export const CHAIN_JOIN_MERCHANTS_DEFAULT = 500;

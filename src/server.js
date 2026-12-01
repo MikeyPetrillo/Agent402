@@ -967,8 +967,8 @@ import { setPayerDustFloorUsd, externalPaymentEventsForAsync, startRevenueLedger
 import { parseRevenueRange, hasRangeQuery, inWindow, revenueSeriesFirstDay, rangedRevenueDaily, revenueWindowTotals, revenuePageRange, carryPartial } from "./revenue-range.js";
 import { upstreamCostsLoaded, upstreamCostsSummary, upstreamCostsGaps, upstreamCostsStatus } from "./upstream-costs.js";
 import { creditsGuardsWord } from "./credits-guards.js";
-import { x402EconomySnapshot, economySnapshotCached, chainJoinMerchants, warmEconomySnapshot, economyHistoryFlush } from "./x402-economy.js";
-import { provenByChain, unattributedMerchants, advertisedPayToEvidence, payToFromLive402, provenPayToMatches, meetsRouterGate, sharedPayToClaims } from "./settlement-proof.js";
+import { x402EconomySnapshot, economySnapshotCached, chainJoinMerchants, chainJoinMerchantLimit, TOP_MERCHANTS_PUBLISHED, warmEconomySnapshot, economyHistoryFlush } from "./x402-economy.js";
+import { provenByChain, chainJoinEffect, unattributedMerchants, advertisedPayToEvidence, payToFromLive402, provenPayToMatches, meetsRouterGate, sharedPayToClaims } from "./settlement-proof.js";
 import { buildEvidenceBinding, baseLiveGate } from "./evidence-binding.js";
 import { routerPurchasesSnapshot, routerPurchaseStore } from "./router-purchases.js";
 import { createSharedPayToStore, parseSharedPayTosEnv } from "./shared-paytos.js";
@@ -3940,6 +3940,18 @@ app.get("/digest/confirm", digestEnded);
 app.get("/digest/unsubscribe", digestEnded);
 // One-click unsubscribe (RFC 8058) from an old email: nothing is subscribed.
 app.post("/digest/unsubscribe", (_req, res) => res.set("Cache-Control", "no-store").json({ ok: true }));
+// What the longer chain-join read adds over the published twelve, in counts
+// (src/settlement-proof.js chainJoinEffect), from the cached snapshot: no
+// query is made here. `?fixture=1` answers the two inputs instead, to save
+// and measure offline with scripts/chain-join-measure.js.
+app.get("/__operator/chain-join.json", (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  const merchants = chainJoinMerchants(economySnapshotCached());
+  const sellers = routableSellerSummaries().map((s) => ({ origin: s.origin, payToByNetwork: s.payToByNetwork || null }));
+  res.set("Cache-Control", "private, no-store");
+  if (req.query.fixture === "1") return res.json({ merchants, sellers });
+  res.json({ limit: chainJoinMerchantLimit(), ...chainJoinEffect({ sellers, merchants, published: TOP_MERCHANTS_PUBLISHED }) });
+});
 // Which buyer contact points are held, by product: counts only, never an
 // address (src/buyer-contacts.js). Every record of these stores is written
 // with the email its buyer gave; a monitor or credits record is counted as

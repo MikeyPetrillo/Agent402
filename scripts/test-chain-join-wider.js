@@ -65,6 +65,32 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
   ok(!wide.has("https://a.example") && !wide.has("https://b.example"), "a payTo two origins share credits neither");
 }
 
+// 4. The measurement: counts per row limit from the two inputs, by the same rules.
+{
+  const { chainJoinEffect } = await import("../src/settlement-proof.js");
+  const { measureFixture } = await import("./chain-join-measure.js");
+  const W = (n) => `0x${String(n).padStart(40, "0")}`;
+  const ranking = Array.from({ length: 60 }, (_, i) => ({ merchant: W(i + 1), payments: 900 - i * 10, payers: 8, volumeUsd: 5 }));
+  ranking[13] = { merchant: W(14), payments: 70, payers: 2, volumeUsd: 1 };   // credited, fails the gate (payers)
+  const seller = (origin, payTo) => ({ origin, payToByNetwork: { "eip155:8453": payTo } });
+  // One origin in the top twelve, three below it (one failing the gate), one shared pair, one at rank 55.
+  const sellers = [seller("https://two.example", W(2)), seller("https://thirteen.example", W(13)), seller("https://fourteen.example", W(14)), seller("https://a.example", W(15)), seller("https://b.example", W(15)), seller("https://fiftyfive.example", W(55)), seller("https://absent.example", W(999))];
+  const e = chainJoinEffect({ sellers, merchants: ranking });
+  const step = (n) => e.steps.find((x) => x.limit === n);
+  ok(e.rows === 60 && e.published === 12 && JSON.stringify(e.steps.map((x) => x.limit)) === "[12,50,60]", `the steps are the limits the list reaches, and the whole list (${JSON.stringify(e.steps.map((x) => x.limit))})`);
+  ok(step(12).credited === 1 && step(12).passingGate === 1, "the published twelve credit the one origin among them");
+  ok(step(50).credited === 3 && step(50).passingGate === 2, `fifty rows credit two more, one of which fails the gate; the shared address credits nobody (${JSON.stringify(step(50))})`);
+  ok(step(60).credited === 4 && step(60).passingGate === 3 && e.addedPastPublished.credited === 3 && e.addedPastPublished.passingGate === 2, `the whole list adds three credited origins and two that pass the gate (${JSON.stringify(e.addedPastPublished)})`);
+  ok(!/example|0x0/.test(JSON.stringify(e)), "the answer is counts only: no origin and no address");
+  ok(JSON.stringify(measureFixture({ merchants: ranking, sellers })) === JSON.stringify(e) && measureFixture({ merchants: ranking, sellers }, [20]).steps.some((x) => x.limit === 20), "the offline script measures a saved copy of the two inputs the same way");
+  let refused = false; try { measureFixture({ merchants: [] }); } catch { refused = true; }
+  ok(refused && chainJoinEffect({ sellers: [], merchants: [] }).rows === 0 && chainJoinEffect({}).addedPastPublished.credited === 0, "a fixture missing an input is refused, and empty inputs measure zero");
+  const srv4 = serverSource();
+  const at4 = srv4.indexOf('app.get("/__operator/chain-join.json"');
+  const body4 = srv4.slice(at4, at4 + 900);
+  ok(at4 > 0 && /if \(!operatorAuthed\(req\)\) return operatorNotFound\(req, res\);/.test(body4) && /private, no-store/.test(body4) && !/runSql|x402EconomySnapshot\(/.test(body4), "the operator read is token-gated, never cached, and makes no query of its own");
+}
+
 // The server reads the join from the chain-join rows.
 {
   const srv = serverSource();
