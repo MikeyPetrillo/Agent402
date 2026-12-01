@@ -218,6 +218,8 @@ ok(routeExcludedCategory(asName("Find a person's current address")) === "persona
     { slug: "x", name: "x", description: "Find an email by first and last name." },
     // A calling number or a plate in and its registered owner's name out.
     { slug: "x", name: "Number Owner", tags: ["telecom", "business"], description: "Tell me whose number is calling: returns the registered owner's full name for any mobile." },
+    { slug: "x", name: "Tenant screening", description: "Screen rental applicants for landlords." },
+    { slug: "x", name: "x", description: "Screen job candidates and new hires before an offer." },
     { slug: "x", name: "Plate Lookup", tags: ["vehicles"], description: "Look up a license plate and get the registered owner's name and address." },
   ];
   for (const r of ADVERSARIAL) ok(routeExcludedCategory(r) === "personal_data", `a people-data product is refused on its wording: ${JSON.stringify(r.name)} (${routeExcludedCategory(r)})`);
@@ -238,6 +240,8 @@ ok(routeExcludedCategory(asName("Find a person's current address")) === "persona
     { slug: "x", name: "Name Parser", tags: ["text"], description: "Split a full name into first name and last name, title and suffix; also parses a postal address." },
     { slug: "x", name: "Carrier Lookup", tags: ["telecom"], description: "Check if a phone number is registered with a carrier and return the carrier name and country." },
     { slug: "x", name: "Company Size", tags: ["company"], description: "Employee count and employee names of public filings directors for listed companies." },
+    // Screening that names no person subject.
+    { slug: "x", name: "Stock Screener", tags: ["finance"], description: "Screen candidates for momentum: relative strength, volume and moving averages." },
     { slug: "x", name: "STIR/SHAKEN Check", tags: ["telecom"], description: "Verify caller ID attestation level for a call." },
     { slug: "x", name: "Phone Number Parser", tags: ["phone_lookup"], description: "Parse a phone number, format it as E.164 and return its country and line type." },
     { slug: "x", name: "Email Validator", tags: ["email", "validation"], description: "Check that an email address is well formed and its domain accepts mail (MX)." },
