@@ -165,7 +165,7 @@ const DEFAULTS = {
   "src/svm-clarify.js": { n: 1, cls: "fixed" },
   "src/tempo-confirm.js": { n: 2, cls: "fixed" },
   "src/tempo-transfers.js": { n: 1, cls: "fixed" },
-  "src/tool-judge.js": { n: 3, cls: "fixed" },
+  "src/tool-judge.js": { n: 4, cls: "fixed" },
   "src/tools/decide-kit.js": { n: 1, cls: "fixed" },
   "src/tools/edgar-13f-datasets.js": { n: 3, cls: "fixed" },
   "src/tools/filing-watch-kit.js": { n: 1, cls: "fixed" },
