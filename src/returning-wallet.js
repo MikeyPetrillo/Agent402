@@ -243,7 +243,7 @@ const clientKeyOf = (req) => limiterKey(req?.ip || req?.socket?.remoteAddress ||
 function signedExactPayer(req) {
   const header = paymentHeaderOf(req);
   if (!header) return null;
-  if (req.tempoSettled || req.stripeSettled || req.creditsSettled || req.mppCredential) return false;
+  if (req.tempoSettled || req.stripeSettled || req.lightningSettled || req.creditsSettled || req.mppCredential) return false;
   if (paymentSchemeOf(req) !== "exact") return false;
   let payload = null;
   try { payload = decodePaymentHeader(header); } catch { payload = null; }

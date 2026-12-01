@@ -299,7 +299,7 @@ function plainEvmExactPayer(req) {
   // Plain x402 EVM exact only: the request carries a payment header the x402
   // paywall verified, and no other gate (Tempo, Stripe, credits, the MPP shim)
   // took it. Permit2 and the Gateway batched option are excluded by shape.
-  if (req.tempoSettled || req.stripeSettled || req.creditsSettled || req.mppCredential) return { why: "rail" };
+  if (req.tempoSettled || req.stripeSettled || req.lightningSettled || req.creditsSettled || req.mppCredential) return { why: "rail" };
   const header = paymentHeaderOf(req);
   if (!header || paymentSchemeOf(req) !== "exact" || isGatewayBatchedRequest(req)) return { why: "rail" };
   let payload = null;

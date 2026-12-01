@@ -244,6 +244,8 @@ t node scripts/test-decide-ledger-pg.js
 # A paid step is never turned into a 500 by a later ledger failure; writes after a spend survive an exit.
 t node scripts/test-decide-ledger-failures-pg.js
 t node scripts/test-credits-pg.js
+# The Lightning invoice table on real Postgres: three containers racing one preimage, exactly one claim wins every round.
+t node scripts/test-lightning-invoices-pg.js
 # A retried settle books what the first one took; another container's sweep leaves a live hold.
 t node scripts/test-credits-failures-pg.js
 # Erasure on request reaches the rows: alert, follow-up and subscription documents, credit keys and the card failure counter; a dry run writes nothing.

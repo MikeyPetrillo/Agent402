@@ -74,7 +74,16 @@
     "X402_FACILITATOR_URL": "named in a code sample a page shows (the reader's own program)",
     "XDG_CACHE_HOME": "passed through to a child process",
     "XDG_CONFIG_HOME": "passed through to a child process",
-    "XDG_RUNTIME_DIR": "passed through to a child process"
+    "XDG_RUNTIME_DIR": "passed through to a child process",
+    "LIGHTNING_PAYMENT_RECEIVED": "a Lightning wallet SDK status name",
+    "PAYMENT_PREIMAGE_RECOVERED": "a Lightning wallet SDK status name",
+    "PAYMENT_PREIMAGE_RECOVERING_FAILED": "a Lightning wallet SDK status name",
+    "REFUND_SIGNING_COMMITMENTS_QUERYING_FAILED": "a Lightning wallet SDK status name",
+    "REFUND_SIGNING_FAILED": "a Lightning wallet SDK status name",
+    "TRANSFER_COMPLETED": "a Lightning wallet SDK status name",
+    "TRANSFER_CREATED": "a Lightning wallet SDK status name",
+    "TRANSFER_CREATION_FAILED": "a Lightning wallet SDK status name",
+    "TRANSFER_FAILED": "a Lightning wallet SDK status name"
   },
   "patterns": {
     "EVM_RPC_<X>": "EVM RPC endpoint.",
@@ -1287,6 +1296,19 @@
     "TOKEN_TOP_TRADERS_KEYED_DAILY_MAX": "The token-top-traders tool's daily share of the keyed lane's shared call ceiling (HTTP requests to the keyed host; default fifteen hundredths of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call answers 503 with Retry-After at the next UTC day, before any read.",
     "WALLET_POSITIONS_KEYED_DAILY_MAX": "The wallet-positions tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one tenth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call answers 503 with Retry-After at the next UTC day and charges nothing.",
     "STOCK_TOKEN_PRICE_KEYED_DAILY_MAX": "The stock-token-price tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one twentieth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call answers 503 with Retry-After at the next UTC day and charges nothing.",
-    "WALLET_PNL_KEYED_DAILY_MAX": "The wallet-pnl tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one tenth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call answers 503 with Retry-After at the next UTC day and charges nothing."
+    "WALLET_PNL_KEYED_DAILY_MAX": "The wallet-pnl tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one tenth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call answers 503 with Retry-After at the next UTC day and charges nothing.",
+    "L402": "on offers L402 (an invoice and a macaroon in WWW-Authenticate) on the routes Lightning pays, over the same wallet and invoice table; anything else: off.",
+    "LIGHTNING_INVOICE_EXPIRY_SECONDS": "How long a Lightning invoice (and its challenge) stays payable, in seconds (120 to 900).",
+    "LIGHTNING_MEMORY_STORE": "on keeps Lightning invoices in memory; honored only with the test wallet outside production (test suites).",
+    "LIGHTNING_MINT_MAX_PER_IP_MIN": "Lightning invoices minted per client address per minute; past it only the Lightning option is left out of the 402.",
+    "LIGHTNING_MINT_MAX_PER_MIN": "Lightning invoices minted for everyone per minute; past it only the Lightning option is left out of the 402.",
+    "LIGHTNING_MIN_PRICE_USD": "Least route price, in USD, that is offered Lightning.",
+    "LIGHTNING_NETWORK": "The Lightning network the wallet is on: mainnet, signet or regtest (no default; unset keeps Lightning off).",
+    "LIGHTNING_REFUND_MAX_FEE_SATS": "Most a Lightning refund send may pay in routing fees, in sats.",
+    "LIGHTNING_SWEEP_HIGH_USD": "Received Lightning balance, in USD at the current rate, past which lightningBalance reads sweep_due.",
+    "LIGHTNING_TEST_RATE_USD": "A fixed BTC/USD rate for the test wallet; read only with the test wallet outside production.",
+    "LIGHTNING_WALLET_MNEMONIC": "The Lightning receive wallet's seed (secret; Railway only). Unset keeps Lightning off.",
+    "MPP_LIGHTNING": "on offers the MPP lightning charge method once the wallet, network, MPP secret and state database are set; anything else: off.",
+    "X402_LNBTC": "on offers the x402 exact scheme on lnbtc (mainnet only) once the wallet, network, MPP secret and state database are set; anything else: off."
   }
 }

@@ -47,6 +47,10 @@ export const PAYER_SCREEN_RAILS = Object.freeze({
   "mpp-tempo-direct": { identifier: "every payment party (source, sender, signer, fee payer, recipient, call targets) and the paying wallet's recent funders", source: "src/mpp-tempo.js" },
   "mpp-tempo-relay": { identifier: "the paying wallet: the credential's did:pkh source, the transaction's sender, its keychain account and signer, and the sender the relay settled on", source: "src/payer-screen-rails.js" },
   "mpp-stripe": { identifier: null, source: null },
+  // Lightning (MPP lightning, x402 lnbtc, L402) names no payer: the preimage
+  // proves payment, not who paid. No screen (owner decision); Lightning is
+  // limited to our own tools, and the region block runs before every gate.
+  lightning: { identifier: null, source: null },
   credits: { identifier: null, source: null },
   "card-checkout": { identifier: null, source: null },
   "card-subscription": { identifier: null, source: null },

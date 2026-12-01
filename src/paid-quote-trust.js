@@ -187,7 +187,7 @@ export function paidAndSettled(req, res, { settleReceipt = null } = {}) {
     // servedWithoutRun). The debit's own landing mark (creditsCharged) is not
     // read: on the state database it lands after the response ends.
     if (req?.creditsSettled === true) return !(req.gatewayCacheHit === true || String(res.getHeader?.("X-Idempotent-Replay") ?? "").toLowerCase() === "true");
-    if (req?.tempoSettled === true || req?.stripeSettled === true) return true;
+    if (req?.tempoSettled === true || req?.stripeSettled === true || req?.lightningSettled === true) return true;
     if (res.getHeader?.("Payment-Receipt")) return true;
     const h = settleReceipt || res.getHeader?.("PAYMENT-RESPONSE") || res.getHeader?.("X-PAYMENT-RESPONSE");
     if (typeof h !== "string" || !h) return false;

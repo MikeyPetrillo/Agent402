@@ -1,0 +1,115 @@
+// Lightning refunds: repaid in sats, on the buyer's claim, by a person.
+//
+// A Lightning payment names no payer, so an owed row on this rail (network
+// "lightning", keyed on the payment hash) cannot be repaid until its buyer
+// says where. The buyer proves the payment with its preimage (only its
+// sha256 is matched; the preimage is never stored or echoed) and gives a
+// BOLT11 invoice for the sats it paid:
+//   POST /api/lightning/refund-claim { preimage, invoice }
+//   GET  /api/lightning/refund-claim?paymentHash=<hex>   (status, no secrets)
+// The refund run (scripts/refund-run.js, family "lightning", human-run) sends
+// each claimed row through the operator route below, inside the run's caps:
+//   POST /__operator/lightning/refund-send { id, dryRun, claimed }
+// which claims the row (owed -> sending, one winner), pays the claimed invoice
+// from the receive wallet under an idempotency key per row, and marks it paid
+// with the send's own preimage as the outbound proof. With `claimed: true`
+// the caller (the refund run) has already moved the row to sending and marks
+// it paid itself: the route only sends, and answers the proof. A send that fails puts
+// the row back to owed; one whose outcome is not known stays `sending` for a
+// person to check (the same rule as every other rail).
+import express from "express";
+import { decodeBolt11, paymentHashOfPreimage } from "./bolt11.js";
+
+/** Most a refund send may pay in routing fees, in sats (LIGHTNING_REFUND_MAX_FEE_SATS, default 10, 0..1000). */
+export function refundMaxFeeSats(env = process.env) {
+  const n = Number(env.LIGHTNING_REFUND_MAX_FEE_SATS);
+  return Number.isFinite(n) && String(env.LIGHTNING_REFUND_MAX_FEE_SATS ?? "").trim() !== "" ? Math.min(1000, Math.max(0, Math.round(n))) : 10;
+}
+
+/** Judge a refund claim. Pure apart from the reads it is given. */
+export async function judgeRefundClaim({ preimage, invoice }, { store, refundByEvidence, network, now = Date.now() }) {
+  const hash = paymentHashOfPreimage(typeof preimage === "string" ? preimage : "");
+  if (!hash) return { status: 400, body: { error: "preimage must be the 64 lowercase hexadecimal characters your wallet returned when it paid" } };
+  const row = await store.get(hash);
+  const debt = refundByEvidence(hash);
+  if (!row || !debt) return { status: 404, body: { error: "no refund is owed for this payment", paymentHash: hash } };
+  if (debt.status !== "owed") return { status: 409, body: { error: `this refund is ${debt.status}`, paymentHash: hash, refund: debt.status } };
+  const d = decodeBolt11(typeof invoice === "string" ? invoice.trim() : "");
+  if (!d) return { status: 400, body: { error: "invoice must be a signed BOLT11 Lightning invoice" } };
+  if (d.network !== network) return { status: 400, body: { error: `the invoice is not for this server's Lightning network (${network})` } };
+  if (d.amountMsat !== null && d.amountMsat !== BigInt(row.sats) * 1000n) return { status: 400, body: { error: `the invoice must be for exactly ${row.sats} sats (or carry no amount)`, sats: row.sats } };
+  if ((d.timestamp + d.expirySeconds) * 1000 < now + 24 * 3600_000) return { status: 400, body: { error: "the invoice must stay payable for at least 24 hours (refunds are sent by hand)" } };
+  if (d.paymentHash === hash) return { status: 400, body: { error: "that is the invoice you paid, not one to be paid" } };
+  // An earlier claim whose invoice has since expired may be replaced.
+  const prior = row.refundInvoice ? decodeBolt11(row.refundInvoice) : null;
+  const priorLive = prior && (prior.timestamp + prior.expirySeconds) * 1000 > now;
+  if (row.refundInvoice && priorLive) return { status: 409, body: { error: "a refund invoice is already on file for this payment", paymentHash: hash } };
+  const saved = await store.setRefundInvoice(hash, invoice.trim(), now, { replace: !!row.refundInvoice });
+  if (!saved) return { status: 409, body: { error: "a refund invoice is already on file for this payment", paymentHash: hash } };
+  return { status: 200, body: { claimed: true, paymentHash: hash, sats: row.sats, refund: "owed", note: "Refunds are sent by hand, in sats, to this invoice." } };
+}
+
+/**
+ * Pay one claimed Lightning refund row. { status, body }. `dryRun` checks
+ * everything and sends nothing.
+ */
+export async function sendLightningRefund({ id, dryRun = false, claimed: preClaimed = false }, { store, wallet, listRefunds, claimRefundForSend, markRefundPaid, releaseStuckSend, now = Date.now() }) {
+  const row = (listRefunds({ status: preClaimed ? "sending" : "owed", limit: 5000 }) || []).find((r) => Number(r.id) === Number(id));
+  if (!row) return { status: 404, body: { error: `no ${preClaimed ? "sending" : "owed"} row with that id` } };
+  if (row.network !== "lightning") return { status: 400, body: { error: "not a Lightning row" } };
+  const inv = await store.get(String(row.evidence || "").toLowerCase());
+  if (!inv?.refundInvoice) return { status: 409, body: { error: "the buyer has not claimed this refund yet (no refund invoice on file)" } };
+  const d = decodeBolt11(inv.refundInvoice);
+  if (!d || (d.timestamp + d.expirySeconds) * 1000 <= now) return { status: 409, body: { error: "the claimed refund invoice has expired; the buyer may claim again" } };
+  if (d.amountMsat !== null && d.amountMsat !== BigInt(inv.sats) * 1000n) return { status: 409, body: { error: "the claimed invoice's amount does not match the sats paid" } };
+  if (dryRun) return { status: 200, body: { dryRun: true, id: row.id, sats: inv.sats, maxFeeSats: refundMaxFeeSats() } };
+  if (!wallet) return { status: 503, body: { error: "the Lightning wallet is not loaded" } };
+  const claimed = preClaimed || await claimRefundForSend(row.id, "lightning refund send");
+  if (!claimed) return { status: 409, body: { error: "the row is no longer owed (another send claimed it)" } };
+  let r;
+  try { r = await wallet.payInvoice({ invoice: inv.refundInvoice, maxFeeSats: refundMaxFeeSats(), idempotencyKey: `refund:${row.id}:${inv.paymentHash}`, ...(d.amountMsat === null ? { amountSats: inv.sats } : {}) }); }
+  catch { return { status: 502, body: { error: "the send's outcome is not known; the row stays sending for a person to check", id: row.id, refund: "sending" } }; }
+  if (r?.status === "paid") {
+    const proof = r.preimage || r.id || "lightning-paid";
+    if (preClaimed) return { status: 200, body: { paid: true, id: row.id, sats: inv.sats, proof } };
+    await markRefundPaid(row.id, proof, `paid ${inv.sats} sats over Lightning`);
+    return { status: 200, body: { paid: true, id: row.id, sats: inv.sats } };
+  }
+  if (r?.status === "failed") {
+    if (preClaimed) return { status: 502, body: { error: "the send failed; nothing was sent", id: row.id, nothingSent: true } };
+    await releaseStuckSend(row.id, "lightning refund send failed; nothing sent");
+    return { status: 502, body: { error: "the send failed; nothing was sent and the row is owed again", id: row.id, refund: "owed" } };
+  }
+  return { status: 202, body: { pending: true, id: row.id, refund: "sending", note: "the send is in flight; check it before releasing the row" } };
+}
+
+/** Register the claim routes and the operator send route. */
+export function mountLightningRefunds(app, { enabled = () => true, store: storeOf, walletOf, network: networkOf, refundByEvidence, listRefunds, claimRefundForSend, markRefundPaid, releaseStuckSend, operatorAuthed, operatorNotFound, limiter = null }) {
+  const store = new Proxy({}, { get: (_t, k) => { const s = storeOf(); const v = s[k]; return typeof v === "function" ? v.bind(s) : v; } });
+  app.post("/api/lightning/refund-claim", express.json({ limit: "8kb" }), async (req, res, next) => {
+    if (!enabled()) return next();
+    if (limiter && !limiter(req, res)) return;
+    const network = networkOf();
+    try {
+      const r = await judgeRefundClaim(req.body || {}, { store, refundByEvidence, network });
+      return res.status(r.status).set("Cache-Control", "no-store").json(r.body);
+    } catch { return res.status(503).json({ error: "the refund store did not answer; retry shortly" }); }
+  });
+  app.get("/api/lightning/refund-claim", async (req, res, next) => {
+    if (!enabled()) return next();
+    const h = String(req.query.paymentHash || "").toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(h)) return res.status(400).json({ error: "paymentHash must be 64 hexadecimal characters" });
+    const debt = refundByEvidence(h);
+    if (!debt) return res.status(404).set("Cache-Control", "no-store").json({ paymentHash: h, refund: "none" });
+    let claimed = false;
+    try { claimed = !!(await store.get(h))?.refundInvoice; } catch { /* status stays readable */ }
+    return res.set("Cache-Control", "no-store").json({ paymentHash: h, refund: debt.status, claimed });
+  });
+  app.post("/__operator/lightning/refund-send", express.json({ limit: "4kb" }), async (req, res) => {
+    if (!operatorAuthed(req)) return operatorNotFound(req, res);
+    if (!enabled()) return res.status(404).json({ error: "Lightning is not on for this server" });
+    if (req.body && "dryRun" in req.body && typeof req.body.dryRun !== "boolean") return res.status(400).json({ error: "dryRun must be a JSON boolean" });
+    const r = await sendLightningRefund({ id: req.body?.id, dryRun: req.body?.dryRun === true, claimed: req.body?.claimed === true }, { store, wallet: await walletOf(), listRefunds, claimRefundForSend, markRefundPaid, releaseStuckSend });
+    return res.status(r.status).set("Cache-Control", "private, no-store").json(r.body);
+  });
+}

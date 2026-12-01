@@ -13,11 +13,11 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1181 variables in 118 groups.
+1194 variables in 119 groups.
 
 ## Contents
 
-[AGENT402](#agent402) · [ALERT](#alert) · [ALGORAND](#algorand) · [ANALYTICS](#analytics) · [ANSWER](#answer) · [ARC](#arc) · [ATTEST](#attest) · [AVM](#avm) · [AWS](#aws) · [BACKUP](#backup) · [BASE](#base) · [BAZAAR](#bazaar) · [BROKEN](#broken) · [BUDGET](#budget) · [CDN](#cdn) · [CDP](#cdp) · [CELO](#celo) · [CIRCLE](#circle) · [COINGECKO](#coingecko) · [COMPOSITE](#composite) · [CRAWL](#crawl) · [CREDITS](#credits) · [DATABENTO](#databento) · [DECIDE](#decide) · [DECISION](#decision) · [DIRECT](#direct) · [DISCOVERY](#discovery) · [EMAIL](#email) · [EMBEDDINGS](#embeddings) · [EVM](#evm) · [EXTERNAL](#external) · [FACILITATOR](#facilitator) · [FIRST](#first) · [FLOOR](#floor) · [FREE](#free) · [FUNDING](#funding) · [FUNNEL](#funnel) · [GATEWAY](#gateway) · [HANGUP](#hangup) · [HARDCAP](#hardcap) · [HTML](#html) · [HTTP](#http) · [HUMAN](#human) · [INDEX](#index) · [INFLIGHT](#inflight) · [INK](#ink) · [JUDGE](#judge) · [LATE](#late) · [LAZY](#lazy) · [LEADERBOARD](#leaderboard) · [LEDGER](#ledger) · [LOOP](#loop) · [MCP](#mcp) · [MEMORY](#memory) · [MONAD](#monad) · [MPP](#mpp) · [MTA](#mta) · [NETWORK](#network) · [OCR](#ocr) · [ONCHAIN](#onchain) · [OPEN](#open) · [OPENROUTER](#openrouter) · [OUR](#our) · [OUTBOUND](#outbound) · [OX](#ox) · [PAYAI](#payai) · [PAYMENT](#payment) · [PENDING](#pending) · [POSTHOG](#posthog) · [POW](#pow) · [PRICE](#price) · [PROGRAMMATIC](#programmatic) · [RAILWAY](#railway) · [READY](#ready) · [RECEIPT](#receipt) · [REDIS](#redis) · [REFERRAL](#referral) · [REFUND](#refund) · [RENDER](#render) · [RERANK](#rerank) · [RETURNING](#returning) · [REVENUE](#revenue) · [ROBINHOOD](#robinhood) · [ROUTE](#route) · [ROUTER](#router) · [RUGCHECK](#rugcheck) · [SANCTIONS](#sanctions) · [SEARCH](#search) · [SELLER](#seller) · [SETTLE](#settle) · [SHARED](#shared) · [SHED](#shed) · [SIWE](#siwe) · [SOLANA](#solana) · [SOLVADOR](#solvador) · [SOR](#sor) · [SQL](#sql) · [STALL](#stall) · [STATE](#state) · [STATUS](#status) · [STELLAR](#stellar) · [STOCK](#stock) · [STRIPE](#stripe) · [SVM](#svm) · [TEMPO](#tempo) · [TOOL](#tool) · [TOP](#top) · [TRAFFIC](#traffic) · [TRIAL](#trial) · [TWEET](#tweet) · [TWITTER](#twitter) · [TYPESAFE](#typesafe) · [UPSTREAM](#upstream) · [WALLET](#wallet) · [WISH](#wish) · [X](#x) · [X402](#x402) · [Other](#other)
+[AGENT402](#agent402) · [ALERT](#alert) · [ALGORAND](#algorand) · [ANALYTICS](#analytics) · [ANSWER](#answer) · [ARC](#arc) · [ATTEST](#attest) · [AVM](#avm) · [AWS](#aws) · [BACKUP](#backup) · [BASE](#base) · [BAZAAR](#bazaar) · [BROKEN](#broken) · [BUDGET](#budget) · [CDN](#cdn) · [CDP](#cdp) · [CELO](#celo) · [CIRCLE](#circle) · [COINGECKO](#coingecko) · [COMPOSITE](#composite) · [CRAWL](#crawl) · [CREDITS](#credits) · [DATABENTO](#databento) · [DECIDE](#decide) · [DECISION](#decision) · [DIRECT](#direct) · [DISCOVERY](#discovery) · [EMAIL](#email) · [EMBEDDINGS](#embeddings) · [EVM](#evm) · [EXTERNAL](#external) · [FACILITATOR](#facilitator) · [FIRST](#first) · [FLOOR](#floor) · [FREE](#free) · [FUNDING](#funding) · [FUNNEL](#funnel) · [GATEWAY](#gateway) · [HANGUP](#hangup) · [HARDCAP](#hardcap) · [HTML](#html) · [HTTP](#http) · [HUMAN](#human) · [INDEX](#index) · [INFLIGHT](#inflight) · [INK](#ink) · [JUDGE](#judge) · [LATE](#late) · [LAZY](#lazy) · [LEADERBOARD](#leaderboard) · [LEDGER](#ledger) · [LIGHTNING](#lightning) · [LOOP](#loop) · [MCP](#mcp) · [MEMORY](#memory) · [MONAD](#monad) · [MPP](#mpp) · [MTA](#mta) · [NETWORK](#network) · [OCR](#ocr) · [ONCHAIN](#onchain) · [OPEN](#open) · [OPENROUTER](#openrouter) · [OUR](#our) · [OUTBOUND](#outbound) · [OX](#ox) · [PAYAI](#payai) · [PAYMENT](#payment) · [PENDING](#pending) · [POSTHOG](#posthog) · [POW](#pow) · [PRICE](#price) · [PROGRAMMATIC](#programmatic) · [RAILWAY](#railway) · [READY](#ready) · [RECEIPT](#receipt) · [REDIS](#redis) · [REFERRAL](#referral) · [REFUND](#refund) · [RENDER](#render) · [RERANK](#rerank) · [RETURNING](#returning) · [REVENUE](#revenue) · [ROBINHOOD](#robinhood) · [ROUTE](#route) · [ROUTER](#router) · [RUGCHECK](#rugcheck) · [SANCTIONS](#sanctions) · [SEARCH](#search) · [SELLER](#seller) · [SETTLE](#settle) · [SHARED](#shared) · [SHED](#shed) · [SIWE](#siwe) · [SOLANA](#solana) · [SOLVADOR](#solvador) · [SOR](#sor) · [SQL](#sql) · [STALL](#stall) · [STATE](#state) · [STATUS](#status) · [STELLAR](#stellar) · [STOCK](#stock) · [STRIPE](#stripe) · [SVM](#svm) · [TEMPO](#tempo) · [TOOL](#tool) · [TOP](#top) · [TRAFFIC](#traffic) · [TRIAL](#trial) · [TWEET](#tweet) · [TWITTER](#twitter) · [TYPESAFE](#typesafe) · [UPSTREAM](#upstream) · [WALLET](#wallet) · [WISH](#wish) · [X](#x) · [X402](#x402) · [Other](#other)
 
 ## AGENT402
 
@@ -694,6 +694,21 @@ holds it.
 | `LEDGER_RETENTION_REFUND_YEARS` | Years a resolved refund row is kept (7 at least). |  | `src/ledger-retention.js` |
 | `LEDGER_RETENTION_SALES_YEARS` | Years a sales ledger row is kept (7 at least). |  | `src/ledger-retention.js` |
 
+## LIGHTNING
+
+| Variable | Purpose | Default | Read in |
+| --- | --- | --- | --- |
+| `LIGHTNING_INVOICE_EXPIRY_SECONDS` | How long a Lightning invoice (and its challenge) stays payable, in seconds (120 to 900). |  | `src/lightning-config.js` |
+| `LIGHTNING_MEMORY_STORE` | on keeps Lightning invoices in memory; honored only with the test wallet outside production (test suites). |  | `src/lightning-config.js` |
+| `LIGHTNING_MINT_MAX_PER_IP_MIN` | Lightning invoices minted per client address per minute; past it only the Lightning option is left out of the 402. |  | `src/lightning-config.js` |
+| `LIGHTNING_MINT_MAX_PER_MIN` | Lightning invoices minted for everyone per minute; past it only the Lightning option is left out of the 402. |  | `src/lightning-config.js` |
+| `LIGHTNING_MIN_PRICE_USD` | Least route price, in USD, that is offered Lightning. |  | `src/lightning-config.js` |
+| `LIGHTNING_NETWORK` | The Lightning network the wallet is on: mainnet, signet or regtest (no default; unset keeps Lightning off). |  | `src/lightning-config.js` |
+| `LIGHTNING_REFUND_MAX_FEE_SATS` | Most a Lightning refund send may pay in routing fees, in sats. |  | `src/lightning-refunds.js` |
+| `LIGHTNING_SWEEP_HIGH_USD` | Received Lightning balance, in USD at the current rate, past which lightningBalance reads sweep_due. |  | `src/lightning-config.js` |
+| `LIGHTNING_TEST_RATE_USD` | A fixed BTC/USD rate for the test wallet; read only with the test wallet outside production. |  | `src/server.js` |
+| `LIGHTNING_WALLET_MNEMONIC` | The Lightning receive wallet's seed (secret; Railway only). Unset keeps Lightning off. |  | `src/lightning-config.js`, `src/lightning-wallet.js` |
+
 ## LOOP
 
 | Variable | Purpose | Default | Read in |
@@ -752,13 +767,14 @@ holds it.
 | `MPP_LB_CACHE_FILE` | MPP lb cache file path. | `/data/mpp-leaderboard-cache.json` | `src/mpp-leaderboard.js` |
 | `MPP_LB_SOURCE` | MPP lb source. |  | `src/server/operator-ops.js`, `src/tempo-transfers.js` |
 | `MPP_LEADERBOARD` | MPP leaderboard. |  | `src/server.js` |
+| `MPP_LIGHTNING` | on offers the MPP lightning charge method once the wallet, network, MPP secret and state database are set; anything else: off. |  | `src/lightning-config.js` |
 | `MPP_OFFER_WITHHOLD_USER_AGENTS` | Comma list of User-Agent prefixes whose 402s carry no MPP challenge, only the x402 offer (default python-httpx/; off turns it off). The header X-Payment-Offers: mpp, or an Accept-Payment header naming an MPP method, restores the challenges. The Python MPP SDK sends Accept-Payment from version 0.11.0; a python-httpx client on an earlier version sends X-Payment-Offers: mpp. |  | `src/changelog.js`, `src/mpp-offer-gate.js` |
 | `MPP_RECONCILE` | MPP reconcile. |  | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_EXPLAINED_FILE` | MPP reconcile explained file path. | `/data/mpp-reconcile-explained.json` | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_FILE` | MPP reconcile file path. | `/data/mpp-reconcile.json` | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_FIRST_DELAY_MS` | MPP reconcile first delay, in milliseconds. |  | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_NON_PAYMENT_USD` | MPP reconcile non payment, in USD. |  | `src/mpp-reconcile.js` |
-| `MPP_SECRET_KEY` | Turns on the MPP wire and signs its challenges (a credential, set on the host). |  | `src/connector-pay.js`, `src/discovery-refusals.js`, `src/hangup-forgiveness.js` and 11 more |
+| `MPP_SECRET_KEY` | Turns on the MPP wire and signs its challenges (a credential, set on the host). |  | `src/connector-pay.js`, `src/discovery-refusals.js`, `src/hangup-forgiveness.js` and 12 more |
 | `MPP_SUBMITTED_SEEDS_FILE` | MPP submitted seeds file path. | `/data/mpp-submitted-seeds.json` | `src/mpp-index.js` |
 | `MPP_SUBSCRIPTIONS` | MPP subscriptions. |  | `src/mpp-subscriptions.js` |
 | `MPP_SUB_CANARY_PERIOD_SECONDS` | MPP sub canary period, in seconds. |  | `src/mpp-subscriptions.js` |
@@ -1369,7 +1385,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `STATE_DATABASE_URL` | Postgres connection string for the state database (stores, leases, journals); unset uses files under the data root. |  | `src/payments.js`, `src/router-pool.js`, `src/state-db.js` |
+| `STATE_DATABASE_URL` | Postgres connection string for the state database (stores, leases, journals); unset uses files under the data root. |  | `src/lightning-config.js`, `src/payments.js`, `src/router-pool.js` and 1 more |
 | `STATE_DB_CONNECT_TIMEOUT_MS` | State database connect timeout, in milliseconds. | `10000` | `src/state-db.js` |
 | `STATE_DB_IDLE_TX_TIMEOUT_MS` | State database idle transaction timeout, in milliseconds. | `30000` | `src/state-db.js` |
 | `STATE_DB_IMPORT_CONCURRENCY` | State database import concurrency. |  | `src/state-db.js` |
@@ -1629,6 +1645,7 @@ holds it.
 | `X402_HOOK_FAULT_FOR_TEST` | X402 hook fault for test. |  | `src/x402-hook-guard.js` |
 | `X402_INDEX_CRAWL` | on crawls the external seller index regardless of environment detection; off stops it. |  | `src/revenue-live.js`, `src/router-pool.js`, `src/server.js` |
 | `X402_INDEX_SEEDS` | X402 index seeds. |  | `src/x402-index.js` |
+| `X402_LNBTC` | on offers the x402 exact scheme on lnbtc (mainnet only) once the wallet, network, MPP secret and state database are set; anything else: off. |  | `src/lightning-config.js` |
 | `X402_PAYWALL_FAILED_RECHECK_HOURS` | X402 paywall failed recheck, in hours. |  | `src/x402-index.js` |
 | `X402_PAYWALL_PROBES_PER_CYCLE` | X402 paywall probes per cycle. | `25` | `src/x402-index.js` |
 | `X402_PAYWALL_RECHECKS_PER_CYCLE` | X402 paywall rechecks per cycle. |  | `src/x402-index.js` |
@@ -1709,6 +1726,7 @@ holds it.
 | `JUPITER_API_BASE` | Jupiter API base. |  | `src/tools/solana-intel-kit.js` |
 | `JUPITER_API_KEY` | Jupiter API key (a credential, set on the host). |  | `src/tools/solana-intel-kit.js` |
 | `KALSHI_TOOLS` | on lists the prediction-market tools that read the Kalshi API; unset or any other value leaves them unlisted and their routes answer a free 503. |  | `src/kalshi-switch.js` |
+| `L402` | on offers L402 (an invoice and a macaroon in WWW-Authenticate) on the routes Lightning pays, over the same wallet and invoice table; anything else: off. |  | `src/lightning-config.js` |
 | `LARGE_BODY_INFLIGHT_MAX_MB` | Large body inflight maximum MB. |  | `src/large-body-gate.js` |
 | `LEASE_RELEASE_RETRY_MS` | Lease release retry, in milliseconds. |  | `src/state-db.js` |
 | `LIVE_QUOTE_PROBES_PER_CRAWL` | Unpriced seller routes read for their 402 price, per seller per crawl. | `15` | `src/x402-index.js` |
@@ -1729,7 +1747,7 @@ holds it.
 | `NAMED_AUDIO_MODELS` | Comma list of the named speech and transcription model ids to serve beside the default chains, or all (unset: none). Each also needs its cost row, inside the route's margin bound. |  | `src/changelog.js`, `src/speech-additions.js` |
 | `NETWORKS_VERIFY_AGE_MS` | Networks verify age, in milliseconds. |  | `src/crawl-cadence.js` |
 | `NEW_CATALOG_QUOTE_BURST` | New catalog quote burst. | `60` | `src/x402-index.js` |
-| `NODE_ENV` | Runtime mode; production turns on production-only behavior such as the index crawlers and the tweet queue. |  | `src/mcp-loopback.js`, `src/model-catalog.js`, `src/posthog.js` and 13 more |
+| `NODE_ENV` | Runtime mode; production turns on production-only behavior such as the index crawlers and the tweet queue. |  | `src/lightning-config.js`, `src/mcp-loopback.js`, `src/model-catalog.js` and 14 more |
 | `NVD_API_KEY` | Nvd API key (a credential, set on the host). |  | `src/tools/cve-kit.js` |
 | `OFFICE_QUEUE_MAX` | Office queue maximum. |  | `src/tools/office-pool.js` |
 | `OFFICE_WORKERS_MAX` | Office workers maximum. |  | `src/tools/office-pool.js` |

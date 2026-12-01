@@ -104,6 +104,7 @@ function liveState() {
     tempo: gateMounted("tempo") && tempoEnabled(),
     tempoMode: tempoSettlementMode(),
     stripe: gateMounted("stripe") && stripeEnabled(),
+    lightning: gateMounted("lightning"),
     credits: gateMounted("credits"),
     checkout: humanCheckoutEnabled(),
     // Monitor subscriptions: by card (the Stripe key builds the engine) and
@@ -258,6 +259,25 @@ function stripeRow(L) {
   };
 }
 
+// Lightning (MPP lightning; x402 lnbtc and L402 ride the same invoice and
+// claim): listed only while its gate is mounted (src/lightning-rail.js).
+function lightningRow(L) {
+  return {
+    id: "mpp:lightning", protocol: "mpp", scheme: "lightning", kind: "lightning", network: "lightning", chain: "Lightning", asset: "BTC", offered: L.lightning,
+    features: {
+      settleAfterAnswer: cell(false, "A Lightning payment is final before the tool runs (the preimage is the proof of payment); a run that then answers 400 or more, or a buyer who left before the first byte, is recorded as owed and repaid in sats on the buyer's claim.", "src/lightning-rail.js"),
+      idempotencyKey: cell(false, "An Idempotency-Key is not bound to a Lightning proof; a repeat is answered by the invoice claim instead.", "src/lightning-invoices.js"),
+      paymentIdentifier: NA("An x402 extension; a Lightning proof carries none."),
+      replayGuard: cell(true, "Each invoice pays for exactly one run: one atomic claim on its payment hash in the state database, across containers and restarts. Only invoices this server issued are accepted.", "src/lightning-invoices.js"),
+      refundOnChargedFailure: cell(true, "Recorded as owed in the refund ledger under the payment hash and repaid in sats to an invoice the buyer claims with the payment's preimage (POST /api/lightning/refund-claim).", "src/lightning-refunds.js"),
+      hangupForgiveness: cell(false, "The payment is final before the run, so no forgiveness applies: an undelivered answer is recorded as owed and repaid in sats on claim.", "src/lightning-rail.js"),
+      sanctionsScreening: screenCell(false, "A Lightning payment names no payer address, so this server runs no screen on this rail. Lightning pays for this server's own tools only, never an identity-bound route or one that pays an outside seller, and the regional block applies before every gate.", "lightning"),
+      receipt: cell(true, "Payment-Receipt (MPP), naming the payment hash.", "src/mpp-lightning.js"),
+      signedReceipt: signedCell(L, "mpp-lightning", "Payment-Receipt"),
+    },
+  };
+}
+
 function creditsRow(L) {
   return {
     id: "credits", protocol: "credits", scheme: "bearer-key", kind: "prepaid", network: null, chain: null, asset: "USD", offered: L.credits, onSale: creditsSalesEnabled(),
@@ -377,6 +397,7 @@ export function conformanceRails(L = liveState()) {
   add(tempoRow(L, false));
   add(tempoRow(L, true));
   add(stripeRow(L));
+  if (L.lightning) add(lightningRow(L));
   add(creditsRow(L));
   add(checkoutRow(L));
   add(cardSubscriptionRow(L));

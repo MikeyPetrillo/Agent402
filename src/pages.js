@@ -1151,7 +1151,7 @@ export function openapiSpec(baseUrl, catalog) {
     // also accepted; stripe only at or above the card minimum; nothing when a
     // method is switched off). The prose clause and x-payment-info both read it.
     const toolPriceUsd = Number(String(tool.price ?? "").replace(/[^0-9.]/g, "")) || 0;
-    const mppOffers = mppOffersFor({ priceUsd: toolPriceUsd, identityBound: tool.identityBound, longRunning: tool.longRunning });
+    const mppOffers = mppOffersFor({ priceUsd: toolPriceUsd, identityBound: tool.identityBound, longRunning: tool.longRunning, slug: tool.slug, paysThirdParty: paysThirdParty(tool), metered: tool.quoteRange != null || typeof tool.quote === "function" });
     const mppRails = mppRailsPhrase(mppOffers);
     const op = {
       operationId: `${tool.slug}${method === "GET" ? "Get" : ""}`,

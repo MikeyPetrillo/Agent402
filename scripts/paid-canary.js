@@ -26,6 +26,7 @@ import { assertOwnPaidTarget, guardCappedSigning, capFromEnv, KNOWN_EVM_NETWORKS
 import { isSponsorshipRowEvidence, sponsorshipRowMonth, sponsorshipRowUpdatedAt } from "../src/avm-sponsorship.js";
 import { subcentAcceptVerdict } from "./avm-canary-classify.js";
 import { runCashcatLeg, cashcatFundingLow, CASHCAT_LEG_PATH } from "./canary-cashcat-leg.js";
+import { runLightningLeg, canaryLightningWallet, canaryRateUsd, LIGHTNING_LEG_PATH } from "./canary-lightning-leg.js";
 import { readFileSync, existsSync, appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createHmac } from "node:crypto";
@@ -1243,6 +1244,23 @@ async function main() {
     } catch (e) {
       noteRail("robinhood-cashcat", false, `errored: ${errText(e)}`);
       console.warn(`\nWARN  robinhood-cashcat leg errored: ${errText(e)}`);
+    }
+  })();
+
+  // Lightning (scripts/canary-lightning-leg.js): the canary's own Lightning
+  // wallet (LIGHTNING_CANARY_MNEMONIC) pays one call over the MPP lightning
+  // method, only while production's 402 offers it. A skip records nothing; a
+  // paid proof the server refuses pages (the payment was final).
+  await (async () => {
+    try {
+      const out = await runLightningLeg({ target: TARGET, fetchImpl: synthFetch, walletOf: () => canaryLightningWallet(), rateUsd: canaryRateUsd });
+      if (out.kind === "skip") console.log(`\nSKIP  lightning  ${LIGHTNING_LEG_PATH}  (skipped: ${out.detail})`);
+      else if (out.kind === "ok") { console.log(`\nOK    lightning  ${LIGHTNING_LEG_PATH}  → ${out.detail}`); noteRail("lightning", true); }
+      else if (out.kind === "page") railFail("lightning", out.detail);
+      else { noteRail("lightning", false, out.detail); console.warn(`\nWARN  lightning leg: ${out.detail}`); }
+    } catch (e) {
+      noteRail("lightning", false, `errored: ${errText(e)}`);
+      console.warn(`\nWARN  lightning leg errored: ${errText(e)}`);
     }
   })();
 

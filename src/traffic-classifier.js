@@ -470,7 +470,7 @@ export function trafficMiddleware(store, { payerOf = () => null, log = console.l
       try {
         const hadPayment = !!(req.headers["payment-signature"] || req.headers["x-payment"] || /^(Payment|Bearer a402_)/i.test(String(req.headers.authorization || "")));
         const hadPow = !!req.headers["x-pow-solution"];
-        const paidReceipt = res.statusCode < 300 && !!(res.getHeader("payment-response") || res.getHeader("payment-receipt") || res.getHeader("x-credits-balance") || req.creditsSettled || req.mppTempoCredential || req.stripeSettled);
+        const paidReceipt = res.statusCode < 300 && !!(res.getHeader("payment-response") || res.getHeader("payment-receipt") || res.getHeader("x-credits-balance") || req.creditsSettled || req.mppTempoCredential || req.stripeSettled || req.lightningSettled);
         let payer = null; try { payer = paidReceipt ? payerOf(req, res) : null; } catch { payer = null; }
         store.record({ ip: req.ip, ua: req.headers["user-agent"], path: req.originalUrl || req.url, method: req.method, status: res.statusCode, accept: req.headers.accept, hadPayment, hadPow, paidReceipt, payer, rail: railOf(req), powAccepted: res.getHeader("x-pow-accepted") === "true" });
       } catch { /* classification never breaks a response */ }

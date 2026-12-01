@@ -110,7 +110,7 @@ export function hadCredential(req) {
 export function settledResponse(req, res) {
   if (!(res.statusCode >= 200 && res.statusCode < 300)) return false;
   const g = (k) => { try { return res.getHeader(k); } catch { return null; } };
-  return !!(g("payment-response") || g("x-payment-response") || g("payment-receipt") || g("x-credits-balance") || req?.creditsSettled === true || req?.tempoSettled === true || req?.stripeSettled === true);
+  return !!(g("payment-response") || g("x-payment-response") || g("payment-receipt") || g("x-credits-balance") || req?.creditsSettled === true || req?.tempoSettled === true || req?.stripeSettled === true || req?.lightningSettled === true);
 }
 
 /**
