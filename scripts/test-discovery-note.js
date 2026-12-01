@@ -17,6 +17,7 @@ import { discoveryNote, WELL_KNOWN_PATH } from "../src/discovery-note.js";
 import { readFileSync } from "node:fs";
 import { decodeTagCharacters, stripFormattingCarriers } from "../src/hidden-chars.js";
 import { routeQuery, looksLikeListingInjection, normaliseOpenapiTools, normaliseLlmsTxtTools, normaliseManifestTools, mergeManifestIntoTools, dropUnvouchedNonProductRoutes, dropDeclaredFreeEndpoints, payabilityOf, synthManifestFromBazaar } from "../src/x402-index.js";
+import { indexSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -428,7 +429,7 @@ ok(n.sellerKeyedScoring === false, "and that no seller identity enters the score
 
 // The claim above must match the code. If any scoring term ever keys on the
 // seller, this assertion is the thing that fails.
-const src = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+const src = indexSource();
 const scoringBlock = src.slice(src.indexOf("const matched = { slug: 0"), src.indexOf("if (score > 0) scored.push"));
 ok(!/seller|LOCAL_SELLER|payTo|wallet/i.test(scoringBlock),
   "the scoring function contains NO seller-keyed term - the disclosure is checkable, not decorative");

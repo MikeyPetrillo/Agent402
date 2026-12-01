@@ -11,6 +11,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync } from "node:fs";
 import { selectReleasableOrigins, submissionSlotStatus } from "../src/x402-index.js";
 import { ensureSellerRegistrations, getSellerRegistrations, deleteSellerRegistration, recordSellerRegistrationSeen } from "../src/stats.js";
+import { serverSource, indexSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.error("FAIL -", m); } };
@@ -39,7 +40,7 @@ const DAY = 86_400_000;
 
 // --- the cycle reports what the release did, and one failing step cannot skip it ---
 {
-  const src = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const src = indexSource();
   const L = src.indexOf("async function runCrawl()");
   const body = src.slice(L, src.indexOf("\n}\n", L));
   ok(/console\.log\(`\[x402-index\] cycle \$\{crawlCycle\}: probed/.test(body), "every crawl cycle logs one line with the release outcome");
@@ -55,7 +56,7 @@ const DAY = 86_400_000;
   const s = submissionSlotStatus();
   ok(["submitted", "cap", "tunnels", "tunnelCap", "lastReleaseAt", "lastCycle"].every((k) => k in s), `slot status carries submitted/cap/tunnels/tunnelCap/lastReleaseAt/lastCycle (${Object.keys(s).join(",")})`);
   ok(s.tunnelCap === Math.floor(s.cap * 0.25) || s.tunnelCap > 0, "the tunnel cap is reported beside the total");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/slots: submissionSlotStatus\(\)/.test(server), "/__operator/seller-registrations.json carries the slot status");
 }
 

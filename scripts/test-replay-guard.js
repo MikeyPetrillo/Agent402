@@ -18,6 +18,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import express from "express";
 import { randomBytes } from "node:crypto";
+import { serverSource } from "./lib/server-source.js";
 delete process.env.REDIS_URL;
 const { paymentReplayKey, paymentValidBeforeMs, consumedHoldFor, createReplayGuard, CONSUMED_VALIDITY_MARGIN_MS, SETTLED_HOLD_MS, MAX_SETTLED_VALIDITY_HOLD_MS, MAX_SETTLED_MARK_HOLD_MS, MAX_VALIDITY_HOLD_MS } = await import("../src/replay-guard.js");
 const { __setTestClient } = await import("../src/shared-limit.js");
@@ -533,7 +534,7 @@ function memoryRedis() {
   // booted cases are scripts/test-replay-store-outage.js; the hold read back
   // from Redis is scripts/test-replay-consumed-hold.js).
   const { readFileSync } = await import("node:fs");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(server.includes("replayGuard.settle(replayKey, undefined, consumedHoldFor(req, { settled: !grantedUnsettled(req) }))"), "server.js holds every granted x402 payment's consumed mark while its authorization stays valid, and tells the guard which grants were settled (those are bounded)");
   const { grantedUnsettled } = await import("../src/hangup-settlement.js");
   const ticket = (granted) => ({ value: { granted, reason: granted ? null : "payer budget" }, enumerable: false });

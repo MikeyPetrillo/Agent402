@@ -11,6 +11,7 @@
 //   node scripts/test-index-paging-contract.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { pageSizeOf, pagingEnvelope, pagingNote } from "../src/index-paging.js";
+import { indexSource, serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -80,7 +81,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 // The handler must actually USE this module, or the arithmetic above is a
 // pretty fiction. Pinned from source, like every other call-site guard here.
 {
-  const src = await (await import("node:fs")).promises.readFile(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   ok(/from "\.\/index-paging\.js"/.test(src), "server.js imports the paging contract");
   // Window the HANDLER, never a byte count: a fixed slice silently stops
   // covering its own assertions the moment anything above grows, and then the
@@ -105,7 +106,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 // routes lost. toolCount was right the whole time, which is what made the
 // silence convincing.
 {
-  const src = await (await import("node:fs")).promises.readFile(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const src = indexSource();
   ok(/export const SELLER_TOOLS_CAP = 500;/.test(src), "the tool cap is a named constant, not a magic number in a slice");
   const dStart = src.indexOf("export function sellerDetail");
   const dEnd = src.indexOf("\nexport ", dStart + 10);
@@ -143,7 +144,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
   const narrow = findTools(catalog, "zephyr", { k: 25 });
   ok(narrow.truncated === false, "a ranking that fits is NOT truncated - the flag tracks the cut, not the query");
 
-  const src = await (await import("node:fs")).promises.readFile(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   // Both verbs of /api/find hand the shared serving path `k ?? top` (the
   // routes were folded into serveFindQuery, so the pin reads its two callers;
   // scripts/test-well-known-search.js reads the same by behavior).

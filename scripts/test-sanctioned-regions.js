@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { bootServer } from "./lib/boot-server.js";
+import { serverSource } from "./lib/server-source.js";
 
 const dir = mkdtempSync(join(tmpdir(), "sanctions-events-"));
 process.env.SANCTIONS_EVENTS_FILE = join(dir, "events.jsonl");
@@ -399,7 +400,7 @@ const run = (mw, r) => new Promise((resolve) => {
   lines.length = 0;
   geo.warnGeoBlockProvenance({ env: { CDN_PROXY: "on", CDN_ORIGIN_SECRET: SECRET16 }, log: (l) => lines.push(l) });
   ok(lines.length === 0, "CONTROL: no warning with both set");
-  const server = (await import("node:fs")).readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/\bwarnGeoBlockProvenance\(\);/.test(server) && /sanctionsReportWord\(sanctionsReportStatus\(\)\)/.test(server), "server.js warns at boot and publishes the word through sanctionsReportWord");
   const mount = server.slice(server.indexOf("app.use(sanctionedRegionsMiddleware({"), server.indexOf("app.use(sanctionedRegionsMiddleware({") + 4000);
   ok(mount.length > 100 && !/^\s*verify:/m.test(mount.slice(0, mount.indexOf("pushSender:"))) && !/verifiedGeoPayer/.test(server), "server.js mounts the regional block with no x402 verify: a payment refused before verification names no address");

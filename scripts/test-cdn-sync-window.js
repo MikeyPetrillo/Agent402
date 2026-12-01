@@ -43,6 +43,7 @@ import express from "express";
 import { requiredCacheControl, paidNoStoreMiddleware } from "../src/paid-no-store.js";
 import { paymentWindowTimeoutMs } from "../src/tools/llm-gateway-kit.js";
 import { cdnLinkTimeoutMs } from "../src/tools/llm-images-fast-kit.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0, proc = null, facilitator = null, upstream = null;
 const TMP = mkdtempSync(join(tmpdir(), "cdn-sync-"));
@@ -147,7 +148,7 @@ const waitFor = async (cond, ms = 15000) => { const t0 = Date.now(); while (Date
     let passed2 = false; const r2 = res();
     mw((req) => req.headers["x-loopback"] === "1")({ viaCdn: true, method: "POST", headers: { "user-agent": "curl/8" } }, r2, () => { passed2 = true; });
     ok(!passed2 && r2.code === 504, `CONTROL: the same request without the marker is refused (${r2.code})`);
-    const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+    const server = serverSource();
     ok(/cdnSyncWindowMiddleware\(\{ asyncRouteOf, wantsAsync, carriesPaymentAttempt, isInternal: isInternalReplay, isTempoPush \}\)/.test(server) && /slowSyncWindowMiddleware\(\{ asyncRouteOf, wantsAsync, carriesPaymentAttempt, followsJobAnswer, isInternal: isInternalReplay, isTempoPush \}\)/.test(server), "server.js hands both sync windows the one internal-replay predicate and the one push-credential predicate");
     ok(/const isTempoPush = \(req\) => tempoGateMounted && isTempoPushCredential\(req\.headers\.authorization\)/.test(server) && /app\.use\(tempoGate\);\s*\n\s*tempoGateMounted = true;/.test(server), "the push predicate holds only while the Tempo gate is mounted, so a window never defers to a gate that is not there");
     ok(server.indexOf("const isInternalReplay = ") < server.indexOf("app.use(cdnSyncWindowMiddleware("), "...defined before the CDN window is mounted");

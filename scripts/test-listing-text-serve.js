@@ -12,6 +12,7 @@
 // sellers.list is mounted only with the router shown (as CI runs it).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { leastOurs } from "./lib/ours-clock.js";
+import { serverSource } from "./lib/server-source.js";
 process.env.AGENT402_SHOW_ROUTER ??= "1";
 import { readFileSync } from "node:fs";
 import express from "express";
@@ -255,7 +256,7 @@ _resetFlatCacheForTest(); _resetIndexRowsForTest();
   const dossier = composeSellerDossier({ host: "dn.example", detail, entry: { manifest: {} }, helpers: { looksLikeListingInjection } });
   ok(dossier.identity?.displayName?.length === LISTING_NAME_MAX && !hasHiddenCharacters(dossier.identity.displayName), "the dossier serves the display name cleaned and capped");
   ok(dossier.identity?.listingTextLooksInjected === true, "...while its listing screen still reads the name as written");
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const at = src.indexOf("const slice = sellers.slice(page * perPage, page * perPage + perPage)");
   ok(at > 0 && /displayName: servedSellerNameOn\(row, rest\.displayName, rest\.origin, "displayName"\)/.test(src.slice(at, at + 400)), "the paged /api/index snapshot serves each third-party displayName through servedSellerNameOn");
 }
@@ -317,7 +318,7 @@ _resetFlatCacheForTest(); _resetIndexRowsForTest();
 
 // ---- the routes call the screens (caller path) -----------------------------
 {
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const seller = src.slice(src.indexOf("const sellerRow = withDispatchFields(detail);"), src.indexOf("const sellerRow = withDispatchFields(detail);") + 600);
   ok(/\.json\(screenSellerDetailForServe\(\{ \.\.\.sellerRow, tools,/.test(seller), "/api/index?seller= serves through screenSellerDetailForServe");
   const mpp = src.slice(src.indexOf('app.get("/api/mpp-index"'), src.indexOf('app.get("/api/mpp-index"') + 500);

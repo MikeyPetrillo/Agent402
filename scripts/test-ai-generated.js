@@ -14,6 +14,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { bootServer } from "./lib/boot-server.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -29,7 +30,7 @@ const G = await import("../src/ai-generated.js");
   ok(G.withReportAiMark({ setHeader: (k, v) => { h2[k] = v; } }, pending) === pending && !h2["X-AI-Generated"], "a pending report is answered as it is");
   const codeKind = (CODE_WRITTEN_REPORT_KINDS || [])[0];
   if (codeKind) { const h3 = {}; const c = { status: "done", kind: codeKind, report: "x" }; ok(G.withReportAiMark({ setHeader: (k, v) => { h3[k] = v; } }, c) === c && !h3["X-AI-Generated"], `a report our code wrote (${codeKind}) is not marked`); }
-  const server = (await import("node:fs")).readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/json\(withReportAiMark\(res, await _humanCheckout\.fulfill\(/.test(server) && /res\.json\(v \? withReportAiMark\(res, v\)/.test(server), "both report routes send their body through withReportAiMark");
   ok(/\.json\(withReportAiMark\(res, r\)\);\n\}\);\napp\.get\("\/api\/reports\/sample\/:product"/.test(server) && /\.json\(withReportAiMark\(res, j\)\);\n\}\);\n\/\/ \/markets/.test(server), "the shared report and the sample report routes send their body through withReportAiMark");
   {
@@ -102,7 +103,7 @@ ok(G.AI_GENERATED_HEADER === AI_VOICE_HEADER && G.AI_GENERATED_HEADER === "X-AI-
   ok(!("aiGenerated" in (await plain.handler({}))), "a deterministic tool is not marked");
 }
 {
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const packs = src.indexOf("for (const slug of modelBackedPackSlugs(");
   const mark = src.indexOf("markAiGenerated(ALL_KIT);");
   ok(packs > 0 && mark > packs, "server.js marks the catalog after the model-backed packs are known");

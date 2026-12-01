@@ -11,6 +11,7 @@
 // old code reports how many checks it fails instead of stopping at the first.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
+import { serverSource } from "./lib/server-source.js";
 
 delete process.env.STATE_DATABASE_URL; // leased() runs fn directly without a database
 let pass = 0, fail = 0;
@@ -66,7 +67,7 @@ ok(fn(lag.stallAlarmMsFromEnv) && lag.stallAlarmMsFromEnv("junk") === 5000, "an 
   ok(fn(L.recentStalls) && L.recentStalls().some((r) => r.mostlyGc === true), "the stall ring rows carry the mostly-GC flag");
   const src = readFileSync(new URL("../src/loop-lag.js", import.meta.url), "utf8");
   ok(/\(mostly garbage collection\)/.test(src.slice(src.indexOf("log(`[loop-lag]"))), "the [loop-lag] line says when a stall was mostly garbage collection");
-  const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const srv = serverSource();
   const at = srv.indexOf("function servingHealth()");
   ok(/stallCause: longStall\.cause/.test(srv.slice(at, srv.indexOf("\n}\n", at))), "serving-health.json carries the stall cause");
   const yml = readFileSync(new URL("../.github/workflows/heartbeat.yml", import.meta.url), "utf8");
@@ -122,7 +123,7 @@ ok(fn(lag.stallAlarmMsFromEnv) && lag.stallAlarmMsFromEnv("junk") === 5000, "an 
 
 // --- serving health and the operator reads are wired ------------------------------
 {
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const at = src.indexOf("function servingHealth()");
   const body = src.slice(at, src.indexOf("\n}\n", at));
   ok(/stallMs: stallAlarmMsFromEnv\(process\.env\.ALERT_STALL_MS\)/.test(src), "serving health reads its threshold from ALERT_STALL_MS");

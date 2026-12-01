@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requireTestPg } from "./lib/test-pg.js";
 import pg from "pg";
+import { serverSource } from "./lib/server-source.js";
 delete process.env.REDIS_URL;
 const { url, schema } = requireTestPg({ label: "test-resend-void-pg" });
 
@@ -209,7 +210,7 @@ try {
   }
 
   // ---- the server asks for the resend's own void, and notes a later serve ----
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/voidOnClaim: \(tx\) => voidOwedOnResend\(tx, RESEND_SERVED_NOTE\)/.test(server), "the server's replay hook voids through the resend's own call");
   ok(/noteResendAnswerSent\(charged\.tx/.test(server), "and marks a row that was already void as answered, so no earlier undo reopens it");
 } finally {

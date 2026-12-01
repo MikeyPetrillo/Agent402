@@ -36,6 +36,7 @@ import {
 import { MONITOR_PRODUCTS } from "../src/stripe-subscriptions.js";
 import { HttpRequestError } from "viem";
 import { oursMs, OURS_READING } from "./lib/ours-clock.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { console.error("FAIL:", m); process.exit(1); } };
@@ -126,9 +127,9 @@ ok(createMppSubscriptions({ secretKey: "", realm: REALM }) === null, "fail close
   ok(mppSubscriptionsConfigured() === false && buildMppSubscriptionsEngine({ available: () => false, build: () => engine, warn }).state === "off", "no fee payer reads off even with the method missing");
   process.env.TEMPO_SUBSCRIPTION_FEE_PAYER_KEY = savedFp;
   // subscriptionRenewals agrees: unknown (neither pages nor clears) while the engine failed, off when not configured.
-  ok(/subscriptionRenewals: \(\(\) => \{ try \{ return _mppSubs \? _mppSubs\.renewalsStatus\(\{ full \}\) : \{ status: _mppSubsState === "failed" \? "unknown" : "off" \}/.test(readFileSync(new URL("../src/server.js", import.meta.url), "utf8")), "subscriptionRenewals reads unknown while a configured engine failed, off when none is configured");
+  ok(/subscriptionRenewals: \(\(\) => \{ try \{ return _mppSubs \? _mppSubs\.renewalsStatus\(\{ full \}\) : \{ status: _mppSubsState === "failed" \? "unknown" : "off" \}/.test(serverSource()), "subscriptionRenewals reads unknown while a configured engine failed, off when none is configured");
   // server.js builds through it and publishes the state as the word.
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/const \{ engine: _mppSubs, state: _mppSubsState \} = buildMppSubscriptionsEngine\(/.test(server) && /mppSubscriptions: \{ status: _mppSubsState \}/.test(server), "server.js builds the engine through buildMppSubscriptionsEngine and publishes its state on /api/gateway-status");
 }
 

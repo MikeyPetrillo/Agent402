@@ -11,6 +11,7 @@ import { routerLanes } from "../src/router-lanes.js";
 import { usdFigure } from "../src/price-usd.js";
 import { BASE_UNPROVEN_SELLER_DAILY_DEFAULT_USD, BASE_UNPROVEN_LANE_DAILY_DEFAULT_USD } from "../src/base-unproven.js";
 import { EXTERNAL_CHAIN_BY_NETWORK } from "../src/tools/route-execute.js";
+import { serverSource } from "./lib/server-source.js";
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 const SOL = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
@@ -130,14 +131,14 @@ ok(dispatchEligibility({ local: true }).reason === "local_catalog" && dispatchEl
   ok(dispatchLegend({ spendChains: [] }).routerSpendChains.join() === "base", "an empty chain list falls back to base rather than publishing an empty set");
   // server.js hands the legend its live chain set at every call site, so the
   // published list cannot drift from the set the verdicts are computed on.
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const calls = (server.match(/\bdispatchLegend\(/g) || []).length;
   const wired = (server.match(/\bdispatchLegend\(\{ spendChains: spendChainsConfigured\(\) \}\)/g) || []).length;
   ok(calls >= 3 && wired === calls, `every dispatchLegend call in server.js passes spendChainsConfigured() (${wired} of ${calls} sites)`);
 }
 // The resolver's Base gate goes through this function (pinned from source).
 {
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const fn = server.slice(server.indexOf("async function resolveExternalSeller("), server.indexOf("async function diagnoseExternalSeller("));
   // Not anchored to one expression any more: the filter became a block when it
   // started tallying WHY it drops a candidate. What must not move is the
@@ -249,7 +250,7 @@ ok(dispatchEligibility({ local: true }).reason === "local_catalog" && dispatchEl
     ok(dispatchLegend({ settlementNetting: false }).settlementNetting === "off" && /settlementNetting is on/.test(off["routerDispatchReason.settlement_self_funded"]), "a caller can pass the switch, and the self-funded reason says it depends on it");
   }
   const { readFileSync } = await import("node:fs");
-  const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const srv = serverSource();
   ok(/!eligible && verdict\.chains\[chain\]\?\.unprovenTier === true/.test(srv), "the resolver admits only on the label's own unprovenTier verdict");
   ok(/\(a\.unproven \? 1 : 0\) - \(b\.unproven \? 1 : 0\)\) \|\| \(b\.settled - a\.settled\)/.test(srv), "the resolver orders unproven Base candidates after every proven one");
   ok(/live && isEvmBuyerChain\(chain\) && r\.unproven\) \{[\s\S]{0,100}readLivePayTo\(\)[\s\S]{0,200}if \(!livePayTo\)/.test(srv), "an unproven candidate with an unreadable live payTo is not paid");
@@ -284,7 +285,7 @@ ok(dispatchEligibility({ local: true }).reason === "local_catalog" && dispatchEl
   ok(typeof DISPATCH_REASONS.extension_unsupported === "string" && /not about the seller/.test(DISPATCH_REASONS.extension_unsupported), "the reason is documented and says it is about this router, not the seller");
   ok(typeof dispatchLegend().unfillableExtension === "string" && /extension_unsupported/.test(dispatchLegend().unfillableExtension), "the legend explains unfillableExtension and names the reason it feeds");
   // The resolver's pre-probe gate and the row label both hand the field over.
-  const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const srv = serverSource();
   ok(/routeText: r, unfillableExtension: r\.unfillableExtension \|\| null,/.test(srv), "the resolver's pre-probe gate passes the route's unfillable extension, so it is not dispatched");
   ok(/routeText: row, unfillableExtension: row\.unfillableExtension \|\| null/.test(srv), "withDispatchFields hands the row's unfillable extension to the label");
   const { unprovenLaneAtLivePayTo } = await import("../src/dispatch-eligibility.js");

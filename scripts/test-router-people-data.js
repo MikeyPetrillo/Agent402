@@ -20,6 +20,7 @@
 //
 //   node scripts/test-router-people-data.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { serverSource } from "./lib/server-source.js";
 process.env.X402_INDEX_CRAWL = "off";
 process.env.ROUTER_WORKERS = "1";
 import assert from "node:assert/strict";
@@ -275,7 +276,7 @@ const pool = await import("../src/router-pool.js");
   try { await tool.handler({ task: "people search by phone", include: "external" }, {}); } catch (e) { err = e; }
   ok(err && err.statusCode === 404 && /personal data about individuals/.test(err.message) && /Nothing was spent/.test(err.message) && !paid, `route-execute names the reason and pays nothing (${err?.statusCode}: ${err?.message})`);
 
-  const serverSrc = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const serverSrc = serverSource();
   const fn = serverSrc.slice(serverSrc.indexOf("async function resolveExternalSeller("), serverSrc.indexOf("const { probePublicUrl } = await import(\"./tools/fetch-guard.js\");"));
   const filterAt = fn.indexOf("if (!routeExcludedCategory(r)) return true;");
   // Judging runs through judgeSellerOrder (src/tools/route-execute.js), which

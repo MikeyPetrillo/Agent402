@@ -8,6 +8,7 @@
 //
 // No network, no bucket: `put`/`exists` are injected and the "bucket" is a Map.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { serverSource, indexSource } from "./lib/server-source.js";
 process.env.BACKUP_S3_ENDPOINT ||= "https://example.invalid";
 process.env.BACKUP_S3_BUCKET ||= "test-bucket";
 process.env.BACKUP_S3_KEY_ID ||= "test-key";
@@ -113,7 +114,7 @@ const MPP_ROW = { recipient: "0xrecip", sellers: ["https://seller.example"], int
   ok(!cols.includes("url_template") && !cols.includes("networks_inferred"), "columns the crawl row cannot fill are not emitted");
   ok(Object.keys(UNFILLABLE_HERE).length >= 2, "and they are named, so the omission is reviewable rather than forgotten");
 
-  const idx = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const idx = indexSource();
   const persist = /function persistedEntryOf\([\s\S]*?\n\}/.exec(idx)?.[0] || "";
   ok(/discoveryPath/.test(persist), "discoveryPath survives persistence: it is published by /api/index and every warm start dropped it, so prod served null for every seller");
   ok(/"payment"/.test(idx.match(/const MANIFEST_PERSIST_KEYS = \[[^\]]*\]/)?.[0] || ""), "manifest.payment survives persistence - primaryNetwork lives in it and /api/index publishes it as `network`");
@@ -255,7 +256,7 @@ const exists = async (key) => bucket.has(key);
 // the npm undici the server installs as its global dispatcher (Node's built-in
 // fetch tolerates it, so a standalone run passes while the server fails).
 {
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const block = /const datasetSources = \(\) => \(\{[\s\S]*?\n\}\);/.exec(server)?.[0] || "";
   ok(/withDispatchFields\(s\)/.test(block), "the sellers source applies the dispatch decoration /api/index applies; without it the router_dispatch_* columns publish all-null");
   ok(block.includes("crawlToolsByOrigin()"), "the sellers source joins the raw crawl tools - without it the routes table is empty and the price provenance, the point of the dataset, is lost");

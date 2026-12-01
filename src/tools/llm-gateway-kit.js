@@ -1109,6 +1109,46 @@ export function failoverChain(model, tierSlug, { fallback = true } = {}) {
   return [...head, ...((TIERS[tierSlug] && TIERS[tierSlug].fallbacks) || []).filter((m) => !head.includes(m))];
 }
 
+/** Ids in the direct upstream's model map (DIRECT_UPSTREAM_MODELS) that can
+ *  never take a direct attempt, and family traffic the map misses; a direct
+ *  attempt is made only for an exact mapped id, so each of these would
+ *  otherwise stay on OpenRouter without a word. [{ code, id }], codes:
+ *    retired             a mapped id canonicalModel serves as its successor
+ *                        before any attempt, so the mapped id is never sent;
+ *    no_tier             a mapped id no tier admits;
+ *    successor_unmapped  an availability pair (requested id, successors) in a
+ *                        vendor family the map serves, with none of its ids
+ *                        mapped, whose successor the direct upstream offers:
+ *                        map the successor, not the requested alias.
+ *  `models` is the parsed map (Map or iterable of [openrouter id, upstream id]).
+ *  `offered` is the direct upstream's model listing (iterable of its ids); a
+ *  successor counts as offered when the listing names its id or the id's model
+ *  part. A vendor prefix is not a family the upstream serves whole (an
+ *  open-weight id says nothing of the vendor's hosted models), so with no
+ *  listing a pair is reported with `info: true` (successor_unchecked), never
+ *  as a gap a caller fails on; `retired` and `no_tier` need no listing. */
+export function directMapGaps(models = directUpstreamConfig()?.models, { offered = null } = {}) {
+  const ids = [...(models || [])].map(([k]) => String(k).toLowerCase());
+  if (!ids.length) return [];
+  const mapped = new Set(ids);
+  const listed = offered ? new Set([...offered].map((m) => String(m).toLowerCase())) : null;
+  const isOffered = (id) => listed.has(id) || listed.has(id.slice(id.indexOf("/") + 1));
+  const out = [];
+  for (const id of ids) {
+    if (retiringModel(id)) out.push({ code: "retired", id });
+    else if (!Object.keys(TIERS).some((t) => tierAllows(t, id))) out.push({ code: "no_tier", id });
+  }
+  for (const [req, succs] of Object.entries(AVAILABILITY_SUCCESSORS)) {
+    const family = req.slice(0, req.indexOf("/") + 1);
+    if (!ids.some((id) => id.startsWith(family))) continue;
+    if ([req, ...succs].some((m) => mapped.has(m))) continue;
+    if (!listed) { out.push({ code: "successor_unchecked", id: succs[0], info: true }); continue; }
+    const succ = succs.find(isOffered);
+    if (succ) out.push({ code: "successor_unmapped", id: succ });
+  }
+  return out;
+}
+
 /** The disclosure for a reply served by an availability successor, or null. */
 export function availabilitySubstitution(requested, served) {
   if (!served || !successorsOf(requested).includes(served)) return null;

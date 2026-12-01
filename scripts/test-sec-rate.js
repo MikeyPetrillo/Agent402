@@ -24,6 +24,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stubGuardResolver } from "./lib/guard-resolver-stub.js";
+import { serverSource } from "./lib/server-source.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const { createSecPace, secPaced, secPaceStatus, secStartsPerSecond, secBusyError, isSecHost, SEC_HOSTS, SEC_STARTS_PER_SECOND_TOTAL, SEC_MAX_WAIT_MS, SEC_READ_RESERVE_MS, SEC_WINDOW_MS, _resetSecPaceForTests } = await import("../src/tools/sec-rate.js");
@@ -825,7 +826,7 @@ ok(SEC_STARTS_PER_SECOND_TOTAL <= 8 && SEC_HOSTS.join() === "sec.gov,www.sec.gov
 // The server names the runs that are paid before their work: an armed run
 // whose settle point returned success, and the resend of a payment settled first.
 {
-  const server = readFileSync(join(ROOT, "src/server.js"), "utf8");
+  const server = serverSource();
   ok(/setPaidBeforeRunAmbient\(\(\) => scopePaidBeforeRun\(currentRequestScope\(\)\)\);/.test(server) && /markSettledFirstResend\(req,[^\n]+\n[^\n]*\n\s*\{ const scope = currentRequestScope\(\); if \(scope\) scope\.settledFirstResend = true; \}/.test(server),
     "the server registers the paid-before-run reader over the armed request and the resend mark");
   // A Tempo push transfer is final before the handler: the scope is marked

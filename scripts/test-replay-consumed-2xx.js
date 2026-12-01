@@ -16,6 +16,7 @@
 // that sends the route's answer with the status the request names
 // (scripts/lib/answer-status-preload.js).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { serverSource } from "./lib/server-source.js";
 const { bootPaidWires } = await import("./lib/paid-wires-rig.js");
 
 let pass = 0, rig = null;
@@ -62,7 +63,7 @@ try {
   // mounted ahead of the paywall block), so the guard holds no exception for it.
   {
     const { readFileSync } = await import("node:fs");
-    const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+    const server = serverSource();
     const frontAt = server.indexOf("app.use(asyncJobs.middleware);"), guardAt = server.indexOf("const replayKey = await paymentReplayKeyAsync(req);");
     const grantedAt = server.indexOf("const granted = () =>", guardAt);
     await ok(frontAt > 0 && guardAt > frontAt && /^const granted = \(\) => res\.statusCode >= 200 && res\.statusCode < 300;/.test(server.slice(grantedAt)), `d. the async front is mounted before the replay guard, and the guard grants every 2xx (front ${frontAt}, guard ${guardAt})`);

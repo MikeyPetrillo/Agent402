@@ -40,6 +40,7 @@ import { familyOf } from "./refund-run.js";
 import { RAILS } from "../src/rails.js";
 import { termsPage } from "../src/terms.js";
 import { REFUND_TERMS_PATH } from "../src/refund-terms-path.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, rig = null, refundTermsServed = null;
 const fail = async (m) => { console.error(`FAIL - ${m}`); for (const l of (rig?.log() || "").split("\n").filter(Boolean).slice(-20)) console.error("  server:", l.slice(0, 300)); await rig?.stop().catch(() => {}); process.exit(1); };
@@ -207,7 +208,7 @@ try {
   const c = conformanceDocumentCached("https://a.example", { now: t0 });
   resetConformanceCache();
   await ok(conformanceDocumentCached("https://a.example", { now: t0 }) !== c, "cache: a reset drops it");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const listen = server.slice(server.indexOf("const httpServer = app.listen("), server.indexOf("const httpServer = app.listen(") + 600);
   await ok(/resetConformanceCache\(\)/.test(listen), "cache: the server drops it when it starts listening (gates mounted)");
 }

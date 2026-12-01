@@ -4,6 +4,7 @@
 // per-rail settle that leaves is our OWN (canary or volume run).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
+import { serverSource } from "./lib/server-source.js";
 const { publicRevenueSnapshot, newestOwnSettle } = await import("../src/revenue-live.js");
 
 let pass = 0, fail = 0;
@@ -42,7 +43,7 @@ ok(newestOwnSettle(snap.rails[0].recent)?.tx === OWN_TX, "newestOwnSettle skips 
 ok(newestOwnSettle([{ when: "x", tx: "t", external: true }]) === null, "newestOwnSettle returns null with no own settle");
 
 // The handler publishes through the filter, and the snapshot keeps lastInbound own-only.
-const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const server = serverSource();
 const at = server.indexOf('app.get("/api/revenue", revenueApi.publicHandler)');
 const live0 = readFileSync(new URL("../src/revenue-live.js", import.meta.url), "utf8");
 const pubHandler = live0.slice(live0.indexOf("publicHandler: async"), live0.indexOf("operatorHandler: async"));
@@ -124,7 +125,7 @@ ok(/const seen = newestOwnSettle\(r\.recent\);/.test(live), "the snapshot's last
   const src = readFileSync(new URL("../src/status.js", import.meta.url), "utf8");
   ok(/Upstream buyer wallet, Solana/.test(src) && /Upstream buyer wallet, Tempo/.test(src) && /live\.upstreamBuyerSvm/.test(src), "/status renders every router spending wallet (Base, Algorand, Solana, Tempo)");
   ok(/real stablecoins across every supported chain \(USDC, USDG on Robinhood Chain, USDC\.e on Tempo\)/.test(src), "the canary blurb names the stablecoins it pays");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/upstreamBuyerSvm: upstreamBuyerSvm\?\.status \|\| null/.test(server), "statusLive reads the Solana buyer bucket");
   void statusPage; void statusSnapshot;
 }

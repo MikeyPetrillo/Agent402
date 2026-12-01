@@ -5,6 +5,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { tempoOfferedFor } from "../src/mpp-tempo.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
@@ -16,7 +17,7 @@ ok(tempoOfferedFor(null) === false, "an unpriced route is not offered tempo");
 
 const tempoSrc = readFileSync(new URL("../src/mpp-tempo.js", import.meta.url), "utf8");
 const pagesSrc = readFileSync(new URL("../src/pages.js", import.meta.url), "utf8");
-const serverSrc = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const serverSrc = serverSource();
 ok(/if \(tempoOfferedFor\(item\)\)/.test(tempoSrc), "the 402 appender decides with tempoOfferedFor");
 const offersSrc = readFileSync(new URL("../src/mpp-offers.js", import.meta.url), "utf8");
 ok(/mppOffersFor\(\{[^}]*identityBound: tool\.identityBound[^}]*longRunning: tool\.longRunning/.test(pagesSrc), "the discovery offers come from mppOffersFor with the route's own flags");

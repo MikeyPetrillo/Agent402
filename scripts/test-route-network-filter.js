@@ -9,6 +9,7 @@
 // best-named Solana seller outside the window entirely.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { routeQuery, _cacheForTests } from "../src/x402-index.js";
+import { serverSource, indexSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
@@ -131,7 +132,7 @@ ok(echoed === SOL, "the response still echoes the resolved network");
 // The CALLER: the Solana SOR branch must ask for Solana rows, strictly.
 {
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const at = src.indexOf('} else if (chain === "solana") {');
   const branch = src.slice(at, src.indexOf("} else {", at));
   ok(/(?:routeQuery(?:Async)?|routeRows)\(\{[^}]*networkFilter: "solana"[^}]*strictNetwork: true/.test(branch),
@@ -154,11 +155,11 @@ ok(echoed === SOL, "the response still echoes the resolved network");
   }
   ok(xi.normalizeNetwork("base-sepolia") === "base-sepolia" || xi.normalizeNetwork("base-sepolia") === xi.resolveNetworkParam("base-sepolia"), "a testnet never folds onto mainnet");
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const routeGet = src.slice(src.indexOf('app.get("/api/route", '), src.indexOf('app.post("/api/route", '));
   const routePost = src.slice(src.indexOf('app.post("/api/route", '), src.indexOf("app.get(\"/api/route/external-debug\""));
   ok([routeGet, routePost].every((h) => /networkParamOf\(req\.(?:query|body\?)\.network\)/.test(h)), "GET and POST /api/route cap the network value before it is read");
-  const ix = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const ix = indexSource();
   ok((ix.match(/\.filter\(\(v\) => typeof v === "string" && v\.trim\(\) && v\.length <= NETWORK_VALUE_MAX\)/g) || []).length >= 2, "a crawled catalog's network values are capped before they are folded");
 }
 

@@ -5,6 +5,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { withFreshRecent, EVM } from "../src/revenue-live.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
@@ -54,7 +55,7 @@ ok(withFreshRecent(null, ledger) === null && withFreshRecent(snap, null) === sna
   ok(!/\$\$\{c \? esc\(String\(c\.externalUsd\)\)/.test(live) && /usdCell\(c\.externalUsd\)/.test(live), "External $ renders through usdCell (two decimals from $1, three below)");
 }
 // Wiring: every surface that renders the recent rows re-reads them.
-const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const src = serverSource();
 const route = (p) => src.slice(src.indexOf(`app.get("${p}", async`), src.indexOf(`app.get("${p}", async`) + 600);
 ok(/withFreshRecent\(await revenueSnapshot\(revenueWallets\(\)\), ledgerRecent, ledgerNewestOwn\)/.test(route("/revenue")), "/revenue re-reads the recent rows and our newest settle");
 const revenueHandler = (() => { const i = src.indexOf('app.get("/revenue", async'); return src.slice(i, src.indexOf("\n});", i)); })();

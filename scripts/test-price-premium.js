@@ -10,6 +10,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { strict as assert } from "node:assert";
 import { parseNetworkPremiums, priceWithPremium, acceptsForItem } from "../src/payments.js";
+import { serverSource } from "./lib/server-source.js";
 
 let failures = 0;
 const check = (name, fn) => {
@@ -165,7 +166,7 @@ await (async () => {
     assert.match(llmsFullTxt("http://x", catalog), /payment\.premiumUsdByNetwork[^\n]*on OP Mainnet every call quotes \$0\.001/, "llms-full.txt");
   });
   check("/api/pricing and the connector's payment.info read the same helper", () => {
-    const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+    const server = serverSource();
     const mcp = readFileSync(new URL("../src/mcp-http.js", import.meta.url), "utf8");
     assert.match(server, /premiumUsdByNetwork: offered/);
     assert.match(server, /const offered = publicPremiumUsdByNetwork\(\)/);

@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { bootServer } from "./lib/boot-server.js";
 import { SHORTLINKS, installScript } from "../src/shortlinks.js";
 import { headingId } from "../src/guides.js";
+import { serverSource } from "./lib/server-source.js";
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL: ${m}`); } };
 const srv = await bootServer({ stores: "shortlinks", env: { FREE_MODE: "true", BASE_URL: "http://agent402.test", X402_INDEX_CRAWL: "off", X402_SYNC_ON_START: "false", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off" } })
@@ -67,7 +68,7 @@ try {
   // a request here never reaches it. Asserting behaviour that cannot run is
   // worse than asserting none - it reads green while proving nothing.
   {
-    const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+    const src = serverSource();
     const i = src.indexOf('host.endsWith(".up.railway.app")');
     ok(i > 0, "the platform-hostname redirect still exists");
     const block = src.slice(i, i + 900);

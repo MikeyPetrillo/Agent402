@@ -11,6 +11,7 @@ import { recordRefundOwed, receiptProvesCharge, listRefunds, markRefundPaid, mar
 import { planRefunds, DUPLICATE_EVIDENCE_HOLD, familyOf, ourPayToSet, LASTING_HANGUP_HOLD, isLastingEffectHangup, REPEAT_HANGUP_HOLD, isRepeatHangup, refundMemo, refundMemoHex } from "./refund-run.js";
 import { LASTING_EFFECT_SLUG_LIST } from "../src/hangup-forgiveness.js";
 import { readFileSync } from "node:fs";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -61,7 +62,7 @@ __resetRefunds();
     }
     return out;
   };
-  const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+  const read = (f) => (f === "src/server.js" ? serverSource() : readFileSync(new URL(`../${f}`, import.meta.url), "utf8"));
   for (const [file, want] of [["src/server.js", 5], ["src/mcp-http.js", 1]]) {
     const spans = spansOf(read(file));
     const missing = spans.filter((sp) => !/\brequestId\b/.test(sp));
@@ -71,7 +72,7 @@ __resetRefunds();
   // The id a booking on a request passes is the server's own (req.debtKey),
   // never the caller's X-Request-Id (req.requestId): two card buyers who send
   // the same id and fail on one route in one minute are two debts.
-  const fromReq = spansOf(read("src/server.js")).filter((sp) => /\breq\./.test(sp));
+  const fromReq = spansOf(serverSource()).filter((sp) => /\breq\./.test(sp));
   const callerKeyed = fromReq.filter((sp) => !/requestId:\s*req\.debtKey\b/.test(sp) || /req\.requestId\b/.test(sp));
   ok(fromReq.length >= 4 && callerKeyed.length === 0, `src/server.js: every debt booked on a request is keyed by the server-made req.debtKey (${fromReq.length} bookings${callerKeyed.length ? `; caller-keyed: ${callerKeyed.map((m) => m.replace(/\s+/g, " ").slice(0, 90)).join(" | ")}` : ""})`);
   const { requestIdMiddleware } = await import("../src/request-id.js");

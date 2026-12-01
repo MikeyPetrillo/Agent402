@@ -24,6 +24,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { serverSource } from "./lib/server-source.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, fail = 0;
@@ -221,7 +222,7 @@ const OP_TOKEN = ["op", "Canary", "Token", RUN].join("");
 // outside, so their catch is read from source, with the wish and memory ones.
 {
   const { readFileSync } = await import("node:fs");
-  const server = readFileSync(join(ROOT, "src", "server.js"), "utf8");
+  const server = serverSource();
   const discovery = server.slice(server.indexOf("async function serveCachedDiscovery("), server.indexOf("async function serveCachedDiscovery(") + 8000);
   ok(/const errorMessage = redactSecrets\(err\?\.message\);\s+logToolError\(analyticsSlug, status, errorMessage[^;]*;\s+res\.status\(status\)\.json\(\{ error: errorMessage \}\)/.test(discovery), "the discovery catch answers and logs the scrubbed message");
   const send = server.slice(server.indexOf("function sendToolError("), server.indexOf("function sendToolError(") + 1500);
@@ -385,7 +386,7 @@ try {
   const { stripControlChars } = await import("../src/prepayment-refusal.js");
   const { readFileSync: rf } = await import("node:fs");
   ok(!/[\n\r\u2028\u2029\u0007]/.test(stripControlChars("a\nb\r\u2028c\u2029d\u0007e")), "stripControlChars leaves no newline, carriage return, line or paragraph separator or bell");
-  const server = rf(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const at = server.indexOf("function logToolError(");
   const fn = server.slice(at, at + 4000);
   ok(/console\.error\(`\[tool-error\][^`]*msg=\$\{stripControlChars\(message/.test(fn), "logToolError prints the message through stripControlChars");

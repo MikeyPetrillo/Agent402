@@ -26,6 +26,7 @@
 // Requires REDIS_URL (under CI a missing one fails).
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import { randomBytes } from "node:crypto";
+import { serverSource } from "./lib/server-source.js";
 
 const REDIS = String(process.env.REDIS_URL || "").trim();
 if (!REDIS) {
@@ -50,7 +51,7 @@ const ok = (c, msg) => { if (c) { pass++; console.log(`ok - ${msg}`); } else { f
 // is already dropped for a grant, so no booted call can reach this branch; the
 // source is the instrument.)
 {
-  const src = (await import("node:fs")).readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const fn = src.slice(src.indexOf("function recordHangupDebt("), src.indexOf("function recordHangupDebt(") + 1600);
   const guard = fn.indexOf("if (allowanceServed(req)) return null;");
   ok(guard > 0 && guard < fn.indexOf("PAYMENT-RESPONSE"), "recordHangupDebt returns for a grant before it reads a settle receipt");

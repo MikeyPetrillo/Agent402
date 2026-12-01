@@ -20,6 +20,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFile } from "node:fs/promises";
 import { walk } from "./lib/shipped-files.js";
 import { bootServer } from "./lib/boot-server.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -116,7 +117,7 @@ const postProbe = (token) =>
   // rather than on each route. What has to hold for that to keep being true is
   // that the probe-only gate is wired to ONE route and no other - otherwise a
   // future endpoint could quietly accept it.
-  const serverSrc = await readFile("src/server.js", "utf8");
+  const serverSrc = serverSource();
   const gateUses = [...serverSrc.matchAll(/statusProbeAuthed\(/g)].length;
   ok(gateUses === 3, `statusProbeAuthed is declared once and called from exactly two routes, the probe write and the selfcheck fresh read (found ${gateUses} occurrences)`);
   ok(/app\.get\("\/api\/selfcheck"[\s\S]{0,400}?isOperator: \(req\) => statusProbeAuthed\(req\)/.test(serverSrc), "the second is /api/selfcheck's fresh-run check, which only shortens its cache");

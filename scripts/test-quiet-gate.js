@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { lastOutsideAgeSeconds, isQuiet, isOurs, createQuietTracker, FEED_ROWS, LEDGER_HOLD_WORDS, ledgerHolds, ledgerDeadLetterWord } from "./deploy-quiet-gate.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (cond, msg) => { if (cond) { pass++; console.log(`ok - ${msg}`); } else { fail++; console.error(`FAIL - ${msg}`); } };
@@ -55,7 +56,7 @@ const wordsReturned = [...wordFn.matchAll(/return (?:waiting > 0 \? )?"([a-z]+)"
 ok(wordsReturned.includes("stuck") && wordsReturned.includes("local"), `deadLetterWord() still answers the words the gate holds on (${wordsReturned.join(", ")})`);
 ok(/if \(onLocalDisk > 0\) return "local";/.test(wordFn) && /return "stuck";/.test(wordFn), "\"local\" and \"stuck\" are the local-disk answers; \"pending\" is the shared journal");
 for (const w of LEDGER_HOLD_WORDS) ok(wordsReturned.includes(w), `gate hold word "${w}" is a word deadLetterWord() can answer`);
-const serverSrc = readFileSync(join(here, "..", "src", "server.js"), "utf8");
+const serverSrc = serverSource();
 ok(/ledgerDeadLetter: \(\(\) => \{\s*try \{ return ledgerDeadLetterStatus\(/.test(serverSrc), "/api/gateway-status publishes ledgerDeadLetter from ledgerDeadLetterStatus()");
 const heartbeat = readFileSync(join(here, "..", ".github", "workflows", "heartbeat.yml"), "utf8");
 ok(/\[ "\$WORD" = "stuck" \] \|\| \[ "\$WORD" = "local" \]/.test(heartbeat), "the heartbeat re-reads on the same two words the gate holds on");

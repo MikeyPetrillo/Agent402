@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { scan429, ALLOW, NOT_ANSWERS } from "./lib/retry-after-scan.js";
 import { bootServer } from "./lib/boot-server.js";
 import { limitedWithRetryAfter, retryAfterFromError, retryAfterSecondsOf, toolErrorRetryAfter } from "../src/rate-limit.js";
+import { serverSource } from "./lib/server-source.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, fail = 0;
@@ -121,7 +122,7 @@ for (const a of [...ALLOW, ...NOT_ANSWERS]) {
   ok(t3.h["Retry-After"] === "30", "an error's whole-second retryAfter is sent on any status");
   const t4 = tool(); toolErrorRetryAfter(t4.r, { statusCode: 502 }, 502);
   ok(!("Retry-After" in t4.h), "control: a 502 naming no wait gets no Retry-After");
-  const serverSrc = (await import("node:fs")).readFileSync(join(ROOT, "src", "server.js"), "utf8");
+  const serverSrc = serverSource();
   ok((serverSrc.match(/toolErrorRetryAfter\(res, err, status\);/g) || []).length === 3 && !/if \(Number\.isInteger\(err\?\.retryAfter\)\) res\.set\("Retry-After"/.test(serverSrc),
     "every tool-error answer in src/server.js sets Retry-After through toolErrorRetryAfter");
 }

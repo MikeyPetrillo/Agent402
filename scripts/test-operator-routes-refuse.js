@@ -28,6 +28,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bootServer } from "./lib/boot-server.js";
 import { operatorRoutesOf } from "../src/operator-routes.js";
+import { serverSource } from "./lib/server-source.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let passed = 0, failed = 0;
@@ -314,7 +315,7 @@ try {
   // The operator view of a public surface: X-Operator-Token only. The surfaces
   // are every handler that calls operatorView(req, res), read from the source.
   {
-    const src = readFileSync(join(ROOT, "src/server.js"), "utf8").split("\n");
+    const src = serverSource().split("\n");
     const srcFiles = readdirSync(join(ROOT, "src")).filter((f) => f.endsWith(".js")).map((f) => readFileSync(join(ROOT, "src", f), "utf8"));
     const routeConstant = (name) => {
       for (const text of srcFiles) { const m = new RegExp(`export const ${name} = "([^"]+)"`).exec(text); if (m) return m[1]; }
@@ -393,7 +394,7 @@ try {
 // makes the same check there (src/revenue-live.js operatorHandler).
 {
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const OPEN = new Set(["/__operator/login", "/__operator/logout"]);
   const re = /app\.(get|post|put|delete|patch|all)\(\s*"(\/__operator\/[^"]+)"\s*,([\s\S]{0,300})/g;
   const missing = [];

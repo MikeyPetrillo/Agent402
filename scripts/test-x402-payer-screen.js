@@ -27,6 +27,7 @@ import { bootServer } from "./lib/boot-server.js";
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { x402ScreenedAddressesOf } from "../src/x402-payer-screen.js";
 import { payerFromRequest } from "../src/payer.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -172,7 +173,7 @@ const OTHER_LISTED = "0x" + "77".repeat(20);
     K.__resetPayoutListForTests();
     __resetX402PayerScreenForTests();
   }
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/const x402PayerScreen = createX402PayerScreen\(\);/.test(server), "server.js mounts the screen with its real signer reader");
   ok(/function flushStateQueues[\s\S]{0,200}const flushes = \[[^\]]*\bflushSanctionsEvents\b/.test(server) && /\bstartSanctionsJournalReplay\(\)/.test(server), "server.js writes pending sanctions changes on a graceful shutdown and replays the journal at boot");
   __resetX402PayerScreenForTests();

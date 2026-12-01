@@ -16,6 +16,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { expandedDeployWorkflow } from "./lib/ci-workflow.js";
+import { serverSource } from "./lib/server-source.js";
 
 delete process.env.OPENROUTER_API_KEY; delete process.env.DECIDE_OPENROUTER_API_KEY; delete process.env.OPENAI_API_KEY;
 process.env.TYPESAFE_API_KEY = "ts_test";
@@ -256,7 +257,7 @@ ok(/same price/.test(tool.description), "the description says the code-only stop
 
 // ---- registration: declared model-backed, wallet-only, listed, CI-satisfiable ------
 {
-  const s = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const s = serverSource();
   const mb = s.slice(s.indexOf("const MODEL_BACKED_KITS = ["), s.indexOf("const MODEL_BACKED_KITS = [") + 600);
   ok(/\.\.\.LOOP_GATE_TOOLS/.test(mb), "loop-gate is in MODEL_BACKED_KITS, so /api/pricing publishes modelBacked:true");
   ok(/const ALL_KIT = \[[^\n]*\.\.\.LOOP_GATE_TOOLS/.test(s), "and in ALL_KIT, listed without a key (its code path answers; the model path is a 503 without one)");

@@ -4,7 +4,9 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (250 scripts, one process each)
+# @step 1: Offline suites (252 scripts, one process each)
+# Scripts read src/server.js and src/x402-index.js through serverSource()/indexSource(), so a moved module is inlined back at its marker (offline)
+t node scripts/test-server-source-readers.js
 # Client route discovery and output validation (clean-room behavior test, offline)
 t node scripts/test-cleanroom-client-contract.js
 # Paid scan budget (a public route must not spend without limit)
@@ -223,6 +225,8 @@ t node scripts/test-stellar-xdr-fixtures.js
 t node scripts/test-svm-clarify.js
 # Refund ledger + planner (idempotent debts, evidence-gated resolution, caps, canary excluded, no silent chain drops — offline)
 t node scripts/test-refund-ledger.js
+# Unclaimed refunds (the dormancy report lists only rows past three years, no payer; remit needs a reference and a note, leaves the owed count, never reopens; refund-run never plans one - offline)
+t node scripts/test-refund-dormancy.js
 # Money records past retention (sales and resolved refunds 7 years, sanctions 10; dry run unless LEDGER_RETENTION=apply; owed and blocked refunds never removed - offline)
 t node scripts/test-ledger-retention.js
 # Outbound new-destination watch (first sighting per chain+recipient, ok/new/burst words, window expiry, file-mode persistence across a restart, word-only public field - offline +

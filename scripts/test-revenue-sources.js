@@ -12,6 +12,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import express from "express";
+import { serverSource } from "./lib/server-source.js";
 
 const dir = mkdtempSync(join(tmpdir(), "a402-revsrc-"));
 process.env.SALES_LEDGER_DB = join(dir, "sales.db");
@@ -216,7 +217,7 @@ ok(solo.sales === 0 && solo.usd === 0 && solo.sources.find((s) => s.source === "
   const capApply = await markAwsSalesInternal({ fromMs: t2 - 3600_000, toMs: t2 + 3600_000, apply: true });
   {
     const { readFileSync } = await import("node:fs");
-    const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+    const srv = serverSource();
     const route = srv.slice(srv.indexOf('app.post("/__operator/aws/mark-own-sales"'), srv.indexOf('app.post("/__operator/aws/mark-own-sales"') + 700);
     ok(/markAwsSalesInternal\(awsMarkRequestOf\(req\.body\)\)/.test(route) && !/apply:/.test(route), "the operator route reads its body only through awsMarkRequestOf");
   }

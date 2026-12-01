@@ -16,6 +16,7 @@
 //    route /api/route?include=external ranks for the same words.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { bootServer } from "./lib/boot-server.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -97,7 +98,7 @@ const get = async (p) => (await fetch(`${base}${p}`)).json();
 // --- 2. find stops inventing demand for what the ecosystem sells -------------
 {
   // The bridge is a HINT, never a result row: /api/find stays catalog-only.
-  const src = await (await import("node:fs")).promises.readFile(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   ok(/const externalServes = async \(q, meter = null\) => \{/.test(src), "the miss branch has an external-capability consult");
   ok(/externalServes\(q, meter\)/.test(src) && src.indexOf("externalServes(q, meter)") > src.indexOf("result.relatedSellers"),
      "...consulted AFTER the seller-name bridge, so a name match still wins");

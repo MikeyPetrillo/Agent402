@@ -15,11 +15,12 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { leastOurs } from "./lib/ours-clock.js";
 import { readFileSync } from "node:fs";
+import { serverSource, indexSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
 
-const src = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+const src = indexSource();
 const line = /const URL_TEMPLATE_RE = (\/.*\/);/.exec(src);
 ok(!!line, "URL_TEMPLATE_RE is still declared where the test can read it");
 const RE = new RegExp(/const URL_TEMPLATE_RE = \/(.*)\/;/.exec(src)[1]);
@@ -60,7 +61,7 @@ for (const [label, p] of [["{ x 100k", "/a/" + "{".repeat(100000)], ["%7B x 33k"
 
 // One predicate for every surface: the seller detail's dispatch label reads
 // the same test the router does, never its own inline regex.
-const serverSrc = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const serverSrc = serverSource();
 ok(!/\/\[\{\}\]\/\.test\(/.test(serverSrc) && /urlTemplate: isUrlTemplateRoute\(t\.route\)/.test(serverSrc), "the seller detail labels templates with the shared isUrlTemplateRoute");
 
 // The row still has to SAY which parameters it wants - we return the row rather

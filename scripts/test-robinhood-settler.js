@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { load as yamlLoad } from "js-yaml";
 import * as order from "../src/robinhood-order.js";
+import { serverSource } from "./lib/server-source.js";
 
 let failures = 0;
 const check = (name, fn) => Promise.resolve().then(fn)
@@ -244,7 +245,7 @@ await check("the public surface shows only the word; the operator view has the c
   assert.doesNotMatch(JSON.stringify(o.status({ env: ENV, at: clock.t })), /facilitator\.example|\d{4}-\d\d/);
   const { robinhoodSettlerStatus } = await import("../src/payments.js");
   assert.deepEqual(robinhoodSettlerStatus(), { status: "off" }, "no order (no relayer key, Robinhood not offered): off");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   assert.ok(/robinhoodSettler: \(\(\) => \{ try \{ return robinhoodSettlerStatus\(\{ full \}\); \}/.test(server), "gateway-status carries the word, full only for the operator");
 });
 

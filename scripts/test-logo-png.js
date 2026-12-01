@@ -15,6 +15,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync } from "node:fs";
 import { bootServer } from "./lib/boot-server.js";
 import { PNG } from "pngjs";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0, srv = null;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -27,7 +28,7 @@ const dims = (buf) => ({ w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) });
 ok(art.subarray(0, 8).toString("hex") === PNG_SIG && dims(art).w === 512 && dims(art).h === 512, "the committed mark is a 512 by 512 PNG");
 ok(art.equals(read("docs/logo-current.png")), "the served mark is the same art as docs/logo-current.png");
 
-const server = read("src/server.js", "utf8");
+const server = serverSource();
 const version = /const LOGO_PNG_VERSION = "(\d+)";/.exec(server)?.[1];
 const head = read("src/ledger-chrome.js", "utf8");
 ok(!!version && head.includes(`<link rel="apple-touch-icon" href="/logo.png?v=${version}">`), `the apple-touch-icon link carries the logo's version (?v=${version})`);

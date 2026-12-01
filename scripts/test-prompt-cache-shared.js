@@ -6,6 +6,7 @@
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { serverSource } from "./lib/server-source.js";
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 if (!process.env.REDIS_URL) {
@@ -27,7 +28,7 @@ ok(K.promptCacheGet(key) === null, "this process's own store does not have it (t
 const hit = await K.promptCacheGetShared(key);
 ok(JSON.stringify(hit) === JSON.stringify(body), "the shared read finds the other process's entry");
 ok(JSON.stringify(K.promptCacheGet(key)) === JSON.stringify(body), "...and keeps a local copy, so the next read stays local");
-const src = (await import("node:fs")).readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const src = serverSource();
 ok(/app\.use\(gatewayCacheGate\(\{[\s\S]{0,200}get: promptCacheGetShared,/.test(src), "the pre-paywall cache check reads the shared cache");
 // Operator verification files (src/well-known-store.js), the same rule.
 {

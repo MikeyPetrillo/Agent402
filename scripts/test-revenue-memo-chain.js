@@ -5,11 +5,12 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { serverSource } from "./lib/server-source.js";
 
 let n = 0;
 const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
 
-const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const src = serverSource();
 const from = src.indexOf("const PARTIAL_MEMO_MS");
 const to = src.indexOf("function dropSurface(");
 ok(from > 0 && to > from, "the memo helpers are found in server.js");

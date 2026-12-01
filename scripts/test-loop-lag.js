@@ -8,6 +8,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { strict as assert } from "node:assert";
 import { startLoopLagMonitor, loopLagStatus, resetLoopLag } from "../src/loop-lag.js";
+import { indexSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -162,7 +163,7 @@ ok((src.match(/setInterval/g) || []).length === 1, "exactly one timer");
     ok(["turn-one ", "turn-two ", "turn-three "].every((n) => ring.some((t) => t.startsWith(n))) && ring.includes("gc-marking"), `through the monitor the ring keeps the three turns and the marking (${ring.join(", ")})`);
   }
   // The index wires the two spans the crawl stalls pointed at.
-  const idx = await (await import("node:fs/promises")).readFile(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const idx = indexSource();
   // Each pass takes a crawl-lane turn of its own and is timed as a span named
   // with the seller's host (scripts/test-crawl-cycle-turns.js bounds the turns).
   // A pass over a long list runs as lane steps instead (stepsPass): its whole

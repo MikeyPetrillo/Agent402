@@ -21,6 +21,7 @@ import { readFileSync } from "node:fs";
 import { keccak256 } from "viem";
 import { Challenge, Credential } from "mppx";
 import { candidateTxIds, confirmTempoSettlement, tempoPushSender } from "../src/tempo-confirm.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { console.error("FAIL:", m); process.exit(1); } };
@@ -454,7 +455,7 @@ async function listen(app) {
   ok(carriesPaymentAttempt(R({ authorization: "Bearer a402_abcdef0123456789" })), "attempt: a prepaid credits key is one");
   ok(carriesPaymentAttempt(R({ "x-pow-solution": "abc" })), "attempt: a proof-of-work solution is one");
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const gateSrc = readFileSync(new URL("../src/gateway-cache-scope.js", import.meta.url), "utf8");
   ok(/if \(req\.method !== "POST" \|\| !carriesPaymentAttempt\(req\)\) return next\(\);[\s\S]{0,1200}req\.gatewayCacheHit = true;/.test(gateSrc) && /app\.use\(gatewayCacheGate\(\{\s*carriesPaymentAttempt,/.test(src), "wiring: the gateway cache serves only a request that carries a payment, and flags the hit for the earlier gates");
 }
@@ -466,7 +467,7 @@ async function listen(app) {
 // the wiring dropped is the dead-fix class this repo keeps getting bitten by.
 // ---------------------------------------------------------------------------
 {
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   ok(/confirmSettlement:\s*confirmTempoSettlement/.test(src), "wiring: server.js passes confirmSettlement: confirmTempoSettlement to createTempoGate");
   ok(/earlyConfirm:[\s\S]{0,300}confirmTempoSettlement\(auth, \{[^}]*stop: relayAnswered, requireFinalized: true, trace/.test(src), "wiring: server.js passes an earlyConfirm that reads the chain, waits for finality, stops when the relay answers and reports what it saw");
   ok(/earlyConfirm: String\(process\.env\.TEMPO_EARLY_CONFIRM \|\| ""\)\.toLowerCase\(\) !== "on" \? null/.test(src), "wiring: the early watcher is off unless TEMPO_EARLY_CONFIRM=on");

@@ -10,6 +10,7 @@
 // against Stripe sandbox on 2026-08-20 (Payment [stripe] successful). This
 // file proves OUR gate logic; the live sandbox run proved the Stripe API leg.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { serverSource } from "./lib/server-source.js";
 process.env.STRIPE_SECRET_KEY = process.env.STRIPE_SECRET_KEY || "sk_test_fakekey";
 process.env.STRIPE_PROFILE_ID = process.env.STRIPE_PROFILE_ID || "profile_test_fake";
 process.env.BASE_URL = "https://agent402.tools";
@@ -708,7 +709,7 @@ for (const seam of [true, false]) {
   ok(dueRows > UNCONFIRMED_READBACK_MAX_PER_PASS && readTwice === dueRows, `readback: the second pass reads first the rows the first did not (${readTwice} of ${dueRows} read across two passes)`);
   // The server starts it under its lease, with the ledger's own guarded changes.
   const { readFileSync } = await import("node:fs");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const mod = readFileSync(new URL("../src/stripe-unconfirmed-readback.js", import.meta.url), "utf8");
   ok(/startUnconfirmedCardReadback\(createUnconfirmedCardReadback\(/.test(server) && /markRefundVoid\(row\.id, note\)/.test(server) && /renoteOwedRefund\(row\.evidence, from, to\)/.test(server) && /leased\(UNCONFIRMED_READBACK_LEASE/.test(mod) && UNCONFIRMED_READBACK_LEASE === "stripe-unconfirmed-readback", "readback: the server starts the pass, leased, over the ledger's guarded void and renote");
 }
@@ -721,7 +722,7 @@ for (const seam of [true, false]) {
 // by the 2026-08-20 security review. ----
 {
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   // Own-property checks since 2026-09-24 (a polluted prototype made every request look settled).
   ok(/ownTrue\(req, "tempoSettling"\)\s*\|\|\s*ownTrue\(req, "stripeSettling"\)/.test(src), "wiring: server.js bypasses the x402 paywall for an own req.stripeSettling (like req.tempoSettling)");
 }
@@ -798,7 +799,7 @@ for (const seam of [true, false]) {
 // read from source like the other server wiring checks).
 {
   const { readFileSync } = await import("node:fs");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const at = server.indexOf("const stripeGate = createStripeGate({");
   const block = at >= 0 ? server.slice(at, server.indexOf("});", at)) : "";
   ok(/priceFor:/.test(block) && /longRunning: isLongRunningSlug\(def\.slug\)/.test(block), "server: the card gate's priceFor marks long-running routes");

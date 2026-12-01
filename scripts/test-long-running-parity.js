@@ -11,6 +11,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { isLongRunningSlug, EXPENSIVE_COMPOSITE_SLUGS, LONG_RUNNING_SLUGS } from "../src/composite-spend-guard.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
@@ -36,7 +37,7 @@ ok([...EXPENSIVE_COMPOSITE_SLUGS, ...LONG_RUNNING_SLUGS].every((s) => isLongRunn
 
 // --- ONE definition, imported by both ---------------------------------------
 {
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const canary = readFileSync(new URL("./algorand-rail-canary.js", import.meta.url), "utf8");
 
   ok(/import \{[^}]*isLongRunningSlug[^}]*\} from "\.\/composite-spend-guard\.js"/.test(server),

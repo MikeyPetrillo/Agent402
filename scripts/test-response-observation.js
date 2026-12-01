@@ -10,6 +10,7 @@ import {
   observeDelivery, deliveryObservation, deliveryProjection, pathPresent,
   __resetObservationsForTest, __observationCountForTest,
 } from "../src/response-observation.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
@@ -155,7 +156,7 @@ ok(o.lastMissing.join(",") === "data.attributes",
     "resolveExternalSeller passes the declared paths to the paid call, or there is nothing to verify");
   ok(c.route === "/api/zk",
     "...and the route, or the observation is keyed by something no reader uses");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/resolvedCandidateOf\(/.test(server), "...and the resolver builds its candidates with that function");
 }
 

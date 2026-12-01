@@ -9,6 +9,7 @@ import { PROVIDER_DKIM_SELECTORS, providerForMx, NETWORK_TOOLS } from "../src/to
 import { promises as dnsPromises } from "node:dns";
 import { analyzeSecurity, cspQuality } from "../src/tools/network-kit2.js";
 import { DNS_HOSTS, dnsHostFor, probeWwwPair, reportMailboxesFrom, dmarcFacts } from "../src/tools/domain-audit-kit.js";
+import { serverSource } from "./lib/server-source.js";
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL: ${m}`); } };
 
@@ -61,7 +62,7 @@ ok(dead.twin === "example.com" && dead.reachable === false && /ENOTFOUND/.test(d
 // 5. Prompt rules and material blocks are in the kit; JSON negotiation on the report links.
 const kit = readFileSync(new URL("../src/tools/domain-audit-kit.js", import.meta.url), "utf8");
 for (const needle of ["=== NAMESERVERS / DNS HOST", "=== WWW / APEX TWIN", "=== REPORT MAILBOXES", "1. MAILBOXES:", "2. FEASIBILITY:", "3. CAA WITH PLATFORM CERTIFICATES:", "4. CROSS-ORIGIN HEADERS", "7. Escalate safely", "8. Check both hosts"]) ok(kit.includes(needle), `prompt carries "${needle}"`);
-const srv2 = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const srv2 = serverSource();
 ok(/const wantsJson = \(req\)/.test(srv2) && /app\.get\("\/r\/:sessionId", \(req, res, next\) => \{\s*\/\/[^\n]*\n[^\n]*\n\s*if \(wantsJson\(req\)\)/.test(srv2), "/r/<id> serves the JSON bundle to Accept: application/json");
 {
   // The page negotiates JSON (a private copy; the shared one lives at <id>.json) and links the JSON alternate.

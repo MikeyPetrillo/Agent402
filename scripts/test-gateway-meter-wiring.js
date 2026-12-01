@@ -7,12 +7,13 @@
 // strips from every response.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { console.error("FAIL:", m); process.exit(1); } };
 
 const kit = readFileSync("src/tools/llm-gateway-kit.js", "utf8");
-const server = readFileSync("src/server.js", "utf8");
+const server = serverSource();
 const meter = readFileSync("src/gateway-meter.js", "utf8");
 
 // The sentinel is set through setMeterSentinel (NON-enumerable, review

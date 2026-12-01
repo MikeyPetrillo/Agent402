@@ -25,6 +25,7 @@ import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { X509Certificate, createHash } from "node:crypto";
+import { serverSource } from "./lib/server-source.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SELF = fileURLToPath(import.meta.url);
@@ -228,7 +229,7 @@ for (const [f, spec] of [["src/server.js", "./tls-distrust-boot.js"], ["worker/s
   ["scripts/stripe-link-canary.mjs", "../src/tls-distrust-boot.js"]]) {
   ok(readFileSync(join(ROOT, f), "utf8").includes(`import "${spec}";`), `${f} installs the refusal at boot`);
 }
-const serverSrc = readFileSync(join(ROOT, "src/server.js"), "utf8");
+const serverSrc = serverSource();
 ok(/setGlobalDispatcher\(new UndiciAgent\(\{ allowH2: false, connect: withDistrust\(\{ family: 4 \}\) \}\)\)/.test(serverSrc), "src/server.js's global dispatcher keeps family 4 and adds the refusal");
 for (const f of ["src/x402-buyer.js", "src/tempo-buyer.js"]) ok(/fetchAgent\(\{ connect: withDistrust\(\) \}\)/.test(readFileSync(join(ROOT, f), "utf8")), `${f}'s trusted dispatcher carries the refusal`);
 ok(/buildConnector\(\{ lookup: guardedLookup, timeout: FETCH_TIMEOUT_MS, checkServerIdentity \}\)/.test(readFileSync(join(ROOT, "src/tools/fetch-guard.js"), "utf8")), "the SSRF dispatcher's connector carries the refusal");

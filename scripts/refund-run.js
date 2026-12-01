@@ -86,10 +86,12 @@ import { isGatewayWire } from "../src/gateway-wire.js";
 import { ALGORAND_MAINNET_CAIP2, canonicalAvmNetwork } from "../src/avm-network.js";
 import { withoutUrls, rpc as verifyRpc, evmTransferredInReceipt } from "../src/payment-verify.js";
 import { installPublicLog, isPublicLog } from "./lib/public-log.js";
+import { listedForReport } from "../src/refund-dormancy.js";
 // Under PUBLIC_LOG=1 (set by the workflow: its log is public) dollar figures print as words.
 installPublicLog();
 
 const GATEWAY_TRANSFER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UNCLAIMED_REPORT_HOLD = "listed by the unclaimed-property report for the last June 30 cutoff - paid to the state, not by us; record it with the remit action";
 export const GATEWAY_NO_ID_HOLD = "Circle Gateway debt with no Gateway transfer id recorded - cannot be proven; resolve by hand from Gateway's transfer history";
 
 // This repo is PUBLIC, so every Actions log is world-readable. The project's
@@ -343,6 +345,7 @@ export function planRefunds(rawRows, {
   includeRepeatHangups = false,
   includeReviewHolds = false,
   senders = {},              // family -> truthy when a key+implementation exists
+  now = Date.now(),          // the unclaimed-property hold reads the last cutoff at this time
 } = {}) {
   // Normalized ONCE at intake so familyOf, the accepts lookup and the row the
   // sender receives all agree on the CAIP-2 form.
@@ -373,6 +376,12 @@ export function planRefunds(rawRows, {
     if (onlyChain && row.network !== onlyChain) { hold("filtered by chain", row); continue; }
     if (onlyRows && !rowFilterMatches(onlyRows, row)) { hold("filtered by row", row); continue; }
     if (row.synthetic && !includeSynthetic) { hold("synthetic (our own canary - opt in to refund it)", row); continue; }
+    // A debt the unclaimed-property report for the last June 30 cutoff lists
+    // (src/refund-dormancy.js listedForReport): from July 1 it is reported and
+    // paid to the state, where the owner claims it, so a repayment from us
+    // would pay the owner twice. Held, with no switch, until the operator's
+    // "remit" action records it; before the caps.
+    if (listedForReport(row, now)) { hold(UNCLAIMED_REPORT_HOLD, row); continue; }
     // A disconnect on a route whose effect outlives the answer: the handler
     // had already acted (a purchase from an outside seller on our wallet, a
     // memory write, an attestation, a stored verdict) when the socket closed,
@@ -1000,16 +1009,56 @@ export async function executeRefunds(rows, {
   return { ok, failed, unverified, stuck, released, deferred, blocked };
 }
 
+// AGE OF OWED ROWS (dry runs only; nothing is written). A debt whose buyer
+// cannot be repaid (a payer with no route back, a chain without a sender) stays
+// owed; this report shows how long rows have waited, so an owner reads aging
+// debts from the plan instead of from the ledger by hand. Counts always; the
+// amounts only outside a public log.
+const DAY_MS = 86_400_000;
+export const OWED_AGE_BUCKETS = Object.freeze([
+  Object.freeze({ underDays: 30, label: "under 30 days" }),
+  Object.freeze({ underDays: 90, label: "30 to 89 days" }),
+  Object.freeze({ underDays: 365, label: "90 to 364 days" }),
+  Object.freeze({ underDays: 1095, label: "1 to 3 years" }),
+  Object.freeze({ underDays: Infinity, label: "3 years or more" }),
+]);
+/** { buckets: [{ label, rows, usd }], undated, oldestDays } over the owed rows
+ *  (a row with no status is read as owed, as the plan does). A row with no
+ *  usable createdAt is counted as undated, never as new. */
+export function owedAgeReport(rows, now = Date.now()) {
+  const buckets = OWED_AGE_BUCKETS.map((b) => ({ label: b.label, rows: 0, usd: 0 }));
+  let undated = 0, oldestDays = null;
+  for (const r of rows || []) {
+    if (!r || (r.status && r.status !== "owed")) continue;
+    const at = Number(r.createdAt);
+    if (!Number.isFinite(at) || at <= 0 || at > now) { undated++; continue; }
+    const days = Math.floor((now - at) / DAY_MS);
+    if (oldestDays === null || days > oldestDays) oldestDays = days;
+    const i = OWED_AGE_BUCKETS.findIndex((b) => days < b.underDays);
+    buckets[i].rows++;
+    buckets[i].usd = Number((buckets[i].usd + (Number(r.priceUsd) || 0)).toFixed(6));
+  }
+  return { buckets, undated, oldestDays };
+}
+function printOwedAge(rows, log, now) {
+  const rep = owedAgeReport(rows, now);
+  const pub = isPublicLog();
+  log.log("\nOWED BY AGE (read only):");
+  for (const b of rep.buckets) log.log(`   ${b.label}: ${b.rows} row(s)${pub ? "" : `, $${b.usd}`}`);
+  if (rep.undated) log.log(`   no usable date: ${rep.undated} row(s)`);
+  if (rep.oldestDays !== null) log.log(`   oldest: ${rep.oldestDays} day(s)`);
+}
+
 /**
  * Plan, print, and (live only) execute. A dry run prints the plan and returns
  * before any step that reads a chain or touches the ledger.
  */
-export async function refundRun({ rows, totals = {}, live = false, planOptions = {}, deps = {}, timeBudgetSeconds = null, log = console } = {}) {
+export async function refundRun({ rows, totals = {}, live = false, planOptions = {}, deps = {}, timeBudgetSeconds = null, log = console, now = Date.now() } = {}) {
   // A public log (PUBLIC_LOG=1, the workflow) names rows, never what they add
   // up to: the reviewer reads amounts from a dry run in an operator terminal
   // or GET /__operator/refunds.json.
   log.log(`refund-run against ${TARGET} - ledger: ${isPublicLog() ? "read (totals in an operator terminal)" : JSON.stringify(totals)}`);
-  const plan = planRefunds(rows, planOptions);
+  const plan = planRefunds(rows, { now, ...planOptions });
   // Each line names the response status the debt was recorded on, so a
   // reviewer reading the dry run can tell a failed answer from a buyer who
   // disconnected (499) before approving a live run.
@@ -1022,6 +1071,7 @@ export async function refundRun({ rows, totals = {}, live = false, planOptions =
   for (const r of plan.send) log.log(`   #${r.id} ${r.network} $${r.priceUsd} -> ${tag(r.payer)} (${what(r)})`);
   if (Number.isFinite(timeBudgetSeconds)) log.log(`time budget: no row is started after ${timeBudgetSeconds}s; the rows left then wait, still owed, for the next run (narrow a run with only_rows)`);
   if (!live) {
+    printOwedAge(rows, log, now);
     log.log("\nDRY RUN - no money moved. Set REFUND_LIVE=true to execute.");
     if (isPublicLog()) log.log("Amounts are withheld in this public log: for the plan with amounts, run `node scripts/refund-run.js` (dry by default) with AGENT402_OPERATOR_TOKEN in an operator terminal, or read GET /__operator/refunds.json?status=owed.");
     return { plan, executed: false };

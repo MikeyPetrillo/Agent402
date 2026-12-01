@@ -52,13 +52,13 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `ALERT_5XX_RATE` | Alert 5xx rate. |  | `src/server.js` |
-| `ALERT_LOOP_P99_MS` | Alert loop p99, in milliseconds. |  | `src/server.js` |
-| `ALERT_PAID_ERROR_RATE` | Alert paid error rate. |  | `src/server.js` |
-| `ALERT_SHED_PER_HOUR` | Alert shed per hour. |  | `src/server.js` |
-| `ALERT_SLOW_PAID_MS` | Alert slow paid, in milliseconds. |  | `src/server.js`, `src/slow-paid-calls.js` |
-| `ALERT_STALLS_PER_HOUR` | Alert stalls per hour. |  | `src/server.js` |
-| `ALERT_STALL_MS` | Alert stall, in milliseconds. |  | `src/loop-lag.js`, `src/server.js` |
+| `ALERT_5XX_RATE` | Alert 5xx rate. |  | `src/server/operator-ops.js` |
+| `ALERT_LOOP_P99_MS` | Alert loop p99, in milliseconds. |  | `src/server/operator-ops.js` |
+| `ALERT_PAID_ERROR_RATE` | Alert paid error rate. |  | `src/server/operator-ops.js` |
+| `ALERT_SHED_PER_HOUR` | Alert shed per hour. |  | `src/server/operator-ops.js` |
+| `ALERT_SLOW_PAID_MS` | Alert slow paid, in milliseconds. |  | `src/server/operator-ops.js`, `src/slow-paid-calls.js` |
+| `ALERT_STALLS_PER_HOUR` | Alert stalls per hour. |  | `src/server/operator-ops.js` |
+| `ALERT_STALL_MS` | Alert stall, in milliseconds. |  | `src/loop-lag.js`, `src/server/operator-ops.js` |
 
 ## ALGORAND
 
@@ -233,7 +233,7 @@ holds it.
 | --- | --- | --- | --- |
 | `CELO_FACILITATOR_KEY` | Celo facilitator key (a credential, set on the host). |  | `src/payments.js` |
 | `CELO_FACILITATOR_URL` | Celo facilitator URL. | `https://api.x402.celo.org` | `src/payments.js` |
-| `CELO_USDC_ADDRESS` | Celo USDC address. | `0xcebA9300f2b948710d2653dD7B07f33A8B32118C` | `src/mpp-shim.js`, `src/payments.js`, `src/server.js` |
+| `CELO_USDC_ADDRESS` | Celo USDC address. | `0xcebA9300f2b948710d2653dD7B07f33A8B32118C` | `src/mpp-shim.js`, `src/payments.js`, `src/server/operator-ops.js` |
 | `CELO_USDC_EIP712_NAME` | Celo USDC EIP-712 name. | `USDC` | `src/payments.js` |
 | `CELO_USDC_EIP712_VERSION` | Celo USDC EIP-712 version. | `2` | `src/payments.js` |
 
@@ -750,7 +750,7 @@ holds it.
 | `MPP_INDEX_CRAWL` | on crawls the MPP seller index regardless of environment detection; off stops it. |  | `src/server.js` |
 | `MPP_INDEX_PULL_MS` | MPP index pull, in milliseconds. |  | `src/mpp-index.js` |
 | `MPP_LB_CACHE_FILE` | MPP lb cache file path. | `/data/mpp-leaderboard-cache.json` | `src/mpp-leaderboard.js` |
-| `MPP_LB_SOURCE` | MPP lb source. |  | `src/server.js`, `src/tempo-transfers.js` |
+| `MPP_LB_SOURCE` | MPP lb source. |  | `src/server/operator-ops.js`, `src/tempo-transfers.js` |
 | `MPP_LEADERBOARD` | MPP leaderboard. |  | `src/server.js` |
 | `MPP_OFFER_WITHHOLD_USER_AGENTS` | Comma list of User-Agent prefixes whose 402s carry no MPP challenge, only the x402 offer (default python-httpx/; off turns it off). The header X-Payment-Offers: mpp, or an Accept-Payment header naming an MPP method, restores the challenges. The Python MPP SDK sends Accept-Payment from version 0.11.0; a python-httpx client on an earlier version sends X-Payment-Offers: mpp. |  | `src/changelog.js`, `src/mpp-offer-gate.js` |
 | `MPP_RECONCILE` | MPP reconcile. |  | `src/mpp-reconcile.js` |
@@ -1424,7 +1424,7 @@ holds it.
 | --- | --- | --- | --- |
 | `STRIPE_AUTOMATIC_TAX` | Stripe automatic tax. |  | `src/human-checkout.js`, `src/stripe-subscriptions.js` |
 | `STRIPE_PROFILE_ID` | Stripe profile id. |  | `src/mpp-stripe.js` |
-| `STRIPE_SECRET_KEY` | Turns on card checkout, monitors and the card wire (a credential, set on the host). |  | `src/human-checkout.js`, `src/mpp-stripe.js`, `src/server.js` and 1 more |
+| `STRIPE_SECRET_KEY` | Turns on card checkout, monitors and the card wire (a credential, set on the host). |  | `src/human-checkout.js`, `src/mpp-stripe.js`, `src/server.js` and 2 more |
 | `STRIPE_WEBHOOK_SECRET` | Verifies Stripe webhook signatures (a credential, set on the host). |  | `src/stripe-subscriptions.js` |
 
 ## SVM
@@ -1638,7 +1638,7 @@ holds it.
 | `X402_SUPPORTED_GUARD` | X402 supported guard. |  | `src/payments.js` |
 | `X402_SUPPORTED_TRY_MS` | X402 supported try, in milliseconds. |  | `src/boot-supported-read.js` |
 | `X402_SYNC_ON_START` | X402 sync on start. |  | `src/leaderboard.js`, `src/model-catalog.js`, `src/payments.js` and 3 more |
-| `X402_UPSTREAM_BUYER_ADDRESS` | X402 upstream buyer address. |  | `src/own-wallets.js`, `src/payments.js`, `src/server.js` |
+| `X402_UPSTREAM_BUYER_ADDRESS` | X402 upstream buyer address. |  | `src/own-wallets.js`, `src/payments.js`, `src/server.js` and 2 more |
 | `X402_UPSTREAM_BUYER_KEY` | Private key of the Base spending wallet route-execute buys with (a credential, set on the host). |  | `src/tools/attest-kit.js`, `src/upstream-buyer-status.js`, `src/x402-buyer.js` |
 | `X402_UPTO_GAS_SPONSORING` | X402 upto gas sponsoring. |  | `src/upto-gas-sponsoring.js` |
 | `X402_UPTO_NETWORKS` | X402 upto networks. |  | `src/payments.js`, `src/upto-gas-sponsoring.js` |
@@ -1736,7 +1736,7 @@ holds it.
 | `OPENAI_API_KEY` | Openai API key (a credential, set on the host). |  | `src/tools/embed-kit.js`, `src/tools/image-gen-kit.js`, `src/tools/judge-kit.js` and 4 more |
 | `OPENAI_DECISIONS_URL` | Openai decisions URL. | `https://api.openai.com/v1/decisions` | `src/tools/judge-kit.js` |
 | `OPENFDA_API_KEY` | Openfda API key (a credential, set on the host). |  | `src/tools/gov-kit.js` |
-| `OPERATOR_AUTH_FAIL_ALERT` | Failed operator-token attempts per hour before the guessing alarm pages. | `100` | `src/server.js` |
+| `OPERATOR_AUTH_FAIL_ALERT` | Failed operator-token attempts per hour before the guessing alarm pages. | `100` | `src/server/operator-auth.js` |
 | `OPERATOR_SESSION_IDLE_SECONDS` | Idle lifetime of a browser operator session, in seconds. |  | `src/operator-session-limits.js` |
 | `OWED_ESCALATE_DAYS` | Owed escalate, in days. |  | `src/tempo-push-debts.js` |
 | `PAID_TIMING_LOG` | Paid timing log. |  | `src/paid-phase-timing.js` |

@@ -7,6 +7,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import assert from "node:assert/strict";
 import { initWithRetry } from "../src/db-init-retry.js";
+import { serverSource } from "./lib/server-source.js";
 
 let passed = 0;
 const ok = (c, m) => { assert.ok(c, m); passed++; };
@@ -65,7 +66,7 @@ ok(r2.ok === false && r2.reason === "init-failed", "explicit re-init RETRIES (do
 
 // server.js wires both inits through the retry
 const fs = await import("node:fs");
-const srv = fs.readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const srv = serverSource();
 ok(/initWithRetry\("leads-db", initLeadsDb/.test(srv) && /initWithRetry\("analytics-db", initAnalyticsDb/.test(srv), "server.js boots both databases through initWithRetry");
 for (const f of ["leads-db", "analytics-db"]) {
   const src = fs.readFileSync(new URL(`../src/${f}.js`, import.meta.url), "utf8");

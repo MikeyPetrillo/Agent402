@@ -27,6 +27,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
+import { serverSource } from "./lib/server-source.js";
 
 delete process.env.STATE_DATABASE_URL;
 delete process.env.FIRST_CALL_ALLOWANCE;
@@ -275,7 +276,7 @@ const insRaw = raw.prepare("INSERT INTO sales (ts, slug, price_usd, rail, networ
 // ledger reader, and the public gateway status never does.
 {
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const at = src.indexOf('app.get("/__operator/refunds.json"');
   const route = at >= 0 ? src.slice(at, src.indexOf("\napp.", at + 10)) : "";
   ok(/firstCallAllowance:\s*await firstCallAllowanceStatus\(\{\s*returned:\s*firstPaidSaleAfterAsync\s*\}\)/.test(route), "/__operator/refunds.json passes the ledger reader, so its firstCallAllowance carries returnedPayers");

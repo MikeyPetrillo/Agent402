@@ -27,6 +27,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import Database from "better-sqlite3";
+import { serverSource } from "./lib/server-source.js";
 
 // With a database named, the suite runs on its own schema (dropped at the end).
 const DB_MODE = Boolean(String(process.env.STATE_DATABASE_URL || "").trim());
@@ -370,7 +371,7 @@ ok(stateAfterRun1.every((k) => run2Puts.includes(k)) && new Set(run2Puts).size =
 // on held / failed / stale after a second reading and closes on ok.
 {
   const { readFileSync } = await import("node:fs");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/\n\s+backup: \{ status: \(\(\) => \{ try \{ return backupAlarmStatus\(\); \}/.test(server), "/api/gateway-status publishes backup.status from backupAlarmStatus()");
   const hb = readFileSync(new URL("../.github/workflows/heartbeat.yml", import.meta.url), "utf8");
   const leg = hb.slice(hb.indexOf("Offsite backup check"), hb.indexOf("Offsite backup check") + 3000);

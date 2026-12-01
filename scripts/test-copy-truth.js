@@ -15,10 +15,12 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.error("FAIL -", m); } };
-const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+// src/server.js is read with its moved src/server/ modules inlined (scripts/lib/server-source.js).
+const read = (f) => (f === "src/server.js" ? serverSource() : readFileSync(new URL(`../${f}`, import.meta.url), "utf8"));
 // Page text with its markup left out: everything from a "<" to the next ">"
 // is skipped in one pass.
 const flat = (s) => { let out = "", inTag = false; for (const ch of s) { if (inTag) { if (ch === ">") inTag = false; } else if (ch === "<") inTag = true; else out += ch; } return out.replace(/\s+/g, " "); };
@@ -183,7 +185,7 @@ const flat = (s) => { let out = "", inTag = false; for (const ch of s) { if (inT
     ok(row.length > 0 && /boot warning/.test(row) && /out of the 402s/.test(row), `Self-Hosting documents ${n} and what an unset one does`);
     ok(new RegExp(`${n} is unset - "\\s*\\+\\s*"the \\w+ payment option will be OMITTED from every 402`).test(read("src/payments.js")), `the server warns and omits the option when ${n} is unset`);
   }
-  const m = read("src/server.js").match(/const BASE_URL = process\.env\.BASE_URL \|\| `(http:\/\/[0-9.]+):\$\{PORT\}`;/);
+  const m = serverSource().match(/const BASE_URL = process\.env\.BASE_URL \|\| `(http:\/\/[0-9.]+):\$\{PORT\}`;/);
   const baseRow = wiki.split("\n").find((l) => l.startsWith("| `BASE_URL` |")) || "";
   ok(!!m && baseRow.includes(`\`${m[1]}:<PORT>\``), `Self-Hosting documents BASE_URL and its default (${m ? m[1] : "not found"})`);
   ok(!/payTo \/ facilitator settings \(see below\)/.test(wiki), "the PAYMENT_NETWORKS row no longer points at a section that does not exist");

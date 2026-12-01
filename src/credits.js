@@ -57,6 +57,7 @@ import { getSharedRedisClient } from "./shared-limit.js";
 import { sharedLimitsEnabled } from "./shared-limits.js";
 import { retryingLoad } from "./store-retry.js";
 import { salePathOf } from "./sale-path.js";
+import { creditListedForReport, forgetUnclaimedReportWord } from "./refund-dormancy.js";
 
 // A hold whose buyer left before the first byte is decided when the response
 // ends; one that nothing ends within this long is released (call-time read,
@@ -1463,6 +1464,59 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       rows: keys.sort((a, b) => String(b.lastUsedAt || b.createdAt).localeCompare(String(a.lastUsedAt || a.createdAt))).slice(0, 200).map((r) => ({ keyId: r.keyId, balanceUsd: microToUsd(r.balanceMicro), spentUsd: microToUsd(r.spentMicro), calls: r.calls, createdAt: r.createdAt, lastUsedAt: r.lastUsedAt, disabled: !!r.disabled, disabledReason: r.disabled ? r.disabledReason || null : null })),
     };
   };
+  /** Every key record without its history, for the unclaimed-property report
+   *  (src/refund-dormancy.js dormantCreditBalances), which reads balances and
+   *  activity times only and answers counts and totals. Changes nothing. */
+  async function balanceRecords() {
+    return (await allKeysLite()).map((x) => x.rec).filter(Boolean);
+  }
+  // The same records shared for DORMANT_READ_TTL_MS, for the public
+  // unclaimedReport word: one walk of every key per window, never one per
+  // status read. A failed walk is not kept (the next read tries again).
+  const DORMANT_READ_TTL_MS = 10 * 60_000;
+  let dormantRead = null;
+  function balanceRecordsShared(ttlMs = DORMANT_READ_TTL_MS) {
+    const t = now();
+    if (dormantRead && t - dormantRead.at < ttlMs) return dormantRead.p;
+    const p = Promise.resolve().then(balanceRecords);
+    dormantRead = { at: t, p };
+    p.catch(() => { if (dormantRead?.p === p) dormantRead = null; });
+    return p;
+  }
+  /**
+   * Record a key's unspent balance as reported and paid to the state as
+   * unclaimed property. Operator only (POST /__operator/credits/remit), never
+   * automatic: needs the report reference and a note, and moves only a
+   * balance the report for the last June 30 cutoff lists (no activity for
+   * three years by then, nothing in flight, src/refund-dormancy.js
+   * creditListedForReport). The balance goes to zero with the reference, the
+   * note, the amount and the time recorded on the key (`remitted`) and in its
+   * history, so the key can never spend that amount; the owner claims it from
+   * the state's program. Answers { status: "remitted", amountUsd } or
+   * { status: "invalid" | "not_found" | "not_listed" }.
+   */
+  async function remitDormant(keyId, { reference, note: noteText } = {}) {
+    const ref = typeof reference === "string" ? reference.trim() : "";
+    const why = typeof noteText === "string" ? noteText.trim() : "";
+    if (!/^[\x20-\x7e]{1,120}$/.test(ref) || !why || why.length > 500) return { status: "invalid" };
+    const hits = await keysByKeyId(String(keyId || ""));
+    if (!hits.length) return { status: "not_found" };
+    const at = now();
+    const out = await mutate(hits[0].hash, (rec) => {
+      if (!rec || rec.keyId !== keyId) return { result: { status: "not_found" } };
+      if ((Number(rec.heldMicro) || 0) > 0 || !creditListedForReport(rec, at)) return { result: { status: "not_listed" } };
+      const amount = Number(rec.balanceMicro) || 0;
+      rec.balanceMicro = 0;
+      rec.remitted = [...(Array.isArray(rec.remitted) ? rec.remitted : []), { reference: ref, note: why, micro: amount, at: new Date(at).toISOString() }];
+      note(rec, { k: "remitted", m: amount });
+      if (dormantRead) dormantRead = null;
+      return { rec, result: { status: "remitted", keyId, amountUsd: microToUsd(amount) } };
+    });
+    // Once the remit has landed, the shared read and the public word are
+    // computed afresh (a read begun before it landed is not kept).
+    if (out?.status === "remitted") { dormantRead = null; forgetUnclaimedReportWord(); }
+    return out;
+  }
   function status() {
     if (usePg) return allKeysLite().then((xs) => statusOf(xs.map((x) => x.rec)));
     return statusOf(allKeys().map((x) => x.rec));
@@ -2657,5 +2711,5 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const pick = (xs) => { const hit = xs.find((x) => x.rec && x.rec.keyId === keyId); return hit ? microToUsd(hit.rec.balanceMicro) : null; };
     return usePg ? allKeys().then(pick) : pick(allKeys());
   }
-  return { authorizeGrant, grantSpentToday, sessionOwner, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, billingByKeyId, refusalsToRefund, markRefusalRefunded, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
+  return { authorizeGrant, grantSpentToday, sessionOwner, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, billingByKeyId, refusalsToRefund, markRefusalRefunded, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
 }

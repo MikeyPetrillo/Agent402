@@ -45,6 +45,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
 import { isLongRunningSlug } from "../src/composite-spend-guard.js";
+import { serverSource } from "./lib/server-source.js";
 
 const LIVE_REDIS = String(process.env.REDIS_URL || "").trim();
 const PAYER = "0x" + "4".repeat(40);
@@ -297,7 +298,7 @@ try {
   {
     const { revenueWarmupEnabled } = await import("../src/revenue-live.js");
     ok(revenueWarmupEnabled({ X402_INDEX_CRAWL: "off" }) === false && revenueWarmupEnabled({ X402_SYNC_ON_START: "false" }) === false && revenueWarmupEnabled({ REVENUE_WARMUP: "off" }) === false && revenueWarmupEnabled({}) === true && revenueWarmupEnabled({ X402_INDEX_CRAWL: "on", X402_SYNC_ON_START: "true" }) === true, "the revenue warm-up is off under X402_INDEX_CRAWL=off, X402_SYNC_ON_START=false or REVENUE_WARMUP=off, else on");
-    const serverSrc = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+    const serverSrc = serverSource();
     const warmups = serverSrc.match(/revenueSnapshot\(revenueWallets\(\)\)/g) || [];
     const gated = serverSrc.match(/(if \(WALLET_ADDRESS && revenueWarmupEnabled\(\)\) revenueSnapshot\(revenueWallets\(\)\)|if \(revenueWarmupEnabled\(\)\) bootStep\("revenueSnapshot", \(\) => revenueSnapshot\(revenueWallets\(\)\)|if \(revenueWarmupEnabled\(\)\) \{\n  const revenueTick = \(\) => \{ runAsJob\("revenue-snapshot", \(\) => revenueSnapshot\(revenueWallets\(\)\)\))/g) || [];
     ok(gated.length === 3, `server.js starts the three boot warm-ups of the revenue snapshot only through that switch (${gated.length} of 3 gated)`);

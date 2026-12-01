@@ -15,6 +15,7 @@ import { readFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Challenge } from "mppx";
+import { serverSource } from "./lib/server-source.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "mpp-example-wiring-"));
 process.env.WALLET_DAILY_LEDGER_FILE = join(scratch, "wallet-daily-spend.json");
@@ -38,7 +39,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // ---- the resolver uses the builders this test drives (source guard) ----
 {
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const start = src.indexOf("async function resolveExternalSeller(");
   const nextTop = src.slice(start + 1).search(/\n(?:async function|function|const|let|app\.|export) /);
   const fn = src.slice(start, nextTop > 0 ? start + 1 + nextTop : start + 20000);

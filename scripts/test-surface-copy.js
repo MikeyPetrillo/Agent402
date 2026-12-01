@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { llmsTxt } from "../src/seo.js";
 import { MCP_SERVER_DESCRIPTION as HOSTED_DESC, mcpInitializeInstructions as hostedInstructions } from "../src/mcp-flagship.js";
 import { MCP_SERVER_DESCRIPTION as STDIO_DESC, mcpInitializeInstructions as stdioInstructions } from "../mcp/output-schemas.js";
+import { serverSource } from "./lib/server-source.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, fail = 0;
@@ -133,7 +134,7 @@ ok((read("mcp/index.js").match(/positioning: `[^`]*Agentic Finance[^`]*MPP/g) ||
 // --- machine surfaces ---------------------------------------------------------------
 const llms = llmsTxt("https://example.test", {});
 ok(all3(llms.slice(0, 4000)), "llms.txt lead names Agentic Finance + MPP + x402");
-ok(/description: `Agent402\.Tools - pay-per-call tools[^`]*MPP[^`]*Agentic Finance/.test(read("src/server.js")), "/api/pricing description leads with Agent402 and names MPP + Agentic Finance");
+ok(/description: `Agent402\.Tools - pay-per-call tools[^`]*MPP[^`]*Agentic Finance/.test(serverSource()), "/api/pricing description leads with Agent402 and names MPP + Agentic Finance");
 ok(all3(read("src/discovery.js")), "/.well-known/x402 manifest source names Agentic Finance + MPP + x402");
 ok(hasAifi(read("src/agentic-finance.js")) && hasAifi(read("src/glossary.js")), "category + glossary pages exist");
 

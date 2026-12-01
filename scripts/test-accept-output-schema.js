@@ -11,6 +11,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync } from "node:fs";
 import { x402ResourceServer } from "@x402/core/server";
 import { installAcceptOutputSchema, stampOutputSchema, withOutputSchemaOnFirstAccept, outputSchemaFromExtensions, restoreOutputSchemaOnAccepted, acceptOutputSchemaEnabled } from "../src/accept-output-schema.js";
+import { serverSource } from "./lib/server-source.js";
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 const J = (x) => JSON.stringify(x);
@@ -91,7 +92,7 @@ const base = "eip155:8453", sol = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
   // The accepts are built by a per-route builder (run again when a rail rejoins the offer), from the same two reads.
   ok(/const firstAcceptSchema = acceptOutputSchemaEnabled\(\) \? outputSchemaFromExtensions\(ext\) : null;/.test(src) && /acceptsBuilders\.set\(route, \(\) => withOutputSchemaOnFirstAccept\(acceptsFor\(item\), firstAcceptSchema\)\);/.test(src) && /accepts: acceptsBuilders\.get\(route\)\(\),/.test(src), "catalog route accepts declare the extension's schema on the first accept, behind the rollout switch");
   ok(acceptOutputSchemaEnabled({}) === true && acceptOutputSchemaEnabled({ ACCEPT_OUTPUT_SCHEMA: "off" }) === false && acceptOutputSchemaEnabled({ ACCEPT_OUTPUT_SCHEMA: "OFF" }) === false, "ACCEPT_OUTPUT_SCHEMA=off is the switch; default on");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(!/createOutputSchemaAppender/.test(server), "the header-only appender is gone from server.js (it broke every stock client's match)");
 }
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);

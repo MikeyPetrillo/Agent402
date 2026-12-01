@@ -15,6 +15,7 @@ import { createStripeSubscriptions, RENEWAL_TERMS, renewalCheckoutMessage, MONIT
 import { monitorsPage } from "../src/monitors-page.js";
 import { createManageLinkHandler, MANAGE_LINK_ANSWER, subManageMessage } from "../src/monitor-manage-link.js";
 import { createLimiter } from "../src/rate-limit.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok - " + m); } else { fail++; console.error("NOT OK - " + m); } };
@@ -165,7 +166,7 @@ ok(sent.length === 1, "no request after the first known one sent anything");
 srv.close();
 
 // ---- 4. server.js wiring -------------------------------------------------------------
-const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const server = serverSource();
 ok(/app\.post\("\/monitors\/manage-link", express\.urlencoded\([^)]*\), createManageLinkHandler\(\{/.test(server), "server.js mounts the manage-link handler with a form body parser");
 ok(/findSubs: \(email\) => \(_subs \? _subs\.findManageableByEmail\(email\)/.test(server) && /send: faSendEmail,/.test(server), "server.js looks up stored subscriptions and sends through the existing email sender");
 ok(/linkFor: \(subId, exp\) => `\$\{BASE_URL\}\/monitors\/manage\?sub=\$\{encodeURIComponent\(subId\)\}&exp=\$\{exp\}&k=\$\{_manageToken\(subManageMessage\(subId, exp\)\)\}`/.test(server),

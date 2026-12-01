@@ -12,6 +12,7 @@
 // Offline: per-process claim and replay stores, no Horizon, no facilitator.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { createHash } from "node:crypto";
+import { serverSource } from "./lib/server-source.js";
 
 const sdk = await import("@stellar/stellar-sdk");
 const claims = await import("../src/settlement-claims.js");
@@ -302,7 +303,7 @@ async function settleRequest(ctx, { lands, between = null }) {
   const src = readFileSync(new URL("../src/payments.js", import.meta.url), "utf8");
   const body = src.slice(src.indexOf("class StellarConfirmingFacilitatorClient"), src.indexOf("if (stellarEnabled)"));
   ok(/const owned = await ownSettledStellarTx\(res, \{ network, claimTx \}\);\s*if \(owned !== res\) return owned;/.test(body), "the Stellar settle in src/payments.js answers through the success-path claim");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/const replayKey = await paymentReplayKeyAsync\(req\);/.test(server), "src/server.js keys the replay guard with paymentReplayKeyAsync");
   ok(/registerSettleSentHook\(releasingClaimsOnRefusal\(server, \{ sentBefore: settleSentWhileConnected \}\)\);/.test(src), "src/payments.js registers the settle-sent mark through releasingClaimsOnRefusal");
 }

@@ -2,6 +2,7 @@
 // Aug 2026 revamp). Fixture data only - no server, no network.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { ledgerLeaderboardPage } from "../src/ledger-leaderboard.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (cond, msg) => { if (cond) { pass++; console.log(`ok - ${msg}`); } else { fail++; console.error(`FAIL - ${msg}`); } };
@@ -146,7 +147,7 @@ const SELF_WALLET = "0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0";
 // Pinned from source, because the whole behaviour is one ternary.
 {
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   ok(/const include = req\.query\.include === "all" \? "all" : "external";/.test(src),
      "the leaderboard JSON DEFAULTS to external, matching the commitment on /sell");
   ok(!/const include = req\.query\.include === "external" \? "external" : "all";/.test(src),

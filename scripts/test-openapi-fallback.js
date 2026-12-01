@@ -24,6 +24,7 @@ import {
 } from "../src/x402-index.js";
 import { requestContractProjection } from "../src/request-contract.js";
 import { responseContractProjection } from "../src/response-contract.js";
+import { indexSource } from "./lib/server-source.js";
 
 const fail = (m) => { console.error("FAIL:", m); process.exit(1); };
 const ok = (c, m) => { if (!c) fail(m); };
@@ -663,7 +664,7 @@ console.log("openapi-fallback tests passed");
   // Pinned from source: every fallback surface records its failure, a fallback
   // that served the catalogue clears it, and the failure record writes it.
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const src = indexSource();
   for (const p of ["/openapi.json", "/agents.json", "/llms.txt"]) ok(src.includes(`noteFallback("${p}", e)`), `a thrown ${p} read is recorded`);
   ok(src.includes(`noteFallback("/openapi.json", "no payment annotation on any operation")`), "an openapi with no payment signal is recorded, not silent");
   ok(src.includes("fallbackErrors: openapiTools.length ? undefined : fallbackErrors"), "a fallback that served the catalogue clears the reasons");

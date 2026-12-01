@@ -8,6 +8,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { stripTags } from "./lib/html-text.js";
+import { serverSource } from "./lib/server-source.js";
 
 const R = await import("../src/seller-reputation.js");
 const { sellerReputationLineHtml } = await import("../src/market-page.js");
@@ -60,7 +61,7 @@ check("wiki/x402-Index-and-Router.md reputation row", reputationLines(read("wiki
   check("openapi reputation paths", pages.slice(from, to));
 }
 {
-  const srv = read("src/server.js");
+  const srv = serverSource();
   const from = srv.indexOf("app.post(RECHECK_PATH"), to = srv.indexOf("\n});", from);
   ok(from > 0 && to > from, "found the re-check route");
   check("the re-check route's answers", srv.slice(from, to));

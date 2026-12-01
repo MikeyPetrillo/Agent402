@@ -12,6 +12,7 @@ import { rmSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { EventEmitter } from "node:events";
+import { serverSource } from "./lib/server-source.js";
 
 delete process.env.CREDITS_SALES;
 delete process.env.CREDITS_BALANCE_MAX_USD;
@@ -329,7 +330,7 @@ delete process.env.CREDITS_SALES;
 const tOff = termsPage("https://agent402.tools"), pOff = privacyPage("https://agent402.tools");
 const tOnText = strip(tOn), tOffText = strip(tOff);
 ok(tOnText.includes("the unspent balance on a key is refundable on request, with no fee") && tOnText.includes("POST /api/credits/refund"), "/terms (on) offers refund on request through the route the server serves");
-ok(/app\.post\("\/api\/credits\/refund"/.test(readFileSync(new URL("../src/server.js", import.meta.url), "utf8")), "...and that route exists");
+ok(/app\.post\("\/api\/credits\/refund"/.test(serverSource()), "...and that route exists");
 ok(/A key we switched off keeps its unspent balance refundable the same way; while a dispute of the payment that bought the key is open, the dispute settles what goes back to the card instead/.test(tOnText) && /or that Stripe reports as failed, stays owed to you/.test(tOnText), "/terms (on) states the rule for a switched-off or disputed key and for a refund Stripe fails");
 ok(tOnText.includes(`no key holds more than $${creditsBalanceMaxCents() / 100}`), "/terms (on) states the cap the code enforces");
 ok(/Credits never expire and carry no fees/.test(tOnText) && /Routes that buy from an outside seller with our wallet are paid with a wallet, not with credits/.test(tOnText), "/terms (on) states no expiry, no fees and own services only");

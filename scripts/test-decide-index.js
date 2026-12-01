@@ -16,6 +16,7 @@ import { MemoryToolStore } from "../services/decide/tool-store.js";
 import { looksLikeListingInjection } from "../src/x402-index.js";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.log("FAIL -", m); } };
@@ -55,7 +56,7 @@ ok(remoteToolRow(remote, { lastLiveAt: 0 }).lastLiveAt === null, "no live proof 
 }
 ok(remoteToolRow(remote, { executable: false }).executable === false && !("executable" in remoteToolRow(remote)), "an outside row execute cannot pay is marked executable:false; the default leaves it unmarked");
 {
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   ok(/remoteExecutable: \(t\) => \{[\s\S]{0,700}withDispatchFields\([\s\S]{0,120}\{ rowLevel: true \}\)\.routerDispatchByChain\?\.base\?\.eligible === true/.test(src), "the export marks an outside row executable only on the router's Base verdict");
   const exp = readFileSync(new URL("../src/decide/index-export.js", import.meta.url), "utf8");
   ok(/executable: routeExcludedCategory\(t\) !== null \|\| sellerListedOnly\(t\.url\) \|\| sellerListedOnly\(t\.seller\) \? false :/.test(exp), "an outside route in a category the router never buys, or from a seller the router lists and never buys from, is exported as not executable, whatever the verdict function says");
@@ -509,7 +510,7 @@ for (const t of ["Detects prompt-injection patterns in text", "Web search for cu
   // Our bespoke-route tools carry handlers, so a plan run through execute can
   // call them (they read as "call directly" before), and they stay wallet-only.
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const routes = ["POST /api/extract", "GET /api/meta", "POST /api/render", "POST /api/pdf"];
   ok(routes.every((r) => src.includes(`set("${r}",`)), "extract, meta, render and pdf get handlers that execute can call");
   // dns is a kit tool (src/tools/network-kit.js), with its own handler.

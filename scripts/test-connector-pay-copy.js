@@ -29,6 +29,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { bootServer } from "./lib/boot-server.js";
+import { serverSource } from "./lib/server-source.js";
 
 const { connectorWires, connectorPayText, connectorPayShort, connectorLongCallText, connectorX402Enabled, connectorMppEnabled, X402_MCP_PAYMENT_KEY, X402_MCP_RECEIPT_KEY, MPP_MCP_ASK_KEY, MPP_MCP_CREDENTIAL_KEY } = await import("../src/connector-pay.js");
 const { X402_PAYMENT_META, X402_PAYMENT_RESPONSE_META, paymentRequiredOfResult } = await import("../src/mcp-x402.js");
@@ -283,7 +284,7 @@ await new Promise((r) => facilitator.close(r));
   ok(/Updated 2026-11-16: the same answer now carries an x402 payment offer/.test(readFileSync(join(ROOT, "src/blog.js"), "utf8")), "the dated connector post carries its update note");
   // README's connector paragraph names the wires the server mounts on the hosted
   // connector: x402 on a paid boot (x402Loopback), MPP while the gates are on (mppLoopback).
-  const server = readFileSync(join(ROOT, "src/server.js"), "utf8");
+  const server = serverSource();
   const mounted = connectorWires({ x402: /\bx402Loopback: FREE_MODE \? null : create\w+\(/.test(server), mpp: /\bmppLoopback: connectorWires\(\)\.mpp \? create\w+\(/.test(server) });
   ok(mounted.names.length === 2, `src/server.js mounts both connector wires (${mounted.phrase})`);
   const readmeLine = flatOf("README.md").match(/The pure-CPU tools run free there\. A wallet-only tool is payable in the same call over ([^,]+), from an MCP client that holds a wallet/);

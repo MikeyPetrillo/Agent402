@@ -21,6 +21,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { bootServer } from "./lib/boot-server.js";
+import { serverSource } from "./lib/server-source.js";
 
 let n = 0;
 const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
@@ -84,7 +85,7 @@ const { createInFlightGauge, raceDeadline } = await import("../src/inflight-gaug
 }
 
 // --- 4. placement and defaults, from source
-const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const src = serverSource();
 const gate = src.slice(src.indexOf("const DISCOVERY_MAX_INFLIGHT"), src.indexOf('app.get("/api/find"'));
 ok(/DISCOVERY_MAX_INFLIGHT\)\; return Number\.isFinite\(n\) && n >= 1 \? Math\.floor\(n\) : 8; \}\)\(\)/.test(gate), "DISCOVERY_MAX_INFLIGHT defaults to 8");
 ok(/DISCOVERY_COMPUTE_DEADLINE_MS\)\; return Number\.isFinite\(n\) && n >= 100 \? Math\.floor\(n\) : 15_000; \}\)\(\)/.test(gate), "DISCOVERY_COMPUTE_DEADLINE_MS defaults to 15000");

@@ -7,6 +7,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { serverSource } from "./lib/server-source.js";
 
 // A configured secret the scrubber must take out of any message.
 const SECRET = "sk-or-v1-" + "a1b2c3d4e5f6a7b8c9d0".repeat(3);
@@ -156,7 +157,7 @@ const keysOnlyFrom = (o, allowed) => Object.keys(o).every((k) => allowed.include
   ok(evs.every((e) => keysOnlyFrom(e.properties, e.event === "$ai_generation" ? obs.AI_GENERATION_FIELDS : obs.EXCEPTION_FIELDS)), "every emitted event carries only its allowlist plus the anonymous flag");
 }
 {
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   ok(/process\.on\("unhandledRejection"[\s\S]{0,300}captureServerException\(reason, \{ source: "unhandledRejection" \}\)/.test(src), "an unhandled rejection is captured");
   ok(/process\.on\("uncaughtException"[\s\S]{0,300}captureServerException\(err, \{ source: "uncaughtException", handled: false, level: "fatal" \}\)/.test(src), "an uncaught exception is captured as fatal before the drain");
   ok(/if \(status >= 500\) captureServerException\(err, \{ source: "tool", slug: tool\.slug, status \}\)/.test(src), "a tool 5xx is captured with its slug and status");

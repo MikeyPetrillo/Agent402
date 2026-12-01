@@ -34,6 +34,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { bootServer } from "./lib/boot-server.js";
 import { PAID_CALL_MAX_DIFFICULTY, SOLVE_CAP_FACTOR, checkPaidCall } from "../workers/status-probe/src/index.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -222,7 +223,7 @@ const sha = (t) => createHash("sha256").update(t).digest("hex");
   }
 
   // 11. Source guards: the grant is wired in one place and read in one file.
-  const src = await readFile("src/server.js", "utf8");
+  const src = serverSource();
   ok([...src.matchAll(/statusProbeTokenOk\(/g)].length === 2, "statusProbeTokenOk is called from exactly two places (the probe route's gate and the challenge's)");
   ok([...src.matchAll(/statusProbeChallengeAuthed\(/g)].length === 2, "statusProbeChallengeAuthed is declared once and called once");
   ok(/app\.get\("\/api\/pow\/challenge"[\s\S]{0,1600}?statusProbeChallengeAuthed\(req\)/.test(src), "and its one caller is GET /api/pow/challenge");

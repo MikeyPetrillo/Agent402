@@ -34,6 +34,7 @@ import { PerformanceObserver } from "node:perf_hooks";
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { bound, gapMeter, OURS_READING } from "./lib/ours-clock.js";
 import { buildRoutePerfFixture } from "./lib/route-perf-fixture.js";
+import { indexSource } from "./lib/server-source.js";
 
 Object.assign(process.env, ownStoreEnv("crawl-cycle-turns"));
 process.env.X402_INDEX_CRAWL = "off";
@@ -230,7 +231,7 @@ for (const r of results.filter((x) => x.label !== "index save")) ok(r.worst <= L
   ok(same === docs.length, `the sliced crawl hash is the document's bodyHash (${same} of ${docs.length})`);
 }
 // The crawl's steps are named spans: a stall inside one says which.
-const src = await (await import("node:fs/promises")).readFile(new URL("../src/x402-index.js", import.meta.url), "utf8");
+const src = indexSource();
 ok(/const manifestPass = async \(fn\) => \{ await crawlLaneTurn\(\); return laneSpan\(passSpan, fn\); \};/.test(src), "each manifest pass takes a crawl-lane turn and is a named span");
 ok(/return laneSpan\("crawl-parse", \(\) => JSON\.parse\(text\)\);/.test(src), "a crawl's parse is a named span in its lane turn");
 

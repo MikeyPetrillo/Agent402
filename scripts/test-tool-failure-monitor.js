@@ -16,6 +16,7 @@ import { readFileSync } from "node:fs";
 import { outcomeRailOf } from "../src/payment-rail.js";
 import { createToolFailureMonitor, toolLaneOf, toolClassOf, upstreamKindOfError, upstreamKindOfStatus, BUCKET_MS, DAY_MS } from "../src/tool-failure-monitor.js";
 import { withSettleDemotion, isDemoted, demotedList, isFundsRefusal, _resetSettleDemotion } from "../src/settle-demotion.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 async function check(name, fn) {
@@ -346,7 +347,7 @@ await check("outcome rail: the free rails come from the gates' response headers 
   assert.equal(outcomeRailOf({ headers: { "payment-signature": "x", "x-pow-solution": "abc" } }, res()), "x402");
   assert.equal(outcomeRailOf({ headers: {}, creditsSettled: true }, res()), "credits");
   // The route binder hands the rail to the monitor for every catalog outcome.
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const fn = src.slice(src.indexOf("function noteToolOutcomeOnClose("), src.indexOf("function sendToolError("));
   assert.match(fn, /noteTool\(slug, status, \{[^}]*rail: outcomeRailOf\(req, res\)/, "noteToolOutcomeOnClose passes the outcome rail");
 });

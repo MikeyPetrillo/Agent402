@@ -15,6 +15,7 @@ import pg from "pg";
 import { readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { requireTestPg } from "./lib/test-pg.js";
+import { serverSource } from "./lib/server-source.js";
 const { url } = requireTestPg({ label: "test-analytics-retention" });
 
 const dbName = `t_calls_${randomBytes(5).toString("hex")}`;
@@ -47,7 +48,7 @@ try {
   ok(adb.toolCallsRetentionDays({ TOOL_CALLS_RETENTION_DAYS: "off" }) === 0 && adb.toolCallsRetentionDays({ TOOL_CALLS_RETENTION_DAYS: "0" }) === 0, "off and 0 keep everything");
   ok(adb.toolCallsRetentionDays({ TOOL_CALLS_RETENTION_DAYS: "soon" }) === 180 && adb.toolCallsRetentionDays({ TOOL_CALLS_RETENTION_DAYS: "-3" }) === 180, "a malformed value keeps the default");
 
-  ok(/^startToolCallRetention\(\);$/m.test(readFileSync(new URL("../src/server.js", import.meta.url), "utf8")), "the server starts the daily retention tick");
+  ok(/^startToolCallRetention\(\);$/m.test(serverSource()), "the server starts the daily retention tick");
   const init = await adb.initAnalyticsDb();
   ok(init.ok === true, "the schema is created");
   await direct.connect();

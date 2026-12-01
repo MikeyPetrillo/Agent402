@@ -8,6 +8,7 @@
 // Offline: both upstreams are a stubbed fetch on a test cost table.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
+import { serverSource } from "./lib/server-source.js";
 
 process.env.OPENAI_API_KEY = "sk-test-not-real";
 process.env.TYPESAFE_API_KEY = "ts-test-not-real";
@@ -102,7 +103,7 @@ T.__resetJudgeTiming();
 
 // --- operator only, and judge stays off the referral routes -----------------------------
 {
-  const server = read("../src/server.js");
+  const server = serverSource();
   ok(/app\.get\("\/__operator\/judge-timing\.json", \(req, res\) => \{\s*if \(!operatorAuthed\(req\)\) return operatorNotFound\(req, res\);/.test(server), "the figures are served on a token-authed operator route registered on the app");
   ok(!/judgeTiming/.test(read("../src/discovery.js")) && !/judge-timing/.test(read("../src/seo.js")), "no public surface carries them");
   const judgeTool = kit.JUDGE_TOOLS.find((t) => t.slug === "judge");

@@ -38,12 +38,14 @@ try {
     ["old-owed", "owed", old], ["old-sending", "sending", old], ["old-blocked", "blocked", old],
     ["old-paid", "paid", old], ["old-void", "void", old],
     ["new-paid", "paid", recent], ["new-void", "void", recent],
+    // Remitted as unclaimed property: kept five years after the remit (resolved_at).
+    ["old-remitted", "remitted", old, now - 6 * YEAR], ["new-remitted", "remitted", old, now - 4 * YEAR],
   ];
-  for (const [evidence, status, at] of rows) {
-    await sdb.stateQuery(`INSERT INTO ${T} (evidence, slug, network, payer, price_usd, http_status, status, created_at) VALUES ($1, 'hash', 'eip155:8453', '0xAbCd000000000000000000000000000000000001', 0.001, 502, $2, $3)`, [evidence, status, at]);
+  for (const [evidence, status, at, resolved = null] of rows) {
+    await sdb.stateQuery(`INSERT INTO ${T} (evidence, slug, network, payer, price_usd, http_status, status, created_at, resolved_at) VALUES ($1, 'hash', 'eip155:8453', '0xAbCd000000000000000000000000000000000001', 0.001, 502, $2, $3, $4)`, [evidence, status, at, resolved]);
   }
   const present = async () => (await sdb.stateQuery(`SELECT evidence FROM ${T} ORDER BY evidence`)).rows.map((r) => r.evidence);
-  ok((await present()).length === rows.length, `the seven rows are in the table (${(await present()).join(",")})`);
+  ok((await present()).length === rows.length, `the nine rows are in the table (${(await present()).join(",")})`);
 
   // An unfiled reportable sanctions event older than ten years, and a filed one.
   const ancient = Date.UTC(2010, 0, 4);
@@ -97,6 +99,7 @@ try {
   ok(left.includes("old-owed") && left.includes("old-sending") && left.includes("old-blocked"), `an owed, sending or blocked row is never removed, whatever its age (left: ${left.join(",")})`);
   ok(!left.includes("old-paid") && !left.includes("old-void"), "a resolved row past its period is removed");
   ok(left.includes("new-paid") && left.includes("new-void"), "a resolved row inside its period stays");
+  ok(!left.includes("old-remitted") && left.includes("new-remitted"), "a remitted row is removed five years after its remit, not before");
   const evRows = (await sdb.stateQuery(`SELECT id FROM ${sdb.stateDbSchema()}.records WHERE collection = $1`, [sanc.SANCTIONS_EVENTS_COLLECTION])).rows.map((r) => r.id);
   ok(evRows.includes(unfiled.id) && !evRows.includes(filed.id), "an unfiled reportable sanctions event is kept past ten years; a filed one is removed");
   exit = fail ? 1 : 0;

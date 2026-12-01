@@ -7,8 +7,11 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { bootServer } from "./lib/boot-server.js";
 import { RETIRED_TOOLS, RETIRED_PACKS, RETIRED_CONVERTERS_AT, retiredEntryFor, retiredEntryForSlug, assertRetiredRegistryConsistent, retirementHeaders } from "../src/retired-tools.js";
 import { execFileSync } from "node:child_process";
-import { readFileSync as readTextSync } from "node:fs";
-import { loadSnapshot, envGatedSegments, segmentsOf, accountFor } from "./published-slugs.js";
+import { readFileSync as readTextSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadSnapshot, envGatedSegments, segmentsOf, accountFor, historySegments, historyPaths } from "./published-slugs.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0;
 let proc = null; // the booted server, stopped on a failure so it never outlives the test
@@ -117,7 +120,7 @@ ok(Object.values(RETIRED_TOOLS).every((e) => /^\d{4}-\d{2}-\d{2}$/.test(e.retire
 // The boot guard is CALLED, against the real catalog, before any route is served.
 {
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   ok(/assertRetiredRegistryConsistent\(new Set\(Object\.values\(CATALOG\)\.map\(\(d\) => d\.slug\)\)\)/.test(src), "server.js runs the registry guard over the catalog's own slugs at boot");
   ok(src.indexOf("assertRetiredRegistryConsistent(new Set(") < src.indexOf("app.listen("), "...before the server listens");
 }
@@ -354,6 +357,29 @@ const wholeWord = (slug) => new RegExp(`(?<![a-z0-9/-])${escRe(slug)}(?![a-z0-9-
   ok(r.missingFromSnapshot.join() === "tool brand-new", `control: a live route missing from the snapshot is reported (got ${r.missingFromSnapshot.join()})`);
   const segs = segmentsOf(["POST /api/memory/incr", "/api/skill/company-dossier", "/api/convert-km-to-miles", "/api/convert/km-to-miles", "/v1/judge"]);
   ok([...segs.tools].join() === "memory" && [...segs.packs].join() === "company-dossier", "route segments: first /api segment, packs apart, converters and /v1 excluded");
+}
+// --history reads every file a route can be added in: a route added only in a
+// module moved out of src/server.js (src/server/<name>.js, or a module the
+// server inlines from elsewhere) is read like one added in server.js itself.
+{
+  const paths = historyPaths();
+  ok(["src/tools", "src/skills.js", "src/server.js", "src/server"].every((p) => paths.includes(p)), `history reads the kits, the packs, server.js and src/server/ (${paths.join(", ")})`);
+  const dir = mkdtempSync(join(tmpdir(), "published-history-"));
+  try {
+    const git = (...a) => execFileSync("git", a, { cwd: dir, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
+    const put = (rel, text) => { mkdirSync(join(dir, rel, ".."), { recursive: true }); writeFileSync(join(dir, rel), text); };
+    git("init", "-q", "-b", "main");
+    put("src/server.js", 'const a = { route: "GET /api/in-server" };\n// @inline src/server/moved.js\n// @inline src/elsewhere/kept.js\n');
+    put("src/x402-index.js", "export {};\n");
+    put("src/server/moved.js", '// @inline-begin\nconst b = { route: "POST /api/in-moved-module" };\n// @inline-end\n');
+    put("src/elsewhere/kept.js", '// @inline-begin\nconst c = { route: "GET /api/in-inlined-elsewhere" };\n// @inline-end\n');
+    put("src/unrelated.js", 'const d = { route: "GET /api/never-read" };\n');
+    git("add", ".");
+    git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "fixture");
+    const hist = historySegments("HEAD", { cwd: dir });
+    const got = [...hist.tools].sort().join();
+    ok(got === "in-inlined-elsewhere,in-moved-module,in-server", `history reads a route added in server.js, under src/server/ and in an inlined module, and nothing else (got ${got})`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 const snapshot = loadSnapshot();
 ok(snapshot.tools.size >= 500 && snapshot.packs.size >= 100, `the snapshot is populated (${snapshot.tools.size} tools, ${snapshot.packs.size} packs)`);

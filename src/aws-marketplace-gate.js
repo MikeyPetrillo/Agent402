@@ -74,6 +74,8 @@ export const AWS_DEFAULTS = Object.freeze({ quoteSeconds: 300, retryMax: 2, quot
 export const AWS_REQUIRED_VARS = Object.freeze(["AWS_MARKETPLACE_QUOTE_KEY", "AWS_MARKETPLACE_QUOTE_KEY_ID", "AWS_MARKETPLACE_PRODUCT_ID"]);
 /** A DPoP proof id is kept this long (the SDK's floor(60 + 5) + 6 for a store that records in `has`). */
 export const AWS_DPOP_KEEP_SECONDS = 71;
+/** Served sales whose verified buyer id the operator view holds, in memory. */
+export const RECENT_BUYERS_MAX = 10;
 /** The longest a payment claim is kept when its token's expiry cannot be read. */
 const CLAIM_FALLBACK_MS = 30 * 60_000;
 const CLAIM_SKEW_MS = 60_000;
@@ -490,6 +492,12 @@ export async function createAwsMarketplaceGate({
   await httpServer.initialize();
   const mw = X.paymentMiddlewareFromHTTPServer(httpServer, undefined, undefined, false);
 
+  // The last RECENT_BUYERS_MAX served sales with the buyer id the payment
+  // verified as (the verifier's payer, the token's `sub`; never a decode of an
+  // unverified token), so the operator can read our own test buy's id for
+  // AWS_MARKETPLACE_OWN_BUYERS. In this process's memory only: never written
+  // to the ledger, a store or a log; read only on /__operator/aws.json.
+  const recentBuyers = [];
   const counters = { quotes: 0, refusedInput: 0, paidRuns: 0, served: 0, replayed: 0, failedAttempts: 0, chargedWithoutAnswer: 0, booked: 0, bookedOwn: 0, limitedUnpaid: 0, limitedPaid: 0 };
   const limits = rateLimits || createAwsRateLimits({ quotesPerMin: config.quotesPerMin, paidPerMin: config.paidPerMin, now });
   const tooMany = (res, slug, wait, paid) => {
@@ -571,6 +579,12 @@ export async function createAwsMarketplaceGate({
           counters.booked++;
           if (own) counters.bookedOwn++;
         } catch { /* booking never fails a served call */ }
+        try {
+          if (typeof pay.buyer === "string" && pay.buyer) {
+            recentBuyers.push({ ts: new Date(now()).toISOString(), slug: def.slug, paymentIdTail: String(pay.paymentId).slice(-6), buyer: pay.buyer, own: isOwnAwsBuyer(config.ownBuyers, pay.buyer) });
+            if (recentBuyers.length > RECENT_BUYERS_MAX) recentBuyers.splice(0, recentBuyers.length - RECENT_BUYERS_MAX);
+          }
+        } catch { /* bookkeeping only */ }
         if (onServed) { try { onServed(req, def); } catch { /* bookkeeping only */ } }
       } else {
         counters.failedAttempts++;
@@ -687,6 +701,8 @@ export async function createAwsMarketplaceGate({
     endpointSlug: defs.keys().next().value,
     slugs: () => [...defs.keys()],
     stats: () => ({ ...counters }),
+    /** The last served sales' verified buyer ids, newest last (operator only). */
+    recentBuyers: () => recentBuyers.map((r) => ({ ...r })),
     failed: async () => (await unansweredBook.list()).entries,
     unanswered: () => unansweredBook.list(),
     /** The record's word for refundsOwed (src/aws-unanswered.js), shared for 30 seconds. */

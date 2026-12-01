@@ -17,6 +17,7 @@ import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { serverSource } from "./lib/server-source.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0;
@@ -106,7 +107,7 @@ console.log(`\n${pass} passed`);
 // the middleware is mounted on every path and BEFORE the handlers, which is
 // the property that actually decides whether it runs.
 // ---------------------------------------------------------------------------
-const srv = readFileSync(join(ROOT, "src", "server.js"), "utf8");
+const srv = serverSource();
 const mountAt = srv.indexOf("app.use(REVENUE_READ_PATHS");
 ok(mountAt > 0, "the revenue read limiter is mounted");
 

@@ -63,6 +63,19 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 // the same item to a server that sets the switch).
 const ENTRIES = [
   {
+    date: "2026-12-01",
+    title: "Unclaimed refunds",
+    items: [
+      "Refunds: An owed refund not repaid within three years is presumed abandoned under North Carolina law and is then reported and paid to the state's unclaimed property program as that law requires, and a claim for it is made to that program; /terms says so in its refund section.",
+      "Refunds: /api/refunds/lookup reads `remitted` for an amount reported that way, says where the owner can claim it and that the owner can write to us for the report reference; the OpenAPI document, /llms-full.txt and the FAQ list `remitted` among the refund statuses.",
+      "Refunds: A refused resend of a payment whose refund was reported that way reads `remitted` in `refund.status`, never `owed`.",
+      "Privacy: /privacy keeps the record of an amount reported as unclaimed property for five years after the report, and says that no AWS Marketplace buyer id is written to any store or log: the ids of the last ten sales stay in the server's memory, until later sales replace them or it restarts.",
+      "Operations: An operator report lists the owed refunds presumed abandoned by the unclaimed-property cutoff being prepared or filed, with counts and totals and no payer address (a refund blocked under a sanctions hold is listed apart, labeled as blocked property that is not remitted to the state, and left out of those totals), and the unspent prepaid credit balances with no activity for three years by that cutoff, as counts and totals with each key's id; a refund or a credit balance reported to the state is recorded as remitted with its report reference, and a remitted balance can no longer be spent.",
+      "Operations: From July 1 a refund that report lists is held by the refund job until it is recorded as remitted, and the `unclaimedReport` word on /api/gateway-status reads due while a listed refund or credit balance waits, and overdue once the November 1 due date of the earliest report that listed one has passed; the status probe and the heartbeat page on both.",
+      "Site: /terms and /privacy are dated 2026-12-01.",
+    ],
+  },
+  {
     date: "2026-11-30",
     title: "Credits by code",
     shownWhen: creditsSalesEnabled,

@@ -21,6 +21,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { requestExampleOf } from "../src/openapi-request.js";
+import { serverSource } from "./lib/server-source.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const TARGET = (process.env.TARGET_URL || "http://127.0.0.1:3000").replace(/\/+$/, "");
@@ -93,7 +94,7 @@ for (const [host, routes] of [...uses].sort()) {
 for (const host of Object.keys(PENDING)) ok(uses.has(host), `PENDING ${host} is still in use (remove the entry once its examples move)`);
 
 // Every fixture an example names is served and on disk.
-const server = readFileSync(join(ROOT, "src", "server.js"), "utf8");
+const server = serverSource();
 const served = /const FIXTURE_FILES = \{([\s\S]*?)\};/.exec(server)?.[1] || "";
 for (const [file, routes] of [...fixtures].sort()) {
   ok(served.includes(`"${file}"`) && existsSync(join(ROOT, "assets", "fixtures", file)),

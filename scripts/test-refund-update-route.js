@@ -34,6 +34,14 @@ seed.exec(`CREATE TABLE IF NOT EXISTS refunds (
 const ins = seed.prepare("INSERT INTO refunds (id, evidence, slug, network, payer, priceUsd, httpStatus, createdAt, wire) VALUES (?,?,?,?,?,?,?,?,?)");
 const PAYER = "0x00000000000000000000000000000000000000d4";
 for (const id of [1, 2, 3]) ins.run(id, `0x${String(id).repeat(64)}`, "web-search", "eip155:8453", PAYER, 0.01, 502, Date.now() - 60_000, "x402");
+// Row 4 was booked four years ago (past the unclaimed-property dormancy), row 5 a minute ago.
+for (const [id, at] of [[4, Date.now() - 4 * 366 * 86_400_000], [5, Date.now() - 60_000]]) ins.run(id, `0x${String(id).repeat(64)}`, "web-search", "eip155:8453", PAYER, 0.01, 502, at, "x402");
+// Rows 6-9 were booked four years ago too but are no longer owed: paid, void,
+// blocked and sending. None of them may be remitted.
+for (const [id, status] of [[6, "paid"], [7, "void"], [8, "blocked"], [9, "sending"]]) {
+  seed.prepare("INSERT INTO refunds (id, evidence, slug, network, payer, priceUsd, httpStatus, createdAt, wire, status) VALUES (?,?,?,?,?,?,?,?,?,?)")
+    .run(id, `0x${String(id).repeat(64)}`, "web-search", "eip155:8453", PAYER, 0.01, 502, Date.now() - 4 * 366 * 86_400_000, "x402", status);
+}
 seed.exec("CREATE TRIGGER refuse_update BEFORE UPDATE ON refunds WHEN OLD.id = 1 BEGIN SELECT RAISE(ABORT, 'store refused the write'); END;");
 seed.close();
 
@@ -86,11 +94,33 @@ try {
   // --- block: a payee on a sanctions list is held as blocked property --------------
   ok((await update({ id: 3, action: "block" })).status === 400, "block without a note is a 400");
   const blocked = await update({ id: 3, action: "block", note: "refund-run: payee is on a sanctions list" });
-  ok(blocked.status === 200 && (await row(3))?.status === "blocked" && blocked.json?.totals?.blocked?.n === 1, `block moves an owed row to blocked and the totals count it (${blocked.status})`);
+  ok(blocked.status === 200 && (await row(3))?.status === "blocked" && blocked.json?.totals?.blocked?.n === 2, `block moves an owed row to blocked and the totals count it with seeded row 8 (${blocked.status})`);
   ok((await update({ id: 3, action: "claim", note: "refund-run: claimed before broadcast" })).status === 409, "a blocked row cannot be claimed for a send");
   ok((await update({ id: 3, action: "void", note: "write it off" })).status === 409, "a blocked row cannot be written off");
   const blockedList = await (await fetch(`${srv.url}/__operator/refunds.json?status=blocked`, { headers: AUTH })).json();
-  ok(blockedList.status === "blocked" && blockedList.refunds.length === 1 && blockedList.refunds[0].id === 3, "refunds.json lists the blocked rows (the annual blocked-property report reads them)");
+  ok(blockedList.status === "blocked" && blockedList.refunds.map((r) => r.id).sort().join(",") === "3,8", "refunds.json lists the blocked rows (the annual blocked-property report reads them)");
+
+  // --- remit: an owed row past dormancy, reported as unclaimed property ------------
+  const dormant = await fetch(`${srv.url}/__operator/refunds/dormant.json`);
+  ok(dormant.status === 404, `the unclaimed-property report needs the operator token (${dormant.status})`);
+  const rep = await (await fetch(`${srv.url}/__operator/refunds/dormant.json`, { headers: AUTH })).json();
+  // The dormant owed row, and the dormant held (blocked) row flagged held with
+  // its owner's detail; never the paid, void or sending ones, never a payer.
+  ok(rep.rows?.map((r) => r.id).join(",") === "4,8" && rep.count === 1 && rep.aggregate?.count === 1 && rep.detailed?.count === 0 && rep.sanctionsBlocked?.count === 1 && rep.rows[1].hold === "sanctions-blocked" && rep.rows[1].remitToState === false && rep.rows[1].aggregate === false && !("hold" in rep.rows[0]) && !JSON.stringify(rep).toLowerCase().includes(PAYER.slice(2)), `the report lists the dormant owed row and the dormant sanctions-blocked row, labeled never remitted to the state and outside its totals, without its payer (${JSON.stringify(rep.rows)})`);
+  ok((await update({ id: 4, action: "remit", note: "filed" })).status === 400, "remit without a report reference is a 400");
+  ok((await update({ id: 5, action: "remit", reference: "NC-1", note: "filed" })).status === 409, "remit of a row under the dormancy period is a 409");
+  const remitted = await update({ id: 4, action: "remit", reference: "NC-2027-0001", note: "aggregate line" });
+  ok(remitted.status === 200 && (await row(4))?.status === "remitted" && remitted.json?.totals?.remitted?.n === 1, `remit moves the dormant owed row to remitted (${remitted.status})`);
+  ok((await update({ id: 4, action: "claim", note: "refund-run: claimed before broadcast" })).status === 409, "a remitted row cannot be claimed for a send");
+  // Only an owed row is remitted: a paid, void, blocked or sending row past
+  // the dormancy period is a 409 and keeps its status.
+  for (const [id, status] of [[6, "paid"], [7, "void"], [8, "blocked"], [9, "sending"]]) {
+    ok((await row(id))?.status === status, `control: row ${id} is ${status}, booked past the dormancy period`);
+    const r = await update({ id, action: "remit", reference: "NC-2027-0002", note: "aggregate line" });
+    ok(r.status === 409 && (await row(id))?.status === status, `remit of a ${status} row is a 409 and leaves it ${status} (${r.status})`);
+  }
+  const owedList = await (await fetch(`${srv.url}/__operator/refunds.json?status=owed`, { headers: AUTH })).json();
+  ok(!owedList.refunds.some((r) => r.id === 4) && (await (await fetch(`${srv.url}/__operator/refunds.json?status=remitted`, { headers: AUTH })).json()).refunds.some((r) => r.id === 4), "refunds.json lists it as remitted, not owed");
 } catch (e) {
   failed++;
   console.error(`FAIL - ${e?.stack || e}`);

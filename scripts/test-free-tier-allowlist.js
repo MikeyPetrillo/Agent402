@@ -6,6 +6,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
 import { isComputePayable, WALLET_ONLY_SLUGS, PROBE_POW_SLUG } from "../src/pow.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -24,7 +25,7 @@ ok(isComputePayable({ slug: PROBE_POW_SLUG }), `the PoW probe slug (${PROBE_POW_
 // not on WALLET_ONLY_SLUGS: with an allowlist, a new tool on neither list is paid,
 // and a WALLET_ONLY_SLUGS-keyed breaker would leave it uncovered.
 import("node:fs").then(({ readFileSync }) => {
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   // The consult lives in admitPaidRun, the one admission every paid handler
   // takes: it returns before the consult for FREE_MODE and for a tool that is
   // proof-of-work payable, and server.js consults the catalog breaker nowhere

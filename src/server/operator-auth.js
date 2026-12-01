@@ -1,0 +1,293 @@
+// Operator authentication: the token and session gate every /__operator route
+// and every public surface's operator branch read, the guessing limiter and
+// its pager, and the login limiter.
+//
+// Moved from src/server.js unchanged. Importing this module has no effect:
+// createOperatorAuth(ctx) runs the moved code, and src/server.js calls it at
+// the line the code held (its `// @inline` marker), so the limiters, the
+// session sweep and every environment read happen in the same order as
+// before. The moved lines keep their indentation, so every function in them
+// keeps its source text; scripts read them inlined back into server.js
+// through scripts/lib/server-source.js.
+import { createHash, randomBytes } from "node:crypto";
+import { OP_SESSION_TTL_MS, opSessionIdleMs } from "../operator-session-limits.js";
+import { shared as sharedLimits, sharedLimitsEnabled, sharedWrite as sharedLimitsWrite, noteSharedLimitsDegraded } from "../shared-limits.js";
+import { createLimiter as createRateLimiter } from "../rate-limit.js";
+
+export function createOperatorAuth(ctx) {
+const { BASE_URL, OPERATOR_COOKIE, OPERATOR_TOKEN, operatorTokenOk, readCookie } = ctx;
+// @inline-begin
+// A Bearer in the credits-key shape (src/credits.js KEY_RE) is a buyer's
+// credential, never an operator token: a credits client attaches it to every
+// request, and reading it here would count each read as a wrong operator
+// credential. An MPP credential uses the `Payment` scheme and is never read.
+// `headerOnly`: X-Operator-Token alone, for the public surfaces that carry an
+// operator branch (see operatorElevated).
+const CREDITS_KEY_PREFIX = "a402_";
+const getOperatorToken = (req, { headerOnly = false } = {}) => {
+  const hdr = req.headers["x-operator-token"];
+  if (typeof hdr === "string" && hdr) return hdr;
+  if (headerOnly) return "";
+  const auth = req.headers["authorization"];
+  if (typeof auth === "string" && auth.startsWith("Bearer ") && !auth.slice(7).startsWith(CREDITS_KEY_PREFIX)) return auth.slice(7);
+  return "";
+};
+// Opaque, revocable, expiring operator sessions (security audit R-12). The
+// login cookie used to carry the ROOT token itself — so cookie theft handed
+// over the long-lived root secret with no expiry or revocation. Now the cookie
+// carries only a random session id; the token stays server-side, sessions
+// expire after OP_SESSION_TTL_MS, and logout (or a token rotation) revokes them
+// without touching the root token.
+// Inside that absolute lifetime, a session also ends after
+// OPERATOR_SESSION_IDLE_SECONDS (default 1800) with no authenticated request:
+// each one moves the idle deadline forward, never past the absolute expiry.
+// The shared copy of the idle deadline is written at most once per
+// OP_SESSION_TOUCH_MS per session, so another container may end an idle
+// session up to that much early, never late.
+const OP_SESSION_IDLE_MS = opSessionIdleMs();
+const OP_SESSION_TOUCH_MS = Math.min(60_000, Math.floor(OP_SESSION_IDLE_MS / 4));
+// Shared across replicas (src/shared-limits.js): a session is a flag in the
+// shared store, keyed by a digest of the operator token and its id (never the
+// id itself) and valued with its expiry, written on login and cleared on
+// logout, so a cookie minted on one container is known on the other and a
+// logout revokes it everywhere. The token is in the key, so a token rotation
+// still revokes every session: the stored ones outlive the restart, but no
+// container running the new token looks under their keys.
+// This process's map is the fallback (no shared store, or one that does not
+// answer) and the cache the synchronous gate reads: syncOperatorSession
+// refreshes it from the store before any operator route runs.
+const OP_SESSION_SHARED = sharedLimitsEnabled();
+const OP_SID_RE = /^[0-9a-f]{64}$/;
+const opSessionKey = (sid) => createHash("sha256").update(OPERATOR_TOKEN).update("\0").update(String(sid)).digest("hex");
+const operatorSessions = new Map(); // sid -> { exp, idle, wroteIdle } (ms)
+const opSessionLive = (s, now) => Boolean(s) && now <= s.exp && now <= s.idle;
+async function newOperatorSession() {
+  const sid = randomBytes(32).toString("hex");
+  const now = Date.now();
+  const exp = now + OP_SESSION_TTL_MS;
+  const idle = Math.min(exp, now + OP_SESSION_IDLE_MS);
+  operatorSessions.set(sid, { exp, idle, wroteIdle: now });
+  // Awaited (bounded by the store's op timeout): the browser's next request
+  // may land on the other container.
+  if (OP_SESSION_SHARED) {
+    await sharedLimitsWrite("operator-session", sharedLimits.flagSet("opsess", opSessionKey(sid), exp));
+    await sharedLimitsWrite("operator-session", sharedLimits.flagSet("opsess-idle", opSessionKey(sid), idle));
+  }
+  return sid;
+}
+async function revokeOperatorSession(sid) {
+  if (!sid) return;
+  operatorSessions.delete(sid);
+  if (OP_SESSION_SHARED) {
+    await sharedLimitsWrite("operator-session", sharedLimits.flagSet("opsess", opSessionKey(sid), 0));
+    await sharedLimitsWrite("operator-session", sharedLimits.flagSet("opsess-idle", opSessionKey(sid), 0));
+  }
+}
+/** Before the operator routes: the cookie's session is read from the shared
+ *  store and this process's map takes the answer (an expiry and an idle
+ *  deadline, or nothing: it was revoked, went idle or was minted nowhere). A
+ *  store that does not answer leaves the map as it stands. Only a cookie of
+ *  the right shape, from an address with guessing budget left, reaches the
+ *  store. */
+async function syncOperatorSession(req) {
+  if (!OP_SESSION_SHARED) return;
+  const sid = readCookie(req, OPERATOR_COOKIE);
+  if (!sid || !OP_SID_RE.test(sid)) return;
+  if (operatorAttemptLimiter.peek(operatorAttemptIp(req)).limited) return;
+  const r = await sharedLimits.flagGet("opsess", opSessionKey(sid));
+  if (!r.ok) { noteSharedLimitsDegraded("operator-session", r); return; }
+  const now = Date.now();
+  if (!(r.until > now)) { operatorSessions.delete(sid); return; }
+  const ri = await sharedLimits.flagGet("opsess-idle", opSessionKey(sid));
+  if (!ri.ok) { noteSharedLimitsDegraded("operator-session", ri); return; }
+  // A touch this process has not yet written may be later than the store's.
+  const local = operatorSessions.get(sid);
+  const s = { exp: r.until, idle: Math.max(ri.until || 0, local?.idle || 0), wroteIdle: local?.wroteIdle || 0 };
+  if (opSessionLive(s, now)) operatorSessions.set(sid, s); else operatorSessions.delete(sid);
+}
+/** A valid session's use moves its idle deadline forward (never past its
+ *  absolute expiry); the shared copy follows at most once per touch interval. */
+function operatorSessionValid(sid) {
+  if (!sid) return false;
+  const s = operatorSessions.get(sid);
+  if (!s) return false;
+  const now = Date.now();
+  if (!opSessionLive(s, now)) { operatorSessions.delete(sid); return false; }
+  s.idle = Math.min(s.exp, now + OP_SESSION_IDLE_MS);
+  if (OP_SESSION_SHARED && now - s.wroteIdle >= OP_SESSION_TOUCH_MS) {
+    s.wroteIdle = now;
+    void sharedLimitsWrite("operator-session", sharedLimits.flagSet("opsess-idle", opSessionKey(sid), s.idle));
+  }
+  return true;
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [sid, s] of operatorSessions) if (!opSessionLive(s, now)) operatorSessions.delete(sid);
+}, Math.min(30 * 60 * 1000, Math.max(1000, OP_SESSION_IDLE_MS))).unref();
+// A write (any method but GET, HEAD, OPTIONS) that arrives with the session
+// cookie must come from one of our own pages. SameSite=Strict holds the cookie
+// back from other sites only, and every origin under the registrable domain is
+// the same site, so the cookie alone does not show which page sent the write.
+// The browser's Sec-Fetch-Site (same-origin) or the Origin header (equal to
+// BASE_URL's origin) does. A caller whose header token is correct is exempt:
+// a page on another origin cannot set that header, and a script, curl or CI
+// job sends neither Sec-Fetch-Site nor Origin. A request with no cookie is
+// left to the route's own gate (its 404 for a missing credential).
+const OPERATOR_SITE_ORIGIN = (() => { try { return new URL(BASE_URL).origin; } catch { return ""; } })();
+function operatorWriteRefused(req) {
+  const m = req.method;
+  if (m === "GET" || m === "HEAD" || m === "OPTIONS") return false;
+  if (!readCookie(req, OPERATOR_COOKIE)) return false;
+  // A header credential cannot be set by another site's page (CORS keeps
+  // /__operator closed), so a VALID one skips the origin check. A wrong one
+  // does not: the request is then the cookie's, held to the origin check like
+  // a cookie alone (the gate still counts the wrong token as a guess).
+  const headerToken = getOperatorToken(req);
+  let wrongToken = false;
+  if (headerToken) {
+    // The budget is read before the token, as at the gate: past it the token
+    // is not evaluated, so a right and a wrong one answer alike.
+    const ip = operatorAttemptIp(req);
+    if (operatorAttemptLimiter.peek(ip).limited) wrongToken = false;
+    else if (operatorTokenOk(headerToken)) return false;
+    else wrongToken = true;
+  }
+  if (String(req.headers["sec-fetch-site"] || "").toLowerCase() === "same-origin") return false;
+  const origin = req.headers.origin;
+  const refused = !(OPERATOR_SITE_ORIGIN && typeof origin === "string" && origin === OPERATOR_SITE_ORIGIN);
+  // A wrong header token on a write this check refuses is a guess, charged
+  // here once, only while the address's budget accepts it (as at the gate):
+  // past it, nothing moves the shared count. A write this check lets through
+  // is left to the gate, so no request is charged twice.
+  if (refused && wrongToken && !operatorAttemptLimiter.check(operatorAttemptIp(req)).limited) noteOperatorAuthFailure();
+  return refused;
+}
+// Operator auth: a raw token via header (curl/API), OR a valid session cookie
+// (browser). Both funnel through here so every gated route agrees.
+// Brute-force bound on FAILED credential presentations only.
+//
+// The login route has always been limited, but these credentials are also
+// accepted directly on routes that carry an operator branch, which bypasses
+// that limiter entirely. Four of those routes are PUBLIC discovery surfaces
+// with an elevation check rather than a login, so limiting the route itself
+// would throttle ordinary agent traffic - the opposite of what this service is
+// for. Counting only presentations that FAIL leaves anonymous and successful
+// traffic completely untouched while still bounding a guessing loop, and it
+// removes the dependency on the token's entropy being high.
+//
+// Exhausting the budget is treated as NOT authorised, so a public route falls
+// back to its public view rather than erroring: fail closed, stay usable.
+//
+// ORDER IS THE WHOLE CONTROL. The first version of this counted failures into a
+// bucket and then returned false regardless - the budget was recorded and never
+// consulted, so the guess rate stayed exactly as unbounded as before the limiter
+// existed, under a commit message saying otherwise. Refusing to EVALUATE is the
+// only thing that bounds guessing: a limiter consulted AFTER the comparison
+// cannot change the answer, because both paths already return false.
+//
+// So: peek (spend nothing) -> refuse outright if the budget is gone -> compare
+// -> charge only a wrong credential. A correct credential never spends budget,
+// which is why an operator with the right token is never throttled, and
+// anonymous traffic never reaches the limiter at all.
+const operatorAttemptLimiter = createRateLimiter("operator-attempt", { perMin: 10, perHour: 60 });
+const operatorAttemptIp = (req) => req.ip || req.socket?.remoteAddress || "unknown";
+
+// Global wrong-credential counter for the operator surfaces (rolling hour).
+// The per-IP limiter caps one source; a distributed guess never crossed a
+// threshold anyone watched (review 2026-08-28). Exposed as a STATUS WORD on
+// /api/gateway-status (`operatorAuth`), and the heartbeat pages on "elevated".
+const OPERATOR_AUTH_FAIL_ALERT = Math.max(10, parseInt(process.env.OPERATOR_AUTH_FAIL_ALERT || "100", 10) || 100);
+const _opAuthFails = [];
+let _opAuthAlertedAt = 0;
+// Shared across replicas (src/shared-limits.js): every wrong credential is
+// also an entry in a shared hour window, and the count every replica
+// contributed to is kept here (refreshed by each write, and by the status
+// read); the status is the larger of that and this process's own.
+const OP_AUTH_SHARED = sharedLimitsEnabled();
+let _opAuthShared = { count: 0, at: 0 };
+let _opAuthSeq = 0;
+const _opAuthProc = `${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+function noteOperatorAuthFailure() {
+  const now = Date.now();
+  _opAuthFails.push(now);
+  while (_opAuthFails.length && now - _opAuthFails[0] > 3_600_000) _opAuthFails.shift();
+  if (_opAuthFails.length > 5000) _opAuthFails.splice(0, _opAuthFails.length - 5000);
+  if (OP_AUTH_SHARED) {
+    void sharedLimitsWrite("operator-auth", sharedLimits.windowAdd("opauth-fail", "all", { windowMs: 3_600_000, member: `${_opAuthProc}:${++_opAuthSeq}`, now }))
+      .then((r) => { if (r?.ok) { _opAuthShared = { count: r.count, at: now }; alertOperatorAuth(Math.max(_opAuthFails.length, r.count), now); } });
+  }
+  alertOperatorAuth(_opAuthFails.length, now);
+}
+function alertOperatorAuth(n, now) {
+  if (n >= OPERATOR_AUTH_FAIL_ALERT && now - _opAuthAlertedAt > 600_000) {
+    _opAuthAlertedAt = now;
+    console.warn(`[operator-auth] ${n} wrong operator credentials in the last hour (threshold ${OPERATOR_AUTH_FAIL_ALERT}) - token guessing in progress; rotate AGENT402_OPERATOR_TOKEN if this persists`);
+  }
+}
+/** Read the shared hour window into the mirror (a no-op without a shared store). */
+async function refreshOperatorAuthShared(now = Date.now()) {
+  if (!OP_AUTH_SHARED) return;
+  const r = await sharedLimits.windowRead("opauth-fail", "all", { windowMs: 3_600_000, now });
+  if (r.ok) _opAuthShared = { count: r.count, at: now }; else noteSharedLimitsDegraded("operator-auth", r);
+}
+function operatorAuthStatus(full = false) {
+  const now = Date.now();
+  while (_opAuthFails.length && now - _opAuthFails[0] > 3_600_000) _opAuthFails.shift();
+  // The shared count is a reading of the hour window; one older than a few
+  // minutes may overstate (entries age out), never understate, so it is kept
+  // only that long.
+  const sharedN = now - _opAuthShared.at < 300_000 ? _opAuthShared.count : 0;
+  const n = Math.max(_opAuthFails.length, sharedN);
+  // `full` is operator-only. On the PUBLIC surface this is the verdict alone,
+  // because the pair {failures1h, threshold} is a live brute-force oracle
+  // against our most powerful credential: the threshold says how many wrong
+  // tokens per hour stay under the alarm, and the counter is real-time
+  // feedback confirming an attacker's probing is being counted - so they can
+  // tune a slow grind and WATCH it stay quiet. The verdict alone tells a
+  // monitor everything it needs and an attacker nothing they can aim with.
+  return full
+    ? { status: n >= OPERATOR_AUTH_FAIL_ALERT ? "elevated" : "ok", failures1h: n, threshold: OPERATOR_AUTH_FAIL_ALERT }
+    : { status: n >= OPERATOR_AUTH_FAIL_ALERT ? "elevated" : "ok" };
+}
+function operatorAuthed(req, { headerOnly = false } = {}) {
+  const token = getOperatorToken(req, { headerOnly });
+  const presented = Boolean(token) || Boolean(readCookie(req, OPERATOR_COOKIE));
+  if (!presented) return false;  // anonymous: nothing to brute-force, nothing to count
+  const ip = operatorAttemptIp(req);
+  // Budget already spent: refuse without looking at the credential at all.
+  if (operatorAttemptLimiter.peek(ip).limited) return false;
+  if (operatorTokenOk(token)) return true;         // header token
+  if (operatorSessionValid(readCookie(req, OPERATOR_COOKIE))) return true; // browser session
+  // Only a WRONG credential consumes budget.
+  operatorAttemptLimiter.check(ip);
+  noteOperatorAuthFailure();
+  return false;
+}
+// The operator branch of a PUBLIC surface (/health, /api/gateway-status,
+// /api/index, the leaderboards, /api/analytics, /api/revenue): read from
+// X-Operator-Token only. On these routes an Authorization header is a buyer's
+// credential (a credits key, an MPP credential, a key for another service a
+// client attaches everywhere), so it is neither compared nor counted; the
+// session cookie is scoped to /__operator and never arrives here. The
+// operator routes keep the Bearer form for curl.
+function operatorElevated(req) { return operatorAuthed(req, { headerOnly: true }); }
+// A public surface whose answer differs for the operator: keyed on the
+// operator header in every answer, and never stored by a shared cache when
+// elevated. Returns operatorElevated(req); call it once per request.
+function operatorView(req, res) {
+  const elevated = operatorElevated(req);
+  res.vary("X-Operator-Token");
+  if (elevated) res.set("Cache-Control", "private, no-store");
+  return elevated;
+}
+const reqIsHttps = (req) =>
+  req.secure || (req.headers["x-forwarded-proto"] || "").split(",")[0].trim() === "https";
+// Always mark the session cookie Secure in production, even if a proxy-header
+// check would say otherwise (audit R-12).
+const IS_PROD = process.env.NODE_ENV === "production";
+const operatorCookieSecure = (req) => reqIsHttps(req) || IS_PROD;
+// Rate-limit operator login so the root token can't be brute-forced.
+const operatorLoginLimiter = createRateLimiter("operator-login", { perMin: 5, perHour: 30 });
+// @inline-end
+return { getOperatorToken, OP_SESSION_SHARED, newOperatorSession, revokeOperatorSession, syncOperatorSession, operatorWriteRefused, operatorAttemptLimiter, operatorAttemptIp, noteOperatorAuthFailure, refreshOperatorAuthShared, operatorAuthStatus, operatorAuthed, operatorElevated, operatorView, operatorCookieSecure, operatorLoginLimiter };
+}

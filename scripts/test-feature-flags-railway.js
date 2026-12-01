@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { setFlagProvider, evaluateFlag, flagReadCounts } from "../src/feature-flags.js";
 import { startRailwayFlags, railwayFlagName, railwayFlagProvider, RAILWAY_FLAGS_TOKEN_ENV } from "../src/feature-flags-railway.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0;
 const ok = (cond, msg) => { assert.ok(cond, msg); pass++; console.log(`ok - ${msg}`); };
@@ -95,7 +96,7 @@ for (const [label, loadSdk] of [
 
 // The server starts it at boot.
 {
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   ok(/^import \{ startRailwayFlags \} from "\.\/feature-flags-railway\.js";$/m.test(src) && /^void startRailwayFlags\(\);$/m.test(src), "src/server.js starts the Railway provider at boot without waiting on it");
 }
 

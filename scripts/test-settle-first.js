@@ -38,6 +38,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import "./lib/file-mode.js";
 import { EventEmitter } from "node:events";
 import { bootPaidWires, sleep } from "./lib/paid-wires-rig.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, rig = null;
 const fail = async (m) => { console.error(`FAIL - ${m}`); for (const l of (rig?.log() || "").split("\n").filter(Boolean).slice(-25)) console.error("  server:", l.slice(0, 300)); await rig?.stop().catch(() => {}); process.exit(1); };
@@ -82,11 +83,19 @@ if (ONLY.includes("1")) {
     const held = resendSpentBody({ status: "blocked", tx, baseUrl: "" });
     ok(held.refund.status === "held" && held.refundOwed === false && held.charged === true && /held for review; it has not been paid/.test(held.hint) && !/blocked|sanction/i.test(JSON.stringify(held)), "a resend past the bound whose refund is held reads held, unpaid, with no reason named");
     {
-      const { readFileSync } = await import("node:fs");
-      const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
-      const at = server.indexOf('error: "payment_refunded"');
-      ok(at > 0 && /const held = refundAnswerStatus\(row\.status\) === "held";/.test(server.slice(at - 400, at)) && /status: refundAnswerStatus\(row\.status\)/.test(server.slice(at, at + 900)), "a resend of a payment whose refund is held reads held on payment_refunded too (the shared word, src/refund-status-word.js)");
+      // Both payment_refunded answers in server.js (an undelivered answer's
+      // resend, and a settled-first resend whose debt is no longer owed) name
+      // the refund through the shared word: held, remitted, sending or paid,
+      // each with its own hint, never the ledger's raw status.
+      const server = serverSource();
+      const sites = [];
+      for (let at = server.indexOf('error: "payment_refunded"'); at > 0; at = server.indexOf('error: "payment_refunded"', at + 1)) sites.push(at);
+      ok(sites.length === 2 && sites.every((at) => /const word = refundAnswerStatus\(row\.status\);/.test(server.slice(at - 400, at))
+        && /word === "held"/.test(server.slice(at, at + 1200)) && /word === "remitted"[\s\S]{0,200}\$\{REMITTED_ANSWER\}/.test(server.slice(at, at + 1600))
+        && /refund: \{ status: word,/.test(server.slice(at, at + 2000))), `both payment_refunded answers read held and remitted through the shared word (src/refund-status-word.js) (${sites.length} sites)`);
     }
+    const remitted = resendSpentBody({ status: "remitted", tx, baseUrl: "" });
+    ok(remitted.refund.status === "remitted" && remitted.refundOwed === false && remitted.charged === true && /unclaimed property program/.test(remitted.hint) && !/owed back/.test(remitted.hint), "a resend past the bound whose refund was remitted to the state reads remitted, not owed");
     const junk = resendSpentBody({ status: "weird", tx, baseUrl: "" });
     await ok(junk.refund.status === "owed" && junk.refundOwed === true, "an unknown refund status reads as owed");
   }

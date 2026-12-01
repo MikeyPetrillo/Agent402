@@ -13,7 +13,7 @@
 //  - my-usage lists ONLY the signed payer's rows;
 //  - the route is free and rate limited.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
@@ -24,7 +24,7 @@ process.env.SALES_LEDGER_DB = join(dir, "sales.db");
 const { recordRefundOwed, markRefundPaid, markRefundVoid, listRefunds, refundsForPayer, claimRefundForSend, refundByEvidence } = await import("../src/refund-ledger.js");
 const { referralRefundWriter, referralRefundEvidence } = await import("../src/referral-gate.js");
 const { refundMemo } = await import("./refund-run.js");
-const { refundLookup, lookupKeys, ownRefundsView, explorerTxUrl, publicRefundView } = await import("../src/refund-lookup.js");
+const { refundLookup, lookupKeys, ownRefundsView, explorerTxUrl, publicRefundView, PUBLIC_REFUND_STATUSES } = await import("../src/refund-lookup.js");
 const { USAGE_TOOLS } = await import("../src/tools/usage-kit.js");
 
 let pass = 0, fail = 0;
@@ -95,6 +95,11 @@ ok(unknown.status === "none" && unknown.found === false && unknown.priceUsd === 
   const held = publicRefundView("0x" + "66".repeat(32), { status: "blocked", priceUsd: 0.01, network: "eip155:8453", evidence: "0x" + "66".repeat(32) });
   ok(held.status === "held" && held.found === true && /held for review; it has not been paid/.test(held.note) && held.refundTx === null && held.refunds[0]?.status === "held", `a blocked row reads held, found, unpaid (${held.status})`);
   ok(!/sanction|blocked/i.test(JSON.stringify(held)), "the held answer names no reason");
+}
+{
+  // A row remitted as unclaimed property reads remitted, found, unpaid by us, and says where it went.
+  const rem = publicRefundView("0x" + "68".repeat(32), { status: "remitted", priceUsd: 0.01, network: "eip155:8453", evidence: "0x" + "68".repeat(32), note: "unclaimed property remitted, report NC-1: x" });
+  ok(rem.status === "remitted" && rem.found === true && rem.refundTx === null && /unclaimed property/.test(rem.note) && /write to us at help@agent402\.tools for the report reference/.test(rem.note) && rem.refunds[0]?.status === "remitted" && !/NC-1/.test(JSON.stringify(rem)), `a remitted row reads remitted with where it went, never none, and no report reference (${rem.status})`);
 }
 const unknownBody = { ...unknown, tx: null }, noneBody = { ...publicRefundView("0x" + "77".repeat(32), null), tx: null };
 ok(JSON.stringify(unknownBody) === JSON.stringify(noneBody), "and the body is identical apart from the echoed tx, so it does not say whether we ever saw the payment");
@@ -183,7 +188,22 @@ try {
   const spec = await (await fetch(`${base}/openapi.json`)).json();
   const op = spec?.paths?.["/api/refunds"]?.get;
   ok(/one transaction's payments/.test(op?.summary || "") && /one transaction per ask/.test(op?.responses?.[200]?.description || "") && /One transaction per ask; never a wallet's list/.test(op?.description || "") && !/one payment/i.test(`${op?.summary} ${op?.responses?.[200]?.description} ${op?.description}`), "the published lookup text says one transaction per ask, in its summary, description and 200 answer");
-  ok(op && Array.isArray(op.security) && op.security.length === 0 && op.parameters?.[0]?.name === "tx" && op.responses?.[200]?.content?.["application/json"]?.schema?.properties?.status?.enum?.join() === "owed,sending,held,paid,void,none" && !("payer" in (op.responses[200].content["application/json"].schema.properties || {})), "openapi documents GET /api/refunds: free, one tx, every status, no payer field");
+  ok(op && Array.isArray(op.security) && op.security.length === 0 && op.parameters?.[0]?.name === "tx" && op.responses?.[200]?.content?.["application/json"]?.schema?.properties?.status?.enum?.join() === [...PUBLIC_REFUND_STATUSES, "none"].join() && !("payer" in (op.responses[200].content["application/json"].schema.properties || {})), "openapi documents GET /api/refunds: free, one tx, every status, no payer field");
+  // Every status a lookup can answer is published wherever the statuses are
+  // listed: both openapi enums, the operation's description, llms-full.txt and the
+  // wiki FAQ (a word missing from a list reads as an answer that cannot occur).
+  {
+    const words = PUBLIC_REFUND_STATUSES;
+    const itemsEnum = op?.responses?.[200]?.content?.["application/json"]?.schema?.properties?.refunds?.items?.properties?.status?.enum || [];
+    ok(words.includes("remitted") && words.includes("held") && itemsEnum.join() === words.join(), `openapi's refunds[].status enum is every lookup status (${itemsEnum.join()})`);
+    const llmsTxt = await (await fetch(`${base}/llms-full.txt`)).text();
+    const llmsLine = llmsTxt.split("\n").find((l) => l.includes("free refund status of one transaction")) || "";
+    const faq = readFileSync(new URL("../wiki/FAQ.md", import.meta.url), "utf8").split("\n").find((l) => l.includes("/api/refunds?tx=")) || "";
+    for (const [name, text] of [["openapi description", op?.description || ""], ["llms-full.txt", llmsLine], ["wiki FAQ", faq]]) {
+      const missing = words.filter((w) => !new RegExp(`\\b${w}\\b`).test(text));
+      ok(text && missing.length === 0, `${name} lists every refund status (missing: ${missing.join(", ") || "none"})`);
+    }
+  }
   // The sweep (scripts/test-all.js buildGetUrl) calls each GET with its
   // published parameter examples: both names must publish a tx that answers 200.
   for (const path of ["/api/refunds", "/api/refunds/lookup"]) {

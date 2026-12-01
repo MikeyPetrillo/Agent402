@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { buildRouteExecuteTool, contractFieldsMissing } from "../src/tools/route-execute.js";
 import { USAGE_TOOLS } from "../src/tools/usage-kit.js";
 import { isIdentityBoundRoute } from "../src/payments.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (cond, name) => { cond ? pass++ : fail++; console.log(`${cond ? "ok" : "FAIL"} - ${name}`); };
@@ -1039,7 +1040,7 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
   // listing through the shared judge screen and holds a judged reorder to
   // this floor before the reordered list is used.
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const start = src.indexOf("async function resolveExternalSeller(");
   const fn = src.slice(start, src.indexOf("candidates = ordered.items;", start));
   ok(start > 0 && /await judgeSellerOrder\(task, candidates\)/.test(fn), "the resolver orders gated candidates through judgeSellerOrder");
@@ -1115,7 +1116,7 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
   // The resolver's EVM lane applies the floor before its cut to five, and
   // not to a pinned endpoint.
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const fn = src.slice(src.indexOf("async function resolveExternalSeller("), src.indexOf("// A chain no buyer here pays on resolves nothing."));
   ok(/if \(!onlyUrl\) \{\s*const \{ routeMatchOrder \} = await import\("\.\/tools\/route-execute\.js"\);\s*const matched = routeMatchOrder\(task, candidates/.test(fn)
     && fn.indexOf("routeMatchOrder(task, candidates") < fn.indexOf("candidates = candidates.slice(0, 5);")
@@ -1214,7 +1215,7 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
   // The resolver applies the rule before its judge call and its probes.
   {
     const { readFileSync } = await import("node:fs");
-    const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+    const src = serverSource();
     const fn = src.slice(src.indexOf("async function resolveExternalSeller("), src.indexOf("async function diagnoseExternalSeller("));
     const at = fn.indexOf("gapNamedCandidates(task, candidates)");
     ok(at > 0 && at < fn.indexOf("judgeSellerOrder(task, candidates)") && at < fn.indexOf("probePublicUrl") && /gateDrops\.byReason\.capability_gap/.test(fn), "the resolver sets un-named candidates aside before the judge and before any probe");
@@ -1293,7 +1294,7 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
   // The resolver drops them before its judge and probes, on every chain.
   {
     const { readFileSync } = await import("node:fs");
-    const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+    const src = serverSource();
     const fn = src.slice(src.indexOf("async function resolveExternalSeller("), src.indexOf("async function diagnoseExternalSeller("));
     const at = fn.indexOf("handOffFamilyOf(r)");
     ok(at > 0 && at < fn.indexOf("judgeSellerOrder(task, candidates)") && at < fn.indexOf("probePublicUrl") && /gateDrops\.byReason\.hand_off_only/.test(fn), "the resolver drops hand-off listings before the judge and before any probe");

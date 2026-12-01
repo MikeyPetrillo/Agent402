@@ -11,6 +11,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requireTestPg } from "./lib/test-pg.js";
+import { serverSource } from "./lib/server-source.js";
 requireTestPg({ label: "test-index-listings-pg" });
 process.env.X402_INDEX_CRAWL = "off";
 delete process.env.INDEX_LISTINGS_STORE;
@@ -239,7 +240,7 @@ try {
   }
   {
     const { readFileSync } = await import("node:fs");
-    const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+    const server = serverSource();
     const toolsApi = server.slice(server.indexOf('app.get("/api/index/tools"'), server.indexOf('app.get("/api/index/tools"') + 2500);
     const toolsPage = server.slice(server.indexOf('app.get("/marketplace/tools"'), server.indexOf('app.get("/marketplace/tools"') + 2000);
     ok(/const ready = directoryReadiness\(\);/.test(toolsApi) && /const ready = directoryReadiness\(\);/.test(toolsPage),
