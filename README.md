@@ -29,6 +29,8 @@ Operated by [Havok Holdings LLC](https://havok.holdings) · [Live](https://agent
 [![CI](https://github.com/MikeyPetrillo/Agent402/actions/workflows/deploy.yml/badge.svg)](https://github.com/MikeyPetrillo/Agent402/actions/workflows/deploy.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-green.svg)](LICENSE)
 
+**Contents:** [Receipts](#receipts-and-verification) · [What it is](#what-agent402-is) · [Run it yourself](#run-it-yourself-in-30-seconds) · [Pay from a wallet](#pay-per-call-from-a-wallet) · [Catalog](#whats-in-the-catalog-500-tools) · [LLM gateway](#llm-gateway-v1---chat-embeddings-rerank-images-speech--finished-reports-pay-per-call) · [Reports and monitors](#for-humans-reports-and-monitors) · [Decide](#decide---describe-the-job-get-the-plan) · [Skill packs](#skill-packs---80-multi-tool-workflows) · [Index and router](#x402-index---find--route--leaderboard) · [Adapters](#plug-into-your-agent-framework-zero-dep-adapters) · [Add a tool](#add-your-own-tool-15-lines) · [Why pay here](#why-pay-here---seven-things-that-are-different) · [Repository map](#repository-map) · [Packages](#official-packages-and-endpoints) · [Legal](#legal) · [Contributing](#contributing)
+
 ## Receipts and verification
 
 - Every settled x402 answer carries `PAYMENT-RESPONSE` (`success`, `transaction`, `network`, `payer`), and every MPP answer `Payment-Receipt` (`reference`). Look the x402 `transaction` up on its `network` to see the transfer to the `payTo` the 402 named.
