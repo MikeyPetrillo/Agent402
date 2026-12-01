@@ -1046,7 +1046,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     ["src/tools/redact-chat-kit.js", [2, POLICY_AND_SUMMARY]],
     ["src/tools/search.js", [1, POLICY]],
     ["src/tools/decide-kit.js", [2, "the decide-execute description (scoped to x402; Tempo is not offered for a long-running route) and UNKNOWN_DECISION_MESSAGE, the exact sentence, also the pre-payment 404 server.js answers"]],
-    ["src/tools/llm-gateway-kit.js", [4, "three descriptions scoped to x402 or carrying the Tempo exception, and inputTooLargeError's metered branch: the exact sentence, never a step (dispatchable refuses a def.quote tool), also the pre-payment refusal answered through withPushException"]],
+    ["src/tools/llm-gateway-kit.js", [3, "two descriptions scoped to x402 or carrying the Tempo exception, and inputTooLargeError's metered branch: the exact sentence, never a step (dispatchable refuses a def.quote tool), also the pre-payment refusal answered through withPushException"]],
   ]);
   // file -> digest of its kept lines (digestOf below): the lines KEEP counts.
   const KEEP_TEXT = {
@@ -1099,7 +1099,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/tools/decide-kit.js": "c75892754664",
     "src/tools/dub-kit.js": "1dd69d7461ab",
     "src/tools/image-gen-kit.js": "9d54f4f59a97",
-    "src/tools/llm-gateway-kit.js": "fecc02fa0e5c",
+    "src/tools/llm-gateway-kit.js": "71fef294fd20",
     "src/tools/llm-images-fast-kit.js": "c2200acafd8f",
     "src/tools/price-webhook-kit.js": "55e2ba78b2cf",
     "src/tools/redact-chat-kit.js": "ba08a3d3c1a1",
