@@ -76,7 +76,11 @@ if (process.env.CI && !REDIS_URL) fail("CI must run this with REDIS_URL (the cro
     onBeforeVerify: (f) => hooks.beforeVerify.push(f), onBeforeSettle: (f) => hooks.beforeSettle.push(f),
     onAfterSettle: (f) => hooks.afterSettle.push(f), onSettleFailure: (f) => hooks.settleFailure.push(f),
   };
-  claims.registerSettlementClaimHooks(fake);
+  // The earlier build's claim name is read and written until
+  // LEGACY_CLAIM_ENDS; the hook reads this clock for it.
+  const ENDS = Date.parse(claims.LEGACY_CLAIM_ENDS);
+  let hookClock = ENDS - 1;
+  claims.registerSettlementClaimHooks(fake, { now: () => hookClock });
   claims.registerSettlementClaimRelease(fake);
   const NET = "eip155:8453";
   const ctxFor = (nonce, req = {}) => ({
@@ -202,6 +206,42 @@ if (process.env.CI && !REDIS_URL) fail("CI must run this with REDIS_URL (the cro
   otherReplica();
   ok((await claims.claimSettlementKey(claims.legacyNonceClaimKey(NET, nonce), "earlier-build-request", { ttlSeconds: 60 })).claimed, "deploy window: the tagged claim is released with the request's own");
   await claims.releaseSettlementKey(claims.legacyNonceClaimKey(NET, nonce), "earlier-build-request");
+
+  // From LEGACY_CLAIM_ENDS the earlier build's name is neither read nor
+  // written: a claim left there refuses nothing, and a fresh authorization
+  // leaves the name free. The signer's own key still refuses a resend.
+  ok(Number.isFinite(ENDS) && claims.legacyClaimActive(ENDS - 1) && !claims.legacyClaimActive(ENDS), `cutoff: the earlier build's name is live until ${claims.LEGACY_CLAIM_ENDS} and off from it`);
+  ok(ENDS >= Date.parse("2026-11-09T12:35:30Z") + claims.SETTLED_TTL_SECONDS * 1000, "cutoff: not before the earlier build's last settled claim can lapse");
+  hookClock = ENDS;
+  nonce = uniq();
+  const afterName = claims.legacyNonceClaimKey(NET, nonce);
+  ok((await claims.claimSettlementKey(afterName, "earlier-build-request", { ttlSeconds: 60 })).claimed, "cutoff: a claim sits at the earlier build's name");
+  otherReplica();
+  const aw = ctxFrom(nonce, signer), awAgain = ctxFrom(nonce, signer);
+  await run(hooks.beforeVerify, aw); await run(hooks.beforeVerify, awAgain);
+  ok((await run(hooks.beforeSettle, aw)) === undefined, "cutoff: from the date that claim refuses nothing");
+  otherReplica();
+  ok((await run(hooks.beforeSettle, awAgain))?.reason === claims.DUPLICATE_AUTHORIZATION, "cutoff: the signer's own key still refuses the same authorization twice");
+  await claims.releaseSettlementKey(afterName, "earlier-build-request");
+  nonce = uniq();
+  const fw = ctxFrom(nonce, signer);
+  await run(hooks.beforeVerify, fw);
+  ok((await run(hooks.beforeSettle, fw)) === undefined, "cutoff: a fresh authorization reaches settle");
+  otherReplica();
+  ok((await claims.claimSettlementKey(claims.legacyNonceClaimKey(NET, nonce), "probe", { ttlSeconds: 60 })).claimed, "cutoff: and writes nothing at the earlier build's name");
+  await claims.releaseSettlementKey(claims.legacyNonceClaimKey(NET, nonce), "probe");
+  // A tagged claim taken just before the date is still released by its holder after it.
+  hookClock = ENDS - 1;
+  nonce = uniq();
+  const sw = ctxFrom(nonce, signer);
+  await run(hooks.beforeVerify, sw);
+  ok((await run(hooks.beforeSettle, sw)) === undefined, "cutoff: a request claims both names just before the date");
+  hookClock = ENDS;
+  await run(hooks.settleFailure, { ...sw, error: new Error("insufficient_funds") });
+  otherReplica();
+  ok((await claims.claimSettlementKey(claims.legacyNonceClaimKey(NET, nonce), "probe", { ttlSeconds: 60 })).claimed, "cutoff: its tagged claim is released after the date");
+  await claims.releaseSettlementKey(claims.legacyNonceClaimKey(NET, nonce), "probe");
+  hookClock = ENDS - 1;
   if (REDIS_URL) { const { closeSharedRedis } = await import("../src/shared-limit.js"); await closeSharedRedis(); }
 }
 
