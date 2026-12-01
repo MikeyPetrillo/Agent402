@@ -48,6 +48,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { AIOHTTP_DEFAULT_LINE_BYTES, COMPACT_REQUEST_HEADER, FULL_OFFER_IN } from "../src/payment-required-compact.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const IN_CI = Boolean(process.env.CI);
 const PYTHON = process.env.REAL_CLIENT_PYTHON || "python3";
@@ -268,8 +269,8 @@ const port = await new Promise((resolve) => {
 });
 const B = port ? `http://127.0.0.1:${port}` : null;
 let up = false;
-for (let i = 0; B && i < 240 && !up; i++) { try { up = (await fetch(`${B}/health`)).ok; } catch {} if (!up) await sleep(500); }
-ok(up, "the paid server booted with every rail a local stub stands in for");
+if (B) await waitUntil(async () => { try { up = (await fetch(`${B}/health`)).ok; } catch {} return up; }, { deadlineMs: 120_000, stepMs: 500 });
+ok(up, "the paid server booted inside the 120 s deadline with every rail a local stub stands in for");
 if (!up) { console.log(serverLog.slice(-2000)); process.exit(1); }
 
 // Every priced route's default 402, read with a raised limit: the header as

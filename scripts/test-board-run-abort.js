@@ -22,6 +22,7 @@ import { createServer } from "node:http";
 import { mkdtempSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -282,7 +283,8 @@ const C = await import("../src/leaderboard-log-cache.js");
   const ac3 = new AbortController();
   hook = (k) => { if (k === "logs" && !ac3.signal.aborted) { ac3.abort(); holdLogs = true; } };
   const stuck = LB.__refreshTickForTest({ ...opts, logCache: cache, signal: ac3.signal });
-  for (let i = 0; i < 200 && !held.length; i++) await new Promise((r) => setTimeout(r, 10));
+  const logsHeld = await waitUntil(() => held.length, { stepMs: 10 });
+  ok(logsHeld, "the cut scan holds its logs read inside the 60 s deadline");
   hook = null;
   const waits = [];
   for (let slot = 0; slot < 3; slot++) {

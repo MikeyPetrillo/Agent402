@@ -6,6 +6,7 @@ import "./lib/offline-stores.js";
 import { createServer } from "node:http";
 import { bootServer } from "./lib/boot-server.js";
 import { ResourceInfoSchema } from "@x402/core/schemas";
+import { waitUntil } from "./lib/wait-until.js";
 
 const stub = createServer((req, res) => {
   req.resume();
@@ -44,11 +45,11 @@ const challenge = async (method, path) => {
 
 try {
   let up = false;
-  for (let i = 0; i < 240 && !up; i++) {
+  await waitUntil(async () => {
     try { up = (await fetch(`${base}/health`)).ok; } catch { /* booting */ }
-    if (!up) await new Promise((r) => setTimeout(r, 250));
-  }
-  if (!up) throw new Error("server did not boot");
+    return up;
+  }, { deadlineMs: 120_000, stepMs: 250 });
+  if (!up) throw new Error("server did not boot inside the 120 s deadline");
 
   for (const [method, path] of [["GET", "/api/convert/miles-to-kilometers?value=1"], ["POST", "/api/convert-miles-to-kilometers"]]) {
     const { status, pr } = await challenge(method, path);

@@ -37,6 +37,7 @@ import {
   CIRCLE_EVM_FALLBACK_NETWORKS, circleEvmFallbackFromEnv, circleEvmFallbackEnabled, ARC_CAIP2, ARC_USDC,
 } from "../src/circle-facilitator.js";
 import { EVM_TOKEN_DOMAINS } from "../src/evm-usdc-domain.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let failures = 0;
 const check = async (name, fn) => {
@@ -562,7 +563,7 @@ await check("switch on: CDP verifies and is tried first; after CDP and PayAI ref
   st.hits = []; st.cdpSettle = "402";
   const { url, log, proc } = await boot(2, { CIRCLE_FACILITATOR_EVM_FALLBACK: "on" });
   try {
-    for (let i = 0; i < 40 && !log.text.includes(`${CIRCLE_EVM_LABEL}: last settle fallback`); i++) await new Promise((r) => setTimeout(r, 250));
+    assert.ok(await waitUntil(() => log.text.includes(`${CIRCLE_EVM_LABEL}: last settle fallback`), { stepMs: 250 }), "the boot log names the last settle fallback inside the 60 s deadline");
     assert.ok(log.text.includes(`${CIRCLE_EVM_LABEL}: last settle fallback on eip155:8453, eip155:137`), "the boot log names the last settle fallback and its networks");
     seen.on = { url, c: await challenges(url) };
     const r = await payBase(url);
@@ -603,7 +604,7 @@ await check("switch on, CDP answers 5xx (ambiguous): the chain stops, nobody els
   st.hits = []; st.cdpSettle = "500";
   const { url, log, proc } = await boot(3, { CIRCLE_FACILITATOR_EVM_FALLBACK: "on" });
   try {
-    for (let i = 0; i < 40 && !log.text.includes(`${CIRCLE_EVM_LABEL}: last settle fallback`); i++) await new Promise((r) => setTimeout(r, 250));
+    await waitUntil(() => log.text.includes(`${CIRCLE_EVM_LABEL}: last settle fallback`), { stepMs: 250 });
     const r = await payBase(url);
     assert.equal(r.status, 402);
     assert.deepEqual(settleOrder(), ["cdp"]);

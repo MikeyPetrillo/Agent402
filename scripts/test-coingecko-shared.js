@@ -32,6 +32,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 // Each server keeps its own stores (bootServer's own stores): only Redis is shared.
 import { bootServer } from "./lib/boot-server.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -81,9 +82,8 @@ if (!REDIS_URL) {
   const sock = join(redisDir, "redis.sock");
   redisChild = spawn(bin, ["--port", "0", "--unixsocket", sock, "--unixsocketperm", "700", "--save", "", "--appendonly", "no", "--dir", redisDir], { stdio: "ignore" });
   REDIS_URL = `unix://${sock}`;
-  let up = false;
-  for (let i = 0; i < 50 && !up; i++) { await wait(100); up = await redisPing(); }
-  if (!up) { console.error("FAIL: redis-server did not answer"); done(1); }
+  const up = await waitUntil(() => redisPing(), { deadlineMs: 120_000, stepMs: 100 });
+  if (!up) { console.error("FAIL: redis-server did not answer inside the 120 s deadline"); done(1); }
   console.log(`# started redis-server on ${sock}`);
 }
 
@@ -140,7 +140,7 @@ async function boot(n, env) {
   if (servers.length !== n) { for (const b of booted) if (b.status === "rejected") console.error(String(b.reason?.message || b.reason).slice(-1500)); ok(false, "servers booted"); done(1); }
   if (env.redis) {
     // The store answers before the first request is counted on it.
-    const word = async (s) => { for (let i = 0; i < 80; i++) { const j = await (await fetch(`${s.url}/api/gateway-status`)).json(); if (j.sharedLimits?.status === "on") return "on"; await wait(250); } const d = await (await fetch(`${s.url}/api/gateway-status`, { headers: { "x-operator-token": OPERATOR_TOKEN } })).json().catch(() => ({})); return `not on: ${JSON.stringify(d.sharedLimits)} ${s.log().split("\n").filter((l) => /shared-limit/.test(l)).slice(0, 4).join(" | ")}`; };
+    const word = async (s) => { if (await waitUntil(async () => (await (await fetch(`${s.url}/api/gateway-status`)).json()).sharedLimits?.status === "on", { stepMs: 250 })) return "on"; const d = await (await fetch(`${s.url}/api/gateway-status`, { headers: { "x-operator-token": OPERATOR_TOKEN } })).json().catch(() => ({})); return `not on inside the 60 s deadline: ${JSON.stringify(d.sharedLimits)} ${s.log().split("\n").filter((l) => /shared-limit/.test(l)).slice(0, 4).join(" | ")}`; };
     const words = await Promise.all(servers.map(word));
     ok(words.every((w) => w === "on"), `every server reads the shared store (${words.join(", ")})`);
   }

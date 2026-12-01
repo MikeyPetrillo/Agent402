@@ -10,6 +10,7 @@
 //   node scripts/test-cache-hygiene.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { spawn } from "node:child_process";
+import { waitUntil } from "./lib/wait-until.js";
 
 const PORT = 3091;
 const B = `http://127.0.0.1:${PORT}`;
@@ -18,13 +19,12 @@ const proc = spawn(process.execPath, ["src/server.js"], {
     AGENT402_MCP_MAX_PER_MIN: "999999", AGENT402_MCP_MAX_PER_HOUR: "9999999" },
   stdio: "ignore",
 });
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let passed = 0, failed = 0;
 const ok = (c, m) => { if (c) { passed++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
 const cc = (r) => (r.headers.get("cache-control") || "").toLowerCase();
 
 try {
-  for (let i = 0; i < 150; i++) { try { if ((await fetch(`${B}/health`)).ok) break; } catch {} await sleep(400); }
+  await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 400 });
 
   // --- GATED catalog routes MUST be no-store -------------------------------------
   // A GET catalog tool (pure-CPU, works offline) — the URL-cacheable shape

@@ -24,6 +24,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
 import { createTaskStore } from "../src/mcp-tasks.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -106,8 +107,8 @@ try {
 
   // The paywall reads the facilitator's supported kinds after listen.
   let gate = 0;
-  for (let i = 0; i < 120; i++) { gate = (await call(PAID, "GET", "/api/uuid")).status; if (gate === 402) break; await sleep(250); }
-  ok(gate === 402, `the paid server's paywall is up (${gate})`);
+  await waitUntil(async () => (gate = (await call(PAID, "GET", "/api/uuid")).status) === 402, { deadlineMs: 120_000, stepMs: 250 });
+  ok(gate === 402, `the paid server's paywall is up inside the 120 s deadline (${gate})`);
 
   // --- 1. FREE_MODE: the PoC sequence, step by step
   const w = await call(FREE, "POST", "/api/memory", { "X-Payment": forged(VICTIM) }, { key: "victim_secret", value: "VICTIM-PRIVATE-42" });
@@ -159,7 +160,8 @@ try {
   const freeJob = fj.headers.get("location") || fj.json?.links?.self || "";
   ok(fj.status === 202 && /^\/api\/jobs\/[0-9a-f]{48}$/.test(freeJob), `the FREE_MODE server makes a job (${fj.status} ${freeJob})`);
   let freeDoc = null;
-  for (let i = 0; i < 60; i++) { freeDoc = await call(FREE, "GET", freeJob); if (freeDoc.json?.status !== "working") break; await sleep(250); }
+  await waitUntil(async () => (freeDoc = await call(FREE, "GET", freeJob)).json?.status !== "working", { stepMs: 250 });
+  ok(freeDoc.json?.status !== "working", `the FREE_MODE job finishes inside the 60 s deadline (${freeDoc.json?.status})`);
   ok(freeDoc.status === 200 && freeDoc.json?.jobId, `the FREE_MODE server reads its own job (${freeDoc.status} ${freeDoc.json?.status})`);
   const leaked = await call(PAID, "GET", freeJob);
   ok(leaked.status === 404 && !leaked.json?.result, `the paid server answers the FREE_MODE job 404 (${leaked.status} ${leaked.json?.error || leaked.json?.status})`);

@@ -32,6 +32,7 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { ExactEvmScheme as ExactEvmClient } from "@x402/evm/exact/client";
 import { bootServer } from "./lib/boot-server.js";
 import { generateKeyPairSync } from "node:crypto";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -190,16 +191,17 @@ const CHEAP_PATH = "/api/hash";
 const CASHCAT_FLOOR = "0.004";
 const decode402 = (res) => JSON.parse(Buffer.from(res.headers.get("payment-required"), "base64").toString());
 async function cashcatAccept(url) {
-  for (let i = 0; i < 40; i++) {
+  let found = { offer: null, accept: null };
+  await waitUntil(async () => {
     const r = await fetch(`${url}${PATH}`);
     if (r.status === 402) {
       const offer = decode402(r);
       const a = offer.accepts.find((x) => x.network === RH && lc(x.asset) === lc(CC));
-      if (a) return { offer, accept: a };
+      if (a) { found = { offer, accept: a }; return true; }
     }
-    await sleep(250);
-  }
-  return { offer: null, accept: null };
+    return false;
+  }, { stepMs: 250 });
+  return found;
 }
 async function signedHeader(offer, accept) {
   const buyer = privateKeyToAccount(generatePrivateKey());
@@ -215,7 +217,7 @@ async function signedHeader(offer, accept) {
   try {
     ok(!!B.srv, "paid boot with the switch and a relayer key");
     const { offer, accept } = await cashcatAccept(B.srv.url);
-    ok(!!accept, "the 402 carries a CASHCAT accept once the quote is read");
+    ok(!!accept, "the 402 carries a CASHCAT accept once the quote is read, inside the 60 s deadline");
     if (accept) {
       ok(offer.accepts[offer.accepts.length - 1] === accept || lc(offer.accepts.at(-1).asset) === lc(CC), "it is the LAST accept");
       ok(offer.accepts.some((a) => a.network === RH && lc(a.asset) === lc(USDG)), "USDG on 4663 is still offered");

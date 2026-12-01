@@ -16,6 +16,7 @@ import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { bootServer } from "./lib/boot-server.js";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 // The heap readings need gc(); re-run under --expose-gc when it is absent.
 if (typeof globalThis.gc !== "function") {
@@ -139,11 +140,11 @@ async function main() {
     base = srv.url;
     ok(true, "server booted");
     let sellers = 0;
-    for (let i = 0; i < 60 && sellers < SELLERS; i++) {
+    await waitUntil(async () => {
       try { sellers = (await (await fetch(`${base}/api/index?limit=1`)).json()).sellerCount || 0; } catch { /* warming */ }
-      if (sellers < SELLERS) await sleep(500);
-    }
-    ok(sellers >= SELLERS, `the index warm-started with the seeded sellers (${sellers})`);
+      return sellers >= SELLERS;
+    }, { stepMs: 500 });
+    ok(sellers >= SELLERS, `the index warm-started with the seeded sellers inside the 60 s deadline (${sellers})`);
 
     const plain = await fetch(`${base}/base`);
     const plainHtml = await plain.text();

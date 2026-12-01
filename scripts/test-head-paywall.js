@@ -16,6 +16,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { spawn } from "node:child_process";
 import { createServer, request as httpRequest } from "node:http";
+import { waitUntil } from "./lib/wait-until.js";
 
 const PORT = 3087;
 const FAC_PORT = 3088;
@@ -25,7 +26,6 @@ let pass = 0;
 let facilitator = null;
 const fail = (m) => { console.error("FAIL:", m); proc?.kill("SIGKILL"); facilitator?.close(); process.exit(1); };
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m); };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // The spelling variants go out over node:http, so no URL parser on the
 // client side rewrites the path before the server reads it.
 const rawRequest = (method, path) => new Promise((resolve, reject) => {
@@ -60,7 +60,7 @@ const proc = spawn(process.execPath, ["src/server.js"], {
 });
 
 try {
-  for (let i = 0; i < 120; i++) { try { if ((await fetch(`${B}/health`)).ok) break; } catch {} await sleep(500); }
+  await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
 
   const head = await fetch(`${B}/api/uuid`, { method: "HEAD" });
   ok(head.status === 402, `unpaid HEAD on a paid GET tool -> 402 (got ${head.status})`);

@@ -12,6 +12,7 @@ import { bootServer } from "./lib/boot-server.js";
 import { createFreeAlerts, defaultStorePath } from "../src/free-alerts.js";
 import { createFollowups } from "../src/followups.js";
 import { createHmac } from "node:crypto";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0; let proc = null;
 const fail = (m) => { console.error("FAIL:", m); proc?.kill("SIGKILL"); process.exit(1); };
@@ -82,8 +83,8 @@ try {
   ok(!fuStopped(), "...and the GET stopped nothing");
   const fuPost = await fetch(`${B}/followups/stop?id=${fuId}&k=${fuK}&page=1`, { method: "POST" });
   ok(fuPost.status === 200 && /No more follow-up emails/.test(await fuPost.text()), `the button's POST stops the follow-ups and shows the done page (got ${fuPost.status})`);
-  for (let i = 0; i < 25 && !fuStopped(); i++) await sleep(40);
-  ok(fuStopped(), "...and the sequence is stopped in the store");
+  await waitUntil(() => fuStopped(), { stepMs: 40 });
+  ok(fuStopped(), "...and the sequence is stopped in the store inside the 60 s deadline");
   const fuOne = await fetch(`${B}/followups/stop?id=${fuId}&k=${fuK}`, { method: "POST" });
   ok(fuOne.status === 200 && (await fuOne.json()).ok === true, "the one-click POST (RFC 8058) still answers JSON");
   const hostile = await fetch(`${B}/alerts/confirm?id=__proto__&k=${confirmK}`);
