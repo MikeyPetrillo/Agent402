@@ -1,0 +1,633 @@
+#!/usr/bin/env node
+// MPP session payments (src/mpp-sessions.js), offline: the real gate and the
+// real mppx tempo/session server method, paid by a stock mppx session client,
+// over a fake Tempo chain that keeps the channel escrow's rules
+// (scripts/lib/fake-tempo-escrow.js).
+//
+// What it holds: open, call, close and settle; a call charged only on a final
+// 200; a credential sent twice buys once; two calls at once on one channel;
+// forged and altered vouchers and challenges; caps that drop only the session
+// offer; a payer's own close answered before the grace ends, and one that was
+// not; a restart in the middle of a session; the statement; the switch.
+//
+// The store is the per-process one unless MPP_SESSION_SUITE_STORE names
+// "pg" or "redis" (scripts/test-mpp-sessions-pg.js and -redis.js run it so).
+import "./lib/offline-stores.js";
+import assert from "node:assert/strict";
+import { Challenge, Credential } from "mppx";
+import { Session } from "mppx/tempo";
+import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
+import { sessionEnv, clientOn, makeBuyer, makeApp, createFakeTempo, TREASURY, SECRET } from "./lib/mpp-session-rig.js";
+
+const SUITE_STORE = String(process.env.MPP_SESSION_SUITE_STORE || "memory");
+const { env, operatorKey } = sessionEnv(SUITE_STORE === "memory" ? { MPP_SESSION_STORE: "memory" } : {});
+const savedEnv = { ...process.env };
+Object.assign(process.env, env);
+const sessions = await import("../src/mpp-sessions.js");
+const { createSessionStore } = await import("../src/mpp-session-store.js");
+
+let passed = 0;
+const failures = [];
+async function test(name, fn) {
+  try { await fn(); passed++; console.log(`ok   ${name}`); }
+  catch (e) { failures.push(name); console.log(`FAIL ${name}\n     ${String(e?.stack || e).split("\n").slice(0, 6).join("\n     ")}`); }
+}
+const operator = privateKeyToAccount(operatorKey);
+const U = (usd) => BigInt(Math.round(usd * 1e6));
+
+// A fresh chain, engine and app per scenario; the store survives only where a
+// scenario says so.
+let seq = 0;
+async function scene({ envOver = {}, app: appOpts = {}, store = null, chain = null, now = null } = {}) {
+  for (const k of Object.keys(process.env)) if (k.startsWith("MPP_SESSION_") && k !== "MPP_SESSION_STORE" && k !== "MPP_SESSION_SUITE_STORE") delete process.env[k];
+  Object.assign(process.env, envOver);
+  sessions.__resetMppSessionsForTests();
+  const c = chain || createFakeTempo(now ? { now } : {});
+  sessions.__setMppSessionClientForTests(clientOn(c));
+  // A durable store is shared by every scenario of a run: each takes its own
+  // key space through a fresh payer and channel, and its own open list.
+  const st = store || createSessionStore(SUITE_STORE === "redis" ? { mode: "redis", prefix: `a402-mpps-suite-${process.pid}-${++seq}:` } : SUITE_STORE === "pg" ? { mode: "pg" } : { mode: "memory" });
+  if (SUITE_STORE === "pg" && !store) for (const o of await st.open.list()) await st.open.remove(o.channelId);
+  sessions.__setMppSessionStoreForTests(st);
+  const charged = [], refused = [], reqs = [];
+  const app = await makeApp(sessions, { onCharged: (req, call) => { charged.push(call); reqs.push(req); }, onCreditRefused: (req, row, how) => refused.push({ row, how }), ...appOpts });
+  return { chain: c, store: st, app, charged, refused, reqs, buyer: makeBuyer(c) };
+}
+const channelOf = async (s, id) => s.store.get(String(id).toLowerCase());
+
+await test(`the store (${SUITE_STORE}): parallel updates from two instances lose nothing; a thrown refusal changes nothing; claims are first-come`, async () => {
+  const mk = () => createSessionStore(SUITE_STORE === "redis" ? { mode: "redis", prefix: `a402-mpps-suite-${process.pid}-store:` } : { mode: SUITE_STORE });
+  const a = mk(), b = SUITE_STORE === "memory" ? a : mk();
+  const key = `suite-counter-${process.pid}-${Date.now()}`;
+  const bump = (st) => st.update(key, (cur) => ({ op: "set", value: { n: (cur?.n || 0n) + 1n }, result: (cur?.n || 0n) + 1n }));
+  const results = await Promise.all(Array.from({ length: 40 }, (_, i) => bump(i % 2 ? a : b)));
+  assert.equal((await a.get(key)).n, 40n, "bigints round-trip and no update is lost");
+  assert.equal(new Set(results.map(String)).size, 40, "every update saw a different value");
+  await assert.rejects(a.update(key, () => { throw new Error("refused"); }), /refused/);
+  assert.equal((await b.get(key)).n, 40n);
+  assert.equal(await a.update(key, (cur) => ({ op: "noop", result: cur.n })), 40n);
+  const claim = `suite-claim-${process.pid}-${Date.now()}`;
+  const won = await Promise.all([a, b, a, b].map((st, i) => st.tryClaim(claim, Date.now() + 60_000, `o${i}`)));
+  assert.equal(won.filter(Boolean).length, 1);
+  await b.releaseClaim(claim, "nobody");
+  assert.equal(await a.tryClaim(claim, Date.now() + 60_000, "late"), false, "a stranger cannot release a claim");
+  await a.releaseClaim(claim, `o${won.indexOf(true)}`);
+  assert.equal(await b.tryClaim(claim, Date.now() + 60_000, "next"), true);
+  assert.equal(await a.tryClaim(`${claim}-x`, Date.now() - 1, "o"), false, "an expired claim is refused");
+  await a.open.add("0xaa", { at: 1 }); await b.open.add("0xaa", { at: 2 }); await a.open.add("0xbb", {});
+  const listed = (await b.open.list()).filter((o) => ["0xaa", "0xbb"].includes(o.channelId));
+  assert.deepEqual(listed.map((o) => o.channelId).sort(), ["0xaa", "0xbb"]);
+  assert.equal(listed.find((o) => o.channelId === "0xaa").at, 1, "the first add stands");
+  await a.open.remove("0xaa"); await a.open.remove("0xbb"); await a.delete(key); await a.delete(claim);
+  assert.equal(await b.get(key), null);
+  await assert.rejects(a.get("k".repeat(201)), /1-200 characters/);
+});
+
+await test("the switch: no operator key, nothing mounts and nothing is offered", async () => {
+  const key = process.env.TEMPO_SESSION_OPERATOR_KEY;
+  delete process.env.TEMPO_SESSION_OPERATOR_KEY;
+  sessions.__resetMppSessionsForTests();
+  try {
+    assert.equal(sessions.mppSessionsConfigured(), false);
+    assert.equal(sessions.mppSessionsRefusal(), "off");
+    assert.equal(sessions.mppSessionsOffered(), false);
+    assert.equal(sessions.mppSessionStatus(), null);
+    assert.equal(sessions.mppSessionOfferPublic(), null);
+    const app = await makeApp(sessions);
+    assert.deepEqual(app.mounted, { appender: false, gate: false });
+    const r = await fetch(`${app.base}/api/ok`);
+    assert.equal(r.status, 402);
+    assert.equal(r.headers.get("www-authenticate"), 'Payment id="other", realm="localhost", method="other", intent="charge", request="e30"');
+    await app.close();
+  } finally { process.env.TEMPO_SESSION_OPERATOR_KEY = key; sessions.__resetMppSessionsForTests(); }
+});
+
+await test("the switch: a malformed key, the treasury as operator, no secret and no store are each refused with a reason", async () => {
+  const e = { ...process.env };
+  assert.match(sessions.mppSessionsRefusal({ ...e, TEMPO_SESSION_OPERATOR_KEY: "0x1234" }), /not a 0x-prefixed 32-byte hex key/);
+  assert.match(sessions.mppSessionsRefusal({ ...e, TEMPO_RECIPIENT_ADDRESS: operator.address }), /must be a separate key/);
+  assert.match(sessions.mppSessionsRefusal({ ...e, MPP_SECRET_KEY: "" }), /MPP_SECRET_KEY/);
+  const bare = { ...e }; delete bare.MPP_SESSION_STORE; delete bare.REDIS_URL; delete bare.STATE_DATABASE_URL;
+  assert.match(sessions.mppSessionsRefusal(bare), /no durable store/);
+  sessions.__resetMppSessionsForTests();
+  assert.equal(sessions.mppSessionsRefusal(), null);
+});
+
+await test("the challenge carries the request mppx's own hook resolves", async () => {
+  const s = await scene();
+  const r = await fetch(`${s.app.base}/api/ok`);
+  assert.equal(r.status, 402);
+  const list = Challenge.deserializeList(r.headers.get("www-authenticate"));
+  assert.equal(list[0].method, "other", "the session offer comes after the offers already there");
+  const ch = list.find((c) => c.intent === "session");
+  assert.ok(ch, "a session challenge is offered");
+  assert.equal(Challenge.verify(ch, { secretKey: SECRET }), true);
+  assert.deepEqual(ch.request, {
+    amount: "10000", currency: "0x20C000000000000000000000b9537d11c60E8b50", recipient: TREASURY, unitType: "request", suggestedDeposit: "1000000",
+    methodDetails: { escrowContract: sessions.SESSION_ESCROW, chainId: 4217, operator: operator.address, sessionProtocol: "v2" },
+  });
+  // Drift guard: the hand-built request equals what the method's request hook answers.
+  const { tempo } = await import("mppx/server");
+  const { Store } = await import("mppx");
+  const [m] = tempo.session({ account: operator, recipient: TREASURY, operator: operator.address, currencies: [ch.request.currency], decimals: 6, chainId: 4217, unitType: "request", store: Store.memory(), getClient: async () => clientOn(s.chain)(operator) });
+  const hand = sessions.sessionChallengeRequest({ priceUsd: 0.01, currency: ch.request.currency });
+  const hooked = await m.request({ request: { amount: hand.amount, unitType: "request", currency: hand.currency, decimals: 6, recipient: TREASURY, chainId: 4217, operator: operator.address, suggestedDeposit: hand.suggestedDeposit } });
+  const clean = (o) => JSON.parse(JSON.stringify(o));
+  assert.deepEqual(clean(hand), clean(hooked));
+  assert.equal(list.filter((c) => c.intent === "session").length, 1);
+  // One mint serves the 402s of the next seconds (a Map read each), then a fresh one.
+  const again = s.buyer.sessionChallengeOf(await fetch(`${s.app.base}/api/ok`));
+  assert.equal(again.id, ch.id, "the same challenge is reused inside the window");
+  assert.notEqual(s.buyer.sessionChallengeOf(await fetch(`${s.app.base}/api/cheap`)).id, ch.id, "another price has its own");
+  const t0 = Date.now();
+  const m1 = sessions.mintSessionChallenge({ priceUsd: 0.5, description: "d", realm: "localhost", secretKey: SECRET, now: t0 });
+  assert.equal(sessions.mintSessionChallenge({ priceUsd: 0.5, description: "d", realm: "localhost", secretKey: SECRET, now: t0 + 19_000 }), m1);
+  const m2 = sessions.mintSessionChallenge({ priceUsd: 0.5, description: "d", realm: "localhost", secretKey: SECRET, now: t0 + 21_000 });
+  assert.notEqual(m2, m1);
+  assert.ok(Date.parse(Challenge.deserializeList(m2)[0].expires) - (t0 + 21_000) >= 299_000, "a reused challenge has nearly its whole life left");
+  for (let i = 0; i < 300; i++) sessions.mintSessionChallenge({ priceUsd: 0.5, description: "d", realm: "localhost", secretKey: SECRET, now: t0 + 21_000 });
+  const N = 100_000; let t = process.hrtime.bigint();
+  for (let i = 0; i < N; i++) sessions.mintSessionChallenge({ priceUsd: 0.5, description: "d", realm: "localhost", secretKey: SECRET, now: t0 + 21_000 });
+  const us = Number(process.hrtime.bigint() - t) / 1e3 / N;
+  assert.ok(us < 10, `a reused challenge costs ${us.toFixed(2)} us`);
+  // A 402 whose headers are nearly full keeps its other offers and leaves the session one out.
+  const big = await fetch(`${s.app.base}/api/big`);
+  assert.equal(big.status, 402);
+  assert.equal(big.headers.get("payment-required").length, 13_700);
+  assert.deepEqual(Challenge.deserializeList(big.headers.get("www-authenticate")).map((c) => c.method), ["other"]);
+  assert.ok(r.headers.get("www-authenticate").length < 900, `one session challenge adds ${r.headers.get("www-authenticate").length - 80} bytes`);
+  await s.app.close();
+});
+
+await test("open, then many calls on vouchers: one chain transaction, every call counted", async () => {
+  const s = await scene();
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  assert.equal(a.res.status, 200);
+  assert.equal(a.payload.action, "open");
+  const receipt = a.res.headers.get("payment-receipt");
+  assert.ok(receipt, "a 200 carries Payment-Receipt");
+  const id = a.payload.channelId;
+  for (let i = 0; i < 4; i++) {
+    const r = await s.buyer.pay(`${s.app.base}/api/ok`);
+    assert.equal(r.res.status, 200);
+    assert.equal(r.payload.action, "voucher");
+    assert.equal(r.payload.channelId, id);
+  }
+  const post = await s.buyer.pay(`${s.app.base}/api/echo`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ a: 1 }) });
+  assert.equal(post.res.status, 200);
+  assert.deepEqual(await post.res.json(), { echo: { a: 1 } });
+  const ch = await channelOf(s, id);
+  assert.equal(ch.spent, U(0.06));
+  assert.equal(ch.units, 6);
+  assert.equal(ch.payee.toLowerCase(), TREASURY);
+  assert.equal(ch.operator.toLowerCase(), operator.address.toLowerCase());
+  assert.deepEqual(s.chain.sent().map((t) => t.fn), ["open"], "calls after the open move nothing on chain");
+  assert.equal(s.chain.paidTo(TREASURY), 0n);
+  assert.equal(s.charged.length, 6);
+  assert.equal(new Set(s.charged.map((c) => c.callId)).size, 6);
+  assert.ok(s.charged.every((c) => c.payer === s.buyer.account.address.toLowerCase() && c.priceUsd === 0.01));
+  assert.deepEqual((await s.store.open.list()).map((o) => o.channelId), [id.toLowerCase()]);
+  await s.app.close();
+});
+
+await test("a call is charged only on a final 200: a 500 gives the hold back and carries no receipt", async () => {
+  const s = await scene();
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId;
+  const f = await s.buyer.pay(`${s.app.base}/api/fail`);
+  assert.equal(f.res.status, 500);
+  assert.equal(f.res.headers.get("payment-receipt"), null);
+  await new Promise((r) => setTimeout(r, 80));
+  const ch = await channelOf(s, id);
+  assert.equal(ch.spent, U(0.01), "only the 200 is counted");
+  assert.equal(ch.highestVoucherAmount, U(0.02), "the voucher stays accepted; what it authorizes above spend is never collected");
+  assert.equal(s.charged.length, 1);
+  assert.equal(s.refused.length, 0);
+  assert.deepEqual(s.app.served, ["/api/ok", "/api/fail"]);
+  // Settlement collects spend, not the accepted voucher.
+  assert.equal(await sessions.settleMppSessionChannel(id), "settled");
+  assert.equal(s.chain.paidTo(TREASURY), U(0.01));
+  await s.app.close();
+});
+
+await test("a stored answer served again (an idempotent replay) is not charged again", async () => {
+  const s = await scene();
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const r = await s.buyer.pay(`${s.app.base}/api/stored`);
+  assert.equal(r.res.status, 200);
+  assert.equal(r.res.headers.get("payment-receipt"), null);
+  await new Promise((r2) => setTimeout(r2, 80));
+  assert.equal((await channelOf(s, a.payload.channelId)).spent, U(0.01), "the replay's hold went back");
+  assert.equal(s.charged.length, 1);
+  assert.deepEqual(await s.store.holds.list(), []);
+  await s.app.close();
+});
+
+await test("the route's own input refusal comes before any hold", async () => {
+  const s = await scene({ app: { preValidate: (req) => (req.query.bad ? { status: 400, body: { error: "bad input" } } : null) } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId;
+  const { credential } = await s.buyer.credentialFor(`${s.app.base}/api/ok?bad=1`);
+  const r = await s.buyer.send(`${s.app.base}/api/ok?bad=1`, credential);
+  assert.equal(r.status, 400);
+  const ch = await channelOf(s, id);
+  assert.equal(ch.spent, U(0.01));
+  assert.equal(ch.highestVoucherAmount, U(0.01), "the voucher was not even accepted");
+  await s.app.close();
+});
+
+await test("a credential sent twice buys once", async () => {
+  const s = await scene();
+  await s.buyer.pay(`${s.app.base}/api/ok`);
+  const b = await s.buyer.pay(`${s.app.base}/api/ok`);
+  assert.equal(b.res.status, 200);
+  const again = await s.buyer.send(`${s.app.base}/api/ok`, b.credential);
+  assert.notEqual(again.status, 200);
+  assert.ok(again.status >= 400 && again.status < 500);
+  assert.match(String((await again.json()).detail), /does not add new funds/);
+  const ch = await channelOf(s, b.payload.channelId);
+  assert.equal(ch.spent, U(0.02));
+  assert.equal(s.app.served.length, 2, "the replay ran nothing");
+  // The opening credential replayed: its transaction is spent on chain.
+  const s2 = await scene();
+  const o = await s2.buyer.pay(`${s2.app.base}/api/ok`);
+  const reopen = await s2.buyer.send(`${s2.app.base}/api/ok`, o.credential);
+  assert.notEqual(reopen.status, 200);
+  assert.equal((await channelOf(s2, o.payload.channelId)).spent, U(0.01));
+  assert.equal(s2.app.served.length, 1);
+  await s.app.close(); await s2.app.close();
+});
+
+await test("two calls at once on one channel: distinct vouchers both land, one voucher buys once", async () => {
+  const s = await scene();
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId;
+  const c1 = await s.buyer.credentialFor(`${s.app.base}/api/slow`);
+  const c2 = await s.buyer.credentialFor(`${s.app.base}/api/slow`);
+  assert.notEqual(Credential.deserialize(c1.credential).payload.cumulativeAmount, Credential.deserialize(c2.credential).payload.cumulativeAmount);
+  const both = await Promise.all([s.buyer.send(`${s.app.base}/api/slow`, c2.credential), s.buyer.send(`${s.app.base}/api/slow`, c1.credential)]);
+  // The higher voucher covers both calls whichever lands first; the lower one,
+  // landing second, adds no new funds and is refused uncharged.
+  const oks = both.filter((r) => r.status === 200).length;
+  assert.ok(oks >= 1);
+  assert.equal((await channelOf(s, id)).spent, U(0.01) + U(0.01) * BigInt(oks));
+  const c3 = await s.buyer.credentialFor(`${s.app.base}/api/slow`);
+  const same = await Promise.all([1, 2, 3, 4].map(() => s.buyer.send(`${s.app.base}/api/slow`, c3.credential)));
+  assert.equal(same.filter((r) => r.status === 200).length, 1, "one voucher, one call");
+  await new Promise((r) => setTimeout(r, 50));
+  const ch = await channelOf(s, id);
+  assert.equal(ch.spent, U(0.01) * BigInt(2 + oks));
+  assert.equal(ch.spent, U(0.01) * BigInt(s.charged.length));
+  assert.equal(s.app.served.length, s.charged.length, "every run was charged and every charge ran");
+  await s.app.close();
+});
+
+await test("forged and altered credentials are refused before anything runs", async () => {
+  const s = await scene();
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId;
+  const base = await s.buyer.credentialFor(`${s.app.base}/api/ok`);
+  const good = Credential.deserialize(base.credential);
+  const reserialize = (c) => Credential.serialize(c);
+  const cases = {
+    "a voucher raised after signing": { ...good, payload: { ...good.payload, cumulativeAmount: "900000" } },
+    "a voucher signed by a stranger": await (async () => {
+      const stranger = privateKeyToAccount(generatePrivateKey());
+      const signature = await Session.Precompile.Voucher.signVoucher(clientOn(s.chain)(stranger), stranger, { channelId: id, cumulativeAmount: BigInt(good.payload.cumulativeAmount) }, sessions.SESSION_ESCROW, 4217);
+      return { ...good, payload: { ...good.payload, signature } };
+    })(),
+    "a challenge with a lowered price": { ...good, challenge: { ...good.challenge, request: { ...good.challenge.request, amount: "1" } } },
+    "a challenge naming another recipient": { ...good, challenge: { ...good.challenge, request: { ...good.challenge.request, recipient: s.buyer.account.address } } },
+    "a challenge minted with another secret": { ...good, challenge: { ...good.challenge, id: "A".repeat(good.challenge.id.length) } },
+    "a payer named in the descriptor that is not the channel's": { ...good, payload: { ...good.payload, descriptor: { ...good.payload.descriptor, payer: TREASURY } } },
+  };
+  for (const [name, forged] of Object.entries(cases)) {
+    const r = await s.buyer.send(`${s.app.base}/api/ok`, reserialize(forged));
+    assert.ok(r.status >= 400 && r.status < 500, `${name}: refused (${r.status})`);
+  }
+  assert.equal((await channelOf(s, id)).spent, U(0.01));
+  assert.equal(s.app.served.length, 1);
+  // The untouched credential still pays.
+  assert.equal((await s.buyer.send(`${s.app.base}/api/ok`, base.credential)).status, 200);
+  await s.app.close();
+});
+
+await test("a challenge buys its own price or more, never a dearer route, and an ineligible route never", async () => {
+  const s = await scene();
+  await s.buyer.pay(`${s.app.base}/api/ok`);
+  const cheap = await s.buyer.credentialFor(`${s.app.base}/api/cheap`);
+  const dear = await s.buyer.send(`${s.app.base}/api/dear`, cheap.credential);
+  assert.equal(dear.status, 402);
+  assert.match((await dear.json()).type, /payment-insufficient/);
+  const unpaid = await fetch(`${s.app.base}/api/identity`);
+  assert.equal(s.buyer.sessionChallengeOf(unpaid), null, "no session offer on a route that is not eligible");
+  const c = await s.buyer.credentialFor(`${s.app.base}/api/ok`);
+  const r = await s.buyer.send(`${s.app.base}/api/identity`, c.credential);
+  assert.equal(r.status, 402);
+  assert.equal(s.buyer.sessionChallengeOf(r), null);
+  assert.equal(s.app.served.includes("/api/identity"), false);
+  assert.equal(s.app.served.includes("/api/dear"), false);
+  // An expired challenge.
+  const realNow = Date.now;
+  const late = await s.buyer.credentialFor(`${s.app.base}/api/ok`);
+  Date.now = () => realNow() + 301_000;
+  try { assert.ok((await s.buyer.send(`${s.app.base}/api/ok`, late.credential)).status >= 400); } finally { Date.now = realNow; }
+  await s.app.close();
+});
+
+await test("a channel over its unsettled cap settles in line; when settlement cannot land only the session offer is dropped", async () => {
+  const s = await scene({ envOver: { MPP_SESSION_CHANNEL_MAX_UNSETTLED_USD: "0.03" } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId;
+  for (let i = 0; i < 2; i++) assert.equal((await s.buyer.pay(`${s.app.base}/api/ok`)).res.status, 200);
+  await new Promise((r) => setTimeout(r, 100)); // the early settle a half-full channel starts
+  // The fourth call would put 0.04 unsettled: the gate settles first.
+  assert.equal((await s.buyer.pay(`${s.app.base}/api/ok`)).res.status, 200);
+  assert.ok(s.chain.paidTo(TREASURY) >= U(0.02), "spend was collected to make room");
+  for (let i = 0; i < 3; i++) await s.buyer.pay(`${s.app.base}/api/ok`);
+  await new Promise((r) => setTimeout(r, 100));
+  // Now the chain refuses every settle.
+  s.chain.failSends((fn) => (fn === "settle" ? Object.assign(new Error("execution reverted: paused"), { code: 3 }) : null));
+  let dropped = null;
+  for (let i = 0; i < 6 && !dropped; i++) {
+    const p = await s.buyer.pay(`${s.app.base}/api/ok`);
+    if (p.res.status !== 200) dropped = p;
+  }
+  assert.ok(dropped, "the cap trips once settlement cannot make room");
+  assert.equal(dropped.res.status, 402);
+  const offers = Challenge.deserializeList(dropped.res.headers.get("www-authenticate"));
+  assert.deepEqual(offers.map((c) => c.method), ["other"], "the other offer stays, the session offer is left out");
+  assert.match((await dropped.res.json()).detail, /Nothing was charged/);
+  const ch = await channelOf(s, id);
+  assert.ok(ch.spent - ch.settledOnChain <= U(0.03), "unsettled spend never passes the cap");
+  assert.equal(ch.spent, U(0.01) * BigInt(s.charged.length));
+  // An unpaid request still gets the session offer (the cap was this channel's).
+  assert.ok(s.buyer.sessionChallengeOf(await fetch(`${s.app.base}/api/ok`)));
+  await s.app.close();
+});
+
+await test("per-payer and total caps drop only the session offer; a route above the channel cap is never offered", async () => {
+  const s = await scene({ envOver: { MPP_SESSION_PAYER_MAX_CHANNELS: "1", MPP_SESSION_CHANNEL_MAX_UNSETTLED_USD: "0.04" } });
+  assert.equal(s.buyer.sessionChallengeOf(await fetch(`${s.app.base}/api/dear`)), null, "0.05 is above a 0.04 channel");
+  await s.buyer.pay(`${s.app.base}/api/ok`);
+  // The same wallet, a second client with no memory of the first channel.
+  const twin = makeBuyer(s.chain);
+  Object.defineProperty(twin, "account", { value: s.buyer.account });
+  const second = Session.Client.session({ account: s.buyer.account, getClient: async () => clientOn(s.chain)(s.buyer.account), maxDeposit: "1" });
+  const first = await fetch(`${s.app.base}/api/ok`);
+  const cred = await second.createCredential({ challenge: twin.sessionChallengeOf(first), context: {} });
+  assert.equal(Credential.deserialize(cred).payload.action, "open");
+  const r = await twin.send(`${s.app.base}/api/ok`, cred);
+  assert.equal(r.status, 402);
+  assert.equal(twin.sessionChallengeOf(r), null);
+  assert.equal(s.chain.sent().filter((t) => t.fn === "open").length, 1, "the second channel was never opened");
+  await s.app.close();
+  // Total cap: reached, so no unpaid 402 offers a session.
+  const g = await scene({ envOver: { MPP_SESSION_GLOBAL_MAX_UNSETTLED_USD: "0.02", MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  await g.buyer.pay(`${g.app.base}/api/ok`);
+  assert.equal((await g.buyer.pay(`${g.app.base}/api/ok`)).res.status, 200);
+  const third = await fetch(`${g.app.base}/api/ok`);
+  assert.equal(third.status, 402);
+  assert.equal(g.buyer.sessionChallengeOf(third), null, "the total cap withholds the offer");
+  assert.equal(Challenge.deserializeList(third.headers.get("www-authenticate")).length, 1);
+  assert.equal(sessions.mppSessionsOffered(), false);
+  await g.app.close();
+});
+
+await test("the sweep settles on its schedule and collects exactly what was spent", async () => {
+  const s = await scene({ envOver: { MPP_SESSION_SETTLE_MIN_USD: "0.02" } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId;
+  let pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.ran, true);
+  assert.equal(s.chain.paidTo(TREASURY), 0n, "under the settle minimum nothing is sent");
+  await s.buyer.pay(`${s.app.base}/api/ok`);
+  await s.buyer.pay(`${s.app.base}/api/fail`);
+  await new Promise((r) => setTimeout(r, 50));
+  pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.open, 1);
+  assert.equal(s.chain.paidTo(TREASURY), U(0.02));
+  assert.equal(s.chain.channel(id).settled, U(0.02));
+  assert.equal(pass.unsettledUsd, 0);
+  assert.equal(s.chain.sent().filter((t) => t.fn === "settle").every((t) => t.from === operator.address.toLowerCase()), true, "the operator settles, never the treasury");
+  assert.equal(sessions.mppSessionStatus().status, "ok");
+  await s.app.close();
+});
+
+await test("a payer's own close request is answered inside the grace: spend captured, the rest returned", async () => {
+  let t = Math.floor(Date.now() / 1000);
+  const s = await scene({ now: () => t, envOver: { MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId;
+  const ch = await channelOf(s, id);
+  await Session.Precompile.Chain.requestCloseOnChain(clientOn(s.chain)(s.buyer.account), ch.descriptor, sessions.SESSION_ESCROW, { account: s.buyer.account });
+  assert.notEqual(s.chain.channel(id).closeRequestedAt, 0);
+  t += 300;
+  const pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.closed, 1);
+  assert.equal(s.chain.paidTo(TREASURY), U(0.02), "the unsettled remainder was captured");
+  assert.equal(s.chain.refundedTo(s.buyer.account.address), U(1) - U(0.02));
+  assert.deepEqual(await s.store.open.list(), []);
+  assert.equal((await sessions.mppSessionStatement(id)).status, "closed");
+  // A voucher on the closed channel buys nothing.
+  const late = await s.buyer.pay(`${s.app.base}/api/ok`);
+  if (late.payload?.channelId === id) assert.notEqual(late.res.status, 200);
+  await s.app.close();
+});
+
+await test("a deposit withdrawn before its spend was captured is reported, never silent", async () => {
+  let t = Math.floor(Date.now() / 1000);
+  const s = await scene({ now: () => t, envOver: { MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId;
+  const ch = await channelOf(s, id);
+  const payerClient = clientOn(s.chain)(s.buyer.account);
+  await Session.Precompile.Chain.requestCloseOnChain(payerClient, ch.descriptor, sessions.SESSION_ESCROW, { account: s.buyer.account });
+  t += 901;
+  await Session.Precompile.Chain.withdrawOnChain(payerClient, ch.descriptor, sessions.SESSION_ESCROW, { account: s.buyer.account });
+  const lost = [];
+  const pass = await sessions.runMppSessionSweep({ log: () => {}, onUnrecovered: (channelId, usd) => lost.push({ channelId, usd }) });
+  assert.equal(pass.unrecovered, 1);
+  assert.deepEqual(lost, [{ channelId: id.toLowerCase(), usd: 0.01 }]);
+  assert.equal(sessions.mppSessionStatus().status, "attention");
+  assert.ok(sessions.mppSessionStatus({ full: true }).reasons.includes("unrecovered"));
+  assert.deepEqual(await s.store.open.list(), []);
+  await s.app.close();
+});
+
+await test("the buyer's close credential settles the final amount and returns the rest", async () => {
+  const s = await scene();
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId;
+  const ch = await channelOf(s, id);
+  const first = await fetch(`${s.app.base}/api/ok`);
+  const closeCred = await s.buyer.method.createCredential({ challenge: s.buyer.sessionChallengeOf(first), context: { action: "close", channelId: id, descriptor: ch.descriptor, cumulativeAmountRaw: ch.spent.toString() } });
+  const r = await fetch(`${s.app.base}/api/ok`, { method: "POST", headers: { Authorization: closeCred } });
+  assert.equal(r.status, 204);
+  assert.ok(r.headers.get("payment-receipt"));
+  assert.equal(s.chain.paidTo(TREASURY), U(0.02));
+  assert.equal(s.chain.refundedTo(s.buyer.account.address), U(1) - U(0.02));
+  assert.equal(s.chain.channel(id).deposit, 0n);
+  assert.deepEqual(await s.store.open.list(), []);
+  assert.equal(s.app.served.length, 2, "a close runs no route");
+  await s.app.close();
+});
+
+await test("a restart in the middle of a session: the next voucher lands on the same channel and totals", async () => {
+  const s = await scene({ envOver: { MPP_SESSION_SETTLE_MIN_USD: "0.01" } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId;
+  const pending = await s.buyer.credentialFor(`${s.app.base}/api/ok`);
+  await s.app.close();
+  // A new process: no engine, no caches; the same store and chain.
+  const again = await scene({ store: SUITE_STORE === "memory" ? s.store : createSessionStore(SUITE_STORE === "redis" ? { mode: "redis", prefix: `a402-mpps-suite-${process.pid}-${seq - 0}:` } : { mode: "pg" }), chain: s.chain, envOver: { MPP_SESSION_SETTLE_MIN_USD: "0.01" } });
+  const r = await s.buyer.send(`${again.app.base}/api/ok`, pending.credential);
+  assert.equal(r.status, 200, "a voucher signed before the restart is honored after it");
+  const replay = await s.buyer.send(`${again.app.base}/api/ok`, pending.credential);
+  assert.notEqual(replay.status, 200, "and still buys once");
+  const ch = await again.store.get(id.toLowerCase());
+  assert.equal(ch.spent, U(0.03));
+  const pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.supervised, 1, "the channel is still supervised after the restart");
+  assert.equal(s.chain.paidTo(TREASURY), U(0.03));
+  await again.app.close();
+});
+
+// A session call to /api/slow whose client leaves before the answer.
+async function hangUpOn(s) {
+  const c = await s.buyer.credentialFor(`${s.app.base}/api/slow`);
+  const ac = new AbortController();
+  const p = s.buyer.send(`${s.app.base}/api/slow`, c.credential, { signal: ac.signal }).catch(() => null);
+  await new Promise((r) => setTimeout(r, 120));
+  ac.abort();
+  await p;
+  await new Promise((r) => setTimeout(r, 500));
+}
+
+await test("a buyer gone before the first byte: credited on a forgiven ticket, owed otherwise, decided once", async () => {
+  let verdict = { forgiven: true, spent: true, row: { priceUsd: 0.01, network: "tempo" } };
+  const credited = [], refusals = [];
+  const s = await scene({ app: { slowMs: 400, hangup: () => ({ ...verdict, onCredited: () => credited.push(1), onCreditRefused: (row, how) => refusals.push(how) }) } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId;
+  await hangUpOn(s);
+  assert.equal(s.app.hangups.length, 1);
+  const first = s.app.hangups[0];
+  assert.equal(first.decision.credited, true);
+  assert.equal(await first.decision.outcome, "credited");
+  assert.equal((await channelOf(s, id)).spent, U(0.01), "the forgiven hold went back to the channel");
+  assert.equal(first.again(), first.decision, "one decision per request");
+  assert.equal((await channelOf(s, id)).spent, U(0.01));
+  assert.deepEqual(await s.store.holds.list(), [], "a decided hold is off the list");
+  assert.equal(s.charged.length, 1, "the abandoned call is not a kept charge");
+  assert.equal(sessions.mppSessionCallKept(first.req, { statusCode: 200 }), false);
+  // No ticket (or a lasting effect, or a connector that only stopped waiting): the charge stands, owed.
+  for (const keep of [{ forgiven: false, spent: false }, { forgiven: true, spent: false }, { forgiven: true, spent: true, lastingEffect: true }, { forgiven: true, spent: true, reason: "connector stopped waiting" }]) {
+    verdict = { ...keep, row: { priceUsd: 0.01, network: "tempo" } };
+    const before = (await channelOf(s, id)).spent;
+    await hangUpOn(s);
+    const h = s.app.hangups.at(-1);
+    assert.equal(h.decision.credited, undefined);
+    assert.equal(h.decision.row.wire, "mpp-session");
+    assert.match(h.decision.row.tx, /^mpp-session-hangup:[0-9a-f-]{36}$/);
+    assert.equal((await channelOf(s, id)).spent, before + U(0.01), `${JSON.stringify(keep)}: the charge stands`);
+    assert.deepEqual(await s.store.holds.list(), []);
+  }
+  assert.equal(new Set(s.app.hangups.slice(1).map((h) => h.decision.row.tx)).size, 4, "each owed row has its own evidence");
+  assert.deepEqual(credited, [1]);
+  assert.deepEqual(refusals, []);
+  assert.equal(sessions.mppSessionHungUp({}, { forgiven: true, spent: true }), null, "a request that is not a session call has no decision");
+  // A call that ended 200 and delivered is never re-decided as a hang-up.
+  assert.equal(sessions.mppSessionHungUp(s.reqs[0], { forgiven: true, spent: true }), null);
+  assert.equal((await channelOf(s, id)).spent, U(0.05));
+  await s.app.close();
+});
+
+await test("a hold whose process stopped mid-call is given back by the sweep, once", async () => {
+  const s = await scene({ envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" }, app: { slowMs: 400, hangup: () => null } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId;
+  assert.deepEqual(await s.store.holds.list(), [], "a kept call leaves no hold");
+  await hangUpOn(s); // nobody decides it: the process is gone as far as the hold knows
+  assert.equal((await channelOf(s, id)).spent, U(0.02));
+  const listed = await s.store.holds.list();
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].amount, "10000");
+  let pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.holdsReturned, 0, "a young hold is left alone (its call may still be running)");
+  await new Promise((r) => setTimeout(r, 700));
+  // A restart: no engine, no memory of the call.
+  sessions.__resetMppSessionsForTests();
+  pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.holdsReturned, 1);
+  assert.equal((await channelOf(s, id)).spent, U(0.01));
+  assert.deepEqual(await s.store.holds.list(), []);
+  pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.holdsReturned, 0);
+  assert.equal((await channelOf(s, id)).spent, U(0.01), "given back once");
+  // Two holders of the same hold (another replica's sweep, a request that
+  // ended late): the channel takes the credit once, whoever asks.
+  await s.buyer.pay(`${s.app.base}/api/ok`);
+  await hangUpOn(s);
+  const [h] = await s.store.holds.list();
+  const asAnother = () => sessions.creditMppSessionCall({ channelId: h.channel, callId: h.id, amountAtomic: BigInt(h.amount) });
+  assert.deepEqual(await Promise.all([asAnother(), asAnother(), asAnother()]), ["credited", "credited", "credited"]);
+  assert.equal((await channelOf(s, id)).spent, U(0.02), "three askers, one credit");
+  await new Promise((r) => setTimeout(r, 1100));
+  pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.holdsReturned, 1);
+  assert.equal((await channelOf(s, id)).spent, U(0.02), "and the sweep's own ask changes nothing more");
+  await s.app.close();
+});
+
+await test("a hold the channel cannot take back is handed on to be booked as owed", async () => {
+  // Spend that settled on chain before the credit arrives cannot go back.
+  const s2 = await scene();
+  const o = await s2.buyer.pay(`${s2.app.base}/api/ok`);
+  const id2 = o.payload.channelId;
+  const call = { channelId: id2.toLowerCase(), callId: "late", amountAtomic: U(0.01) };
+  assert.equal(await sessions.settleMppSessionChannel(id2), "settled");
+  assert.equal(await sessions.creditMppSessionCall(call), "declined", "spend already settled cannot be credited");
+  assert.equal((await channelOf(s2, id2)).spent, U(0.01));
+  await s2.app.close();
+});
+
+await test("the statement gives totals only", async () => {
+  const s = await scene();
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  await s.buyer.pay(`${s.app.base}/api/ok`);
+  const st = await sessions.mppSessionStatement(a.payload.channelId);
+  assert.deepEqual(Object.keys(st).sort(), ["authorized", "calls", "channelId", "currency", "deposit", "lastSettlementAt", "network", "openedAt", "settledOnChain", "spent", "status", "unsettled"].sort());
+  assert.equal(st.status, "open");
+  assert.equal(st.spent, "0.020000");
+  assert.equal(st.deposit, "1.000000");
+  assert.equal(st.calls, 2);
+  assert.equal(st.currency, "USDC.e");
+  assert.equal(JSON.stringify(st).includes(s.buyer.account.address.toLowerCase().slice(2)), false, "no payer on a statement");
+  assert.equal(await sessions.mppSessionStatement("0x" + "0".repeat(64)), null);
+  assert.equal(await sessions.mppSessionStatement("payer:x"), null);
+  assert.equal(await sessions.mppSessionStatement(`payer:${s.buyer.account.address.toLowerCase()}`), null);
+  await s.app.close();
+});
+
+await test("a chain that cannot be read charges nothing and says so", async () => {
+  const s = await scene();
+  await s.buyer.pay(`${s.app.base}/api/ok`);
+  const c = await s.buyer.credentialFor(`${s.app.base}/api/ok`);
+  s.chain.failReads(true);
+  const r = await s.buyer.send(`${s.app.base}/api/ok`, c.credential);
+  s.chain.failReads(false);
+  assert.ok([402, 503].includes(r.status), `refused (${r.status})`);
+  assert.equal(s.app.served.length, 1);
+  assert.equal((await s.buyer.send(`${s.app.base}/api/ok`, c.credential)).status, 200, "the same credential pays once the chain answers");
+  await s.app.close();
+});
+
+for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];
+if (SUITE_STORE === "pg") { const sdb = await import("../src/state-db.js"); await sdb.__dropStateSchema().catch(() => {}); await sdb.closeStateDb().catch(() => {}); }
+if (SUITE_STORE === "redis") { const { closeSharedRedis } = await import("../src/shared-limit.js"); await closeSharedRedis().catch(() => {}); }
+console.log(`\n${passed} passed, ${failures.length} failed${failures.length ? `: ${failures.join("; ")}` : ""}`);
+process.exit(failures.length ? 1 : 0);

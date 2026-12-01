@@ -61,6 +61,8 @@ t node scripts/test-shared-limits.js
 t node scripts/test-shared-limits-crossprocess.js
 # A flood of failed credits keys keeps one fixed counter per client on the store (REAL redis).
 t node scripts/test-credits-badkey-redis.js
+# MPP session payments with their channel state on a REAL redis (every scenario of the offline suite, the restart through a new store instance)
+t node scripts/test-mpp-sessions-redis.js
 # xDataSpend and routerSpendWindow in a new process
 t node scripts/test-spend-words-shared-redis.js
 # topBuyerFailures read the same on a container that served none of the failures; a refusing store leaves this process's own word.
@@ -106,6 +108,8 @@ t node scripts/test-replay-consumed-hold.js
 docker exec "$REDIS_CONTAINER_ID" redis-cli CONFIG SET appendonly yes
 t node scripts/test-state-db.js
 t node scripts/test-stores-pg.js
+# MPP session payments with their channel state on a REAL postgres (every scenario of the offline suite, the restart through a new store instance)
+t node scripts/test-mpp-sessions-pg.js
 # The Solana activity scans' stored state: one row a wallet, written in chunks under a lease, read one wallet at a time, bounded.
 t node scripts/test-solana-activity-store-pg.js
 # The stock token swap reader on the database: one replica walks under the lease, a restart resumes from the row, a tick saves nothing over a newer row.

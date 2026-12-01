@@ -1616,6 +1616,34 @@ jobs:
               ;;
           esac
 
+      # MPP session payments (src/mpp-sessions.js): one word on
+      # /api/gateway-status, present only while the switch is set. attention
+      # pages; ok, and off (the word absent on a document that was read),
+      # close; unknown does neither. The status Worker runs the same check
+      # under the same title.
+      - name: MPP sessions check (alarm when session channels need a look)
+        if: always()
+        continue-on-error: true
+        run: |
+          WORD=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r 'if has("mppSessions") then (.mppSessions.status // "unknown") elif has("tweetQueue") then "off" else "unknown" end' 2>/dev/null || echo unknown)
+          echo "mpp sessions: $WORD"
+          TITLE="Scheduled check needs review: mpp-sessions"
+          OPEN=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty' 2>/dev/null || echo "")
+          case "$WORD" in
+            attention)
+              if [ -z "$OPEN" ]; then
+                node scripts/check-issue.js --title "$TITLE" --trust-owner >/dev/null 2>&1 || echo "issue create failed"
+              else
+                gh issue comment "$OPEN" --repo "$GITHUB_REPOSITORY" --body "Still needs review at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null 2>&1 || true
+              fi
+              ;;
+            ok|off)
+              if [ -n "$OPEN" ]; then
+                gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null 2>&1 || true
+              fi
+              ;;
+          esac
+
       # Arc settlements Circle left pending (src/circle-pending.js): one word on
       # /api/gateway-status. unresolved / full page; ok and off close;
       # near_capacity and unknown do neither.

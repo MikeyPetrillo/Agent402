@@ -34,7 +34,7 @@ import { awsMarketplaceOffered } from "./aws-marketplace-gate.js";
 /** The rail a prepaid-credits pack purchase is booked on (never counted). */
 export const PACK_RAIL = "card-prepaid";
 /** The wires a payment over MPP is booked under (src/server.js, src/mpp-*.js). */
-export const MPP_WIRES = Object.freeze(["mpp", "mpp-tempo", "mpp-stripe", "mpp-lightning", "mpp-tempo-subscription"]);
+export const MPP_WIRES = Object.freeze(["mpp", "mpp-tempo", "mpp-stripe", "mpp-lightning", "mpp-tempo-subscription", "mpp-session"]);
 /** The card wire of a paid subscription invoice (src/stripe-subscriptions.js). */
 export const CARD_SUBSCRIPTION_WIRE = "stripe-subscription";
 

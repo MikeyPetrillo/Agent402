@@ -1,0 +1,203 @@
+#!/usr/bin/env node
+// MPP session payments through the real server (src/server.js in paid mode),
+// paid by a stock mppx session client over the fake Tempo chain served on a
+// local port (scripts/lib/fake-tempo-escrow.js). The gate's own rules are in
+// scripts/test-mpp-sessions.js; this suite holds what only the whole server
+// shows: the 402 with and without the switch, one sale per call at list price
+// under the session wire, the signed receipt, no sale and no debt for a call
+// that was not served, the status word, the statement and the rails entry.
+import "./lib/offline-stores.js";
+import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { Challenge } from "mppx";
+import { bootPaidWires } from "./lib/paid-wires-rig.js";
+import { createFakeTempo } from "./lib/fake-tempo-escrow.js";
+import { makeBuyer } from "./lib/mpp-session-rig.js";
+import { verifyReceipt, RECEIPT_HEADER, RECEIPT_KEYS_PATH, SIGNED_RAILS } from "../src/receipt-signing.js";
+import { settlementKindOf } from "../src/gateway-wire.js";
+import { MPP_WIRES } from "../src/revenue-sources.js";
+import { MPP_SESSION_WIRE } from "../src/mpp-sessions.js";
+import { serverSource } from "./lib/server-source.js";
+
+let passed = 0;
+const failures = [];
+async function test(name, fn) {
+  try { await fn(); passed++; console.log(`ok   ${name}`); }
+  catch (e) { failures.push(name); console.log(`FAIL ${name}\n     ${String(e?.stack || e).split("\n").slice(0, 6).join("\n     ")}`); }
+}
+const { privateKey } = generateKeyPairSync("ed25519");
+const RECEIPT_ENV = { RECEIPT_SIGNING_KEY: Buffer.from(privateKey.export({ type: "pkcs8", format: "pem" })).toString("base64"), RECEIPT_SIGNING_KEY_ID: "r1-test" };
+const operatorKey = generatePrivateKey();
+const operator = privateKeyToAccount(operatorKey);
+const TREASURY = "0x000000000000000000000000000000000000dEaD"; // the rig server's payTo
+const HASH = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "session" }) };
+const offersOf = (res) => { try { return Challenge.deserializeList(res.headers.get("www-authenticate") || ""); } catch { return []; } };
+const salesOf = async (rig) => {
+  const doc = await rig.operator("/__operator/sales.json");
+  return Array.isArray(doc?.recentExternal) ? doc.recentExternal : [];
+};
+
+const chain = createFakeTempo();
+const rpc = await chain.listen();
+let off = null, on = null;
+try {
+  off = await bootPaidWires({ label: "mpp-sessions-off", env: { ...RECEIPT_ENV, TEMPO_CURRENCY: "usdc" } });
+  on = await bootPaidWires({ label: "mpp-sessions-on", env: { ...RECEIPT_ENV, TEMPO_CURRENCY: "usdc", TEMPO_RPC_URL: rpc.url, TEMPO_SESSION_OPERATOR_KEY: operatorKey, MPP_SESSION_STORE: "memory", MPP_SESSION_SETTLE_MIN_USD: "0.000001", MPP_SESSION_SWEEP_SECONDS: "15" } });
+
+  await test("switch off: no session offer, no rails entry, no status word, no statement", async () => {
+    const r = await fetch(`${off.url}/api/hash`, HASH);
+    assert.equal(r.status, 402);
+    assert.equal(offersOf(r).some((c) => c.intent === "session"), false);
+    assert.ok(offersOf(r).some((c) => c.method === "tempo" && c.intent === "charge"), "the one-shot Tempo offer is there as before");
+    assert.equal("mppSessions" in (await (await fetch(`${off.url}/api/rails`)).json()), false);
+    assert.equal("mppSessions" in (await off.gatewayStatus()), false);
+    assert.equal((await fetch(`${off.url}/api/mpp/session/0x${"1".repeat(64)}`)).status, 404);
+    assert.equal(/MPP session payments enabled|\[mpp-session\]/.test(off.log()), false);
+    assert.equal((await (await fetch(`${off.url}/llms.txt`)).text()).includes("MPP sessions"), false);
+    assert.equal("mppSessions" in ((await (await fetch(`${off.url}/api/pricing`)).json()).payment || {}), false);
+  });
+
+  await test("switch on: the 402 gains the session offer, last, and nothing else in it changes", async () => {
+    const a = await fetch(`${off.url}/api/hash`, HASH);
+    const b = await fetch(`${on.url}/api/hash`, HASH);
+    assert.equal(b.status, 402);
+    const offA = offersOf(a), offB = offersOf(b);
+    assert.deepEqual(offB.slice(0, offA.length).map((c) => `${c.method}/${c.intent}`), offA.map((c) => `${c.method}/${c.intent}`));
+    assert.deepEqual(offB.slice(offA.length).map((c) => `${c.method}/${c.intent}`), ["tempo/session"]);
+    const x402 = (r) => JSON.parse(Buffer.from(r.headers.get("payment-required"), "base64").toString("utf8"));
+    const strip = (o) => JSON.parse(JSON.stringify(o).split(off.url).join("H").split(on.url).join("H"));
+    const pa = strip(x402(a)), pb = strip(x402(b));
+    for (const acc of [...pa.accepts, ...pb.accepts]) { if (acc.extra) { delete acc.extra.feePayer; } }
+    assert.deepEqual(pb.accepts.map((x) => [x.scheme, x.network, x.amount, x.asset]), pa.accepts.map((x) => [x.scheme, x.network, x.amount, x.asset]), "the x402 offers are the same");
+    assert.deepEqual(Object.keys(pb.extensions || {}).sort(), Object.keys(pa.extensions || {}).sort());
+    const s = offB.find((c) => c.intent === "session");
+    assert.equal(s.request.methodDetails.operator.toLowerCase(), operator.address.toLowerCase());
+    const rails = await (await fetch(`${on.url}/api/rails`)).json();
+    assert.equal(rails.mppSessions.intent, "session");
+    assert.deepEqual(rails.mppSessions.currencies, ["USDC.e"]);
+    assert.deepEqual((await on.gatewayStatus()).mppSessions, { status: "ok" });
+    assert.equal(/MPP session payments enabled/.test(on.log()), true);
+    const llms = await (await fetch(`${on.url}/llms.txt`)).text();
+    assert.ok(llms.includes("**MPP sessions, one deposit for many calls") && llms.includes("/api/mpp/session/{channelId}"));
+    assert.equal(((await (await fetch(`${on.url}/api/pricing`)).json()).payment || {}).mppSessions?.intent, "session");
+    assert.equal(on.log().includes(operatorKey.slice(2, 40)), false, "the operator key is never logged");
+  });
+
+  const buyer = makeBuyer(chain);
+  let channelId = null;
+  await test("a session call is served, booked once at list price under the session wire, and carries a signed receipt", async () => {
+    const before = (await salesOf(on)).length;
+    const p = await buyer.pay(`${on.url}/api/hash`, HASH);
+    const body = await p.res.text();
+    assert.equal(p.res.status, 200, body.slice(0, 300));
+    assert.ok(JSON.parse(body));
+    channelId = p.payload.channelId.toLowerCase();
+    assert.ok(p.res.headers.get("payment-receipt"));
+    assert.equal(p.res.headers.get("payment-response"), null, "no x402 settlement ran");
+    const keys = (await (await fetch(`${on.url}${RECEIPT_KEYS_PATH}`)).json()).keys;
+    const v = verifyReceipt(p.res.headers.get(RECEIPT_HEADER), { keys, responseBody: body });
+    assert.equal(v.valid, true, `receipt: ${v.reason}`);
+    assert.equal(v.record.rail, "mpp-session");
+    assert.equal(v.record.network, "eip155:4217");
+    assert.equal(v.record.payer, buyer.account.address.toLowerCase());
+    assert.ok(v.record.settlement.startsWith(`${channelId}:`));
+    const second = await buyer.pay(`${on.url}/api/hash`, HASH);
+    assert.equal(second.res.status, 200);
+    const v2 = verifyReceipt(second.res.headers.get(RECEIPT_HEADER), { keys });
+    assert.notEqual(v2.record.settlement, v.record.settlement, "each call has its own settlement reference");
+    await new Promise((r) => setTimeout(r, 400));
+    const sales = await salesOf(on);
+    assert.equal(sales.length - before, 2, "two calls, two sales");
+    const price = Number(p.challenge.request.amount) / 1e6;
+    for (const s of sales) {
+      assert.equal(s.slug, "hash");
+      assert.equal(s.priceUsd, price);
+      assert.equal(s.network, "tempo");
+      assert.equal(s.payer, buyer.account.address.toLowerCase());
+      assert.equal(s.tx, null, "a session call names no transaction of its own");
+    }
+    // The wire those rows carry, and how it reads on the books.
+    const src = serverSource();
+    assert.match(src, /const wireFor = \(\) => \(mppSessionCallOf\(req\) \? MPP_SESSION_WIRE : /);
+    assert.equal(MPP_SESSION_WIRE, "mpp-session");
+    assert.equal(settlementKindOf("mpp-session"), "offchain");
+    assert.ok(MPP_WIRES.includes("mpp-session") && SIGNED_RAILS.includes("mpp-session"));
+  });
+
+  await test("a call the route refuses on input is not charged, not booked and owes nothing", async () => {
+    const before = await (await fetch(`${on.url}/api/mpp/session/${channelId}`)).json();
+    const bad = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) };
+    const { credential } = await buyer.credentialFor(`${on.url}/api/hash`, HASH);
+    const r = await buyer.send(`${on.url}/api/hash`, credential, bad);
+    assert.ok(r.status >= 400 && r.status < 500, `refused (${r.status})`);
+    await new Promise((r2) => setTimeout(r2, 300));
+    const after = await (await fetch(`${on.url}/api/mpp/session/${channelId}`)).json();
+    assert.equal(after.spent, before.spent);
+    assert.equal((await salesOf(on)).length, 2);
+    assert.equal(/booked as owed/.test(on.log()), false);
+    // The credential it did not spend still pays.
+    assert.equal((await buyer.send(`${on.url}/api/hash`, credential, HASH)).status, 200);
+  });
+
+  await test("a buyer gone before the call started: the hold goes back to the channel, nothing is booked and nothing is owed", async () => {
+    const before = await (await fetch(`${on.url}/api/mpp/session/${channelId}`)).json();
+    const salesBefore = (await salesOf(on)).length;
+    const { credential } = await buyer.credentialFor(`${on.url}/api/hash`, HASH);
+    // The gate's read of the channel's state on chain is cached a few seconds;
+    // past that it reads again, and a slow chain keeps the call in the gate
+    // long enough for the buyer to leave before any byte is written.
+    await new Promise((r) => setTimeout(r, 5300));
+    chain.setDelay(350);
+    const ac = new AbortController();
+    const gone = buyer.send(`${on.url}/api/hash`, credential, { ...HASH, signal: ac.signal }).then(() => "answered", () => "aborted");
+    await new Promise((r) => setTimeout(r, 120));
+    ac.abort();
+    assert.equal(await gone, "aborted");
+    chain.setDelay(0);
+    await new Promise((r) => setTimeout(r, 2500));
+    const after = await (await fetch(`${on.url}/api/mpp/session/${channelId}`)).json();
+    assert.equal(after.spent, before.spent, "nothing stays charged");
+    assert.equal((await salesOf(on)).length, salesBefore, "an undelivered call is not a sale");
+    assert.equal(/booked as owed/.test(on.log()), false);
+  });
+
+  await test("identity-bound, model and seller-paying routes carry no session offer and refuse a session credential", async () => {
+    const pricing = await (await fetch(`${on.url}/api/pricing`)).json();
+    const list = pricing.endpoints || pricing.tools || [];
+    const pathOf = (slug) => list.find((e) => e.slug === slug);
+    for (const slug of ["memory-set", "route-execute", "attest"]) {
+      const e = pathOf(slug);
+      if (!e) continue;
+      const [m, path] = String(e.route || `${e.method} ${e.path}`).split(" ");
+      const r = await fetch(`${on.url}${path}`, { method: m, ...(m === "POST" ? { headers: { "Content-Type": "application/json" }, body: "{}" } : {}) });
+      if (r.status !== 402) continue;
+      assert.equal(offersOf(r).some((c) => c.intent === "session"), false, `${slug} offers no session`);
+      const { credential } = await buyer.credentialFor(`${on.url}/api/hash`, HASH);
+      const paid = await fetch(`${on.url}${path}`, { method: m, headers: { Authorization: credential, "Content-Type": "application/json" }, ...(m === "POST" ? { body: "{}" } : {}) });
+      assert.notEqual(paid.status, 200, `${slug} is not served on a session credential`);
+    }
+  });
+
+  await test("the statement and the sweep: spend settles to the payTo and the totals agree", async () => {
+    const st = await (await fetch(`${on.url}/api/mpp/session/${channelId}`)).json();
+    assert.equal(st.status, "open");
+    assert.equal(st.spent, "0.003000", "three kept calls");
+    let settled = 0n;
+    for (let i = 0; i < 40 && settled === 0n; i++) { await new Promise((r) => setTimeout(r, 500)); settled = chain.channel(channelId).settled; }
+    assert.ok(settled > 0n, "the sweep settled the channel");
+    const after = await (await fetch(`${on.url}/api/mpp/session/${channelId}`)).json();
+    assert.equal(BigInt(Math.round(Number(after.settledOnChain) * 1e6)), settled);
+    assert.equal(chain.paidTo(TREASURY), settled, "what settled went to the payTo");
+    assert.equal(chain.sent().filter((t) => t.fn === "settle").every((t) => t.from === operator.address.toLowerCase()), true);
+    assert.deepEqual((await on.gatewayStatus()).mppSessions, { status: "ok" });
+    assert.equal((await fetch(`${on.url}/api/mpp/session/not-an-id`)).status, 400);
+    assert.equal((await fetch(`${on.url}/api/mpp/session/0x${"2".repeat(64)}`)).status, 404);
+  });
+} finally {
+  await on?.stop();
+  await off?.stop();
+  await rpc.close();
+}
+console.log(`\n${passed} passed, ${failures.length} failed${failures.length ? `: ${failures.join("; ")}` : ""}`);
+process.exit(failures.length ? 1 : 0);

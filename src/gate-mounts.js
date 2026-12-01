@@ -4,7 +4,7 @@
 // that serves requests, never from a switch alone.
 const MOUNTED = new Set();
 
-export const GATE_NAMES = Object.freeze(["hangupHook", "mppShim", "tempo", "stripe", "lightning", "credits", "idempotency", "x402", "x402PayerScreen", "replayGuard", "pow", "receiptSigner", "mppSubscriptions"]);
+export const GATE_NAMES = Object.freeze(["hangupHook", "mppShim", "tempo", "stripe", "lightning", "credits", "idempotency", "x402", "x402PayerScreen", "replayGuard", "pow", "receiptSigner", "mppSubscriptions", "mppSession"]);
 
 /** Record that `names` are mounted. An unknown name throws, so a typo cannot
  *  leave a mounted gate unread. */

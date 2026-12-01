@@ -567,7 +567,9 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
     const awaitAt = server.indexOf("try { await reserveHangupForgiveness(");
     const mwStart = server.lastIndexOf("app.use(async (req, res, next) => {", awaitAt);
     const ticketMw = mwStart >= 0 && awaitAt > mwStart ? server.slice(mwStart, awaitAt) : "";
-    const early = /\n {4}if \(req\.tempoSettled((?: \|\| [A-Za-z]+\(req\))*)\) return next\(\);/.exec(ticketMw);
+    // An MPP session call is the one Tempo-paid request that does take a
+    // ticket: its price is held on a channel, not settled on chain.
+    const early = /\n {4}if \(\(req\.tempoSettled && !mppSessionCallOf\(req\)\)((?: \|\| [A-Za-z]+\(req\))*)\) return next\(\);/.exec(ticketMw);
     const tempoAt = early ? mwStart + early.index : -1;
     const closeAt = server.indexOf("res.once(\"close\", () => {\n      closed = true;\n      if (!reserved) return;", tempoAt);
     const outcomeAt = server.indexOf("onResponseEnd(req, res, () => { decided = true; if (late) { clearTimeout(late); late = null; } if (reserved) settle(); });", tempoAt);
@@ -578,7 +580,7 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
     ok(/reserved = true;\s*\n\s*if \(decided\) settle\(\);\s*\n\s*if \(closed \|\| res\.destroyed\) \{\s*\n\s*settle\(\);/.test(tail), "the ticket is settled once the response ended, including a close during the read");
     // A close settles a channel's ticket at once and any other once the
     // outcome is known (scripts/test-hangup-claim-wait.js drives it).
-    ok(/if \(decided \|\| isBatchSettlementRequest\(req\)\) \{ settle\(\); return; \}\s*\n\s*late = setTimeout\(contained\("hangup-ticket-late-settle", settle\), HANGUP_INFLIGHT_WINDOW_MS\(\)\);/.test(server.slice(closeAt, closeAt + 400)), "a close settles a payment channel's ticket at once, any other at its outcome (or one in-flight window later, inside contained())");
+    ok(/if \(decided \|\| isBatchSettlementRequest\(req\) \|\| mppSessionCallOf\(req\)\) \{ settle\(\); return; \}\s*\n\s*late = setTimeout\(contained\("hangup-ticket-late-settle", settle\), HANGUP_INFLIGHT_WINDOW_MS\(\)\);/.test(server.slice(closeAt, closeAt + 400)), "a close settles a channel's ticket at once (an x402 payment channel, an MPP session), any other at its outcome (or one in-flight window later, inside contained())");
     ok(outcomeAt > 0, "the outcome listener clears the late settle timer, so a buyer who left mid-run does not hold the request for the in-flight window");
     // What `settle()` passes as `abandoned` is pinned AFTER the booted cases
     // (b, b3, b4 drive the behavior), so a mutation there fails on behavior

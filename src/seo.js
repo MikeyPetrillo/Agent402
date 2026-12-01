@@ -26,6 +26,8 @@ import { RAILS, RAILS_OR, countWord } from "./rails.js";
 import { IDEM_MAX_BODY_LABEL } from "./idempotency-limits.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { batchOfferPublic } from "./batch-settlement.js";
+import { mppSessionOfferPublic } from "./mpp-sessions.js";
+import { offersServed, OFFER_HEADER, OFFER_JWKS_PATH, OFFER_DID_PATH, OFFER_VERIFY_PATH } from "./offer-signing.js";
 import { CHAIN_PAGES } from "./market-page.js";
 import { robinhoodAssetText } from "./cashcat-accept.js";
 import { EXEC_TIERS } from "./tools/route-execute.js";
@@ -499,6 +501,21 @@ function paymentChannelsLine() {
   return ` **Payment channels, one deposit for many calls (x402 \`batch-settlement\`).** On ${chains.join(" and ") || ch.networks.join(", ")} the 402 also carries a \`batch-settlement\` accept, last in \`accepts\`: the first call deposits USDC into the channel escrow, and each later call carries one signed cumulative voucher, with no transaction per call. Vouchers are claimed on chain in batches; an x402 channel call is charged to the channel only on its final 200, and a channel idle for ${idle} gets its unused deposit refunded. Identity-bound routes, routes with a lasting effect and the long-running reports offer the other accepts only. Machine-readable: \`/api/pricing\` (\`payment.acceptKinds\`, \`payment.paymentChannels\`) and \`/api/rails\`.`;
 }
 
+/** MPP session payments (src/mpp-sessions.js), as one sentence for llms.txt,
+ *  from the live offer; empty while off or withheld. */
+function mppSessionsLine(baseUrl) {
+  const s = mppSessionOfferPublic();
+  if (!s) return "";
+  return ` **MPP sessions, one deposit for many calls (\`tempo\` \`session\`).** On the tools that take them, the 402 also carries a \`tempo\` \`session\` challenge, last in \`WWW-Authenticate\`: the first call opens a payment channel on Tempo with a deposit in ${s.currencies.join(" or ")} (the challenge suggests one), and each later call sends a signed voucher instead of a transaction. A call is counted against the channel only when it answers 200; any other answer gives its amount back to the channel. This server collects what was spent on chain in aggregate, and a close returns the rest of the deposit. A stock MPP session client (\`mppx\`) pays it as is. Totals for a channel: \`GET ${baseUrl}${s.statement}\`. Not offered on wallet-identity routes, metered and model-backed routes, or routes that buy from an outside seller; where a session cannot carry a call, the 402 still lists every other way to pay.`;
+}
+
+/** Signed offers (src/offer-signing.js), as one sentence for llms.txt; empty
+ *  while no 402 carries one. */
+function signedOffersLine(baseUrl) {
+  if (!offersServed()) return "";
+  return ` **Signed offers.** Every 402 that carries \`PAYMENT-REQUIRED\` also carries \`${OFFER_HEADER}\`: a compact JWS (Ed25519) over the resource, the method, an expiry and one digest per accept (its scheme, network, asset, payTo and amount), so the quote can be checked before paying and shown to someone else afterwards. Keys: \`${baseUrl}${OFFER_JWKS_PATH}\` (a JWK Set) and \`${baseUrl}${OFFER_DID_PATH}\` (did:web). Free check: \`POST ${baseUrl}${OFFER_VERIFY_PATH}\` with \`{ offer, paymentRequired }\`.`;
+}
+
 /** The full llms text: every section, the skill packs and every tool category.
  *  /llms-full.txt is this plus the learn summaries and the catalog lines. */
 /** Identity-bound routes, read from the same flag the gates and tool pages read
@@ -970,6 +987,8 @@ ${[
     mppFlagshipLlmsBlock(catalog, { compact: true }).replace(" Prices are the catalog's; what each answers is in /llms-full.txt, and the list", " The list").replace(": a good first call for a new MPP client.", ": a first call for a new MPP client."),
     gatewayNanopaymentsLine(),
     paymentChannelsLine(),
+    mppSessionsLine(baseUrl),
+    signedOffersLine(baseUrl),
     upstreamKeyBrief(catalog),
     ...sections,
     identity,

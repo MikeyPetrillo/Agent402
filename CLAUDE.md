@@ -29,6 +29,13 @@ LLC: credit the entity, never a personal name.
   flagships (both wired to `/mcp` through `x402Loopback`, off in FREE_MODE; see `.claude/rules/mcp.md`).
 - `src/mpp-shim.js`, `src/mpp-tempo.js`, `src/mpp-stripe.js`, `src/mpp-subscriptions.js`: MPP
   wire support. x402 keeps sole settlement authority on the evm path; the shim only translates.
+- `src/offer-signing.js`: signed offers (an `Agent402-Offer` JWS on every 402 that carries
+  PAYMENT-REQUIRED, one digest per accept; keys as a JWK Set and a did:web document; off unless
+  `OFFER_SIGNING_KEY`; `.claude/rules/payments.md`).
+- `src/mpp-sessions.js`, `src/mpp-session-store.js`: MPP session payments (`tempo` `session`: a
+  deposit in a channel, a signed voucher per call, settled in aggregate; off unless
+  `TEMPO_SESSION_OPERATOR_KEY`; a call is held before the route and kept only on a final 200;
+  `.claude/rules/payments.md`).
 - `src/credits.js`: prepaid card credits (hold at authorize, debit on a final 200).
 - `src/human-checkout.js`, `src/stripe-subscriptions.js`, `src/monitor-scheduler.js`: card
   report products and recurring monitors.
