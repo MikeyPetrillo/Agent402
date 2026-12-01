@@ -61,14 +61,12 @@ import { advertisedIds, advertisedExpiring } from "./lib/advertised-expiry.js";
 import { guardExitCode, STALE_HIGH_ONLY_EXIT, STALE_HIGH_ONLY_MARKER } from "./lib/model-drift-result.js";
 requireUpstreamCosts("test-gateway-model-ids");
 
-// STEALTH listings (stealth/ox-alpha) are the ONE id class this guard must not
+// STEALTH listings (none today: STEALTH_MODEL_IDS is empty) are the ONE id class this guard must not
 // fail on. A cloaked model is published under a pseudonym while a lab collects
 // traffic and is DELETED without notice the moment it is unmasked - that is
 // the expected end of its life, not a defect in our tables, and failing CI on
 // it would block every unrelated change on somebody else's release schedule.
-// Losing one is still reported loudly (and production drops the tier on its
-// own - see probeOxAlphaAvailability in llm-gateway-kit.js), just not as a
-// failure. Nothing else gets this treatment: every other dead id is a bug.
+// Losing one is still reported loudly, just not as a failure. Nothing else gets this treatment: every other dead id is a bug.
 const STEALTH = new Set(STEALTH_MODEL_IDS);
 const isStealth = (p) => STEALTH.has(p);
 const warn = (m) => console.log(`WARN - ${m}`);

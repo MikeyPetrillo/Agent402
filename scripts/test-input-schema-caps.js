@@ -58,9 +58,7 @@ const NOT_ONE_FIELD = new Map([
 // browser starts) is stated in its description.
 const BROWSER_GATED = new Set(["html-frames.html"]);
 const browserMissing = (outcome) => /Browser unavailable/i.test(outcome);
-const ANSWERS_BEFORE_READING = new Map([
-  ["v1-chat-ox.model", "the tier's one model was withdrawn upstream, so every call is answered 503 whatever it sends"],
-]);
+const ANSWERS_BEFORE_READING = new Map([]);
 // A cap that holds on a value no generated form makes: the longest value the
 // handler takes, built here from the kit's own rule.
 const LONGEST_FORM = new Map([]);

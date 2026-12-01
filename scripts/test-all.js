@@ -309,7 +309,7 @@ const NETWORK = new Set([
   "/api/llm", "/api/llm-pro", "/api/llm-premium",
   // OpenAI-compatible gateway: every call hits OpenRouter upstream. Returns
   // 503 without OPENROUTER_API_KEY — same tolerance as the LLM proxy.
-  "/v1/nano/chat/completions", "/v1/auto/chat/completions", "/v1/grounded/chat/completions", "/v1/ox/chat/completions", "/v1/chat/completions", "/v1/pro/chat/completions", "/v1/premium/chat/completions", "/v1/metered/chat/completions",
+  "/v1/nano/chat/completions", "/v1/auto/chat/completions", "/v1/grounded/chat/completions", "/v1/chat/completions", "/v1/pro/chat/completions", "/v1/premium/chat/completions", "/v1/metered/chat/completions",
   // Embeddings wire path: hits OpenAI upstream. 503 without OPENAI_API_KEY —
   // same tolerance as the LLM proxy.
   "/v1/embeddings",

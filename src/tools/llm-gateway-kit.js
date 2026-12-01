@@ -83,129 +83,16 @@ export function bad(message, statusCode = 400) {
 }
 
 // ---------------------------------------------------------------------------
-// Stealth (cloaked) model listings - models a lab runs on OpenRouter under a
-// pseudonym while it collects real traffic. TWO properties follow from that,
-// and both are load-bearing here:
-//
-//   1. They are FREE (prompt/completion priced at 0 upstream) because the
-//      provider is paid in DATA: prompts and completions are logged and used
-//      by the lab. That is a disclosure obligation, not a footnote - the tier
-//      description says it plainly and `zdr:true` is REFUSED (we cannot honour
-//      zero-data-retention on a model whose whole deal is retention).
-//   2. They VANISH without notice when the lab unmasks the model. So the id
-//      must never be able to fail CI (scripts/test-gateway-model-ids.js treats
-//      STEALTH_MODEL_IDS as a loud warning, not a failure) and must never
-//      surface to a buyer as a 500.
-//
-// Vanish tolerance is two layers:
-//   • OX_ALPHA_ENABLED=off - synchronous operator kill switch, read when the
-//     catalog is built (server.js), same shape as OPENROUTER_TTS_ENABLED. The
-//     tier disappears from the catalog entirely on the next boot: no route, no
-//     402, no /v1/models entry, no /api/pricing row.
-//   • probeOxAlphaAvailability() - a single non-blocking boot read of the live
-//     OpenRouter catalog. If the id is GONE it logs loudly, drops the model
-//     from GET /v1/models, and makes the tier answer 503 before any upstream
-//     round-trip. @x402/express settles only a <400 response, so that 503 is
-//     never charged. It FAILS OPEN on an unreadable catalog (the boot
-//     /supported guard's lesson: our own egress being down is
-//     indistinguishable from an upstream deletion, and wiping a working tier
-//     on it would be self-inflicted).
-export const OX_MODEL = "stealth/ox-alpha";
-export const OX_ROUTE = "/v1/ox/chat/completions";
+// Stealth (cloaked) model listings: models a lab runs upstream under a
+// pseudonym, free while it collects traffic and withdrawn without notice. The
+// one tier that sold such a model (the Ox Alpha preview) is retired: its route
+// answers 410 with the replacement (src/retired-tools.js). No tier is a
+// stealth tier today; the list the live-catalog guard tolerates losing
+// (scripts/test-gateway-model-ids.js) is therefore empty, and the `stealth`,
+// `lockedModel`, `logsPrompts` and `available` tier fields stay for a tier
+// that declares them.
 /** Ids the live-catalog CI guard must tolerate losing. */
-export const STEALTH_MODEL_IDS = Object.freeze([OX_MODEL]);
-const OX_MODELS_CATALOG_URL = "https://openrouter.ai/api/v1/models";
-// Default OFF since 2026-09-03: stealth/ox-alpha has had no upstream endpoints
-// since early September (the boot probe 503s it; prod runs OX_ALPHA_ENABLED=OFF),
-// and a fresh self-host must not advertise a dead tier. "on" re-enables it if
-// the listing ever returns.
-const OX_ENABLED = () => String(process.env.OX_ALPHA_ENABLED || "off").toLowerCase() === "on";
-// Set true ONLY by a successful catalog read that did not list the id. An
-// unreadable catalog never sets it (fail open).
-let oxUpstreamMissing = false;
-export function oxAlphaAvailable() { return OX_ENABLED() && !oxUpstreamMissing; }
-export function _setOxUpstreamMissingForTest(v) { oxUpstreamMissing = !!v; oxPricing = null; }
-
-// --- upstream-price proof, for the free-trial exception -------------------
-// The trial path is otherwise limited to pure-CPU routes so a free call can
-// never give away upstream money. Offering a metered /v1 route there is only
-// safe while we can PROVE the upstream bill is $0 - and a stealth listing can
-// be repriced without notice, so this must FAIL CLOSED in every direction:
-//
-//   • before the first successful probe            -> false
-//   • probe errored / catalog unreadable           -> false once stale
-//   • the record is gone from the catalog          -> false (cleared)
-//   • pricing is anything other than "0" / "0"     -> false
-//
-// Only the most recent SUCCESSFUL read counts, and it must still be FRESH.
-// The probe runs hourly, so the default window tolerates two consecutive
-// failures before the trial switches itself off; a sustained outage closes it.
-// The comparison is on the RAW strings OpenRouter returns ("0"), then on the
-// parsed number, so neither "0.0000001" nor a non-numeric value can read as free.
-const OX_PRICING_MAX_AGE_MS = () => Number(process.env.OX_PRICING_MAX_AGE_MS) || 3 * 60 * 60_000; // call-time read
-let oxPricing = null; // { prompt, completion, checkedAt } from the last successful read, or null
-
-/** Last-seen upstream pricing for the stealth model: {prompt, completion,
- *  checkedAt} as reported by OpenRouter, or null when never read / the record
- *  is gone. For operator surfaces - it explains WHY the trial is or is not
- *  being offered. Never an assertion of freeness on its own; use
- *  oxUpstreamIsFree() for that. */
-/** Test seam: set the last-seen pricing directly, so a guard can prove the
- *  freeness check fails closed without reaching the network. */
-export const __oxTest = { setPricing(v) { oxPricing = v; } };
-
-export function oxUpstreamPricing() {
-  return oxPricing ? { ...oxPricing } : null;
-}
-
-/** True ONLY when the last successful catalog read saw stealth/ox-alpha priced
- *  at exactly 0 prompt AND 0 completion, and that reading is still fresh.
- *  False on any error, any missing record, any non-zero price, and before the
- *  first successful probe. */
-export function oxUpstreamIsFree() {
-  if (!oxPricing) return false;
-  if (!(Date.now() - oxPricing.checkedAt < OX_PRICING_MAX_AGE_MS())) return false;
-  const zero = (v) => (typeof v === "string" || typeof v === "number") && String(v).trim() !== "" && Number(v) === 0;
-  return zero(oxPricing.prompt) && zero(oxPricing.completion);
-}
-
-/** One-shot boot probe: is the stealth id still listed upstream? Returns true
- *  (live), false (gone - tier disabled in-process) or null (unreadable - left
- *  as-is). `fetchImpl` is the test seam. */
-export async function probeOxAlphaAvailability({ fetchImpl } = {}) {
-  const f = fetchImpl || globalThis.fetch;
-  try {
-    const res = await f(OX_MODELS_CATALOG_URL, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(15_000) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const j = await res.json();
-    // A catalog that shrinks below the floor is a READ FAILURE, not a verdict
-    // (same rule as the CI guard) - refuse to delist on it.
-    if (!Array.isArray(j?.data) || j.data.length < 100) throw new Error(`implausible catalog (${j?.data?.length} entries)`);
-    const record = j.data.find((m) => m?.id === OX_MODEL) || null;
-    const live = !!record;
-    oxUpstreamMissing = !live;
-    // Price proof rides the SAME read - no second network call. A successful
-    // read is the only thing that may set it, and a missing record clears it.
-    oxPricing = record
-      ? { prompt: record.pricing?.prompt, completion: record.pricing?.completion, checkedAt: Date.now() }
-      : null;
-    if (!live) {
-      console.warn(
-        `WARNING: ${OX_MODEL} is GONE from the live OpenRouter catalog. ${OX_ROUTE} now answers 503 ` +
-        "before any upstream call (a >=400 cancels settlement, so an x402 buyer is not charged) and the model is " +
-        "dropped from GET /v1/models. This is the EXPECTED end of a stealth listing: set OX_ALPHA_ENABLED=off " +
-        "to remove the route from the catalog on the next boot, or repoint the tier at the unmasked model id."
-      );
-    }
-    return live;
-  } catch (e) {
-    console.warn(
-      `WARNING: could not verify ${OX_MODEL} against the live OpenRouter catalog ` +
-      `(${String(e?.message || e).slice(0, 140)}) - leaving ${OX_ROUTE} exactly as it is (fail open).`
-    );
-    return null;
-  }
-}
+export const STEALTH_MODEL_IDS = Object.freeze([]);
 
 // ---------------------------------------------------------------------------
 // Auto tier — eval-ranked model routing. The buyer sends messages and NO
@@ -537,7 +424,7 @@ export const TIERS = {
     // A tier whose default model REASONS before it speaks (claude-opus-5) needs
     // room before the first visible token: on the Responses wire a hardcoded
     // 1,024 was consumed entirely by reasoning and our own documented example
-    // answered 502 (2026-09-02 audit). Same lever the ox tier already had.
+    // answered 502 (2026-09-02 audit). The same lever a locked-model tier uses.
     defaultMaxTokens: 4_096,
     maxPrice: { prompt: 20, completion: 100 }, // catastrophe bound above the priciest allowlisted model
     priority: true, // service_tier "priority" accepted and priced at PRIORITY_PRICE_FACTOR
@@ -630,62 +517,6 @@ export const TIERS = {
     // Every attempt re-runs the search, so a long chain failing AFTER the
     // search would bill it many times over. Two attempts bound it.
     maxAttempts: 2,
-  },
-  // Ox Alpha tier - ONE locked model (stealth/ox-alpha).
-  //
-  // Verified against the live OpenRouter catalog 2026-08-22: pricing
-  // prompt "0" / completion "0", context_length 1,048,576,
-  // max_completion_tokens 131,072, is_moderated false, modality
-  // text+image+video->text, reasoning {mandatory:true, default_enabled:true,
-  // supported_efforts:["max","high","low"], default_effort:"max"}.
-  //
-  // The provider logs prompts (see the STEALTH_MODEL_IDS note above). That is disclosed in
-  // the tool description, on /api/pricing, and on GET /v1/models, and `zdr` is
-  // refused here (logsPrompts below).
-  //
-  // Cost discipline WITHOUT a live price to clamp against: MODEL_COST prices
-  // it 0/0 so the margin clamp is a no-op, which means the ONLY
-  // thing standing between us and a surprise bill is `maxPrice` riding
-  // upstream as provider.max_price. It is set below every real model on
-  // OpenRouter on BOTH sides, so the day Ox Alpha stops being
-  // free, OpenRouter refuses the provider, the call surfaces as an upstream
-  // error (502), settlement is cancelled and nobody is charged. Fails closed,
-  // loudly, on the safe side. (scripts/test-ox-tier.js pins the worst case AT
-  // that bound under MARGIN x price, which is the bound the runtime clamp
-  // cannot compute while the list price is 0.)
-  //
-  // Reasoning: mandatory and default_effort "max", i.e. the model will happily
-  // spend an entire small budget thinking and answer nothing. Measured: a
-  // 32-token budget returned content:null + finish_reason "length"; an
-  // 800-token budget answered in ~10s. So (a) reasoningDefault "lowest" injects
-  // effort "low" (the lowest non-"none" effort it supports), (b) minTokens
-  // raises an absurdly small buyer budget to a floor that can actually answer,
-  // (c) defaultMaxTokens is generous when the buyer sends no cap, and (d)
-  // isEmptyLength still walks/502s if it produces nothing anyway - never a
-  // paid empty 200.
-  //
-  // maxTokens 8,000 is bounded by the 90s upstream timeout, not by cost: at
-  // the ~80 tok/s measured above, 8k output is already at that ceiling. A
-  // timeout is a 504, which cancels settlement.
-  //
-  // maxInputChars 80,000: the model's context is 1M TOKENS, but server.js's
-  // global express.json({limit:"100kb"}) rejects a bigger body first, so
-  // anything past ~90k chars is unreachable regardless (the same ceiling
-  // documented on the premium tier). Advertise what is actually servable.
-  "v1-chat-ox": {
-    route: `POST ${OX_ROUTE}`,
-    price: 0.002,
-    lockedModel: OX_MODEL,
-    stealth: true,
-    logsPrompts: true,          // provider retains prompts -> `zdr` is refused, not silently ignored
-    available: () => oxAlphaAvailable(),
-    reasoningDefault: "lowest", // -> effort "low"; default_effort "max" would eat the budget
-    maxInputChars: 80_000,
-    maxTokens: 8_000,
-    defaultMaxTokens: 4_096,    // generous default: a reasoning model needs room before it speaks
-    minTokens: 1_024,           // floor: below this the measured answer is empty + finish_reason "length"
-    maxPrice: { prompt: 0.005, completion: 0.005 }, // free today; ANY real price is refused upstream
-    prefixes: [OX_MODEL],
   },
 };
 
@@ -2467,7 +2298,7 @@ export function validateRequest(input, tierSlug, { clamp = true } = {}) {
   // honour it as the alias it is instead of silently defaulting the cap.
   const requestedMax = input.max_tokens != null ? input.max_tokens : input.max_completion_tokens;
   // `defaultMaxTokens` lets a tier whose model REASONS before it speaks hand
-  // out a bigger default than the historical 1024 (see v1-chat-ox).
+  // out a bigger default than the historical 1024.
   const tierDefaultMax = Math.min(tier.defaultMaxTokens || DEFAULT_MAX_TOKENS, tier.maxTokens);
   let maxTokens = requestedMax != null ? parseInt(requestedMax, 10) : tierDefaultMax;
   if (Number.isNaN(maxTokens) || maxTokens < 1) maxTokens = tierDefaultMax;
@@ -2475,7 +2306,7 @@ export function validateRequest(input, tierSlug, { clamp = true } = {}) {
   // Output-token FLOOR, only on tiers that declare one. On a mandatory-
   // reasoning model, reasoning tokens are output tokens: a tiny budget is
   // spent thinking and the answer comes back empty with finish_reason
-  // "length" (measured on stealth/ox-alpha at 32 tokens). isEmptyLength
+  // "length" (measured on a reasoning-mandatory model at 32 tokens). isEmptyLength
   // already stops that becoming a paid empty 200 - it walks the chain and
   // ends in a 502 that cancels settlement - but a 502 is not a service. So
   // raise a too-small budget to a floor that can actually answer instead
@@ -2855,12 +2686,6 @@ export const REASONING_MODELS = [
   // none/low/high/max (live catalog 2026-11-12). The budget tiers inject "low",
   // which the direct upstream takes as is (DIRECT_REASONING).
   { id: "deepseek/deepseek-v4.1-flash", efforts: ["none", "low", "high", "max"] },
-  // stealth/ox-alpha: reasoning.mandatory true, default_effort "max" (live
-  // catalog 2026-08-22). Without this row defaultReasoningFor returns null,
-  // the model reasons at "max" by default and a small budget comes back empty
-  // (measured at 32 tokens). Supported efforts are exactly low/high/max - no
-  // "minimal", no "medium" - so "lowest" resolves to "low".
-  { id: "stealth/ox-alpha", efforts: ["low", "high", "max"] },
   // Muse Glimmer 30B: reasoning.mandatory true, default_effort medium, efforts
   // low/medium/high/xhigh (live catalog 2026-09-23). Without this row a small
   // budget is spent reasoning at "medium" and comes back empty.
@@ -5291,44 +5116,6 @@ export const LLM_GATEWAY_TOOLS = [
     handler: makeHandler("v1-chat-grounded"),
   },
   {
-    route: `POST ${OX_ROUTE}`,
-    name: "Chat completions - Ox Alpha (stealth preview, prompts shared)",
-    slug: "v1-chat-ox",
-    category: "llm",
-    price: "$0.002",
-    description:
-      "OpenAI-compatible chat completions served by Ox Alpha (stealth/ox-alpha), a reasoning model with a 1,048,576-token " +
-      "context window. FREE TO USE while the model's own upstream is free: add ?trial=1 and no wallet, key or signup is "
-      + "needed (a per-client allowance, and the response says how much is left). $0.002 per call in USDC over x402 when "
-      + "you want it without an allowance. The model is locked to this route " +
-      "(sending a different model returns a 400 naming its tier). Reasoning is always on; the gateway sets effort \"low\" " +
-      "by default and you can raise it with reasoning.effort (\"low\", \"high\" or \"max\"). Text and image input, up to " +
-      "80,000 chars per request (the HTTP body limit, not the model's context) and 8,000 output tokens. Streaming " +
-      "supported (stream: true). " +
-      "PROMPTS ARE SHARED WITH THE MODEL PROVIDER: this is a stealth (cloaked) preview listing, served at no upstream " +
-      "cost in exchange for the provider RETAINING and reviewing the prompts and completions sent through it. Do not send " +
-      "confidential or personal data on this route; zdr:true is refused here and works on every priced tier instead. " +
-      "The model can also be withdrawn by its provider at any time, at which point this route answers 503 (never a charge).",
-    tags: [...SHARED_TAGS, "reasoning", "long-context", "stealth", "preview", "prompts-shared"],
-    discovery: {
-      bodyType: "json",
-      input: { messages: [{ role: "user", content: "Reply with exactly: OK" }], max_tokens: 1024 },
-      inputSchema: {
-        properties: {
-          messages: INPUT_SCHEMA.properties.messages,
-          model: { type: "string", description: `Optional - locked to ${OX_MODEL}; any other value is a 400 naming the tier that serves it.` },
-          max_tokens: { type: "number", description: "Output token cap (default 4096, floor 1024, tier maximum 8000). Reasoning tokens count against it, which is why the floor exists." },
-          reasoning: { type: "object", description: 'Optional - {effort: "low"|"high"|"max"}. Defaults to "low" so the budget is not spent thinking. This model always reasons; "none"/"minimal"/"medium" are not supported by it.' },
-          cache_control: INPUT_SCHEMA.properties.cache_control,
-          max_completion_tokens: INPUT_SCHEMA.properties.max_completion_tokens,
-        },
-        required: ["messages"],
-      },
-      output: { example: { ...EXAMPLE_OUT, model: OX_MODEL } },
-    },
-    handler: makeHandler("v1-chat-ox"),
-  },
-  {
     route: "POST /v1/chat/completions",
     name: "Chat completions (OpenAI-compatible)",
     slug: "v1-chat",
@@ -5509,7 +5296,7 @@ export function modelsList() {
   const data = [];
   for (const [slug, tier] of Object.entries(TIERS)) {
     // A tier whose upstream model has been withdrawn stops being advertised
-    // here within seconds of boot (see probeOxAlphaAvailability) - /v1/models
+    // here (its `available()` reads false) - /v1/models
     // is the machine-readable surface agents pick models from, and pointing
     // one at a dead id is the exact class the live-catalog CI guard exists for.
     if (typeof tier.available === "function" && !tier.available()) continue;

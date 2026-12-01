@@ -19,7 +19,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { conso
 const throws = (fn, re, m) => { let e = null; try { fn(); } catch (err) { e = err; } ok(e && re.test(e.message), `${m} (${e ? e.message.slice(0, 80) : "did not throw"})`); };
 
 // --- the registry rules ---------------------------------------------------------
-const liveSet = new Set(["coin-search", "lending-rates", "defi-screener", "coin-profile", "chain-board", "stablecoin-depeg-watch", "stablecoin-peg", "dex-volume-board", "global-defi", "dex-pool-health", "l2-gas-comparison", "perp-orderbook", "onchain-sql", "us-macro-series", "skill-macro-snapshot", "kalshi-markets", "kalshi-event", "kalshi-live-data", "stock-quote", "price-coingecko", "crypto-price", "business-days", "cron-next", "slugify", "hash", "contract-source", "wallet-balance", "token-metadata", "tx-receipt", "color", "xml-to-json", "skill-company-dossier", "checksum", "lorem", "password-strength", "qr", "semver", "case", "uuid", "place-lookup", "geo-lookup", "search", "answer", "extract"]);
+const liveSet = new Set(["v1-chat", "coin-search", "lending-rates", "defi-screener", "coin-profile", "chain-board", "stablecoin-depeg-watch", "stablecoin-peg", "dex-volume-board", "global-defi", "dex-pool-health", "l2-gas-comparison", "perp-orderbook", "onchain-sql", "us-macro-series", "skill-macro-snapshot", "kalshi-markets", "kalshi-event", "kalshi-live-data", "stock-quote", "price-coingecko", "crypto-price", "business-days", "cron-next", "slugify", "hash", "contract-source", "wallet-balance", "token-metadata", "tx-receipt", "color", "xml-to-json", "skill-company-dossier", "checksum", "lorem", "password-strength", "qr", "semver", "case", "uuid", "place-lookup", "geo-lookup", "search", "answer", "extract"]);
 ok(assertRetiredRegistryConsistent(liveSet) === true, "control: the registry is consistent against a live set that carries every replacement");
 throws(() => assertRetiredRegistryConsistent(new Set([...liveSet, "options-chain"])), /listed as retired but is live/, "a retired tool that is live again fails the boot");
 throws(() => assertRetiredRegistryConsistent(new Set([...liveSet, "skill-market-open"])), /pack "market-open" is listed as retired but is live/, "a retired pack that is live again fails the boot");
@@ -162,6 +162,22 @@ ok(retiredEntryFor("/v1/judge/vision")?.slug === "judge-vision" && retiredEntryF
   ok(retiredEntryFor(`/v1/judge/vision${"/".repeat(50000)}`)?.slug === "judge-vision", "a long trailing-slash run still resolves the retired route");
 }
 ok(retiredEntryFor("/v1/judge") === null && retiredEntryFor("/v1/judge/visionary") === null && retiredEntryFor("/v1/judge/vision/x") === null, "control: the live /v1/judge and other /v1 paths resolve to nothing");
+// The preview chat route (retired 2026-12-01): its whole path resolves, it
+// names the standard chat route, and nothing in the gateway serves it.
+{
+  const ox = retiredEntryFor("/v1/ox/chat/completions");
+  ok(ox?.slug === "v1-chat-ox" && ox.replacement === "v1-chat" && ox.retiredAt === "2026-12-01" && retiredEntryFor("/V1/Ox/Chat/Completions/")?.slug === "v1-chat-ox", "the preview chat route resolves by its whole path and names v1-chat");
+  ok(retiredEntryForSlug("v1-chat-ox")?.route === "/v1/ox/chat/completions" && retiredEntryFor("/v1/chat/completions") === null && retiredEntryFor("/v1/ox") === null, "its slug carries its /v1 route; the live chat route and a shorter path resolve to nothing");
+  const G = await import("../src/tools/llm-gateway-kit.js");
+  ok(!("v1-chat-ox" in G.TIERS) && !G.LLM_GATEWAY_TOOLS.some((t) => t.slug === "v1-chat-ox" || /\/v1\/ox\//.test(t.route)) && G.STEALTH_MODEL_IDS.length === 0, "the gateway holds no tier, tool or stealth id for it");
+  ok(!G.modelsList().data.some((m) => /ox-alpha/.test(m.id)), "GET /v1/models lists no such model");
+  const { METERED_SLUGS } = await import("../src/metered-slugs.js");
+  const { WALLET_ONLY_SLUGS } = await import("../src/pow.js");
+  ok(!METERED_SLUGS.has("v1-chat-ox") && !WALLET_ONLY_SLUGS.has("v1-chat-ox"), "the metered and wallet-only lists no longer name the retired slug");
+  // The switch that listed it reads nothing now: no module reads a variable of that family.
+  const src = serverSource() + readTextSync(new URL("../src/tools/llm-gateway-kit.js", import.meta.url), "utf8");
+  ok(!/process\.env\.OX_[A-Z_]+/.test(src), "no OX_* variable is read by the server or the gateway kit");
+}
 ok(retiredEntryForSlug("judge-vision")?.route === "/v1/judge/vision" && retiredEntryForSlug("solana-rpc")?.route === "/api/solana-rpc", "a retired /v1 slug carries its own route; an /api one its /api route");
 
 // --- slug resolution (the MCP connector's catalog.call takes slugs) --------------
@@ -321,7 +337,7 @@ const wholeWord = (slug) => new RegExp(`(?<![a-z0-9/-])${escRe(slug)}(?![a-z0-9-
   const pointers = due.filter(([, e]) => e.replacement).length;
   ok(items.length >= 2 && problems.length === 0, `each changelog retirement sentence matches the registry (${problems.join("; ") || `${items.length} items`})`);
   ok(unsaid.length === 0, `every route retired since ${SINCE} is announced in a changelog retirement sentence (missing: ${unsaid.join(", ") || "none"})`);
-  ok(due.length === 56 && pointers === 9 && due.length - pointers === 47, `those sentences cover ${due.length} routes: ${pointers} with a replacement, ${due.length - pointers} with none`);
+  ok(due.length === 57 && pointers === 10 && due.length - pointers === 47, `those sentences cover ${due.length} routes: ${pointers} with a replacement, ${due.length - pointers} with none`);
   // Controls: each way a sentence can part from the registry is reported.
   const REG = { geocode: { replacement: "place-lookup" }, "reverse-geocode": { replacement: null }, "place-search": { replacement: null }, "exa-search": { replacement: "search" }, "exa-answer": { replacement: "answer" } };
   const good = "geocode, reverse-geocode and place-search are retired and answer 410: geocode names place-lookup as the replacement, and reverse-geocode and place-search name none. exa-search and exa-answer are retired and answer 410 naming search and answer.";
@@ -481,6 +497,15 @@ try {
     }
     const lb = await (await fetch(`${base}/v1/judge/long`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).json();
     ok(lb.hint.includes(RETIRED_TOOLS["judge-long"].note), `the judge-long 410 carries its note (got ${String(lb.hint).slice(0, 160)})`);
+    // The preview chat route retired 2026-12-01: 410 naming the standard chat
+    // route, on the request shape a buyer of it sent, with or without ?trial=1.
+    for (const path of ["/v1/ox/chat/completions", "/v1/ox/chat/completions?trial=1"]) {
+      const o = await fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages: [{ role: "user", content: "hi" }] }) });
+      const ob = await o.json();
+      ok(o.status === 410 && ob.error === "gone" && ob.replacement?.slug === "v1-chat" && ob.retiredAt === "2026-12-01" && successorOf(o) === "http://agent402.test/v1/chat/completions" && ob.hint.includes("POST /v1/chat/completions") && pastSunset(o, "2026-12-01"),
+        `POST ${path} is 410 naming v1-chat in its hint, with the successor link and Sunset (got ${o.status} ${JSON.stringify(ob).slice(0, 140)})`);
+      ok(o.headers.get("x-trial-accepted") === null && o.headers.get("payment-required") === null && o.headers.get("www-authenticate") === null, `...and offers no trial and quotes no price (${path})`);
+    }
     const v1miss = await fetch(`${base}/v1/judge/visionary`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
     ok(v1miss.status !== 410, `control: a /v1 path that was never published is not a retirement (got ${v1miss.status})`);
   }

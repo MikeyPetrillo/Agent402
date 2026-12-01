@@ -31,6 +31,9 @@ const KALSHI_ON = kalshiToolsEnabled();
  *  optional `note` (one sentence, plain text) is added to the 410's hint when
  *  a live tool answers a narrower question than the retired route did. */
 export const RETIRED_TOOLS = Object.freeze({
+  // 2026-12-01: the preview chat route, whose one model its provider withdrew.
+  // The standard chat route answers the same request shape on current models.
+  "v1-chat-ox": { retiredAt: "2026-12-01", replacement: "v1-chat", route: "/v1/ox/chat/completions" },
   // 2026-11-23: code execution is no longer offered.
   "code-run": { retiredAt: "2026-11-23", replacement: null, note: "Code execution is no longer offered." },
   "code-run-pro": { retiredAt: "2026-11-23", replacement: null, note: "Code execution is no longer offered." },

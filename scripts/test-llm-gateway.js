@@ -2,9 +2,6 @@
 // layer that gates what reaches the paid OpenRouter upstream: model → tier
 // routing (incl. bare-name mapping and self-correcting cross-tier errors),
 // input/output caps, stream rejection, and the env-gated 503. No network.
-// The Ox Alpha tier is OFF by default since 2026-09-03 (dead upstream); this
-// suite exercises the full tier set, so switch it on before the kit loads.
-process.env.OX_ALPHA_ENABLED = "on";
 process.env.OPENROUTER_TTS_ENABLED = "true"; // modelsList lists the speech models only when the route is on (2026-09-06)
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { TIERS, canonicalModel, PREFIX_CANONICAL, meteredQuoteUsd, METERED_MAX_QUOTE_USD, tierAllows, tierFor, validateRequest, modelsList, LLM_GATEWAY_TOOLS, stableStringify, promptCacheKey, promptCacheGet, promptCacheStore, GATEWAY_TIER_BY_PATH, AUTO_RANKINGS, classifyPrompt, validateEmbeddingsRequest, embeddingsCacheKey, EMBEDDINGS_PATH, isEmptyRefusal, tokenizerFactor, NEW_TOKENIZER_FACTOR, costFor, modelCostRows } from "../src/tools/llm-gateway-kit.js";
@@ -1659,9 +1656,9 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   ok(nano.tierQuote({ model: OPUS, messages: m }) === TIERS["v1-chat-premium"].price, "nano route + premium model quotes the premium price");
   ok(premium.tierQuote({ model: "gpt-5.6-luna", messages: m }) === TIERS["v1-chat-nano"].price, "premium route + a nano-home model quotes the nano price (served as nano)");
   ok(base.tierQuote({ model: `${OPUS}:online`, messages: m }) === TIERS["v1-chat"].price, "a refused cost variant never crosses tiers (the route's 400 answers it)");
-  ok(flatTierQuoteUsd("v1-chat", "stealth/ox-alpha") === TIERS["v1-chat"].price, "the stealth tier is never a destination (its provider keeps prompts)");
-  ok(flatTierQuoteUsd("v1-chat-auto", OPUS) === TIERS["v1-chat-auto"].price && !isFlatTier("v1-chat-auto") && !isFlatTier("v1-chat-grounded") && !isFlatTier("v1-chat-metered") && !isFlatTier("v1-chat-ox"), "router, grounded, stealth and metered tiers are neither routes nor homes");
-  ok(["v1-chat-auto", "v1-chat-grounded", "v1-chat-ox", "v1-chat-metered"].every((s) => !byS(s) || typeof byS(s).tierQuote !== "function"), "only the four flat chat routes carry tierQuote");
+  ok(flatTierQuoteUsd("v1-chat", "stealth/ox-alpha") === TIERS["v1-chat"].price && !("v1-chat-ox" in TIERS), "an id no tier homes quotes the route's own price (the retired preview model's id)");
+  ok(flatTierQuoteUsd("v1-chat-auto", OPUS) === TIERS["v1-chat-auto"].price && !isFlatTier("v1-chat-auto") && !isFlatTier("v1-chat-grounded") && !isFlatTier("v1-chat-metered"), "router, grounded and metered tiers are neither routes nor homes");
+  ok(["v1-chat-auto", "v1-chat-grounded", "v1-chat-metered"].every((s) => !byS(s) || typeof byS(s).tierQuote !== "function"), "only the four flat chat routes carry tierQuote");
   ok(["v1-chat-nano", "v1-chat", "v1-chat-pro", "v1-chat-premium"].every((s) => typeof byS(s).tierQuote === "function" && typeof byS(s).quote !== "function"), "no flat route carries `quote` (route-execute, /api/pricing and the card gross-up key on it)");
   ok(base.price === "$0.02" && premium.price === "$0.50" && nano.price === "$0.003", "static catalog prices are unchanged (/api/pricing, /openapi.json)");
   // the serving decision: only a request GATED at the home price crosses
