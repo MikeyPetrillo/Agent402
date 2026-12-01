@@ -48,6 +48,10 @@ export const CONTRACTOR_DISCLAIMER = `A summary of public federal award records 
 export const EXCLUSIONS_NOTE = "Exclusion (suspension and debarment) records are not part of this report. They are published at https://sam.gov under Exclusions.";
 // The source's notice asks for written attribution where recipient names it licensed appear.
 export const NAME_ATTRIBUTION = "Recipient names in older award records may derive from D&B Open Data (source: Dun & Bradstreet), as USAspending.gov notes.";
+/** The general citation the source suggests, with the day the records were read. */
+export function sourceCitation(now = new Date()) {
+  return `Source: USAspending.gov, U.S. Department of the Treasury, Bureau of the Fiscal Service, ${SITE}. Accessed ${now.toISOString().slice(0, 10)}.`;
+}
 
 export function normContractorQuery(input) {
   const raw = typeof input === "string" ? input : input?.recipient ?? input?.query ?? input?.name ?? input?.uei ?? "";
@@ -59,6 +63,59 @@ export function normContractorQuery(input) {
   if ((q.match(/[\p{L}\p{N}]/gu) || []).length < 3) throw bad('"recipient" needs at least three letters or digits');
   return q;
 }
+/** "match": "exact" (the default) answers a name that fits several
+ *  organizations and none exactly with the candidates; "any" reports on every
+ *  record the text matched. */
+export function normContractorMatch(input) {
+  const m = input && typeof input === "object" ? input.match : undefined;
+  if (m === undefined || m === null || m === "") return "exact";
+  if (m !== "exact" && m !== "any") throw bad('"match" must be "exact" or "any"');
+  return m;
+}
+
+// Words a legal name ends with that a buyer leaves out or writes another way.
+const ORG_SUFFIXES = new Set(["INC", "INCORPORATED", "LLC", "LLP", "LLLP", "LP", "LTD", "LIMITED", "CORP", "CORPORATION", "CO", "COMPANY", "PLC", "PC", "PLLC"]);
+/** A name as two spellings of one organization compare: case, accents,
+ *  punctuation, a leading THE and trailing legal suffixes dropped. */
+export function normOrgName(name) {
+  const words = String(name ?? "").normalize("NFKD").replace(/\p{M}+/gu, "").toUpperCase().replace(/[.']/g, "").replace(/&/g, " AND ").replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter(Boolean);
+  while (words.length > 1 && words[0] === "THE") words.shift();
+  while (words.length > 1 && ORG_SUFFIXES.has(words.at(-1))) words.pop();
+  return words.join(" ");
+}
+const MAX_CANDIDATES = 10, MAX_CANDIDATE_UEIS = 5;
+/** How a name search fits the recipient profiles it matched. Profiles that
+ *  share a normalized name are one organization (it can hold several UEIs).
+ *  kind: "exact" (an organization of that name; its profiles are ranked
+ *  first), "single" (one organization, under another spelling), "several"
+ *  (more than one and none of that name), "none" (no profile). */
+export function recipientMatch(query, rows) {
+  const want = normOrgName(query);
+  const orgs = new Map();
+  for (const r of rows || []) {
+    const key = normOrgName(r?.name);
+    if (!key) continue;
+    let o = orgs.get(key);
+    if (!o) orgs.set(key, (o = { name: r.name, ueis: [], exact: key === want }));
+    if (r.uei && !o.ueis.includes(r.uei)) o.ueis.push(r.uei);
+  }
+  const organizations = [...orgs.values()];
+  const exact = organizations.find((o) => o.exact) || null;
+  const kind = exact ? "exact" : organizations.length === 1 ? "single" : organizations.length ? "several" : "none";
+  const ranked = exact ? [...(rows || [])].sort((a, b) => Number(normOrgName(b?.name) === want) - Number(normOrgName(a?.name) === want)) : rows || [];
+  const candidates = [...organizations].sort((a, b) => Number(b.exact) - Number(a.exact)).slice(0, MAX_CANDIDATES).map((o) => ({ name: o.name, ueis: o.ueis.slice(0, MAX_CANDIDATE_UEIS) }));
+  return { kind, organization: exact ? exact.name : kind === "single" ? organizations[0].name : null, ueis: (exact || (kind === "single" ? organizations[0] : null))?.ueis.slice(0, MAX_CANDIDATE_UEIS) || [], organizations: organizations.length, candidates, ranked };
+}
+/** The uncharged answer to a name that fits several organizations and none
+ *  exactly: a 422 that names them, with their UEIs, in fields. */
+export function ambiguousRecipient(query, match) {
+  const named = match.candidates.slice(0, 3).map((c) => `${c.name}${c.ueis[0] ? ` (UEI ${c.ueis[0]})` : ""}`).join("; ");
+  return Object.assign(bad(`"${query}" matches several organizations on USAspending.gov and none by that exact name: ${named}${match.organizations > 3 ? " and others" : ""}.${notChargedHere()} Ask again with one organization's full name or its UEI (listed in "candidates"), or send "match": "any" to report on every match.`, 422), {
+    hint: "ambiguous-recipient", charged: false, candidates: match.candidates,
+    fix: 'Send "recipient" as one candidate\'s full name or UEI, or add "match": "any" to report on every organization the name matches.',
+  });
+}
+
 /** A UEI is twelve letters and digits; a twelve-character word with no digit is read as a name. */
 export const looksLikeUei = (q) => /^[A-Za-z0-9]{12}$/.test(String(q)) && /\d/.test(String(q)) && /[A-Za-z]/.test(String(q));
 
@@ -175,6 +232,12 @@ export async function probeContractor(query, { topAwards = 15, agencies = 10, su
     peakFy: years.length ? years.reduce((a, y) => (y.contractsUsd > a.contractsUsd ? y : a)).fy : null,
   } : null;
   const recipientNames = [...new Set(got.awards.map((a) => a.recipient).filter(Boolean))];
+  // A name search is compared with the profiles it matched: profiles of an
+  // organization of that exact name are listed first.
+  const queryType = looksLikeUei(q) ? "uei" : "name";
+  const fit = queryType === "name" && got.recipients ? recipientMatch(q, got.recipients.rows) : null;
+  if (fit) got.recipients.rows = fit.ranked;
+  const match = fit ? { kind: fit.kind, organization: fit.organization, ueis: fit.ueis, organizations: fit.organizations, candidates: fit.candidates } : { kind: queryType === "uei" ? "uei" : "unread", organization: null, ueis: [], organizations: 0, candidates: [] };
   const body = (path) => `${API}${path}`;
   const sources = [
     { key: "awards", title: `Largest prime contract awards matching "${q}" - USAspending.gov award search (largest first)`, url: body("/search/spending_by_award/") },
@@ -185,7 +248,7 @@ export async function probeContractor(query, { topAwards = 15, agencies = 10, su
     { key: "recipients", title: `Recipient profiles matching "${q}" - USAspending.gov recipient search`, url: body("/recipient/") },
   ].filter((s) => got[s.key]);
   return {
-    query: q, queryType: looksLikeUei(q) ? "uei" : "name", status, window: { start: EARLIEST_SEARCH_DATE, end: endDate }, currentFy,
+    query: q, queryType, match, status, window: { start: EARLIEST_SEARCH_DATE, end: endDate }, currentFy,
     awards: got.awards, years, agencies: got.agencies || null, counts: got.counts || null, subawards: got.subawards || null,
     recipients: got.recipients?.rows || null, recipientsTotal: got.recipients ? got.recipients.total : null,
     totals, recipientNames, filters: { all, contracts }, sources,
@@ -211,7 +274,8 @@ export function contractorGrounding(pr, t = CONTRACTOR_TIERS["contractor-report"
   const agencyLines = (pr.agencies || []).map((a, i) => `${i + 1}. ${a.name || "?"}${a.code ? ` (${a.code})` : ""}: ${fmtUsd(a.amountUsd)}${share(a)}`).join("\n");
   const awardLines = pr.awards.map((a, i) => `${i + 1}. ${a.awardId || "?"} · ${fmtUsd(a.amountUsd)} · RECIPIENT: ${a.recipient || "?"}${a.uei ? ` (UEI ${a.uei})` : ""} · AGENCY: ${a.agency || "?"}${a.subAgency && a.subAgency !== a.agency ? ` / ${a.subAgency}` : ""} · TYPE: ${a.type || "?"} · PERIOD: ${a.start || "?"} to ${a.end || "?"} · DESCRIPTION: ${a.description || "?"}`).join("\n");
   const subLines = (pr.subawards || []).map((s, i) => `${i + 1}. ${s.subAwardId || "?"} · ${fmtUsd(s.amountUsd)} · ${s.date || "?"} · SUB-AWARDEE: ${s.subAwardee || "?"} · PRIME RECIPIENT: ${s.primeRecipient || "?"} · PRIME AWARD: ${s.primeAwardId || "?"} · AGENCY: ${s.agency || "?"} · DESCRIPTION: ${s.description || "?"}`).join("\n");
-  const recipientLines = (pr.recipients || []).map((r, i) => `${i + 1}. ${r.name || "?"}${r.uei ? ` · UEI ${r.uei}` : ""}${r.level ? ` · ${r.level} record` : ""} · awards in the trailing 12 months (all types): ${fmtUsd(r.amount12mUsd)}`).join("\n");
+  const exactName = pr.match?.kind === "exact" ? normOrgName(pr.query) : null;
+  const recipientLines = (pr.recipients || []).map((r, i) => `${i + 1}. ${r.name || "?"}${exactName && normOrgName(r.name) === exactName ? " · EXACT NAME MATCH" : ""}${r.uei ? ` · UEI ${r.uei}` : ""}${r.level ? ` · ${r.level} record` : ""} · awards in the trailing 12 months (all types): ${fmtUsd(r.amount12mUsd)}`).join("\n");
   const c = pr.counts;
   const totalsLines = [
     c ? `Awards on record ${tag("counts")}: contracts ${c.contracts}; indefinite delivery vehicles ${c.idvs}; grants ${c.grants}; direct payments ${c.direct_payments}; loans ${c.loans}; other ${c.other}.` : "Award counts: not read.",
@@ -222,7 +286,7 @@ export function contractorGrounding(pr, t = CONTRACTOR_TIERS["contractor-report"
   ].join("\n");
   const block = (label, text) => (text ? quotedMaterial(label, text) : "(none)");
   const material = `=== SEARCH ===
-"${pr.query}" (${pr.queryType === "uei" ? "read as a UEI, the federal unique entity identifier" : "read as a name: a text search of the recipient names and identifiers on award records, which can match more than one organization"}). Window: ${pr.window.start} to ${pr.window.end}. Current fiscal year: FY${pr.currentFy} (in progress). Reads: ${Object.entries(pr.status).map(([k, v]) => `${k}: ${v}`).join("; ")}.
+"${pr.query}" (${pr.queryType === "uei" ? "read as a UEI, the federal unique entity identifier" : "read as a name: a text search of the recipient names and identifiers on award records, which can match more than one organization"}). Window: ${pr.window.start} to ${pr.window.end}. Current fiscal year: FY${pr.currentFy} (in progress). Reads: ${Object.entries(pr.status).map(([k, v]) => `${k}: ${v}`).join("; ")}.${exactName ? `\nThe recipient profiles hold an organization of exactly the searched name (marked EXACT NAME MATCH, listed first); ${pr.match.organizations > 1 ? `${pr.match.organizations - 1} other organization name${pr.match.organizations === 2 ? "" : "s"} also matched the text. An award or sub-award that names another recipient belongs to that other recipient.` : "no other organization name is among the profiles shown."}` : ""}
 === TOTALS ===
 ${totalsLines}
 === OBLIGATIONS BY FISCAL YEAR ${tag("years")} ===
@@ -261,11 +325,16 @@ function makeContractorHandlerInner(tierSlug) {
     steps.next("reading federal award records");
     if (!input || typeof input !== "object") throw bad('Body must be a JSON object: {"recipient": "Lockheed Martin"}');
     const query = normContractorQuery(input);
+    const matchMode = normContractorMatch(input);
     const user = safeUser(req);
 
     // 1) PROBES (free, deterministic).
     const pr = await probeContractor(query, { topAwards: t.topAwards, agencies: t.agencies, subAwards: t.subAwards, recipients: t.recipients });
     if (!contractorHasRecords(pr)) throw bad(`No federal award records match "${query}" on USAspending.gov since ${EARLIEST_SEARCH_DATE} (as of today).${notChargedHere()} Try the name as it appears on an award, a shorter part of it, or the recipient's 12-character UEI.`, 422);
+    // A name that fits several organizations and none exactly is the buyer's
+    // to narrow: answered here, before the synthesis call and its settle
+    // point, so nothing is settled or charged for it.
+    if (matchMode === "exact" && pr.match.kind === "several") throw ambiguousRecipient(query, pr.match);
 
     // 2) GROUNDING BLOCK.
     const { numbered, material, header } = contractorGrounding(pr, t);
@@ -298,16 +367,17 @@ ${material}`;
     if (!prose) throw bad(`Federal contractor report synthesis produced nothing.${notChargedHere()}`, 502);
     // Every number the model wrote, traced to the material it was given (src/report-grounding.js).
     const grounding = checkReportGrounding(prose, synthPrompt);
+    const citation = sourceCitation();
     const sourceList = numbered.map((s) => `[${s.n}] ${s.title} - ${s.url}`).join("\n");
-    const report = `${header}\n${prose}\n\n## Notes\n${EXCLUSIONS_NOTE} ${NAME_ATTRIBUTION} ${NOT_AFFILIATED}\n\n## Sources\n${sourceList}`;
+    const report = `${header}\n${prose}\n\n## Notes\n${EXCLUSIONS_NOTE} ${NAME_ATTRIBUTION} ${citation} ${NOT_AFFILIATED}\n\n## Sources\n${sourceList}`;
 
     // 4) DATA APPENDIX.
     const tables = contractorTables(pr);
     const meta = {
-      disclaimer: CONTRACTOR_DISCLAIMER, tier: tierSlug, query, queryType: pr.queryType, window: pr.window, currentFiscalYear: pr.currentFy,
+      disclaimer: CONTRACTOR_DISCLAIMER, tier: tierSlug, query, queryType: pr.queryType, match: { mode: matchMode, kind: pr.match.kind, organization: pr.match.organization, ueis: pr.match.ueis, organizations: pr.match.organizations }, window: pr.window, currentFiscalYear: pr.currentFy,
       awards_shown: pr.awards.length, contract_awards_total: pr.counts ? pr.counts.contracts : null, award_counts: pr.counts, totals: pr.totals,
       recipient_names_shown: pr.recipientNames.length, exclusions_checked: false, reads: pr.status, search_filters: pr.filters,
-      attribution: NAME_ATTRIBUTION, sources_cited: numbered.length, synthesis_model: SYNTH,
+      attribution: NAME_ATTRIBUTION, citation, sources_cited: numbered.length, synthesis_model: SYNTH,
     };
     const out = { report, query, sources: numbered, tables, meta, grounding };
     recordCompositeUsage({ slug: tierSlug, upstreamUsd: spent, ok: true, priceUsd: priceUsdOf(CONTRACTOR_TIERS[tierSlug]) });
@@ -330,7 +400,8 @@ const SCHEMA = {
   type: "object",
   required: ["recipient"],
   properties: {
-    recipient: { type: "string", minLength: 3, maxLength: 80, description: "A company or recipient name as it appears on federal awards, or its 12-character UEI, e.g. \"Lockheed Martin\". A name is searched as text and can match more than one organization; a UEI is exact." },
+    recipient: { type: "string", minLength: 3, maxLength: 80, description: "A company or recipient name as it appears on federal awards, or its 12-character UEI, e.g. \"Lockheed Martin\". A name is searched as text; an organization of exactly that name (case, punctuation and suffixes such as Inc, LLC or Corp aside) is ranked first, and a name that fits several organizations and none exactly is answered, uncharged, with the candidates and their UEIs. A UEI is exact." },
+    match: { type: "string", enum: ["exact", "any"], default: "exact", description: "\"exact\" (default) answers a name that fits several organizations and none exactly with a 422 listing the candidates; \"any\" reports on every record the name matches." },
   },
 };
 const OUT_EXAMPLE = {

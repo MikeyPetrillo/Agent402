@@ -39,6 +39,8 @@ Each report is a `POST` with a JSON body; the price is the whole outcome, not a 
 
 Every report route is wallet-only (no proof-of-work tier) and is listed in [`/api/pricing`](https://agent402.tools/api/pricing), `/openapi.json` and on its own `/tools/{slug}` page with a sample output. They are not cached: each call is a fresh run.
 
+One more report sits behind a server switch: with `CONTRACTOR_REPORT=on` a server also lists the model-backed federal contractor report (`POST /v1/contractor-report`, input `{ recipient, match? }`: a company name or its 12-character UEI, written from USAspending.gov award records). A name that fits several organizations and none exactly is answered with the candidates and their UEIs before any model work, uncharged; `"match": "any"` reports on every match. Without the switch the report is not listed or sold and its route answers a free 503; `/api/pricing` on the server you call shows whether it is offered and at what price.
+
 ```bash
 # Unpaid, this answers the 402 quote; any x402 or MPP client pays it the same
 # way it pays a $0.001 tool, then retries the same request.
