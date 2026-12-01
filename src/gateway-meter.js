@@ -30,14 +30,27 @@ export function meterMarkup() {
 }
 // Every request carries a fixed overhead no percentage of a tiny call can cover
 // (the paywall, the settle, egress). This floor is what a request is worth
-// before any model runs.
+// before any model runs: the fixed part of a metered quote, added to the
+// worst-case model cost (meteredQuoteFromNormalized), and the least a metered
+// settle names.
 //
-// It is set by judgement, not measurement - we have never measured a per-request
-// fixed cost - so it is deliberately small enough that it stops mattering above
-// about a tenth of a cent of model spend, and large enough not to be dust a
-// facilitator would rather not move. If we ever measure the real number, move
-// this to it rather than defending the guess.
-export const METER_FLOOR_USD = 0.0002;
+// It is one settlement: the smallest amount the rail is proven to settle
+// (METER_MIN_SETTLE_USD's measured value, below). A settle is itself a unit of
+// work with a fixed price to whoever makes it, so a quote whose fixed part is
+// under one settle cannot carry its own settlement however small the call.
+// The catalog's "from" price and the route's listing are the tier's own
+// `price` (the smallest settle), not this constant: they do not move with it.
+// scripts/test-gateway-meter.js holds the floor at or above one settle.
+export const METER_FLOOR_USD = 0.001;
+
+// The one quote that does not carry the floor: a request whose worst-case
+// model cost (marked up) is at or under this is quoted at the smallest settle,
+// which is the tier's "from" price. That keeps the published "from" price a
+// quote a request can get, and it is the body the listing keep-alive pays
+// with at list price (each metered route's `fromInput`). It is a twentieth of
+// one settle: under it there is no model work to speak of.
+export const METER_FROM_PLATEAU_USD = 0.00005;
+
 
 // THE FACILITATOR HAS ITS OWN FLOOR, AND IT IS NOT OURS TO CHOOSE.
 //
@@ -76,6 +89,18 @@ export const METER_FLOOR_USD = 0.0002;
 // unproven gap below it (751..999) is left alone. Lower it only with evidence
 // from a live settle, never to make a number look better.
 export const METER_MIN_SETTLE_USD = Number(process.env.GATEWAY_METER_MIN_SETTLE_USD || 0.001);
+
+/**
+ * The metered quote (USD, before the micro-dollar rounding its caller does)
+ * for a request whose worst-case model cost, marked up, is `markedUpUsd`:
+ * that cost plus the floor, or the smallest settle on the plateau.
+ */
+export function meteredQuoteRawUsd(markedUpUsd) {
+  const cost = Number(markedUpUsd);
+  if (!Number.isFinite(cost) || cost < 0) return null;
+  if (cost <= METER_FROM_PLATEAU_USD) return METER_MIN_SETTLE_USD;
+  return Math.max(METER_MIN_SETTLE_USD, cost + METER_FLOOR_USD);
+}
 
 /**
  * What to settle for a metered call.
