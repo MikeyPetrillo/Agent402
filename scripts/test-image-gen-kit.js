@@ -153,6 +153,12 @@ try {
     upstream = [];
     const { RETIRED_IMAGE_MODELS } = await import("../src/tools/image-gen-kit.js");
     ok(Object.values(TIERS).every((t) => !Object.hasOwn(RETIRED_IMAGE_MODELS, t.model)) && RETIRED_IMAGE_MODELS["gpt-image-2"]?.until === "2027-02-10" && Object.values(TIERS).some((t) => t.model === RETIRED_IMAGE_MODELS["gpt-image-2"].use), "no tier sends a retiring image model; gpt-image-2's mapping names a model a tier sends");
+    // The seconds a slow tool needs are sized by the model its tier sends:
+    // a note there naming a retired image model describes a call nobody makes.
+    const { readFileSync } = await import("node:fs");
+    const validity = readFileSync(new URL("../src/avm-validity.js", import.meta.url), "utf8");
+    const named = Object.keys(RETIRED_IMAGE_MODELS).filter((id) => new RegExp(`${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![.\\w-])`).test(validity));
+    ok(named.length === 0, `src/avm-validity.js names no retired image model (${named.join(", ") || "none"})`);
   }
 
   // ---- a content-check refusal: 422 content_filtered, plain message, no retry, counted ----
