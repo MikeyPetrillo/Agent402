@@ -276,7 +276,7 @@ Packages: 512. Licenses: MIT 388, Apache-2.0 79, ISC 21, BSD-2-Clause 7, BSD-3-C
   depd@2.0.0  MIT
   destroy@1.2.0  MIT
   dijkstrajs@1.0.3  MIT
-  docx@9.16.0  MIT
+  docx@9.16.2  MIT
   dotenv@16.6.1  BSD-2-Clause
   dunder-proto@1.0.1  MIT
   ee-first@1.1.1  MIT
