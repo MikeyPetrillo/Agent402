@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (95 scripts, one process each)
+# @step 1: Offline suites (96 scripts, one process each)
 # Moved here from test-unit-a (2026-08-25 rebalance): the pricing lane was
 # one 4.5-minute test; with that test bounded (see countTokensBounded in
 # llm-gateway-kit.js) it had four minutes of headroom.
@@ -200,5 +200,7 @@ t node scripts/test-accept-output-schema.js
 # moved off the critical path instead, where its duration stops mattering.
 # Pricing margin invariant (worst-case upstream < price on every gateway tier, failover links included; cap-before-spend; 410 tool_gone telemetry - offline)
 t node scripts/test-pricing-margin.js
+# Pro tier margin clamp when a model's output price equals the tier's price bound: priced at the bound, clamped to the last token (offline, own fixture)
+t node scripts/test-pro-clamp-at-cap.js
 # A model whose reasoning bills outside max_tokens is quoted and clamped for it: the metered quote covers the measured token mixes at the markup (private table, offline)
 t node scripts/test-metered-uncapped-reasoning.js
