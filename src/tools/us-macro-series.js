@@ -406,23 +406,60 @@ const csvCells = (line) => { const out = []; let cur = "", q = false; for (const
 export const TREASURY_YIELDS_FIRST_YEAR = 1990;
 /** The most calendar years one call reads (one file each). */
 export const TREASURY_YIELDS_MAX_YEARS = 10;
-const treasuryYieldsUrl = (year, real = false) => `https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/${year}/all?type=${real ? "daily_treasury_real_yield_curve" : "daily_treasury_yield_curve"}&field_tdr_date_value=${year}&_format=csv`;
+// Treasury's rate files are static archives (read from its own rates manifest,
+// home.treasury.gov/api/rates/manifest.json, 2026-12-01; the earlier
+// daily-treasury-rates.csv/<year>/all address answers 404): one file a year from
+// 2024, and multi-year files before that. A year is read from the file that
+// holds it, and its rows are kept to that year by the readers.
+export const TREASURY_ARCHIVE_BASE = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rate-archives";
+export const TREASURY_ARCHIVE_SPANS = Object.freeze({
+  nominal: Object.freeze([[1990, 1999], [2000, 2009], [2010, 2019], [2020, 2023]]),
+  real: Object.freeze([[2003, 2009], [2010, 2019], [2020, 2023]]),
+});
+/** The archive file holding `year` of the nominal (or real) par yield curve. */
+export function treasuryArchiveUrl(year, real = false) {
+  const span = TREASURY_ARCHIVE_SPANS[real ? "real" : "nominal"].find(([a, b]) => year >= a && year <= b);
+  return `${TREASURY_ARCHIVE_BASE}/${real ? "par-real-yield-curve-rates" : "par-yield-curve-rates"}-${span ? `${span[0]}-${span[1]}` : year}.csv`;
+}
+const treasuryYieldsUrl = (year, real = false) => treasuryArchiveUrl(year, real);
+// The archive files are not written alike (2026-12-01): the older multi-year
+// files date rows M/D/YY, and the 2020-2023 files name their columns in lower
+// case ("date", "10 yr"). Both readers put every file in one form: a date as
+// YYYY-MM-DD (a two-digit year of 90 or more is 19xx: the curve starts in 1990)
+// and a column as "Date", "<n> Mo", "<n> Yr" (the real curve: "<n> YR").
+/** A row's date cell as YYYY-MM-DD, or null when it is no date. */
+export function treasuryCsvDate(cell) {
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})$/.exec(String(cell ?? "").trim());
+  if (!m) return null;
+  const y = m[3].length === 4 ? m[3] : String((Number(m[3]) >= 90 ? 1900 : 2000) + Number(m[3]));
+  return `${y}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+}
+/** A header cell in the one form the readers key on. */
+export function treasuryCsvHeader(cell, real = false) {
+  const h = String(cell ?? "").trim();
+  if (/^date$/i.test(h)) return "Date";
+  const m = /^(\d+(?:\.\d+)?)\s*(mo|month|yr)$/i.exec(h);
+  if (!m) return h;
+  const unit = m[2].toLowerCase();
+  if (unit === "yr") return `${m[1]} ${real ? "YR" : "Yr"}`;
+  return `${m[1]} ${unit === "month" ? "Month" : "Mo"}`;
+}
 /** The first year of the real (TIPS) par yield curve file. */
 export const TREASURY_REAL_YIELDS_FIRST_YEAR = 2003;
 /** One year's file -> [{ date, cols: { "10 Yr": 4.18, ... } }], by header. */
-export function parseTreasuryYieldsCsv(text) {
+export function parseTreasuryYieldsCsv(text, real = false) {
   const lines = String(text || "").split(/\r?\n/).filter((l) => l.trim());
   if (!lines.length) return [];
-  const head = csvCells(lines[0]);
+  const head = csvCells(lines[0]).map((h) => treasuryCsvHeader(h, real));
   if (head[0] !== "Date") throw busy("The U.S. Treasury yield curve file");
   const rows = [];
   for (let i = 1; i < lines.length; i++) {
     const c = csvCells(lines[i]);
-    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(c[0]);
-    if (!m) continue;
+    const date = treasuryCsvDate(c[0]);
+    if (!date) continue;
     const cols = {};
     for (let j = 1; j < head.length; j++) { const v = c[j] === "" || c[j] === "N/A" || c[j] == null ? NaN : Number(c[j]); if (Number.isFinite(v)) cols[head[j]] = v; }
-    rows.push({ date: `${m[3]}-${m[1]}-${m[2]}`, cols });
+    rows.push({ date, cols });
   }
   return rows.sort((a, b) => (a.date < b.date ? -1 : 1));
 }
@@ -451,7 +488,8 @@ function treasuryYieldsYear(year, real = false) {
     } catch {
       throw busy("The U.S. Treasury yield curve file");
     }
-    const rows = parseTreasuryYieldsCsv(html);
+    // A multi-year archive file holds other years too: this year's rows only.
+    const rows = parseTreasuryYieldsCsv(html, real).filter((r) => r.date.startsWith(`${year}-`));
     const current = year >= new Date().getUTCFullYear();
     return keep(k, rows, current ? HOUR : 30 * 24 * HOUR);
   });

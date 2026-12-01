@@ -156,14 +156,17 @@ globalThis.fetch = async (url, opts = {}) => {
       { record_date: "2025-12-31", total_mil_amt: "38514008.7862368" },
     ] });
   }
-  if (u.hostname === "home.treasury.gov" && u.searchParams.get("type") === "daily_treasury_real_yield_curve") {
-    const year = Number(u.pathname.split("/").at(-2));
+  if (u.hostname === "home.treasury.gov" && /\/par-real-yield-curve-rates-/.test(u.pathname)) {
+    const year = Number(/-(\d{4})\.csv$/.exec(u.pathname)?.[1]);
     return new Response(['Date,"5 YR","7 YR","10 YR","20 YR","30 YR"', `12/31/${year},1.40,1.62,1.88,2.20,2.31`, `01/02/${year},1.85,1.99,2.10,2.30,2.41`].join("\n"), { status: 200, headers: { "content-type": "text/csv" } });
   }
   if (u.hostname === "home.treasury.gov") {
-    const year = Number(u.pathname.split("/").at(-2));
+    // A multi-year archive file (…-1990-1999.csv) holds the rows of its last
+    // year here, and one row of its first year the readers must drop.
+    const span = /-(\d{4})-(\d{4})\.csv$/.exec(u.pathname);
+    const year = span ? Number(span[2]) : Number(/-(\d{4})\.csv$/.exec(u.pathname)?.[1]);
     const head = year < 2000 ? 'Date,"3 Mo","6 Mo","1 Yr","2 Yr","3 Yr","5 Yr","7 Yr","10 Yr","30 Yr"' : 'Date,"1 Mo","1.5 Month","2 Mo","3 Mo","4 Mo","6 Mo","1 Yr","2 Yr","3 Yr","5 Yr","7 Yr","10 Yr","20 Yr","30 Yr"';
-    const rows = year < 2000 ? ["12/31/1999,5.33,5.78,5.98,6.24,6.30,6.36,6.45,6.45,6.48"] : [`12/31/${year},3.74,3.75,3.67,3.67,3.63,3.59,3.48,3.47,3.55,3.73,3.94,4.18,4.79,4.84`, `01/02/${year},4.40,4.41,4.39,4.36,4.33,4.25,4.17,4.25,4.29,4.38,4.47,4.57,4.86,4.79`];
+    const rows = year < 2000 ? ["12/31/1999,5.33,5.78,5.98,6.24,6.30,6.36,6.45,6.45,6.48", ...(span ? [`06/30/${span[1]},9.99,9.99,9.99,9.99,9.99,9.99,9.99,9.99,9.99`] : [])] : [`12/31/${year},3.74,3.75,3.67,3.67,3.63,3.59,3.48,3.47,3.55,3.73,3.94,4.18,4.79,4.84`, `01/02/${year},4.40,4.41,4.39,4.36,4.33,4.25,4.17,4.25,4.29,4.38,4.47,4.57,4.86,4.79`];
     return new Response([head, ...rows].join("\n"), { status: 200, headers: { "content-type": "text/csv" } });
   }
   if (u.hostname === "www.federalreserve.gov" && /\/datadownload\//i.test(u.pathname)) {
@@ -248,6 +251,18 @@ try {
   ok(m1.observations[0].value === 4.40, "a column is read by its header, not its place");
   const old = await run({ seriesId: "DGS30", startDate: "1999-01-01", endDate: "1999-12-31" });
   ok(old.count === 1 && old.observations[0].value === 6.48, "a year whose file has fewer columns is read by header");
+  // Two years read from one multi-year archive file: each year keeps its own rows, so no row is counted twice.
+  const span = await run({ seriesId: "DGS30", startDate: "1998-01-01", endDate: "1999-12-31" });
+  ok(span.count === 1 && span.observations[0].date === "1999-12-31", `two years of one archive file give each row once (${JSON.stringify(span.observations)})`);
+  const { treasuryArchiveUrl, treasuryCsvDate, parseTreasuryYieldsCsv } = await import("../src/tools/us-macro-series.js");
+  // The archive files' own forms (read 2026-12-01): M/D/YY dates in the older
+  // multi-year files, lower-case columns in the 2020-2023 files.
+  ok(treasuryCsvDate("1/2/90") === "1990-01-02" && treasuryCsvDate("12/31/09") === "2009-12-31" && treasuryCsvDate("01/02/2020") === "2020-01-02" && treasuryCsvDate("Date") === null, "every archive date form reads as YYYY-MM-DD");
+  const lower = parseTreasuryYieldsCsv("date,1 mo,2 mo,3 mo,10 yr,30 yr\n01/02/2020,1.53,1.55,1.54,1.88,2.33");
+  const mdyy = parseTreasuryYieldsCsv("Date,3 Mo,10 Yr,30 Yr\n1/2/90,7.83,7.94,8");
+  const realLower = parseTreasuryYieldsCsv("date,5 yr,10 yr\n01/02/2020,-0.05,0.08", true);
+  ok(lower[0]?.date === "2020-01-02" && lower[0].cols["10 Yr"] === 1.88 && mdyy[0]?.date === "1990-01-02" && mdyy[0].cols["30 Yr"] === 8 && realLower[0]?.cols["10 YR"] === 0.08, `lower-case and M/D/YY archive files read like the rest (${JSON.stringify([lower[0], mdyy[0], realLower[0]])})`);
+  ok(/par-real-yield-curve-rates-2003-2009\.csv$/.test(treasuryArchiveUrl(2005, true)) && /par-real-yield-curve-rates-2025\.csv$/.test(treasuryArchiveUrl(2025, true)) && /par-yield-curve-rates-2010-2019\.csv$/.test(treasuryArchiveUrl(2015)), "the real and nominal curves are read from the archive file holding the year");
   const sp = await run({ seriesId: "T10Y2Y", startDate: "2025-01-01", endDate: "2025-12-31" });
   ok(sp.derived === true && /Computed by Agent402 from/.test(sp.source) && Math.abs(sp.observations[0].value - (4.57 - 4.25)) < 1e-9, `T10Y2Y is the 10-year less the 2-year, marked derived (${JSON.stringify(sp.observations[0])})`);
   {

@@ -24,7 +24,7 @@ import { safeFetch, retryTransient } from "./fetch-guard.js";
 import { markEndsAtCeiling, ceilingLeftMs } from "../run-ceiling.js";
 import { attribute, creditAnswers, ECB_ATTRIBUTION, US_AGENCIES_ATTRIBUTION, BLS_ATTRIBUTION, NYFED_ATTRIBUTION, WORLD_BANK_LICENSE, WORLD_BANK_LICENSE_URL, worldBankCredit } from "../data-attribution.js";
 import { notChargedOn, notChargedHere } from "../not-charged.js";
-import { useHeldTreasuryYields, usMacroSeries, unsupportedSeriesError, SUPPORTED_IDS as US_MACRO_SUPPORTED_IDS, SUPPORTED_FREQ as US_MACRO_SUPPORTED_FREQ, TERMS as US_MACRO_TERMS } from "./us-macro-series.js";
+import { useHeldTreasuryYields, treasuryArchiveUrl, treasuryCsvDate, treasuryCsvHeader, usMacroSeries, unsupportedSeriesError, SUPPORTED_IDS as US_MACRO_SUPPORTED_IDS, SUPPORTED_FREQ as US_MACRO_SUPPORTED_FREQ, TERMS as US_MACRO_TERMS } from "./us-macro-series.js";
 import { ratesUrl, latestShape, seriesShape, isUnknownCurrency, ECB_FX_SOURCE, fxSourceUnavailable, ecbRateBasis } from "./frankfurter.js";
 import { markResaleCleared, markResaleBarred, NYFED_PASS_ON_RESALE_REASON } from "../resale-terms.js";
 
@@ -134,8 +134,9 @@ const TREASURY_YIELD_TENORS = [
 ];
 export const TREASURY_YIELD_SOURCE = "U.S. Treasury Daily Treasury Par Yield Curve Rates";
 
+// The year's file in Treasury's rate archives (us-macro-series treasuryArchiveUrl).
 export function treasuryYieldCsvUrl(year) {
-  return `https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/${year}/all?type=daily_treasury_yield_curve&field_tdr_date_value=${year}&_format=csv`;
+  return treasuryArchiveUrl(year, false);
 }
 
 const unquote = (s) => String(s ?? "").trim().replace(/^"|"$/g, "");
@@ -147,16 +148,16 @@ export function parseTreasuryYieldCsv(csv) {
   const text = String(csv || "");
   if (/^\s*</.test(text)) throw bad("U.S. Treasury returned a web page in place of the yield curve file", 502);
   const lines = text.trim().split(/\r?\n/);
-  const header = (lines[0] || "").split(",").map(unquote);
+  const header = (lines[0] || "").split(",").map(unquote).map((h) => treasuryCsvHeader(h));
   if (header[0] !== "Date") throw bad("U.S. Treasury yield curve file has no Date column", 502);
   const colIdx = TREASURY_YIELD_TENORS.map(([col]) => header.indexOf(col));
   if (lines.length > 1 && colIdx.some((i) => i < 0)) throw bad("U.S. Treasury yield curve file is missing expected tenor columns", 502);
   const rows = [];
   for (let i = 1; i < lines.length; i++) {
     const cells = lines[i].split(",").map(unquote);
-    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(cells[0]);
-    if (!m) continue;
-    const out = { recordDate: `${m[3]}-${m[1]}-${m[2]}` };
+    const recordDate = treasuryCsvDate(cells[0]);
+    if (!recordDate) continue;
+    const out = { recordDate };
     let hasAny = false;
     TREASURY_YIELD_TENORS.forEach(([, dst], j) => {
       const raw = cells[colIdx[j]];
@@ -227,7 +228,8 @@ function readTreasuryYear(year) {
   const read = (async () => {
     try {
       const { html } = await safeFetchRetry(treasuryYieldCsvUrl(year), { maxBytes: 5 * 1024 * 1024, retries: 0, timeoutMs: TREASURY_YIELD_READ_MS });
-      const rows = parseTreasuryYieldCsv(html);
+      // A multi-year archive file holds other years too: this year's rows only.
+      const rows = parseTreasuryYieldCsv(html).filter((r) => r.recordDate.startsWith(`${year}-`));
       treasuryYieldYears.set(year, { at: Date.now(), rows, failedAt: 0 });
       const keep = new Date().getUTCFullYear() - 2;
       for (const y of [...treasuryYieldYears.keys()]) if (y < keep) treasuryYieldYears.delete(y);

@@ -51,12 +51,16 @@ const ok = (c, m) => { if (c) console.log(`ok - ${m}`); else { assertFail++; con
   ok(rows[0].yr30 === null, "an empty tenor cell is null");
   const older = `Date,"1 Mo","2 Mo","3 Mo","4 Mo","6 Mo","1 Yr","2 Yr","3 Yr","5 Yr","7 Yr","10 Yr","20 Yr","30 Yr"\n01/02/2024,5.55,5.54,5.46,5.41,5.24,4.80,4.33,4.09,3.93,3.95,3.95,4.25,4.08`;
   ok(parseTreasuryYieldCsv(older)[0].yr10 === 3.95, "a year file without the newer columns parses by name");
+  const archive2020s = "date,1 mo,2 mo,3 mo,4 mo,6 mo,1 yr,2 yr,3 yr,5 yr,7 yr,10 yr,20 yr,30 yr\n01/02/2020,1.53,1.55,1.54,,1.57,1.56,1.58,1.59,1.67,1.79,1.88,2.19,2.33";
+  const archive2010s = "Date,1 Mo,2 Mo,3 Mo,6 Mo,1 Yr,2 Yr,3 Yr,5 Yr,7 Yr,10 Yr,20 Yr,30 Yr\n1/4/10,0.05,,0.08,0.18,0.45,1.09,1.66,2.65,3.36,3.85,4.6,4.65";
+  ok(parseTreasuryYieldCsv(archive2020s)[0]?.yr10 === 1.88 && parseTreasuryYieldCsv(archive2010s)[0]?.recordDate === "2010-01-04" && parseTreasuryYieldCsv(archive2010s)[0]?.yr30 === 4.65, "the archive files with lower-case columns or M/D/YY dates parse like the rest");
   ok(parseTreasuryYieldCsv(csv.split("\r\n")[0]).length === 0, "a year file with a header and no rows is an empty year, not an error");
   for (const [bad, label] of [["<!doctype html><html><title>Down</title>", "a web page"], ["Date,1 Mo\n11/13/2026,4.1", "missing tenor columns"], ["", "an empty body"]]) {
     let e = null; try { parseTreasuryYieldCsv(bad); } catch (x) { e = x; }
     ok(e?.statusCode === 502, `${label} in place of the CSV is a 502 (got ${e?.statusCode})`);
   }
-  ok(new URL(treasuryYieldCsvUrl(2026)).host === "home.treasury.gov" && /\/2026\//.test(treasuryYieldCsvUrl(2026)), "the CSV is read from home.treasury.gov, one file per year");
+  ok(treasuryYieldCsvUrl(2026) === "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rate-archives/par-yield-curve-rates-2026.csv", `the CSV is read from Treasury's rate archives, one file per year from 2024 (${treasuryYieldCsvUrl(2026)})`);
+  ok(/par-yield-curve-rates-2020-2023\.csv$/.test(treasuryYieldCsvUrl(2022)) && /par-yield-curve-rates-1990-1999\.csv$/.test(treasuryYieldCsvUrl(1990)) && /par-yield-curve-rates-2024\.csv$/.test(treasuryYieldCsvUrl(2024)), "a year before 2024 is read from the multi-year archive file that holds it");
 
   // Handlers on a stubbed fetch: the current year first, an earlier year only
   // when the window needs more rows; each year read once (cached).
@@ -74,7 +78,7 @@ const ok = (c, m) => { if (c) console.log(`ok - ${m}`); else { assertFail++; con
     _resetTreasuryYieldCacheForTest();
     globalThis.fetch = async (url) => {
       const u = new URL(String(url?.url || url));
-      const y = Number(u.pathname.split("/").find((p) => /^\d{4}$/.test(p)));
+      const y = Number(/-(\d{4})\.csv$/.exec(u.pathname)?.[1]);
       reads.push(`${u.host}:${y}`);
       return new Response(files[y] ?? header, { status: 200, headers: { "content-type": "text/csv" } });
     };
@@ -101,7 +105,7 @@ const ok = (c, m) => { if (c) console.log(`ok - ${m}`); else { assertFail++; con
     const slowReads = [];
     globalThis.fetch = async (url) => {
       const u = new URL(String(url?.url || url));
-      const y = Number(u.pathname.split("/").find((p) => /^\d{4}$/.test(p)));
+      const y = Number(/-(\d{4})\.csv$/.exec(u.pathname)?.[1]);
       slowReads.push(y);
       await new Promise((r) => setTimeout(r, delay));
       if (failWith) return new Response("down", { status: failWith, headers: { "content-type": "text/plain" } });
