@@ -194,7 +194,8 @@ const DAY = 86_400_000;
   const { execFileSync } = await import("node:child_process");
   const probe = `const L = await import(${JSON.stringify(new URL("../src/refund-ledger.js", import.meta.url).href)}); const D = await import(${JSON.stringify(new URL("../src/refund-dormancy.js", import.meta.url).href)}); const r = L.owedRowsCreatedBy(Date.now()); console.log(JSON.stringify({ rows: r, word: D.unclaimedReportWord(r) })); process.exit(0);`;
   const out = execFileSync(process.execPath, ["--input-type=module", "-e", probe], { env: { ...process.env, STATE_DATABASE_URL: "postgres://nobody@127.0.0.1:1/none?sslmode=disable", REFUND_DB_DIR: mkdtempSync(join(tmpdir(), "refund-dormancy-pg-")) }, encoding: "utf8", timeout: 30_000 });
-  const got = JSON.parse(out.trim().split("\n").pop());
+  const { childJson } = await import("./lib/child-json.js");
+  const got = childJson(out);
   ok(got.rows === null && got.word === "unknown", `database mode before the first pull: the read is null and the word unknown (${JSON.stringify(got)})`);
 }
 
