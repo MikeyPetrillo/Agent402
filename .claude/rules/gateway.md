@@ -105,7 +105,9 @@ Loaded when a gateway, metering, model-catalog or report file is read.
 - **Judgment over OpenRouter** (`src/decision-one.js`): Decision-1, Gemini Decision-1 and the
   pinned Jev version (`jevOpenRouterModel`) on OpenRouter's Decisions endpoint, each on while
   `OPENROUTER_API_KEY` is set and its own switch is not `off`: `DECISION_ONE`, `GEMINI_DECISION`,
-  `JEV_OPENROUTER` (`openRouterDecisionsEnabled`). Every body carries `data_collection: "deny"`, and
+  `JEV_OPENROUTER` (`openRouterDecisionsEnabled`). The Decision-1 leg goes to its successor model
+  (`decisionOneModel()`) only while `DECISION_ONE_SUCCESSOR=on` and the table has
+  `vendor.decisions.decisionOneSuccessor`, the rate that then prices the leg; otherwise the current model. Every body carries `data_collection: "deny"`, and
   `zdr: true` for a model whose every endpoint is ZDR (`DECISIONS_ZDR_MODELS`). /v1/judge walks its
   backends in `firstAnswer` (judge-kit); the internal judges (discovery rerank, wish classification,
   tool-judge, the decide planner) walk the OpenRouter legs in turn. /v1/judge stops at any leg that

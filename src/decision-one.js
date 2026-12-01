@@ -13,8 +13,22 @@
 import { OPENROUTER_ATTRIBUTION } from "./openrouter-attribution.js";
 import { upstreamFetch, bodyUnderDeadline, attributed, ATTRIBUTION, KIND } from "./upstream-deadline.js";
 import { notChargedHere } from "./not-charged.js";
+import { vendorRate } from "./upstream-costs.js";
 
 export const DECISION_ONE_MODEL = "microsoft/microsoft-decision-1";
+// Its successor on the same wire. The Decision-1 leg is sent to it only while
+// DECISION_ONE_SUCCESSOR is "on" (default: the current model) AND the private
+// table carries the successor's own rate (vendor.decisions.decisionOneSuccessor,
+// a required key: a table without it reads partial). Either one missing keeps
+// every call on the current model, so a leg is never sent to a model this
+// server cannot price. The buyer's name for the leg does not change.
+export const DECISION_ONE_SUCCESSOR_MODEL = "microsoft/microsoft-decision-1.1";
+const successorOn = () => String(process.env.DECISION_ONE_SUCCESSOR || "").trim().toLowerCase() === "on" && vendorRate("decisions", "decisionOneSuccessor") != null;
+/** The upstream model the Decision-1 leg is sent to on this call. */
+export const decisionOneModel = () => (successorOn() ? DECISION_ONE_SUCCESSOR_MODEL : DECISION_ONE_MODEL);
+/** The private table key (vendor.decisions.<key>) that prices that model. */
+export const decisionOneRateKey = () => (successorOn() ? "decisionOneSuccessor" : "decisionOne");
+const isDecisionOne = (model) => model === DECISION_ONE_MODEL || model === DECISION_ONE_SUCCESSOR_MODEL;
 // Google's decisions model (2026-11-11), the same wire. Its input list also
 // names audio, video and PDF; this client sends the Jev text body only.
 export const GEMINI_DECISION_MODEL = "google/gemini-decision-1";
@@ -27,17 +41,17 @@ export function jevOpenRouterModel(pinned) {
 }
 const JEV_OPENROUTER_ID = /^typesafe\/jev-\d{1,3}\.\d{1,3}$/;
 // Each model has its own off switch; any other model id is refused unsent.
-const switchOf = (model) => (model === DECISION_ONE_MODEL ? "DECISION_ONE" : model === GEMINI_DECISION_MODEL ? "GEMINI_DECISION" : JEV_OPENROUTER_ID.test(String(model)) ? "JEV_OPENROUTER" : null);
-const labelOf = (model) => (model === DECISION_ONE_MODEL ? "Decision-1" : model === GEMINI_DECISION_MODEL ? "Gemini Decision-1" : "Jev on OpenRouter");
+const switchOf = (model) => (isDecisionOne(model) ? "DECISION_ONE" : model === GEMINI_DECISION_MODEL ? "GEMINI_DECISION" : JEV_OPENROUTER_ID.test(String(model)) ? "JEV_OPENROUTER" : null);
+const labelOf = (model) => (isDecisionOne(model) ? "Decision-1" : model === GEMINI_DECISION_MODEL ? "Gemini Decision-1" : "Jev on OpenRouter");
 // Our data policy on every Decisions request. OpenRouter's Decisions body
 // takes the same `provider` preferences as chat (DecisionsRequest.provider,
 // read 2026-11-12), so the request states the account's posture itself:
 // data_collection "deny" always, and zdr:true only for a model whose every
 // endpoint is a zero-data-retention endpoint, so the flag never narrows
 // routing or refuses a call (the same rule as src/openrouter-audio-policy.js).
-// Decision-1 and TypeSafe's Jev endpoints are ZDR; Gemini Decision-1's is
-// not. scripts/test-gateway-model-ids.js checks the set live.
-export const DECISIONS_ZDR_MODELS = Object.freeze([DECISION_ONE_MODEL]);
+// Decision-1, its successor and TypeSafe's Jev endpoints are ZDR; Gemini
+// Decision-1's is not. scripts/test-gateway-model-ids.js checks the set live.
+export const DECISIONS_ZDR_MODELS = Object.freeze([DECISION_ONE_MODEL, DECISION_ONE_SUCCESSOR_MODEL]);
 const zdrModel = (model) => DECISIONS_ZDR_MODELS.includes(model) || JEV_OPENROUTER_ID.test(String(model));
 /** The `provider` object a Decisions request to `model` carries. */
 export function decisionsProviderPolicy(model) {
@@ -80,7 +94,7 @@ export function openRouterDecisionsEnabled(model, apiKey = keyOf()) {
   const sw = switchOf(model);
   return !!sw && !!String(apiKey || "").trim() && String(process.env[sw] || "").trim().toLowerCase() !== "off";
 }
-export const decisionOneEnabled = (apiKey = keyOf()) => openRouterDecisionsEnabled(DECISION_ONE_MODEL, apiKey);
+export const decisionOneEnabled = (apiKey = keyOf()) => openRouterDecisionsEnabled(decisionOneModel(), apiKey);
 
 /** Our own key refused, or our own balance with the provider spent: ours,
  *  never the caller's input, and never the provider's outage. */
@@ -98,7 +112,7 @@ const fail = (msg, statusCode, mayBeBilled = false) => {
  *  (the same classes as judge-kit's post()), and `mayBeBilled` when the call
  *  may have been billed (a timeout, or a 200 we could not use). The upstream
  *  body is never relayed: it can echo the caller's own state back. */
-export async function askDecisionOne(body, { fetchImpl = fetch, timeoutMs = TIMEOUT_MS, apiKey = keyOf(), model = DECISION_ONE_MODEL } = {}) {
+export async function askDecisionOne(body, { fetchImpl = fetch, timeoutMs = TIMEOUT_MS, apiKey = keyOf(), model = decisionOneModel() } = {}) {
   const label = labelOf(model);
   if (!openRouterDecisionsEnabled(model, apiKey)) throw fail(`${label} is not configured on this server.`, 503);
   const payload = decisionsPayload(body, model);
@@ -145,7 +159,7 @@ export function openRouterJudgeModels(pinned, apiKey = keyOf()) {
   const jev = jevOpenRouterModel(pinned);
   return [
     ...(jev && openRouterDecisionsEnabled(jev, apiKey) ? [jev] : []),
-    ...(openRouterDecisionsEnabled(DECISION_ONE_MODEL, apiKey) ? [DECISION_ONE_MODEL] : []),
+    ...(openRouterDecisionsEnabled(decisionOneModel(), apiKey) ? [decisionOneModel()] : []),
   ];
 }
 

@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1181 variables in 118 groups.
+1182 variables in 118 groups.
 
 ## Contents
 
@@ -342,6 +342,7 @@ holds it.
 | --- | --- | --- | --- |
 | `DECISION_ONE_DAILY_MAX_BYTES` | Decision one daily maximum bytes. |  | `src/decision-one.js` |
 | `DECISION_ONE_MAX_BODY_BYTES` | Decision one maximum body bytes. |  | `src/decision-one.js` |
+| `DECISION_ONE_SUCCESSOR` | Set to on to send the Decision-1 judgment leg to its successor model. Takes effect only while the cost table has the successor's own rate; otherwise, and by default, the current model serves. |  | `src/decision-one.js` |
 | `DECISION_ONE_URL` | Decision one URL. | `https://openrouter.ai/api/alpha/decisions` | `src/decision-one.js` |
 
 ## DIRECT

@@ -18,7 +18,7 @@
 //     media: { model: { worstCaseUsd, listedMaxUsd } },
 //     meter: { markup },
 //     vendor: { x: { postRead, userRead },
-//               decisions: { luna, decisionOne, gemini, jev, maxShare }, luna, decisionOne, gemini, jev: USD per 1M input tokens; maxShare: largest share of the price a call may cost
+//               decisions: { luna, decisionOne, decisionOneSuccessor, gemini, jev, maxShare }, luna, decisionOne, decisionOneSuccessor, gemini, jev: USD per 1M input tokens; maxShare: largest share of the price a call may cost
 //               cdp: { sqlQuery },                                    USD per query sent to the SQL query service
 //               direct: { minSaving? } } }                            optional: the price-guard margin, a fraction from 0
 //                                                                     to below 1, that the direct pricebook's per-call
@@ -50,6 +50,9 @@ const REQUIRED = [
   ["vendor", "x", "postRead"], ["vendor", "x", "userRead"],
   ["vendor", "decisions", "luna"], ["vendor", "decisions", "maxShare"],
   ["vendor", "decisions", "decisionOne"], ["vendor", "decisions", "gemini"], ["vendor", "decisions", "jev"],
+  // The Decision-1 leg's successor model (src/decision-one.js): sent only
+  // while DECISION_ONE_SUCCESSOR is on and this rate is present.
+  ["vendor", "decisions", "decisionOneSuccessor"],
   // The direct image models (USD per 1M tokens: prompt for text input,
   // completion for image output), which the spend meter prices from each row.
   ["openai", "gpt-image-2.6-flare"], ["openai", "gpt-image-2.6-sunburst"],

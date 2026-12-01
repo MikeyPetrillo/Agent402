@@ -279,10 +279,10 @@ for (const e of TTS_BACKUP_ENTRIES) {
 //     Decision-1 and the pinned Jev version over OpenRouter: the same rule,
 //     every endpoint each lists must be a ZDR endpoint.
 {
-  const { DECISION_ONE_MODEL, GEMINI_DECISION_MODEL, decisionsProviderPolicy, jevOpenRouterModel } = await import("../src/decision-one.js");
+  const { DECISION_ONE_MODEL, DECISION_ONE_SUCCESSOR_MODEL, GEMINI_DECISION_MODEL, decisionsProviderPolicy, jevOpenRouterModel } = await import("../src/decision-one.js");
   const { JEV_PINNED } = await import("../src/tools/judge-kit.js");
   const zdrNames = new Set(((await (await fetch("https://openrouter.ai/api/v1/endpoints/zdr", { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(30_000) })).json().catch(() => null))?.data || []).map((e) => e.name));
-  for (const id of [DECISION_ONE_MODEL, jevOpenRouterModel(JEV_PINNED), GEMINI_DECISION_MODEL]) {
+  for (const id of [DECISION_ONE_MODEL, DECISION_ONE_SUCCESSOR_MODEL, jevOpenRouterModel(JEV_PINNED), GEMINI_DECISION_MODEL]) {
     const eps = (await (await fetch(`https://openrouter.ai/api/v1/models/${id}/endpoints`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(30_000) })).json().catch(() => null))?.data?.endpoints || [];
     const nonZdr = eps.filter((e) => !zdrNames.has(e.name)).map((e) => e.name);
     if (decisionsProviderPolicy(id).zdr) ok(eps.length > 0 && nonZdr.length === 0, `${id}: every Decisions endpoint is ZDR, so zdr:true never narrows its routing${nonZdr.length ? ` (not ZDR: ${nonZdr.join(", ")})` : ""}`);
