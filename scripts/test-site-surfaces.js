@@ -70,6 +70,32 @@ try {
     }
     ok(ownTextDay("/") === null && ownTextDay("/tools/hash") === null && ownTextDay("/skills/anything") === null, "the home page, tool pages and pack pages are not dated by their own text");
   }
+
+  // 4. A tool page links the guides whose text names the tool's route or
+  //    page, and only those: each linked guide's own page holds the route,
+  //    a tool no guide names has no section, and a markdown link to a free
+  //    GET at a POST tool's path is not read as that tool.
+  {
+    const section = (html) => (html.match(/<h2 class="tp-h2">Guides that use this tool<\/h2>\s*<ul class="tp-links">([\s\S]*?)<\/ul>/) || [])[1] || "";
+    const linked = (html) => [...section(html).matchAll(/href="\/guides\/([a-z0-9-]+)"/g)].map((m) => m[1]);
+    let withGuides = 0, checked = 0;
+    for (const t of tools) {
+      if (!["transfer-authorization", "testnet-fund", "x402-quote", "route-execute", "whois", "stats", "unit-convert"].includes(t.slug)) continue;
+      const html = (await text(`/tools/${t.slug}`)).body;
+      const guides = linked(html);
+      if (["whois", "stats", "unit-convert"].includes(t.slug)) { ok(guides.length === 0 && !/Guides that use this tool/.test(html), `/tools/${t.slug}: no guide names it, so no section`); continue; }
+      withGuides++;
+      ok(guides.length >= 1, `/tools/${t.slug}: links at least one guide (${guides.join(", ")})`);
+      for (const g of guides) {
+        const page = (await text(`/guides/${g}`)).body;
+        checked++;
+        ok(page.includes(t.path) || page.includes(`/tools/${t.slug}`), `/guides/${g} names ${t.path}, the route /tools/${t.slug} links it for`);
+      }
+    }
+    ok(withGuides === 4 && checked >= 4, `the four named tools were read (${withGuides}) and their guides opened (${checked})`);
+    const home = (await text("/guides/x402-in-5-minutes")).body;
+    ok(/href="https:\/\/agent402\.tools\/api\/stats"/.test(home), "control: a guide links the free GET /api/stats, the path the POST stats tool shares");
+  }
 } finally {
   await srv.stop();
 }

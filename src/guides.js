@@ -2879,6 +2879,42 @@ ${ledgerFooterCompact()}`;
 }
 
 export const guideSlugs = () => GUIDES.map((g) => g.slug);
+
+/** The guides whose text names a tool by its page (`/tools/<slug>`) or its
+ *  route path as a whole path segment, as { slug, title }, in guide order. A
+ *  tool page links them so a reader of the tool finds the worked example that
+ *  uses it. A markdown link target is a GET: it counts for a GET tool only, so
+ *  a link to a free read at the same path (GET /api/stats) is not read as the
+ *  POST tool of that path. Read once per tool. */
+const guidesNamingMemo = new Map();
+const pathSegmentRe = (path) => new RegExp(`${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9-])`, "g");
+export function guidesNaming(tool) {
+  const slug = String(tool?.slug || "");
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(slug)) return [];
+  if (guidesNamingMemo.has(slug)) return guidesNamingMemo.get(slug);
+  const route = String(tool.route || "");
+  const method = (route.split(" ")[0] || tool.method || "GET").toUpperCase();
+  const path = route.includes(" ") ? route.split(" ")[1] : (tool.path || `/api/${slug}`);
+  const page = pathSegmentRe(`/tools/${slug}`);
+  const names = (md) => {
+    page.lastIndex = 0;
+    if (page.test(md)) return true;
+    if (!/^\/[A-Za-z0-9/_.-]+$/.test(path)) return false;
+    for (const m of md.matchAll(pathSegmentRe(path))) {
+      // The URL token the path sits in starts after the last space, quote,
+      // backtick or opening bracket before it.
+      const before = md.slice(Math.max(0, m.index - 200), m.index);
+      const linkTarget = /\]\([^\s()`"']*$/.test(before);
+      if (linkTarget && method !== "GET") continue;
+      return true;
+    }
+    return false;
+  };
+  const out = GUIDES.filter((g) => names(String(g.md || ""))).map((g) => ({ slug: g.slug, title: resolveRailCountTokens(g.title) }));
+  guidesNamingMemo.set(slug, out);
+  return out;
+}
+
 export const guideTitles = () => Object.fromEntries(GUIDES.map((g) => [g.slug, resolveRailCountTokens(g.title)]));
 
 // The packages a reader of this guide will install next, each linking to its

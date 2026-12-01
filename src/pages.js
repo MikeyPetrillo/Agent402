@@ -26,6 +26,7 @@ import { ledgerShell, ledgerFooterCompact, esc as ledgerEsc, breadcrumbTrail, co
 import { getWalletShortHtml } from "./get-a-wallet.js";
 import { firstFit } from "./seo-meta.js";
 import { SKILL_PACKS, PACK_PRICE_RANGE } from "./skills.js";
+import { guidesNaming } from "./guides.js";
 import { TYPICAL_PRICE_RANGE } from "./typical-price-range.js";
 import { agentReportPriceRange, cardReportPriceRange, reportLadderProse } from "./report-tiers.js";
 import { MONITOR_PRODUCTS } from "./stripe-subscriptions.js";
@@ -669,6 +670,14 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   <ul class="tp-links">${inPacks.map((p) => `<li><a href="/skills/${e(p.slug)}">${e(p.title)}</a></li>`).join("")}</ul>`
     : "";
 
+  // The guides whose text names this tool's route or page: the worked
+  // examples a reader of the tool can follow.
+  const inGuides = guidesNaming(tool);
+  const guidesHtml = inGuides.length
+    ? `<h2 class="tp-h2">Guides that use this tool</h2>
+  <ul class="tp-links">${inGuides.map((g) => `<li><a href="/guides/${e(g.slug)}">${e(g.title)}</a></li>`).join("")}</ul>`
+    : "";
+
   // The label sits on the dark panel, so it takes the panel accent (lit) for both methods.
   const methodColor = "var(--accent-lit)";
 
@@ -802,6 +811,7 @@ ${computePayable ? "" : `
   ${codeBlock(pythonExample(baseUrl, tool), { name: "the Python quote" })}`}
 
   ${packsHtml}
+  ${guidesHtml}
 
   ${relatedLinks ? `<h2 class="tp-h2">Related tools</h2>
   <ul class="tp-links">${relatedLinks}</ul>` : ""}
