@@ -35,6 +35,9 @@ const OPEN_METEO_APIS = Object.freeze({
   airQuality: { host: "air-quality-api.open-meteo.com", keyed: true },
   geocoding: { host: "geocoding-api.open-meteo.com", keyed: true },
   ensemble: { host: "ensemble-api.open-meteo.com", keyed: true },
+  previousRuns: { host: "previous-runs-api.open-meteo.com", keyed: true },
+  seasonal: { host: "seasonal-api.open-meteo.com", keyed: true },
+  satellite: { host: "satellite-api.open-meteo.com", keyed: true },
 });
 
 function openMeteoKey(env = process.env) {
@@ -184,7 +187,9 @@ export function scheduleOpenMeteoBootRead({ freeMode = false, env = process.env,
 //             models refresh hourly
 //   ensemble 15 minutes: the ensemble runs refresh every 6 to 12 hours
 //   archive  60 minutes: the archive gains a day at a time
-export const OPEN_METEO_CACHE_TTL_MS = Object.freeze({ forecast: 5 * 60_000, ensemble: 15 * 60_000, archive: 60 * 60_000 });
+//   previousRuns 15 minutes, seasonal and satellite 60 minutes: each gains a
+//             run or a day at a time
+export const OPEN_METEO_CACHE_TTL_MS = Object.freeze({ forecast: 5 * 60_000, ensemble: 15 * 60_000, archive: 60 * 60_000, previousRuns: 15 * 60_000, seasonal: 60 * 60_000, satellite: 60 * 60_000 });
 export const OPEN_METEO_CACHE_MAX = 2000;
 export const OPEN_METEO_CACHE_MAX_BYTES = 32 * 1024 * 1024;
 const readCache = new Map(); // key -> { at, ttl, html }

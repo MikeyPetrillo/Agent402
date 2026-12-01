@@ -388,6 +388,8 @@ export const WALLET_ONLY_SLUGS = new Set([
   "weather-current", "weather-daily", "weather-hourly", "weather-history", "weather-air-quality",
   "place-lookup", "weather-probability", "weather-market-brackets", "weather-market-board",
   "weather-window", "weather-thresholds",
+  // Weather energy and climate kit (src/tools/weather-energy-kit.js): every one reads Open-Meteo.
+  "degree-days", "weather-anomaly", "forecast-skill", "seasonal-outlook", "solar-forecast", "solar-history", "wind-power-forecast",
   // OCR-kit: image-ocr conditionally fetches external URLs (url param).
   "image-ocr",
   // Skill packs (bundled execution endpoints) — premium + standard tiers
