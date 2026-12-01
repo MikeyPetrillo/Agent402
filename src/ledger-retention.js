@@ -3,7 +3,7 @@
 //   - sales ledger: 7 years (LEDGER_RETENTION_SALES_YEARS, never under 7)
 //   - refund ledger, resolved rows (paid or void): 7 years; a row remitted to
 //     North Carolina as unclaimed property: 5 years after its remit (report)
-//     date (G.S. 116B-73(a)); an owed, sending or blocked row is never removed
+//     date; an owed, sending or blocked row is never removed
 //   - sanctions events: 10 years (src/sanctions-events.js; never under 10,
 //     and an event still waiting for its report is never removed)
 //   - payment refusal records: 90 days (src/payment-refusals.js). Not a money
