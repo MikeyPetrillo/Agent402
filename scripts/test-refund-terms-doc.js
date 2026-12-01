@@ -87,7 +87,17 @@ ok(JSON.stringify(doc.clauses) === JSON.stringify(refundClauses({ gatewayBatched
   const numbers = [];
   const walk = (o, path) => { if (o && typeof o === "object") for (const [k, v] of Object.entries(o)) walk(v, `${path}.${k}`); else if (typeof o === "number") numbers.push(`${path}=${o}`); };
   walk(doc, "");
-  ok(numbers.length > 0 && numbers.every((n) => /^\.(version|rules\.x402Ordering\.settlesOnlyBelow)=/.test(n)), `no budget, cap or dollar figure is published (${numbers.join(", ")})`);
+  // One period is published as a number: the years after which an owed
+  // refund is reported as unclaimed property, which the clause's own sentence
+  // states in words (a holding period set by law, not a budget or a cap).
+  const WORDS = { 1: "one", 2: "two", 3: "three", 4: "four", 5: "five" };
+  const periodOk = (n) => {
+    const m = /^\.clauses\.(\d+)\.unclaimedAfterYears=(\d+)$/.exec(n);
+    const c = m && doc.clauses[Number(m[1])];
+    return Boolean(c && WORDS[m[2]] && new RegExp(`\\b${WORDS[m[2]]} years\\b`).test(c.text));
+  };
+  ok(numbers.length > 0 && numbers.every((n) => /^\.(version|rules\.x402Ordering\.settlesOnlyBelow)=/.test(n) || periodOk(n)), `no budget, cap or dollar figure is published (${numbers.join(", ")})`);
+  ok(numbers.filter(periodOk).length === 1, "the unclaimed-property period is the one other number, and its clause states it in words");
 }
 {
   const t0 = Date.now();
