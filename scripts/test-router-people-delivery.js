@@ -8,12 +8,15 @@
 // never bought from again (stored, a verdict word in dispatchEligibility),
 // and the event names the seller, route, chain and pattern, never the
 // answer. A business's general inbox (info@, sales@ ...) is delivered.
-// Bounded and linear on 100k-character hostile answers. Offline, stub payer.
+// Bounded and linear on 100k-character hostile answers. The operator lifts a
+// bar (POST /__operator/people-delivery/unbar, token-authed), recorded with
+// who, when and the note. Offline: a stub payer and one free boot.
 //
 //   node scripts/test-router-people-delivery.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 delete process.env.FREE_MODE;
-const { scanPersonData, personalLocalPart, answerText, peopleDataBarred, peopleDeliveryReport, loadPeopleDelivery, barSellerForPeopleData, __resetPeopleDeliveryForTests } = await import("../src/router-people-delivery.js");
+const { scanPersonData, personalLocalPart, answerText, peopleDataBarred, peopleDeliveryReport, loadPeopleDelivery, barSellerForPeopleData, unbarSellerForPeopleData, __resetPeopleDeliveryForTests } = await import("../src/router-people-delivery.js");
+const { bootServer } = await import("./lib/boot-server.js");
 const { buildRouteExecuteTool } = await import("../src/tools/route-execute.js");
 const { dispatchEligibility } = await import("../src/dispatch-eligibility.js");
 
@@ -131,6 +134,44 @@ __resetPeopleDeliveryForTests();
   ok(paid.length === 2 && r.receipt.seller === D.seller && peopleDataBarred(C.seller), "an unpaid answer with a person's data is passed over like a failed seller, and the seller is barred");
 }
 ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no seller host, nothing recorded");
+
+// --- the operator lifts a bar: recorded with who, when and the note, stored,
+// and the seller is bought from again.
+{
+  const E = listing(6);
+  await barSellerForPeopleData({ seller: E.seller, route: "/api/zk", pattern: "personal_email" });
+  ok(peopleDataBarred(E.seller), "fixture: the seller is barred");
+  const r = await unbarSellerForPeopleData({ seller: E.url, note: "false positive: a sample address in docs", by: "operator-token" });
+  ok(r.ok && r.lifted === true && !peopleDataBarred(E.seller), "the lift unbars the seller");
+  const lift = peopleDeliveryReport().lifts[0];
+  ok(lift?.seller === "seller6.example" && lift.by === "operator-token" && /false positive/.test(lift.note) && !Number.isNaN(Date.parse(lift.at)), "the lift is recorded with who, when and the note");
+  __resetPeopleDeliveryForTests();
+  await loadPeopleDelivery();
+  ok(!peopleDataBarred(E.seller) && peopleDataBarred(listing(1).seller) && peopleDeliveryReport().lifts.length === 1, "stored: a reload keeps the lift and the other bars");
+  const { tool, paid } = build([E], { [E.url]: { ok: 6 } });
+  const out = await tool.handler({ task: "zk proof", include: "external" }, {});
+  ok(paid[0] === E.url && out.receipt.seller === E.seller, "a lifted seller is bought again");
+  ok((await unbarSellerForPeopleData({ seller: "" })).ok === false, "no seller host, nothing lifted");
+}
+
+// --- the operator route, on a booted server: token-authed (404 without),
+// 400 without a seller, 200 with the lift in the operator view.
+{
+  const TOKEN = "people-delivery-operator-token-0123456789";
+  const srv = await bootServer({ env: { FREE_MODE: "true", AGENT402_OPERATOR_TOKEN: TOKEN, X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off" } });
+  try {
+    const post = (body, headers = {}) => fetch(`${srv.url}/__operator/people-delivery/unbar`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+    const auth = { "x-operator-token": TOKEN };
+    ok((await post({ seller: "https://seller9.example", note: "x" })).status === 404, "without the token the route answers 404");
+    ok((await post({ note: "x" }, auth)).status === 400, "without a seller it answers 400");
+    const r = await post({ seller: "https://seller9.example", note: "reviewed" }, auth);
+    const j = await r.json();
+    ok(r.status === 200 && j.ok === true && j.lift?.by === "operator-token" && j.lift.note === "reviewed", `with the token the lift is made and recorded (${r.status})`);
+    const view = await (await fetch(`${srv.url}/__operator/people-delivery.json`, { headers: auth })).json();
+    ok(view.lifts?.some((l) => l.seller === "seller9.example" && l.note === "reviewed"), "the operator view lists the lift");
+    ok((await fetch(`${srv.url}/__operator/people-delivery.json`)).status === 404, "the operator view answers 404 without the token");
+  } finally { await srv.stop(); }
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

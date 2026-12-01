@@ -350,7 +350,9 @@ Loaded when an index, discovery, router or buyer file is read.
   profile URL is not delivered (a 502, so an x402 buyer is never charged), the seller is barred
   (`people_data_delivered` in dispatchEligibility, stored in the `router-people-delivery` document)
   and the event is kept for `/__operator/people-delivery.json` (host, route, chain, pattern; never
-  the answer). A role inbox (info@, sales@ ...) passes (`scripts/test-router-people-delivery.js`).
+  the answer). A role inbox (info@, sales@ ...) passes. The operator lifts a bar with
+  `POST /__operator/people-delivery/unbar` `{seller, note}`, recorded with who, when and the note
+  (`scripts/test-router-people-delivery.js`).
 - **Phrase aliases and arithmetic in words:** `src/phrase-aliases.js` is an opt-in table
   (`PHRASE_ALIASES`, slug to phrases) beside the curated `aliases`, read by `/api/find` and
   `/api/route` for this host's own rows only. A phrase scores each of its words like a covered name

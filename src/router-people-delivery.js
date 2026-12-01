@@ -110,9 +110,13 @@ const barred = new Map(); // host -> { at, pattern }
 let events = [];
 let loaded = false;
 
+let lifts = [];
 function absorb(body) {
   if (!body || typeof body !== "object") return;
   for (const [host, v] of Object.entries(body.sellers || {})) if (!barred.has(host) && v && typeof v === "object") barred.set(host, { at: String(v.at || ""), pattern: String(v.pattern || "") });
+  // A bar the stored document no longer holds was lifted by the operator.
+  if (body.sellers && typeof body.sellers === "object") for (const host of [...barred.keys()]) if (!Object.prototype.hasOwnProperty.call(body.sellers, host)) barred.delete(host);
+  if (Array.isArray(body.lifts)) lifts = body.lifts.slice(-EVENTS_MAX);
   if (Array.isArray(body.events)) {
     const have = new Set(events.map((e) => `${e.at}|${e.seller}|${e.route}`));
     for (const e of body.events) if (e && !have.has(`${e.at}|${e.seller}|${e.route}`)) events.push(e);
@@ -146,7 +150,7 @@ export async function barSellerForPeopleData({ seller, route, pattern, chain = n
       const b = body && typeof body === "object" ? body : {};
       const sellers = { ...(b.sellers || {}) };
       if (!sellers[host]) sellers[host] = { at, pattern: event.pattern };
-      return { v: 1, sellers, events: [...(Array.isArray(b.events) ? b.events : []), event].slice(-EVENTS_MAX) };
+      return { ...b, v: 1, sellers, events: [...(Array.isArray(b.events) ? b.events : []), event].slice(-EVENTS_MAX) };
     });
     return r?.ok !== false;
   } catch (e) {
@@ -155,14 +159,38 @@ export async function barSellerForPeopleData({ seller, route, pattern, chain = n
   }
 }
 
-/** The operator view: every barred seller and the recent events. */
+/** The operator lifts a bar: the seller is bought from again, and the lift
+ *  is recorded with who lifted it, when and the operator's note. Returns
+ *  { ok, lifted } (lifted false when the seller was not barred). */
+export async function unbarSellerForPeopleData({ seller, note = "", by = "operator", now = Date.now() } = {}) {
+  const host = hostOf(seller);
+  if (!host) return { ok: false, lifted: false, error: "seller must be an origin, URL or host" };
+  const was = barred.has(host);
+  const lift = { at: new Date(now).toISOString(), seller: host, by: String(by).slice(0, 40), note: String(note ?? "").slice(0, 300), wasBarred: was };
+  barred.delete(host);
+  lifts = [...lifts, lift].slice(-EVENTS_MAX);
+  try {
+    const r = await doc.update((body) => {
+      const b = body && typeof body === "object" ? body : {};
+      const sellers = { ...(b.sellers || {}) };
+      delete sellers[host];
+      return { ...b, v: 1, sellers, lifts: [...(Array.isArray(b.lifts) ? b.lifts : []), lift].slice(-EVENTS_MAX) };
+    });
+    return { ok: r?.ok !== false, lifted: was, lift };
+  } catch (e) {
+    return { ok: false, lifted: was, lift, error: String(e?.message || e).slice(0, 160) };
+  }
+}
+
+/** The operator view: every barred seller, the recent events and the lifts. */
 export function peopleDeliveryReport() {
   return {
     loaded,
+    lifts: [...lifts].reverse(),
     sellers: [...barred.entries()].map(([host, v]) => ({ seller: host, at: v.at, pattern: v.pattern })).sort((a, b) => a.at.localeCompare(b.at)),
     events: [...events].reverse(),
   };
 }
 
 /** Tests only: forget the in-memory state. */
-export function __resetPeopleDeliveryForTests() { barred.clear(); events = []; }
+export function __resetPeopleDeliveryForTests() { barred.clear(); events = []; lifts = []; }

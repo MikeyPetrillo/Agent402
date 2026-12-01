@@ -956,7 +956,7 @@ import { dispatchEligibility, dispatchLegend, unprovenLaneAtLivePayTo } from "./
 import { routeExcludedCategory } from "./route-category.js";
 import { handOffFamilyOf } from "./capability-gaps.js";
 import { sellerListedOnly } from "./router-listed-only.js";
-import { loadPeopleDelivery, peopleDeliveryReport } from "./router-people-delivery.js";
+import { loadPeopleDelivery, peopleDeliveryReport, unbarSellerForPeopleData } from "./router-people-delivery.js";
 import { tempoCandidateOf, resolvedCandidateOf } from "./sor-candidates.js";
 import { baseUnprovenAllowanceUsd, configureUnprovenSharedPayTos } from "./base-unproven.js";
 import { pageSizeOf, pagingEnvelope, pagingNote } from "./index-paging.js";
@@ -3909,6 +3909,17 @@ app.get("/__operator/onchain-sql-queries.json", async (req, res) => {
 app.get("/__operator/people-delivery.json", (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   res.set("Cache-Control", "private, no-store").json(peopleDeliveryReport());
+});
+// Lift a people-data delivery bar: {seller, note}. Recorded with who (the
+// header token or the browser session), when and the note.
+app.post("/__operator/people-delivery/unbar", express.json({ limit: "8kb" }), async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  const { seller, note } = req.body || {};
+  if (typeof seller !== "string" || !seller.trim()) return res.status(400).set("Cache-Control", "no-store").json({ error: 'pass {"seller":"https://seller.example","note":"why"}' });
+  const by = req.get("x-operator-token") || /^bearer\s/i.test(req.get("authorization") || "") ? "operator-token" : "operator-session";
+  const r = await unbarSellerForPeopleData({ seller, note: typeof note === "string" ? note : "", by });
+  if (r.error && !r.lift) return res.status(400).set("Cache-Control", "no-store").json({ error: r.error });
+  return res.status(r.ok ? 200 : 503).set("Cache-Control", "private, no-store").json(r);
 });
 app.get("/__operator/discovery-refusals.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
