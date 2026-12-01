@@ -54,7 +54,7 @@ import { PG_NOW_MS, REFRESH_MS, REFRESH_MARGIN_MS, NEWER_FILE_GRACE_MS, ledgerFi
 import { retryingLoad } from "./store-retry.js";
 import { registerSqliteStore } from "./memory-stores.js";
 import { enableWal } from "./sqlite-wal.js";
-import { dormancyStart } from "./refund-dormancy.js";
+import { dormancyStart, forgetUnclaimedReportWord } from "./refund-dormancy.js";
 
 const HAS_DATA_DIR = existsSync("/data");
 const DATA_DIR = process.env.REFUND_DB_DIR || (HAS_DATA_DIR ? "/data" : "/tmp");
@@ -817,6 +817,8 @@ export const usableReportRef = (ref) => typeof ref === "string" && /^[\x20-\x7e]
 export function markRefundRemitted(id, reference, note, now = Date.now()) { return markRemittedFor(id, reference, note, false, now); }
 function markRemittedFor(id, reference, note, failed, now = Date.now()) {
   if (!usableReportRef(reference) || !usableNote(note)) return refuse();
+  // A landed remit forgets the public unclaimedReport word's memo.
+  const landed = (v) => { if (v === true) forgetUnclaimedReportWord(); return v; };
   const text = `unclaimed property remitted, report ${reference.trim()}: ${note.trim()}`;
   const cut = dormantBefore(now);
   if (USE_PG) {
@@ -827,10 +829,10 @@ function markRemittedFor(id, reference, note, failed, now = Date.now()) {
         [Number(id), noNul(text), now, cut],
       );
       return applyOrRefresh(r, "id = $1", [Number(id)]);
-    }, failed);
+    }, failed).then(landed);
   }
   try {
-    return remitRow.run({ id, note: text, resolvedAt: now, dormantBefore: cut }).changes > 0;
+    return landed(remitRow.run({ id, note: text, resolvedAt: now, dormantBefore: cut }).changes > 0);
   } catch { return failed; }
 }
 /** Owed and held (blocked, with their status) rows created at or before

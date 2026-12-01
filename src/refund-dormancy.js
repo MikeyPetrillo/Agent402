@@ -1,5 +1,6 @@
 // Unclaimed refunds: when an owed debt is presumed abandoned, and the annual
-// report that lists it. No imports and no state: the refund ledger
+// report that lists it. No imports, and no state but the public word's
+// short memo (unclaimedReportWordShared): the refund ledger
 // (src/refund-ledger.js) reads dormancyStart for the operator's "remit"
 // action, and /__operator/refunds/dormant.json builds the report from the
 // ledger's owed rows.
@@ -140,13 +141,46 @@ export function listedForReport(row, now = Date.now()) {
  *  (blocked) row is reported but never remitted here, so it is not counted. */
 export function unclaimedReportWord(rows, now = Date.now(), { credits = [] } = {}) {
   if (!Array.isArray(rows) || !Array.isArray(credits)) return "unknown";
-  const starts = [];
-  for (const r of rows) if (r?.status !== "blocked" && listedForReport(r, now)) starts.push(Number(r.createdAt));
-  for (const rec of credits) if (creditListedForReport(rec, now)) starts.push(creditActivityAt(rec));
-  if (!starts.length) return "ok";
-  const oldestDue = listingOf(starts.reduce((a, b) => (b < a ? b : a))).dueMs;
-  return now < oldestDue ? "due" : "overdue";
+  // One cutoff per call, never one per record: the key records grow with
+  // every key ever issued.
+  const listedBy = lastReportCutoff(now).listedBy;
+  let oldest = Infinity;
+  for (const r of rows) {
+    if (!r || r.status === "blocked" || (r.status && !REPORTED_STATUSES.has(r.status)) || r.synthetic) continue;
+    const at = Number(r.createdAt);
+    if (Number.isFinite(at) && at > 0 && at <= listedBy && at < oldest) oldest = at;
+  }
+  for (const rec of credits) {
+    if (!creditDormantBy(rec, listedBy)) continue;
+    const at = creditActivityAt(rec);
+    if (at < oldest) oldest = at;
+  }
+  if (oldest === Infinity) return "ok";
+  return now < listingOf(oldest).dueMs ? "due" : "overdue";
 }
+
+// The public word (/api/gateway-status) is computed at most once per
+// UNCLAIMED_WORD_TTL_MS, the window refundsOwedWord (src/credits.js) keeps,
+// and concurrent readers share one computation: that surface is public and
+// uncached, and the word walks every owed row and every credits key record.
+// The memo is the one piece of state here. `read` answers { rows, credits,
+// now } (either list null when its read failed). A word of unknown, or a
+// read that throws, is not kept (the next read tries again). A remit (the
+// ledger's or the credits store's) forgets the memo, so the next read
+// computes the word afresh.
+export const UNCLAIMED_WORD_TTL_MS = 30_000;
+let wordMemo = null;
+export function unclaimedReportWordShared(read, { ttlMs = UNCLAIMED_WORD_TTL_MS, now = Date.now() } = {}) {
+  if (wordMemo && now - wordMemo.at < ttlMs) return wordMemo.p;
+  const p = Promise.resolve().then(read).then((r) => unclaimedReportWord(r?.rows, r?.now ?? now, { credits: r?.credits }));
+  const memo = { at: now, p };
+  wordMemo = memo;
+  const drop = () => { if (wordMemo === memo) wordMemo = null; };
+  p.then((w) => { if (w === "unknown") drop(); }, drop);
+  return p;
+}
+/** Forget the shared word: called once a remit has landed. */
+export function forgetUnclaimedReportWord() { wordMemo = null; }
 
 const ownerKey = (payer) => {
   const p = typeof payer === "string" ? payer.trim() : "";

@@ -57,7 +57,7 @@ import { getSharedRedisClient } from "./shared-limit.js";
 import { sharedLimitsEnabled } from "./shared-limits.js";
 import { retryingLoad } from "./store-retry.js";
 import { salePathOf } from "./sale-path.js";
-import { creditListedForReport } from "./refund-dormancy.js";
+import { creditListedForReport, forgetUnclaimedReportWord } from "./refund-dormancy.js";
 
 // A hold whose buyer left before the first byte is decided when the response
 // ends; one that nothing ends within this long is released (call-time read,
@@ -1502,7 +1502,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const hits = await keysByKeyId(String(keyId || ""));
     if (!hits.length) return { status: "not_found" };
     const at = now();
-    return mutate(hits[0].hash, (rec) => {
+    const out = await mutate(hits[0].hash, (rec) => {
       if (!rec || rec.keyId !== keyId) return { result: { status: "not_found" } };
       if ((Number(rec.heldMicro) || 0) > 0 || !creditListedForReport(rec, at)) return { result: { status: "not_listed" } };
       const amount = Number(rec.balanceMicro) || 0;
@@ -1512,6 +1512,10 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       if (dormantRead) dormantRead = null;
       return { rec, result: { status: "remitted", keyId, amountUsd: microToUsd(amount) } };
     });
+    // Once the remit has landed, the shared read and the public word are
+    // computed afresh (a read begun before it landed is not kept).
+    if (out?.status === "remitted") { dormantRead = null; forgetUnclaimedReportWord(); }
+    return out;
   }
   function status() {
     if (usePg) return allKeysLite().then((xs) => statusOf(xs.map((x) => x.rec)));

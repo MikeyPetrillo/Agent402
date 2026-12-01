@@ -1155,7 +1155,7 @@ import { settleBreakerOtherLane } from "./gateway-settle-breaker.js";
 import { PAID_QUOTE_TRUST_MINUTES } from "./paid-quote-trust.js";
 import { createTempoPushDebts, startTempoHeldClaimSweep, tempoLedgerPayerPending, whenTempoLedgerPayerKnown } from "./tempo-push-debts.js";
 import { refundLedgerBackend, recordRefundOwed, refundByEvidence, refundsByTransaction, refundByEvidenceFresh, voidOwedOnClaim, voidOwedOnResend, noteResendAnswerSent, voidOwedForServe, reopenHeldClaim, renoteVoidRefund, renoteOwedRefund, promoteOwedToHangup, restateOwedAsHandlerFailure, receiptProvesCharge, listRefunds, refundAlarmStatus, refundTotals, refundsCreatedBetween, refundLedgerFlush, owedRowsCreatedBy } from "./refund-ledger.js";
-import { lastReportCutoff, unclaimedReportWord } from "./refund-dormancy.js";
+import { lastReportCutoff, unclaimedReportWordShared } from "./refund-dormancy.js";
 import { recordServedCall, recordChargedFailure, networkFromPaymentResponse, decodeSettleReceipt, CAIP2_NAMES, getStats, getOperatorBreakdown, dbHealthy, statsPersistent, getDailyCalls, dailyCallsRecordingSince, getDailyUpstreamCalls, getSellerRegistrations, getDailyUpstreamSpend, chargedFailuresGenuineSince, statsFlush, recordReferralAnswer, referralAnswersByDay, recordFreeRoutingAnswer, freeRoutingUsage } from "./stats.js";
 import { timingSafeEqual, createHash, randomUUID, randomBytes } from "node:crypto";
 import { registerMemoryStore, memoryStoreFigures } from "./memory-stores.js";
@@ -5255,16 +5255,16 @@ app.get("/api/gateway-status", async (req, res) => {
     // report whose November 1 due date has passed, an earlier year's
     // included. It reads the ledger's owed rows (the mirror in database mode)
     // and the credits key records (shared for ten minutes,
-    // balanceRecordsShared); unknown when either read fails. The status
+    // balanceRecordsShared); unknown when either read fails. The finished
+    // word is shared for 30 seconds (unclaimedReportWordShared) and forgotten
+    // on a remit, so public reads never walk the records once each. The status
     // Worker and the heartbeat page on due and overdue. One word only; the
     // report is /__operator/refunds/dormant.json.
-    unclaimedReport: await (async () => {
-      try {
-        const now = Date.now();
-        const credits = _credits ? await _credits.balanceRecordsShared().catch(() => null) : [];
-        return { status: unclaimedReportWord(owedRowsCreatedBy(lastReportCutoff(now).listedBy), now, { credits }) };
-      } catch { return { status: "unknown" }; }
-    })(),
+    unclaimedReport: await unclaimedReportWordShared(async () => {
+      const now = Date.now();
+      const credits = _credits ? await _credits.balanceRecordsShared().catch(() => null) : [];
+      return { rows: owedRowsCreatedBy(lastReportCutoff(now).listedBy), credits, now };
+    }).then((status) => ({ status }), () => ({ status: "unknown" })),
     // Recipients our spending wallets paid for the first time
     // (src/outbound-destinations.js): ok / new (expected: a first buy from a
     // newly proven seller) / burst (more first-time recipients inside

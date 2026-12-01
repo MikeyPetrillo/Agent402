@@ -200,7 +200,7 @@ const DAY = 86_400_000;
   const { serverSource } = await import("./lib/server-source.js");
   const src = serverSource();
   ok(/creditsStore: \(\) => _credits/.test(src) && /const rows = owedRowsCreatedBy\(dormancyStart\(reportCutoff\(now\)\.cutoffMs\)\);\s*if \(!rows\) return res\.status\(503\)[\s\S]{0,200}dormancyReport\(rows, now, \{ credits \}\)/.test(src), "the operator report reads the credits store and the filing-season cutoff, and answers 503 when the ledger cannot be read");
-  ok(/unclaimedReport: await \(async \(\) => \{[\s\S]{0,300}_credits\.balanceRecordsShared\(\)\.catch\(\(\) => null\)[\s\S]{0,200}unclaimedReportWord\(owedRowsCreatedBy\(lastReportCutoff\(now\)\.listedBy\), now, \{ credits \}\)/.test(src), "/api/gateway-status publishes unclaimedReport from the owed rows and the credit balances the last cutoff lists");
+  ok(/unclaimedReport: await unclaimedReportWordShared\(async \(\) => \{[\s\S]{0,300}_credits\.balanceRecordsShared\(\)\.catch\(\(\) => null\)[\s\S]{0,200}return \{ rows: owedRowsCreatedBy\(lastReportCutoff\(now\)\.listedBy\), credits, now \};\s*\}\)\.then\(\(status\) => \(\{ status \}\), \(\) => \(\{ status: "unknown" \}\)\)/.test(src), "/api/gateway-status publishes unclaimedReport, shared for its window, from the owed rows and the credit balances the last cutoff lists");
   ok(/app\.post\("\/__operator\/credits\/remit", express\.json\(\), async \(req, res\) => \{\s*if \(!operatorAuthed\(req\)\) return operatorNotFound\(req, res\);/.test(src), "the credits remit is an operator route, refused without the token");
 }
 
@@ -247,6 +247,86 @@ const DAY = 86_400_000;
   // The shared read behind the public word is one walk per window.
   const cr3 = createCredits({ stripe: null, baseUrl: "http://x", storeDir: dir, now: () => clock });
   ok(typeof cr3.balanceRecordsShared === "function" && (await cr3.balanceRecordsShared()) === (await cr3.balanceRecordsShared()), "the public word's read is shared inside its window");
+}
+
+// ---- the public word is computed once per window, and afresh after a remit ----------
+// /api/gateway-status is public and uncached: a request loop must not walk
+// every owed row and every credits key record once per read.
+{
+  const at = (iso) => Date.parse(iso);
+  const AUG = at("2027-08-15T12:00:00Z");
+  const dormant = { keyId: "k", balanceMicro: 1_000_000, createdAt: "2024-01-01T00:00:00.000Z" };
+  const fresh = { keyId: "f", balanceMicro: 1_000_000, createdAt: "2027-01-01T00:00:00.000Z" };
+  const credits = Array.from({ length: 50_000 }, (_, i) => (i === 49_999 ? dormant : fresh));
+  let reads = 0;
+  const read = () => { reads++; return { rows: [], credits, now: AUG }; };
+  D.forgetUnclaimedReportWord();
+  const t0 = performance.now();
+  const one = await D.unclaimedReportWordShared(read, { now: AUG });
+  const firstMs = performance.now() - t0;
+  const times = [];
+  const words = new Set([one]);
+  for (let i = 1; i < 100; i++) {
+    const t = performance.now();
+    words.add(await D.unclaimedReportWordShared(read, { now: AUG + i * 100 }));
+    times.push(performance.now() - t);
+  }
+  const slowest = Math.max(...times);
+  ok(reads === 1 && words.size === 1 && one === "due", `100 reads of the word over 50,000 key records inside its window compute it once (${reads} computations, word ${one}, first ${firstMs.toFixed(1)} ms)`);
+  ok(slowest < 5, `each shared read is fast (slowest ${slowest.toFixed(2)} ms)`);
+  // Concurrent readers share one computation.
+  D.forgetUnclaimedReportWord(); reads = 0;
+  await Promise.all(Array.from({ length: 20 }, () => D.unclaimedReportWordShared(read, { now: AUG })));
+  ok(reads === 1, `20 concurrent reads share one computation (${reads})`);
+  ok((await D.unclaimedReportWordShared(read, { now: AUG + D.UNCLAIMED_WORD_TTL_MS })) === "due" && reads === 2, "CONTROL: past the window the word is computed again");
+  // unknown (a failed read) and a thrown read are not kept.
+  D.forgetUnclaimedReportWord();
+  let failing = true; reads = 0;
+  const flaky = () => { reads++; return failing ? { rows: null, credits, now: AUG } : { rows: [], credits: [], now: AUG }; };
+  ok((await D.unclaimedReportWordShared(flaky, { now: AUG })) === "unknown", "a failed read reads unknown");
+  failing = false;
+  ok((await D.unclaimedReportWordShared(flaky, { now: AUG + 1 })) === "ok" && reads === 2, "and is not kept: the next read inside the window computes again");
+  D.forgetUnclaimedReportWord();
+  let threw = 0;
+  const boom = () => { threw++; throw new Error("read failed"); };
+  let caught = false; try { await D.unclaimedReportWordShared(boom, { now: AUG }); } catch { caught = true; }
+  ok(caught && (await D.unclaimedReportWordShared(() => ({ rows: [], credits: [], now: AUG }), { now: AUG + 1 })) === "ok" && threw === 1, "a read that throws is not kept either");
+  D.forgetUnclaimedReportWord();
+}
+
+// ---- a remit forgets the public word ----------------------------------------------
+{
+  const { createCredits, hashKey } = await import("../src/credits.js");
+  const { writeFileSync } = await import("node:fs");
+  const dir = mkdtempSync(join(tmpdir(), "refund-dormancy-word-"));
+  const at = (iso) => Date.parse(iso);
+  const clock = at("2027-08-15T12:00:00Z");
+  const KEY = "a402_" + "W".repeat(40);
+  writeFileSync(join(dir, `k_${hashKey(KEY)}.json`), JSON.stringify({ keyId: "wwwwwwwwwww1", balanceMicro: 2_000_000, heldMicro: 0, loadedMicro: 2_000_000, spentMicro: 0, calls: 0, createdAt: "2024-01-10T00:00:00.000Z", lastUsedAt: "2024-03-01T00:00:00.000Z", email: "w@example.com", emailKey: "w@example.com" }));
+  const cr = createCredits({ stripe: null, baseUrl: "http://x", storeDir: dir, now: () => clock });
+  const read = async () => ({ rows: [], credits: await cr.balanceRecordsShared(), now: clock });
+  D.forgetUnclaimedReportWord();
+  ok((await D.unclaimedReportWordShared(read, { now: clock })) === "due", "the shared word reads due while the dormant balance waits");
+  ok((await D.unclaimedReportWordShared(read, { now: clock + 1000 })) === "due", "CONTROL: inside the window the kept word is answered");
+  ok((await cr.remitDormant("wwwwwwwwwww1", { reference: "NC-2027-7", note: "filed" })).status === "remitted", "the credits remit lands");
+  ok((await D.unclaimedReportWordShared(read, { now: clock + 2000 })) === "ok", "after the credits remit the word is computed afresh inside the window (ok)");
+  // The ledger's remit forgets it too: a read that sees the owed rows the
+  // word keeps, a refused remit keeps the memo, a landed one forgets it.
+  L.__resetRefunds();
+  ok(L.recordRefundOwed({ slug: "web-search", network: "eip155:8453", payer: "0x00000000000000000000000000000000000000d7", priceUsd: 0.01, tx: `0x${"7".repeat(64)}`, httpStatus: 502 }), "an owed debt is booked");
+  const rowId = L.listRefunds({ status: "all" }).find((r) => r.evidence === `0x${"7".repeat(64)}`).id;
+  const LATER = Date.now() + 3 * 366 * DAY;
+  let ledgerReads = 0;
+  const ledgerRead = () => { ledgerReads++; return { rows: L.owedRowsCreatedBy(LATER), credits: [], now: LATER }; };
+  D.forgetUnclaimedReportWord();
+  const w1 = await D.unclaimedReportWordShared(ledgerRead, { now: clock });
+  ok(w1 !== "unknown" && (await D.unclaimedReportWordShared(ledgerRead, { now: clock + 1 })) === w1 && ledgerReads === 1, `the ledger word is kept inside its window (${w1}, ${ledgerReads} reads)`);
+  ok(L.markRefundRemitted(rowId, "", "reported", LATER) === false && (await D.unclaimedReportWordShared(ledgerRead, { now: clock + 2 })) === w1 && ledgerReads === 1, "a refused remit keeps the memo");
+  ok(L.markRefundRemitted(rowId, "NC-2029-077", "reported", LATER) === true, "the ledger remit lands");
+  await D.unclaimedReportWordShared(ledgerRead, { now: clock + 3 });
+  ok(ledgerReads === 2, `after the ledger remit the word is computed afresh inside the window (${ledgerReads} reads)`);
+  L.__resetRefunds();
+  D.forgetUnclaimedReportWord();
 }
 
 // ---- a failed ledger read is unknown, never ok// ---- a failed ledger read is unknown, never ok ------------------------------------
