@@ -57,6 +57,7 @@ import { getSharedRedisClient } from "./shared-limit.js";
 import { sharedLimitsEnabled } from "./shared-limits.js";
 import { retryingLoad } from "./store-retry.js";
 import { salePathOf } from "./sale-path.js";
+import { cleanSaleSource } from "./sale-source.js";
 import { creditListedForReport, forgetUnclaimedReportWord } from "./refund-dormancy.js";
 
 // A hold whose buyer left before the first byte is decided when the response
@@ -710,7 +711,10 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // `revealDigest`: the SHA-256 (hex) of the buying browser's reveal nonce
   // (src/credits-account.js REVEAL_COOKIE), so a key another claimer mints
   // first is still shown once, to that browser alone.
-  async function createCheckout(packKey, { email = null, ip = null, returnTo = null, revealDigest = null } = {}) {
+  // `source`: the named source the visit arrived from (src/sale-source.js);
+  // anything not on its list is dropped here, before the session is made.
+  async function createCheckout(packKey, { email = null, ip = null, returnTo = null, revealDigest = null, source = null } = {}) {
+    const from = cleanSaleSource(source);
     const p = Object.hasOwn(CREDIT_PACKS, String(packKey)) ? CREDIT_PACKS[packKey] : null;
     if (!p) {
       // Self-correcting: an agent cannot guess "credits-20" from a bare 20,
@@ -750,7 +754,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       ],
       // The buyer sees the terms and the credit rules on the pay button's page.
       custom_text: { submit: { message: `By paying you agree to the Terms of Service (${baseUrl}/terms). Credits are for business and developer use, are spent only on Agent402's own services, never expire and carry no fees, and the unspent balance on the key is refunded to this card on request. ${CREDITS_INACTIVE_SENTENCE} Prices include North Carolina sales tax where it applies.` } },
-      metadata: { credits_pack: packKey, terms: creditsTermsVersion(), ...(email ? { credits_account: emailKeyOf(email) } : {}), ...(REVEAL_DIGEST_RE.test(String(revealDigest || "")) ? { credits_reveal: revealDigest } : {}) },
+      metadata: { credits_pack: packKey, terms: creditsTermsVersion(), ...(email ? { credits_account: emailKeyOf(email) } : {}), ...(REVEAL_DIGEST_RE.test(String(revealDigest || "")) ? { credits_reveal: revealDigest } : {}), ...(from ? { source: from } : {}) },
       success_url: returnTo?.success || `${baseUrl}/credits/thanks?session={CHECKOUT_SESSION_ID}`,
       cancel_url: returnTo?.cancel || `${baseUrl}/credits?canceled=1`,
       payment_intent_data: { description: `Agent402 credits ${p.label}`, metadata: guard.piMetadata },
@@ -1178,7 +1182,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       save(hash, rec);
       again[sessionId] = hash; writeJsonAtomic(SESSIONS, again);
     }
-    try { onLoad?.({ sessionId, pack: packKey, priceUsd: p.cents / 100, keyId, paymentIntent, billing, taxStatus: taxStatusOf(rec) }); } catch { /* accounting never breaks minting */ }
+    try { onLoad?.({ sessionId, pack: packKey, priceUsd: p.cents / 100, keyId, paymentIntent, billing, taxStatus: taxStatusOf(rec), source: cleanSaleSource(session.metadata?.source) }); } catch { /* accounting never breaks minting */ }
     await warnedAfterIssue(paymentIntent);
     if (email) {
       sendEmail({ to: email, subject: "Your Agent402 credits key",

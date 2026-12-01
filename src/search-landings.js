@@ -185,7 +185,7 @@ const routeParts = (def) => { const [method, path] = String(def.route).split(" "
 
 /** /insider-trades-api: SEC Form 4 insider trades by API, with the cheapest
  *  route that lists them and the report product that reads them. */
-export function insiderTradesApiPage(baseUrl, catalog, { storefront = humanCheckoutEnabled() } = {}) {
+export function insiderTradesApiPage(baseUrl, catalog, { storefront = humanCheckoutEnabled(), mpp = mppOffered() } = {}) {
   const list = defOf(catalog, "edgar-insider-trades");
   const report = defOf(catalog, "insider-report");
   if (!list) throw new Error("insider-trades-api: edgar-insider-trades is not in the catalog");
@@ -221,7 +221,7 @@ ${byCard ? `<p>People can buy the same report by card at <a href="/reports">Repo
 <h2>List the Form 4 filings against a company</h2>
 <p>${c(`${l.method} ${l.path}`)} costs ${esc(list.price)} a call. It takes ${or(inputFields)}, and returns the Form 4 filings where the company is the issuer.</p>
 ${pre(`curl -i "${baseUrl}${l.path}?${query}"`)}
-<p>The first answer is HTTP 402 with the price and the ways to pay. An x402 client signs the payment and sends the same request again; the answer is the list below.</p>
+<p>The first answer is HTTP 402 with the price and the ways to pay. An x402 client signs the payment and sends the same request again${mpp ? ", and an MPP client answers the same 402 with its Payment credential" : ""}; the answer is the list below.${mpp ? ` <a href="/what-is-mpp">MPP on Agent402</a> covers that path.` : ""}</p>
 ${example ? `<h2>What comes back</h2>
 <p>The top-level fields, ${or(topFields)}, name the company, the window and the source. Each row in ${c("trades")} carries ${or(rowFields)}: ${c("url")} is the filing on sec.gov, and ${c("cik")} there is the insider's own filer number. ${example.trades && Number(example.returned) > example.trades.length ? `The published example, shortened to ${example.trades.length === 1 ? "one row" : `${example.trades.length} rows`}, uses a made-up issuer, filer and accession number; a live answer names the company asked for:` : "The published example uses a made-up issuer, filer and accession number; a live answer names the company asked for:"}</p>
 ${pre(JSON.stringify(example, null, 2))}` : ""}

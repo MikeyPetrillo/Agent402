@@ -14,6 +14,7 @@
 //                           reasons a probe or attempt did not pay (NO_PAYMENT_REASONS)
 import { createHmac, randomBytes } from "node:crypto";
 import { NEXT_STEP_STATES } from "./next-step.js";
+import { aiAssistantOfHost } from "./ai-referrers.js";
 
 export const UA_FAMILIES = Object.freeze(["none", "curl", "python", "node", "go", "rust", "java", "dotnet", "ruby", "php", "browser", "agent", "bot", "other"]);
 export const REFERRER_CLASSES = Object.freeze(["none", "self", "search", "code", "social", "assistant", "other"]);
@@ -51,7 +52,6 @@ const REF_RULES = [
   ["search", /(^|\.)(google|bing|duckduckgo|yandex|baidu|ecosia|startpage|kagi|search\.brave|yahoo)\./i],
   ["code", /(^|\.)(github|gitlab|npmjs|pypi|stackoverflow|huggingface|codeberg)\./i],
   ["social", /(^|\.)(x|twitter|t|reddit|linkedin|farcaster|warpcast|discord|youtube|news\.ycombinator|telegram|t\.me)\./i],
-  ["assistant", /(^|\.)(chatgpt|openai|claude|anthropic|perplexity|gemini|copilot|poe|you|phind)\./i],
 ];
 /** The kind of page a Referer header names, from REFERRER_CLASSES. `ownHost` is ours. */
 export function referrerClassOf(referer, ownHost = "") {
@@ -60,6 +60,9 @@ export function referrerClassOf(referer, ownHost = "") {
   try { host = new URL(referer.slice(0, 2048)).hostname.toLowerCase(); } catch { return "other"; }
   const own = String(ownHost || "").toLowerCase().replace(/^www\./, "");
   if (own && (host === own || host === `www.${own}`)) return "self";
+  // An assistant by its exact host (src/ai-referrers.js), ahead of the search
+  // rule, which would read gemini.google.com as a search engine.
+  if (aiAssistantOfHost(host)) return "assistant";
   for (const [cls, re] of REF_RULES) if (re.test(`${host}.`)) return cls;
   return "other";
 }

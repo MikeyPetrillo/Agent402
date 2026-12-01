@@ -522,14 +522,14 @@ export const WEATHER_TOOLS = [
   },
   {
     route: "GET /api/weather-daily",
-    name: "Daily forecast (global)",
+    name: "Daily weather forecast (global)",
     slug: "weather-daily",
     attribution: "open-meteo",
     category: "data",
     price: "$0.002",
     description:
       `Weather forecast by day for any location, 7 days by default and up to 16: high/low temp, precipitation sum and probability, max wind, UV index, sunrise/sunset. Global coverage by coordinates or place name; no account needed. ${cacheNote("forecast")} ?lat=35.68&lon=139.69 or ?place=Tokyo. ${OPEN_METEO_ATTRIBUTION}`,
-    tags: ["weather", "forecast", "daily", "global"],
+    tags: ["weather-forecast", "weather", "forecast", "daily", "global"],
     discovery: {
       input: { lat: 35.6762, lon: 139.6503 },
       inputSchema: {
@@ -593,7 +593,7 @@ export const WEATHER_TOOLS = [
   },
   {
     route: "GET /api/weather-hourly",
-    name: "Hourly forecast (global)",
+    name: "Hourly weather forecast (global)",
     slug: "weather-hourly",
     attribution: "open-meteo",
     category: "data",

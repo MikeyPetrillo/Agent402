@@ -686,7 +686,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     const had = readCookie(req, REVEAL_COOKIE);
     const nonce = REVEAL_NONCE_RE.test(had) ? had : randomBytes(32).toString("base64url");
     try {
-      const co = await credits.createCheckout(req.body?.pack, { email, ip: clientIp(req), revealDigest: digest(nonce) });
+      const co = await credits.createCheckout(req.body?.pack, { email, ip: clientIp(req), revealDigest: digest(nonce), source: req.body?.source });
       res.setHeader("Set-Cookie", revealCookie(nonce));
       res.json({ url: co.url });
     }

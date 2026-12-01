@@ -42,6 +42,9 @@
 
   // The pack chosen on /credits (?pack=), carried through the sign-in.
   var chosenPack = new URLSearchParams(location.search).get("pack") || "";
+  // The utm_source this page was opened with, in the shape src/sale-source.js
+  // keeps (the server drops any name not on its list); never stored.
+  var saleSource = (function () { try { var v = new URLSearchParams(location.search).get("utm_source") || ""; return /^[a-z0-9][a-z0-9_-]{0,31}$/.test(v) ? v : ""; } catch (e) { return ""; } })();
   // ---- signed out: the email form, then the code form, from the page's templates
   function signInForm() {
     var tpl = document.getElementById("acct-signin");
@@ -235,7 +238,7 @@
   function startCheckout(card, btn, pack) {
     if (btn) btn.disabled = true;
     msg(card, "Opening checkout...");
-    post("/buy", { pack: pack }).then(function (j) {
+    post("/buy", saleSource ? { pack: pack, source: saleSource } : { pack: pack }).then(function (j) {
       if (j.url) { location.href = j.url; return; }
       if (btn) btn.disabled = false; msg(card, j.error || "Could not start checkout.", true);
     }).catch(function () { if (btn) btn.disabled = false; msg(card, "Could not start checkout.", true); });

@@ -109,11 +109,15 @@ export function isOurs(resource, routes, host = OUR_HOST) {
   } catch { return false; }
 }
 
-// One search reply read as "is any route of ours in it". A reply flagged
-// partialResults, or without a resources array, is unreadable (not absent).
+// One search reply read as "is any route of ours in it". A reply without a
+// resources array is unreadable. A reply flagged partialResults proves a
+// presence (a route of ours in it is there) but never an absence, so one
+// with none of ours is unreadable (not absent).
 export function readReply(body, routes, host = OUR_HOST) {
-  if (!body || typeof body !== "object" || body.partialResults === true || !Array.isArray(body.resources)) return { ok: false };
-  return { ok: true, ours: body.resources.some((r) => isOurs(r && r.resource, routes, host)) };
+  if (!body || typeof body !== "object" || !Array.isArray(body.resources)) return { ok: false };
+  const ours = body.resources.some((r) => isOurs(r && r.resource, routes, host));
+  if (body.partialResults === true && !ours) return { ok: false };
+  return { ok: true, ours };
 }
 
 // The acknowledge list: a comma list of query texts that do not page.
@@ -126,15 +130,18 @@ const KIND = { unmatched: "our listing does not match this query", outranked: "o
 
 // The issue's reason lines: one per absent query of ours that is not
 // acknowledged, sorted, in fixed words, plus the set of queries this run
-// measured. Status "unmeasured" when any query could not be read (the run
-// then changes nothing).
+// measured. A query that could not be read is left out of both, so an open
+// issue keeps its line (keepUnmeasured) and one unreadable query never blinds
+// the others. Status "unmeasured" when no query could be read (the run then
+// changes nothing).
 export function decide(rows, ack = new Set()) {
-  if (!rows.length || rows.some((r) => !r.ok)) return { status: "unmeasured", lines: [], measured: new Set() };
-  const lines = rows
+  const read = rows.filter((r) => r.ok);
+  if (!read.length) return { status: "unmeasured", lines: [], measured: new Set() };
+  const lines = read
     .filter((r) => !r.present && !ack.has(r.query))
     .map((r) => `${LINE_PREFIX}${r.query} (${r.matches ? KIND.outranked : KIND.unmatched})`)
     .sort();
-  return { status: "measured", lines, measured: new Set(rows.map((r) => r.query)) };
+  return { status: "measured", lines, measured: new Set(read.map((r) => r.query)) };
 }
 
 // The query text of one reason line, or "" when the line is not one of ours.
