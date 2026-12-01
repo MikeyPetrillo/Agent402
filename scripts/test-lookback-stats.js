@@ -230,8 +230,8 @@ if (L) {
   // third party. THIS LIST MAY ONLY SHRINK: a tool leaves it when its answer
   // becomes a computation, and no tool joins it.
   const MARKET_PASS_THROUGH = Object.freeze([
-    "crypto-price", "price-coingecko", "crypto-market", "crypto-trending", "crypto-global", "global-defi", "coin-price-by-contract", "coin-profile",
-    "coin-categories", "coin-search", "exchanges", "exchange-tickers", "exchange-rates", "rwa-list", "rwa-markets", "rwa-asset", "rwa-issuers", "rwa-issuer",
+    // The three that still answer a price (checked against a second source).
+    "crypto-price", "price-coingecko", "coin-price-by-contract",
   ]);
   // Indexed chain reads (transfers, balances, allowances, receipts): chain
   // state, not a price series. THIS LIST MAY ONLY SHRINK too.
@@ -248,9 +248,9 @@ if (L) {
   }
   const classOf = (t, passThrough) => (t.resale === R.RESALE_COMPUTED ? "computed" : passThrough.includes(t.slug) ? "listed" : "undeclared");
   const undeclared = [...cg.values()].filter((t) => classOf(t, MARKET_PASS_THROUGH) === "undeclared").map((t) => t.slug);
-  ok(cg.size >= 30 && undeclared.length === 0, `[5] every tool on the market-data source is computed or a listed pass-through (${cg.size} tools; neither: ${undeclared.join(", ") || "none"})`);
+  ok(cg.size >= 28 && undeclared.length === 0, `[5] every tool on the market-data source is computed or a listed pass-through (${cg.size} tools; neither: ${undeclared.join(", ") || "none"})`);
   const stale = MARKET_PASS_THROUGH.filter((s) => !cg.has(s) || cg.get(s).resale !== R.RESALE_BARRED);
-  ok(MARKET_PASS_THROUGH.length === 18 && stale.length === 0, `[5] the pass-through list holds only live tools still barred from resale, and has not grown (${MARKET_PASS_THROUGH.length}; to remove: ${stale.join(", ") || "none"})`);
+  ok(MARKET_PASS_THROUGH.length === 3 && stale.length === 0, `[5] the pass-through list holds only live tools still barred from resale, and has not grown (${MARKET_PASS_THROUGH.length}; to remove: ${stale.join(", ") || "none"})`);
   ok(SLUGS.slice(0, 4).every((s) => cg.get(s)?.resale === R.RESALE_COMPUTED && cg.get(s)?.resaleClearedBy === R.MARKET_DATA_CLEARANCE && !MARKET_PASS_THROUGH.includes(s)), "[5] the four history tools on the market-data source are computed and off the pass-through list");
   const chainUndeclared = ALCHEMY_DATA_TOOLS.filter((t) => classOf(t, CHAIN_READ_PASS_THROUGH) === "undeclared").map((t) => t.slug);
   const chainStale = CHAIN_READ_PASS_THROUGH.filter((s) => !ALCHEMY_DATA_TOOLS.some((t) => t.slug === s));

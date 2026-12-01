@@ -26,7 +26,7 @@ import { bad as weatherBad, resolveLocation, WEATHER_TOOLS } from "./weather-kit
 import { WEATHER_PLAN_TOOLS } from "./weather-plan-kit.js";
 import { WEATHER_PROBABILITY_TOOLS } from "./weather-probability-kit.js";
 import { EDGAR_TOOLS } from "./edgar-kit.js";
-import { CRYPTO_MARKETS_TOOLS, COIN_CANDLES_LEG } from "./crypto-markets-kit.js";
+import { CRYPTO_MARKETS_TOOLS, COIN_CANDLES_LEG, COIN_PROFILE_LEG } from "./crypto-markets-kit.js";
 import { CG_API_HOSTS } from "./coingecko-endpoint.js";
 import { partialFields } from "../partial-answer.js";
 import { withBudgetCeiling } from "../upstream-deadline.js";
@@ -48,6 +48,9 @@ const legBySlug = new Map(LEG_TOOLS.map((t) => [t.slug, t]));
 // candles a brief computes over come from the kit's in-process candle read,
 // at the same price, pacing and budget.
 legBySlug.set(COIN_CANDLES_LEG.slug, COIN_CANDLES_LEG);
+// The profile leg reads the market figures the rows are computed from; the
+// public coin-profile route answers no such figure.
+legBySlug.set(COIN_PROFILE_LEG.slug, COIN_PROFILE_LEG);
 /** A leg tool's catalog entry (its handler and its price). */
 export function legTool(slug) {
   const t = legBySlug.get(slug);
