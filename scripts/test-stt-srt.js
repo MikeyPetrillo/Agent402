@@ -189,5 +189,20 @@ for (const slug of ["transcribe", "transcribe-pro", "transcribe-long"]) {
   ok(FLAGSHIP_OUTPUT_SCHEMAS?.transcribe?.properties?.srt?.type === "string" && pkg.FLAGSHIP_OUTPUT_SCHEMAS?.transcribe?.properties?.srt?.type === "string", "the connector's and the package's audio.transcribe output schemas list srt");
 }
 
+// Every page that offers format "srt" says it cannot be combined with a named
+// model (the handler refuses the pair with a 400).
+{
+  const { readFileSync } = await import("node:fs");
+  const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+  for (const f of ["wiki/STT.md", "wiki/Content-Pipeline.md", "src/guides.js", "src/speech-page.js"]) {
+    const t = read(f);
+    const at = t.search(/format: ?\\?`?"srt"|"format": "srt"|format:\s*"srt"/);
+    const near = at >= 0 ? t.slice(at, at + 700) : "";
+    ok(at >= 0 && /cannot be combined\s+with/.test(near) && /model/.test(near.slice(near.search(/cannot be combined\s+with/))), `${f} states format "srt" cannot be combined with a named model`);
+  }
+  const stt = read("src/tools/stt-kit.js");
+  ok(/not with `model`/.test(stt) && /"model" and format:"srt" cannot be combined/.test(stt), "the input schema and the refusal say the same");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

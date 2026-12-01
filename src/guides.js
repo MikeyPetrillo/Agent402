@@ -1305,7 +1305,9 @@ The subtitle-pipeline skill pack runs transcribe, srt-convert and text-stats
 in one payment. Its file is one cue spanning the clip, so use the diarized
 words above when each line needs its own timing. When SRT is all you need,
 \`transcribe\` with \`format: "srt"\` returns the file in \`srt\`, cut
-from the same word timestamps, with no second call.
+from the same word timestamps, with no second call. It cannot be combined
+with a named \`model\`: those timestamps come from the speaker-label model,
+so the pair is refused with a 400.
 
 \`\`\`js
 const pack = await a.call("skill-subtitle-pipeline", { url: "https://agent402.tools/fixtures/sample-speech.wav", format: "vtt" });
