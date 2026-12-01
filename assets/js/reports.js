@@ -9,8 +9,8 @@
       if (n) { n.hidden = false; }
     }
   } catch (e) { /* no-op */ }
-  var sel = { "research": "research", "dossier": "dossier", "fund": "fund-report", "domain": "domain-audit", "recall": "recall-report", "insider": "insider-report", "market": "market-brief", "filing": "filing-report", "token": "token-brief", "ticker": "ticker-pack", "linkedin": "linkedin-article" };
-  var need = { "dossier": "a ticker.", "research": "a question.", "fund": "a fund name, ticker, or CIK.", "domain": "a domain, e.g. example.com", "recall": "a drug, food, brand or device.", "insider": "a US ticker.", "market": "a market, category or company.", "filing": "a US ticker.", "token": "a Solana token mint address.", "ticker": "a US ticker.", "linkedin": "a topic." };
+  var sel = { "research": "research", "dossier": "dossier", "fund": "fund-report", "domain": "domain-audit", "recall": "recall-report", "contractor": "contractor-report", "insider": "insider-report", "market": "market-brief", "filing": "filing-report", "token": "token-brief", "ticker": "ticker-pack", "linkedin": "linkedin-article" };
+  var need = { "dossier": "a ticker.", "research": "a question.", "fund": "a fund name, ticker, or CIK.", "domain": "a domain, e.g. example.com", "recall": "a drug, food, brand or device.", "contractor": "a company name or a 12-character UEI.", "insider": "a US ticker.", "market": "a market, category or company.", "filing": "a US ticker.", "token": "a Solana token mint address.", "ticker": "a US ticker.", "linkedin": "a topic." };
   // Google Analytics key events (assets/js/ga-loader.js defines gtag only
   // where GA is configured and allowed): the product and the kind only, never
   // what the buyer typed. Sent as a beacon so it survives the redirect.

@@ -48,6 +48,7 @@ import { FUND_MODELS } from "../src/tools/fund-report-kit.js";
 import { INSIDER_MODELS } from "../src/tools/insider-flow-kit.js";
 import { LINKEDIN_MODELS } from "../src/tools/linkedin-article-kit.js";
 import { RECALL_MODELS } from "../src/tools/recall-report-kit.js";
+import { CONTRACTOR_MODELS } from "../src/tools/contractor-report-kit.js";
 import { RESEARCH_MODELS } from "../src/tools/research-deep-kit.js";
 import { TICKER_PACK_MODELS } from "../src/tools/ticker-pack-kit.js";
 import { TOKEN_BRIEF_MODELS } from "../src/tools/token-brief-kit.js";
@@ -598,7 +599,7 @@ for (const [id, r] of Object.entries(RETIRING_MODELS)) {
   const REPORT_MODELS = {
     "domain-audit": DOMAIN_AUDIT_MODELS, dossier: DOSSIER_MODELS, "filing-report": FILING_MODELS,
     "fund-report": FUND_MODELS, "insider-report": INSIDER_MODELS, "linkedin-article": LINKEDIN_MODELS,
-    "recall-report": RECALL_MODELS, research: RESEARCH_MODELS, "ticker-pack": TICKER_PACK_MODELS,
+    "recall-report": RECALL_MODELS, "contractor-report": CONTRACTOR_MODELS, research: RESEARCH_MODELS, "ticker-pack": TICKER_PACK_MODELS,
     "token-brief": TOKEN_BRIEF_MODELS, "token-risk": TOKEN_RISK_MODELS,
   };
   const reportIds = new Map();

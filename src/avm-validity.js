@@ -39,7 +39,7 @@ export const SLOW_TOOL_SECONDS = {
   "token-risk": 300, "token-risk-pro": 300,
   // The rest of the long composites. Each is EVM-exact only, but a hand-built
   // AVM payment must still be refused up front rather than burn the run.
-  "ticker-pack": 300, "token-brief": 300, "recall-report": 300, "insider-report": 300, "filing-report": 300, "market-brief": 300,
+  "ticker-pack": 300, "token-brief": 300, "recall-report": 300, "contractor-report": 300, "insider-report": 300, "filing-report": 300, "market-brief": 300,
   // Media tiers + the crawler. The media ones are EVM-only (longRunning), but a
   // hand-built AVM payment must still be refused up front rather than burn the run.
   "v1-images-fast": 240, "v1-images-pro": 240, "v1-images-edit": 240, "v1-videos": 300, "image-animate": 300,

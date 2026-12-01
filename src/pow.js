@@ -479,6 +479,8 @@ export const WALLET_ONLY_SLUGS = new Set([
   // recall-report (src/tools/recall-report-kit.js): free openFDA probes + Opus synthesis;
   // ipo-report (src/tools/ipo-report-kit.js): EDGAR egress, deterministic.
   "recall-report", "ipo-report",
+  // contractor-report (src/tools/contractor-report-kit.js): USAspending.gov reads + Opus synthesis.
+  "contractor-report",
   // insider-report (EDGAR Form 4 XML + Opus synthesis); market-brief (research pipeline).
   "insider-report", "market-brief",
   // ticker-pack (src/tools/ticker-pack-kit.js): runs the dossier + insider

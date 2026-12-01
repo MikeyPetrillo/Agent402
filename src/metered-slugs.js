@@ -49,6 +49,8 @@ export const METERED_SLUGS = new Set([
   // domain-audit composites — live probes + Opus synthesis over OpenRouter.
   "domain-audit", "domain-audit-pro",
   // recall-report - openFDA probes + Opus synthesis over OpenRouter.
+  // contractor-report - USAspending.gov probes + Opus synthesis over OpenRouter.
+  "contractor-report",
   "recall-report", "insider-report", "market-brief", "token-brief", "filing-report", "linkedin-article",
   // ticker-pack - runs the dossier + insider composites in-process.
   "ticker-pack",

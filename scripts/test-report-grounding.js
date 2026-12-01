@@ -612,10 +612,10 @@ for (const [kit, f] of Object.entries(KITS)) {
 // ------------------------------------------------------------ 12. every kit that grounds on web pages
 {
   ok(/title: cleanSourceTitle\(c\.title\)/.test(readFileSync(new URL("report-grounding.js", SRC), "utf8")), "the shared webSourcesFrom cleans each source title where it reads the search annotations");
-  for (const f of ["research-deep-kit.js", "dossier-kit.js", "fund-report-kit.js", "recall-report-kit.js"]) {
+  for (const f of ["research-deep-kit.js", "dossier-kit.js", "fund-report-kit.js", "recall-report-kit.js", "contractor-report-kit.js"]) {
     const s = readFileSync(new URL(`tools/${f}`, SRC), "utf8");
     ok(/sanitizeReportProse\(/.test(s), `${f} serves its prose through the markup filter`);
-    if (f === "recall-report-kit.js") continue;
+    if (f === "recall-report-kit.js" || f === "contractor-report-kit.js") continue;
     ok(/title: cleanSourceTitle\(c\.title\)/.test(s) || (/\bwebSourcesFrom\b[^;]*from "\.\.\/report-grounding\.js"/.test(s) && /\bwebSourcesFrom\(/.test(s.replace(/^import[^\n]*\n/gm, ""))), `${f} cleans each source title where it reads the search annotations`);
     ok(/quotedMaterial\("(WEB RESEARCH|SUB-ANSWERS)"/.test(s) && /\$\{QUOTED_MATERIAL_RULE\}/.test(s), `${f} quotes the search answers and carries the data rule`);
     ok(!/title\.includes\("SEC EDGAR"\)/.test(s), `${f} never decides a source is a filing from its title`);

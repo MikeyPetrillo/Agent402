@@ -181,5 +181,5 @@ export function midSentence(label) {
 }
 
 function inputNoun(kind) {
-  return { dossier: "company", insider: "ticker", fund: "fund", domain: "domain", research: "question", recall: "product", filing: "company", token: "token", ticker: "ticker", linkedin: "topic" }[kind] || "subject";
+  return { dossier: "company", insider: "ticker", fund: "fund", domain: "domain", research: "question", recall: "product", contractor: "recipient", filing: "company", token: "token", ticker: "ticker", linkedin: "topic" }[kind] || "subject";
 }

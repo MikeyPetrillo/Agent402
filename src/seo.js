@@ -77,6 +77,7 @@ export function reportsParagraph(baseUrl, tools) {
     ["SEC filing report", ["filing-report"]],
     ["Domain security audit", ["domain-audit", "domain-audit-pro"]],
     ["FDA recall report", ["recall-report"]],
+    ["Federal contractor report", ["contractor-report"]],
     ["Insider flow report", ["insider-report"]],
     ["Market / competitor brief", ["market-brief"]],
     ["Solana token brief", ["token-brief"]],

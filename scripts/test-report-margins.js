@@ -18,6 +18,7 @@ import { DOSSIER_TIERS } from "../src/tools/dossier-kit.js";
 import { FUND_TIERS } from "../src/tools/fund-report-kit.js";
 import { DOMAIN_AUDIT_TIERS } from "../src/tools/domain-audit-kit.js";
 import { RECALL_TIERS } from "../src/tools/recall-report-kit.js";
+import { CONTRACTOR_TIERS } from "../src/tools/contractor-report-kit.js";
 import { INSIDER_TIERS } from "../src/tools/insider-flow-kit.js";
 import { TOKEN_RISK_TIERS } from "../src/tools/token-risk-kit.js";
 import { TOKEN_BRIEF_TIERS } from "../src/tools/token-brief-kit.js";
@@ -49,7 +50,7 @@ const usd = (s) => Number(String(s).replace(/[^0-9.]/g, ""));
 
 const TIERS = {
   ...RESEARCH_TIERS, ...DOSSIER_TIERS, ...FUND_TIERS, ...DOMAIN_AUDIT_TIERS,
-  ...RECALL_TIERS, ...INSIDER_TIERS, ...TOKEN_RISK_TIERS, ...TOKEN_BRIEF_TIERS,
+  ...RECALL_TIERS, ...CONTRACTOR_TIERS, ...INSIDER_TIERS, ...TOKEN_RISK_TIERS, ...TOKEN_BRIEF_TIERS,
   ...FILING_TIERS, ...TICKER_PACK_TIERS, ...LINKEDIN_TIERS,
 };
 

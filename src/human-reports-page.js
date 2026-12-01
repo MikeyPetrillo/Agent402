@@ -16,6 +16,7 @@ import { monitorMapJson } from "./report-upgrade.js";
 import { priceUsdFor } from "./report-tiers.js";
 import { INSIDER_TIERS, INSIDER_DEFAULT_DAYS } from "./tools/insider-flow-kit.js";
 import { RECALL_TIERS } from "./tools/recall-report-kit.js";
+import { CONTRACTOR_TIERS, NOT_AFFILIATED } from "./tools/contractor-report-kit.js";
 import { REPORT_MODEL_NOTE, CODE_WRITTEN_REPORT_KINDS } from "./report-disclosure.js";
 import { reportDoneHtml } from "./report-prerender.js";
 
@@ -37,6 +38,7 @@ export const NO_SCRIPT_CHECKOUT = `<noscript><p class="note">Checkout opens with
 export const REPORT_TURNAROUND = "one to three minutes, the deepest up to five";
 const INSIDER_MAX_FILINGS = INSIDER_TIERS["insider-report"].maxFilings;
 const RECALL_PER_FEED = RECALL_TIERS["recall-report"].perFeed;
+const CONTRACTOR_TOP_AWARDS = CONTRACTOR_TIERS["contractor-report"].topAwards;
 
 // Shared by /reports, /r/:id, /m/:id and the monitors pages.
 export const REPORTS_CSS = `
@@ -273,6 +275,16 @@ ${R["token-brief"] ? `
         ${buyBtn("recall", "recall-report", "Get report")}</form>
         <div class="note" style="margin-top:10px;">${sampleLink("recall-report")}<a href="/tools/recall-report" style="color:var(--muted);">Sample output + API docs →</a></div>
       </div>
+      ${R["contractor-report"] ? `<div class="pcard receipt" data-kind="contractor">
+        <div class="k">Federal contractor report</div>
+        <h3>Who pays this contractor?</h3>
+        <p>US federal awards for a company name or UEI: contract obligations by fiscal year, the awarding agencies and the ${CONTRACTOR_TOP_AWARDS} largest contract awards. Written by a language model from USAspending.gov records and cited to them. ${NOT_AFFILIATED}</p>
+        <form class="pcard-form" data-kind="contractor" novalidate>${cardField("contractor", "Company name or UEI", "e.g. Lockheed Martin")}
+        <div class="gets"><b>What you get:</b> totals by year and agency, the largest awards and sub-award records with links to each record, and the rows to download. A name can match more than one organization; a UEI is exact. Exclusion records are not included.</div>
+        ${cardError("contractor")}
+        ${buyBtn("contractor", "contractor-report", "Get report")}</form>
+        <div class="note" style="margin-top:10px;">${sampleLink("contractor-report")}<a href="/tools/contractor-report" style="color:var(--muted);">Sample output + API docs →</a></div>
+      </div>` : ""}
       <div class="pcard receipt" data-kind="domain">
         <div class="k">Domain audit</div>
         <h3>Is your domain secure?</h3>

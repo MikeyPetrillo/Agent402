@@ -308,6 +308,12 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   read (under 6 hours old) lets `/v1/audio/speech` and the `/api/tts` backups leave out a link whose model or voice it
   no longer names, and accept a native voice it names that the table lacks; with no fresh read, an unusable voice
   list for a model, or a walk it would empty, the hand-written tables decide. Suite: `scripts/test-speech-live-voices.js`.
+- **Federal contractor report** (`src/tools/contractor-report-kit.js`, `POST /v1/contractor-report`): six keyless
+  reads of the USAspending.gov award search for one recipient name or UEI, totals summed in code, one synthesis
+  call behind the chat gateway's settle point. No DUNS number or address is requested or kept (the source's notice
+  restricts both), exclusion records are not read and the report says so, and every fetched name and description
+  reaches the model inside `quotedMaterial`. A read the source refuses as malformed is our 500. Not marked cleared
+  for resale. Suite: `scripts/test-contractor-report.js`; live probe leg in `scripts/test-report-probes.js`.
 - **Named speech and transcription models** (`src/speech-additions.js`): newer models from providers already
   sent to, reachable only by `model` on `POST /v1/audio/speech` (`speechAdditions()`, the whole chain behind
   the named one) and on the URL transcribe routes (`sttAdditions(tier)`, `sttModelOf`; over the transcription
