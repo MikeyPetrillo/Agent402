@@ -83,7 +83,8 @@ for (const tier of ["v1-images-fast", "v1-images-pro"]) {
 }
 ok(IMAGE_TIERS["v1-images-edit"].chain[0].params.resolution === "1K" && IMAGE_TIERS["v1-images-edit"].chain[0].params.aspect_ratio === undefined, "edit link pinned to 1K, aspect left to the reference");
 const table = mediaMarginTable();
-ok(table.length === 10, `the margin table lists every link and both video tiers (${table.map((r) => `${r.model}@$${r.price}`).join(", ")})`);
+// Ten rows, plus each row-gated link the table in use holds a row for (tierLinks).
+ok(table.length === 10 + Object.values(IMAGE_TIERS).flatMap((t) => t.rowGated || []).filter((l) => linkBounds(l)).length, `the margin table lists every link and both video tiers (${table.map((r) => `${r.model}@$${r.price}`).join(", ")})`);
 // Rate check: the table's own bounds against the prices. Stand-in bounds are within the margin by construction and prove nothing here.
 COSTS.rate("every link's bound within the margin share of its tier price", () => ok(table.every((r) => withinMargin(r.price, r.worst)), "margin: every link's bound is within the margin share of its tier price"));
 ok(!withinMargin(1, MARGIN + 0.000001) && withinMargin(1, MARGIN), "withinMargin compares in micro-dollars (an exact boundary is equal, not a float near-miss)");

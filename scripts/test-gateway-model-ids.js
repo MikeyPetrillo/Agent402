@@ -149,7 +149,7 @@ for (const [slug, tier] of Object.entries(TIERS)) {
 //     image catalog, and the model /v1/models advertises for the images route
 //     is the first link.
 for (const [slug, t] of Object.entries(IMAGE_TIERS)) {
-  const dead = t.chain.filter((l) => !imageIds.has(l.model)).map((l) => l.model);
+  const dead = [...t.chain, ...(t.rowGated || [])].filter((l) => !imageIds.has(l.model)).map((l) => l.model);
   ok(dead.length === 0, `${slug}: every image link is live in the image catalog${dead.length ? ` (dead: ${dead.join(", ")})` : ""}`);
 }
 ok(IMAGE_TIERS["v1-images"]?.chain[0]?.model === IMAGES_MODEL, `/v1/models advertises the images route's first link (${IMAGES_MODEL})`);
@@ -532,7 +532,7 @@ ok(expiring.length === 0, `no ranked/fallback model expires within 14 days${expi
 {
   const { TTS_TIERS, TTS_BACKUP_MODELS } = await import("../src/tools/tts-kit.js");
   const { VIDEOS_MODEL } = await import("../src/tools/llm-images-fast-kit.js");
-  const visualIds = new Set([...Object.values(IMAGE_TIERS).flatMap((t) => t.chain.map((l) => l.model)), VIDEOS_MODEL]);
+  const visualIds = new Set([...Object.values(IMAGE_TIERS).flatMap((t) => [...t.chain, ...(t.rowGated || [])].map((l) => l.model)), VIDEOS_MODEL]);
   const speechChainIds = new Set([
     ...SPEECH_MODELS.map((m) => m.id),
     ...Object.values(TTS_TIERS).flatMap((t) => t.chain || [t.model]),

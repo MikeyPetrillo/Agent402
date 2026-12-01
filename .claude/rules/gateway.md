@@ -296,6 +296,10 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   names, roles, security titles); the LinkedIn article quotes the research report and its source list. The IPO digest
   calls no model: each filer-written field reaches its markdown through `filerText` (one line, no link, tag or quote
   marker). `scripts/test-report-grounding.js` runs each with a planted directive.
+- **Image links** (`src/tools/llm-images-fast-kit.js`): a tier walks `tierLinks(tier)`: its `chain`, then each
+  `rowGated` link whose bounds are in the private table (`media.<id>`, in `REQUIRED`); public copy and the wiki
+  name the chain only. Every image call sends `response_format: "b64_json"`. Suite:
+  `scripts/test-images-row-gated-link.js`.
 - **Named speech and transcription models** (`src/speech-additions.js`): newer models from providers already
   sent to, reachable only by `model` on `POST /v1/audio/speech` (`speechAdditions()`, the whole chain behind
   the named one) and on the URL transcribe routes (`sttAdditions(tier)`, `sttModelOf`; over the transcription
