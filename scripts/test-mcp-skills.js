@@ -236,6 +236,10 @@ try {
   const gOn = await rpc("/mcp", "prompts/get", { name: PACK.slug, arguments: {} });
   const gOff = await rpc("/mcp-off", "prompts/get", { name: PACK.slug, arguments: {} });
   ok(gOn.result?.messages?.length && JSON.stringify(gOn.result) === JSON.stringify(gOff.result), "prompts/get identical with skills on and off");
+  // A prompt name that does not exist is the caller's error: Invalid params
+  // (-32602), never an internal error (-32603).
+  const gBad = await rpc("/mcp", "prompts/get", { name: "no-such-prompt-here", arguments: {} });
+  ok(gBad.error?.code === -32602 && /Unknown prompt/.test(gBad.error?.message || ""), `prompts/get with an unknown name answers -32602 (got ${JSON.stringify(gBad.error || gBad.result).slice(0, 160)})`);
 
   // ---- switch off and scoped mounts
   for (const [path, label] of [["/mcp-off", "switch off"], ["/mcp-scoped", "scoped profile"]]) {

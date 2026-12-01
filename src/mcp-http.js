@@ -895,7 +895,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     server.setRequestHandler("prompts/get", async (req) => {
       const { name, arguments: args = {} } = req.params;
       const pack = SKILL_PACKS.find((p) => p.slug === name);
-      if (!pack) throw new Error(`Unknown prompt ${quotedEcho(name)}. List available with prompts/list.`);
+      // A name the caller got wrong is the caller's error (-32602), not a
+      // server fault (-32603): a client retries one and corrects the other.
+      if (!pack) throw new McpError(ErrorCode.InvalidParams, `Unknown prompt ${quotedEcho(name)}. List available with prompts/list.`);
       return buildPromptMessages(pack, args, { freeSlugs });
     });
 
