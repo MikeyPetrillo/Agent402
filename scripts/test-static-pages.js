@@ -388,7 +388,7 @@ try {
   // playground run for a tool the playground cannot run.
   const marketsHtml = await (await fetch(`${BASE}/markets`)).text();
   const blurbs = [...marketsHtml.matchAll(/<a class="mk-card"[\s\S]*?<p>([\s\S]*?)<\/p>/g)].map((m) => m[1].trim());
-  ok(blurbs.length > 5 && blurbs.every((b) => /[.…!?)]$/.test(b)), `/markets card blurbs end on a sentence or an ellipsis (${blurbs.filter((b) => !/[.…!?)]$/.test(b)).slice(0, 2).join(" | ")})`);
+  ok(blurbs.length > 5 && blurbs.every((b) => /[.!?)]$/.test(b) && !/(?:…|\.\.\.)$/.test(b)), `/markets card blurbs end on a sentence, never an ellipsis (${blurbs.filter((b) => !/[.!?)]$/.test(b) || /(?:…|\.\.\.)$/.test(b)).slice(0, 2).join(" | ")})`);
   const heroSlug = (marketsHtml.match(/href="\/tools\/([a-z0-9-]+)">Docs \+ sample output/) || [])[1];
   if (heroSlug && bySlug.get(heroSlug) && !bySlug.get(heroSlug).computePayable) ok(!marketsHtml.includes(`/playground?slug=${heroSlug}`), "/markets does not send a paid hero tool to the playground");
   // /monitors: the cap note names the research monitor's own behavior.

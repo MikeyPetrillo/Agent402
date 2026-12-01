@@ -10,11 +10,11 @@
     "src/blog.js": "2026-12-01",
     "src/changelog.js": "2026-12-01",
     "src/company.js": "2026-12-01",
-    "src/contribute.js": "2026-11-12",
-    "src/crawler-page.js": "2026-11-27",
+    "src/contribute.js": "2026-12-01",
+    "src/crawler-page.js": "2026-12-01",
     "src/credits-page.js": "2026-12-01",
     "src/decide-page.js": "2026-12-01",
-    "src/glossary.js": "2026-11-24",
+    "src/glossary.js": "2026-12-01",
     "src/guides.js": "2026-12-01",
     "src/help-pages.js": "2026-12-01",
     "src/how-to-pay.js": "2026-12-01",
@@ -30,9 +30,9 @@
     "src/ledger-pricing.js": "2026-12-01",
     "src/managed-agents-page.js": "2026-11-24",
     "src/market-page.js": "2026-12-01",
-    "src/markets.js": "2026-11-23",
+    "src/markets.js": "2026-12-01",
     "src/monitors-page.js": "2026-12-01",
-    "src/mpp-market-page.js": "2026-11-21",
+    "src/mpp-market-page.js": "2026-12-01",
     "src/pages.js": "2026-12-01",
     "src/playground.js": "2026-11-23",
     "src/press-page.js": "2026-11-18",
@@ -266,12 +266,12 @@
     "src/transparency.js": "2026-11-30",
     "src/trust-page.js": "2026-12-01",
     "src/webhooks.js": "2026-11-23",
-    "src/what-is-mpp.js": "2026-11-24",
-    "src/what-is-x402.js": "2026-11-24",
+    "src/what-is-mpp.js": "2026-12-01",
+    "src/what-is-x402.js": "2026-12-01",
     "src/wholesale-page.js": "2026-11-23",
     "src/wholesale.js": "2026-11-24",
     "src/workflows.js": "2026-11-18",
-    "src/x402-101.js": "2026-11-24",
+    "src/x402-101.js": "2026-12-01",
     "src/x402-test-page.js": "2026-11-30",
     "wiki/API-Reference.md": "2026-11-30",
     "wiki/AWS-Bedrock-AgentCore.md": "2026-11-24",
@@ -375,11 +375,11 @@
     },
     "/guides/agent-to-agent-payments": {
       "published": "2026-11-27",
-      "modified": "2026-11-28"
+      "modified": "2026-12-01"
     },
     "/guides/buying-at-volume": {
       "published": "2026-11-07",
-      "modified": "2026-11-29"
+      "modified": "2026-12-01"
     },
     "/guides/charge-ai-crawlers": {
       "published": "2026-12-01",
@@ -387,19 +387,19 @@
     },
     "/guides/coinbase-business-get-paid-by-agents": {
       "published": "2026-08-26",
-      "modified": "2026-11-24"
+      "modified": "2026-12-01"
     },
     "/guides/content-pipeline": {
       "published": "2026-11-07",
-      "modified": "2026-11-23"
+      "modified": "2026-12-01"
     },
     "/guides/create-agent-wallet": {
       "published": "2026-07-03",
-      "modified": "2026-11-23"
+      "modified": "2026-12-01"
     },
     "/guides/durable-memory-for-agents": {
       "published": "2026-06-13",
-      "modified": "2026-11-23"
+      "modified": "2026-12-01"
     },
     "/guides/openclaw-model-provider": {
       "published": "2026-08-25",
@@ -411,7 +411,7 @@
     },
     "/guides/pay-with-coinbase-agentic-wallet": {
       "published": "2026-08-19",
-      "modified": "2026-11-24"
+      "modified": "2026-12-01"
     },
     "/guides/self-host-x402-server": {
       "published": "2026-12-01",
@@ -419,11 +419,11 @@
     },
     "/guides/sell-your-api-over-x402": {
       "published": "2026-06-13",
-      "modified": "2026-11-27"
+      "modified": "2026-12-01"
     },
     "/guides/smart-order-router": {
       "published": "2026-07-23",
-      "modified": "2026-11-23"
+      "modified": "2026-12-01"
     },
     "/guides/usdc-model-gateway": {
       "published": "2026-12-01",
@@ -431,7 +431,7 @@
     },
     "/guides/usdg-payments-robinhood-chain": {
       "published": "2026-07-02",
-      "modified": "2026-11-23"
+      "modified": "2026-12-01"
     },
     "/guides/verify-signed-receipts": {
       "published": "2026-12-01",
@@ -439,11 +439,11 @@
     },
     "/guides/why-many-chains": {
       "published": "2026-11-23",
-      "modified": "2026-11-24"
+      "modified": "2026-12-01"
     },
     "/guides/x402-and-mpp": {
       "published": "2026-08-10",
-      "modified": "2026-11-20"
+      "modified": "2026-12-01"
     },
     "/guides/x402-facilitators": {
       "published": "2026-12-01",
@@ -455,7 +455,7 @@
     },
     "/guides/x402-payments-toolkit": {
       "published": "2026-06-14",
-      "modified": "2026-11-24"
+      "modified": "2026-12-01"
     },
     "/guides/x402-seller-reliability": {
       "published": "2026-12-01",
@@ -515,7 +515,7 @@
     },
     "/integrations/openclaw": {
       "published": "2026-09-24",
-      "modified": "2026-11-24"
+      "modified": "2026-12-01"
     },
     "/integrations/strands": {
       "published": "2026-09-24",

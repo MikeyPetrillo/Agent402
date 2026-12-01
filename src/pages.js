@@ -61,6 +61,7 @@ import { PUBLIC_REFUND_STATUSES } from "./refund-status-word.js";
 import { monitorSalesEnabled } from "./wind-down.js";
 import { publicIndexNoSaleText } from "./facilitator-public-index.js";
 import { ATTRIBUTION_TAILS } from "./data-attribution.js";
+import { TOOL_LINES, TOOL_LINE_MAX_WORDS } from "./tool-lines.js";
 
 // A price in base units of an offer's token (src/base-units.js), or null
 // when the price is not a dollar figure.
@@ -206,6 +207,16 @@ export function firstSentence(text) {
     break;
   }
   return /[.!?]$/.test(out) ? out : `${out}.`;
+}
+
+/** The one line a directory row shows for a tool (src/tool-lines.js): the
+ *  description's first sentence when it is short, else the tool's written
+ *  line. A tool with neither shows its first sentence whole, never a cut
+ *  (scripts/test-tool-lines.js fails the catalog until it has a line). */
+export function toolLine(tool) {
+  const first = firstSentence(tool?.description);
+  if (first.trim().split(/\s+/).length <= TOOL_LINE_MAX_WORDS) return first;
+  return TOOL_LINES[tool?.slug] || first;
 }
 
 function cutAtWord(text, max) {
@@ -923,7 +934,7 @@ export function categoryPage(baseUrl, catalog, catKey) {
     itemListElement: tools.map((t, i) => ({ "@type": "ListItem", position: i + 1, name: t.name, url: `${baseUrl}/tools/${t.slug}` })),
   };
   const cards = tools.map((t) => {
-    const desc = cutAtWord(firstSentence(t.description), 120);
+    const desc = toolLine(t);
     return `<div style="background:var(--card);border:1px solid var(--hairline);padding:18px 20px;display:flex;flex-direction:column;gap:8px;min-width:0;overflow-wrap:break-word;">
   <h3 style="font-size:var(--fs-base);margin:0;"><a href="/tools/${e(t.slug)}" style="text-decoration:none;color:var(--ink);">${e(t.name)}</a></h3>
   ${ledgerPriceLine(t)}

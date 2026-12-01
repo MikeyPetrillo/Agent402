@@ -9,6 +9,7 @@
 // leave with one curl, not a catalog.
 import { ledgerShell, ledgerFooterCompact, esc, codeBlock } from "./ledger-chrome.js";
 import { failedCallFootnote } from "./settlement-footnote.js";
+import { toolLine } from "./pages.js";
 import { META_TTL_MS as SIGNALS_META_TTL_MS } from "./tools/crypto-signals-kit.js";
 import { META_TTL_MS as DERIV_META_TTL_MS } from "./tools/derivatives-kit.js";
 import { SCREENS_MAX_TTL_MS } from "./tools/crypto-screens-kit.js";
@@ -79,18 +80,12 @@ export function marketsPage(baseUrl, catalog) {
 @media (max-width:900px){.mk-hero{grid-template-columns:minmax(0,1fr)}}
 `;
 
-  // A card shows the description's first sentence; a long one is cut at a
-  // word boundary and marked with an ellipsis, never mid-word.
-  const cardBlurb = (d) => {
-    const first = String(d || "").split(/(?<=\.)\s/)[0];
-    if (first.length <= 180) return first;
-    const cut = first.slice(0, 179);
-    return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), 120)).replace(/[\s,;:(-]+$/, "")}…`;
-  };
+  // A card shows the tool's one line (toolLine, src/pages.js): a whole
+  // sentence, never a cut.
   const cardsHtml = (g) => g.slugs.map((s) => bySlug.get(s)).filter(Boolean).map((t) => `
       <a class="mk-card" href="/tools/${esc(t.slug)}">
         <div class="mk-name"><span>${esc(t.slug)}</span><span class="mk-price">${esc(t.price)}</span></div>
-        <p>${esc(cardBlurb(t.description))}</p>
+        <p>${esc(toolLine(t))}</p>
       </a>`).join("");
   const groupsHtml = GROUPS.map((g) => `
 <section id="${g.id}" style="max-width:1180px;margin:0 auto;padding:40px 30px 0;">
