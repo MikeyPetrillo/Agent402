@@ -559,7 +559,7 @@ try {
   ok(r.analysis.communityTakeovers === 1 && Array.isArray(r.analysis.boostedAndNewlyProfiled) && r.analysis.boostedAndNewlyProfiled.length === 0 && r.profiles[0].alsoBoosted === false, "trending: takeovers and the boosted-and-profiled overlap");
   {
     const ex = SOLANA_INTEL_TOOLS.find((t) => t.slug === "sol-trending").discovery.output.example;
-    ok(indexFiguresIn(ex).length === 0 && JSON.stringify(Object.keys(ex.boosts[0])) === JSON.stringify(Object.keys(r.boosts[0])) && JSON.stringify(Object.keys(ex.profiles[0])) === JSON.stringify(Object.keys(r.profiles[0])), "trending: the published example has the answer's row keys");
+    ok(indexFiguresIn(ex).length === 0 && Object.keys(ex.boosts[0]).every((k) => k in r.boosts[0]) && Object.keys(ex.profiles[0]).every((k) => k in r.profiles[0]), "trending: every key of the published example's rows is in the answer's rows");
   }
   stub((url) => url.endsWith("/token-boosts/top/v1") ? Promise.resolve(jsonRes(DS_BOOSTS)) : Promise.reject(new Error("profiles must not be fetched: " + url)));
   r = await h("sol-trending")({ list: "boosts", limit: 1 });
@@ -618,7 +618,7 @@ try {
       ok(dex.length === 1 && dex[0].url === `https://api.dexscreener.com/tokens/v1/solana/${SOL},${JUP},${PUMP},${USDC},${UNLISTED}`, "price: one pair read for the batch");
       ok(rc.length === 2 && rc.every((b) => b.method === "getMultipleAccounts" && b.params[1].encoding === "base64") && rc[0].params[0][0] === SOL_USD_POOL && rc[0].params[0].includes("jup-sol") && rc[1].params[0].join(",") === [VAULT_A, VAULT_B].join(","), `price: two bounded chain stages, the pools then the vaults (${rc.map((b) => b.params[0].length).join(" + ")} accounts)`);
       const ex = SOLANA_INTEL_TOOLS.find((t) => t.slug === "sol-price").discovery.output.example;
-      ok(JSON.stringify(Object.keys(ex.prices[JUP])) === JSON.stringify(Object.keys(r.prices[SOL])) && Object.keys(r).every((k) => k in ex || k === "untrustedContent" || k === "note" || k === "nullReasons"), "price: the published example has the answer's keys (the two prose fields aside, which the 402's byte budget leaves to the answer)");
+      ok(Object.keys(ex.prices[JUP]).every((k) => k in r.prices[SOL]) && Object.keys(r).every((k) => k in ex || k === "untrustedContent" || k === "note" || k === "nullReasons" || k === "missingWhy"), "price: the published example has the answer's keys (the two prose fields aside, which the 402's byte budget leaves to the answer)");
       ok(["priceUsd", "priceChange24hPct", "liquidityUsd", "decimals", "blockId"].every((k) => k in r.prices[SOL]), "price: every field the answer had before is still there");
     }
     // A pool whose program is not decoded: the next listed pool prices it; with

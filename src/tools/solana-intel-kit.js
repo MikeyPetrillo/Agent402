@@ -1456,10 +1456,10 @@ export const SOLANA_INTEL_TOOLS = [
       },
       output: {
         example: {
-          boosts: [{ mint: "918p...pump", boostRank: 1, boostSharePct: 21.7, boostBand: "heavy", linkCount: 1, hasWebsite: true, hasSocials: false, alsoNewProfile: false, url: "https://dexscreener.com/solana/918p..." }],
-          profiles: [{ mint: "AiRG...pump", communityTakeover: false, linkCount: 1, hasWebsite: false, hasSocials: true, alsoBoosted: false, url: "https://dexscreener.com/solana/airg..." }],
+          boosts: [{ mint: "918p...pump", boostRank: 1, boostSharePct: 21.7, boostBand: "heavy", linkCount: 1, hasWebsite: true, hasSocials: false, url: "https://dexscreener.com/solana/918p..." }],
+          profiles: [{ mint: "AiRG...pump", communityTakeover: false, linkCount: 1, hasWebsite: false, hasSocials: true, url: "https://dexscreener.com/solana/airg..." }],
           counts: { boostsSolana: 24, boostsAll: 30, profilesSolana: 30, profilesAll: 30 },
-          analysis: { top5BoostSharePct: 64.1, boostedAndNewlyProfiled: [], communityTakeovers: 2 },
+          analysis: { top5BoostSharePct: 64.1, communityTakeovers: 2 },
           source: "dexscreener", fetchedAt: "2026-08-22T12:00:00.000Z",
         },
       },
@@ -1549,8 +1549,8 @@ export const SOLANA_INTEL_TOOLS = [
       },
       output: {
         example: {
-          count: 1, missing: [], missingWhy: {},
-          prices: { [MINTS.JUP]: { priceUsd: 0.2035, priceChange24hPct: null, liquidityUsd: null, decimals: 6, blockId: 440919037, pool: "C1Mg...", quote: "SOL", liquidityBand: "deep", momentum24h: "flat" } },
+          count: 1, missing: [],
+          prices: { [MINTS.JUP]: { priceUsd: 0.2035, priceChange24hPct: null, liquidityUsd: null, decimals: 6, blockId: 440919037, pool: "C1Mg...", quote: "SOL" } },
           priceFrom: { [MINTS.JUP]: "pool-sqrt-price" },
           source: ["solana-rpc", "dexscreener"], fetchedAt: "2026-11-23T12:00:00.000Z",
         },
