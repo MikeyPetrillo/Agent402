@@ -8,6 +8,12 @@
 //      pin is not the installed SDK's default only by accident: when the two
 //      differ the client still carries the pin.
 //   3. Caller options pass through, and a caller cannot override the pin.
+//   4. The pin is the release whose changelog was last read against every
+//      call we make, inside the installed SDK's release train and never
+//      ahead of the SDK's own version; and the version goes out on the wire
+//      of every resource family the server calls.
+//   5. The Shared Payment Token read sends the preview version the installed
+//      mppx sends for the same tokens.
 // Offline: no key, no network.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -55,6 +61,56 @@ console.log(`  (installed SDK default: ${sdkDefault}; pin: ${STRIPE_API_VERSION}
 const withOpts = newStripeClient("sk_test_offline", { maxNetworkRetries: 3, apiVersion: "2020-08-27" });
 ok(withOpts.getApiField("version") === STRIPE_API_VERSION, "a caller's apiVersion cannot override the pin");
 ok(withOpts.getMaxNetworkRetries() === 3, "other caller options pass through");
+
+// The release last audited call by call (docs.stripe.com/changelog/endive).
+// Moving the pin is an edit of both lines after reading the releases between.
+const REVIEWED = "2026-11-18.endive";
+ok(STRIPE_API_VERSION === REVIEWED, `the pin is the release whose changelog was last read (${REVIEWED})`);
+const [pinDate, pinTrain] = STRIPE_API_VERSION.split(".");
+const [sdkDate, sdkTrain] = sdkDefault.split(".");
+ok(pinTrain === sdkTrain, `the pin is in the installed SDK's release train (${sdkTrain})`);
+ok(pinDate <= sdkDate, "the pin is not ahead of the installed SDK's own version");
+
+// On the wire: one call per resource family the server uses, through a
+// client whose transport is a local function.
+{
+  const seen = [];
+  const fetchFn = async (url, init) => {
+    const h = new Headers(init.headers);
+    seen.push({ path: new URL(url).pathname, version: h.get("stripe-version") });
+    return new Response(JSON.stringify({ id: "x", object: "stub", data: [], has_more: false }), { status: 200, headers: { "content-type": "application/json", "request-id": "req_stub" } });
+  };
+  const wire = newStripeClient("sk_test_offline", { httpClient: Stripe.createFetchHttpClient(fetchFn), maxNetworkRetries: 0 });
+  await wire.checkout.sessions.create({ mode: "payment" });
+  await wire.checkout.sessions.retrieve("cs_x");
+  await wire.paymentIntents.create({ amount: 100, currency: "usd" });
+  await wire.paymentIntents.retrieve("pi_x");
+  await wire.paymentIntents.search({ query: "metadata['k']:'v'" });
+  await wire.refunds.create({ payment_intent: "pi_x" });
+  await wire.refunds.retrieve("re_x");
+  await wire.refunds.list({ payment_intent: "pi_x" });
+  await wire.subscriptions.retrieve("sub_x");
+  await wire.invoices.createPreview({ subscription: "sub_x" });
+  await wire.billingPortal.sessions.create({ customer: "cus_x" });
+  const off = seen.filter((r) => r.version !== STRIPE_API_VERSION);
+  ok(seen.length === 11 && off.length === 0, `every request carries Stripe-Version ${STRIPE_API_VERSION} (${seen.length} calls${off.length ? `; off: ${off.map((r) => `${r.path}=${r.version}`).join(", ")}` : ""})`);
+}
+
+// The Shared Payment Token read (a plain fetch beside the SDK) sends the
+// preview version mppx's own stripe method sends: the token was granted for
+// that version's shape, and the charge mppx then makes is on it too.
+{
+  const mppxEntry = fileURLToPath(import.meta.resolve("mppx"));
+  const constants = join(mppxEntry.slice(0, mppxEntry.lastIndexOf(`${join("mppx", "dist")}`)), "mppx", "dist", "stripe", "internal", "constants.js");
+  let mppxVersion = null;
+  try { mppxVersion = /stripePreviewVersion\s*=\s*['"]([^'"]+)['"]/.exec(readFileSync(constants, "utf8"))?.[1] || null; } catch { /* reported below */ }
+  ok(/^\d{4}-\d{2}-\d{2}\.preview$/.test(String(mppxVersion)), `the installed mppx names its Shared Payment Token version (${mppxVersion})`);
+  const { checkGrantedToken } = await import("../src/mpp-stripe.js");
+  let sent = null;
+  await checkGrantedToken("spt_1", 100, { secretKey: "sk_test_offline", fetchImpl: async (_url, init) => { sent = init.headers["Stripe-Version"]; return new Response("{}", { status: 200 }); } });
+  ok(sent === mppxVersion, `the token read sends the version mppx charges the token on (${sent})`);
+  ok(sent !== STRIPE_API_VERSION, "the token read is on the preview version, apart from the pin");
+}
 
 if (fail) { console.log(`\n${fail} failure(s)`); process.exit(1); }
 console.log("\nall Stripe API version checks passed");
