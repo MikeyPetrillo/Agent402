@@ -51,10 +51,13 @@ export default {
     const upstreamUrl = `${upstreamHost}/${m[2]}${url.search}`;
     let upstream;
     try {
+      // The caller's own signal: when the caller goes away, the upstream read
+      // ends with it and is not left running for nobody.
       upstream = await fetch(upstreamUrl, {
         method: "GET",
         headers: { Accept: "application/json" },
         redirect: "follow",
+        signal: request.signal,
       });
     } catch (e) {
       return new Response(`upstream fetch failed: ${e.message}`, { status: 502 });
