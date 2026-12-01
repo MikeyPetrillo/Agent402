@@ -1740,7 +1740,7 @@ jobs:
         # event loop from inside the server.
         run: node scripts/test-redos-request-headers.js
 
-      - name: Offline suites (5 scripts, one process each)
+      - name: Offline suites (6 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b 2
       - name: Runner kills and memory (on failure)
         if: failure()
