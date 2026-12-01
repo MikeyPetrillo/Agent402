@@ -628,7 +628,8 @@
    "expect": {
     "equals": {
      "mode": "profile",
-     "exchange.id": "kraken"
+     "exchange.id": "kraken",
+     "exchange.centralized": true
     },
     "populated": [
      "exchange.name",
@@ -636,7 +637,8 @@
      "exchange.trustBand"
     ],
     "gt": {
-     "exchange.yearEstablished": 2000
+     "exchange.yearEstablished": 2000,
+     "exchange.volumeSharePct": 0
     }
    },
    "paceKey": "coingecko",
@@ -655,13 +657,13 @@
      "exchanges[0].rank": 1
     },
     "gt": {
-     "hhi": 100
+     "hhi": 100,
+     "exchanges[0].volumeSharePct": 0
     },
     "lt": {
      "hhi": 10000
     },
     "populated": [
-     "exchanges[0].volumeSharePct",
      "exchanges[0].trustBand"
     ]
    },

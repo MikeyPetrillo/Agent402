@@ -743,19 +743,30 @@ routes = {
   "/api/v3/exchanges": (u) => { ok(u.searchParams.get("per_page") === "250" && u.searchParams.get("page") === "1", "exchanges: one read of the whole board"); return jsonRes(200, [{ id: "gdax", name: "Coinbase Exchange", country: "United States", year_established: 2012, trust_score: 10, trust_score_rank: 1, trade_volume_24h_btc: 30000.7, trade_volume_24h_btc_normalized: 30000.7, centralized: true, url: "https://www.coinbase.com/" }, { id: "binance", name: "Binance", country: null, year_established: 2017, trust_score: 7, trust_score_rank: 2, trade_volume_24h_btc: 100000.3, trade_volume_24h_btc_normalized: 60000.3, centralized: true, url: "https://www.binance.com/" }, { id: "kraken", name: "Kraken", country: "United States", year_established: 2011, trust_score: 4, trust_score_rank: 3, trade_volume_24h_btc: 31000.5, trade_volume_24h_btc_normalized: 10000, centralized: false, url: "https://www.kraken.com/" }]); },
 };
 const exl = await h("exchanges")({ limit: "2", page: "1" });
-ok(exl.mode === "list" && exl.page === 1 && exl.count === 2 && exl.exchanges[0].rank === 1 && exl.exchanges[1].rank === 2 && exl.exchanges[0].id === "gdax" && exl.exchanges[1].country === null, "exchanges: list mode shape, the top limit rows of the board");
+ok(exl.mode === "list" && exl.page === 1 && exl.count === 2 && exl.exchanges[0].rank === 1 && exl.exchanges[1].rank === 2 && exl.exchanges[0].id === "gdax" && exl.exchanges[1].country === null && Object.keys(exl.exchanges[0]).join() === "rank,id,name,country,yearEstablished,url,trustBand,volumeSharePct,flags", "exchanges: list mode shape, the top limit rows of the board, computed columns only");
 ok(rawKeysOf(exl).length === 0 && !/30000\.7|100000\.3|60000\.3|"trustScore":|"volume24hBtc":/.test(JSON.stringify(exl)), `exchanges: no venue's volume or trust score is in the answer (${rawKeysOf(exl).join(", ") || "none"})`);
 {
   const [cb, bn] = exl.exchanges;
-  ok(cb.volumeSharePct === 30 && bn.volumeSharePct === 60 && cb.volumeInflationPct === 0 && bn.volumeInflationPct === 66.7 && bn.flags.join() === "volume-inflated", `exchanges: share of normalized volume, and reported volume above it (${cb.volumeSharePct}, ${bn.volumeSharePct}, ${bn.volumeInflationPct})`);
+  ok(cb.volumeSharePct === 30 && bn.volumeSharePct === 60 && !("volumeInflationPct" in bn) && bn.flags.length === 0, `exchanges: each venue's share of the board's volume (${cb.volumeSharePct}, ${bn.volumeSharePct})`);
   ok(cb.trustBand === "high" && bn.trustBand === "medium" && cb.yearEstablished === 2012, "exchanges: the trust score is a band");
-  ok(exl.hhi === 4600 && /volumeInflationPct/.test(exl.method) && /withdrawn/.test(exl.withdrawn), `exchanges: concentration over the board, the method and what was withdrawn (${exl.hhi})`);
+  ok(exl.hhi === 4600 && /volumeSharePct/.test(exl.method) && /withdrawn/.test(exl.withdrawn), `exchanges: concentration over the board, the method and what was withdrawn (${exl.hhi})`);
   const p2 = await h("exchanges")({ limit: 2, page: 2 });
-  ok(p2.count === 1 && p2.exchanges[0].id === "kraken" && p2.exchanges[0].rank === 3 && p2.exchanges[0].flags.join() === "volume-inflated,low-trust" && p2.cached === true, "exchanges: the next page comes from the same cached board, with its absolute rank");
+  ok(p2.count === 1 && p2.exchanges[0].id === "kraken" && p2.exchanges[0].rank === 3 && p2.exchanges[0].flags.join() === "low-trust" && p2.cached === true, "exchanges: the next page comes from the same cached board, with its absolute rank");
+}
+// The source's list carries the reported volume only (read 2026-12-01): the
+// shares are measured on it, never null for want of a normalized figure.
+{
+  const keep = routes["/api/v3/exchanges"];
+  routes["/api/v3/exchanges"] = () => jsonRes(200, [{ id: "a", name: "A", trust_score: 9, trade_volume_24h_btc: 300 }, { id: "b", name: "B", trust_score: 6, trade_volume_24h_btc: 100, trade_volume_24h_btc_normalized: null }]);
+  clearCryptoMarketsCache();
+  const rep = await h("exchanges")({ limit: 2 });
+  ok(rep.exchanges[0].volumeSharePct === 75 && rep.exchanges[1].volumeSharePct === 25 && rep.hhi === 6250 && rawKeysOf(rep).length === 0, `exchanges: a read with no normalized volume (the list as the source serves it) is measured on the reported volume, never null (${rep.exchanges[0].volumeSharePct}, ${rep.hhi})`);
+  routes["/api/v3/exchanges"] = keep;
+  clearCryptoMarketsCache();
 }
 const exp = await h("exchanges")({ exchange: "Kraken" });
 ok(exp.mode === "profile" && exp.exchange.id === "kraken" && !("description" in exp.exchange) && exp.exchange.tickerCount === 3 && exp.exchange.pairsPerCoin === 2.4 && exp.exchange.links.twitter === "krakenfx" && exp.exchange.links.facebook === null, "exchanges: profile mode shape, without the source's description");
-ok(exp.exchange.rank === 3 && exp.exchange.onBoard === true && exp.exchange.volumeSharePct === 30 && exp.exchange.volumeInflationPct === 3.3 && exp.exchange.trustBand === "high" && rawKeysOf(exp).length === 0 && !/31000\.5|30000\.1/.test(JSON.stringify(exp)), `exchanges: a profile carries the venue's place on the board, computed; none of its own volume figures (${JSON.stringify(exp.exchange).slice(0, 240)})`);
+ok(exp.exchange.rank === 3 && exp.exchange.onBoard === true && exp.exchange.volumeSharePct === 30 && exp.exchange.centralized === true && exp.exchange.trustBand === "high" && rawKeysOf(exp).length === 0 && !/31000\.5|30000\.1/.test(JSON.stringify(exp)), `exchanges: a profile carries the venue's place on the board, computed; none of its own volume figures (${JSON.stringify(exp.exchange).slice(0, 240)})`);
 ok(!("tickers" in exp.exchange), "exchanges: profile does not relay the 70KB tickers array");
 
 reset();

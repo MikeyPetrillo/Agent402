@@ -1,8 +1,13 @@
-// Crypto-kit — live market data for crypto, complementing finance-kit's
-// equity coverage. Yahoo serves BTC-USD via /stock-quote but that's a single
-// price point; this kit unlocks the richer crypto-native surface: 24h volume,
-// market cap rank, look-back statistics computed from a coin's history (the
-// series itself is never returned), trending coins, and global market metrics.
+// Crypto-kit: computed answers over crypto market data. A checked price per
+// coin (the one figure of the source's own any tool here answers), a ranked
+// board of the largest coins, look-back statistics computed from a coin's
+// history (the series itself is never returned), an attention board of the
+// trending coins, and the whole market's structure (dominance, breadth,
+// turnover). The source's terms allow products that incorporate its data,
+// not its figures passed along, so every other figure a handler reads is
+// answered as a share, a rank, a percentile, a ratio, a band or a flag
+// (src/tools/market-computed.js; src/resale-terms.js names what is never
+// answered).
 //
 // Upstream: CoinGecko's API (host and key header from coingecko-endpoint.js). Keyless,
 // generous rate limits (~30 req/min from a single IP, no per-account cap),

@@ -595,18 +595,20 @@ const DEFI_WITHDRAWN = "defiMarketCapUsd, ethMarketCapUsd, defiVolume24hUsd, def
 // The exchange board's universe: the source's 250 highest-ranked venues in one read.
 const EXCHANGE_UNIVERSE = 250;
 const exchangeFigures = (e) => ({ id: e?.id ?? null, name: e?.name ?? null, country: e?.country ?? null, year: num(e?.year_established), centralized: typeof e?.centralized === "boolean" ? e.centralized : null, url: e?.url ?? null, trust: num(e?.trust_score), reported: num(e?.trade_volume_24h_btc), normalized: num(e?.trade_volume_24h_btc_normalized) });
-const inflationOf = (reported, normalized) => (reported != null && normalized > 0 ? round(((reported - normalized) / normalized) * 100, 1) : null);
+// A venue's 24h volume: the normalized figure where the source gives one,
+// else the reported one (the source's list and profile carry the reported
+// figure only, read 2026-12-01).
+const venueVolume = (f) => (f.normalized > 0 ? f.normalized : f.reported > 0 ? f.reported : null);
 function exchangeRow(f, { total }) {
-  const inflation = inflationOf(f.reported, f.normalized), trustBand = scoreBand(f.trust);
+  const trustBand = scoreBand(f.trust);
   const age = yearsSince(f.year);
   const flags = [];
-  if (inflation != null && inflation > 50) flags.push("volume-inflated");
   if (trustBand === "low") flags.push("low-trust");
   if (age != null && age < 2) flags.push("new-venue");
-  return { id: f.id, name: f.name, country: f.country, yearEstablished: f.year, centralized: f.centralized, url: f.url, trustBand, volumeSharePct: sharePct(f.normalized, total), volumeInflationPct: inflation, flags };
+  return { id: f.id, name: f.name, country: f.country, yearEstablished: f.year, url: f.url, trustBand, volumeSharePct: sharePct(venueVolume(f), total), flags };
 }
-const EXCHANGE_METHOD = `Over the ${EXCHANGE_UNIVERSE} highest-ranked venues. rank: the place in the source's trust order; trustBand: its 1-10 trust score as high (8 or more), medium (5 or more) or low; volumeSharePct: the venue's normalized 24h volume over the venues' summed normalized volume x 100; volumeInflationPct: reported volume above normalized volume, in percent of the normalized. hhi: the concentration of volume over the board. ${METHOD_HHI} Flags: volume-inflated (above 50%), low-trust, new-venue (under 2 years).`;
-const EXCHANGE_WITHDRAWN = "trustScore, trustScoreRank, volume24hBtc, volume24hBtcNormalized, description, coinsCount and pairsCount are withdrawn (the source's own figures and text); shares, ranks, bands and the inflation gap are computed from them here.";
+const EXCHANGE_METHOD = `Over the ${EXCHANGE_UNIVERSE} highest-ranked venues. rank: the place in the source's trust order; trustBand: its 1-10 trust score as high (8 or more), medium (5 or more) or low; volumeSharePct: the venue's 24h volume (the normalized figure where the source gives one, else the reported one) over the venues' summed volume x 100. hhi: the concentration of that volume over the board. ${METHOD_HHI} Flags: low-trust, new-venue (under 2 years).`;
+const EXCHANGE_WITHDRAWN = "trustScore, trustScoreRank, volume24hBtc, volume24hBtcNormalized, description, coinsCount and pairsCount are withdrawn (the source's own figures and text), and a list row no longer carries centralized (the source's list does not give it; a profile does); shares and bands are computed here.";
 
 const TICKERS_METHOD = `Over the page of tickers read (up to 100). volumeSharePct: the market's USD volume over the page's summed USD volume x 100; spreadBand: the quoted bid-ask width as tight (0.05% or less), normal (0.3% or less) or wide; deviationVsCoinMedianBps: the market's USD price against the median USD price of the same coin's markets on the page, in basis points (null with fewer than two); trust, anomaly and stale are the source's flags. hhi: the concentration of volume over the page. ${METHOD_HHI} Flags: stale, anomaly, wide-spread, price-outlier (50 bps or more from the coin's median).`;
 const TICKERS_WITHDRAWN = "last, volume24h, lastUsd, volume24hUsd, lastBtc, spreadPct, targetCoinId and tradeUrl are withdrawn (the source's own figures and links); crypto-price answers a coin's checked price and exchange-spread its price across venues.";
@@ -1079,7 +1081,7 @@ export const CRYPTO_MARKETS_TOOLS = [
     category: "crypto",
     price: "$0.003",
     description:
-      `A venue board over the ${EXCHANGE_UNIVERSE} highest-ranked crypto exchanges, computed here. Per exchange: id, name, country, year established, a trust band, its share of the board's normalized 24h volume, how far its reported volume sits above the normalized figure, a centralized flag, URL and flags, with the concentration of volume over the board (a Herfindahl index). Computed answers, not a price feed: no venue's volume or trust score is returned. limit 1-100 (default 25), \`page\` for the next rows. Pass \`exchange\` (an id such as binance, gdax, kraken) for ONE exchange's place on the board instead, with its listed-market count, pairs per coin and social links. Cached in-process for 5 minutes.`,
+      `A venue board over the ${EXCHANGE_UNIVERSE} highest-ranked crypto exchanges, computed here. Per exchange: id, name, country, year established, URL, the source's trust score as a band, its share of the 24h volume traded across the whole board and flags for low-trust and new venues, with the concentration of that volume over the board given as a Herfindahl index. Computed answers, not a price feed: no venue's volume or trust score is returned. limit 1-100 (default 25), \`page\` for the next rows. Pass \`exchange\` (an id such as binance, gdax, kraken) for ONE exchange's place on the board instead, with its centralized flag, listed-market count, pairs per coin and social links. Cached in-process for 5 minutes.`,
     tags: ["crypto", "exchanges", "cex", "concentration", "volume-share", "venue"],
     discovery: {
       input: { limit: 10 },
@@ -1096,7 +1098,7 @@ export const CRYPTO_MARKETS_TOOLS = [
           mode: "list", page: 1, count: 1,
           hhi: 1180,
           exchanges: [
-            { rank: 1, id: "gdax", name: "Coinbase Exchange", country: "United States", yearEstablished: 2012, centralized: true, url: "https://www.coinbase.com/", trustBand: "high", volumeSharePct: 6.4, volumeInflationPct: 0, flags: [] },
+            { rank: 1, id: "gdax", name: "Coinbase Exchange", country: "United States", yearEstablished: 2012, url: "https://www.coinbase.com/", trustBand: "high", volumeSharePct: 6.4, flags: [] },
           ],
         },
       },
@@ -1107,7 +1109,7 @@ export const CRYPTO_MARKETS_TOOLS = [
         const { data, fetchedAt, cached } = await cgGet("/exchanges", { per_page: EXCHANGE_UNIVERSE, page: 1 }, TTL.list);
         if (!Array.isArray(data)) throw bad("Market data upstream returned an unexpected shape", 502);
         const figs = data.map(exchangeFigures);
-        const vols = figs.map((f) => (f.normalized > 0 ? f.normalized : null));
+        const vols = figs.map(venueVolume);
         return { figs, total: sum(vols.map((v) => v ?? 0)), vols, fetchedAt, cached };
       };
       if (exchange) {
@@ -1126,6 +1128,7 @@ export const CRYPTO_MARKETS_TOOLS = [
           exchange: {
             rank: at >= 0 ? at + 1 : null,
             ...exchangeRow(f, { total: at >= 0 ? b.total : null }),
+            centralized: f.centralized,
             onBoard: b ? at >= 0 : null,
             tickerCount: Array.isArray(d.tickers) ? d.tickers.length : null,
             pairsPerCoin: ratioOf(pairs, coins, 2),
