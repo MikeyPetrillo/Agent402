@@ -40,6 +40,9 @@ for (const d of pkgDirs) {
   ok(all3((pkg.description || "").slice(0, 255)), `${d}/package.json description names all three within npm's 255-char cut`);
   const kw = (pkg.keywords || []).map((k) => String(k).toLowerCase());
   ok(kw.includes("aifi") && kw.includes("agentic-finance") && kw.includes("mpp") && kw.includes("x402"), `${d}/package.json keywords carry aifi, agentic-finance, mpp, x402`);
+  // A keyword list is a short index, not a second description: at most 25,
+  // none repeated.
+  ok(kw.length <= 25 && new Set(kw).size === kw.length, `${d}/package.json lists at most 25 distinct keywords (${kw.length})`);
   const readme = read(`${d}/README.md`);
   ok(hasAifi(readme.slice(0, 2500)) && hasMpp(readme.slice(0, 2500)), `${d}/README.md lead (first 2.5k chars) names Agentic Finance + MPP`);
 }
