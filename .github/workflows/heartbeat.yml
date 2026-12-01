@@ -1947,6 +1947,16 @@ jobs:
           # unknown does neither. USDG is unchanged either way.
           TITLE="Scheduled check needs review: cashcat-quote"
           check_word cashcatQuote "stale refused paused" "ok off" "/api/gateway-status"
+          # Lightning (src/lightning-rail.js), only while a Lightning surface is
+          # on: the wallet (attention, unavailable), the BTC/USD rate (stale) and
+          # the receive balance (sweep_due) page; ok / fresh close; absent or
+          # unknown does neither.
+          TITLE="Scheduled check needs review: lightning-wallet"
+          check_word lightning "attention unavailable" "ok" "/api/gateway-status"
+          TITLE="Scheduled check needs review: lightning-rate"
+          check_word lightningRate "stale" "fresh" "/api/gateway-status"
+          TITLE="Scheduled check needs review: lightning-balance"
+          check_word lightningBalance "sweep_due" "ok" "/api/gateway-status"
           # A wallet-billed monitor renewal unconfirmed (its send's landing
           # undecided by the chain read) for longer than
           # MPP_SUB_UNCONFIRMED_ALERT_HOURS (src/mpp-subscriptions.js):

@@ -126,6 +126,8 @@ LLC: credit the entity, never a personal name.
   `src/upstream-call-days.js` (per-caller daily call counts); detail in `.claude/rules/ops.md`.
 - `src/stats.js`, `src/sales-ledger.js`, `src/seo.js`, `src/pages.js`, `src/guides.js`,
   `src/privacy.js`, `src/terms.js`, `src/security-page.js`, `src/company.js`.
+- `services/lightning-wallet/`: the Lightning wallet service (the seed and wallet SDK live only there;
+  the main server signs requests to it over private networking; `.claude/rules/payments.md`).
 - `facilitator/`: self-hosted Stellar facilitator (own lockfile; redeploys only on
   `facilitator/**` changes).
 - `scripts/`: tests and ops (canaries, sweeps, corpus, refunds, backups).

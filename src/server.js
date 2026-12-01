@@ -10,7 +10,7 @@ import { createMcpLargeJson } from "./mcp-large-body.js";
 import { MCP_MAX_TOOL_INPUT_ELEMENTS } from "./mcp-flagship.js";
 import { carriesPaymentAttempt, registerOfferedNetworks } from "./payment-attempt.js";
 import { retiredEntryFor, retiredEntryForSlug, assertRetiredRegistryConsistent, retirementHeaders, RETIRED_CONVERTERS_AT, goneSuggestions } from "./retired-tools.js";
-import { createTrafficStore, trafficMiddleware } from "./traffic-classifier.js";
+import { createTrafficStore, trafficMiddleware, indexerFor } from "./traffic-classifier.js";
 import { createFunnel, funnelEventOf, emptyFunnelRow, hadCredential as hadPaymentCredential, ARRIVALS as FUNNEL_ARRIVALS } from "./funnel.js";
 import { recordPaymentRefusal, refusalOfResponse, watchRefusalBody, flushPaymentRefusals, paymentRefusalsView, paymentRefusalsStatus, refusalFiltersOf, REFUSALS_READ_MAX } from "./payment-refusals.js";
 import { createDiscoveryTrail, discoveryDocOf, noPaymentReasonsOf, conversionBySource } from "./funnel-sources.js";
@@ -306,6 +306,10 @@ function receiptFieldsOf(req, res) {
   if (req.stripeSettled === true) {
     return { rail: "mpp-stripe", network: null, payer: null, settlement: stripeTxFromReceiptHeader(res.getHeader("Payment-Receipt")), priceUsd: settledPriceUsd(def, req, res), slug: def.slug, replay };
   }
+  // A Lightning payment (src/lightning-rail.js): its settlement is the
+  // payment hash, its price the USD quote the invoice was minted at.
+  const ln = lightningPaymentOf(req);
+  if (ln) return { rail: mppSettledWire(req), network: "lightning", payer: null, settlement: ln.paymentHash, priceUsd: ln.usdQuote, slug: def.slug, replay };
   const h = res.getHeader("PAYMENT-RESPONSE") || res.getHeader("X-PAYMENT-RESPONSE");
   const r = decodeSettleReceipt(typeof h === "string" ? h : null);
   if (!receiptProvesCharge(r)) return null;
@@ -357,7 +361,12 @@ function recordHangupDebt(req, res, { reason = null } = {}) {
   const synthetic = isSyntheticRequest(req);
   let row = null;
   const settleReceipt = res.getHeader("PAYMENT-RESPONSE") || res.getHeader("X-PAYMENT-RESPONSE");
-  if (req.tempoSettled || req.stripeSettled) {
+  const lnPaid = lightningPaymentOf(req);
+  if (lnPaid) {
+    // Paid before the run (src/lightning-rail.js): undelivered is owed, on
+    // the payment hash the rail books a failed run under, so one row.
+    row = { network: "lightning", payer: null, tx: lnPaid.paymentHash, wire: mppSettledWire(req), priceUsd: lnPaid.usdQuote, note: `sats=${lnPaid.sats}` };
+  } else if (req.tempoSettled || req.stripeSettled) {
     row = {
       network: req.tempoSettled ? "tempo" : "stripe",
       payer: req.tempoSettled ? tempoLedgerPayer(req) : null,
@@ -695,6 +704,16 @@ import { createTempoChallengeAppender, createTempoGate, verifyTempoOriginalKey, 
 import { tempoGasSponsorshipReport } from "./tempo-charge-sponsor.js";
 import { createLateWatchLedger, startLateWatchSweep } from "./tempo-late-watches.js";
 import { createStripeChallengeAppender, createStripeGate, stripeTxFromReceiptHeader, unconfirmedCaptureDebt } from "./mpp-stripe.js";
+import { createLightningRail } from "./lightning-rail.js";
+import { createMppLightningSurface, createMppLightningGate } from "./mpp-lightning.js";
+import { createLnbtcSurface, createLnbtcGate, lnbtcOfferMiddleware } from "./x402-lnbtc.js";
+import { createL402Surface, createL402Gate } from "./l402.js";
+import { lightningAnyEnabled, lightningNetwork, lightningBootLines, mppLightningEnabled, x402LnbtcEnabled, l402Enabled, fakeWalletConfigured, fakeWalletAllowed } from "./lightning-config.js";
+import { lightningWallet, lightningWalletState, lightningRefundWallet, probeLightningWallet } from "./lightning-wallet.js";
+import { lightningInvoices } from "./lightning-invoices.js";
+import { btcUsdRate, createBtcUsdRate } from "./btc-usd-rate.js";
+import { mppSettledMethod, mppSettledWire, lightningPaymentOf } from "./mpp-settled-method.js";
+import { mountLightningRefunds } from "./lightning-refunds.js";
 import { confirmTempoSettlement } from "./tempo-confirm.js";
 import { KIT } from "./tools/kit.js";
 import { redactSecrets } from "./tools/redact.js";
@@ -931,7 +950,7 @@ import { paysThirdParty } from "./third-party-routes.js";
 import { ncTaxReport, NC_TAXABLE_SLUGS, monthBounds } from "./nc-sales-tax.js";
 import { evidenceWatchList, LOW_VOLUME_USD } from "./evidence-watch.js";
 import { outboundDestinationStore } from "./outbound-destinations.js";
-import { stateStoresReady, stateStoresLoaded, stateDbStatus, stateDbEnabled, stopLeases, releaseHeldLeases, closeStateDb, setUnloadedStoresProbe, unloadedStateStores, stateQueryStats, stateQuery, stateDbSchema } from "./state-db.js";
+import { leased, stateStoresReady, stateStoresLoaded, stateDbStatus, stateDbEnabled, stopLeases, releaseHeldLeases, closeStateDb, setUnloadedStoresProbe, unloadedStateStores, stateQueryStats, stateQuery, stateDbSchema } from "./state-db.js";
 import { verifySubjectRequest, walletSubjectRun } from "./subject-wallet.js";
 import { markAiGenerated, AI_GENERATED_HEADER, withReportAiMark } from "./ai-generated.js";
 import { ledgerDeadLetterStatus, flushJournals } from "./ledger-mirror.js";
@@ -1120,7 +1139,7 @@ import { withBudgetCeiling } from "./upstream-deadline.js";
 import { settleBreakerOtherLane } from "./gateway-settle-breaker.js";
 import { PAID_QUOTE_TRUST_MINUTES } from "./paid-quote-trust.js";
 import { createTempoPushDebts, startTempoHeldClaimSweep, tempoLedgerPayerPending, whenTempoLedgerPayerKnown } from "./tempo-push-debts.js";
-import { refundLedgerBackend, recordRefundOwed, refundByEvidence, refundsByTransaction, refundByEvidenceFresh, voidOwedOnClaim, voidOwedOnResend, noteResendAnswerSent, voidOwedForServe, reopenHeldClaim, renoteVoidRefund, renoteOwedRefund, promoteOwedToHangup, restateOwedAsHandlerFailure, receiptProvesCharge, listRefunds, refundAlarmStatus, refundTotals, refundsCreatedBetween, refundLedgerFlush, owedRowsCreatedBy } from "./refund-ledger.js";
+import { refundLedgerBackend, recordRefundOwed, claimRefundForSend, markRefundPaid, releaseStuckSend, refundByEvidence, refundsByTransaction, refundByEvidenceFresh, voidOwedOnClaim, voidOwedOnResend, noteResendAnswerSent, voidOwedForServe, reopenHeldClaim, renoteVoidRefund, renoteOwedRefund, promoteOwedToHangup, restateOwedAsHandlerFailure, receiptProvesCharge, listRefunds, refundAlarmStatus, refundTotals, refundsCreatedBetween, refundLedgerFlush, owedRowsCreatedBy } from "./refund-ledger.js";
 import { lastReportCutoff, unclaimedReportWordShared } from "./refund-dormancy.js";
 import { recordServedCall, recordChargedFailure, networkFromPaymentResponse, decodeSettleReceipt, CAIP2_NAMES, getStats, getOperatorBreakdown, dbHealthy, statsPersistent, getDailyCalls, dailyCallsRecordingSince, getDailyUpstreamCalls, getSellerRegistrations, getDailyUpstreamSpend, chargedFailuresGenuineSince, statsFlush, recordReferralAnswer, referralAnswersByDay, recordFreeRoutingAnswer, freeRoutingUsage } from "./stats.js";
 import { timingSafeEqual, createHash, randomUUID, randomBytes } from "node:crypto";
@@ -3217,9 +3236,12 @@ app.use(sanctionedRegionsMiddleware({
   pushSender: (req) => ourTempoPushTransfer(String(req.headers?.authorization || ""), { secretKey: process.env.MPP_SECRET_KEY || "", realm: new URL(BASE_URL).host }),
   // The location headers are read in memory; the event keeps only the
   // sanctioned country or region code that is the refusal's reason.
-  record: ({ req, payer, country, region, pushHash, amount: pushAmount = null, asset: pushAsset = null, aggregate = false, kind = null, reason = null }) => {
+  // A Lightning proof's payment was final before the request: its invoice is
+  // held (src/lightning-hold.js), never repaid without a person's decision.
+  lightningHold: (a) => (LIGHTNING_RAIL ? LIGHTNING_RAIL.holdProof(a) : false),
+  record: ({ req, payer, country, region, pushHash, lightning = false, amount: pushAmount = null, asset: pushAsset = null, aggregate = false, kind = null, reason = null }) => {
     // Unproven, or past the gate's bounds: the hour's aggregate row (no address).
-    if (aggregate) return recordSanctionsAggregate({ kind, reason, rail: pushHash ? "tempo" : "x402", route: `${req.method} ${req.path}`, country, region });
+    if (aggregate) return recordSanctionsAggregate({ kind, reason, rail: lightning ? "lightning" : pushHash ? "tempo" : "x402", route: `${req.method} ${req.path}`, country, region });
     let network = null, amount = null, asset = null;
     if (pushHash) {
       return recordSanctionsEvent({ kind: "geo-payment", address: payer, rail: "tempo", network: "tempo", amount: pushAmount, asset: pushAsset, route: `${req.method} ${req.path}`, ip: req.ip, country, region, detail: `push transfer ${pushHash}, not claimed for the request` });
@@ -5057,6 +5079,15 @@ app.get("/api/gateway-status", async (req, res) => {
     // for it: ok, or attention only while a switch is set and the table is
     // missing or incomplete (sales and the connector sign-in stay off).
     creditsGuards: { status: creditsGuardsWord(creditsSalesSwitch() || mcpOAuthSwitch()) },
+    // Lightning (src/lightning-rail.js), only while a Lightning surface is on:
+    // lightning reads ok / starting / attention (mints failing) / unavailable
+    // (the wallet did not load: its SDK missing or its seed refused);
+    // lightningRate fresh / stale (no current BTC/USD rate, so Lightning is
+    // left out of every 402); lightningBalance ok / sweep_due (the received
+    // balance is past LIGHTNING_SWEEP_HIGH_USD) / unknown. One word each
+    // publicly; counts for the operator. The status Worker and the heartbeat
+    // page on attention, unavailable, stale and sweep_due.
+    ...(LIGHTNING_RAIL ? (() => { try { return LIGHTNING_RAIL.status({ walletState: lightningWalletState(), full }); } catch { return { lightning: { status: "unknown" } }; } })() : {}),
     // The ElevenLabs breaker on /api/tts and /api/tts-hd (src/tools/tts-kit.js):
     // ok / cooling (a throttle sent calls to the backups) / probing. One word.
     speechUpstream: { status: (() => { try { return elevenLabsBreakerState(); } catch { return "unknown"; } })() },
@@ -6922,6 +6953,10 @@ app.post("/__operator/seller-funding", express.json(), async (req, res) => {
 });
 // @inline src/server/operator-index.js
 registerOperatorIndex(app, { BASE_URL, operatorAuthed, operatorDossier, operatorHeavyLimited, operatorLedgerLimited, operatorNotFound, creditsStore: () => _credits });
+// Lightning refunds in sats on the buyer's claim (src/lightning-refunds.js).
+// Registered on the app itself (the operator route list reads it); each
+// route passes to the not-found answer while the rail is off.
+mountLightningRefunds(app, { enabled: () => !!LIGHTNING_RAIL, store: () => lightningInvoices(), walletOf: () => lightningRefundWallet(), network: () => lightningNetwork(), refundByEvidence, listRefunds, claimRefundForSend, markRefundPaid, releaseStuckSend, operatorAuthed, operatorNotFound });
 app.get("/__operator/ledger-sync.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   if (operatorHeavyLimited(req, res)) return;
@@ -11125,6 +11160,38 @@ registerOperatorMarketplace(app, { REFERRAL_BOOK, REFERRAL_GATE, REFERRAL_LEGS, 
 // Tempo push-transfer debts (src/tempo-push-debts.js), built with the Tempo
 // gate below; read again at finish to void a debt whose transfer was served.
 let tempoPushDebts = null;
+// The Lightning rail (src/lightning-rail.js), built below only while a
+// Lightning surface is switched on (src/lightning-config.js); null otherwise,
+// and then nothing anywhere offers or names Lightning.
+let LIGHTNING_RAIL = null;
+// A fixed rate for suites (LIGHTNING_TEST_RATE_USD): read only outside
+// production, and only with the test wallet or a wallet on a test network
+// (regtest or signet), so a booted suite never reads a market.
+function lightningTestRate() {
+  if (!fakeWalletAllowed() || !(fakeWalletConfigured() || ["regtest", "signet"].includes(lightningNetwork()))) return null;
+  const usd = Number(process.env.LIGHTNING_TEST_RATE_USD);
+  if (!(usd > 0)) return null;
+  const holder = createBtcUsdRate({ sources: [{ name: "test", read: async () => ({ usd, at: Date.now() }) }] });
+  void holder.refresh();
+  holder.word = () => "fresh";
+  holder.current = () => ({ usd, at: Date.now(), sources: 1 });
+  return holder;
+}
+// The rail's timers: the wallet service's status read every 30 seconds, the
+// received balance (the sweep-due word) every ten
+// minutes, and the read-back of invoices minted, never spent and long
+// expired every five (one owed row for each one a buyer paid), leased so one
+// container runs it at a time.
+function startLightningLoops(rail) {
+  const every = (ms, fn) => { const t = setInterval(() => { void fn().catch(() => {}); }, ms); t.unref?.(); };
+  const reconcile = leased("lightning-reconcile", { ttlMs: 5 * 60_000 }, () => rail.reconcileOnce());
+  setTimeout(() => { void rail.readBalance().catch(() => {}); }, 15_000).unref?.();
+  every(10 * 60_000, () => rail.readBalance());
+  every(5 * 60_000, reconcile);
+  // The wallet service's signed status read (src/lightning-wallet-remote.js):
+  // a wallet marked down comes back here, or at the next 402 once one is due.
+  every(30_000, () => probeLightningWallet());
+}
 // The refusal record's finish hook, ahead of every payment gate (see noteRefusalOnFinish).
 app.use((req, res, next) => {
   try { const def = catalogDefForRefusal(req); if (def) noteRefusalOnFinish(req, res, { def }); } catch { /* never in the way */ }
@@ -11198,6 +11265,54 @@ if (!FREE_MODE) {
   // scripts/test-mpp-tempo-shim.js — the evm challenge was silently dropped
   // with the mount order reversed). Resulting order: tempo, evm, stripe;
   // src/mpp-offers.js describes the same order to the discovery surfaces.
+  // Lightning (src/lightning-rail.js): off unless every setting it needs is
+  // present (src/lightning-config.js; the boot lines name what is missing).
+  // Paid before the run; a failed run is owed and repaid in sats on claim.
+  // Offered on our own tools only: never an identity-bound route, a route
+  // that buys from or spends with an outside seller, one whose effect
+  // outlives the answer, a long-running or metered route, a /ref copy, or a
+  // route under the Lightning floor. One invoice per 402 serves the MPP
+  // method, the x402 lnbtc accept (src/x402-lnbtc.js) and L402 (src/l402.js),
+  // each behind its own switch. The MPP challenge is appended at writeHead
+  // after the card challenge (its appender is mounted between the Tempo and
+  // card appenders; writeHead wrappers run last-mounted first).
+  for (const line of lightningBootLines()) console.log(line);
+  if (lightningAnyEnabled()) {
+    const lightningPriceFor = (method, path, req) => {
+      const def = CATALOG[`${method} ${path}`];
+      if (!def || upstreamKeyApplies(req, def) || typeof def.quote === "function") return null;
+      const priceUsd = quotedPriceUsd(def, req);
+      if (!priceUsd) return null;
+      return { priceUsd, slug: def.slug, identityBound: isIdentityBoundRoute(def), paysThirdParty: paysThirdParty(def), verifiedSenderRequired: spendsBeforeSettlement(def), longRunning: isLongRunningSlug(def.slug), lastingEffect: hasLastingEffect(def.slug) };
+    };
+    const rate = lightningTestRate() || btcUsdRate();
+    LIGHTNING_RAIL = createLightningRail({
+      priceFor: lightningPriceFor,
+      store: lightningInvoices(),
+      walletOf: () => lightningWallet(),
+      rate,
+      network: lightningNetwork(),
+      surfaces: [
+        createMppLightningSurface({ realm: new URL(BASE_URL).host, secretKey: process.env.MPP_SECRET_KEY || "", network: lightningNetwork() }),
+        createLnbtcSurface({ baseUrl: BASE_URL }),
+        createL402Surface(),
+      ],
+      isCrawler: (req) => { const ua = String(req.headers["user-agent"] || ""); return !!indexerFor(ua) || /bot|crawl|spider|slurp/i.test(ua); },
+      clientIpOf: clientIp,
+      // The request's country for the sale records, only from the CDN's own header.
+      countryOf: (req) => (req.viaCdn === true ? String(req.get("cf-ipcountry") || "").toUpperCase() : null),
+      recordOwed: (row) => recordRefundOwed(row),
+      recordChargedFailure,
+      isSynthetic: (req) => { try { return isSyntheticRequest(req); } catch { return false; } },
+      refundClaimUrl: `${BASE_URL}/api/lightning/refund-claim`,
+    });
+    if (!lightningTestRate()) rate.start();
+    // Start the wallet now, so the first 402 does not wait on its load.
+    void lightningWallet();
+    // L402's challenge goes FIRST in WWW-Authenticate (src/l402.js): its
+    // appender is mounted before every other one, so it runs last.
+    app.use(LIGHTNING_RAIL.appender("l402"));
+  }
   const tempoAppender = createTempoChallengeAppender({
     realm: new URL(BASE_URL).host,
     secretKey: process.env.MPP_SECRET_KEY || "",
@@ -11210,6 +11325,8 @@ if (!FREE_MODE) {
     },
   });
   if (tempoAppender) app.use(tempoAppender);
+  if (LIGHTNING_RAIL) app.use(LIGHTNING_RAIL.appender("mpp"));
+
 
   // Stripe cards-over-MPP: append a stripe/charge challenge to the 402 on
   // routes >= $0.50 (SPT card minimum), next to evm/tempo. Same priceFor
@@ -11253,6 +11370,9 @@ if (!FREE_MODE) {
     return def && !isIdentityBoundRoute(def) && !paysThirdParty(def) ? `${BASE_URL}/credits` : null;
   };
   if (process.env.PAYMENT_REQUIRED_BODY !== "off") app.use(paymentRequiredBodyMiddleware({ compact: PAYMENT_REQUIRED_COMPACT_ON, termsUrl: `${BASE_URL}/terms`, cardCredits: cardCreditsFor }));
+  // The x402 lnbtc accept joins the PaymentRequired the paywall writes
+  // (src/x402-lnbtc.js): mounted after the mirror, so the mirror copies it.
+  if (LIGHTNING_RAIL) app.use(lnbtcOfferMiddleware({ baseUrl: BASE_URL }));
   // A slow route's 402 recommends Prefer: respond-async (X-Async-Recommended
   // header, `async` block in the JSON body). Mounted after the mirror so its
   // send wrapper runs first and the mirror's protocol keys still win.
@@ -11442,6 +11562,23 @@ if (!FREE_MODE) {
     }, { settleBeforeEnd: () => gateMounted("receiptSigner"), grantOf: loopbackGrantOf }));
     markGateMounted("credits");
     console.log("Prepaid card credits enabled (Bearer a402_ keys)");
+  }
+  if (LIGHTNING_RAIL) {
+    // The proof is admitted (its invoice spent) before the handler; then any
+    // unpaid request on a route Lightning pays gets one fresh invoice, offered
+    // on the 402 the paywall writes (a refused proof included).
+    if (mppLightningEnabled()) app.use(createMppLightningGate({ rail: LIGHTNING_RAIL, realm: new URL(BASE_URL).host, secretKey: process.env.MPP_SECRET_KEY || "" }));
+    if (x402LnbtcEnabled()) app.use(createLnbtcGate({ rail: LIGHTNING_RAIL, store: lightningInvoices(), baseUrl: BASE_URL }));
+    if (l402Enabled()) app.use(createL402Gate({ rail: LIGHTNING_RAIL }));
+    app.use((req, res, next) => {
+      // Final before the handler: a helper that reads no request sees it here.
+      if (lightningPaymentOf(req)) markFinalBeforeHandler(currentRequestScope());
+      next();
+    });
+    app.use(LIGHTNING_RAIL.minter());
+    markGateMounted("lightning");
+    startLightningLoops(LIGHTNING_RAIL);
+    console.log(`Lightning payments enabled (${lightningNetwork()}): paid before the run, failures owed and repaid in sats on claim`);
   }
 }
 
@@ -12044,7 +12181,7 @@ if (FREE_MODE) {
     // Own-property and strictly true: a gate flag must have been SET on this
     // request by the gate that verified it, never inherited (a polluted
     // Object.prototype once made every request look settled).
-    if (ownTrue(req, "tempoSettling") || ownTrue(req, "stripeSettling") || ownTrue(req, "creditsSettling")) return next();
+    if (ownTrue(req, "tempoSettling") || ownTrue(req, "stripeSettling") || ownTrue(req, "lightningSettling") || ownTrue(req, "creditsSettling")) return next();
     // The same payment sent again after its settle-first run failed: the
     // payment is already taken (src/settle-first.js), so nothing here asks
     // for it again (src/idempotency.js ran the credit and the server marked it).
@@ -12379,8 +12516,8 @@ app.use((req, res, next) => {
         try {
           const status = res.statusCode;
           const charged = !FREE_MODE && status === 200 && outcome.via !== "undelivered" && paidAndSettled(req, res, { settleReceipt });
-          const x402Path = !req.tempoSettled && !req.stripeSettled && !req.creditsSettled;
-          const network = req.tempoSettled ? "tempo" : req.stripeSettled ? "stripe" : req.creditsSettled ? "credits" : networkFromPaymentResponse(settleReceipt);
+          const x402Path = !mppSettledMethod(req) && !req.creditsSettled;
+          const network = mppSettledMethod(req) || (req.creditsSettled ? "credits" : networkFromPaymentResponse(settleReceipt));
           const run = req.__routerRun || null;
           const book = () => {
             const payer = req.creditsSettled ? (req.creditsKeyId || null) : req.tempoSettled ? tempoLedgerPayer(req) : req.stripeSettled ? null : payerFromRequest(req) || payerFromPaymentResponse(settleReceipt);
@@ -12388,7 +12525,7 @@ app.use((req, res, next) => {
               slug: def.slug, status, charged, run, payer,
               rail: req.creditsSettled ? "credits" : "usdc",
               network,
-              priceUsd: charged ? (x402Path ? paidUsdOf(def, req, res, decodeSettleReceipt(settleReceipt)?.network) : settledPriceUsd(def, req, res)) : 0,
+              priceUsd: charged ? (x402Path ? paidUsdOf(def, req, res, decodeSettleReceipt(settleReceipt)?.network) : lightningPaymentOf(req)?.usdQuote ?? settledPriceUsd(def, req, res)) : 0,
               internal: isSyntheticRequest(req) || isOwnWallet(payer),
             });
           };
@@ -12427,8 +12564,9 @@ app.use((req, res, next) => {
         // flag they'd fall through networkFromPaymentResponse(null) and get
         // mislabeled wire:"x402" below. req.tempoSettled is set by the gate
         // itself, only after a real broadcast succeeded.
-        const networkFor = () => (req.tempoSettled ? "tempo" : req.stripeSettled ? "stripe" : networkFromPaymentResponse(settleReceipt));
-        const wireFor = () => (req.tempoSettled ? "mpp-tempo" : req.stripeSettled ? "mpp-stripe" : x402WireOf(req));
+        // Tempo, card and Lightning (src/mpp-settled-method.js) name their own network and wire.
+        const networkFor = () => mppSettledMethod(req) || networkFromPaymentResponse(settleReceipt);
+        const wireFor = () => mppSettledWire(req) || x402WireOf(req);
         // For USDC, also attribute the settlement chain from the settle receipt
         // (multi-chain x402: Base vs Solana vs Polygon…) so /api/stats can
         // answer "did anyone pay on <chain>" without per-chain explorer scans.
@@ -12439,7 +12577,7 @@ app.use((req, res, next) => {
           // "mpp-tempo" still counts toward the broad MPP-adoption counter —
           // it IS MPP's own native method, just a distinct wire from the
           // evm-translated one.
-          method === "usdc" && (req.tempoSettled || req.stripeSettled || req.mppCredential) ? "mpp" : null,
+          method === "usdc" && (req.tempoSettled || req.stripeSettled || req.mppCredential || lightningPaymentOf(req)?.surface === "mpp") ? "mpp" : null,
           // A paid call from our own wallets is booked as internal, never as
           // external paid demand - see stats.recordCall. The signed heartbeat
           // token marks the canary and Tempo volume; the payer check catches
@@ -12455,9 +12593,10 @@ app.use((req, res, next) => {
           const network = method === "usdc" ? networkFor() : method === "credits" ? "stripe" : null;
           // An x402 settle books what moved on its chain (premium, floor);
           // Tempo, card and credits rails have neither and keep the gated price.
-          const priceUsd = method === "usdc" && !req.tempoSettled && !req.stripeSettled
+          // A Lightning sale books the USD quote its invoice was minted at.
+          const priceUsd = method === "usdc" && !mppSettledMethod(req)
             ? paidUsdOf(def, req, res, decodeSettleReceipt(settleReceipt)?.network)
-            : settledPriceUsd(def, req, res);
+            : lightningPaymentOf(req)?.usdQuote ?? settledPriceUsd(def, req, res);
           const synthetic = method === "heartbeat" || isSyntheticRequest(req);
           // Request-payload attribution covers EVM (EIP-3009 authorization.from);
           // SVM/Stellar payloads carry no such field, so fall back to the
@@ -12488,7 +12627,7 @@ app.use((req, res, next) => {
           // Sales ledger — the same sale, BY NAME, persisted on /data with the
           // verified payer + settle tx so "what do external wallets actually
           // buy" is answerable forever (the question the odometer can't).
-          const settleTx = req.tempoSettled ? tempoTxFromReceiptHeader(res.getHeader("Payment-Receipt")) : req.stripeSettled ? stripeTxFromReceiptHeader(res.getHeader("Payment-Receipt")) : txFromPaymentResponse(settleReceipt);
+          const settleTx = req.tempoSettled ? tempoTxFromReceiptHeader(res.getHeader("Payment-Receipt")) : req.stripeSettled ? stripeTxFromReceiptHeader(res.getHeader("Payment-Receipt")) : lightningPaymentOf(req) ? lightningPaymentOf(req).paymentHash : txFromPaymentResponse(settleReceipt);
           if (rail !== "credits") recordSale({ // credits debits are booked by src/credits.js onDebit (exact charged amount)
             slug: def.slug, priceUsd, rail, network,
             payer,
@@ -12500,7 +12639,7 @@ app.use((req, res, next) => {
             // On an x402 settle it is the quote that chain offered (its premium
             // and floor applied), the same basis the price above is booked on.
             quoteUsd: typeof def?.quote === "function" && Number.isFinite(req?.__meteredQuoteUsd)
-              ? (rail === "usdc" && !req.tempoSettled && !req.stripeSettled ? quotedOnNetworkUsd(req.__meteredQuoteUsd, decodeSettleReceipt(settleReceipt)?.network) : req.__meteredQuoteUsd)
+              ? (rail === "usdc" && !mppSettledMethod(req) ? quotedOnNetworkUsd(req.__meteredQuoteUsd, decodeSettleReceipt(settleReceipt)?.network) : req.__meteredQuoteUsd)
               : null,
             // sha256 of the JSON body served (dispatcher), so POST /api/attest
             // can bind a settlement to the bytes the buyer received.
@@ -12513,7 +12652,7 @@ app.use((req, res, next) => {
             runKey: saleRunKeyOf(req),
             // The token paid in and its base-unit amount (x402 only; card,
             // credits and Tempo carry none here). Never a USD figure.
-            ...(rail === "usdc" && !req.tempoSettled && !req.stripeSettled ? tokenColumnsOf(paidTokenOf(paymentHeaderOf(req), settleReceipt)) : {}),
+            ...(rail === "usdc" && !mppSettledMethod(req) ? tokenColumnsOf(paidTokenOf(paymentHeaderOf(req), settleReceipt)) : {}),
           });
           // A Tempo push transfer booked as owed when its first request was
           // refused on input is now claimed and served: void that debt.
@@ -12693,7 +12832,10 @@ if (!FREE_MODE) {
     if (!(quotedPriceUsd(def, req) > 0)) return next();
     req.__a402Dispatched = true;
     if (clientGoneBeforeFirstByte(req)) {
-      try { res.status(499).json({ error: "The connection closed before the call started; nothing ran and nothing was charged.", tool: def.slug, charged: false }); } catch { /* socket already gone */ }
+      try { res.status(499).json(lightningPaymentOf(req)
+        // A Lightning payment is final before the run: the close is booked owed (recordHangupDebt).
+        ? { error: "The connection closed before the call started; nothing ran. The Lightning payment was final before the call, so it is recorded as owed and repaid in sats on your claim.", tool: def.slug, charged: true }
+        : { error: "The connection closed before the call started; nothing ran and nothing was charged.", tool: def.slug, charged: false }); } catch { /* socket already gone */ }
       return;
     }
     // The handler is next (the generic binder refines this after its own
@@ -12709,7 +12851,7 @@ if (!FREE_MODE) {
     // seller's public reputation only when the call is not ours (a heartbeat
     // probe, a canary, our own wallets): src/seller-reputation.js reads this.
     { const scope = currentRequestScope(); if (scope && typeof scope.isOurs !== "function") scope.isOurs = () => callIsOurs(req); }
-    if (req.tempoSettled || settledFirstResendOf(req)) return next();
+    if (req.tempoSettled || lightningPaymentOf(req) || settledFirstResendOf(req)) return next();
     // Synchronous without a shared store; a promise with one (the shared
     // budget read). A reservation that throws must still let the call run:
     // the ticket stays denied and the charge stands, as it did before the rule.

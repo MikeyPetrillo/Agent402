@@ -1,0 +1,15 @@
+{
+  "name": "agent402-lightning-wallet",
+  "private": true,
+  "type": "module",
+  "description": "The Lightning wallet service: holds the receive wallet's seed and SDK; reached by the main server over private networking with signed requests.",
+  "license": "AGPL-3.0-or-later",
+  "engines": { "node": ">=24.22.3" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test.js"
+  },
+  "dependencies": {
+    "@buildonspark/spark-sdk": "0.16.0"
+  }
+}

@@ -4,12 +4,13 @@
 // credits gates delete the x402 headers), so a header read after the handler
 // would misfile an MPP call as x402. The flags each gate sets are read first.
 // Telemetry only: this never decides access or price.
-export const RAILS = ["x402", "mpp-evm", "mpp-tempo", "mpp-stripe", "mpp", "credits", "pow"];
+export const RAILS = ["x402", "mpp-evm", "mpp-tempo", "mpp-stripe", "lightning", "mpp", "credits", "pow"];
 
 export function railOf(req) {
   if (!req) return null;
   if (req.mppTempoCredential) return "mpp-tempo";
   if (req.mppStripeCredential) return "mpp-stripe";
+  if (req.mppLightningCredential) return "lightning";
   if (req.mppCredential) return "mpp-evm";
   if ((Object.hasOwn(req, "creditsSettling") && req.creditsSettling === true) || (Object.hasOwn(req, "creditsSettled") && req.creditsSettled === true)) return "credits";
   const h = req.headers || {};

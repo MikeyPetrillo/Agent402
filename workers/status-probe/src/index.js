@@ -874,6 +874,28 @@ Auto-closes when nothing is owed.`,
     body: ({ gateway: b } = {}) => `/api/gateway-status reports cashcatQuote.status=${b?.cashcatQuote?.status === "refused" ? "refused" : b?.cashcatQuote?.status === "paused" ? "paused" : "stale"}. The detail is on the operator read of /api/gateway-status (operator token). Auto-closes when the word is ok or off. stale means ROBINHOOD_CASHCAT_ACCEPT is on and no current pool quote has held for 15 minutes, so the CASHCAT accept is out of every 402 (USDG is unchanged); refused means the switch is on and the boot gate refused it; paused means failed CASHCAT settles spent the gas breaker's bound for everyone, so the CASHCAT accept is out of every 402 until the window moves past them (USDG is unchanged). The server log has the [cashcat] line.`,
   },
   {
+    // The Lightning wallet (src/lightning-rail.js), only while a Lightning
+    // surface is on: attention (mints failing) and unavailable (the wallet did
+    // not load) page, ok clears; absent or unknown does neither.
+    title: "Scheduled check needs review: lightning-wallet",
+    verdict: ({ gateway: b }) => wordVerdict(b.lightning?.status, ["attention", "unavailable"], ["ok"]),
+    body: ({ gateway: b } = {}) => `/api/gateway-status reports lightning.status=${b?.lightning?.status === "unavailable" ? "unavailable" : "attention"}. The detail is on the operator read of /api/gateway-status (operator token). Auto-closes when the word is ok. unavailable means a Lightning surface is switched on and the wallet did not load (its SDK package missing, or the seed refused), so Lightning is out of every 402; attention means invoices have failed to mint for ten minutes with none minted, so Lightning is out of those 402s. Every other way to pay is unchanged. The server log has the [lightning] line.`,
+  },
+  {
+    // The BTC/USD rate Lightning prices at (src/btc-usd-rate.js): stale pages,
+    // fresh clears; absent or unknown does neither.
+    title: "Scheduled check needs review: lightning-rate",
+    verdict: ({ gateway: b }) => wordVerdict(b.lightningRate?.status, ["stale"], ["fresh"]),
+    body: () => `/api/gateway-status reports lightningRate.status=stale: no current BTC/USD rate, so Lightning is out of every 402 until one is read (every other way to pay is unchanged). The operator read names the last error. Auto-closes when the word is fresh.`,
+  },
+  {
+    // The Lightning receive wallet's balance (src/lightning-rail.js):
+    // sweep_due pages (past LIGHTNING_SWEEP_HIGH_USD), ok clears.
+    title: "Scheduled check needs review: lightning-balance",
+    verdict: ({ gateway: b }) => wordVerdict(b.lightningBalance?.status, ["sweep_due"], ["ok"]),
+    body: () => `/api/gateway-status reports lightningBalance.status=sweep_due: the Lightning receive wallet holds more than LIGHTNING_SWEEP_HIGH_USD at the current rate. Convert it by hand. Auto-closes when the word is ok.`,
+  },
+  {
     // A wallet-billed monitor renewal unconfirmed (its send's landing
     // undecided by the chain read, so nothing is signed again) for longer
     // than MPP_SUB_UNCONFIRMED_ALERT_HOURS (subscriptionRenewals,

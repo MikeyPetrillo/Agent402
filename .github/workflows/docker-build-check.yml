@@ -87,3 +87,54 @@ jobs:
       - name: Stop the container
         if: always()
         run: docker rm -f a402 >/dev/null 2>&1 || true
+
+  # The Lightning wallet service's own image (services/lightning-wallet),
+  # built from its own directory the way its Railway service builds it, then
+  # booted with throwaway settings (a fresh random secret and a regtest
+  # placeholder seed; nothing real): /health must answer 200 from the node
+  # user, an unsigned /v1 request must be refused 401, and the main image's
+  # context must not carry the service.
+  lightning-wallet-build-and-boot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build the wallet service image
+        run: docker build --progress=plain -t agent402-lightning-wallet-check:${{ github.sha }} services/lightning-wallet
+
+      - name: Boot it and read /health and an unsigned /v1 request
+        env:
+          IMAGE: agent402-lightning-wallet-check:${{ github.sha }}
+        run: |
+          set -eu
+          SECRET="$(openssl rand -hex 32)"
+          docker run -d --name lnw -p 8080:8080 \
+            -e PORT=8080 -e LIGHTNING_NETWORK=regtest -e LIGHTNING_WALLET_SECRET="$SECRET" \
+            -e LIGHTNING_WALLET_MNEMONIC="abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about" \
+            "$IMAGE"
+          for i in $(seq 1 45); do
+            code="$(curl -s -o /tmp/h.json -w '%{http_code}' http://127.0.0.1:8080/health || true)"
+            if [ "$code" = "200" ]; then
+              cat /tmp/h.json; echo
+              uid1="$(docker exec lnw sh -c "awk '/^Uid:/{print \$2}' /proc/1/status")"
+              nodeuid="$(docker exec lnw id -u node)"
+              [ "$uid1" = "$nodeuid" ] || { echo "::error::PID 1 is not running as the node user"; exit 1; }
+              v1="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/v1/balance)"
+              [ "$v1" = "401" ] || { echo "::error::an unsigned /v1 request answered $v1, not 401"; exit 1; }
+              docker exec lnw sh -c 'test -d node_modules/@buildonspark/spark-sdk' || { echo "::error::the wallet SDK is not installed in the service image"; exit 1; }
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::/health did not answer 200 within 90 s"
+          docker logs lnw | tail -60
+          exit 1
+
+      - name: Container log tail (always)
+        if: always()
+        run: docker logs lnw 2>&1 | tail -40 || true
+
+      - name: Stop the container
+        if: always()
+        run: docker rm -f lnw >/dev/null 2>&1 || true

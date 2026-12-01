@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (24 scripts, one process each)
+# @step 1: Offline suites (30 scripts, one process each)
 # Offsite backup (stub S3 — consistent sqlite snapshots, cache excluded, budget holds visibly, bill guard refuses over-cap, retention prunes date prefixes — offline)
 t node scripts/test-backup.js
 # backup-restore.js gives back every object shape the nightly run writes (offline)
@@ -41,6 +41,18 @@ t node scripts/test-upstream-deadline.js
 t node scripts/test-error-attribution.js
 t node scripts/test-solana-kit-deps.js
 t node scripts/test-workflow-client-pins.js
+# Lightning, MPP method: whole-sat challenge under our HMAC, one preimage sent twice gives one 200, an expired invoice's proof is spent and owed, a short quote is refused unspent, a 500 after the charge is owed with the not-charged sentence dropped, the withhold list (identity-bound, outside seller, lasting effect, long-running, /ref, under the floor), the sale record's country, no preimage in any log (offline)
+t node scripts/test-mpp-lightning.js
+# Lightning parts: BOLT11 spec vectors and refusals, the BTC/USD rate (median, spread, staleness, step, ceil), the switch (names only, test wallet refused in production), the wallet adapter, refund claims and sends, the refund run's family, the canary leg, the read-back of unspent invoices (offline)
+t node scripts/test-lightning-units.js
+# Lightning on a booted paid server: absent from every surface when off; when on, offered on own tools only (not my-usage, not route-execute), paid once, a failed run owed, the buyer's claim and the operator send (offline, test wallet)
+t node scripts/test-lightning-surfaces.js
+# Lightning phase 2: the x402 lnbtc scheme's own vectors and error strings, our L402 macaroons, and both on a booted mainnet server beside the MPP method (one invoice, L402 first, MPP clients still parse every challenge, each proof served once) (offline, test wallet)
+t node scripts/test-lightning-phase2.js
+# Lightning wallet service (services/lightning-wallet): unsigned, forged, tampered, stale and replayed requests refused 401 before the wallet, answers signed to their request (a changed or replayed answer is not read), bounded JSON bodies, no CORS, send ceilings, the entry never prints the seed or secret; driven by the main server's own client (offline, port 0)
+t node services/lightning-wallet/test.js
+# The wallet SDK and seed live in the wallet service only: no SDK in the root manifest or lockfile, none named under src/, the main image's context leaves the service out, the service pins the SDK exactly and builds from its lockfile (offline)
+t node scripts/test-lightning-wallet-isolation.js
 
 # @step 2: Offline suites (104 scripts, one process each)
 # images-fast kit (offline)

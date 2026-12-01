@@ -67,9 +67,9 @@ export const RECEIPT_VERSION = 1;
  *  card checkout (signed at delivery, src/human-checkout.js);
  *  "card-subscription" / "mpp-subscription": a monitor subscription's paid
  *  period, by card or over MPP on Tempo (signed once the payment is final). */
-export const SIGNED_RAILS = Object.freeze(["x402", "gateway-batched", "mpp-evm", "mpp-tempo", "mpp-stripe", "credits", "card-checkout", "card-subscription", "mpp-subscription"]);
+export const SIGNED_RAILS = Object.freeze(["x402", "gateway-batched", "mpp-evm", "mpp-tempo", "mpp-stripe", "mpp-lightning", "x402-lnbtc", "l402", "credits", "card-checkout", "card-subscription", "mpp-subscription"]);
 /** The rails the response signer signs on (the card checkout signs at delivery). */
-const RESPONSE_RAILS = Object.freeze(["x402", "gateway-batched", "mpp-evm", "mpp-tempo", "mpp-stripe", "credits"]);
+const RESPONSE_RAILS = Object.freeze(["x402", "gateway-batched", "mpp-evm", "mpp-tempo", "mpp-stripe", "mpp-lightning", "x402-lnbtc", "l402", "credits"]);
 /** The tag of the server-sent comment line that carries a streamed answer's
  *  receipt: `: agent402-receipt <receipt>`. */
 export const RECEIPT_SSE_COMMENT = "agent402-receipt";

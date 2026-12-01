@@ -24,3 +24,8 @@ CLAUDE.local.md
 # Local env must never reach an image layer.
 .env
 .env.*
+
+# The Lightning wallet service builds from its own directory with its own
+# Dockerfile (services/lightning-wallet); the main image never carries it,
+# its wallet SDK or its seed (scripts/test-lightning-wallet-isolation.js).
+services/lightning-wallet
