@@ -56,6 +56,10 @@
     var automated = false;
     try { automated = navigator.webdriver === true; } catch (e) { /* no navigator */ }
     if (automated || store.get("a402-internal") === "1") config.traffic_type = "internal";
+    // The AI assistant that linked this page, by name only, as event
+    // parameters (assets/js/referrer-class.js).
+    var assistant = typeof window.a402ReferrerClass === "function" ? window.a402ReferrerClass() : "";
+    if (assistant) { config.referrer_class = "ai_assistant"; config.ai_assistant = assistant; }
     gtag("config", cfg.id, config);
 
     var s = document.createElement("script");

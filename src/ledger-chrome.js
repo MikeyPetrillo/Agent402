@@ -1255,7 +1255,9 @@ export function gaSnippet(canonical) {
 // ready when either loader reads it. No counter configured, no module.
 export function analyticsSnippets(baseUrl, canonical) {
   const counters = posthogSnippet(baseUrl) + gaSnippet(canonical);
-  return counters ? `<script src="${jsSrc("analytics-consent.js")}" defer></script>${counters}` : "";
+  // The referrer class (assets/js/referrer-class.js) runs before either
+  // counter reads it; it sends nothing itself.
+  return counters ? `<script src="${jsSrc("analytics-consent.js")}" defer></script><script src="${jsSrc("referrer-class.js")}" defer></script>${counters}` : "";
 }
 
 /** The visible trail from the same [name, path] pairs breadcrumbLd reads, so

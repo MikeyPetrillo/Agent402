@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (252 scripts, one process each)
+# @step 1: Offline suites (253 scripts, one process each)
 # Scripts read src/server.js and src/x402-index.js through serverSource()/indexSource(), so a moved module is inlined back at its marker (offline)
 t node scripts/test-server-source-readers.js
 # Client route discovery and output validation (clean-room behavior test, offline)
@@ -384,6 +384,7 @@ t node scripts/test-sale-source.js
 t node scripts/test-funnel.js
 # Funnel sources: User-Agent family, Referer class, the discovery document a caller read last (keyed hash, window, cap), no-payment reasons, next-step and timeout counts on a real traffic store
 t node scripts/test-funnel-sources.js
+t node scripts/test-ai-referrers.js
 # Paying wallets to operators on public evidence only: forward-checked ENS and Base names, a single-origin payTo, failed lookups never cached, deadline, concurrency, cache cap (stub clients)
 t node scripts/test-payer-operators.js
 # nextStep on a refused payment whose wallet cannot cover the call (state, who acts, command, wait) and emptyWallet on payment.info (FREE_MODE boot)

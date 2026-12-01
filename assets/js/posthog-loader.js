@@ -92,5 +92,10 @@
   // second layer; this one ships with the code and cannot drift from it.
   if (/^\/(r|m|reports\/public|answers|alerts|followups|credits\/thanks|monitors\/manage|monitors\/thanks|digest|__operator)(\/|$)/.test(location.pathname)) cfg.disable_session_recording = true;
   posthog.init(data.key, cfg);
+  // The AI assistant that linked this page, by name only, on every event of
+  // this page view (assets/js/referrer-class.js; the referrer itself is
+  // already cut to its campaign parameters above).
+  var assistant = typeof window.a402ReferrerClass === "function" ? window.a402ReferrerClass() : "";
+  if (assistant) posthog.register({ referrer_class: "ai_assistant", ai_assistant: assistant });
   });
 })();
