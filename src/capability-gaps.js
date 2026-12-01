@@ -16,7 +16,7 @@
 // patterns over bounded text; no model, no network.
 
 import { stockToolServed, stockQuoteEnabled } from "./tools/stock-provider.js";
-import { segmentWords, namedBusinessLeadOnly } from "./route-category.js";
+import { segmentWords, namedBusinessLeadOnly, ENRICH_GAP_WORD } from "./route-category.js";
 
 const TEXT_MAX = 500;
 // Lowercase, every run of other characters one space, padded with a space at
@@ -344,14 +344,16 @@ const namedForEmailFinder = (n) => !DETECTOR_RE.test(n) && (/ (?:find|finds|find
 const ENRICH_RE = / (?:enrich|enriches|enriching|enrichment|enriched) /;
 const PERSON_RE = / (?:person|persons|people|peoples|contact|contacts|lead|leads|prospect|prospects|individual|individuals|candidate|candidates|linkedin) /;
 const asksPersonEnrichment = (n) => ENRICH_RE.test(n) && PERSON_RE.test(n);
-// A listing is named for it only when the two words stand together ("Person
-// Enrich", "Bulk Contact Enrichment", "Enrich a person"), never when they
-// merely share a name ("Enrich a company: firmographics, contacts"); the same
-// shape as NAMED_PERSON_ENRICH in src/route-category.js. A query still asks
+// A listing is named for it when the two words stand together ("Person Enrich",
+// "Bulk Contact Enrichment") or the enrichment comes first with up to two
+// words before the person ("Enrich a person", "Enrich Sales Contact List"),
+// never when they merely share a name or a company word stands between them
+// ("Enrich a company: firmographics, contacts"); the same shape as
+// NAMED_PERSON_ENRICH in src/route-category.js. A query still asks
 // in any word order ("enrich this person's profile").
 const ENRICH_WORD = "(?:enrich|enriches|enriching|enrichment|enriched)";
 const PERSON_WORD = "(?:person|persons|people|peoples|contact|contacts|lead|leads|prospect|prospects|individual|individuals|candidate|candidates|linkedin)";
-const PERSON_ENRICH_NAMED = new RegExp(` ${PERSON_WORD}(?: s)?(?: (?:and|or))?(?: (?:company|companies|business|businesses|organization|organizations))?(?: (?:data|profile|profiles|record|records|details|info))? ${ENRICH_WORD} | ${ENRICH_WORD}(?: (?:a|an|the|any|your|my|one|b2b|bulk|single|full)){0,2} ${PERSON_WORD} `);
+const PERSON_ENRICH_NAMED = new RegExp(` ${PERSON_WORD}(?: s)?(?: (?:and|or))?(?: (?:company|companies|business|businesses|organization|organizations))?(?: (?:list|lists|data|profile|profiles|record|records|details|info))? ${ENRICH_WORD} | ${ENRICH_WORD}(?: ${ENRICH_GAP_WORD}){0,2} ${PERSON_WORD} `);
 const namedForPersonEnrichment = (n) => PERSON_ENRICH_NAMED.test(n);
 
 // HAND-OFF ONLY. A family that carries `handOff` is listed and never bought:

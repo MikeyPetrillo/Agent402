@@ -283,17 +283,22 @@ const NAMED_DETECTOR = / (?:pii|detector|detectors|detect|detects|detection|reda
 // contact page or form.
 const NAMED_CONTACT_FINDER = / (?:find|finds|locate|locates|discover|discovers) (?:(?:work|business|personal|direct|b2b|sales|verified) )?contacts? (?!(?:page|pages|form|forms|us|link|links|button) )/;
 const NAMED_EMAIL_FINDER = / (?:find|finds|finding|finder|finders|lookup|look up|discover|discovery|search|searches|locate|locator) (?:(?:work|business|professional|corporate|personal) )?emails? | emails? (?:address(?:es)? )?(?:finder|finders|lookup|lookups|look up|discovery|search|searches|locator) /;
-// Enrichment of a person is named only when the two words stand together
-// ("Person Enrich", "Bulk Contact Enrichment", "Enrich a person", "Enrich
-// B2B person profile", "People & company enrichment"), never when they merely share a name ("Enrich a
-// company: firmographics, contacts", "Launch leads: every enriched launch").
+// Enrichment of a person is named when the two words stand together in one
+// segment ("Person Enrich", "Bulk Contact Enrichment", "Contact list
+// enrichment", "People & company enrichment"), or the enrichment comes first
+// with up to two words before the person ("Enrich a person", "Enrich Sales
+// Contact List"); never when they merely share a name ("Enrich a company:
+// firmographics, contacts", "Launch leads: every enriched launch"). A word
+// between them that names a company, a business, a domain or a website makes
+// the enrichment that subject's.
 // src/capability-gaps.js PERSON_ENRICH_NAMED is the same shape.
 const ENRICH_WORD = "(?:enrich|enriches|enriching|enrichment|enriched)";
 const PERSON_WORD = "(?:person|persons|people|peoples|contact|contacts|individual|individuals|candidate|candidates|linkedin)";
 const LEAD_WORD = "(?:lead|leads|prospect|prospects)";
+export const ENRICH_GAP_WORD = "(?!(?:company|companies|business|businesses|organization|organizations|org|orgs|firm|firms|domain|domains|website|websites|site|sites|firmographics?)(?: |$))[a-z0-9]+";
 // "Contact lead enrichment" is enrichment of a contact: a lead word may stand
 // between a person word and the enrichment.
-const namedEnrich = (who) => new RegExp(` ${who}(?: s)?(?: (?:and|or))?(?: (?:company|companies|business|businesses|organization|organizations))?(?: ${LEAD_WORD})?(?: (?:data|profile|profiles|record|records|details|info))? ${ENRICH_WORD} | ${ENRICH_WORD}(?: (?:a|an|the|any|your|my|one|b2b|bulk|single|full)){0,2} ${who} `);
+const namedEnrich = (who) => new RegExp(` ${who}(?: s)?(?: (?:and|or))?(?: (?:company|companies|business|businesses|organization|organizations))?(?: ${LEAD_WORD})?(?: (?:list|lists|data|profile|profiles|record|records|details|info))? ${ENRICH_WORD} | ${ENRICH_WORD}(?: ${ENRICH_GAP_WORD}){0,2} ${who} `);
 const NAMED_PERSON_ENRICH = namedEnrich(PERSON_WORD);
 // A lead or a prospect, read as the lead_enrichment pattern reads it.
 const NAMED_LEAD_ENRICH = namedEnrich(LEAD_WORD);
