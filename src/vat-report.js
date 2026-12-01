@@ -10,8 +10,11 @@
 //   - wallet: a wallet sale (rail "usdc"), sourced to the country the network
 //     reports for the request. A wallet buyer gives no VAT number, so it
 //     reads as a consumer.
-// Not counted: credits (sold to verified businesses only, src/credits.js),
-// the credits pack itself, marketplace sales and our own traffic.
+//   - credits: a credits debit (rail "credits", the call the credits were
+//     spent on) by the key's billing country, unless the key's VAT number is
+//     verified (tax_status reverse-charge: a business, reverse charged).
+// Not counted: the credits pack itself (VAT falls on the calls it is spent
+// on), marketplace sales and our own traffic.
 //
 // Gross is tax-included (prices are the same everywhere); the tax inside it
 // is gross x r / (1 + r) at the country's standard rate below. The rates are
@@ -39,7 +42,7 @@ export function quarterBounds(q) {
 const round = (x) => Number(x.toFixed(6));
 
 /**
- * Build the report from ledger rows ({ ts, priceUsd, rail, buyerCountry }).
+ * Build the report from ledger rows ({ ts, priceUsd, rail, buyerCountry, taxStatus }).
  * Answers { quarters: { "YYYY-Qn": { eu: { CC: line }, uk: line|null } } },
  * a line being { grossUsd, taxUsd, calls, rate, card: { grossUsd, calls }, wallet: { grossUsd, calls } }.
  */
@@ -49,10 +52,10 @@ export function vatReport(rows) {
     const cc = typeof r?.buyerCountry === "string" ? r.buyerCountry.toUpperCase() : "";
     const rate = Object.hasOwn(VAT_STANDARD_RATES, cc) ? VAT_STANDARD_RATES[cc] : null;
     const gross = Number(r?.priceUsd);
-    const kind = r?.rail === "card" ? "card" : r?.rail === "usdc" ? "wallet" : null;
+    const kind = r?.rail === "card" ? "card" : r?.rail === "usdc" ? "wallet" : r?.rail === "credits" && r?.taxStatus !== "reverse-charge" ? "credits" : null;
     if (rate === null || !kind || !(gross > 0)) continue;
     const q = (quarters[quarterOf(r.ts)] ||= { eu: {}, uk: null });
-    const blank = () => ({ grossUsd: 0, taxUsd: 0, calls: 0, rate, card: { grossUsd: 0, calls: 0 }, wallet: { grossUsd: 0, calls: 0 } });
+    const blank = () => ({ grossUsd: 0, taxUsd: 0, calls: 0, rate, card: { grossUsd: 0, calls: 0 }, wallet: { grossUsd: 0, calls: 0 }, credits: { grossUsd: 0, calls: 0 } });
     const line = cc === "GB" ? (q.uk ||= blank()) : (q.eu[cc] ||= blank());
     line.grossUsd += gross; line.calls += 1;
     line[kind].grossUsd += gross; line[kind].calls += 1;
@@ -61,7 +64,7 @@ export function vatReport(rows) {
     for (const line of [...Object.values(q.eu), ...(q.uk ? [q.uk] : [])]) {
       line.grossUsd = round(line.grossUsd);
       line.taxUsd = round(line.grossUsd * line.rate / (1 + line.rate));
-      line.card.grossUsd = round(line.card.grossUsd); line.wallet.grossUsd = round(line.wallet.grossUsd);
+      for (const k of ["card", "wallet", "credits"]) line[k].grossUsd = round(line[k].grossUsd);
     }
     q.eu = Object.fromEntries(Object.entries(q.eu).sort());
   }

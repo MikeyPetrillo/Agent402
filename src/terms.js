@@ -337,9 +337,9 @@ call tools and are non-refundable except where required by law, with one excepti
 under $10 on a key is refunded to its card on request to the email on the purchase. A refunded or
 disputed purchase disables the key that purchase issued. A disputed purchase freezes the key it loaded until
 the dispute's outcome, decided by the card network and reported by Stripe. ${FRAUD_WARNING_RULE}`} One buyer may buy at most $${creditsLimitUsd} of
-credits in any 24 hours; a purchase past that is refunded in full and issues no key. Credits billed to an
-address in the European Union or the United Kingdom are sold to businesses that enter a VAT number at
-checkout; a purchase there without one is refunded in full and issues no key. Card prices include
+credits in any 24 hours; a purchase past that is refunded in full and issues no key. A business
+billed in the European Union or the United Kingdom may enter its VAT number at checkout; once the tax
+authority confirms it, the sale is treated as a sale to that business. Card prices include
 payment processing and are shown before you pay. Prices are the same everywhere and include North Carolina
 sales tax where it applies: for a credits key or a card payment billed to a North Carolina address, a
 call that returns generated speech, audio or video, or that edits an image or audio file you send, includes

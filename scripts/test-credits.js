@@ -509,7 +509,7 @@ try { rmSync(DIR, { recursive: true, force: true }); } catch { /* ignore */ }
   ok((await lc.refusalsToRefund()).includes("cs_stuck"), "a refusal pending past five minutes is listed as owed");
   await lc.markRefusalRefunded("cs_stuck");
   ok(!(await lc.refusalsToRefund()).includes("cs_stuck") && (await lc.claim("cs_stuck")).refunded === true, "marking it refunded clears it");
-  // An EU or UK billing address needs a business tax ID.
+  // An EU or UK billing address never needs a VAT number: the credits are issued either way.
   const euBuy = (id, { country, taxIds = [], vat = "verified" }) => {
     ls[id] = { id, mode: "payment", payment_status: "paid", payment_intent: "pi_" + id, customer: "cus_" + id, customer_details: { email: `${id}@x.com`, address: { country }, tax_ids: taxIds }, metadata: { credits_pack: "credits-20" } };
     vatChecks["cus_" + id] = taxIds.map((x) => ({ ...x, customer: "cus_" + id, verification: { status: vat } }));
@@ -518,12 +518,17 @@ try { rmSync(DIR, { recursive: true, force: true }); } catch { /* ignore */ }
   };
   const r0 = refunds.length;
   const de = await euBuy("cs_de", { country: "DE" });
-  ok(de.status === "tax_id_required" && de.refunded === true && refunds.length === r0 + 1 && !de.key, "an EU billing address with no tax ID issues no key and is refunded");
-  ok((await lc.claim("cs_de")).status === "tax_id_required", "re-claiming it answers the same");
-  ok((await euBuy("cs_gb", { country: "GB" })).status === "tax_id_required", "the UK is included");
+  const gb = await euBuy("cs_gb", { country: "GB" });
+  ok(de.status === "minted" && de.key && gb.status === "minted" && gb.key && refunds.length === r0, "an EU and a UK purchase with no tax ID are issued their credits, nothing refunded");
+  const loadOf0 = (sid) => loads.find((l) => l.sessionId === sid);
+  ok(loadOf0("cs_de")?.taxStatus === "consumer" && loadOf0("cs_gb")?.taxStatus === "consumer", "each is recorded as a consumer sale");
+  ok(loadOf0("cs_de")?.billing?.country === "DE" && loadOf0("cs_gb")?.billing?.country === "GB", "the buyer's country rides with the sale");
+  ok((await lc.claim("cs_de")).status === "claimed", "re-claiming it answers claimed");
   ok((await euBuy("cs_de2", { country: "DE", taxIds: [{ type: "eu_vat", value: "DE123456789" }] })).status === "minted", "an EU business with a VAT ID is issued a key");
-  ok((await euBuy("cs_de3", { country: "DE", taxIds: [{ type: "us_ein", value: "12-3456789" }] })).status === "tax_id_required", "a tax ID that is not an EU or UK VAT number does not count");
-  ok((await euBuy("cs_us", { country: "US" })).status === "minted" && (await euBuy("cs_ch", { country: "CH" })).status === "minted", "other countries are unaffected");
+  ok((await euBuy("cs_de3", { country: "DE", taxIds: [{ type: "us_ein", value: "12-3456789" }] })).status === "minted" && loadOf0("cs_de3")?.taxStatus === "consumer", "a tax ID that is not an EU or UK VAT number is a consumer sale");
+  // A session refused under the earlier rule still answers its refusal.
+  ok(await own.refuseSession("cs_old_tax", "refused-taxid", "refunded") && (await lc.claim("cs_old_tax")).status === "tax_id_required", "a session refused under the earlier rule still answers it");
+  ok((await euBuy("cs_us", { country: "US" })).status === "minted" && (await euBuy("cs_ch", { country: "CH" })).status === "minted" && loadOf0("cs_us")?.taxStatus === null, "other countries are unaffected and carry no tax status");
   // A VAT number the authority has not confirmed never refuses, refunds or
   // holds a purchase: the credits are issued as a consumer sale
   // (consumer-unverified), and relabeled reverse-charge once Stripe confirms
@@ -551,9 +556,6 @@ try { rmSync(DIR, { recursive: true, force: true }); } catch { /* ignore */ }
     ok((await lc.taxIdUpdated("cus_cs_vat_pend")) === 0, "a second webhook relabels nothing more");
     ok(lc.taxIdHolds === undefined && lc.resolveTaxIdHold === undefined, "there is no held-session list");
   }
-  process.env.CREDITS_EU_UK_REQUIRE_TAX_ID = "off";
-  ok((await euBuy("cs_fr", { country: "FR" })).status === "minted", "CREDITS_EU_UK_REQUIRE_TAX_ID=off lifts the rule");
-  delete process.env.CREDITS_EU_UK_REQUIRE_TAX_ID;
   looseCreditsChecks();
   try { rmSync(LDIR, { recursive: true, force: true }); } catch { /* cleanup */ }
 }

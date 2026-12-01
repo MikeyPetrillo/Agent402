@@ -7045,7 +7045,7 @@ app.get("/__operator/vat.json", (req, res) => {
   try {
     const report = vatReport(salesForBuyerCountries(VAT_COUNTRIES, since, until));
     res.set("Cache-Control", "private, no-store").json({
-      note: "Consumer sales by buyer country: card report and monitor sales by billing country, wallet sales by the country the network reports for the request; credits (business buyers with a verified VAT number), the credits pack, marketplace sales and our own traffic are not included. Gross is tax-included; taxUsd = gross x r / (1 + r) at the standard rate r (check the rates against the current table before filing). A card buyer that gave a verified VAT number is reverse charged and is taken out by hand.",
+      note: "Consumer sales by buyer country: card report and monitor sales by billing country, wallet sales by the country the network reports for the request, and credits calls by the key's billing country unless its VAT number is verified (reverse charged); the credits pack itself, marketplace sales and our own traffic are not included. Gross is tax-included; taxUsd = gross x r / (1 + r) at the standard rate r (check the rates against the current table before filing). A card buyer that gave a verified VAT number is reverse charged and is taken out by hand.",
       rates: VAT_STANDARD_RATES,
       quarters: report.quarters,
     });

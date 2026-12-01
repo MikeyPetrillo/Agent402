@@ -125,7 +125,8 @@ export { creditsDailyMaxCents };
 // being made, then "<kind>:refunded" or "<kind>:failed" (a refund to make by
 // hand, raised as creditsRefunds on /api/gateway-status). Kinds: "refused"
 // (the daily purchase limit) and "refused-taxid" (an EU or UK billing address
-// with no business tax ID).
+// with no business tax ID: a rule since removed, still answered for sessions
+// refused under it).
 // "refused-cap" is a pack above the cap on one key's balance.
 // "refused-topup" is a top-up whose balance can no longer take it (refunded,
 // disabled, replaced, or not the signed-in buyer's).
@@ -143,15 +144,16 @@ const STUCK_MS = 5 * 60_000;
 const SENT_STUCK_MS = 7 * 86_400_000;
 const refusalRefunded = (v) => { const o = refusalOutcome(v); return o === "refunded" ? true : o === "failed" ? false : null; };
 // EU member states and the United Kingdom: VAT is due on digital services to
-// a consumer there from the first sale, so a buyer billed there gives a
-// business tax ID (CREDITS_EU_UK_REQUIRE_TAX_ID=off lifts this).
+// a consumer there from the first sale. A buyer billed there is sold credits
+// whatever it gives at checkout: with no VAT number, as a consumer (VAT
+// inside the price); with one, as a consumer until the number is verified,
+// then reverse charged (taxIdVerification, taxIdUpdated).
 const EU_UK = new Set(["AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE", "GB"]);
 /** Where a checkout session was billed ({ country, state, postal }), or null. */
 function billingOfSession(session) {
   const addr = session?.customer_details?.address || {};
   return addr.country ? { country: String(addr.country).toUpperCase(), state: addr.state ? String(addr.state).toUpperCase() : null, postal: addr.postal_code ? String(addr.postal_code) : null } : null;
 }
-const euUkTaxIdRequired = () => !/^(0|false|off|no)$/i.test(String(process.env.CREDITS_EU_UK_REQUIRE_TAX_ID || "").trim());
 const DAY_MS = 86_400_000;
 const SESSION_RE = /^cs_[A-Za-z0-9_]+$/;
 const REVEAL_DIGEST_RE = /^[0-9a-f]{64}$/;
@@ -862,8 +864,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const ids = (Array.isArray(list?.data) ? list.data : []).filter((t) => VAT_TYPES.has(t?.type) && given.has(normVat(t?.value)));
     return ids.some((t) => t?.verification?.status === "verified") ? "verified" : "unverified";
   }
-  /** A credits sale's tax status from its key: null (no EU or UK VAT number). */
-  const taxStatusOf = (rec) => (rec?.taxIdStatus === "verified" ? "reverse-charge" : rec?.taxIdStatus === "unverified" ? "consumer-unverified" : null);
+  /** A credits sale's tax status from its key: null outside the EU and the UK. */
+  const taxStatusOf = (rec) => (rec?.taxIdStatus === "verified" ? "reverse-charge" : rec?.taxIdStatus === "unverified" ? "consumer-unverified" : rec?.taxIdStatus === "none" ? "consumer" : null);
   /** A Customer's tax ID changed (webhook): a key still unverified whose
    *  number now reads verified is marked verified and its sales relabeled.
    *  Answers the keys relabeled. */
@@ -1119,16 +1121,14 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const again = usePg ? (await pgGet("_sessions")) || {} : sessionsIdx();
     if (isRefused(again[sessionId])) return refusedAnswer(again[sessionId]);
     if (again[sessionId]) return claimedAnswer(await readRec(again[sessionId]), sessionId);
-    // An EU or UK billing address needs a business tax ID (VAT is reverse
-    // charged to a business; a consumer sale there is not offered).
+    // An EU or UK billing address: the tax treatment of the sale (below).
     const country = String(session.customer_details?.address?.country || "").toUpperCase();
     const hasTaxId = Array.isArray(session.customer_details?.tax_ids) && session.customer_details.tax_ids.some((t) => t?.value && (t.type === "eu_vat" || t.type === "gb_vat"));
     if (buyer.refundedCents < p.cents && await warnedPayment(paymentIntent)) return refuseAndRefund(sessionId, paymentIntent, REFUSAL_KINDS.review, "fraud_warning");
-    if (euUkTaxIdRequired() && EU_UK.has(country) && !hasTaxId) return refuseAndRefund(sessionId, paymentIntent, REFUSAL_KINDS.taxId, "eu_uk_tax_id_required");
-    // A VAT number the authority has not confirmed is never a refusal: the
-    // credits are issued as a consumer sale (VAT inside the price) and the
-    // sale is relabeled reverse charge once the number is confirmed.
-    const taxIdStatus = euUkTaxIdRequired() && EU_UK.has(country) ? await taxIdVerification(session, buyer.customer) : null;
+    // Nothing about VAT refuses a purchase: with no VAT number the credits are
+    // a consumer sale (VAT inside the price); with one the authority has not
+    // confirmed, a consumer sale relabeled reverse charge once it is.
+    const taxIdStatus = EU_UK.has(country) ? (hasTaxId ? await taxIdVerification(session, buyer.customer) : "none") : null;
     // The cap on one key's balance (lowered after this checkout began).
     if (p.cents > creditsBalanceMaxCents()) return refuseAndRefund(sessionId, paymentIntent, REFUSAL_KINDS.cap, "balance_cap");
     // The daily purchase limit, checked before anything is issued.
@@ -1217,11 +1217,10 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const country = String(session.customer_details?.address?.country || "").toUpperCase();
     const hasTaxId = Array.isArray(session.customer_details?.tax_ids) && session.customer_details.tax_ids.some((t) => t?.value && (t.type === "eu_vat" || t.type === "gb_vat"));
     if (buyer.refundedCents < p.cents && await warnedPayment(paymentIntent)) return refuseAndRefund(sessionId, paymentIntent, REFUSAL_KINDS.review, "fraud_warning");
-    if (euUkTaxIdRequired() && EU_UK.has(country) && !hasTaxId) return refuseAndRefund(sessionId, paymentIntent, REFUSAL_KINDS.taxId, "eu_uk_tax_id_required");
-    // A VAT number the authority has not confirmed is never a refusal: the
-    // credits are issued as a consumer sale (VAT inside the price) and the
-    // sale is relabeled reverse charge once the number is confirmed.
-    const taxIdStatus = euUkTaxIdRequired() && EU_UK.has(country) ? await taxIdVerification(session, buyer.customer) : null;
+    // Nothing about VAT refuses a purchase: with no VAT number the credits are
+    // a consumer sale (VAT inside the price); with one the authority has not
+    // confirmed, a consumer sale relabeled reverse charge once it is.
+    const taxIdStatus = EU_UK.has(country) ? (hasTaxId ? await taxIdVerification(session, buyer.customer) : "none") : null;
     if ((await boughtInDayCents(buyer, now(), sessionId)) + p.cents > creditsDailyMaxCents()) return refuseAndRefund(sessionId, paymentIntent, REFUSAL_KINDS.limit, "daily_purchase_limit");
     if (buyer.refundedCents < p.cents && await purchaseRefused(buyer, sessionId)) return refuseAndRefund(sessionId, paymentIntent, REFUSAL_KINDS.review, "purchase_check");
     if (buyer.refundedCents >= p.cents) {

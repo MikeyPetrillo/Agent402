@@ -19,7 +19,9 @@ const rows = [
   { ts: q4, priceUsd: 1.19, rail: "card", buyerCountry: "DE" },    // counts: card, DE
   { ts: q4, priceUsd: 0.119, rail: "usdc", buyerCountry: "de" },   // counts: wallet, DE
   { ts: q4, priceUsd: 1.2, rail: "card", buyerCountry: "GB" },     // counts: UK
-  { ts: q4, priceUsd: 5, rail: "credits", buyerCountry: "FR" },    // credits: business, out
+  { ts: q4, priceUsd: 5, rail: "credits", buyerCountry: "FR", taxStatus: "reverse-charge" }, // credits, verified business: out
+  { ts: q4, priceUsd: 0.6, rail: "credits", buyerCountry: "NL", taxStatus: "consumer" },      // credits, consumer: counts
+  { ts: q4, priceUsd: 0.4, rail: "credits", buyerCountry: "NL", taxStatus: "consumer-unverified" }, // credits, unverified: counts
   { ts: q4, priceUsd: 20, rail: "card-prepaid", buyerCountry: "FR" }, // the pack: out
   { ts: q4, priceUsd: 1, rail: "referral", buyerCountry: "FR" },   // marketplace: out
   { ts: q4, priceUsd: 1, rail: "usdc", buyerCountry: "US" },       // outside: out
@@ -31,7 +33,8 @@ const de = r.quarters["2026-Q4"]?.eu?.DE;
 ok(de && de.calls === 2 && Math.abs(de.grossUsd - 1.309) < 1e-9 && de.card.calls === 1 && de.wallet.calls === 1, `card and wallet sales to Germany are counted and told apart (${JSON.stringify(de)})`);
 ok(Math.abs(de.taxUsd - 1.309 * 0.19 / 1.19) < 1e-6, "the tax is the part of the tax-included gross at the standard rate");
 ok(r.quarters["2026-Q4"].uk?.calls === 1 && Math.abs(r.quarters["2026-Q4"].uk.taxUsd - 0.2) < 1e-9, "UK sales are their own line");
-ok(!r.quarters["2026-Q4"].eu.FR && Object.keys(r.quarters["2026-Q4"].eu).join() === "DE", "credits, the pack, marketplace sales, other countries and unproven rows are left out");
+ok(r.quarters["2026-Q4"].eu.NL?.credits.calls === 2 && Math.abs(r.quarters["2026-Q4"].eu.NL.grossUsd - 1) < 1e-9, "credits calls by a consumer key (no VAT number, or one not yet verified) count");
+ok(!r.quarters["2026-Q4"].eu.FR && Object.keys(r.quarters["2026-Q4"].eu).join() === "DE,NL", "a verified business's credits, the pack, marketplace sales, other countries and unproven rows are left out");
 ok(r.quarters["2027-Q1"]?.eu?.IE?.calls === 1, "sales are grouped by quarter");
 
 const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");

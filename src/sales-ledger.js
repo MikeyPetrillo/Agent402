@@ -221,7 +221,9 @@ for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUM
 // reader selects them (the operator's tax reports do).
 for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN buyer_country TEXT"); } catch { /* exists */ } }
 for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN buyer_region TEXT"); } catch { /* exists */ } }
-// Additive column: a credits sale's VAT treatment. "consumer-unverified" when
+// Additive column: a credits sale's VAT treatment, EU and UK buyers only.
+// "consumer" when the buyer gave no VAT number (VAT inside the price),
+// "consumer-unverified" when
 // the buyer gave a VAT number the authority has not yet confirmed (sold as a
 // consumer, VAT inside the price), "reverse-charge" once it is confirmed
 // (relabelCreditsTax; the balance never changes), NULL otherwise.
@@ -233,7 +235,7 @@ for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUM
 for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN credits_key TEXT"); } catch { /* exists */ } }
 /** A credits key id safe to store (12 lower-case hex), else null. */
 export const cleanCreditsKey = (v) => (typeof v === "string" && /^[0-9a-f]{12}$/.test(v) ? v : null);
-const TAX_STATUSES = new Set(["consumer-unverified", "reverse-charge"]);
+const TAX_STATUSES = new Set(["consumer", "consumer-unverified", "reverse-charge"]);
 /** A tax status safe to store, else null. */
 export const cleanTaxStatus = (v) => (typeof v === "string" && TAX_STATUSES.has(v) ? v : null);
 const ASSET_RE = /^[A-Za-z0-9:_\-]{1,128}$/;
@@ -1505,7 +1507,7 @@ export function externalSalesForSlugs(slugs, sinceMs, untilMs) {
 }
 
 /**
- * External card and wallet sales whose buyer country is one of `countries`,
+ * External card, wallet and credits sales whose buyer country is one of `countries`,
  * in [sinceMs, untilMs), oldest first: the operator's VAT report
  * (src/vat-report.js). Private: no public reader selects the location.
  */
@@ -1515,9 +1517,9 @@ export function salesForBuyerCountries(countries, sinceMs, untilMs) {
   const holes = list.map(() => "?").join(",");
   try {
     return db.prepare(
-      `SELECT ts, slug, price_usd AS priceUsd, rail, buyer_country AS buyerCountry
+      `SELECT ts, slug, price_usd AS priceUsd, rail, buyer_country AS buyerCountry, tax_status AS taxStatus
          FROM sales
-        WHERE internal = 0 AND rail IN ('card', 'usdc') AND ${ONCE_SQL} AND ts >= ? AND ts < ? AND buyer_country IN (${holes})
+        WHERE internal = 0 AND rail IN ('card', 'usdc', 'credits') AND ${ONCE_SQL} AND ts >= ? AND ts < ? AND buyer_country IN (${holes})
         ORDER BY ts ASC`
     ).all(Number(sinceMs) || 0, Number(untilMs) || Date.now(), ...list);
   } catch { return []; }

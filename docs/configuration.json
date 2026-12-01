@@ -281,7 +281,6 @@
     "CREDITS_DAILY_MAX_USD": "The most one buyer may buy in prepaid credits in any 24 hours, in USD; a pack above it is not offered. Never above the code ceiling CREDITS_DAILY_CEILING_USD (5000): a larger value reads as the ceiling.",
     "CREDITS_DEBIT_WAIT_MS": "Credits debit wait, in milliseconds.",
     "CREDITS_DIR": "Card store directories when no state database is set (default <data root>/credits and <data root>/human-checkout).",
-    "CREDITS_EU_UK_REQUIRE_TAX_ID": "Credits eu uk require tax id.",
     "CREDITS_HOLD_REFRESH_MAX_MS": "Credits hold refresh maximum, in milliseconds.",
     "CREDITS_INDEXES": "Prepaid credits table indexes built in the background; off leaves them to an operator.",
     "CREDITS_INDEX_DELAY_MS": "Delay before the prepaid credits index build starts after the store's first load, in milliseconds.",
