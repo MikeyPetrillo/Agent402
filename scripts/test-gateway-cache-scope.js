@@ -42,6 +42,11 @@ import { stableStringify, promptCacheGetShared, promptCacheStore, EMBEDDINGS_PAT
 import { ALLOWANCE_STATE } from "../src/allowance-state.js";
 import { identityPayerOf } from "../src/payer.js";
 import { createReplayGuard, paymentReplayKey, paymentReplayKeyAsync, consumedHoldFor, SETTLED_HOLD_MS, MAX_SETTLED_VALIDITY_HOLD_MS, MAX_SETTLED_MARK_HOLD_MS, CONSUMED_VALIDITY_MARGIN_MS } from "../src/replay-guard.js";
+import { setLegacyNameClockForTest, LEGACY_NONCE_TWIN_ENDS } from "../src/replay-guard.js";
+// The earlier key names end on dates (LEGACY_NONCE_TWIN_ENDS,
+// LEGACY_BARE_ENTRY_ENDS). This suite's deploy-window cases read them
+// against a clock before both (scripts/test-replay-guard.js drives it across each).
+setLegacyNameClockForTest(() => Date.parse(LEGACY_NONCE_TWIN_ENDS) - 1);
 import { __setTestClient } from "../src/shared-limit.js";
 import { serverSource } from "./lib/server-source.js";
 

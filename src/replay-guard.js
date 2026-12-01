@@ -317,6 +317,30 @@ export async function paymentReplayKeyAsync(req) {
 // payer's tagged entry there and honor an untagged one (it may be this very
 // payment, claimed or consumed by the earlier build).
 const LEGACY_TAG = "v2|";
+// The earlier build's names end on two dates, read from these constants.
+// From LEGACY_NONCE_TWIN_ENDS a nonce key ("n2:") writes nothing at its
+// earlier name ("n:"): no build that reads it is running, and every payer
+// that signs the nonce shares the name. From LEGACY_BARE_ENTRY_ENDS an
+// untagged entry at any earlier name holds nothing (the earlier build's own
+// entries have lapsed by then), and a nonce key's earlier name is not read at
+// all. A "c:" name (the hash of the header itself) keeps its tagged entries
+// on both sides of the dates: they hold one header across two derivations of
+// its identity (isLegacyEntry). A build from before the key change must not
+// be deployed again once the first date has passed.
+export const LEGACY_NONCE_TWIN_ENDS = "2026-12-03T00:00:00Z";
+export const LEGACY_BARE_ENTRY_ENDS = "2026-12-14T00:00:00Z";
+const LEGACY_NONCE_TWIN_ENDS_MS = Date.parse(LEGACY_NONCE_TWIN_ENDS);
+const LEGACY_BARE_ENTRY_ENDS_MS = Date.parse(LEGACY_BARE_ENTRY_ENDS);
+let legacyClock = () => Date.now();
+/** Tests only: read the two dates against another clock (null resets). */
+export function setLegacyNameClockForTest(fn) { legacyClock = typeof fn === "function" ? fn : () => Date.now(); }
+const isNonceLegacy = (legacy) => String(legacy).startsWith("n:");
+/** Whether this build writes its tagged claim and mark at `legacy` now. */
+const writesLegacy = (legacy) => Boolean(legacy) && (!isNonceLegacy(legacy) || legacyClock() < LEGACY_NONCE_TWIN_ENDS_MS);
+/** Whether an untagged entry at an earlier name still holds a payment now. */
+const bareEntryHolds = () => legacyClock() < LEGACY_BARE_ENTRY_ENDS_MS;
+/** Whether `legacy` is read at all now. */
+const readsLegacy = (legacy) => Boolean(legacy) && (!isNonceLegacy(legacy) || bareEntryHolds());
 function namesOf(key) {
   const st = /^s2:([0-9a-f]{64}):([0-9a-f]{64})$/.exec(String(key));
   if (st) return { primary: `s2:${st[1]}`, legacy: `c:${st[2]}` };
@@ -334,7 +358,7 @@ function namesOf(key) {
 // the header names, which a sender can spell any way).
 const localKeyOf = (key) => (/^(?:s2|p2|t2|n2):/.test(String(key)) ? namesOf(key).primary : key);
 // Whether an entry read at `names.legacy` holds the payment `names` keys.
-// A bare entry is an earlier build's and always does. A tagged entry names
+// A bare entry is an earlier build's and does until LEGACY_BARE_ENTRY_ENDS. A tagged entry names
 // the primary of the build that wrote it: one naming this key's own primary
 // adds nothing to the entry already read at the primary name. One naming
 // another primary of the same key family ("p2:", "t2:", "s2:"), at a legacy
@@ -348,7 +372,7 @@ const familyOf = (name) => /^(s2|p2|t2):[0-9a-f]{64}$/.exec(String(name))?.[1] ?
 function isLegacyEntry(v, names) {
   if (v == null) return false;
   const entry = String(v);
-  if (!entry.startsWith(LEGACY_TAG)) return true;
+  if (!entry.startsWith(LEGACY_TAG)) return bareEntryHolds();
   if (!names || !String(names.legacy).startsWith("c:")) return false;
   const holder = entry.slice(LEGACY_TAG.length).split("|")[0];
   const family = familyOf(names.primary);
@@ -678,7 +702,7 @@ export function createReplayGuard({
         // as consumed. Tagged, so this build reads it as another payer's;
         // an earlier build's own mark there is never overwritten. Kept for
         // its own hold (`twinUntil`).
-        if (legacy) await c.set(REDIS_PREFIX + "c:" + legacy, LEGACY_TAG + primary, { NX: true, EX: Math.max(1, Math.ceil((twinUntil - at) / 1000)) });
+        if (writesLegacy(legacy)) await c.set(REDIS_PREFIX + "c:" + legacy, LEGACY_TAG + primary, { NX: true, EX: Math.max(1, Math.ceil((twinUntil - at) / 1000)) });
         lastError = null;
         break;
       } catch (e) {
@@ -792,7 +816,7 @@ export function createReplayGuard({
         let sentLegacy = false;
         try {
           if (await c.get(REDIS_PREFIX + "c:" + primary)) return "consumed";
-          if (legacy && isLegacyEntry(await c.get(REDIS_PREFIX + "c:" + legacy), names)) return "consumed";
+          if (readsLegacy(legacy) && isLegacyEntry(await c.get(REDIS_PREFIX + "c:" + legacy), names)) return "consumed";
           // SET NX is the atomic claim: two replicas racing this same key
           // cannot both receive a non-null reply, which is exactly the
           // property inFlight.add() gave for free within one process.
@@ -801,18 +825,21 @@ export function createReplayGuard({
           if (!claimed) return "inflight";
           claimedPrimary = true;
           const back = async (verdict) => { await delIfValue(c, REDIS_PREFIX + "f:" + primary, token); if (legacyHeld) await delIfValue(c, REDIS_PREFIX + "f:" + legacy, legacyTag); return verdict; };
-          if (legacy) {
+          if (writesLegacy(legacy)) {
             // An earlier build's claim on this credential is honored; another
             // payer's tagged claim there is not ours to wait on.
             sentLegacy = true;
             legacyHeld = Boolean(await c.set(REDIS_PREFIX + "f:" + legacy, legacyTag, { NX: true, EX: inflightTtlSeconds }));
             if (!legacyHeld && isLegacyEntry(await c.get(REDIS_PREFIX + "f:" + legacy), names)) return back("inflight");
+          } else if (readsLegacy(legacy)) {
+            // Between the two dates a nonce key's earlier name is read and no longer written.
+            if (isLegacyEntry(await c.get(REDIS_PREFIX + "f:" + legacy), names)) return back("inflight");
           }
           // Read the consumed mark again under the claim: a settle writes its
           // mark before it drops its claim, so a settle that finished between
           // the first read and the claim is seen here.
           if (await c.get(REDIS_PREFIX + "c:" + primary)) return back("consumed");
-          if (legacy && isLegacyEntry(await c.get(REDIS_PREFIX + "c:" + legacy), names)) return back("consumed");
+          if (readsLegacy(legacy) && isLegacyEntry(await c.get(REDIS_PREFIX + "c:" + legacy), names)) return back("consumed");
           // This process's own marks again, with no await between the read
           // and the add: while this call waited on the store, another call
           // here may have claimed the payment on the per-process path (its
@@ -881,12 +908,13 @@ export function createReplayGuard({
         const keyNames = namesOf(key);
         const { primary, legacy } = keyNames;
         const names = [REDIS_PREFIX + "c:" + primary, REDIS_PREFIX + "f:" + primary];
-        if (legacy) names.push(REDIS_PREFIX + "c:" + legacy, REDIS_PREFIX + "f:" + legacy);
+        const readLegacy = readsLegacy(legacy);
+        if (readLegacy) names.push(REDIS_PREFIX + "c:" + legacy, REDIS_PREFIX + "f:" + legacy);
         const vals = typeof c.mGet === "function" ? await c.mGet(names) : await Promise.all(names.map((n) => c.get(n)));
         if (!Array.isArray(vals) || vals.length !== names.length) return local() || "unavailable";
         const [cP, fP, cL, fL] = vals;
-        if (cP || (legacy && isLegacyEntry(cL, keyNames))) return "consumed";
-        if (fP || (legacy && isLegacyEntry(fL, keyNames))) return "inflight";
+        if (cP || (readLegacy && isLegacyEntry(cL, keyNames))) return "consumed";
+        if (fP || (readLegacy && isLegacyEntry(fL, keyNames))) return "inflight";
         return local();
       } catch {
         return local() || "unavailable";
