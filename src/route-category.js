@@ -392,8 +392,60 @@ const PERSON_POINTER = /\b(?:person|persons|people|peoples|individual|individual
 // messaging service): a lead or a domain in, a person out. Read as plain
 // words on the name and the lead.
 const PERSONAL_OUTPUT = / (?:full|first and last) names? | names? (?:and )?(?:job )?titles? | job titles? | linkedin (?:profile|profiles|url|urls) | (?:direct|mobile|cell|personal) (?:phones?|dials?|lines?|numbers?|phone numbers?) | personal emails? | verified (?:work |business |professional )?(?:emails?|email addresses) | (?:emails?|email addresses|phone numbers?) (?:of|for) (?:the )?(?:people|employees|staff|team members|executives|decision makers) | phone numbers?(?: [a-z0-9]+){0,4} (?:is |are )?registered (?:on|with) | resolves? (?:a |the |its )?phone numbers? to /;
+// A person's data the listing says it does NOT return is not its product:
+// "no registered owner name or address", "never returns the owner's full
+// name", "owner information is never returned", "not the person who owns the
+// vehicle". A denial is a cue (no, never, not, without, nor, excluding)
+// followed, through function words only (DENY_FILLER: "returns", "the",
+// "registered", "vehicle"), by a person or owner word (DENY_TARGET); the
+// words from the cue to the end of the clause (a comma, a semicolon, a
+// sentence mark, a bracket, a colon or a pipe), or to a word that offers
+// something ("returns", "with", "plus") after the target, are not read. A
+// clause that opens on a person or owner word and ends "is never returned"
+// (or "not included", "never shared") is not read either. Any other word
+// after the cue keeps the clause ("no signup people search", "no limits:
+// registered owner name"). Only the person readings use it (personalOutputs,
+// personDataOut, pointsAtPerson); the product patterns (scanPatterns: a
+// "people search", a "skip trace") are read on the words as written.
+// One pass over the words: linear in the text.
+const DENY_CUE = new Set(["no", "never", "not", "without", "nor", "excluding", "excludes"]);
+const DENY_FILLER = new Set(["return", "returns", "returned", "include", "includes", "included", "provide", "provides", "expose", "exposes", "reveal", "reveals", "disclose", "discloses", "show", "shows", "store", "stores", "share", "shares", "sell", "sells", "contain", "contains", "any", "the", "a", "an", "its", "their", "vehicle", "vehicles", "vin", "vins", "car", "cars", "plate", "registered", "current", "ever", "is", "are", "does", "do", "data", "on", "about", "of"]);
+const DENY_TARGET = new Set(["owner", "owners", "registrant", "registrants", "driver", "drivers", "personal", "pii", "person", "persons", "people", "individual", "individuals"]);
+const DENY_OFFER = new Set(["returns", "return", "gets", "get", "finds", "find", "provides", "gives", "shows", "lists", "with", "plus", "but", "only", "instead"]);
+const DENY_PASSIVE = new Set(["returned", "included", "provided", "exposed", "shown", "disclosed", "stored", "shared", "sold", "collected", "available"]);
+const DENY_BREAK = /([,;.!?|:()[\]{}<>\p{Ps}\p{Pe}\p{Pi}\p{Pf}])/u;
+const denyWord = (w) => w.toLowerCase().replace(/[\u2019']/g, "");
+function deniedClause(clause) {
+  const words = clause.split(/\s+/).filter(Boolean);
+  if (!words.length) return clause;
+  const plain = words.map((w) => denyWord(w).replace(/[^\p{L}\p{N}]+/gu, ""));
+  // "Owner information is never returned": the whole clause.
+  let k = 0;
+  while (k < plain.length && DENY_FILLER.has(plain[k])) k++;
+  const n = plain.length;
+  if (k < n && DENY_TARGET.has(plain[k]) && n >= 2 && DENY_PASSIVE.has(plain[n - 1]) && (plain[n - 2] === "never" || plain[n - 2] === "not")
+    && !plain.some((w) => DENY_OFFER.has(w))) return "";
+  const keep = [];
+  for (let i = 0; i < n; i++) {
+    if (!DENY_CUE.has(plain[i])) { keep.push(words[i]); continue; }
+    let j = i + 1;
+    while (j < n && DENY_FILLER.has(plain[j])) j++;
+    if (j >= n || !DENY_TARGET.has(plain[j])) { keep.push(words[i]); continue; }
+    // Denied from the cue to the clause end or the next offering word.
+    let end = j + 1;
+    while (end < n && !DENY_OFFER.has(plain[end])) end++;
+    i = end - 1;
+  }
+  return keep.length === n ? clause : ` ${keep.join(" ")} `;
+}
+/** The text with every denied person output left out (see above). */
+export function withoutDenials(text) {
+  const s = String(text || "").slice(0, NORM_MAX);
+  if (!/\b(?:no|never|not|without|nor|excluding|excludes)\b/i.test(s)) return s;
+  return s.split(DENY_BREAK).map((part, i) => (i % 2 ? part : deniedClause(part))).join("");
+}
 function personalOutputs(row) {
-  return [asText(row.name), leadOf(asText(row.description)), firstSentenceOf(asText(row.description))].some((t) => rawGate(t) && PERSONAL_OUTPUT.test(plainWords(t)));
+  return [asText(row.name), leadOf(asText(row.description)), firstSentenceOf(asText(row.description))].map(withoutDenials).some((t) => rawGate(t) && PERSONAL_OUTPUT.test(plainWords(t)));
 }
 // A person's data as the product, refused on the wording alone (the name,
 // the lead, as plain words), whatever business words or tags the listing
@@ -410,6 +462,10 @@ const MESSAGING_APP = "(?:whatsapp|telegram|signal|viber|wechat|imessage|faceboo
 const PERSON_DATA_OUT = new RegExp([
   " phone numbers?(?: [a-z0-9]+){0,6} (?:owners?|subscribers?|callers?) (?:full )?(?:names?|details|identity|address|addresses|info|information|profile) ",
   " (?:number|phone|mobile|plate|vehicle|vin|calling)(?: [a-z0-9]+){0,8} registered owners? (?:full )?names? ",
+  // A vehicle's owner out: "the registered owner name for a VIN", "VIN
+  // lookup: owner name and address", "plate to owner details".
+  " (?:vins?|plates?|license plates?|number plates?|vehicles?|registrations?)(?: [a-z0-9]+){0,8} (?:registered )?owners? (?:full )?(?:names?|address(?:es)?|details|identity|info|information|contact|phone|phones|phone numbers?) ",
+  " (?:registered )?owners? (?:full )?(?:names?|address(?:es)?|details|identity|info|information|contact)(?: [a-z0-9]+){0,6} (?:of|for|from|by) (?:a |an |any |the |its |each )?(?:vins?|plates?|license plates?|vehicles?|registration) ",
   " who owns (?:a |an |any |this |that |the )?(?:phone |mobile |cell )?(?:number|phone) ",
   " caller (?:id )?names? ",
   ` phone numbers?(?: [a-z0-9]+){0,4} (?:is |are )?registered (?:on|with) ${MESSAGING_APP}(?: [a-z0-9]+){0,8} (?:profile names?|display names?|owners? names?|profile pictures?|photos?|names?) `,
@@ -430,7 +486,7 @@ const PERSON_DATA_STEMS = /phone|owner|plate|calling|subscriber|caller|relative|
 function personDataOut(row) {
   const name = plainWords(asText(row.name));
   if (PERSON_DATA_STEMS.test(name) && NAMED_PEOPLE_PRODUCT.test(name)) return "named_people_product";
-  return [asText(row.name), leadOf(asText(row.description)), firstSentenceOf(asText(row.description))]
+  return [asText(row.name), leadOf(asText(row.description)), firstSentenceOf(asText(row.description))].map(withoutDenials)
     .some((t) => PERSON_DATA_STEMS.test(String(t).slice(0, NORM_MAX).toLowerCase()) && PERSON_DATA_OUT.test(plainWords(t))) ? "person_data_out" : null;
 }
 // The name, the tags and the lead are each read alone, each within its own
@@ -440,12 +496,14 @@ function personDataOut(row) {
 const tagsText = (row) => (Array.isArray(row.tags) ? row.tags.map(asText).join(" | ") : "");
 function pointsAtPerson(row) {
   if (personalOutputs(row) || personDataOut(row) !== null) return true;
-  const name = asText(row.name);
-  const tags = tagsText(row);
+  const name = withoutDenials(asText(row.name));
+  const tags = withoutDenials(tagsText(row));
   const description = asText(row.description);
-  if (![name, tags, leadOf(description), firstSentenceOf(description)].some(rawGate)) return false;
-  return [name, tags, leadOf(description)].some((t) => PERSON_POINTER.test(normalize(t)))
-    || [name, tags, firstSentenceOf(description)].some((t) => PERSON_POINTER.test(normalizeFlat(t)));
+  const lead = withoutDenials(leadOf(description));
+  const first = withoutDenials(firstSentenceOf(description));
+  if (![name, tags, lead, first].some(rawGate)) return false;
+  return [name, tags, lead].some((t) => PERSON_POINTER.test(normalize(t)))
+    || [name, tags, first].some((t) => PERSON_POINTER.test(normalizeFlat(t)));
 }
 
 // Published contacts read off a company's or a business's own website (its

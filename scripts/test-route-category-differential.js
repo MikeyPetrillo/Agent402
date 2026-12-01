@@ -19,7 +19,7 @@
 //
 //   node scripts/test-route-category-differential.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { routeExcludedCategory, segmentWords, __routeCategoryGatesForTests as gates } from "../src/route-category.js";
+import { routeExcludedCategory, segmentWords, withoutDenials, __routeCategoryGatesForTests as gates } from "../src/route-category.js";
 import * as frozen from "./fixtures/route-category-main-981600ca6.js";
 
 let pass = 0;
@@ -272,6 +272,51 @@ ok(routeExcludedCategory(asName("Find a person's current address")) === "persona
     const ms = Number(process.hrtime.bigint() - t0) / 1e6;
     ok(ms < 50, `a long run of ${JSON.stringify(unit.trim())} reads in under 50 ms (${ms.toFixed(1)} ms)`);
   }
+}
+
+// A person's data the listing says it does not return is not its product
+// (owner: "Allow unless it names a person"). A VIN decoder that denies the
+// owner passes; one that returns the owner is refused, and a denial cue
+// followed by any other word keeps the clause. The product patterns ("no
+// person lookup" is still a person lookup) are read as written.
+{
+  const vin = (description, tags = ["vin", "vehicle"]) => ({ route: "/api/vin/decode", slug: "vin-decode", name: "VIN Decoder", tags, description });
+  const DENIED = [
+    "Decode a VIN into make, model and year; registered owner names are never returned",
+    "VIN decoder: vehicle specs only, no registered owner name or address",
+    "Decode any VIN; never returns the registered owner's full name or home address",
+    "Decode a VIN into make, model and trim; owner information never returned",
+    "Vehicle specs from a VIN, no owner data, no personal data",
+    "VIN lookup returns specs, not the person who owns the vehicle",
+  ];
+  for (const d of DENIED) {
+    ok(routeExcludedCategory(vin(d)) === null, `a VIN decoder that denies the owner passes: ${JSON.stringify(d)}`);
+    ok(routeExcludedCategory(vin(d, ["vin lookup", "phone lookup", "owner lookup"])) === null, `a lookup tag beside a denied owner does not refuse: ${JSON.stringify(d)}`);
+  }
+  // Control: the same text without its denial cue is refused, so each pass
+  // above is the denial's doing.
+  for (const d of DENIED.slice(0, 3)) ok(routeExcludedCategory(vin(d.replace(/\b(?:no|never) /, "").replace(" are never returned", " are returned"))) === "personal_data", `control: without the denial it is refused: ${JSON.stringify(d)}`);
+  const RETURNED = [
+    "Returns the registered owner name for a VIN.",
+    "Look up a VIN: owner name and address.",
+    "Decode a VIN and get the registered owner's full name and address",
+    "No-signup plate lookup: registered owner name and address",
+    "Plate lookup with no limits, returns registered owner name",
+    "No person left behind: plate to owner name",
+    "Not just specs; the registered owner name and address for a VIN",
+    "VIN lookup returning registered owner name and address, not personal data",
+  ];
+  for (const d of RETURNED) ok(routeExcludedCategory(vin(d)) === "personal_data", `a VIN or plate listing that returns the owner is refused: ${JSON.stringify(d)}`);
+  ok(routeExcludedCategory(vin("VIN decode with make, model and recalls; no person lookup")) === "personal_data", "a product pattern is read as written: no person lookup");
+  ok(routeExcludedCategory({ name: "Contact Scraper", description: "Scrape contact emails and phone numbers from any company website, no signup" }) === "personal_data", "control: a contact scraper with a denial cue elsewhere stays refused");
+  const t0 = process.hrtime.bigint();
+  for (const unit of ["no ", "no the ", "never returns the owner ", "owner is never returned, ", "no owner; ", "not ".repeat(3) + "person "]) {
+    const big = unit.repeat(Math.ceil(100_000 / unit.length));
+    withoutDenials(big);
+    routeExcludedCategory({ route: "/a", name: big, tags: [big], description: big });
+  }
+  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  ok(ms < 200, `six 100k-character denial runs read in under 200 ms (${ms.toFixed(1)} ms)`);
 }
 
 // Linear time on long hostile runs.
