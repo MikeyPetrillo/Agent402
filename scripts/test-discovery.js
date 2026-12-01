@@ -29,6 +29,15 @@ const m = serviceManifest({
 });
 
 ok(m.spec === "agent402-service-manifest/1", "manifest spec tag");
+{
+  // `resources` lists each address once and `capabilities.tools` counts
+  // routes: the manifest says by which routes the two differ.
+  ok(m.resourceCount === m.resources.length && m.resourceCount === 3 && m.capabilities.tools === 3 && Array.isArray(m.resourcesSharedByRoutes) && m.resourcesSharedByRoutes.length === 0, "a catalog with one route per address: the counts agree and no shared address is listed");
+  const shared = { ...CATALOG, "GET /api/memory": { name: "Memory read", slug: "memory-read", category: "memory", price: "$0.001", description: "x" }, "POST /api/memory": { name: "Memory write", slug: "memory-write", category: "memory", price: "$0.002", description: "x" } };
+  const ms = serviceManifest({ baseUrl: BASE, network: "base", networks: ["base"], wallet: WALLET, walletName: null, catalog: shared, toolCount: Object.keys(shared).length, powSlugs: POW, powDifficulty: 20, prices: PRICES });
+  ok(ms.capabilities.tools === 5 && ms.resources.length === 4 && ms.resourceCount === 4 && JSON.stringify(ms.resourcesSharedByRoutes) === JSON.stringify([{ url: `${BASE}/api/memory`, methods: ["GET", "POST"] }]), `two routes at one address: listed once, counted, and named with both methods (${JSON.stringify(ms.resourcesSharedByRoutes)})`);
+  ok(ms.capabilities.tools - ms.resourceCount === ms.resourcesSharedByRoutes.reduce((n, r) => n + r.methods.length - 1, 0), "the shared addresses account for the whole difference between the two counts");
+}
 ok(m.name === "Agent402.Tools", "manifest name");
 ok(m.openSource === true && m.selfHostable === true && m.license === "AGPL-3.0-or-later", "wedge flags");
 ok(Array.isArray(m.differentiators) && m.differentiators.length >= 3, "differentiators present");
