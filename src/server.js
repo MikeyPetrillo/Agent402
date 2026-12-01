@@ -5040,7 +5040,13 @@ app.get("/api/gateway-status", async (req, res) => {
   // (src/db-status.js) - the heartbeat pages on "unreachable".
   // The operator sees the real figures; everyone else sees the verdict. The
   // heartbeat reads only `.status` fields, so bucketing costs it nothing.
-  const full = operatorView(req, res);
+  // The status Worker's narrow probe token (STATUS_PROBE_TOKEN in
+  // X-Operator-Token) reads the operator-only words below and nothing else of
+  // the operator view; checked first, so it never counts as a wrong operator
+  // token. Either elevated read is private and never cached.
+  const probeRead = gatewayProbeRead(req);
+  if (probeRead) res.vary("X-Operator-Token");
+  const full = probeRead ? false : operatorView(req, res);
   // The wrong-credential and unauthenticated-CDN-peer counts every replica
   // contributed to, when shared.
   // Also the shared day behind xDataSpend and jevSpend: a new
@@ -5257,14 +5263,16 @@ app.get("/api/gateway-status", async (req, res) => {
     // and the credits key records (shared for ten minutes,
     // balanceRecordsShared); unknown when either read fails. The finished
     // word is shared for 30 seconds (unclaimedReportWordShared) and forgotten
-    // on a remit, so public reads never walk the records once each. The status
-    // Worker and the heartbeat page on due and overdue. One word only; the
-    // report is /__operator/refunds/dormant.json.
-    unclaimedReport: await unclaimedReportWordShared(async () => {
+    // on a remit. OPERATOR-ONLY: present for the operator token and for the
+    // status Worker's probe token (gatewayProbeRead), absent from the public
+    // answer. The status Worker and the heartbeat read it with their tokens
+    // and page on due and overdue. One word only; the report is
+    // /__operator/refunds/dormant.json.
+    ...(full || probeRead ? { unclaimedReport: await unclaimedReportWordShared(async () => {
       const now = Date.now();
       const credits = _credits ? await _credits.balanceRecordsShared().catch(() => null) : [];
       return { rows: owedRowsCreatedBy(lastReportCutoff(now).listedBy), credits, now };
-    }).then((status) => ({ status }), () => ({ status: "unknown" })),
+    }).then((status) => ({ status }), () => ({ status: "unknown" })) } : {}),
     // Recipients our spending wallets paid for the first time
     // (src/outbound-destinations.js): ok / new (expected: a first buy from a
     // newly proven seller) / burst (more first-time recipients inside
@@ -5439,7 +5447,7 @@ app.get("/api/gateway-status", async (req, res) => {
     ...(await toolFailureMonitor().status({ full }).catch(() => ({ toolFailures: { status: "unknown" }, upstreamHealth: { status: "unknown" }, facilitatorFunds: { status: "unknown" }, solanaFeePayer: { status: "unknown" }, toolAnswers: { status: "unknown" }, buyerRefusals: { status: "unknown" } }))),
   };
   // An operator-authed read must not land in a shared cache.
-  res.set("Cache-Control", full ? "private, no-store" : "public, max-age=60").json(body);
+  res.set("Cache-Control", full || probeRead ? "private, no-store" : "public, max-age=60").json(body);
 });
 // Static SAMPLE A2A Agent Card — the self-answering example target for the
 // a2a-card-fetch tool. Explicitly a sample (fictional weather agent), NOT an
@@ -7368,6 +7376,17 @@ function statusProbeChallengeAuthed(req) {
     noteOperatorAuthFailure();
   }
   return false;
+}
+// GET /api/gateway-status with the status Worker's probe token in
+// X-Operator-Token: true only for that exact token (timing-safe), never
+// counted as a wrong operator credential, and refused while the client's
+// operator budget is spent. It opens the operator-only status words there
+// (unclaimedReport) and nothing else.
+function gatewayProbeRead(req) {
+  const presented = req.headers["x-operator-token"];
+  if (typeof presented !== "string" || !presented || !STATUS_PROBE_TOKEN) return false;
+  if (operatorAttemptLimiter.peek(operatorAttemptIp(req)).limited) return false;
+  return statusProbeTokenOk(presented);
 }
 // @inline src/server/operator-auth.js
 const operatorAuth = createOperatorAuth({ BASE_URL, OPERATOR_COOKIE, OPERATOR_TOKEN, operatorTokenOk, readCookie });

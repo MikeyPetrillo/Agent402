@@ -1530,7 +1530,8 @@ jobs:
           esac
 
       # Unclaimed refunds and credit balances (src/refund-dormancy.js): one
-      # word on /api/gateway-status. due (one an unclaimed-property report
+      # operator-only word on /api/gateway-status, read with the operator
+      # token (absent from the public answer, so no token reads unknown). due (one an unclaimed-property report
       # lists is not yet remitted, the report's November 1 due date ahead) and
       # overdue (one was first listed by a report whose due date has passed,
       # an earlier year's included) page; ok closes; unknown does neither.
@@ -1538,8 +1539,11 @@ jobs:
       - name: Unclaimed refund report check (alarm while a report is due)
         if: always()
         continue-on-error: true
+        env:
+          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
-          WORD=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.unclaimedReport.status // "unknown"' 2>/dev/null || echo unknown)
+          WORD=$(curl -s --max-time 15 -H "X-Operator-Token: $OP_TOKEN" "$PROD/api/gateway-status" | jq -r '.unclaimedReport.status // "unknown"' 2>/dev/null || echo unknown)
+          case "$WORD" in ok|due|overdue|unknown) ;; *) WORD=unknown ;; esac
           echo "unclaimed report: $WORD"
           TITLE="Scheduled check needs review: unclaimed-report"
           OPEN=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty' 2>/dev/null || echo "")
