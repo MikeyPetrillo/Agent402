@@ -63,10 +63,9 @@ Tools:
   bands and a turnover ratio. coin-price-by-contract keeps the price with
   `stale`, `move24h` and, for a token of a coin the second source lists,
   `divergencePct`.
-- Exchange-rates answers fiat and commodity crosses per 1 BTC by default, as
-  before, or per 1 of a fiat or commodity `base`, each fiat row checked
-  against the reference rate; `perBtc` and the crypto rows are withdrawn.
-  coin-profile no longer returns a description,
+- Exchange-rates answers fiat and commodity crosses per 1 USD by default, each
+  fiat row checked against the reference rate; `perBtc`, the crypto rows and
+  the BTC base are withdrawn. coin-profile no longer returns a description,
   and rwa-markets takes `q` to find an asset by name or symbol and rwa-issuer
   takes `name`.
 - rwa-list and rwa-issuers are retired and answer 410 naming rwa-markets and
