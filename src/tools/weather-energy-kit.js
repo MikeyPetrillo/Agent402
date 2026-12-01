@@ -1,5 +1,5 @@
 // Weather energy and climate kit: deterministic code over Open-Meteo's
-// archive, forecast, previous-runs, seasonal and satellite APIs (CC BY 4.0),
+// archive, forecast, previous-runs, seasonal, satellite and climate APIs (CC BY 4.0),
 // each read through the weather kit's one request builder (keyed host when
 // OPEN_METEO_API_KEY is set, public host otherwise):
 //   degree-days          heating, cooling and growing degree days for a date
@@ -18,10 +18,14 @@
 //                        past range
 //   wind-power-forecast  hub-height wind and the energy of a generic power
 //                        curve by day for the next 1-16 days
-// Every tool takes lat/lon or a place name (src/tools/weather-kit.js).
+//   climate-projection   per year, the median and range across seven CMIP6
+//                        models of one measure, 1950 to 2050, read per
+//                        0.25 degree cell (coordinates only)
+// Every other tool takes lat/lon or a place name (src/tools/weather-kit.js).
 import { markEndsAtCeiling } from "../run-ceiling.js";
-import { ATTRIBUTIONS, OPEN_METEO_ATTRIBUTION, C3S_CREDIT, openMeteoLicensed } from "../data-attribution.js";
-import { bad, openMeteoJson, resolveLocation, locationFields, tempUnitOf, LOCATION_PROPERTIES, cacheNote } from "./weather-kit.js";
+import { ATTRIBUTIONS, OPEN_METEO_ATTRIBUTION, C3S_CREDIT, CMIP6_CREDIT, openMeteoLicensed } from "../data-attribution.js";
+import { partialFields } from "../partial-answer.js";
+import { bad, openMeteoJson, resolveLocation, requireCoords, locationFields, tempUnitOf, LOCATION_PROPERTIES, cacheNote } from "./weather-kit.js";
 
 const DAY_MS = 86_400_000;
 const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -153,6 +157,119 @@ async function normalsFor(cell) {
   normalsInFlight.set(key, read);
   try { return await read; } finally { normalsInFlight.delete(key); }
 }
+
+// --- climate-projection: yearly aggregates per 0.25 degree cell --------------
+// Open-Meteo's Climate API serves daily values of seven CMIP6 HighResMIP
+// models from 1950 to 2050 (terms: open-meteo.com/en/docs/climate-api, CC BY
+// 4.0 with a credit to CMIP6 and to Open-Meteo; both ride every answer). A
+// call names one measure and at most CLIMATE_MAX_YEARS years, so the size of
+// its one upstream read is known. The read is made at the point of the same
+// 0.25 degree cell weather-anomaly uses, and what is kept is the yearly
+// aggregate per model, by cell, measure and year, in this process: a model
+// run never changes, so calls inside a cell share a year once it is read.
+// A call reads at most once: the span from its first missing year to its
+// last. Concurrent first reads of one span share one request. A failed read
+// keeps nothing. Bounded by count; the oldest cell and measure leaves first.
+export const CLIMATE_FIRST_YEAR = 1950;
+export const CLIMATE_LAST_YEAR = 2050;
+export const CLIMATE_MAX_YEARS = 10;
+export const CLIMATE_CACHE_MAX = 500;
+// A model's year counts when nearly all of its days hold a value.
+export const CLIMATE_MIN_DAYS = 358;
+export const CLIMATE_HOT_DAY_C = 30;
+export const CLIMATE_HEAVY_RAIN_MM = 20;
+export const CLIMATE_DRY_DAY_MM = 1;
+export const CLIMATE_MODELS = Object.freeze([
+  { id: "CMCC_CM2_VHR4", model: "CMCC-CM2-VHR4", institution: "Fondazione Centro Euro-Mediterraneo sui Cambiamenti Climatici (Italy)" },
+  { id: "FGOALS_f3_H", model: "FGOALS-f3-H", institution: "Chinese Academy of Sciences (China)" },
+  { id: "HiRAM_SIT_HR", model: "HiRAM-SIT-HR", institution: "Research Center for Environmental Changes, Academia Sinica (Taiwan)" },
+  { id: "MRI_AGCM3_2_S", model: "MRI-AGCM3-2-S", institution: "Meteorological Research Institute (Japan)" },
+  { id: "EC_Earth3P_HR", model: "EC-Earth3P-HR", institution: "EC-Earth consortium (Europe)" },
+  { id: "MPI_ESM1_2_XR", model: "MPI-ESM1-2-XR", institution: "Max Planck Institute for Meteorology (Germany)" },
+  { id: "NICAM16_8S", model: "NICAM16-8S", institution: "Japan Agency for Marine-Earth Science and Technology (Japan)" },
+].map(Object.freeze));
+// measure -> the daily field read and the yearly metrics made from it.
+// `temp` marks a metric that is a temperature (converted for units=fahrenheit).
+export const CLIMATE_VARIABLES = Object.freeze({
+  temperature_mean: { daily: "temperature_2m_mean", metrics: { mean: { temp: true, label: "annual mean of the daily mean temperature" } } },
+  temperature_max: { daily: "temperature_2m_max", metrics: { mean: { temp: true, label: "annual mean of the daily high" }, hotDays: { label: `days with a high of ${CLIMATE_HOT_DAY_C} °C (${CLIMATE_HOT_DAY_C * 9 / 5 + 32} °F) or more` } } },
+  temperature_min: { daily: "temperature_2m_min", metrics: { mean: { temp: true, label: "annual mean of the daily low" }, frostDays: { label: "days with a low under 0 °C (32 °F)" } } },
+  precipitation: { daily: "precipitation_sum", metrics: { total: { label: "annual precipitation, mm" }, heavyRainDays: { label: `days with ${CLIMATE_HEAVY_RAIN_MM} mm or more` }, longestDrySpellDays: { label: `longest run of days under ${CLIMATE_DRY_DAY_MM} mm inside the calendar year` } } },
+});
+export const CLIMATE_NOTE = "Climate model output, not a forecast, a measurement or advice: seven CMIP6 HighResMIP model runs on a high-emissions pathway (close to RCP8.5), downscaled and bias-corrected by Open-Meteo. A single year is one model's weather, not a prediction for that year; compare multi-year periods and read the range across models.";
+const climateCache = new Map(); // "lat,lon|variable" -> Map(year -> { modelId: metrics | null })
+const climateInFlight = new Map();
+export function _resetClimateCache() { climateCache.clear(); climateInFlight.clear(); }
+export function _climateCacheStats() { return { entries: climateCache.size, years: [...climateCache.values()].reduce((a, m) => a + m.size, 0) }; }
+
+/** One model's yearly metrics from its daily values (°C or mm): year -> metrics, or null for a year it does not cover. */
+export function climateYearly(variable, times, values) {
+  const byYear = new Map();
+  for (let k = 0; k < times.length; k++) {
+    const y = Number(String(times[k]).slice(0, 4));
+    let r = byYear.get(y);
+    if (!r) { r = { n: 0, sum: 0, count: 0, run: 0, longest: 0 }; byYear.set(y, r); }
+    const v = num(values?.[k]);
+    if (v === null) { r.run = 0; continue; }
+    r.n += 1; r.sum += v;
+    if (variable === "temperature_max") { if (v >= CLIMATE_HOT_DAY_C) r.count += 1; }
+    else if (variable === "temperature_min") { if (v < 0) r.count += 1; }
+    else if (variable === "precipitation") {
+      if (v >= CLIMATE_HEAVY_RAIN_MM) r.count += 1;
+      if (v < CLIMATE_DRY_DAY_MM) { r.run += 1; if (r.run > r.longest) r.longest = r.run; } else r.run = 0;
+    }
+  }
+  const out = new Map();
+  for (const [y, r] of byYear) {
+    if (r.n < CLIMATE_MIN_DAYS) { out.set(y, null); continue; }
+    if (variable === "precipitation") out.set(y, { total: r.sum, heavyRainDays: r.count, longestDrySpellDays: r.longest });
+    else if (variable === "temperature_max") out.set(y, { mean: r.sum / r.n, hotDays: r.count });
+    else if (variable === "temperature_min") out.set(y, { mean: r.sum / r.n, frostDays: r.count });
+    else out.set(y, { mean: r.sum / r.n });
+  }
+  return out;
+}
+
+async function climateYears(cell, variable, startYear, endYear) {
+  const key = `${cell.lat},${cell.lon}|${variable}`;
+  let kept = climateCache.get(key);
+  if (kept) { climateCache.delete(key); climateCache.set(key, kept); }
+  const want = [];
+  for (let y = startYear; y <= endYear; y++) want.push(y);
+  const missing = want.filter((y) => !kept?.has(y));
+  if (missing.length) {
+    const lo = missing[0], hi = missing[missing.length - 1];
+    const flightKey = `${key}|${lo}-${hi}`;
+    let read = climateInFlight.get(flightKey);
+    if (!read) {
+      read = (async () => {
+        const field = CLIMATE_VARIABLES[variable].daily;
+        const params = new URLSearchParams({ latitude: cell.lat, longitude: cell.lon, start_date: `${lo}-01-01`, end_date: `${hi}-12-31`, daily: field, models: CLIMATE_MODELS.map((m) => m.id).join(","), timezone: "GMT" });
+        const data = await openMeteoJson("climate", "/v1/climate", params);
+        const d = data?.daily;
+        if (!Array.isArray(d?.time) || d.time.length < CLIMATE_MIN_DAYS) throw bad("Open-Meteo returned no climate model data for this location", 502);
+        const perModel = CLIMATE_MODELS.map((m) => [m.id, climateYearly(variable, d.time, d[`${field}_${m.id}`])]);
+        const years = new Map();
+        for (let y = lo; y <= hi; y++) years.set(y, Object.fromEntries(perModel.map(([id, byYear]) => [id, byYear.get(y) ?? null])));
+        // An answer in which no model covers any year is a failed read, and is not kept.
+        if (![...years.values()].some((row) => Object.values(row).some(Boolean))) throw bad("Open-Meteo returned no climate model data for this location", 502);
+        const into = climateCache.get(key) ?? new Map();
+        for (const [y, row] of years) into.set(y, row);
+        climateCache.delete(key);
+        climateCache.set(key, into);
+        while (climateCache.size > CLIMATE_CACHE_MAX) climateCache.delete(climateCache.keys().next().value);
+        return years;
+      })();
+      climateInFlight.set(flightKey, read);
+      read.then(() => {}, () => {}).finally(() => climateInFlight.delete(flightKey));
+    }
+    const got = await read;
+    // This call's own read answers it even when the cell has since left the set.
+    kept = new Map([...(climateCache.get(key) ?? kept ?? []), ...got]);
+  }
+  return want.map((y) => ({ year: y, byModel: kept.get(y) }));
+}
+const medianOf = (xs) => { const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
 // --- forecast-skill ----------------------------------------------------------
 export const SKILL_LEADS = 7;
@@ -639,6 +756,88 @@ export const WEATHER_ENERGY_TOOLS = [
         turbine: { hubHeight, capacityKw, ...curve },
         totals: { energyKwh: round(share * capacityKw, 0), capacityFactor: round(share / hours, 3), hours, hoursAboveCutOut: rows.reduce((a, r) => a + r.hoursAboveCutOut, 0) },
         days: rows, method: WIND_METHOD, source: "api.open-meteo.com (CC BY 4.0)",
+      };
+    },
+  },
+  {
+    route: "GET /api/climate-projection",
+    name: "Climate model projection by year, 1950-2050",
+    slug: "climate-projection",
+    upstreamHosts: ["climate-api.open-meteo.com"],
+    attribution: "open-meteo-cmip6",
+    category: "data",
+    price: "$0.005",
+    description:
+      `Climate model projection for any point on land, ${CLIMATE_FIRST_YEAR} to ${CLIMATE_LAST_YEAR}: for each year, the median and range across seven CMIP6 high-resolution models of one measure (mean, high or low temperature with hot or frost days, or precipitation with heavy-rain days and the longest dry spell), plus each model's mean over the period. Up to ${CLIMATE_MAX_YEARS} years a call, by coordinates, read at the 0.25 degree cell. Model output on a high-emissions pathway, not a forecast or advice. ?lat=41.88&lon=-87.63&startYear=2041&endYear=2050&variable=temperature_max. ${ATTRIBUTIONS["open-meteo-cmip6"]}`,
+    tags: ["climate", "projection", "cmip6", "climate-risk", "temperature", "precipitation", "weather"],
+    discovery: {
+      input: { lat: 41.8781, lon: -87.6298, startYear: 2041, endYear: 2050, variable: "temperature_max" },
+      inputSchema: {
+        properties: {
+          lat: { type: "number", description: "Latitude, -90 to 90" },
+          lon: { type: "number", description: "Longitude, -180 to 180" },
+          startYear: { type: "integer", description: `First year, ${CLIMATE_FIRST_YEAR} to ${CLIMATE_LAST_YEAR} (default: ${CLIMATE_MAX_YEARS - 1} years before endYear)` },
+          endYear: { type: "integer", description: `Last year, ${CLIMATE_FIRST_YEAR} to ${CLIMATE_LAST_YEAR} (default ${CLIMATE_LAST_YEAR}); at most ${CLIMATE_MAX_YEARS} years in all` },
+          variable: { type: "string", enum: Object.keys(CLIMATE_VARIABLES), description: "The measure: temperature_mean (default), temperature_max (with hot days), temperature_min (with frost days) or precipitation (with heavy-rain days and the longest dry spell)" },
+          units: { type: "string", description: "celsius (default) or fahrenheit for temperatures; precipitation in mm" },
+        },
+        required: ["lat", "lon"],
+      },
+      output: {
+        example: {
+          lat: 41.8781, lon: -87.6298, cell: { lat: 42, lon: -87.75 }, variable: "temperature_max", startYear: 2041, endYear: 2050, units: "°C",
+          metrics: { mean: "annual mean of the daily high", hotDays: "days with a high of 30 °C (86 °F) or more" },
+          summary: { models: 6, mean: { median: 15.6, min: 15.3, max: 16 }, hotDays: { median: 44.4, min: 37.1, max: 48.2 } },
+          years: [{ year: 2041, models: 7, mean: { median: 15.3, min: 15, max: 16.7 }, hotDays: { median: 43, min: 31, max: 61 } }],
+          models: [{ model: "CMCC-CM2-VHR4", institution: "Fondazione Centro Euro-Mediterraneo sui Cambiamenti Climatici (Italy)", years: 10, mean: 16, hotDays: 41.7 }],
+          coverage: { returned: 69, matched: 70, complete: false, truncated: true, missing: [{ model: "EC-Earth3P-HR", years: [2050] }] },
+          kind: "climate model output",
+          note: CLIMATE_NOTE,
+          source: "climate-api.open-meteo.com (CC BY 4.0)",
+          credit: CMIP6_CREDIT,
+        },
+      },
+    },
+    handler: async (i) => {
+      const { lat, lon } = requireCoords(i);
+      const variable = i.variable === undefined || i.variable === null || i.variable === "" ? "temperature_mean" : i.variable;
+      if (typeof variable !== "string" || !Object.hasOwn(CLIMATE_VARIABLES, variable)) throw bad(`"variable" must be one of: ${Object.keys(CLIMATE_VARIABLES).join(", ")}`);
+      const unit = tempUnitOf(i.units);
+      const endYear = intIn(i.endYear, "endYear", CLIMATE_LAST_YEAR, CLIMATE_FIRST_YEAR, CLIMATE_LAST_YEAR);
+      const startYear = intIn(i.startYear, "startYear", Math.max(CLIMATE_FIRST_YEAR, endYear - CLIMATE_MAX_YEARS + 1), CLIMATE_FIRST_YEAR, CLIMATE_LAST_YEAR);
+      if (endYear < startYear) throw bad('"endYear" must be on or after "startYear"');
+      if (endYear - startYear + 1 > CLIMATE_MAX_YEARS) throw bad(`The range must be ${CLIMATE_MAX_YEARS} years or fewer; call again for further years`);
+      const cell = cellOf(lat, lon);
+      const rows = await climateYears(cell, variable, startYear, endYear);
+      const metrics = CLIMATE_VARIABLES[variable].metrics;
+      const names = Object.keys(metrics);
+      const isTemp = variable !== "precipitation";
+      const out = (name, v) => (metrics[name].temp ? tempOut(v, unit) : round(v));
+      const spread = (name, xs) => (xs.length ? { median: out(name, medianOf(xs)), min: out(name, Math.min(...xs)), max: out(name, Math.max(...xs)) } : null);
+      const years = rows.map(({ year, byModel }) => {
+        const have = CLIMATE_MODELS.map((m) => byModel[m.id]).filter(Boolean);
+        return { year, models: have.length, ...Object.fromEntries(names.map((n) => [n, spread(n, have.map((x) => x[n]))])) };
+      });
+      const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+      const perModel = CLIMATE_MODELS.map((m) => {
+        const have = rows.map((r) => r.byModel[m.id]).filter(Boolean);
+        return { m, n: have.length, means: have.length ? Object.fromEntries(names.map((n) => [n, mean(have.map((x) => x[n]))])) : null, missing: rows.filter((r) => !r.byModel[m.id]).map((r) => r.year) };
+      });
+      const answered = perModel.reduce((a, p) => a + p.n, 0);
+      if (!answered) throw bad("Open-Meteo returned no climate model data for these years at this location", 502);
+      // The period summary compares like with like: only models that cover every year asked for.
+      const whole = perModel.filter((p) => p.n === rows.length);
+      return {
+        lat, lon, cell, variable, startYear, endYear, units: isTemp ? tempLabel(unit) : "mm",
+        metrics: Object.fromEntries(names.map((n) => [n, metrics[n].label])),
+        summary: whole.length ? { models: whole.length, ...Object.fromEntries(names.map((n) => [n, spread(n, whole.map((p) => p.means[n]))])) } : null,
+        years,
+        models: perModel.filter((p) => p.n).map((p) => ({ model: p.m.model, institution: p.m.institution, years: p.n, ...Object.fromEntries(names.map((n) => [n, out(n, p.means[n])])) })),
+        coverage: { ...partialFields(rows.length * CLIMATE_MODELS.length, answered), missing: perModel.filter((p) => p.missing.length).map((p) => ({ model: p.m.model, years: p.missing })) },
+        kind: "climate model output",
+        note: CLIMATE_NOTE,
+        source: "climate-api.open-meteo.com (CC BY 4.0)",
+        credit: CMIP6_CREDIT,
       };
     },
   },
