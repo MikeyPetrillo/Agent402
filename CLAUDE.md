@@ -321,9 +321,10 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   `MCP_REGISTRY_PRIVATE_KEY` (environment `agent402 / production`); the earlier name is marked
   moved there (`scripts/test-registry-name.js`, `scripts/test-ci-gating.js`).
 - The deploy job's "Bazaar listing validation on the new build" step (after Verify, keys blanked)
-  runs `scripts/bazaar-validate.js` against production up to three times a minute apart: a clean
-  run passes, an INVALID run with no clean run fails the job, three unreadable runs warn
-  (`scripts/test-deploy-release-order.js` pins the step).
+  runs `scripts/bazaar-validate.js` against production up to three times a minute apart and
+  grades the runs per route (`scripts/bazaar-gate.js`): a route valid on any run passes, a route
+  read INVALID and valid on no run fails the job, a route no run could read warns
+  (`scripts/test-deploy-release-order.js` pins the step; `scripts/test-bazaar-gate.js` runs it).
 - `heartbeat.yml` probes prod on a schedule and opens issues for outages and low balances; a
   daily paid canary (`scripts/paid-canary.js`) buys across every rail. No open issues = healthy.
 - An issue a scheduled check opens is public, so it carries fixed neutral text: the title
