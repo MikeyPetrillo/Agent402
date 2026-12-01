@@ -7,6 +7,7 @@
 // under the session wire, the signed receipt, no sale and no debt for a call
 // that was not served, the status word, the statement and the rails entry.
 import "./lib/offline-stores.js";
+import { waitUntil } from "./lib/wait-until.js";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
@@ -184,7 +185,7 @@ try {
     assert.equal(st.status, "open");
     assert.equal(st.spent, "0.003000", "three kept calls");
     let settled = 0n;
-    for (let i = 0; i < 40 && settled === 0n; i++) { await new Promise((r) => setTimeout(r, 500)); settled = chain.channel(channelId).settled; }
+    await waitUntil(() => { settled = chain.channel(channelId).settled; return settled !== 0n; }, { stepMs: 500 });
     assert.ok(settled > 0n, "the sweep settled the channel");
     const after = await (await fetch(`${on.url}/api/mpp/session/${channelId}`)).json();
     assert.equal(BigInt(Math.round(Number(after.settledOnChain) * 1e6)), settled);
