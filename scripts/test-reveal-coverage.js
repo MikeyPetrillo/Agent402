@@ -56,9 +56,10 @@ ok(/querySelectorAll\('header,section,\[data-reveal\]'\)/.test(chromeSrc),
 // test measures the same "real elements" it always claimed to. */
 // 2026-11 trims, on purpose: "/" went from 9 to 5 (hero plus four sections);
 // /what-is-x402 lost its closing CTA panel (9) and /sell its demand,
-// two-ways, chains, earn and closing panels (6).
+// two-ways, chains, earn and closing panels (6). /what-is-x402 then lost
+// its history section, which its FAQ answers (8).
 const MIN_SECTIONS = {
-  "/": 5, "/base": 4, "/marketplace": 7, "/pricing": 6, "/leaderboard": 5, "/skills": 6, "/tools": 4, "/what-is-x402": 9, "/sell": 6,
+  "/": 5, "/base": 4, "/marketplace": 7, "/pricing": 6, "/leaderboard": 5, "/skills": 6, "/tools": 4, "/what-is-x402": 8, "/sell": 6,
   "/docs": 6, "/status": 4, "/faq": 2, "/revenue": 4, "/playground": 2,
   "/changelog": 2, "/blog": 2, "/transparency": 2, "/privacy": 2, "/terms": 2,
   "/workflows": 3, "/quickstart": 3, "/guides": 2,
