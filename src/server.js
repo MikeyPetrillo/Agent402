@@ -60,6 +60,7 @@ import { createDiscoverySnapshots } from "./discovery-snapshots.js";
 import { createBoundedMemo, SHED } from "./bounded-memo.js";
 import { createInFlightGauge, raceDeadline } from "./inflight-gauge.js";
 import { posthogProxyPathAllowed, posthogProxyTypeAllowed, noteRefusedPosthogPath } from "./posthog-proxy.js";
+import { wantsEarlyListener, bindEarlyListener, adoptEarlyListener } from "./early-listener.js";
 import { manageTokenFrom, MANAGE_RESPONSE_HEADERS } from "./manage-token.js";
 import express from "express";
 import compression from "compression";
@@ -1202,7 +1203,10 @@ registerOfferedNetworks(enabledNetworks(NETWORK).map((n) => PAY_NETWORKS[n]).fil
 const FREE_MODE = process.env.FREE_MODE === "true";
 // FR4-06: fail fast on a partial render-worker config (one of URL/token set).
 assertWorkerConfig();
-const BASE_URL = process.env.BASE_URL || `http://127.0.0.1:${PORT}`;
+// A PORT=0 boot with no BASE_URL binds its listener now, so its own address
+// is known to everything below (src/early-listener.js).
+const EARLY_LISTENER = wantsEarlyListener(process.env) ? await bindEarlyListener() : null;
+const BASE_URL = process.env.BASE_URL || `http://127.0.0.1:${EARLY_LISTENER ? EARLY_LISTENER.address().port : PORT}`;
 // render's read (src/tools/render-static.js): the served HTML when it carries
 // the page's content, else headless Chromium, on the secretless browser worker
 // when one is configured (F02/F04) and in-process otherwise. The URL's
@@ -14727,6 +14731,9 @@ void loadDiscoveryRefusals();
 // more before it listens, as a slow store load does, so the readiness suite can
 // tell a hold measured from process start from one measured from listen.
 if (READY_TEST_HOOKS) { const ms = Math.min(30_000, Math.max(0, Number(testSeam("READY_TEST_LISTEN_DELAY_MS")) || 0)); if (ms) await new Promise((ok) => setTimeout(ok, ms)); }
+// A listener bound at the top of this file (a PORT=0 boot with no BASE_URL)
+// is the one the app listens on: it is handed over here, already bound.
+if (EARLY_LISTENER) app.listen = (_port, onListening) => adoptEarlyListener(EARLY_LISTENER, app, onListening);
 const httpServer = app.listen(PORT, () => {
   listenedAt = Date.now();
   noteListening(listenedAt);
