@@ -22,6 +22,8 @@
 //   node scripts/test-contractor-report.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/guard-dns-offline.js"; // the guard's name lookups answer here, not from the machine's resolver (see the file)
+import "./lib/contractor-report-on.js"; // the product under test is behind a switch that is off by default (see the file)
+import { serverSource } from "./lib/server-source.js";
 import { readFileSync } from "node:fs";
 
 process.env.OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || "test-key-not-real";
@@ -180,7 +182,7 @@ try {
   delete HUMAN_PRODUCTS[slug];
   try { ok(!/contractor/i.test(humanReportsPage("https://example.test")), "with the product off sale the storefront shows no card and no copy for it"); }
   finally { HUMAN_PRODUCTS[slug] = saved; }
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/contractor: \(v\) => \(\{ recipient: v \}\)/.test(server) && /contractor: \(\) => \(out\?\.query \? `Federal awards: \$\{out\.query\}`/.test(server) && (server.match(/\.\.\.CONTRACTOR_TOOLS/g) || []).length === 3, "the card path hands the buyer's text to the handler as `recipient`, titles the report, and the kit is in the catalog, the model-backed list and the card handlers");
   for (const [f, re] of [["../assets/js/reports.js", /"contractor": "contractor-report"/], ["../assets/js/report-view.js", /contractor: "Federal Contractor Report"/], ["../src/sample-reports.js", /contractor: "recipient"/]]) ok(re.test(readFileSync(new URL(f, import.meta.url), "utf8")), `${f.split("/").pop()} knows the report kind`);
 }

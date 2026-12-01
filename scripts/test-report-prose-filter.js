@@ -10,6 +10,7 @@
 // No network: fetch answers only the stubbed synthesis call.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/guard-dns-offline.js"; // the guard's name lookups answer here, not from the machine's resolver (see the file)
+import "./lib/contractor-report-on.js"; // the contractor kit runs here end to end; its switch is off by default (see the file)
 import { readFileSync, readdirSync } from "node:fs";
 import { Jimp } from "jimp";
 

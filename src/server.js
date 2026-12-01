@@ -783,7 +783,10 @@ import { RESEARCH_DEEP_TOOLS } from "./tools/research-deep-kit.js";
 import { FUND_TOOLS } from "./tools/fund-report-kit.js";
 import { DOMAIN_AUDIT_TOOLS } from "./tools/domain-audit-kit.js";
 import { RECALL_TOOLS, probeRecalls, normRecallQuery } from "./tools/recall-report-kit.js";
-import { CONTRACTOR_TOOLS } from "./tools/contractor-report-kit.js";
+// Listed only with CONTRACTOR_REPORT=on (src/contractor-report-switch.js).
+import { contractorToolsEnabled } from "./tools/contractor-report-kit.js";
+import { CONTRACTOR_REPORT_SLUGS, contractorReportEnabled, contractorReportNotOffered } from "./contractor-report-switch.js";
+const CONTRACTOR_TOOLS = contractorToolsEnabled();
 import { TOKEN_BRIEF_TOOLS as TOKEN_BRIEF_TOOLS_ALL, probeTokenBrief, describeTokenChanges } from "./tools/token-brief-kit.js";
 import { LINKEDIN_TOOLS } from "./tools/linkedin-article-kit.js";
 import { IPO_TOOLS, probeIpos, normIpoKeyword } from "./tools/ipo-report-kit.js";
@@ -4728,6 +4731,19 @@ if (!kalshiToolsEnabled()) {
     if (!slug) return next();
     res.set("Cache-Control", "no-store");
     return res.status(503).json({ ok: false, error: "not-offered", slug, message: kalshiNotOffered().message, list: `${BASE_URL}/api/pricing`, ...errorCodeField(503) });
+  });
+}
+
+// With CONTRACTOR_REPORT off (src/contractor-report-switch.js) the federal
+// contractor report is not listed anywhere; a call to its route answers the
+// same free 503 naming the slug, ahead of every payment gate.
+if (!contractorReportEnabled()) {
+  const notOffered = new Map([...CONTRACTOR_REPORT_SLUGS].map((slug) => [`/v1/${slug}`, slug]));
+  app.use((req, res, next) => {
+    const slug = notOffered.get(String(req.path || "").toLowerCase().replace(/\/+$/, ""));
+    if (!slug) return next();
+    res.set("Cache-Control", "no-store");
+    return res.status(503).json({ ok: false, error: "not-offered", slug, message: contractorReportNotOffered().message, list: `${BASE_URL}/api/pricing`, ...errorCodeField(503) });
   });
 }
 

@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1210 variables in 119 groups.
+1211 variables in 119 groups.
 
 ## Contents
 
@@ -1697,6 +1697,7 @@ holds it.
 | `COHORT_CALLS_PER_HOUR` | Cohort calls per hour. |  | `src/sales-ledger.js` |
 | `COHORT_TOOLS_PER_DAY` | Cohort tools per day. |  | `src/sales-ledger.js` |
 | `COMPANY_POSTAL_ADDRESS` | Company postal address. |  | `src/email.js` |
+| `CONTRACTOR_REPORT` | on offers the federal contractor report (listed, sold by card and served); unset or any other value leaves it unlisted and unsold, and its route answers a free 503. |  | `src/contractor-report-switch.js` |
 | `CRYPTO_USER_AGENT` | Crypto user agent. |  | `src/tools/crypto-kit.js`, `src/tools/crypto-markets-kit.js` |
 | `DATABASE_URL` | Postgres connection string the analytics stores fall back to and the boot reachability ping reads. |  | `src/analytics-db.js`, `src/leads-db.js`, `src/search-data.js` |
 | `DATASET_MAX_ROWS` | Dataset maximum rows. |  | `src/dataset-snapshot.js` |

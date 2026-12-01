@@ -21,6 +21,7 @@ import { safeFetch } from "./fetch-guard.js";
 import { ceilingPassed } from "../run-ceiling.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { notChargedHere } from "../not-charged.js";
+import { contractorReportEnabled, contractorReportNotOffered } from "../contractor-report-switch.js";
 
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
@@ -317,6 +318,9 @@ ${material}`;
 export function makeContractorHandler(tierSlug) {
   const run = makeContractorHandlerInner(tierSlug);
   return async (input, req) => {
+    // CONTRACTOR_REPORT off (src/contractor-report-switch.js): no read leaves
+    // this server and no run is counted.
+    if (!contractorReportEnabled()) throw contractorReportNotOffered();
     try { return await run(input, req); }
     catch (e) { try { recordCompositeUsage({ slug: tierSlug, upstreamUsd: 0, ok: false, priceUsd: priceUsdOf(CONTRACTOR_TIERS[tierSlug]) }); } catch { /* never mask */ } throw e; }
   };
@@ -337,6 +341,12 @@ const OUT_EXAMPLE = {
   meta: { disclaimer: CONTRACTOR_DISCLAIMER, tier: "contractor-report", query: "Example Systems", queryType: "name", awards_shown: 15, contract_awards_total: 42, exclusions_checked: false, sources_cited: 6, synthesis_model: SYNTH },
   grounding: { verdict: "ok", checked: 31, unsupportedCount: 0 },
 };
+
+/** The kit as this server lists it: the report with CONTRACTOR_REPORT=on, nothing
+ *  otherwise (src/contractor-report-switch.js). */
+export function contractorToolsEnabled(env = process.env) {
+  return contractorReportEnabled(env) ? CONTRACTOR_TOOLS : [];
+}
 
 export const CONTRACTOR_TOOLS = [
   {

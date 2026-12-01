@@ -314,6 +314,9 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   restricts both), exclusion records are not read and the report says so, and every fetched name and description
   reaches the model inside `quotedMaterial`. A read the source refuses as malformed is our 500. Not marked cleared
   for resale. Suite: `scripts/test-contractor-report.js`; live probe leg in `scripts/test-report-probes.js`.
+  Off unless `CONTRACTOR_REPORT=on` (`src/contractor-report-switch.js`): unlisted, unsold on `/reports`, a free 503
+  on its route ahead of every gate, no upstream read; README and the reports wiki page do not name it while it is off
+  on the hosted server. Suite: `scripts/test-contractor-report-switch.js`.
 - **Named speech and transcription models** (`src/speech-additions.js`): newer models from providers already
   sent to, reachable only by `model` on `POST /v1/audio/speech` (`speechAdditions()`, the whole chain behind
   the named one) and on the URL transcribe routes (`sttAdditions(tier)`, `sttModelOf`; over the transcription

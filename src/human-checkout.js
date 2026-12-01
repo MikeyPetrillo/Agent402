@@ -83,6 +83,7 @@ import { createDeadLetter, everyMs } from "./ledger-mirror.js";
 import { priceUsdFor as agentPriceUsdFor } from "./report-tiers.js";
 import { randomBytes } from "node:crypto";
 import { rugcheckEnabled } from "./rugcheck-switch.js";
+import { contractorReportEnabled } from "./contractor-report-switch.js";
 import { cleanSaleSource } from "./sale-source.js";
 import { createWithConsent, REPORT_REFUND_LINE, FOLLOWUPS_FIELD, START_NOW_FIELD, followupsOptedOut, startNowAgreed, consentRecordOf } from "./checkout-consent.js";
 import { REPORT_MODEL_NOTE, reportIsModelWritten } from "./report-disclosure.js";
@@ -213,6 +214,9 @@ export function isReportPurchase(session) {
   return typeof product === "string" && REPORT_PRODUCT_KEYS.has(product) && !session.metadata.credits_pack;
 }
 if (!rugcheckEnabled()) delete HUMAN_PRODUCTS["token-brief"];
+// The federal contractor report is sold only with CONTRACTOR_REPORT=on
+// (src/contractor-report-switch.js); off, a session for it finds no product.
+if (!contractorReportEnabled()) delete HUMAN_PRODUCTS["contractor-report"];
 
 // Stripe metadata: <= 50 keys, value <= 500 chars. Inputs are capped at 2000
 // chars (createSession), so four 500-char chunks always suffice.

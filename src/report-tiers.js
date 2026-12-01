@@ -18,6 +18,7 @@ import { INSIDER_TIERS } from "./tools/insider-flow-kit.js";
 import { TOKEN_RISK_TIERS } from "./tools/token-risk-kit.js";
 import { TOKEN_BRIEF_TIERS } from "./tools/token-brief-kit.js";
 import { rugcheckEnabled } from "./rugcheck-switch.js";
+import { contractorReportEnabled } from "./contractor-report-switch.js";
 import { FILING_TIERS } from "./tools/filing-watch-kit.js";
 import { TICKER_PACK_TIERS } from "./tools/ticker-pack-kit.js";
 import { LINKEDIN_TIERS } from "./tools/linkedin-article-kit.js";
@@ -72,7 +73,7 @@ export function reportLadderProse({ humanProducts = null, monitorProducts = null
     tiers("SEC filing", ["filing-report"]),
     tiers("domain audit", ["domain-audit", "domain-audit-pro"]),
     tiers("FDA recall", ["recall-report"]),
-    tiers("federal contractor", ["contractor-report"]),
+    ...(contractorReportEnabled() ? [tiers("federal contractor", ["contractor-report"])] : []),
     tiers("insider flow", ["insider-report"]),
     tiers("market brief", ["market-brief"]),
     ...(rugcheckEnabled() ? [tiers("token brief", ["token-brief"])] : []),
