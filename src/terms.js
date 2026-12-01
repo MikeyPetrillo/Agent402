@@ -432,18 +432,13 @@ permitted, liability is limited to the smallest amount the law allows.</p>
 federal law, without regard to conflict-of-laws rules. Before filing any claim, you agree to first
 contact <a href="mailto:help@agent402.tools">help@agent402.tools</a> and attempt in good faith to
 resolve the dispute informally for 30 days.</p>
-<p id="arbitration"><b>Arbitration and class-action waiver.</b> Any dispute not resolved informally will be settled by
-<b>binding individual arbitration</b> administered by the American Arbitration Association under its
-Consumer Arbitration Rules (if you are an individual using the service for personal purposes) or its
-Commercial Arbitration Rules (otherwise), conducted in English. <b>By agreeing to arbitration, you and we
-each give up the right to a jury trial for any dispute that is arbitrated. You and we each waive the right
-to participate in a class action, class arbitration, or representative proceeding</b> - disputes may be
-brought only in an individual capacity. Either party may instead bring an individual claim in small-claims
-court, and either party may seek injunctive relief in court for intellectual-property infringement,
-unauthorized access, or abuse of the service. For any matter not subject to arbitration, you consent to the
-exclusive jurisdiction and venue of the state and federal courts located in North Carolina. Where the law
+<p id="courts"><b>Courts and class-action waiver.</b> A dispute not resolved informally is decided by the state
+and federal courts located in North Carolina, and you and we each consent to their exclusive jurisdiction and
+venue. Either party may instead bring an individual claim in a small-claims court that has jurisdiction over it.
+<b>To the extent the law allows, you and we each agree to bring claims only in an individual capacity, and not
+as a plaintiff or class member in a class action or representative proceeding.</b> Where the law
 allows a shorter period, any claim must be filed within one year of when it arose; this limit does not apply to
-a claim by a consumer under a law that sets a longer period.</p>
+a claim by a consumer under a law that sets a longer period. Nothing in this section waives a right you have by law.</p>
 
 <h2 id="general">General</h2>
 <p>These terms are the entire agreement between you and ${LEGAL_ENTITY_SENTENCE} regarding the hosted
@@ -475,8 +470,7 @@ ${ledgerFooterCompact()}`;
     `An x402 payment on our own routes settles only after a successful response.${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE}` : ""} Payments and Refunds list when a charge is owed back to the paying wallet.`,
     "Monitors renew automatically until canceled.",
     "Liability is capped at the greater of what you paid for the call at issue or one U.S. dollar; this limit does not reduce any refund or repayment these terms say we owe you.",
-    "A dispute unresolved informally after 30 days goes to binding individual arbitration or small-claims court; class actions are waived.",
-    "Either side may ask a court to stop infringement, unauthorized access or abuse.",
+    "A dispute unresolved informally after 30 days goes to the state and federal courts in North Carolina, or to small-claims court; where the law allows, claims are brought individually and not as a class.",
     "Where the law allows, claims must be filed within one year.",
     "This summary does not replace the full text below, which governs.",
   ]);

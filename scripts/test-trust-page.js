@@ -300,8 +300,13 @@ ok(llmsFullTxt(BASE, {}).includes(`(${BASE}/trust)`), "llms-full.txt lists /trus
   process.env.REDIS_URL = "redis://default:p@redis.example.com:6379";
   ok(!/private network/.test(pageText(trustPage(BASE))), "one store on a public host: the sentence is gone");
   for (const [k, v] of [["STATE_DATABASE_URL", keep.db], ["REDIS_URL", keep.redis]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
-  ok(/personal data breach is handled by a person[\s\S]{0,120}data processing addendum/.test(text) && /href="\/dpa"/.test(trustPage(BASE)) && /gives us no contact address/.test(text), "/trust states who handles a breach, where a business customer's notice is set out and which buyers can be written to");
-  ok(!/we (will )?notify you/i.test(text), "/trust makes no notice promise the server has no sender for");
+  const { BREACH_NOTICE_SENTENCE } = await import("../src/trust-page.js");
+  const privacyText = pageText(privacyPage(BASE));
+  ok(BREACH_NOTICE_SENTENCE === "If a breach affects your personal data, we notify you and the authorities the law requires, without undue delay." && text.includes(BREACH_NOTICE_SENTENCE) && privacyText.includes(BREACH_NOTICE_SENTENCE) && /id="breach"/.test(privacyPage(BASE)), "/trust and /privacy state the breach notice in the same words");
+  ok(/gives us no contact address/.test(text) && /gives us no\s+contact address/.test(privacyText) && /href="\/dpa"/.test(trustPage(BASE)), "both pages say a wallet-only buyer gave no contact address, and /trust links the addendum's notice");
+  // The sentence ships with what the operator works from: the contact counts by product.
+  const server = src("src/server.js");
+  ok(/app\.get\("\/__operator\/buyer-contacts\.json", async \(req, res\) => \{\n  if \(!operatorAuthed\(req\)\) return operatorNotFound\(req, res\);/.test(server) && /buyerContactCounts/.test(src("src/buyer-contacts.js")), "the operator can read which buyer contact points are held, by product");
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

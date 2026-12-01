@@ -24,6 +24,8 @@ import { TOOL_RELIABILITY_PATH, TOOL_RELIABILITY_WINDOW_HOURS, TOOL_RELIABILITY_
 import { receiptsServed, RECEIPT_HEADER, RECEIPT_KEYS_PATH, RECEIPT_VERIFY_PATH, RECEIPT_SSE_COMMENT, RECEIPT_URL_HEADER, RECEIPT_FETCH_PATH } from "./receipt-signing.js";
 import { referralOffered } from "./referral-gate.js";
 import { OP_SESSION_TTL_MS, opSessionIdleMs, durationWords } from "./operator-session-limits.js";
+import { BREACH_NOTICE_SENTENCE } from "./breach-notice.js";
+export { BREACH_NOTICE_SENTENCE };
 
 /** The processors the server sends buyer data to, as the privacy policy names
  *  them. `gets` is what each receives; the guard checks every entry of
@@ -155,7 +157,7 @@ export function trustPage(baseUrl) {
       p: [
         `${link("/status", "/status")} shows only what two observers outside production saw: a scheduled heartbeat and an outside probe that runs every five minutes. A day with no observation shows as no data. Service alarms are public words on ${link("/api/gateway-status", "/api/gateway-status")}, and the observers page the operator on the ones that need a person, one issue per alarm.`,
         `A paid call that was charged but failed is recorded as a debt in the refund ledger and repaid only after the charge is proven on chain. Once a debt has waited past a short grace period, the ${code("refundsOwed")} word reads ${code("owed")} and pages until it is repaid. A card report that fails to generate is refunded to the card.`,
-        `A personal data breach is handled by a person, and the notice a business customer receives is set out in the ${link("/dpa", "data processing addendum")}. A buyer who pays from a wallet gives us no contact address; the buyers we can write to are those whose email we hold (a card purchase, a monitor or an alert).`,
+        `${BREACH_NOTICE_SENTENCE} We write to the email a buyer gave us (a card purchase, a monitor or an alert); a buyer who pays from a wallet gives us no contact address. The notice a business customer receives is set out in the ${link("/dpa", "data processing addendum")}.`,
         ...(toolReliabilityEnabled() ? [`${link(TOOL_RELIABILITY_PATH, code(TOOL_RELIABILITY_PATH))} lists every tool with its success rate and median and 95th percentile latency over the last ${words(Math.round(TOOL_RELIABILITY_WINDOW_HOURS / 24))} days, each marked measured or not enough data. A tool with fewer than ${TOOL_RELIABILITY_MIN_SAMPLE} calls in the window reads not enough data, with no figure; an input the caller got wrong is not counted against the tool.`] : []),
       ],
       links: [["/status", "Status"], ["/api/gateway-status", "Alarm words"], ...(toolReliabilityEnabled() ? [[TOOL_RELIABILITY_PATH, "Per-tool reliability"]] : [])],

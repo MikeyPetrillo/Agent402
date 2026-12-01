@@ -719,7 +719,7 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
     const input = String(inputValue ?? "").trim();
     if (!input) { const e = new Error(`Please provide ${p.inputLabel}.`); e.statusCode = 400; throw e; }
     if (input.length > 2000) { const e = new Error("Input is too long."); e.statusCode = 400; throw e; }
-    // The buyer accepts the terms (checkbox, naming arbitration and the class
+    // The buyer accepts the terms (checkbox, naming the courts and the class
     // waiver), sees the refund rule above the pay button, asks for the report
     // to start at once (the withdrawal acknowledgment), and may turn the
     // follow-up emails off (src/checkout-consent.js).

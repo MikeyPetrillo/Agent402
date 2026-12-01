@@ -38,6 +38,7 @@ import { oneHopPublicBounds } from "./sanctions-screen.js";
 import { sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
 import { endedRecordRetentionPublic, offerRetentionPublic } from "./mpp-subscription-retention.js";
 import { representativesText, withRepresentativesDate } from "./privacy-representatives.js";
+import { BREACH_NOTICE_SENTENCE } from "./breach-notice.js";
 import { publicIndexPrivacyText, publicIndexNoSaleText, withPublicIndexDate, PUBLIC_INDEX_ANCHOR } from "./facilitator-public-index.js";
 import { referralOffered } from "./referral-gate.js";
 import { LEGAL_ENTITY_NAME, FORMER_LEGAL_NAME } from "./legal-entity.js";
@@ -629,6 +630,10 @@ delete it the same way. The service is
 operated from the United States, and the data described here is processed and stored there${directUpstreamWhere}${directUpstreamWhere ? ", and" : ", except"} AI model requests,
 which the model operator serving the call may process in another country (the model provider's listing names
 each operator).</p>
+
+<h2 id="breach">If your data is breached</h2>
+<p>${BREACH_NOTICE_SENTENCE} We write to the email you gave us; a buyer who pays only from a wallet gives us no
+contact address.</p>
 
 <h2 id="children">Children</h2>
 <p>The service is for people 18 and older (see the <a href="/terms">terms</a>) and is not directed at

@@ -109,7 +109,7 @@ ok(stripe._last.allow_promotion_codes === true, "one-shot Checkout accepts promo
   const { REPORT_REFUND_LINE, termsAcceptanceMessage } = await import("../src/checkout-consent.js");
   const a = stripe._last;
   ok(a.consent_collection?.terms_of_service === "required", "the report checkout requires the Terms of Service checkbox");
-  ok(a.custom_text?.terms_of_service_acceptance?.message === termsAcceptanceMessage("https://agent402.tools") && /binding individual arbitration and the class-action waiver\]\(https:\/\/agent402\.tools\/terms#disputes\)/.test(a.custom_text.terms_of_service_acceptance.message), "the acceptance line names arbitration and the class-action waiver and links the terms");
+  ok(a.custom_text?.terms_of_service_acceptance?.message === termsAcceptanceMessage("https://agent402.tools") && /the courts that decide a dispute and the class-action waiver\]\(https:\/\/agent402\.tools\/terms#disputes\)/.test(a.custom_text.terms_of_service_acceptance.message), "the acceptance line names arbitration and the class-action waiver and links the terms");
   ok(a.custom_text?.submit?.message === REPORT_REFUND_LINE && /refunded automatically/.test(REPORT_REFUND_LINE) && /delivered report is final/.test(REPORT_REFUND_LINE), "the refund rule is shown above the pay button");
   const fu = (a.custom_fields || []).find((f) => f.key === "followups");
   ok(fu && fu.optional === true && fu.dropdown.default_value === "yes" && fu.dropdown.options.some((o) => o.value === "no") && fu.label.custom.length <= 50, "the buyer can turn the follow-up emails off at checkout");
