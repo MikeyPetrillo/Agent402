@@ -66,6 +66,7 @@ export function ownStoreEnv(label = "server") {
     RECEIPT_STORE_DB: join(dir, "agent402-receipts.db"),
     HUMAN_CHECKOUT_DIR: join(dir, "human-checkout"),
     WIND_DOWN_FILE: join(dir, "wind-down.json"),
+    PAYEE_TOTALS_FILE: join(dir, "payee-totals.json"),
     WIND_DOWN_BOOK_FILE: join(dir, "wind-down-book.json"),
   };
 }

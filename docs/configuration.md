@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1187 variables in 119 groups.
+1191 variables in 119 groups.
 
 ## Contents
 
@@ -77,9 +77,9 @@ holds it.
 | `ALGORAND_SELLERS_MAX_PAGES` | Most pages the Algorand seller-catalog build reads per listing (1 to 500); rows past the cap are not read. |  | `src/algorand-sellers.js` |
 | `ALGORAND_SELLERS_TTL_MS` | Algorand sellers lifetime, in milliseconds. | `1800000` | `src/algorand-sellers.js` |
 | `ALGORAND_SELLERS_WARM` | off skips the Algorand seller-catalog warm-up at boot and its scheduled refresh; any other value builds it in the background where the Algorand router can run. |  | `src/server.js` |
-| `ALGORAND_UPSTREAM_BUYER_ADDRESS` | Algorand upstream buyer address. |  | `src/own-wallets.js`, `src/payments.js`, `src/server.js` |
+| `ALGORAND_UPSTREAM_BUYER_ADDRESS` | Algorand upstream buyer address. |  | `src/own-wallets.js`, `src/payee-totals.js`, `src/payments.js` and 1 more |
 | `ALGORAND_UPSTREAM_BUYER_LOW_USD` | Algorand upstream buyer low, in USD. | `0.5` | `src/x402-buyer.js` |
-| `ALGORAND_UPSTREAM_BUYER_MNEMONIC` | Mnemonic of the Algorand spending wallet route-execute buys with (a credential, set on the host). |  | `src/x402-buyer.js` |
+| `ALGORAND_UPSTREAM_BUYER_MNEMONIC` | Mnemonic of the Algorand spending wallet route-execute buys with (a credential, set on the host). |  | `src/payee-totals.js`, `src/x402-buyer.js` |
 | `ALGORAND_WALLET_ADDRESS` | Algorand address that receives USDC on the Algorand rail. |  | `src/own-wallets.js`, `src/payments.js`, `src/revenue-live.js` and 1 more |
 
 ## ANALYTICS
@@ -1300,7 +1300,8 @@ holds it.
 | `SOLANA_LEADERBOARD` | Solana leaderboard. | `on` | `src/solana-leaderboard.js` |
 | `SOLANA_RPCS` | Solana RPC endpoints. |  | `src/solana-history-rpc.js` |
 | `SOLANA_RPC_URL` | Solana RPC endpoint URL; unset, the keyed lane when ALCHEMY_API_KEY is set, else the public endpoint listed as the default. | `https://solana-rpc.publicnode.com` | `src/solana-buyer.js`, `src/solana-history-rpc.js`, `src/tools/solana-intel-kit.js` and 1 more |
-| `SOLANA_UPSTREAM_BUYER_KEY` | Private key of the Solana spending wallet route-execute buys with (a credential, set on the host). |  | `src/solana-buyer.js` |
+| `SOLANA_UPSTREAM_BUYER_ADDRESS` | Solana upstream buyer address (read by the yearly totals instead of deriving it from the key). |  | `src/payee-totals.js` |
+| `SOLANA_UPSTREAM_BUYER_KEY` | Private key of the Solana spending wallet route-execute buys with (a credential, set on the host). |  | `src/payee-totals.js`, `src/solana-buyer.js` |
 | `SOLANA_UPSTREAM_BUYER_LOW_USD` | Solana upstream buyer low, in USD. | `0.5` | `src/solana-buyer.js` |
 | `SOLANA_WALLET_ADDRESS` | Solana address that receives USDC; without it the Solana option is left out of every 402. |  | `src/own-wallets.js`, `src/payments.js`, `src/server.js` and 1 more |
 
@@ -1473,7 +1474,8 @@ holds it.
 | `TEMPO_SUBSCRIPTION_RPC_TIMEOUT_MS` | Tempo subscription RPC endpoint timeout, in milliseconds. |  | `src/mpp-subscriptions.js` |
 | `TEMPO_SUBSCRIPTION_VALID_FOR_S` | Tempo subscription valid for, in seconds. |  | `src/mpp-subscriptions.js` |
 | `TEMPO_TRANSFERS_CACHE_FILE` | Tempo transfers cache file path. | `/data/tempo-transfers.json` | `src/tempo-transfers.js` |
-| `TEMPO_UPSTREAM_BUYER_KEY` | Private key of the Tempo spending wallet route-execute buys with (a credential, set on the host). |  | `src/tempo-buyer.js` |
+| `TEMPO_UPSTREAM_BUYER_ADDRESS` | Tempo upstream buyer address (read by the yearly totals instead of deriving it from the key). |  | `src/payee-totals.js` |
+| `TEMPO_UPSTREAM_BUYER_KEY` | Private key of the Tempo spending wallet route-execute buys with (a credential, set on the host). |  | `src/payee-totals.js`, `src/tempo-buyer.js` |
 | `TEMPO_UPSTREAM_BUYER_LOW_USD` | Tempo upstream buyer low, in USD. | `0.5` | `src/tempo-buyer.js` |
 
 ## TOOL
@@ -1645,8 +1647,8 @@ holds it.
 | `X402_SUPPORTED_GUARD` | X402 supported guard. |  | `src/payments.js` |
 | `X402_SUPPORTED_TRY_MS` | X402 supported try, in milliseconds. |  | `src/boot-supported-read.js` |
 | `X402_SYNC_ON_START` | X402 sync on start. |  | `src/leaderboard.js`, `src/model-catalog.js`, `src/payments.js` and 3 more |
-| `X402_UPSTREAM_BUYER_ADDRESS` | X402 upstream buyer address. |  | `src/own-wallets.js`, `src/payments.js`, `src/server.js` and 2 more |
-| `X402_UPSTREAM_BUYER_KEY` | Private key of the Base spending wallet route-execute buys with (a credential, set on the host). |  | `src/tools/attest-kit.js`, `src/upstream-buyer-status.js`, `src/x402-buyer.js` |
+| `X402_UPSTREAM_BUYER_ADDRESS` | X402 upstream buyer address. |  | `src/own-wallets.js`, `src/payee-totals.js`, `src/payments.js` and 3 more |
+| `X402_UPSTREAM_BUYER_KEY` | Private key of the Base spending wallet route-execute buys with (a credential, set on the host). |  | `src/payee-totals.js`, `src/tools/attest-kit.js`, `src/upstream-buyer-status.js` and 1 more |
 | `X402_UPTO_GAS_SPONSORING` | X402 upto gas sponsoring. |  | `src/upto-gas-sponsoring.js` |
 | `X402_UPTO_NETWORKS` | X402 upto networks. |  | `src/payments.js`, `src/upto-gas-sponsoring.js` |
 
@@ -1747,6 +1749,8 @@ holds it.
 | `OWED_ESCALATE_DAYS` | Owed escalate, in days. |  | `src/tempo-push-debts.js` |
 | `PAID_TIMING_LOG` | Paid timing log. |  | `src/paid-phase-timing.js` |
 | `PAID_TIMING_WINDOW` | Paid timing window. |  | `src/paid-phase-timing.js` |
+| `PAYEE_TOTALS_FILE` | Where the spending wallets' yearly totals per recipient keep their progress without a state database. |  | `src/payee-totals.js` |
+| `PAYEE_TOTALS_MARK_USD` | The yearly total at which the operator's recipient list marks an address (default 2000). |  | `src/server.js` |
 | `PDF_QUEUE_MAX` | PDF queue maximum. |  | `src/tools/pdf-offthread.js` |
 | `PDF_WORKERS_MAX` | PDF workers maximum. |  | `src/tools/pdf-offthread.js` |
 | `PORT` | TCP port the server listens on (0 asks the kernel for a free one; the bound port is printed in the listening line). | `3000` | `src/server.js` |

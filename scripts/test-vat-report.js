@@ -5,6 +5,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { vatReport, quarterOf, quarterBounds, VAT_STANDARD_RATES, VAT_COUNTRIES } from "../src/vat-report.js";
+import { serverSource } from "./lib/server-source.js";
 
 let failed = 0;
 const ok = (c, m) => { if (c) console.log("ok - " + m); else { failed++; console.log("FAIL - " + m); } };
@@ -37,7 +38,7 @@ ok(r.quarters["2026-Q4"].eu.NL?.credits.calls === 2 && Math.abs(r.quarters["2026
 ok(!r.quarters["2026-Q4"].eu.FR && Object.keys(r.quarters["2026-Q4"].eu).join() === "DE,NL", "a verified business's credits, the pack, marketplace sales, other countries and unproven rows are left out");
 ok(r.quarters["2027-Q1"]?.eu?.IE?.calls === 1, "sales are grouped by quarter");
 
-const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const server = serverSource();
 ok(/app\.get\("\/__operator\/vat\.json", \(req, res\) => \{\s*if \(!operatorAuthed\(req\)\) return operatorNotFound\(req, res\);/.test(server), "/__operator/vat.json is a token-authed route on the app");
 ok(/vatReport\(salesForBuyerCountries\(VAT_COUNTRIES, since, until\)\)/.test(server), "it is built from the ledger's buyer country column");
 

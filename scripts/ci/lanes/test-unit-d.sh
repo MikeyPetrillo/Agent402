@@ -4,7 +4,11 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (256 scripts, one process each)
+# @step 1: Offline suites (258 scripts, one process each)
+# Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
+t node scripts/test-buyer-contacts.js
+# Spending wallets' yearly totals per recipient: stub chain reads, bounded resumable steps, operator routes (offline)
+t node scripts/test-payee-totals.js
 # Scripts read src/server.js and src/x402-index.js through serverSource()/indexSource(), so a moved module is inlined back at its marker (offline)
 t node scripts/test-server-source-readers.js
 # Client route discovery and output validation (clean-room behavior test, offline)

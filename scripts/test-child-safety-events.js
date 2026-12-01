@@ -12,6 +12,7 @@ import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { stripTags } from "./lib/html-text.js";
+import { serverSource } from "./lib/server-source.js";
 
 const DIR = mkdtempSync(join(tmpdir(), "child-safety-"));
 process.env.CHILD_SAFETY_EVENTS_FILE = join(DIR, "events.json");
@@ -100,7 +101,7 @@ if (prevList === undefined) delete process.env.WALLET_BLOCKLIST; else process.en
 // The wiring: the dispatcher records before it answers; the operator routes
 // are on the app; the word is on /api/gateway-status; /terms says it.
 {
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/if \(refusalNamesMinors\(err\)\) \{\s*void recordChildSafetyEvent\(\{ kind: "provider-refusal-minors"/.test(server), "the kit dispatcher records a refusal that names minors");
   for (const r of ['app.get("/__operator/child-safety-events.json"', 'app.post("/__operator/child-safety-events"', 'app.post("/__operator/child-safety-events/mark"']) ok(server.includes(r), `${r.slice(4)} is registered on the app`);
   ok(/childSafetyReport: \{ status:/.test(server), "the word is on /api/gateway-status");

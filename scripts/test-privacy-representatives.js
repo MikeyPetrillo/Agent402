@@ -6,6 +6,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { stripTags } from "./lib/html-text.js";
+import { serverSource } from "./lib/server-source.js";
 
 let failed = 0;
 const ok = (c, m) => { if (c) console.log("ok - " + m); else { failed++; console.log("FAIL - " + m); } };
@@ -74,7 +75,7 @@ setEnv(JSON.stringify(EU), JSON.stringify(UK));
 }
 // The word is in the operator view only.
 {
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/\.\.\.\(full \? \{ privacyRepresentatives: privacyRepresentativesStatus\(\) \} : \{\}\)/.test(server), "the gateway-status word is in the operator view only");
 }
 

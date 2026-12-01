@@ -593,6 +593,8 @@ import { companyPage } from "./company.js";
 import { pressPage } from "./press-page.js";
 import { sampleJson, sampleMeta, midSentence } from "./sample-reports.js";
 import { createFreeAlerts, alertFormHtml, ALERT_KIND_FOR_REPORT_KIND, hostnameShapedToken } from "./free-alerts.js";
+import { buyerContactCounts } from "./buyer-contacts.js";
+import { payeeTotalsStep, payeeTotalsView, payeeTotalsStore, payeeTotalsReaders, spendingWalletsFromEnv } from "./payee-totals.js";
 import { refundLookup, lookupKeys } from "./refund-lookup.js";
 import { refundAnswerStatus, REMITTED_ANSWER } from "./refund-status-word.js";
 import { createFollowups } from "./followups.js";
@@ -4003,6 +4005,55 @@ app.get("/digest/confirm", digestEnded);
 app.get("/digest/unsubscribe", digestEnded);
 // One-click unsubscribe (RFC 8058) from an old email: nothing is subscribed.
 app.post("/digest/unsubscribe", (_req, res) => res.set("Cache-Control", "no-store").json({ ok: true }));
+// Which buyer contact points are held, by product: counts only, never an
+// address (src/buyer-contacts.js). Every record of these stores is written
+// with the email its buyer gave; a monitor or credits record is counted as
+// reachable only when it holds one.
+app.get("/__operator/buyer-contacts.json", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  const every = (n) => ({ records: n, withEmail: n });
+  try {
+    res.set("Cache-Control", "private, no-store").json(await buyerContactCounts([
+      { product: "card-reports", read: async () => (_humanCheckout ? every(await _humanCheckout._count()) : null) },
+      { product: "report-follow-ups", read: () => every(_followups.stats().total) },
+      { product: "monitors-card", read: () => (_subs ? _subs.listActive() : null) },
+      { product: "monitors-wallet", read: () => (_mppSubs ? _mppSubs.listActive() : null) },
+      { product: "free-alerts", read: () => every(_freeAlerts.stats().total) },
+      { product: "prepaid-credits", read: async () => (_credits ? await _credits.balanceRecords() : null) },
+    ]));
+  } catch (e) {
+    res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) });
+  }
+});
+// What each spending wallet paid to each recipient address in a calendar
+// year (src/payee-totals.js): private bookkeeping, operator only. The GET
+// reads the stored totals; the POST runs one bounded step of chain reads
+// (body { year, maxCalls }) and stores its progress, so a year is read over
+// as many steps as it needs.
+app.get("/__operator/payee-totals.json", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  const year = /^\d{4}$/.test(String(req.query.year || "")) ? Number(req.query.year) : new Date().getUTCFullYear();
+  try {
+    const store = await payeeTotalsStore();
+    res.set("Cache-Control", "private, no-store").json(payeeTotalsView(await store.load(), year, { purchases: routerPurchasesSnapshot(), flagAtUsd: process.env.PAYEE_TOTALS_MARK_USD }));
+  } catch (e) {
+    res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) });
+  }
+});
+let _payeeTotalsStepping = false;
+app.post("/__operator/payee-totals/scan", express.json({ limit: "4kb" }), async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  if (_payeeTotalsStepping) return res.status(409).json({ error: "a step is already running" });
+  _payeeTotalsStepping = true;
+  try {
+    const year = /^\d{4}$/.test(String(req.body?.year ?? "")) ? Number(req.body.year) : new Date().getUTCFullYear();
+    const { wallets, unread } = await spendingWalletsFromEnv();
+    const out = await payeeTotalsStep({ year, wallets, readers: await payeeTotalsReaders(wallets), store: await payeeTotalsStore(), maxCalls: Number(req.body?.maxCalls) || 60 });
+    res.set("Cache-Control", "private, no-store").json({ ...out, walletsUnread: unread });
+  } catch (e) {
+    res.status(e?.statusCode && e.statusCode < 600 ? e.statusCode : 503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) });
+  } finally { _payeeTotalsStepping = false; }
+});
 app.get("/__operator/alerts.json", (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   res.set("Cache-Control", "no-store").json(_freeAlerts.stats());
