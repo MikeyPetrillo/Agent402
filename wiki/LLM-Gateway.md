@@ -29,7 +29,7 @@ wallet you hold and forwards to the gateway:
 
 ```bash
 npm i agent402-model-provider @x402/fetch @x402/evm viem   # in one folder
-export AGENT402_WALLET_KEY=0x...   # an EVM key holding USDC on Base
+npx agent402-model-provider setup   # makes a wallet key file (0600) and prints the address to fund with USDC on Base
 npx agent402-model-provider proxy        # run from that folder; serves http://127.0.0.1:8412/v1
 ```
 

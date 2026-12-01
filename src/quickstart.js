@@ -1,4 +1,4 @@
-import { getWalletHtml } from "./get-a-wallet.js";
+import { getWalletHtml, WALLET_SETUP_COMMAND, CLAUDE_CODE_ADD_COMMAND } from "./get-a-wallet.js";
 import { ledgerShell, ledgerFooterCompact } from "./ledger-chrome.js";
 import { AGENT402_MCP_VERSION } from "./mcp-flagship.js";
 import { connectorWires } from "./connector-pay.js";
@@ -80,7 +80,8 @@ export function quickstartPage(baseUrl) {
 
 <span class="qs-label">3. Wallet (optional)</span>
 <p class="qs-oneliner"><strong>Use a new wallet holding only a few dollars of USDC. Never your main wallet.</strong></p>
-<div class="ml-code" style="margin:0 0 20px"><pre><code>claude mcp add agent402 -s user -e AGENT_KEY=0xYOUR_NEW_FUNDED_KEY -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}</code></pre></div>
+<div class="ml-code" style="margin:0 0 20px"><pre><code>${WALLET_SETUP_COMMAND}   # asks for the key once (hidden), stores it in the OS keychain
+${CLAUDE_CODE_ADD_COMMAND}</code></pre></div>
 <p class="qs-oneliner">${getWalletHtml()}</p>
 
 <span class="qs-label">Then ask Claude</span>
@@ -188,7 +189,7 @@ console.log(result);</code></pre></div>
 
 <span class="qs-label">Run the local wallet proxy (pays each call from your wallet over x402)</span>
 <div class="ml-code" style="margin:0 0 20px"><pre><code>npm i agent402-model-provider @x402/fetch @x402/evm viem   # in one folder
-export AGENT402_WALLET_KEY=0x...      # an EVM key holding USDC on Base
+npx agent402-model-provider setup     # makes a wallet key file (0600) and prints the address to fund with USDC on Base
 export AGENT402_MAX_PER_CALL_USD=5    # per-call ceiling checked before signing (the default; 0 or off turns it off)
 npx agent402-model-provider proxy           # run from that folder; serves http://127.0.0.1:8412/v1</code></pre></div>
 

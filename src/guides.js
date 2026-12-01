@@ -990,7 +990,7 @@ fixed price in the catalog (\`0\` or \`off\` turns it off); the session budget
 is opt-in.
 
 \`\`\`bash
-export AGENT_KEY=0x...                # or SOLANA_AGENT_KEY for a Solana wallet
+npx -y agent402-mcp@${AGENT402_MCP_VERSION} setup   # once: asks for the EVM key (hidden), stores it in the OS keychain
 export AGENT402_MAX_PER_CALL=0.10     # USD per call
 export AGENT402_BUDGET=20             # USD for the whole session
 export AGENT402_NETWORKS=solana       # pay only on these chains, in this order
@@ -2754,7 +2754,7 @@ gateway. Any OpenAI-compatible client then uses it as its base URL:
 
 \`\`\`bash
 npm i agent402-model-provider @x402/fetch @x402/evm viem   # in one folder
-export AGENT402_WALLET_KEY=0x...      # an EVM key holding USDC on Base
+npx agent402-model-provider setup     # makes a wallet key file (0600) and prints the address to fund with USDC on Base
 export AGENT402_MAX_PER_CALL_USD=5    # per-call ceiling checked before signing (the default; 0 or off turns it off)
 npx agent402-model-provider proxy           # run from that folder; serves http://127.0.0.1:8412/v1
 \`\`\`
@@ -2807,7 +2807,8 @@ claude mcp add --transport http -s user agent402 https://agent402.tools/mcp
 Paid tools from a wallet, through the stdio server:
 
 \`\`\`bash
-claude mcp add agent402 -e AGENT_KEY=0x... -- npx -y agent402-mcp@0.19.0
+npx -y agent402-mcp@0.19.0 setup   # asks for the key once (hidden), stores it in the OS keychain
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.19.0
 \`\`\`
 
 Or in \`.mcp.json\` at the project root:

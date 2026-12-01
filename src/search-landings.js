@@ -29,7 +29,7 @@ import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { receiptsServed } from "./receipt-signing.js";
 import { connectorWires, connectorPayText } from "./connector-pay.js";
 import { FLAGSHIP_MCP_NAMES, AGENT402_MCP_VERSION } from "./mcp-flagship.js";
-import { getWalletHtml } from "./get-a-wallet.js";
+import { getWalletHtml, WALLET_SETUP_COMMAND, CLAUDE_CODE_ADD_COMMAND } from "./get-a-wallet.js";
 import { WHY_COMPARE, WHY_POINTS } from "./why.js";
 import { siteOrgRef, mppOffered } from "./site-org.js";
 import { asyncProfileOf } from "./slow-routes.js";
@@ -141,7 +141,8 @@ ${pre(`claude mcp add --transport http agent402 ${baseUrl}/mcp`)}
 <p>In Cursor's ${c("mcp.json")}:</p>
 ${pre(`{ "mcpServers": { "agent402": { "url": "${baseUrl}/mcp" } } }`)}
 <p>The local server pays from a wallet you give it. Use a new wallet holding a few dollars of USDC, never your main wallet:</p>
-${pre(`claude mcp add agent402 -s user -e AGENT_KEY=0xYOUR_FUNDED_KEY -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}`)}
+${pre(`${WALLET_SETUP_COMMAND}   # asks for the key once (hidden), stores it in the OS keychain
+${CLAUDE_CODE_ADD_COMMAND}`)}
 <p>${getWalletHtml()}</p>
 <h2>What the agent sees</h2>
 <p>${c("catalog.search")}, ${c("catalog.find")} and ${c("catalog.call")} reach every tool by task or slug, and ${c("payment.info")} says how to pay.${named.length ? ` Common tools also have their own names: ${named.length > 1 ? `${named.slice(0, -1).map(c).join(", ")} and ${c(named[named.length - 1])}` : c(named[0])}.` : ""}</p>
