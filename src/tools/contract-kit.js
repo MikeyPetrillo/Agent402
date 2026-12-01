@@ -962,7 +962,7 @@ export const CONTRACT_TOOLS = [
     name: "Transaction simulation (eth_call + gas)",
     slug: "tx-simulate",
     category: "crypto",
-    price: "$0.005",
+    price: "$0.004",
     description:
       "Simulate a transaction before sending it: a dry run of a smart-contract call that executes eth_call and eth_estimateGas against the latest block over a keyless multi-endpoint public node pool. Returns the return data and a gas estimate on success, or {success:false} with the revert reason when the call would fail. Strictly read-only - nothing is signed or broadcast.",
     tags: ["crypto", "simulation", "eth_call", "gas", "transaction", "evm", "dry-run", "smart-contract"],

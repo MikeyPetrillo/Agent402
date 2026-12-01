@@ -46,13 +46,13 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | [**markdown-convert**](https://agent402.tools/skills/markdown-convert) | $0.003 | Markdown to HTML and back, with a diff of the round trip. |
 | [**text-analyze**](https://agent402.tools/skills/text-analyze) | $0.004 | Word and sentence stats, keyword extraction and an exact token count in one call. |
 | [**text-hygiene**](https://agent402.tools/skills/text-hygiene) | $0.009 | Turn dirty text (chat logs, scraped pages) into clean lines: stats, redaction, dedupe, sort, entities, keywords, readability. |
-| [**content-extraction**](https://agent402.tools/skills/content-extraction) | $0.017 | Turn arbitrary URLs and PDFs into clean structured text - articles, page metadata, PDF pages, OCR. |
+| [**content-extraction**](https://agent402.tools/skills/content-extraction) | $0.014 | Turn arbitrary URLs and PDFs into clean structured text - articles, page metadata, PDF pages, OCR. |
 | [**structured-scrape**](https://agent402.tools/skills/structured-scrape) | $0.009 | Pull structured data out of any page deterministically - articles, tables, elements by CSS selector. |
-| [**any-to-markdown**](https://agent402.tools/skills/any-to-markdown) | $0.014 | "I have a URL but it might be HTML, PDF, or an image - give me clean markdown either way." |
-| [**document-intel**](https://agent402.tools/skills/document-intel) | $0.019 | Turn any PDF or image URL into structured data - metadata, text, page ranges, OCR, barcodes. |
-| [**link-preview**](https://agent402.tools/skills/link-preview) | $0.007 | Turn a URL into a card-shaped preview - OpenGraph/Twitter metadata + normalized social image + thumbnail. |
+| [**any-to-markdown**](https://agent402.tools/skills/any-to-markdown) | $0.012 | "I have a URL but it might be HTML, PDF, or an image - give me clean markdown either way." |
+| [**document-intel**](https://agent402.tools/skills/document-intel) | $0.018 | Turn any PDF or image URL into structured data - metadata, text, page ranges, OCR, barcodes. |
+| [**link-preview**](https://agent402.tools/skills/link-preview) | $0.006 | Turn a URL into a card-shaped preview - OpenGraph/Twitter metadata + normalized social image + thumbnail. |
 | [**pdf-pipeline**](https://agent402.tools/skills/pdf-pipeline) | $0.007 | Full PDF pipeline - metadata, markdown conversion, and first-page extraction in one call. |
-| [**url-inspector**](https://agent402.tools/skills/url-inspector) | $0.004 | Quick URL health + metadata - parse the structure, verify reachability, and pull page metadata. |
+| [**url-inspector**](https://agent402.tools/skills/url-inspector) | $0.003 | Quick URL health + metadata - parse the structure, verify reachability, and pull page metadata. |
 | [**content-grade**](https://agent402.tools/skills/content-grade) | $0.004 | Grade a page's content quality - extract the readable content then analyze keyword density. |
 | [**document-brief**](https://agent402.tools/skills/document-brief) | $0.031 | Metadata, an AI-written summary, and a preview of the opening pages of a PDF - understand what a document says without reading the whole thing. |
 
@@ -60,9 +60,9 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 
 | Pack | Price | What it solves |
 |---|---|---|
-| [**seo-audit**](https://agent402.tools/skills/seo-audit) | $0.009 | Can search engines and AI crawlers index this page? Reachability, TLS, robots, sitemap, meta/OG, link graph. |
-| [**page-audit**](https://agent402.tools/skills/page-audit) | $0.008 | Full page SEO + security audit: content, metadata, HTTP headers, robots policy, and sitemap health. |
-| [**competitor-scan**](https://agent402.tools/skills/competitor-scan) | $0.007 | What's a competitor running? Tech stack, HTTP headers, WHOIS, and page metadata in one call. |
+| [**seo-audit**](https://agent402.tools/skills/seo-audit) | $0.008 | Can search engines and AI crawlers index this page? Reachability, TLS, robots, sitemap, meta/OG, link graph. |
+| [**page-audit**](https://agent402.tools/skills/page-audit) | $0.007 | Full page SEO + security audit: content, metadata, HTTP headers, robots policy, and sitemap health. |
+| [**competitor-scan**](https://agent402.tools/skills/competitor-scan) | $0.006 | What's a competitor running? Tech stack, HTTP headers, WHOIS, and page metadata in one call. |
 | [**status-snapshot**](https://agent402.tools/skills/status-snapshot) | $0.007 | "Is this site healthy, addressable, and crawlable - right now?" DNS → HTTP → headers → TLS → robots. |
 
 ## Finance (6)
@@ -70,11 +70,11 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | Pack | Price | What it solves |
 |---|---|---|
 | [**loan-comparison**](https://agent402.tools/skills/loan-comparison) | $0.006 | Compare loan offers with different rates and terms: payment, amortization, compound interest, NPV, IRR. |
-| [**financial-research**](https://agent402.tools/skills/financial-research) | $0.013 | SEC filings, XBRL company facts, insider filings and macro context for a single ticker. |
-| [**company-dossier**](https://agent402.tools/skills/company-dossier) | $0.03 | Raw company data in one call: financials, recent SEC filings, 90 days of insider trades and recent news results, each as its own answer (no written report). |
+| [**financial-research**](https://agent402.tools/skills/financial-research) | $0.011 | SEC filings, XBRL company facts, insider filings and macro context for a single ticker. |
+| [**company-dossier**](https://agent402.tools/skills/company-dossier) | $0.029 | Raw company data in one call: financials, recent SEC filings, 90 days of insider trades and recent news results, each as its own answer (no written report). |
 | [**earnings-watch**](https://agent402.tools/skills/earnings-watch) | $0.012 | Has this company just reported? Newest SEC filings and recent coverage of analyst expectations. |
 | [**earnings-deep-dive**](https://agent402.tools/skills/earnings-deep-dive) | $0.026 | Everything before a company reports: latest financials, recent filings and fresh news in one pass. |
-| [**insider-alert**](https://agent402.tools/skills/insider-alert) | $0.008 | Insider buying/selling for a stock: Form 4 trades and recent SEC filings. |
+| [**insider-alert**](https://agent402.tools/skills/insider-alert) | $0.007 | Insider buying/selling for a stock: Form 4 trades and recent SEC filings. |
 
 ## Macro & SEC (12)
 
@@ -82,8 +82,8 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 |---|---|---|
 | [**macro-economics**](https://agent402.tools/skills/macro-economics) | $0.024 | Pull the canonical US macro dataset - yield curve, CPI, unemployment, fed funds, Sahm rule. |
 | [**macro-context**](https://agent402.tools/skills/macro-context) | $0.028 | "Is the economic backdrop you're modeling against still current?" - refresh the macro snapshot. |
-| [**sec-filings-deep-dive**](https://agent402.tools/skills/sec-filings-deep-dive) | $0.027 | Full EDGAR picture of one company: filings, key financial time series, insider trades, full-text search. |
-| [**regulatory-watch**](https://agent402.tools/skills/regulatory-watch) | $0.021 | "Who just filed / bought / IPO'd?" - EDGAR full-text search, recent filings, Form 4s, a reference 13F holdings report, IPO calendar. |
+| [**sec-filings-deep-dive**](https://agent402.tools/skills/sec-filings-deep-dive) | $0.024 | Full EDGAR picture of one company: filings, key financial time series, insider trades, full-text search. |
+| [**regulatory-watch**](https://agent402.tools/skills/regulatory-watch) | $0.019 | "Who just filed / bought / IPO'd?" - EDGAR full-text search, recent filings, Form 4s, a reference 13F holdings report, IPO calendar. |
 | [**ipo-watch**](https://agent402.tools/skills/ipo-watch) | $0.023 | What's going public? Recent S-1/IPO filings from EDGAR plus a web search for IPO news. |
 | [**yield-dashboard**](https://agent402.tools/skills/yield-dashboard) | $0.01 | Current yield-curve snapshot: full Treasury curve, key spreads, and average rates. |
 | [**fixed-income-desk**](https://agent402.tools/skills/fixed-income-desk) | $0.013 | Read the rate environment and price a bond in one workflow: live Treasury curve, the 2s10s and 3M-10Y spreads, inflation context, then bond price and yield at current rates. |
@@ -115,9 +115,9 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | [**wallet-readiness**](https://agent402.tools/skills/wallet-readiness) | $0.003 | "Can this wallet pay right now?" USDC on Base + Solana, live Base gas, and an Onramp funding link. |
 | [**onchain-analyst**](https://agent402.tools/skills/onchain-analyst) | $0.030 | Ask Base anything in SQL - your query runs against indexed, decoded chain data. |
 | [**gas-optimizer**](https://agent402.tools/skills/gas-optimizer) | $0.003 | Find the cheapest gas: Base gas, Ethereum gas, Base fee estimate, and ETH price for USD conversion. |
-| [**tx-forensics**](https://agent402.tools/skills/tx-forensics) | $0.009 | Explain what an EVM transaction actually did: confirmation status, the raw transaction, decoded calldata with typed parameters, resolved function signature, and labeled counterparties. |
+| [**tx-forensics**](https://agent402.tools/skills/tx-forensics) | $0.008 | Explain what an EVM transaction actually did: confirmation status, the raw transaction, decoded calldata with typed parameters, resolved function signature, and labeled counterparties. |
 | [**cheapest-rail**](https://agent402.tools/skills/cheapest-rail) | $0.005 | Where should an agent transact this minute? Live gas across L2s, a fee estimate, and ETH spot. |
-| [**contract-audit**](https://agent402.tools/skills/contract-audit) | $0.021 | Triage a smart contract before an agent touches it: verified source, heuristic vulnerability scan, known-address check, selector resolution, and a read-only dry-run of the exact call. |
+| [**contract-audit**](https://agent402.tools/skills/contract-audit) | $0.02 | Triage a smart contract before an agent touches it: verified source, heuristic vulnerability scan, known-address check, selector resolution, and a read-only dry-run of the exact call. |
 
 ## Network, DevOps & API work (7)
 
