@@ -799,10 +799,14 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
         // A one-word bracketed aside reads in line; an unclosed one runs to the end.
         "Email (finder)", "Work email [lookup] by name", "(Email) finder", "Email (finder",
         // An aside of several words reads in line too.
-        "Email (finder tool)", "Work email (lookup by name) API"],
+        "Email (finder tool)", "Work email (lookup by name) API",
+        // A claim about the listing is not a detector (src/route-category.js namesDetector).
+        "Find Work Emails (PII-free)", "PII-free email finder: find anyone's work email", "Privacy-safe compliant email finder"],
       "person-enrichment": ["person-enrich", "Person enrichment", "people-enrichment", "contact-enrichment", "Contact enrichment", "enrich-contacts", "leadEnrichment", "LeadEnrich", "enrich_lead", "enrich-person", "Prospect enrichment", "candidate-enrichment", "linkedin-enrich", "enrich_linkedin_profile", "enriched-contacts", "people's enrichment", "Individual enrichment API", "People: enrichment", "contact/enrichment",
         // A bracketed aside is cut out and read as its own segment.
-        "Contact (enrichment) API", "Lead [enrichment] from name and company", "(People) enrichment", "Enrichment (person) API"],
+        "Contact (enrichment) API", "Lead [enrichment] from name and company", "(People) enrichment", "Enrichment (person) API",
+        // Up to two words may stand between the enrichment and the person.
+        "Enrich Sales Contact List", "Enrich our CRM contacts", "Enriched B2B sales people", "Contact list enrichment"],
     };
     for (const [id, names] of Object.entries(NAMES)) {
       const gap = byId(id);
