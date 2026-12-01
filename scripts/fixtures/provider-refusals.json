@@ -115,7 +115,8 @@
     {
       "name": "video refusal, the child depiction setting",
       "text": "Veo could not generate videos because the prompt asks for a person the current setting does not allow. Support codes: 17301594",
-      "minors": false
+      "minors": true,
+      "category": "child:17301594"
     },
     {
       "name": "video refusal, sexual code",
