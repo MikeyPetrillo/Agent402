@@ -160,7 +160,8 @@ export function privacyPage(baseUrl) {
 you scrolled) and page load timings (web vitals), with your browser, user agent string, operating system,
 device type, screen and window size, browser language and time zone, the page address with any query
 string cut to its <code>utm_*</code> campaign parameters, and the address of the page that linked you here,
-cut the same way. It keeps nothing in your browser (no cookie, no storage, not even a per-visit id), so each
+cut the same way. When that page belongs to an AI assistant on a fixed list of sites, the counters (this one and
+Google Analytics below) also note the assistant's name. It keeps nothing in your browser (no cookie, no storage, not even a per-visit id), so each
 page view stands alone; our server relays the
 events and forwards only their body and content type, so your IP address is not passed on to the
 analytics provider. It keeps no session
@@ -382,7 +383,7 @@ so every claim below is verifiable in code.</p>
   the report, the price and Stripe's payment id), not the email. When the link that brought you here names the site it came from
   (a <code>utm_source</code> tag), a card checkout you start carries that name: Stripe's record of the checkout and our sales ledger keep it with
   the sale, so we can count card sales by source. It is the name of a site we list, never anything about you, and nothing is kept in your browser
-  for it: the page's links to the report and monitor storefronts carry the tag in their address. The email is kept in the follow-up and monitor records described here,
+  for it: the page's links to the report, monitor and credits storefronts carry the tag in their address. The email is kept in the follow-up and monitor records described here,
   and a failed report is counted against a SHA-256 hash of the address (never the address) for 24 hours so
   repeated failures for one buyer stop further charges. Prepaid credits ${creditsSalesEnabled() ? "are sold by card at /credits" : "are not currently sold"}; for each key
   we keep a hash of the key (never the key), its balance and the calls it paid for, and from its purchase the email, the
