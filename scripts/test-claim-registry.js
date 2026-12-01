@@ -171,7 +171,7 @@ const BASELINE = {
   "src/crawler-page.js": 1,
   "src/docs.js": 1,
   "src/glossary.js": 1,
-  "src/guides.js": 10,
+  "src/guides.js": 9,
   "src/how-to-pay.js": 3,
   "src/pages.js": 4,
   "src/privacy.js": 7,

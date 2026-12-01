@@ -16,6 +16,7 @@ process.env.ZEPTOMAIL_TOKEN = "zepto-test-token";
 process.env.RESEND_API_KEY = "";
 process.env.COMPANY_POSTAL_ADDRESS = "PO Box 1, Test Town, NC 00000";
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { waitUntil } from "./lib/wait-until.js";
 import { looseCreditsChecks } from "./lib/credits-loose-checks.js"; // wide purchase checks (see the file)
 import { mkdtempSync, rmSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -471,7 +472,7 @@ server.close();
   const signInVia = async (email, source) => {
     const before = mailed.length;
     const r = await call("/credits/account/sign-in", { email, ...(source ? { source } : {}) });
-    for (let i = 0; i < 100 && mailed.length === before; i++) await new Promise((res) => setTimeout(res, 10));
+    await waitUntil(() => mailed.length > before, { deadlineMs: 20_000 });
     const link = /https:\/\/agent402\.tools\/credits\/account\/verify\?t=[^\s"<]+/.exec(mailed.at(-1)?.text || "")?.[0];
     const t = link ? new URL(link).searchParams.get("t") : "";
     const v = await call("/credits/account/verify", { t }, {}, true);

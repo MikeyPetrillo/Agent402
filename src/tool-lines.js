@@ -275,6 +275,7 @@ export const TOOL_LINES = Object.freeze({
   "weather-thresholds": "Check the hourly forecast against your own rules.",
   "degree-days": "Heating, cooling and growing degree days for any place and date range.",
   "weather-anomaly": "How a past stretch of days compared with the 1991-2020 normal at a place.",
+  "climate-projection": "Climate model projections of yearly temperature or rainfall at a place, to 2050.",
   "forecast-skill": "How the forecast for one date moved across the last seven daily runs.",
   "seasonal-outlook": "Seasonal outlook for any place, weekly or monthly, with anomalies.",
   "solar-forecast": "Solar PV forecast for any place: irradiation and expected energy for your system.",
