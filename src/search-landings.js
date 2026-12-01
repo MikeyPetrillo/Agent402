@@ -12,7 +12,12 @@
 // market-data source's terms allow a product that incorporates its data and
 // bar passing its own figures on, so the page names no route that returns a
 // series, prints field names and formulas but no figure, and carries the
-// source's credit with its link beside the routes.
+// source's credit with its link beside the routes. A sixth,
+// /sec-filings-and-crypto-stats-for-claude, answers "SEC filings and crypto
+// prices in Claude with no subscription" with the hosted connector and the
+// routes whose data terms clear them: the SEC filing routes and the two
+// computed crypto statistics routes above. No route that answers a market
+// price is named, so the page says statistics, not prices.
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, codeBlock } from "./ledger-chrome.js";
 import { articleDates } from "./page-dates.js";
 import { toolList } from "./pages.js";
@@ -34,7 +39,8 @@ import { COINGECKO_API_URL } from "./data-attribution.js";
 
 export const INSIDER_TRADES_PATH = "/insider-trades-api";
 export const CRYPTO_HISTORY_STATS_PATH = "/crypto-history-stats-api";
-export const SEARCH_LANDING_PATHS = ["/pay-per-call-api", "/paid-mcp-tools", "/compare", INSIDER_TRADES_PATH, CRYPTO_HISTORY_STATS_PATH];
+export const CLAUDE_FILINGS_PATH = "/sec-filings-and-crypto-stats-for-claude";
+export const SEARCH_LANDING_PATHS = ["/pay-per-call-api", "/paid-mcp-tools", "/compare", INSIDER_TRADES_PATH, CRYPTO_HISTORY_STATS_PATH, CLAUDE_FILINGS_PATH];
 
 const CSS = `
 .sl-wrap{max-width:900px;margin:0 auto;padding:50px 30px 64px}
@@ -323,6 +329,64 @@ ${links([[`/tools/${year.slug}`, "Token diligence tool"], ...(peg ? [[`/tools/${
     description: "Crypto history statistics by API: one-year return, drawdown and volatility per coin, computed from a year of candles. Not a price feed. Information only.",
     h1: "Crypto history statistics by API",
     crumb: "Crypto history statistics",
+    body: bodyHtml,
+  });
+}
+
+/** /sec-filings-and-crypto-stats-for-claude: the hosted connector in Claude,
+ *  then the SEC filing routes and the computed crypto statistics routes it
+ *  reaches, each priced from the catalog. A route this boot does not serve is
+ *  left out; the page needs edgar-filings. */
+export function claudeFilingsPage(baseUrl, catalog) {
+  const filings = defOf(catalog, "edgar-filings");
+  if (!filings) throw new Error("sec-filings-and-crypto-stats-for-claude: edgar-filings is not in the catalog");
+  const c = (s) => `<code>${esc(s)}</code>`;
+  const payText = esc(connectorPayText({ code: (s) => `\u0001${s}\u0002` })).replace(/\u0001([^\u0002]*)\u0002/g, "<code>$1</code>");
+  const row = (slug, ask, what) => {
+    const d = defOf(catalog, slug);
+    if (!d) return "";
+    const r = routeParts(d);
+    return `<tr><td>${esc(ask)}</td><td data-col="Route">${c(`${r.method} ${r.path}`)}</td><td data-col="Price">${esc(d.price)}${slug === "token-diligence" ? " a coin" : ""}</td><td data-col="Answers">${esc(what)}</td></tr>`;
+  };
+  const table = (rows) => `<div style="overflow-x:auto"><table class="sl-table"><thead><tr><th scope="col">Ask Claude</th><th scope="col">Route</th><th scope="col">Price</th><th scope="col">Answers</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+  const secRows = [
+    row("edgar-filings", "The latest 10-K filings for a ticker", "recent filings by form type, newest first, each linked to its document on sec.gov"),
+    row("company-financials", "Revenue and net income for a ticker", "the latest annual and quarterly figures from its XBRL filings"),
+    row("edgar-company-facts", "A company's reported revenue over the years", "every XBRL concept it reported, or full series for the tags asked"),
+    row("edgar-insider-trades", "Insider trades for a ticker", "the Form 4 filings where the company is the issuer"),
+  ].filter(Boolean);
+  const cryptoRows = [
+    row("token-diligence", "One-year return and drawdown for a few coins", "return, largest drawdown and annualized volatility over a year, ranked"),
+    row("stablecoin-depeg-watch", "Which stablecoins left their peg this week", "distance from the peg now and the widest over 24 hours and 7 days, in basis points"),
+  ].filter(Boolean);
+  const credit = `<p class="sl-credit">Crypto statistics powered by <a href="${esc(COINGECKO_API_URL)}" rel="noopener">CoinGecko</a>.</p>`;
+  const bodyHtml = `
+<p class="sl-lead">Add one connector to Claude and ask for a company's SEC filings and financials, or a coin's one-year statistics. Each answer is one call, priced in the 402 before it runs and paid from a wallet, with no subscription and no API key.</p>
+<h2>Add the connector</h2>
+<p>In Claude Code:</p>
+${pre(`claude mcp add --transport http agent402 ${baseUrl}/mcp`)}
+<p>In Claude's apps, add a custom connector with the address ${c(`${baseUrl}/mcp`)}.</p>
+<h2>How a call is paid</h2>
+<p>${payText}</p>
+<p>${getWalletHtml()}</p>
+<h2>SEC filings</h2>
+${table(secRows)}
+<p>Claude finds each route with ${c("catalog.find")} and runs it with ${c("catalog.call")}. For Form 4 detail, see <a href="${INSIDER_TRADES_PATH}">insider trades by API</a>.</p>
+<h2>Crypto statistics</h2>
+${credit}
+${cryptoRows.length ? table(cryptoRows) : ""}
+<p>These routes answer figures computed here from market data: returns, drawdowns, volatility and deviations. They do not return a live price or a price series. The method behind each figure is on <a href="${CRYPTO_HISTORY_STATS_PATH}">crypto history statistics</a>.</p>
+<h2>Source and use</h2>
+<p>Filings are public records published by the U.S. Securities and Exchange Commission on EDGAR, read with a declared User-Agent as SEC's access rules ask; each filing row links its document on sec.gov. Agent402 is not affiliated with or endorsed by the SEC. The crypto figures are computed from market data powered by <a href="${esc(COINGECKO_API_URL)}" rel="noopener">CoinGecko</a>; Agent402 is not affiliated with or endorsed by CoinGecko.</p>
+<p>Information only, not investment advice.</p>
+<h2>More</h2>
+${links([["/paid-mcp-tools", "Paid MCP tools"], [INSIDER_TRADES_PATH, "Insider trades by API"], [CRYPTO_HISTORY_STATS_PATH, "Crypto history statistics"], ["/guides/pay-for-an-api-without-signing-up", "Pay without signing up"], ["/how-to-pay", "How to pay"]])}`;
+  return page(baseUrl, {
+    path: CLAUDE_FILINGS_PATH,
+    title: "SEC filings and crypto stats in Claude | Agent402",
+    description: "Give Claude SEC filings, company financials and computed crypto statistics through one connector: each call priced in the 402, no subscription or API key.",
+    h1: "SEC filings and crypto statistics in Claude, no subscription",
+    crumb: "SEC filings in Claude",
     body: bodyHtml,
   });
 }

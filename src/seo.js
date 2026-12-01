@@ -391,6 +391,7 @@ function pageUrls(baseUrl, catalog) {
     { loc: `${baseUrl}/compare`, priority: "0.8" },
     { loc: `${baseUrl}/insider-trades-api`, priority: "0.8" },
     { loc: `${baseUrl}/crypto-history-stats-api`, priority: "0.8" },
+    { loc: `${baseUrl}/sec-filings-and-crypto-stats-for-claude`, priority: "0.8" },
     ...docsUrls(baseUrl),
     { loc: `${baseUrl}/privacy`, priority: "0.4" },
     { loc: `${baseUrl}/terms`, priority: "0.4" },
@@ -688,6 +689,13 @@ ${flatTiersLine()}
 - [/guides/buying-at-volume](${baseUrl}/guides/buying-at-volume): buying in bursts - the per-address limits and their \`Retry-After\`, retries that never pay twice, async jobs, spend caps and the errors to handle
 - [/guides/content-pipeline](${baseUrl}/guides/content-pipeline): a content pipeline from paid calls - research, script, voiceover, images, transcription, subtitles, dubbing and media checks from one wallet, with the stages that run as jobs and the rail to pay on
 - [/guides/agent-to-agent-payments](${baseUrl}/guides/agent-to-agent-payments): one agent paying another agent's HTTP endpoint over x402 - the 402 quote, the signed payment header, settlement, the receipt and how to verify it
+- [/guides/pay-for-an-api-without-signing-up](${baseUrl}/guides/pay-for-an-api-without-signing-up): how an agent pays for an API with no account or key - the 402 quote, the wallet signature, the receipt, and proof-of-work for the pure-CPU tools
+- [/guides/verify-signed-receipts](${baseUrl}/guides/verify-signed-receipts): checking a paid call - what a signed receipt names, where it arrives, and how to verify it offline or with one free call
+- [/guides/x402-seller-reliability](${baseUrl}/guides/x402-seller-reliability): judging an x402 seller before paying - the reputation record measured from crawls and paid calls, and the router's verdict
+- [/guides/charge-ai-crawlers](${baseUrl}/guides/charge-ai-crawlers): pay-per-crawl for site owners with agent402-tollbooth - people browse free, AI crawlers pay per request in USDC or with proof-of-work
+- [/guides/usdc-model-gateway](${baseUrl}/guides/usdc-model-gateway): the model gateway on the OpenAI-compatible wire format, paid per call in USDC from a wallet; model-backed
+- [/guides/x402-vs-mpp](${baseUrl}/guides/x402-vs-mpp): x402 vs MPP - use both; one 402 carries both offers and the client pays whichever it speaks
+- [/sec-filings-and-crypto-stats-for-claude](${baseUrl}/sec-filings-and-crypto-stats-for-claude): SEC filings, company financials and computed crypto statistics in Claude through one connector, each call priced in the 402; information only, not investment advice
 - [/insider-trades-api](${baseUrl}/insider-trades-api): SEC Form 4 filings against a US ticker by API, and the model-backed insider flow report; public SEC data, information only, not investment advice
 - [/crypto-history-stats-api](${baseUrl}/crypto-history-stats-api): a coin's past year as computed statistics by API (one-year return, largest drawdown, annualized volatility) and a stablecoin's worst distance from its peg over 24 hours and 7 days; computed figures, not a price series; Powered by CoinGecko (https://www.coingecko.com/en/api); information only, not investment advice
 - [/api/search](${baseUrl}/api/search): live web search (title, URL, snippet). Start here to discover pages; follow with extract or answer

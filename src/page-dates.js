@@ -104,6 +104,7 @@ export const PAGE_SOURCES = {
   "/compare": ["src/search-landings.js"],
   "/insider-trades-api": ["src/search-landings.js"],
   "/crypto-history-stats-api": ["src/search-landings.js"],
+  "/sec-filings-and-crypto-stats-for-claude": ["src/search-landings.js"],
   ...Object.fromEntries(Object.keys(CHAIN_PAGES).map((key) => [`/${key}`, ["src/market-page.js"]])),
 };
 
