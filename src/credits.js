@@ -861,6 +861,10 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // customer.tax_id.updated webhook, taxIdUpdated) the key reads verified and
   // its sales are relabeled reverse-charge (onTaxVerified). The balance never
   // changes.
+  // No second lookup is made when Stripe has not confirmed a number (no call
+  // to the EU's or the UK's own number check): an unconfirmed number is a
+  // consumer sale, which is the treatment that declares the VAT, so nothing
+  // is lost by not asking again, and the later confirmation relabels it.
   const VAT_TYPES = new Set(["eu_vat", "gb_vat"]);
   const normVat = (v) => String(v || "").replace(/[\s.-]/g, "").toUpperCase();
   async function taxIdVerification(session, customer) {

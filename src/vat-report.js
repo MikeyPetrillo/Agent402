@@ -17,9 +17,20 @@
 // on), marketplace sales and our own traffic.
 //
 // Gross is tax-included (prices are the same everywhere); the tax inside it
-// is gross x r / (1 + r) at the country's standard rate below. The rates are
-// the standard rates as this table was written: check them against the
-// current published table before filing.
+// is gross x r / (1 + r) at the country's standard rate below. The table was
+// checked on VAT_RATES_CHECKED against the published tables named in
+// VAT_RATE_SOURCES (the European Commission's "VAT rules and rates" page for
+// the member states, which lists Greece as EL; HM Revenue and Customs' "VAT
+// rates" page for the United Kingdom). A rate changes by national law, so
+// check them against those pages again before filing, and move the date.
+
+/** The day the table below was last read against its sources. */
+export const VAT_RATES_CHECKED = "2026-12-01";
+/** The published tables the standard rates are read from. */
+export const VAT_RATE_SOURCES = Object.freeze({
+  eu: "https://europa.eu/youreurope/business/taxation/vat/vat-rules-rates/index_en.htm",
+  uk: "https://www.gov.uk/vat-rates",
+});
 
 export const VAT_STANDARD_RATES = Object.freeze({
   AT: 0.20, BE: 0.21, BG: 0.20, HR: 0.25, CY: 0.19, CZ: 0.21, DK: 0.25, EE: 0.24, FI: 0.255,
