@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1182 variables in 118 groups.
+1183 variables in 118 groups.
 
 ## Contents
 
@@ -815,12 +815,13 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `OPENROUTER_API_KEY` | Model aggregator key behind the /v1 gateway and the model-backed tools; unset answers 503 on those routes. |  | `src/decision-one.js`, `src/model-catalog.js`, `src/server.js` and 4 more |
+| `OPENROUTER_API_KEY` | Model aggregator key behind the /v1 gateway and the model-backed tools; unset answers 503 on those routes. |  | `src/decision-one.js`, `src/model-catalog.js`, `src/server.js` and 5 more |
 | `OPENROUTER_FLEX` | Openrouter flex. | `on` | `src/tools/llm-gateway-kit.js` |
 | `OPENROUTER_LOW_CREDITS_USD` | Openrouter low credits, in USD. |  | `src/tools/llm-gateway-kit.js` |
 | `OPENROUTER_LOW_KEY_LIMIT_FRACTION` | Openrouter low key limit fraction. |  | `src/tools/llm-gateway-kit.js` |
 | `OPENROUTER_MANAGEMENT_KEY` | Model aggregator management key, read only for the credits low-water alarm. |  | `src/tools/llm-gateway-kit.js` |
 | `OPENROUTER_PROVIDER_SORT` | Openrouter provider sort. | `on` | `src/tools/llm-gateway-kit.js` |
+| `OPENROUTER_SPEECH_MODELS_URL` | Address of the live speech model list the speech routes read for each model's voices (a test stub; unset reads the upstream's own list, in production only). | `https://openrouter.ai/api/v1/audio/speech/models` | `src/speech-live-voices.js` |
 | `OPENROUTER_TTS_ENABLED` | Openrouter speech enabled (switch). |  | `src/changelog.js`, `src/server.js`, `src/tools/llm-gateway-kit.js` |
 
 ## OUR
@@ -946,8 +947,8 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `RAILWAY_DEPLOYMENT_ID` | Railway deployment id. | `local` | `src/state-db.js` |
-| `RAILWAY_ENVIRONMENT` | Railway environment. |  | `src/model-catalog.js`, `src/production-env.js` |
-| `RAILWAY_ENVIRONMENT_NAME` | Railway environment name. |  | `src/mcp-loopback.js`, `src/model-catalog.js`, `src/production-env.js` and 1 more |
+| `RAILWAY_ENVIRONMENT` | Railway environment. |  | `src/model-catalog.js`, `src/production-env.js`, `src/speech-live-voices.js` |
+| `RAILWAY_ENVIRONMENT_NAME` | Railway environment name. |  | `src/mcp-loopback.js`, `src/model-catalog.js`, `src/production-env.js` and 2 more |
 | `RAILWAY_GIT_COMMIT_SHA` | Build id the host platform provides; read for /health, the MCP version and asset URLs. |  | `src/ledger-chrome.js`, `src/mcp-http.js`, `src/server.js` |
 | `RAILWAY_PUBLIC_DOMAIN` | Railway public domain. |  | `src/x402-index.js` |
 | `RAILWAY_REPLICA_ID` | Railway replica id. | `local` | `src/monitor-scheduler.js`, `src/state-db.js`, `src/tool-failure-monitor.js` |
@@ -1638,7 +1639,7 @@ holds it.
 | `X402_SUPPORTED_BOOT_MS` | X402 supported boot, in milliseconds. |  | `src/boot-supported-read.js` |
 | `X402_SUPPORTED_GUARD` | X402 supported guard. |  | `src/payments.js` |
 | `X402_SUPPORTED_TRY_MS` | X402 supported try, in milliseconds. |  | `src/boot-supported-read.js` |
-| `X402_SYNC_ON_START` | X402 sync on start. |  | `src/leaderboard.js`, `src/model-catalog.js`, `src/payments.js` and 3 more |
+| `X402_SYNC_ON_START` | X402 sync on start. |  | `src/leaderboard.js`, `src/model-catalog.js`, `src/payments.js` and 4 more |
 | `X402_UPSTREAM_BUYER_ADDRESS` | X402 upstream buyer address. |  | `src/own-wallets.js`, `src/payments.js`, `src/server.js` and 2 more |
 | `X402_UPSTREAM_BUYER_KEY` | Private key of the Base spending wallet route-execute buys with (a credential, set on the host). |  | `src/tools/attest-kit.js`, `src/upstream-buyer-status.js`, `src/x402-buyer.js` |
 | `X402_UPTO_GAS_SPONSORING` | X402 upto gas sponsoring. |  | `src/upto-gas-sponsoring.js` |
@@ -1730,7 +1731,7 @@ holds it.
 | `NAMED_AUDIO_MODELS` | Comma list of the named speech and transcription model ids to serve beside the default chains, or all (unset: none). Each also needs its cost row, inside the route's margin bound. |  | `src/changelog.js`, `src/speech-additions.js` |
 | `NETWORKS_VERIFY_AGE_MS` | Networks verify age, in milliseconds. |  | `src/crawl-cadence.js` |
 | `NEW_CATALOG_QUOTE_BURST` | New catalog quote burst. | `60` | `src/x402-index.js` |
-| `NODE_ENV` | Runtime mode; production turns on production-only behavior such as the index crawlers and the tweet queue. |  | `src/mcp-loopback.js`, `src/model-catalog.js`, `src/posthog.js` and 13 more |
+| `NODE_ENV` | Runtime mode; production turns on production-only behavior such as the index crawlers and the tweet queue. |  | `src/mcp-loopback.js`, `src/model-catalog.js`, `src/posthog.js` and 14 more |
 | `NVD_API_KEY` | Nvd API key (a credential, set on the host). |  | `src/tools/cve-kit.js` |
 | `OFFICE_QUEUE_MAX` | Office queue maximum. |  | `src/tools/office-pool.js` |
 | `OFFICE_WORKERS_MAX` | Office workers maximum. |  | `src/tools/office-pool.js` |

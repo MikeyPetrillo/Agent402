@@ -669,6 +669,7 @@
     "OPENROUTER_LOW_KEY_LIMIT_FRACTION": "Openrouter low key limit fraction.",
     "OPENROUTER_MANAGEMENT_KEY": "Model aggregator management key, read only for the credits low-water alarm.",
     "OPENROUTER_PROVIDER_SORT": "Openrouter provider sort.",
+    "OPENROUTER_SPEECH_MODELS_URL": "Address of the live speech model list the speech routes read for each model's voices (a test stub; unset reads the upstream's own list, in production only).",
     "OPENROUTER_TTS_ENABLED": "Openrouter speech enabled (switch).",
     "OPEN_METEO_API_KEY": "Key for the weather data provider; unset uses its public hosts.",
     "OPEN_METEO_BOOT_READ": "off skips the one keyed weather read made shortly after boot (it sets the openMeteo status word without a buyer's call); never made in FREE_MODE or without the key.",

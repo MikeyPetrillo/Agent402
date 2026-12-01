@@ -300,6 +300,11 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   `rowGated` link whose bounds are in the private table (`media.<id>`, in `REQUIRED`); public copy and the wiki
   name the chain only. Every image call sends `response_format: "b64_json"`. Suite:
   `scripts/test-images-row-gated-link.js`.
+- **Live speech list** (`src/speech-live-voices.js`): the upstream's speech model list, read hourly in production
+  (`speechListWanted`; `OPENROUTER_SPEECH_MODELS_URL` is a test stub), bounded in bytes, entries and voices. A fresh
+  read (under 6 hours old) lets `/v1/audio/speech` and the `/api/tts` backups leave out a link whose model or voice it
+  no longer names, and accept a native voice it names that the table lacks; with no fresh read, an unusable voice
+  list for a model, or a walk it would empty, the hand-written tables decide. Suite: `scripts/test-speech-live-voices.js`.
 - **Named speech and transcription models** (`src/speech-additions.js`): newer models from providers already
   sent to, reachable only by `model` on `POST /v1/audio/speech` (`speechAdditions()`, the whole chain behind
   the named one) and on the URL transcribe routes (`sttAdditions(tier)`, `sttModelOf`; over the transcription

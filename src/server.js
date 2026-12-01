@@ -129,6 +129,7 @@ import { configureHowToCall, howToCall402Field, howToCallField } from "./how-to-
 import { paymentGuide, quoteInputs, usdText } from "./payment-guide.js";
 import { gatewayCacheGate, commitGatewayCacheWrites } from "./gateway-cache-scope.js";
 import { startModelCatalogRefresh, modelCatalogWanted } from "./model-catalog.js";
+import { startSpeechListRefresh, speechListWanted } from "./speech-live-voices.js";
 import { toolErrorFields, notCallersInput } from "./tool-error-fields.js";
 import { PRE_PAYMENT_WIRES, meteredPrePaymentRefusal } from "./gateway-prepayment.js";
 import { createPrePaymentRefusalRecorder, createPrePaymentLogSampler, createCoverRefusalLogSampler, stripControlChars, withPushExceptionText } from "./prepayment-refusal.js";
@@ -5832,6 +5833,11 @@ if (process.env.X402_SYNC_ON_START !== "false" && GATEWAY_TOOLS_ENABLED.some((t)
 // Production only (the route serves with a key there); a test or a self-host
 // without one never reaches the network for it.
 if (modelCatalogWanted() && GATEWAY_TOOLS_ENABLED.some((t) => t.slug === "v1-chat-metered")) startModelCatalogRefresh();
+// The upstream's live speech model and voice list (src/speech-live-voices.js):
+// the speech routes leave out a link it says cannot speak a call, and fall
+// back to their own voice tables without a fresh read. Production only, or a
+// stub URL in tests; one public read an hour.
+if (speechListWanted()) startSpeechListRefresh();
 // Recent rows are re-read from the ledger per request (withFreshRecent); only
 // the balances ride the background snapshot (every 4 hours). Wallet balances and their
 // combined total are operator-only: /api/revenue serializes through

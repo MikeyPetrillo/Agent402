@@ -64,6 +64,7 @@ import { noteChatAttemptBound } from "../slow-paid-calls.js";
 import { cdnSyncLeftMs } from "../cdn-sync-window.js";
 import { audioProviderPolicy, AUDIO_ZDR_MODELS } from "../openrouter-audio-policy.js";
 import { admittedSpeechAdditions, speechMaxCharsFor } from "../speech-additions.js";
+import { liveSpeechHasVoice, guardSpeechLinks } from "../speech-live-voices.js";
 import { servedModelHeaders, logSpeechServed } from "../speech-served.js";
 import { cacheGet, cacheSet } from "../cache.js";
 import { unknownModelVerdict, isListedModel, contextTokensOf, listedModelsWithContext, MAX_SUGGESTIONS } from "../model-catalog.js";
@@ -4489,8 +4490,11 @@ export function speechAdditions() {
  *  OpenAI name → mapped; the link's own native id → itself; another link's
  *  native id (chain walked past its model) → this link's alloy; a retired
  *  MAI-Voice-2 id → its 2.1 speaker on a MAI link (legacyVoices). */
+// A model's own voice: in its table, or named for it by the fresh live list
+// (src/speech-live-voices.js), which may be ahead of the table.
+const speechHasVoice = (entry, voice) => entry.voices.has(voice) || liveSpeechHasVoice(entry.id, voice);
 function speechVoiceFor(entry, requested) {
-  return entry.map[requested] || (entry.voices.has(requested) ? requested : entry.legacyVoices?.[requested] || entry.map.alloy);
+  return entry.map[requested] || (speechHasVoice(entry, requested) ? requested : entry.legacyVoices?.[requested] || entry.map.alloy);
 }
 
 /** A served model's id, with its own character cap where it is under the route's. */
@@ -4537,10 +4541,10 @@ export function validateSpeechRequest(input, req = null) {
     chain = [hit, ...SPEECH_MODELS.filter((e) => e !== hit)];
   }
   const voice = input.voice === undefined ? "alloy" : String(input.voice);
-  if (!OPENAI_SPEECH_VOICES.includes(voice) && !SPEECH_MODELS.some((e) => e.voices.has(voice) || e.legacyVoices?.[voice])) {
+  if (!OPENAI_SPEECH_VOICES.includes(voice) && !SPEECH_MODELS.some((e) => speechHasVoice(e, voice) || e.legacyVoices?.[voice])) {
     // A voice only a named model has is spoken only by that model: no chain
     // link carries it, so without the model named it would be dropped.
-    const owner = additions.find((e) => e.voices.has(voice));
+    const owner = additions.find((e) => speechHasVoice(e, voice));
     if (!owner) throw bad(`"voice" must be an OpenAI voice name (${OPENAI_SPEECH_VOICES.join(", ")}) or a native voice id from GET /v1/models`);
     if (chain[0] !== owner) throw bad(`"voice" ${voice} is a voice of ${owner.id}: name that model in "model" to use it`);
   }
@@ -4564,14 +4568,17 @@ export function validateSpeechRequest(input, req = null) {
   }
   // Our data policy (src/openrouter-audio-policy.js): data_collection deny on
   // every link, zdr on the links whose every endpoint is ZDR.
-  const bodies = chain.map((entry) => ({
+  // The live list's guard (src/speech-live-voices.js): a link the fresh list
+  // says cannot speak this call is left out; with no fresh list, or when it
+  // would leave none, the walk is the tables' own.
+  const bodies = guardSpeechLinks(chain.map((entry) => ({
     model: entry.id,
     input: text,
     voice: speechVoiceFor(entry, voice),
     response_format: format,
     ...(input.speed !== undefined ? { speed: Number(input.speed) } : {}),
     provider: audioProviderPolicy(entry.id, { zdr }),
-  }));
+  })));
   // `requested`: the model the buyer named (null: none), read back against
   // the model that served (X-Agent402-Model-Fallback, src/speech-served.js).
   return { bodies, contentType: SPEECH_FORMATS[format], requested: named };

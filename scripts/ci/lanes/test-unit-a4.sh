@@ -36,7 +36,7 @@ t node scripts/test-error-attribution.js
 t node scripts/test-solana-kit-deps.js
 t node scripts/test-workflow-client-pins.js
 
-# @step 2: Offline suites (103 scripts, one process each)
+# @step 2: Offline suites (104 scripts, one process each)
 # images-fast kit (offline)
 t node scripts/test-images-fast-kit.js
 # Image to video: inputs, SSRF and pixel-bomb refusals, filter 422, parked resend (offline)
@@ -100,6 +100,8 @@ t node scripts/test-report-synthesis.js
 t node scripts/test-report-synth-model.js
 # Images route: a link that joins the walk only with its own cost row; every image call names response_format (offline)
 t node scripts/test-images-row-gated-link.js
+# Live speech list: bounded read, fail-open to the voice tables; the speech routes leave out a link it rules out (offline)
+t node scripts/test-speech-live-voices.js
 # boundedSchema: a 402's discovery input schema trimmed to a byte budget, descriptions first (offline)
 t node scripts/test-bounded-schema.js
 # MTA-STS policy text is well-formed for any configuration (offline)
