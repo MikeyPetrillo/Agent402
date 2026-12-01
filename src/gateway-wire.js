@@ -24,9 +24,10 @@ export function isGatewayWire(wire) {
 
 /** The settlement kind a row carries: "offchain" for the batched wire and
  *  for an x402 channel voucher ("x402-batch": charged to the channel, claimed
- *  on chain later in a batch), else "onchain". */
+ *  on chain later in a batch) and for an MPP session call ("mpp-session":
+ *  counted on its channel, settled in aggregate), else "onchain". */
 export function settlementKindOf(wire) {
-  return isGatewayWire(wire) || String(wire || "") === "x402-batch" ? "offchain" : "onchain";
+  return isGatewayWire(wire) || ["x402-batch", "mpp-session"].includes(String(wire || "")) ? "offchain" : "onchain";
 }
 
 /** True when a decoded payment payload, or one accept, is the batched kind:

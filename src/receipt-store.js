@@ -66,7 +66,7 @@ const FETCH_KEY_RE = /^[A-Za-z0-9_.:-]{16,200}$/;
 const SWEEP_MS = 60 * 60 * 1000;
 const RETRY_MS = 15_000;
 /** The rails whose receipts are kept (a wallet's audit report can name them). */
-export const STORED_RAILS = Object.freeze(["x402", "gateway-batched", "mpp-evm", "mpp-tempo"]);
+export const STORED_RAILS = Object.freeze(["x402", "gateway-batched", "mpp-evm", "mpp-tempo", "mpp-session"]);
 const EVM_RE = /^0x[0-9a-f]{40}$/;
 const JWS_RE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 const JWS_MAX = 4096;

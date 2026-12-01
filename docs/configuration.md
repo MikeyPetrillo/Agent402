@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1182 variables in 118 groups.
+1195 variables in 118 groups.
 
 ## Contents
 
@@ -758,7 +758,19 @@ holds it.
 | `MPP_RECONCILE_FILE` | MPP reconcile file path. | `/data/mpp-reconcile.json` | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_FIRST_DELAY_MS` | MPP reconcile first delay, in milliseconds. |  | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_NON_PAYMENT_USD` | MPP reconcile non payment, in USD. |  | `src/mpp-reconcile.js` |
-| `MPP_SECRET_KEY` | Turns on the MPP wire and signs its challenges (a credential, set on the host). |  | `src/connector-pay.js`, `src/discovery-refusals.js`, `src/hangup-forgiveness.js` and 11 more |
+| `MPP_SECRET_KEY` | Turns on the MPP wire and signs its challenges (a credential, set on the host). |  | `src/connector-pay.js`, `src/discovery-refusals.js`, `src/hangup-forgiveness.js` and 12 more |
+| `MPP_SESSION_CHANNEL_MAX_UNSETTLED_USD` | Most spend one MPP session channel may hold accepted and not yet settled, in USD (default 2); a call past it settles first, and when that cannot land its 402 leaves the session offer out. |  | `src/mpp-sessions.js` |
+| `MPP_SESSION_GLOBAL_MAX_UNSETTLED_USD` | Most unsettled spend across every MPP session channel, in USD (default 50); at it no 402 offers a session. |  | `src/mpp-sessions.js` |
+| `MPP_SESSION_HOLD_STALE_SECONDS` | Age at which the sweep gives back an MPP session hold whose call recorded no outcome (a process that stopped mid-call), in seconds (default 600). |  | `src/mpp-sessions.js` |
+| `MPP_SESSION_OPERATOR_LOW_USD` | Fee-token balance under which the session operator reads low on the status word, in USD (default 0.5). |  | `src/mpp-sessions.js` |
+| `MPP_SESSION_PAYER_MAX_CHANNELS` | Most MPP session channels one wallet may hold open at once (default 4). |  | `src/mpp-sessions.js` |
+| `MPP_SESSION_PAYER_MAX_UNSETTLED_USD` | Most unsettled spend across one wallet's MPP session channels, in USD (default 5). |  | `src/mpp-sessions.js` |
+| `MPP_SESSION_SETTLE_INTERVAL_SECONDS` | Longest an MPP session channel's unsettled spend waits for a settlement, in seconds (default 600; at least 30). |  | `src/mpp-sessions.js` |
+| `MPP_SESSION_SETTLE_MIN_USD` | Unsettled spend at which the sweep settles an open MPP session channel, in USD (default 0.25). |  | `src/mpp-sessions.js` |
+| `MPP_SESSION_SLUGS` | Narrows MPP session payments to these tool slugs (comma list); unset offers them on every eligible tool. |  | `src/mpp-sessions.js` |
+| `MPP_SESSION_STORE` | Store for MPP session channel state when no state database and no Redis is configured; memory names the single-process store (lost on restart). |  | `src/mpp-session-store.js` |
+| `MPP_SESSION_SUGGESTED_DEPOSIT_USD` | Deposit a session challenge suggests, in USD (default 1; ten calls' worth when that is more). |  | `src/mpp-sessions.js` |
+| `MPP_SESSION_SWEEP_SECONDS` | Interval between MPP session sweeps (close requests answered, channels settled), in seconds (default 120; 15 to 300, well inside the escrow's 900-second close grace). |  | `src/mpp-sessions.js` |
 | `MPP_SUBMITTED_SEEDS_FILE` | MPP submitted seeds file path. | `/data/mpp-submitted-seeds.json` | `src/mpp-index.js` |
 | `MPP_SUBSCRIPTIONS` | MPP subscriptions. |  | `src/mpp-subscriptions.js` |
 | `MPP_SUB_CANARY_PERIOD_SECONDS` | MPP sub canary period, in seconds. |  | `src/mpp-subscriptions.js` |
@@ -987,7 +999,7 @@ holds it.
 | `REDIS_PERSISTENCE_FIRST_MS` | Redis persistence first, in milliseconds. | `2000` | `src/redis-persistence.js` |
 | `REDIS_PERSISTENCE_OP_MS` | Redis persistence op, in milliseconds. |  | `src/redis-persistence.js` |
 | `REDIS_PERSISTENCE_RETRY_MS` | Redis persistence retry, in milliseconds. |  | `src/redis-persistence.js` |
-| `REDIS_URL` | Redis connection string for shared limits, journals and caches across replicas. |  | `src/batch-settlement.js`, `src/cache.js`, `src/ledger-journal-redis.js` and 4 more |
+| `REDIS_URL` | Redis connection string for shared limits, journals and caches across replicas. |  | `src/batch-settlement.js`, `src/cache.js`, `src/ledger-journal-redis.js` and 5 more |
 
 ## REFERRAL
 
@@ -1444,7 +1456,7 @@ holds it.
 | `TEMPO_ACCESS_KEY_CHECK_TIMEOUT_MS` | Tempo access key check timeout, in milliseconds. |  | `src/mpp-tempo.js` |
 | `TEMPO_API_BASE_URL` | Tempo API base URL. | `https://api.tempo.xyz` | `src/mpp-reconcile.js`, `src/mpp-tempo.js`, `src/sanctions-screen.js` and 1 more |
 | `TEMPO_API_KEY` | Turns on the Tempo rail (a credential, set on the host). |  | `src/mpp-tempo.js` |
-| `TEMPO_CURRENCY` | Comma list of Tempo tokens, one tempo/charge challenge each, in order; an address or a name (usdc = USDC.e, pathusd = PathUSD, ousd = OUSD). Put the token most buyers hold first (usdc,ousd keeps USDC.e first for stock clients). |  | `src/mpp-subscriptions.js`, `src/mpp-tempo.js` |
+| `TEMPO_CURRENCY` | Comma list of Tempo tokens, one tempo/charge challenge each, in order; an address or a name (usdc = USDC.e, pathusd = PathUSD, ousd = OUSD). Put the token most buyers hold first (usdc,ousd keeps USDC.e first for stock clients). |  | `src/mpp-sessions.js`, `src/mpp-subscriptions.js`, `src/mpp-tempo.js` |
 | `TEMPO_DATA_API_KEY` | Tempo data API key (a credential, set on the host). |  | `src/sanctions-screen.js`, `src/tempo-transfers.js` |
 | `TEMPO_DECIMALS` | Tempo decimals. |  | `src/mpp-subscriptions.js`, `src/mpp-tempo.js` |
 | `TEMPO_EARLY_CONFIRM` | Tempo early confirm. |  | `src/server.js` |
@@ -1457,11 +1469,12 @@ holds it.
 | `TEMPO_LATE_CONFIRM_MAX_WATCHES` | Tempo late confirm maximum watches. |  | `src/mpp-tempo.js` |
 | `TEMPO_LATE_WATCH_FILE` | Tempo late watch file path. |  | `src/tempo-late-watches.js` |
 | `TEMPO_PUSH_HELD_MAX_MINUTES` | Tempo push held maximum minutes. |  | `src/tempo-push-debts.js` |
-| `TEMPO_RECIPIENT_ADDRESS` | Tempo recipient address. |  | `src/mpp-subscriptions.js`, `src/mpp-tempo.js`, `src/own-wallets.js` |
+| `TEMPO_RECIPIENT_ADDRESS` | Tempo recipient address. |  | `src/mpp-sessions.js`, `src/mpp-subscriptions.js`, `src/mpp-tempo.js` and 1 more |
 | `TEMPO_RELAY` | Tempo relay. |  | `src/mpp-tempo.js` |
 | `TEMPO_RELAY_VALIDATE_ATTEMPTS` | Tempo relay validate attempts. |  | `src/mpp-tempo.js` |
 | `TEMPO_RELAY_VALIDATE_TIMEOUT_MS` | Tempo relay validate timeout, in milliseconds. |  | `src/mpp-tempo.js` |
-| `TEMPO_RPC_URL` | Tempo RPC endpoint URL. | `https://rpc.tempo.xyz` | `src/inflight-cover.js`, `src/mpp-subscriptions.js`, `src/mpp-tempo.js` and 4 more |
+| `TEMPO_RPC_URL` | Tempo RPC endpoint URL. | `https://rpc.tempo.xyz` | `src/inflight-cover.js`, `src/mpp-sessions.js`, `src/mpp-subscriptions.js` and 5 more |
+| `TEMPO_SESSION_OPERATOR_KEY` | Turns MPP session payments on: the key (0x-prefixed, 32 bytes, hex) of the operator every session channel names. It signs settlement and close transactions and pays their fees; settled money goes from the escrow to the Tempo receiving address, never to this key. It must not be the receiving address's key. Unset turns sessions off. Never printed. |  | `src/mpp-sessions.js` |
 | `TEMPO_SUBSCRIPTION_FEE_PAYER_KEY` | Tempo subscription fee payer key (a credential, set on the host). |  | `src/mpp-subscriptions.js`, `src/tempo-charge-sponsor.js` |
 | `TEMPO_SUBSCRIPTION_FEE_PAYER_LOW_USD` | Tempo subscription fee payer low, in USD. | `0.25` | `src/mpp-subscriptions.js` |
 | `TEMPO_SUBSCRIPTION_RPC_TIMEOUT_MS` | Tempo subscription RPC endpoint timeout, in milliseconds. |  | `src/mpp-subscriptions.js` |
@@ -1582,7 +1595,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `WALLET_ADDRESS` | EVM address that receives payments (payTo on Base and the other EVM rails). Required unless FREE_MODE is true. |  | `src/first-call-allowance.js`, `src/mcp-http.js`, `src/mpp-subscriptions.js` and 4 more |
+| `WALLET_ADDRESS` | EVM address that receives payments (payTo on Base and the other EVM rails). Required unless FREE_MODE is true. |  | `src/first-call-allowance.js`, `src/mcp-http.js`, `src/mpp-sessions.js` and 5 more |
 | `WALLET_BLOCKLIST` | Wallet blocklist. |  | `src/payments.js` |
 | `WALLET_CHUNK` | Wallet chunk. | `200` | `src/leaderboard.js` |
 | `WALLET_DAILY_LEDGER_FILE` | Wallet daily ledger file path. | `/data/wallet-daily-spend.json` | `src/external-spend-guard.js` |

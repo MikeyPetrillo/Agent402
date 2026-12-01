@@ -1,0 +1,944 @@
+// MPP session payments: the `session` intent of the Machine Payments Protocol
+// on Tempo (method "tempo", intent "session"; mpp.dev/intents/session and
+// mpp.dev/payment-methods/tempo/session), as mppx's tempo.session() server
+// method implements it over the TIP-1034 channel escrow precompile.
+//
+// A buyer locks a deposit in a channel whose payee is this server's Tempo
+// payTo, then pays each call with a signed voucher: a cumulative total, never
+// a transaction. This server verifies the voucher, counts the call's price
+// against it, and collects on chain in aggregate.
+//
+// OFF unless TEMPO_SESSION_OPERATOR_KEY holds a key (mppSessionsConfigured):
+// settling a channel is a transaction from the payee or from the operator the
+// channel names, and the treasury key is never on this server, so every
+// channel names this key's address as operator. It pays fees only; settled
+// money goes from the escrow to the payTo.
+//
+// THE MONEY RULE. A call is charged only on a final 200, as on every rail,
+// and by the same shape as prepaid credits: a HOLD before the route runs, kept
+// on a final 200 and given back on anything else.
+//   - The hold is mppx's own charge-on-acceptance: one store update accepts
+//     the voucher and adds the call's price to the channel's `spent`. It is
+//     atomic per channel across replicas (src/mpp-session-store.js), so two
+//     calls on one channel can never both spend the same headroom, and a
+//     content voucher must raise the accepted total, so a credential sent
+//     twice buys once.
+//   - Nothing moves on chain at the hold. Settlement submits the largest
+//     accepted voucher AT OR BELOW `spent`, so a hold given back is never
+//     collected.
+//   - On a final answer other than 200 the hold is credited back to the
+//     channel (once per call, by idempotency key). A credit the channel cannot
+//     take (it already settled past it, or it is closing) is handed to
+//     `onCreditRefused` and booked as owed.
+//   - A buyer gone before the first byte: server.js recordHangupDebt decides
+//     (mppSessionHungUp): credited back on a granted forgiveness ticket,
+//     booked as owed otherwise, exactly as an x402 channel call.
+//   - Every hold is written to the store's `holds` list before the route runs
+//     and removed when the call is kept, given back or booked. A hold whose
+//     process stopped mid-call is found there by the sweep and given back, so
+//     a restart never leaves a buyer charged for an answer that was not sent.
+//
+// OUR EXPOSURE is spend accepted and not yet settled: the escrow guarantees
+// it only while this server settles before a payer's close request matures
+// (900 seconds on Tempo). Three caps bound it (per channel, per payer, in
+// total). A cap that trips never refuses the buyer: the 402 it answers
+// carries every other rail's offer and only the session offer is left out.
+// The sweep (runMppSessionSweep) answers payer close requests with a payee
+// close, settles open channels on a schedule, and drops channels that ended.
+//
+// Not served: identity-bound routes, routes whose effect outlives the answer,
+// routes that pay an outside seller or settle before their upstream work,
+// metered and long-running routes (the caller's `sessionEligible`). Streams
+// (SSE, WebSocket), fee-sponsored opens, configurable-account vouchers,
+// reusable challenges and the HEAD bootstrap are not offered.
+import { randomUUID } from "node:crypto";
+import { privateKeyToAccount } from "viem/accounts";
+import { Challenge, Credential, Errors, Method, Receipt } from "mppx";
+import { tempo } from "mppx/server";
+import { Session } from "mppx/tempo";
+import { mppProblem, markMppProblem, sendMppProblem, PROBLEM_CONTENT_TYPE } from "./mpp-problem.js";
+import { createSessionStore, sessionStoreMode } from "./mpp-session-store.js";
+import { resolveTempoCurrency, tempoTokenLabel, TEMPO_PATH_USD_ADDRESS } from "./tempo-currencies.js";
+import { usdToBaseUnits, usdToTokenDecimalString, baseUnitsToDecimalString } from "./base-units.js";
+import { relayPayerScreen } from "./payer-screen-rails.js";
+import { signingHalted } from "./signing-halt.js";
+import { mppChallengesSuppressed } from "./mpp-fallback.js";
+import { clientGoneBeforeFirstByte } from "./hangup-settlement.js";
+
+export const MPP_SESSION_WIRE = "mpp-session";
+export const MPP_SESSION_RAIL = "mpp-session";
+export const TEMPO_CHAIN_ID = 4217;
+export const SESSION_ESCROW = Session.Precompile.Constants.tip20ChannelEscrow;
+const DECIMALS = 6;
+const NONCE_KEY = "_mpp_nonce";
+const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
+const KEY_RE = /^0x[0-9a-fA-F]{64}$/;
+const lower = (s) => String(s || "").toLowerCase();
+
+// ---------------------------------------------------------------------------
+// Configuration. Every knob is read at call time.
+// ---------------------------------------------------------------------------
+const num = (env, name, dflt, min = 0) => {
+  const n = Number(env[name]);
+  return Number.isFinite(n) && n >= min ? n : dflt;
+};
+/** The limits and cadences, in USD and seconds. */
+export function mppSessionConfig(env = process.env) {
+  return {
+    channelMaxUsd: num(env, "MPP_SESSION_CHANNEL_MAX_UNSETTLED_USD", 2, 0.01),
+    payerMaxUsd: num(env, "MPP_SESSION_PAYER_MAX_UNSETTLED_USD", 5, 0.01),
+    globalMaxUsd: num(env, "MPP_SESSION_GLOBAL_MAX_UNSETTLED_USD", 50, 0.01),
+    payerMaxChannels: Math.floor(num(env, "MPP_SESSION_PAYER_MAX_CHANNELS", 4, 1)),
+    settleMinUsd: num(env, "MPP_SESSION_SETTLE_MIN_USD", 0.25, 0.000001),
+    settleIntervalSeconds: num(env, "MPP_SESSION_SETTLE_INTERVAL_SECONDS", 600, 30),
+    sweepSeconds: Math.min(300, num(env, "MPP_SESSION_SWEEP_SECONDS", 120, 15)),
+    suggestedDepositUsd: num(env, "MPP_SESSION_SUGGESTED_DEPOSIT_USD", 1, 0.01),
+    holdStaleSeconds: num(env, "MPP_SESSION_HOLD_STALE_SECONDS", 600, 1),
+    operatorLowUsd: num(env, "MPP_SESSION_OPERATOR_LOW_USD", 0.5, 0),
+    slugs: String(env.MPP_SESSION_SLUGS || "").split(",").map((s) => s.trim()).filter(Boolean),
+  };
+}
+function recipientOf(env = process.env) { return env.TEMPO_RECIPIENT_ADDRESS || env.WALLET_ADDRESS || ""; }
+function currenciesOf(env = process.env) {
+  const raw = String(env.TEMPO_CURRENCY || "").split(",").map((s) => s.trim()).filter(Boolean);
+  return [...new Set((raw.length ? raw : [TEMPO_PATH_USD_ADDRESS]).map(resolveTempoCurrency))];
+}
+
+let operator = null;
+let operatorFor = null;
+let operatorRefusal = null;
+/** The operator account TEMPO_SESSION_OPERATOR_KEY names, or null (unset, or
+ *  not a 32-byte hex key: refused with the reason, never the value). */
+export function mppSessionOperator(env = process.env) {
+  const raw = String(env.TEMPO_SESSION_OPERATOR_KEY || "").trim();
+  if (raw === operatorFor) return operator;
+  operatorFor = raw;
+  operator = null;
+  operatorRefusal = null;
+  if (!raw) return null;
+  if (!KEY_RE.test(raw)) { operatorRefusal = "TEMPO_SESSION_OPERATOR_KEY is not a 0x-prefixed 32-byte hex key"; return null; }
+  try { operator = privateKeyToAccount(raw); } catch { operatorRefusal = "TEMPO_SESSION_OPERATOR_KEY does not parse as a key"; }
+  return operator;
+}
+
+/** Why sessions are not configured, or null when they are: the switch
+ *  (operator key), a receiving address that is not the operator, the MPP
+ *  secret, and a durable store. */
+export function mppSessionsRefusal(env = process.env) {
+  const raw = String(env.TEMPO_SESSION_OPERATOR_KEY || "").trim();
+  if (!raw) return "off";
+  const acct = mppSessionOperator(env);
+  if (!acct) return operatorRefusal || "operator key unreadable";
+  if (!env.MPP_SECRET_KEY) return "MPP_SECRET_KEY is not set";
+  const recipient = recipientOf(env);
+  if (!ADDRESS_RE.test(recipient)) return "no Tempo receiving address (TEMPO_RECIPIENT_ADDRESS or WALLET_ADDRESS)";
+  if (lower(recipient) === lower(acct.address)) return "the operator key is the receiving address: the operator pays fees only and must be a separate key";
+  if (!sessionStoreMode(env)) return "no durable store (STATE_DATABASE_URL or REDIS_URL; MPP_SESSION_STORE=memory names the single-process store)";
+  return null;
+}
+export function mppSessionsConfigured(env = process.env) { return mppSessionsRefusal(env) === null; }
+
+// ---------------------------------------------------------------------------
+// The engine: one store, one mppx method group, one chain client.
+// ---------------------------------------------------------------------------
+let engine = null;
+let clientFactory = null;
+/** Tests: the chain client the engine uses, `(account) => viem client`. */
+export function __setMppSessionClientForTests(fn) { clientFactory = fn; engine = null; }
+let storeOverride = null;
+/** Tests: the store the next engine uses (a restart keeps it; null clears). */
+export function __setMppSessionStoreForTests(store) { storeOverride = store; engine = null; }
+/** Tests: the engine's store. */
+export function __mppSessionStoreForTests() { return getEngine()?.store || null; }
+/** Tests: forget the engine and every cached read. */
+export function __resetMppSessionsForTests() {
+  engine = null; operatorFor = null; payerCache.clear(); agg = { at: 0, unsettled: 0n, open: 0 };
+  Object.assign(health, { lastSweepAt: 0, lastSweepOk: 0, sweepFailures: 0, settleFailures: 0, storeFailedAt: 0, operatorLow: false, unrecovered: 0, unrecoveredAt: 0, startedAt: Date.now() });
+}
+
+async function defaultClient(account) {
+  const { createClient, http } = await import("viem");
+  const { tempo: tempoChain } = await import("viem/chains");
+  const rpcUrl = String(process.env.TEMPO_RPC_URL || "https://rpc.tempo.xyz").trim();
+  return createClient({ account, chain: tempoChain, transport: http(rpcUrl, { timeout: 30_000 }) });
+}
+
+function getEngine() {
+  if (engine) return engine;
+  const account = mppSessionOperator();
+  if (!account || !mppSessionsConfigured()) return null;
+  const store = storeOverride || createSessionStore();
+  if (!store) return null;
+  let client = null;
+  const getClient = async () => {
+    if (!client) client = await (clientFactory || defaultClient)(account);
+    return client;
+  };
+  const methods = tempo.session({
+    account,
+    recipient: recipientOf(),
+    operator: account.address,
+    currencies: currenciesOf(),
+    decimals: DECIMALS,
+    chainId: TEMPO_CHAIN_ID,
+    unitType: "request",
+    chargeOnAcceptance: true,
+    store,
+    getClient,
+  });
+  engine = { account, store, getClient, methods: Array.isArray(methods) ? methods : [methods] };
+  return engine;
+}
+
+// ---------------------------------------------------------------------------
+// Health, read by the offer and by /api/gateway-status.
+// ---------------------------------------------------------------------------
+const health = { lastSweepAt: 0, lastSweepOk: 0, sweepFailures: 0, settleFailures: 0, storeFailedAt: 0, operatorLow: false, unrecovered: 0, unrecoveredAt: 0, startedAt: Date.now() };
+let agg = { at: 0, unsettled: 0n, open: 0 };
+const STORE_FAULT_HOLD_MS = 30_000;
+const noteStoreFault = () => { health.storeFailedAt = Date.now(); };
+
+/** Whether an unpaid 402 may carry the session offer right now: configured,
+ *  outbound signing not halted, the store answering, the total cap not
+ *  reached. Synchronous and cheap: it reads only what earlier calls and the
+ *  sweep left in memory. */
+export function mppSessionsOffered(now = Date.now()) {
+  if (!mppSessionsConfigured()) return false;
+  if (signingHalted()) return false;
+  if (health.storeFailedAt && now - health.storeFailedAt < STORE_FAULT_HOLD_MS) return false;
+  if (agg.unsettled >= usdToBaseUnits(mppSessionConfig().globalMaxUsd, DECIMALS)) return false;
+  return true;
+}
+
+/** The status word for /api/gateway-status: null while off, else "ok" or
+ *  "attention" (a sweep overdue or failing, settlements failing, the operator
+ *  low on fee funds, spend a payer withdrew before it was captured, signing
+ *  halted, or the store not answering). `full` adds counts for the operator. */
+export function mppSessionStatus({ full = false, now = Date.now() } = {}) {
+  if (String(process.env.TEMPO_SESSION_OPERATOR_KEY || "").trim() === "") return null;
+  const refusal = mppSessionsRefusal();
+  const cfg = mppSessionConfig();
+  const reasons = [];
+  if (refusal) reasons.push("not-configured");
+  else {
+    const overdueMs = cfg.sweepSeconds * 3000;
+    const since = health.lastSweepOk || health.startedAt;
+    if (now - since > overdueMs) reasons.push("sweep-overdue");
+    if (health.sweepFailures >= 3) reasons.push("sweep-failing");
+    if (health.settleFailures >= 3) reasons.push("settle-failing");
+    if (health.operatorLow) reasons.push("operator-low");
+    if (health.unrecoveredAt && now - health.unrecoveredAt < 24 * 3600_000) reasons.push("unrecovered");
+    if (signingHalted()) reasons.push("signing-halted");
+    if (health.storeFailedAt && now - health.storeFailedAt < STORE_FAULT_HOLD_MS) reasons.push("store");
+  }
+  const status = reasons.length ? "attention" : "ok";
+  if (!full) return { status };
+  return {
+    status, reasons, ...(refusal ? { refusal } : {}), offered: mppSessionsOffered(now), store: sessionStoreMode(),
+    openChannels: agg.open, unsettledUsd: Number(baseUnitsToDecimalString(agg.unsettled, DECIMALS)),
+    lastSweepAt: health.lastSweepOk ? new Date(health.lastSweepOk).toISOString() : null,
+    sweepFailures: health.sweepFailures, settleFailures: health.settleFailures, unrecovered: health.unrecovered,
+  };
+}
+
+/** What public surfaces say while sessions are offered (null otherwise). */
+export function mppSessionOfferPublic() {
+  if (!mppSessionsOffered()) return null;
+  const cfg = mppSessionConfig();
+  return {
+    method: "tempo", intent: "session", network: `eip155:${TEMPO_CHAIN_ID}`,
+    currencies: currenciesOf().map((a) => tempoTokenLabel(a) || a),
+    escrow: SESSION_ESCROW, unitType: "request",
+    suggestedDepositUsd: cfg.suggestedDepositUsd,
+    statement: "/api/mpp/session/{channelId}",
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The offer: a tempo/session challenge per currency.
+// ---------------------------------------------------------------------------
+/** Whether a route takes session payments: priced, marked eligible by the
+ *  caller, under the per-channel cap, and on the allowlist when one is set. */
+export function mppSessionOfferedFor(item, cfg = mppSessionConfig()) {
+  if (!item || item.sessionEligible !== true) return false;
+  const price = Number(item.priceUsd);
+  if (!(price > 0) || price > cfg.channelMaxUsd) return false;
+  if (cfg.slugs.length && !cfg.slugs.includes(item.slug)) return false;
+  return true;
+}
+
+/** The request a session challenge carries, in the form mppx's own request
+ *  hook resolves it to (scripts/test-mpp-sessions.js holds the two equal). */
+export function sessionChallengeRequest({ priceUsd, currency, description = null }, env = process.env) {
+  const acct = mppSessionOperator(env);
+  const cfg = mppSessionConfig(env);
+  const price = Number(priceUsd);
+  const deposit = Math.max(cfg.suggestedDepositUsd, price * 10);
+  return {
+    amount: usdToTokenDecimalString(price, DECIMALS),
+    unitType: "request",
+    currency,
+    decimals: DECIMALS,
+    recipient: recipientOf(env),
+    chainId: TEMPO_CHAIN_ID,
+    suggestedDeposit: usdToTokenDecimalString(deposit, DECIMALS),
+    escrowContract: SESSION_ESCROW,
+    operator: acct.address,
+    sessionProtocol: "v2",
+    ...(description ? { description: String(description).slice(0, 200) } : {}),
+  };
+}
+
+/** Mint the session challenges for a price (a WWW-Authenticate value), or null. */
+export function mintSessionChallenge({ priceUsd, description, realm, secretKey, timeoutSeconds = 300, nonce = randomUUID() }) {
+  const e = getEngine();
+  if (!e || !secretKey || !(Number(priceUsd) > 0)) return null;
+  const expires = new Date(Date.now() + timeoutSeconds * 1000);
+  return currenciesOf().map((currency, i) => Challenge.serialize(Challenge.fromMethod(e.methods[i] || e.methods[0], {
+    realm, expires, secretKey,
+    meta: { [NONCE_KEY]: `${nonce}${i ? `.${i}` : ""}` },
+    request: sessionChallengeRequest({ priceUsd, currency, description }),
+  }))).join(", ");
+}
+
+// A 402's headers share one budget (a common client reads at most 16 KB of
+// response headers; scripts/test-challenge-size.js): the session challenges
+// are added only while PAYMENT-REQUIRED and WWW-Authenticate together stay
+// under this with them, and are the first offer left out when they would not.
+export const SESSION_402_HEADER_BUDGET_BYTES = 14_000;
+const headerBytes = (v) => (Array.isArray(v) ? v.join(", ").length : typeof v === "string" ? v.length : 0);
+const WITHHELD = Symbol("agent402.mppSessionWithheld");
+/** This request's 402 leaves the session offer out (a cap tripped on it). */
+function withhold(req) { req[WITHHELD] = true; }
+
+/** OUTBOUND: add the session challenges to a 402's WWW-Authenticate, after
+ *  whatever is there (a stock client pays the first challenge it can, and the
+ *  one-shot offers stay first). Null when sessions are not configured. */
+export function createMppSessionChallengeAppender({ realm, secretKey, priceFor }) {
+  if (!mppSessionsConfigured() || !secretKey) return null;
+  return function mppSessionChallengeAppender(req, res, next) {
+    const origWriteHead = res.writeHead;
+    res.writeHead = function mppSessionWriteHead(...args) {
+      try {
+        if (res.statusCode === 402 && !req[WITHHELD] && !mppChallengesSuppressed(req) && mppSessionsOffered()) {
+          const item = priceFor(req.method, req.path, req);
+          if (mppSessionOfferedFor(item)) {
+            const header = mintSessionChallenge({ priceUsd: item.priceUsd, description: item.description, realm, secretKey });
+            const existing = res.getHeader("WWW-Authenticate");
+            const used = headerBytes(existing) + headerBytes(res.getHeader("PAYMENT-REQUIRED"));
+            if (header && used + header.length + 2 <= SESSION_402_HEADER_BUDGET_BYTES) {
+              res.setHeader("WWW-Authenticate", existing ? `${existing}, ${header}` : header);
+            }
+          }
+        }
+      } catch { /* additive only */ }
+      return origWriteHead.apply(this, args);
+    };
+    next();
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Inbound: the credential, its binding, the caps.
+// ---------------------------------------------------------------------------
+function deserialize(authorizationHeader) {
+  if (typeof authorizationHeader !== "string" || !/^payment\s/i.test(authorizationHeader)) return null;
+  try { return Credential.deserialize(authorizationHeader); } catch { return null; }
+}
+/** True for a well-formed credential bound to a tempo/session challenge. */
+export function isMppSessionCredential(authorizationHeader) {
+  const c = deserialize(authorizationHeader);
+  return c?.challenge?.method === "tempo" && c?.challenge?.intent === "session";
+}
+
+/** Why a session challenge is not one this server issued for its own payTo
+ *  and operator, or null when it is. Pure, never throws. mppx verifies a
+ *  credential against the challenge it echoes; that the challenge is OURS is
+ *  the host's check, and this is it. */
+export function sessionChallengeNotOurs(ch, { secretKey, realm, now = Date.now(), env = process.env } = {}) {
+  if (!ch || ch.method !== "tempo" || ch.intent !== "session") return "not a tempo/session challenge";
+  if (!secretKey) return "server has no MPP_SECRET_KEY";
+  let verified = false;
+  try { verified = Challenge.verify(ch, { secretKey }); } catch { verified = false; }
+  if (!verified) return "challenge id does not HMAC-verify - not minted by this server";
+  if (realm && ch.realm !== realm) return "challenge realm is not ours";
+  const exp = Date.parse(ch.expires);
+  if (!Number.isFinite(exp) || exp <= now) return "challenge expired";
+  const r = ch.request || {};
+  const d = r.methodDetails || {};
+  if (!currenciesOf(env).map(lower).includes(lower(r.currency))) return "challenge currency is not one this server offers";
+  if (!recipientOf(env) || lower(r.recipient) !== lower(recipientOf(env))) return "challenge recipient is not this server's payTo";
+  if (Number(d.chainId) !== TEMPO_CHAIN_ID) return "challenge chain is not Tempo mainnet";
+  if (lower(d.escrowContract) !== lower(SESSION_ESCROW)) return "challenge escrow is not the canonical one";
+  const acct = mppSessionOperator(env);
+  if (!acct || lower(d.operator) !== lower(acct.address)) return "challenge operator is not this server's";
+  if (r.unitType !== "request") return "challenge unit is not a request";
+  if (d.feePayer) return "challenge asks for fee sponsorship this server does not offer";
+  if (!/^\d+$/.test(String(r.amount || ""))) return "challenge amount is not an integer base-units string";
+  return null;
+}
+
+const usdOf = (atomic) => Number(baseUnitsToDecimalString(atomic, DECIMALS));
+const unsettledOf = (ch) => (ch && !ch.finalized && ch.spent > ch.settledOnChain ? ch.spent - ch.settledOnChain : 0n);
+
+// The payer's other channels' unsettled total, cached a few seconds: a cap is
+// a breaker, and one read per call per channel would cost more than it saves.
+const payerCache = new Map(); // payer -> { at, byChannel: Map(channelId -> unsettled) }
+const PAYER_CACHE_MS = 5_000;
+const PAYER_CACHE_MAX = 5_000;
+const payerKey = (payer) => `payer:${lower(payer)}`;
+async function payerChannels(store, payer, now = Date.now()) {
+  const key = lower(payer);
+  const hit = payerCache.get(key);
+  if (hit && now - hit.at < PAYER_CACHE_MS) return hit;
+  const rec = await store.get(payerKey(payer));
+  const ids = Array.isArray(rec?.channels) ? rec.channels : [];
+  const byChannel = new Map();
+  for (const id of ids) {
+    const ch = await store.get(id);
+    if (ch && !ch.finalized) byChannel.set(lower(id), unsettledOf(ch));
+  }
+  const entry = { at: now, byChannel };
+  if (payerCache.size >= PAYER_CACHE_MAX) payerCache.delete(payerCache.keys().next().value);
+  payerCache.set(key, entry);
+  return entry;
+}
+async function notePayerChannel(store, payer, channelId) {
+  await store.update(payerKey(payer), (cur) => {
+    const channels = Array.isArray(cur?.channels) ? cur.channels : [];
+    if (channels.includes(lower(channelId))) return { op: "noop", result: undefined };
+    return { op: "set", value: { channels: [...channels, lower(channelId)].slice(-64) }, result: undefined };
+  });
+  payerCache.delete(lower(payer));
+}
+async function dropPayerChannel(store, payer, channelId) {
+  if (!payer) return;
+  await store.update(payerKey(payer), (cur) => {
+    const channels = (Array.isArray(cur?.channels) ? cur.channels : []).filter((c) => c !== lower(channelId));
+    if (!cur) return { op: "noop", result: undefined };
+    return channels.length ? { op: "set", value: { channels }, result: undefined } : { op: "delete", result: undefined };
+  });
+  payerCache.delete(lower(payer));
+}
+
+// ---------------------------------------------------------------------------
+// Settlement of one channel, one holder at a time across replicas.
+// ---------------------------------------------------------------------------
+const NOTHING_TO_SETTLE = /nothing to settle|no voucher to settle/i;
+/** Settle `channelId` now: the largest accepted voucher at or below spend.
+ *  Returns "settled", "nothing", "busy" (another holder is settling) or
+ *  "failed". Never throws. */
+export async function settleMppSessionChannel(channelId, { log = console.warn } = {}) {
+  const e = getEngine();
+  if (!e || signingHalted()) return "failed";
+  const lockKey = `settle-lock:${lower(channelId)}`;
+  const owner = randomUUID();
+  let held = false;
+  try {
+    held = await e.store.tryClaim(lockKey, Date.now() + 120_000, owner);
+    if (!held) return "busy";
+    const client = await e.getClient();
+    await Session.Server.settle(e.store, client, channelId, { account: e.account });
+    health.settleFailures = 0;
+    return "settled";
+  } catch (err) {
+    if (err?.name === "SettlementCheckpointError") { health.settleFailures = 0; return "settled"; }
+    if (NOTHING_TO_SETTLE.test(String(err?.message || ""))) return "nothing";
+    health.settleFailures++;
+    try { log(`[mpp-session] settle failed for channel ${String(channelId).slice(0, 12)}: ${String(err?.shortMessage || err?.message || err).slice(0, 160)}`); } catch { /* logging only */ }
+    return "failed";
+  } finally {
+    if (held) { try { await e.store.releaseClaim(lockKey, owner); } catch { /* the claim expires on its own */ } }
+  }
+}
+const withTimeout = (p, ms) => new Promise((resolve) => {
+  const t = setTimeout(() => resolve("timeout"), ms);
+  t.unref?.();
+  p.then((v) => { clearTimeout(t); resolve(v); }, () => { clearTimeout(t); resolve("failed"); });
+});
+
+// ---------------------------------------------------------------------------
+// One charged call: kept on a final 200, given back otherwise.
+// ---------------------------------------------------------------------------
+const CALL = Symbol("agent402.mppSessionCall");
+/** The session call a request was charged as, or null. Own symbol only. */
+export function mppSessionCallOf(req) {
+  return req !== null && typeof req === "object" && Object.hasOwn(req, CALL) ? req[CALL] : null;
+}
+
+/** Whether a session call's hold is kept as a charge: its answer ended 200
+ *  with the buyer still there. Synchronous, so the books and the gate read
+ *  the same verdict whichever finish listener runs first. */
+export function mppSessionCallKept(req, res) {
+  const call = mppSessionCallOf(req);
+  if (!call) return false;
+  if (call.state === "charged") return true;
+  return call.state === "held" && res?.statusCode === 200 && !clientGoneBeforeFirstByte(req);
+}
+/** Give back the hold of a session call whose route never ran (the buyer was
+ *  gone before the call started). No ticket is needed: nothing was spent.
+ *  True when this call gave it back; false for any other request. */
+export function releaseMppSessionCall(req, httpStatus = 499) {
+  const call = mppSessionCallOf(req);
+  return call && typeof call.giveBack === "function" ? call.giveBack(httpStatus) : false;
+}
+async function dropHold(call) {
+  const e = getEngine();
+  if (!e) return;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try { await e.store.holds.remove(call.callId); return; } catch { noteStoreFault(); await new Promise((r) => setTimeout(r, 200 * (attempt + 1))); }
+  }
+}
+
+/** Give a call's hold back to its channel, once. Resolves "credited",
+ *  "declined" (the channel cannot take it: settled past it, closing or
+ *  closed), "unknown" (the write may or may not have landed; the same key
+ *  answers on retry) or "failed". Never throws. */
+export async function creditMppSessionCall(call) {
+  if (!call || call.amountAtomic <= 0n) return "credited";
+  if (call.creditOutcome) return call.creditOutcome;
+  const e = getEngine();
+  if (!e) return "failed";
+  call.creditOutcome = (async () => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const r = await Session.Server.credit(e.store, call.channelId, call.amountAtomic, { idempotencyKey: `a402-call:${call.callId}` });
+        if (r?.status !== "unknown") return r?.status === "credited" ? "credited" : "declined";
+      } catch { noteStoreFault(); }
+      await new Promise((r) => setTimeout(r, 150 * (attempt + 1)));
+    }
+    return "unknown";
+  })();
+  return call.creditOutcome;
+}
+
+// The decision for each hung-up request, kept off the request object.
+const hungUpDecided = new WeakMap();
+/**
+ * A buyer who left before the first byte of a session call's answer. The hold
+ * goes back to the channel only where every other rail would not have taken
+ * the charge: a GRANTED forgiveness ticket recorded as abandoned (`spent`, so
+ * the budget bounds the credit), no connector that merely stopped waiting
+ * (`reason` null) and no lasting effect. Anything else keeps the charge and
+ * answers `{ row }` for the caller to book as owed. A credit the channel
+ * cannot take is handed to `onCreditRefused(row, how)`. One decision per
+ * request.
+ */
+export function mppSessionHungUp(req, { forgiven = false, spent = false, lastingEffect = false, reason = null, row = {}, onCredited = () => {}, onCreditRefused = () => {} } = {}) {
+  const call = mppSessionCallOf(req);
+  if (!call) return null;
+  const prior = hungUpDecided.get(req);
+  if (prior) return prior;
+  // Already decided by the answer's own end (kept, or given back): nothing more.
+  if (call.state !== "held") return call.state === "charged" ? null : { credited: true, outcome: call.creditOutcome || Promise.resolve("credited") };
+  const owed = { ...row, tx: `mpp-session-hangup:${call.callId}`, wire: MPP_SESSION_WIRE };
+  let answer;
+  if (forgiven === true && spent === true && lastingEffect !== true && !reason) {
+    call.state = "hung-up";
+    const outcome = creditMppSessionCall(call).then(async (how) => {
+      try { if (how === "credited") onCredited(); else onCreditRefused(owed, how); } catch { /* booking only */ }
+      if (how !== "unknown" && how !== "failed") await dropHold(call);
+      return how;
+    });
+    answer = { credited: true, outcome };
+  } else {
+    // The charge stands and the caller books it as owed: the hold is done.
+    call.state = "hung-up-charged";
+    void dropHold(call);
+    answer = { row: owed };
+  }
+  hungUpDecided.set(req, answer);
+  return answer;
+}
+
+const problemOf = (err) => {
+  // An mppx payment error words itself for the buyer; anything else is ours.
+  if (err instanceof Errors.PaymentError && typeof err.toProblemDetails === "function") {
+    const doc = err.toProblemDetails();
+    const status = Number(doc?.status);
+    return { type: doc.type, title: doc.title, status: status >= 400 && status < 500 ? status : 402, detail: String(doc.detail || doc.title || "Payment verification failed.").slice(0, 300) };
+  }
+  return null;
+};
+function sendProblemDoc(res, doc) {
+  res.status(doc.status || 402);
+  res.setHeader("Content-Type", PROBLEM_CONTENT_TYPE);
+  res.setHeader("Cache-Control", "no-store");
+  return res.send(JSON.stringify(doc));
+}
+
+function capturedRequestOf(req, baseUrl) {
+  const headers = new Headers();
+  for (const [k, v] of Object.entries(req.headers || {})) {
+    if (typeof v === "string") headers.set(k, v);
+    else if (Array.isArray(v)) headers.set(k, v.join(", "));
+  }
+  const url = new URL(req.originalUrl || req.url || "/", baseUrl || "http://localhost");
+  const len = Number(req.headers?.["content-length"]);
+  return { headers, hasBody: (Number.isFinite(len) && len > 0) || req.headers?.["transfer-encoding"] !== undefined, method: req.method, url };
+}
+
+/**
+ * INBOUND gate for `Authorization: Payment` credentials on a tempo/session
+ * challenge. Mounted before the Tempo charge gate (which refuses every
+ * session credential as not its own). Null when sessions are not configured.
+ *
+ * @param {object} o
+ * @param {string} o.secretKey MPP_SECRET_KEY
+ * @param {string} o.realm this server's host
+ * @param {string} o.baseUrl this server's public origin
+ * @param {(method, path, req) => object|null} o.priceFor the route's price and `sessionEligible`
+ * @param {(req) => object|null} [o.preValidate] an input refusal `{ status, body, headers }` before any charge
+ * @param {(req, row, how) => void} [o.onCreditRefused] book a hold the channel could not take back
+ * @param {(req, call) => void} [o.onCharged] a call kept on a final 200
+ */
+export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preValidate = null, onCreditRefused = () => {}, onCharged = () => {}, log = console.warn } = {}) {
+  if (!mppSessionsConfigured() || !secretKey) return null;
+  // Two refusals. A credential that is wrong is answered here. A session that
+  // cannot be used for THIS call (a cap, an ineligible route, sessions paused)
+  // is not a refusal of the buyer: the credential is set aside and the request
+  // goes on as an unpaid one, so the 402 it gets is the route's own, with
+  // every other rail's offer, the session offer left out, and the reason.
+  const refuse402 = (req, res, detail, { kind = "verification-failed", hint, drop = false, retryAfter = 0, next = null } = {}) => {
+    if (retryAfter > 0) res.setHeader("Retry-After", String(retryAfter));
+    const problem = mppProblem(kind, detail, { status: 402, hint });
+    if (drop && typeof next === "function") {
+      withhold(req);
+      delete req.headers.authorization;
+      req.mppTempoCredential = false;
+      markMppProblem(req, res, problem);
+      return next();
+    }
+    return sendMppProblem(res, problem);
+  };
+  return async function mppSessionGate(req, res, next) {
+    const auth = req.headers?.authorization;
+    const credential = deserialize(auth);
+    if (credential?.challenge?.method !== "tempo" || credential?.challenge?.intent !== "session") return next();
+    req.mppTempoCredential = true;
+    const e = getEngine();
+    if (!e) return refuse402(req, res, "Session payments are not available on this server right now. Nothing was charged.", { kind: "method-unsupported", drop: true, next });
+    const notOurs = sessionChallengeNotOurs(credential.challenge, { secretKey, realm });
+    if (notOurs) return refuse402(req, res, `This credential does not answer a session challenge this server issued (${notOurs}). Nothing was charged.`, { kind: "invalid-challenge", hint: "Request the resource again and pay a fresh challenge." });
+    const payload = credential.payload || {};
+    const action = payload.action;
+    if (!["open", "voucher", "topUp", "close"].includes(action)) return refuse402(req, res, "The credential names no session action. Nothing was charged.", { kind: "invalid-payload" });
+    const item = priceFor(req.method, req.path, req);
+    const cfg = mppSessionConfig();
+    if (!mppSessionOfferedFor(item, cfg)) return refuse402(req, res, "This route does not take session payments. Nothing was charged; pay it with one of the offers in this answer.", { kind: "method-unsupported", drop: true, next });
+    const captured = capturedRequestOf(req, baseUrl);
+    const content = (action === "open" || action === "voucher") && isContentRequest(captured);
+    const challengeAmount = BigInt(credential.challenge.request.amount);
+    if (content) {
+      const expected = usdToBaseUnits(Number(item.priceUsd), DECIMALS);
+      if (challengeAmount < expected) return refuse402(req, res, "The challenge this credential answers is priced below this route. Nothing was charged.", { kind: "payment-insufficient", hint: "Request this resource again and pay its own challenge." });
+      if (usdOf(challengeAmount) > cfg.channelMaxUsd) return refuse402(req, res, "This call is priced above what a session carries. Nothing was charged.", { kind: "method-unsupported", drop: true, next });
+      // The route's own input check, before anything is held.
+      if (typeof preValidate === "function") {
+        const bad = preValidate(req);
+        if (bad) {
+          for (const [k, v] of Object.entries(bad.headers || {})) if (typeof v === "string") res.setHeader(k, v);
+          return res.status(bad.status || 400).json(bad.body || { error: "invalid input" });
+        }
+      }
+    }
+    // The payer the channel names (proved below: the descriptor hashes to the
+    // channel id, and the channel is read from chain) and the voucher signer.
+    const src = /^did:pkh:eip155:\d+:(0x[0-9a-fA-F]{40})$/.exec(String(credential.source || ""));
+    const named = [payload.descriptor?.payer, payload.descriptor?.authorizedSigner, payload.authorizedSigner, src?.[1]].filter((a) => ADDRESS_RE.test(String(a || "")) && BigInt(a) !== 0n);
+    const screened = relayPayerScreen(named, "before session validate");
+    if (screened) return sendMppProblem(res, mppProblem("verification-failed", "This payment cannot be accepted. Nothing was charged.", { status: 403 }));
+    const channelId = lower(payload.channelId);
+    const method = e.methods[0];
+    let parsed;
+    try { parsed = { ...credential, payload: method.schema.credential.payload.parse(payload) }; }
+    catch { return refuse402(req, res, "The credential payload is malformed. Nothing was charged.", { kind: "invalid-payload" }); }
+    const request = credential.challenge.request;
+    let payer = null;
+    try {
+      // Non-mutating: signatures, the descriptor against the channel id, the
+      // channel's state on chain.
+      await method.validate({ credential: parsed, operation: "validate", request });
+      const stored = await e.store.get(channelId);
+      payer = lower(stored?.payer || payload.descriptor?.payer || src?.[1] || "") || null;
+      if (action === "open" || action === "voucher") {
+        // Caps, before the hold. Over the channel cap: settle now, bounded,
+        // and read again.
+        const channelMax = usdToBaseUnits(cfg.channelMaxUsd, DECIMALS);
+        const amount = content ? challengeAmount : 0n;
+        let unsettled = unsettledOf(stored);
+        if (content && unsettled + amount > channelMax) {
+          await withTimeout(settleMppSessionChannel(channelId, { log }), 10_000);
+          unsettled = unsettledOf(await e.store.get(channelId));
+          if (unsettled + amount > channelMax) return refuse402(req, res, "This session has reached its unsettled limit while a settlement is pending. Nothing was charged; pay this call with another offer in this answer, or retry shortly.", { kind: "payment-required", drop: true, retryAfter: 30, next });
+        }
+        if (payer) {
+          const mine = await payerChannels(e.store, payer);
+          if (action === "open" && !mine.byChannel.has(channelId) && mine.byChannel.size >= cfg.payerMaxChannels) return refuse402(req, res, "This wallet already holds the most sessions this server keeps open at once. Nothing was charged and the channel was not opened; use an open session or another offer in this answer.", { kind: "payment-required", drop: true, next });
+          let others = 0n;
+          for (const [id, u] of mine.byChannel) if (id !== channelId) others += u;
+          if (content && others + unsettled + amount > usdToBaseUnits(cfg.payerMaxUsd, DECIMALS)) return refuse402(req, res, "This wallet's sessions have reached their unsettled limit while settlements are pending. Nothing was charged; pay this call with another offer in this answer, or retry shortly.", { kind: "payment-required", drop: true, retryAfter: 30, next });
+        }
+        if (content && agg.unsettled + amount > usdToBaseUnits(cfg.globalMaxUsd, DECIMALS)) return refuse402(req, res, "Session payments are paused while settlements catch up. Nothing was charged; pay this call with another offer in this answer.", { kind: "payment-required", drop: true, retryAfter: 60, next });
+      }
+      if (signingHalted() && (action === "close" || action === "open")) return refuse402(req, res, "Session payments are paused. Nothing was charged.", { kind: "method-unsupported", drop: true, retryAfter: 60, next });
+      // Supervised from before its first charge.
+      if (action === "open" || action === "voucher") await e.store.open.add(channelId, { at: Date.now() });
+    } catch (err) {
+      const doc = problemOf(err);
+      if (doc) return sendProblemDoc(res, doc);
+      noteStoreFault();
+      try { log(`[mpp-session] could not check a credential: ${String(err?.shortMessage || err?.message || err).slice(0, 160)}`); } catch { /* logging only */ }
+      res.setHeader("Retry-After", "5");
+      return sendMppProblem(res, mppProblem("internal-payment-error", "The session could not be checked just now, so no run was started and nothing was charged. Retry the same request.", { status: 503 }));
+    }
+    // The terminal step: open or top up on chain, accept the voucher and hold
+    // this call's price, or close. One store update holds the price.
+    let receipt;
+    try {
+      receipt = await method.broadcast({ credential: parsed, request, envelope: { capturedRequest: captured } });
+    } catch (err) {
+      const doc = problemOf(err);
+      if (doc) return sendProblemDoc(res, doc);
+      noteStoreFault();
+      try { log(`[mpp-session] ${action} did not complete: ${String(err?.shortMessage || err?.message || err).slice(0, 160)}`); } catch { /* logging only */ }
+      res.setHeader("Retry-After", "5");
+      return sendMppProblem(res, mppProblem("internal-payment-error", "The session payment could not be completed just now. No run was started. If the channel shows this call as spent, it is given back: read the session statement.", { status: 503, details: { statement: `${baseUrl || ""}/api/mpp/session/${channelId}` } }));
+    }
+    const after = await e.store.get(channelId).catch(() => null);
+    payer = lower(after?.payer || payer || "") || null;
+    if (payer && (action === "open" || action === "voucher")) {
+      const settled = [after?.payer, after?.authorizedSigner].filter(Boolean);
+      const late = relayPayerScreen(settled, "after session validate");
+      try { await notePayerChannel(e.store, payer, channelId); } catch { noteStoreFault(); }
+      const cached = payerCache.get(payer);
+      if (cached) cached.byChannel.set(channelId, unsettledOf(after));
+      if (late && content) {
+        // Listed after the hold: give it back and refuse.
+        const call = { channelId, callId: randomUUID(), amountAtomic: challengeAmount };
+        const how = await creditMppSessionCall(call);
+        if (how !== "credited") { try { onCreditRefused(req, { tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer, priceUsd: usdOf(challengeAmount) }, how); } catch { /* booking only */ } }
+        return sendMppProblem(res, mppProblem("verification-failed", "This payment cannot be accepted. Nothing was charged.", { status: 403 }));
+      }
+    }
+    const receiptHeader = (() => { try { return Receipt.serialize(receipt); } catch { return null; } })();
+    if (action === "close") {
+      try { await e.store.open.remove(channelId); await dropPayerChannel(e.store, payer, channelId); } catch { noteStoreFault(); }
+    }
+    if (!content) {
+      // Management (open with no content, top up, close): no route runs.
+      if (receiptHeader) res.setHeader("Payment-Receipt", receiptHeader);
+      res.setHeader("Cache-Control", "no-store");
+      return res.status(204).end();
+    }
+    const call = {
+      channelId, callId: randomUUID(), amountAtomic: challengeAmount, priceUsd: usdOf(challengeAmount), payer,
+      challengeId: credential.challenge.id, spent: String(receipt?.spent ?? ""), units: Number(receipt?.units) || 0, state: "held",
+    };
+    // The hold is on the books of the channel; write it down before the route
+    // runs, so a process that stops mid-call leaves it for the sweep to give
+    // back. A hold that cannot be written down is given back now.
+    try { await e.store.holds.add(call.callId, { channel: channelId, amount: challengeAmount.toString(), at: Date.now() }); }
+    catch {
+      noteStoreFault();
+      const how = await creditMppSessionCall(call);
+      if (how !== "credited") { try { onCreditRefused(req, { tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer, priceUsd: call.priceUsd }, how); } catch { /* booking only */ } }
+      res.setHeader("Retry-After", "5");
+      return sendMppProblem(res, mppProblem("internal-payment-error", "The session could not be recorded just now, so no run was started and nothing was charged. Retry with a fresh voucher.", { status: 503 }));
+    }
+    agg = { ...agg, unsettled: agg.unsettled + challengeAmount };
+    // The hold given back (the answer did not end 200, or nothing ran).
+    call.giveBack = (httpStatus) => {
+      if (call.state !== "held") return false;
+      call.state = "credited";
+      agg = { ...agg, unsettled: agg.unsettled > challengeAmount ? agg.unsettled - challengeAmount : 0n };
+      void creditMppSessionCall(call).then(async (how) => {
+        // "unknown": the write may not have landed; the hold stays listed and
+        // the sweep asks again under the same key.
+        if (how === "unknown" || how === "failed") return;
+        if (how !== "credited") {
+          call.state = "credit-refused";
+          try { onCreditRefused(req, { tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer, priceUsd: call.priceUsd, httpStatus }, how); } catch { /* booking only */ }
+        }
+        await dropHold(call);
+      });
+      return true;
+    };
+    Object.defineProperty(req, CALL, { value: call, enumerable: false });
+    // The marks every later stage reads for a Tempo-paid request: no other
+    // gate runs, and the books name the payer the channel proved.
+    // The session credential is the only payment evidence on this request:
+    // any x402 header that rode with it is unverified and is dropped.
+    for (const h of ["payment-signature", "x-payment", "payment-identifier", "x-pow-solution"]) delete req.headers[h];
+    req.tempoSettling = true;
+    req.tempoSettled = true;
+    req.mppTempoLedgerPayer = payer;
+    req.mppTempoSender = payer;
+    // The receipt rides a 200 only: on anything else the hold is given back.
+    const origWriteHead = res.writeHead;
+    res.writeHead = function mppSessionReceiptHead(...args) {
+      try { if (res.statusCode === 200 && receiptHeader && !res.headersSent) res.setHeader("Payment-Receipt", receiptHeader); } catch { /* the answer goes out regardless */ }
+      return origWriteHead.apply(this, args);
+    };
+    res.once("finish", () => {
+      if (call.state !== "held") return;
+      // A buyer gone before the first byte is the hang-up recorder's to
+      // decide (mppSessionHungUp); a hold nobody decides is the sweep's.
+      if (clientGoneBeforeFirstByte(req)) return;
+      if (res.statusCode === 200) {
+        call.state = "charged";
+        void dropHold(call);
+        try { onCharged(req, call); } catch { /* bookkeeping only */ }
+        // Collect early once a channel holds half its cap unsettled.
+        const held = unsettledOf(after);
+        if (held * 2n >= usdToBaseUnits(cfg.channelMaxUsd, DECIMALS)) void settleMppSessionChannel(channelId, { log });
+        return;
+      }
+      call.giveBack(res.statusCode);
+    });
+    return next();
+  };
+}
+
+// mppx's own rule for "this request asks for content" (a POST with no body
+// and no query is a management request).
+function isContentRequest(captured) {
+  if (captured.method === "HEAD") return false;
+  if (captured.method !== "POST") return true;
+  if (captured.url?.search) return true;
+  const len = captured.headers.get("content-length");
+  if (len === "0" && !captured.headers.has("transfer-encoding")) return false;
+  return (len !== null && len !== "0") || captured.headers.has("transfer-encoding") || captured.hasBody === true;
+}
+
+// ---------------------------------------------------------------------------
+// The sweep: close requests answered, open channels settled on a schedule,
+// ended channels dropped, the totals refreshed.
+// ---------------------------------------------------------------------------
+const ERC20_BALANCE_OF = [{ type: "function", name: "balanceOf", stateMutability: "view", inputs: [{ name: "account", type: "address" }], outputs: [{ type: "uint256" }] }];
+
+/**
+ * One pass over every supervised channel. Returns counts; never throws.
+ * `onUnrecovered(channelId, usd)` is told of a channel whose deposit left the
+ * escrow before its spend was captured.
+ */
+export async function runMppSessionSweep({ log = console.warn, onUnrecovered = () => {}, onCreditRefused = () => {}, now = Date.now() } = {}) {
+  const e = getEngine();
+  health.lastSweepAt = now;
+  if (!e) return { ran: false, reason: "off" };
+  if (signingHalted()) return { ran: false, reason: "signing-halted" };
+  const cfg = mppSessionConfig();
+  let holdsReturned = 0;
+  try {
+    // Holds no answer ever decided (a process that stopped mid-call): given
+    // back under the call's own key, so one a live request decides first is
+    // credited once all the same.
+    for (const h of await e.store.holds.list()) {
+      if (!(now - Number(h.at) > cfg.holdStaleSeconds * 1000) || !/^\d+$/.test(String(h.amount || ""))) continue;
+      const call = { channelId: String(h.channel), callId: h.id, amountAtomic: BigInt(h.amount) };
+      const how = await creditMppSessionCall(call);
+      if (how === "unknown" || how === "failed") continue;
+      if (how !== "credited") { try { onCreditRefused({ tx: `mpp-session-credit:${h.id}`, wire: MPP_SESSION_WIRE, network: "tempo", payer: null, priceUsd: usdOf(call.amountAtomic) }, how); } catch { /* booking only */ } }
+      await e.store.holds.remove(h.id);
+      holdsReturned++;
+      try { log(`[mpp-session] a hold with no recorded outcome was ${how === "credited" ? "given back to its channel" : `not taken back by its channel (${how}); booked as owed`}`); } catch { /* logging only */ }
+    }
+    const open = await e.store.open.list();
+    const client = await e.getClient();
+    const meta = (await e.store.get("sweep")) || {};
+    const ids = open.map((o) => o.channelId);
+    let supervision = { channels: [], complete: true, block: undefined };
+    if (ids.length) {
+      supervision = await Session.Server.superviseCloses({
+        account: e.account, client, store: e.store, channelIds: ids,
+        ...(meta.block !== undefined ? { previousBlock: BigInt(meta.block) } : {}),
+        settlementSchedule: Session.Server.resolveSettlementSchedule({ amount: usdToTokenDecimalString(cfg.settleMinUsd, DECIMALS), intervalMs: cfg.settleIntervalSeconds * 1000 }, DECIMALS),
+      });
+    }
+    let unsettled = 0n, stillOpen = 0, failed = 0, unrecovered = 0, closed = 0;
+    for (const row of supervision.channels) {
+      const ch = await e.store.get(row.channelId).catch(() => null);
+      if (row.outcome === "unrecovered") {
+        unrecovered++;
+        const lost = ch && ch.spent > ch.settledOnChain ? ch.spent - ch.settledOnChain : 0n;
+        health.unrecovered++;
+        health.unrecoveredAt = now;
+        try { log(`[mpp-session] UNRECOVERED: channel ${String(row.channelId).slice(0, 12)} left the escrow before its spend was captured`); onUnrecovered(row.channelId, usdOf(lost)); } catch { /* booking only */ }
+      }
+      if (["closed", "unrecovered", "finalized", "missing"].includes(row.outcome)) {
+        closed++;
+        await e.store.open.remove(row.channelId);
+        await dropPayerChannel(e.store, ch?.payer, row.channelId);
+        continue;
+      }
+      if (row.outcome === "failed") failed++;
+      stillOpen++;
+      unsettled += unsettledOf(ch);
+    }
+    if (supervision.complete && supervision.block !== undefined) await e.store.put("sweep", { block: supervision.block.toString(), at: now });
+    agg = { at: now, unsettled, open: stillOpen };
+    // The operator's fee funds, in the first currency it could pay fees in.
+    try {
+      const { readContract } = await import("viem/actions");
+      let best = 0n;
+      for (const token of currenciesOf()) {
+        const bal = await readContract(client, { address: token, abi: ERC20_BALANCE_OF, functionName: "balanceOf", args: [e.account.address] });
+        if (bal > best) best = bal;
+      }
+      health.operatorLow = best < usdToBaseUnits(cfg.operatorLowUsd, DECIMALS);
+    } catch { /* an unread balance changes nothing */ }
+    if (failed) health.sweepFailures++; else health.sweepFailures = 0;
+    if (supervision.complete && !failed) health.lastSweepOk = now;
+    return { ran: true, supervised: ids.length, open: stillOpen, closed, failed, unrecovered, holdsReturned, unsettledUsd: usdOf(unsettled) };
+  } catch (err) {
+    health.sweepFailures++;
+    try { log(`[mpp-session] sweep failed: ${String(err?.shortMessage || err?.message || err).slice(0, 160)}`); } catch { /* logging only */ }
+    return { ran: false, reason: "error" };
+  }
+}
+
+/** Start the sweep on its timer, each pass under `withLease` (one holder
+ *  across replicas). Returns a stop function. */
+export function startMppSessionSweep({ withLease, log = console.warn, onUnrecovered, onCreditRefused } = {}) {
+  if (!mppSessionsConfigured()) return () => {};
+  const every = mppSessionConfig().sweepSeconds * 1000;
+  const tick = () => {
+    const run = () => runMppSessionSweep({ log, onUnrecovered, onCreditRefused });
+    const p = typeof withLease === "function" ? withLease("mpp-session-sweep", { ttlMs: Math.max(120_000, every) }, run) : run();
+    Promise.resolve(p).catch(() => {});
+  };
+  const first = setTimeout(tick, 5_000);
+  const timer = setInterval(tick, every);
+  first.unref?.();
+  timer.unref?.();
+  return () => { clearTimeout(first); clearInterval(timer); };
+}
+
+// ---------------------------------------------------------------------------
+// The statement: a channel's totals, as this server holds them.
+// ---------------------------------------------------------------------------
+export const CHANNEL_ID_RE = /^0x[0-9a-fA-F]{64}$/;
+/** Totals for one channel (decimal token amounts), or null when unknown.
+ *  Totals only: no call list, no payer, nothing the chain does not already
+ *  show except what was spent and not yet settled. */
+export async function mppSessionStatement(channelId) {
+  const e = getEngine();
+  if (!e || !CHANNEL_ID_RE.test(String(channelId || ""))) return null;
+  const ch = await e.store.get(lower(channelId));
+  if (!ch || ch.backend !== "precompile") return null;
+  const dec = (v) => baseUnitsToDecimalString(v, DECIMALS);
+  return {
+    channelId: lower(channelId),
+    status: ch.finalized ? "closed" : ch.closeRequestedAt !== 0n ? "closing" : "open",
+    network: `eip155:${ch.chainId}`,
+    currency: tempoTokenLabel(ch.token) || ch.token,
+    deposit: dec(ch.deposit),
+    authorized: dec(ch.highestVoucherAmount),
+    spent: dec(ch.spent),
+    settledOnChain: dec(ch.settledOnChain),
+    unsettled: dec(unsettledOf(ch)),
+    calls: ch.units,
+    openedAt: ch.createdAt || null,
+    lastSettlementAt: ch.lastSettlementAt || null,
+  };
+}

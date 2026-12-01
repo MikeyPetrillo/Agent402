@@ -706,6 +706,56 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   `X402_BATCH_IDLE_REFUND_SECONDS` 86400); a claimed batch is settled to payTo in the same pass or
   the next. `/api/rails` `batchSettlement`, `/api/pricing` `payment.paymentChannels` and
   `acceptKinds`, and the llms.txt line appear only while offered. Suite: `scripts/test-batch-settlement.js`.
+- **MPP session payments (`tempo` `session`, off by default):** `src/mpp-sessions.js`, state in
+  `src/mpp-session-store.js`. On only with `TEMPO_SESSION_OPERATOR_KEY` (the operator every channel
+  names: it signs settle and close and pays their fees; never the payTo's key, refused when it is),
+  `MPP_SECRET_KEY`, a Tempo receiving address and a durable store (the state database, else Redis;
+  `MPP_SESSION_STORE=memory` names the single-process store); anything short is logged
+  `[mpp-session] REFUSING` and nothing mounts. The method is mppx's `tempo.session()` over the
+  TIP-1034 channel escrow, charge on acceptance; the gate is mounted before the Tempo charge gate,
+  the challenge appender before the other appenders so its challenge is last, and left out where
+  PAYMENT-REQUIRED and WWW-Authenticate would pass `SESSION_402_HEADER_BUDGET_BYTES` with it. The
+  gate checks that
+  the challenge is ours (HMAC, realm, expiry, currency, payTo, chain, canonical escrow, our operator,
+  no fee sponsorship) and priced at or above the route, runs the route's input check, screens the
+  payer and voucher signer (`relayPayerScreen`), validates, applies the caps, then holds the price.
+  Money path: the hold is one store update that accepts the voucher and adds the price to `spent`
+  (a content voucher must raise the accepted total, so a credential sent twice buys once; two calls
+  at once cannot spend the same headroom); a final 200 keeps it, any other final answer credits it
+  back once (`creditMppSessionCall`, idempotency key per call), and a credit the channel cannot take
+  is booked owed under `mpp-session-credit:<uuid>`. Settlement submits the largest accepted voucher
+  at or below `spent`, so a hold given back is never collected. A hang-up before the first byte
+  takes a forgiveness ticket like an x402 channel call (`mppSessionHungUp`): credited on a granted,
+  abandoned ticket, else booked owed under `mpp-session-hangup:<uuid>`. A buyer already gone
+  before the route starts gets the hold back with no ticket (`releaseMppSessionCall`: nothing ran).
+  Every hold is listed in the store (`holds`) from the hold to its outcome; one with no outcome
+  after `MPP_SESSION_HOLD_STALE_SECONDS` (600: a process that stopped mid-call) is given back by
+  the sweep, once. Books: one sale per kept
+  call at the challenge's price, wire `mpp-session` (`settlementKindOf` offchain), network tempo,
+  tx null, payer the channel's payer; the request carries `tempoSettling` and `tempoSettled` so no
+  other gate runs, and `mppSessionCallOf(req)` is what tells it from a Tempo charge. Receipt: rail
+  `mpp-session`, settlement `<channelId>:<callId>`; `Payment-Receipt` on a 200 only. Never on
+  identity-bound, lasting-effect, seller-paying, spends-before-settlement, settle-first, metered,
+  long-running, model-backed or `x402EvmOnly` routes (`mppSessionEligible` in server.js), nor above
+  the channel cap; `MPP_SESSION_SLUGS` narrows it. Caps on spend accepted and not yet settled:
+  `MPP_SESSION_CHANNEL_MAX_UNSETTLED_USD` (2; over it the gate settles in line, bounded),
+  `MPP_SESSION_PAYER_MAX_UNSETTLED_USD` (5), `MPP_SESSION_PAYER_MAX_CHANNELS` (4),
+  `MPP_SESSION_GLOBAL_MAX_UNSETTLED_USD` (50). A cap, an ineligible route or a signing halt never
+  refuses the buyer: the credential is set aside, the request goes on unpaid, and its 402 carries
+  every other offer with the session one left out and the reason as problem+json. The sweep
+  (`runMppSessionSweep`, one holder by lease, every `MPP_SESSION_SWEEP_SECONDS` 120, at most 300:
+  a payer's close request matures after 900 s) runs mppx's `superviseCloses`: a close request is
+  answered with a payee close that captures spend and returns the rest, open channels settle at
+  `MPP_SESSION_SETTLE_MIN_USD` (0.25) or after `MPP_SESSION_SETTLE_INTERVAL_SECONDS` (600), ended
+  channels leave the open list, and a deposit that left before its spend was captured is logged
+  `UNRECOVERED` and holds the word at attention for a day. `/api/gateway-status` `mppSessions`
+  (present only while the switch is set): ok or attention; the status Worker and the heartbeat
+  page on attention under `mpp-sessions`. `/api/rails` and `/api/pricing` `mppSessions`, the
+  llms.txt line and the 402 challenge appear only while offered; `GET /api/mpp/session/<channelId>`
+  gives a channel's totals (no payer, no call list). Not offered: streams, fee-sponsored opens,
+  configurable-account vouchers, reusable challenges, the HEAD bootstrap, a server-started idle
+  close (a channel has no expiry; the payer closes it, through this server or on chain). Suites:
+  `scripts/test-mpp-sessions.js` (also on Postgres and Redis) and `scripts/test-mpp-sessions-server.js`.
 - **Solana funding refusals:** `src/svm-funding-refusal.js` words a Solana verify refused for no USDC
   account or too little USDC (`retry: fund-wallet`, Retry-After `SVM_FUNDING_RETRY_AFTER_S`, default 300)
   and, after `SVM_FUNDING_HOLD_AFTER` (3) such refusals per wallet and source account in

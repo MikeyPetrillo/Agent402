@@ -105,6 +105,7 @@ export const PREVIOUS_TITLES = Object.freeze({
   "unclaimed-report": [],
   "replay-store-marks": ["Replay store marks PENDING (Redis)"],
   "upstream-caps": [],
+  "mpp-sessions": [],
   "stock-history-reader": [],
   "report-quality": ["Paid report quality REGRESSED"],
   "revenue-read": ["Live revenue read is stale"],

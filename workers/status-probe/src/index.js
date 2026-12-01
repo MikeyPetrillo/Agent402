@@ -532,6 +532,18 @@ export const ALARMS = [
       `/api/gateway-status reports operatorAuth.status=elevated: ${b.operatorAuth?.failures1h ?? "?"} wrong operator credentials in the last hour (threshold OPERATOR_AUTH_FAIL_ALERT). The per-IP limiter caps each source; this is the aggregate. If it persists, rotate AGENT402_OPERATOR_TOKEN on Railway and in Actions secrets. Auto-closes when the rate drops.`,
   },
   {
+    // MPP session payments (src/mpp-sessions.js): the word is present only
+    // while the switch is set. attention pages; ok, and the word's absence on
+    // a status document that was read, clear.
+    title: "Scheduled check needs review: mpp-sessions",
+    verdict: ({ gateway: b }) => {
+      const w = b.mppSessions?.status;
+      if (w === "attention") return "bad";
+      return w === "ok" || (b.mppSessions === undefined && b.tweetQueue !== undefined) ? "good" : "quiet";
+    },
+    body: () => "/api/gateway-status reports mppSessions.status=attention: session channels need a look (a sweep overdue or failing, settlements failing, the operator's fee funds low, spend withdrawn before it was captured, signing halted, or the switch set without the rest of its configuration). The operator view of /api/gateway-status lists the reasons, and the server log carries a [mpp-session] line for each. A payer's close request matures 900 seconds after it is made, so a sweep that stays down loses unsettled spend. Auto-closes when the word is ok.",
+  },
+  {
     // The server posts the approved tweet queue itself (src/tweet-queue.js),
     // and a post that fails loses an approved slot for good unless someone
     // looks. One word on /api/gateway-status: these four page, ok and off

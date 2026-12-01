@@ -1025,7 +1025,7 @@ const qIntRecent = db.prepare(`
 // canary's Base+Celo native-wire legs.
 const qMppRecent = db.prepare(`
   SELECT ts, slug, price_usd, rail, network, payer, tx, internal
-  FROM sales WHERE wire IN ('mpp', 'mpp-tempo', 'mpp-stripe', 'mpp-tempo-subscription')
+  FROM sales WHERE wire IN ('mpp', 'mpp-tempo', 'mpp-stripe', 'mpp-tempo-subscription', 'mpp-session')
   ORDER BY ts DESC LIMIT ?`);
 // PUBLIC aggregate sources (cost audit 2026-08-19): the public view used to be
 // derived from the 30 NEWEST rows, so once the Tempo volume runner started
@@ -1047,7 +1047,7 @@ const canonRail = (network) => CAIP_TO_RAIL[String(network || "").toLowerCase()]
 
 const qMppTotals = db.prepare(`
   SELECT network, internal, COUNT(*) AS n, SUM(price_usd) AS usd, MIN(ts) AS first_ts, MAX(ts) AS last_ts
-  FROM sales WHERE wire IN ('mpp', 'mpp-tempo', 'mpp-stripe', 'mpp-tempo-subscription')
+  FROM sales WHERE wire IN ('mpp', 'mpp-tempo', 'mpp-stripe', 'mpp-tempo-subscription', 'mpp-session')
   GROUP BY network, internal`);
 // Our own (internal) MPP settlements, newest per network: the only hashes the
 // public view lists. Partitioned per network so the Tempo volume runner's
@@ -1815,7 +1815,7 @@ export function mppTxHashes() {
 // into its summary. Bounded by `limit`.
 const qMppWindow = db.prepare(`
   SELECT id, ts, slug, price_usd, quote_usd, rail, network, payer, tx, internal, wire
-  FROM sales WHERE wire IN ('mpp', 'mpp-tempo', 'mpp-stripe', 'mpp-tempo-subscription') AND ts >= ? AND ts < ?
+  FROM sales WHERE wire IN ('mpp', 'mpp-tempo', 'mpp-stripe', 'mpp-tempo-subscription', 'mpp-session') AND ts >= ? AND ts < ?
   ORDER BY id ASC LIMIT ?`);
 // Database mode: reads the in-memory mirror; exact for this process's landed writes, at most REFRESH_MS (15 s) behind another container's.
 export function mppLedgerRows(sinceMs, untilMs = Date.now(), { limit = 50_000 } = {}) {

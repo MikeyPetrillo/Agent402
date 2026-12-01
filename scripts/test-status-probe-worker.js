@@ -910,6 +910,26 @@ for (const [name, over, detail] of failCases) {
     assert.match(a.body({ gateway: { tweetQueue: { status: "<script>" } } }), /tweetQueue\.status=unknown/);
   });
 
+  // MPP sessions: attention pages; ok and the word's absence (off) clear; unknown is quiet.
+  {
+    const MS = "Scheduled check needs review: mpp-sessions";
+    await acheck("mppSessions attention opens the mpp-sessions issue", async () => {
+      mkGh([]);
+      const r = await syncAlarms(ENV, { ...nosleep, fetchStatus: feed(withGateway({ mppSessions: { status: "attention" } })) });
+      assert.ok(r.opened.includes(MS), JSON.stringify(r.opened));
+    });
+    await acheck("mppSessions ok closes it, off closes it, unknown leaves it, and off never opens it", async () => {
+      mkGh([{ number: 43, title: MS }]);
+      const q = await syncAlarms(ENV, { ...nosleep, fetchStatus: feed(withGateway({ mppSessions: { status: "unknown" } })) });
+      assert.ok(!q.closed.includes(MS) && !q.opened.includes(MS));
+      mkGh([{ number: 43, title: MS }]);
+      const r = await syncAlarms(ENV, { ...nosleep, fetchStatus: feed(withGateway({ mppSessions: { status: "ok" } })) });
+      assert.ok(r.closed.includes(MS), JSON.stringify(r.closed));
+      mkGh([{ number: 43, title: MS }]);
+      const off = await syncAlarms(ENV, { ...nosleep, fetchStatus: feed(withGateway({ tweetQueue: { status: "ok" } })) });
+      assert.ok(off.closed.includes(MS) && !off.opened.includes(MS), JSON.stringify(off.closed));
+    });
+  }
   // Our own upstream caps: reached pages, ok clears, unknown is quiet.
   {
     const UC = "Scheduled check needs review: upstream-caps";

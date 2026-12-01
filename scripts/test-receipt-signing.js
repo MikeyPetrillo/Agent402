@@ -157,7 +157,7 @@ const xOf = (kp) => kp.publicKey.export({ format: "jwk" }).x;
   // A streamed answer's receipt follows its last byte (scripts/test-receipt-streams.js);
   // one that is neither an event stream nor asked for trailers gets none.
   await ok(run(200, settled, { write: true }) === null, "middleware: a streamed answer that is not an event stream and did not ask for trailers gets none");
-  await ok(SIGNED_RAILS.join() === "x402,gateway-batched,mpp-evm,mpp-tempo,mpp-stripe,credits,card-checkout,card-subscription,mpp-subscription", "the signed rails");
+  await ok(SIGNED_RAILS.join() === "x402,gateway-batched,mpp-evm,mpp-tempo,mpp-stripe,credits,card-checkout,card-subscription,mpp-subscription,mpp-session", "the signed rails");
   // The method the buyer sent, though a later layer rewrites it (the POST/GET
   // alias in src/server.js) before the answer ends.
   for (const [sent, rewritten, body] of [["POST", "GET", { n: 1 }], ["GET", "POST", {}]]) {

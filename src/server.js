@@ -299,6 +299,12 @@ function receiptFieldsOf(req, res) {
     const charged = Number(req.creditsCharged);
     return { rail: "credits", network: null, payer: typeof req.creditsKeyId === "string" ? req.creditsKeyId : null, settlement: debitId, priceUsd: Number.isFinite(charged) ? charged : null, slug: def.slug, replay: false };
   }
+  // A session call (src/mpp-sessions.js): its settlement is the call's place
+  // on its channel, which the statement and the chain's Settled events total.
+  const sessionCall = mppSessionCallOf(req);
+  if (sessionCall) {
+    return { rail: "mpp-session", network: "eip155:4217", payer: sessionCall.payer, settlement: `${sessionCall.channelId}:${sessionCall.callId}`, priceUsd: sessionCall.priceUsd, slug: def.slug, replay };
+  }
   if (req.tempoSettled === true) {
     return { rail: "mpp-tempo", network: "eip155:4217", payer: tempoLedgerPayerPending(req) ? null : tempoLedgerPayer(req), settlement: tempoPushHashOf(req) || tempoTxFromReceiptHeader(res.getHeader("Payment-Receipt")), priceUsd: settledPriceUsd(def, req, res), slug: def.slug, replay };
   }
@@ -356,7 +362,27 @@ function recordHangupDebt(req, res, { reason = null } = {}) {
   const synthetic = isSyntheticRequest(req);
   let row = null;
   const settleReceipt = res.getHeader("PAYMENT-RESPONSE") || res.getHeader("X-PAYMENT-RESPONSE");
-  if (req.tempoSettled || req.stripeSettled) {
+  const sessionCall = mppSessionCallOf(req);
+  if (sessionCall) {
+    // A session call's price is held on its channel before the route runs
+    // (src/mpp-sessions.js). Like an x402 channel call it goes back to the
+    // channel only on a granted forgiveness ticket recorded as abandoned;
+    // otherwise the charge stays and is booked as owed below.
+    const hung = mppSessionHungUp(req, {
+      forgiven: hangupForgiven(req),
+      spent: hangupTicketAbandoned(req),
+      lastingEffect: defHasLastingEffect(def),
+      reason,
+      row: { network: "tempo", payer: sessionCall.payer, priceUsd: sessionCall.priceUsd },
+      onCredited: () => { console.warn(`[mpp-session] hang-up on ${def.slug}: the hold is given back to the channel`); },
+      onCreditRefused: (owedRow, how) => {
+        console.warn(`[mpp-session] hang-up on ${def.slug}: channel credit not taken (${how}); booked as owed`);
+        try { recordRefundOwed({ slug: def.slug, ...owedRow, httpStatus: 499, synthetic, hangupReason: "channel credit refused", requestId: req.debtKey }); } catch { /* logged above */ }
+      },
+    });
+    if (!hung || hung.credited) return hung;
+    row = hung.row;
+  } else if (req.tempoSettled || req.stripeSettled) {
     row = {
       network: req.tempoSettled ? "tempo" : "stripe",
       payer: req.tempoSettled ? tempoLedgerPayer(req) : null,
@@ -693,6 +719,7 @@ import { createMppShim } from "./mpp-shim.js";
 import { createTempoChallengeAppender, createTempoGate, verifyTempoOriginalKey, tempoTxFromReceiptHeader, isTempoPushCredential, configureTempoLateWatches, ourTempoPushTransfer } from "./mpp-tempo.js";
 import { tempoGasSponsorshipReport } from "./tempo-charge-sponsor.js";
 import { createLateWatchLedger, startLateWatchSweep } from "./tempo-late-watches.js";
+import { createMppSessionChallengeAppender, createMppSessionGate, mppSessionCallOf, mppSessionCallKept, mppSessionHungUp, releaseMppSessionCall, mppSessionStatus, mppSessionOfferPublic, mppSessionStatement, mppSessionsRefusal, startMppSessionSweep, CHANNEL_ID_RE as MPP_SESSION_CHANNEL_ID_RE, MPP_SESSION_WIRE } from "./mpp-sessions.js";
 import { createStripeChallengeAppender, createStripeGate, stripeTxFromReceiptHeader, unconfirmedCaptureDebt } from "./mpp-stripe.js";
 import { confirmTempoSettlement } from "./tempo-confirm.js";
 import { KIT } from "./tools/kit.js";
@@ -937,7 +964,7 @@ import { paysThirdParty } from "./third-party-routes.js";
 import { ncTaxReport, NC_TAXABLE_SLUGS, monthBounds } from "./nc-sales-tax.js";
 import { evidenceWatchList, LOW_VOLUME_USD } from "./evidence-watch.js";
 import { outboundDestinationStore } from "./outbound-destinations.js";
-import { stateStoresReady, stateStoresLoaded, stateDbStatus, stateDbEnabled, stopLeases, releaseHeldLeases, closeStateDb, setUnloadedStoresProbe, unloadedStateStores, stateQueryStats, stateQuery, stateDbSchema } from "./state-db.js";
+import { stateStoresReady, stateStoresLoaded, stateDbStatus, stateDbEnabled, stopLeases, releaseHeldLeases, closeStateDb, setUnloadedStoresProbe, unloadedStateStores, stateQueryStats, stateQuery, stateDbSchema, withLease } from "./state-db.js";
 import { verifySubjectRequest, walletSubjectRun } from "./subject-wallet.js";
 import { markAiGenerated, AI_GENERATED_HEADER, withReportAiMark } from "./ai-generated.js";
 import { ledgerDeadLetterStatus, flushJournals } from "./ledger-mirror.js";
@@ -5118,6 +5145,11 @@ app.get("/api/gateway-status", async (req, res) => {
     // status Worker can page on halted / no_credentials / refused / in_doubt;
     // the operator also gets the mode and counts. Never an id or text.
     tweetQueue: (() => { try { return _tweetQueue.alarmStatus({ full }); } catch { return { status: "unknown" }; } })(),
+    // MPP sessions (src/mpp-sessions.js), only while the switch is set: ok,
+    // or attention (a sweep overdue or failing, settlements failing, the
+    // operator low on fee funds, spend withdrawn before capture, not
+    // configured). The status Worker and the heartbeat page on attention.
+    ...(() => { try { const w = mppSessionStatus({ full }); return w ? { mppSessions: w } : {}; } catch { return { mppSessions: { status: "unknown" } }; } })(),
     // "reached" while one of our own upstream caps (src/upstream-cap-refusals.js)
     // refused a call within the last hour, else "ok"; the counts per cap and
     // slug are on /__operator/upstream-caps.json. The status Worker and the
@@ -7850,7 +7882,23 @@ app.get("/api/rails", (_req, res) => {
     // network with our reason word, and the claim loop's word and times.
     // Absent while off.
     ...(batchSettlementStatus() ? { batchSettlement: batchSettlementStatus() } : {}),
+    // MPP sessions (src/mpp-sessions.js) while offered: the method, the
+    // currencies and the statement address. Absent while off or withheld.
+    ...(mppSessionOfferPublic() ? { mppSessions: mppSessionOfferPublic() } : {}),
   });
+});
+// A session channel's totals as this server holds them (src/mpp-sessions.js):
+// deposit, authorized, spent, settled. Free; 404 for a channel it does not
+// know and while sessions are off.
+app.get("/api/mpp/session/:channelId", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const id = String(req.params.channelId || "");
+  if (!MPP_SESSION_CHANNEL_ID_RE.test(id)) return res.status(400).json({ error: "channelId is a 0x-prefixed 32-byte hex id" });
+  try {
+    const statement = await mppSessionStatement(id);
+    if (!statement) return res.status(404).json({ error: "unknown session" });
+    return res.json(statement);
+  } catch { return res.status(503).json({ error: "the session store did not answer; retry" }); }
 });
 // The wholesale surface (src/wholesale.js): a versioned JSON read per tool
 // family with each tool's price, credit and measured reliability. One answer
@@ -11235,7 +11283,9 @@ app.get("/api/pricing", (_req, res) => {
       ...(acceptKindsByNetwork() ? { acceptKinds: acceptKindsByNetwork() } : {}),
       ...(gatewayOfferPublic() ? { gatewayNanopayments: gatewayOfferPublic() } : {}),
       // x402 payment channels (batch-settlement) while offered; absent off.
-      ...(batchOfferPublic() ? { paymentChannels: batchOfferPublic() } : {}) },
+      ...(batchOfferPublic() ? { paymentChannels: batchOfferPublic() } : {}),
+      // MPP sessions (src/mpp-sessions.js) while offered; absent off.
+      ...(mppSessionOfferPublic() ? { mppSessions: mppSessionOfferPublic() } : {}) },
     altPayment: {
       protocol: "proof-of-work",
       summary: "No wallet? Solve a sha256 puzzle (a fraction of a second of CPU) instead - no money, no AI tokens, no model involved.",
@@ -11920,6 +11970,24 @@ if (!FREE_MODE) {
   // scripts/test-mpp-tempo-shim.js — the evm challenge was silently dropped
   // with the mount order reversed). Resulting order: tempo, evm, stripe;
   // src/mpp-offers.js describes the same order to the discovery surfaces.
+  // MPP sessions (src/mpp-sessions.js; off unless TEMPO_SESSION_OPERATOR_KEY).
+  // Installed before the other appenders so its challenges land after theirs.
+  const mppSessionPriceFor = (method, path, req) => {
+    const def = CATALOG[`${method} ${path}`];
+    if (!def || upstreamKeyApplies(req, def)) return null;
+    const priceUsd = quotedPriceUsd(def, req);
+    if (!priceUsd) return null;
+    return { priceUsd, slug: def.slug, description: def.name, sessionEligible: mppSessionEligible(def) };
+  };
+  // Our own tools only: never a route keyed on the payer's identity, one
+  // whose effect outlives its answer, one that pays an outside seller or
+  // spends upstream before the payment settles, a metered or long-running
+  // route, or a model-backed one.
+  const mppSessionEligible = (def) => !isIdentityBoundRoute(def) && !defHasLastingEffect(def) && !paysThirdParty(def) && !spendsBeforeSettlement(def)
+    && !SETTLE_FIRST_SLUGS.has(def.slug) && !isLongRunningSlug(def.slug) && !priceFnOf(def) && !MODEL_BACKED_SLUGS.has(def.slug) && !x402EvmOnly(def);
+  const mppSessionAppender = createMppSessionChallengeAppender({ realm: new URL(BASE_URL).host, secretKey: process.env.MPP_SECRET_KEY || "", priceFor: mppSessionPriceFor });
+  if (mppSessionAppender) app.use(mppSessionAppender);
+
   const tempoAppender = createTempoChallengeAppender({
     realm: new URL(BASE_URL).host,
     secretKey: process.env.MPP_SECRET_KEY || "",
@@ -12018,6 +12086,31 @@ if (!FREE_MODE) {
   // Every Tempo late-landing watch is on record (src/tempo-late-watches.js),
   // so one past the per-process bound or cut short by a restart is still read.
   configureTempoLateWatches(createLateWatchLedger());
+  const mppSessionGate = createMppSessionGate({
+    secretKey: process.env.MPP_SECRET_KEY || "",
+    realm: new URL(BASE_URL).host,
+    baseUrl: BASE_URL,
+    priceFor: mppSessionPriceFor,
+    preValidate: (req) => upstreamKeyOtherRailRefusal(req, CATALOG[`${req.method} ${req.path}`]) || preValidateInput(CATALOG[`${req.method} ${req.path}`], req),
+    // A hold the channel could not take back (it settled past it, or closed):
+    // owed, under evidence unique to the call.
+    onCreditRefused: (req, row, how) => {
+      const def = CATALOG[`${req.method} ${req.path}`];
+      console.warn(`[mpp-session] ${def?.slug || req.path}: a hold could not be given back to its channel (${how}); booked as owed`);
+      try { recordRefundOwed({ slug: def?.slug || null, ...row, httpStatus: row.httpStatus || 500, synthetic: isSyntheticRequest(req), requestId: req.debtKey }); } catch { /* logged above */ }
+    },
+  });
+  if (mppSessionGate) {
+    app.use(mppSessionGate);
+    markGateMounted("mppSession");
+    startMppSessionSweep({ withLease, onCreditRefused: (row, how) => {
+      console.warn(`[mpp-session] a stale hold could not be given back to its channel (${how}); booked as owed`);
+      try { recordRefundOwed({ slug: null, ...row, httpStatus: 500, synthetic: false }); } catch { /* logged above */ }
+    }, onUnrecovered: (channelId, usd) => console.error(`[mpp-session] UNRECOVERED spend on channel ${String(channelId).slice(0, 12)}: ${usd} USD left the escrow before it was captured`) });
+    console.log("MPP session payments enabled (tempo/session over the TIP-1034 channel escrow)");
+  } else if (mppSessionsRefusal() !== "off") {
+    console.warn(`[mpp-session] REFUSING: ${mppSessionsRefusal()}`);
+  }
   const tempoGate = createTempoGate({
     replayGuard: tempoReplayGuard,
     // T14 (TIP-1113): a sender resting on the account's own key is verified
@@ -13188,7 +13281,7 @@ app.use((req, res, next) => {
         // mislabeled wire:"x402" below. req.tempoSettled is set by the gate
         // itself, only after a real broadcast succeeded.
         const networkFor = () => (req.tempoSettled ? "tempo" : req.stripeSettled ? "stripe" : networkFromPaymentResponse(settleReceipt));
-        const wireFor = () => (req.tempoSettled ? "mpp-tempo" : req.stripeSettled ? "mpp-stripe" : x402WireOf(req));
+        const wireFor = () => (mppSessionCallOf(req) ? MPP_SESSION_WIRE : req.tempoSettled ? "mpp-tempo" : req.stripeSettled ? "mpp-stripe" : x402WireOf(req));
         // For USDC, also attribute the settlement chain from the settle receipt
         // (multi-chain x402: Base vs Solana vs Polygon…) so /api/stats can
         // answer "did anyone pay on <chain>" without per-chain explorer scans.
@@ -13219,6 +13312,9 @@ app.use((req, res, next) => {
             ? paidUsdOf(def, req, res, decodeSettleReceipt(settleReceipt)?.network)
             : settledPriceUsd(def, req, res);
           const synthetic = method === "heartbeat" || isSyntheticRequest(req);
+          // A session call whose buyer left before the first byte is decided
+          // by the hang-up recorder, never booked as a sale.
+          if (mppSessionCallOf(req) && !mppSessionCallKept(req, res)) return;
           // Request-payload attribution covers EVM (EIP-3009 authorization.from);
           // SVM/Stellar payloads carry no such field, so fall back to the
           // facilitator-verified payer in the settle receipt — otherwise every
@@ -13248,7 +13344,8 @@ app.use((req, res, next) => {
           // Sales ledger — the same sale, BY NAME, persisted on /data with the
           // verified payer + settle tx so "what do external wallets actually
           // buy" is answerable forever (the question the odometer can't).
-          const settleTx = req.tempoSettled ? tempoTxFromReceiptHeader(res.getHeader("Payment-Receipt")) : req.stripeSettled ? stripeTxFromReceiptHeader(res.getHeader("Payment-Receipt")) : txFromPaymentResponse(settleReceipt);
+          // A session call moved nothing on chain: no transaction of its own.
+          const settleTx = mppSessionCallOf(req) ? null : req.tempoSettled ? tempoTxFromReceiptHeader(res.getHeader("Payment-Receipt")) : req.stripeSettled ? stripeTxFromReceiptHeader(res.getHeader("Payment-Receipt")) : txFromPaymentResponse(settleReceipt);
           if (rail !== "credits") recordSale({ // credits debits are booked by src/credits.js onDebit (exact charged amount)
             slug: def.slug, priceUsd, rail, network,
             payer,
@@ -13363,6 +13460,10 @@ app.use((req, res, next) => {
             payer,
           });
         }
+      } else if (mppSessionCallOf(req)) {
+        // A session call that did not end 200: its hold is given back to the
+        // channel by the gate (src/mpp-sessions.js), and a hold the channel
+        // cannot take is booked as owed there (onCreditRefused).
       } else if ((req.tempoSettled || req.stripeSettled) && res.statusCode >= 400 && !req.tempoPushRefunded) {
         // The MPP Tempo/Stripe gates settle BEFORE replaying the buffered
         // response and carry no PAYMENT-RESPONSE, so the branch above never saw
@@ -13446,6 +13547,9 @@ if (!FREE_MODE) {
     if (!def || res.getHeader("X-Pow-Accepted") || res.getHeader("X-Trial-Accepted")) return next();
     if (!(quotedPriceUsd(def, req) > 0)) return next();
     req.__a402Dispatched = true;
+    // A session call's price was held at its gate (src/mpp-sessions.js): for
+    // a buyer already gone nothing runs, so the hold goes back first.
+    if (clientGoneBeforeFirstByte(req)) releaseMppSessionCall(req);
     if (clientGoneBeforeFirstByte(req)) {
       try { res.status(499).json({ error: "The connection closed before the call started; nothing ran and nothing was charged.", tool: def.slug, charged: false }); } catch { /* socket already gone */ }
       return;
@@ -13463,7 +13567,9 @@ if (!FREE_MODE) {
     // seller's public reputation only when the call is not ours (a heartbeat
     // probe, a canary, our own wallets): src/seller-reputation.js reads this.
     { const scope = currentRequestScope(); if (scope && typeof scope.isOurs !== "function") scope.isOurs = () => callIsOurs(req); }
-    if (req.tempoSettled || settledFirstResendOf(req)) return next();
+    // A session call is the exception among Tempo-paid requests: its hold is
+    // on a channel, not on chain, so it takes a ticket like an x402 channel call.
+    if ((req.tempoSettled && !mppSessionCallOf(req)) || settledFirstResendOf(req)) return next();
     // Synchronous without a shared store; a promise with one (the shared
     // budget read). A reservation that throws must still let the call run:
     // the ticket stays denied and the charge stands, as it did before the rule.
@@ -13483,6 +13589,9 @@ if (!FREE_MODE) {
     // (recordHangupDebt, hungUpBatchCall), outside the refund ledger and its
     // caps, so the run is recorded as abandoned and the budget bounds the
     // credit as it bounds every withheld charge.
+    // An MPP session call (src/mpp-sessions.js) never marks a settlement as
+    // sent (its hold is on a channel), so it reads abandoned here whenever its
+    // buyer left before the first byte, and the budget bounds its credit too.
     const settle = () => settleHangupTicket(req, { abandoned: clientGoneBeforeFirstByte(req) && (!settleSentWhileConnected(req) || isBatchSettlementRequest(req)) });
     // The ticket is settled once the response's outcome is known (the gate
     // ended it, or it finished), not at the close: a close that lands while
@@ -13501,7 +13610,7 @@ if (!FREE_MODE) {
     res.once("close", () => {
       closed = true;
       if (!reserved) return;
-      if (decided || isBatchSettlementRequest(req)) { settle(); return; }
+      if (decided || isBatchSettlementRequest(req) || mppSessionCallOf(req)) { settle(); return; }
       late = setTimeout(contained("hangup-ticket-late-settle", settle), HANGUP_INFLIGHT_WINDOW_MS());
       late.unref?.();
     });
@@ -13514,6 +13623,7 @@ if (!FREE_MODE) {
     if (decided) settle();
     if (closed || res.destroyed) {
       settle();
+      releaseMppSessionCall(req); // a session call's hold: nothing ran, so it goes back
       try { res.status(499).json({ error: "The connection closed before the call started; nothing ran and nothing was charged.", tool: def.slug, charged: false }); } catch { /* socket already gone */ }
       return;
     }
