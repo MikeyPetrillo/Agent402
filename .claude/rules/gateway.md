@@ -250,9 +250,12 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   cost (direct: its own charge; OpenRouter: `usage.cost`, priority answers left out) over what that
   upstream's listed prices charge for the same prompt and completion tokens, a ratio per model per
   upstream; a side with the minimum sample scales its listed per-call figure by its ratio before the
-  comparison (unlike traffic on the two sides is never compared as is), and a call the scaled
-  comparison keeps on OpenRouter still goes direct on `DIRECT_UPSTREAM_MEASURE_PROBE_PCT` (default
-  2) so the direct ratio keeps its samples (bucket `measure_probe_sent`). Skips are bucketed on the A/B stats (`price_unreadable`, `price_unlisted`,
+  comparison (unlike traffic on the two sides is never compared as is). Once a side holds its sample
+  the scaled comparison decides both ways: a call the listing alone would keep on OpenRouter goes
+  direct when the scaled figures pass the threshold (bucket `measure_admit_sent`), and a call the
+  listing passes and the scaled comparison keeps on OpenRouter still goes direct on
+  `DIRECT_UPSTREAM_MEASURE_PROBE_PCT` (default 2) so the direct ratio keeps its samples (bucket
+  `measure_probe_sent`); a call neither passes is a `price_guard` skip and is never probed. Skips are bucketed on the A/B stats (`price_unreadable`, `price_unlisted`,
   `price_bad_price`, `price_request_fee`, `price_no_endpoint`, `price_estimate`, `price_guard`,
   `measured_guard`, `breaker_open`). Env: `DIRECT_UPSTREAM_PRICE_REFRESH_MS` (default one hour),
   `DIRECT_UPSTREAM_PRICE_TIMEOUT_MS` (default 15 s), `DIRECT_UPSTREAM_MIN_SAVING_PCT` (0 to below

@@ -4851,6 +4851,7 @@ function makeHandler(routeTier) {
       const price = directPriceDecision(outbound.model, { inputTokens, outputTokens: plan.body.max_tokens, maxPrice: outbound.provider?.max_price });
       if (!price.go) { noteDirectSkip(price.skip); return false; }
       if (price.probe) noteDirectSkip("measure_probe_sent");
+      if (price.admitted) noteDirectSkip("measure_admit_sent");
       if (!directShareDraw(directCfg)) { noteDirectSkip("share"); return false; }
       const grant = directBreakerTake();
       if (!grant) { noteDirectSkip("breaker_open"); return false; }

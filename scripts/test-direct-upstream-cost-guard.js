@@ -386,6 +386,44 @@ setEnv(ON);
   ok(probes === 40, `probe share 100: every call goes direct while blocked and after (${probes})`);
   ok(PB.directPriceBookReport().models[MODEL].measured.blocked === false && PB.directUpstreamWord() === "ok", "the probes' samples bring the direct ratio back: unblocked");
   setEnv(MB);
+  // The bills decide both ways. Direct LISTS above OpenRouter's lowest
+  // endpoint, so the listing alone keeps every call on OpenRouter; its
+  // answers there bill seven times that lowest listing (another endpoint
+  // serves them). Once that side holds its sample, the call goes direct.
+  PB._resetDirectPriceBookForTest();
+  setListing(listed(5, 9)); setEndpoints([[4, 8]]);
+  await quietRefresh();
+  {
+    const prevO2 = or.plan, prevD2 = direct.plan;
+    direct.plan = (req, res, body) => json(res, 200, answer(body.model, { ...TOK, cost: directRatio * listedCall(5, 9) }));
+    directRatio = 1; orRatio = 7;
+    let onOr = 0;
+    for (let i = 0; i < 29; i++) if (await served() === "openrouter") onOr++;
+    const reasonUnderSample = PB.directUpstreamState().reason;
+    if (await served() === "openrouter") onOr++;
+    ok(onOr === 30 && skipped().price_guard === 1 && reasonUnderSample === "listed_prices", `listed above OpenRouter and under the minimum sample: 30 calls stay on OpenRouter (price_guard), the reason reads listed_prices`);
+    ok(await served() === "direct" && skipped().measure_admit_sent === 1, "30 OpenRouter answers billed at seven times its lowest listing: the next call goes direct (a measure_admit_sent count)");
+    ok(PB.directUpstreamWord() === "ok" && PB.directUpstreamState().reason === null && PB.directPriceBookReport().models[MODEL].state === "ok", "admitted by the bills: the word reads ok with no reason");
+    // The threshold still applies to the scaled figures.
+    setEnv({ ...MB, DIRECT_UPSTREAM_MIN_SAVING_PCT: "90" });
+    ok(await served() === "openrouter", "a threshold the scaled figures do not clear keeps the call on OpenRouter");
+    setEnv(MB);
+    // Direct's own bills are sampled next: at its listing it stays direct.
+    let stays = 0;
+    for (let i = 0; i < 30; i++) if (await served() === "direct") stays++;
+    ok(stays === 30 && Math.abs(PB.directPriceBookReport().models[MODEL].measured.ratio.direct - 1) < 1e-9, "direct sampled at its own listing: it stays direct");
+    // Direct then bills ten times its listing: its ratio scales it past
+    // OpenRouter's, and with the listing failing too nothing is probed.
+    directRatio = 10;
+    setEnv({ ...MB, DIRECT_UPSTREAM_MEASURE_PROBE_PCT: "100" });
+    let back2 = -1;
+    for (let i = 0; i < 45 && back2 < 0; i++) if (await served() === "openrouter") back2 = i;
+    ok(back2 >= 0, `direct billing ten times its listing loses the comparison again (after ${back2} direct answers)`);
+    ok(await served() === "openrouter" && !skipped().measure_probe_sent && skipped().price_guard === 1 && PB.directUpstreamState().reason === "listed_prices", "neither the listing nor the bills pass: no probe is sent, the reason reads listed_prices");
+    setEnv(MB);
+    or.plan = prevO2; direct.plan = prevD2;
+    directRatio = 1; orRatio = 1;
+  }
   // A sample without a book to score it against is not kept; an unmapped model is never measured.
   PB._resetDirectPriceBookForTest();
   PB.noteDirectMeasure(MODEL, "direct", TOK, 1e-6);
