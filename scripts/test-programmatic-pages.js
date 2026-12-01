@@ -347,6 +347,16 @@ const pages = {
   ok(entityThin("insider", thinInsider) && entityThin("insider", { ...insiderData, partial: true }) && !entityThin("insider", insiderData), `an insider page under ${THIN_INSIDER_ROWS} rows (or partial) is thin`);
   ok(entityThin("fund", thinFund) && !entityThin("fund", fundData) && entityThin("dossier", thinDossier) && !entityThin("dossier", dossierData), "a fund page with no holdings and a company page with no results or activity are thin");
   ok(/noindex/.test(robotsOf(insiderPage({ ticker: "EXMP", data: thinInsider, baseUrl: BASE }))) && /noindex/.test(robotsOf(fundPage({ slug: "example-capital", data: thinFund, baseUrl: BASE }))) && /noindex/.test(robotsOf(dossierPage({ ticker: "EXMP", data: thinDossier, baseUrl: BASE }))), "each thin page carries noindex, follow");
+  // A thin page is its family's template with a name in it: its canonical is
+  // the hub. A page with data of its own keeps a canonical to itself.
+  const canonOf = (html) => (html.match(/<link rel="canonical" href="([^"]*)">/) || [])[1] || "";
+  eq(canonOf(insiderPage({ ticker: "EXMP", data: thinInsider, baseUrl: BASE })), `${BASE}/reports/insider`, "a thin insider page names its hub as canonical");
+  eq(canonOf(fundPage({ slug: "example-capital", data: thinFund, baseUrl: BASE })), `${BASE}/reports/fund`, "a thin fund page names its hub as canonical");
+  eq(canonOf(dossierPage({ ticker: "EXMP", data: thinDossier, baseUrl: BASE })), `${BASE}/reports/dossier`, "a thin company page names its hub as canonical");
+  eq(canonOf(insiderPage({ ticker: "EXMP", data: null, baseUrl: BASE, degraded: true })), `${BASE}/reports/insider`, "a degraded page names its hub as canonical");
+  eq(canonOf(insiderPage({ ticker: "EXMP", data: insiderData, baseUrl: BASE })), `${BASE}/reports/insider/EXMP`, "an insider page with its own rows keeps its own canonical");
+  eq(canonOf(fundPage({ slug: "example-capital", data: fundData, baseUrl: BASE })), `${BASE}/reports/fund/example-capital`, "a fund page with holdings keeps its own canonical");
+  eq(canonOf(dossierPage({ ticker: "EXMP", data: dossierData, baseUrl: BASE })), `${BASE}/reports/dossier/EXMP`, "a company page with filings keeps its own canonical");
   const byInsider = (pages.insider.match(/<h2 class="pg-h2">By insider<\/h2>[\s\S]*?<\/table>/) || [""])[0];
   ok(/Doe Jane/.test(byInsider) && /Roe Rick/.test(byInsider), "the insider page totals the rows per insider");
 }

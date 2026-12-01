@@ -129,7 +129,9 @@ This file is the contract for every page the server renders. The values above ar
 values in `src/ledger-chrome.js`; when one changes, change both in the same commit.
 `scripts/test-design-tokens.js` fails CI when a page module uses a raw hex color or a font
 size off the scale, and when a radius, a heading weight or the display serif leaves the
-rules below.
+rules below. `scripts/test-rendered-tokens.js` reads what the browser computes: in Chromium
+at 375 and 1440 px every font size is a `--fs-*` step and every text and background color a
+token value, so an unstyled control or a bare `<small>` fails as a literal would.
 
 ## Color
 - **One saturated accent.** `--accent` is the only brand color. It marks the primary path:

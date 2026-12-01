@@ -74,6 +74,7 @@ export const REPORTS_CSS = `
   .field input{flex:1;min-height:32px;border:0;background:transparent;color:var(--ink);font-family:var(--font-body);font-size:var(--fs-lg);min-width:0}
   .field input::placeholder{text-transform:none;color:var(--faint)}
   .field:has(input[aria-invalid="true"]){border-color:var(--bad)}
+  input.field{color:var(--ink);font-family:var(--font-body);font-size:var(--fs-md)}
   .gets{font-size:var(--fs-md);line-height:1.55;color:var(--muted);margin:0 0 6px}.gets b{color:var(--ink);font-weight:500}
   .note{font-size:var(--fs-sm);line-height:1.5;color:var(--faint);margin-top:16px}.pcard .note a{white-space:nowrap;margin-right:12px;display:inline-flex;align-items:center;min-height:24px}.note a{white-space:nowrap}
   .err{color:var(--bad);font-size:var(--fs-md);margin-top:8px;min-height:18px}

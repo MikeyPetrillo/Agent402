@@ -3589,6 +3589,14 @@ export function guidesNaming(tool) {
 }
 
 export const guideTitles = () => Object.fromEntries(GUIDES.map((g) => [g.slug, resolveRailCountTokens(g.title)]));
+/** What /search reads of each guide (src/search-page.js): its title, its
+ *  description and its section headings. */
+export const guideSearchEntries = () => GUIDES.map((g) => ({
+  slug: g.slug,
+  title: resolveRailCountTokens(g.title),
+  description: resolveRailCountTokens(g.description),
+  headings: (String(g.md || "").match(/^#{1,3} .+$/gm) || []).join(" "),
+}));
 
 // The packages a reader of this guide will install next, each linking to its
 // /integrations page (map derived in integration-pages.js).

@@ -26,7 +26,7 @@ import { RAILS, RAILS_OR, countWord } from "./rails.js";
 import { IDEM_MAX_BODY_LABEL } from "./idempotency-limits.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { batchOfferPublic } from "./batch-settlement.js";
-import { CHAIN_PAGES } from "./market-page.js";
+import { CHAIN_PAGES, thinChainKeys } from "./market-page.js";
 import { robinhoodAssetText } from "./cashcat-accept.js";
 import { EXEC_TIERS } from "./tools/route-execute.js";
 import { stripeEnabled } from "./mpp-stripe.js";
@@ -244,7 +244,9 @@ export function robotsTxt(baseUrl) {
   // with a preselected tool (/playground?slug=<tool>) is the whole playground,
   // catalog included, once per tool: hundreds of copies of one large page
   // whose canonical is /playground. The bare /playground stays open.
-  const traps = ["Disallow: /playground?"];
+  // A search result (/search?q=<anything>) is an open URL space, each one an
+  // uncached search and noindex. The bare /search stays open.
+  const traps = ["Disallow: /playground?", "Disallow: /search?"];
   const priced = ["Disallow: /api/"];
   // Only the search engines and the unnamed crawler get the /api close: a
   // search index has no use for a 402 body, and that is where the crawl
@@ -329,6 +331,7 @@ export function sitemapIndex(baseUrl, catalog = {}) {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${entries}\n</sitemapindex>`;
 }
 function pageUrls(baseUrl, catalog) {
+  const thinChains = new Set(thinChainKeys());
   return [
     { loc: `${baseUrl}/`, priority: "1.0" },
     { loc: `${baseUrl}/tools`, priority: "0.9" },
@@ -355,6 +358,8 @@ function pageUrls(baseUrl, catalog) {
     { loc: `${baseUrl}/company`, priority: "0.7" },
     { loc: `${baseUrl}/refunds`, priority: "0.5" },
     { loc: `${baseUrl}/support`, priority: "0.5" },
+    // The bare search page only: a result URL (?q=) is noindex and never listed.
+    { loc: `${baseUrl}/search`, priority: "0.5" },
     { loc: `${baseUrl}/press`, priority: "0.5" },
     { loc: `${baseUrl}/scorecard`, priority: "0.7" },
     { loc: `${baseUrl}/glossary`, priority: "0.8" },
@@ -372,8 +377,9 @@ function pageUrls(baseUrl, catalog) {
     { loc: `${baseUrl}/sell`, priority: "0.8" },
     { loc: `${baseUrl}/leaderboard`, priority: "0.8" },
     { loc: `${baseUrl}/docs`, priority: "0.8" },
-    // Every x402 marketplace page (one per CHAIN_PAGES entry).
-    ...Object.keys(CHAIN_PAGES).map((key) => ({ loc: `${baseUrl}/${key}`, priority: "0.8" })),
+    // Every x402 marketplace page (one per CHAIN_PAGES entry) that is its own
+    // canonical: a thin chain page names /marketplace and takes no slot.
+    ...Object.keys(CHAIN_PAGES).filter((key) => !thinChains.has(key)).map((key) => ({ loc: `${baseUrl}/${key}`, priority: "0.8" })),
     { loc: `${baseUrl}/revenue`, priority: "0.6" },
     { loc: `${baseUrl}/changelog`, priority: "0.7" },
     { loc: `${baseUrl}/changelog/archive`, priority: "0.4" },

@@ -540,7 +540,7 @@ table.rails .comp-s{margin-left:6px}
 table.rails .comp-b{margin:4px 0 0;font-size:var(--fs-sm)}
 table.rails td.rail-bars{width:40%;min-width:120px;vertical-align:middle}
 table.rails .bars{height:22px}
-h2{font-family:var(--font-body);font-weight:700;letter-spacing:-.02em;margin:34px 0 6px}
+h2{font-family:var(--font-body);font-size:var(--fs-xl);font-weight:700;letter-spacing:-.02em;margin:34px 0 6px}
 .st-links{margin-top:26px;color:var(--faint);font-family:var(--font-mono);font-size:var(--fs-sm)}
 .st-links a{color:var(--accent);text-decoration:none}
 .st-links a:hover{text-decoration:underline}
