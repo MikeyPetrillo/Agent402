@@ -74,6 +74,8 @@ export const CORS_EXPOSE_HEADERS = [
   "Payment-Receipt",
   // A receipt this server signs (src/receipt-signing.js).
   "Agent402-Receipt",
+  // A 402's signed offer (src/offer-signing.js).
+  "Agent402-Offer",
   "X-Cache",
   "X-Credits-Balance",
   "X-Metered-Usd",

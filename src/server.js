@@ -719,6 +719,7 @@ import { createMppShim } from "./mpp-shim.js";
 import { createTempoChallengeAppender, createTempoGate, verifyTempoOriginalKey, tempoTxFromReceiptHeader, isTempoPushCredential, configureTempoLateWatches, ourTempoPushTransfer } from "./mpp-tempo.js";
 import { tempoGasSponsorshipReport } from "./tempo-charge-sponsor.js";
 import { createLateWatchLedger, startLateWatchSweep } from "./tempo-late-watches.js";
+import { offerKeys, offerJwks, offerDidDocument, offerSignerMiddleware, checkOfferSubmission, didWebOf, OFFER_JWKS_PATH, OFFER_DID_PATH, OFFER_VERIFY_PATH } from "./offer-signing.js";
 import { createMppSessionChallengeAppender, createMppSessionGate, mppSessionCallOf, mppSessionCallKept, mppSessionHungUp, releaseMppSessionCall, mppSessionStatus, mppSessionOfferPublic, mppSessionStatement, mppSessionsRefusal, startMppSessionSweep, CHANNEL_ID_RE as MPP_SESSION_CHANNEL_ID_RE, MPP_SESSION_WIRE } from "./mpp-sessions.js";
 import { createStripeChallengeAppender, createStripeGate, stripeTxFromReceiptHeader, unconfirmedCaptureDebt } from "./mpp-stripe.js";
 import { confirmTempoSettlement } from "./tempo-confirm.js";
@@ -3127,6 +3128,15 @@ installDrainAwareFetch();
 installRequestTimingFetch();
 
 const app = express();
+// Signed offers (src/offer-signing.js; off unless OFFER_SIGNING_KEY): the
+// signer is mounted below, right after the compact header; the key routes and
+// the free check are registered beside the receipt ones.
+const OFFER_SIGNING_ON = (() => {
+  const ok = offerKeys();
+  if (ok.error) console.error(`[offers] signing refused: ${ok.error}`);
+  else if (ok.signer && !FREE_MODE) console.log(`[offers] signing on, key ${ok.signer.kid}`);
+  return Boolean(ok.signer) && !FREE_MODE;
+})();
 // Drop the Express fingerprint header (security audit A402-13): no reason to
 // advertise the stack to every caller.
 app.disable("x-powered-by");
@@ -3136,6 +3146,10 @@ app.disable("x-powered-by");
 // the body mirror, which decides and keeps the full offer in the body.
 const PAYMENT_REQUIRED_COMPACT_ON = paymentRequiredCompactEnabled();
 if (PAYMENT_REQUIRED_COMPACT_ON) app.use(paymentRequiredCompactMiddleware());
+// Signed offers: mounted right after the compact header so its writeHead hook
+// runs just before that one, after every challenge appender has added its
+// own: it reads the full offer and knows what the 402's headers already hold.
+if (OFFER_SIGNING_ON) app.use(offerSignerMiddleware({ iss: didWebOf(BASE_URL) }));
 // Catalog paths are matched exactly by every gate here ("METHOD /path"),
 // while Express routes ignore case and a trailing slash. A request whose path
 // resolves to a catalog path the way the load-shed gate and the unpaid-quote
@@ -5525,6 +5539,24 @@ app.get(REFUND_TERMS_PATH, (_req, res) => res.set("Cache-Control", "public, max-
   else if (rk.signer) console.log(`[receipts] signing on, key ${rk.signer.kid}`);
 }
 app.get(RECEIPT_KEYS_PATH, (_req, res) => res.set("Cache-Control", "public, max-age=300").json(receiptKeyDocument(BASE_URL)));
+// Signed offers: the public keys as a JWK Set and as a did:web document, and
+// a free check. The routes exist only with a usable key, so a server without
+// one answers these paths as it always did.
+if (OFFER_SIGNING_ON) {
+  app.get(OFFER_JWKS_PATH, (_req, res) => res.set("Cache-Control", "public, max-age=300").json(offerJwks()));
+  app.get(OFFER_DID_PATH, (_req, res) => res.set("Cache-Control", "public, max-age=300").type("application/did+json").send(JSON.stringify(offerDidDocument(BASE_URL))));
+  const offerVerifyLimiter = createRateLimiter("offer-verify", { perMin: 60, perHour: 1200 });
+  app.post(OFFER_VERIFY_PATH, express.json({ limit: "128kb" }), (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (offerVerifyLimiter.check(clientIp(req)).limited) {
+      res.set("Retry-After", "60");
+      return res.status(429).json({ error: "Too many offer checks from this address; retry in a minute.", retryAfterSeconds: 60 });
+    }
+    const b = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+    if (typeof b.offer !== "string" || !b.offer) return res.status(400).json({ error: "Send { offer } (the Agent402-Offer header value); optionally paymentRequired (the PAYMENT-REQUIRED header value or its decoded object), accept (one accept), method and resource." });
+    return res.json(checkOfferSubmission(b));
+  });
+}
 const receiptVerifyLimiter = createRateLimiter("receipt-verify", { perMin: 60, perHour: 1200 });
 app.post(RECEIPT_VERIFY_PATH, express.json({ limit: "256kb" }), (req, res) => {
   res.set("Cache-Control", "no-store");

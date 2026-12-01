@@ -26,6 +26,7 @@ import { IDEM_MAX_BODY_LABEL } from "./idempotency-limits.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { batchOfferPublic } from "./batch-settlement.js";
 import { mppSessionOfferPublic } from "./mpp-sessions.js";
+import { offersServed, OFFER_HEADER, OFFER_JWKS_PATH, OFFER_DID_PATH, OFFER_VERIFY_PATH } from "./offer-signing.js";
 import { CHAIN_PAGES } from "./market-page.js";
 import { robinhoodAssetText } from "./cashcat-accept.js";
 import { EXEC_TIERS } from "./tools/route-execute.js";
@@ -503,6 +504,13 @@ function mppSessionsLine(baseUrl) {
   return ` **MPP sessions, one deposit for many calls (\`tempo\` \`session\`).** On the tools that take them, the 402 also carries a \`tempo\` \`session\` challenge, last in \`WWW-Authenticate\`: the first call opens a payment channel on Tempo with a deposit in ${s.currencies.join(" or ")} (the challenge suggests one), and each later call sends a signed voucher instead of a transaction. A call is counted against the channel only when it answers 200; any other answer gives its amount back to the channel. This server collects what was spent on chain in aggregate, and a close returns the rest of the deposit. A stock MPP session client (\`mppx\`) pays it as is. Totals for a channel: \`GET ${baseUrl}${s.statement}\`. Not offered on wallet-identity routes, metered and model-backed routes, or routes that buy from an outside seller; where a session cannot carry a call, the 402 still lists every other way to pay.`;
 }
 
+/** Signed offers (src/offer-signing.js), as one sentence for llms.txt; empty
+ *  while no 402 carries one. */
+function signedOffersLine(baseUrl) {
+  if (!offersServed()) return "";
+  return ` **Signed offers.** Every 402 that carries \`PAYMENT-REQUIRED\` also carries \`${OFFER_HEADER}\`: a compact JWS (Ed25519) over the resource, the method, an expiry and one digest per accept (its scheme, network, asset, payTo and amount), so the quote can be checked before paying and shown to someone else afterwards. Keys: \`${baseUrl}${OFFER_JWKS_PATH}\` (a JWK Set) and \`${baseUrl}${OFFER_DID_PATH}\` (did:web). Free check: \`POST ${baseUrl}${OFFER_VERIFY_PATH}\` with \`{ offer, paymentRequired }\`.`;
+}
+
 /** The full llms text: every section, the skill packs and every tool category.
  *  /llms-full.txt is this plus the learn summaries and the catalog lines. */
 /** Identity-bound routes, read from the same flag the gates and tool pages read
@@ -954,6 +962,7 @@ ${[
     gatewayNanopaymentsLine(),
     paymentChannelsLine(),
     mppSessionsLine(baseUrl),
+    signedOffersLine(baseUrl),
     upstreamKeyBrief(catalog),
     ...sections,
     identity,
