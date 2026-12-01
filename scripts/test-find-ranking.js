@@ -76,6 +76,10 @@ const TOP1 = [
   // ...and a question several tools only share a word of stays the answer's.
   ["what is x402",                  "answer"],
   ["how do solar panels work",      "answer"],
+  // ...whatever the shared word scored: tools named for the word (two solar
+  // tools, three jwt tools) that miss what the question asks do not lead it.
+  ["how does a jwt work",           "answer"],
+  ["what is the solar forecast for phoenix", "solar-forecast"],
   ["geocode a city",                "place-lookup"],
   ["validate an email address",    "email-validate"],
   ["stock price for AAPL",         "stock-quote"],
