@@ -3330,6 +3330,9 @@ jobs:
       - name: Phone path release check (375 px, real browser, its own port-0 boot and two drifted proxies; scripts/phone-path-check.js)
         run: node scripts/test-phone-path-check.js
 
+      - name: Tool page run control (free call solved in the page, a paid page shows its 402 quote; real browser, own paid-mode boot)
+        run: node scripts/test-tool-run-button.js
+
       - name: Input labels (every text input has an accessible name; session replay stays off)
         run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-input-labels.js
 
