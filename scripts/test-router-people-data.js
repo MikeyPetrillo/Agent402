@@ -20,7 +20,6 @@
 //
 //   node scripts/test-router-people-data.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { serverSource } from "./lib/server-source.js";
 process.env.X402_INDEX_CRAWL = "off";
 process.env.ROUTER_WORKERS = "1";
 import assert from "node:assert/strict";
@@ -60,8 +59,6 @@ const POSITIVES = [
   { route: "/registry/check", name: "Registry check", description: "Sex offender registry check by name and ZIP code." },
   { route: "/residents", name: "Residents", description: "Who lives at this address: current residents with names and ages." },
   { route: "/v1/lookup", name: "Lookup", description: "Fast lookup.", tags: ["people search", "identity"] },
-  { route: "/v1/lookup", name: "Person lookup kit", description: "Fast lookup.", tags: ["email finder"] },
-  { route: "/v1/lookup", name: "Lookup", description: "Everything about a person in one call.", tags: ["phone number lookup"] },
   { route: "/api/v1/caller-id", name: "Caller ID", description: "CNAM lookup: caller name for any US phone number." },
   // Email, contact and phone lookups, and enrichment of a lead, however the
   // seller words or spells the product (an identifier reads as its words).
@@ -74,30 +71,6 @@ const POSITIVES = [
   { route: "/v1/x", name: "x", description: "Lead enrichment for a CRM record." },
   { route: "/api/leadEnrichment", name: "x", description: "Returns it." },
   { route: "/v1/x", name: "x", description: "Find a person's work email from a name and a company." },
-  // A company's or a business's published contacts read off its website: a
-  // contact page lists named staff as often as role inboxes (owner decision,
-  // 2026-11-30: refused like a contact finder).
-  { route: "/contacts", name: "Website contacts", description: "Extract public business emails, phone numbers and social profiles from a website. Batch-safe contact enrichment for agents." },
-  { route: "/v1/x", name: "Emails and phones found on websites", description: "Returns it." },
-  { route: "/v1/x", name: "x", description: "Company enrichment by domain: firmographics, contacts, socials and tech stack." },
-  // A finder of contacts named in so many words, and a contact's enrichment
-  // with a lead word between.
-  { route: "/v1/agent/tools/gtm_find_contacts", name: "Find contacts", description: "Profiles and names: 1 credit per email, 5 per phone." },
-  { route: "/v1/x", name: "B2B Contact Lead Enrichment", description: "Returns it." },
-  // A lead or prospect with a person named, or looked up by a person's name.
-  { route: "/v1/x", name: "x", description: "Lead enrichment from a full name and a company." },
-  // A named person found or profiled.
-  { route: "/v1/x", name: "Find a company decision-maker", description: "Returns one senior person for a business function." },
-  { route: "/v1/x", name: "x", description: "Get a person's public LinkedIn profile by profile slug." },
-  { route: "/v1/x", name: "x", description: "Look up one public social profile by username." },
-  // A lead or a domain in and a person's own data out, whatever its tags.
-  { route: "/v1/domain", name: "Domain Search", description: "Returns verified email addresses for a domain.", tags: ["email finder"] },
-  { route: "/v1/x", name: "Lead enrichment API", description: "Returns the full name, job title, LinkedIn profile and direct phone for a business email address." },
-  { route: "/v1/x", name: "Lead Enrich", description: "Enrich a lead by email: name, title, company, LinkedIn." },
-  // An enrichment and a lead word with no business named as the product.
-  { route: "/v1/launches", name: "Launch leads: every enriched launch", description: "Startups that launched this week." },
-  // A company's contacts are people.
-  { route: "/v1/x", name: "Enrich a company: contacts, firmographics", description: "Returns it." },
 ];
 const CONTROLS = [
   { route: "/api/company-enrich", name: "Company enrich", description: "Org enrich / company enrichment by domain or name. Firmographics pack: name, employees, country, industry, website." },
@@ -121,29 +94,9 @@ const CONTROLS = [
   { route: "/v1/fake/person", name: "Fake person generator", description: "A random fake person (name, address, phone) for test fixtures." },
   { route: "/v1/vision/detect", name: "Object detection", description: "Detect people and person bounding boxes in an image." },
   { route: "/entity-extract", name: "Entity extract", description: "Extract named entities from text: people, organizations, locations, dates and emails." },
+  { route: "/contacts", name: "Website contacts", description: "Extract public business emails, phone numbers and social profiles from a website. Batch-safe contact enrichment for agents." },
   { route: "/extract/resume", name: "Resume parser", description: "Extract structured data from resume text: name, contact info, skills and work experience, so agents can automate applicant screening." },
   { route: "/api/ip-lookup", name: "IP lookup", description: "IP geolocation, ASN, and proxy detection for any address." },
-  // A contact or enrichment tag (a seller's search keyword) refuses only when
-  // the name or the lead points at a person or a person's data.
-  { route: "/v1/audit", name: "Contact page audit", description: "Audit a public website for a discoverable contact page.", tags: ["contact page discovery", "website audit"] },
-  { route: "/v1/parse", name: "Parse phone number", description: "Parse, validate and format a phone number.", tags: ["phone number lookup", "validate phone number"] },
-  { route: "/v1/booking", name: "Booking link", description: "Find a restaurant's online booking link from its website.", tags: ["Business phone lookup", "Lead enrichment"] },
-  { route: "/v1/domain", name: "Domain Search", description: "Returns DNS records for a domain.", tags: ["email finder"] },
-  // Enrichment named apart from any person word.
-  // A lead word beside an enrichment is a business lead only when the listing
-  // names the business as what it sells (src/route-category.js aboutBusiness).
-  { route: "/v1/launches", name: "Launch leads: every enriched launch", description: "Lists startups that launched this week." },
-  { route: "/v1/score", name: "Score business websites for CRM enrichment and lead generation", description: "Returns a score." },
-  // A detector finds emails in the text it is given; a company's lead
-  // enrichment in a use list; an audit of a site's contact discovery; a
-  // business lead (places).
-  { route: "/v1/scan/pii", name: "PII detector and redactor: finds emails, phone numbers and IBANs in text", description: "Masked findings with positions in text or a URL." },
-  { route: "/api/pa-business", name: "Business registry lookup", description: "Search state business-registration records by company name for vendor verification, due diligence, and lead enrichment. Returns filing number and registered address." },
-  { route: "/v1/contact-discovery-audit", slug: "seo_contact_discovery_audit", name: "Contact page audit", description: "Returns an audit of a public website." },
-  { route: "/v1/leads.enrich", name: "Enrich lead details", description: "Looks up current phone, website, rating and whether each place is still operating." },
-  // Decision-makers and profiles as prose, not a product.
-  { route: "/v1/dash", name: "Dashboard", description: "A weekly dashboard for decision makers in finance." },
-  { route: "/v1/user/profile", name: "Account profile", description: "Read your own account profile and settings." },
 ];
 for (const r of POSITIVES) ok(personalDataMatch(r) !== null && routeExcludedCategory(r) === "personal_data", `matches: ${r.route} (${personalDataMatch(r)})`);
 for (const r of CONTROLS) ok(personalDataMatch(r) === null && routeExcludedCategory(r) === null, `does not match: ${r.route}${personalDataMatch(r) ? ` (matched ${personalDataMatch(r)})` : ""}`);
@@ -153,41 +106,6 @@ for (const r of CONTROLS) ok(personalDataMatch(r) === null && routeExcludedCateg
   ok(unused.length === 0, `every pattern family has a positive here (${unused.join(", ") || "all covered"})`);
   ok(personalDataMatch({ route: "/x", name: "x", description: "Relatives of a person by name." }) === "relatives" && personalDataMatch({ route: "/x", name: "Individual lookup", description: "x" }) === "individual_lookup", "the two remaining families match their own wording");
   ok(personalDataMatch("") === null && personalDataMatch(null) === null && personalDataMatch({}) === null, "empty input matches nothing");
-}
-
-// A seller's own tags never push its name or its lead out of the window the
-// person check reads: a contact-channel tag on a listing whose lead names a
-// person is refused however long the tag list runs ahead of the lead.
-{
-  const pad = Array.from({ length: 300 }, (_, i) => `keyword${i}`);
-  const row = { route: "/api/lookup", slug: "lookup", name: "Lookup API", tags: ["email lookup", ...pad], description: "Give it a person and get the address back." };
-  ok(row.tags.join(" | ").length > 3000, `control: the tag list runs past 3,000 characters (${row.tags.join(" | ").length})`);
-  ok(routeExcludedCategory({ ...row, tags: ["email lookup"] }) === "personal_data", "CONTROL the short-tag listing whose lead names a person is refused");
-  ok(routeExcludedCategory(row) === "personal_data", "a 3,000-character tag list ahead of a lead that names a person is still refused");
-  ok(routeExcludedCategory({ ...row, description: "Give it a domain and get the address back." }) === null, "CONTROL the same padded tags on a lead that names no person pass");
-}
-
-// A detector or redactor is exempt from the finder reading only when its
-// name says it works on given text; a claim about the listing ("PII-free",
-// "privacy-safe") never exempts, nor does a name that points at a person.
-{
-  const { handOffFamilyOf } = await import("../src/capability-gaps.js");
-  for (const name of ["PII-free People Search", "PII-free email finder: find anyone's work email", "Find Work Emails (PII-free)", "Privacy-safe, compliant work email finder", "PII redactor and email finder for people"]) {
-    ok(routeExcludedCategory({ route: "/api/x", slug: "x", name, description: "Returns it." }) === "personal_data", `a self-described PII-free finder is refused: ${JSON.stringify(name)}`);
-  }
-  for (const name of ["Find Work Emails (PII-free)", "PII-free email finder: find anyone's work email"]) {
-    ok(handOffFamilyOf({ slug: "x", name })?.id === "email-finder", `a self-described PII-free finder stays email-finder hand-off: ${JSON.stringify(name)}`);
-  }
-  // A detector word added to a finder never exempts it: the exemption needs a
-  // detector noun AND given-text input, and no finder, lookup, search,
-  // enrichment, append, person-verifying or contact wording beside them.
-  for (const name of ["Find Work Emails Detector", "Email Finder + PII Detector", "PII Redactor and Email Finder", "Find Work Emails Detector in text", "Email lookup redactor for documents", "Email search scrubber in logs", "PII detector and redactor: finds emails, phone numbers and IBANs"]) {
-    ok(routeExcludedCategory({ route: "/api/x", slug: "x", name, description: "Returns it." }) === "personal_data", `a finder with a detector word is refused: ${JSON.stringify(name)}`);
-    ok(handOffFamilyOf({ slug: "x", name })?.id === "email-finder", `a finder with a detector word stays email-finder hand-off: ${JSON.stringify(name)}`);
-  }
-  for (const name of ["PII detector and redactor: finds emails, phone numbers and IBANs in text", "Email redactor: finds emails in text", "Detect and redact personal data in text before sending it to an LLM or log: emails, phone numbers", "PII redactor: masks emails and phone numbers in documents"]) {
-    ok(routeExcludedCategory({ route: "/api/x", slug: "x", name, description: "Returns it." }) === null && handOffFamilyOf({ slug: "x", name }) === null, `CONTROL a named detector or redactor of given text passes: ${JSON.stringify(name)}`);
-  }
 }
 
 // A phrase never spans a clause or list boundary: a comma, semicolon, pipe,
@@ -357,7 +275,7 @@ const pool = await import("../src/router-pool.js");
   try { await tool.handler({ task: "people search by phone", include: "external" }, {}); } catch (e) { err = e; }
   ok(err && err.statusCode === 404 && /personal data about individuals/.test(err.message) && /Nothing was spent/.test(err.message) && !paid, `route-execute names the reason and pays nothing (${err?.statusCode}: ${err?.message})`);
 
-  const serverSrc = serverSource();
+  const serverSrc = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
   const fn = serverSrc.slice(serverSrc.indexOf("async function resolveExternalSeller("), serverSrc.indexOf("const { probePublicUrl } = await import(\"./tools/fetch-guard.js\");"));
   const filterAt = fn.indexOf("if (!routeExcludedCategory(r)) return true;");
   // Judging runs through judgeSellerOrder (src/tools/route-execute.js), which

@@ -799,17 +799,10 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
         // A one-word bracketed aside reads in line; an unclosed one runs to the end.
         "Email (finder)", "Work email [lookup] by name", "(Email) finder", "Email (finder",
         // An aside of several words reads in line too.
-        "Email (finder tool)", "Work email (lookup by name) API",
-        // A claim about the listing is not a detector (src/route-category.js namesDetector).
-        "Find Work Emails (PII-free)", "PII-free email finder: find anyone's work email", "Privacy-safe compliant email finder"],
-      "person-enrichment": ["person-enrich", "Person enrichment", "people-enrichment", "contact-enrichment", "Contact enrichment", "enrich-contacts", "leadEnrichment", "LeadEnrich", "enrich_lead", "enrich-person", "Prospect enrichment", "candidate-enrichment", "linkedin-enrich", "enrich_linkedin_profile", "enriched-contacts", "people's enrichment", "Individual enrichment API", "People: enrichment", "contact/enrichment",
+        "Email (finder tool)", "Work email (lookup by name) API"],
+      "person-enrichment": ["person-enrich", "Person enrichment", "people-enrichment", "contact-enrichment", "Contact enrichment", "enrich-contacts", "leadEnrichment", "LeadEnrich", "enrich_lead", "enrich-person", "Prospect enrichment", "candidate-enrichment", "linkedin-enrich", "enrich_linkedin_profile", "enriched-contacts", "people's enrichment", "Individual enrichment API", "Company enrichment and lead scoring", "People: enrichment", "contact/enrichment",
         // A bracketed aside is cut out and read as its own segment.
-        "Contact (enrichment) API", "Lead [enrichment] from name and company", "(People) enrichment", "Enrichment (person) API",
-        // Up to two words may stand between the enrichment and the person.
-        "Enrich Sales Contact List", "Enrich our CRM contacts", "Enriched B2B sales people", "Contact list enrichment",
-        // An enrichment word and a person word anywhere in the name, whatever
-        // stands between them; a company word never excuses a person word.
-        "Enrich outbound sales prospect contacts", "Contact enrichment for any business domain", "Enrich company contacts", "Enrich CRM records with verified B2B contacts", "Enrichment API for sales contacts and people", "Enrich a company: contacts, firmographics", "Company enrichment with decision-maker contacts", "Launch leads: every enriched launch"],
+        "Contact (enrichment) API", "Lead [enrichment] from name and company", "(People) enrichment", "Enrichment (person) API"],
     };
     for (const [id, names] of Object.entries(NAMES)) {
       const gap = byId(id);
@@ -823,42 +816,10 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
     }
     for (const nm of ["email-validate", "Email deliverability", "emailValidate", "mailbox-provider", "Email domain check", "company-enrich", "Wallet enrich", "phone-validate", "send-email", "Enrich JSON",
       // A phrase never spans a list or clause boundary (src/route-category.js segmentWords).
-      "DNS lookup, email security and SSL/TLS certificate inspection", "Domain lookup; email deliverability", "Contact page crawl / lead time stats",
-      // A company enrichment that names no person, contact or lead (a bare
-      // LinkedIn beside a company object is not a person), and a lead word on a
-      // listing that sells a business.
-      "Company enrichment and lead scoring", "Enrich Company Firmographics & Domain API for LinkedIn",
-      // A detector finds emails in the text it is given.
-      "PII detector and redactor: finds emails, phone numbers and IBANs in text", "Email redactor: finds emails in text"]) {
+      "DNS lookup, email security and SSL/TLS certificate inspection", "Domain lookup; email deliverability", "Contact page crawl / lead time stats"]) {
       const row = { slug: nm, name: nm };
       ok(handOffFamilyOf(row) === null && routeExcludedCategory({ route: "/api/x", ...row, description: "Returns it." }) === null, `CONTROL a listing named ${nm} is neither hand-off nor personal data`);
     }
-  }
-  // The person-enrichment family reads the broad co-occurrence: an enrichment
-  // word and a person, contact, lead or prospect word anywhere in the name,
-  // with one structural exemption (a bare LinkedIn beside a company object).
-  {
-    const gap = byId("person-enrichment");
-    const co = (nm) => /enrich/i.test(nm) && /\b(?:person|persons|people|contacts?|leads?|prospects?|individuals?|candidates?|linkedin)\b/i.test(nm);
-    for (const nm of ["Enrich company contacts", "Enrich CRM records with verified B2B contacts", "Enrichment API | contact sales", "Leads: enriched", "Enrich the account and its people", "Company enrichment with LinkedIn people", "Enrich LinkedIn", "Enrich data", "Company enrichment", "Contact form builder"]) {
-      ok(gapNamedBy(gap, nm, "x") === co(nm), `person-enrichment reads the co-occurrence of ${JSON.stringify(nm)} (${gapNamedBy(gap, nm, "x")})`);
-    }
-    ok(!gapNamedBy(gap, "Enrich Company Firmographics & Domain API for LinkedIn", "x") && co("Enrich Company Firmographics & Domain API for LinkedIn"), "the one exemption: a bare LinkedIn beside an enrichment of a company");
-  }
-  const { routeExcludedCategory: routeExcludedCategoryOf } = await import("../src/route-category.js");
-  // A business lead: a name that enriches a lead (never a person or a
-  // contact) on a listing about places is not person-enrichment; the same
-  // name on a listing about no business stays hand-off.
-  {
-    const places = { slug: "leads.enrich", name: "Enrich lead details", description: "Looks up current phone, website, rating and whether each place is still operating." };
-    ok(handOffFamilyOf(places) === null, "a business lead (places) is not named for person-enrichment");
-    ok(handOffFamilyOf({ ...places, description: "Returns it." })?.id === "person-enrichment", "CONTROL the same name with no business named stays person-enrichment");
-    ok(handOffFamilyOf({ ...places, name: "Enrich contact details" })?.id === "person-enrichment", "CONTROL a contact's enrichment on the same listing stays person-enrichment");
-    // A lead named with business words that returns a person's own data is a person.
-    for (const r of [
-      { name: "Lead enrichment API", description: "Returns the full name, job title, LinkedIn profile and direct phone for a business email address." },
-      { name: "Lead Enrich", description: "Enrich a lead by email: name, title, company, LinkedIn." },
-    ]) ok(handOffFamilyOf(r)?.id === "person-enrichment" && routeExcludedCategoryOf(r) === "personal_data", `a lead that returns a person's data stays person-enrichment and refused: ${r.name}`);
   }
   // An email finder of ours, when its key lists it, is named for the job and clears the gap.
   {

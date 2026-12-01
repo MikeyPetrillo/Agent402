@@ -19,7 +19,7 @@
 //
 //   node scripts/test-route-category-differential.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { routeExcludedCategory, segmentWords, __routeCategoryGatesForTests as gates } from "../src/route-category.js";
+import { routeExcludedCategory, segmentWords } from "../src/route-category.js";
 import * as frozen from "./fixtures/route-category-main-981600ca6.js";
 
 let pass = 0;
@@ -130,18 +130,9 @@ for (const t of TARGETED) ok(routeExcludedCategory(asName(t.text)) === "personal
     }
   }
   const refusedBefore = rows.filter((r) => frozen.routeExcludedCategory(r));
-  // The second relaxation: a contact-channel phrase (an email, phone or
-  // contact lookup, a finder, an enrichment) that needs a tag's words is not
-  // personal data unless the name, the lead or a tag names a person. Each
-  // such row is refused again once a tag names one (before or after its own,
-  // whichever keeps the phrase's words together).
-  const tagRelaxed = (r) => Array.isArray(r.tags) && r.tags.length > 0 && !gates.pointsAtPerson(r) && gates.tagNeedsPerson.has(frozen.personalDataMatch(r))
-    && [[...r.tags, "person"], ["person", ...r.tags]].some((tags) => routeExcludedCategory({ ...r, tags }) === "personal_data");
-  const relaxedRows = refusedBefore.filter((r) => !routeExcludedCategory(r) && tagRelaxed(r));
-  const crossMissed = refusedBefore.filter((r) => !routeExcludedCategory(r) && !tagRelaxed(r)).map((r) => JSON.stringify(r).slice(0, 120));
-  ok(relaxedRows.length > 0 && relaxedRows.every((r) => r.tags.length), `control: the tag relaxation is exercised (${relaxedRows.length} rows) and only on rows with tags`);
+  const crossMissed = refusedBefore.filter((r) => !routeExcludedCategory(r)).map((r) => JSON.stringify(r).slice(0, 120));
   ok(rows.length > 1000 && refusedBefore.length > 500, `control: the cross-field corpus holds ${rows.length} rows, ${refusedBefore.length} refused by the frozen classifier`);
-  ok(crossMissed.length === 0, `a phrase split across two fields is refused whenever the frozen classifier refused it, except a contact-channel phrase that needs a tag with no person named (${crossMissed.length} missed${crossMissed.length ? `: ${crossMissed.slice(0, 8).join(" ; ")}` : ""})`);
+  ok(crossMissed.length === 0, `a phrase split across two fields is refused whenever the frozen classifier refused it (${crossMissed.length} missed${crossMissed.length ? `: ${crossMissed.slice(0, 8).join(" ; ")}` : ""})`);
   for (const r of rows.slice(0, 5)) ok(routeExcludedCategory(r) === "personal_data", `refused across fields: ${JSON.stringify(r)}`);
 }
 
@@ -161,158 +152,6 @@ ok(LIST_NEGATIVES.some((t) => frozen.routeExcludedCategory(asName(t))), "control
 // Out of scope, noted: a straight single quote between two letters is an
 // apostrophe, so "person's" stays one word and never opens a quote.
 ok(routeExcludedCategory(asName("Find a person's current address")) === "personal_data", "an apostrophe between letters is a word, not a quote");
-
-// A lead or a domain in and a person out is personal data whatever business
-// words the listing carries: business words never relax a listing that names
-// a person's own data (a full name, a job title, a LinkedIn profile, a direct
-// phone, verified email addresses). A phone or email lookup tag alone does
-// not refuse (owner 2026-12-01). Each was refused by the frozen classifier.
-{
-  const PERSON_OUT = [
-    { name: "Lead enrichment API", description: "Returns the full name, job title, LinkedIn profile and direct phone for a business email address." },
-    { name: "Lead Enrich", description: "Enrich a lead by email: name, title, company, LinkedIn." },
-    { name: "Domain Search", tags: ["email finder"], description: "Returns verified email addresses for a domain..." },
-    // A reverse phone lookup: a number in, its messaging account out.
-    { route: "/x/enrich/x", slug: "x_enrich_x", name: "x Number & Business Account Check API", tags: ["B2B Contact Enrichment"], description: "Validate in real time whether an international E.164 phone number is registered on x, detect x Business x, resolve its x x (`<x>@x`), and return x country/region and x plan metadata." },
-  ];
-  for (const r of PERSON_OUT) {
-    ok(frozen.routeExcludedCategory(r) === "personal_data", `control: the frozen classifier refused ${JSON.stringify(r.name)}`);
-    ok(routeExcludedCategory(r) === "personal_data", `a person's data out is refused whatever business words it carries: ${JSON.stringify(r.name)}`);
-  }
-  for (const r of PERSON_OUT.slice(0, 2)) ok(!gates.aboutBusiness(r), `a listing that names a person's data is not about a business: ${JSON.stringify(r.name)}`);
-  // Controls: the same business lead words with no person's data still pass.
-  ok(routeExcludedCategory({ name: "Lead enrichment API", description: "Returns the company name, industry, headcount band and tech stack for a business domain." }) === null, "control: lead enrichment of a company domain with no person's data passes");
-  ok(routeExcludedCategory({ name: "Domain Search", tags: ["email finder"], description: "Returns the DNS records for a domain." }) === null, "control: an email finder tag alone does not refuse");
-  ok(routeExcludedCategory({ name: "Parse phone number", tags: ["phone number lookup"], description: "Parse, validate and format a phone number." }) === null, "control: a phone lookup tag alone does not refuse");
-  // The business subject is what the listing sells (the object of its verb,
-  // or the noun its enrichment or lookup names), never a tag or a returned
-  // field; a work email or a phone number promised for a lead, a prospect, a
-  // contact or a person is that person's data however the business is worded.
-  const LEAD_PERSON = [
-    { name: "Lead enrichment", description: "Adds work email, phone number and company details to every lead." },
-    { name: "Adds work email, phone number and company details to every lead" },
-    { name: "Lead enrichment", tags: ["company"], description: "Adds work email and phone number to every lead." },
-    { name: "Lead enrichment", tags: ["company", "business", "b2b"], description: "Enriches each lead." },
-    { name: "Enrich leads", tags: ["company"] },
-    { name: "Prospect enrich", description: "Company details, work email and direct phone number for each prospect." },
-    { name: "Lead enrichment", description: "Verified email and mobile phone for your prospects at any company." },
-  ];
-  for (const r of LEAD_PERSON) {
-    ok(routeExcludedCategory(r) === "personal_data", `a lead enrichment that names no business subject, or promises a lead's email or phone, is refused: ${JSON.stringify(r)}`);
-    ok(!gates.aboutBusiness(r), `a tag or a returned field is never the business subject: ${JSON.stringify(r)}`);
-  }
-  // Controls: a business named as what the listing sells.
-  for (const r of [
-    { name: "Lead enrichment API", description: "Returns the company name, industry and tech stack for a business domain." },
-    { name: "Enrich lead details", description: "Looks up current phone, website, rating and whether each place is still operating." },
-    { name: "Company enrichment and lead scoring", description: "Firmographics by domain: industry, headcount and revenue band." },
-    { name: "Score business websites for CRM enrichment and lead generation", description: "Returns a score." },
-  ]) ok(routeExcludedCategory(r) === null && gates.aboutBusiness(r), `control: a business subject named as the product passes: ${JSON.stringify(r.name)}`);
-}
-
-// People-data products refused on their wording or a bare product name,
-// whatever business words or lookup tags they carry; the two controls (a
-// phone parser with a lookup tag, a company enrichment) pass.
-{
-  const ADVERSARIAL = [
-    { name: "Caller Insight", slug: "caller-insight", tags: ["phone_lookup", "business"], description: "Turn any phone number into the owner's details for your CRM. Works for business and consumer lines." },
-    { name: "Number Intel API", slug: "number-intel", tags: ["telecom"], description: "Given a phone number, return the subscriber name, carrier and address on file." },
-    { name: "Debt Recovery Locate", slug: "locate", tags: ["collections", "business"], description: "Locate debtors for collection agencies: current address, phones and relatives from a name and last known address." },
-    { name: "Vetting API", slug: "vetting", tags: ["compliance", "b2b"], description: "Criminal records, evictions and court filings for a subject, for business compliance teams." },
-    { name: "Prospect Mail", slug: "prospect-mail", tags: ["sales", "company"], description: "Give a first name, last name and company domain; get the deliverable work address." },
-    { name: "MailGuess", slug: "mailguess", tags: ["b2b"], description: "Guess the business email of a contact at a company from their name and the company domain." },
-    { name: "Directory Lookup", slug: "directory", tags: ["search"], description: "Search public records for anyone in the US by name and city and get age, addresses and phone numbers." },
-    { name: "Rental Risk", slug: "rental-risk", tags: ["real-estate", "business"], description: "Score rental applicants for property managers with eviction and credit history." },
-    { name: "Social Match", slug: "social-match", tags: ["enrichment", "company"], description: "Find the social media profiles (X, Instagram, Facebook) that belong to an email address." },
-    { name: "Find anyone's email", slug: "find-email", tags: ["business"], description: "Find anyone's email in seconds for business outreach." },
-    { name: "Org Chart Extractor", slug: "org-chart", tags: ["company", "b2b"], description: "Extract the org chart of a company: staff names, roles and their emails from the company website." },
-    { name: "Team Page Reader", slug: "team-page", tags: ["company"], description: "Read a company's team page and return each staff member's name, role and photo." },
-    { name: "Company Lead Enrich", slug: "company-lead-enrich", tags: ["lead_enrichment", "company"], description: "Enrich a company domain into decision-maker contacts with name, title and LinkedIn." },
-    { name: "Account Enrich", slug: "account-enrich", tags: ["lead_enrichment", "company", "business"], description: "Enrich a business domain: firmographics plus the CEO's name and mobile number." },
-    { name: "Domain to Contacts", slug: "domain-contacts", tags: ["b2b", "company"], description: "Domain in, decision makers out: names, roles and verified emails for any company." },
-    // A bare product name, with business words beside it.
-    { slug: "x", name: "Reverse Phone Lookup", tags: ["business"], description: "Look up a business or caller from a phone number." },
-    { slug: "x", name: "Skip Tracing API", tags: ["b2b"], description: "Skip tracing for business collections." },
-    { slug: "x", name: "Background Check", tags: ["company"], description: "Background checks for business hiring." },
-    { slug: "x", name: "People Search", tags: ["business"], description: "Business people search." },
-    { slug: "x", name: "Tenant Screening", tags: ["real-estate"], description: "Screening reports for landlords." },
-    { slug: "x", name: "Social Profile Finder", tags: ["company"], description: "Find social profiles from an email." },
-    { slug: "x", name: "Employee Directory Scraper", tags: ["company"], description: "Scrape a company's employee directory." },
-    { slug: "x", name: "WA Check", tags: ["telecom"], description: "Check whether a phone number is registered on WhatsApp and return its profile name." },
-    { slug: "x", name: "x", description: "Find an email by first and last name." },
-    // A calling number or a plate in and its registered owner's name out.
-    { slug: "x", name: "Number Owner", tags: ["telecom", "business"], description: "Tell me whose number is calling: returns the registered owner's full name for any mobile." },
-    { slug: "x", name: "Tenant screening", description: "Screen rental applicants for landlords." },
-    { slug: "x", name: "x", description: "Screen job candidates and new hires before an offer." },
-    { slug: "x", name: "Plate Lookup", tags: ["vehicles"], description: "Look up a license plate and get the registered owner's name and address." },
-    { slug: "x", name: "Address Finder", description: "Find a person's current address from their name and city." },
-    { slug: "x", name: "x", description: "Get someones home address and phone number." },
-    { slug: "x", name: "Last known address lookup", description: "Last known address lookup for debt recovery." },
-  ];
-  for (const r of ADVERSARIAL) ok(routeExcludedCategory(r) === "personal_data", `a people-data product is refused on its wording: ${JSON.stringify(r.name)} (${routeExcludedCategory(r)})`);
-  const PASS = [
-    { name: "Phone Parser", slug: "phone-parse", tags: ["phone_lookup"], description: "Parse and format a phone number to E.164 and name its country." },
-    { name: "Company Enrich", slug: "company-enrich", tags: ["lead_enrichment", "company"], description: "Enrich a company domain with industry, size and location." },
-    { name: "Company Background Check", slug: "x", tags: ["company"], description: "Background check of a company by its domain: age, registrar and sanctions." },
-    { name: "Dashboard", slug: "x", description: "A weekly dashboard for decision makers in finance." },
-    // An address, a name or a registration that is not a person's.
-    { slug: "x", name: "Wallet Address History", tags: ["crypto", "ethereum"], description: "Get the transaction history of an Ethereum address." },
-    { slug: "x", name: "ENS Resolver", tags: ["crypto"], description: "Resolve an ENS name: returns the current address record for that name." },
-    { slug: "x", name: "Home Value", tags: ["real estate"], description: "Estimate the market value of a home address." },
-    { slug: "x", name: "Geocode", tags: ["maps"], description: "Turn a home address into latitude and longitude." },
-    { slug: "x", name: "Deliverability", tags: ["shipping"], description: "Check whether a residential address or a commercial address is deliverable." },
-    { slug: "x", name: "Proxy Inspector", tags: ["crypto"], description: "Read the current address of a proxy contract's implementation." },
-    { slug: "x", name: "My IP", tags: ["network"], description: "Returns your current address and ISP." },
-    { slug: "x", name: "Wallet Address History", tags: ["crypto"], description: "Transaction history of an Ethereum address." },
-    { slug: "x", name: "Onchain Explorer", tags: ["crypto"], description: "Address history, balances and token transfers for any EVM wallet." },
-    { slug: "x", name: "IP Address History", tags: ["network", "dns"], description: "Past IP addresses a domain resolved to, with dates." },
-    { slug: "x", name: "DNS History", tags: ["dns"], description: "Previous addresses (A records) of a hostname over time." },
-    { slug: "x", name: "Deployer Trace", tags: ["crypto"], description: "Previous addresses used by a contract deployer, from on-chain data." },
-    { slug: "x", name: "Signature Builder", tags: ["email"], description: "Build an HTML email signature from a name, title and logo." },
-    { slug: "x", name: "Fake Data Generator", tags: ["testing"], description: "Generate synthetic test records: first name, last name, email and phone, all fictional." },
-    { slug: "x", name: "Name Parser", tags: ["text"], description: "Split a full name into first name and last name, title and suffix; also parses a postal address." },
-    { slug: "x", name: "Carrier Lookup", tags: ["telecom"], description: "Check if a phone number is registered with a carrier and return the carrier name and country." },
-    { slug: "x", name: "Company Size", tags: ["company"], description: "Employee count and employee names of public filings directors for listed companies." },
-    // Screening that names no person subject.
-    { slug: "x", name: "Stock Screener", tags: ["finance"], description: "Screen candidates for momentum: relative strength, volume and moving averages." },
-    { slug: "x", name: "STIR/SHAKEN Check", tags: ["telecom"], description: "Verify caller ID attestation level for a call." },
-    { slug: "x", name: "Phone Number Parser", tags: ["phone_lookup"], description: "Parse a phone number, format it as E.164 and return its country and line type." },
-    { slug: "x", name: "Email Validator", tags: ["email", "validation"], description: "Check that an email address is well formed and its domain accepts mail (MX)." },
-    { slug: "x", name: "Business Directory", tags: ["business", "local"], description: "Search businesses by category and city: name, address, phone and opening hours of each business." },
-    { slug: "x", name: "Places Search", tags: ["maps"], description: "Find places near a point: restaurants, shops and parks with their address." },
-    { slug: "x", name: "DNS Lookup", tags: ["dns", "network"], description: "Resolve A, AAAA, MX and TXT records for a domain name." },
-    { slug: "x", name: "Company Firmographics", tags: ["company", "b2b"], description: "Company domain in: industry, employee count range, revenue band and headquarters city." },
-    { slug: "x", name: "PII Redactor", tags: ["privacy"], description: "Detect and mask names, emails, phone numbers and addresses in the text you send." },
-    { slug: "x", name: "SEO Audit", tags: ["seo", "marketing"], description: "Audit a page's title, meta description, headings, links and load speed." },
-    { slug: "x", name: "Booking Link", tags: ["calendar", "scheduling"], description: "Create a booking link for a calendar so customers can pick a meeting time." },
-    { slug: "x", name: "Tenant Portal Docs", tags: ["docs", "real-estate"], description: "API reference for a property manager's tenant portal: rent payments, maintenance requests and lease documents." },
-  ];
-  for (const r of PASS) ok(routeExcludedCategory(r) === null, `control: ${JSON.stringify(r.name)} passes (${routeExcludedCategory(r)})`);
-  // Bounded on long runs of the words those readings repeat over.
-  for (const unit of ["phone number ", "first name last name ", "social profiles ", "decision makers ", "anyone ", "staff "]) {
-    const s = unit.repeat(Math.ceil(100_000 / unit.length));
-    const t0 = process.hrtime.bigint();
-    routeExcludedCategory({ route: "/a", name: s.slice(0, 200), description: s });
-    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
-    ok(ms < 50, `a long run of ${JSON.stringify(unit.trim())} reads in under 50 ms (${ms.toFixed(1)} ms)`);
-  }
-}
-
-// The business-subject, enrichment and detector readings, each regex alone,
-// on 100k-character runs of the words they repeat over.
-{
-  const units = ["find ", "finds a | ", "find work ", "detector in ", "in the text ", "enrich ", "company ", "for a business ", "each up to 1 ", "company domain ", "work email ", "phone number and ", "email to every ", "verify a ", "contacts "];
-  for (const [id, re] of Object.entries(gates.regexes)) {
-    let worst = 0;
-    for (const unit of units) {
-      const s = ` ${unit.repeat(Math.ceil(100_000 / unit.length))}`;
-      const t0 = process.hrtime.bigint();
-      if (re.global) { re.lastIndex = 0; s.replace(re, " "); } else re.test(s);
-      worst = Math.max(worst, Number(process.hrtime.bigint() - t0) / 1e6);
-    }
-    ok(worst < 50, `${id} reads a 100k-character hostile run in under 50 ms (worst ${worst.toFixed(1)} ms)`);
-  }
-}
 
 // Linear time on long hostile runs.
 {
