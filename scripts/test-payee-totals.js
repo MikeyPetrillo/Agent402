@@ -30,8 +30,9 @@ const padA = (a) => "0x" + "0".repeat(24) + a.slice(2);
 const tsOf = (n) => START - 300 * 86400 + n * 86400;
 const HEAD = 999;
 const mkLog = (block, from, to, atomic, token = TOKEN) => ({ address: token, topics: [TOPIC, padA(from), padA(to)], data: "0x" + BigInt(atomic).toString(16), blockNumber: "0x" + block.toString(16) });
-const LOGS = [mkLog(299, W, R1, 9_000_000), mkLog(300, W, R1, 1_000_000), mkLog(450, W, R2, 2_500_000), mkLog(664, W, R1, 3_000_000), mkLog(665, W, R1, 7_000_000), mkLog(500, R1, W, 99_000_000), mkLog(510, W, W, 5_000_000), mkLog(520, W, R2, 4_000_000, "0x" + "66".repeat(20))];
-function evmReader({ maxRange = Infinity, failAt = null } = {}) {
+const LOGS = [mkLog(299, W, R1, 9_000_000), mkLog(300, W, R1, 1_000_000), mkLog(450, W, R2, 2_500_000), mkLog(664, W, R1, 3_000_000), mkLog(665, W, R1, 7_000_000), mkLog(500, R1, W, 99_000_000), mkLog(400, R2, R1, 50_000_000), mkLog(510, W, W, 5_000_000), mkLog(520, W, R2, 4_000_000, "0x" + "66".repeat(20))];
+function evmReader({ maxRange = Infinity, failOnceAtBlock = null } = {}) {
+  let failed = false;
   const calls = { rpc: 0, logs: 0, ranges: [] };
   return {
     calls,
@@ -44,11 +45,11 @@ function evmReader({ maxRange = Infinity, failAt = null } = {}) {
     logs: async (f) => {
       calls.logs++;
       const a = parseInt(f.fromBlock, 16), b = parseInt(f.toBlock, 16);
-      if (failAt != null && calls.logs === failAt) throw new Error("upstream reset https://rpc.example/v2/secret-key");
       if (b - a + 1 > maxRange) throw new Error("query exceeds max block range");
+      if (failOnceAtBlock != null && !failed && a <= failOnceAtBlock && b >= failOnceAtBlock) { failed = true; throw new Error("upstream reset https://rpc.example/v2/secret-key"); }
       calls.ranges.push([a, b]);
-      // The node's own filter is the address and topics asked for; a row from another token is handed back to prove the scan checks it.
-      return LOGS.filter((l) => { const n = parseInt(l.blockNumber, 16); return n >= a && n <= b && l.topics[1] === f.topics[1]; });
+      // Every log in the range is handed back, whatever its token or sender, so the scan's own checks are what keep the others out.
+      return LOGS.filter((l) => { const n = parseInt(l.blockNumber, 16); return n >= a && n <= b; });
     },
   };
 }
@@ -75,16 +76,16 @@ const evmWallet = { chain: "base", family: "evm", token: TOKEN, address: W };
   ok(state === "complete" && steps > 3 && maxSeen <= 7, `a step never spends more reads than its budget and the scan finishes over several (${steps} steps, at most ${maxSeen} reads each)`);
   ok(st.totals[R1].atomic === "4000000" && st.totals[R1].payments === 2 && st.totals[R2].atomic === "2500000", "resumed steps count every transfer once");
   ok(reader.calls.ranges.every(([a, b]) => b - a + 1 <= 40) && reader.calls.ranges.every(([a], i, all) => i === 0 || a === all[i - 1][1] + 1) && reader.calls.ranges[0][0] === 300 && reader.calls.ranges.at(-1)[1] === 664, "a refused range is halved, and the pages cover the year's blocks once, in order");
-  const capped = await payeeTotalsStep({ year: YEAR, wallets: [{ ...evmWallet, address: "0x" + "c3".repeat(20) }], readers: { base: evmReader() }, store: memStore(), maxCalls: 1e9, now: NOW });
-  ok(capped.calls <= PAYEE_TOTALS_MAX_CALLS, "a step's budget is capped whatever is asked");
+  const capped = await payeeTotalsStep({ year: YEAR, wallets: [{ ...evmWallet, address: "0x" + "c3".repeat(20) }], readers: { base: evmReader({ maxRange: 1 }) }, store: memStore(), maxCalls: 1e9, now: NOW });
+  ok(capped.calls === PAYEE_TOTALS_MAX_CALLS && capped.wallets[0].state === "more", `a step's budget is capped whatever is asked (${capped.calls} reads)`);
 }
 {
   // A read that fails half way keeps the last stored progress and its totals; the reason is redacted.
-  const store = memStore(), bad = evmReader({ maxRange: 100, failAt: 3 });
+  const store = memStore(), bad = evmReader({ maxRange: 100, failOnceAtBlock: 500 });
   const r = await payeeTotalsStep({ year: YEAR, wallets: [evmWallet], readers: { base: bad }, store, maxCalls: 200, now: NOW });
   const st = store.peek().years[YEAR][`base:${W}`];
-  ok(r.wallets[0].state === "error" && !/secret-key|https?:/.test(JSON.stringify(r) + JSON.stringify(store.peek())) && Object.keys(st.totals).length === 0 && st.complete === false, "a failed read is reported without its URL and nothing from the failed step is kept");
-  const r2 = await payeeTotalsStep({ year: YEAR, wallets: [evmWallet], readers: { base: evmReader({ maxRange: 100 }) }, store, maxCalls: 200, now: NOW });
+  ok(bad.calls.ranges.some(([a, b]) => a <= 450 && b >= 450) && r.wallets[0].state === "error" && !/secret-key|https?:/.test(JSON.stringify(r) + JSON.stringify(store.peek())) && Object.keys(st.totals).length === 0 && st.complete === false && st.next === undefined, "a read that fails after pages were counted is reported without its URL, and nothing from the failed step is kept");
+  const r2 = await payeeTotalsStep({ year: YEAR, wallets: [evmWallet], readers: { base: bad }, store, maxCalls: 200, now: NOW });
   const st2 = store.peek().years[YEAR][`base:${W}`];
   ok(r2.wallets[0].state === "complete" && st2.totals[R1].atomic === "4000000" && st2.totals[R2].atomic === "2500000" && st2.error === null, "the next step reads the year in full, once");
 }
@@ -93,7 +94,7 @@ const evmWallet = { chain: "base", family: "evm", token: TOKEN, address: W };
   const store = memStore();
   const during = () => (tsOf(500) + 10) * 1000;
   const head = { n: 500 };
-  const reader = { rpc: async (m, p) => (m === "eth_blockNumber" ? "0x" + head.n.toString(16) : { timestamp: "0x" + tsOf(parseInt(p[0], 16)).toString(16) }), logs: async (f) => LOGS.filter((l) => { const n = parseInt(l.blockNumber, 16); return n >= parseInt(f.fromBlock, 16) && n <= parseInt(f.toBlock, 16) && l.topics[1] === f.topics[1]; }) };
+  const reader = { rpc: async (m, p) => (m === "eth_blockNumber" ? "0x" + head.n.toString(16) : { timestamp: "0x" + tsOf(parseInt(p[0], 16)).toString(16) }), logs: async (f) => LOGS.filter((l) => { const n = parseInt(l.blockNumber, 16); return n >= parseInt(f.fromBlock, 16) && n <= parseInt(f.toBlock, 16); }) };
   const r = await payeeTotalsStep({ year: YEAR, wallets: [evmWallet], readers: { base: reader }, store, maxCalls: 200, now: during });
   const st = () => store.peek().years[YEAR][`base:${W}`];
   ok(r.wallets[0].state === "caught-up" && st().complete === false && st().through === 500 && st().totals[R1].atomic === "1000000", "a year still running reads caught-up, never complete");
