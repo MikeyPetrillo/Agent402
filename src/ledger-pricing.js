@@ -2,6 +2,7 @@
 // Two-plan split (FREE / PAID), price-by-category receipt table, "beat the
 // token math" comparison card, CTA, compact footer.
 
+import { monitorSalesEnabled } from "./wind-down.js";
 import { ledgerShell, ledgerFooterCompact, esc, fmtNum } from "./ledger-chrome.js";
 import { toolList } from "./pages.js";
 import { isComputePayable, powCostPhrase } from "./pow.js";
@@ -104,7 +105,7 @@ export function ledgerPricingPage(baseUrl, catalog) {
   <section style="max-width:1180px;margin:0 auto;padding:56px 30px 30px;">
     <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:14px;">$ GET /pricing</div>
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 14px;">Pricing</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:76ch;margin:0;">Pay in compute with a proof-of-work puzzle, or settle micro-amounts per call in <a href="#chains" style="color:var(--ink);">${esc(RAILS_COUNT)}</a>. No minimum; card welcome at <a href="/reports" style="color:var(--ink);">/reports</a>, and monitors are the one subscription (${MONITOR_MONTHLY}, cancel anytime). The wallet is the identity.</p>
+    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:76ch;margin:0;">Pay in compute with a proof-of-work puzzle, or settle micro-amounts per call in <a href="#chains" style="color:var(--ink);">${esc(RAILS_COUNT)}</a>. No minimum; card welcome at <a href="/reports" style="color:var(--ink);">/reports</a>${monitorSalesEnabled() ? `, and monitors are the one subscription (${MONITOR_MONTHLY}, cancel anytime)` : ""}. The wallet is the identity.</p>
   </section>
 
   <!-- TWO PLANS -->

@@ -1,4 +1,5 @@
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
+import { monitorSalesEnabled } from "./wind-down.js";
 import { LEGAL_ENTITY_SENTENCE } from "./legal-entity.js";
 import { gatewayProductSentence } from "./gateway-product-copy.js";
 import { receiptsServed, RECEIPT_HEADER, RECEIPT_KEYS_PATH, RECEIPT_VERIFY_PATH, RECEIPT_SSE_COMMENT, RECEIPT_URL_HEADER, RECEIPT_FETCH_PATH } from "./receipt-signing.js";
@@ -92,7 +93,7 @@ export function reportsParagraph(baseUrl, tools) {
   const monitor = Math.min(...Object.values(MONITOR_PRODUCTS).map((m) => m.price / 100));
   const usd = (n) => `$${n.toFixed(2)}`;
   const range = (xs) => (xs.length ? (Math.min(...xs) === Math.max(...xs) ? usd(xs[0]) : `${usd(Math.min(...xs))} to ${usd(Math.max(...xs))}`) : "");
-  return `**Finished reports, for agents and people.** Cited, grounded report products with a data appendix - the same endpoint over x402/MPP or by card. An agent pays the tool price per call, ${range(agent)}. ${groups.map(([k, v]) => `${k}: ${v}.`).join(" ")} People buy the same reports by card at ${baseUrl}/reports for ${range(card)}: the card price includes payment processing, so an agent paying per call pays the lower tool price for the same report. Monitors (${usd(monitor)}/month by card at ${baseUrl}/monitors, or over MPP on Tempo) re-run a report on change and email the diff - domain security, SEC filings, ${MONITOR_PRODUCTS["token-monitor"] ? "Solana token risk, " : ""}fund 13F, FDA recall, insider flow, IPO pipeline.`;
+  return `**Finished reports, for agents and people.** Cited, grounded report products with a data appendix - the same endpoint over x402/MPP or by card. An agent pays the tool price per call, ${range(agent)}. ${groups.map(([k, v]) => `${k}: ${v}.`).join(" ")} People buy the same reports by card at ${baseUrl}/reports for ${range(card)}: the card price includes payment processing, so an agent paying per call pays the lower tool price for the same report.${monitorSalesEnabled() ? ` Monitors (${usd(monitor)}/month by card at ${baseUrl}/monitors, or over MPP on Tempo) re-run a report on change and email the diff - domain security, SEC filings, ${MONITOR_PRODUCTS["token-monitor"] ? "Solana token risk, " : ""}fund 13F, FDA recall, insider flow, IPO pipeline.` : ""}`;
 }
 
 // Every lastmod is per URL and comes from src/page-dates.js: the newest

@@ -138,7 +138,10 @@ ok(/payerBalanceBucket/.test(posthog) && /coarse balance bucket/.test(privacy), 
     const { publicRefundView } = await import("../src/refund-lookup.js");
     const words = { 3: "three" };
     ok(DORMANCY_YEARS === 3 && terms.includes(`An owed amount not repaid within ${words[DORMANCY_YEARS]} years is presumed abandoned under North Carolina law and is then reported and paid to the state's unclaimed property program as that law requires; a claim for it is made to that program.`)
-      && !/where the owner can claim it\./.test(terms), "/terms: an owed amount is presumed abandoned after the dormancy rule's years, remitted as the law requires, and claimed from the program");
+      // The credits item's own sentence (#credits-inactive, owner-approved
+      // wording for every surface that says credits never expire) is the one
+      // place /terms says "where the owner can claim it".
+      && !/where the owner can claim it\./.test(terms.replace(/A balance with no activity for three years is paid to North Carolina\S{1,6}s unclaimed property program, where the owner can claim it\./, "")), "/terms: an owed amount is presumed abandoned after the dormancy rule's years, remitted as the law requires, and claimed from the program");
     const note = publicRefundView("0x" + "6a".repeat(32), { status: "remitted", priceUsd: 0.01, network: "eip155:8453", evidence: "0x" + "6a".repeat(32) }).note;
     ok(/write to us at help@agent402\.tools for the report reference/.test(note), "the lookup's remitted note says the owner can write to us for the report reference");
   }

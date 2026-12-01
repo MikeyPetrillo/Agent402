@@ -14,6 +14,7 @@
 // Nothing here creates a Stripe session. The deep link only PREFILLS the
 // storefront (see monitorsPage's `prefill`); starting a checkout stays a POST
 // the visitor makes themselves.
+import { monitorSalesEnabled } from "./wind-down.js";
 import { MONITOR_PRODUCTS } from "./stripe-subscriptions.js";
 
 /**
@@ -30,7 +31,8 @@ const KIND_ALIAS = { ticker: "insider", dossier: "filing" };
 export function monitorForKind(kind) {
   const k0 = String(kind ?? "").trim();
   const k = KIND_ALIAS[k0] || k0;
-  if (!k) return null;
+  // Winding down (src/wind-down.js): no report, email or page offers a monitor.
+  if (!k || !monitorSalesEnabled()) return null;
   for (const [product, p] of Object.entries(MONITOR_PRODUCTS)) {
     if (p.kind === k) return { product, label: p.label, kind: p.kind, price: p.price, priceUsd: priceUsd(p.price), inputLabel: p.inputLabel, blurb: p.blurb };
   }
@@ -77,6 +79,7 @@ export function upgradeOffer(kind, target, baseUrl = "") {
  */
 export function monitorMapJson() {
   const out = {};
+  if (!monitorSalesEnabled()) return JSON.stringify(out);
   for (const [product, p] of Object.entries(MONITOR_PRODUCTS)) {
     if (!Object.hasOwn(out, p.kind)) out[p.kind] = { product, label: p.label, priceUsd: priceUsd(p.price) };
   }

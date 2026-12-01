@@ -45,6 +45,8 @@ import { readFileSync } from "node:fs";
 import { SKIP_UPDATE } from "./json-document.js";
 import { escapeHtml, headerText } from "./email-text.js";
 import { creditsGuards } from "./credits-guards.js";
+import { CREDITS_INACTIVE_SENTENCE } from "./credits-sales.js";
+import { CREDITS_CLOSED } from "./wind-down.js";
 import { shared, createMemoryLimits } from "./shared-limits.js";
 import { limiterKey, wideNetworkKey, retryAfterSecondsOf, retryAfterFromError } from "./rate-limit.js";
 import { createCodeAttempts, newEmailCode, typedCode, CODE_RE } from "./email-code.js";
@@ -125,7 +127,7 @@ export function buildReceiptEmail({ kind, amountUsd, balanceUsd, keyId, at, paym
     ...(ref ? [["Payment reference", `...${ref}`]] : []),
     ...(termsVersion ? [["Terms accepted", `version ${termsVersion}`]] : []),
   ];
-  const terms = "Credits are spent only on Agent402's own services, at list price, and only when a call succeeds. They never expire, carry no fees, and the unspent balance is refunded to the card that paid on request.";
+  const terms = `Credits are spent only on Agent402's own services, at list price, and only when a call succeeds. They never expire, carry no fees, and the unspent balance is refunded to the card that paid on request. ${CREDITS_INACTIVE_SENTENCE}`;
   // design-tokens: literal-start (email HTML)
   const table = `<table style="border-collapse:collapse;font-size:14px;color:#3A3F45">${rows.map(([k, v]) => `<tr><td style="padding:4px 16px 4px 0;color:#626970">${escapeHtml(k)}</td><td style="padding:4px 0">${escapeHtml(v)}</td></tr>`).join("")}</table>`;
   // design-tokens: literal-end
@@ -529,8 +531,10 @@ export function historyCsv(h) {
 /**
  * Mount the page's routes. Every route answers only while `salesOn()`; with
  * sales off each one calls next() and the site answers as if it were absent.
+ * A purchase (buy, top-up) also needs `buyOn()`: while the service winds
+ * down the page keeps serving the balances it holds and sells nothing.
  */
-export function mountCreditsAccount(app, { express, account, credits, baseUrl, salesOn, clientIp, page, writeLimiter, packs, capUsd, log = console.log }) {
+export function mountCreditsAccount(app, { express, account, credits, baseUrl, salesOn, buyOn = salesOn, clientIp, page, writeLimiter, packs, capUsd, log = console.log }) {
   const siteOrigin = (() => { try { return new URL(baseUrl).origin; } catch { return ""; } })();
   const secure = /^https:/i.test(baseUrl);
   const cookie = (v, maxAgeS) => `${ACCOUNT_COOKIE}=${v}; Path=${ACCOUNT_PATH}; HttpOnly; SameSite=Strict; Max-Age=${maxAgeS}${secure ? "; Secure" : ""}`;
@@ -632,7 +636,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     const chosen = await account.sessionPack(readCookie(req, ACCOUNT_COOKIE)).catch(() => null);
     const list = packs();
     const continuePack = chosen && list.some((p) => p.id === chosen) ? chosen : null;
-    noStore(res).json({ email, balances: await credits.balancesForEmail(email), packs: list, capUsd: capUsd(), lowNoticeUsd: lowBalanceUsd(), ...(continuePack ? { continuePack } : {}) });
+    noStore(res).json({ email, balances: await credits.balancesForEmail(email), packs: list, capUsd: capUsd(), lowNoticeUsd: lowBalanceUsd(), inactiveNote: CREDITS_INACTIVE_SENTENCE, ...(continuePack ? { continuePack } : {}) });
   });
   app.get(`${ACCOUNT_PATH}/history.json`, async (req, res, next) => {
     if (!salesOn()) return next();
@@ -654,6 +658,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
   app.post(`${ACCOUNT_PATH}/top-up`, async (req, res, next) => {
     if (!salesOn()) return next();
     noStore(res);
+    if (!buyOn()) return res.status(503).json({ error: CREDITS_CLOSED });
     if (refuseCross(req, res)) return;
     const email = await who(req, res);
     if (!email) return;
@@ -671,6 +676,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
   app.post(`${ACCOUNT_PATH}/buy`, async (req, res, next) => {
     if (!salesOn()) return next();
     noStore(res);
+    if (!buyOn()) return res.status(503).json({ error: CREDITS_CLOSED });
     if (refuseCross(req, res)) return;
     const email = await who(req, res);
     if (!email) return;

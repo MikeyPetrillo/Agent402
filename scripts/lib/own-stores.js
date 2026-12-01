@@ -65,5 +65,7 @@ export function ownStoreEnv(label = "server") {
     // The issued receipts kept for audit reports (src/receipt-store.js).
     RECEIPT_STORE_DB: join(dir, "agent402-receipts.db"),
     HUMAN_CHECKOUT_DIR: join(dir, "human-checkout"),
+    WIND_DOWN_FILE: join(dir, "wind-down.json"),
+    WIND_DOWN_BOOK_FILE: join(dir, "wind-down-book.json"),
   };
 }

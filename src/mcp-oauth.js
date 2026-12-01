@@ -55,7 +55,7 @@ import { SKIP_UPDATE } from "./json-document.js";
 import { shared, createMemoryLimits } from "./shared-limits.js";
 import { envPositive } from "./env-num.js";
 import { escapeHtml, headerText } from "./email-text.js";
-import { creditsSalesEnabled, creditsSalesSwitch, creditsBalanceMaxCents, mcpOAuthSwitch, mcpOAuthGuards, CONNECTED_APP_KEEP_DAYS, CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsHoldersServed, creditsSalesSwitch, creditsBalanceMaxCents, mcpOAuthSwitch, mcpOAuthGuards, CONNECTED_APP_KEEP_DAYS, CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
 import { limiterKey, wideNetworkKey, retryAfterSecondsOf } from "./rate-limit.js";
 import { sellablePacks } from "./credits.js";
 import { normEmail, validEmail, sameOriginWrite, readCookie, ACCOUNT_PATH, ACCOUNT_COOKIE } from "./credits-account.js";
@@ -223,10 +223,13 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
   // resource, read as the URL without the query.
   const PLAIN_QUERY = `?tool_names=${PLAIN_TOOL_NAMES_VALUE}`;
   const canonicalResource = (r) => (typeof r === "string" && r.endsWith(PLAIN_QUERY) ? r.slice(0, -PLAIN_QUERY.length) : r);
-  const enabled = () => mcpOAuthSwitch() && creditsSalesEnabled() && Boolean(secret);
+  // On while a key's holder is served (also while the service winds down, so
+  // a connected app keeps spending the balance); the purchase inside it reads
+  // creditsSalesEnabled itself.
+  const enabled = () => mcpOAuthSwitch() && creditsHoldersServed() && Boolean(secret);
   // Both switches set but the private table missing or incomplete: the
   // sign-in does not start, and its routes answer a generic 503.
-  const waiting = () => mcpOAuthSwitch() && creditsSalesSwitch() && !creditsSalesEnabled();
+  const waiting = () => mcpOAuthSwitch() && creditsSalesSwitch() && !creditsHoldersServed();
 
   // ---- limits: one hit on a shared fixed-window counter (local on a miss) ----
   // One key per counter, read and written through this one function.

@@ -6,6 +6,7 @@ import { MONITOR_PRODUCTS, RENEWAL_TERMS, CANCEL_EFFECT } from "./stripe-subscri
 import { ledgerShell, ledgerFooterCompact, esc, codeBlock } from "./ledger-chrome.js";
 import { REPORTS_CSS, cardField, cardError, NO_SCRIPT_CHECKOUT } from "./human-reports-page.js";
 import { MAX_FULL_PER_SUB_30D, MIN_FULL_GAP_MS } from "./monitor-scheduler.js";
+import { monitorSalesEnabled, MONITORS_CLOSED } from "./wind-down.js";
 
 // The per-subscription report cap, read from the scheduler that enforces it.
 // The blurbs promise a fresh report on change; past this many in 30 days, or a
@@ -33,6 +34,7 @@ const MONITORS_CSS = `
 // `wallet` is whether the wallet path (MPP tempo/subscription, the routes under
 // /api/mpp/monitors) is mounted on this server: the page offers it only then.
 export function monitorsPage(baseUrl = "https://agent402.tools", prefill = null, { wallet = false } = {}) {
+  if (!monitorSalesEnabled()) return monitorsClosedPage(baseUrl);
   // DERIVED, never typed: this is the meta + og description. It said "$3 a
   // month" for a full day after the 2026-08-23 repricing moved every monitor to
   // $5, because the prose that quotes a price is not where prices live.
@@ -96,6 +98,36 @@ ${ledgerFooterCompact()}
     // canonical URL and keep the variants out of the index.
     ...(wanted ? { robots: "noindex, follow" } : {}),
     jsonLd: { "@context": "https://schema.org", "@type": "ItemList", "@id": `${baseUrl}/monitors#products`, name: "Agent402 monitors", itemListElement: Object.entries(MONITOR_PRODUCTS).map(([key, p], i) => ({ "@type": "ListItem", position: i + 1, item: { "@type": "Product", name: p.label, description: p.blurb, image: `${baseUrl}/tools/${p.slug}/card.png`, url: `${baseUrl}/monitors`, brand: { "@type": "Brand", name: "Agent402" }, offers: { "@type": "Offer", url: `${baseUrl}/monitors`, priceCurrency: "USD", price: (p.price / 100).toFixed(2), priceSpecification: { "@type": "UnitPriceSpecification", price: (p.price / 100).toFixed(2), priceCurrency: "USD", billingDuration: "P1M" }, availability: "https://schema.org/InStock", seller: { "@type": "Organization", name: "Havok Holdings LLC" } } } })) },
+  });
+}
+
+// The service is winding down (src/wind-down.js): no product, price or
+// Subscribe button; the manage form stays, so a subscriber can still cancel
+// or change a card.
+function monitorsClosedPage(baseUrl) {
+  const body = `
+<div class="wrap">
+  <section class="hero">
+    <div class="eyebrow">Recurring monitoring</div>
+    <h1>Monitors are <em>closed.</em></h1>
+    <p class="lede">${esc(MONITORS_CLOSED)}</p>
+  </section>
+  <section class="manage" id="manage">
+    <h2>Already subscribed? Manage or cancel</h2>
+    <p>Enter the email you used at checkout. If it has an active card subscription, we email you a new link to change your card or cancel.</p>
+    <form class="manage-form" method="post" action="/monitors/manage-link">
+      <label class="flabel" for="manage-email">Email</label>
+      <div class="field"><input id="manage-email" type="email" name="email" required autocomplete="email" maxlength="254" placeholder="you@example.com" aria-describedby="manage-msg"><button class="btn btn-secondary" type="submit">Email me a link</button></div>
+      <p class="msg" id="manage-msg" role="status"></p>
+    </form>
+  </section>
+</div>
+${ledgerFooterCompact()}
+<script src="/js/monitors.js"></script>`;
+  return ledgerShell({
+    title: "Agent402 Monitors: closed",
+    description: MONITORS_CLOSED,
+    canonical: `${baseUrl}/monitors`, baseUrl, activePath: "/monitors", extraCss: REPORTS_CSS + MONITORS_CSS, body, robots: "noindex, follow",
   });
 }
 

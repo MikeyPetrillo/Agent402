@@ -10,6 +10,7 @@ import { mppProblem, sendMppProblem } from "./mpp-problem.js";
 import { tempoRefusalProblem } from "./mpp-tempo.js";
 import { redactSecrets } from "./tools/redact.js";
 import { limitedWithRetryAfter, retryAfterFromError } from "./rate-limit.js";
+import { monitorSalesEnabled, MONITORS_CLOSED } from "./wind-down.js";
 
 /**
  * @param {object} deps
@@ -21,10 +22,14 @@ import { limitedWithRetryAfter, retryAfterFromError } from "./rate-limit.js";
  */
 const verdictOf = (v) => (typeof v === "boolean" ? { limited: v } : v);
 
-export function mppSubscribeHandler({ engine, rateLimited, isCanary, warn = console.warn }) {
+export function mppSubscribeHandler({ engine, rateLimited, isCanary, salesOn = monitorSalesEnabled, warn = console.warn }) {
   return async (req, res) => {
     if (!req.__checkoutRateChecked && limitedWithRetryAfter(res, verdictOf(rateLimited(req)))) return res.status(429).json({ error: "Too many requests, please slow down." });
     res.set("Cache-Control", "no-store");
+    // Winding down (src/wind-down.js): no challenge is minted and no
+    // credential is taken, so no new subscription starts. The rail canary's
+    // own synthetic product is the one exception.
+    if (!salesOn() && !isCanary(req)) return res.status(503).json({ error: MONITORS_CLOSED });
     const auth = req.headers.authorization;
     // The rail canary's own product is mintable ONLY for a caller that carries a
     // valid POW_SECRET-signed heartbeat token. An outside buyer cannot mint one,

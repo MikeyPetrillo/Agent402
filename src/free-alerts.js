@@ -18,6 +18,7 @@
 //     DNS) - no LLM, no paid upstream, ever.
 //   - The store keeps the address (it has to send), the target and timestamps.
 //     Operator surfaces report counts only.
+import { monitorSalesEnabled } from "./wind-down.js";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -340,14 +341,15 @@ export function createFreeAlerts({ storePath = defaultStorePath(), probes = {}, 
     const subject = def.subject(a.target, n);
     const items = (Array.isArray(r?.items) ? r.items : []).filter((it) => fresh.includes(String(it.id ?? ""))).slice(0, 8);
     const reportUrl = def.family ? `${baseUrl}/reports/${def.family}/${encodeURIComponent(a.target)}` : `${baseUrl}/reports`;
-    const monitorUrl = `${baseUrl}/monitors?product=${encodeURIComponent(a.product)}&target=${encodeURIComponent(a.target)}`;
+    // Winding down (src/wind-down.js): the email offers no monitor.
+    const monitorUrl = monitorSalesEnabled() ? `${baseUrl}/monitors?product=${encodeURIComponent(a.product)}&target=${encodeURIComponent(a.target)}` : null;
     const unsub = link(a.id, "unsubscribe");
     const lines = items.map((it) => `- ${it.label}${it.url ? ` ${it.url}` : ""}`).join("\n");
-    const text = `${subject}.\n\n${lines ? lines + "\n\n" : ""}Read the free page and get the full report: ${reportUrl}\nHave this re-run and emailed automatically: ${monitorUrl}\n\nYou asked for this alert on agent402.tools. Unsubscribe: ${unsub}`;
+    const text = `${subject}.\n\n${lines ? lines + "\n\n" : ""}Read the free page and get the full report: ${reportUrl}\n${monitorUrl ? `Have this re-run and emailed automatically: ${monitorUrl}\n` : ""}\nYou asked for this alert on agent402.tools. Unsubscribe: ${unsub}`;
     const html = shell(`<h2 style="margin:0 0 10px;font-size:17px;">${esc(subject)}</h2>
 ${items.length ? `<ul style="padding-left:18px;margin:0 0 14px;">${items.map((it) => `<li>${it.url && /^https:\/\//.test(it.url) ? `<a href="${esc(it.url)}" style="color:#0F5E43;">${esc(it.label)}</a>` : esc(it.label)}</li>`).join("")}</ul>` : ""}
 <p style="margin:18px 0 8px;"><a href="${esc(reportUrl)}" style="background:#0F5E43;color:#fff;text-decoration:none;padding:12px 18px;border-radius:999px;display:inline-block;">Read the free page and get the full report</a></p>
-<p style="margin:0 0 18px;font-size:14px;">Or have it re-run and emailed automatically: <a href="${esc(monitorUrl)}" style="color:#0F5E43;">subscribe to the monitor</a>.</p>
+${monitorUrl ? `<p style="margin:0 0 18px;font-size:14px;">Or have it re-run and emailed automatically: <a href="${esc(monitorUrl)}" style="color:#0F5E43;">subscribe to the monitor</a>.</p>` : ""}
 <p style="color:#626970;font-size:12px;">You asked for this alert on agent402.tools. <a href="${esc(unsub)}" style="color:#626970;">Unsubscribe</a>.</p>`);
     return sendEmail({ to: a.email, subject: hdr(subject), html, text, headers: { "List-Unsubscribe": `<${unsub}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } });
   }

@@ -1,4 +1,5 @@
 import { jobNotices, NOTIFY_META, NOTIFY_RESULT_META, NOTIFY_EMAIL_META, NOTIFY_EMAIL_FIELD } from "./job-notify.js";
+import { monitorSalesEnabled } from "./wind-down.js";
 import { readOnLargePath } from "./mcp-large-body.js";
 import { frontDoorJson } from "./front-door.js";
 import { emptyWalletGuide } from "./next-step.js";
@@ -2055,7 +2056,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             // agent budgeting from a machine surface under-budgets, pays, and
             // is refused. llms.txt was right the whole time because it derives
             // its numbers; this does the same now.
-            reports: { what: `finished, cited report products with a data appendix - ${reportLadder().agentLadder} - the same endpoints over x402/MPP or by card`, human: `${baseUrl}/reports`, humanPricing: `people pay ${reportLadder().cardLadder} by card; the card price includes payment processing, so an agent paying per call pays the lower tool price above for the same report`, monitors: `${baseUrl}/monitors`, monitorPricing: reportLadder().monthlySentence },
+            reports: { what: `finished, cited report products with a data appendix - ${reportLadder().agentLadder} - the same endpoints over x402/MPP or by card`, human: `${baseUrl}/reports`, humanPricing: `people pay ${reportLadder().cardLadder} by card; the card price includes payment processing, so an agent paying per call pays the lower tool price above for the same report`, ...(monitorSalesEnabled() ? { monitors: `${baseUrl}/monitors`, monitorPricing: reportLadder().monthlySentence } : {}) },
             freeTier: {
               pureCpuToolsFree: freeCount,
               how: [

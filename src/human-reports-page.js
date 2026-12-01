@@ -4,6 +4,7 @@
 // footer, tokens, fonts and SEO head like every other page; the page-level
 // classes below are consumed by assets/js/reports.js and report-view.js
 // (keep the class names stable - the scripts select on them).
+import { monitorSalesEnabled } from "./wind-down.js";
 import { HUMAN_PRODUCTS } from "./human-checkout.js";
 import { MONITOR_PRODUCTS } from "./stripe-subscriptions.js";
 import { sampleLinkFor, SAMPLES } from "./sample-reports.js";
@@ -158,7 +159,7 @@ export function humanReportsPage(baseUrl) {
     <p class="lede">Deep research on any question, due diligence on any public company, a 13F breakdown of any fund, a graded audit of any domain: built from live data, research and filing reports cited to their sources, delivered in ${REPORT_TURNAROUND}. <b>Pay once by card at checkout, nothing recurring.</b> Agents pay per call over x402 or MPP.</p>
     <div class="trust"><span><span class="dot"></span> Auto-refunded if a report fails</span><span><span class="dot"></span> Secure card checkout</span><span><span class="dot"></span> PDF and data tables</span></div>
     <p class="note" id="model-note" style="margin-top:12px;max-width:76ch;">${esc(REPORT_MODEL_NOTE)}</p>
-    <div class="mon-offer"><p><b>Need it again when something changes?</b> A monitor watches one target and re-runs the report when the facts move. ${esc(monitorPriceLabel())}, cancel anytime.</p><a class="btn btn-secondary btn-sm" href="/monitors">See monitors →</a></div>
+    ${monitorSalesEnabled() ? `<div class="mon-offer"><p><b>Need it again when something changes?</b> A monitor watches one target and re-runs the report when the facts move. ${esc(monitorPriceLabel())}, cancel anytime.</p><a class="btn btn-secondary btn-sm" href="/monitors">See monitors →</a></div>` : ""}
     <div class="samples-strip" style="margin-top:18px;padding:14px 16px;border:1px solid var(--hairline);background:var(--card);">
     <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;text-transform:uppercase;color:var(--faint);margin-bottom:8px;">read a real one first</div>
     <ul class="samples-list">${Object.values(SAMPLES).map((x) => `<li><a href="/reports/sample/${esc(x.product)}"><b>${esc(x.label)}:</b> ${esc(shortInput(x.input))} →</a></li>`).join("")}</ul>
@@ -281,7 +282,7 @@ ${R["token-brief"] ? `
         <div class="note" style="margin-top:10px;">${sampleLink("domain-audit")}<a href="/tools/domain-audit" style="color:var(--muted);">Sample output + API docs →</a></div>
       </div>
     </div>
-    <p class="note">One-time charge · card · no subscription, no auto-renew · agents buy the same reports over x402 / MPP in USDC · want it re-run on change? <a href="/monitors" style="color:var(--ink);">Monitors</a></p>
+    <p class="note">One-time charge · card · no subscription, no auto-renew · agents buy the same reports over x402 / MPP in USDC${monitorSalesEnabled() ? ' · want it re-run on change? <a href="/monitors" style="color:var(--ink);">Monitors</a>' : ""}</p>
     <p class="note">Free SEC filing pages, no card needed: <a href="/reports/insider" style="color:var(--ink);">insider filings by ticker</a> · <a href="/reports/fund" style="color:var(--ink);">13F holdings by fund</a> · <a href="/reports/dossier" style="color:var(--ink);">company profiles by ticker</a></p>
   </section>
 </div>

@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1181 variables in 118 groups.
+1184 variables in 118 groups.
 
 ## Contents
 
@@ -1768,6 +1768,7 @@ holds it.
 | `SEI_RELAY_TOKEN` | Sei relay token (a credential, set on the host). |  | `src/revenue-live.js` |
 | `SEI_RELAY_URL` | Sei relay URL. |  | `src/revenue-live.js` |
 | `SELF_SELLER_HOSTS` | Self seller hosts. |  | `src/x402-index.js` |
+| `SERVICE_WIND_DOWN` | on or off overrides the stored wind-down switch (POST /__operator/wind-down): on stops new credit and monitor sales while keys already issued keep paying; unset reads the stored switch. |  | `src/wind-down.js` |
 | `SIGNING_HALTED` | Any value other than empty, 0, false, no or off halts every outbound signing path (an emergency lever; read at call time). |  | `src/signing-halt.js` |
 | `SLOW_SYNC_WINDOW_SECONDS` | Slow sync window, in seconds. |  | `src/slow-sync-window.js` |
 | `SPAN_BLOCKS` | Span blocks. |  | `src/leaderboard.js` |
@@ -1787,6 +1788,8 @@ holds it.
 | `VIDEO_PARK_MS` | Video park, in milliseconds. | `1800000` | `src/tools/llm-images-fast-kit.js` |
 | `WARMING_GRACE_MS` | How long after listen a readiness 503 (a store still warming, with Retry-After) is kept out of the 5xx counts on serving health, in milliseconds (default 600000). Past it such a 503 is still counted under warming and counts as 5xx again, so a store that never warms pages. |  | `src/request-timing.js` |
 | `WEB_BOT_AUTH` | Web Bot Auth signature verification on requests (on). |  | `src/web-bot-auth.js` |
+| `WIND_DOWN_BOOK_FILE` | Where the wind-down refund run records each monitor period it handled, without a state database. |  | `src/wind-down.js` |
+| `WIND_DOWN_FILE` | Where the stored wind-down switch lives without a state database. |  | `src/wind-down.js` |
 | `ZEPTOMAIL_TOKEN` | Zeptomail token (a credential, set on the host). |  | `src/email.js` |
 | `ZEPTOMAIL_URL` | Zeptomail URL. | `https://api.zeptomail.com/v1.1/email` | `src/email.js` |
 

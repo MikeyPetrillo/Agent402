@@ -1,4 +1,13 @@
 import { creditsGuards, creditsGuardsReady } from "./credits-guards.js";
+import { DORMANCY_YEARS } from "./refund-dormancy.js";
+import { windDownOn } from "./wind-down.js";
+
+// The sentence every surface that says credits never expire carries beside
+// it (scripts/test-credits-inactive-copy.js): a balance with no activity for
+// the dormancy rule's years is paid to the state's unclaimed property program
+// (src/credits.js remitDormant, src/refund-dormancy.js creditListedForReport).
+const YEARS_WORD = { 3: "three", 5: "five" };
+export const CREDITS_INACTIVE_SENTENCE = `A balance with no activity for ${YEARS_WORD[DORMANCY_YEARS] || DORMANCY_YEARS} years is paid to North Carolina's unclaimed property program, where the owner can claim it.`;
 
 // Whether prepaid card credits are on sale, in a leaf module so page renderers
 // can state it without importing server.js. Off unless CREDITS_SALES is set;
@@ -15,12 +24,19 @@ export const CONNECTED_APP_KEEP_DAYS = 30;
 /** The CREDITS_SALES switch as set, whatever else is ready. */
 export const creditsSalesSwitch = () => /^(1|true|on|yes)$/i.test(String(process.env.CREDITS_SALES || "").trim());
 /** Credits are on sale: the switch is set AND the private purchase-check table
- *  (src/credits-guards.js) is complete. Without the table nothing is sold. */
-export const creditsSalesEnabled = () => creditsSalesSwitch() && creditsGuardsReady();
+ *  (src/credits-guards.js) is complete AND the service is not winding down
+ *  (src/wind-down.js). Without the table nothing is sold; while winding down
+ *  nothing new is sold, and every surface that reads this stops offering. */
+export const creditsSalesEnabled = () => creditsSalesSwitch() && creditsGuardsReady() && !windDownOn();
+/** The surfaces that serve a key already sold (the balance page, the spend
+ *  view, the refund request, an app connected to a balance): on while credits
+ *  are on sale, and on while winding down, so a holder keeps reaching the
+ *  balance and asking for it back. Never a surface that sells. */
+export const creditsHoldersServed = () => creditsSalesSwitch() && creditsGuardsReady();
 
 // The terms version a credits checkout records (the date printed on /terms;
 // scripts/test-nc-sales-tax.js checks they match).
-export const TERMS_VERSION = "2026-12-01";
+export const TERMS_VERSION = "2026-12-02";
 
 // The most one buyer may buy in any 24 hours (CREDITS_DAILY_MAX_USD, default
 // $50), in cents. Read at call time; src/credits.js enforces it, and a pack

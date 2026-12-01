@@ -7,6 +7,7 @@
 // table live on /docs#why; the seller board on /leaderboard; the demand lanes
 // on /tools/bestsellers; the proof-of-work demo on /playground.
 
+import { monitorSalesEnabled } from "./wind-down.js";
 import { siteOrgLd } from "./site-org.js";
 import { ledgerShell, ledgerFooterCompact, esc, decideLive, sectionMeta, fmtNum, codeBlock } from "./ledger-chrome.js";
 import { whyHomeClaims, WHY_POINTS } from "./why.js";
@@ -366,14 +367,14 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
         ${[["research", "Deep research"], ["dossier", "Company dossier"], ["fund-report", "Fund 13F report"], ["domain-audit", "Domain security audit"]]
           .map(([product, label]) => `<a class="hm-prow" data-product="${esc(product)}" href="/reports" style="display:flex;justify-content:space-between;gap:12px;padding:11px 16px;border-bottom:1px solid var(--hairline);text-decoration:none;color:var(--ink);"><span>${esc(label)}</span><span style="color:var(--accent);white-space:nowrap;">${esc(cardPrice(product))}</span></a>`)
           .join("\n        ")}
-        <a class="hm-prow" data-product="monitor" href="/monitors" style="display:flex;justify-content:space-between;gap:12px;padding:11px 16px;text-decoration:none;color:var(--ink);"><span>Monitor a target</span><span style="color:var(--accent);white-space:nowrap;">${esc(monitorPrice())}/mo</span></a>
+        ${monitorSalesEnabled() ? `<a class="hm-prow" data-product="monitor" href="/monitors" style="display:flex;justify-content:space-between;gap:12px;padding:11px 16px;text-decoration:none;color:var(--ink);"><span>Monitor a target</span><span style="color:var(--accent);white-space:nowrap;">${esc(monitorPrice())}/mo</span></a>` : ""}
       </div>
       <ul class="ml-ticks">
         <li>A report that fails is refunded to your card automatically.</li>
-        <li>A monitor re-checks its target on a schedule and emails up to ${MAX_FULL_PER_SUB_30D} fresh reports in any 30 days.</li>
-        <li>Cancel a monitor anytime from the link in its emails.</li>
+        ${monitorSalesEnabled() ? `<li>A monitor re-checks its target on a schedule and emails up to ${MAX_FULL_PER_SUB_30D} fresh reports in any 30 days.</li>
+        <li>Cancel a monitor anytime from the link in its emails.</li>` : ""}
       </ul>
-      <div class="hm-door-act"><a class="btn btn-secondary btn-sm" href="/reports">Browse reports</a><a class="btn btn-secondary btn-sm" href="/monitors">See monitors</a></div>
+      <div class="hm-door-act"><a class="btn btn-secondary btn-sm" href="/reports">Browse reports</a>${monitorSalesEnabled() ? '<a class="btn btn-secondary btn-sm" href="/monitors">See monitors</a>' : ""}</div>
     </div>
   </div>
 </section>

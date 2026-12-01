@@ -166,6 +166,22 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   reviews by hand first). Unset `MCP_OAUTH` and `CREDITS_GUARDS_JSON` before a build without them.
   Before rolling back below batch 12 with CREDITS_SALES on, run the account sweep (it deletes expired
   sign-in `codes` and `_reveals`; an earlier build never sweeps the reveals).
+- **Wind-down (/terms "If the service stops"):** `src/wind-down.js` is one switch (`SERVICE_WIND_DOWN`
+  on/off, else the stored state set by `POST /__operator/wind-down {"on"}`, read again every 30 s). On:
+  `creditsSalesEnabled()` and `monitorSalesEnabled()` read false, so every offering surface stops (no new
+  pack, top-up, card or MPP monitor subscription, no MPP period pulled), while `creditsHoldersServed()`
+  keeps the balance page, the spend view, the refund request and connected apps for keys already sold.
+  The refund run (`src/credits-winddown.js`, one bounded pass per `POST /__operator/wind-down/refunds
+  {"live": true}`, refused while the switch is off; driven by `scripts/credits-winddown-refund.js` or the
+  dispatch-only `credits-winddown.yml`, dry by default) refunds each unspent balance through
+  `requestRefundOf(..., { cause: "winddown" })` (newest payment first, never more than paid, idempotency
+  key per part, the charge read before a resend; the key reads `refunded-winddown`), refunds the unused
+  part of a card monitor period and cancels it, and books an MPP period's unused part owed in the refund
+  ledger (`winddown-period`) for `refund.yml`. Skipped: a balance disabled for a refund, a dispute or a
+  fraud review; a key with a call in flight waits. A refused card is `needs-other-method`
+  (`/__operator/wind-down.json?list=needs-other-method`), never re-sent; `POST /__operator/wind-down/settle`
+  records it `paid-other` or `return-to-balance` (the disabled key's balance again, so the unclaimed-property
+  path takes it). The script and workflow print counts only (`PUBLIC_LOG` withholds totals).
 - **Credits keys:** new keys are `a402_ck_` plus 32 random bytes; `KEY_RE` also matches earlier keys.
   A URL carrying a key is refused before any middleware reads it (`src/credits-key-url.js`);
   `redactSecrets` removes a key from log text. `POST /api/credits/revoke` disables any key presented,

@@ -15,6 +15,7 @@
 //
 // Both are pure functions of already-computed state - no network, no secrets.
 
+import { monitorSalesEnabled } from "./wind-down.js";
 import { frontDoorOneLine } from "./front-door.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { toolList, CATEGORIES } from "./pages.js";
@@ -155,7 +156,7 @@ export function serviceManifest({ baseUrl, network, networks, wallet, walletName
       "Open-source and self-hostable - read every line, run it yourself (AGPL-3.0).",
       `One integration covers all 500+ tools - no per-service SDKs or signups.`,
       // Prices read from the product tables, never typed; credits are not on sale.
-      `People pay too: finished reports by card at /reports (${cardReportPriceRange(HUMAN_PRODUCTS).text} by card; an agent pays the tool price per call, ${agentReportPriceRange().text} for the model-backed reports) and monitors at /monitors (${reportLadderProse({ monitorProducts: MONITOR_PRODUCTS }).monthly} a month).`,
+      `People pay too: finished reports by card at /reports (${cardReportPriceRange(HUMAN_PRODUCTS).text} by card; an agent pays the tool price per call, ${agentReportPriceRange().text} for the model-backed reports) ${monitorSalesEnabled() ? ` and monitors at /monitors (${reportLadderProse({ monitorProducts: MONITOR_PRODUCTS }).monthly} a month)` : ""}.`,
       "Two-sided: also ships agent402-tollbooth, an open pay-per-crawl gate for the demand side of x402.",
       "Utility tools run as code with no language model writing the answer, and every route publishes a full OpenAPI schema. The /v1 gateway (metered and flat tiers), the report products and the media tools are model-backed and say so.",
       "Free without a wallet via proof-of-work on the pure-CPU tools.",

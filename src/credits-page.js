@@ -2,7 +2,7 @@
 // key) and /credits/thanks (claims the key ONCE and shows it). Shared ledger
 // shell + REPORTS_CSS; external JS (site CSP drops inline script).
 import { sellablePacks } from "./credits.js";
-import { creditsBalanceMaxCents, creditsConnectorOn, CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
+import { creditsBalanceMaxCents, creditsConnectorOn, CREDITS_CONNECTOR_PATH, CREDITS_INACTIVE_SENTENCE } from "./credits-sales.js";
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
 import { REPORTS_CSS } from "./human-reports-page.js";
 
@@ -50,7 +50,7 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
     <div class="pcard" style="max-width:720px;margin:0 auto;">
       <div class="k">Not on sale right now</div>
       <p style="margin:8px 0 0;">We are not selling prepaid balances at the moment. Keys already issued keep working and
-      spend down exactly as before - nothing is stranded and nothing expires.</p>
+      spend down exactly as before - nothing is stranded and nothing expires. ${CREDITS_INACTIVE_SENTENCE}</p>
       <p style="margin:12px 0 0;">Two ways to pay are open: <a href="/pricing">pay per call from a wallet</a> over x402 or
       MPP, with no account and no balance to top up, or <a href="/reports">buy a finished report by card</a>.</p>
     </div>`;
@@ -62,7 +62,8 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
     <p class="lede">${salesEnabled
       ? "Buy credits once by card and get a key, for business and developer use: no wallet, no signature per call. Each paid call is debited at list price only when it succeeds, and the unspent balance is refunded to your card on request. Wallet-scoped routes (memory, usage) and routes that buy from an outside seller take a wallet."
       : "This page is for holders of a key already issued. Send the key as a Bearer token on a paid route: it is debited per request at list price, only when the call succeeds. Wallet-scoped routes (memory, usage) need a wallet and refuse a key."}</p>
-    <div class="trust"><span><span class="dot"></span> Debited only on a successful call</span><span><span class="dot"></span> Never expires</span>${salesEnabled ? '<span><span class="dot"></span> No fees</span><span><span class="dot"></span> Unspent balance refunded on request</span><span><span class="dot"></span> Secured by Stripe</span>' : ""}</div>
+    <div class="trust"><span><span class="dot"></span> Debited only on a successful call</span><span><span class="dot"></span> No expiry date</span>${salesEnabled ? '<span><span class="dot"></span> No fees</span><span><span class="dot"></span> Unspent balance refunded on request</span><span><span class="dot"></span> Secured by Stripe</span>' : ""}</div>
+    <p class="note" id="credits-inactive">${CREDITS_INACTIVE_SENTENCE}</p>
   </section>
   <section>
     <div class="products">${salesEnabled ? cards : closed}</div>
