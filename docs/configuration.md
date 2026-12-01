@@ -1369,7 +1369,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `STATE_DATABASE_URL` | Postgres connection string for the state database (stores, leases, journals); unset uses files under the data root. |  | `src/payments.js`, `src/router-pool.js`, `src/state-db.js` |
+| `STATE_DATABASE_URL` | Postgres connection string for the state database (stores, leases, journals); unset uses files under the data root. |  | `src/payments.js`, `src/router-pool.js`, `src/state-db.js` and 1 more |
 | `STATE_DB_CONNECT_TIMEOUT_MS` | State database connect timeout, in milliseconds. | `10000` | `src/state-db.js` |
 | `STATE_DB_IDLE_TX_TIMEOUT_MS` | State database idle transaction timeout, in milliseconds. | `30000` | `src/state-db.js` |
 | `STATE_DB_IMPORT_CONCURRENCY` | State database import concurrency. |  | `src/state-db.js` |
@@ -1788,8 +1788,8 @@ holds it.
 | `VIDEO_PARK_MS` | Video park, in milliseconds. | `1800000` | `src/tools/llm-images-fast-kit.js` |
 | `WARMING_GRACE_MS` | How long after listen a readiness 503 (a store still warming, with Retry-After) is kept out of the 5xx counts on serving health, in milliseconds (default 600000). Past it such a 503 is still counted under warming and counts as 5xx again, so a store that never warms pages. |  | `src/request-timing.js` |
 | `WEB_BOT_AUTH` | Web Bot Auth signature verification on requests (on). |  | `src/web-bot-auth.js` |
-| `WIND_DOWN_BOOK_FILE` | Where the wind-down refund run records each monitor period it handled, without a state database. |  | `src/wind-down.js` |
-| `WIND_DOWN_FILE` | Where the stored wind-down switch lives without a state database. |  | `src/wind-down.js` |
+| `WIND_DOWN_BOOK_FILE` | Where the wind-down refund run records each monitor period it handled, without a state database (else the /data volume, else memory). |  | `src/wind-down.js` |
+| `WIND_DOWN_FILE` | Where the stored wind-down switch lives without a state database (else the /data volume; with neither the switch is SERVICE_WIND_DOWN only). |  | `src/wind-down.js` |
 | `ZEPTOMAIL_TOKEN` | Zeptomail token (a credential, set on the host). |  | `src/email.js` |
 | `ZEPTOMAIL_URL` | Zeptomail URL. | `https://api.zeptomail.com/v1.1/email` | `src/email.js` |
 
