@@ -149,6 +149,18 @@ for (const r of CONTROLS) ok(personalDataMatch(r) === null && routeExcludedCateg
   ok(personalDataMatch("") === null && personalDataMatch(null) === null && personalDataMatch({}) === null, "empty input matches nothing");
 }
 
+// A seller's own tags never push its name or its lead out of the window the
+// person check reads: a contact-channel tag on a listing whose lead names a
+// person is refused however long the tag list runs ahead of the lead.
+{
+  const pad = Array.from({ length: 300 }, (_, i) => `keyword${i}`);
+  const row = { route: "/api/lookup", slug: "lookup", name: "Lookup API", tags: ["email lookup", ...pad], description: "Give it a person and get the address back." };
+  ok(row.tags.join(" | ").length > 3000, `control: the tag list runs past 3,000 characters (${row.tags.join(" | ").length})`);
+  ok(routeExcludedCategory({ ...row, tags: ["email lookup"] }) === "personal_data", "CONTROL the short-tag listing whose lead names a person is refused");
+  ok(routeExcludedCategory(row) === "personal_data", "a 3,000-character tag list ahead of a lead that names a person is still refused");
+  ok(routeExcludedCategory({ ...row, description: "Give it a domain and get the address back." }) === null, "CONTROL the same padded tags on a lead that names no person pass");
+}
+
 // A phrase never spans a clause or list boundary: a comma, semicolon, pipe,
 // bracket or sentence end separates two items, so "DNS lookup, email
 // security" is two products and not an "email lookup", in the name alone

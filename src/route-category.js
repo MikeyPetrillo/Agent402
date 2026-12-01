@@ -419,10 +419,19 @@ function personDataOut(row) {
   return [asText(row.name), leadOf(asText(row.description)), firstSentenceOf(asText(row.description))]
     .some((t) => PERSON_DATA_STEMS.test(String(t).slice(0, NORM_MAX).toLowerCase()) && PERSON_DATA_OUT.test(plainWords(t))) ? "person_data_out" : null;
 }
+// The name, the tags and the lead are each read alone, each within its own
+// NORM_MAX: a seller's long tag list never pushes the name or the lead out of
+// the window (no PERSON_POINTER phrase spans two fields, so this reads what
+// one joined text would, without the cut).
+const tagsText = (row) => (Array.isArray(row.tags) ? row.tags.map(asText).join(" | ") : "");
 function pointsAtPerson(row) {
-  const tags = Array.isArray(row.tags) ? row.tags.map(asText).join(" | ") : "";
-  const t = `${asText(row.name)} | ${tags} | ${leadOf(asText(row.description))}`;
-  return personalOutputs(row) || personDataOut(row) !== null || (rawGate(t) && (PERSON_POINTER.test(normalize(t)) || PERSON_POINTER.test(normalizeFlat(`${asText(row.name)} | ${tags} | ${firstSentenceOf(asText(row.description))}`))));
+  if (personalOutputs(row) || personDataOut(row) !== null) return true;
+  const name = asText(row.name);
+  const tags = tagsText(row);
+  const description = asText(row.description);
+  if (![name, tags, leadOf(description), firstSentenceOf(description)].some(rawGate)) return false;
+  return [name, tags, leadOf(description)].some((t) => PERSON_POINTER.test(normalize(t)))
+    || [name, tags, firstSentenceOf(description)].some((t) => PERSON_POINTER.test(normalizeFlat(t)));
 }
 
 // Published contacts read off a company's or a business's own website (its
@@ -449,9 +458,7 @@ function contactScrape(row) {
 // and no person's data (pointsAtPerson): its lead or prospect words mean a
 // business lead.
 function aboutBusiness(row) {
-  const tags = Array.isArray(row.tags) ? row.tags.map(asText).join(" | ") : "";
-  const t = `${asText(row.name)} | ${tags} | ${leadOf(asText(row.description))}`;
-  return NOT_A_PERSON_SUBJECT.test(normalizeFlat(t)) && !pointsAtPerson(row);
+  return [asText(row.name), tagsText(row), leadOf(asText(row.description))].some((t) => NOT_A_PERSON_SUBJECT.test(normalizeFlat(t))) && !pointsAtPerson(row);
 }
 
 function scanPatterns(row, admit) {
