@@ -64,7 +64,16 @@ FACILITATOR_STELLAR_SECRET=S... npm start
   refuses to start; set one of the two.
 - `FACILITATOR_ALLOW_OPEN`: optional. `1` opts in to an intentionally open
   mainnet facilitator (no token, no payTo allowlist), which otherwise refuses
-  to start. Leave it unset otherwise.
+  to start; on `pubnet` it also needs `FACILITATOR_RELAY_ONLY=on`. Leave it
+  unset otherwise.
+- `FACILITATOR_RELAY_ONLY`: optional, off by default. `on` runs the
+  facilitator as a relay only: `/verify` and `/settle` admit only a transfer
+  the buyer signed whose payee is the requested `payTo`, and refuse one whose
+  payer and payee are the same address, or where either party is the
+  facilitator's own signer, an address in `FACILITATOR_OWN_WALLETS`, or an
+  address in `FACILITATOR_SCREENED_ADDRESSES` (each a comma-separated list of
+  Stellar addresses). A settle is verified first, so a refused payment submits
+  nothing.
 - `FACILITATOR_LOW_BALANCE_XLM`: optional, default `1`. Threshold for the
   `low` flag on `GET /health`.
 - `FACILITATOR_INCLUSION_FEE_STROOPS`: optional, a whole number of stroops.

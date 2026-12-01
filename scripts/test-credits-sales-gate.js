@@ -19,6 +19,23 @@ const log = () => [...booted.flatMap((s) => s.log().split("\n").filter(Boolean))
 const fail = (m) => { console.error(`FAIL - ${m}`); for (const l of log().slice(-20)) console.error("  server:", l); srv?.child.kill("SIGKILL"); process.exit(1); };
 const ok = (c, m) => { c ? (pass++, console.log("ok -", m)) : fail(m); };
 
+// The hard ceilings in code (src/credits-sales.js): a setting may lower a
+// credits limit, never raise one above its ceiling.
+{
+  const cs = await import("../src/credits-sales.js");
+  const keep = { b: process.env.CREDITS_BALANCE_MAX_USD, d: process.env.CREDITS_DAILY_MAX_USD };
+  const at = (b, d) => { if (b === undefined) delete process.env.CREDITS_BALANCE_MAX_USD; else process.env.CREDITS_BALANCE_MAX_USD = b; if (d === undefined) delete process.env.CREDITS_DAILY_MAX_USD; else process.env.CREDITS_DAILY_MAX_USD = d; return [cs.creditsBalanceMaxCents(), cs.creditsDailyMaxCents()]; };
+  ok(cs.CREDITS_BALANCE_CEILING_USD === 1000 && cs.CREDITS_DAILY_CEILING_USD === 5000, "the ceilings are $1,000 a key and $5,000 a day");
+  const [b1, d1] = at("5000", "20000");
+  ok(b1 === 100_000 && d1 === 500_000, `settings above the ceilings read as the ceilings (${b1}, ${d1} cents)`);
+  const [b2, d2] = at("50", "25");
+  ok(b2 === 5_000 && d2 === 2_500, "control: settings below the ceilings are kept");
+  const [b3, d3] = at(undefined, undefined);
+  ok(b3 === 10_000 && d3 === 5_000, "unset: the defaults");
+  ok(at("1e9", "Infinity")[0] === 100_000 && cs.creditsDailyMaxCents() === 5_000, "a huge or non-finite setting never raises a limit");
+  at(keep.b, keep.d);
+}
+
 // Every surface that names a credits key a caller may hold reads the switch:
 // "a key already issued" while sales are off, any key while they are on.
 // Each entry is [surface, text, the phrase there with sales off, with sales on].

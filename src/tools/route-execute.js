@@ -6,16 +6,18 @@
 // internally, returning the tool result plus a receipt that itemizes the
 // underlying price vs. what was paid.
 //
-// v1 scope (deliberately): INTERNAL dispatch only — the resolved tool must be
-// in this host's own catalog, so there is no counterparty, no server-side
-// wallet, and no float. The route/quote/guard/receipt plumbing this validates
-// is the same shape a later cross-seller executor needs; only the dispatch
-// step changes.
+// Scope: a tool from this host's own catalog runs internally; with include
+// "external" the router picks a proven outside seller from the index, buys
+// the result with our own spending wallet for our own account, and resells
+// it. The buyer never names the seller, a payee or an amount past the tier's
+// ceiling (scripts/test-third-party-routes.js), and no buyer value is held or
+// forwarded: the buyer pays us, and we pay the seller from our own funds.
 //
-// Economics: flat $0.01 covers any underlying tool priced <= $0.005. We buy
-// the result for our own account and resell it; the spread is our margin as
-// the reseller (published as `routingFeeUsd`, a name kept for compatibility:
-// our price less the seller's price, not a fee for moving the buyer's money). Tools above the cap return a self-correcting 409
+// Economics: each tier is a flat price that covers any underlying tool up to
+// its ceiling. The spread is our margin as the reseller, published as
+// `resaleMarginUsd` (our price less the seller's price, not a fee for moving
+// the buyer's money); `routingFeeUsd` carries the same figure for one release
+// as a deprecated alias. Tools above the cap return a self-correcting 409
 // that names the tool and its direct route, so the buyer can call it at list
 // price instead.
 import { isOwnPayoutAddress } from "../own-wallets.js";
@@ -93,14 +95,18 @@ export const EXEC_TIERS = [
 // sellers publish (lat and lon); the coordinates are a public city center.
 export const EXTERNAL_EXAMPLE_INPUT = Object.freeze({ task: "weather forecast", include: "external", params: Object.freeze({ lat: 40.7128, lon: -74.006 }) });
 const EXEC_SLUGS = new Set(EXEC_TIERS.map((t) => t.slug));
+/** Our margin as the reseller, under its name and its deprecated alias
+ *  (routingFeeUsd, kept for one release). */
+export const resaleMarginFields = (usd) => { const v = Number(Number(usd).toFixed(6)); return { resaleMarginUsd: v, routingFeeUsd: v }; };
 /** Which execution tier (if any) can run a tool at `underlyingUsd`, and the
  *  price to pay it. Used by /api/route to quote the buyer the exact tier.
  *  `underlyingPriceUsd` is the seller's price for the result we buy;
- *  `routingFeeUsd` is our resale price less it (our margin; the name is kept
- *  for compatibility). */
+ *  `resaleMarginUsd` is our resale price less it (our margin as the
+ *  reseller); `routingFeeUsd` is the same figure, a deprecated alias kept
+ *  for one release. */
 export function routeExecuteHint(underlyingUsd) {
   const tier = EXEC_TIERS.find((t) => underlyingUsd <= t.underlyingMaxUsd);
-  return tier ? { tool: tier.slug, price: `$${tier.execPriceUsd.toFixed(2)}`, underlyingPriceUsd: underlyingUsd, routingFeeUsd: Number((tier.execPriceUsd - underlyingUsd).toFixed(6)) } : null;
+  return tier ? { tool: tier.slug, price: `$${tier.execPriceUsd.toFixed(2)}`, underlyingPriceUsd: underlyingUsd, ...resaleMarginFields(tier.execPriceUsd - underlyingUsd) } : null;
 }
 
 // Optional recomputable call identity (issue #282): callRef = "sha256:" + hex
@@ -594,10 +600,10 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
       },
       output: {
         example: tier.externalExample ? {
-          receipt: { slug: "weather", route: "POST https://seller.example/weather", underlyingPriceUsd: 0.002, paidUsd: EXEC_PRICE_USD, routingFeeUsd: Number((EXEC_PRICE_USD - 0.002).toFixed(6)), seller: "https://seller.example", external: true, settleTx: "0x…", settleNetwork: "eip155:8453", wire: "x402", resolvedBy: "task-external", ts: "2026-07-10T00:00:00.000Z", callRef: "sha256:…  (recomputable: sha256 of {\"nonce\":<payment authorization nonce>,\"slug\":…,\"ts\":…} - null on nonce-less calls)" },
+          receipt: { slug: "weather", route: "POST https://seller.example/weather", underlyingPriceUsd: 0.002, paidUsd: EXEC_PRICE_USD, ...resaleMarginFields(EXEC_PRICE_USD - 0.002), seller: "https://seller.example", external: true, settleTx: "0x…", settleNetwork: "eip155:8453", wire: "x402", resolvedBy: "task-external", ts: "2026-07-10T00:00:00.000Z", callRef: "sha256:…  (recomputable: sha256 of {\"nonce\":<payment authorization nonce>,\"slug\":…,\"ts\":…} - null on nonce-less calls)" },
           result: { forecast: ["…"], untrustedContent: true },
         } : {
-          receipt: { "slug": "dns", route: "GET /api/dns", underlyingPriceUsd: 0.001, paidUsd: EXEC_PRICE_USD, routingFeeUsd: Number((EXEC_PRICE_USD - 0.001).toFixed(6)), seller: "internal", resolvedBy: "task", ts: "2026-07-10T00:00:00.000Z", callRef: "sha256:…  (recomputable: sha256 of {\"nonce\":<payment authorization nonce>,\"slug\":…,\"ts\":…} - null on nonce-less calls)" },
+          receipt: { "slug": "dns", route: "GET /api/dns", underlyingPriceUsd: 0.001, paidUsd: EXEC_PRICE_USD, ...resaleMarginFields(EXEC_PRICE_USD - 0.001), seller: "internal", resolvedBy: "task", ts: "2026-07-10T00:00:00.000Z", callRef: "sha256:…  (recomputable: sha256 of {\"nonce\":<payment authorization nonce>,\"slug\":…,\"ts\":…} - null on nonce-less calls)" },
           result: { name: "example.com", type: "A", records: ["…"] },
         },
       },
@@ -1241,7 +1247,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
               route: `${ext.method || "POST"} ${ext.url}`,
               underlyingPriceUsd: underlyingUsd,
               paidUsd: EXEC_PRICE_USD,
-              routingFeeUsd: Number((EXEC_PRICE_USD - underlyingUsd).toFixed(6)),
+              ...resaleMarginFields(EXEC_PRICE_USD - underlyingUsd),
               seller: ext.seller,
               external: true,
               settleTx: paid.receipt?.transaction || null,
@@ -1349,7 +1355,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           route: def.route,
           underlyingPriceUsd: underlying,
           paidUsd: EXEC_PRICE_USD,
-          routingFeeUsd: Number((EXEC_PRICE_USD - underlying).toFixed(6)),
+          ...resaleMarginFields(EXEC_PRICE_USD - underlying),
           seller: "internal",
           resolvedBy,
           ...(selection ? { selection } : {}),

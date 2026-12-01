@@ -95,6 +95,10 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   disabled key refuses (`reason` frozen or disabled), and the cap answers `reason: daily_cap`.
 - **Credits indexes:** `CREDITS_INDEXES` (default on; `off` leaves the build to an operator) builds the prepaid credits lookup indexes in the background (`ensureCreditsIndexes`, `src/credits.js`).
 - **Credits index delay:** `CREDITS_INDEX_DELAY_MS` (default 60000, 60 s) is how long after the credits store's first load that build starts.
+- **Credits ceilings in code:** `CREDITS_BALANCE_MAX_USD` and `CREDITS_DAILY_MAX_USD` may only lower
+  their limits: `src/credits-sales.js` clamps them to `CREDITS_BALANCE_CEILING_USD` ($1,000 a key) and
+  `CREDITS_DAILY_CEILING_USD` ($5,000 a buyer a day) whatever the variables say
+  (`scripts/test-credits-sales-gate.js`).
 - **Credits key balance cap:** `CREDITS_BALANCE_MAX_USD` (default 100, the largest pack;
   `src/credits-sales.js`) is the most one key may hold: every purchase issues a new key, a pack above
   the cap is not offered, a checkout for it is refused, and a paid session above it is refunded in full

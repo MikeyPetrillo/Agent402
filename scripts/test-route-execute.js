@@ -89,6 +89,7 @@ const expectErr = async (input, statusCode, name, contains) => {
   ok(r.receipt.slug === "hash" && r.receipt.resolvedBy === "slug", "receipt names the tool and resolution mode");
   ok(r.receipt.underlyingPriceUsd === 0.001 && r.receipt.paidUsd === 0.01, "receipt itemizes underlying vs paid");
   ok(Math.abs(r.receipt.routingFeeUsd - 0.009) < 1e-9, "routing fee is the spread");
+  ok(r.receipt.resaleMarginUsd === r.receipt.routingFeeUsd, "the receipt names the spread resaleMarginUsd, with routingFeeUsd as its deprecated alias");
 }
 
 // 2. Task resolution via the ranker.
