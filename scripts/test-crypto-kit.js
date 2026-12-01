@@ -197,6 +197,10 @@ for (const [slug, args, label] of [
       const got = [await at(edge(PEG_ON_BPS)), await at(edge(-PEG_ON_BPS)), await at(edge(PEG_ON_BPS + 1)), await at(edge(-PEG_STRESSED_BPS)), await at(edge(PEG_STRESSED_BPS + 1)), await at(edge(-(PEG_STRESSED_BPS + 1)))];
       ok(got.join() === "on-peg,on-peg,stressed,stressed,depegged,depegged", `stablecoin-peg: the status changes exactly at the stated bands (${got.join()})`);
       ok(pegDef.description.includes(`status (${bands})`) && method.includes(`on-peg within ${PEG_ON_BPS} bps, stressed within ${PEG_STRESSED_BPS} bps, depegged beyond`), "stablecoin-peg: the description read before paying and the answer's method both state the bands");
+      // The sibling watch states its bands in its own words: the two tools use one rule.
+      const { CRYPTO_SCREENS_TOOLS } = await import("../src/tools/crypto-screens-kit.js");
+      const watch = CRYPTO_SCREENS_TOOLS.find((t) => t.slug === "stablecoin-depeg-watch");
+      ok(Boolean(watch) && watch.description.includes(`status (${bands})`), `stablecoin-peg and stablecoin-depeg-watch state the same bands (${bands})`);
       const { termsPage } = await import("../src/terms.js");
       const terms = termsPage("https://agent402.tools").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
       ok(/A status label a tool returns beside a figure \(for example on-peg, stressed or depegged for a stablecoin\) reports that the figure crossed a fixed threshold the tool states\. It is not a rating, a forecast or a recommendation\./.test(terms), "/terms says a status label is a stated threshold, not a rating");
