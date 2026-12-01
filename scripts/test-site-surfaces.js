@@ -136,6 +136,44 @@ try {
     }
     ok((m?.icons || []).length === 2, "the manifest names two icons");
   }
+
+  // 7. /refunds prints the refund clauses of the terms and nothing of its
+  //    own: every clause the refund terms document serves is on the page
+  //    once, in order, and each is a sentence /terms prints; the lookup form
+  //    sends one transaction to the route that answers it. /support links
+  //    only pages that answer, and both pages are in the sitemap.
+  {
+    const unesc = (t) => t.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, " ").trim();
+    const doc = await (await get("/.well-known/agent402-refund-terms.json")).json();
+    const { r, body } = await text("/refunds");
+    ok(r.status === 200 && /<h1[^>]*>Refunds\.<\/h1>/.test(body), `/refunds answers a page (${r.status})`);
+    const shown = [...body.matchAll(/<p [^>]*data-clause="([^"]*)">([\s\S]*?)<\/p>/g)].map((m) => ({ id: m[1], text: unesc(m[2]) }));
+    ok(doc.clauses.length >= 5 && shown.length === doc.clauses.length, `/refunds shows every clause of the refund terms document (${shown.length} of ${doc.clauses.length})`);
+    ok(shown.every((c, i) => c.id === doc.clauses[i].id && c.text === doc.clauses[i].text.replace(/\s+/g, " ").trim()), "each clause is the document's text, in the document's order");
+    const terms = unesc((await text("/terms")).body);
+    const notInTerms = doc.clauses.filter((c) => !terms.includes(c.text.replace(/\s+/g, " ").trim())).map((c) => c.id);
+    ok(notInTerms.length === 0, `every clause on /refunds is a passage /terms prints${notInTerms.length ? `; not found: ${notInTerms.join(", ")}` : ""}`);
+    ok(body.includes(unesc(doc.governs)), "the page says the terms govern, in the document's words");
+    const paras = [...body.matchAll(/<section[\s\S]*?<\/section>/g)].map((m) => m[0]).filter((x) => !/data-clause=/.test(x) && !/hp-form/.test(x));
+    ok(paras.length === 0, "no section of /refunds states a rule outside the clauses and the lookup");
+    const form = body.match(/<form class="hp-form" action="([^"]+)" method="GET">[\s\S]*?name="([a-z]+)"/);
+    ok(form && form[1] === "/api/refunds" && form[2] === "tx", "the lookup form sends tx to /api/refunds");
+    const refused = await get("/api/refunds?tx=not-a-transaction");
+    const rj = await refused.json().catch(() => null);
+    ok(refused.status === 400 && /"tx"/.test(rj?.error || ""), `control: the lookup route reads tx and refuses one that is not a transaction (${refused.status})`);
+
+    const sup = await text("/support");
+    ok(sup.r.status === 200 && /<h1[^>]*>Support\.<\/h1>/.test(sup.body), `/support answers a page (${sup.r.status})`);
+    const main = sup.body.slice(sup.body.indexOf("<header style"), sup.body.lastIndexOf("<footer"));
+    const links = [...new Set([...main.matchAll(/href="(\/[^"#]*)(?:#[^"]*)?"/g)].map((m) => m[1]))].filter((h) => h !== "/");
+    ok(links.length >= 9, `/support links the help surfaces (${links.length})`);
+    for (const href of links) { const lr = await get(href); ok(lr.status === 200, `/support links ${href}, which answers 200 (${lr.status})`); }
+    ok(/mailto:help@agent402\.tools/.test(main) && /mailto:security@agent402\.tools/.test(main), "/support names the help and the security address");
+    const sitemap = (await text("/sitemap-pages.xml")).body + (await text("/sitemap.xml")).body;
+    ok(sitemap.includes(`${BASE}/refunds<`) && sitemap.includes(`${BASE}/support<`), "both pages are in the sitemap");
+    const company = (await text("/company")).body;
+    ok(/href="\/support"/.test(company) && /href="\/refunds"/.test(company), "/company links both pages");
+  }
 } finally {
   await srv.stop();
 }

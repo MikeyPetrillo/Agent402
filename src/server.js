@@ -589,6 +589,7 @@ import { refundTermsFullDocumentCached, resetRefundTermsCache, REFUND_TERMS_PATH
 import { toolReliabilityDocument, toolOutcomesCached, toolReliabilityEnabled, TOOL_RELIABILITY_PATH, TOOL_RELIABILITY_WINDOW_HOURS, TOOL_RELIABILITY_MIN_SAMPLE } from "./tool-reliability.js";
 import { crawlerPage } from "./crawler-page.js";
 import { companyPage } from "./company.js";
+import { refundsPage, supportPage, REFUNDS_PATH, SUPPORT_PATH } from "./help-pages.js";
 import { pressPage } from "./press-page.js";
 import { sampleJson, sampleMeta, midSentence } from "./sample-reports.js";
 import { createFreeAlerts, alertFormHtml, ALERT_KIND_FOR_REPORT_KIND, hostnameShapedToken } from "./free-alerts.js";
@@ -5606,6 +5607,10 @@ app.get("/x402-test", (_req, res) => htmlCache(res, 300, 900).send(x402TestPage(
 // Dev shortlinks (agent402.sh/<word> redirects here path-preserved) + the install script.
 mountShortlinks(app, BASE_URL);
 app.get("/security", (_req, res) => htmlCache(res, 300, 900).send(securityPage(BASE_URL)));
+// /refunds prints the terms' refund clauses from the refund terms document;
+// /support lists where each kind of question is answered (src/help-pages.js).
+app.get(REFUNDS_PATH, (_req, res) => htmlCache(res, 300, 900).send(refundsPage(BASE_URL, refundTermsFullDocumentCached(BASE_URL, { freeMode: FREE_MODE }))));
+app.get(SUPPORT_PATH, (_req, res) => htmlCache(res, 300, 900).send(supportPage(BASE_URL)));
 app.get("/trust", (_req, res) => htmlCache(res, 300, 900).send(trustPage(BASE_URL)));
 app.get("/company", (_req, res) => htmlCache(res, 300, 900).send(companyPage(BASE_URL)));
 // /company is the entity page, so /about answers there rather than as a second, thinner page.

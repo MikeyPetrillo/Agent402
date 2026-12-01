@@ -351,6 +351,8 @@ function pageUrls(baseUrl, catalog) {
     { loc: `${baseUrl}/trust`, priority: "0.6" },
     { loc: `${baseUrl}/crawler`, priority: "0.5" },
     { loc: `${baseUrl}/company`, priority: "0.7" },
+    { loc: `${baseUrl}/refunds`, priority: "0.5" },
+    { loc: `${baseUrl}/support`, priority: "0.5" },
     { loc: `${baseUrl}/press`, priority: "0.5" },
     { loc: `${baseUrl}/scorecard`, priority: "0.7" },
     { loc: `${baseUrl}/glossary`, priority: "0.8" },
