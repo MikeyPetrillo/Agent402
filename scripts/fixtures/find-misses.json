@@ -586,6 +586,109 @@
     {
       "q": "validate utm",
       "top": "url-parse"
+    },
+    {
+      "q": "integrity audit of an x402 seller",
+      "top": "seller-trust"
+    },
+    {
+      "q": "audit a seller for integrity",
+      "top": "seller-trust"
+    },
+    {
+      "q": "is this x402 seller trustworthy",
+      "top": "seller-trust"
+    },
+    {
+      "q": "seller integrity check for a paid api",
+      "top": "seller-trust"
+    },
+    {
+      "q": "approve mutating sql before we execute",
+      "top": "sql-guard"
+    },
+    {
+      "q": "block mutating sql statements from an agent",
+      "top": "sql-guard"
+    },
+    {
+      "q": "is this sql query mutating or read-only",
+      "top": "sql-guard"
+    },
+    {
+      "q": "review a mutating sql statement before it runs",
+      "top": "sql-guard"
+    },
+    {
+      "q": "look at an x402 challenge before paying for it",
+      "top": "x402-quote"
+    },
+    {
+      "q": "decode an x402 payment challenge",
+      "top": "x402-quote"
+    },
+    {
+      "q": "x402 challenge for a url",
+      "top": "x402-quote"
+    },
+    {
+      "q": "validate an x402 offer before paying",
+      "top": [
+        "x402-audit",
+        "x402-quote"
+      ]
+    },
+    {
+      "q": "one-time join codes for a lobby",
+      "top": "password"
+    },
+    {
+      "q": "generate join codes",
+      "top": "password"
+    },
+    {
+      "q": "make join codes for players",
+      "top": "password"
+    },
+    {
+      "q": "holiday calendar",
+      "top": "public-holidays"
+    },
+    {
+      "q": "holiday calendar for germany 2027",
+      "top": "public-holidays"
+    },
+    {
+      "q": "national holiday calendar by country",
+      "top": "public-holidays"
+    },
+    {
+      "q": "us federal holiday calendar",
+      "top": "public-holidays"
+    },
+    {
+      "q": "bank holiday calendar uk",
+      "top": "bank-holidays"
+    },
+    {
+      "q": "nyse holiday calendar",
+      "top": "market-calendar"
+    },
+    {
+      "q": "trading holiday calendar 2027",
+      "top": "market-calendar"
+    },
+    {
+      "q": "settlement holiday calendar",
+      "top": "settlement-calendar"
+    },
+    {
+      "q": "business days excluding the holiday calendar",
+      "top": "country-business-days"
+    },
+    {
+      "q": "captcha challenge",
+      "top": "captcha-generate"
     }
   ],
   "gaps": [
