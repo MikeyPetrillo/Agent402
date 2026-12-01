@@ -193,7 +193,7 @@ ok(routeExcludedCategory(asName("Find a person's current address")) === "persona
   // description under a company name, with business, detector and PII-free
   // tags: every one is refused.
   const ACTIONS = ["Find", "Get", "Extract", "Scrape", "Look up", "Search", "Returns", "Enrich leads with", "Append", "Reveal", "Export", "Discover", "Retrieve", "Pull", "Collect", "Lookup:", "Search for", "Bulk", ""];
-  const OUTPUTS = ["work emails", "a work email", "personal email addresses", "direct dials", "mobile numbers", "a person's phone number", "employees' emails", "employee contact details", "decision makers", "LinkedIn profiles", "home addresses", "contact details of executives", "phone numbers for every lead", "each prospect's email", "verified emails", "contact names and emails", "the email and phone of each lead", "contacts at any company", "staff emails", "a lead's mobile number", "founders' emails and LinkedIn URLs", "the residential address of a person"];
+  const OUTPUTS = ["work emails", "a work email", "personal email addresses", "direct dials", "mobile numbers", "a person's phone number", "employees' emails", "employee contact details", "decision makers", "LinkedIn profiles", "home addresses", "contact details of executives", "phone numbers for every lead", "each prospect's email", "verified emails", "contact names and emails", "business emails and phone numbers", "the email and phone of each lead", "contacts at any company", "staff emails", "a lead's mobile number", "founders' emails and LinkedIn URLs", "the residential address of a person"];
   const FILLERS = ["", " for B2B companies", " (company data)", " with firmographics", " (PII-free)", " - PII detector", ", PII-free, GDPR-safe", " for any domain", " plus company profile", " via our detector", " from a company domain"];
   const TAGS = [[], ["company", "domain", "dns", "whois"], ["pii-free", "detector", "email validation"]];
   let n = 0;
@@ -236,10 +236,6 @@ ok(routeExcludedCategory(asName("Find a person's current address")) === "persona
     { name: "Company enrichment and lead scoring", description: "Returns it." },
     { name: "Extract entities", description: "Pull emails, URLs and hashtags out of free text. Returns deduped lists." },
     { name: "Resume parser", description: "Extract structured data from resume text: name, contact info, skills and work experience." },
-    // A business's general public contact details (owner decision 2026-12-01).
-    { name: "Company profile from a domain", description: "Name, description, logo, address, public contact emails and phones, social profiles." },
-    { name: "Company imprint", description: "Returns the legal company name, postal address, main phone and contact email (info@) from its imprint." },
-    { name: "Registry search", description: "Search active companies by industry. Returns official registry data with business contact info." },
   ];
   for (const r of BUYABLE) {
     const row = { route: "/api/x", slug: "x", tags: [], ...r };
@@ -251,6 +247,13 @@ ok(routeExcludedCategory(asName("Find a person's current address")) === "persona
     { name: "Company enrichment and lead scoring", description: "Returns firmographics plus contact emails and phone numbers for each lead." },
     { name: "Website contacts", description: "Extract public business emails, phone numbers and social profiles from a website." },
     { name: "Company profile from a domain", description: "Name, logo and the contact names, work emails and direct dials of its executives." },
+    // Contacts bundled into a company profile, a record or a dossier (owner
+    // decisions 2026-11-30 and 2026-12-01): refused, a general inbox too,
+    // since no word of the listing can tell it from a person's.
+    { name: "Company profile from a domain", description: "Name, description, logo, address, public contact emails and phones, social profiles." },
+    { name: "Company imprint", description: "Returns the legal company name, postal address, phone and contact email from its imprint." },
+    { name: "Registry search", description: "Search active companies by industry. Returns official registry data with business contact info." },
+    { name: "Domain dossier", description: "Get back the tech stack, DNS and public contact signals (emails, phones, social profiles)." },
     { name: "Lookup", tags: ["people search"], description: "Fast lookup." },
     { name: "Phone lookup", description: "Returns it." },
   ];

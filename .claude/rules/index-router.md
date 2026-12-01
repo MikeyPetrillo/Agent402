@@ -334,10 +334,9 @@ Loaded when an index, discovery, router or buyer file is read.
   before any booking or signature. The personal-data rule (`src/route-category.js`) decides first and
   alone refuses. It reads products (people search, a background check, a skip trace ...; a channel
   lookup or an enrichment never from a tag alone) and what a listing OUTPUTS (`personOutput`): a
-  person's or a lead's inbox, number, address or profile, contact names, role or work contacts,
-  decision makers, a vehicle's or a number's owner; a listing whose name or path makes contacts its
-  product (a contact scraper). A business's general contact details among a record's outputs (a main
-  phone, an info@ inbox, a contact page, a registry's business contact) pass. A mention the
+  person's or a lead's inbox, number, address or profile, contact names, contacts and contact details
+  (a company's too, bundled into a profile, record, dossier or lead list: a general inbox cannot be
+  told from a person's by a listing's words), decision makers, a vehicle's or a number's owner. A mention the
   listing takes in (validate, verify, parse, from, by, given text) or denies ("no owner data") is not
   an output, and no business word, tag, "detector" or "PII-free" lifts a stated one. The real-listing
   corpus (`scripts/test-route-category-corpus.js`) reviews every verdict that differs from main. A listing the rule passes whose words touch people (`peopleAdjacent`) is asked of the
