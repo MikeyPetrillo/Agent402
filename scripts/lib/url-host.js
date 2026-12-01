@@ -17,9 +17,22 @@ export function hostOf(url) {
   try { return new URL(typeof url === "object" && url && "url" in url ? url.url : String(url)).hostname.toLowerCase(); } catch { return ""; }
 }
 
-/** True when `url`'s host is exactly `host` (case-insensitive). No subdomains, no substrings. */
-export function isHost(url, host) {
-  return hostOf(url) === String(host).toLowerCase();
+/** The scheme of `url` without its colon ("https"), lower-cased, or "" when it does not parse. */
+export function schemeOf(url) {
+  try { return new URL(typeof url === "object" && url && "url" in url ? url.url : String(url)).protocol.replace(/:$/, "").toLowerCase(); } catch { return ""; }
+}
+
+/**
+ * True when `url`'s host is exactly `host` (case-insensitive). No subdomains,
+ * no substrings. The scheme is not read unless `scheme` names one ("https")
+ * or several (["http", "https"]): a stub that stands in for an https API
+ * passes it, so the same host under another scheme is not taken for it.
+ */
+export function isHost(url, host, { scheme = null } = {}) {
+  if (hostOf(url) !== String(host).toLowerCase()) return false;
+  if (scheme == null) return true;
+  const allowed = (Array.isArray(scheme) ? scheme : [scheme]).map((s) => String(s).replace(/:$/, "").toLowerCase());
+  return allowed.includes(schemeOf(url));
 }
 
 /** Every http(s) URL written in `text`, parsed; trailing sentence punctuation is not part of one. */
@@ -41,7 +54,7 @@ export function textNamesUrl(text, host, path) {
  * True when `url`'s host is `host` and its path starts with `pathPrefix`
  * (compared on the parsed pathname, so a query string cannot satisfy it).
  */
-export function urlMatches(url, host, pathPrefix = "/") {
-  if (!isHost(url, host)) return false;
+export function urlMatches(url, host, pathPrefix = "/", { scheme = null } = {}) {
+  if (!isHost(url, host, { scheme })) return false;
   try { return new URL(typeof url === "object" && url && "url" in url ? url.url : String(url)).pathname.startsWith(pathPrefix); } catch { return false; }
 }

@@ -28,6 +28,16 @@ ok(!isHost("https://evil.test/?u=api.example.com", "api.example.com"), "isHost: 
 ok(!isHost("https://api.example.com.evil.test/", "api.example.com"), "isHost: a longer host that starts with it is not the host");
 ok(!isHost("https://sub.api.example.com/", "api.example.com"), "isHost: a subdomain is not the host");
 ok(!isHost("not a url", "api.example.com") && hostOf("not a url") === "", "isHost: an unparseable string is no host");
+{
+  // The scheme is read when the caller names one.
+  const { schemeOf } = await import("./lib/url-host.js");
+  const H = "api.example.com";
+  ok(isHost(`https://${H}/v1`, H, { scheme: "https" }) && isHost(new Request(`HTTPS://${H}/v1`), H, { scheme: "https:" }) && isHost(`http://${H}/`, H, { scheme: ["http", "https"] }), "isHost: the named scheme (or one of several) matches, with or without its colon");
+  ok(!isHost(`http://${H}/v1`, H, { scheme: "https" }) && !isHost(`ftp://${H}/v1`, H, { scheme: ["http", "https"] }) && !isHost(`ws://${H}/`, H, { scheme: "https" }) && !isHost(`https://evil.test/?u=https://${H}`, H, { scheme: "https" }), "isHost: the same host under another scheme is not it, and the host rule still holds");
+  ok(isHost(`ftp://${H}/v1`, H) && isHost(`http://${H}/v1`, H), "isHost: with no scheme named, the scheme is not read (as before)");
+  ok(urlMatches(`https://${H}/v1/x`, H, "/v1", { scheme: "https" }) && !urlMatches(`http://${H}/v1/x`, H, "/v1", { scheme: "https" }) && urlMatches(`http://${H}/v1/x`, H, "/v1"), "urlMatches: passes the scheme through");
+  ok(schemeOf(`https://${H}`) === "https" && schemeOf(new URL(`WS://${H}`)) === "ws" && schemeOf("not a url") === "", "schemeOf: the scheme, lower-cased, without its colon");
+}
 ok(urlMatches("https://api.example.com/v1/embeddings", "api.example.com", "/v1/embeddings"), "urlMatches: host and path prefix");
 ok(!urlMatches("https://api.example.com/v2?x=/v1/embeddings", "api.example.com", "/v1/embeddings"), "urlMatches: a path in the query does not count");
 
