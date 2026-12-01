@@ -453,7 +453,8 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   `TEMPO_RPC_URL`, Solana `getTokenAccountBalance`, algod's asset holding, Horizon's classic balance
   of the asset whose contract id is the accept's. Never judged here: credits, a card, a Tempo push
   credential. **An unproven Tempo sender** (a pull the gate could not prove: a multisig envelope,
-  whose config cannot be checked here, or any other shape; `mppTempoPull.ledger`) is booked on the
+  whose config cannot be checked here, an own-key sender whose account code could not be read, or
+  any other shape; `mppTempoPull.ledger`) is booked on the
   client address it came from (`unproven` on the terms, `clientAddressKey` in `src/rail-cover.js`),
   one ledger for everything that address sends this way whatever account, config or key each
   credential names: no balance is read, it has no paid record, and `INFLIGHT_COVER_UNREAD_MAX`
@@ -1163,6 +1164,16 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   `/__operator/tempo-gas-sponsorship.json`.
 - **Tempo push refusals:** `src/push-refusal-body.js`: for a push credential the Tempo gate
   restates a 4xx JSON body's not-charged sentence and sets `charged`, `transferClaimed`, `refundOwed`.
+- **Tempo retired original keys (T14, TIP-1113):** a pull whose sender rests on the account's own
+  key (a primitive envelope, a keychain envelope signed by that key, an inline key authorization it
+  signed) is verified only while the account's code is not the configurable-account marker `0xef`
+  (`verifyOriginalKey` in `createTempoGate`, one cached `eth_getCode` on `TEMPO_RPC_URL`, wired in
+  server.js). Retired: refused uncharged (`original-key-retired`, or `sender-unverified` on a route
+  that spends first). Unreadable: the sender stays unverified (a spending route answers 503).
+- **Tempo challenge nonce:** every Tempo challenge carries `_mpp_nonce` in its HMAC-bound opaque
+  (`mintTempoChallenge`); mppx 0.22+ refuses a push or proof credential for a challenge without one.
+  `src/mppx-store.js` implements the owner-aware `tryClaim(key, expires, owner)` and the atomic
+  `releaseClaim(key, owner)` mppx 0.22's Tempo charge requires of a custom store.
 - **Algorand network id:** `src/avm-network.js`: the CAIP-2 (32-character) id is what every 402
   carries; the genesis-hash spelling is folded on the paid path (`src/x402-v1-accepts.js`) and read
   as an alias in seller rows and the buyer.

@@ -690,7 +690,7 @@ import { isGatewayWire, isGatewayPendingAnswer } from "./gateway-wire.js";
 import { isSettlementUnconfirmedReceipt } from "./payment-reject.js";
 import { networkFloorUsd } from "./network-floors.js";
 import { createMppShim } from "./mpp-shim.js";
-import { createTempoChallengeAppender, createTempoGate, tempoTxFromReceiptHeader, isTempoPushCredential, configureTempoLateWatches, ourTempoPushTransfer } from "./mpp-tempo.js";
+import { createTempoChallengeAppender, createTempoGate, verifyTempoOriginalKey, tempoTxFromReceiptHeader, isTempoPushCredential, configureTempoLateWatches, ourTempoPushTransfer } from "./mpp-tempo.js";
 import { tempoGasSponsorshipReport } from "./tempo-charge-sponsor.js";
 import { createLateWatchLedger, startLateWatchSweep } from "./tempo-late-watches.js";
 import { createStripeChallengeAppender, createStripeGate, stripeTxFromReceiptHeader, unconfirmedCaptureDebt } from "./mpp-stripe.js";
@@ -12020,6 +12020,9 @@ if (!FREE_MODE) {
   configureTempoLateWatches(createLateWatchLedger());
   const tempoGate = createTempoGate({
     replayGuard: tempoReplayGuard,
+    // T14 (TIP-1113): a sender resting on the account's own key is verified
+    // only while Tempo has not retired that key (one cached eth_getCode).
+    verifyOriginalKey: verifyTempoOriginalKey,
     // Chain-truth fallback on relay broadcast failure (2026-08-20): a relay
     // that reports failure for a settled payment must not turn into a
     // buyer-facing 402 + double-charge loop. See tempo-confirm.js.

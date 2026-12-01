@@ -1353,6 +1353,77 @@ export function verifyTempoKeychainSender(keychain, opts) {
   return verifyTempoKeychainSenderDefault(keychain, opts);
 }
 
+// ---------------------------------------------------------------------------
+// A RETIRED ORIGINAL KEY (Tempo T14, TIP-1113). An existing account can become
+// a configurable account at the same address; from then on Tempo rejects its
+// original key as the account's authority ("RootKeyRetired"), while a
+// signature by that key still recovers to the account's address offline. So
+// a pull credential whose sender rests on the account's OWN key (a primitive
+// envelope that recovers to the sender, a keychain envelope signed by the
+// account's own key, or an inline key authorization signed by it) proves the
+// account only while that key is not retired. A migrated (or registered)
+// configurable account carries exactly one byte of code, 0xef, the TIP-1113
+// account code marker; an EIP-7702 delegation (0xef0100 + address) and an
+// account with no code keep their original key.
+// ---------------------------------------------------------------------------
+
+/** The TIP-1113 account code marker: the whole code of a configurable account. */
+export const TEMPO_CONFIGURABLE_ACCOUNT_CODE = "0xef";
+
+/** Whether `account`'s original key still signs for it on Tempo: one
+ *  eth_getCode read. "original" (its code is not the configurable-account
+ *  marker), "retired" (it is), or "unreadable" (a timeout, an RPC error, a
+ *  malformed address or answer). Never throws. Exported for tests. */
+export async function tempoOriginalKeyState(account, {
+  rpcUrl = process.env.TEMPO_RPC_URL || "https://rpc.tempo.xyz",
+  fetchImpl = globalThis.fetch,
+  timeoutMs = accessKeyTimeoutMs(),
+} = {}) {
+  const acct = lcAddress(account);
+  if (!acct) return "unreadable";
+  try {
+    const res = await fetchImpl(rpcUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getCode", params: [acct, "latest"] }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) return "unreadable";
+    const body = await res.json();
+    if (!body || body.error || typeof body.result !== "string" || !/^0x(?:[0-9a-fA-F]{2})*$/.test(body.result)) return "unreadable";
+    return body.result.toLowerCase() === TEMPO_CONFIGURABLE_ACCOUNT_CODE ? "retired" : "original";
+  } catch {
+    return "unreadable";
+  }
+}
+
+/** A cached, deduplicated and fairly queued original-key check, on the same
+ *  read slots and caller places as the keychain check
+ *  (createKeychainSenderVerifier, with the account in the key slot).
+ *  Resolves to the account (lowercased) while its original key still signs,
+ *  to null once it is retired, and to KEYCHAIN_UNAVAILABLE when the chain
+ *  could not be read. `check` resolves to a tempoOriginalKeyState word.
+ *  Exported for tests. */
+export function createOriginalKeyVerifier({ check = tempoOriginalKeyState, ...opts } = {}) {
+  const verify = createKeychainSenderVerifier({
+    ...opts,
+    check: async ({ account }) => {
+      const state = await check(account);
+      return state === "original" ? "active" : state === "retired" ? "revoked" : "unreadable";
+    },
+  });
+  const out = (account, o) => verify({ account, accessKey: account, inlineAuthorization: false }, o);
+  out.readsInFlight = verify.readsInFlight;
+  out.readsQueued = verify.readsQueued;
+  return out;
+}
+const verifyTempoOriginalKeyDefault = createOriginalKeyVerifier();
+/** The production original-key check (TEMPO_RPC_URL, cached): server.js
+ *  hands it to createTempoGate as `verifyOriginalKey`. */
+export function verifyTempoOriginalKey(account, opts) {
+  return verifyTempoOriginalKeyDefault(account, opts);
+}
+
 /** The key a keychain read's place is counted under (createKeychainSenderVerifier):
  *  the request's client address, an IPv6 one folded to its /64 as every
  *  per-address bound folds it; a request whose address is the CDN edge's
@@ -1405,6 +1476,15 @@ export const TEMPO_KEYCHAIN_UNCONFIRMED = Object.freeze({
   kind: TEMPO_SENDER_UNVERIFIED.kind,
   detail: "This credential was validated, but it is signed by an access key, and a Tempo pull credential signed by an access key runs only once Tempo confirms that key is active for the account it names, or the transaction carries the account's own authorization of it. Tempo did not confirm this key for that account, so no run was started, the transaction was not broadcast and nothing was charged.",
   hint: "Pay with a credential signed by the account's own key, or by an access key that is active on chain or carries the account's authorization for it, or pay this route over another method offered in the WWW-Authenticate header.",
+});
+
+/** A pull credential whose sender rests on an original key Tempo has retired
+ *  (T14, TIP-1113): refused before any claim, nothing charged. */
+export const TEMPO_ORIGINAL_KEY_RETIRED = Object.freeze({
+  cls: TEMPO_SENDER_UNVERIFIED.cls,
+  kind: TEMPO_SENDER_UNVERIFIED.kind,
+  detail: "This credential is signed by the original key of an account that has moved to configurable signers on Tempo, and Tempo no longer accepts that key for the account. No run was started, the transaction was not broadcast and nothing was charged.",
+  hint: "Sign with the account's current signers, or pay this route over another method offered in the WWW-Authenticate header.",
 });
 
 /** The answer when the chain read of an access key could not be made: a
@@ -1883,7 +1963,7 @@ function setRefusalHeaders(res, headers) {
  *  free handler executions before Tempo's relay rejects the (N-1) duplicate
  *  broadcasts at settlement time — the same "Five Attacks on x402" Attack II
  *  class replay-guard.js documents, just unguarded on this second path. */
-export function createTempoGate({ validate = validateTempoCredential, broadcast = broadcastTempoCredential, confirmSettlement = null, earlyConfirm = null, replayGuard, secretKey, realm, priceFor, preValidate = null, verifyKeychainSender = verifyTempoKeychainSender, pushSender = tempoPushSender, onPushNotClaimed = null, onPushInputRefused = null, pushClaimAllowed = null, pushRowOf = null, syntheticOf = () => false } = {}) {
+export function createTempoGate({ validate = validateTempoCredential, broadcast = broadcastTempoCredential, confirmSettlement = null, earlyConfirm = null, replayGuard, secretKey, realm, priceFor, preValidate = null, verifyKeychainSender = verifyTempoKeychainSender, verifyOriginalKey = null, pushSender = tempoPushSender, onPushNotClaimed = null, onPushInputRefused = null, pushClaimAllowed = null, pushRowOf = null, syntheticOf = () => false } = {}) {
   if (!tempoConfigured()) return null;
   // Fail CLOSED on the binding inputs: a gate that cannot verify "we minted
   // this challenge for this price" must not exist, because its existence is
@@ -2066,7 +2146,23 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
     // another account's calls back. Never an unverified sender.
     const isPull = binding.payloadType === "transaction";
     const senderInfo = isPull ? inspectTempoSender(auth) : null;
-    const signedSender = senderInfo?.verified || null;
+    // A sender proven by the account's OWN key (a primitive envelope, or a
+    // keychain envelope signed by that key) or a key authorization that key
+    // signed proves the account only while Tempo has not retired that key
+    // (T14, TIP-1113): with `verifyOriginalKey` configured, that is one chain
+    // read (cached per account), made beside validation like the keychain read.
+    const ownKeyAccount = isPull && typeof verifyOriginalKey === "function"
+      ? (senderInfo?.verified || (senderInfo?.keychain?.inlineAuthorization ? lcAddress(senderInfo.keychain.account) : null))
+      : null;
+    let ownKeyRead = null;
+    if (ownKeyAccount) {
+      let timer = null;
+      const late = new Promise((resolve) => { timer = setTimeout(() => resolve(KEYCHAIN_UNAVAILABLE), accessKeyTimeoutMs()); timer.unref?.(); });
+      ownKeyRead = Promise.race([Promise.resolve().then(() => verifyOriginalKey(ownKeyAccount, { who: keychainCallerOf(req) })).then((a) => (a === KEYCHAIN_UNAVAILABLE ? a : lcAddress(a)), () => KEYCHAIN_UNAVAILABLE), late]).finally(() => clearTimeout(timer));
+    }
+    // Until that read answers, a sender resting on its own key is not verified.
+    let signedSender = ownKeyRead && senderInfo?.verified ? null : (senderInfo?.verified || null);
+    const ownKeySigned = Boolean(ownKeyRead && senderInfo?.verified);
     // A multisig pull whose owner approvals verify against the config it
     // carries: the (account, commitment) pair its settlement would prove.
     const multisigPair = isPull && senderInfo?.booking?.commitment && lcAddress(senderInfo.booking.account) ? { account: senderInfo.booking.account, commitment: senderInfo.booking.commitment } : null;
@@ -2079,8 +2175,17 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
       let timer = null;
       const late = new Promise((resolve) => { timer = setTimeout(() => resolve(KEYCHAIN_UNAVAILABLE), accessKeyTimeoutMs()); timer.unref?.(); });
       keychainRead = Promise.race([Promise.resolve().then(() => verifyKeychainSender(senderInfo.keychain, { who: keychainCallerOf(req) })).then((a) => (a === KEYCHAIN_UNAVAILABLE ? a : lcAddress(a)), () => KEYCHAIN_UNAVAILABLE), late]).finally(() => clearTimeout(timer));
+      // An inline key authorization proves the key only while the account's
+      // own key, which signed it, is not retired: both reads must vouch.
+      if (ownKeyRead) {
+        const both = Promise.all([keychainRead, ownKeyRead]);
+        keychainRead = both.then(([k, o]) => (k === KEYCHAIN_UNAVAILABLE || o === KEYCHAIN_UNAVAILABLE ? KEYCHAIN_UNAVAILABLE : lcAddress(k) && lcAddress(o) ? lcAddress(k) : null));
+      }
       keychainRead.then((a) => { if (lcAddress(a)) keychainSender = a; });
     }
+    // The read a route that spends before settlement waits for: the keychain
+    // read, or the original-key read for a sender resting on its own key.
+    const proofRead = keychainRead || (ownKeySigned ? ownKeyRead : null);
     const SENDER_REFUSED = Symbol("sender-refused");
     let t0 = Date.now();
     // The read could not be made (an RPC failure, its timeout, no read slot in
@@ -2092,12 +2197,12 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
       return sendMppProblem(res, mppProblem("verification-failed", TEMPO_SENDER_CHECK_UNAVAILABLE_TEXT, { status: 503, hint: `Send the same request again in about ${TEMPO_SENDER_CHECK_RETRY_AFTER_S} seconds.`, details: { reason: "sender-check-unavailable", charged: false, retryAfterSeconds: TEMPO_SENDER_CHECK_RETRY_AFTER_S } }));
     };
     const senderGate = isPull && binding.verifiedSenderRequired && !signedSender
-      ? (keychainRead || Promise.resolve(null)).then((a) => (a === KEYCHAIN_UNAVAILABLE ? KEYCHAIN_UNAVAILABLE : !!lcAddress(a)))
+      ? (proofRead || Promise.resolve(null)).then((a) => (a === KEYCHAIN_UNAVAILABLE ? KEYCHAIN_UNAVAILABLE : !!lcAddress(a)))
       : Promise.resolve(true);
     senderGate.then((allowed) => {
       if (allowed === KEYCHAIN_UNAVAILABLE) { keychainUnavailable(); return SENDER_REFUSED; }
       if (!allowed) {
-        logTempoRefusal(req, { cls: TEMPO_SENDER_UNVERIFIED.cls, amountAtomic: binding.amountAtomic, timings: { total: Date.now() - tStart }, detail: `before validate: ${senderInfo?.envelope || "?"} envelope, ${senderInfo?.reason || "no sender"}${keychainRead ? "; the chain read did not vouch for the key" : ""}` });
+        logTempoRefusal(req, { cls: TEMPO_SENDER_UNVERIFIED.cls, amountAtomic: binding.amountAtomic, timings: { total: Date.now() - tStart }, detail: `before validate: ${senderInfo?.envelope || "?"} envelope, ${senderInfo?.reason || "no sender"}${proofRead ? "; the chain read did not vouch for the key" : ""}` });
         noteTempoRefusal(req);
         markMppProblem(req, res, mppProblem(TEMPO_SENDER_UNVERIFIED.kind, TEMPO_SENDER_UNVERIFIED.detail, { hint: TEMPO_SENDER_UNVERIFIED.hint, details: { reason: TEMPO_SENDER_UNVERIFIED.cls, charged: false } }));
         next();
@@ -2146,6 +2251,20 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
           return next();
         }
         keychainSender = proven;
+      }
+      // A sender resting on its own key: retired on Tempo, refused here
+      // (that key can no longer move the account's funds), before any claim,
+      // nothing charged. Unreadable: not verified, so its bounds stay on the
+      // client address (a route that spends first already waited above).
+      if (ownKeySigned) {
+        const own = await ownKeyRead;
+        if (own === null) {
+          logTempoRefusal(req, { cls: TEMPO_ORIGINAL_KEY_RETIRED.cls, amountAtomic: binding.amountAtomic, timings: { validate: tValidated - t0, total: Date.now() - tStart }, detail: `after validate: ${senderInfo?.envelope || "?"} envelope; the account's original key is retired on Tempo` });
+          noteTempoRefusal(req);
+          markMppProblem(req, res, mppProblem(TEMPO_ORIGINAL_KEY_RETIRED.kind, TEMPO_ORIGINAL_KEY_RETIRED.detail, { hint: TEMPO_ORIGINAL_KEY_RETIRED.hint, details: { reason: "original-key-retired", charged: false } }));
+          return next();
+        }
+        if (lcAddress(own)) signedSender = lcAddress(own);
       }
 
       // Claim the credential's identity BEFORE the handler runs — the whole
