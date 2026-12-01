@@ -28,8 +28,8 @@ const PINS = {
   // The refund sentences /terms prints live in src/refund-terms.js (the
   // conformance document reads them too), so that file is hashed with it.
   // Both print the credits figures (src/credits-figures.js), so it is hashed with them.
-  "src/terms.js": { date: "2026-12-01", sha: "3c2a09cf816cea98", with: ["src/refund-terms.js", "src/credits-figures.js", "src/aws-unanswered-copy.js"] },
-  "src/privacy.js": { date: "2026-12-01", sha: "1d870614d6e73f7c", with: ["src/credits-figures.js"] },
+  "src/terms.js": { date: "2026-12-01", sha: "40e7288b8c330a4b", with: ["src/refund-terms.js", "src/credits-figures.js", "src/aws-unanswered-copy.js"] },
+  "src/privacy.js": { date: "2026-12-01", sha: "c14b9c48d9f95ef5", with: ["src/credits-figures.js"] },
 };
 let pass = 0, fail = 0;
 const TODAY = new Date().toISOString().slice(0, 10);
@@ -66,8 +66,8 @@ for (const [file, pin] of Object.entries(PINS)) {
 // the re-pinned hash is the off render's own (the text that date pinned),
 // and once a later row follows it, only as a row main already holds.
 const RENDERED = {
-  terms: { off: [["2026-11-23", "dedbcbe56eb589b9"], ["2026-11-24", "8fed2f147ef1ee84"], ["2026-11-25", "696c00279ca432d1"], ["2026-11-28", "30a6542d7c940d08"], ["2026-11-29", "268dbf8f2d3d7d3e"], ["2026-11-30", "de5d235f477f7bd2", "aside"], ["2026-12-01", "3be3e4c64e4e11cf", "aside"]], on: [["2026-11-23", "6907ed67b19327fe"], ["2026-11-24", "df3b68735a710e89"], ["2026-11-25", "61a8acc63764b77a"], ["2026-11-26", "58e3293b8fb4a807"], ["2026-11-28", "d4c4d34242fcf578"], ["2026-11-29", "6661b6f080742f15"], ["2026-11-30", "ec29b23e9066b10a", "aside"], ["2026-12-01", "0255ab7ec9142ecf", "aside"]] },
-  privacy: { off: [["2026-11-23", "8eb5da157cfca4c9"], ["2026-11-24", "0b275a7bdc3bc4ee"], ["2026-11-25", "cad695c8dc1c700d"], ["2026-11-26", "2910e5ab1b4758b6"], ["2026-11-27", "78ea72c6271c2e9b"], ["2026-11-28", "8663c916125e9b3c"], ["2026-11-29", "8f70a3e18ba26aa1"], ["2026-11-30", "f5cb1ba095258434", "aside"], ["2026-12-01", "5fc009f7243883ed", "aside"]], on: [["2026-11-23", "3554b6aa8e5e5916"], ["2026-11-24", "e990e3381282fd66"], ["2026-11-25", "b24420d56f278b75"], ["2026-11-26", "d61fcb07d2c4efc0"], ["2026-11-27", "5216daa1f3d4fc2b"], ["2026-11-28", "5409296ed90bbc1e"], ["2026-11-29", "badaa1aa48e7082c"], ["2026-11-30", "c91b819f5e41250f", "aside"], ["2026-12-01", "b426e7a04ccb21b8", "aside"]] },
+  terms: { off: [["2026-11-23", "dedbcbe56eb589b9"], ["2026-11-24", "8fed2f147ef1ee84"], ["2026-11-25", "696c00279ca432d1"], ["2026-11-28", "30a6542d7c940d08"], ["2026-11-29", "268dbf8f2d3d7d3e"], ["2026-11-30", "de5d235f477f7bd2", "aside"], ["2026-12-01", "17ab9f5c3db4dcd8", "aside"]], on: [["2026-11-23", "6907ed67b19327fe"], ["2026-11-24", "df3b68735a710e89"], ["2026-11-25", "61a8acc63764b77a"], ["2026-11-26", "58e3293b8fb4a807"], ["2026-11-28", "d4c4d34242fcf578"], ["2026-11-29", "6661b6f080742f15"], ["2026-11-30", "ec29b23e9066b10a", "aside"], ["2026-12-01", "6894cff1e33d3284", "aside"]] },
+  privacy: { off: [["2026-11-23", "8eb5da157cfca4c9"], ["2026-11-24", "0b275a7bdc3bc4ee"], ["2026-11-25", "cad695c8dc1c700d"], ["2026-11-26", "2910e5ab1b4758b6"], ["2026-11-27", "78ea72c6271c2e9b"], ["2026-11-28", "8663c916125e9b3c"], ["2026-11-29", "8f70a3e18ba26aa1"], ["2026-11-30", "f5cb1ba095258434", "aside"], ["2026-12-01", "c667ca0e55a17da4", "aside"]], on: [["2026-11-23", "3554b6aa8e5e5916"], ["2026-11-24", "e990e3381282fd66"], ["2026-11-25", "b24420d56f278b75"], ["2026-11-26", "d61fcb07d2c4efc0"], ["2026-11-27", "5216daa1f3d4fc2b"], ["2026-11-28", "5409296ed90bbc1e"], ["2026-11-29", "badaa1aa48e7082c"], ["2026-11-30", "c91b819f5e41250f", "aside"], ["2026-12-01", "be9a1ceb378f86f4", "aside"]] },
   dpa: { off: [["2026-11-25", "f2425114421ddfba"], ["2026-11-30", "4d9081a64430a054", "aside"]], on: [["2026-11-25", "f2425114421ddfba"], ["2026-11-30", "4d9081a64430a054", "aside"]] },
 };
 {

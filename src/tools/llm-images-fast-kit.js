@@ -57,7 +57,7 @@ import { payerFromRequest } from "../payer.js";
 import { reportProgress } from "../job-progress.js";
 import { cdnSyncLeftMs } from "../cdn-sync-window.js";
 import { notChargedHere } from "../not-charged.js";
-import { providerContentFiltered, providerBodyContentFiltered } from "./content-filter.js";
+import { providerContentFiltered, providerBodyContentFiltered, withProviderRefusal } from "./content-filter.js";
 import { safeFetch } from "./fetch-guard.js";
 import { assertPngHeader, assertJpegHeader, pngChunks } from "./image-headers.js";
 import { EVM_RUN_SECONDS, SETTLE_MARGIN_SECONDS, evmCredentialBudgetMs } from "../evm-validity.js";
@@ -469,7 +469,7 @@ function imageFilteredError(bodyText) {
   let why = "";
   try { const e = JSON.parse(bodyText)?.error; why = typeof e === "string" ? e : (e?.message || ""); } catch { why = ""; }
   const quoted = why ? `: ${redactSecrets(String(why)).slice(0, 160)}` : "";
-  return Object.assign(bad(`The provider returned no image and says its content filter stopped this prompt${quoted}.${notChargedHere()} Rephrase the prompt and try again.`, 422), { contentFiltered: true });
+  return withProviderRefusal(Object.assign(bad(`The provider returned no image and says its content filter stopped this prompt${quoted}.${notChargedHere()} Rephrase the prompt and try again.`, 422), { contentFiltered: true }), bodyText);
 }
 
 // ---------------------------------------------------------------------------
@@ -676,7 +676,7 @@ function videoSubmitFilteredError(bodyText, tier) {
   let why = "";
   try { const e = JSON.parse(bodyText)?.error; why = typeof e === "string" ? e : (e?.message || ""); } catch { why = ""; }
   const quoted = why ? `: ${redactSecrets(String(why)).slice(0, 160)}` : "";
-  return Object.assign(bad(`The provider returned no video and says its content filter stopped this request${quoted}.${notChargedHere()} ${tier === "image-animate" ? "Change the prompt or the picture" : "Rephrase the prompt"} and try again.`, 422), { contentFiltered: true });
+  return withProviderRefusal(Object.assign(bad(`The provider returned no video and says its content filter stopped this request${quoted}.${notChargedHere()} ${tier === "image-animate" ? "Change the prompt or the picture" : "Rephrase the prompt"} and try again.`, 422), { contentFiltered: true }), bodyText);
 }
 
 async function openRouterGet(url, { timeoutMs = 30_000, accept } = {}) {
@@ -831,7 +831,7 @@ async function runVideoJob(body, req, { tier, priceUsd, worstCaseUsd, aspect_rat
       // has to change, so the answer is a 422 the caller can branch on
       // (reason content_filtered), not a 502 that reads as our failure.
       if (videoFailureFiltered(st)) {
-        throw Object.assign(bad(`The provider returned no video and says its content filter may have stopped it${quoted}.${notChargedHere()} ${tier === "image-animate" ? "Change the prompt or the picture" : "Rephrase the prompt"} and try again.`, 422), { contentFiltered: true });
+        throw withProviderRefusal(Object.assign(bad(`The provider returned no video and says its content filter may have stopped it${quoted}.${notChargedHere()} ${tier === "image-animate" ? "Change the prompt or the picture" : "Rephrase the prompt"} and try again.`, 422), { contentFiltered: true }), st?.error);
       }
       throw bad(`Video generation failed upstream${quoted}.${notChargedHere()}`, 502);
     }

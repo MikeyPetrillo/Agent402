@@ -937,6 +937,7 @@ import { paysThirdParty } from "./third-party-routes.js";
 import { ncTaxReport, NC_TAXABLE_SLUGS, monthBounds } from "./nc-sales-tax.js";
 import { saleLocationOf, billingLocationOf } from "./buyer-location.js";
 import { privacyRepresentativesStatus } from "./privacy-representatives.js";
+import { recordChildSafetyEvent, markChildSafetyEvent, childSafetyOperatorView, childSafetyReportStatus, startChildSafetyEvents, refusalNamesMinors, minorsCategoryOf } from "./child-safety-events.js";
 import { evidenceWatchList, LOW_VOLUME_USD } from "./evidence-watch.js";
 import { outboundDestinationStore } from "./outbound-destinations.js";
 import { stateStoresReady, stateStoresLoaded, stateDbStatus, stateDbEnabled, stopLeases, releaseHeldLeases, closeStateDb, setUnloadedStoresProbe, unloadedStateStores, stateQueryStats, stateQuery, stateDbSchema } from "./state-db.js";
@@ -3248,6 +3249,9 @@ app.use(sanctionedRegionsMiddleware({
 { const t = setTimeout(contained("sanctions-events-refresh", () => { refreshSanctionsEvents().catch(() => {}); }), 2_000); t.unref?.(); }
 // Changes a killed process journaled and did not write: landed now, then while any remain.
 startSanctionsJournalReplay();
+// Child-safety events (src/child-safety-events.js): every wallet on a
+// reported event is blocked again, the word is read, and a daily prune runs.
+{ const t = setTimeout(contained("child-safety-start", () => { startChildSafetyEvents().catch(() => {}); }), 2_000); t.unref?.(); }
 // Money records past their retention period (src/ledger-retention.js): sales
 // and resolved refunds at 7 years, sanctions events at 10. A daily leased pass,
 // a dry run unless LEDGER_RETENTION=apply. LEDGER_RETENTION=off skips the money
@@ -5109,6 +5113,9 @@ app.get("/api/gateway-status", async (req, res) => {
     // blocked-property report is unfiled; the operator view adds the regional
     // block's counts. The events themselves are /__operator/sanctions-events.json.
     // attention: the regional block is on and cannot fire (no CDN provenance; sanctionsReportWord).
+    // Child-safety events (src/child-safety-events.js): pending while a new
+    // event is under a day old, due once one is older, clear when none is new.
+    childSafetyReport: { status: (() => { try { return childSafetyReportStatus(); } catch { return "unknown"; } })() },
     // Our EU and UK data protection representatives (src/privacy-representatives.js):
     // operator view only; attention while either setting is unset.
     ...(full ? { privacyRepresentatives: privacyRepresentativesStatus() } : {}),
@@ -7001,6 +7008,33 @@ app.get("/__operator/evidence-watch.json", (req, res) => {
     listed: listed.length,
     rows: listed,
   });
+});
+// Child-safety events (src/child-safety-events.js): the private rows, the
+// operator's intake of an abuse report or anything an operator saw, and the
+// mark (reported with the report id, which blocks the payer wallet, or
+// not-reportable with a reason). Token-authed; never on a public surface.
+app.get("/__operator/child-safety-events.json", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  try { res.set("Cache-Control", "private, no-store").json(await childSafetyOperatorView()); }
+  catch (e) { res.status(503).set("Cache-Control", "private, no-store").json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
+});
+app.post("/__operator/child-safety-events", express.json({ limit: "64kb" }), async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  const b = req.body || {};
+  const kind = String(b.kind || "abuse-report");
+  if (kind !== "abuse-report" && kind !== "operator") return res.status(400).json({ error: "kind must be abuse-report or operator" });
+  const row = await recordChildSafetyEvent({ kind, route: b.route ?? null, payer: b.payer ?? null, clientIp: b.clientIp ?? null, tx: b.tx ?? null, input: typeof b.input === "string" || (b.input && typeof b.input === "object") ? b.input : null, note: b.note ?? null });
+  if (!row) return res.status(503).json({ error: "the event was not recorded (see the server log)" });
+  res.set("Cache-Control", "private, no-store").json({ ok: true, id: row.id });
+});
+app.post("/__operator/child-safety-events/mark", express.json(), async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  const { id, status, reportId = null, reason = null } = req.body || {};
+  try {
+    const row = await markChildSafetyEvent(String(id || ""), { status, reportId, reason });
+    if (!row) return res.status(404).json({ error: "no event with that id" });
+    res.set("Cache-Control", "private, no-store").json({ ok: true, id: row.id, status: row.status, blockedWallet: row.blockedWallet || null });
+  } catch (e) { res.status(Number(e?.statusCode) || 503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
 });
 // North Carolina sales tax on card-funded sales of the taxable routes (NC_TAXABLE_SLUGS),
 // by month and billing ZIP, for filing (src/nc-sales-tax.js). Built from the
@@ -14527,6 +14561,12 @@ for (const tool of ALL_KIT) {
       if (err?.shed === true) res.locals.shed = true;
       // A list still loading after a boot (a retry with Retry-After) is warming, not a failure.
       if (err?.warming === true && status === 503) markWarming(res);
+      // A provider refusal that names a category about minors is a
+      // child-safety event (src/child-safety-events.js): recorded for review,
+      // never answered differently.
+      if (refusalNamesMinors(err)) {
+        void recordChildSafetyEvent({ kind: "provider-refusal-minors", route: `${req.method} ${req.path}`, slug: tool.slug, payer: payerFromRequest(req) || req.creditsKeyId || null, clientIp: clientIp(req), input, category: minorsCategoryOf(err) });
+      }
       const provenance = toolErrorFields(err);
       // The stable code a caller branches on (src/stable-error-code.js).
       Object.assign(provenance, errorCodeField(status));

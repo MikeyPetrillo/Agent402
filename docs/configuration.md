@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1183 variables in 118 groups.
+1184 variables in 118 groups.
 
 ## Contents
 
@@ -1664,6 +1664,7 @@ holds it.
 | `CHAIN_SELLER_VIEW_MEMO_MAX_MB` | Chain seller view memo maximum MB. |  | `src/server.js` |
 | `CHALLENGE_VARIABLE_MAX_BYTES` | Challenge variable maximum bytes. |  | `src/payments.js` |
 | `CHARGED_FAILURE_ALARM_HOURS` | Hours a paid call that settled and then answered an error keeps the chargedFailures status word on recent. Unset = 6. | `6` | `src/server.js` |
+| `CHILD_SAFETY_EVENTS_FILE` | The child-safety events file when no state database is set (default agent402-child-safety-events.json under /data or the temp directory; src/child-safety-events.js). |  | `src/child-safety-events.js` |
 | `CHUNK_BLOCKS` | Chunk blocks. | `9000` | `src/leaderboard.js` |
 | `CI` | Set by CI runners; while set, the index crawlers stay off unless their switch is on. |  | `src/crawl-switch.js` |
 | `COHORT_CALLS_PER_HOUR` | Cohort calls per hour. |  | `src/sales-ledger.js` |

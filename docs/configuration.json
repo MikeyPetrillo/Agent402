@@ -243,6 +243,7 @@
     "CHAIN_SELLER_VIEW_MEMO_MAX": "Chain seller view memo maximum.",
     "CHAIN_SELLER_VIEW_MEMO_MAX_MB": "Chain seller view memo maximum MB.",
     "CHALLENGE_VARIABLE_MAX_BYTES": "Challenge variable maximum bytes.",
+    "CHILD_SAFETY_EVENTS_FILE": "The child-safety events file when no state database is set (default agent402-child-safety-events.json under /data or the temp directory; src/child-safety-events.js).",
     "CHUNK_BLOCKS": "Chunk blocks.",
     "CI": "Set by CI runners; while set, the index crawlers stay off unless their switch is on.",
     "CIRCLE_EVM_SUPPORTED_REFRESH_MS": "Circle EVM supported refresh, in milliseconds.",
