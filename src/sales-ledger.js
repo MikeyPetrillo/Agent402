@@ -2160,27 +2160,31 @@ function* salesBySourceSteps({ days = 30, now = Date.now() } = {}) {
   };
 }
 
-// External card sales per named source (operator only): one-off reports and
-// subscription invoices, counted apart. A sale that named no source is under
-// `noSource`.
+// External card sales per named source (operator only): one-off reports,
+// subscription invoices and credit pack purchases (cash received, rail
+// card-prepaid), counted apart. A pack is cash received, not revenue earned
+// (revenue counts it when it is spent), so packs are counted in their own
+// fields and never in `sales` or `revenueUsd`. A sale that named no source
+// is under `noSource`.
 const qCardBySource = db.prepare(`
-  SELECT source, wire, COUNT(*) AS n, COALESCE(SUM(price_usd), 0) AS usd
-  FROM sales WHERE internal = 0 AND rail = 'card' AND ts >= ?
-  GROUP BY source, wire`);
-/** { days, sources: { [name]: { sales, revenueUsd, reports, subscriptionInvoices } }, noSource: {...} } over the window. */
+  SELECT source, rail, wire, COUNT(*) AS n, COALESCE(SUM(price_usd), 0) AS usd
+  FROM sales WHERE internal = 0 AND rail IN ('card', 'card-prepaid') AND ts >= ?
+  GROUP BY source, rail, wire`);
+/** { days, sources: { [name]: { sales, revenueUsd, reports, subscriptionInvoices, creditPacks, creditPacksUsd } }, noSource: {...} } over the window. */
 // Database mode: reads the in-memory mirror; exact for this process's landed writes, at most REFRESH_MS (15 s) behind another container's.
 export function cardSalesBySource({ days = 30 } = {}) {
   const since = Date.now() - Math.max(0, Number(days) || 0) * 86_400_000;
-  const blank = () => ({ sales: 0, revenueUsd: 0, reports: 0, subscriptionInvoices: 0 });
+  const blank = () => ({ sales: 0, revenueUsd: 0, reports: 0, subscriptionInvoices: 0, creditPacks: 0, creditPacksUsd: 0 });
   const sources = {}, noSource = blank();
   for (const r of qCardBySource.all(since)) {
     const e = r.source ? (sources[r.source] || (sources[r.source] = blank())) : noSource;
     const n = Number(r.n) || 0;
+    if (r.rail === "card-prepaid") { e.creditPacks += n; e.creditPacksUsd += Number(r.usd) || 0; continue; }
     e.sales += n;
     e.revenueUsd += Number(r.usd) || 0;
     if (r.wire === "stripe-subscription") e.subscriptionInvoices += n; else e.reports += n;
   }
-  for (const e of [noSource, ...Object.values(sources)]) e.revenueUsd = +e.revenueUsd.toFixed(2);
+  for (const e of [noSource, ...Object.values(sources)]) { e.revenueUsd = +e.revenueUsd.toFixed(2); e.creditPacksUsd = +e.creditPacksUsd.toFixed(2); }
   return { days, sources, noSource };
 }
 

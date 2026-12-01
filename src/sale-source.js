@@ -11,7 +11,7 @@
 const SOURCE_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
 /** Sources a sale may be booked under. Adding one is a one-line change here. */
-export const KNOWN_SALE_SOURCES = Object.freeze(["ask402"]);
+export const KNOWN_SALE_SOURCES = Object.freeze(["ask402", "stripe-directory", "x", "aws", "circle"]);
 const KNOWN = new Set(KNOWN_SALE_SOURCES);
 
 /** A source safe to store: a listed name in the strict shape, else null. */
