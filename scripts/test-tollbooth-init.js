@@ -16,6 +16,7 @@
 //      (src/x402-index.js normaliseManifestTools) yields a priced row at the
 //      gate's payTo and network.
 import "./lib/offline-stores.js";
+import { waitUntil } from "./lib/wait-until.js";
 import { createServer } from "node:http";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -48,23 +49,19 @@ const BROWSER = { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) Ap
   ok(parseConfig("# c\nTOLLBOOTH_PRICE=\"$0.002\"\nOTHER=1\nPORT=0\n").TOLLBOOTH_PRICE === "$0.002" && !("OTHER" in parseConfig("OTHER=1")), "the reader takes TOLLBOOTH_* and PORT, unquoted, and nothing else");
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Start the CLI and read the bound port from its banner.
 async function start(args, env = {}) {
   const child = spawn(process.execPath, [CLI, ...args], { env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env }, stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
   child.stdout.on("data", (c) => { out += c; });
   child.stderr.on("data", (c) => { out += c; });
-  for (let i = 0; i < 100; i++) {
-    const m = /listening on :(\d+)/.exec(out);
-    if (m) return { child, port: Number(m[1]), out: () => out };
-    if (child.exitCode !== null) break;
-    await sleep(100);
-  }
+  let m = null;
+  await waitUntil(() => { m = /listening on :(\d+)/.exec(out); return !!m || child.exitCode !== null; }, { stepMs: 100 });
+  if (m) return { child, port: Number(m[1]), out: () => out };
   child.kill("SIGKILL");
   throw new Error(`the gate did not start: ${out.slice(0, 600)}`);
 }
-const stop = async (c) => { if (!c) return; c.child.kill("SIGTERM"); for (let i = 0; i < 50 && c.child.exitCode === null; i++) await sleep(50); if (c.child.exitCode === null) c.child.kill("SIGKILL"); };
+const stop = async (c) => { if (!c) return; c.child.kill("SIGTERM"); await waitUntil(() => c.child.exitCode !== null, { deadlineMs: 5_000, stepMs: 50 }); if (c.child.exitCode === null) c.child.kill("SIGKILL"); };
 
 const upstream = createServer((req, res) => { res.writeHead(200, { "content-type": "text/plain" }); res.end(`upstream ${req.url}`); });
 await new Promise((r) => upstream.listen(0, "127.0.0.1", r));

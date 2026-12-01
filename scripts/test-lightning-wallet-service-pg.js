@@ -20,6 +20,7 @@
 //     never an error), the `lightning` word reads unavailable, and the next
 //     402 does not wait on the wallet.
 import "./lib/own-stats.js";
+import { waitUntil } from "./lib/wait-until.js";
 import { requireTestPg } from "./lib/test-pg.js";
 import { createServer } from "node:http";
 import { randomBytes, createHash } from "node:crypto";
@@ -64,7 +65,7 @@ try {
   ok(/lightning mpp: on \(regtest\)/.test(srv.log()) && !srv.log().includes(SECRET), "the boot line reads on, and never prints the signing secret");
   // ---- Up: minted by the service, paid by the preimage.
   let r = await fetch(`${srv.url}${OWN_TOOL}`, { headers: cdn("US") });
-  for (let i = 0; i < 20 && !lightningChallenge(r.headers.get("www-authenticate")); i++) { await new Promise((z) => setTimeout(z, 250)); r = await fetch(`${srv.url}${OWN_TOOL}`, { headers: cdn("US") }); }
+  await waitUntil(async () => { if (lightningChallenge(r.headers.get("www-authenticate"))) return true; await new Promise((z) => setTimeout(z, 250)); r = await fetch(`${srv.url}${OWN_TOOL}`, { headers: cdn("US") }); return false; }, { stepMs: 0 });
   const ch = lightningChallenge(r.headers.get("www-authenticate"));
   ok(r.status === 402 && ch && ch.request.methodDetails.network === "regtest", "up: an own tool's 402 carries a lightning challenge minted by the wallet service");
   const upOthers = otherChallenges(r.headers.get("www-authenticate"));

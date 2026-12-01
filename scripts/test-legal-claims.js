@@ -146,9 +146,11 @@ ok(/payerBalanceBucket/.test(posthog) && /coarse balance bucket/.test(privacy), 
     ok(/write to us at help@agent402\.tools for the report reference/.test(note), "the lookup's remitted note says the owner can write to us for the report reference");
   }
   // "Before a repayment is sent we check the receiving address against the published sanctions lists."
+  // Every row with a receiving address is screened; a Lightning refund pays the
+  // buyer's own invoice and has no address to screen, the one family left out.
   const sol = readFileSync(new URL("./solana-refund-send.js", import.meta.url), "utf8");
   ok(/we check the receiving address against the published sanctions lists; we do not send to a listed address, and a repayment waits while that check cannot be made/.test(terms)
-    && /assertPayoutScreened/.test(run) && /if \(screen\) \{\s*try \{ await screen\(row\); \}/.test(run) && /held for a human, still owed/.test(run) && /sanction|screen/i.test(sol),
+    && /assertPayoutScreened/.test(run) && /if \(screen && familyOf\(row\.network\) !== "lightning"\) \{\s*try \{ await screen\(row\); \}/.test(run) && /held for a human, still owed/.test(run) && /sanction|screen/i.test(sol),
     "/terms says repayments are screened and held when the screen cannot run, and both refund senders screen");
   // "If an x402 payment or a Tempo transaction lands on chain after we answered the call with an error, we record the amount as owed."
   const tempo = readFileSync(new URL("../src/mpp-tempo.js", import.meta.url), "utf8");

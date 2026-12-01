@@ -8,6 +8,7 @@
 // changelog entry says the fact without legal framing, and the dormancy
 // comments carry no statute citation.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { serverSource } from "./lib/server-source.js";
 import { looseCreditsChecks } from "./lib/credits-loose-checks.js"; // wide purchase checks (see the file)
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -69,7 +70,7 @@ ok(creditsProductData(p).description.includes(CREDITS_INACTIVE_SENTENCE) && cred
 const creditsSrc = readFileSync(join(ROOT, "src/credits.js"), "utf8");
 ok((creditsSrc.match(/custom_text: \{ submit: \{ message: `[^`]*never expires? and carr(y|ies) no fees[^`]*\$\{CREDITS_INACTIVE_SENTENCE\}/g) || []).length === 2, "both checkout pay-button texts carry it");
 ok(/inactiveNote: CREDITS_INACTIVE_SENTENCE/.test(readFileSync(join(ROOT, "src/credits-account.js"), "utf8")) && /s\.inactiveNote/.test(readFileSync(join(ROOT, "assets/credits/account.js"), "utf8")), "the balance page reads it from session.json");
-ok(/inactiveBalance: CREDITS_INACTIVE_SENTENCE/.test(readFileSync(join(ROOT, "src/server.js"), "utf8")), "/api/pricing's credits terms carry it as a field");
+ok(/inactiveBalance: CREDITS_INACTIVE_SENTENCE/.test(serverSource()), "/api/pricing's credits terms carry it as a field");
 
 // ---- the FAQ lists every refund status ------------------------------------------
 const { PUBLIC_REFUND_STATUSES } = await import("../src/refund-status-word.js");

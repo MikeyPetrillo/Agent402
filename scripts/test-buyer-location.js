@@ -5,6 +5,7 @@
 // sales; stored on the row and read by the operator's tax report, never by a
 // public reader.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { serverSource } from "./lib/server-source.js";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -90,7 +91,7 @@ const req = (headers, viaCdn) => ({ headers, viaCdn });
 // Every sale writer passes the location; no public reader selects it.
 {
   const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
-  const server = src("server.js");
+  const server = serverSource();
   ok(/tokenColumnsOf\(paidTokenOf\(paymentHeaderOf\(req\), settleReceipt\)\) : \{\}\),\s*\/\/[^\n]*\n[^\n]*\n\s*\.\.\.saleLocationOf\(req\),/.test(server), "the served-call sale carries the proven location");
   ok(/bookCappedServe\(\{[^}]*\.\.\.saleLocationOf\(req\)/.test(server), "a resend served after a cut carries it");
   ok(/onSale: \(\{[^}]*billing \}\) => \{\s*recordSale\(\{[^}]*\.\.\.billingLocationOf\(billing\)/.test(server), "a card report sale carries the billing location");

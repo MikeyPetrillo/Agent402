@@ -16,6 +16,7 @@
 // buyer's refund claim is taken once; the operator send's dry run passes and
 // a send the wallet cannot pay leaves the row owed. The status words appear.
 import "./lib/offline-stores.js";
+import { waitUntil } from "./lib/wait-until.js";
 import { randomBytes, createHash, generateKeyPairSync } from "node:crypto";
 import { Challenge, Credential } from "mppx";
 import { bootPaidServer } from "./lib/paid-boot.js";
@@ -98,7 +99,7 @@ try {
   ok(failed.status >= 400 && failed.status !== 402, `on: the run answers its own refusal after the payment (${failed.status})`);
   const hash = fch.request.methodDetails.paymentHash;
   let st;
-  for (let i = 0; i < 40; i++) { st = await (await fetch(`${srv.url}/api/lightning/refund-claim?paymentHash=${hash}`)).json(); if (st.refund === "owed") break; await new Promise((z) => setTimeout(z, 100)); }
+  await waitUntil(async () => { st = await (await fetch(`${srv.url}/api/lightning/refund-claim?paymentHash=${hash}`)).json(); return st.refund === "owed"; }, { stepMs: 100 });
   ok(st.refund === "owed" && st.claimed === false, "on: the failed run is owed under its payment hash");
   const ops = await (await fetch(`${srv.url}/__operator/refunds.json?status=owed`, { headers: { "X-Operator-Token": TOKEN } })).json();
   const debt = (ops.refunds || ops.rows || []).find((x) => String(x.evidence).toLowerCase() === hash);

@@ -13,6 +13,7 @@
 //      402 to an unpaid GET with the payment challenge, while
 //      /api/reputation?seller= stays free (never 402).
 import "./lib/offline-stores.js";
+import { waitUntil } from "./lib/wait-until.js";
 import { createServer } from "node:http";
 import { bootServer } from "./lib/boot-server.js";
 
@@ -126,11 +127,7 @@ for (const [name, sh] of Object.entries(shapes)) {
       X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", REDIS_URL: "", STATE_DATABASE_URL: "",
     } });
     let paid = null;
-    for (let i = 0; i < 40; i++) {
-      paid = await fetch(`${srv.url}/api/seller-reputation?seller=seller.example`);
-      if (paid.status === 402) break;
-      await new Promise((r) => setTimeout(r, 500));
-    }
+    await waitUntil(async () => { paid = await fetch(`${srv.url}/api/seller-reputation?seller=seller.example`); return paid.status === 402; }, { stepMs: 500 });
     ok(paid?.status === 402 && !!paid.headers.get("payment-required"), `the detail route refuses an unpaid call: 402 with PAYMENT-REQUIRED (${paid?.status})`);
     const free = await fetch(`${srv.url}/api/reputation?seller=seller.example`);
     ok(free.status !== 402 && [200, 404, 503].includes(free.status), `/api/reputation stays free (${free.status}, never 402)`);
