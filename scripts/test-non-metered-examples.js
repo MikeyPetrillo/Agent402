@@ -327,7 +327,7 @@ export async function bundleFailureGrade(t, r, opts = {}) {
 }
 export { METERED_SLUGS };
 
-const BROWSER_SLUGS = new Set(["render", "screenshot", "page-speed", "html-frames"]);
+import { BROWSER_SLUGS, clientTimeoutMs } from "./lib/browser-call-budget.js";
 // Handlers proven offline by scripts/test-media.js; live examples depend on
 // Wikimedia (same URL for all three). Soft-skip source-host flakes only.
 const MEDIA_EXAMPLE_SLUGS = new Set(["media-info", "audio-convert", "audio-normalize"]);
@@ -627,7 +627,7 @@ export async function packFailureGrade(t, r, read = sourceReadOnce, root, readWi
 
 async function callExample(path, method, op, slug) {
   const isSkill = path.startsWith("/api/skill/");
-  const timeout = isSkill ? SKILL_TIMEOUT_MS : TIMEOUT_MS;
+  const timeout = isSkill ? SKILL_TIMEOUT_MS : clientTimeoutMs(slug, TIMEOUT_MS);
   let url, init;
   if (method === "get") {
     const qs = new URLSearchParams();

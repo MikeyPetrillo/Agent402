@@ -9,6 +9,7 @@
 // CI has it). Memory tools get a demo namespace and accept their valid 4xx.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { shedWaitMs, SHED_MAX_ASKS, SHED_MAX_WAIT_MS } from "./lib/shed-answer.js";
+import { clientTimeoutMs, slugOfApiPath } from "./lib/browser-call-budget.js";
 import { missingDocumentedKeys, emptyPromisedArrays } from "./sweep-shape.js";
 import { requestExampleOf, multipartBodyFrom, MULTIPART_TYPE } from "../src/openapi-request.js";
 
@@ -560,7 +561,8 @@ async function runTask(t) {
     // that is still there at the bound, is judged as before.
     let waited = 0;
     for (let ask = 1; ; ask++) {
-      const res = await fetch(t.url, { ...init, signal: AbortSignal.timeout(20000) });
+      // A browser-pool call is given the pool's own bound (scripts/lib/browser-call-budget.js).
+      const res = await fetch(t.url, { ...init, signal: AbortSignal.timeout(clientTimeoutMs(slugOfApiPath(t.path), 20000)) });
       status = res.status;
       const ct = res.headers.get("content-type") || "";
       body = ct.includes("application/json") ? await res.json() : (await res.arrayBuffer()).byteLength;
