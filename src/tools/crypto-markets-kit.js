@@ -618,8 +618,8 @@ const EXCHANGE_WITHDRAWN = "trustScore, trustScoreRank, volume24hBtc, volume24hB
 const TICKERS_METHOD = `Over the page of tickers read (up to 100). volumeSharePct: the market's USD volume over the page's summed USD volume x 100; spreadBand: the quoted bid-ask width as tight (0.05% or less), normal (0.3% or less) or wide; deviationVsCoinMedianBps: the market's USD price against the median USD price of the same coin's markets on the page, in basis points (null with fewer than two); trust, anomaly and stale are the source's flags. hhi: the concentration of volume over the page. ${METHOD_HHI} Flags: stale, anomaly, wide-spread, price-outlier (50 bps or more from the coin's median).`;
 const TICKERS_WITHDRAWN = "last, volume24h, lastUsd, volume24hUsd, lastBtc, spreadPct, targetCoinId and tradeUrl are withdrawn (the source's own figures and links); crypto-price answers a coin's checked price and exchange-spread its price across venues.";
 
-const RATES_METHOD = `rate: units of the row's currency per 1 base, a cross computed here from the market source's table (each unit's quote against one common unit, divided). referenceRate: the European Central Bank's reference rate for the same pair (per 1 referenceBase: the base when it is a fiat unit, else USD); divergencePct: the market cross's gap to it in percent; agreement: agree (within 0.25%), drift (within 1%), diverge. Only fiat and commodity units are answered, and the base is one of them.`;
-const RATES_WITHDRAWN = "perBtc, the crypto rows and the BTC base are withdrawn (the source's own table); crypto-price answers a coin's checked price in any currency.";
+const RATES_METHOD = `rate: units of the row's currency per 1 base, a cross computed here from the market source's table (each unit's quote against one common unit, divided). referenceRate: the European Central Bank's reference rate for the same pair (per 1 referenceBase: the base when it is a fiat unit, else USD); divergencePct: the market cross's gap to it in percent; agreement: agree (within 0.25%), drift (within 1%), diverge. Only fiat and commodity units are answered; the base is one of them, or btc (the default).`;
+const RATES_WITHDRAWN = "perBtc and the crypto rows are withdrawn, and no crypto unit but btc is a base; crypto-price answers a coin's checked price in any currency.";
 
 const SEARCH_MATCH = Object.freeze({ symbol: 100, id: 95, name: 90, prefix: 60, contains: 30, related: 10 });
 /** How a search row matches the query, scored here (pure; exported for tests). */
@@ -1246,7 +1246,7 @@ export const CRYPTO_MARKETS_TOOLS = [
     category: "crypto",
     price: "$0.005",
     description:
-      "Crypto-market exchange rates for fiat currencies and commodities, computed as crosses. Each row carries rate (units per 1 `base`, default usd; base=eur, jpy or xau quotes another unit). A fiat row the European Central Bank publishes also carries referenceRate (the ECB rate per 1 referenceBase: the base when fiat, else USD), divergencePct, the market cross's gap to it in percent, and an agreement word; check says whether that ran. Computed answers, not a price feed: no per-BTC figure and no crypto row is returned (crypto-price answers a coin's checked price in any currency). Optional `currencies` and `type` (fiat, commodity) filters. Cached in-process: the market table 60 seconds, the reference rates 30 minutes.",
+      "Crypto-market exchange rates for fiat currencies and commodities, computed as crosses. Each row carries rate (units per 1 `base`, default btc; base=usd, eur, jpy or xau quotes another unit). A fiat row the European Central Bank publishes also carries referenceRate (the ECB rate per 1 referenceBase: the base when fiat, else USD), divergencePct, the market cross's gap to it in percent, and an agreement word; check says whether that ran. Computed answers, not a price feed: no per-BTC figure and no crypto row is returned (crypto-price answers a coin's checked price in any currency). Optional `currencies` and `type` (fiat, commodity) filters. Cached in-process: the market table 60 seconds, the reference rates 30 minutes.",
     tags: ["crypto", "exchange-rates", "btc", "fiat", "gold", "cross-rate", "fx", "ecb"],
     discovery: {
       input: { currencies: "eur" },
@@ -1254,16 +1254,16 @@ export const CRYPTO_MARKETS_TOOLS = [
         properties: {
           currencies: { type: "string", description: "Optional comma-separated unit codes to keep (eur, jpy, xau, ...). Default: all." },
           type: { type: "string", description: "Optional filter: fiat or commodity." },
-          base: { type: "string", maxLength: 100, description: "Unit `rate` is quoted in (default usd): eur, jpy, xau, ..." },
+          base: { type: "string", maxLength: 100, description: "Unit `rate` is quoted in (default btc): usd, eur, jpy, xau, ..." },
         },
       },
       output: {
         example: {
           source: "coingecko", fetchedAt: "2026-08-22T13:20:00.000Z", cached: false,
-          base: "USD", count: 1, check: "ecb-reference", referenceBase: "USD", referenceDate: "2026-08-21",
+          base: "BTC", count: 1, check: "ecb-reference", referenceBase: "USD", referenceDate: "2026-08-21",
           referenceSource: ECB_REFERENCE_SOURCE,
           rates: [
-            { code: "eur", name: "Euro", unit: "€", type: "fiat", rate: 0.8518, referenceRate: 0.8521, divergencePct: -0.04, agreement: "agree" },
+            { code: "eur", name: "Euro", unit: "€", type: "fiat", rate: 65600.2, referenceRate: 0.8521, divergencePct: -0.0411, agreement: "agree" },
           ],
         },
       },
@@ -1273,7 +1273,9 @@ export const CRYPTO_MARKETS_TOOLS = [
       const type = i.type == null || i.type === "" ? null : String(i.type).trim().toLowerCase();
       if (type === "crypto") throw bad('"type" is fiat or commodity: crypto rows are no longer answered here (crypto-price answers a coin\'s checked price in any currency)');
       if (type && !["fiat", "commodity"].includes(type)) throw bad('"type" must be fiat or commodity');
-      const base = i.base == null || i.base === "" ? "usd" : takeId(i.base, "base");
+      // No `base` is the base this route has always documented: btc. It is the
+      // one crypto unit accepted as a base; the rows stay fiat and commodity.
+      const base = i.base == null || i.base === "" ? "btc" : takeId(i.base, "base");
       const { data, fetchedAt, cached } = await cgGet("/exchange_rates", {}, TTL.price);
       const r = data?.rates;
       if (!r || typeof r !== "object") throw bad("Market data upstream returned an unexpected shape", 502);
@@ -1284,7 +1286,7 @@ export const CRYPTO_MARKETS_TOOLS = [
       const typeOf = (code) => r[keyOf(code)]?.type ?? null;
       const answered = (t) => t === "fiat" || t === "commodity";
       const baseQuote = quoteOf(base);
-      if (!(baseQuote > 0) || !answered(typeOf(base))) throw bad(`"base" must be a fiat or commodity unit in the table (e.g. usd, eur, jpy, xau); "${base}" is not one (crypto-price answers a coin's checked price in any currency)`);
+      if (!(baseQuote > 0) || !(base === "btc" || answered(typeOf(base)))) throw bad(`"base" must be btc or a fiat or commodity unit in the table (e.g. usd, eur, jpy, xau); "${base}" is not one (crypto-price answers a coin's checked price in any currency)`);
       const quotes = new Map();
       const rates = Object.entries(r)
         .filter(([code, v]) => answered(v?.type) && (!want || want.has(code.toLowerCase())) && (!type || v?.type === type))
