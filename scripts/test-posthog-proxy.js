@@ -23,7 +23,7 @@ import { serverSource } from "./lib/server-source.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = 3131;
-const CAP = 8;
+const CAP = 16;
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
 
@@ -38,6 +38,14 @@ const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - 
   for (const p of ["", "anything", "static/x.html", "static/../x.js", "static//x.js", "static/.hidden.js", "api/projects/", "array/abc/other", "e/x", "static/x.js?y", "admin/",
     "api/surveys/x", "api/feature_flag/", "site_app/1/2", "site_app/1/2/3/4", "static/index.html", "wp-login.php", "e/../admin", "decide/x"]) {
     ok(!posthogProxyPathAllowed(p), `refused: ${JSON.stringify(p)}`);
+  }
+  // A path that names a project token is relayed for the site's own token only.
+  for (const [p, tok, want] of [["array/phc_site/config", "phc_site", true], ["array/phc_site/config.js", "phc_site", true], ["site_app/12/phc_site/1a2b3c/", "phc_site", true],
+    ["array/phc_other/config", "phc_site", false], ["array/phc_other/config.js", "phc_site", false], ["site_app/12/phc_other/1a2b3c/", "phc_site", false], ["site_app/phc_site/phc_other/phc_site/", "phc_site", false],
+    ["array/phc_sit/config", "phc_site", false], ["array/phc_site2/config", "phc_site", false], ["array/PHC_SITE/config", "phc_site", false],
+    ["array/phc_any/config", "", false], ["site_app/1/phc_any/abc/", "", false], ["array/phc_any/config", null, false],
+    ["static/array.js", "phc_site", true], ["e/", "phc_site", true], ["flags/", "", true], ["api/surveys/", "phc_site", true]]) {
+    ok(posthogProxyPathAllowed(p, tok) === want, `${want ? "relayed" : "refused"} for site token ${JSON.stringify(tok)}: ${p}`);
   }
   // Every path the library asks for, by feature (src/posthog-proxy.js), is relayed.
   ok(POSTHOG_LIBRARY_PATHS.length >= 25, `the library path list is enumerated (${POSTHOG_LIBRARY_PATHS.length} paths)`);
@@ -73,10 +81,11 @@ const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - 
   const route = src.slice(src.indexOf("app.all(/^\\/e\\/(.*)$/"), src.indexOf("app.all(/^\\/e\\/(.*)$/") + 4000);
   const at = (s) => route.indexOf(s);
   ok(at("posthogProxyPathAllowed(") > 0 && at("posthogProxyPathAllowed(") < at("await fetch(upstream"), "the path check runs before the upstream call");
+  ok(/posthogProxyPathAllowed\(req\.params\[0\] \|\| "", process\.env\.POSTHOG_API_KEY \|\| ""\)/.test(route), "the route gives the path check the site's own token");
   ok(at("posthogProxyTypeAllowed(") > at("await fetch(upstream") && at("posthogProxyTypeAllowed(") < at("res.status(up.status)"), "the type check runs before any upstream byte or status is relayed");
 }
 
-const env = { ...process.env, FREE_MODE: "true", PORT: String(PORT), X402_SYNC_ON_START: "false", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", POSTHOG_PROXY_MAX_PER_MIN: String(CAP) };
+const env = { ...process.env, FREE_MODE: "true", PORT: String(PORT), X402_SYNC_ON_START: "false", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", POSTHOG_PROXY_MAX_PER_MIN: String(CAP), POSTHOG_API_KEY: "phc_thissitestoken", POSTHOG_FORCE: "" };
 delete env.X402_ECONOMY_DB;
 const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
 const log = [];
@@ -99,7 +108,7 @@ try {
 
     // Only the paths the analytics library uses are relayed; every other path
     // is a 404 before any upstream call, and every answer carries nosniff.
-    for (const p of ["/e/anything", "/e/static/page.html", "/e/static/%2e%2e/x.js", "/e/api/projects/", "/e/static/", "/e/array/abc/other"]) {
+    for (const p of ["/e/anything", "/e/static/page.html", "/e/static/%2e%2e/x.js", "/e/api/projects/", "/e/static/", "/e/array/abc/other", "/e/array/phc_anotherproject/config", "/e/array/phc_anotherproject/config.js", "/e/site_app/1/phc_anotherproject/abc123/"]) {
       const r = await fetch(`http://127.0.0.1:${PORT}${p}`);
       ok(r.status === 404, `a path the library never asks for is refused: ${p} → ${r.status}`);
       ok(r.headers.get("x-content-type-options") === "nosniff", `...with nosniff (${p})`);

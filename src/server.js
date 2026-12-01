@@ -4182,7 +4182,8 @@ app.all(/^\/e\/(.*)$/, express.raw({ type: () => true, limit: "2mb", inflate: fa
   if (limitedWithRetryAfter(res, phProxyLimiter.check(ip))) return res.status(429).end();
   // Only the paths the analytics library uses (src/posthog-proxy.js), checked
   // before any upstream call.
-  if (!posthogProxyPathAllowed(req.params[0] || "")) {
+  // A path that names a project token is relayed for the site's own only.
+  if (!posthogProxyPathAllowed(req.params[0] || "", process.env.POSTHOG_API_KEY || "")) {
     noteRefusedPosthogPath(req.params[0] || "", req.headers["sec-fetch-site"]);
     return res.status(404).end();
   }
