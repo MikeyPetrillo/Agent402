@@ -9,6 +9,18 @@
 // out of the contract with its recipient address. So totals per recipient
 // address per year can be produced from our own records.
 //
+// AFTER-THE-FACT SCREEN. Who the contract pays besides us is the network's
+// choice, made inside the settlement, so no check before the sale can see
+// it. Each recorded payment's recipients are therefore read against the
+// sanctions list once the receipt is proven (`screen`), and every stored
+// payment again whenever `rescreen` runs (the list changes; a payment
+// recorded while no list was loaded has not been read yet). A recipient on
+// the list is reported once per payment and address (`onListed`: the server
+// writes a sanctions event an operator reviews); the result is kept on the
+// row (`screened`). The sale stands as booked either way, and a screen that
+// throws or has no list never fails a record: the row reads `unscreened`
+// and the next rescreen reads it.
+//
 // Operator only: nothing here reaches a public surface. With a state database
 // each payment is one `records` row (collection `referral-legs`, id the
 // payment's replay key, so a second write of the same payment replaces it);
@@ -50,13 +62,52 @@ export function totalsByRecipient(rows, year) {
   return [...out.values()].sort((a, b) => (b.units > a.units ? 1 : b.units < a.units ? -1 : 0)).map((o) => ({ to: o.to, units: o.units.toString(), transfers: o.transfers }));
 }
 
-export function createReferralLegs({ db = stateDbEnabled(), store = records, log = console } = {}) {
+/**
+ * One row's recipients against the list. `screen(address)` answers true
+ * (listed), false (not listed) or null (no list to read). Returns
+ * `{ result: "clear" | "listed" | "unscreened", listed: [address] }`.
+ */
+export function screenRecipients(row, screen) {
+  const listed = [];
+  let unread = typeof screen !== "function";
+  for (const r of row?.recipients || []) {
+    if (unread) break;
+    let v = null;
+    try { v = screen(r.to); } catch { v = null; }
+    if (v === true) { if (!listed.includes(r.to)) listed.push(r.to); } else if (v !== false) unread = true;
+  }
+  // A listed recipient is a finding whatever else could not be read.
+  return { result: listed.length ? "listed" : unread ? "unscreened" : "clear", listed };
+}
+
+export function createReferralLegs({ db = stateDbEnabled(), store = records, log = console, screen = null, onListed = null, now = Date.now } = {}) {
   const memory = [];
   let recorded = 0, failures = 0;
+  const screenCounts = { listed: 0, unscreened: 0, lastRescreenAt: 0, reported: 0 };
+
+  // Screen one row in place. Returns the addresses newly found listed (not
+  // reported for this row before), each reported through onListed.
+  function screenRow(row) {
+    if (typeof screen !== "function") return [];
+    const before = Array.isArray(row.screened?.listed) ? row.screened.listed : [];
+    const s = screenRecipients(row, screen);
+    // An address once found listed stays on the row, whatever the list says later.
+    const listed = [...new Set([...before, ...s.listed])];
+    row.screened = { at: now(), result: listed.length ? "listed" : s.result, listed };
+    const fresh = listed.filter((a) => !before.includes(a));
+    for (const to of fresh) {
+      const amount = (row.recipients.find((r) => r.to === to) || {}).amount || null;
+      screenCounts.reported++;
+      try { log.error?.(`[referral-legs] a split leg of a settled referral sale was paid to an address on the sanctions list (${row.slug}, transaction ${String(row.tx).slice(0, 18)}): recorded for an operator's review`); } catch { /* logging only */ }
+      try { Promise.resolve(onListed?.({ key: row.key, slug: row.slug, tx: row.tx, payer: row.payer, to, amount, at: row.at })).catch(() => {}); } catch { /* a report that fails never fails the record */ }
+    }
+    return fresh;
+  }
 
   async function record(input) {
     const row = legsRow(input);
     if (!row) return false;
+    screenRow(row);
     memory.push(row);
     if (memory.length > MEMORY_MAX) memory.splice(0, memory.length - MEMORY_MAX);
     if (!db) { recorded++; return true; }
@@ -81,14 +132,43 @@ export function createReferralLegs({ db = stateDbEnabled(), store = records, log
     return out;
   }
 
+  /**
+   * Read every stored payment's recipients against the list as it is now.
+   * A row whose reading changed is written back. Resolves
+   * `{ rows, listed, unscreened, newlyListed }`; never throws.
+   */
+  async function rescreen() {
+    const out = { rows: 0, listed: 0, unscreened: 0, newlyListed: 0, read: typeof screen === "function" };
+    if (!out.read) return out;
+    let rows;
+    try { rows = await allRows(); } catch { return { ...out, read: false }; }
+    for (const row of rows) {
+      if (!row || !Array.isArray(row.recipients)) continue;
+      out.rows++;
+      const was = JSON.stringify([row.screened?.result || null, row.screened?.listed || []]);
+      out.newlyListed += screenRow(row).length;
+      if (row.screened.result === "listed") out.listed++;
+      else if (row.screened.result === "unscreened") out.unscreened++;
+      if (db && JSON.stringify([row.screened.result, row.screened.listed]) !== was) {
+        try { await store.put(LEGS_COLLECTION, row.key, row); } catch { failures++; }
+      }
+    }
+    screenCounts.listed = out.listed;
+    screenCounts.unscreened = out.unscreened;
+    screenCounts.lastRescreenAt = now();
+    return out;
+  }
+
   /** Counts and the latest rows, for /__operator/referral.json. */
   function view() {
-    return { store: db ? "database" : "memory", recorded, failures, recent: memory.slice(-RECENT).reverse() };
+    const held = memory.filter((r) => r.screened?.result === "listed").length, unread = memory.filter((r) => r.screened?.result === "unscreened").length;
+    return { store: db ? "database" : "memory", recorded, failures, recent: memory.slice(-RECENT).reverse(),
+      screen: typeof screen === "function" ? { listedSinceBoot: held, unscreenedSinceBoot: unread, reported: screenCounts.reported, lastRescreen: screenCounts.lastRescreenAt ? { at: screenCounts.lastRescreenAt, listed: screenCounts.listed, unscreened: screenCounts.unscreened } : null } : null };
   }
 
   async function totals(year) {
     return { year: Number(year), byRecipient: totalsByRecipient(await allRows(), year) };
   }
 
-  return { record, view, totals, allRows };
+  return { record, view, totals, allRows, rescreen };
 }

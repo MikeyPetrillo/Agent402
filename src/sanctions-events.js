@@ -15,7 +15,9 @@
 // filed or pruned one rewrites the file.
 //
 // THE REPORT WORD. An event that needs a report (`report`: "rejected" or
-// "blocked") is due from its time until an operator marks it filed
+// "blocked"), or an operator's review (`report`: "review": a transfer found
+// after it was made, which this server neither blocked nor rejected, so
+// what it calls for is read by a person), is due from its time until an operator marks it filed
 // (POST /__operator/sanctions-events/filed, with the filing reference). The
 // word reads `due` while any reportable event is unfiled, whatever its age;
 // the operator view adds each one's deadline (ten business days, weekends
@@ -94,6 +96,7 @@ export const SANCTIONS_EVENT_KINDS = Object.freeze({
   "payout-refused": "rejected",    // a payout (router purchase, refund) to a listed address not sent
   "blocked-refund": "blocked",     // a refund owed to a wallet listed later: held as blocked property
   "geo-payment": "rejected",       // a paid request from a sanctioned region, refused before verification
+  "split-leg-listed": "review",    // a share of a settled referral sale that the network's split contract paid to a listed address (found after settlement)
   "unproven-refusal": null,        // aggregate only: refusals on an address no signature proves (no address kept)
 });
 
@@ -555,7 +558,7 @@ export async function recordSanctionsEvent(ev = {}, { now = Date.now() } = {}) {
     await flushSanctionsEvents();
     if (pending.has(row)) { console.error(`[sanctions-events] ${kind} kept in the journal, not written yet; retrying`); return null; }
     counts.recorded++;
-    console.warn(`[sanctions-events] recorded ${kind}${row.report ? ` (a ${row.report === "blocked" ? "blocked-property" : "rejected-transaction"} report is due by ${row.dueBy.slice(0, 10)})` : ""}`);
+    console.warn(`[sanctions-events] recorded ${kind}${row.report ? ` (${row.report === "review" ? "an operator's review" : `a ${row.report === "blocked" ? "blocked-property" : "rejected-transaction"} report`} is due by ${row.dueBy.slice(0, 10)})` : ""}`);
     return row;
   } catch (e) {
     // A row built but not kept is held pending and written at the next flush.

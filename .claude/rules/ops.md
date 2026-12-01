@@ -700,6 +700,14 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   Operator only: `splitLegs` on `/__operator/referral.json` (counts and the latest 20) and
   `/__operator/referral-legs.json?year=YYYY` (per recipient address: units and transfers in that
   UTC year). A failed write is counted, never thrown (`scripts/test-referral-legs.js`).
+  Each record's recipients are read against the sanctions list after the fact (the contract picks
+  them inside the settlement): at record time, five minutes after boot and at every list refresh
+  interval over every stored row, and on `POST /__operator/referral-legs/rescreen`. A listed
+  recipient is written once per payment and address as a sanctions event of kind
+  `split-leg-listed` (`report: "review"`, so `sanctionsReport` reads `due` until an operator files
+  the review), the row keeps the finding (`screened`), and the sale stands as booked. No list
+  loaded leaves the row `unscreened` for the next pass; a screen or report that throws never
+  fails the record.
 - **Referral gate, standing facts (measured 2026-11-14, stubs for the facilitator and the chain):**
   one paid `/ref` call makes 1 `/verify`, 1 `/settle`, 1 receipt read, 4 book writes, and writes and
   removes one answer file. The book is ONE document rewritten whole by each write, so a write costs

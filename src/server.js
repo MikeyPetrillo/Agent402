@@ -653,7 +653,7 @@ import { startMppCrawler, registerMppOrigin, validateOriginInput as validateMppO
 import { startMppLeaderboard, mppLeaderboardSnapshot } from "./mpp-leaderboard.js";
 import { addBoardRefreshQuietCheck, boardRefreshStatus } from "./board-refresh-slots.js";
 import { tempoSelfRecipient, tempoDiscoveryInfo, tempoEnabled, tempoSettlementMode, tempoRefusalProblem } from "./mpp-tempo.js";
-import { startSanctionsScreen, sanctionsScreenStarted, sanctionsScreenStatus, sanctionsScreenOperatorView } from "./sanctions-screen.js";
+import { startSanctionsScreen, sanctionsScreenStarted, sanctionsScreenStatus, sanctionsScreenOperatorView, screenAddresses, sanctionsListRefreshMs } from "./sanctions-screen.js";
 import { createX402PayerScreen, x402PayerScreenView } from "./x402-payer-screen.js";
 import { settleComplianceView } from "./settle-compliance.js";
 import { sanctionedRegionsMiddleware, sanctionedRegionsView, sanctionsReportWord, geoBlockProvenance, warnGeoBlockProvenance } from "./sanctioned-regions.js";
@@ -11522,7 +11522,18 @@ let REFERRAL_LEGS = null;
 if (REFERRAL_ROUTES) {
   try {
     REFERRAL_BOOK = createReferralBook();
-    REFERRAL_LEGS = createReferralLegs();
+    // Each proven sale's split recipients are read against the sanctions list
+    // after the fact (the contract picks them inside the settlement): a
+    // listed one is a sanctions event an operator reviews, and the sale stands.
+    REFERRAL_LEGS = createReferralLegs({
+      screen: (address) => { const r = screenAddresses([address]); return r.ok ? false : r.reason === "listed" ? true : null; },
+      onListed: (hit) => recordSanctionsEvent({ kind: "split-leg-listed", address: hit.to, rail: "referral", network: "eip155:8453", amount: hit.amount, asset: "USDC", route: `GET /ref/${hit.slug}`, via: "referral-legs", detail: `settled referral sale, transaction ${String(hit.tx).slice(0, 80)}` }),
+    });
+    // Every stored payment is read again as the list is refreshed (and once
+    // shortly after boot, for a payment recorded before a list was loaded).
+    { const again = () => { REFERRAL_LEGS.rescreen().catch(() => {}); };
+      setTimeout(again, 5 * 60_000).unref();
+      setInterval(again, sanctionsListRefreshMs()).unref(); }
     // The owed answers, a file each on this process's disk, apart from the
     // book's index and never in the state database (the nightly backup copies
     // that; the directory's name is one the file backup leaves out).
@@ -11770,6 +11781,15 @@ app.get("/__operator/referral-legs.json", async (req, res) => {
   const thisYear = new Date().getUTCFullYear();
   const y = /^\d{4}$/.test(String(req.query?.year || "")) ? Number(req.query.year) : thisYear;
   try { res.json({ enabled: true, ...(await REFERRAL_LEGS.totals(y)), recorded: REFERRAL_LEGS.view() }); } catch (e) { res.status(503).json({ error: "the split records could not be read", detail: redactSecrets(String(e?.message || e)).slice(0, 160) }); }
+});
+// Read every recorded split's recipients against the sanctions list as it is
+// now (the same pass the server runs as the list refreshes). Counts only.
+app.post("/__operator/referral-legs/rescreen", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  if (operatorHeavyLimited(req, res)) return;
+  res.set("Cache-Control", "private, no-store");
+  if (!REFERRAL_LEGS) return res.json({ enabled: false });
+  res.json({ enabled: true, ...(await REFERRAL_LEGS.rescreen()) });
 });
 // Per tool over one window (?days=, default 30, at most 90): the answers the
 // referral copy served, the sales booked for it in the sales ledger (gross and
