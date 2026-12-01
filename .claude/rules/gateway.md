@@ -297,8 +297,8 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   calls no model: each filer-written field reaches its markdown through `filerText` (one line, no link, tag or quote
   marker). `scripts/test-report-grounding.js` runs each with a planted directive.
 - **Image links** (`src/tools/llm-images-fast-kit.js`): a tier walks `tierLinks(tier)`: its `chain`, then each
-  `rowGated` link whose bounds are in the private table (`media.<id>`, in `REQUIRED`); public copy and the wiki
-  name the chain only. Every image call sends `response_format: "b64_json"`. Suite:
+  `rowGated` link whose bounds are in the private table (`media.<id>`; the row is the switch, added after a
+  supervised call, and is not a required key); public copy and the wiki name the chain only. Every image call sends `response_format: "b64_json"`. Suite:
   `scripts/test-images-row-gated-link.js`.
 - **Live speech list** (`src/speech-live-voices.js`): the upstream's speech model list, read hourly in production
   (`speechListWanted`; `OPENROUTER_SPEECH_MODELS_URL` is a test stub), bounded in bytes, entries and voices. A fresh

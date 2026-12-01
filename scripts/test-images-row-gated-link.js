@@ -52,7 +52,7 @@ const sent = () => calls.map((c) => c.body.model).join(",");
 // ---- without the row: the route is its chain and nothing else ----
 setUpstreamCostsForTest(strip(rows(false), GATED.model));
 ok(linkBounds(GATED) === null && tierLinks(TIER).length === TIER.chain.length, "no row: the walk is the chain");
-ok(upstreamCostsGaps().includes(`media.${GATED.model}`), "a table without the row reads a gap naming it");
+ok(!upstreamCostsGaps().some((g) => g.includes(GATED.model)), "a table without the row is not incomplete for it: the row is the switch, not a required key");
 ok(!mediaMarginTable().some((r) => r.model === GATED.model), "no row: the margin table does not list the link");
 {
   perModel = { [PRIMARY]: DOWN, [FAILOVER]: DOWN };
@@ -63,7 +63,6 @@ ok(!mediaMarginTable().some((r) => r.model === GATED.model), "no row: the margin
 // ---- with the row: it joins after the chain ----
 setUpstreamCostsForTest(rows(true));
 ok(linkBounds(GATED) && tierLinks(TIER).map((l) => l.model).join(",") === `${PRIMARY},${FAILOVER},${GATED.model}`, "with the row: the link is walked last");
-ok(!upstreamCostsGaps().includes(`media.${GATED.model}`), "and the gap is gone");
 {
   const row = mediaMarginTable().find((r) => r.model === GATED.model);
   ok(row && row.tier === "v1-images" && row.price === TIER.price && withinMargin(row.price, row.worst), "with the row: the margin table holds the link against the route's price");

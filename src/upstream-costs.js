@@ -58,9 +58,10 @@ const REQUIRED = [
   ["openai", "gpt-image-2.6-flare"], ["openai", "gpt-image-2.6-sunburst"],
   // The image edit route's only link (llm-images-fast-kit.js).
   ["media", "black-forest-labs/flux-3-image-klein"],
-  // The /v1/images/generations link that joins the walk only while this row
-  // is present (llm-images-fast-kit.js rowGated, tierLinks).
-  ["media", "microsoft/mai-image-2.7-flash"],
+  // Not listed here on purpose: a `rowGated` image link's row
+  // (llm-images-fast-kit.js tierLinks). That row is the link's switch, added
+  // after a supervised call has measured the model, so a table without it is
+  // complete and the link stays out of the walk.
   // The image-to-video route (llm-images-fast-kit.js ANIMATE_COST_KEY): the
   // video model's 4 s silent 720p clip with a first frame, its own row so
   // either input mode reprices by one table edit.
