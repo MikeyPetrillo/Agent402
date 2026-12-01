@@ -704,7 +704,7 @@ holds it.
 | `LIGHTNING_MINT_MAX_PER_MIN` | Lightning invoices minted for everyone per minute; past it only the Lightning option is left out of the 402. |  | `src/lightning-config.js` |
 | `LIGHTNING_MIN_PRICE_USD` | Least route price, in USD, that is offered Lightning. |  | `src/lightning-config.js` |
 | `LIGHTNING_NETWORK` | The Lightning network the wallet is on: mainnet, signet or regtest (no default; unset keeps Lightning off). |  | `src/lightning-config.js` |
-| `LIGHTNING_REFUND_MAX_FEE_SATS` | Most a Lightning refund send may pay in routing fees, in sats. |  | `src/lightning-refunds.js` |
+| `LIGHTNING_REFUND_MAX_FEE_SATS` | Most a Lightning refund send may pay the network in fees, in sats. |  | `src/lightning-refunds.js` |
 | `LIGHTNING_SWEEP_HIGH_USD` | Received Lightning balance, in USD at the current rate, past which lightningBalance reads sweep_due. |  | `src/lightning-config.js` |
 | `LIGHTNING_TEST_RATE_USD` | A fixed BTC/USD rate for test suites; read only outside production, with the test wallet or a wallet on regtest or signet. |  | `src/server.js` |
 | `LIGHTNING_WALLET_MNEMONIC` | On this server only test-fake:<seed> (the in-memory test wallet, refused in production) is read; the real seed belongs in the Lightning wallet service only, and a seed set here is named in a boot line and never read. |  | `src/lightning-config.js`, `src/lightning-wallet.js` |

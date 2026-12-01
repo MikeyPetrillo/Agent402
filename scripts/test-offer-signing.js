@@ -255,12 +255,13 @@ await test("the signer adds the header to a 402 only, inside the header budget, 
 // ---- through the server ----
 const decodePr = (res) => JSON.parse(Buffer.from(res.headers.get("payment-required"), "base64").toString("utf8"));
 const HASH = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "offer" }) };
-// A booted test server names itself by the port it asked for (0).
-const BOOT_DID = didWebOf("http://127.0.0.1:0");
+// A port-0 boot binds first and names itself by the port it holds.
+let BOOT_DID = null;
 let off = null, on = null;
 try {
   off = await bootPaidWires({ label: "offers-off" });
   on = await bootPaidWires({ label: "offers-on", env: { ...ENV_A, OFFER_RETIRED_KEYS: JSON.stringify([{ kid: "o0", x: xOf(B), validUntil: "2026-01-01T00:00:00Z" }]) } });
+  BOOT_DID = didWebOf(`http://127.0.0.1:${new URL(on.url).port}`);
 
   await test("without a key: no offer header, no key routes, no check route, nothing logged", async () => {
     const r = await fetch(`${off.url}/api/hash`, HASH);
