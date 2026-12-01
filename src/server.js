@@ -939,6 +939,7 @@ import { guidesIndex, guidePage, guideTitles, guidesNaming, BUYING_AT_VOLUME_PAT
 // Tool pages link the guides whose text names their route.
 setToolGuidesProvider(guidesNaming);
 import { skillsIndex, skillPackPage, skillPacksJson, SKILL_PACKS, STOCK_CORE_PACK_SLUGS, packServedInFull, buildPromptMessages, skillPackOfToolSlug } from "./skills.js";
+import { withTierCanonical } from "./tier-canonical.js";
 import { docsPage, docsApi, DOCS_SITE_ROUTES, docsSlugs } from "./docs.js";
 import { changelogPage, changelogArchivePage, changelogRss } from "./changelog.js";
 import { playgroundPage, playgroundToolEntry, PLAYGROUND_TOOL_PATH } from "./playground.js";
@@ -10484,7 +10485,8 @@ app.get("/tools/:slug", (req, res) => {
   // The method alias (POST on a GET-only path, GET/HEAD on a POST-only path)
   // runs only when the catalog has no route of the other method at this path.
   const otherMethodRouted = !!CATALOG[`${tool.method === "GET" ? "POST" : "GET"} ${tool.path}`];
-  htmlCache(res, 300, 900).send(skillPackCanonical(tool.slug, toolPage(BASE_URL, tool, related, { computePayable: POW_SLUGS.has(tool.slug), powDifficulty: POW_DIFFICULTY, cacheTtl: cachePolicy?.ttl ?? null, otherMethodRouted, mpp: mppOffered() })));
+  // A tier variant's page names its base tier's page as canonical (src/tier-canonical.js).
+  htmlCache(res, 300, 900).send(withTierCanonical(skillPackCanonical(tool.slug, toolPage(BASE_URL, tool, related, { computePayable: POW_SLUGS.has(tool.slug), powDifficulty: POW_DIFFICULTY, cacheTtl: cachePolicy?.ttl ?? null, otherMethodRouted, mpp: mppOffered() })), BASE_URL, tool.slug, (s) => tools.some((t) => t.slug === s)));
 });
 // A skill pack's catalog page points its canonical at the pack page (/skills/<pack>).
 function skillPackCanonical(toolSlug, html) {
