@@ -291,6 +291,12 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   names, roles, security titles); the LinkedIn article quotes the research report and its source list. The IPO digest
   calls no model: each filer-written field reaches its markdown through `filerText` (one line, no link, tag or quote
   marker). `scripts/test-report-grounding.js` runs each with a planted directive.
+- **Federal contractor report** (`src/tools/contractor-report-kit.js`, `POST /v1/contractor-report`): six keyless
+  reads of the USAspending.gov award search for one recipient name or UEI, totals summed in code, one synthesis
+  call behind the chat gateway's settle point. No DUNS number or address is requested or kept (the source's notice
+  restricts both), exclusion records are not read and the report says so, and every fetched name and description
+  reaches the model inside `quotedMaterial`. A read the source refuses as malformed is our 500. Not marked cleared
+  for resale. Suite: `scripts/test-contractor-report.js`; live probe leg in `scripts/test-report-probes.js`.
 - **Named speech and transcription models** (`src/speech-additions.js`): newer models from providers already
   sent to, reachable only by `model` on `POST /v1/audio/speech` (`speechAdditions()`, the whole chain behind
   the named one) and on the URL transcribe routes (`sttAdditions(tier)`, `sttModelOf`; over the transcription

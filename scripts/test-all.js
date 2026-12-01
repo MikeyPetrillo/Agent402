@@ -326,7 +326,7 @@ const NETWORK = new Set([
   "/v1/domain-audit", "/v1/domain-audit/pro",
   // recall-report (openFDA + synthesis, 503 without OPENROUTER_API_KEY) and the
   // deterministic ipo-report (EDGAR full-text search) - live upstreams.
-  "/v1/token-brief", "/v1/filing-report", "/v1/recall-report", "/v1/ipo-report", "/v1/insider-report", "/v1/research/market-brief", "/v1/linkedin-article",
+  "/v1/token-brief", "/v1/filing-report", "/v1/recall-report", "/v1/contractor-report", "/v1/ipo-report", "/v1/insider-report", "/v1/research/market-brief", "/v1/linkedin-article",
   // ticker-pack: the bundle - runs the dossier + insider composites in-process
   // plus live SEC EDGAR reads; 503 without OPENROUTER_API_KEY, same tolerance.
   "/v1/ticker-pack",

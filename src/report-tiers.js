@@ -13,6 +13,7 @@ import { DOSSIER_TIERS } from "./tools/dossier-kit.js";
 import { FUND_TIERS } from "./tools/fund-report-kit.js";
 import { DOMAIN_AUDIT_TIERS } from "./tools/domain-audit-kit.js";
 import { RECALL_TIERS } from "./tools/recall-report-kit.js";
+import { CONTRACTOR_TIERS } from "./tools/contractor-report-kit.js";
 import { INSIDER_TIERS } from "./tools/insider-flow-kit.js";
 import { TOKEN_RISK_TIERS } from "./tools/token-risk-kit.js";
 import { TOKEN_BRIEF_TIERS } from "./tools/token-brief-kit.js";
@@ -23,7 +24,7 @@ import { LINKEDIN_TIERS } from "./tools/linkedin-article-kit.js";
 
 export const REPORT_TIERS = {
   ...RESEARCH_TIERS, ...DOSSIER_TIERS, ...FUND_TIERS, ...DOMAIN_AUDIT_TIERS,
-  ...RECALL_TIERS, ...INSIDER_TIERS, ...TOKEN_RISK_TIERS, ...TOKEN_BRIEF_TIERS,
+  ...RECALL_TIERS, ...CONTRACTOR_TIERS, ...INSIDER_TIERS, ...TOKEN_RISK_TIERS, ...TOKEN_BRIEF_TIERS,
   ...FILING_TIERS, ...TICKER_PACK_TIERS, ...LINKEDIN_TIERS,
 };
 
@@ -71,6 +72,7 @@ export function reportLadderProse({ humanProducts = null, monitorProducts = null
     tiers("SEC filing", ["filing-report"]),
     tiers("domain audit", ["domain-audit", "domain-audit-pro"]),
     tiers("FDA recall", ["recall-report"]),
+    tiers("federal contractor", ["contractor-report"]),
     tiers("insider flow", ["insider-report"]),
     tiers("market brief", ["market-brief"]),
     ...(rugcheckEnabled() ? [tiers("token brief", ["token-brief"])] : []),

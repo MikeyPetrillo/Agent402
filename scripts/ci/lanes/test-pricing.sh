@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (96 scripts, one process each)
+# @step 1: Offline suites (97 scripts, one process each)
 # Moved here from test-unit-a (2026-08-25 rebalance): the pricing lane was
 # one 4.5-minute test; with that test bounded (see countTokensBounded in
 # llm-gateway-kit.js) it had four minutes of headroom.
@@ -75,6 +75,8 @@ t node scripts/test-attribution-wording.js
 t node scripts/test-sample-reports.js
 # openFDA 404 = no matches, an empty result: recall-report must not 502 on it (offline)
 t node scripts/test-recall-nomatch.js
+# Federal contractor report: inputs, six award searches with no DUNS or address kept, fenced records, refusals before the model, product wiring (offline)
+t node scripts/test-contractor-report.js
 # Free email alerts engine: double opt-in, signed links, change-only daily email, caps (offline)
 t node scripts/test-free-alerts.js
 t node scripts/test-free-alert-probes.js

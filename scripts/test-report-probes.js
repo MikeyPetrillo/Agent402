@@ -96,6 +96,24 @@ const LEGS = [
     expect: (r) => (r && typeof r === "object" ? null : "no object returned"),
   },
   {
+    // The handler feeds the probe into the grounding and appendix stages;
+    // both run here on the live rows. No DUNS number reaches either.
+    name: "contractor    probeContractor",
+    run: () => import("../src/tools/contractor-report-kit.js").then((m) => m.probeContractor("Lockheed Martin")),
+    expect: (r) => (Object.values(r?.status || {}).some((v) => /as malformed/.test(v)) ? `a read was refused as malformed: ${JSON.stringify(r.status)}` : !Array.isArray(r?.awards) ? "awards is not an array" : !r.awards.length ? "no award rows for a recipient with awards on record" : !r.awards[0].awardId || !/^https:\/\/www\.usaspending\.gov\/award\//.test(r.awards[0].url) ? "the largest award has no id or record link" : null),
+    consumers: [
+      async (r) => {
+        const m = await import("../src/tools/contractor-report-kit.js");
+        if (!m.contractorHasRecords(r)) throw new TypeError("contractorHasRecords read a recipient with awards as empty");
+        const g = m.contractorGrounding(r);
+        if (typeof g.material !== "string" || !g.material.includes("=== TOTALS ===") || g.numbered.length !== r.sources.length) throw new TypeError("contractorGrounding built no material");
+        const tables = m.contractorTables(r);
+        if (!tables.some((t) => t.name === "awards" && t.rows.length === r.awards.length)) throw new TypeError("contractorTables lost the award rows");
+        if (/duns/i.test(JSON.stringify([r, g, tables]))) throw new TypeError("a DUNS field reached the probe output");
+      },
+    ],
+  },
+  {
     name: "token-risk    readTokenFacts",
     run: () => import("../src/tools/token-facts.js").then((m) => m.readTokenFacts({ chain: "base", address: BRETT })),
     expect: (r) => (r && typeof r === "object" && r.totalSupply != null ? null : "no token facts returned"),

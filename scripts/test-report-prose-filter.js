@@ -106,6 +106,21 @@ KITS["recall-report-kit.js"] = async () => {
   check("recall-report", out, (o) => o.report);
 };
 
+// ---- federal contractor ----------------------------------------------------------
+KITS["contractor-report-kit.js"] = async () => {
+  const { makeContractorHandler } = await import("../src/tools/contractor-report-kit.js");
+  const year = { aggregated_amount: 1000, time_period: { fiscal_year: "2025" }, Contract_Obligations: 1000 };
+  const award = { "Award ID": "EX0001C0001", "Recipient Name": "EXAMPLE SYSTEMS INC", "Award Amount": 1000, "Awarding Agency": "Department of Example", Description: "SERVICES", generated_internal_id: "CONT_AWD_EX0001C0001_0000_-NONE-_-NONE-" };
+  stubFetch(() => reply(HOSTILE), (u) => {
+    if (u.includes("spending_over_time")) return asResponse({ results: [year] });
+    if (u.includes("spending_by_award_count")) return asResponse({ results: { contracts: 1 } });
+    if (u.includes("spending_by_award/")) return asResponse({ results: [award] });
+    return asResponse({ results: [] });
+  });
+  const out = await makeContractorHandler("contractor-report")({ recipient: "Example Systems" });
+  check("contractor-report", out, (o) => o.report);
+};
+
 // ---- domain audit --------------------------------------------------------------
 KITS["domain-audit-kit.js"] = async () => {
   const { makeDomainAuditHandler } = await import("../src/tools/domain-audit-kit.js");

@@ -21,6 +21,7 @@ import { FUND_TOOLS } from "./tools/fund-report-kit.js";
 import { DOMAIN_AUDIT_TOOLS } from "./tools/domain-audit-kit.js";
 import { TOKEN_RISK_TOOLS } from "./tools/token-risk-kit.js";
 import { RECALL_TOOLS } from "./tools/recall-report-kit.js";
+import { CONTRACTOR_TOOLS } from "./tools/contractor-report-kit.js";
 import { INSIDER_TOOLS } from "./tools/insider-flow-kit.js";
 import { TOKEN_BRIEF_TOOLS } from "./tools/token-brief-kit.js";
 import { TICKER_PACK_TOOLS } from "./tools/ticker-pack-kit.js";
@@ -35,7 +36,7 @@ export const SETTLE_FIRST_CATALOG_TOOLS = [...SEARCH_TOOLS, ...IMAGE_GEN_TOOLS, 
  *  gateway's settle point (fetchOpenRouter), and an image they draw through the
  *  image tiers' own, so an armed run settles before its first paid call and
  *  after its own checks and free source reads. */
-export const SETTLE_FIRST_REPORT_TOOLS = [...RESEARCH_DEEP_TOOLS, ...DOSSIER_TOOLS, ...FUND_TOOLS, ...DOMAIN_AUDIT_TOOLS, ...TOKEN_RISK_TOOLS, ...RECALL_TOOLS, ...INSIDER_TOOLS, ...TOKEN_BRIEF_TOOLS, ...TICKER_PACK_TOOLS, ...FILING_WATCH_TOOLS, ...LINKEDIN_TOOLS]
+export const SETTLE_FIRST_REPORT_TOOLS = [...RESEARCH_DEEP_TOOLS, ...DOSSIER_TOOLS, ...FUND_TOOLS, ...DOMAIN_AUDIT_TOOLS, ...TOKEN_RISK_TOOLS, ...RECALL_TOOLS, ...CONTRACTOR_TOOLS, ...INSIDER_TOOLS, ...TOKEN_BRIEF_TOOLS, ...TICKER_PACK_TOOLS, ...FILING_WATCH_TOOLS, ...LINKEDIN_TOOLS]
   .filter((t) => EXPENSIVE_COMPOSITE_SLUGS.has(t.slug) && !OWN_GLOBAL_BOUND_SLUGS.has(t.slug));
 /** The image tiers that share the images handler (not the video routes: their
  *  jobs are parked and resumed across calls), dub and redact-chat, behind the chat gateway's settle point. */

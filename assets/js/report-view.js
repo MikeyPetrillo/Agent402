@@ -107,7 +107,7 @@
     // Every report KIND we sell needs a row here: a missing one silently prints
     // "Deep Research Report" on someone else's delivered report.
     return { dossier: "Company Due-Diligence Dossier", fund: "Fund Portfolio Report (13F)",
-      domain: "Domain Security Audit", recall: "FDA Recall Report", insider: "Insider Flow Report (Form 4)",
+      domain: "Domain Security Audit", recall: "FDA Recall Report", contractor: "Federal Contractor Report", insider: "Insider Flow Report (Form 4)",
       filing: "SEC Filing Report", token: "Solana Token Due-Diligence Brief", ipo: "IPO Pipeline Digest", ticker: "Ticker Pack",
       research: "Deep Research Report", linkedin: "LinkedIn Article" }[kind] || "Deep Research Report";
   }
@@ -232,7 +232,7 @@
   }
 
   function inputNoun(kind) {
-    return { dossier: "ticker", insider: "ticker", fund: "fund name or ticker", domain: "domain", research: "question", recall: "drug, food or device", filing: "ticker", token: "token mint", ticker: "ticker", linkedin: "topic" }[kind] || "subject";
+    return { dossier: "ticker", insider: "ticker", fund: "fund name or ticker", domain: "domain", research: "question", recall: "drug, food or device", contractor: "company name or UEI", filing: "ticker", token: "token mint", ticker: "ticker", linkedin: "topic" }[kind] || "subject";
   }
   // Google Analytics key events (assets/js/ga-loader.js defines gtag only
   // where GA is configured and allowed): the product and the kind only, never

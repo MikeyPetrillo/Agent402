@@ -54,7 +54,7 @@ const EXPECTED = [
   "research", "research-pro", "research-max", "dossier", "dossier-max",
   "fund-report", "fund-report-max", "domain-audit", "domain-audit-pro",
   "token-risk", "token-risk-pro",
-  "recall-report", "insider-report", "market-brief", "token-brief", "ticker-pack", "filing-report", "linkedin-article",
+  "recall-report", "contractor-report", "insider-report", "market-brief", "token-brief", "ticker-pack", "filing-report", "linkedin-article",
   "v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-videos", "image-animate",
   "decide-execute",
 ];

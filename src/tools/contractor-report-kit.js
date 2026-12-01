@@ -1,0 +1,351 @@
+// contractor-report-kit: FEDERAL CONTRACTOR REPORT for one recipient name or
+// UEI. Reads USAspending.gov's public award search (keyless): the recipients
+// the search matched, obligations by fiscal year and award type, contract
+// obligations by awarding agency, the largest prime contract awards with their
+// ids and record links, and the largest sub-award records. Every figure comes
+// from those records (deterministic probes, totals summed in code); the
+// synthesis only organizes and explains them. Same skeleton as recall-report:
+// settleWithin() fan-out -> grounding-strict synthesis -> numbered sources ->
+// data appendix. Settlement-safe (throws >= 400 on failure), WALLET_ONLY, not
+// cached. Gated on OPENROUTER_API_KEY (503 without it).
+//
+// What the source's own notice restricts stays out of every answer: no DUNS
+// number is requested or returned, and no recipient address. Exclusion
+// (debarment) records live in another system whose keyed interface this kit
+// does not read; the report says so and never states an exclusion status.
+import { stepProgress } from "../job-progress.js";
+import { completeSynthesis, proseOf, reportChat, costOf, settleWithin } from "../report-synthesis.js";
+import { checkReportGrounding, sanitizeReportProse, quotedMaterial, neutralizeQuoteMarkers, QUOTED_MATERIAL_RULE } from "../report-grounding.js";
+import { bad, upstreamUserId } from "./llm-gateway-kit.js";
+import { safeFetch } from "./fetch-guard.js";
+import { ceilingPassed } from "../run-ceiling.js";
+import { recordCompositeUsage } from "../composite-spend-guard.js";
+import { notChargedHere } from "../not-charged.js";
+
+function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
+
+const SYNTH = "anthropic/claude-opus-5";
+export const CONTRACTOR_MODELS = [SYNTH];
+// Priced and capped as the recall report is: one synthesis call over a
+// records block of the same order (rows of public records, no web search).
+export const CONTRACTOR_TIERS = {
+  "contractor-report": { price: "$0.60", maxUpstreamUsd: 0.35, topAwards: 15, agencies: 10, subAwards: 10, recipients: 10, synthMaxTokens: 4800, words: "~1,000" },
+};
+const SYNTH_TIMEOUT_MS = 120_000;
+const PROBE_TIMEOUT_MS = 30_000;
+const MAX_QUERY_CHARS = 80;
+const MAX_DESCRIPTION_CHARS = 300;
+
+export const USASPENDING_API_HOST = "api.usaspending.gov";
+const API = `https://${USASPENDING_API_HOST}/api/v2`;
+const SITE = "https://www.usaspending.gov";
+// The award search reaches back to this date and no further (the source's own limit).
+export const EARLIEST_SEARCH_DATE = "2007-10-01";
+const CONTRACT_TYPE_CODES = ["A", "B", "C", "D"]; // definitive contracts, purchase orders, delivery orders, BPA calls
+export const NOT_AFFILIATED = "Not affiliated with or endorsed by any government agency.";
+export const CONTRACTOR_DISCLAIMER = `A summary of public federal award records published on USAspending.gov. ${NOT_AFFILIATED} Not legal, procurement or investment advice. A name is searched as text across recipient records and can match more than one organization, so check each award record before relying on it.`;
+export const EXCLUSIONS_NOTE = "Exclusion (suspension and debarment) records are not part of this report. They are published at https://sam.gov under Exclusions.";
+// The source's notice asks for written attribution where recipient names it licensed appear.
+export const NAME_ATTRIBUTION = "Recipient names in older award records may derive from D&B Open Data (source: Dun & Bradstreet), as USAspending.gov notes.";
+
+export function normContractorQuery(input) {
+  const raw = typeof input === "string" ? input : input?.recipient ?? input?.query ?? input?.name ?? input?.uei ?? "";
+  if (raw != null && typeof raw === "object") throw bad('"recipient" must be a string: a company or recipient name, or a 12-character UEI');
+  const q = String(raw ?? "").replace(/\s+/g, " ").trim();
+  if (!q) throw bad('"recipient" is required: a company or recipient name, or a 12-character UEI, e.g. "Lockheed Martin"');
+  if (q.length < 3 || q.length > MAX_QUERY_CHARS) throw bad(`"recipient" must be 3-${MAX_QUERY_CHARS} characters`);
+  if (!/^[\p{L}\p{N} .,'()&+/-]+$/u.test(q)) throw bad('"recipient" contains unsupported characters');
+  if ((q.match(/[\p{L}\p{N}]/gu) || []).length < 3) throw bad('"recipient" needs at least three letters or digits');
+  return q;
+}
+/** A UEI is twelve letters and digits; a twelve-character word with no digit is read as a name. */
+export const looksLikeUei = (q) => /^[A-Za-z0-9]{12}$/.test(String(q)) && /\d/.test(String(q)) && /[A-Za-z]/.test(String(q));
+
+/** The US federal fiscal year a UTC date falls in (it starts on October 1). */
+export function fiscalYearOf(date = new Date()) {
+  return date.getUTCMonth() >= 9 ? date.getUTCFullYear() + 1 : date.getUTCFullYear();
+}
+
+const num = (v) => { const n = Number(v); return v != null && v !== "" && Number.isFinite(n) ? n : null; };
+const line = (v, max = 200) => (v == null ? "" : String(v).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max));
+const dateOf = (v) => (/^\d{4}-\d{2}-\d{2}/.test(String(v ?? "")) ? String(v).slice(0, 10) : "");
+/** A dollar figure as the report and the model's material both write it. */
+export function fmtUsd(n) {
+  const v = num(n);
+  if (v == null) return "n/a";
+  return `${v < 0 ? "-" : ""}$${Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+const MALFORMED_STATUSES = new Set([400, 404, 405, 415, 422]);
+export const MALFORMED_RE = /refused the search as malformed/;
+/** One POST read of the award search. An upstream refusal or a body that is
+ *  not JSON is a 502 naming the host (never an answer); a 502 or 504 is tried
+ *  once more unless the run's ceiling has passed. */
+async function usaPost(path, body) {
+  const url = `${API}${path}`;
+  let html;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      ({ html } = await safeFetch(url, { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json", Accept: "application/json" }, maxBytes: 2 * 1024 * 1024, timeoutMs: PROBE_TIMEOUT_MS, ownUpstream: true }));
+      break;
+    } catch (e) {
+      if (attempt === 0 && !ceilingPassed() && (e?.statusCode === 502 || e?.statusCode === 504)) continue;
+      // The source refusing the request's own shape is our request at fault, and reads so (MALFORMED_RE).
+      if (e?.statusCode === 422) throw Object.assign(bad(`${USASPENDING_API_HOST} refused the search${MALFORMED_STATUSES.has(e.upstreamStatus) ? " as malformed" : ""}${e.upstreamStatus ? ` (HTTP ${e.upstreamStatus})` : ""}`, 502), { attribution: "upstream", ...(e.upstreamStatus ? { upstreamStatus: e.upstreamStatus } : {}) });
+      throw e;
+    }
+  }
+  try { const j = JSON.parse(html); if (j && typeof j === "object") return j; } catch { /* below */ }
+  throw Object.assign(bad(`${USASPENDING_API_HOST} answered without JSON`, 502), { attribution: "upstream" });
+}
+const resultsOf = (data, what) => {
+  if (!Array.isArray(data?.results)) throw Object.assign(bad(`${USASPENDING_API_HOST} answered the ${what} search without a results list`, 502), { attribution: "upstream" });
+  return data.results;
+};
+
+const RECIPIENT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-[PCR]$/i;
+const LEVELS = { P: "parent", C: "child", R: "recipient" };
+const awardUrl = (id) => (typeof id === "string" && id && id.length <= 200 ? `${SITE}/award/${encodeURIComponent(id)}` : "");
+
+// Each row keeps only the fields named here: no DUNS number, no address.
+export function recipientRow(r) {
+  const id = RECIPIENT_ID_RE.test(String(r?.id ?? "")) ? String(r.id) : "";
+  return { name: line(r?.name), uei: /^[A-Za-z0-9]{12}$/.test(String(r?.uei ?? "")) ? String(r.uei).toUpperCase() : "", level: LEVELS[String(r?.recipient_level ?? "").toUpperCase()] || "", amount12mUsd: num(r?.amount), url: id ? `${SITE}/recipient/${id}/latest` : "" };
+}
+export function awardRow(r) {
+  return {
+    awardId: line(r?.["Award ID"], 80), recipient: line(r?.["Recipient Name"]), uei: /^[A-Za-z0-9]{12}$/.test(String(r?.["Recipient UEI"] ?? "")) ? String(r["Recipient UEI"]).toUpperCase() : "",
+    amountUsd: num(r?.["Award Amount"]), agency: line(r?.["Awarding Agency"]), subAgency: line(r?.["Awarding Sub Agency"]), type: line(r?.["Contract Award Type"], 60),
+    start: dateOf(r?.["Start Date"]), end: dateOf(r?.["End Date"]), description: line(r?.["Description"], MAX_DESCRIPTION_CHARS), url: awardUrl(r?.generated_internal_id),
+  };
+}
+export function subAwardRow(r) {
+  return {
+    subAwardId: line(r?.["Sub-Award ID"], 80), subAwardee: line(r?.["Sub-Awardee Name"]), date: dateOf(r?.["Sub-Award Date"]), amountUsd: num(r?.["Sub-Award Amount"]),
+    agency: line(r?.["Awarding Agency"]), primeAwardId: line(r?.["Prime Award ID"], 80), primeRecipient: line(r?.["Prime Recipient Name"]),
+    description: line(r?.["Sub-Award Description"], MAX_DESCRIPTION_CHARS), primeUrl: awardUrl(r?.prime_award_generated_internal_id),
+  };
+}
+export function yearRow(r) {
+  const fy = parseInt(r?.time_period?.fiscal_year, 10);
+  if (!Number.isInteger(fy) || fy < 1990 || fy > 2200) return null;
+  const v = (k) => Math.round((num(r?.[k]) ?? 0) * 100) / 100;
+  return { fy, contractsUsd: v("Contract_Obligations"), idvsUsd: v("Idv_Obligations"), grantsUsd: v("Grant_Obligations"), directUsd: v("Direct_Obligations"), loansUsd: v("Loan_Obligations"), otherUsd: v("Other_Obligations"), totalUsd: v("aggregated_amount") };
+}
+const COUNT_KEYS = ["contracts", "idvs", "grants", "direct_payments", "loans", "other"];
+
+/** The probe stage (no model): six keyless reads of the award search for one
+ *  name or UEI, each bounded, normalized to the rows the report prints.
+ *  Throws 502 when the award list or both aggregate reads could not be made. */
+export async function probeContractor(query, { topAwards = 15, agencies = 10, subAwards = 10, recipients = 10, now = new Date() } = {}) {
+  const q = normContractorQuery(query);
+  const endDate = now.toISOString().slice(0, 10);
+  const all = { recipient_search_text: [q], time_period: [{ start_date: EARLIEST_SEARCH_DATE, end_date: endDate }] };
+  const contracts = { ...all, award_type_codes: CONTRACT_TYPE_CODES };
+  const reads = {
+    awards: () => usaPost("/search/spending_by_award/", { filters: contracts, fields: ["Award ID", "Recipient Name", "Recipient UEI", "Award Amount", "Awarding Agency", "Awarding Sub Agency", "Contract Award Type", "Start Date", "End Date", "Description"], limit: topAwards, sort: "Award Amount", order: "desc" }).then((d) => resultsOf(d, "award").map(awardRow)),
+    years: () => usaPost("/search/spending_over_time/", { group: "fiscal_year", filters: all }).then((d) => resultsOf(d, "fiscal year").map(yearRow).filter(Boolean)),
+    agencies: () => usaPost("/search/spending_by_category/awarding_agency/", { filters: contracts, limit: agencies }).then((d) => resultsOf(d, "agency").map((r) => ({ name: line(r?.name), code: line(r?.code, 20), amountUsd: num(r?.amount) }))),
+    counts: () => usaPost("/search/spending_by_award_count/", { filters: all }).then((d) => { const r = d?.results; if (!r || typeof r !== "object" || Array.isArray(r)) throw bad(`${USASPENDING_API_HOST} answered the count search without counts`, 502); return Object.fromEntries(COUNT_KEYS.map((k) => [k, Math.max(0, Math.trunc(num(r[k]) ?? 0))])); }),
+    subawards: () => usaPost("/search/spending_by_award/", { filters: contracts, spending_level: "subawards", fields: ["Sub-Award ID", "Sub-Awardee Name", "Sub-Award Date", "Sub-Award Amount", "Awarding Agency", "Prime Award ID", "Prime Recipient Name", "Sub-Award Description"], limit: subAwards, sort: "Sub-Award Amount", order: "desc" }).then((d) => resultsOf(d, "sub-award").map(subAwardRow)),
+    recipients: () => usaPost("/recipient/", { keyword: q, limit: recipients }).then((d) => ({ rows: resultsOf(d, "recipient").map(recipientRow), total: Math.max(0, Math.trunc(num(d?.page_metadata?.total) ?? 0)) })),
+  };
+  const names = Object.keys(reads);
+  const legs = await Promise.all(names.map((k) => settleWithin(reads[k], PROBE_TIMEOUT_MS + 2_000)));
+  const status = {}, got = {};
+  names.forEach((k, i) => { status[k] = legs[i].ok ? "ok" : `failed: ${String(legs[i].error).slice(0, 120)}`; if (legs[i].ok) got[k] = legs[i].data; });
+  // Minimum evidence: the award list, and one of the two aggregate reads.
+  // A read the source refused as malformed is our own request at fault: a 500, counted as ours.
+  if ((!got.awards || !(got.years || got.agencies)) && names.some((k) => MALFORMED_RE.test(status[k]))) throw bad(`The federal award search could not be made (${names.filter((k) => MALFORMED_RE.test(status[k])).join(", ")}).${notChargedHere()}`, 500);
+  if (!got.awards || !(got.years || got.agencies)) throw bad(`Could not read enough of the federal award records (${USASPENDING_API_HOST}: ${names.map((k) => `${k} ${status[k]}`).join("; ")}).${notChargedHere()} Please retry.`, 502);
+
+  const currentFy = fiscalYearOf(now);
+  // Fiscal years from the first with any obligation to the last with any.
+  let years = got.years || null;
+  if (years) {
+    years = years.slice().sort((a, b) => a.fy - b.fy);
+    const active = years.map((y, i) => (y.totalUsd !== 0 || y.contractsUsd !== 0 ? i : -1)).filter((i) => i >= 0);
+    years = active.length ? years.slice(active[0], active.at(-1) + 1) : [];
+  }
+  const sum = (rows, k) => Math.round(rows.reduce((a, r) => a + (r[k] || 0), 0) * 100) / 100;
+  const totals = years ? {
+    contractObligationsUsd: sum(years, "contractsUsd"), allObligationsUsd: sum(years, "totalUsd"),
+    firstFy: years.length ? years[0].fy : null, lastFy: years.length ? years.at(-1).fy : null,
+    peakFy: years.length ? years.reduce((a, y) => (y.contractsUsd > a.contractsUsd ? y : a)).fy : null,
+  } : null;
+  const recipientNames = [...new Set(got.awards.map((a) => a.recipient).filter(Boolean))];
+  const body = (path) => `${API}${path}`;
+  const sources = [
+    { key: "awards", title: `Largest prime contract awards matching "${q}" - USAspending.gov award search (largest first)`, url: body("/search/spending_by_award/") },
+    { key: "years", title: `Obligations by fiscal year and award type matching "${q}" - USAspending.gov`, url: body("/search/spending_over_time/") },
+    { key: "agencies", title: `Contract obligations by awarding agency matching "${q}" - USAspending.gov`, url: body("/search/spending_by_category/awarding_agency/") },
+    { key: "counts", title: `Award counts by type matching "${q}" - USAspending.gov`, url: body("/search/spending_by_award_count/") },
+    { key: "subawards", title: `Largest sub-award records matching "${q}" - USAspending.gov award search`, url: body("/search/spending_by_award/") },
+    { key: "recipients", title: `Recipient profiles matching "${q}" - USAspending.gov recipient search`, url: body("/recipient/") },
+  ].filter((s) => got[s.key]);
+  return {
+    query: q, queryType: looksLikeUei(q) ? "uei" : "name", status, window: { start: EARLIEST_SEARCH_DATE, end: endDate }, currentFy,
+    awards: got.awards, years, agencies: got.agencies || null, counts: got.counts || null, subawards: got.subawards || null,
+    recipients: got.recipients?.rows || null, recipientsTotal: got.recipients ? got.recipients.total : null,
+    totals, recipientNames, filters: { all, contracts }, sources,
+  };
+}
+
+/** Whether the search matched anything at all. */
+export function contractorHasRecords(pr) {
+  const counted = pr?.counts ? COUNT_KEYS.reduce((a, k) => a + (pr.counts[k] || 0), 0) : 0;
+  return Boolean(pr?.awards?.length || (pr?.years || []).length || counted > 0);
+}
+
+/** The grounding blocks, the numbered sources and the header line, built in
+ *  code from a probe result. Exported so the probe lane can feed a live probe
+ *  through the stage the handler feeds it through. */
+export function contractorGrounding(pr, t = CONTRACTOR_TIERS["contractor-report"]) {
+  const numbered = pr.sources.map((s, i) => ({ n: i + 1, title: s.title, url: s.url }));
+  const cite = Object.fromEntries(pr.sources.map((s, i) => [s.key, i + 1]));
+  const tag = (k) => (cite[k] ? `[${cite[k]}]` : "");
+  const yearLines = (pr.years || []).map((y) => `FY${y.fy}${y.fy === pr.currentFy ? " (in progress)" : ""}: contracts ${fmtUsd(y.contractsUsd)}; indefinite delivery vehicles ${fmtUsd(y.idvsUsd)}; grants ${fmtUsd(y.grantsUsd)}; direct payments ${fmtUsd(y.directUsd)}; loans ${fmtUsd(y.loansUsd)}; other ${fmtUsd(y.otherUsd)}; all award types ${fmtUsd(y.totalUsd)}`).join("\n");
+  const total = pr.totals?.contractObligationsUsd;
+  const share = (a) => (total > 0 && a.amountUsd != null ? ` (${(Math.round((a.amountUsd / total) * 1000) / 10).toFixed(1)}% of all contract obligations)` : "");
+  const agencyLines = (pr.agencies || []).map((a, i) => `${i + 1}. ${a.name || "?"}${a.code ? ` (${a.code})` : ""}: ${fmtUsd(a.amountUsd)}${share(a)}`).join("\n");
+  const awardLines = pr.awards.map((a, i) => `${i + 1}. ${a.awardId || "?"} · ${fmtUsd(a.amountUsd)} · RECIPIENT: ${a.recipient || "?"}${a.uei ? ` (UEI ${a.uei})` : ""} · AGENCY: ${a.agency || "?"}${a.subAgency && a.subAgency !== a.agency ? ` / ${a.subAgency}` : ""} · TYPE: ${a.type || "?"} · PERIOD: ${a.start || "?"} to ${a.end || "?"} · DESCRIPTION: ${a.description || "?"}`).join("\n");
+  const subLines = (pr.subawards || []).map((s, i) => `${i + 1}. ${s.subAwardId || "?"} · ${fmtUsd(s.amountUsd)} · ${s.date || "?"} · SUB-AWARDEE: ${s.subAwardee || "?"} · PRIME RECIPIENT: ${s.primeRecipient || "?"} · PRIME AWARD: ${s.primeAwardId || "?"} · AGENCY: ${s.agency || "?"} · DESCRIPTION: ${s.description || "?"}`).join("\n");
+  const recipientLines = (pr.recipients || []).map((r, i) => `${i + 1}. ${r.name || "?"}${r.uei ? ` · UEI ${r.uei}` : ""}${r.level ? ` · ${r.level} record` : ""} · awards in the trailing 12 months (all types): ${fmtUsd(r.amount12mUsd)}`).join("\n");
+  const c = pr.counts;
+  const totalsLines = [
+    c ? `Awards on record ${tag("counts")}: contracts ${c.contracts}; indefinite delivery vehicles ${c.idvs}; grants ${c.grants}; direct payments ${c.direct_payments}; loans ${c.loans}; other ${c.other}.` : "Award counts: not read.",
+    pr.totals && pr.totals.firstFy != null ? `Contract obligations FY${pr.totals.firstFy} to FY${pr.totals.lastFy} ${tag("years")}: ${fmtUsd(pr.totals.contractObligationsUsd)}. Obligations of all award types over the same years: ${fmtUsd(pr.totals.allObligationsUsd)}. Fiscal year with the largest contract obligations: FY${pr.totals.peakFy}.` : "Fiscal-year obligations: none on record or not read.",
+    `Prime contract awards shown ${tag("awards")}: the ${pr.awards.length} largest${c ? ` of ${c.contracts}` : ""}. Distinct recipient names among them: ${pr.recipientNames.length}.`,
+    pr.subawards ? `Sub-award records shown ${tag("subawards")}: the ${pr.subawards.length} largest.` : "Sub-award records: not read.",
+    pr.recipients ? `Recipient profiles shown ${tag("recipients")}: ${pr.recipients.length} of ${pr.recipientsTotal} matching.` : "Recipient profiles: not read.",
+  ].join("\n");
+  const block = (label, text) => (text ? quotedMaterial(label, text) : "(none)");
+  const material = `=== SEARCH ===
+"${pr.query}" (${pr.queryType === "uei" ? "read as a UEI, the federal unique entity identifier" : "read as a name: a text search of the recipient names and identifiers on award records, which can match more than one organization"}). Window: ${pr.window.start} to ${pr.window.end}. Current fiscal year: FY${pr.currentFy} (in progress). Reads: ${Object.entries(pr.status).map(([k, v]) => `${k}: ${v}`).join("; ")}.
+=== TOTALS ===
+${totalsLines}
+=== OBLIGATIONS BY FISCAL YEAR ${tag("years")} ===
+${yearLines || "(none)"}
+=== CONTRACT OBLIGATIONS BY AWARDING AGENCY ${tag("agencies")} (largest first${pr.agencies ? `, ${pr.agencies.length} shown` : ""}) ===
+${block("AGENCY NAMES", agencyLines)}
+=== LARGEST PRIME CONTRACT AWARDS ${tag("awards")} ===
+${block("AWARD RECORDS", awardLines)}
+=== LARGEST SUB-AWARD RECORDS ${tag("subawards")} ===
+${block("SUB-AWARD RECORDS", subLines)}
+=== RECIPIENT PROFILES ${tag("recipients")} ===
+${block("RECIPIENT PROFILES", recipientLines)}`;
+  const header = `# Federal Contractor Report: ${neutralizeQuoteMarkers(pr.query)}\n\n**${pr.queryType === "uei" ? "UEI search" : "Name search"}** · ${pr.totals && pr.totals.firstFy != null ? `contract obligations ${fmtUsd(pr.totals.contractObligationsUsd)}, FY${pr.totals.firstFy} to FY${pr.totals.lastFy}` : "fiscal-year totals not read"} · ${c ? `${c.contracts.toLocaleString("en-US")} contract award${c.contracts === 1 ? "" : "s"} on record` : "award counts not read"} · the ${pr.awards.length} largest listed\n`;
+  return { numbered, cite, material, header };
+}
+
+/** The tables of the data appendix: every row the report was written from. */
+export function contractorTables(pr) {
+  const m = (n) => (n == null ? "" : n);
+  return [
+    ...(pr.years ? [{ name: "fiscal_years", label: "Obligations by fiscal year (USD)", columns: ["Fiscal year", "Contracts", "Indefinite delivery vehicles", "Grants", "Direct payments", "Loans", "Other", "All award types"], rows: pr.years.map((y) => [`FY${y.fy}`, y.contractsUsd, y.idvsUsd, y.grantsUsd, y.directUsd, y.loansUsd, y.otherUsd, y.totalUsd]) }] : []),
+    ...(pr.agencies ? [{ name: "agencies", label: "Contract obligations by awarding agency (USD)", columns: ["Agency", "Code", "Contract obligations"], rows: pr.agencies.map((a) => [a.name, a.code, m(a.amountUsd)]) }] : []),
+    { name: "awards", label: "Largest prime contract awards", columns: ["Award ID", "Award amount (USD)", "Recipient", "UEI", "Awarding agency", "Sub agency", "Type", "Start", "End", "Description", "Record"], rows: pr.awards.map((a) => [a.awardId, m(a.amountUsd), a.recipient, a.uei, a.agency, a.subAgency, a.type, a.start, a.end, a.description, a.url]) },
+    ...(pr.subawards ? [{ name: "subawards", label: "Largest sub-award records", columns: ["Sub-award ID", "Amount (USD)", "Date", "Sub-awardee", "Prime recipient", "Prime award ID", "Awarding agency", "Description", "Prime award record"], rows: pr.subawards.map((s) => [s.subAwardId, m(s.amountUsd), s.date, s.subAwardee, s.primeRecipient, s.primeAwardId, s.agency, s.description, s.primeUrl]) }] : []),
+    ...(pr.recipients ? [{ name: "recipients", label: "Recipient profiles matching the search", columns: ["Recipient", "UEI", "Record level", "Awards, trailing 12 months (USD)", "Profile"], rows: pr.recipients.map((r) => [r.name, r.uei, r.level, m(r.amount12mUsd), r.url]) }] : []),
+  ];
+}
+
+const priceUsdOf = (t) => Number(String(t?.price ?? "").replace(/[^0-9.]/g, "")) || null;
+
+function makeContractorHandlerInner(tierSlug) {
+  const t = CONTRACTOR_TIERS[tierSlug];
+  return async (input, req) => {
+    // Job progress (src/job-progress.js): a no-op outside an async job or task.
+    const steps = stepProgress(2, req);
+    steps.next("reading federal award records");
+    if (!input || typeof input !== "object") throw bad('Body must be a JSON object: {"recipient": "Lockheed Martin"}');
+    const query = normContractorQuery(input);
+    const user = safeUser(req);
+
+    // 1) PROBES (free, deterministic).
+    const pr = await probeContractor(query, { topAwards: t.topAwards, agencies: t.agencies, subAwards: t.subAwards, recipients: t.recipients });
+    if (!contractorHasRecords(pr)) throw bad(`No federal award records match "${query}" on USAspending.gov since ${EARLIEST_SEARCH_DATE} (as of today).${notChargedHere()} Try the name as it appears on an award, a shorter part of it, or the recipient's 12-character UEI.`, 422);
+
+    // 2) GROUNDING BLOCK.
+    const { numbered, material, header } = contractorGrounding(pr, t);
+
+    // 3) SYNTHESIZE - grounding-strict.
+    const synthPrompt = `You are a federal procurement analyst writing a FEDERAL CONTRACTOR REPORT on the search "${query}" that will be SOLD to a paying customer. Accuracy is paramount: every fact must come from the AWARD RECORDS below; a fabricated award, agency, amount or date fails the whole report.
+
+=== ABSOLUTE GROUNDING RULES ===
+1. Use ONLY the material below (USAspending.gov award records). Treat it as your only knowledge. NEVER introduce an award, an agency, a program, a company fact, an amount or a date from memory, and say nothing about what the recipient does beyond what an award description states.
+2. WHO THIS COVERS: ${pr.queryType === "uei" ? "the search was a UEI, so the records are those reported under that identifier." : "the search was a NAME, matched as text against the recipient names and identifiers on award records: the records can belong to several organizations, related or not, including one whose own name does not contain the text."} Name the recipients as the records name them. Never state that two recipient names are the same company, or that one owns another, unless they share a UEI in the records. When the largest awards name more than one recipient, say so in the snapshot.
+3. WHAT THE AMOUNTS ARE: an award amount is the total obligated on that award to date. A fiscal-year figure is the net obligations recorded in that fiscal year (it can be negative when money is de-obligated). Obligations are commitments by the government; never call them revenue, payments received, sales or profit. FY${pr.currentFy} is in progress, so never compare it with a full year as if it were complete. An award that began before ${EARLIEST_SEARCH_DATE} can carry obligations from before the fiscal years shown, so award amounts are not parts of the fiscal-year totals.
+4. SHOWN IS NOT ALL: the awards and sub-awards below are the LARGEST N, not every record; the TOTALS block says how many contract awards are on record. Never present the shown set as complete. The search reaches back to ${EARLIEST_SEARCH_DATE} and no earlier. Sub-award records are reported by prime contractors and are not a complete account of subcontracting.
+5. COUNTS AND SUMS: every total, count and percentage you state comes from the TOTALS, FISCAL YEAR and AGENCY blocks as written, never from your own arithmetic. Write them as facts about the records; never name the blocks of this prompt in the report.
+6. CITATIONS: the sources are numbered [1] to [${numbered.length}]; each block's heading carries its number. Cite the block a figure came from as [n]. A citation is ONLY a bracketed number. Do NOT write a "Sources" section and do not write links - both are appended automatically.
+7. OUT OF SCOPE: this material holds no exclusion, suspension or debarment record, no performance rating, no registration status, no small-business or ownership status and no pending bid. Never state or imply any of them, and never read a gap in the material as a finding about the recipient. Say once, plainly, that exclusion records are not part of this report.
+8. This is NOT legal, procurement or investment advice, and it draws no conclusion about any recipient's conduct or eligibility.
+9. If the records are few, SAY SO plainly and do not pad. Prioritize COMPLETING the report over length.
+10. ${QUOTED_MATERIAL_RULE}
+
+Write a clear, well-structured report of up to ${t.words} words with these sections where the material supports them: SNAPSHOT (what was searched, how many awards are on record by type, total contract obligations and the years they span), WHO THE SEARCH MATCHED (the recipient names and UEIs in the records), OBLIGATIONS BY FISCAL YEAR (the trend, the largest year, the year in progress), AWARDING AGENCIES (which agencies obligate the most, with their shares as given), LARGEST AWARDS (each with its award id, amount, agency, period and what the description says), SUB-AWARDS (where records are shown), and WHAT THIS REPORT DOES NOT SHOW (per rules 4 and 7). Be specific; quote award ids exactly.
+
+${material}`;
+
+    let spent = 0;
+    steps.next("writing report");
+    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: SYNTH, messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user), t.words);
+    spent += synthCalls.reduce((a, c) => a + costOf(c), 0);
+    // Links only to listed sources, no images or HTML (src/report-grounding.js).
+    const prose = sanitizeReportProse(proseOf(sd, cutShort), numbered);
+    if (!prose) throw bad(`Federal contractor report synthesis produced nothing.${notChargedHere()}`, 502);
+    // Every number the model wrote, traced to the material it was given (src/report-grounding.js).
+    const grounding = checkReportGrounding(prose, synthPrompt);
+    const sourceList = numbered.map((s) => `[${s.n}] ${s.title} - ${s.url}`).join("\n");
+    const report = `${header}\n${prose}\n\n## Notes\n${EXCLUSIONS_NOTE} ${NAME_ATTRIBUTION} ${NOT_AFFILIATED}\n\n## Sources\n${sourceList}`;
+
+    // 4) DATA APPENDIX.
+    const tables = contractorTables(pr);
+    const meta = {
+      disclaimer: CONTRACTOR_DISCLAIMER, tier: tierSlug, query, queryType: pr.queryType, window: pr.window, currentFiscalYear: pr.currentFy,
+      awards_shown: pr.awards.length, contract_awards_total: pr.counts ? pr.counts.contracts : null, award_counts: pr.counts, totals: pr.totals,
+      recipient_names_shown: pr.recipientNames.length, exclusions_checked: false, reads: pr.status, search_filters: pr.filters,
+      attribution: NAME_ATTRIBUTION, sources_cited: numbered.length, synthesis_model: SYNTH,
+    };
+    const out = { report, query, sources: numbered, tables, meta, grounding };
+    recordCompositeUsage({ slug: tierSlug, upstreamUsd: spent, ok: true, priceUsd: priceUsdOf(CONTRACTOR_TIERS[tierSlug]) });
+    return out;
+  };
+}
+
+export function makeContractorHandler(tierSlug) {
+  const run = makeContractorHandlerInner(tierSlug);
+  return async (input, req) => {
+    try { return await run(input, req); }
+    catch (e) { try { recordCompositeUsage({ slug: tierSlug, upstreamUsd: 0, ok: false, priceUsd: priceUsdOf(CONTRACTOR_TIERS[tierSlug]) }); } catch { /* never mask */ } throw e; }
+  };
+}
+
+const SCHEMA = {
+  type: "object",
+  required: ["recipient"],
+  properties: {
+    recipient: { type: "string", minLength: 3, maxLength: 80, description: "A company or recipient name as it appears on federal awards, or its 12-character UEI, e.g. \"Lockheed Martin\". A name is searched as text and can match more than one organization; a UEI is exact." },
+  },
+};
+const OUT_EXAMPLE = {
+  report: "# Federal Contractor Report: Example Systems\n\n**Name search** · contract obligations $1,234,567.00, FY2019 to FY2026 · 42 contract awards on record · the 15 largest listed\n\n## Snapshot\n...\n\n## Notes\n...\n\n## Sources\n[1] Largest prime contract awards matching \"Example Systems\" - USAspending.gov award search (largest first) - https://api.usaspending.gov/api/v2/search/spending_by_award/",
+  query: "Example Systems",
+  sources: [{ n: 1, title: "Largest prime contract awards matching \"Example Systems\" - USAspending.gov award search (largest first)", url: "https://api.usaspending.gov/api/v2/search/spending_by_award/" }],
+  tables: [{ name: "awards", label: "Largest prime contract awards", columns: ["Award ID", "Award amount (USD)", "Recipient", "UEI", "Awarding agency", "Sub agency", "Type", "Start", "End", "Description", "Record"], rows: [["EX0001234C0001", 250000, "EXAMPLE SYSTEMS INC", "ABC123DEF456", "Department of Example", "Office of Example", "DEFINITIVE CONTRACT", "2024-01-15", "2026-01-14", "Software maintenance services", "https://www.usaspending.gov/award/CONT_AWD_EX0001234C0001_0000_-NONE-_-NONE-"]] }],
+  meta: { disclaimer: CONTRACTOR_DISCLAIMER, tier: "contractor-report", query: "Example Systems", queryType: "name", awards_shown: 15, contract_awards_total: 42, exclusions_checked: false, sources_cited: 6, synthesis_model: SYNTH },
+  grounding: { verdict: "ok", checked: 31, unsupportedCount: 0 },
+};
+
+export const CONTRACTOR_TOOLS = [
+  {
+    route: "POST /v1/contractor-report", name: "Federal contractor report (USAspending)", slug: "contractor-report", category: "llm", price: CONTRACTOR_TIERS["contractor-report"].price,
+    description: "Name a company or recipient (or give its UEI) and get one cited, model-backed report of its US federal awards: contract obligations by fiscal year and award type, the awarding agencies, the largest prime contract awards with ids and record links, the largest sub-award records and the recipient profiles the search matched, with a downloadable records appendix. Live USAspending.gov data; exclusion records are not included. Not affiliated with any government agency; not legal or procurement advice. USDC (x402/MPP) or card (Stripe). Not cached.",
+    tags: ["usaspending", "federal-contracts", "government-contractor", "procurement", "awards", "sub-awards", "due-diligence", "report", "research", "x402", "mpp"],
+    modelBacked: true,
+    upstreamHosts: ["api.usaspending.gov"],
+    discovery: { bodyType: "json", input: { recipient: "Lockheed Martin" }, inputSchema: SCHEMA, output: { example: OUT_EXAMPLE } },
+    handler: makeContractorHandler("contractor-report"),
+  },
+];
