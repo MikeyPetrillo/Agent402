@@ -95,7 +95,8 @@ Loaded when a connector or front-door file is read.
   `POST /__operator/answer-shares/delete {id, note}` (410 removed).
 - **Connector sign-in (OAuth 2.1):** `src/mcp-oauth.js` (+ `src/mcp-oauth-page.js`), off unless `MCP_OAUTH=on`
   (exactly) and credits are on sale; off, every route falls through (404) and `/mcp` is untouched. Public clients
-  by dynamic registration (https or localhost redirect URIs), authorize with PKCE S256 only, exact redirect_uri,
+  by dynamic registration (https or localhost redirect URIs, or the whole return address of an app listed in
+  `NATIVE_APP_RETURNS` with its scheme and reason; any other scheme is refused), authorize with PKCE S256 only, exact redirect_uri,
   state required; the consent page (no framing, CSRF token plus same-origin on every form, its own CSP whose
   form-action names this site, the card checkout and the app's return origin) signs the person in with a code
   emailed to any address, as the balance page's link is (single use, tries, lockout), offers buying a pack by
