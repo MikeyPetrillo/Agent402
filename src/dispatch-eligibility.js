@@ -28,6 +28,7 @@ import { usdcDomainVerdict, usdcDomainMismatchDetail } from "./evm-usdc-domain.j
 import { routeExcludedCategory } from "./route-category.js";
 import { malformedRoute } from "./seller-text.js";
 import { sellerListedOnly } from "./router-listed-only.js";
+import { peopleDataBarred } from "./router-people-delivery.js";
 import { ALGORAND_MAINNET_CAIP2, ALGORAND_MAINNET_LEGACY_CAIP2 } from "./avm-network.js";
 import { sellerFundingEnabled } from "./leaderboard.js";
 import { EVM_BUYER_CHAINS, isEvmBuyerChain } from "./evm-buyer-chains.js";
@@ -70,6 +71,7 @@ export const DISPATCH_REASONS = Object.freeze({
   extension_unsupported: "this route's 402 requires an x402 extension (payment-identifier) in a shape this router's buyer cannot fill, so the router never signs a payment for it; a statement about what this router can pay, not about the seller, and nothing counts against the seller's record. A buyer that can fill the declaration can pay the route directly",
   listed_only: "the router lists this seller and does not buy from it; a buyer can pay it directly",
   category_excluded: "routes that sell personal data about individuals are listed but not bought by the router",
+  people_data_delivered: "an answer the router bought from this seller held personal data about an individual, so the router lists this seller and does not buy from it; a buyer can pay it directly",
   delivery_failing: "twice within the memo window, this router paid this seller on this chain for two different requests and the call did not deliver (a 5xx answer carrying no settle receipt, or an error answer after the seller took the payment), so it is skipped until that memo expires or a call to it succeeds. Settlement history is evidence about the past; this is what happened the last times someone actually paid",
   eligible: "the router will buy from this seller",
   local_catalog: "this host's own tool; no external payment is involved",
@@ -101,7 +103,7 @@ export function unprovenLaneAtLivePayTo({ chain, row, livePayTo, minSettled, min
   });
   return v.chains?.[chain] || { eligible: false, reason: v.reason };
 }
-const REASON_PRECEDENCE = ["listed_only", "category_excluded", "crawl_failed", "network_unknown", "no_supported_route", "route_malformed", "url_template", "price_unknown", "extension_unsupported", "usdc_domain_mismatch", "gateway_rail_unsupported", "payment_method_unsupported", "delivery_failing", "settlement_self_funded", "settlement_required"];
+const REASON_PRECEDENCE = ["listed_only", "people_data_delivered", "category_excluded", "crawl_failed", "network_unknown", "no_supported_route", "route_malformed", "url_template", "price_unknown", "extension_unsupported", "usdc_domain_mismatch", "gateway_rail_unsupported", "payment_method_unsupported", "delivery_failing", "settlement_self_funded", "settlement_required"];
 // `detail` values a settlement_required verdict can carry beyond the gate's
 // own sentence. Documented in the legend under routerDispatchDetail.
 export const DISPATCH_DETAILS = Object.freeze({
@@ -283,6 +285,12 @@ export function dispatchEligibility({ routable, networks = [], settled = 0, paye
   if (sellerRef && sellerListedOnly(sellerRef)) {
     for (const c of have) byChain[c] = { eligible: false, reason: "listed_only" };
     return { eligible: false, reason: "listed_only", chains: byChain, basis };
+  }
+  // A seller whose answer, bought by this router, held a person's data
+  // (src/router-people-delivery.js) is never bought from again.
+  if (sellerRef && peopleDataBarred(sellerRef)) {
+    for (const c of have) byChain[c] = { eligible: false, reason: "people_data_delivered" };
+    return { eligible: false, reason: "people_data_delivered", chains: byChain, basis };
   }
   // What the route SELLS outranks everything about how it is paid: a route
   // in an excluded category stays listed, and no chain, history or price

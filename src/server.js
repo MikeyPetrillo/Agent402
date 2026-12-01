@@ -956,6 +956,7 @@ import { dispatchEligibility, dispatchLegend, unprovenLaneAtLivePayTo } from "./
 import { routeExcludedCategory } from "./route-category.js";
 import { handOffFamilyOf } from "./capability-gaps.js";
 import { sellerListedOnly } from "./router-listed-only.js";
+import { loadPeopleDelivery, peopleDeliveryReport } from "./router-people-delivery.js";
 import { tempoCandidateOf, resolvedCandidateOf } from "./sor-candidates.js";
 import { baseUnprovenAllowanceUsd, configureUnprovenSharedPayTos } from "./base-unproven.js";
 import { pageSizeOf, pagingEnvelope, pagingNote } from "./index-paging.js";
@@ -3901,6 +3902,14 @@ app.get("/__operator/onchain-sql-queries.json", async (req, res) => {
 // refusals by route and rule, distinct refused clients, the top clients by
 // refusals (a keyed digest and a User-Agent family, never an address) with
 // what each went on to do, and the share the top 1, 5 and 20 hold. 8 days.
+// Outside sellers whose answer, bought by route-and-execute, held a person's
+// data (src/router-people-delivery.js): each barred seller's host, when and
+// which pattern, and the recent events (host, route path, chain, pattern;
+// never an answer).
+app.get("/__operator/people-delivery.json", (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store").json(peopleDeliveryReport());
+});
 app.get("/__operator/discovery-refusals.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   res.set("Cache-Control", "private, no-store").json(await discoveryRefusalsReport());
@@ -14722,6 +14731,7 @@ await Promise.race([ledgerFiguresBoot, new Promise((ok) => setTimeout(ok, LEDGER
 // Today's refused search clients, read back so one refused before this start
 // is still found when it is served after it (src/discovery-refusals.js). Not awaited.
 void loadDiscoveryRefusals();
+void loadPeopleDelivery();
 // Test seam (READY_TEST_HOOKS=1): a boot that spends READY_TEST_LISTEN_DELAY_MS
 // more before it listens, as a slow store load does, so the readiness suite can
 // tell a hold measured from process start from one measured from listen.

@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (98 scripts, one process each)
+# @step 1: Offline suites (99 scripts, one process each)
 # Moved here from test-unit-a (2026-08-25 rebalance): the pricing lane was
 # one 4.5-minute test; with that test bounded (see countTokensBounded in
 # llm-gateway-kit.js) it had four minutes of headroom.
@@ -144,6 +144,8 @@ t node scripts/test-evm-unproven-chains.js
 t node scripts/test-router-people-data.js
 # The people-data judge on the buy path: asked only for a people-adjacent listing the rule passed, adds refusals only, the rule stands when it gives no answer (offline, stubbed)
 t node scripts/test-router-people-judge.js
+# An outside answer holding a person's data is never handed on: 502 (never settled), the seller barred and stored, the event without the answer; general business contacts delivered; 100k hostile answers in linear time (offline, stub payer)
+t node scripts/test-router-people-delivery.js
 # Sellers whose terms forbid passing their data on stay listed and are never labeled eligible or paid, on any chain (synthetic digests, offline, one free boot)
 t node scripts/test-router-listed-only.js
 # The personal-data classifier refuses everything the frozen main copy refused, except a phrase a list separator parts outside brackets or a lookup reached only through a tag; reported bypasses, a person-data output fuzz, the owner's buyable listings, denied owner outputs, linear time (offline, seeded corpus)

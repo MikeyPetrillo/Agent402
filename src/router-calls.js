@@ -91,7 +91,7 @@ export function rowOf({ at = Date.now(), slug, status, charged = false, priceUsd
     ...(run?.kind === "own" ? { tool: str(run.tool, 80) } : {}),
     // An outside listing set aside as personal data at buy time, and by what
     // (the rule or the people-data judge; src/tools/route-execute.js).
-    ...(run?.peopleDataRefused === "rule" || run?.peopleDataRefused === "judge" ? { peopleDataRefused: run.peopleDataRefused } : {}),
+    ...(run?.peopleDataRefused === "rule" || run?.peopleDataRefused === "judge" || run?.peopleDataRefused === "delivery" ? { peopleDataRefused: run.peopleDataRefused } : {}),
     ...(external ? {
       seller: hostOf(run.seller) || str(run.seller, 120),
       chain: str(run.chain, 60),

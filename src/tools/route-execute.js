@@ -20,6 +20,7 @@
 // price instead.
 import { isOwnPayoutAddress } from "../own-wallets.js";
 import { sellerListedOnly } from "../router-listed-only.js";
+import { scanPersonData, peopleDataBarred, barSellerForPeopleData } from "../router-people-delivery.js";
 import { createHash } from "node:crypto";
 import { paymentHeaderOf, payerFromRequest } from "../payer.js";
 import { decodePaymentHeader } from "../payment-header.js";
@@ -923,6 +924,13 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             lastErr = bad(`The router lists that outside seller and does not buy from it; a buyer can pay it directly. Nothing was spent.${notChargedOn(req)}`, 409);
             if (hasNext) continue; throw lastErr;
           }
+          // Never a seller whose answer, bought by this router, held a
+          // person's data (src/router-people-delivery.js).
+          if (peopleDataBarred(ext.url) || peopleDataBarred(ext.seller)) {
+            traceStep(req, "skip", { origin: ext.seller, reason: "people_data_delivered" });
+            lastErr = bad(`The router lists that outside seller and does not buy from it: an answer it bought there held personal data about an individual. A buyer can pay it directly. Nothing was spent.${notChargedOn(req)}`, 409);
+            if (hasNext) continue; throw lastErr;
+          }
           // Never a listing that sells personal data about a person
           // (peopleDataVerdict: the rule, then the people-data judge for a
           // people-adjacent listing the rule passed), read here at buy time
@@ -1242,6 +1250,31 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
               continue;
             }
             throw lastErr;
+          }
+          // THE ANSWER IS READ BEFORE IT IS HANDED ON. An answer holding a
+          // person's data (src/router-people-delivery.js scanPersonData) is
+          // not delivered: the seller is never bought from again for people
+          // data and the event is recorded (never the answer), and the buyer
+          // gets the failure a failed seller gets, a 502, so an x402 buyer's
+          // settlement is cancelled and nobody is charged. Money that left
+          // for it stays booked as spent; no other seller is tried after a
+          // paid one, and an unpaid one is passed over like a failed one.
+          {
+            const hit = scanPersonData(paid.result);
+            if (hit) {
+              const unpaidHit = !paid.quote && !paid.receipt;
+              const spentUsd = unpaidHit ? 0 : (paid.quote ? paid.quote.usd : extUsd);
+              void barSellerForPeopleData({ seller: ext.seller || ext.url, route: ext.route || ext.url, pattern: hit.pattern, chain: chainCaip2 });
+              console.warn(`[sor] ${chain} seller ${ext.seller} delivered personal data (${hit.pattern}): not delivered, seller barred`);
+              traceStep(req, "outcome", { origin: ext.seller, ok: false, peopleData: hit.pattern, servedUnpaid: unpaidHit });
+              if (!unpaidHit) recordUnreported(paid.paidTo);
+              adjustSpend(spendHandle, spentUsd);
+              noteRouterRun(req, { kind: "external", seller: ext.seller, chain: chainCaip2, delivered: false, sellerPaid: !unpaidHit, spentUsd, peopleDataRefused: "delivery" });
+              lastErr = Object.assign(bad(`External seller "${ext.seller}" failed: its answer held personal data about an individual, which the router does not hand on. The answer was not delivered${unpaidHit ? "" : "; no other seller is tried for this request"}.`, 502), { attribution: "upstream", peopleData: hit.pattern });
+              if (!unpaidHit) { lastErr.committed = true; if (Number.isFinite(Number(spentUsd))) lastErr.signedUsd = Number(spentUsd); __paidAttempts++; }
+              if (unpaidHit && hasNext) continue;
+              throw lastErr;
+            }
           }
           const ts = new Date().toISOString();
           // RUNTIME VERIFICATION. The seller's OpenAPI told us what a success

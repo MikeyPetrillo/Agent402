@@ -345,7 +345,13 @@ Loaded when an index, discovery, router or buyer file is read.
   a noul read back, cached per listing text, the shared daily token ceiling); at or over
   `ROUTER_PEOPLE_JUDGE_PROBABILITY` (0.8) it is not bought (`peopleDataRefused: "judge"` on the run).
   No judgment (FREE_MODE, `ROUTER_PEOPLE_JUDGE=off`, no backend, a timeout) leaves the rule's verdict:
-  the judge only adds refusals (`scripts/test-router-people-judge.js`).
+  the judge only adds refusals (`scripts/test-router-people-judge.js`). After a purchase the answer
+  itself is scanned before it is handed on (`src/router-people-delivery.js`, bounded and linear): a
+  first.last@ address, a person's name field, a person's own line or inbox field or a LinkedIn
+  profile URL is not delivered (a 502, so an x402 buyer is never charged), the seller is barred
+  (`people_data_delivered` in dispatchEligibility, stored in the `router-people-delivery` document)
+  and the event is kept for `/__operator/people-delivery.json` (host, route, chain, pattern; never
+  the answer). A role inbox (info@, sales@ ...) passes (`scripts/test-router-people-delivery.js`).
 - **Phrase aliases and arithmetic in words:** `src/phrase-aliases.js` is an opt-in table
   (`PHRASE_ALIASES`, slug to phrases) beside the curated `aliases`, read by `/api/find` and
   `/api/route` for this host's own rows only. A phrase scores each of its words like a covered name
