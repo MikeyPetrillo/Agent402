@@ -193,6 +193,10 @@ Keys are computed over the *normalized* body (model aliases and field order coll
 
 The paid canary buys from the gateway every day with real USDC: a nano completion (exercising the failover chain), a model-less auto completion (asserting the router disclosure), a live SSE stream, an embeddings vector, and both cache behaviors (paid once → the same wallet's identical repeat served free). If any of it breaks, an alarm issue opens on the repo.
 
+## Image inputs
+
+A chat or Responses request may carry images (`image_url` parts, or `input_image` on the Responses wire). On the GPT-5.6 and GPT-6 model families an image part that names no `detail` is sent at `high`; name `auto` to have the image read at its own size, or `low` for the smallest read. The quote counts each image from the level sent and, when the picture is inline, from its real width and height.
+
 ## Upstream service tiers
 
 Where the upstream offers it (the Gemini 3.x flash families, gpt-5.6-* and gpt-6 luna/sol, and gpt-5-nano while it is served as itself, which ends on 2026-12-11), the gateway asks for the upstream's **flex** service tier first (higher latency, lower availability) and retries the same model on the default tier if flex has no capacity, before moving to the next failover link. Buyers see the same price either way; the response's `service_tier` field says which tier served.
