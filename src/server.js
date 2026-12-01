@@ -171,6 +171,18 @@ function quotedPriceUsd(def, req) {
     return flat;
   } catch { return flat; }
 }
+// What a quoted tool's quote read from this request's body, in the tool's own
+// words (`quoteBasis(input)`, sanitized by quoteInputs), or null.
+function quoteBasisOf(def, req) {
+  if (typeof def?.quoteBasis !== "function") return null;
+  try { return def.quoteBasis(handlerInputOf(req, def)); } catch { return null; }
+}
+// A route quoted from its body, asked by a caller that sent one: its 402
+// speaks of that request, not of the published example (src/how-to-call.js).
+function quotedOwnRequest(def, req) {
+  if (typeof def?.quote !== "function") return false;
+  try { return Object.keys(handlerInputOf(req, def) || {}).length > 0; } catch { return false; }
+}
 // The `payment` block of a first-contact 402 (src/payment-guide.js): this
 // request's dollar price on the server's primary network (or, for a route that
 // does not offer it, the first network it does offer), priced through the same
@@ -192,7 +204,7 @@ function paymentGuideFor(def, req, res) {
       price: priceForNetwork(list, caip2),
       network,
       baseUrl: BASE_URL,
-      quote: typeof def.quote === "function" ? quoteInputs(handlerInputOf(req, def), req.headers["content-length"]) : null,
+      quote: typeof def.quote === "function" ? quoteInputs(handlerInputOf(req, def), req.headers["content-length"], quoteBasisOf(def, req)) : null,
       powEligible: POW_SLUGS.has(def.slug),
     });
   } catch { return null; }
@@ -12221,7 +12233,7 @@ if (FREE_MODE) {
         const origJson = res.json.bind(res);
         res.json = (body) => {
           if (res.statusCode === 402 && body && typeof body === "object" && !Array.isArray(body) && !body.howToCall) {
-            const call = howToCall402Field(def);
+            const call = howToCall402Field(def, { sameRequest: quotedOwnRequest(def, req) });
             if (call.howToCall) body = { ...body, ...call };
           }
           return origJson(body);

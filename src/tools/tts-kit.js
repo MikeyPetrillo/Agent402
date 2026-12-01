@@ -566,6 +566,7 @@ const quotedFields = (tierSlug) => ({
   price: `$${(TTS_QUOTE[tierSlug].floorMilli / 1000).toFixed(3)}`,
   cardOffer: false,
   quote: (body) => ttsQuoteUsd(tierSlug, ttsQuoteChars(body)),
+  quoteBasis: (body) => ({ characters: ttsQuoteChars(body) }),
   quoteMaxUsd: ttsQuoteUsd(tierSlug, TIERS[tierSlug].maxChars),
   quoteFormula: ttsQuoteFormula(tierSlug),
   validateInput: (input) => { validateInput(input, tierSlug); },

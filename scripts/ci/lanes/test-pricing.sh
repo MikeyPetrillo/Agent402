@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (101 scripts, one process each)
+# @step 1: Offline suites (102 scripts, one process each)
 # Moved here from test-unit-a (2026-08-25 rebalance): the pricing lane was
 # one 4.5-minute test; with that test bounded (see countTokensBounded in
 # llm-gateway-kit.js) it had four minutes of headroom.
@@ -63,6 +63,8 @@ t node scripts/test-price-by-model.js
 t node scripts/test-tts-quote-paid.js
 # Every quoted route states one floor: /api/pricing, /openapi.json, /llms-full.txt and the 402's smallest quote agree (paid boot, stub facilitator).
 t node scripts/test-quoted-from-price.js
+# A quoted route's 402 speaks of the caller's own request: its price, what the quote read from the body, and a resend-this-request call with no example body; the Bazaar extension keeps the example (paid boot, stub facilitator).
+t node scripts/test-quoted-402-own-request.js
 # Bundle products: price derived per unit from the leg tools by the pack rule, quote capped, inputs refused before any read, computed rows, no partial 200 (offline, legs stubbed)
 t node scripts/test-bundle-products.js
 # Wholesale surface: v1 fields and error codes pinned, reliability bounded and honest, prices are the public ones, no licensed data listed, errorCode on tool errors (boots FREE_MODE, offline)

@@ -141,7 +141,18 @@ export function howToCallField(def, opts = {}) {
   return call ? { howToCall: call } : {};
 }
 
-/** `{ howToCall }` for a 402 body (bounded as above); `{}` when none. */
-export function howToCall402Field(def) {
-  return howToCallField(def);
+/** What a quoted route's 402 says in place of the example when the caller
+ *  sent a body of its own: the price beside it is for that body, and the
+ *  published example is quoted separately. */
+export const SAME_REQUEST_NOTE = "Resend the request you sent, unchanged, with the payment: payment.price is the quote for that request, not for the published example.";
+
+/** `{ howToCall }` for a 402 body (bounded as above); `{}` when none. With
+ *  `sameRequest` (a route quoted from its body, answering a caller that sent
+ *  one), the call is the caller's own request: method, URL and the note, and
+ *  no example body, whose quote would differ from the one stated. */
+export function howToCall402Field(def, { sameRequest = false } = {}) {
+  const field = howToCallField(def);
+  if (!sameRequest || !field.howToCall) return field;
+  const { method, url } = field.howToCall;
+  return { howToCall: { method, url, sameRequest: true, note: SAME_REQUEST_NOTE } };
 }

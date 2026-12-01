@@ -531,6 +531,7 @@ async function tokenDiligence(input, ctx) {
 const quoted = (legs, count, max, fromInput) => ({
   price: usdText(bundlePriceUsd(1, legs, legPrice)),
   quote: (body) => bundlePriceUsd(count(body), legs, legPrice),
+  quoteBasis: (body) => ({ units: count(body) }),
   quoteMaxUsd: bundlePriceUsd(max, legs, legPrice),
   fromInput,
 });
