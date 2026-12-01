@@ -103,6 +103,27 @@ const r = meteredUsd({ upstreamUsd: 0.0010001, ceilingUsd: 0.02 });
 ok(r >= 0.0010001 * METER_MARKUP && Number.isInteger(Math.round(r * 1e6)),
   `settles in whole atomic units, rounded UP ($${r}), so rounding can only favour the seller`);
 
+// AN ON-CHAIN UPTO SETTLE COVERS ITS OWN SETTLEMENT. The quote carries one
+// settlement's fixed part on top of the marked-up worst case; an upto settle is
+// that settlement, so it names usage marked up plus the same fixed part, by the
+// quote's own plateau rule, and never more than the quote. Credits and channel
+// vouchers (no per-call settlement) bill usage alone, as above.
+{
+  const up = (x) => meteredUsd({ upstreamUsd: x, ceilingUsd: 0.1, settles: true });
+  ok(up(0.0001) === Math.ceil((0.0001 * METER_MARKUP + METER_FLOOR_USD) * 1e6 - 1e-9) / 1e6 && up(0.0001) > meteredUsd({ upstreamUsd: 0.0001, ceilingUsd: 0.1 }), `a small upto call settles usage marked up plus the fixed part (${up(0.0001)}), more than the bare floor a credits debit takes`);
+  ok(up(0) === METER_MIN_SETTLE_USD && up(METER_FROM_PLATEAU_USD / METER_MARKUP / 2) === METER_MIN_SETTLE_USD, "on the plateau (no model work to speak of) it settles the smallest settle, the quote's own rule");
+  for (const x of [0.00004, 0.0003, 0.002, 0.03]) ok(up(x) === Math.ceil(meteredQuoteRawUsd(x * METER_MARKUP) * 1e6 - 1e-9) / 1e6, `an upto settle of ${x} is the quote rule applied to the usage`);
+  // The upto contract: never above what the buyer signed. A quote built from a
+  // worst case W covers every usage at or under W.
+  for (const W of [0.0004, 0.004, 0.04]) {
+    const quote = Math.ceil(meteredQuoteRawUsd(W * METER_MARKUP) * 1e6 - 1e-9) / 1e6;
+    const worst = Math.max(...[0, 0.1, 0.5, 0.9, 1].map((f) => meteredUsd({ upstreamUsd: W * f, ceilingUsd: quote, settles: true }) ?? 0));
+    ok(worst <= quote, `every usage up to the worst case ${W} settles at or under its quote (${worst} <= ${quote})`);
+  }
+  ok(meteredUsd({ upstreamUsd: 5, ceilingUsd: 0.02, settles: true }) === 0.02 && meteredUsd({ upstreamUsd: 0.0001, ceilingUsd: METER_MIN_SETTLE_USD, settles: true }) === null, "capped at the ceiling, and a ceiling at the rail's floor is still not metered");
+  ok(meteredUsd({ upstreamUsd: null, ceilingUsd: 0.02, settles: true }) === null, "an unknown cost still never becomes a cheap settle");
+}
+
 // Only an `upto` payment may be metered.
 //
 // These build a REQUEST, not a scheme. The previous version passed
@@ -178,10 +199,12 @@ ok(isMeterable({ x402: { scheme: "upto" } }) === false && isMeterable({ _x402Sch
   // asserts the arithmetic rather than whichever floor happens to be highest.
   const bigUp = Math.max(0.001, METER_MIN_SETTLE_USD);           // > every floor
   const expect = Math.ceil(bigUp * METER_MARKUP * 1e6 - 1e-9) / 1e6;
+  // An upto settle is one settlement, so it carries the quote's fixed part.
+  const expectUpto = Math.ceil((bigUp * METER_MARKUP + METER_FLOOR_USD) * 1e6 - 1e-9) / 1e6;
   let amt = applyMeteredSettlement({ result: mk(bigUp), req: uptoReq, tool: { slug: "v1-chat-pro", price: "$0.10" }, res, enabled: true, setOverrides: (r, o) => { overrides = o; } });
-  ok(amt === expect, `meters an upto call at upstream + markup`);
-  ok(overrides && overrides.amount === `$${expect.toFixed(6)}`, "sets the settlement override to the metered amount");
-  ok(res.headers["x-metered-usd"] === expect.toFixed(6), "reports the metered amount on the response header");
+  ok(amt === expectUpto, `meters an upto call at upstream x markup plus one settlement's fixed part (${amt} vs ${expectUpto})`);
+  ok(overrides && overrides.amount === `$${expectUpto.toFixed(6)}`, "sets the settlement override to the metered amount");
+  ok(res.headers["x-metered-usd"] === expectUpto.toFixed(6), "reports the metered amount on the response header");
 
   // The sentinel NEVER reaches a buyer, on any path.
   const r1 = mk(0.001);
@@ -245,7 +268,7 @@ ok(isMeterable({ x402: { scheme: "upto" } }) === false && isMeterable({ _x402Sch
   const overrides = [];
   const req = { ...reqWith({ "payment-signature": paymentHeader(uptoPayload) }), __meteredQuoteUsd: 0.058011 };
   const amount = applyMeteredSettlement({ result: data, req, tool: { slug: "v1-chat-metered", price: "$0.001" }, res: { headersSent: false, setHeader() {} }, enabled: true, setOverrides: (_r, o) => overrides.push(o) });
-  ok(typeof amount === "number" && amount > 0.0042 && amount <= 0.0042 * METER_MARKUP + 1e-6 && !("__meterUpstreamUsd" in data) && overrides.length === 1, `applyMeteredSettlement reads the non-enumerable sentinel, meters, and deletes it`);
+  ok(typeof amount === "number" && amount > 0.0042 && amount <= 0.0042 * METER_MARKUP + METER_FLOOR_USD + 1e-6 && !("__meterUpstreamUsd" in data) && overrides.length === 1, `applyMeteredSettlement reads the non-enumerable sentinel, meters, and deletes it`);
 }
 
 // ---- metered tier: the ceiling is the per-request quote, not the catalog floor ----
@@ -255,7 +278,7 @@ ok(isMeterable({ x402: { scheme: "upto" } }) === false && isMeterable({ _x402Sch
   const result = { __meterUpstreamUsd: 0.02 };
   const req = { ...reqWith({ "payment-signature": paymentHeader(uptoPayload) }), __meteredQuoteUsd: 0.058011 };
   const amount = applyMeteredSettlement({ result, req, tool: { slug: "v1-chat-metered", price: "$0.001" }, res, enabled: true, setOverrides: (_r, o) => overrides.push(o) });
-  ok(amount === Math.max(METER_FLOOR_USD, METER_MIN_SETTLE_USD, 0.02 * METER_MARKUP), `metered tier: settles actual x markup under the QUOTED ceiling, not refused by the $0.001 catalog floor`);
+  ok(Math.abs(amount - (0.02 * METER_MARKUP + METER_FLOOR_USD)) < 1e-6 && amount <= 0.058011, `metered tier: an upto call settles actual x markup plus one settlement's fixed part under the QUOTED ceiling, not refused by the $0.001 catalog floor (${amount})`);
   ok(overrides.length === 1, "an override was set");
 }
 
