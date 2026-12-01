@@ -282,6 +282,15 @@
       '<code style="word-break:break-all;font-size:var(--fs-xs);">' + esc(s.receipt) + "</code></details>";
   }
 
+  // A sample page shows the report's first two sections and keeps the rest,
+  // whole, behind one control (opened for printing). A delivered report is
+  // never folded.
+  function sampleFold(html) {
+    var at = -1, n = 0;
+    for (var i = html.indexOf("<h2>"); i >= 0; i = html.indexOf("<h2>", i + 4)) { n++; if (n === 3) at = i; }
+    if (at < 0) return html;
+    return html.slice(0, at) + '<details class="rpt-rest"><summary>Rest of this sample: ' + (n - 2) + " more " + (n - 2 === 1 ? "section" : "sections") + "</summary>\n" + html.slice(at) + "</details>";
+  }
   function doneHtml(s, ctx) {
     setAllowedHosts(Array.isArray(s.sources) && s.sources.length ? s.sources : null);
     var tables = Array.isArray(s.tables) ? s.tables : [];
@@ -351,7 +360,8 @@
       }).join(" ");
       return '<div class="rpt-image"><div class="rpt-meta">' + esc(im.slot || "image") + (im.alt ? " · " + esc(im.alt) : "") + "</div>" + prev + '<div class="report-actions no-print">' + files + "</div></div>";
     }).join("") + "</div>" : "";
-    return actions + mon + '<div class="report" id="report-body">' + head + mdToHtml(withoutLeadingTitle(s.report, s.title)) + imgHtml + "</div>" + upgradeBlock(s, ctx) + receiptBlock(s, ctx);
+    var bodyHtml = mdToHtml(withoutLeadingTitle(s.report, s.title));
+    return actions + mon + '<div class="report" id="report-body">' + head + (s.sample === true ? sampleFold(bodyHtml) : bodyHtml) + imgHtml + "</div>" + upgradeBlock(s, ctx) + receiptBlock(s, ctx);
   }
   g.a402ReportView = { doneHtml: doneHtml };
   if (!g.document) return;
@@ -401,7 +411,10 @@
       mp.disabled = false;
     });
     var pdf = document.getElementById("dl-pdf");
-    if (pdf) pdf.addEventListener("click", function () { window.print(); });
+    // A folded sample prints whole.
+    var openRest = function () { var d = app.querySelectorAll("details.rpt-rest"); for (var q = 0; q < d.length; q++) d[q].open = true; };
+    window.addEventListener("beforeprint", openRest);
+    if (pdf) pdf.addEventListener("click", function () { openRest(); window.print(); });
 
     var csvBtns = app.querySelectorAll(".dl-csv");
     for (var i = 0; i < csvBtns.length; i++) {
