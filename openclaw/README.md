@@ -88,9 +88,12 @@ claude --model claude-sonnet-5
 
 ```bash
 npm i @x402/fetch @x402/evm viem
-export AGENT402_WALLET_KEY=0x...     # an EVM key holding USDC on Base
+npx agent402-model-provider setup    # makes a wallet key file (0600) and prints the address to fund with USDC on Base
 export AGENT402_MAX_PER_CALL_USD=5   # per-call ceiling checked before signing (default 5; 0 or off turns it off)
 ```
+
+A wallet you already hold pays the same way: `read -rs AGENT402_WALLET_KEY && export AGENT402_WALLET_KEY`
+takes its key at a hidden prompt, so it is not kept in shell history.
 
 With no credits key present the proxy signs an x402 payment per call from that
 wallet. The key never leaves the machine. A $5 per-call ceiling protects the

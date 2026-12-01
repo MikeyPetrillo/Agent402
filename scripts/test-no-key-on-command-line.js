@@ -11,8 +11,9 @@
 //   - agent402-model-provider: `npx agent402-model-provider setup` makes a
 //     wallet key file readable only by its owner (openclaw/cli.js);
 //   - a one-file demo that reads AGENT_KEY takes it from `read -rs`.
-// Refused, in every page module (src/, the markdown /skill.md is built there)
-// and every wiki page (served under /docs):
+// Refused, in every page module (src/, the markdown /skill.md is built there),
+// every wiki page (served under /docs), every tracked README and every file
+// under examples/:
 //   -e NAME_KEY=0x...            a key handed to `claude mcp add` or docker
 //   export NAME_KEY=0x...        a shell assignment line, with or without export
 //   NAME_KEY=0x... node demo.js  a key before a command
@@ -84,6 +85,30 @@ for (const f of files) {
   lines.forEach((line, i) => { const rule = hit(line); if (rule) found.push(`${f}:${i + 1} (${rule})`); });
 }
 ok(found.length === 0, `no page puts a wallet key on a command line${found.length ? `: ${found.join("; ")}` : ""}`);
+
+// --- the package READMEs and the examples -----------------------------------------
+// Every tracked README (the packages', the adapters', the deploy recipes') and
+// every text file under examples/, source comments included: a usage line in
+// a demo's header is copied like any other.
+const docs = execFileSync("git", ["ls-files", "--", "*README*.md", "examples", "llms-install.md", "AGENTS.md"], { cwd: root, encoding: "utf8" }).split("\n")
+  .filter((f) => /\.(?:md|js|mjs|cjs|ts|py|sh|txt|json|ya?ml|toml|env|example)$/.test(f) || /(?:^|\/)\.env[^/]*$/.test(f));
+const readmes = docs.filter((f) => /README[^/]*\.md$/.test(f));
+ok(readmes.length > 40 && ["README.md", "mcp/README.md", "openclaw/README.md", "client/README.md", "tollbooth/README.md", "examples/agentcore/README.md"].every((f) => readmes.includes(f)) && docs.some((f) => /^examples\/.+\.(?:js|py)$/.test(f)),
+  `the READMEs and the examples are read (${readmes.length} READMEs, ${docs.length} files)`);
+const foundDocs = [];
+for (const f of docs) {
+  // A comment marker before a usage line is dropped, so `//   KEY=0x... node x.js` reads as the command it shows.
+  readFileSync(root + f, "utf8").split("\n").forEach((line, i) => { const rule = hit(line) || hit(line.replace(/^\s*(?:\/\/+|#+|\*+|\$|>)\s*/, "")); if (rule) foundDocs.push(`${f}:${i + 1} (${rule})`); });
+}
+ok(foundDocs.length === 0, `no README or example puts a wallet key on a command line${foundDocs.length ? `: ${foundDocs.join("; ")}` : ""}`);
+ok(hit("//   AGENT_KEY=0x... node run.js".replace(/^\s*(?:\/\/+|#+|\*+|\$|>)\s*/, "")) !== null && hit("$ export AGENT_KEY=0xabc".replace(/^\s*(?:\/\/+|#+|\*+|\$|>)\s*/, "")) !== null, "control: a usage line behind a comment marker or a prompt sign is refused");
+{
+  const oc = readFileSync(root + "openclaw/README.md", "utf8");
+  const wallet = oc.slice(oc.indexOf("## Pay from a wallet instead"));
+  ok(/npx agent402-model-provider setup\b/.test(wallet.slice(0, wallet.indexOf("```", wallet.indexOf("```") + 3))), "openclaw/README.md pays from a wallet through the package's setup command");
+  const ac = readFileSync(root + "examples/agentcore/README.md", "utf8");
+  ok(/read -rs AGENT_KEY && export AGENT_KEY\nnode run\.js/.test(ac) && /process\.env\.AGENT_KEY/.test(readFileSync(root + "examples/agentcore/run.js", "utf8")), "examples/agentcore/README.md takes the key the demo reads from a hidden prompt");
+}
 
 // The pages that showed one now show the setup command.
 const SWITCHED = ["src/how-to-pay.js", "src/quickstart.js", "src/ledger-docs.js", "src/integration-pages.js", "src/search-landings.js", "src/guides.js", "src/skill-md.js"];
