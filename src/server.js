@@ -5246,18 +5246,23 @@ app.get("/api/gateway-status", async (req, res) => {
         ? { ...r, status, ledger: r.status, card: cardWord, ...awsWord, cardOwedCount: card === null ? null : cardOwed, cardPendingCount: card === null ? null : cardPending, cardAgingCount: card === null ? null : cardAging, ...awsCounts }
         : { status, ledger: r.status, card: cardWord, ...awsWord };
     })(),
-    // Owed refunds listed by the unclaimed-property report for the last June
-    // 30 cutoff (src/refund-dormancy.js unclaimedReportWord): ok when none is
-    // waiting for its remit; due from July 1 while one is, until the
-    // operator's "remit" action records each with the report reference;
-    // overdue once that report's November 1 due date has passed. It reads the
-    // ledger's owed rows (the mirror in database mode). The status Worker and
-    // the heartbeat page on due and overdue. One word only; the report is
-    // /__operator/refunds/dormant.json.
-    unclaimedReport: (() => {
+    // Owed refunds and unspent prepaid credit balances listed by an
+    // unclaimed-property report (src/refund-dormancy.js unclaimedReportWord):
+    // ok when none is waiting for its remit; due from July 1 while one is,
+    // until the operator's remit (refunds: POST /__operator/refunds/update
+    // action remit; credits: POST /__operator/credits/remit) records each
+    // with the report reference; overdue while any was first listed by a
+    // report whose November 1 due date has passed, an earlier year's
+    // included. It reads the ledger's owed rows (the mirror in database mode)
+    // and the credits key records (shared for ten minutes,
+    // balanceRecordsShared); unknown when either read fails. The status
+    // Worker and the heartbeat page on due and overdue. One word only; the
+    // report is /__operator/refunds/dormant.json.
+    unclaimedReport: await (async () => {
       try {
         const now = Date.now();
-        return { status: unclaimedReportWord(owedRowsCreatedBy(lastReportCutoff(now).listedBy), now) };
+        const credits = _credits ? await _credits.balanceRecordsShared().catch(() => null) : [];
+        return { status: unclaimedReportWord(owedRowsCreatedBy(lastReportCutoff(now).listedBy), now, { credits }) };
       } catch { return { status: "unknown" }; }
     })(),
     // Recipients our spending wallets paid for the first time

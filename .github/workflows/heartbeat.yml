@@ -1529,10 +1529,11 @@ jobs:
               ;;
           esac
 
-      # Unclaimed refunds (src/refund-dormancy.js): one word on
-      # /api/gateway-status. due (an owed refund the last June 30 cutoff's
-      # unclaimed-property report lists is not yet remitted) and overdue (its
-      # November 1 due date has passed) page; ok closes; unknown does neither.
+      # Unclaimed refunds and credit balances (src/refund-dormancy.js): one
+      # word on /api/gateway-status. due (one an unclaimed-property report
+      # lists is not yet remitted, the report's November 1 due date ahead) and
+      # overdue (one was first listed by a report whose due date has passed,
+      # an earlier year's included) page; ok closes; unknown does neither.
       # The status Worker runs the same check under the same title.
       - name: Unclaimed refund report check (alarm while a report is due)
         if: always()

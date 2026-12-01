@@ -171,9 +171,10 @@ const remitRow = db.prepare(`
   UPDATE refunds SET status = 'remitted', paidTx = NULL, note = @note, resolvedAt = @resolvedAt
   WHERE id = @id AND status = 'owed' AND createdAt <= @dormantBefore
 `);
-// Owed rows created at or before a time, for the unclaimed-property report
-// (src/refund-dormancy.js). The payer is read for owner grouping only.
-const selectOwedCreatedBy = db.prepare("SELECT id, slug, network, payer, priceUsd, synthetic, createdAt FROM refunds WHERE status = 'owed' AND createdAt <= ? ORDER BY id ASC");
+// Owed and held (blocked) rows created at or before a time, for the
+// unclaimed-property report (src/refund-dormancy.js), which lists a held row
+// flagged as held. The payer is read for owner grouping only.
+const selectOwedCreatedBy = db.prepare("SELECT id, status, slug, network, payer, priceUsd, synthetic, createdAt FROM refunds WHERE status IN ('owed', 'blocked') AND createdAt <= ? ORDER BY id ASC");
 // Claim a row BEFORE money moves. See claimRefundForSend().
 const claimRow = db.prepare(`
   UPDATE refunds SET status = 'sending', note = @note, resolvedAt = NULL, claimedAt = @claimedAt
@@ -832,7 +833,8 @@ function markRemittedFor(id, reference, note, failed, now = Date.now()) {
     return remitRow.run({ id, note: text, resolvedAt: now, dormantBefore: cut }).changes > 0;
   } catch { return failed; }
 }
-/** Owed rows created at or before `createdBy` (ms), payer included: for the
+/** Owed and held (blocked, with their status) rows created at or before
+ *  `createdBy` (ms), payer included: for the
  *  server-side unclaimed-property report only, which never prints a payer.
  *  Database mode: reads the in-memory mirror. null when the ledger cannot be
  *  read (a failed query, or database mode before the first pull from

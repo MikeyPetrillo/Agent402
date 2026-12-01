@@ -3,8 +3,9 @@
 // src/refund-ledger.js). Pins:
 //   - the report lists an owed row only once it is presumed abandoned by the
 //     next June 30 cutoff (three years after it was booked), never a younger
-//     one, never a paid, void, blocked or synthetic row; owners under the
-//     aggregate threshold are totaled in aggregate; no payer in the answer;
+//     one, never a paid, void or synthetic row; a row held for review
+//     (blocked) is listed flagged held, with its owner's detail; owners under
+//     the aggregate threshold are totaled in aggregate; no payer in the answer;
 //   - "remit" needs a report reference and a note, moves an owed row past the
 //     dormancy period only, takes it out of the owed totals and the refund
 //     alarm, and the row never moves again (claim, release, paid, void, block,
@@ -13,13 +14,18 @@
 //   - from July 1 a row the last cutoff's report lists is held by refund-run
 //     (no switch releases it) until remitted, so the owner is never paid
 //     twice; a younger row is planned as before;
-//   - the unclaimedReport word reads ok, due from July 1 while a listed row is
-//     owed, overdue from November 1, and ok again once every one is remitted;
-//     the status Worker and the heartbeat page on due and overdue;
+//   - the unclaimedReport word reads ok, due from July 1 while a listed row or
+//     credit balance waits, overdue once the November 1 due date of the
+//     earliest report that listed one has passed (a missed report stays
+//     overdue), and ok again once every one is remitted; the status Worker
+//     and the heartbeat page on due and overdue;
+//   - a dormant credit balance is remitted only by the operator's credits
+//     remit (reference and note, a listed balance only): the balance goes to
+//     zero with the reference kept, and the key can no longer spend it;
 //   - during the filing season the report covers the cutoff just passed;
 //   - unspent prepaid credit balances with no activity for three years by the
-//     cutoff are a separate block of counts and totals, no key or email, and
-//     no balance changes.
+//     cutoff are a separate block of counts and totals with each listed key's
+//     id (never the key or an email), and the report changes no balance.
 // Offline: file backends in a temp directory.
 //
 //   node scripts/test-refund-dormancy.js
@@ -62,11 +68,12 @@ const DAY = 86_400_000;
     { id: 9, status: "owed", payer: A, priceUsd: 99, synthetic: 1, createdAt: at("2020-01-01T00:00:00Z") },
   ];
   const r = D.dormancyReport(rows, NOW);
-  ok(r.rows.map((x) => x.id).join(",") === "1,2,3,4", `only owed rows presumed abandoned by the cutoff are listed (${r.rows.map((x) => x.id).join(",")})`);
+  ok(r.rows.map((x) => x.id).join(",") === "1,2,3,4,7", `only owed and held rows presumed abandoned by the cutoff are listed (${r.rows.map((x) => x.id).join(",")})`);
+  ok(r.rows.find((x) => x.id === 7)?.held === true && r.rows.find((x) => x.id === 7)?.aggregate === false && r.rows.filter((x) => x.held).length === 1, "a row held for review three years is reported, flagged held, with its owner's detail");
   ok(!r.rows.some((x) => x.id === 5), "a row under three years at the cutoff is not listed");
-  ok(r.count === 4 && r.totalUsd === 30.75 && r.syntheticExcluded === 1, `count and total for the report; synthetic rows left out and counted (${r.count} ${r.totalUsd})`);
-  ok(r.owners === 3 && r.detailed.owners === 1 && r.detailed.totalUsd === 30 && r.aggregate.owners === 2 && r.aggregate.count === 2 && r.aggregate.totalUsd === 0.75, `one EVM owner in either case, base58 owners kept apart; owners under $25 in aggregate (${JSON.stringify({ a: r.aggregate, d: r.detailed })})`);
-  ok(r.rows.find((x) => x.id === 2).late === true && r.rows.find((x) => x.id === 1).late === false && r.late === 1, "a row dormant before the report window is marked late");
+  ok(r.count === 5 && r.totalUsd === 129.75 && r.syntheticExcluded === 1, `count and total for the report; synthetic rows left out and counted (${r.count} ${r.totalUsd})`);
+  ok(r.owners === 3 && r.detailed.owners === 1 && r.detailed.totalUsd === 129 && r.aggregate.owners === 2 && r.aggregate.count === 2 && r.aggregate.totalUsd === 0.75, `one EVM owner in either case, base58 owners kept apart; owners under $25 in aggregate (${JSON.stringify({ a: r.aggregate, d: r.detailed })})`);
+  ok(r.rows.find((x) => x.id === 2).late === true && r.rows.find((x) => x.id === 1).late === false && r.late === 2, "a row dormant before the report window is marked late");
   ok(r.rows.find((x) => x.id === 1).dormantOn === "2027-06-30" && r.rows.find((x) => x.id === 1).createdAt === "2024-06-30", "each row names when it was booked and when it is presumed abandoned");
   ok(!/payer|0xaaaa|So1ana/i.test(JSON.stringify(r)), "the report carries no payer");
 }
@@ -136,7 +143,20 @@ const DAY = 86_400_000;
   ok(D.unclaimedReportWord([LISTED, YOUNG], AUG) === "due" && D.unclaimedReportWord([LISTED], OCT31) === "due", "due from July 1 while a listed row is owed");
   ok(D.unclaimedReportWord([LISTED], NOV1) === "overdue" && D.unclaimedReportWord([LISTED], at("2028-06-01T00:00:00Z")) === "overdue", "overdue once November 1 has passed");
   ok(D.unclaimedReportWord([{ ...LISTED, status: "remitted" }, YOUNG], AUG) === "ok" && D.unclaimedReportWord([SYN], AUG) === "ok", "ok again once the listed row is remitted; our synthetic rows never page");
-  ok(D.unclaimedReportWord([LISTED], at("2028-07-02T00:00:00Z")) === "due", "a row left unremitted is listed again, late, for the next report and reads due again");
+  ok(D.unclaimedReportWord([LISTED], at("2028-07-02T00:00:00Z")) === "overdue", "a row left unremitted past its report's due date stays overdue the next July, never due again");
+  // The oldest listing decides: a row booked 2023-06-30 was first listed by the
+  // 2026-06-30 report (due 2026-11-01), so it is overdue in July 2027 even
+  // though the 2027 report is not yet due; a row first listed by 2027's is due.
+  const OLD = { ...LISTED, id: 14, evidence: "0x" + "14".repeat(32), createdAt: at("2023-06-30T00:00:00Z") };
+  const JUL2 = at("2027-07-02T00:00:00Z");
+  ok(D.listingOf(OLD.createdAt).cut.cutoff === "2026-06-30" && D.unclaimedReportWord([OLD], JUL2) === "overdue" && D.unclaimedReportWord([OLD, LISTED], JUL2) === "overdue", "a 2023-06-30 row read on 2027-07-02 reads overdue (its 2026 report was missed)");
+  ok(D.unclaimedReportWord([LISTED], JUL2) === "due", "CONTROL: a row first listed by the 2027 report reads due on 2027-07-02");
+  // A row held for review (blocked) three years is listed and never paid by
+  // refund-run, but is never remitted here, so it does not hold the word.
+  const HELD = { ...LISTED, id: 15, evidence: "0x" + "15".repeat(32), status: "blocked" };
+  ok(D.listedForReport(HELD, AUG) && D.unclaimedReportWord([HELD], AUG) === "ok", "a held row is listed for the report but does not hold the word (it is never remitted here)");
+  const pHeld = planRefunds([HELD, YOUNG], { ...opts, now: AUG });
+  ok(pHeld.send.map((r) => r.id).join() === "12" && !pHeld.send.some((r) => r.id === 15), "refund-run never pays the held row");
 }
 
 // ---- unspent prepaid credits in the report -------------------------------------
@@ -156,7 +176,7 @@ const DAY = 86_400_000;
   const r = D.dormancyReport([], NOW, { credits: recs });
   const c = r.credits;
   ok(c && c.keys === 2 && c.owners === 2 && c.totalUsd === 32 && c.detailed.owners === 1 && c.detailed.totalUsd === 30 && c.aggregate.owners === 1 && c.aggregate.totalUsd === 2 && c.lastActivityBy === "2024-06-30" && c.returnedExcluded === 1, `dormant balances are counted and totaled apart from refunds, owners under $25 in aggregate (${JSON.stringify(c)})`);
-  ok(!/ck_|@example|emailKey|keyId/.test(JSON.stringify(r)), "the credits block carries no key, key id or email");
+  ok(!/@example|emailKey|"email"/.test(JSON.stringify(r)) && c.listed.map((x) => x.keyId).join() === "ck_1,ck_2" && c.listed.every((x) => Object.keys(x).join() === "keyId,balanceUsd,lastActivity,aggregate"), `the credits block lists each key id and balance for the remit, and no email (${JSON.stringify(c.listed)})`);
   ok(JSON.stringify(recs) === before, "the report changes no balance");
   ok(!("credits" in D.dormancyReport([], NOW)), "without the credits store the report has no credits block");
   ok(D.creditActivityAt(rec({ lastUsedAt: "2026-01-01T00:00:00.000Z", payments: [{ at: at("2025-01-01T00:00:00Z") }] })) === at("2026-01-01T00:00:00Z"), "a key's last activity is its latest purchase, top-up or charge");
@@ -171,10 +191,56 @@ const DAY = 86_400_000;
   const { serverSource } = await import("./lib/server-source.js");
   const src = serverSource();
   ok(/creditsStore: \(\) => _credits/.test(src) && /const rows = owedRowsCreatedBy\(dormancyStart\(reportCutoff\(now\)\.cutoffMs\)\);\s*if \(!rows\) return res\.status\(503\)[\s\S]{0,200}dormancyReport\(rows, now, \{ credits \}\)/.test(src), "the operator report reads the credits store and the filing-season cutoff, and answers 503 when the ledger cannot be read");
-  ok(/unclaimedReport: \(\(\) => \{[\s\S]{0,300}unclaimedReportWord\(owedRowsCreatedBy\(lastReportCutoff\(now\)\.listedBy\), now\)/.test(src), "/api/gateway-status publishes unclaimedReport from the owed rows the last cutoff lists");
+  ok(/unclaimedReport: await \(async \(\) => \{[\s\S]{0,300}_credits\.balanceRecordsShared\(\)\.catch\(\(\) => null\)[\s\S]{0,200}unclaimedReportWord\(owedRowsCreatedBy\(lastReportCutoff\(now\)\.listedBy\), now, \{ credits \}\)/.test(src), "/api/gateway-status publishes unclaimedReport from the owed rows and the credit balances the last cutoff lists");
+  ok(/app\.post\("\/__operator\/credits\/remit", express\.json\(\), async \(req, res\) => \{\s*if \(!operatorAuthed\(req\)\) return operatorNotFound\(req, res\);/.test(src), "the credits remit is an operator route, refused without the token");
 }
 
-// ---- a failed ledger read is unknown, never ok ------------------------------------
+// ---- a dormant credit balance: the word, then the operator's remit -------------------
+{
+  const { createCredits, hashKey } = await import("../src/credits.js");
+  const dir = mkdtempSync(join(tmpdir(), "refund-dormancy-remit-"));
+  const { writeFileSync } = await import("node:fs");
+  const at = (iso) => Date.parse(iso);
+  let clock = at("2027-08-15T12:00:00Z");
+  // Key records written as the store keeps them, under the hash of a real key:
+  // A dormant since 2024, B used last year, C dormant too (for the early try).
+  const KEY_A = "a402_" + "A".repeat(40), KEY_B = "a402_" + "B".repeat(40), KEY_C = "a402_" + "C".repeat(40);
+  const put = (key, rec) => writeFileSync(join(dir, `k_${hashKey(key)}.json`), JSON.stringify({ heldMicro: 0, loadedMicro: 5_000_000, spentMicro: 1_000_000, calls: 3, createdAt: "2024-01-10T00:00:00.000Z", ...rec }));
+  put(KEY_A, { keyId: "aaaaaaaaaaa1", balanceMicro: 4_000_000, lastUsedAt: "2024-03-01T00:00:00.000Z", email: "a@example.com", emailKey: "a@example.com" });
+  put(KEY_B, { keyId: "bbbbbbbbbbb2", balanceMicro: 4_000_000, lastUsedAt: "2026-03-01T00:00:00.000Z", email: "b@example.com", emailKey: "b@example.com" });
+  put(KEY_C, { keyId: "ccccccccccc3", balanceMicro: 4_000_000, lastUsedAt: "2024-03-01T00:00:00.000Z", email: "c@example.com", emailKey: "c@example.com" });
+  const cr = createCredits({ stripe: null, baseUrl: "http://x", storeDir: dir, now: () => clock });
+  const only = async (id) => (await cr.balanceRecords()).filter((r) => r.keyId === id);
+  ok(D.unclaimedReportWord([], clock, { credits: await only("aaaaaaaaaaa1") }) === "due" && D.unclaimedReportWord([], clock, { credits: await only("bbbbbbbbbbb2") }) === "ok", "a dormant credit balance alone reads due from July 1; one used since does not");
+  ok(D.unclaimedReportWord([], at("2027-11-02T00:00:00Z"), { credits: await only("aaaaaaaaaaa1") }) === "overdue" && D.unclaimedReportWord([], clock, { credits: null }) === "unknown", "overdue after its report's November 1; unknown when the credits read failed");
+  ok((await cr.remitDormant("aaaaaaaaaaa1", { reference: "", note: "filed" })).status === "invalid" && (await cr.remitDormant("aaaaaaaaaaa1", { reference: "NC-2027-7", note: " " })).status === "invalid", "the credits remit needs a report reference and a note");
+  ok((await cr.remitDormant("bbbbbbbbbbb2", { reference: "NC-2027-7", note: "filed" })).status === "not_listed", "a balance used within three years of the cutoff is refused");
+  ok((await cr.remitDormant("ddddddddddd4", { reference: "NC-2027-7", note: "filed" })).status === "not_found", "an unknown key id is not found");
+  clock = at("2027-06-15T12:00:00Z");
+  ok((await cr.remitDormant("ccccccccccc3", { reference: "NC-2027-9", note: "early" })).status === "not_listed", "before the cutoff's July 1 a balance is not yet listed, so it cannot be remitted");
+  clock = at("2027-08-15T12:00:00Z");
+  const KEY_D = "a402_" + "D".repeat(40);
+  put(KEY_D, { keyId: "ddddddddddd5", balanceMicro: 4_000_000, heldMicro: 10_000, lastUsedAt: "2024-03-01T00:00:00.000Z", email: "d@example.com", emailKey: "d@example.com" });
+  const cr2 = createCredits({ stripe: null, baseUrl: "http://x", storeDir: dir, now: () => clock });
+  ok((await cr2.remitDormant("ddddddddddd5", { reference: "NC-2027-7", note: "filed" })).status === "not_listed", "a key with a call in flight is not remitted");
+  const spend = async (store, key) => store.authorize(key, 0.01);
+  ok((await spend(cr2, KEY_A))?.ok === true, "CONTROL: before the remit the dormant key still spends");
+  for (const r of await cr2.balanceRecords()) if (r.keyId === "aaaaaaaaaaa1" && r.heldMicro) await cr2.release(hashKey(KEY_A), r.heldMicro);
+  ok((await only("aaaaaaaaaaa1"))[0].balanceMicro === 4_000_000 && !(await only("aaaaaaaaaaa1"))[0].heldMicro, "nothing moved before the remit");
+  const done = await cr2.remitDormant("aaaaaaaaaaa1", { reference: "NC-2027-7", note: "aggregate line, report filed" });
+  const [after] = await only("aaaaaaaaaaa1");
+  ok(done.status === "remitted" && done.amountUsd === 4 && after.balanceMicro === 0 && after.remitted?.[0]?.reference === "NC-2027-7" && after.remitted[0].micro === 4_000_000 && after.remitted[0].note === "aggregate line, report filed" && after.history?.at(-1)?.k === "remitted", `the remit zeroes the balance with the reference, the note and the amount kept (${JSON.stringify(done)})`);
+  const refused = await spend(cr2, KEY_A);
+  ok(refused?.ok === false && refused.reason === "insufficient", `the key can no longer spend the remitted amount (${JSON.stringify(refused)})`);
+  ok(D.unclaimedReportWord([], clock, { credits: await only("aaaaaaaaaaa1") }) === "ok", "the word reads ok once the balance is remitted");
+  ok((await cr2.remitDormant("aaaaaaaaaaa1", { reference: "NC-2027-8", note: "again" })).status === "not_listed", "a remitted balance is never remitted twice");
+  ok(!D.dormancyReport([], clock, { credits: await cr2.balanceRecords() }).credits.listed.some((x) => x.keyId === "aaaaaaaaaaa1"), "the report no longer lists it");
+  // The shared read behind the public word is one walk per window.
+  const cr3 = createCredits({ stripe: null, baseUrl: "http://x", storeDir: dir, now: () => clock });
+  ok(typeof cr3.balanceRecordsShared === "function" && (await cr3.balanceRecordsShared()) === (await cr3.balanceRecordsShared()), "the public word's read is shared inside its window");
+}
+
+// ---- a failed ledger read is unknown, never ok// ---- a failed ledger read is unknown, never ok ------------------------------------
 // The word pages on due and overdue and closes on ok, so a read that failed
 // must not read as "nothing owed". File mode: the query itself fails (the
 // table is renamed under the ledger by a second connection). Database mode:

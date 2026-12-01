@@ -24,11 +24,15 @@
 // cutoff is listed for its report: refund-run holds it (a repayment after the
 // report lists it would pay the owner twice, once from us and once from the
 // state), and the unclaimedReport word on /api/gateway-status reads due until
-// every such row is remitted, overdue once November 1 has passed. During the
+// every such row is remitted, overdue once the November 1 due date of the
+// earliest report that listed one has passed. During the
 // filing season (July 1 to October 31) the report covers the cutoff just
 // passed. Unspent prepaid credit balances with no activity for three years
 // are money owed to a customer too: the report carries them as a block of
-// counts and totals (src/credits.js keeps each balance as it is).
+// counts and totals with each listed key's id; the balance stays on the key
+// until the operator's credits remit (src/credits.js remitDormant) records it
+// with the report reference, and the word reads due or overdue for it too.
+// A held (blocked) row is listed flagged held and never paid by refund-run.
 
 export const DORMANCY_YEARS = 3;
 const ISO_DAY = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -92,25 +96,44 @@ export function lastReportCutoff(now = Date.now()) {
   return { cut, cutoffMs: cut.cutoffMs, dueMs: Date.parse(`${cut.reportDueBy}T00:00:00Z`), listedBy: dormancyStart(cut.cutoffMs) };
 }
 
-/** True when an owed debt is listed by the report for the last cutoff before
- *  `now`, so a repayment must wait for its remit (refund-run holds it). Our
- *  own synthetic rows are never reported and never held. */
+/** The report a debt (or a credit balance) whose clock started at `at` (ms)
+ *  is first listed by: the first June 30 cutoff on or after it is presumed
+ *  abandoned, and that report's due instant (November 1, 00:00 UTC). */
+export function listingOf(at) {
+  const cut = nextReportCutoff(dormantOn(at));
+  return { cut, cutoffMs: cut.cutoffMs, dueMs: Date.parse(`${cut.reportDueBy}T00:00:00Z`) };
+}
+
+// A row the ledger holds as blocked (held for review: its payee is on a
+// sanctions list) is reported with the owed rows once dormant, flagged held,
+// and never paid by refund-run. It is never remitted here (the ledger's remit
+// moves an owed row only), so it does not hold the public word.
+const REPORTED_STATUSES = new Set(["owed", "blocked"]);
+
+/** True when an owed or held debt is listed by the report for the last
+ *  cutoff before `now`, so a repayment must wait for its remit (refund-run
+ *  holds it). Our own synthetic rows are never reported and never held. */
 export function listedForReport(row, now = Date.now()) {
-  if (!row || (row.status && row.status !== "owed") || row.synthetic) return false;
+  if (!row || (row.status && !REPORTED_STATUSES.has(row.status)) || row.synthetic) return false;
   const at = Number(row.createdAt);
   return Number.isFinite(at) && at > 0 && at <= lastReportCutoff(now).listedBy;
 }
 
-/** The public unclaimedReport word from the owed rows: ok when no row is
- *  listed for the last cutoff's report and not yet remitted; due while one
- *  is and that report's due date (November 1) has not come; overdue after;
- *  unknown when the ledger could not be read (rows is not a list: the read
- *  returns null then), never ok. */
-export function unclaimedReportWord(rows, now = Date.now()) {
-  if (!Array.isArray(rows)) return "unknown";
-  const listed = rows.some((r) => listedForReport(r, now));
-  if (!listed) return "ok";
-  return now < lastReportCutoff(now).dueMs ? "due" : "overdue";
+/** The public unclaimedReport word from the owed rows and, while prepaid
+ *  credits are built, the key records: ok when nothing listed by a passed
+ *  cutoff's report waits for its remit; overdue when any such owed row or
+ *  credit balance was first listed by a report whose November 1 due date has
+ *  passed (an earlier year's included: a missed report stays overdue); due
+ *  otherwise. unknown when either read failed (null), never ok. A held
+ *  (blocked) row is reported but never remitted here, so it is not counted. */
+export function unclaimedReportWord(rows, now = Date.now(), { credits = [] } = {}) {
+  if (!Array.isArray(rows) || !Array.isArray(credits)) return "unknown";
+  const starts = [];
+  for (const r of rows) if (r?.status !== "blocked" && listedForReport(r, now)) starts.push(Number(r.createdAt));
+  for (const rec of credits) if (creditListedForReport(rec, now)) starts.push(creditActivityAt(rec));
+  if (!starts.length) return "ok";
+  const oldestDue = listingOf(Math.min(...starts)).dueMs;
+  return now < oldestDue ? "due" : "overdue";
 }
 
 const ownerKey = (payer) => {
@@ -138,7 +161,7 @@ export function dormancyReport(rows, now = Date.now(), { credits = null } = {}) 
   const listed = [];
   let syntheticExcluded = 0;
   for (const r of rows || []) {
-    if (!r || (r.status && r.status !== "owed")) continue;
+    if (!r || (r.status && !REPORTED_STATUSES.has(r.status))) continue;
     const at = Number(r.createdAt);
     if (!Number.isFinite(at) || at <= 0) continue;
     const dormant = dormantOn(at);
@@ -158,12 +181,14 @@ export function dormancyReport(rows, now = Date.now(), { credits = null } = {}) 
   let late = 0;
   for (const { r, dormant } of listed) {
     const k = ownerKey(r.payer) ?? `row:${r.id}`;
-    const inAggregate = byOwner.get(k) < threshold;
+    const held = r.status === "blocked";
+    // A held row is reported with its owner's detail, never in aggregate.
+    const inAggregate = !held && byOwner.get(k) < threshold;
     const bucket = inAggregate ? agg : det;
     bucket.owners.add(k); bucket.count++; bucket.totalUsd = usd(bucket.totalUsd + Number(r.priceUsd || 0));
     const isLate = dormant < periodStartMs;
     if (isLate) late++;
-    out.push({ id: r.id, slug: r.slug ?? null, network: r.network ?? null, priceUsd: usd(r.priceUsd), createdAt: ISO_DAY(Number(r.createdAt)), dormantOn: ISO_DAY(dormant), late: isLate, aggregate: inAggregate });
+    out.push({ id: r.id, slug: r.slug ?? null, network: r.network ?? null, priceUsd: usd(r.priceUsd), createdAt: ISO_DAY(Number(r.createdAt)), dormantOn: ISO_DAY(dormant), late: isLate, aggregate: inAggregate, ...(held ? { held: true } : {}) });
   }
   const view = (b) => ({ owners: b.owners.size, count: b.count, totalUsd: b.totalUsd });
   return {
@@ -193,14 +218,31 @@ export function creditActivityAt(rec) {
 // refund or a dispute, or a fraud warning's refund) holds no money owed: it
 // is counted apart, never reported.
 const RETURNED_CAUSES = new Set(["refunded", "disputed", "fraud-warning"]);
+
+/** True when a credits key's unspent balance is presumed abandoned by `by`
+ *  (ms, a cutoff's listedBy): a balance, nothing in flight, no activity since,
+ *  not a key whose payment went back to the buyer. */
+export function creditDormantBy(rec, by) {
+  if (!rec || !(Number(rec.balanceMicro) > 0)) return false;
+  if (rec.disabled && RETURNED_CAUSES.has(rec.disabledReason)) return false;
+  const at = creditActivityAt(rec);
+  return at > 0 && at <= by;
+}
+/** True when a credits key's balance is listed by the report for the last
+ *  cutoff before `now`: the one balance the operator's credits remit takes. */
+export function creditListedForReport(rec, now = Date.now()) {
+  return creditDormantBy(rec, lastReportCutoff(now).listedBy);
+}
 /** Unspent prepaid credit balances presumed abandoned by the cutoff: a key
  *  with a balance and no activity for DORMANCY_YEARS by then. Counts and
- *  totals only, never a key, a key id or an email; owners (one email) under
- *  the aggregate threshold are totaled in aggregate. Nothing is changed. */
+ *  totals, and each listed key's id and balance for the operator's remit
+ *  (never the key itself or an email); owners (one email) under the
+ *  aggregate threshold are totaled in aggregate. Nothing is changed. */
 export function dormantCreditBalances(recs, cut, threshold) {
   const listedBy = dormancyStart(cut.cutoffMs);
   const byOwner = new Map();
   let keys = 0, total = 0, undated = 0, returnedExcluded = 0;
+  const listed = [];
   for (const rec of recs || []) {
     const bal = Number(rec?.balanceMicro) || 0;
     if (!(bal > 0)) continue;
@@ -212,8 +254,10 @@ export function dormantCreditBalances(recs, cut, threshold) {
     const k = (typeof rec.emailKey === "string" && rec.emailKey) || (typeof rec.email === "string" && rec.email.trim().toLowerCase()) || `key:${keys}`;
     byOwner.set(k, usd((byOwner.get(k) || 0) + usdBal));
     keys++; total = usd(total + usdBal);
+    listed.push({ keyId: typeof rec.keyId === "string" ? rec.keyId : null, balanceUsd: usd(usdBal), lastActivity: ISO_DAY(at), owner: k });
   }
   const agg = { owners: 0, totalUsd: 0 }, det = { owners: 0, totalUsd: 0 };
   for (const v of byOwner.values()) { const b = v < threshold ? agg : det; b.owners++; b.totalUsd = usd(b.totalUsd + v); }
-  return { lastActivityBy: ISO_DAY(listedBy), keys, owners: byOwner.size, totalUsd: total, aggregate: agg, detailed: det, undated, returnedExcluded };
+  const listedKeys = listed.map(({ owner, ...x }) => ({ ...x, aggregate: byOwner.get(owner) < threshold }));
+  return { lastActivityBy: ISO_DAY(listedBy), keys, owners: byOwner.size, totalUsd: total, aggregate: agg, detailed: det, undated, returnedExcluded, listed: listedKeys };
 }

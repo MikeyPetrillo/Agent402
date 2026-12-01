@@ -104,7 +104,9 @@ try {
   const dormant = await fetch(`${srv.url}/__operator/refunds/dormant.json`);
   ok(dormant.status === 404, `the unclaimed-property report needs the operator token (${dormant.status})`);
   const rep = await (await fetch(`${srv.url}/__operator/refunds/dormant.json`, { headers: AUTH })).json();
-  ok(rep.rows?.map((r) => r.id).join(",") === "4" && rep.count === 1 && rep.aggregate?.count === 1 && !JSON.stringify(rep).toLowerCase().includes(PAYER.slice(2)), `the report lists the dormant row only, without its payer (${JSON.stringify(rep.rows)})`);
+  // The dormant owed row, and the dormant held (blocked) row flagged held with
+  // its owner's detail; never the paid, void or sending ones, never a payer.
+  ok(rep.rows?.map((r) => r.id).join(",") === "4,8" && rep.count === 2 && rep.aggregate?.count === 1 && rep.detailed?.count === 1 && rep.rows[1].held === true && rep.rows[1].aggregate === false && !("held" in rep.rows[0]) && !JSON.stringify(rep).toLowerCase().includes(PAYER.slice(2)), `the report lists the dormant owed row and the dormant held row, without its payer (${JSON.stringify(rep.rows)})`);
   ok((await update({ id: 4, action: "remit", note: "filed" })).status === 400, "remit without a report reference is a 400");
   ok((await update({ id: 5, action: "remit", reference: "NC-1", note: "filed" })).status === 409, "remit of a row under the dormancy period is a 409");
   const remitted = await update({ id: 4, action: "remit", reference: "NC-2027-0001", note: "aggregate line" });
