@@ -174,7 +174,12 @@ export function coarseNetwork(ip) {
  *  with the reason it is here. Every other return address is a web address
  *  (https, or http on this machine). The code a listed app gets back is useless
  *  without the PKCE verifier its sign-in started with (S256 is required of
- *  every client), which is what makes a claimed scheme safe to return to. */
+ *  every client), which is what makes a claimed scheme safe to return to.
+ *  An app joins only when its own documentation, or its own registration as
+ *  it arrives, shows a private-use scheme. Read 2026-12-01: VS Code and the
+ *  Claude apps return to https or loopback addresses, which every client may
+ *  already register; no documentation of their own showing a private-use
+ *  scheme was found for Zed or Windsurf, so neither is listed. */
 export const NATIVE_APP_RETURNS = Object.freeze([
   Object.freeze({
     app: "Cursor", scheme: "cursor:", host: "anysphere.cursor-mcp", path: "/oauth/callback",
