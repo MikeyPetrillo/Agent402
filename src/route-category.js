@@ -278,7 +278,21 @@ export const PERSONAL_DATA_PATTERNS = Object.freeze([
 // families accept, as a superset (scripts/test-capability-gaps.js holds the two
 // together).
 // A detector or redactor "finds emails" in the text it is given: not a finder.
-const NAMED_DETECTOR = / (?:pii|detector|detectors|detect|detects|detection|redact|redacts|redactor|redaction|mask|masks|masking|anonymize|anonymizes|anonymizer|scrub|scrubs|scrubber) /;
+// The name must say so: a detector, redactor, masker, anonymizer, scrubber or
+// sanitizer by that noun, or a detect, redact, mask, strip or find IN given
+// text (a document, a string, a prompt, a log). A claim about the listing
+// itself ("PII-free", "privacy-safe", "compliant") is never one, and a name
+// that also points at a person or a person's data is never one.
+const DETECTOR_TOOL = / (?:detectors?|redactors?|maskers?|anonymi[sz]ers?|scrubbers?|sanitizers?) /;
+const DETECTOR_IN_TEXT = / (?:detect|detects|detecting|detection|redact|redacts|redacting|redaction|mask|masks|masking|anonymi[sz]e|anonymi[sz]es|anonymi[sz]ing|scrub|scrubs|scrubbing|strip|strips|stripping|find|finds|finding)(?: [a-z0-9]+){0,8} (?:in|from) (?:(?:a|an|the|any|your|given|supplied|provided|raw|free|plain) ){0,2}(?:text|texts|document|documents|string|strings|prompt|prompts|log|logs|blob|blobs|payload|payloads|message bodies|transcripts?) /;
+const DETECTOR_PERSON = / (?:person|persons|people|peoples|individual|individuals|someone|someones|somebody|somebodys|anyone|anyones|anybody|anybodys|employee|employees|candidate|candidates|applicant|applicants|tenant|tenants|renter|renters|prospect|prospects|lead|leads|decision makers?) | (?:by|from|with) (?:a |their |his |her )?(?:full |first and last |first |last )?names? /;
+/** Whether a name or slug, read as plain words (" a b c "), names a detector
+ *  or redactor of personal data in given text and nothing about a person.
+ *  src/capability-gaps.js reads it for the email-finder family. */
+export function namesDetector(n) {
+  const s = String(n);
+  return (DETECTOR_TOOL.test(s) || DETECTOR_IN_TEXT.test(s)) && !DETECTOR_PERSON.test(s) && !PERSONAL_OUTPUT.test(s);
+}
 // A finder of contacts named in so many words ("Find contacts"), not of a
 // contact page or form.
 const NAMED_CONTACT_FINDER = / (?:find|finds|locate|locates|discover|discovers) (?:(?:work|business|personal|direct|b2b|sales|verified) )?contacts? (?!(?:page|pages|form|forms|us|link|links|button) )/;
@@ -311,7 +325,7 @@ function namedPersonalData(field) {
   if (typeof field !== "string" || !field) return null;
   const s = field.slice(0, NAME_MAX);
   for (const n of new Set([nameWords(s), nameWords(splitCase(s)), flatNameWords(s), flatNameWords(splitCase(s))])) {
-    if (NAMED_EMAIL_FINDER.test(n) && !NAMED_DETECTOR.test(n)) return "email_lookup";
+    if (NAMED_EMAIL_FINDER.test(n) && !namesDetector(n)) return "email_lookup";
     if (NAMED_CONTACT_FINDER.test(n)) return "contact_finder";
     if (NAMED_PERSON_ENRICH.test(n)) return "person_enrichment";
   }

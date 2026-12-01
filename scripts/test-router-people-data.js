@@ -161,6 +161,22 @@ for (const r of CONTROLS) ok(personalDataMatch(r) === null && routeExcludedCateg
   ok(routeExcludedCategory({ ...row, description: "Give it a domain and get the address back." }) === null, "CONTROL the same padded tags on a lead that names no person pass");
 }
 
+// A detector or redactor is exempt from the finder reading only when its
+// name says it works on given text; a claim about the listing ("PII-free",
+// "privacy-safe") never exempts, nor does a name that points at a person.
+{
+  const { handOffFamilyOf } = await import("../src/capability-gaps.js");
+  for (const name of ["PII-free People Search", "PII-free email finder: find anyone's work email", "Find Work Emails (PII-free)", "Privacy-safe, compliant work email finder", "PII redactor and email finder for people"]) {
+    ok(routeExcludedCategory({ route: "/api/x", slug: "x", name, description: "Returns it." }) === "personal_data", `a self-described PII-free finder is refused: ${JSON.stringify(name)}`);
+  }
+  for (const name of ["Find Work Emails (PII-free)", "PII-free email finder: find anyone's work email"]) {
+    ok(handOffFamilyOf({ slug: "x", name })?.id === "email-finder", `a self-described PII-free finder stays email-finder hand-off: ${JSON.stringify(name)}`);
+  }
+  for (const name of ["PII detector and redactor: finds emails, phone numbers and IBANs", "Email redactor: finds emails in text", "Detect and redact personal data in text before sending it to an LLM or log: emails, phone numbers"]) {
+    ok(routeExcludedCategory({ route: "/api/x", slug: "x", name, description: "Returns it." }) === null && handOffFamilyOf({ slug: "x", name }) === null, `CONTROL a named detector or redactor of given text passes: ${JSON.stringify(name)}`);
+  }
+}
+
 // A phrase never spans a clause or list boundary: a comma, semicolon, pipe,
 // bracket or sentence end separates two items, so "DNS lookup, email
 // security" is two products and not an "email lookup", in the name alone

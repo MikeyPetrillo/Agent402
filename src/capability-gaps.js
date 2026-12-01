@@ -16,7 +16,7 @@
 // patterns over bounded text; no model, no network.
 
 import { stockToolServed, stockQuoteEnabled } from "./tools/stock-provider.js";
-import { segmentWords, namedBusinessLeadOnly, ENRICH_GAP_WORD } from "./route-category.js";
+import { segmentWords, namedBusinessLeadOnly, namesDetector, ENRICH_GAP_WORD } from "./route-category.js";
 
 const TEXT_MAX = 500;
 // Lowercase, every run of other characters one space, padded with a space at
@@ -338,8 +338,9 @@ const EMAIL_FINDER_RES = [
 ];
 const asksEmailFinder = (n) => EMAIL_FINDER_RES.some((re) => re.test(n));
 // A detector or redactor "finds emails" in the text it is given: not a finder.
-const DETECTOR_RE = / (?:pii|detector|detectors|detect|detects|detection|redact|redacts|redactor|redaction|mask|masks|masking|anonymize|anonymizes|anonymizer|scrub|scrubs|scrubber) /;
-const namedForEmailFinder = (n) => !DETECTOR_RE.test(n) && (/ (?:find|finds|finder|lookup|discovery|search) (?:work )?emails? /.test(n) || / emails? (?:address )?(?:finder|lookup|discovery|search) /.test(n));
+// The name must say so in so many words (src/route-category.js namesDetector):
+// "PII-free" or "privacy-safe" on a finder is a claim, not a detector.
+const namedForEmailFinder = (n) => !namesDetector(n) && (/ (?:find|finds|finder|lookup|discovery|search) (?:work )?emails? /.test(n) || / emails? (?:address )?(?:finder|lookup|discovery|search) /.test(n));
 
 const ENRICH_RE = / (?:enrich|enriches|enriching|enrichment|enriched) /;
 const PERSON_RE = / (?:person|persons|people|peoples|contact|contacts|lead|leads|prospect|prospects|individual|individuals|candidate|candidates|linkedin) /;
