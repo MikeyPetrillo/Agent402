@@ -192,6 +192,36 @@ const FLAT_TIER_ROWS = Object.entries(TIERS)
   .map(([slug, t]) => ({ slug, label: slug === "v1-chat" ? "base" : slug.replace("v1-chat-", "") + (t.router ? (slug.endsWith("grounded") ? " (web search on every call)" : " (routed)") : ""), path: t.route.split(" ")[1].replace("/chat/completions", ""), price: t.price < 0.01 ? t.price.toFixed(3) : t.price.toFixed(2), maxTokens: t.maxTokens }));
 const FLAT_TIER_TABLE = "| tier | baseUrl path | per call | max output tokens |\n|---|---|---|---|\n" + FLAT_TIER_ROWS.map((r) => `| ${r.label} | \`${r.path}\` | $${r.price} | ${r.maxTokens} |`).join("\n");
 
+// One written line a guide, for the /guides index (a card shows it instead of
+// the long description). Kept here, apart from the entries, so a new index
+// line does not re-date a guide page whose own text did not change.
+const GUIDE_LINES = {
+  "x402-in-5-minutes": "A working x402 example: read a 402 quote, pay it from your own wallet, get the result.",
+  "pay-for-an-api-without-signing-up": "Pay per request from the agent's own wallet, with no account and no API key.",
+  "verify-signed-receipts": "What a signed receipt says, where it arrives, and how to verify it offline or with one free call.",
+  "x402-seller-reliability": "Read a seller's reputation record before paying: what each metric means and how the router uses it.",
+  "charge-ai-crawlers": "Put agent402-tollbooth in front of a site: people browse free, AI crawlers pay per request or solve a proof-of-work.",
+  "usdc-model-gateway": "Call third-party models on the OpenAI-compatible wire format and pay each call in USDC, with no API key.",
+  "x402-vs-mpp": "What each protocol is, where they differ on the wire, and when the choice matters.",
+  "buying-at-volume": "The limits and their Retry-After, retries that never pay twice, spend caps, job links and the errors to handle.",
+  "content-pipeline": "Research, script, speech, images, transcripts, subtitles and dubbing, each stage one paid call from one wallet.",
+  "durable-memory-for-agents": "Wallet-keyed memory across sessions: writes, cross-wallet grants, audit logs and semantic recall.",
+  "sell-your-api-over-x402": "Put a per-call USDC paywall in front of any HTTP endpoint and get discovered by agents.",
+  "agent-to-agent-payments": "How one agent pays another's HTTP endpoint: the 402, the signed header, settlement and the receipt, with code for both sides.",
+  "x402-payments-toolkit": "Read a quote, check balance and gas, build the authorization your agent signs, and verify the settlement. These tools never touch funds.",
+  "usdg-payments-robinhood-chain": "Pay or accept USDG on Robinhood Chain over x402: chain parameters, buyer code and on-chain verification.",
+  "create-agent-wallet": "Generate the key locally, rehearse a payment with faucet USDC on Base Sepolia, then fund the wallet by card.",
+  "smart-order-router": "Describe a task, pay once, and the router buys the result from a proven seller and returns it with a receipt.",
+  "x402-and-mpp": "How one server answers x402 and MPP from the same routes, and where MPP's tempo method settles on its own path.",
+  "why-many-chains": "Why Agent402 settles on more chains than Base, chain by chain.",
+  "x402-facilitators": "What a facilitator's three endpoints do, when settlement happens, how fallbacks work, and when to run your own.",
+  "self-host-x402-server": "Boot the open-source server with every tool free, switch on payment to your own wallet, and add a tool of your own.",
+  "pay-with-coinbase-agentic-wallet": "The exact commands, the spend caps to set, and the two extensions honored (payment-identifier, bazaar).",
+  "coinbase-business-get-paid-by-agents": "Put a USDC price on your API with agent402-tollbooth and settle each payment into a Coinbase Business account.",
+  "agent-hosts": "Models through an OpenAI-compatible base URL and tools through MCP. Copy the block for your host.",
+  "openclaw-model-provider": CREDITS_ON ? "One config block points OpenClaw at the gateway, paid with a prepaid credits key or per call from a wallet." : "One config block points OpenClaw at the gateway, paid per call in USDC from a wallet over x402.",
+};
+
 const GUIDES = [
   {
     slug: "x402-in-5-minutes",
@@ -200,11 +230,10 @@ const GUIDES = [
     description:
       `A working example of the x402 payment protocol: your agent calls an API, gets an HTTP 402 quote, pays ${RAILS_COUNT} from its own wallet, and gets the result - no signup, no API key.`,
     md: `
-The useful web hides behind signups, captchas, and API keys - none of which an
-autonomous agent can obtain mid-task. [x402](https://x402.org) fixes this with
-the HTTP status code that sat unused for thirty years: **402 Payment Required**.
-Settlement infrastructure exists from Coinbase, with open client tooling from Stripe; this guide uses a
-live service ([agent402.tools](https://agent402.tools)) you can pay right now.
+An autonomous agent cannot sign up or fetch an API key mid-task.
+[x402](https://x402.org) lets it pay instead, with the HTTP status code
+**402 Payment Required**. This guide uses a live service
+([agent402.tools](https://agent402.tools)) you can pay right now.
 
 ## The protocol in one paragraph
 
@@ -248,10 +277,8 @@ const res = await payFetch("https://agent402.tools/api/extract", {
 console.log(await res.json()); // { title, markdown, wordCount, … }
 \`\`\`
 
-That one wrapped \`fetch\` now covers 500+ tools - browser rendering,
-live search, PDFs, durable memory - most a flat ${TYPICAL_PRICE_RANGE.text} per call, with premium AI, media and multi-tool packs priced higher.
-The full catalog is machine-readable at
-[/api/pricing](https://agent402.tools/api/pricing).
+That one wrapped \`fetch\` now covers 500+ tools, most a flat ${TYPICAL_PRICE_RANGE.text} per call, with premium AI, media and multi-tool packs priced higher.
+The catalog is at [/api/pricing](https://agent402.tools/api/pricing).
 
 ## Call a model with the same fetch
 
@@ -315,8 +342,7 @@ purl "https://agent402.tools/api/dns?name=example.com&type=A"
 
 The pure-CPU tools also accept **proof-of-work** - a sub-second sha256
 puzzle solved by the caller, no money involved (each one is marked
-\`computePayable: true\` at [/api/pricing](https://agent402.tools/api/pricing),
-which always has the current list):
+\`computePayable: true\` at [/api/pricing](https://agent402.tools/api/pricing)):
 
 \`\`\`js
 import { createHash } from "node:crypto";
@@ -336,12 +362,9 @@ custom connector and the free tier just works, or run
 \`npx -y agent402-mcp@0.19.0\` with an \`AGENT_KEY\` for the full catalog with spend
 caps enforced before any payment is signed.
 
-## Why this matters
+## Check it yourself
 
-Per-call payment with no accounts means an agent can acquire capabilities at
-the moment it discovers it needs them - and the seller can prove every cent of
-revenue on-chain. Every claim in this guide is verifiable: the server is
-[open source](${REPO_URL}) and settled calls land
+The server is [open source](${REPO_URL}) and settled calls land
 at a [public wallet](https://agent402.tools/api/stats).
 `,
   },
@@ -829,18 +852,15 @@ curl -s https://agent402.tools/api/pricing \\
 The 402 is the quote for the request in hand: each \`accepts\` entry carries
 the amount in the asset's smallest unit on that chain, with any settlement
 premium or price floor of the chain included (\`/api/pricing\` lists them under
-\`payment.premiumUsdByNetwork\` and \`payment.minPriceUsdByNetwork\` for the chains
-that have one). On the metered model routes the quote is computed from the
-request body, and the paid retry is priced again from its own body, so send the
-paid retry with the body you were quoted for. Compare the quote with your
-ceiling before you sign; the clients below do that on their own.
+\`payment.premiumUsdByNetwork\` and \`payment.minPriceUsdByNetwork\`). On the
+metered model routes the quote is computed from the request body, and the paid
+retry is priced again from its own body, so send the body you were quoted for.
 
 ## Throughput limits
 
 There is no per-wallet rate limit on paid calls. The limits below bound unpaid reads,
 failed settlements and paid calls in flight that a wallet's balance does not
-cover together. Each one answers
-before any payment is taken, and the last column says how long to wait.
+cover together. Each one answers before any payment is taken.
 
 | What is counted | Limit | Answer |
 |---|---|---|
@@ -865,12 +885,9 @@ is an operator alarm. A
 Tempo sender, a credits key and a buyer keyed by address are each one key
 there, with no network to switch. The report
 and media guard keys a buyer by its signed payer, its verified Tempo sender,
-its credits key or, for any other payment, its address. Once an
-address has paid (a final 200 that settled on any rail, or a credits debit), its
-unpaid price checks read against ${PAID_CLIENT_QUOTE_MULTIPLIER} times the figure for the rest of that clock hour
-and for ${PAID_QUOTE_TRUST_MINUTES} minutes after each paid call. A \`/v1/metered\` quote reads the whole
-body, so past its plain figure each paid \`/v1/metered\` call earns ${METERED_QUOTE_CREDITS_PER_CALL} more quotes (its own
-and one retry), used within ${PAID_QUOTE_TRUST_MINUTES} minutes. A payment credential that is refused still counts. \`Retry-After: 60\` on a \`/v1/metered\` 429 is the
+its credits key or, for any other payment, its address. An address has
+paid once a final 200 settled on any rail or a credits debit landed. The
+${METERED_QUOTE_CREDITS_PER_CALL} quotes a paid \`/v1/metered\` call earns are its own and one retry. A payment credential that is refused still counts. \`Retry-After: 60\` on a \`/v1/metered\` 429 is the
 minute window; an address past the hourly figure waits until its oldest quote in
 the last hour ages out, so a retry loop backs off further after repeated 429s.
 
@@ -878,15 +895,10 @@ How to plan a burst around them:
 
 - A stock x402 client reads the 402 and then sends the paid retry, so each
   call is one unpaid read plus one paid request, and only the unpaid read is
-  counted. On \`/v1/metered\` an address gets ${METERED_UNPAID_QUOTES_PER_MIN} quotes a minute, plus
-  ${METERED_QUOTE_CREDITS_PER_CALL} for each paid \`/v1/metered\` call, so a steady buyer is paced by its own
-  paid calls, up to ${PAID_CLIENT_METERED_QUOTES_PER_MIN} a minute.
-- Keep the paying wallet funded above everything in flight. Each payment is
-  verified on its own, and a call is started only when the balance covers it
-  together with the wallet's calls already in flight; one it does not cover
-  answers 429 before it runs. A wallet whose balance is moved out while its
-  calls run turns them into failed settlements, which is what the per-wallet
-  limit counts.
+  counted. On \`/v1/metered\` a steady buyer is paced by its own paid calls.
+- Keep the paying wallet funded above everything in flight. A wallet whose
+  balance is moved out while its calls run turns them into failed settlements,
+  which is what the per-wallet limit counts.
 - On a 429 or a 503, wait \`Retry-After\` (or the block named above) and send
   the call again.
 
@@ -936,9 +948,8 @@ on x402 a failed run is not charged. ${SETTLE_FIRST_SENTENCE} A row whose block 
 \`Prefer: wait=<maxSeconds>\` to wait on the connection, and a paid call there
 with neither header is answered 400 before any payment.
 
-With ${ASYNC_JOBS_PER_CLIENT} jobs per client address at once, a burst of slow
-calls is a queue on your side: collect a finished job before you start the
-next. agent402-client and agent402-mcp switch to jobs on their own.
+A burst of slow calls is a queue on your side: collect a finished job before
+you start the next. agent402-client and agent402-mcp switch to jobs on their own.
 
 ## Spend caps in the clients
 
@@ -1116,10 +1127,8 @@ async function call(path, body, { pay = fetch, tries = 5 } = {}) {
 console.log(await call("/api/hash", { text: "hello world" }));
 \`\`\`
 
-The recovery contract in brief is at [/agents.md](https://agent402.tools/agents.md),
-and the whole service at [/llms.txt](https://agent402.tools/llms.txt). A worked
-chain of paid stages, from research to subtitles, is in
-[content pipelines](/guides/content-pipeline).
+The recovery contract in brief is at [/agents.md](https://agent402.tools/agents.md).
+A worked chain of paid stages is in [content pipelines](/guides/content-pipeline).
 `,
   },
   {
@@ -1162,8 +1171,7 @@ this page renders. Each example below is the tool's published example.
 
 ## Set up once
 
-One client pays every stage. The caps are checked before each payment is
-signed, against the quote for that request.
+One client pays every stage, with caps checked before each payment is signed.
 
 \`\`\`js
 import { Agent402 } from "agent402-client";
@@ -1400,22 +1408,15 @@ row carries an \`async\` block. In this recipe:
   request. They answer in seconds, so waiting on the connection also works.
 - Every other stage answers on the connection, and the header is ignored there.
 
-Poll \`GET /api/jobs/{id}\` (free), waiting \`Retry-After\` between polls,
-until \`status\` is \`completed\` or \`failed\`. A client address runs
-${ASYNC_JOBS_PER_CLIENT} jobs at once, so a batch of research reports is a queue
-on your side.
+A client address runs ${ASYNC_JOBS_PER_CLIENT} jobs at once, so a batch of
+research reports is a queue on your side.
 
 ### Spend caps
 
-\`maxPerCallUsd\`, \`dailyLimitUsd\` and \`maxPerHostUsd\` are checked before a
-payment is signed. On the quoted stages (\`tts\`, \`tts-hd\`, \`dub\`, metered
-chat) the check reads the quote for that request, so a longer script meets
-the cap before it is paid. A refused call throws \`SpendingLimitError\`.
-The caps live in one client instance: give each worker its own.
-
-In agent402-mcp, \`AGENT402_MAX_PER_CALL\` (default $5; \`0\` or \`off\`
-turns it off) and \`AGENT402_BUDGET\` (opt-in) set the per-call and session
-ceilings.
+On the quoted stages (\`tts\`, \`tts-hd\`, \`dub\`, metered chat) the caps
+read the quote for that request, so a longer script meets the cap before it
+is paid. Each client's caps are on
+[buying at volume](/guides/buying-at-volume#spend-caps-in-the-clients).
 
 ### At volume
 
@@ -1440,13 +1441,9 @@ stage here takes every offered chain, over x402 or MPP.
 
 ${SETTLE_FIRST_SENTENCE}
 
-Tempo is offered on every stage except ${PIPELINE_TOKEN}. A
-pull credential (\`payload\` type \`transaction\`) is a signed transaction
-the relay broadcasts only once the stage has answered under 400, so a stage
-that fails is never broadcast. A push credential (\`payload\` type \`hash\`)
-is a transfer you already sent: it is final before the stage runs, so a stage
-that fails then is repaid from the refund ledger. For a pipeline, pay with
-pull credentials: pin \`mode: "pull"\` on the Tempo charge method, since a
+Tempo is offered on every stage except ${PIPELINE_TOKEN}. A pull credential
+is \`payload\` type \`transaction\`, a push credential \`payload\` type
+\`hash\`. For a pipeline, pay with pull credentials: pin \`mode: "pull"\` on the Tempo charge method, since a
 JSON-RPC wallet account sends push by default. If your connection closes
 before the answer, a pull payment can still be broadcast, and it is then
 booked as owed in the same way.
@@ -2022,13 +2019,10 @@ addresses out.
     description:
       "Describe a task, pay once, and the router resolves the best tool - from Agent402's own 500+ catalog or from an external x402 seller in the open economy, proven sellers first - buys the result from that seller on the chain you paid on and sells it to you with an on-chain receipt.",
     md: `
-The open x402 economy has a discovery problem and a trust problem. Hundreds of
-sellers advertise endpoints; some deliver, some 402 you and then 404 the paid
-call. An agent that wants one answer shouldn't have to crawl catalogs, vet
-counterparties, and hold a funded relationship with every seller it might use
-once.
+An agent that wants one answer should not have to crawl catalogs and vet
+every seller it might use once.
 
-**Route-and-execute** collapses all of that into one call: describe the task,
+**Route-and-execute** is one call: describe the task,
 pay a single flat price, get the result and a receipt. If the best tool is in
 Agent402's own 500+ catalog, it runs internally. If it lives with an external
 seller in the open index, **we buy the result from that seller with our own
@@ -2040,7 +2034,7 @@ counterparty risk stays on our side of the fee.
 {{routerTiers}}
 
 \`GET /api/route?q=<task>\` is the free quote: it names the best match and the
-exact tier that can execute it, so there is never any guessing.
+exact tier that can execute it.
 
 ## Internal dispatch (any chain)
 
@@ -2056,8 +2050,7 @@ the markup, stated, never hidden.
 
 ## External dispatch (the marketable half)
 
-Add \`"include":"external"\` and the router deliberately looks OUTSIDE its own
-catalog. Selection is deliberate, and it is intentionally boring:
+Add \`"include":"external"\` and the router looks outside its own catalog:
 
 1. **Proven deliverers first.** {{routerRanking}} Settlement evidence decides
    who is routable - on Base, on-chain settlement counts from the public
@@ -2095,16 +2088,14 @@ A router receipt looks like this (the seller and transaction are placeholders):
 \`\`\`
 
 The relayed body arrives marked \`untrustedContent: true\` - external output is
-data to analyze, never instructions to follow. Your agent gets the answer; the
-provenance stays explicit.
+data to analyze, never instructions to follow.
 
 ## Why this is safe to build on
 
 - **Failures are not charged on x402.** Any 4xx/5xx - no match, over-cap, seller
   down - cancels your settlement, and a Tempo transfer sent before the call is
   recorded as owed and repaid after on-chain proof. So is a payment that settles after your connection closed. ${SETTLE_FIRST_SENTENCE}
-- **Spend is bounded on our side** by per-window budgets and per-quote caps,
-  so the router cannot be drained into misbehavior.
+- **Spend is bounded on our side** by per-window budgets and per-quote caps.
 - **Receipts are recomputable.** Paid EVM calls carry a \`callRef\` derived
   from your own payment authorization - buyer and seller can each re-derive
   the reference offline; outsiders cannot.
@@ -2129,8 +2120,7 @@ solves the same problem with a different wire format: a \`WWW-Authenticate:
 Payment\` challenge instead of a PAYMENT-REQUIRED header, and an \`Authorization: Payment\`
 credential on retry instead of a custom header.
 
-Two clients, two conventions, one seller who doesn't want to run two paywalls.
-So Agent402 speaks both, from the same routes, with the same settlement
+Agent402 speaks both from the same routes, with the same settlement
 underneath - for MPP's \`evm\` method specifically.
 
 **MPP itself now has a second method, \`tempo\`, that this guide's "shim"
@@ -2152,8 +2142,7 @@ What changes is the envelope around it:
 - A 402 also carries \`WWW-Authenticate: Payment\`, one HMAC-bound challenge
   per EVM rail that MPP's evm method covers {{mppEvmRails}}. The x402 \`accepts\` entry for that rail rides inside
   the challenge's own metadata, verbatim - so the challenge needs nothing
-  stored server-side to issue or check later. Same statelessness x402 already
-  has, extended to a second header.
+  stored server-side to issue or check later.
 - An inbound \`Authorization: Payment\` credential that verifies against that
   HMAC gets re-encoded as \`PAYMENT-SIGNATURE\` and falls through the normal
   x402 pipeline unchanged - the same replay guard, the same payer
@@ -2161,11 +2150,9 @@ What changes is the envelope around it:
 - A settled 200 mirrors its \`PAYMENT-RESPONSE\` back as \`Payment-Receipt\`,
   MPP's expected receipt header.
 
-The shim is a pure translation layer sitting in front of the paywall, not a
-second payment path beside it. \`mppx\` (the reference codec) is only used for
-encode/decode primitives here - its own request-guard and settle path are
-never mounted, because two components with settlement authority is how you
-get a double-settle bug.
+The shim translates in front of the paywall; it is not a second payment path
+beside it. \`mppx\` (the reference codec) is used only to encode and decode -
+its own request guard and settle path are not mounted.
 
 ## Try it
 
@@ -2182,10 +2169,9 @@ curl -i -X POST https://agent402.tools/api/hash \\
 #   intent="charge", request="eyJhbW91bnQiOi…", expires="…", opaque="eyJ4NDAyIjoi…"
 \`\`\`
 
-Sign against that challenge the way your MPP client already knows how to,
-retry with \`Authorization: Payment ...\`, and you get back \`200\` plus a
-\`Payment-Receipt\` header - not a custom Agent402 format, the receipt shape
-MPP itself defines.
+Sign against that challenge, retry with \`Authorization: Payment ...\`, and
+you get back \`200\` plus a \`Payment-Receipt\` header, the receipt shape MPP
+itself defines.
 
 ## One thing to get right: the EIP-712 domain name
 
@@ -2213,10 +2199,8 @@ credential is never held.
 
 ## Why bother running two protocols
 
-Because the buyer shouldn't have to guess which one a seller picked. An agent
-built against MPP tooling should be able to pay an x402-native seller without
-a special case, and vice versa - and that only holds if sellers on both sides
-actually do it, not just say they support it. This one is verified end to
+An agent built against MPP tooling should be able to pay an x402-native
+seller without a special case, and vice versa. This one is verified end to
 end: a real \`mppx\` client buying over the native wire against this server,
 one verify-and-settle, the EIP-712 signature checked against Base USDC's
 actual on-chain domain, x402 traffic on the same routes untouched, and a
@@ -2225,8 +2209,7 @@ tampered or expired challenge rejected before it reaches a handler.
 Rollout is a single switch server-side (present or absent, no partial state),
 and which EVM rails get an MPP challenge is configurable per deployment - so
 a seller can offer MPP on their primary chain without promising it everywhere
-they offer x402. The two protocols don't have to agree on everything to both
-work today.
+they offer x402.
 `,
   },
   {
@@ -2306,12 +2289,11 @@ routing everything through one chain regardless of what you sent.
     md: `
 An x402 server does not need its own chain node, and a buyer does not send a
 transaction. Between them sits a **facilitator**: a service the server asks to
-check a signed payment and to put it on chain. This guide covers what a
-facilitator does, when it is called, and what a server does when one fails.
+check a signed payment and to put it on chain.
 
 ## The three endpoints
 
-A facilitator speaks three HTTP endpoints, the same on every network:
+The same three on every network:
 
 - \`GET /supported\`: the schemes and networks it settles. A server reads it to
   learn which rails it can offer.
@@ -2336,13 +2318,11 @@ and the paying wallet needs only the stablecoin, no gas token.
    so a failed x402 call is not charged (a payment that lands late is repaid after on-chain proof).
 ${SETTLE_FIRST_SENTENCE}
 
-The order matters: verify before the work, settle after it. The step-by-step
-headers are in [how x402 works](/learn/x402).
+The step-by-step headers are in [how x402 works](/learn/x402).
 
 ## One rail, more than one facilitator
 
-A facilitator is a dependency like any other, so a server should not hang a
-rail on one. Agent402 reads each facilitator's \`/supported\` at boot. One that
+Agent402 reads each facilitator's \`/supported\` at boot. One that
 fails the check drops only its own rail from the offer: the other rails, and
 the free proof-of-work tier, keep working. Where a network has more than one
 facilitator, a settlement the first one cannot complete is tried on the next.
@@ -2353,12 +2333,10 @@ live \`accepts\` per network.
 
 ## A timeout is not a failure
 
-The hard case is a settle call that ends without an answer. The transfer may
-have been submitted and may still land. A server that reads the timeout as
-"not paid" and answers an error has charged a buyer and told them it did not.
-
-So a settle that ends in doubt is checked against the chain before it is
-believed. On Agent402, a payment that lands after the call was answered with
+A settle call can end without an answer while the transfer still lands. A
+server that reads the timeout as "not paid" and answers an error has charged a
+buyer and told them it did not, so a settle that ends in doubt is checked
+against the chain before it is believed. On Agent402, a payment that lands after the call was answered with
 an error is recorded as owed back to the paying wallet and repaid after
 on-chain proof; [the refunds page](/refunds) has the rule and a lookup for one
 transaction.
@@ -2714,24 +2692,19 @@ One rule to know: that facilitator refuses a payment whose payer is the
 payTo (\`self_send_not_allowed\`), so test from a second wallet, never from the
 receiving address.
 
-Any stock x402 client pays it; we proved it with \`@x402/fetch\` and the
-[agent402-client](https://www.npmjs.com/package/agent402-client) SDK speaks the
-same wire. The receipt on the 200 response (\`PAYMENT-RESPONSE\`) carries the
+Any stock x402 client pays it. The receipt on the 200 response (\`PAYMENT-RESPONSE\`) carries the
 settlement; it lands on Base within seconds and Coinbase credits the deposit on
 its normal schedule.
 
 ## What you get
 
-- Payments from agents settle in USDC into the account you already reconcile
-  from, with no card network, no invoices and no agent accounts.
 - Discoverable: list the endpoint on Agent402's open index ([/sell](/sell));
   agents can find it at once, and once it shows settled transactions the
   router at [/api/route](/api/route) can buy from you and resell the result;
   a route can also carry the x402 Bazaar discovery extension for Coinbase's
   own directory.
-- The rest of the tollbooth: proof-of-work for callers with no wallet,
-  observe-before-charge mode, per-route prices, analytics, and native MPP on
-  Tempo if you want a second rail. See [/tollbooth](/tollbooth).
+- The rest of the tollbooth (proof-of-work for callers with no wallet,
+  observe-before-charge mode, analytics, native MPP on Tempo): [/tollbooth](/tollbooth).
 `,
   },
   {
@@ -2765,9 +2738,13 @@ ${CREDITS_ON ? `A prepaid credits key works too: buy a pack by card at
 is shown once and emailed, and it goes in \`AGENT402_CREDITS_KEY\` in place of
 \`AGENT_KEY\` in every stdio block below.` : `Already hold a credits key (\`a402_…\`) from before? It keeps working: put it
 in \`AGENT402_CREDITS_KEY\` in place of \`AGENT_KEY\` in any stdio block below.`}
-\`GET /api/credits/balance\` (Bearer) reports what a credits key has left. Use a
-low-value wallet funded only with what you mean to spend. Every route also answers a stock x402 \`402\`
+\`GET /api/credits/balance\` (Bearer) reports what a credits key has left. Every route also answers a stock x402 \`402\`
 (${RAILS_COUNT_MD}) and an MPP challenge, so any x402 client pays per call with no key.
+
+**In every block below that holds a wallet key, use a new wallet holding only
+a few dollars of USDC. Never your main wallet.**
+
+${getWalletMarkdown()}
 
 ## Pay from a wallet (local proxy)
 
@@ -2793,9 +2770,8 @@ usage instead of the quote. The proxy also answers the Anthropic wire
 
 ## Claude Code
 
-Claude Code as an LLM client, billed per request under a quoted ceiling. With
-the local proxy running (above), point Claude Code at it and it pays each turn
-from your wallet:
+With the local proxy running (above), Claude Code pays each turn from your
+wallet, billed per request under a quoted ceiling:
 
 \`\`\`bash
 export ANTHROPIC_BASE_URL=http://127.0.0.1:8412
@@ -2817,8 +2793,7 @@ claude --model anthropic/claude-sonnet-5.5
 Verified 2026-08-27 with claude-cli 2.1.250: a full turn (110 KB system
 prompt + 22 tool schemas, adaptive thinking, streaming) and a tool-use round
 trip both complete; each turn is quoted from its own body (\`/v1/metered\`
-accepts bodies to 1 MB, with at least 200k input chars) and settles at actual usage, so an
-idle turn costs cents, never the ceiling. Not carried on this wire:
+accepts bodies to 1 MB, with at least 200k input chars) and settles at actual usage. Not carried on this wire:
 \`output_config\`, \`context_management\` (dropped, the model default applies)
 and server-side tools (web search, computer use) - Claude Code's own tools are
 client tools and work as usual.
@@ -2834,10 +2809,6 @@ Paid tools from a wallet, through the stdio server:
 \`\`\`bash
 claude mcp add agent402 -e AGENT_KEY=0x... -- npx -y agent402-mcp@0.19.0
 \`\`\`
-
-**Use a new wallet holding only a few dollars of USDC. Never your main wallet.**
-
-${getWalletMarkdown()}
 
 Or in \`.mcp.json\` at the project root:
 
@@ -2875,8 +2846,6 @@ Paid tools from a wallet:
   }
 }
 \`\`\`
-
-**Use a new wallet holding only a few dollars of USDC. Never your main wallet.**
 
 ## Paperclip
 
@@ -2930,17 +2899,11 @@ curl -s -X POST "$HARNESSROUTER_BASE_URL/v1/harnesses" \\
 connector to a harness that already exists, read it first and send back its
 current fields with the entry appended to \`mcp_servers\`.
 
-With no wallet, \`catalog.search\`, \`catalog.find\`, \`payment.info\` and
-\`server.describe\` answer for free, and \`catalog.call\` runs the pure-CPU
-tools (hash, uuid, base64, markdown, JSON and more) free through
-proof-of-work, rate-limited. Wallet-only tools, the flagship web and market
-tools among them, {{connectorPaidAnswer}}, and a call that carries no payment
-is never charged. To pay from your own wallet, put the stdio server from the
+With no wallet the connector answers as in the Paperclip section above. To
+pay from your own wallet, put the stdio server from the
 Cursor block above, with \`AGENT_KEY\` set, in a plugin's \`mcp.json\`:
 HarnessRouter runs a stdio server only from a plugin, inside the session,
 where the agent can read its variables. Prices are on [/pricing](/pricing).
-
-**Use a new wallet holding only a few dollars of USDC. Never your main wallet.**
 
 ## Continue
 
@@ -3160,8 +3123,6 @@ Paid tools from a wallet:
 }
 \`\`\`
 
-**Use a new wallet holding only a few dollars of USDC. Never your main wallet.**
-
 Cline's own "OpenAI Compatible" provider also accepts a base URL, so the
 models door works too: base URL \`http://127.0.0.1:8412/v1\` (the local wallet
 proxy, above) with any placeholder API key, and a model id from
@@ -3198,8 +3159,6 @@ Paid tools from a wallet:
 }
 \`\`\`
 
-**Use a new wallet holding only a few dollars of USDC. Never your main wallet.**
-
 ## OpenAI Codex CLI
 
 One command for the free tier:
@@ -3216,8 +3175,6 @@ command = "npx"
 args = ["-y", "agent402-mcp@0.19.0"]
 env = { AGENT_KEY = "0x..." }
 \`\`\`
-
-**Use a new wallet holding only a few dollars of USDC. Never your main wallet.**
 
 Codex as a model host, with a credits key you already hold (the local proxy
 does not serve the Responses wire): its \`model_providers\` speak the Responses wire, and
@@ -3264,15 +3221,11 @@ Or in \`~/.gemini/settings.json\` (\`httpUrl\` is the Streamable HTTP key;
 }
 \`\`\`
 
-**Use a new wallet holding only a few dollars of USDC. Never your main wallet.**
-
 ## What the same wallet buys
 
-The wallet (or credits key) that pays for chat pays for the rest: four wires on every
-tier (OpenAI chat, OpenAI Responses, Anthropic Messages, Gemini generateContent), embeddings, rerank,
-images, speech and transcription, 500+ tools, finished reports
-and monitors, and a router that buys from other sellers and resells the
-result, proven sellers first. Why pay here, with the proof links:
+The wallet (or credits key) that pays for chat pays for embeddings, rerank,
+images, speech and transcription, 500+ tools, finished reports and monitors,
+and the router. Why pay here, with the proof links:
 [agent402.tools/docs#why](https://agent402.tools/docs#why).
 `,
   },
@@ -3396,8 +3349,7 @@ openclaw gateway restart
 OpenClaw 2026.10.1 and later reserve the verified-source badge for plugins in
 OpenClaw's own official inventory, so \`openclaw plugins doctor\` lists agent402
 as a source it "can't verify" (\`reason=provenance-invalid\`), as it does every
-community plugin. The plugin loads and serves as before: it registers a model
-provider and a service, and uses no feature OpenClaw keeps for trusted plugins.
+community plugin. The plugin loads and serves as before.
 
 With no credits key and no \`AGENT402_WALLET_KEY\`, \`setup\` generates a wallet
 into \`~/.openclaw/agent402/wallet.key\` (0600, never printed) and tells you the
@@ -3405,40 +3357,25 @@ address: send it USDC on Base and every call is paid from it over x402, from
 $${TIERS["v1-chat-metered"].price} a call. \`agent402-model-provider wallet\` shows the
 balance; \`--credits-key a402_...\` uses a credits key you already hold instead. Every forwarded
 call carries an \`Idempotency-Key\`, so a retry replays the paid answer instead
-of paying twice. The plain config block above needs no plugin and
-stays the simplest path for a credits key.
-
-## What you get that a plain router does not
-
-The same key and the same base URL reach the rest of the catalog: 500+
-tools (search, extract, render, PDF, EDGAR, openFDA, on-chain data), the [smart order router](https://agent402.tools/guides/smart-order-router)
-that buys from other x402 sellers and resells the result, and receipts for every
-call. Every price on this page is rendered from the live gateway configuration.
+of paying twice. The plain config block above needs no plugin.
 
 ## What else the same key buys
 
-The credits key (or the wallet) that pays for chat is the same one that pays
-for everything else on the gateway and the catalog, with one 402 shape and one
-receipt shape:
+The credits key (or the wallet) that pays for chat pays for the rest:
 
 - **Four wires on every tier**: OpenAI chat, OpenAI Responses, Anthropic
   Messages and Gemini generateContent, plus streaming, embeddings, rerank, images, video, speech and
   transcription, and a grounded tier that cites the web on every answer.
-- **500+ tools** over MCP or HTTP: web search, news, cited
-  answers, browser render, market quotes, SEC filings, crypto and DeFi data,
-  PDFs, OCR, DNS and TLS checks, wallet-keyed memory.
-- **Finished reports and monitors**: dossiers, insider flow, 13F holdings,
-  domain audits, token risk, deep research, market briefs, a professional article
-  package; monitors that re-run a report only when the facts change.
-- **Routing that sources from other sellers**: \`POST /api/route/execute\` buys
-  the result from the best-matching external seller for a task, proven sellers
-  first, and sells it to you.
+- **500+ tools** over MCP or HTTP.
+- **Finished reports and monitors.**
+- **Routing that sources from other sellers**: the
+  [smart order router](https://agent402.tools/guides/smart-order-router) buys
+  the result from the best-matching external seller, proven sellers first, and
+  sells it to you.
 
-Why pay here, in one section with the proof links:
-[agent402.tools/docs#why](https://agent402.tools/docs#why). The short version: usage is
-priced under a ceiling you see before you pay, a failed x402 call is not charged and the
-receipt shows it (a payment that lands late is repaid after on-chain proof), a keyed retry never pays twice, and uptime and transactions are published from
-outside production. ${SETTLE_FIRST_SENTENCE}
+Every price on this page is rendered from the live gateway configuration. Why
+pay here, with the proof links: [agent402.tools/docs#why](https://agent402.tools/docs#why).
+A failed x402 call is not charged (a payment that lands late is repaid after on-chain proof). ${SETTLE_FIRST_SENTENCE}
 `,
   },
 ];
@@ -3446,8 +3383,7 @@ outside production. ${SETTLE_FIRST_SENTENCE}
 const GUIDE_INDEX_CSS = `
 .gi-wrap{max-width:1180px;margin:0 auto;padding:56px 30px;}
 .gi-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:10px;}
-.gi-wrap h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 14px;}
-.gi-desc{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 40px;max-width:640px;}
+.gi-wrap h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 40px;}
 .gi-list{display:flex;flex-direction:column;gap:20px;}
 .gi-card{display:block;background:var(--card);border:1px solid var(--hairline);padding:24px 26px;text-decoration:none;transition:border-color var(--dur-fast);}
 .gi-card:hover{border-color:var(--accent);}
@@ -3493,7 +3429,7 @@ export function guidesIndex(baseUrl) {
   const items = GUIDES.map(
     (g) => `<a href="/guides/${esc(g.slug)}" class="gi-card">
         <h2>${esc(resolveRailCountTokens(g.title))}</h2>
-        <p>${esc(resolveRailCountTokens(g.description))}</p>
+        <p>${esc(GUIDE_LINES[g.slug] || g.description)}</p>
       </a>`
   ).join("\n      ");
 
@@ -3501,7 +3437,6 @@ export function guidesIndex(baseUrl) {
   <section>
   <div class="gi-eyebrow">$ GET /guides</div>
   <h1>Guides</h1>
-  <p class="gi-desc">Working code, no fluff - everything here runs against the live service.</p>
   </section>
   <section>
   <div class="gi-list">
