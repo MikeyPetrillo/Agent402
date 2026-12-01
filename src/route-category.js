@@ -394,7 +394,7 @@ const PERSON_DATA_OUT = new RegExp([
   " who owns (?:a |an |any |this |that |the )?(?:phone |mobile |cell )?(?:number|phone) ",
   " caller (?:id )?names? ",
   ` phone numbers?(?: [a-z0-9]+){0,4} (?:is |are )?registered (?:on|with) ${MESSAGING_APP}(?: [a-z0-9]+){0,8} (?:profile names?|display names?|owners? names?|profile pictures?|photos?|names?) `,
-  " (?:relatives|known associates|possible associates|(?:home|residential|current|last known) address(?:es)?(?: history)?) ",
+  " (?:relatives|known associates|possible associates|last known address(?:es)?|(?:home|residential|current) address(?:es)? history|(?:persons?|someones?|somebodys?|individuals?|peoples?) (?:home |residential |current |past |previous )?address(?:es)?(?: history)?) ",
   " locates? (?:a |the |any )?debtors? ",
   " (?:anyone|anybody|any person|someone)(?: [a-z0-9]+){0,4} by (?:their |full |first and last )?names? ",
   " (?:find|finds|finding|guess|guesses|guessing|get|gets|look up|looks up|lookup|discover|discovers|locate|locates)(?: [a-z0-9]+){0,4} (?:emails?|email address(?:es)?|work address(?:es)?)(?: [a-z0-9]+){0,4} (?:by|from) (?:a |their |his |her )?(?:full |first and last |first )?names? ",

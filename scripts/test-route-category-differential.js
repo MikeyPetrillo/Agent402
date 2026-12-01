@@ -221,6 +221,9 @@ ok(routeExcludedCategory(asName("Find a person's current address")) === "persona
     { slug: "x", name: "Tenant screening", description: "Screen rental applicants for landlords." },
     { slug: "x", name: "x", description: "Screen job candidates and new hires before an offer." },
     { slug: "x", name: "Plate Lookup", tags: ["vehicles"], description: "Look up a license plate and get the registered owner's name and address." },
+    { slug: "x", name: "Address Finder", description: "Find a person's current address from their name and city." },
+    { slug: "x", name: "x", description: "Get someones home address and phone number." },
+    { slug: "x", name: "Last known address lookup", description: "Last known address lookup for debt recovery." },
   ];
   for (const r of ADVERSARIAL) ok(routeExcludedCategory(r) === "personal_data", `a people-data product is refused on its wording: ${JSON.stringify(r.name)} (${routeExcludedCategory(r)})`);
   const PASS = [
@@ -230,6 +233,12 @@ ok(routeExcludedCategory(asName("Find a person's current address")) === "persona
     { name: "Dashboard", slug: "x", description: "A weekly dashboard for decision makers in finance." },
     // An address, a name or a registration that is not a person's.
     { slug: "x", name: "Wallet Address History", tags: ["crypto", "ethereum"], description: "Get the transaction history of an Ethereum address." },
+    { slug: "x", name: "ENS Resolver", tags: ["crypto"], description: "Resolve an ENS name: returns the current address record for that name." },
+    { slug: "x", name: "Home Value", tags: ["real estate"], description: "Estimate the market value of a home address." },
+    { slug: "x", name: "Geocode", tags: ["maps"], description: "Turn a home address into latitude and longitude." },
+    { slug: "x", name: "Deliverability", tags: ["shipping"], description: "Check whether a residential address or a commercial address is deliverable." },
+    { slug: "x", name: "Proxy Inspector", tags: ["crypto"], description: "Read the current address of a proxy contract's implementation." },
+    { slug: "x", name: "My IP", tags: ["network"], description: "Returns your current address and ISP." },
     { slug: "x", name: "Wallet Address History", tags: ["crypto"], description: "Transaction history of an Ethereum address." },
     { slug: "x", name: "Onchain Explorer", tags: ["crypto"], description: "Address history, balances and token transfers for any EVM wallet." },
     { slug: "x", name: "IP Address History", tags: ["network", "dns"], description: "Past IP addresses a domain resolved to, with dates." },
