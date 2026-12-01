@@ -307,7 +307,7 @@ t node scripts/test-programmatic-gate-wait.js
 # Seller registration conversion/churn table (first_seen immutable, last_settled_seen sticky — offline)
 t node scripts/test-seller-registrations.js
 
-# @step 6: Offline suites (47 scripts, one process each)
+# @step 6: Offline suites (48 scripts, one process each)
 # Composite-spend guard (research/dossier upstream-drain protection)
 t node scripts/test-composite-guard.js
 t node scripts/test-run-time-note.js
@@ -352,6 +352,8 @@ t node scripts/test-third-party-routes.js
 t node scripts/test-nc-sales-tax.js
 # A sale's buyer country and region: the CDN's headers only on a proven request, the billing address on card and credits sales, no public reader
 t node scripts/test-buyer-location.js
+# The operator's EU and UK VAT report: card and wallet sales by buyer country and quarter, the tax inside the gross, what is left out
+t node scripts/test-vat-report.js
 # Child-safety events: a provider refusal naming minors writes one private row (a violence refusal writes none), no media kept, the word, reported blocks the wallet, the prune, /terms
 t node scripts/test-child-safety-events.js
 t node scripts/test-evidence-watch.js

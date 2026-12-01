@@ -1462,6 +1462,25 @@ export function externalSalesForSlugs(slugs, sinceMs, untilMs) {
 }
 
 /**
+ * External card and wallet sales whose buyer country is one of `countries`,
+ * in [sinceMs, untilMs), oldest first: the operator's VAT report
+ * (src/vat-report.js). Private: no public reader selects the location.
+ */
+export function salesForBuyerCountries(countries, sinceMs, untilMs) {
+  const list = (Array.isArray(countries) ? countries : []).filter((c) => typeof c === "string" && /^[A-Z]{2}$/.test(c));
+  if (!list.length) return [];
+  const holes = list.map(() => "?").join(",");
+  try {
+    return db.prepare(
+      `SELECT ts, slug, price_usd AS priceUsd, rail, buyer_country AS buyerCountry
+         FROM sales
+        WHERE internal = 0 AND rail IN ('card', 'usdc') AND ${ONCE_SQL} AND ts >= ? AND ts < ? AND buyer_country IN (${holes})
+        ORDER BY ts ASC`
+    ).all(Number(sinceMs) || 0, Number(untilMs) || Date.now(), ...list);
+  } catch { return []; }
+}
+
+/**
  * One payer's settled calls as ACCOUNTING ROWS, newest first.
  *
  * payerUsage answers "how much have I spent" for a person reading a report.

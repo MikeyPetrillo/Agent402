@@ -936,6 +936,7 @@ import { createSharedPayToStore, parseSharedPayTosEnv } from "./shared-paytos.js
 import { paysThirdParty } from "./third-party-routes.js";
 import { ncTaxReport, NC_TAXABLE_SLUGS, monthBounds } from "./nc-sales-tax.js";
 import { saleLocationOf, billingLocationOf } from "./buyer-location.js";
+import { vatReport, quarterBounds, quarterOf, VAT_COUNTRIES, VAT_STANDARD_RATES } from "./vat-report.js";
 import { privacyRepresentativesStatus } from "./privacy-representatives.js";
 import { recordChildSafetyEvent, markChildSafetyEvent, childSafetyOperatorView, childSafetyReportStatus, startChildSafetyEvents, refusalNamesMinors, minorsCategoryOf } from "./child-safety-events.js";
 import { evidenceWatchList, LOW_VOLUME_USD } from "./evidence-watch.js";
@@ -966,7 +967,7 @@ import { usdcDomainVerdict, usdcDomainMismatchDetail, unsignableByStockBuyer } f
 import { acceptsFromLive402 } from "./x402-live-quote.js";
 import { spend as sharedSpend, refund as sharedRefund, sharedLimitEnabled } from "./shared-limit.js";
 import { x402SalesWindow, operatorSalesByToolAsync, operatorSalesByWalletAsync } from "./sales-ledger.js";
-import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, answerDigestWindow, recordSale, externalSalesForSlugs, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, mppSales, cardSales, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf } from "./sales-ledger.js";
+import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, answerDigestWindow, recordSale, externalSalesForSlugs, salesForBuyerCountries, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, mppSales, cardSales, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf } from "./sales-ledger.js";
 import { correctServerLedger, summaryOf as saleRepeatsSummary } from "./sale-repeats-correction.js";
 import { createScorecard, scorecardBody, scorecardPage, sampleOk as scorecardSampleOk, scorecardNetworkKey, SCORECARD_MONTHS, SCORECARD_MIN_GROUP, SCORECARD_SAMPLES, scorecardPublishesTx } from "./scorecard.js";
 import { reconcileSettlements } from "./settlement-reconcile.js";
@@ -7035,6 +7036,29 @@ app.post("/__operator/child-safety-events/mark", express.json(), async (req, res
     if (!row) return res.status(404).json({ error: "no event with that id" });
     res.set("Cache-Control", "private, no-store").json({ ok: true, id: row.id, status: row.status, blockedWallet: row.blockedWallet || null });
   } catch (e) { res.status(Number(e?.statusCode) || 503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
+});
+// EU and UK VAT on consumer sales (src/vat-report.js): card and wallet sales
+// by buyer country and calendar quarter, tax-included gross and the tax in
+// it at the standard rate. ?quarter=YYYY-Qn (default: this quarter and last).
+app.get("/__operator/vat.json", (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  const now = Date.now();
+  const thisQ = quarterOf(now);
+  const [thisStart] = quarterBounds(thisQ);
+  const lastQ = quarterOf(thisStart - 1);
+  const asked = quarterBounds(req.query.quarter) ? String(req.query.quarter) : null;
+  const [since] = quarterBounds(asked || lastQ);
+  const [, until] = quarterBounds(asked || thisQ);
+  try {
+    const report = vatReport(salesForBuyerCountries(VAT_COUNTRIES, since, until));
+    res.set("Cache-Control", "private, no-store").json({
+      note: "Consumer sales by buyer country: card report and monitor sales by billing country, wallet sales by the country the network reports for the request; credits (business buyers with a verified VAT number), the credits pack, marketplace sales and our own traffic are not included. Gross is tax-included; taxUsd = gross x r / (1 + r) at the standard rate r (check the rates against the current table before filing). A card buyer that gave a verified VAT number is reverse charged and is taken out by hand.",
+      rates: VAT_STANDARD_RATES,
+      quarters: report.quarters,
+    });
+  } catch (e) {
+    res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) });
+  }
 });
 // North Carolina sales tax on card-funded sales of the taxable routes (NC_TAXABLE_SLUGS),
 // by month and billing ZIP, for filing (src/nc-sales-tax.js). Built from the

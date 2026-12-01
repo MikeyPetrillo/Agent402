@@ -74,8 +74,15 @@ const req = (headers, viaCdn) => ({ headers, viaCdn });
   ok(/onLoad: \(\{[^}]*billing \}\) => recordSale\(\{[^\n]*\.\.\.billingLocationOf\(billing\)/.test(server) && /onDebit: \(\{[^}]*billing \}\) => recordSale\(\{[^}]*\.\.\.billingLocationOf\(billing\)/.test(server), "credits packs and debits carry the key's billing location");
   ok(/\.\.\.\(req \? saleLocationOf\(req\) : \{\}\)/.test(src("referral-gate.js")), "a referral sale carries it");
   const ledger = src("sales-ledger.js");
-  const selects = (ledger.match(/SELECT[^;`"]*\bbuyer_(country|region)\b[^;`"]*FROM/g) || []);
-  ok(selects.length === 1 && /slug IN|ORDER BY ts ASC/.test(ledger.slice(ledger.indexOf(selects[0]), ledger.indexOf(selects[0]) + 400)), `only the operator's tax-report reader selects the location (${selects.length})`);
+  // The readers that select the location are the two operator tax reports'
+  // (NC sales tax and VAT), and the server calls each only inside an
+  // operator route.
+  const readers = [...ledger.matchAll(/export function (\w+)\([^)]*\) \{[^]*?\n\}/g)].filter((m) => /SELECT[^;`"]*\bbuyer_(?:country|region)\b[^;`"]*FROM/.test(m[0])).map((m) => m[1]);
+  ok(readers.sort().join() === "externalSalesForSlugs,salesForBuyerCountries", `only the operator's tax-report readers select the location (${readers.join(", ")})`);
+  for (const fn of readers) {
+    const calls = [...server.matchAll(new RegExp(`\\b${fn}\\(`, "g"))].map((m) => m.index);
+    ok(calls.length > 0 && calls.every((i) => { const route = server.lastIndexOf("app.get(", i); return /^app\.get\("\/__operator\//.test(server.slice(route, route + 30)) && server.slice(route, i).includes("operatorAuthed(req)"); }), `${fn} is called only inside a token-authed operator route`);
+  }
 }
 
 try { rmSync(dir, { recursive: true, force: true }); } catch { /* cleanup */ }
