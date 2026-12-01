@@ -477,6 +477,12 @@ function cutWords(text, n) {
 
 /** Lead budget in prose words (scripts/test-tool-page-words.js holds every page to it). */
 export const TOOL_LEAD_MAX_WORDS = 45;
+/** The prose-word budget of a tool page's body (below the lead, less the
+ *  Details paragraph): scripts/test-tool-page-words.js holds every page to it,
+ *  and the guide links are fitted inside it. */
+export const TOOL_BODY_MAX_WORDS = 250;
+const GUIDES_SLOT = "<!--tp-guides-->";
+const GUIDES_SLOT_END = "<!--tp-column-end-->";
 
 // The guides that name a tool, supplied by the server (src/guides.js
 // guidesNaming): the guides module sits above this one in the import graph,
@@ -678,10 +684,10 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // The guides whose text names this tool's route or page: the worked
   // examples a reader of the tool can follow.
   const inGuides = toolGuidesProvider(tool) || [];
-  const guidesHtml = inGuides.length
+  const guideSection = (list) => (list.length
     ? `<h2 class="tp-h2">Guides that use this tool</h2>
-  <ul class="tp-links">${inGuides.map((g) => `<li><a href="/guides/${e(g.slug)}">${e(g.title)}</a></li>`).join("")}</ul>`
-    : "";
+  <ul class="tp-links">${list.map((g) => `<li><a href="/guides/${e(g.slug)}">${e(g.title)}</a></li>`).join("")}</ul>`
+    : "");
 
   // The label sits on the dark panel, so it takes the panel accent (lit) for both methods.
   const methodColor = "var(--accent-lit)";
@@ -752,7 +758,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   ${namesEdgar(tool) ? `<p class="tp-mark-notice" style="font-size:var(--fs-xs);color:var(--faint);margin:8px 0 0;max-width:76ch;">${e(EDGAR_MARK_NOTICE)}</p>` : ""}`
     : "";
 
-  const body = `<div class="tp-wrap">
+  const bodyNoGuides = `<div class="tp-wrap">
   ${crumbs.nav}
   <h1 class="tp-h1" title="${e(tool.name)}">${e(tool.name)}</h1>
   ${badgeHtml}
@@ -816,13 +822,26 @@ ${computePayable ? "" : `
   ${codeBlock(pythonExample(baseUrl, tool), { name: "the Python quote" })}`}
 
   ${packsHtml}
-  ${guidesHtml}
+  ${GUIDES_SLOT}
 
   ${relatedLinks ? `<h2 class="tp-h2">Related tools</h2>
   <ul class="tp-links">${relatedLinks}</ul>` : ""}
-</div>
+</div>${GUIDES_SLOT_END}
 ${ledgerFooterCompact({ credits: creditsPay })}
 ${paidCallScript()}`;
+  // The guide links join the page only as far as its body budget allows: the
+  // column's prose below the lead, less the Details paragraph, is counted as
+  // built, and guides are added in order while the section still fits.
+  const column = bodyNoGuides.slice(0, bodyNoGuides.indexOf(GUIDES_SLOT_END));
+  const firstH2 = column.search(/<h2\b/);
+  const bodyWords = firstH2 < 0 ? 0 : proseWordCount(column.slice(firstH2).replace(/<p class="tp-sub tp-about">[\s\S]*?<\/p\s*>/i, " ").replace(GUIDES_SLOT, " ")
+    .replace(/<(pre|table|figure|nav|script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " "));
+  const fitting = [];
+  for (const g of inGuides) {
+    if (bodyWords + proseWordCount(guideSection([...fitting, g])) > TOOL_BODY_MAX_WORDS) break;
+    fitting.push(g);
+  }
+  const body = bodyNoGuides.replace(GUIDES_SLOT, guideSection(fitting)).replace(GUIDES_SLOT_END, "");
 
   return ledgerShell({
     title,
