@@ -45,7 +45,7 @@ catalog without that check.
   free proof-of-work on the pure-CPU tools. A prepaid credits key, where sold or
   already issued (agent402.tools/credits says whether credits are on sale), pays Agent402's own
   services with `Authorization: Bearer a402_…`, debited only on a successful call,
-  and never expires (a balance with no activity for three years is paid to
+  and has no expiry date (a balance with no activity for three years is paid to
   North Carolina's unclaimed property program, where the owner can claim it);
   the wallet-identity-bound routes and the routes that buy from
   an outside seller (the route-execute tiers, `seller-payability`, `decide-execute` and the flight routes)

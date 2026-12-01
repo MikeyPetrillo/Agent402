@@ -103,7 +103,8 @@ catalog tools marked model-backed (reports, research, summaries, speech, transcr
 you use them, you also agree to the following:</p>
 <ul>
   <li><b>Provider terms:</b> your use of a model's output is also governed by the usage policies and terms of the
-  provider whose model produced it, including <a href="https://openai.com/policies/usage-policies/" rel="noopener">OpenAI's usage policies</a>
+  provider whose model produced it, including <a href="https://openai.com/policies/usage-policies/" rel="noopener">OpenAI's usage policies</a>,
+  <a href="https://www.anthropic.com/legal/aup" rel="noopener">Anthropic's usage policy</a>
   and the <a href="https://openrouter.ai/docs/features/provider-routing#terms-of-service" rel="noopener">model terms listed by OpenRouter</a>
   for the models served through it. Where those terms limit the use of output more than these terms do, they apply.</li>
   <li><b>No competing models:</b> don't use outputs to develop, train or improve an AI model that competes with the
@@ -178,7 +179,7 @@ sessions and the skill packs built on them. When you use them:</p>
 <p>Agent402 provides web tools that clients - human-operated or autonomous agents - call over HTTP.
 By using the service, including programmatically via the x402 payment protocol or the MCP connector,
 you agree to these terms. If you operate an agent that uses the service, you are responsible for that
-agent's use. You must be at least 18, able to form a binding contract, not barred from receiving
+agent's use. You must be able to form a binding contract, not barred from receiving
 services under U.S. or other applicable law, and not located in an embargoed jurisdiction or listed on
 any U.S. government sanctions list. The service is
 <a href="${REPO_URL}" rel="noopener">open source</a>; these terms cover the hosted instance at agent402.tools.
@@ -200,7 +201,7 @@ If you do not agree to these terms, do not use the service.</p>
   <li>Don't use the service to break the law, infringe others' rights, or attack the service or third parties (e.g. using the URL-fetching tools against targets you don't control).</li>
   <li>Don't attempt to bypass rate limits, payment, or the proof-of-work gate, or to disrupt availability for others.</li>
   <li><b>Generative paths:</b> don't use the AI gateway or any generative tool to create or attempt to create: child sexual abuse material (zero tolerance: we block the wallet and report it to the National Center for Missing &amp; Exploited Children); non-consensual intimate imagery or sexual content depicting real people; content that impersonates a real person to deceive; material that infringes others' intellectual-property rights; or content whose creation or distribution is otherwise illegal in your jurisdiction or ours.</li>
-  <li>Traffic through the AI gateway is also subject to the <b>usage policies of the upstream model providers</b> (including OpenAI's usage policies and the terms of OpenRouter and the model operators it serves). Those providers apply their own safety filtering and may refuse requests; their policies apply to your use through us. The GPT Image tools (image-gen, image-gen-hd and image-gen-premium) ask the provider for its less restrictive filtering level by default, and a caller may choose its stricter level; the provider's usage policies apply at either level. Don't attempt to circumvent, probe, or disable that safety filtering.</li>
+  <li>Traffic through the AI gateway is also subject to the <b>usage policies of the upstream model providers</b> (including OpenAI's usage policies, Anthropic's usage policy and the terms of OpenRouter and the model operators it serves). Those providers apply their own safety filtering and may refuse requests; their policies apply to your use through us. The GPT Image tools (image-gen, image-gen-hd and image-gen-premium) ask the provider for its less restrictive filtering level by default, and a caller may choose its stricter level; the provider's usage policies apply at either level. Don't attempt to circumvent, probe, or disable that safety filtering.</li>
   <li>Don't use the service to create malware or exploits for unauthorized use, to defraud, phish, spam, or deceive, or to process other people's personal data unlawfully.</li>
   <li><b>High-risk use is prohibited:</b> the service is not designed for, and must not be relied on in, any context where failure or inaccuracy could lead to death, personal injury, or severe damage - including medical treatment, life-safety systems, and operation of critical infrastructure.</li>
   <li><b>Sanctions and export controls:</b> don't use or export the service or its outputs in violation of U.S. sanctions or U.S. export control laws (the Export Administration Regulations), including for a prohibited end use or by a prohibited end user. We screen the paying wallets on our crypto rails against U.S. sanctions lists.${sanctionsGeoBlockEnabled() ? ` ${esc(refusedRegionsText())}` : ""}</li>
