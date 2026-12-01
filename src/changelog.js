@@ -63,6 +63,13 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 // the same item to a server that sets the switch).
 const ENTRIES = [
   {
+    date: "2026-12-02",
+    title: "Retired preview route",
+    items: [
+      "Gateway: the preview chat route v1-chat-ox (v1-chat) is one of the routes that are retired and answer 410 naming that replacement.",
+    ],
+  },
+  {
     date: "2026-12-01",
     title: "Unclaimed refunds",
     items: [

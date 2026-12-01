@@ -6,6 +6,11 @@ carries its own version on npm.
 
 ## v2.21.0 - 2026-12-01
 
+### 2026-12-02 (Retired preview route)
+Gateway:
+- The preview chat route v1-chat-ox (v1-chat) is one of the routes that are
+  retired and answer 410 naming that replacement.
+
 ### 2026-12-01 (Unclaimed refunds)
 Refunds:
 - An owed refund not repaid within three years is reported and paid to
