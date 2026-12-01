@@ -396,7 +396,11 @@ function passesScreen(row, filters) {
 }
 
 /** stablecoin-peg's formulas, carried in its answer as `method`. */
-const STABLECOIN_PEG_METHOD = "deviationBps: (price now - 1) x 10000; maxDeviation24hBps: the larger distance from $1 of the 24-hour high and low, in basis points; capRank: place by market cap among the coins listed; marketCapSharePct: market cap over the listed coins' summed market cap x 100; status: on-peg within 50 bps, stressed within 200 bps, depegged beyond.";
+// The status bands, in basis points from $1: one rule for the handler, the
+// description a buyer reads before paying and the answer's `method`.
+export const PEG_ON_BPS = 50;
+export const PEG_STRESSED_BPS = 200;
+const STABLECOIN_PEG_METHOD = `deviationBps: (price now - 1) x 10000; maxDeviation24hBps: the larger distance from $1 of the 24-hour high and low, in basis points; capRank: place by market cap among the coins listed; marketCapSharePct: market cap over the listed coins' summed market cap x 100; status: on-peg within ${PEG_ON_BPS} bps, stressed within ${PEG_STRESSED_BPS} bps, depegged beyond.`;
 
 export const CRYPTO_TOOLS = [
   {
@@ -706,7 +710,7 @@ export const CRYPTO_TOOLS = [
     category: "crypto",
     price: "$0.003",
     description:
-      "Live $1-peg deviation for the top USD stablecoins (USDT, USDC, USDS, DAI, USDe, PYUSD, USDD, TUSD, FDUSD by default, or pass your own list): deviation in bps now and worst over 24h, share of the listed market cap, and an on-peg / stressed / depegged status; `method` states each formula.",
+      `Live $1-peg deviation for the top USD stablecoins (USDT, USDC, USDS, DAI, USDe, PYUSD, USDD, TUSD, FDUSD by default, or pass your own list): deviation in bps now and worst over 24h, share of the listed market cap, and an on-peg / stressed / depegged status (within ${PEG_ON_BPS} bps, within ${PEG_STRESSED_BPS} bps, beyond); \`method\` states each formula.`,
     tags: ["crypto", "stablecoin", "peg", "usdt", "usdc", "risk", "monitoring"],
     discovery: {
       input: {},
@@ -752,9 +756,9 @@ export const CRYPTO_TOOLS = [
         const hiDev = bps(c.high_24h);
         const loDev = bps(c.low_24h);
         const worst = hiDev == null && loDev == null ? null : Math.max(Math.abs(hiDev ?? 0), Math.abs(loDev ?? 0));
-        // Deterministic bands: within ±50bps ($0.995-1.005) = on-peg, within
-        // ±200bps = stressed, beyond = depegged.
-        const status = dev == null ? "unknown" : Math.abs(dev) <= 50 ? "on-peg" : Math.abs(dev) <= 200 ? "stressed" : "depegged";
+        // Fixed bands: within PEG_ON_BPS of $1 = on-peg, within
+        // PEG_STRESSED_BPS = stressed, beyond = depegged.
+        const status = dev == null ? "unknown" : Math.abs(dev) <= PEG_ON_BPS ? "on-peg" : Math.abs(dev) <= PEG_STRESSED_BPS ? "stressed" : "depegged";
         return {
           id: c.id,
           symbol: (c.symbol || "").toUpperCase() || null,

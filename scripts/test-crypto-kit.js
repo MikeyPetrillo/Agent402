@@ -187,6 +187,20 @@ for (const [slug, args, label] of [
     ], credit: COINGECKO_CREDIT };
     ok(JSON.stringify(pubRest) === JSON.stringify(expected), `stablecoin-peg: deviations, place by cap and cap share, never the source's figures (${JSON.stringify(pubRest).slice(0, 200)})`);
     ok(typeof method === "string" && /marketCapSharePct/.test(method), "stablecoin-peg: the answer states its formulas");
+    {
+      // The status is a fixed threshold, and the same figures are in the
+      // description read before paying, the answer's method and /terms.
+      const { PEG_ON_BPS, PEG_STRESSED_BPS } = await import("../src/tools/crypto-kit.js");
+      const bands = `within ${PEG_ON_BPS} bps, within ${PEG_STRESSED_BPS} bps, beyond`;
+      const at = async (price) => { cg = (u) => res(200, u.pathname.endsWith("/coins/markets") ? [pegRow("tether", "usdt", "Tether", price, price, price, 1e9)] : []); fresh(); return (await pegDef.handler({})).coins[0].status; };
+      const edge = (bpsFromPeg) => 1 + bpsFromPeg / 10000;
+      const got = [await at(edge(PEG_ON_BPS)), await at(edge(-PEG_ON_BPS)), await at(edge(PEG_ON_BPS + 1)), await at(edge(-PEG_STRESSED_BPS)), await at(edge(PEG_STRESSED_BPS + 1)), await at(edge(-(PEG_STRESSED_BPS + 1)))];
+      ok(got.join() === "on-peg,on-peg,stressed,stressed,depegged,depegged", `stablecoin-peg: the status changes exactly at the stated bands (${got.join()})`);
+      ok(pegDef.description.includes(`status (${bands})`) && method.includes(`on-peg within ${PEG_ON_BPS} bps, stressed within ${PEG_STRESSED_BPS} bps, depegged beyond`), "stablecoin-peg: the description read before paying and the answer's method both state the bands");
+      const { termsPage } = await import("../src/terms.js");
+      const terms = termsPage("https://agent402.tools").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+      ok(/A status label a tool returns beside a figure \(for example on-peg, stressed or depegged for a stablecoin\) reports that the figure crossed a fixed threshold the tool states\. It is not a rating, a forecast or a recommendation\./.test(terms), "/terms says a status label is a stated threshold, not a rating");
+    }
     const RAW = ["price", "high24h", "low24h", "marketCap"];
     ok(typeof pegDef.refAnswer !== "function" && pub.coins.every((c) => RAW.every((k) => !Object.hasOwn(c, k))) && pegDef.discovery.output.example.coins.every((c) => RAW.every((k) => !Object.hasOwn(c, k))), "stablecoin-peg: no resale trim, and neither the answer nor the published example carries price, 24h high and low, or market cap");
   } finally {
