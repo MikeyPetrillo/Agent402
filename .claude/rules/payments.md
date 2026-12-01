@@ -1168,8 +1168,8 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   key (a primitive envelope, a keychain envelope signed by that key, an inline key authorization it
   signed) is verified only while the account's code is not the configurable-account marker `0xef`
   (`verifyOriginalKey` in `createTempoGate`, one cached `eth_getCode` on `TEMPO_RPC_URL`, wired in
-  server.js). Retired: refused uncharged (`original-key-retired`, or `sender-unverified` on a route
-  that spends first). Unreadable: the sender stays unverified (a spending route answers 503).
+  server.js). Retired: the pull is refused before any claim or broadcast (`original-key-retired`, or
+  `sender-unverified` on a route that spends first). Unreadable: the sender stays unverified (a spending route answers 503).
 - **Tempo challenge nonce:** every Tempo challenge carries `_mpp_nonce` in its HMAC-bound opaque
   (`mintTempoChallenge`); mppx 0.22+ refuses a push or proof credential for a challenge without one.
   `src/mppx-store.js` implements the owner-aware `tryClaim(key, expires, owner)` and the atomic
