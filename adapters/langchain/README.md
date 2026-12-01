@@ -18,6 +18,8 @@ npm install agent402-structured-tools @langchain/core zod
 npm install @langchain/langgraph
 ```
 
+Requires Node.js 22 or later.
+
 ## Quickstart
 
 ```js

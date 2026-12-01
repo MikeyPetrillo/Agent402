@@ -1,6 +1,6 @@
 // Edge / runtime-agnostic tollbooth, the same pay-per-crawl gate, built on the
 // Web Crypto + Fetch APIs so it runs anywhere: Cloudflare Workers, Next.js
-// middleware (edge), Deno, Bun, and Node 20+. No node:* imports.
+// middleware (edge), Deno, Bun, and Node 22+. No node:* imports.
 //
 //   const gate = createEdgeTollbooth({ secret: env.TOLLBOOTH_SECRET });
 //   const blocked = await gate(request);   // Response(402) if must pay, else null

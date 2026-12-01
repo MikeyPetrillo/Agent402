@@ -18,6 +18,8 @@ Formerly `agent402-agentkit`: the same API under a new name. Change the dependen
 npm install agent402-action-provider @coinbase/agentkit @x402/fetch @x402/evm zod
 ```
 
+Requires Node.js 22 or later.
+
 ## Use
 
 ```ts

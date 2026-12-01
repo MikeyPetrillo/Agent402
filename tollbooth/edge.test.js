@@ -1,4 +1,4 @@
-// Offline test for the edge gate (Web Crypto + Fetch globals; Node 20+).
+// Offline test for the edge gate (Web Crypto + Fetch globals; Node 22+).
 import { createEdgeTollbooth, createEdgePow, memorySink } from "./edge.js";
 import worker from "./worker.js";
 import { CLIENT_TRUST_HEADERS, HOP_BY_HOP_HEADERS } from "./strip-headers.js";

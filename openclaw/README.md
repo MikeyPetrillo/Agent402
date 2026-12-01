@@ -25,6 +25,8 @@ npx agent402-model-provider setup --write        # no key? with the wallet packa
 openclaw gateway restart
 ```
 
+Requires Node.js 22 or later.
+
 The wallet packages are optional peers, so nothing installs them for you:
 without them `setup` generates no wallet and prints what to install.
 With them, no credits key and no `AGENT402_WALLET_KEY`, `setup` generates an EVM

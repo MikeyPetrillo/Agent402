@@ -18,6 +18,8 @@ npm install agent402-worker-functions @virtuals-protocol/game@0.1.14
 npm install @x402/fetch @x402/evm viem
 ```
 
+Requires Node.js 22 or later.
+
 ## Quick start (no key, no wallet)
 
 Run a local server in free mode from a checkout of the Agent402 repository

@@ -74,7 +74,8 @@ export function withNetworkPreference(client, prefs) {
 // process-wide dispatcher is still Node's own default (a dispatcher the
 // caller installed, with its proxy, CA or timeouts, is left in charge). It can be removed once the
 // Node releases this package supports ship a CA store that no longer builds
-// the path.
+// the path: the supported floor is Node 22 (engines.node in package.json), so
+// that is every release from 22.0 on.
 export const DISTRUSTED_SPKI_SHA256 = Object.freeze({
   "ebed6475c2c2d80fcb199f3fe8dd6e6b3ce60b77eb15d4e42c3dec0c6f5b5105": "EM DV TLS CA - G3B",
   "43bffa19d6ef651451f6841e019931e96f6f2eaeff28ab4b6f1ce4576de2717b": "EM OV TLS CA - G3B",

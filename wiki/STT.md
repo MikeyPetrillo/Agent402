@@ -20,6 +20,16 @@ Both tiers run the same model and differ only in the duration cap.
 
 Add `"diarize": true` for speaker labels and word times (model-backed), at the same price and cap. The answer adds `speakers` (how many were heard) and `words`, each with `start`, `end` and a `speaker` number.
 
+## Subtitles (SRT)
+
+Add `"format": "srt"` and the answer also carries `srt`: the transcript as a SubRip (`.srt`) document, cut from the word times. The call is served by the same model as `"diarize": true`, at the same price and cap, and `words` and `speakers` come with it. The answer stays JSON; write the `srt` string to a file.
+
+```json
+{ "url": "https://agent402.tools/fixtures/sample-speech.wav", "format": "srt" }
+```
+
+A cue ends at a pause, at the end of a sentence, at a change of speaker, or when its text would pass two lines of 42 characters or seven seconds. A recording with more than one speaker opens each cue with `[speaker N]`, the number its words carry. On the multipart routes `format` is a form field. `format` cannot be combined with a named `model`.
+
 Both tiers are **wallet-only**. See [[Security Model]].
 
 ## Supported audio formats

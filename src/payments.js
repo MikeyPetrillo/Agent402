@@ -947,12 +947,10 @@ export function acceptsForItem(item, rails) {
     ...(uptoFirst ? [...upto, ...evm] : [...evm, ...upto]),
     ...(solanaWallet ? svmCaip2.map((caip2) => ({ scheme: "exact", payTo: payToFor(caip2), price: priceOf(caip2), network: caip2 })) : []),
     ...(stellarWallet ? stellarCaip2.map((caip2) => ({ scheme: "exact", payTo: payToFor(caip2), price: priceOf(caip2), network: caip2 })) : []),
-    // The Algorand accepts carry the x402 Global Challenge tag (Algorand
-    // Foundation's entry marker, per their 2026-07-21 checklist): GoPlausible's
-    // Bazaar + leaderboard attribute challenge entries by `extra.tag`, and the
-    // challenge-filtered views hide untagged merchants entirely. Scheme-level
-    // fields (decimals/feePayer) are merged in by the facilitator downstream.
-    ...(algorandWallet ? avmCaip2.map((caip2) => ({ scheme: "exact", payTo: payToFor(caip2), price: priceOf(caip2), network: caip2, extra: { tag: "x402-global-challenge" } })) : []),
+    // The Algorand accept names the same four fields as the Solana and Stellar
+    // ones and no `extra` of its own: the scheme's fields (the facilitator's
+    // feePayer) are merged in downstream, and nothing else rides the offer.
+    ...(algorandWallet ? avmCaip2.map((caip2) => ({ scheme: "exact", payTo: payToFor(caip2), price: priceOf(caip2), network: caip2 })) : []),
     ...batched,
     ...channel,
     // CASHCAT on Robinhood Chain (src/cashcat-accept.js, off unless its boot

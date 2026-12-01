@@ -21,6 +21,8 @@ Formerly `agent402-anthropic-tools`: the same API under a new name. Change the d
 npm install @anthropic-ai/sdk agent402-messages-tools @x402/fetch @x402/core @x402/evm viem
 ```
 
+Requires Node.js 22 or later.
+
 The `@x402/*` and `viem` packages pay wallet-only tools from your wallet; the free tier needs only the first two.
 
 ## Use with the Messages API

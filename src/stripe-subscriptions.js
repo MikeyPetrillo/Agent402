@@ -832,11 +832,21 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
     return out;
   }
 
+  // One card subscription by id, when it can still be managed (the fresh-link
+  // action on an expired manage link). Stored records only, never Stripe;
+  // reloads when the id is not held, as the lookup by email does.
+  async function manageableById(subId) {
+    if (!subId) return null;
+    let rec = store.get(subId) || null;
+    if (!rec) { await reload().catch(() => 0); rec = store.get(subId) || null; }
+    return rec?.customer && MANAGEABLE.has(rec.status) ? { ...rec, subId } : null;
+  }
+
   // Operator surface: is Stripe delivering, and are we accepting? A snapshot
   // (never the live object), counts + timestamps only.
   function webhookStats() {
     return { ...tally, byType: { ...tally.byType }, configured: webhookSecrets().length > 0 };
   }
 
-  return { createCheckout, recordFromSession, handleWebhook, portalSession, listActive, listDisputed, get, findManageableByEmail, refreshStatus, webhookStats, reload, replayPending, ready: () => ready, _store: store };
+  return { createCheckout, recordFromSession, handleWebhook, portalSession, listActive, listDisputed, get, findManageableByEmail, manageableById, refreshStatus, webhookStats, reload, replayPending, ready: () => ready, _store: store };
 }

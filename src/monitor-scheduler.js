@@ -311,7 +311,14 @@ export function createMonitorScheduler({ subs, generate, probeDomain, normDomain
     let b = null;
     try { b = billingFor(rec.subId) || null; } catch { b = null; }
     const rail = b?.rail === "mpp" ? "mpp" : "card";
-    const manageUrl = b?.manageUrl || (reportId ? manageUrlFor(reportId) : `${baseUrl}/monitors#manage`);
+    // A keyed link that cannot be made never costs the subscriber the email:
+    // it then carries the page that emails a manage link.
+    let keyed = null;
+    if (!b?.manageUrl && reportId) {
+      try { keyed = manageUrlFor(reportId) || null; }
+      catch (e) { keyed = null; log(`[monitors] manage link for a report could not be made: ${String(e?.message || e).slice(0, 120)}`); }
+    }
+    const manageUrl = b?.manageUrl || keyed || `${baseUrl}/monitors#manage`;
     // The latest paid period's signed receipt rides in every email, so the
     // first one after a renewal carries that renewal's receipt.
     const kept = Array.isArray(rec?.signedReceipts) ? rec.signedReceipts.filter((r) => r && typeof r.receipt === "string" && typeof r.statement === "string") : [];

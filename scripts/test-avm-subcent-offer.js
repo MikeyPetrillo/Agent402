@@ -13,6 +13,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { bootServer } from "./lib/boot-server.js";
 import { serverSource } from "./lib/server-source.js";
 
@@ -386,12 +387,15 @@ const base = (amount) => ({ scheme: "exact", network: "eip155:8453", asset: "0x8
 // ---- Part 2: booted, against stub facilitators ------------------------------
 {
   let status = "error", settleMode = "quota", verifies = 0, settles = 0;
+  // The fee payer the stub facilitator advertises for Algorand: the one field
+  // the scheme merges into the accept's `extra`.
+  const FEE_PAYER = "C".repeat(58);
   const fac = createServer((rq, rs) => {
     let body = ""; rq.on("data", (c) => (body += c)); rq.on("end", () => {
       const reply = (code, obj) => { rs.writeHead(code, { "Content-Type": "application/json" }); rs.end(JSON.stringify(obj)); };
       const [pathOnly] = rq.url.split("?");
       if (pathOnly === "/evm/supported") return reply(200, { kinds: [{ x402Version: 2, scheme: "exact", network: "eip155:8453" }], extensions: [], signers: {} });
-      if (pathOnly === "/avm/supported") return reply(200, { kinds: [{ x402Version: 2, scheme: "exact", network: ALGO }], extensions: [], signers: {} });
+      if (pathOnly === "/avm/supported") return reply(200, { kinds: [{ x402Version: 2, scheme: "exact", network: ALGO, extra: { feePayer: FEE_PAYER } }], extensions: [], signers: {} });
       if (pathOnly === "/avm/sponsorship/status") {
         if (status === "error") return reply(500, { error: "down" });
         return reply(200, { quota: 1000, chains: [status === "exhausted" ? exhaustedRow : headroomRow] });
@@ -472,6 +476,14 @@ const base = (amount) => ({ scheme: "exact", network: "eip155:8453", asset: "0x8
     const h0 = await offer402(HASH), c0 = await offer402(CENT);
     ok(h0.status === 402 && !!h0.avm && h0.avm.amount === "1000", `unreadable status: the $0.001 route still offers Algorand (amount ${h0.avm?.amount})`);
     ok(!!c0.avm && c0.avm.amount === "10000", "and the $0.01 route offers it");
+    // The Algorand accept on the wire, whole: the protocol's fields, and an
+    // `extra` holding the fee payer the facilitator advertises and nothing of ours.
+    for (const [label, got, amount] of [["$0.001", h0.avm, "1000"], ["$0.01", c0.avm, "10000"]]) {
+      const want = { scheme: "exact", network: ALGO, amount, asset: "31566704", payTo: PAYTO, maxTimeoutSeconds: got?.maxTimeoutSeconds, extra: { feePayer: FEE_PAYER } };
+      ok(isDeepStrictEqual(got, want) && Number.isInteger(got?.maxTimeoutSeconds),
+        `the ${label} Algorand accept is the protocol's fields and the scheme's extra only (got ${JSON.stringify(got)})`);
+    }
+    ok(isDeepStrictEqual(h0.body?.accepts?.find((a) => String(a.network).startsWith("algorand:")), h0.avm), "...and the 402 body mirrors it");
     const rails0 = await (await fetch(`${B}/api/rails`)).json();
     ok(Array.isArray(rails0.restrictions) && rails0.restrictions.length === 0, "/api/rails lists no restriction while open");
 

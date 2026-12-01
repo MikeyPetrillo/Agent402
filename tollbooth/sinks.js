@@ -118,7 +118,7 @@ export function kvStatsSink(kv, { bucket = "default", ttlSeconds = 60 * 60 * 24 
  */
 export function httpStatsSink(url, { token, batchMs = 2000, fetchImpl, allowInsecure } = {}) {
   const f = fetchImpl || globalThis.fetch;
-  if (typeof f !== "function") throw new Error("httpStatsSink: no fetch available (pass fetchImpl or run on Node 18+)");
+  if (typeof f !== "function") throw new Error("httpStatsSink: no fetch available (pass fetchImpl or run on Node 22+)");
   // Bearer tokens MUST NOT leak over plaintext. Require HTTPS unless the caller
   // explicitly opts in (loopback dev, in-cluster service mesh that terminates
   // TLS upstream). The token is the only thing protecting the collector from

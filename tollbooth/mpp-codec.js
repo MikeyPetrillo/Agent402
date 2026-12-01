@@ -2,7 +2,7 @@
 // the edge build (edge-mpp.js, HMAC via Web Crypto). Runtime-agnostic on
 // purpose: no node:* imports, no Buffer - only TextEncoder/TextDecoder,
 // btoa/atob, which every Fetch-API runtime (Workers, Next.js edge, Deno, Bun,
-// Node 20+) provides. Nothing in here signs or verifies; the two builds own
+// Node 22+) provides. Nothing in here signs or verifies; the two builds own
 // that, so this file cannot mint a challenge on its own.
 //
 // Wire (tempoxyz/mpp, paymentauth.org):

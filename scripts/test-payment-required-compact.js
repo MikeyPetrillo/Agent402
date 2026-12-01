@@ -65,7 +65,7 @@ const FULL = {
     { ...evm("eip155:8453"), scheme: "upto", extra: { name: "USD Coin", version: "2", assetTransferMethod: "permit2", facilitatorAddress: "0x" + "c".repeat(40) } },
     { scheme: "exact", network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", amount: "10000", asset: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", payTo: "S".repeat(44), maxTimeoutSeconds: 300, extra: { feePayer: "F".repeat(44) } },
     { scheme: "exact", network: "stellar:pubnet", amount: "100000", asset: "C".repeat(56), payTo: "G".repeat(56), maxTimeoutSeconds: 300, extra: { areFeesSponsored: true } },
-    { scheme: "exact", network: "algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k", amount: "10000", asset: "31566704", payTo: "A".repeat(58), maxTimeoutSeconds: 300, extra: { tag: "x402-global-challenge", feePayer: "Z".repeat(58) } },
+    { scheme: "exact", network: "algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k", amount: "10000", asset: "31566704", payTo: "A".repeat(58), maxTimeoutSeconds: 300, extra: { feePayer: "Z".repeat(58) } },
     { ...evm("eip155:8453"), extra: { name: "GatewayWalletBatched", version: "1", verifyingContract: "0x" + "7".repeat(40) } },
     { ...evm("eip155:5042"), extra: { name: "GatewayWalletBatched", version: "1", verifyingContract: "0x" + "7".repeat(40) } },
   ],
@@ -259,7 +259,7 @@ function projected(doc) {
   const add = [
     { scheme: "exact", network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", amount: b.amount, asset: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", payTo: "S".repeat(44), maxTimeoutSeconds: 300, extra: { feePayer: "F".repeat(44), transactionVersions: [0, 1] } },
     { scheme: "exact", network: "stellar:pubnet", amount: b.amount + "0", asset: "C".repeat(56), payTo: "G".repeat(56), maxTimeoutSeconds: 300, extra: { areFeesSponsored: true } },
-    { scheme: "exact", network: "algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k", amount: b.amount, asset: "31566704", payTo: "A".repeat(58), maxTimeoutSeconds: 300, extra: { tag: "x402-global-challenge", feePayer: "Z".repeat(58) } },
+    { scheme: "exact", network: "algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k", amount: b.amount, asset: "31566704", payTo: "A".repeat(58), maxTimeoutSeconds: 300, extra: { feePayer: "Z".repeat(58) } },
     { ...b, network: "eip155:5042", asset: "0x3600000000000000000000000000000000000000", extra: { name: "USDC", version: "2" } },
     { ...b, extra: { name: "GatewayWalletBatched", version: "1", verifyingContract: "0x" + "7".repeat(40) } },
     { ...b, network: "eip155:5042", extra: { name: "GatewayWalletBatched", version: "1", verifyingContract: "0x" + "7".repeat(40) } },

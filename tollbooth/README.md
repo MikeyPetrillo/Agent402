@@ -57,6 +57,8 @@ agent402-tollbooth: live pay-per-crawl demo
 npm install agent402-tollbooth
 ```
 
+The Node build requires Node.js 22 or later; the edge build runs on any runtime with Web Crypto and Fetch.
+
 TypeScript declarations ship with the package (since 0.12.0): `index.d.ts` for
 `agent402-tollbooth` (`createTollbooth`, `TollboothConfig`, the stores and sinks)
 and `edge.d.ts` for `agent402-tollbooth/edge`.

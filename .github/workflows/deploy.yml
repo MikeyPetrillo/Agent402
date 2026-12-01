@@ -1030,9 +1030,8 @@ jobs:
           FRED_API_KEY_V2: ""
           COINGECKO_API_KEY: ""
         run: node openclaw/test-real-install.js
-      # The pinned host (2026.9.x and later) requires Node >= 24.16; the lane itself
-      # stays on 22 (prod's floor), so Node 24 is scoped to this one step and
-      # the lane's version is restored right after.
+      # The pinned host (2026.9.x and later) requires Node >= 24.16, the line
+      # the lane itself runs, set again here before the steps that follow.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -1081,6 +1080,24 @@ jobs:
 
       - name: Tollbooth tests (pay-per-crawl gate — node + edge/Web-Crypto)
         run: node tollbooth/test.js && node tollbooth/edge.test.js && node tollbooth/features.test.js && node tollbooth/tempo.test.js
+      # The published packages' Node floor (engines.node, one value held by
+      # scripts/test-doc-claims.js): their standalone suites run once on that
+      # line, and the lane's own Node is restored right after. No install runs
+      # here; the suites read the node_modules the lane already has.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Published packages on their Node floor (tollbooth, MCP setup, OpenClaw plugin, TLS distrust; offline)
+        run: |
+          node --version | grep -q '^v22\.'
+          node tollbooth/test.js && node tollbooth/edge.test.js && node tollbooth/features.test.js && node tollbooth/tempo.test.js
+          node mcp/test-init.js
+          node mcp/test-first-run.js
+          node openclaw/test.js
+          node scripts/test-tls-distrust.js
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - name: Live visualizer tests (services/live, offline)
         run: node services/live/test.js
 
@@ -2096,7 +2113,7 @@ jobs:
         if: matrix.shard == 1
         run: X402_INDEX_CRAWL=off node scripts/test-crawl-robots.js
 
-      - name: Offline suites (153 scripts, one process each)
+      - name: Offline suites (154 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 3
 
   test-unit-d:

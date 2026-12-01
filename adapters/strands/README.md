@@ -20,6 +20,8 @@ Formerly `agent402-strands`: the same API under a new name. Change the dependenc
 npm install agent402-agent-loop-tools @strands-agents/sdk zod @x402/fetch @x402/core @x402/evm viem
 ```
 
+Requires Node.js 22 or later.
+
 The `@x402/*` and `viem` packages pay wallet-only tools from your wallet; the free tier needs only the first three.
 
 ## Use

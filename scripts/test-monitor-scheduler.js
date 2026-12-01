@@ -503,6 +503,25 @@ ok(describeDomainChanges(null, { grade: "A" }).length === 0, "no baseline = no c
   try { rmSync(store3); } catch { /* ignore */ }
 }
 
+// A manage link that cannot be made (the signer throws) never costs the
+// subscriber the report email: it goes out with the page that emails a link.
+{
+  const store3 = join("/tmp", `test-monitors-nolink-${process.pid}.json`);
+  try { rmSync(store3); } catch { /* first run */ }
+  const mail3 = [], logged = [];
+  const s3 = createMonitorScheduler({
+    subs: { listActive: () => [{ subId: "sub_nolink", status: "active", product: "domain-monitor", target: "example.org", email: "n@example.com", customer: "cus_n" }], get: () => null },
+    generate, probeDomain, normDomain, latestFiling, resolveManager, probeRecalls, probeIpos, probeInsiderFilings,
+    notify: async (m) => { mail3.push(m); return true; }, baseUrl: "https://agent402.tools", storePath: store3, now, ownerId: "N", log: (l) => logged.push(String(l)), sleep: async () => {},
+    manageUrlFor: () => { throw new ReferenceError("signer is not defined"); },
+  });
+  const r3 = await s3.tick();
+  ok(r3.full === 1 && mail3.length === 1 && mail3[0].reason === "welcome" && mail3[0].to === "n@example.com", `a signer that throws still delivers the welcome email (${mail3.length} sent, full ${r3.full})`);
+  ok(mail3[0]?.manageUrl === "https://agent402.tools/monitors#manage", `...carrying the page that emails a manage link (${mail3[0]?.manageUrl})`);
+  ok(logged.some((l) => /manage link for a report could not be made/.test(l)), "...and the failure is logged");
+  try { rmSync(store3); } catch { /* ignore */ }
+}
+
 try { rmSync(STORE); } catch { /* ignore */ }
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

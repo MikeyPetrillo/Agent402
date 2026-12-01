@@ -1,6 +1,6 @@
 // MPP (Machine Payments Protocol) for the EDGE gate - Web Crypto HMAC, no
 // node:* imports, so it runs where edge.js runs (Cloudflare Workers, Next.js
-// edge middleware, Deno, Bun, Node 20+).
+// edge middleware, Deno, Bun, Node 22+).
 //
 // Same design as the Node build's mpp.js: settlement authority stays with the
 // operator's x402 verifier, and MPP is pure header translation around it.

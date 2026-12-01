@@ -211,7 +211,7 @@ ${section("fallback", `
 ${section("stt", `
   ${eyebrow("04 / AUDIO TO TEXT")}
   ${h2("Transcription, with speakers and word times on request.")}
-  ${p(`Send the URL of an audio file (${esc(listAnd(["mp3", "wav", "m4a", "ogg", "flac", "webm"]))}) and the answer is the transcript with the language detected and the duration read. Add ${code("diarize: true")} and the call runs on the ${esc(DIARIZE_MODEL.split("/").pop())} model instead, adding ${code("words")} (each with start, end and a speaker number), ${code("speakers")} and ${code("language_confidence")}, at the same price and cap.`)}
+  ${p(`Send the URL of an audio file (${esc(listAnd(["mp3", "wav", "m4a", "ogg", "flac", "webm"]))}) and the answer is the transcript with the language detected and the duration read. Add ${code("diarize: true")} and the call runs on the ${esc(DIARIZE_MODEL.split("/").pop())} model instead, adding ${code("words")} (each with start, end and a speaker number), ${code("speakers")} and ${code("language_confidence")}, at the same price and cap. Add ${code('format: "srt"')} and the answer also carries ${code("srt")}, the transcript as SubRip subtitles cut from those word times (the same model serves it).`)}
   ${sttTable}
   ${p(`The duration cap is enforced before any model is called, from the file's own headers: a recording over the cap is a 422 naming the tier that takes it, and a 422 is not charged on x402. ${proDef ? `${code(proDef.route)} is the same model on a longer cap, for recordings the shorter tier refuses.` : ""}`)}
   ${h3("Example call")}
@@ -240,7 +240,7 @@ ${section("wire", `
   -H "PAYMENT-SIGNATURE: <signed by your x402 client>" \\
   -d '${JSON.stringify(speechWire.discovery?.input || { input: "Hello from Agent402!", voice: "alloy" })}' \\
   --output hello.mp3`)}` : p(`The hosted service also serves ${code(`POST ${SPEECH_PATH}`)}, the OpenAI-shaped speech wire that answers raw audio bytes for up to ${fmtInt(SPEECH_MAX_CHARS)} characters behind a chain of ${SPEECH_MODELS.length} speech models; this instance does not have it switched on.`)}
-  ${transWire ? p(`${code(transWire.route)} is the matching transcription wire: ${code("multipart/form-data")} with a part named ${code("file")} (and an optional ${code("language")} or ${code("diarize")}), the same model and cap as ${code(sttDef ? sttDef.route : "/api/transcribe")}, at ${esc(transWire.price)}${transWirePro ? `; ${code(transWirePro.route)} takes a recording up to ${sttTierOf(transWirePro.slug).maxMinutes} minutes at ${esc(transWirePro.price)}` : ""}.`) : ""}
+  ${transWire ? p(`${code(transWire.route)} is the matching transcription wire: ${code("multipart/form-data")} with a part named ${code("file")} (and an optional ${code("language")}, ${code("diarize")} or ${code("format")}), the same model and cap as ${code(sttDef ? sttDef.route : "/api/transcribe")}, at ${esc(transWire.price)}${transWirePro ? `; ${code(transWirePro.route)} takes a recording up to ${sttTierOf(transWirePro.slug).maxMinutes} minutes at ${esc(transWirePro.price)}` : ""}.`) : ""}
   ${transWire ? pre("multipart upload, same wire", `curl -X POST ${baseUrl}${transWire.route.split(" ")[1]} \\
   -H "PAYMENT-SIGNATURE: <signed by your x402 client>" \\
   -F "file=@meeting.m4a" -F "language=en" -F "diarize=true"`) : ""}
