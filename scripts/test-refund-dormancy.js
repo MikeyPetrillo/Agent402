@@ -3,8 +3,9 @@
 // src/refund-ledger.js). Pins:
 //   - the report lists an owed row only once it is presumed abandoned by the
 //     next June 30 cutoff (three years after it was booked), never a younger
-//     one, never a paid, void or synthetic row; a row held for review
-//     (blocked) is listed flagged held, with its owner's detail; owners under
+//     one, never a paid, void or synthetic row; a sanctions-blocked row is
+//     listed labeled as blocked property never remitted to the state (OFAC
+//     rules govern it) and left out of the state report's totals; owners under
 //     the aggregate threshold are totaled in aggregate; no payer in the answer;
 //   - "remit" needs a report reference and a note, moves an owed row past the
 //     dormancy period only, takes it out of the owed totals and the refund
@@ -69,11 +70,14 @@ const DAY = 86_400_000;
   ];
   const r = D.dormancyReport(rows, NOW);
   ok(r.rows.map((x) => x.id).join(",") === "1,2,3,4,7", `only owed and held rows presumed abandoned by the cutoff are listed (${r.rows.map((x) => x.id).join(",")})`);
-  ok(r.rows.find((x) => x.id === 7)?.held === true && r.rows.find((x) => x.id === 7)?.aggregate === false && r.rows.filter((x) => x.held).length === 1, "a row held for review three years is reported, flagged held, with its owner's detail");
+  const b7 = r.rows.find((x) => x.id === 7);
+  ok(b7?.hold === "sanctions-blocked" && b7.remitToState === false && b7.governedBy === "OFAC" && /not reported or remitted to the state/.test(b7.note) && !("held" in b7), `a sanctions-blocked row is labeled blocked property, never remitted to the state (${JSON.stringify(b7)})`);
+  ok(r.rows.filter((x) => x.hold).length === 1 && r.rows.filter((x) => x.remitToState === false).length === 1, "only the blocked row carries the label");
+  ok(r.sanctionsBlocked.count === 1 && r.sanctionsBlocked.totalUsd === 99, `blocked property is counted apart (${JSON.stringify(r.sanctionsBlocked)})`);
   ok(!r.rows.some((x) => x.id === 5), "a row under three years at the cutoff is not listed");
-  ok(r.count === 5 && r.totalUsd === 129.75 && r.syntheticExcluded === 1, `count and total for the report; synthetic rows left out and counted (${r.count} ${r.totalUsd})`);
-  ok(r.owners === 3 && r.detailed.owners === 1 && r.detailed.totalUsd === 129 && r.aggregate.owners === 2 && r.aggregate.count === 2 && r.aggregate.totalUsd === 0.75, `one EVM owner in either case, base58 owners kept apart; owners under $25 in aggregate (${JSON.stringify({ a: r.aggregate, d: r.detailed })})`);
-  ok(r.rows.find((x) => x.id === 2).late === true && r.rows.find((x) => x.id === 1).late === false && r.late === 2, "a row dormant before the report window is marked late");
+  ok(r.count === 4 && r.totalUsd === 30.75 && r.syntheticExcluded === 1, `count and total for the report; synthetic rows left out and counted (${r.count} ${r.totalUsd})`);
+  ok(r.owners === 3 && r.detailed.owners === 1 && r.detailed.totalUsd === 30 && r.aggregate.owners === 2 && r.aggregate.count === 2 && r.aggregate.totalUsd === 0.75, `one EVM owner in either case, base58 owners kept apart; owners under $25 in aggregate (${JSON.stringify({ a: r.aggregate, d: r.detailed })})`);
+  ok(r.rows.find((x) => x.id === 2).late === true && r.rows.find((x) => x.id === 1).late === false && r.late === 1, "a row dormant before the report window is marked late (the blocked row is not in the state report)");
   ok(r.rows.find((x) => x.id === 1).dormantOn === "2027-06-30" && r.rows.find((x) => x.id === 1).createdAt === "2024-06-30", "each row names when it was booked and when it is presumed abandoned");
   ok(!/payer|0xaaaa|So1ana/i.test(JSON.stringify(r)), "the report carries no payer");
 }

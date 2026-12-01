@@ -224,8 +224,10 @@ app.post("/__operator/refunds/update", express.json({ limit: "16kb" }), async (r
 // each row's id for the "remit" action above; and, while prepaid credits are
 // built, `credits`: unspent balances with no activity for three years by the
 // cutoff, as counts and totals, and each listed key's id and balance for the
-// credits remit below (never the key itself or an email). A held (blocked)
-// row is listed with `held: true`, in the detailed block. A route rather than
+// credits remit below (never the key itself or an email). A sanctions-blocked
+// row is listed labeled as blocked property (hold "sanctions-blocked",
+// remitToState false: OFAC rules govern it), counted in `sanctionsBlocked`
+// and left out of the state report's counts and totals. A route rather than
 // a refund-run flag: it reads the whole ledger in this process (refunds.json
 // pages at 500), and its answer reaches only an operator terminal, never a
 // workflow log. No payer address in it; owners are counted, never named.

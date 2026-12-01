@@ -32,7 +32,9 @@
 // counts and totals with each listed key's id; the balance stays on the key
 // until the operator's credits remit (src/credits.js remitDormant) records it
 // with the report reference, and the word reads due or overdue for it too.
-// A held (blocked) row is listed flagged held and never paid by refund-run.
+// A sanctions-blocked row is listed, labeled as blocked property that is never
+// remitted to the state (OFAC rules govern it), outside the state report's
+// totals, and never paid by refund-run.
 
 export const DORMANCY_YEARS = 3;
 const ISO_DAY = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -104,11 +106,21 @@ export function listingOf(at) {
   return { cut, cutoffMs: cut.cutoffMs, dueMs: Date.parse(`${cut.reportDueBy}T00:00:00Z`) };
 }
 
-// A row the ledger holds as blocked (held for review: its payee is on a
-// sanctions list) is reported with the owed rows once dormant, flagged held,
-// and never paid by refund-run. It is never remitted here (the ledger's remit
-// moves an owed row only), so it does not hold the public word.
+// A row the ledger holds as blocked (its payee is on a sanctions list) is
+// blocked property: OFAC rules govern it, so it is never reported or remitted
+// to the state as unclaimed property. Once dormant it is listed beside the
+// owed rows for the operator, labeled (hold "sanctions-blocked", remitToState
+// false), counted apart in `sanctionsBlocked` and left out of the state
+// report's counts and totals, and never paid by refund-run. The ledger's
+// remit moves an owed row only, so it does not hold the public word.
 const REPORTED_STATUSES = new Set(["owed", "blocked"]);
+/** The label a blocked row carries in the report. */
+export const BLOCKED_LABEL = Object.freeze({
+  hold: "sanctions-blocked",
+  remitToState: false,
+  governedBy: "OFAC",
+  note: "Blocked property under a sanctions hold: OFAC rules govern it; it is not reported or remitted to the state as unclaimed property and is never repaid while blocked.",
+});
 
 /** True when an owed or held debt is listed by the report for the last
  *  cutoff before `now`, so a repayment must wait for its remit (refund-run
@@ -152,7 +164,10 @@ const usd = (n) => Number(Number(n || 0).toFixed(6));
  * counted, never named. { cutoff, periodStart, reportDueBy, dormancyYears,
  * aggregateThresholdUsd, count, totalUsd, owners, aggregate: { owners, count,
  * totalUsd }, detailed: { owners, count, totalUsd }, late, syntheticExcluded,
- * rows: [{ id, slug, network, priceUsd, createdAt, dormantOn, late, aggregate }] }.
+ * sanctionsBlocked: { count, totalUsd }, rows: [{ id, slug, network, priceUsd,
+ * createdAt, dormantOn, late, aggregate, and for a blocked row hold,
+ * remitToState, governedBy, note }] }. count, totalUsd, owners, late and
+ * the two blocks are the state report's: a blocked row is in none of them.
  */
 export function dormancyReport(rows, now = Date.now(), { credits = null } = {}) {
   const cut = reportCutoff(now);
@@ -172,6 +187,7 @@ export function dormancyReport(rows, now = Date.now(), { credits = null } = {}) 
   // Owner totals decide which rows are reported in aggregate.
   const byOwner = new Map();
   for (const { r } of listed) {
+    if (r.status === "blocked") continue;
     const k = ownerKey(r.payer) ?? `row:${r.id}`;
     byOwner.set(k, usd((byOwner.get(k) || 0) + Number(r.priceUsd || 0)));
   }
@@ -179,23 +195,29 @@ export function dormancyReport(rows, now = Date.now(), { credits = null } = {}) 
   const agg = { owners: new Set(), count: 0, totalUsd: 0 };
   const det = { owners: new Set(), count: 0, totalUsd: 0 };
   let late = 0;
+  const blocked = { count: 0, totalUsd: 0 };
   for (const { r, dormant } of listed) {
     const k = ownerKey(r.payer) ?? `row:${r.id}`;
-    const held = r.status === "blocked";
-    // A held row is reported with its owner's detail, never in aggregate.
-    const inAggregate = !held && byOwner.get(k) < threshold;
+    if (r.status === "blocked") {
+      // Blocked property: listed for the operator, never in the state report.
+      blocked.count++; blocked.totalUsd = usd(blocked.totalUsd + Number(r.priceUsd || 0));
+      out.push({ id: r.id, slug: r.slug ?? null, network: r.network ?? null, priceUsd: usd(r.priceUsd), createdAt: ISO_DAY(Number(r.createdAt)), dormantOn: ISO_DAY(dormant), late: false, aggregate: false, ...BLOCKED_LABEL });
+      continue;
+    }
+    const inAggregate = byOwner.get(k) < threshold;
     const bucket = inAggregate ? agg : det;
     bucket.owners.add(k); bucket.count++; bucket.totalUsd = usd(bucket.totalUsd + Number(r.priceUsd || 0));
     const isLate = dormant < periodStartMs;
     if (isLate) late++;
-    out.push({ id: r.id, slug: r.slug ?? null, network: r.network ?? null, priceUsd: usd(r.priceUsd), createdAt: ISO_DAY(Number(r.createdAt)), dormantOn: ISO_DAY(dormant), late: isLate, aggregate: inAggregate, ...(held ? { held: true } : {}) });
+    out.push({ id: r.id, slug: r.slug ?? null, network: r.network ?? null, priceUsd: usd(r.priceUsd), createdAt: ISO_DAY(Number(r.createdAt)), dormantOn: ISO_DAY(dormant), late: isLate, aggregate: inAggregate });
   }
   const view = (b) => ({ owners: b.owners.size, count: b.count, totalUsd: b.totalUsd });
   return {
     cutoff: cut.cutoff, periodStart: cut.periodStart, reportDueBy: cut.reportDueBy,
     dormancyYears: DORMANCY_YEARS, aggregateThresholdUsd: threshold,
-    count: out.length, totalUsd: usd(agg.totalUsd + det.totalUsd), owners: byOwner.size,
+    count: out.length - blocked.count, totalUsd: usd(agg.totalUsd + det.totalUsd), owners: byOwner.size,
     aggregate: view(agg), detailed: view(det), late, syntheticExcluded,
+    sanctionsBlocked: blocked,
     rows: out,
     ...(credits ? { credits: dormantCreditBalances(credits, cut, threshold) } : {}),
   };
