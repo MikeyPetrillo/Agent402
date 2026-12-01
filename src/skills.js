@@ -63,6 +63,7 @@ export const PACK_PRICE_TABLE = {
   "any-to-markdown": 0.012, // 6 tools, parts $0.013
   "status-snapshot": 0.007, // 5 tools, parts $0.007
   "weather-brief": 0.006, // 3 tools, parts $0.006
+  "energy-weather": 0.012, // 3 tools, parts $0.013
   "price-monitor": 0.021, // 5 tools, parts $0.023
   "wallet-readiness": 0.003, // 3 tools, parts $0.003
   "onchain-analyst": 0.03, // 3 tools, parts $0.033
@@ -1355,6 +1356,41 @@ const SKILL_PACKS_ALL = [
         description: "Longitude of the location (e.g. 2.3522 for Paris)",
         required: true,
         substitute: "2.3522",
+      },
+    ],
+  },
+
+  {
+    slug: "energy-weather",
+    title: "Energy weather",
+    tagline:
+      "Energy weather for a location in one call: heating, cooling and growing degree days for the last two weeks and the week ahead, the seasonal outlook, and a 7-day solar PV forecast.",
+    useCase:
+      "An agent pricing energy demand or supply for a place needs the weather in energy terms, not a forecast to read: degree days drive heating and cooling load, the seasonal anomaly says whether the coming weeks run warm or cold, and plane-of-array irradiation says what a solar array will make. Common triggers: a utility or retail energy desk sizing next week's load, a solar operator planning output, or an agriculture agent tracking growing degree days. The three tools run independently on the same coordinates and come back in one envelope.",
+    toolSlugs: [
+      "degree-days",
+      "seasonal-outlook",
+      "solar-forecast",
+    ],
+    workflow: [
+      "Call degree-days with lat and lon from 14 days ago to 7 days ahead: each day's high, low, mean and heating (HDD), cooling (CDD) and growing (GDD) degree days, labeled past or forecast, with totals. Compare the past and forecast halves: a forecast HDD total per day well above the past one means rising heating load.",
+      "Call seasonal-outlook with the same lat and lon (period weekly) for about 6 weeks of mean temperature and precipitation, each with its anomaly against the model's own climate. Count the weeks with a positive temperature anomaly to call the outlook warm, cold or near normal.",
+      "Call solar-forecast with the same lat and lon (days 7, a 1 kW system at 30 degrees tilt facing south unless the caller gives its own) for daily plane-of-array irradiation, expected energy and the peak hour. Final payload: { location: {lat, lon}, degreeDays: {totals, days}, outlook: [{start, tempMean, tempAnomaly, precipitation, precipitationAnomaly}], solar: {totals, days}, warnings: [<string flags>] }.",
+    ],
+    claudePrompt:
+      "Build an energy weather view for coordinates lat=41.8781, lon=-87.6298 using Agent402. Initialize warnings = [].\n\n(1) degree-days with lat=41.8781, lon=-87.6298, start=<14 days ago, YYYY-MM-DD>, end=<7 days ahead> - returns {totals: {hdd, cdd, gdd, pastDays, forecastDays}, days: [{date, kind, tMean, hdd, cdd, gdd}]}. Average HDD per day over the past days and over the forecast days; if the forecast average is more than 25% above the past one, push 'Heating load rising'. Do the same for CDD and push 'Cooling load rising'.\n\n(2) seasonal-outlook with lat=41.8781, lon=-87.6298, period=weekly - returns {periods: [{start, tempMean, tempAnomaly, precipitation, precipitationAnomaly}]}. If 4 or more weeks have tempAnomaly > 1, push 'Warm weeks ahead'; if 4 or more have tempAnomaly < -1, push 'Cold weeks ahead'.\n\n(3) solar-forecast with lat=41.8781, lon=-87.6298, days=7 - returns {system, totals: {irradiationKwhM2, energyKwh, days}, days: [{date, irradiationKwhM2, energyKwh, peakWm2, peakHour}]}. If any day's energyKwh is under half the 7-day mean, push 'Low solar on {date}'.\n\nFinal return: {location: {lat: 41.8781, lon: -87.6298}, degreeDays: <step 1 totals and days>, outlook: <step 2 periods>, solar: <step 3 totals and days>, warnings}. Budget: $" + fmtPackUsd(PACK_PRICES["energy-weather"]) + " for the one pack call (the price /api/pricing lists); all 3 tools are wallet-only (external weather API calls).",
+    promptArgs: [
+      {
+        name: "lat",
+        description: "Latitude of the location (e.g. 41.8781 for Chicago)",
+        required: true,
+        substitute: "41.8781",
+      },
+      {
+        name: "lon",
+        description: "Longitude of the location (e.g. -87.6298 for Chicago)",
+        required: true,
+        substitute: "-87.6298",
       },
     ],
   },

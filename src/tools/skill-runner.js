@@ -68,6 +68,12 @@ function realizedVolatility(bars) {
   return Math.round(vol * 10000) / 10000;
 }
 
+// The UTC calendar day `days` from now, YYYY-MM-DD: a date window that moves
+// with the call, so a published example never ages out of the source's range.
+function utcDayFromNow(days) {
+  return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+}
+
 // A prior step's number, or a clean failure naming what was missing. Chained
 // steps that silently coerce a missing input to NaN produce a plausible-looking
 // answer built on nothing, which is worse than a failed step.
@@ -1692,6 +1698,18 @@ export const PACK_STEPS = {
       { slug: "weather-current",     mapInput: (a) => ({ lat: Number(a.lat), lon: Number(a.lon) }) },
       { slug: "weather-daily",       mapInput: (a) => ({ lat: Number(a.lat), lon: Number(a.lon), days: 7 }) },
       { slug: "weather-air-quality", mapInput: (a) => ({ lat: Number(a.lat), lon: Number(a.lon) }) },
+    ],
+  },
+
+  // Energy weather: degree days (two weeks back, one ahead), the weekly
+  // seasonal outlook and a 7-day solar PV forecast for one location.
+  "energy-weather": {
+    mode: "fanout",
+    upstreamHosts: ["api.open-meteo.com", "archive-api.open-meteo.com", "seasonal-api.open-meteo.com"],
+    steps: [
+      { slug: "degree-days",      mapInput: (a) => ({ lat: Number(a.lat), lon: Number(a.lon), start: utcDayFromNow(-14), end: utcDayFromNow(7) }) },
+      { slug: "seasonal-outlook", mapInput: (a) => ({ lat: Number(a.lat), lon: Number(a.lon), period: "weekly" }) },
+      { slug: "solar-forecast",   mapInput: (a) => ({ lat: Number(a.lat), lon: Number(a.lon), days: 7 }) },
     ],
   },
 
