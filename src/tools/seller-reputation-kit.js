@@ -24,6 +24,8 @@ export const EVIDENCE_SOURCE = "this server's own crawl and paywall probe, and t
 
 const bad = (msg, statusCode = 400) => Object.assign(new Error(msg), { statusCode });
 
+const METHOD_DOC_PLACEHOLDER = "(the method document's address)";
+
 /** The documented answer, built from the kit's own shapes. */
 function exampleOutput() {
   const scored = (score, sampleSize, minSampleSize, extra = {}) => ({ status: "scored", score, sampleSize, minSampleSize, windowDays: WINDOW_DAYS, lastMeasuredAt: "2026-12-01T00:00:00.000Z", ...extra, method: "(the metric's method)" });
@@ -46,12 +48,14 @@ function exampleOutput() {
     legend: REPUTATION_LEGEND,
     // A placeholder like the notes above: the tool page prints this example, and a
     // page prints no repository path as text (scripts/test-static-pages.js).
-    methodDoc: "(the method document's address)",
+    methodDoc: METHOD_DOC_PLACEHOLDER,
   };
+  const summary = reputationSummaryOf(reputation);
+  if (summary && typeof summary === "object" && "methodDoc" in summary) summary.methodDoc = METHOD_DOC_PLACEHOLDER;
   return {
     seller: "https://seller.example",
     listed: true,
-    summary: reputationSummaryOf(reputation),
+    summary,
     reputation,
     latency: { samples: 12, medianMs: 310, p90Ms: 2400, buckets: [...LATENCY_BUCKETS_MS.map((upToMs, i) => ({ upToMs, samples: [2, 6, 2, 1, 1][i] })), { overMs: LATENCY_BUCKETS_MS[LATENCY_BUCKETS_MS.length - 1], samples: 0 }], method: "(the responsiveness method)" },
     history: { windowDays: WINDOW_DAYS, days: [{ day: "2026-11-30", manifest: { ok: 1, n: 1 }, paywall: { ok: 1, n: 1 }, delivery: { ok: 2, n: 2 } }, { day: "2026-12-01", manifest: { ok: 1, n: 1 }, paywall: { ok: 1, n: 1 } }] },
