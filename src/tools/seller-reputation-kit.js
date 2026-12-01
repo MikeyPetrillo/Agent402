@@ -84,7 +84,7 @@ export function buildSellerReputationTool({ resolveKey, getEntry, getDetail, get
     name: "x402 seller reputation detail",
     slug: SELLER_REPUTATION_SLUG,
     category: "x402",
-    price: "$0.01",
+    price: "$0.03",
     description:
       "The measurements behind one x402 seller's reputation summary, as this server took them over a rolling 30-day window: each metric's score, sample size and method (documents up, 402 up, responsiveness, price matches listing, and delivery measured from purchases Agent402's router made for buyers), the paywall latency in buckets with the median and 90th percentile, every route's price comparison and router delivery outcome, and the day-by-day history. The free summary at /api/reputation?seller= gives the verdict and one word per metric. No field counts payments, buyers or settlements. Deterministic and offline: read from the stored record, never a live fetch of the seller.",
     tags: ["x402", "seller", "reputation", "uptime", "latency", "delivery", "history", "due-diligence", "counterparty", "verify",
