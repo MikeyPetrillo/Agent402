@@ -18,6 +18,7 @@
 // Offline: no network, no server.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/guard-dns-offline.js"; // the guard's name lookups answer here, not from the machine's resolver (see the file)
+import { indexSource, serverSource } from "./lib/server-source.js";
 const UA = await import("../src/user-agents.js");
 const { safeFetch, probePublicUrl } = await import("../src/tools/fetch-guard.js");
 const { readFileSync, readdirSync } = await import("node:fs");
@@ -149,7 +150,7 @@ try {
 
 // ---- from the source ------------------------------------------------------------------
 const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
-const idx = src("x402-index.js"), mpp = src("mpp-index.js");
+const idx = indexSource(), mpp = src("mpp-index.js");
 // The crawl's document reads have one sender, crawlRead's call of crawlFetch.
 // Its options name the crawler string after the caller's are spread, and
 // nothing later in them (another spread, a second userAgent) can replace it;
@@ -162,7 +163,7 @@ const idx = src("x402-index.js"), mpp = src("mpp-index.js");
 ok((idx.match(/safeFetch\([^;]*\)/g) || []).filter((c) => !/crawlFetch|safeFetch\(url, opts\)/.test(c)).every((c) => c.includes("userAgent: CRAWLER_UA")), "the index's other reads (registries, succession markers) send the crawler string");
 ok(/let probeFetch = \(url, opts\) => probePublicUrl\(url, opts\);/.test(idx), "the index's probes go through probePublicUrl, so they send the probe string");
 ok((mpp.match(/safeFetch\([^)]/g) || []).length > 0 && (mpp.match(/safeFetch\([^)]/g) || []).length === (mpp.match(/userAgent: CRAWLER_UA/g) || []).length, "every MPP index read sends the crawler string");
-const server = src("server.js");
+const server = serverSource();
 ok((server.match(/userAgent: ROUTER_UA/g) || []).length === 2, "the router's pre-payment probe and the operator's diagnosis probe send the router string");
 ok(/import \{ ROUTER_UA \} from "\.\/x402-buyer\.js"|"user-agent": ROUTER_UA/.test(src("tempo-buyer.js")), "the Tempo buyer sends the router string");
 // Every request the buyers send a seller is in the request log: each fetch of

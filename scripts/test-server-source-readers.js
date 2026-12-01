@@ -29,6 +29,8 @@ const DIRECT_READERS = new Map([
 ]);
 
 const PATH_TEXT = /(?:src\/(?:server|x402-index)\.js|"src",\s*"(?:server|x402-index)\.js"|new URL\("(?:server|x402-index)\.js",)/;
+const HELPER_PATH = /src\/\$\{|"src",\s*[\w$]+\s*\)/;
+const HELPER_ARG = /^\s*["'`](?:server|x402-index)\.js["'`]\s*$/;
 /** Direct reads in one file's text: [line, text] pairs. */
 export function directReads(text) {
   const hits = [];
@@ -36,10 +38,18 @@ export function directReads(text) {
   // A constant that names the file, read later by name.
   const named = new Set();
   for (const m of text.matchAll(/(?:const|let|var)\s+(\w+)\s*=\s*([^;\n]*)/g)) if (PATH_TEXT.test(m[2])) named.add(m[1]);
+  // A helper that reads a file of src/ by a name it is handed
+  // (`const src = (f) => readFileSync(new URL(\`../src/${f}\`, ...), "utf8")`),
+  // later called with "server.js" or "x402-index.js".
+  const helpers = new Set();
+  for (const m of text.matchAll(/(?:const|let|var)\s+([\w$]+)\s*=\s*(?:async\s*)?\(?\s*[\w$]+\s*\)?\s*=>\s*([^\n]*)/g)) if (/read/i.test(m[2]) && HELPER_PATH.test(m[2])) helpers.add(m[1]);
+  for (const m of text.matchAll(/function\s+([\w$]+)\s*\(\s*[\w$]+\s*\)\s*\{([^\n]*)/g)) if (/read/i.test(m[2]) && HELPER_PATH.test(m[2])) helpers.add(m[1]);
   lines.forEach((l, i) => {
     // A call that reads text: a read-named function, or any function handed a
     // text encoding (an alias such as rf(path, "utf8")).
-    for (const m of l.matchAll(/(?<![\w$])([\w$]+)\(([^\n]*)/g)) {
+    // The arguments are read by a lookahead, so a call nested in another
+    // call's arguments is reached too.
+    for (const m of l.matchAll(/(?<![\w$])([\w$]+)\((?=([^\n]*))/g)) {
       // The call's arguments: up to the paren that closes it.
       let depth = 0, args = "";
       for (const ch of m[2]) {
@@ -51,6 +61,7 @@ export function directReads(text) {
       for (const ch of args) { if (ch === "(") d++; if (ch === ")") d--; if (ch === "," && d === 0) break; first += ch; }
       const reads = /read/i.test(m[1]) || /^\s*[^,]*,\s*["']utf-?8["']/.test(args.slice(first.length - 1 < 0 ? 0 : first.length - 1));
       if (reads && (PATH_TEXT.test(first) || named.has(first.trim()))) { hits.push([i + 1, l.trim()]); break; }
+      if (helpers.has(m[1]) && HELPER_ARG.test(first)) { hits.push([i + 1, l.trim()]); break; }
     }
   });
   return hits;
@@ -64,6 +75,11 @@ ok(directReads(`const s = read("src/server.js", "utf8");`).length === 1, "contro
 ok(directReads(`const srv = rf(new URL("../src/server.js", import.meta.url), "utf8");`).length === 1, "control: a read through any alias that names an encoding is flagged");
 ok(directReads(`spawn(process.execPath, [fileURLToPath(new URL("../src/server.js", import.meta.url))]);`).length === 0, "control: booting the server is not a read");
 ok(directReads(`const P = join(ROOT, "src/x402-index.js");\nconst s = readFileSync(P, "utf8");`).length === 1, "control: a read through a named path is flagged");
+ok(directReads("const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), \"utf8\");\nok(/x/.test(src(\"server.js\")));").length === 1, "control: a read through a src/ helper handed the file name is flagged");
+ok(directReads("const src = (f) => readFileSync(join(ROOT, \"src\", f), \"utf8\");\nconst idx = src(\"x402-index.js\");").length === 1, "control: a joined-path helper handed the index is flagged");
+ok(directReads("const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), \"utf8\");\nconst p = src(\"pages.js\");").length === 0, "control: the same helper on another file is not flagged");
+ok(directReads("const src = (f) => pathToFileURL(join(ROOT, \"src\", f)).href;\nconst index = await import(src(\"x402-index.js\"));").length === 0, "control: a helper that names a module to import is not a read");
+ok(directReads(`ok(/x/.test(readFileSync("src/server.js", "utf8")));`).length === 1, "control: a read nested in another call's arguments is flagged");
 ok(directReads(`const s = serverSource();\nconst j = readFileSync(join(ROOT, "mcp", "server.json"), "utf8");`).length === 0, "control: the helper and another server file are not flagged");
 
 const files = [];

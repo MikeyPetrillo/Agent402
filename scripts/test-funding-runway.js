@@ -19,6 +19,7 @@ import { readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, failed = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { failed++; console.log(`FAIL - ${m}`); } };
@@ -325,7 +326,7 @@ ok(runwayDays({}) === 3 && runwayDays({ FUNDING_RUNWAY_DAYS: "7" }) === 7 && run
   for (const [f, key] of [["upstream-buyer-status.js", "\"base\""], ["upstream-buyer-status.js", "`evm:${chain}`"], ["tempo-buyer.js", "\"tempo\""], ["x402-buyer.js", "\"algorand\""], ["solana-buyer.js", "\"solana\""], ["mpp-subscriptions.js", "\"subscription-sponsor\""], ["stellar-facilitator-status.js", "\"stellar-facilitator\""]]) {
     ok(src(f).includes(`noteFundingReading(${key}`), `${f} hands its ${key} reading to the runway`);
   }
-  const server = src("server.js");
+  const server = serverSource();
   ok(/\.\.\.\(full \? \{ fundingRunway: await fundingRunwayStatus\(\{ expect: watchedFundingWallets\(\) \}\)/.test(server) && (server.match(/fundingRunway:/g) || []).length === 1, "/api/gateway-status carries fundingRunway on the operator view only");
   ok(!/fetch\(|rpc\(/.test(src("funding-runway.js")), "the runway makes no chain read of its own");
 }
@@ -438,7 +439,7 @@ ok(runwayDays({}) === 3 && runwayDays({ FUNDING_RUNWAY_DAYS: "7" }) === 7 && run
   // module holds no key and names no fetch of its own.
   {
     const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
-    const server = src("server.js");
+    const server = serverSource();
     const route = server.slice(server.indexOf('app.get("/api/gateway-status"'), server.indexOf('app.get("/api/gateway-status"') + 600);
     ok(/\n  noteWatchedFunding\(\);/.test(route) && !/await noteWatchedFunding/.test(server) && (server.match(/noteWatchedFunding\(/g) || []).length === 1, "/api/gateway-status starts the watched reads and does not await them; no other route does");
     const watch = src("funding-watch.js").replace(/^\s*\/\/.*$/gm, "");

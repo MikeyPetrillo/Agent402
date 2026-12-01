@@ -9,6 +9,7 @@
 
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { fileURLToPath } from "node:url";
+import { serverSource } from "./lib/server-source.js";
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.log("FAIL -", m); } };
 
@@ -168,7 +169,7 @@ ok(scans === before + 2, "without a shared store each process scans for itself")
 // --- the copy states the cadence from the constant
 const { readFileSync } = await import("node:fs");
 const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
-ok(/revenueLive: \(\(\) => \{ try \{ return revenueLiveStatus\(\); \}/.test(src("server.js")), "/api/gateway-status carries the revenueLive word");
+ok(/revenueLive: \(\(\) => \{ try \{ return revenueLiveStatus\(\); \}/.test(serverSource()), "/api/gateway-status carries the revenueLive word");
 ok(!/EVM\.ink \?/.test(src("revenue-live.js")) && /Object\.keys\(EVM\)/.test(src("revenue-live.js")), "the live scan reads every active EVM read-config, not a typed list");
 ok(/refreshed \$\{revenueSnapshotCadence\(\)\}/.test(src("revenue-live.js")), "/revenue prints the live scan's cadence from the constant");
 ok(/refreshed \$\{revenueLedgerCadence\(\)\}/.test(src("revenue-live.js")), "/revenue prints the ledger's cadence from the constant");

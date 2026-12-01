@@ -6,6 +6,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync } from "node:fs";
 import { stripElements } from "./lib/html-text.js";
 import { paysThirdParty } from "../src/third-party-routes.js";
+import { serverSource } from "./lib/server-source.js";
 
 let failed = 0;
 const ok = (c, m) => { if (c) console.log("ok - " + m); else { failed++; console.log("FAIL - " + m); } };
@@ -84,7 +85,7 @@ ok(paysThirdParty({ slug: "attest", spendsOwnWallet: true }) === false, "attest'
 }
 
 // Both card-funded gates are handed the flag by the server.
-const server = src("server.js");
+const server = serverSource();
 {
   // Read inside the Stripe gate's own options, so a field added beside the
   // flag (longRunning) does not hide it and another gate's copy cannot pass.
