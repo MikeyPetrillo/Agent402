@@ -2627,7 +2627,7 @@ The key (\`a402_…\`) is shown once on the thanks page and emailed. It spends o
 any paid route, including every gateway tier below, and
 \`GET /api/credits/balance\` (Bearer) reports what is left.` : `New credits keys are not on sale, so the
 plugin path in [Pay from a wallet](#pay-from-a-wallet-instead) below is the way
-in: it mints a wallet you fund with USDC on Base. The plain config block in
+in: with the wallet packages installed, setup generates a wallet you fund with USDC on Base. The plain config block in
 this section is for a credits key (\`a402_…\`) bought earlier, which keeps
 working; \`GET /api/credits/balance\` (Bearer) reports what is left.
 
@@ -2718,7 +2718,8 @@ $${TIERS["v1-chat-metered"].price}); \`--flat\` keeps the flat tiers:
 
 \`\`\`bash
 openclaw plugins install agent402-model-provider
-npx agent402-model-provider setup --write        # no key? it mints a wallet and prints the address to fund
+npm i @x402/fetch @x402/evm viem                 # wallet payment (optional peers; skip with a credits key)
+npx agent402-model-provider setup --write        # no key? with the wallet packages present it generates a wallet and prints the address to fund
 openclaw gateway restart
 \`\`\`
 

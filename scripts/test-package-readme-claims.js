@@ -84,6 +84,11 @@ const distinct = [...new Set(models.values())];
   ok(optionalPeer && /import\("viem\/accounts"\)/.test(cli) && /install viem \+ @x402\/fetch \+ @x402\/evm and rerun/.test(cli), "control: viem is an optional peer of the model provider and setup names the packages when it is absent");
   const install = readme.slice(readme.indexOf("## Install"), readme.indexOf("## Install") + 1400);
   ok(!/it mints a wallet and prints/.test(readme) && /optional peers/.test(install) && /npm i @x402\/fetch @x402\/evm viem/.test(install) && /without them `setup` generates no wallet/.test(install.replace(/\n/g, " ")), "the model provider README says setup generates a wallet only with the optional wallet packages installed");
+  for (const f of ["src/guides.js", "src/shortlinks.js"]) {
+    const src = readFileSync(join(ROOT, f), "utf8");
+    const lines = src.split("\n").filter((l) => /agent402-model-provider setup/.test(l) && /\bmints? a wallet|generates a wallet/.test(l));
+    ok(!/mints a wallet/.test(src) && lines.every((l) => /wallet packages present|npm i @x402\/fetch @x402\/evm viem/.test(l)), `${f}: a setup line that promises a wallet names the wallet packages`);
+  }
 }
 ok(models.size >= 3, `the adapter READMEs' OpenAI examples are found (${models.size}): zero would mean the scan is blind`);
 ok(distinct.length === 1, `every adapter README's OpenAI example names one model (${distinct.join(", ")})${distinct.length > 1 ? `: ${[...models.keys()].join(", ")}` : ""}`);
