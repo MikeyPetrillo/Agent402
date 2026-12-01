@@ -344,6 +344,32 @@ export function checkReceiptSubmission(b, { keys = receiptKeys().keys } = {}) {
   return verifyReceipt(b?.receipt, { keys, ...receiptCheckOptions(b) });
 }
 
+// A purchase route-and-execute made from an outside seller for a buyer: the
+// rail its receipt names. Not a rail a buyer pays on (SIGNED_RAILS): the
+// buyer's own payment is signed on the outer answer as always; this receipt
+// says what the router bought with it.
+export const PURCHASE_RAIL = "router-purchase";
+/**
+ * Sign the record of one outside purchase the router made for a buyer:
+ * method and URL paid, the seller's price, the chain and its settlement
+ * transaction, the digest of the request sent (requestDigest over the URL
+ * paid and the body sent) and of the result as the buyer receives it
+ * (JSON.stringify of the answer's `result`). The payer is not named (the
+ * router's own wallet). Checked at RECEIPT_VERIFY_PATH like any receipt.
+ */
+export function createPurchaseReceipt({ iss = null, method, url, slug = null, requestBody = null, result, priceUsd = null, network = null, settlement, now = Date.now() }, signer = receiptKeys().signer) {
+  if (!signer) throw new Error("receipt signing is off");
+  if (typeof settlement !== "string" || !settlement) throw new Error("a purchase receipt names its settlement transaction");
+  const m = String(method || "POST").toUpperCase();
+  const record = buildReceiptRecord({
+    iss, method: m, path: url, slug,
+    requestSha256: requestDigest(m, url, requestBody),
+    responseSha256: responseDigest(Buffer.from(JSON.stringify(result ?? null), "utf8")),
+    priceUsd, rail: PURCHASE_RAIL, network, payer: null, settlement, now,
+  });
+  return signReceipt(record, signer);
+}
+
 /** One sentence per verdict reason, for a reader. */
 export const RECEIPT_REASON_TEXT = Object.freeze({
   not_a_receipt: "The value is not a receipt string of a usable length.",

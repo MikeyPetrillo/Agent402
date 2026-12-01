@@ -541,7 +541,7 @@ export function noteRouterRun(req, patch) {
   } catch { /* a note never changes a payment */ }
 }
 
-export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TIERS[0], resolveExternal = null, payExternal = null, externalEnabled = () => false, externalChains = () => ["base"], spendingWalletStatus = cachedSpendingWalletStatus, recordPurchase = recordRouterPurchase, retractPurchase = retractRouterPurchase }) {
+export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TIERS[0], resolveExternal = null, payExternal = null, externalEnabled = () => false, externalChains = () => ["base"], spendingWalletStatus = cachedSpendingWalletStatus, recordPurchase = recordRouterPurchase, retractPurchase = retractRouterPurchase, signPurchase = null }) {
   const EXEC_PRICE_USD = tier.execPriceUsd;
   const UNDERLYING_MAX_USD = tier.underlyingMaxUsd;
   const routeSuffix = tier.slug.replace("route-execute", "");
@@ -564,7 +564,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
     // when one is configured; the tool page says so (src/pages.js).
     judgedChoice: true,
     description:
-      `Describe a task (or name a slug) and the Smart Order Router resolves the best-matching tool and RUNS it in the same call - flat $${EXEC_PRICE_USD.toFixed(2)} covering any tool listed at $${UNDERLYING_MAX_USD} or less, from THIS host's catalog or any external seller in the open index - x402 sellers, or MPP sellers on Tempo (Agent402 buys the result over x402 or MPP and sells it to you). One payment, one request, result + receipt. /api/route quotes which tier a task needs; pricier tools return a self-correcting 409 with their direct route.`,
+      `Describe a task (or name a slug) and the Smart Order Router resolves the best-matching tool and RUNS it in the same call - flat $${EXEC_PRICE_USD.toFixed(2)} covering any tool listed at $${UNDERLYING_MAX_USD} or less, from THIS host's catalog or any external seller in the open index - x402 sellers, or MPP sellers on Tempo (Agent402 buys the result over x402 or MPP and sells it to you). One payment, one request, result + receipt; when this server signs receipts, an outside purchase's receipt also carries purchaseReceipt, a signed record of what the router bought (seller URL, price, chain, settlement transaction, request and result digests) that anyone can check at /api/receipts/verify. /api/route quotes which tier a task needs; pricier tools return a self-correcting 409 with their direct route.`,
     // Tags are the discoverability surface: a tag hit scores +3 in the ranker
     // (vs +1 for a description substring), and an audit on 2026-07-28 found
     // the natural phrasings agents actually use - "buy a tool from another
@@ -1235,6 +1235,18 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // worst case against this payer.
           adjustSpend(spendHandle, underlyingUsd);
           noteRouterRun(req, { kind: "external", seller: ext.seller, chain: chainCaip2, delivered: true, sellerPaid: !servedUnpaid, spentUsd: underlyingUsd });
+          // External result is attacker-influenceable content - mark it.
+          const relayed = (paid.result && typeof paid.result === "object" && !Array.isArray(paid.result)) ? { ...paid.result, untrustedContent: true } : paid.result;
+          // A signed receipt of the purchase itself (src/receipt-signing.js
+          // createPurchaseReceipt), when this server signs receipts and the
+          // seller was paid with a settlement on record: anyone holding the
+          // answer can check it at the receipt verifier without trusting us.
+          // Never fails the answer: the purchase already happened.
+          let purchaseReceipt = null;
+          const settleTx = paid.receipt?.transaction || null;
+          if (!servedUnpaid && settleTx && typeof signPurchase === "function") {
+            try { purchaseReceipt = signPurchase({ method: extMethod, url: extUrl, slug: ext.slug || null, requestBody: isQueryMethod(extMethod) ? null : extBody, result: relayed, priceUsd: underlyingUsd, network: chainCaip2, settlement: settleTx }) || null; } catch { purchaseReceipt = null; }
+          }
           return {
             receipt: {
               slug: ext.slug,
@@ -1256,9 +1268,9 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
               ...(ext.unproven ? { sellerProof: "unproven" } : {}),
               ts,
               ...(callRefFrom(req, ext.slug, ts) ? { callRef: callRefFrom(req, ext.slug, ts) } : {}),
+              ...(purchaseReceipt ? { purchaseReceipt } : {}),
             },
-            // External result is attacker-influenceable content — mark it.
-            result: (paid.result && typeof paid.result === "object" && !Array.isArray(paid.result)) ? { ...paid.result, untrustedContent: true } : paid.result,
+            result: relayed,
           };
           } // end candidate loop
           // Every candidate failed with a fall-through-eligible error.

@@ -582,7 +582,7 @@ import { securityPage } from "./security-page.js";
 import { accessibilityPage } from "./accessibility-page.js";
 import { trustPage } from "./trust-page.js";
 import { markGateMounted, gateMounted } from "./gate-mounts.js";
-import { receiptKeys, receiptKeyDocument, receiptSignerMiddleware, checkReceiptSubmission, receiptsServed, createCheckoutReceipt, createSubscriptionReceipt, RECEIPT_KEYS_PATH, RECEIPT_VERIFY_PATH, RECEIPT_FETCH_PATH, RECEIPT_HEADER, isReceiptFetchKey } from "./receipt-signing.js";
+import { receiptKeys, receiptKeyDocument, receiptSignerMiddleware, checkReceiptSubmission, receiptsServed, createCheckoutReceipt, createPurchaseReceipt, createSubscriptionReceipt, RECEIPT_KEYS_PATH, RECEIPT_VERIFY_PATH, RECEIPT_FETCH_PATH, RECEIPT_HEADER, isReceiptFetchKey } from "./receipt-signing.js";
 import { conformanceDocumentCached, resetConformanceCache, CONFORMANCE_PATH } from "./conformance.js";
 import { refundTermsFullDocumentCached, resetRefundTermsCache, REFUND_TERMS_PATH } from "./refund-terms-doc.js";
 import { toolReliabilityDocument, toolOutcomesCached, toolReliabilityEnabled, TOOL_RELIABILITY_PATH, TOOL_RELIABILITY_WINDOW_HOURS, TOOL_RELIABILITY_MIN_SAMPLE } from "./tool-reliability.js";
@@ -2636,6 +2636,9 @@ for (const tier of EXEC_TIERS) {
     // the buyer. Both rails: payTempo keeps the same memo since 2026-09-28.
     payExternal: (url, opts) => { const o = { ...opts, memoizeDelivery: true }; return opts?.chain === "tempo" ? payTempo(url, o) : payX402(url, o); },
     externalEnabled: () => SOR_EXTERNAL_ENABLED,
+    // A signed receipt of each outside purchase, while paid answers carry
+    // signed receipts (src/receipt-signing.js createPurchaseReceipt).
+    signPurchase: (fields) => (receiptsServed() ? createPurchaseReceipt({ ...fields, iss: BASE_URL }) : null),
     // Chains external routing can SETTLE on: Base always (the proven path);
     // Algorand only once the dedicated AVM spending wallet is configured;
     // Tempo (MPP sellers) only once the dedicated Tempo spending wallet is.
