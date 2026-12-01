@@ -375,19 +375,17 @@ Tools:
 ### 2026-11-27 (Stellar refund proof)
 Payments:
 - A refund owed on a Stellar payment is proven by the transaction the debt
-  recorded: it must have succeeded, debited the buyer and credited this
-  server's address in USDC, each for at least the amount owed. A buyer who
-  paid again after the failed call is no longer held for review.
+  recorded, and a buyer who paid again after the failed call is no longer held
+  for review.
 
 ### 2026-11-27 (ASN lookups, video filter answers)
 Tools:
-- asn-info is named IP to ASN lookup and no longer answers geolocation
+- Asn-info is named IP to ASN lookup and no longer answers geolocation
   searches: its country is the one the regional registry records for the
-  address block, not a location. The fraud-signals pack reads it as
-  `registryCountry`.
-- asn-info asks a public resolver too when this server's own resolver has
-  not answered within one second; when the owner name cannot be read,
-  `ownerLookup` names the query that was asked.
+  address block, which the fraud-signals pack reads as `registryCountry`.
+- Asn-info asks a public resolver too when this server's own resolver has not
+  answered within one second, and `ownerLookup` names the query when the owner
+  name cannot be read.
 - /v1/videos/generations answers 422 with reason `content_filtered` when the
   provider says its content filter may have stopped the clip; a provider
   outage still answers 502.
@@ -406,9 +404,9 @@ Tools:
 - summarize returns a short summary of a web page (`url`) or of text you send
   (`text`). The summary is AI-generated: a third-party model writes it, and
   the answer carries `aiGenerated: true`.
-- receipt-verify checks a signed receipt against the keys this server
+- Receipt-verify checks a signed receipt against the keys this server
   publishes and, when you send them, against the answer and the request it
-  names. It runs free through proof of work.
+  names, free through proof of work.
 - token-brief writes a token's own name and symbol into its Markdown as inert
   text, so no heading, link or table syntax in a name renders.
 
@@ -427,9 +425,9 @@ Site:
 
 ### 2026-11-26 (site search endpoint)
 API:
-- `/.well-known/search` answers the same search as /api/find: GET with `?q=`,
-  or QUERY with the task in the body, as JSON or as Markdown for `Accept:
-  text/markdown`. Every page names it in `agent:search` meta tags.
+- `/.well-known/search` answers the same search as /api/find, by GET with
+  `?q=` or QUERY with the task in the body, and every page names it in
+  `agent:search` meta tags.
 - A search for `readclean` finds extract, and one for cleaning junk out of
   text or logs finds the text hygiene pack.
 - POST /api/receipts/verify answers 400 naming `request.body` when the request
@@ -438,9 +436,8 @@ API:
 ### 2026-11-26 (seller index price check)
 Index:
 - The unpaid price check skips a route the seller's own documents mark free,
-  sends a POST only to a route they mark paid, with one body at most, and
-  waits days before asking again a route that answered the request itself
-  without a 402. A server error or a redirect starts no wait.
+  sends a POST only to a route they mark paid, and waits days before asking
+  again a route that answered without a 402.
 Router:
 - The router lists some outside sellers without buying from them: such a
   seller reads `listed_only` on its index row and a buyer can pay it directly.
@@ -455,8 +452,7 @@ Site:
 MCP:
 - The hosted connector at /mcp answers clients that name an earlier protocol
   version (2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05, or the SDK's
-  2024-10-07) in the request body as well as the header; they were refused
-  as unsupported.
+  2024-10-07) in the request body as well as the header.
 
 ### 2026-11-26 (stock history)
 Tools:
@@ -522,26 +518,23 @@ Site:
   refunded to the card that bought it and any amount owed is repaid under the
   refund terms.
 Tools:
-- A generated image or MP3 file carries the AI-generated mark inside the file:
-  XMP with the IPTC digital source type in PNG, JPEG and WebP, and an ID3 tag
-  on an MP3 that has none. A file that already carries content credentials or
-  its own XMP is passed through unchanged.
+- A generated image or MP3 file carries the AI-generated mark inside the file
+  (XMP in PNG, JPEG and WebP, an ID3 tag on an MP3 that has none); a file that
+  already carries content credentials or its own XMP is passed through
+  unchanged.
 - The Solana token tools and the token brief no longer return the token
   index's own verified flag or organic score (token.isVerified, organicScore,
-  organicScoreLabel) or a report's verification block, and sol-token-search's
-  fallback mints no longer carry isVerified.
+  organicScoreLabel) or a report's verification block.
 Payments:
 - The refund lookup answers `held` for a refund that is recorded and held for
   review and has not been paid, where it answered none before.
 
 ### 2026-11-24 (computed market screens)
 Tools:
-- The market screens built on CoinGecko data answer only what they compute
-  (ranks, percentiles, shares, deviations, ratios, bands, scores and flags)
-  and state each formula in a `method` field; the source's own prices,
-  volumes, market caps, liquidity, funding rates, basis, open interest and
-  percent changes are no longer returned, and the /ref and /aws copies serve
-  the same answer as the public route.
+- The market screens built on CoinGecko data answer only what they compute and
+  state each formula in a `method` field; the source's own prices, volumes,
+  market caps, liquidity, funding rates, basis, open interest and percent
+  changes are no longer returned, on the /ref and /aws copies too.
 - exchange-spread no longer returns medianPriceUsd, volumeWeightedPriceUsd or
   each venue's bidAskPct; it returns volumeWeightedVsMedianBps and, per venue,
   pricePercentile and quoteWidthVsMedian.
@@ -575,36 +568,28 @@ Tools:
   takes the same inputs and gives the same answer; the macro-snapshot skill pack replaces
   fred-snapshot, whose route answers 410 naming it. The tools serving New York Fed rates are not offered for resale
   through a third party, and say why.
-- market-calendar compiles its calendars from public sources (NYSE Rules 7.2
-  and 7.34 as filed with the SEC, GOV.UK bank holidays, the Cabinet Office
-  national holidays, DATA.GOV.HK and the exchange_calendars rules) and every
-  answer names them, carries their credits and says the facts are not exchange
-  data. The HKEX day has its 12:00 to 13:00 break.
+- Market-calendar compiles its calendars from public sources, and every answer
+  names them, carries their credits and says the facts are not exchange data;
+  the HKEX day has its 12:00 to 13:00 break.
 - settlement-calendar cites each rail's rule to public sources and carries
   their credits; CHAPS answers no longer state operating hours.
-- token-safety, token-risk and token-risk-pro compute every token fact here:
-  supply, owner and proxy from chain reads, buy and sell tax and the honeypot
-  reading from a simulated buy and sell that sends nothing, privileged
-  functions from the Sourcify ABI, and holders from the Transfer history where
-  it is small enough. A fact not computed is null with its reason in limits,
-  and every answer lists its sources. Celo joins the report chains, and an
-  unsupported chain answers 422 naming the supported ones.
-- token-safety no longer returns a verdict: its verdict, because, blocking and
-  warnings fields are removed. Each answer lists the named facts found (flags,
-  each an id, a description and the measured value), what could not be checked
-  and why (unknown), its sources and limits, and a notice that these are
-  facts read from the chain and named public sources and not investment advice. token-risk and token-risk-pro
-  carry the same notice, and a report that judges the token is written once
-  more and then withheld. The Solana token tools and the token brief list
-  named facts computed from their sources' fields and never pass through a
-  source's score, risk levels or verdict words.
+- Token-safety, token-risk and token-risk-pro compute every token fact here
+  from chain reads, a simulated trade that sends nothing and the Sourcify ABI;
+  a fact not computed is null with its reason in limits, Celo joins the report
+  chains, and an unsupported chain answers 422 naming the supported ones.
+- Token-safety no longer returns a verdict: its verdict, because, blocking and
+  warnings fields are removed, and each answer lists the named facts found
+  (flags), what could not be checked (unknown), its sources and limits, and a
+  notice that these are facts and not investment advice. token-risk,
+  token-risk-pro, the Solana token tools and the token brief follow the same
+  rule and never pass through a source's score, risk levels or verdict words.
 - fx-rate, fx-historical, fx-timeseries and fx-dashboard say before payment
   and in every answer that the ECB reference rates are available free of
   charge at ecb.europa.eu, and each answer says whether its rate is the ECB's
   own or computed from it (`rateBasis`).
-- search-suggest keeps each prefix's suggestions for a day, so a repeated
-  prefix is answered without a new read, and every answer carries the license
-  link and says it is not affiliated with the Wikimedia Foundation.
+- Search-suggest keeps each prefix's suggestions for a day, and every answer
+  carries the license link and says it is not affiliated with the Wikimedia
+  Foundation.
 - tts, tts-lite, tts-hd, v1-audio-speech and dub say before payment and in
   every answer that the voice is AI-generated (`aiGeneratedVoice`, or the
   X-AI-Generated header on audio bytes).
@@ -620,46 +605,43 @@ Tools:
 Gateway:
 - Speech and transcription answers name agent402 in their provider field;
   the model field still names the model that ran.
-- The pro and premium chat tiers list their server tools as agent402:web_search,
-  agent402:web_fetch and agent402:datetime on /v1/models; the earlier type
-  names are still accepted on input. The /v1 tiers are described by their wire
-  formats.
+- The pro and premium chat tiers list their server tools as
+  agent402:web_search, agent402:web_fetch and agent402:datetime on /v1/models;
+  the earlier type names are still accepted on input.
 - /v1/models names the web search engine of agent402:web_search and of the
   grounded tier as agent402-web; a request may name engine "agent402-web",
   and any other engine is refused as before.
 Payments:
 - A refusal says nothing was charged only on a call answered to its own
-  caller; a step inside a charged answer (a skill pack, decide, route-execute
-  or a bundle leg) does not print it, and a delivered answer never carries it.
+  caller; a step inside a charged answer does not print it, and a delivered
+  answer never carries it.
 - The Algorand seller catalog builds in the background at boot and refreshes
-  on its own schedule, reading each listing page by page to its total under a
-  page cap; a route-execute call that meets a cold catalog waits only within
-  its payment window, then answers an uncharged 503 with Retry-After.
+  on its own schedule; a route-execute call that meets a cold catalog waits
+  only within its payment window, then answers an uncharged 503 with
+  Retry-After.
 - A server that sets INK_RELAYER_KEY settles an Ink payment through its own
   relayer after the listed settlement providers, only after a refusal that
-  moved nothing, under its own caps and minimum.
+  moved nothing.
 - Tempo payments from a configurable account envelope are read and screened
   like any other, and a subscription key authorization carrying a high-s
   signature is refused. Stellar payments are read with stellar-sdk 17 and
   @x402/stellar 2.32.
 - Rate limits read every spelling of one address (IPv6 case, leading zeros, an
-  IPv4-mapped form) as one key, and the connector sign-in counts a code mail
-  before it compares the count.
+  IPv4-mapped form) as one key.
 - Chain reads default only to endpoints whose terms permit commercial use; a
   chain with no such public endpoint reads the keyed lane when one is set.
 MCP:
 - The hosted connector and agent402-mcp list pdf.markdown, macro.series and
   weather.current as flagship tools in place of web.search, web.news and
-  web.answer, each payable in the call over x402. The earlier names still run
-  their catalog tools, paid on their HTTP routes, and are not listed.
+  web.answer; the earlier names still run their catalog tools and are not
+  listed.
 - The hosted connector lists every tool under a plain name (catalog_search for
-  catalog.search) at /mcp?tool_names=underscore, for hosts that accept only
-  letters, digits, underscores and dashes in a tool name; either spelling
-  runs.
+  catalog.search) at /mcp?tool_names=underscore, for hosts that refuse a dot
+  in a tool name; either spelling runs.
 Site:
 - /llms.txt, /agents.md and server.describe open with SEC filings as the first
   call (edgar-filings, then edgar-company-facts), and the integration pages
-  lead with Agent402 and use the SEC tools in their examples.
+  use the SEC tools in their examples.
 - /terms adds a section on third-party names and marks, linked from every
   page's footer, and pages that name another owner's mark print that owner's
   notice. /terms also asks a buyer who offers synthetic speech to its own
@@ -695,9 +677,9 @@ Packages:
   agent402-mcp 0.17.1, agent402-client 0.12.2 and agent402-tollbooth 0.13.1
   carry them. The tollbooth README cites Coinbase's own documentation for its
   Coinbase Business section.
-- agent402-tollbooth 0.13.2 gives every Tempo challenge a random `opaque`
-  value bound into its id, so two challenges minted in the same millisecond
-  get distinct ids and paying one never refuses the other as already used.
+- Agent402-tollbooth 0.13.2 gives every Tempo challenge a random `opaque`
+  value bound into its id, so paying one challenge never refuses another
+  minted in the same millisecond.
 
 ## v2.15.0 - 2026-11-24
 
@@ -718,8 +700,7 @@ Tools:
   source answers carry each file's license; the catalog text and the 402
   samples are unchanged.
 - A tool that reads a URL the caller names sends the Agent402-Fetch token in
-  its User-Agent and honors robots.txt for that token; site-crawl matches
-  robots groups on the exact token.
+  its User-Agent and honors robots.txt for that token.
 Payments:
 - The report products settle first under the same plan as the /v1 routes. A
   streamed answer's signed receipt is kept and fetched at /api/receipt/<token>,
@@ -727,7 +708,7 @@ Payments:
 - An x402 payment that a settlement provider's compliance check, or this
   server's own sanctions screening, refuses is final: it is not sent to
   another settlement provider, it is not charged, and its 402 says so (reason
-  settlement-compliance-refused); /terms states it.
+  settlement-compliance-refused).
 Site:
 - /terms adds a model outputs section and a clause on caller-named URLs, and
   /crawler describes those reads. The lead sentence scopes signed receipts to
@@ -739,26 +720,22 @@ MCP:
 
 ### 2026-11-24 (open data credits, resale clearance, status, pages)
 Tools:
-- sahm-rule, cpi-yoy, unemployment-rate and fed-funds read the Bureau of
-  Labor Statistics and the Federal Reserve Bank of New York directly, and each
-  answer's `credit` names its publisher; their descriptions and the macro skill
-  packs name both publishers.
-- world-bank-indicator reads each indicator's license from the World Bank's
-  metadata, serves only CC BY 4.0 and CC0 indicators with the World Bank's
-  credit and license in the answer, and answers 422 for any other;
-  world-bank-search carries the same credit. barcode-lookup answers credit
-  Open Food Facts with its licenses and a link to the product, and
-  country-info answers carry the ODbL notice and a link to the database this
-  server serves at /data/countries.json.
+- Sahm-rule, cpi-yoy, unemployment-rate and fed-funds read the Bureau of Labor
+  Statistics and the Federal Reserve Bank of New York directly, and each
+  answer's `credit` names its publisher.
+- World-bank-indicator serves only CC BY 4.0 and CC0 indicators, with the
+  World Bank's credit and license in the answer, and answers 422 for any
+  other; world-bank-search, barcode-lookup (Open Food Facts) and country-info
+  (ODbL, /data/countries.json) answers carry their source's credit and
+  license.
 - fema-disasters names OpenFEMA as its source.
 - A metered route's quote counts each piece of the input as at least one token
   per eight characters.
 Payments:
-- A tool is sold through a referral link only when its sources are cleared
-  for resale through a third party, or it reaches none; a referral payment
-  from a blocked wallet is refused, as is every one while the screening list
-  cannot be read, and three crypto screens bought that way leave out the
-  source's own figures.
+- A tool is sold through a referral link only when its sources are cleared for
+  resale through a third party, or it reaches none; a referral payment from a
+  blocked wallet is refused, as is every one while the screening list cannot
+  be read.
 - A card dispute closed for review keeps its key frozen until it is resolved,
   and /terms states where a fraud-warning refund goes.
 Site:
@@ -772,12 +749,10 @@ Site:
   insider pages show per-insider totals; a page with too little to show is
   not indexed. The credits and sign-in pages share the site shell.
 Packages:
-- agent402-tollbooth 0.13.0 answers `--help` and `--version`, ships its
-  `deploy/` files, and charges a request with an empty User-Agent, except an
-  empty-User-Agent GET or HEAD of a health path (`healthPaths`, default
-  `/healthz` and `/health`; `TOLLBOOTH_HEALTH_PATHS` for the CLI, matched
-  exactly on the raw request path), so a load balancer's health check keeps
-  passing. A minor release: an empty
+- Agent402-tollbooth 0.13.0 answers `--help` and `--version`, ships its
+  `deploy/` files, and charges a request with an empty User-Agent, except a
+  GET or HEAD of a health path (`healthPaths`, default `/healthz` and
+  `/health`; `TOLLBOOTH_HEALTH_PATHS` for the CLI). A minor release: an empty
   User-Agent elsewhere now pays.
 - agent402-mcp 0.17.0: `wallet new --help` prints the usage and makes no key.
 - The meta-tool adapters pass the server's error body through to the caller.
@@ -786,17 +761,16 @@ Packages:
 
 ### 2026-11-24 (agent402-mcp 0.17.0)
 Packages:
-- agent402-mcp 0.17.0: `npx agent402-mcp wallet new` makes a fresh wallet key
+- Agent402-mcp 0.17.0: `npx agent402-mcp wallet new` makes a fresh wallet key
   on this computer, stores it where `npx agent402-mcp setup` would, and prints
-  the wallet's address, how to fund it and the client config; the key is never
-  printed, and a key already stored is never replaced.
+  the wallet's address; the key is never printed, and a key already stored is
+  never replaced.
 - agent402-client 0.12.1, agent402-tollbooth 0.13.0 and agent402-openclaw
   0.6.2 publish their READMEs with the lead sentence that scopes signed
   receipts to successful direct calls.
-- agent402-mcp 0.17.0: no daily budget is written or applied by default, for
-  a new setup or an existing one; `setup` and `wallet new` print one line
-  showing how to set `AGENT402_MAX_USD_PER_DAY`, and a server with no daily
-  cap says so in one line at start. The $5 per-call cap is unchanged.
+- Agent402-mcp 0.17.0: no daily budget is written or applied by default;
+  `setup` and `wallet new` print how to set `AGENT402_MAX_USD_PER_DAY`, and
+  the $5 per-call cap is unchanged.
 - agent402-langchain 0.2.13, agent402-ai-sdk 0.2.14, agent402-openai-agents
   0.1.14 and agent402-google-adk 0.1.14 refuse a paid call listed above $5 by
   default (`maxPerCallUsd`; `0` or `off` turns it off), take an opt-in
@@ -806,10 +780,9 @@ Packages:
 - agent402-openclaw 0.6.2, agent402-agentkit 0.2.1, agent402-anthropic-tools,
   agent402-openai-tools, agent402-llamaindex and agent402-strands 0.2.2 ship
   TypeScript declarations, as do the four adapters above.
-- agent402-tollbooth 0.13.0 charges Claude-SearchBot, MistralAI-User,
-  GoogleOther and other current AI crawlers by default, refuses to start in
-  one line when its facilitator does not settle the configured network, and
-  names the path when its SQLite replay store cannot be opened.
+- Agent402-tollbooth 0.13.0 charges Claude-SearchBot, MistralAI-User,
+  GoogleOther and other current AI crawlers by default, and refuses to start
+  in one line when its facilitator does not settle the configured network.
 Site:
 - Every install line on the site and in the docs pins agent402-mcp 0.17.0.
 
@@ -828,11 +801,9 @@ Tools:
   POST /v1/judge/vision, /v1/judge/locate and /v1/judge/long, and the 410 for
   the last points to /v1/judge; options-chain names none now that its pointer
   is retired.
-- sol-price reads each mint's price, 24-hour change and liquidity from the
-  deepest DEX pair that trades it, and its decimals with the slot they were
-  read at from the mint account on chain. Its route and answer fields stay,
-  and a new `priceFrom` field says whether a price came from a pair holding
-  the mint as its base or its quote token.
+- Sol-price reads each mint's price, 24-hour change and liquidity from the
+  deepest DEX pair that trades it; its route and answer fields stay, and a new
+  `priceFrom` field says whether the mint was the pair's base or quote token.
 Skill packs:
 - macro-economics, macro-dashboard and macro-context read the same series
   without the release calendar step, and their prices follow.
@@ -876,32 +847,27 @@ Tools:
 
 ### 2026-11-23 (redact, then chat)
 Tools:
-- POST /api/redact-chat masks email addresses, card-like runs of 13 to 16
-  digits, US SSNs written 123-45-6789, US-style phone numbers and IPv4
-  addresses on this server with numbered placeholders, then sends only the
-  masked text to a chat model in one paid call. It is model-backed; the
-  masking is pattern-based, and other forms (international phone numbers, SSNs
-  without dashes, IPv6 addresses, IBANs, names) pass unmasked, so review the
-  text for anything else sensitive. Its price is the sum of /api/redact and
-  the chat tier it calls.
+- POST /api/redact-chat masks email addresses, card-like digit runs, US SSNs
+  written 123-45-6789, US-style phone numbers and IPv4 addresses on this
+  server, then sends only the masked text to a chat model in one paid call. It
+  is model-backed; the masking is pattern-based and other forms pass unmasked,
+  so review the text for anything else sensitive.
 
 ### 2026-11-23 (start here page)
 Site:
 - A new /start page gives the one step that adds Agent402 to Claude desktop,
   Claude Code or Cursor, lists what runs with no wallet, and shows how to pay
-  from a wallet holding USDC on Base through the npm server (Node.js needed),
-  set up once with its key kept outside the app's config.
+  from a wallet holding USDC on Base.
 Docs:
 - The /start and /base pages, payment.info, /llms.txt, the README and the wiki
-  say that an x402 exact payment on Base is a signature: the facilitator
-  submits it and pays the gas, so the paying wallet needs only USDC, no ETH.
+  say that an x402 exact payment on Base is a signature, so the paying wallet
+  needs only USDC, no ETH.
 
 ### 2026-11-23 (agent402-mcp 0.16.0 and agent402-client 0.12.0)
 Packages:
-- agent402-mcp 0.16.0: `npx agent402-mcp setup` asks for the wallet key once
+- Agent402-mcp 0.16.0: `npx agent402-mcp setup` asks for the wallet key once
   and keeps it in the OS keychain (where none is available, in a file only
-  your user can read), so the key need not sit in an app's config or an
-  environment variable.
+  your user can read).
 - agent402-mcp 0.16.0 reads a key with or without its `0x` prefix, adds
   optional daily and monthly spending caps kept across restarts, and saves
   media answers as files, with small images also kept inline.
@@ -918,13 +884,10 @@ Credits:
   is not offered.
 - On a server with `CREDITS_SALES=on` and its private credits table set, a
   credits purchase is made signed in to the balance page at /credits/account,
-  bound to the email the credits go to, and the bank may ask to confirm the
-  card payment; `POST /api/credits/checkout` answers 401 with the sign-in
-  address.
+  and `POST /api/credits/checkout` answers 401 with the sign-in address.
 - On a server with `CREDITS_SALES=on` and its private credits table set, the
   balance page at /credits/account sets a daily and a per-call spending limit
-  on each key, revokes a key, and emails a notice when the daily limit refuses
-  a call.
+  on each key and revokes a key.
 
 ### 2026-11-23 (credits keys protected)
 Credits:
@@ -932,8 +895,7 @@ Credits:
   open, and while a fraud warning on that payment is reviewed; its unspent
   balance goes back to that payment's card.
 - When a dispute of one payment on a topped-up key is decided against us, only
-  that payment's share comes off the balance; the rest stays usable, or is
-  owed back to its own card while a fraud warning holds the key.
+  that payment's share comes off the balance.
 - `POST /api/credits/revoke` with a key in the Authorization header disables
   that key at once, with the same answer for every key.
 - A request whose address carries a credits key or a connector token is
@@ -944,11 +906,10 @@ MCP:
 - On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits
   table set, an app added at /mcp/credits signs you in with an emailed code
   and pays for paid tool calls from your credits balance under a daily cap you
-  set, with no key or wallet.
+  set.
 - On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits
-  table set, a first purchase starts from the same sign-in at /mcp/credits and
-  goes through the balance page's checkout, and /start and payment.info name
-  the /mcp/credits address.
+  table set, a first purchase starts from the same sign-in at /mcp/credits,
+  and /start and payment.info name that address.
 Credits:
 - On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits
   table set, the balance page lists each app connected at /mcp/credits with
@@ -964,7 +925,7 @@ Payments:
 Payments:
 - On a server that sets `WEB_BOT_AUTH=on`, a request signed by Visa CLI under
   the Trusted Agent Protocol is labeled as that agent in the traffic rollup;
-  prices, limits and payment are the same as for an unsigned request.
+  prices, limits and payment are unchanged.
 
 ## v2.13.0 - 2026-11-22
 
