@@ -277,5 +277,31 @@ ok(llmsFullTxt(BASE, {}).includes(`(${BASE}/trust)`), "llms-full.txt lists /trus
   ok(/sample settlement transactions[\s\S]{0,120}paying wallet/.test(on), "/privacy says the scorecard links sample transactions that show the payer while SCORECARD_PUBLISH_TX is on");
   ok(/Cloudflare[\s\S]{0,200}IP address/.test(off), "/privacy names Cloudflare and what it sees");
 }
+// Chain nodes, the live stores and a personal data breach: each sentence is
+// read against the code it describes.
+{
+  const { storesOnPrivateNetwork, CHAIN_NODE_SENTENCE } = await import("../src/trust-page.js");
+  const { OP_SESSION_TTL_MS, opSessionIdleMs, durationWords } = await import("../src/operator-session-limits.js");
+  const keep = { db: process.env.STATE_DATABASE_URL, redis: process.env.REDIS_URL };
+  const text = pageText(trustPage(BASE));
+  ok(text.includes(CHAIN_NODE_SENTENCE) && /PublicNode/.test(CHAIN_NODE_SENTENCE) && /Alchemy/.test(CHAIN_NODE_SENTENCE), "/trust says which chain nodes receive a wallet address or a transaction id");
+  ok(/publicnode\.com/.test(src("src/rpc-terms.js")) && /alchemy\.com/.test(src("src/rpc-terms.js")) && /alchemyRpcFor/.test(src("src/evm-rpcs.js")), "both node providers the sentence names are hosts the server's RPC list reads");
+  ok(!trustSubprocessors().some((r) => /PublicNode|Alchemy/.test(r.name)), "the node providers sit under the table, so the addendum's authorized list does not move");
+  ok(text.includes(`a browser operator session ends after ${durationWords(opSessionIdleMs())} without a request and after ${durationWords(OP_SESSION_TTL_MS)} at most`), "/trust prints the operator session limits the server enforces");
+  ok(!/private network/.test(text), "no store configured: /trust does not say the stores are on a private network");
+  ok(storesOnPrivateNetwork({}) === false && storesOnPrivateNetwork({ STATE_DATABASE_URL: "postgres://u:p@db.example.com:5432/x" }) === false
+    && storesOnPrivateNetwork({ STATE_DATABASE_URL: "postgres://u:p@pg.railway.internal:5432/x", REDIS_URL: "redis://cache.example.com:6379" }) === false
+    && storesOnPrivateNetwork({ STATE_DATABASE_URL: "not a url" }) === false
+    && storesOnPrivateNetwork({ STATE_DATABASE_URL: "postgres://u:p@pg.railway.internal.example.com/x" }) === false
+    && storesOnPrivateNetwork({ STATE_DATABASE_URL: "postgres://u:p@pg.railway.internal:5432/x", REDIS_URL: "redis://default:p@redis.railway.internal:6379" }) === true,
+  "the private-network sentence needs every configured store on a private host");
+  process.env.STATE_DATABASE_URL = "postgres://u:p@pg.railway.internal:5432/x"; process.env.REDIS_URL = "redis://default:p@redis.railway.internal:6379";
+  ok(/reaches the live database and Redis over the hosting platform's private network/.test(pageText(trustPage(BASE))), "both stores on private hosts: /trust says so");
+  process.env.REDIS_URL = "redis://default:p@redis.example.com:6379";
+  ok(!/private network/.test(pageText(trustPage(BASE))), "one store on a public host: the sentence is gone");
+  for (const [k, v] of [["STATE_DATABASE_URL", keep.db], ["REDIS_URL", keep.redis]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  ok(/personal data breach is handled by a person[\s\S]{0,120}data processing addendum/.test(text) && /href="\/dpa"/.test(trustPage(BASE)) && /gives us no contact address/.test(text), "/trust states who handles a breach, where a business customer's notice is set out and which buyers can be written to");
+  ok(!/we (will )?notify you/i.test(text), "/trust makes no notice promise the server has no sender for");
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
