@@ -23,6 +23,10 @@ export const DEFAULTS = Object.freeze({
   llmTimeoutMs: 12000,
   cacheTtlMs: 10 * 60_000,
   credit: { percentOfFee: 100, ttlHours: 24 },
+  // Our margin as the reseller on a third-party step, in percent.
+  // routingFeePct is its deprecated name: an override naming only it still
+  // sets the margin, and both always read the same (decideConfig).
+  resaleMarginPct: 5,
   routingFeePct: 5,
   // Execution ceilings. The daily global ceiling is shared: one payer may use at
   // most perPayerDayShare of it, and one outside seller may receive at most
@@ -62,6 +66,9 @@ export function decideConfig(env = process.env) {
   let over = {};
   try { over = raw ? JSON.parse(raw) : {}; } catch { console.warn("[decide] DECIDE_CONFIG is not valid JSON; using defaults"); }
   cached = merge(DEFAULTS, over);
+  const named = (k) => over && typeof over === "object" && !Array.isArray(over) && Object.hasOwn(over, k) && typeof over[k] === "number";
+  const margin = named("resaleMarginPct") ? cached.resaleMarginPct : named("routingFeePct") ? cached.routingFeePct : DEFAULTS.resaleMarginPct;
+  cached = { ...cached, resaleMarginPct: margin, routingFeePct: margin };
   cachedRaw = raw;
   return cached;
 }

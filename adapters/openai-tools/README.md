@@ -111,3 +111,5 @@ The catalog server you point `baseUrl` at controls the **name, description, and 
 ## License
 
 MIT
+
+Calls to the hosted service at agent402.tools are subject to its [Terms of Service](https://agent402.tools/terms).

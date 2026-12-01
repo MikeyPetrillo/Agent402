@@ -30,6 +30,7 @@
 // The 13F information table is fetched only when its DECLARED SIZE is under a
 // cap: the largest index complexes publish tables in the tens of megabytes, and
 // a free page must be able to decline that read.
+import { monitorSalesEnabled } from "./wind-down.js";
 import { siteOrgRef } from "./site-org.js";
 import { createJsonDocument } from "./json-document.js";
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNavFromLd, breadcrumbLd as sharedBreadcrumbLd, sepRowCss } from "./ledger-chrome.js";
@@ -673,7 +674,7 @@ export function insiderPage({ ticker, data, baseUrl, degraded = false }) {
     { href: "/reports/insider", label: "All insider pages" },
     { href: "/reports/fund", label: "13F fund holdings" },
     { href: "/reports", label: "All reports" },
-    { href: "/monitors", label: `Watch ${ticker} for new filings` },
+    ...(monitorSalesEnabled() ? [{ href: "/monitors", label: `Watch ${ticker} for new filings` }] : []),
   ])}
   <p class="pg-note">${esc(DISCLAIMER)}</p>
 </section>`;
@@ -731,7 +732,7 @@ export function fundPage({ slug, data, baseUrl, degraded = false }) {
     { href: "/reports/fund", label: "All 13F fund pages" },
     { href: "/reports/insider", label: "Insider filings by ticker" },
     { href: "/reports", label: "All reports" },
-    { href: "/monitors", label: "Watch this fund for new 13F filings" },
+    ...(monitorSalesEnabled() ? [{ href: "/monitors", label: "Watch this fund for new 13F filings" }] : []),
   ])}
   <p class="pg-note">${esc(DISCLAIMER)}</p>
 </section>`;
@@ -882,7 +883,7 @@ export function hubPage({ kind, baseUrl }) {
     <a class="btn btn-primary" href="/reports">Buy a report, $${esc(cardUsd(family.product))} →</a>
     <div class="pg-agent"><span>agents: ${esc(family.route)}</span> <span>with ${esc(family.agentBody(kind === "fund" ? "Berkshire Hathaway" : "AAPL"))}</span> <span>over x402 or MPP, ${esc(family.agentPrice())}</span></div>
   </div>
-  ${crossLinks([...others, ...(kind === "insider" ? [{ href: "/insider-trades-api", label: "Insider trades by API" }] : []), { href: "/reports", label: "All reports" }, { href: "/monitors", label: "Standing monitors" }])}
+  ${crossLinks([...others, ...(kind === "insider" ? [{ href: "/insider-trades-api", label: "Insider trades by API" }] : []), { href: "/reports", label: "All reports" }, ...(monitorSalesEnabled() ? [{ href: "/monitors", label: "Standing monitors" }] : [])])}
   <p class="pg-note">${esc(DISCLAIMER)}${h.offList ? ` ${esc(h.offList)}` : ""}</p>
 </section>`;
   return shell({

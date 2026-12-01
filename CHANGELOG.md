@@ -8,10 +8,9 @@ carries its own version on npm.
 
 ### 2026-12-01 (Unclaimed refunds)
 Refunds:
-- An owed refund not repaid within three years is presumed abandoned under
-  North Carolina law and is then reported and paid to the state's unclaimed
-  property program as that law requires, and a claim for it is made to that
-  program; /terms says so in its refund section.
+- An owed refund not repaid within three years is reported and paid to
+  North Carolina's unclaimed property program, where the owner can claim it;
+  /terms says so in its refund section.
 - /api/refunds/lookup reads `remitted` for an amount reported that way, says
   where the owner can claim it and that the owner can write to us for the
   report reference; the OpenAPI document, /llms-full.txt and the FAQ list

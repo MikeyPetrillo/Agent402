@@ -157,11 +157,11 @@ export function publicIndexPrivacyText(chains = publicIndexChains(), hosts = pub
   return `On ${andList(listed.map((c) => CHAIN_NAMES[c]))}, ${who} publishes each settlement it relays on its public index: payer and payee wallets, amount, time, transaction hash, the service name, and the endpoint host and price paid. It also keeps a page for each seller that lists that seller's frequent payers. Entries on that index are permanent and outside our control, and the data sent to it is processed where that facilitator operates. Pay on another chain to keep a payment off that index.`;
 }
 
-/** The privacy page's no-sale line: scoped to the list while the disclosure renders. */
-export function publicIndexNoSaleText(chains = publicIndexChains()) {
-  return chains.length
-    ? "We do not sell or share data with anyone for advertising, or for any purpose beyond what this list describes."
-    : "We do not sell or share data with anyone for advertising or any other purpose.";
+/** The privacy page's no-sale line, scoped to the Third parties list it closes:
+ *  that list says a payment facilitator may use what it settles in its own
+ *  analytics and data products, and names the public index while one applies. */
+export function publicIndexNoSaleText() {
+  return "We do not sell or share data with anyone for advertising, or for any purpose beyond what the Third parties list in the privacy policy describes.";
 }
 
 /** The terms page's pointer to that paragraph, or "" when no chain is listed. */

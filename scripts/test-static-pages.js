@@ -18,6 +18,7 @@
 //   node scripts/test-static-pages.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { spawn } from "node:child_process";
+import { ownStoreEnv } from "./lib/own-stores.js";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { WHY_POINTS, WHY_COMPARE, whyHomeClaims, whyJsonLd, whyDocsSectionHtml, whyTextHtml } from "../src/why.js";
@@ -84,7 +85,9 @@ const PAGES = [
 
 const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
   cwd: ROOT,
-  env: { ...process.env, FREE_MODE: "true", PORT: "0", X402_SYNC_ON_START: "false" },
+  // Its own file stores: a switch another run left in a shared default file
+  // (the wind-down state among them) is never read by this server.
+  env: { ...process.env, ...ownStoreEnv("static-pages"), FREE_MODE: "true", PORT: "0", X402_SYNC_ON_START: "false" },
   stdio: ["ignore", "pipe", "ignore"],
 });
 let bootLog = "";

@@ -162,11 +162,11 @@ work as call aliases):
 - `sellers.list` - the live x402 seller leaderboard by settled USDC.
   Free to call, no payment and no proof-of-work.
 - `router.execute(task, params, maxUsd)` - reach a tool OUTSIDE this
-  catalog: Agent402 resolves a proven external x402 seller, pays it on your
-  behalf, and relays the result marked `untrustedContent`. Needs a funded
-  wallet. A flat routing fee by rung, one rung per band of underlying
-  price (`route-execute`, `-plus`, `-max`, `-pro`); `GET /api/pricing`
-  lists each rung's fee and ceiling.
+  catalog: Agent402 picks a proven external x402 seller, buys the result
+  for its own account and resells it to you, marked `untrustedContent`.
+  Needs a funded wallet. A flat price by rung, one rung per band of
+  underlying price (`route-execute`, `-plus`, `-max`, `-pro`);
+  `GET /api/pricing` lists each rung's price and ceiling.
 
 Pure-CPU tools (150+ of them - hashing, encoding, parsing, regex, date
 math, validators, converters, geo math) are free via proof-of-work and

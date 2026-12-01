@@ -245,7 +245,7 @@ ok(allOn.includes(BASE_NO_GAS_PLAIN) && allOff.includes(BASE_NO_GAS_PLAIN) && !a
     const sentences = faqDataSentences();
     const label = chains ? "public index listed" : "public index unset";
     ok(sentences.length === 3 && sentences.every((s) => privacy.includes(s) && answer.includes(s)) && answer.includes('href="/privacy"'), `${label}: the data answer links /privacy and its sentences are on /privacy word for word`);
-    ok(chains ? /beyond what this list describes/.test(answer) : /or any other purpose\./.test(answer), `${label}: the data answer's no-sale sentence is /privacy's for that state`);
+    ok(/beyond what the Third parties list in the privacy policy describes/.test(answer) && !/or any other purpose\./.test(answer), `${label}: the data answer's no-sale sentence is /privacy's, scoped to its list`);
     ok(/AI model provider/.test(answer) && /forwarded to the upstream model\s+provider/.test(privacy) && answer.includes('href="/privacy#third-parties"'), `${label}: the data answer says model-backed tools forward input to the model provider, as /privacy does`);
   }
   if (prevChains === undefined) delete process.env.FACILITATOR_PUBLIC_INDEX_CHAINS; else process.env.FACILITATOR_PUBLIC_INDEX_CHAINS = prevChains;

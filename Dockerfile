@@ -123,6 +123,12 @@ COPY wiki ./wiki
 # a boot crash, not a degraded render.
 COPY assets ./assets
 
+# The image carries its license text and says what it is (OCI annotations).
+LABEL org.opencontainers.image.title="agent402" \
+      org.opencontainers.image.vendor="Havok Holdings LLC" \
+      org.opencontainers.image.licenses="AGPL-3.0-or-later"
+COPY LICENSE NOTICE THIRD_PARTY_NOTICES.txt ./
+
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 

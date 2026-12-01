@@ -1,0 +1,267 @@
+// The wind-down (src/wind-down.js, src/credits-winddown.js,
+// scripts/credits-winddown-refund.js): the code path behind /terms "If the
+// service stops". Offline, file backend, a Stripe stub.
+//   - a dry run moves nothing;
+//   - a live pass refunds exactly a key's unspent balance across its packs,
+//     newest payment first, never more than a payment has left;
+//   - a second pass refunds nothing more, and neither does a pass whose own
+//     book was lost (the charge's refunds are read first);
+//   - a card that refuses the refund lands in needs-other-method and is not
+//     sent again; the operator records it paid another way or hands it back
+//     to the balance, where it follows the unclaimed-property path;
+//   - a balance disabled for a dispute is skipped, a call in flight waits;
+//   - card monitors: the unused part of the paid period is refunded on that
+//     invoice, the subscription canceled, once; a disputed one is not refunded;
+//   - wallet monitors: the unused part is booked owed once, the subscription ended;
+//   - the switch stops credit and monitor sales and every offering surface,
+//     while a key already issued keeps its holder surfaces;
+//   - the script prints counts and totals only and moves nothing on a dry run.
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { looseCreditsChecks } from "./lib/credits-loose-checks.js"; // wide purchase checks (see the file)
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const DIR = mkdtempSync(join(tmpdir(), "credits-winddown-"));
+process.on("exit", () => rmSync(DIR, { recursive: true, force: true }));
+process.env.WIND_DOWN_FILE = join(DIR, "wind-down.json");
+process.env.EMAIL_STATUS_FILE = join(DIR, "email-status.json");
+delete process.env.SERVICE_WIND_DOWN;
+delete process.env.CREDITS_BALANCE_MAX_USD;
+process.env.CREDITS_SALES = "on";
+looseCreditsChecks();
+
+const { createCredits, hashKey, CREDIT_PACKS } = await import("../src/credits.js");
+const { createWindDownRun, memoryWindDownBook } = await import("../src/credits-winddown.js");
+const W = await import("../src/wind-down.js");
+const S = await import("../src/credits-sales.js");
+const { windDownMain, planLines } = await import("./credits-winddown-refund.js");
+
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
+
+// ---- a Stripe stub ----------------------------------------------------------
+let clock = Date.parse("2026-12-01T12:00:00Z");
+const sessions = {}, charges = {}, made = {}, byIdem = {};
+const refusing = new Set(); // payment intents whose card refuses a refund
+const tooOld = new Set();   // payment intents Stripe will not refund at all
+let seq = 0;
+let createAttempts = 0;
+const paid = (id, pack, pi, email, meta = {}) => {
+  sessions[id] = { id, mode: "payment", payment_status: "paid", payment_intent: pi, customer_details: { email }, metadata: { credits_pack: pack, ...meta } };
+  charges[pi] = { amount: CREDIT_PACKS[pack].cents, amount_refunded: 0 };
+};
+const subsStripe = { subs: {}, invoices: {}, canceled: [] };
+const stripe = {
+  checkout: { sessions: { retrieve: async (id) => { if (!sessions[id]) throw new Error("no"); return sessions[id]; } } },
+  paymentIntents: { retrieve: async (pi) => { const c = charges[pi]; return { id: pi, latest_charge: c ? { amount: c.amount, amount_refunded: c.amount_refunded } : null }; } },
+  refunds: {
+    create: async (a, opts = {}) => {
+      createAttempts++;
+      if (opts.idempotencyKey && byIdem[opts.idempotencyKey]) return { ...made[byIdem[opts.idempotencyKey]] };
+      if (tooOld.has(a.payment_intent)) { const e = new Error("charge too old"); e.code = "charge_expired_for_refund"; throw e; }
+      const c = charges[a.payment_intent];
+      if (c.amount_refunded + a.amount > c.amount) throw new Error("amount exceeds charge");
+      const status = refusing.has(a.payment_intent) ? "failed" : "succeeded";
+      const r = { id: `re_${++seq}`, amount: a.amount, status, payment_intent: a.payment_intent, metadata: a.metadata || {} };
+      made[r.id] = r; if (opts.idempotencyKey) byIdem[opts.idempotencyKey] = r.id;
+      if (status === "succeeded") c.amount_refunded += a.amount;
+      return { ...r };
+    },
+    retrieve: async (id) => ({ ...made[id] }),
+    list: async ({ payment_intent }) => ({ data: Object.values(made).filter((r) => r.payment_intent === payment_intent).map((r) => ({ ...r })) }),
+  },
+  subscriptions: {
+    retrieve: async (id) => { const s = subsStripe.subs[id]; if (!s) throw new Error("no sub"); return { ...s, latest_invoice: subsStripe.invoices[s.latest_invoice] }; },
+    cancel: async (id) => { subsStripe.canceled.push(id); subsStripe.subs[id].status = "canceled"; return { id, status: "canceled" }; },
+  },
+  invoices: { retrieve: async (id) => subsStripe.invoices[id] },
+};
+const refundsOn = (pi) => Object.values(made).filter((r) => r.payment_intent === pi && r.status === "succeeded").reduce((a, r) => a + r.amount, 0);
+const cr = createCredits({ stripe, baseUrl: "https://agent402.tools", storeDir: join(DIR, "credits"), log: () => {}, now: () => clock });
+const recOf = (key) => JSON.parse(readFileSync(join(DIR, "credits", `k_${hashKey(key)}.json`), "utf8"));
+const spend = (key, usd) => { const a = cr.authorize(key, usd); if (!a.ok) throw new Error(`authorize ${a.reason}`); return cr.settle(a.hash, a.heldMicro, "whois"); };
+
+// K1: a $20 pack, then a $50 top-up, $1 spent: $69 left over two payments.
+paid("cs_1", "credits-20", "pi_1", "one@x.com");
+const K1 = await cr.claim("cs_1");
+paid("cs_1t", "credits-50", "pi_1t", "one@x.com", { credits_topup: K1.keyId, credits_account: "one@x.com" });
+ok((await cr.claim("cs_1t")).status === "topped_up", "setup: K1 is topped up");
+spend(K1.key, 1);
+ok(cr.balance(K1.key).balanceUsd === 69, "setup: K1 holds $69 over two payments");
+// K2: disputed. K3: a call in flight. K4: the card refuses refunds. K5: a charge too old.
+paid("cs_2", "credits-20", "pi_2", "two@x.com"); const K2 = await cr.claim("cs_2");
+cr.disableByPaymentIntent("pi_2", "disputed", { disputeId: "dp_1" });
+paid("cs_3", "credits-10", "pi_3", "three@x.com"); const K3 = await cr.claim("cs_3");
+const hold3 = cr.authorize(K3.key, 0.5);
+ok(hold3.ok, "setup: K3 has a call in flight");
+paid("cs_4", "credits-10", "pi_4", "four@x.com"); const K4 = await cr.claim("cs_4");
+refusing.add("pi_4");
+paid("cs_5", "credits-5", "pi_5", "five@x.com"); const K5 = await cr.claim("cs_5");
+tooOld.add("pi_5");
+
+// Card monitors: one mid-period, one disputed; wallet monitors: one mid-period.
+const DAY = 86_400_000;
+const subsStore = new Map([["sub_a", { subId: "sub_a", status: "active" }], ["sub_d", { subId: "sub_d", status: "active", disputed: true }], ["sub_old", { subId: "sub_old", status: "canceled" }]]);
+const periodFor = (startMs, days) => ({ items: { data: [{ current_period_start: Math.floor(startMs / 1000), current_period_end: Math.floor((startMs + days * DAY) / 1000) }] } });
+subsStripe.subs.sub_a = { id: "sub_a", status: "active", latest_invoice: "in_a", ...periodFor(clock - 10 * DAY, 30) };
+subsStripe.subs.sub_d = { id: "sub_d", status: "active", latest_invoice: "in_d", ...periodFor(clock - 10 * DAY, 30) };
+subsStripe.invoices.in_a = { id: "in_a", amount_paid: 500, payment_intent: "pi_sub_a" };
+subsStripe.invoices.in_d = { id: "in_d", amount_paid: 500, payment_intent: "pi_sub_d" };
+charges.pi_sub_a = { amount: 500, amount_refunded: 0 };
+charges.pi_sub_d = { amount: 500, amount_refunded: 0 };
+const owedBooked = [];
+const ended = new Set();
+const mppSubs = {
+  windDownPeriods: () => (ended.has("ms_1") ? [] : [{ subId: "ms_1", product: "domain-monitor", payer: "0x" + "ab".repeat(20), tx: "0x" + "cd".repeat(32), network: "eip155:4217", priceUsd: 5, fraction: 0.5, paidThrough: "x" }]),
+  endForWindDown: async (id) => { const was = ended.has(id); ended.add(id); return !was; },
+};
+const evidence = new Set();
+const recordOwed = async (row) => { if (evidence.has(row.tx)) return "exists"; evidence.add(row.tx); owedBooked.push(row); return "minted"; };
+const logs = [];
+const book = memoryWindDownBook();
+const run = createWindDownRun({ credits: cr, subs: { _store: subsStore }, mppSubs, stripe, recordOwed, book, now: () => clock, log: (l) => logs.push(l) });
+
+// ---- 1. the dry run moves nothing --------------------------------------------
+const before = JSON.stringify({ made, charges, b1: cr.balance(K1.key), b4: cr.balance(K4.key) });
+const p0 = await run.plan();
+ok(JSON.stringify({ made, charges, b1: cr.balance(K1.key), b4: cr.balance(K4.key) }) === before && subsStripe.canceled.length === 0 && owedBooked.length === 0, "a dry run (the plan) refunds, cancels and books nothing");
+ok(p0.credits.refund.count === 3 && p0.credits.refund.usd === 69 + 10 + 5 && p0.credits.skipped.count === 1 && p0.credits.held.count === 1, `the plan counts the balances to refund, the disputed one skipped and the one in flight (${JSON.stringify(p0.credits)})`);
+ok(p0.cardMonitors.toRefund === 1 && p0.cardMonitors.disputedSkipped === 1 && p0.walletMonitors.toBook === 1 && p0.walletMonitors.usd === 2.5, "the plan counts the card and wallet monitor periods");
+ok(!/[0-9a-f]{12}/.test(JSON.stringify(p0)) && !JSON.stringify(p0).includes("sub_") && !JSON.stringify(p0).includes("@"), "the plan carries no key id, subscription id or email");
+
+// ---- 2. a live pass -----------------------------------------------------------
+const r1 = await run.run({ limit: 50 });
+ok(refundsOn("pi_1t") === 5000 && refundsOn("pi_1") === 1900, `K1's $69 is refunded across both payments, newest first ($50 on the top-up, $19 on the pack; got ${refundsOn("pi_1t")} and ${refundsOn("pi_1")})`);
+ok(charges.pi_1.amount_refunded <= charges.pi_1.amount && charges.pi_1t.amount_refunded <= charges.pi_1t.amount, "no payment is refunded more than it was paid");
+const rec1 = recOf(K1.key);
+ok(rec1.balanceMicro === 0 && rec1.disabled === true && rec1.disabledReason === "refunded-winddown" && rec1.refundRequest.state === "done" && rec1.refundRequest.cause === "winddown", "K1 reads zero, disabled as refunded-winddown, its request done");
+ok(Object.values(made).filter((r) => r.payment_intent.startsWith("pi_1")).every((r) => r.metadata.credits_winddown === "1" && r.metadata.credits_refund_request === K1.keyId), "each card refund names the key and the wind-down in its metadata");
+ok(refundsOn("pi_2") === 0 && recOf(K2.key).balanceMicro > 0 && recOf(K2.key).disabledReason === "disputed", "the disputed balance is skipped, as /terms says");
+ok(refundsOn("pi_3") === 0 && recOf(K3.key).refundRequest === undefined, "the key with a call in flight waits for the next pass");
+ok(recOf(K4.key).refundRequest.state === "failed" && recOf(K4.key).balanceMicro === 0 && refundsOn("pi_4") === 0, "a card that refuses the refund leaves the request failed and nothing refunded");
+ok(recOf(K5.key).refundRequest.state === "failed", "a charge too old to refund leaves the request failed");
+const nom = await run.needsOtherMethod();
+ok(nom.some((x) => x.kind === "credits" && x.keyId === K4.keyId && x.usd === 10) && nom.some((x) => x.kind === "credits" && x.keyId === K5.keyId && x.usd === 5), "both land in the operator's needs-other-method list, with the key id and amount");
+ok(r1.credits.refunded === 1 && r1.credits.usd === 69 && r1.credits.needsOtherMethod === 2 && r1.credits.pending === 0 && r1.plan.credits.skipped.count === 1 && r1.plan.credits.held.count === 1, `the pass counts what it did (${JSON.stringify(r1.credits)})`);
+ok(refundsOn("pi_sub_a") === Math.floor(500 * (20 / 30)) && subsStripe.canceled.includes("sub_a"), `the card monitor's unused 20 of 30 days are refunded (${refundsOn("pi_sub_a")} cents) and the subscription canceled`);
+ok(refundsOn("pi_sub_d") === 0 && subsStripe.canceled.includes("sub_d") && !subsStripe.canceled.includes("sub_old"), "a disputed card monitor is canceled with no refund; a canceled one is left alone");
+ok(owedBooked.length === 1 && owedBooked[0].priceUsd === 2.5 && owedBooked[0].note === "winddown-period" && ended.has("ms_1"), "the wallet monitor's unused half period is booked owed for the refund run, and the subscription ended");
+ok(!logs.some((l) => /[0-9a-f]{12}|sub_|ms_1|@/.test(l)), "the run's log line names no key, subscription or email");
+
+// ---- 3. a second pass refunds nothing more ----------------------------------
+const nRefunds = Object.keys(made).length, nCancels = subsStripe.canceled.length;
+await run.run({ limit: 50 });
+ok(Object.keys(made).length === nRefunds && owedBooked.length === 1, "a second pass sends no refund and books nothing more");
+ok(recOf(K4.key).refundRequest.parts[0].failedIds === undefined || recOf(K4.key).refundRequest.parts.every((p) => p.state === "failed"), "the refused card is not sent again");
+// The run's own book lost, and past Stripe's idempotency window (its keys
+// last 24 hours): the charge's refunds are read first, so nothing is sent twice.
+subsStripe.subs.sub_a.status = "active";
+for (const k of Object.keys(byIdem)) delete byIdem[k];
+const run2 = createWindDownRun({ credits: cr, subs: { _store: subsStore }, mppSubs, stripe, recordOwed, book: memoryWindDownBook(), now: () => clock, log: () => {} });
+const attempts0 = createAttempts;
+await run2.run({ limit: 50 });
+ok(createAttempts === attempts0 && refundsOn("pi_sub_a") === Math.floor(500 * (20 / 30)) && Object.keys(made).length === nRefunds, "a pass with its book lost finds the monitor refund already on the charge and sends none");
+ok(subsStripe.canceled.length >= nCancels, "control: that pass did run (it canceled the subscription again)");
+
+// ---- 4. the key in flight, then the operator's needs-other-method actions ----
+cr.release(hold3.hash, hold3.heldMicro);
+await run.run({ limit: 50 });
+ok(refundsOn("pi_3") === 1000 && recOf(K3.key).disabledReason === "refunded-winddown", "once its call ends, the next pass refunds K3 in full");
+ok((await cr.windDownSettle(K1.keyId, { action: "paid-other", note: "x" })).status === "not_listed", "a balance refunded to its card is not in the needs-other-method list");
+ok((await cr.windDownSettle(K4.keyId, { action: "return-to-balance", note: "" })).status === "invalid", "an action needs a note");
+const back = await cr.windDownSettle(K4.keyId, { action: "return-to-balance", note: "card closed, holder unreachable" });
+ok(back.status === "returned" && recOf(K4.key).balanceMicro === 10_000_000 && recOf(K4.key).disabled === true && !(await cr.refundRequestsOwed()).includes(K4.keyId), "handed back, the amount is the disabled key's balance again (the unclaimed-property path) and no longer owed");
+const { creditDormantBy } = await import("../src/refund-dormancy.js");
+ok(creditDormantBy(recOf(K4.key), clock + 3 * 366 * DAY) && !creditDormantBy(recOf(K4.key), clock - DAY), "that balance is listed by the unclaimed-property rule after three years without activity");
+const other = await cr.windDownSettle(K5.keyId, { action: "paid-other", note: "paid by bank transfer" });
+ok(other.status === "paid-other" && recOf(K5.key).refundRequest.state === "done" && !(await cr.refundRequestsOwed()).includes(K5.keyId), "paid another way, the request is done and not owed");
+const nAfter = Object.keys(made).length;
+await run.run({ limit: 50 });
+ok(Object.keys(made).length === nAfter && (await run.plan()).credits.refund.count === 0, `a pass after both actions sends nothing, and the balance handed back is not refunded again (${JSON.stringify(Object.values(made).slice(nAfter))})`);
+
+// ---- 5. the switch ------------------------------------------------------------
+ok(W.windDownOn() === false && S.creditsSalesEnabled() === true && W.monitorSalesEnabled() === true, "control: off by default, credits and monitors are on sale");
+process.env.SERVICE_WIND_DOWN = "on";
+ok(W.windDownOn() === true && S.creditsSalesEnabled() === false && S.creditsHoldersServed() === true && W.monitorSalesEnabled() === false, "SERVICE_WIND_DOWN=on stops credit and monitor sales and keeps the holder surfaces");
+const { creditsPage } = await import("../src/credits-page.js");
+const { monitorsPage } = await import("../src/monitors-page.js");
+const { humanReportsPage } = await import("../src/human-reports-page.js");
+const { faqPage } = await import("../src/pages.js");
+const { termsPage } = await import("../src/terms.js");
+const { upgradeOffer, monitorMapJson } = await import("../src/report-upgrade.js");
+const offOn = async (fn) => { process.env.SERVICE_WIND_DOWN = "off"; const a = await fn(); process.env.SERVICE_WIND_DOWN = "on"; const b = await fn(); return [a, b]; };
+{
+  const [a, b] = await offOn(() => monitorsPage("https://agent402.tools"));
+  ok(/Subscribe/.test(a) && !/Subscribe →/.test(b) && /Monitors are <em>closed/.test(b) && /manage-link/.test(b), "/monitors: the Subscribe forms go, the closed notice and the manage form stay");
+}
+{
+  const [a, b] = await offOn(() => humanReportsPage("https://agent402.tools"));
+  ok(/class="mon-offer"/.test(a) && !/class="mon-offer"/.test(b) && /want it re-run on change/.test(a) && !/want it re-run on change/.test(b), "/reports offers no monitor");
+}
+{
+  const [a, b] = await offOn(() => faqPage("https://agent402.tools"));
+  ok(/subscribe to a monitor/.test(a) && !/subscribe to a monitor/.test(b) && !/prepaid credits at <a href="\/credits">/.test(b), "the FAQ offers no monitor and no credits");
+}
+{
+  const [a, b] = await offOn(() => termsPage("https://agent402.tools"));
+  ok(/Credits are sold by card in fixed packs/.test(a) && !/Credits are sold by card in fixed packs/.test(b), "/terms no longer says credits are sold");
+  ok(/unspent balance on a key|refunded to its card on request|refunded to the card that bought/.test(b) && !/are non-refundable except where required by law/.test(b), "/terms keeps the refund terms of a key already sold");
+}
+{
+  const [a, b] = await offOn(() => [upgradeOffer("domain", "example.com"), monitorMapJson()]);
+  ok(a[0] && b[0] === null && b[1] === "{}", "a delivered report and its email offer no monitor");
+}
+ok(/Not on sale right now/.test(creditsPage("https://agent402.tools", S.creditsSalesEnabled(), {})), "/credits renders its closed panel from the same switch");
+{
+  const { mppSubscribeHandler } = await import("../src/mpp-subscribe-route.js");
+  let minted = 0;
+  const h = mppSubscribeHandler({ engine: { mintOffer: async () => { minted++; return { header: "Payment x" }; } }, rateLimited: () => false, isCanary: () => false });
+  const res = { code: 0, body: null, set() { return this; }, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } };
+  await h({ headers: {}, body: { product: "domain-monitor" } }, res);
+  ok(res.code === 503 && minted === 0 && /winding down/.test(res.body.error), "a wallet subscription is refused before a challenge is minted");
+}
+const { serverSource } = await import("./lib/server-source.js");
+const serverSrc = serverSource();
+ok(/app\.post\("\/api\/subscribe", async[\s\S]{0,400}if \(!monitorSalesEnabled\(\)\) return res\.status\(503\)/.test(serverSrc), "the card subscribe route refuses before any checkout is created");
+ok(/mountCreditsSpend\(app, \{ credits: _credits, salesOn: creditsHoldersServed/.test(serverSrc) && /app\.post\("\/api\/credits\/refund", async \(req, res, next\) => \{\s*if \(!creditsHoldersServed\(\)\)/.test(serverSrc) && /salesOn: creditsHoldersServed, buyOn: creditsSalesEnabled/.test(serverSrc), "the spend view, the refund request and the balance page stay served while winding down; buying reads the sales switch");
+const acctSrc = readFileSync(new URL("../src/credits-account.js", import.meta.url), "utf8");
+ok((acctSrc.match(/if \(!buyOn\(\)\) return res\.status\(503\)/g) || []).length === 2, "the balance page's buy and top-up routes refuse while winding down");
+ok(/if \(windDownOn\(\) && !isCanaryProduct\(rec\.product\)\)/.test(readFileSync(new URL("../src/mpp-subscriptions.js", import.meta.url), "utf8")), "no MPP period is pulled while winding down");
+// The stored switch, read back from its store.
+delete process.env.SERVICE_WIND_DOWN;
+ok(W.windDownOn() === false, "control: with no override and nothing stored the switch is off");
+await W.setWindDown(true, { note: "test" });
+W.__resetWindDownForTests();
+ok(W.windDownOn() === false, "control: a fresh process reads off before its first load");
+await W.loadWindDown();
+ok(W.windDownOn() === true && W.windDownState().source === "stored", "the stored switch survives a restart");
+process.env.SERVICE_WIND_DOWN = "off";
+ok(W.windDownOn() === false && W.windDownState().source === "env", "the environment override wins over the stored state");
+delete process.env.SERVICE_WIND_DOWN;
+
+// ---- 6. the script --------------------------------------------------------------
+{
+  const calls = [];
+  const plan = await run.plan();
+  const fake = (on, passes) => async (url, init = {}) => {
+    calls.push({ url, method: init.method || "GET" });
+    if (/wind-down\.json/.test(url)) return { ok: true, status: 200, json: async () => ({ on, source: "stored", plan }) };
+    const p = passes.shift() || { remaining: 0 };
+    return { ok: true, status: 200, json: async () => ({ credits: { refunded: 1, usd: 9 }, cardMonitors: {}, walletMonitors: {}, plan: p }) };
+  };
+  const out = [];
+  ok(await windDownMain({ target: "http://x", token: "t", live: false, fetchImpl: fake(true, []), log: (l) => out.push(l) }) === 0 && calls.every((c) => c.method === "GET"), "the script's dry run only reads");
+  calls.length = 0;
+  ok(await windDownMain({ target: "http://x", token: "t", live: true, fetchImpl: fake(false, []), log: (l) => out.push(l) }) === 3 && calls.every((c) => c.method === "GET"), "a live run is refused while the switch is off");
+  calls.length = 0;
+  ok(await windDownMain({ target: "http://x", token: "t", live: true, fetchImpl: fake(true, [{ remaining: 3 }, { remaining: 0 }]), log: (l) => out.push(l) }) === 0 && calls.filter((c) => c.method === "POST").length === 2, "a live run passes until nothing is left");
+  ok(!out.some((l) => /[0-9a-f]{12}|sub_|ms_1|@|0x[0-9a-f]{8}/.test(l)) && planLines(plan).length === 4, "the script prints counts and totals only");
+  const src = readFileSync(new URL("./credits-winddown-refund.js", import.meta.url), "utf8");
+  ok(!/list=needs-other-method"?\)/.test(src.replace(/\/\/.*$/gm, "")), "the script never reads the id list");
+  const wf = readFileSync(new URL("../.github/workflows/credits-winddown.yml", import.meta.url), "utf8");
+  ok(/workflow_dispatch:/.test(wf) && !/schedule:/.test(wf) && !/push:/.test(wf) && /default: false/.test(wf) && /PUBLIC_LOG: "1"/.test(wf) && /environment: refund-approval/.test(wf), "the workflow is dispatch-only, dry by default, behind the refund approval, with a public-log guard");
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

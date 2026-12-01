@@ -665,8 +665,22 @@ The server log carries a [tweet-queue] line for every outcome (ids and status co
       : "/api/gateway-status reports sanctionsReport.status=due: an event in the private sanctions store needs a report within ten business days. Read /__operator/sanctions-events.json, file it as the private procedure says, then mark it filed (POST /__operator/sanctions-events/filed). Auto-closes when the word reads clear."),
   },
   {
+    // A child-safety event awaiting review (childSafetyReport on
+    // /api/gateway-status, src/child-safety-events.js): pending (under a day
+    // old) and due (older) page until an operator marks it; clear closes;
+    // unknown or absent does neither. Same title as heartbeat.yml.
+    title: "Scheduled check needs review: child-safety-report",
+    verdict: ({ gateway: b }) => {
+      const w = b.childSafetyReport?.status;
+      if (w === "pending" || w === "due") return "bad";
+      return w === "clear" ? "good" : "quiet";
+    },
+    body: ({ gateway: b }) => `/api/gateway-status reports childSafetyReport.status=${b.childSafetyReport?.status === "due" ? "due" : "pending"}: an event in the private child-safety store awaits review. Read /__operator/child-safety-events.json, follow the private procedure, then mark it (POST /__operator/child-safety-events/mark: reported with the report id, or not-reportable with a reason). Auto-closes when the word reads clear.`,
+  },
+  {
     // Owed refunds and unspent credit balances an unclaimed-property report
-    // lists (unclaimedReport on /api/gateway-status, src/refund-dormancy.js):
+    // lists (unclaimedReport on /api/gateway-status, operator-only: answered
+    // to this Worker's probe token, src/refund-dormancy.js):
     // due (listed from July 1, not yet remitted, its report's November 1 due
     // date still ahead) and overdue (one was first listed by a report whose
     // due date has passed, an earlier year's included) page; ok clears;
@@ -679,7 +693,7 @@ The server log carries a [tweet-queue] line for every outcome (ids and status co
     },
     body: ({ gateway: b }) => (b.unclaimedReport?.status === "overdue"
       ? "/api/gateway-status reports unclaimedReport.status=overdue: an owed refund or an unspent credit balance was listed by an unclaimed-property report whose November 1 due date has passed (it may be an earlier year's report) and is not recorded as remitted. File that report late and pay the state, then record each one with its report reference and a note: refunds with POST /__operator/refunds/update action remit, credit balances with POST /__operator/credits/remit (/__operator/refunds/dormant.json lists them). refund-run holds these refunds meanwhile. Auto-closes when the word is ok."
-      : "/api/gateway-status reports unclaimedReport.status=due: an owed refund or an unspent credit balance is presumed abandoned by the last June 30 cutoff, and its unclaimed-property report is due before that year's November 1. Read /__operator/refunds/dormant.json, file the report and pay the state, then record each one with its report reference and a note: refunds with POST /__operator/refunds/update action remit, credit balances with POST /__operator/credits/remit. refund-run holds these refunds meanwhile. Auto-closes when the word is ok."),
+      : "/api/gateway-status reports unclaimedReport.status=due: an owed refund or an unspent credit balance has had no activity for three years by the last June 30 cutoff, and its unclaimed-property report is due before that year's November 1. Read /__operator/refunds/dormant.json, file the report and pay the state, then record each one with its report reference and a note: refunds with POST /__operator/refunds/update action remit, credit balances with POST /__operator/credits/remit. refund-run holds these refunds meanwhile. Auto-closes when the word is ok."),
   },
   {
     // Money we owe a buyer (refundsOwed on /api/gateway-status). The refund
@@ -1630,8 +1644,11 @@ export async function syncAlarms(env, { fetchStatus, sleep = (ms) => new Promise
   // settlement verdict "quiet".
   // This run's own probe facts (the paywall read observed or not) ride with
   // every reading, so the confirm read judges them the same way.
+  // The probe token rides the gateway read: the server answers the
+  // operator-only words (unclaimedReport) to it and to nobody else.
+  const statusToken = probeToken(env);
   const readOnce = fetchStatus || (async () => {
-    const r = await grab(`${prod}/api/gateway-status`, {}, 15000);
+    const r = await grab(`${prod}/api/gateway-status`, statusToken ? { headers: { "X-Operator-Token": statusToken } } : {}, 15000);
     if (!r.ok) throw new Error(`gateway-status ${r.status}`);
     const gateway = await r.json();
     let status = null;

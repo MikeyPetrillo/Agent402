@@ -24,7 +24,7 @@ import { mppOfferGateSentence } from "./mpp-offer-gate.js";
 import { connectorWires } from "./connector-pay.js";
 import { mppFlagshipRows, mppFlagshipSnippet, MPP_FLAGSHIP_SNIPPET_SLUG } from "./mpp-flagship.js";
 import { STRIPE_MIN_USD } from "./mpp-stripe.js";
-import { creditsSalesEnabled, creditsKeyQualifier } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsKeyQualifier, CREDITS_INACTIVE_SENTENCE } from "./credits-sales.js";
 import { powCostPhrase, POW_DIFFICULTY, isComputePayable } from "./pow.js";
 import { LIMITS_LABEL as POW_LIMITS_LABEL } from "./rate-limit.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
@@ -259,7 +259,7 @@ ${section("credits", `
 # 200 with the answer, and X-Credits-Balance: <what is left>
 
 curl -H "Authorization: Bearer a402_YOUR_KEY" ${baseUrl}/api/credits/balance`)}
-  ${p(`The gate authorizes before the handler runs (the balance must cover the route's list price), holds that amount, and debits it only on a final 200; a 4xx or 5xx on credits releases the hold. The ${code("X-Credits-Balance")} header on every answer carries what is left, and a refused call answers 402 with the balance and nothing debited. Credits never expire.`)}
+  ${p(`The gate authorizes before the handler runs (the balance must cover the route's list price), holds that amount, and debits it only on a final 200; a 4xx or 5xx on credits releases the hold. The ${code("X-Credits-Balance")} header on every answer carries what is left, and a refused call answers 402 with the balance and nothing debited. Credits never expire. ${CREDITS_INACTIVE_SENTENCE}`)}
   ${p(`Credits are refused on the identity-bound routes (memory, usage, attest, feedback), where the signed payer address is the identity; those take a wallet. The buyer SDK sends the key for you: pass it as ${code("creditsKey")} to ${code("new Agent402()")} and every wallet-only call carries the header.`)}
 `)}
 

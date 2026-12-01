@@ -121,6 +121,7 @@ import { screenAddresses, screenFunding, maskAddress, TEMPO_SCREEN_REFUSED_DETAI
 import { recordSanctionsEvent } from "./sanctions-events.js";
 import { TEMPO_PATH_USD_ADDRESS, resolveTempoCurrency } from "./tempo-currencies.js";
 import { noteFundingReading } from "./funding-runway.js";
+import { windDownOn } from "./wind-down.js";
 
 // Tempo mainnet. Same constant mpp-tempo.js pins; a subscription authorization
 // commits to the chain id, so a mismatch is a rejected signature, not a
@@ -2293,7 +2294,14 @@ export function createMppSubscriptions({
       if (rec.status !== "active") await writeRecKeepingCancel({ ...rec, status: "active" });
       return { status: "active" };
     }
-    // A new period is due.
+    // A new period is due. Winding down (src/wind-down.js): no new period is
+    // pulled; the subscription ends at the period already paid, and its
+    // unused part is refunded by the wind-down run (src/credits-winddown.js).
+    if (windDownOn() && !isCanaryProduct(rec.product)) {
+      await writeRecKeepingCancel({ ...rec, status: "canceled", canceledAt: rec.canceledAt || new Date(at).toISOString(), canceledReason: "winddown" });
+      log(`[mpp-subs] ${rec.subId || "subscription"}: winding down, period ${due} not pulled; ended at the period already paid`);
+      return { status: "canceled" };
+    }
     if (rec.cancelAtPeriodEnd) {
       await writeRecKeepingCancel({ ...rec, status: "canceled", canceledAt: rec.canceledAt || new Date(at).toISOString(), canceledReason: rec.canceledReason || "requested" });
       return { status: "canceled" };
@@ -2458,6 +2466,37 @@ export function createMppSubscriptions({
     else if (next.cancelAtPeriodEnd) await destroyAccessKey(next.accessKeyAddress || rec.accessKeyAddress, null, { mark: true });
     if (r.won) log(`[mpp-subs] canceled ${subId} (${stillPaid ? `active until ${new Date(endsAtNow).toISOString()}` : "immediately"})`);
     return publicView(cache.get(subId) || next);
+  }
+
+  /**
+   * Wind-down (src/credits-winddown.js): every subscriber's record still
+   * inside a period it paid for, with the unused part of that period. The
+   * rail canary's own records and disputed ones are left out. Changes nothing.
+   */
+  function windDownPeriods(at = now()) {
+    refreshMirror();
+    const out = [];
+    for (const rec of cache.values()) {
+      if (!rec?.subId || rec.tombstone || isCanaryProduct(rec.product) || rec.canary || rec.status === "expired") continue;
+      if (rec.windDownEndedAt) { out.push({ subId: rec.subId, ended: true }); continue; }
+      const end = paidThroughAt(rec);
+      const len = periodMs(rec.periodCount || PERIOD_COUNT, rec.periodUnit || PERIOD_UNIT);
+      if (!(end > at) || !(len > 0)) continue;
+      const fraction = Math.min(1, (end - at) / len);
+      out.push({ subId: rec.subId, product: rec.product || null, payer: rec.payer || null, tx: rec.lastChargeTx || null, network: `eip155:${rec.chainId || TEMPO_MAINNET_CHAIN_ID}`, priceUsd: Number(rec.priceUsd) || 0, fraction, paidThrough: new Date(end).toISOString() });
+    }
+    return out;
+  }
+  /** End one subscription now for the wind-down: canceled, never pulled
+   *  again, its private access key destroyed. Answers whether it changed. */
+  async function endForWindDown(subId) {
+    await ready;
+    const iso = new Date(now()).toISOString();
+    const r = await kv.compareAndSet(REC_KEY(subId), (cur) => (!cur || cur.tombstone || cur.windDownEndedAt ? null
+      : { ...cur, status: "canceled", cancelAtPeriodEnd: false, canceledAt: cur.canceledAt || iso, canceledReason: "winddown", windDownEndedAt: iso, updatedAt: iso }));
+    if (r.value) cache.set(subId, r.value);
+    if (r.won) { try { await finishEnded(subId, { at: now() }); } catch { /* the sweep reduces it */ } log(`[mpp-subs] ${subId}: ended for the wind-down`); }
+    return r.won === true;
   }
 
   /** Close every rail-canary subscription a canary run failed to close itself
@@ -2627,7 +2666,7 @@ export function createMppSubscriptions({
   }
 
   return {
-    offerInfo, mintOffer, activateFromCredential, refreshStatus, cancel, isCanarySub, sweepStaleCanaries,
+    offerInfo, mintOffer, activateFromCredential, refreshStatus, cancel, isCanarySub, windDownPeriods, endForWindDown, sweepStaleCanaries,
     sweepEnded, retryDueRenewals, _retryDueRenewalsUnleased: retryDueRenewalsUnleased, sweepOffers: sweepOffersLeased, _sweepOffers: sweepOffers, start, stop, _sweepEndedUnleased: sweepEndedUnleased, _finishEnded: finishEnded, payerScreenView,
     listActive, get, getFresh, isMine, status, renewalsStatus, warm, warmSync, refreshMirror, manageToken, manageTokenOk, publicView,
     ready: () => ready, flush: () => kv.flush(),

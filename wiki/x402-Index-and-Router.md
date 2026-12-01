@@ -41,11 +41,11 @@ a $3 report without overcharging almost every buyer:
 
 Pick the **cheapest rung that covers the tool**. You do not have to guess:
 `POST /api/route` already quotes the right one per result in `executeVia`
-(`{tool, price, underlyingPriceUsd, routingFeeUsd}`). Agent402 buys the result
+(`{tool, price, underlyingPriceUsd, resaleMarginUsd}`). Agent402 buys the result
 from the seller for its own account and sells it to you: `underlyingPriceUsd` is
-the seller's price for that result and `routingFeeUsd` is our price less the
-seller's, our margin as the reseller (the field keeps its name for
-compatibility). Asking a rung to run
+the seller's price for that result and `resaleMarginUsd` is our price less the
+seller's, our margin as the reseller (`routingFeeUsd` carries the same figure
+for one release, a deprecated name). Asking a rung to run
 something above its cap returns a self-correcting `409` naming the exact tier
 that covers it, or the tool's direct route. A `409` is a `4xx`, so it cancels
 settlement: an under-budget attempt costs nothing.
@@ -209,6 +209,7 @@ Returns an **object**, not a bare array. The matches are in `results`:
         "tool": "route-execute",
         "price": "$0.01",
         "underlyingPriceUsd": 0.005,
+        "resaleMarginUsd": 0.005,
         "routingFeeUsd": 0.005
       },
       "untrustedContent": true,

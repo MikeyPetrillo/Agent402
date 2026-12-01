@@ -4,7 +4,7 @@
 //
 // Both sessions require the Terms of Service checkbox
 // (consent_collection.terms_of_service: "required"), with the acceptance line
-// naming the arbitration and class-action waiver, and a submit line stating
+// naming the courts and the class-action waiver, and a submit line stating
 // the refund rule (reports) or the renewal terms (monitors). A monitor also
 // takes a separate, required automatic-renewal consent naming the monthly
 // price and the price after any promotional first month. Both take a
@@ -29,7 +29,7 @@ const usd = (cents) => `$${(Number(cents) / 100).toFixed(2)}`;
 /** The acceptance line beside the terms checkbox (Markdown links). */
 export function termsAcceptanceMessage(baseUrl) {
   const b = trimBase(baseUrl);
-  return `I agree to the [Terms of Service](${b}/terms), including [binding individual arbitration and the class-action waiver](${b}/terms#disputes).`;
+  return `I agree to the [Terms of Service](${b}/terms), including [the courts that decide a dispute and the class-action waiver](${b}/terms#disputes).`;
 }
 
 /** The report's line above the Stripe Checkout pay button (card path): the refund rule, before purchase. */
@@ -81,7 +81,7 @@ export function monitorRenewalStatement(priceCents, baseUrl) {
   return `This monitor renews automatically every month at ${usd(priceCents)} a month plus applicable tax, charged to this card until you cancel. If a promotion code lowers the first month, every later month is ${usd(priceCents)}. Cancel anytime online from the manage link in your monitor emails or at [${host}/monitors](${b}/monitors#manage); canceling stops the next renewal and the current month is not refunded.`;
 }
 
-const TERMS_DROPDOWN = Object.freeze({ key: "terms", label: { type: "custom", custom: "Terms of Service" }, type: "dropdown", optional: false, dropdown: { options: [{ label: "I agree to the Terms, incl. individual arbitration and class waiver", value: "agreed" }] } });
+const TERMS_DROPDOWN = Object.freeze({ key: "terms", label: { type: "custom", custom: "Terms of Service" }, type: "dropdown", optional: false, dropdown: { options: [{ label: "I agree to the Terms, incl. North Carolina courts and class waiver", value: "agreed" }] } });
 
 /** The consent fields a session is created with (terms checkbox on). */
 export function withTermsConsent(params, baseUrl) {

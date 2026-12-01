@@ -47,8 +47,9 @@
 // rather than a sanctions program (NON_PROGRAM_COUNTRIES: Syria, whose
 // program was revoked) is counted only, never recorded as a report. An event
 // keeps the country or region code that is the refusal's reason (a report
-// must state why), and nothing more of the location: a request that is served
-// keeps no location at all, Cloudflare's other location headers (city,
+// must state why), and nothing more of the location: this layer keeps no
+// location for a request that is served (a paid sale's country and region
+// are kept by the sales ledger for tax records, src/buyer-location.js), Cloudflare's other location headers (city,
 // postal code, coordinates, time zone) are never read, and the log line names
 // no location.
 import { lightningProofOf } from "./lightning-hold.js";

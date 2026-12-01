@@ -10,6 +10,8 @@
 // lines keep their indentation, so every handler keeps its source text;
 // scripts read them inlined back into server.js through
 // scripts/lib/server-source.js.
+import express from "express";
+import { childSafetyOperatorView, markChildSafetyEvent, recordChildSafetyEvent } from "../child-safety-events.js";
 import { LOW_VOLUME_USD, evidenceWatchList } from "../evidence-watch.js";
 import { firstCallAllowanceStatus } from "../first-call-allowance.js";
 import { conversionBySource, noPaymentReasonsOf } from "../funnel-sources.js";
@@ -18,13 +20,14 @@ import { getLeaderboardSnapshot } from "../leaderboard.js";
 import { NC_TAXABLE_SLUGS, monthBounds, ncTaxReport } from "../nc-sales-tax.js";
 import { createOperatorResolver, payToOperatorOf } from "../payer-operators.js";
 import { refundTotals } from "../refund-ledger.js";
-import { FUNNEL_MAX_DAYS, badFeedback, externalDailyRevenue, externalSalesForSlugs, feedbackByTool, firstPaidSaleAfterAsync, funnelLedgerAsync, mppAgentsThisWeek as mppAgentsThisWeekCount, mppAgentsWeekly, operatorSalesByToolAsync, operatorSalesByWalletAsync, returningBuyersAsync, saleRepeatStats, salesCohorts, salesSummaryAsync, scoreboardLedgerAsync } from "../sales-ledger.js";
+import { FUNNEL_MAX_DAYS, badFeedback, externalDailyRevenue, externalSalesForSlugs, salesForBuyerCountries, feedbackByTool, firstPaidSaleAfterAsync, funnelLedgerAsync, mppAgentsThisWeek as mppAgentsThisWeekCount, mppAgentsWeekly, operatorSalesByToolAsync, operatorSalesByWalletAsync, returningBuyersAsync, saleRepeatStats, salesCohorts, salesSummaryAsync, scoreboardLedgerAsync } from "../sales-ledger.js";
 import { composeScoreboard, summarizeOperators } from "../scoreboard.js";
 import { recordSellerVerification, sellerVerificationStatus } from "../seller-verification.js";
 import { reconcileSettlements } from "../settlement-reconcile.js";
 import { getDailyUpstreamSpend } from "../stats.js";
 import { newStripeClient } from "../stripe-api-version.js";
 import { redactSecrets } from "../tools/redact.js";
+import { VAT_COUNTRIES, VAT_STANDARD_RATES, quarterBounds, quarterOf, vatReport } from "../vat-report.js";
 import { DELIVERY_FAIL_STRIKES_REQUIRED, deliveryFailTtlMsNow, sellerDeliveryMemoEntries } from "../x402-buyer.js";
 import { allPayToOriginsAsync } from "../x402-index.js";
 
@@ -327,6 +330,56 @@ app.get("/__operator/evidence-watch.json", (req, res) => {
     rows: listed,
   });
 });
+// Child-safety events (src/child-safety-events.js): the private rows, the
+// operator's intake of an abuse report or anything an operator saw, and the
+// mark (reported with the report id, which blocks the payer wallet, or
+// not-reportable with a reason). Token-authed; never on a public surface.
+app.get("/__operator/child-safety-events.json", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  try { res.set("Cache-Control", "private, no-store").json(await childSafetyOperatorView()); }
+  catch (e) { res.status(503).set("Cache-Control", "private, no-store").json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
+});
+app.post("/__operator/child-safety-events", express.json({ limit: "64kb" }), async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  const b = req.body || {};
+  const kind = String(b.kind || "abuse-report");
+  if (kind !== "abuse-report" && kind !== "operator") return res.status(400).json({ error: "kind must be abuse-report or operator" });
+  const row = await recordChildSafetyEvent({ kind, route: b.route ?? null, payer: b.payer ?? null, clientIp: b.clientIp ?? null, tx: b.tx ?? null, input: typeof b.input === "string" || (b.input && typeof b.input === "object") ? b.input : null, note: b.note ?? null });
+  if (!row) return res.status(503).json({ error: "the event was not recorded (see the server log)" });
+  res.set("Cache-Control", "private, no-store").json({ ok: true, id: row.id });
+});
+app.post("/__operator/child-safety-events/mark", express.json(), async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  const { id, status, reportId = null, reason = null } = req.body || {};
+  try {
+    const row = await markChildSafetyEvent(String(id || ""), { status, reportId, reason });
+    if (!row) return res.status(404).json({ error: "no event with that id" });
+    res.set("Cache-Control", "private, no-store").json({ ok: true, id: row.id, status: row.status, blockedWallet: row.blockedWallet || null });
+  } catch (e) { res.status(Number(e?.statusCode) || 503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
+});
+// EU and UK VAT on consumer sales (src/vat-report.js): card and wallet sales
+// by buyer country and calendar quarter, tax-included gross and the tax in
+// it at the standard rate. ?quarter=YYYY-Qn (default: this quarter and last).
+app.get("/__operator/vat.json", (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  const now = Date.now();
+  const thisQ = quarterOf(now);
+  const [thisStart] = quarterBounds(thisQ);
+  const lastQ = quarterOf(thisStart - 1);
+  const asked = quarterBounds(req.query.quarter) ? String(req.query.quarter) : null;
+  const [since] = quarterBounds(asked || lastQ);
+  const [, until] = quarterBounds(asked || thisQ);
+  try {
+    const report = vatReport(salesForBuyerCountries(VAT_COUNTRIES, since, until));
+    res.set("Cache-Control", "private, no-store").json({
+      note: "Consumer sales by buyer country: card report and monitor sales by billing country, wallet sales by the country the network reports for the request, and credits calls by the key's billing country unless its VAT number is verified (reverse charged); the credits pack itself, marketplace sales and our own traffic are not included. Gross is tax-included; taxUsd = gross x r / (1 + r) at the standard rate r (check the rates against the current table before filing). A card buyer that gave a verified VAT number is reverse charged and is taken out by hand.",
+      rates: VAT_STANDARD_RATES,
+      quarters: report.quarters,
+    });
+  } catch (e) {
+    res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) });
+  }
+});
 // North Carolina sales tax on card-funded sales of the taxable routes (NC_TAXABLE_SLUGS),
 // by month and billing ZIP, for filing (src/nc-sales-tax.js). Built from the
 // sales ledger; ?month=YYYY-MM (default: this month and last).
@@ -340,7 +393,7 @@ app.get("/__operator/nc-sales-tax.json", async (req, res) => {
     const [since] = monthBounds(months[0]);
     const [, until] = monthBounds(months[months.length - 1]);
     const rows = externalSalesForSlugs(Object.keys(NC_TAXABLE_SLUGS), since, until);
-    const keyIds = [...new Set(rows.filter((r) => !r.tx && r.payer).map((r) => r.payer))];
+    const keyIds = [...new Set(rows.filter((r) => r.rail === "credits" && r.creditsKey).map((r) => r.creditsKey))];
     const keyBilling = _credits ? await _credits.billingByKeyId(keyIds) : new Map();
     const stripeClient = process.env.STRIPE_SECRET_KEY ? newStripeClient(process.env.STRIPE_SECRET_KEY) : null;
     const paymentBilling = new Map();
@@ -359,10 +412,12 @@ app.get("/__operator/nc-sales-tax.json", async (req, res) => {
       },
     });
     res.set("Cache-Control", "no-store").json({
-      note: "gross receipts are tax-included: card-funded sales (credits keys and per-call card payments) of the taxable routes, billed to a North Carolina address. Tax in a tax-included amount = gross x r / (1 + r) at the combined state and county rate r for each billing ZIP's county. Wallet payments carry no address and are not included.",
+      note: "gross receipts are tax-included: card-funded sales (credits keys and per-call card payments) of the taxable routes, billed to a North Carolina address. Tax in a tax-included amount = gross x r / (1 + r) at the combined state and county rate r for each billing ZIP's county. Wallet payments carry no address: walletSalesFromNc counts wallet sales of the taxable routes whose proven network region is US-NC (treated as NC-sourced, tax remitted from net); walletSalesWithoutRegion counts those with no proven region (unsourced).",
       taxableRoutes: NC_TAXABLE_SLUGS,
       months: report.months,
       cardFundedSalesWithoutAddress: report.cardFundedSalesWithoutAddress,
+      walletSalesFromNc: report.walletSalesFromNc,
+      walletSalesWithoutRegion: report.walletSalesWithoutRegion,
     });
   } catch (e) {
     res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) });

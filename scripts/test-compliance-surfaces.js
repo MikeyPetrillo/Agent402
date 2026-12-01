@@ -40,7 +40,7 @@ const terms = termsPage(BASE), termsText = strip(terms);
 const privacy = privacyPage(BASE), privacyText = strip(privacy);
 
 // 1. Age
-ok(/at least 18/.test(termsText) && /not directed at children/.test(termsText) && /under 13/.test(termsText), "terms: 18 and older, not directed at children, nothing knowingly collected under 13");
+ok(/You must be 18 or older/.test(termsText) && (termsText.match(/\b18\b/g) || []).length <= 3 && !/at least 18/.test(termsText) && /not directed at children/.test(termsText) && /under 13/.test(termsText), "terms: 18 and older, not directed at children, nothing knowingly collected under 13");
 ok(/Google Analytics keeps its event and user data for 2 months/.test(privacyText) && /PostHog\) are kept for one year/.test(privacyText) && !/14 months/.test(privacyText), "privacy: the analytics retention periods set in each tool");
 ok(/IP address the request came from/.test(privacyText) && /sanctioned country or region code/.test(privacyText) && /kept privately for ten years/.test(privacyText), "privacy: every field the sanctions events store keeps, and for how long");
 ok(/consent a card checkout records/.test(privacyText) && /No follow-up emails/.test(privacyText), "privacy: checkout consent records and the follow-up opt-out");
@@ -176,13 +176,15 @@ ok(/The token tools report facts read from the chain and named public sources; t
 ok(/required choice, to request that we start at once/.test(termsText), "terms: the withdrawal sentence names the checkout choice");
 {
   const disputes = termsText.slice(termsText.indexOf("Governing law"));
-  ok(/give up the right to a jury trial for any dispute that is arbitrated/.test(disputes) && !/waive the right to a jury trial/.test(disputes) && /Consumer Arbitration Rules/.test(disputes), "terms: the jury waiver covers arbitrated disputes only, under the AAA consumer rules");
+  ok(/decided by the state\s+and federal courts located in North Carolina/.test(disputes) && /governed by the laws of the State of North Carolina/.test(disputes) && /small-claims court/.test(disputes), "terms: disputes go to the North Carolina courts under North Carolina law, or to small claims");
+  ok(!/arbitrat/i.test(termsText) && !/\bjury\b/i.test(termsText) && !/id="arbitration"/.test(terms), "terms: no arbitration clause and no jury waiver anywhere on the page");
+  ok(/To the extent the law allows, you and we each agree to bring claims only in an individual capacity/.test(disputes) && /Nothing in this section waives a right you have by law/.test(disputes), "terms: the class waiver holds only as far as the law allows, and the section waives no right the law gives");
   ok(/A change applies to\s+calls and purchases made on or after that date, and never to a dispute that arose before it/.test(termsText) && /An active subscription keeps the price it was bought at/.test(termsText) && !/30 days before|we (?:also )?email[^.]*change|notify you/i.test(termsText), "terms: a change applies from its date, never to an earlier dispute; no notice promise");
   ok(/DOES NOT REDUCE ANY REFUND OR REPAYMENT THESE TERMS SAY WE OWE YOU/.test(termsText), "terms: the liability cap never reduces a refund we owe");
   ok(/may be blocked permanently/.test(termsText) && !/report as required by law/.test(termsText), "terms: no permanent-block or reporting promise the code does not keep");
   ok(/Export Administration Regulations/.test(termsText) && /comprehensive U\.S\. sanctions/.test(termsText), "terms: export controls and sanctioned regions");
   ok(/keep the attribution and license notice with it/.test(termsText), "terms: open data licenses travel with the data");
-  ok(/right of withdrawal/.test(termsText) && /id="withdrawal"/.test(terms) && /id="refunds"/.test(terms) && /id="arbitration"/.test(terms) && /href="\/accessibility"/.test(terms), "terms: the withdrawal clause and the anchors checkout links to; the accessibility statement is linked");
+  ok(/right of withdrawal/.test(termsText) && /id="withdrawal"/.test(terms) && /id="refunds"/.test(terms) && /id="disputes"/.test(terms) && /id="courts"/.test(terms) && /href="\/accessibility"/.test(terms), "terms: the withdrawal clause and the anchors checkout links to; the accessibility statement is linked");
 }
 // No notice or email promise on a legal page (owner rule): a sentence on
 // /terms, /privacy or /dpa that speaks of notice, notifying or email is
@@ -206,6 +208,8 @@ ok(/required choice, to request that we start at once/.test(termsText), "terms: 
     [/Legal notices to us go to/, "notices to us"],
     [/follow-up emails about that purchase/, "describes processing the reader can turn off"],
     [/from the day we confirm it by email/, "how the addendum is formed"],
+    [/We use that email for the monitor's reports and alerts and for notices about the subscription itself \(a reminder once a year of what renews, at what price and how to cancel, and a notice when the terms that cover it change\), and the record keeps when each notice was sent, so it is sent once\./, "privacy: the scheduler's own sends (src/monitor-scheduler.js lifecycleNotices: the yearly reminder, and the terms notice for MONITOR_TERMS_NOTICE_DATE)"],
+    [/If a breach affects your personal data, we notify you and the authorities the law requires, without undue delay\./, "a duty the law sets (GDPR Art. 33 and 34, N.C.G.S. 75-65); the operator's runbook and /__operator/buyer-contacts.json are how it is met"],
     [/We notify a personal data breach affecting your data without undue delay after becoming aware of it, to the customers we can identify and reach\./, "GDPR Art. 33(2): a processor notifies its controller without undue delay"],
     [/we ask for it in writing at least \d+ days before the engagement/, "SCC clause 9(a) option 1: specific prior authorization, requested in writing ahead of the engagement"],
     [/at a time we agree in writing/, "an audit's time, agreed with the customer who asks for it"],

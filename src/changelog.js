@@ -66,7 +66,7 @@ const ENTRIES = [
     date: "2026-12-01",
     title: "Unclaimed refunds",
     items: [
-      "Refunds: An owed refund not repaid within three years is presumed abandoned under North Carolina law and is then reported and paid to the state's unclaimed property program as that law requires, and a claim for it is made to that program; /terms says so in its refund section.",
+      "Refunds: An owed refund not repaid within three years is reported and paid to North Carolina's unclaimed property program, where the owner can claim it; /terms says so in its refund section.",
       "Refunds: /api/refunds/lookup reads `remitted` for an amount reported that way, says where the owner can claim it and that the owner can write to us for the report reference; the OpenAPI document, /llms-full.txt and the FAQ list `remitted` among the refund statuses.",
       "Refunds: A refused resend of a payment whose refund was reported that way reads `remitted` in `refund.status`, never `owed`.",
       "Privacy: /privacy keeps the record of an amount reported as unclaimed property for five years after the report, and says that no AWS Marketplace buyer id is written to any store or log: the ids of the last ten sales stay in the server's memory, until later sales replace them or it restarts.",

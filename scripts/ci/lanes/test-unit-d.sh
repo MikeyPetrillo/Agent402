@@ -4,7 +4,11 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (253 scripts, one process each)
+# @step 1: Offline suites (259 scripts, one process each)
+# Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
+t node scripts/test-buyer-contacts.js
+# Spending wallets' yearly totals per recipient: stub chain reads, bounded resumable steps, operator routes (offline)
+t node scripts/test-payee-totals.js
 # Scripts read src/server.js and src/x402-index.js through serverSource()/indexSource(), so a moved module is inlined back at its marker (offline)
 t node scripts/test-server-source-readers.js
 # Client route discovery and output validation (clean-room behavior test, offline)
@@ -127,6 +131,12 @@ t node scripts/test-credits-code-sign-in.js
 t node scripts/test-credits-spend.js
 # The credits figures (sign-in link life, session life, low-balance threshold) are read by every sentence that states them: changing one changes the copy (offline)
 t node scripts/test-credits-figures.js
+# The wind-down (the /terms "If the service stops" path): a dry run moves nothing, a pass refunds a balance across its packs newest first and never twice, a refused card is listed for another method, disputed and in-flight balances are skipped, monitor periods refunded or booked once, the switch closes every credit and monitor offer (offline, Stripe stub)
+t node scripts/test-credits-winddown.js
+# "Credits never expire" carries the unclaimed-property sentence on every surface; the FAQ lists every refund status; the unclaimed-refunds changelog entry and comments carry no legal framing or statute (offline)
+t node scripts/test-credits-inactive-copy.js
+# The unclaimedReport word is operator-only on /api/gateway-status (operator and probe tokens, private); the Worker and the heartbeat read it with a token; the wind-down operator routes (one FREE_MODE boot)
+t node scripts/test-gateway-status-operator-words.js
 # CAN-SPAM: every outbound email carries the physical postal address
 t node scripts/test-email-postal-address.js
 # List-Unsubscribe headers reach both email providers (ZeptoMail mime_headers, Resend headers)
@@ -208,6 +218,8 @@ t node scripts/test-answer-charges.js
 t node scripts/test-answer-charges-paid.js
 # The Data Processing Addendum: offered on request, entity, roles, SCC modules and UK Addendum by reference, the /trust sub-processors, other recipients, breach notice, links, sitemap and date
 t node scripts/test-dpa-page.js
+# EU and UK representatives on /privacy and /dpa: printed only while set, escaped, never a placeholder; the operator word and the date
+t node scripts/test-privacy-representatives.js
 # TTS per-request quote: anchors, round-up, floor, the served body, refusals before any spend (offline); the margin at every length against the private rows
 t node scripts/test-tts-quote.js
 t node scripts/test-tts-margins.js

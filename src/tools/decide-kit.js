@@ -481,7 +481,7 @@ function defaultRunStopSignal() {
 /** What the execute answer's charge fields are. Outside results are bought
  *  by Agent402 for its own account and resold; nothing is paid on the buyer's
  *  behalf. The field names predate this wording and are kept. */
-export const CHARGES_NOTE = "firstPartyUsd: our own tools at list price. passThroughUsd: what we paid outside sellers for the results we bought for our own account and resold to you. routingFeesUsd: our markup over those sellers' prices (the names are kept for compatibility).";
+export const CHARGES_NOTE = "firstPartyUsd: our own tools at list price. passThroughUsd: what we paid outside sellers for the results we bought for our own account and resold to you. resaleMarginUsd: our margin as the reseller over those sellers' prices (routingFeesUsd: the same figure, a deprecated name kept for one release).";
 
 export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (row) => (await import("../refund-ledger.js")).recordRefundOwed(row), now = () => Date.now(), isOwnTraffic = () => false, isComposite = (slug) => EXPENSIVE_COMPOSITE_SLUGS.has(slug), runBudgetMs = (req) => evmCredentialBudgetMs(req), spendingWalletStatus = async () => (await import("../upstream-buyer-status.js")).upstreamBuyerStatus(), ledgerRetryMs = LEDGER_RETRY_MS, runStopSignal = defaultRunStopSignal, replan = (body, opts) => callService("/internal/replan", body, opts), replanGuard = createReplanGuard() }) {
   // A write after money may have moved: awaited once, then retried and
@@ -786,7 +786,7 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
         const def = tool.firstParty ? bySlug.get(tool.slug) : null;
         const listPrice = tool.firstParty ? priceOfDef(def) : tool.priceUsd;
         if (tool.firstParty && listPrice === null) { attempts.push({ id: tool.id, skipped: "no longer in the catalog", code: "call_directly" }); continue; }
-        const cost = tool.firstParty ? listPrice : roundUsd(listPrice * (1 + cfg.routingFeePct / 100));
+        const cost = tool.firstParty ? listPrice : roundUsd(listPrice * (1 + cfg.resaleMarginPct / 100));
         // Over what is left even if every leg in flight spends nothing: never fits.
         if (pool.spent + cost > spendable + 1e-9) { attempts.push({ id: tool.id, skipped: "over the remaining budget", code: "budget" }); continue; }
         const v = validateParams(tool.inputSchema, toolParams);
@@ -845,8 +845,8 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
           // included, in the same step as the check.
           let maxUsd = 0;
           const held = await pool.reserve(cost, (available) => {
-            maxUsd = Math.min(roundUsd(available / (1 + cfg.routingFeePct / 100)), roundUsd(listPrice * 1.5), cfg.execute.perCallMaxUsd);
-            return roundUsd(maxUsd * (1 + cfg.routingFeePct / 100));
+            maxUsd = Math.min(roundUsd(available / (1 + cfg.resaleMarginPct / 100)), roundUsd(listPrice * 1.5), cfg.execute.perCallMaxUsd);
+            return roundUsd(maxUsd * (1 + cfg.resaleMarginPct / 100));
           }, halt);
           if (held === "halted") { attempts.push({ id: tool.id, skipped: haltSkip(), code: "halt" }); break; }
           if (!held) { attempts.push({ id: tool.id, skipped: "over the remaining budget", code: "budget" }); continue; }
@@ -879,15 +879,15 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
             const r = await withTimeout(runAsStep(() => router.handler({ task: `${step.purpose} (${tool.name})`, include: "external", target: tool.endpoint, params: toolParams, maxUsd }, req)), Math.min(left(), cfg.execute.externalStepTimeoutMs), tool.seller);
             const underlying = Number(r?.receipt?.underlyingPriceUsd);
             const paidOut = Number.isFinite(underlying) && underlying > 0 ? underlying : maxUsd; // unknown: book the worst case
-            const fee = roundUsd(paidOut * cfg.routingFeePct / 100);
+            const fee = roundUsd(paidOut * cfg.resaleMarginPct / 100);
             pool.commit(held, paidOut + fee);
             await settleHold(runId, hold, paidOut);
             // The router's receipt prices the router's own call (paidUsd is its
-            // tier price, routingFeeUsd the tier price minus the seller's). This
+            // tier price, resaleMarginUsd the tier price minus the seller's). This
             // run charges the seller's price plus decide's fee, so those two
             // fields are replaced with this step's own figures.
-            const receipt = r?.receipt && typeof r.receipt === "object" ? { ...r.receipt, paidUsd: roundUsd(paidOut + fee), routingFeeUsd: fee } : r?.receipt;
-            done = { tool: { id: tool.id, slug: tool.slug, seller: tool.seller, firstParty: false }, costUsd: roundUsd(paidOut + fee), routingFeeUsd: fee, result: r?.result, receipt, untrustedContent: true, latencyMs: Date.now() - t0 };
+            const receipt = r?.receipt && typeof r.receipt === "object" ? { ...r.receipt, paidUsd: roundUsd(paidOut + fee), resaleMarginUsd: fee, routingFeeUsd: fee } : r?.receipt;
+            done = { tool: { id: tool.id, slug: tool.slug, seller: tool.seller, firstParty: false }, costUsd: roundUsd(paidOut + fee), resaleMarginUsd: fee, routingFeeUsd: fee, result: r?.result, receipt, untrustedContent: true, latencyMs: Date.now() - t0 };
             break;
           } catch (e) {
             const timedOut = e?.statusCode === 504 && /did not answer within/.test(String(e?.message));
@@ -907,7 +907,7 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
               // What the signed credential could move, when the payer said; else the cap.
               const signed = Number(e?.signedUsd);
               const exposure = Number.isFinite(signed) && signed >= 0 && !timedOut ? Math.min(signed, maxUsd) : maxUsd;
-              pool.commit(held, exposure * (1 + cfg.routingFeePct / 100));
+              pool.commit(held, exposure * (1 + cfg.resaleMarginPct / 100));
               await settleHold(runId, hold, exposure);
               attempts[attempts.length - 1].bookedUsd = roundUsd(exposure); // the worst case booked for this leg (read by the reconciliation)
               break;
@@ -1026,16 +1026,19 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
     // over their prices. The field names are kept for compatibility;
     // `chargesNote` states what each one is.
     const okResults = results.filter((r) => r.status === "ok");
-    const routingFeesUsd = roundUsd(okResults.reduce((a, r) => a + (r.routingFeeUsd || 0), 0));
-    const passThroughUsd = roundUsd(okResults.filter((r) => !r.tool.firstParty).reduce((a, r) => a + (r.costUsd || 0), 0) - routingFeesUsd);
+    const resaleMarginUsd = roundUsd(okResults.reduce((a, r) => a + (r.resaleMarginUsd ?? r.routingFeeUsd ?? 0), 0));
+    const passThroughUsd = roundUsd(okResults.filter((r) => !r.tool.firstParty).reduce((a, r) => a + (r.costUsd || 0), 0) - resaleMarginUsd);
     const firstPartyUsd = roundUsd(okResults.filter((r) => r.tool.firstParty).reduce((a, r) => a + (r.costUsd || 0), 0));
     const answer = {
       runId, decisionId: d.id, status: okSteps === results.length ? "complete" : "partial",
       ...(sketchFeedbackToken ? { feedbackToken: sketchFeedbackToken, feedback: "POST /api/decide/feedback { decisionId, feedbackToken, step, outcome: success|failure, quality?: 1-5, latencyMs? } - free, one verdict per step" } : {}),
       steps: results, budgetUsd: spendable, spentUsd: spent, paidUsd: quoted, chargedUsd, creditAppliedUsd: redeemed, unspent,
-      charges: { firstPartyUsd, passThroughUsd, routingFeesUsd, uncertainUsd: roundUsd(Math.max(0, spent - firstPartyUsd - passThroughUsd - routingFeesUsd)) },
+      charges: { firstPartyUsd, passThroughUsd, resaleMarginUsd, routingFeesUsd: resaleMarginUsd, uncertainUsd: roundUsd(Math.max(0, spent - firstPartyUsd - passThroughUsd - resaleMarginUsd)) },
       chargesNote: CHARGES_NOTE,
-      routingFeePct: cfg.routingFeePct,
+      // Our margin as the reseller, in percent; routingFeePct is the same
+      // figure, a deprecated name kept for one release.
+      resaleMarginPct: cfg.resaleMarginPct,
+      routingFeePct: cfg.resaleMarginPct,
       // Kept for compatibility: no part of a payment is held as a credit.
       leftoverCredit: null,
       ...(replanned ? { replanned } : {}),
@@ -1217,7 +1220,7 @@ export function buildDecideTools({ getCatalog, ledger = openDecideLedger(), now 
           },
           required: [],
         },
-        output: { example: { runId: "run_…", decisionId: "dec_…", status: "complete", steps: [{ step: 1, status: "ok", tool: { slug: "search", seller: "agent402", firstParty: true }, costUsd: 0.02, result: {} }], budgetUsd: 0.02, spentUsd: 0.02, paidUsd: 0.001, chargedUsd: 0.001, creditAppliedUsd: 0.02, unspent: null, routingFeePct: 5, leftoverCredit: null } },
+        output: { example: { runId: "run_…", decisionId: "dec_…", status: "complete", steps: [{ step: 1, status: "ok", tool: { slug: "search", seller: "agent402", firstParty: true }, costUsd: 0.02, result: {} }], budgetUsd: 0.02, spentUsd: 0.02, paidUsd: 0.001, chargedUsd: 0.001, creditAppliedUsd: 0.02, unspent: null, resaleMarginPct: 5, routingFeePct: 5, leftoverCredit: null } },
       },
       handler: makeExecuteHandler({ ledger, getCatalog, now, isOwnTraffic }),
     },

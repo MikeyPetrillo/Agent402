@@ -98,6 +98,10 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   disabled key refuses (`reason` frozen or disabled), and the cap answers `reason: daily_cap`.
 - **Credits indexes:** `CREDITS_INDEXES` (default on; `off` leaves the build to an operator) builds the prepaid credits lookup indexes in the background (`ensureCreditsIndexes`, `src/credits.js`).
 - **Credits index delay:** `CREDITS_INDEX_DELAY_MS` (default 60000, 60 s) is how long after the credits store's first load that build starts.
+- **Credits ceilings in code:** `CREDITS_BALANCE_MAX_USD` and `CREDITS_DAILY_MAX_USD` may only lower
+  their limits: `src/credits-sales.js` clamps them to `CREDITS_BALANCE_CEILING_USD` ($1,000 a key) and
+  `CREDITS_DAILY_CEILING_USD` ($5,000 a buyer a day) whatever the variables say
+  (`scripts/test-credits-sales-gate.js`).
 - **Credits key balance cap:** `CREDITS_BALANCE_MAX_USD` (default 100, the largest pack;
   `src/credits-sales.js`) is the most one key may hold: every purchase issues a new key, a pack above
   the cap is not offered, a checkout for it is refused, and a paid session above it is refunded in full
@@ -169,6 +173,22 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   reviews by hand first). Unset `MCP_OAUTH` and `CREDITS_GUARDS_JSON` before a build without them.
   Before rolling back below batch 12 with CREDITS_SALES on, run the account sweep (it deletes expired
   sign-in `codes` and `_reveals`; an earlier build never sweeps the reveals).
+- **Wind-down (/terms "If the service stops"):** `src/wind-down.js` is one switch (`SERVICE_WIND_DOWN`
+  on/off, else the stored state set by `POST /__operator/wind-down {"on"}`, read again every 30 s). On:
+  `creditsSalesEnabled()` and `monitorSalesEnabled()` read false, so every offering surface stops (no new
+  pack, top-up, card or MPP monitor subscription, no MPP period pulled), while `creditsHoldersServed()`
+  keeps the balance page, the spend view, the refund request and connected apps for keys already sold.
+  The refund run (`src/credits-winddown.js`, one bounded pass per `POST /__operator/wind-down/refunds
+  {"live": true}`, refused while the switch is off; driven by `scripts/credits-winddown-refund.js` or the
+  dispatch-only `credits-winddown.yml`, dry by default) refunds each unspent balance through
+  `requestRefundOf(..., { cause: "winddown" })` (newest payment first, never more than paid, idempotency
+  key per part, the charge read before a resend; the key reads `refunded-winddown`), refunds the unused
+  part of a card monitor period and cancels it, and books an MPP period's unused part owed in the refund
+  ledger (`winddown-period`) for `refund.yml`. Skipped: a balance disabled for a refund, a dispute or a
+  fraud review; a key with a call in flight waits. A refused card is `needs-other-method`
+  (`/__operator/wind-down.json?list=needs-other-method`), never re-sent; `POST /__operator/wind-down/settle`
+  records it `paid-other` or `return-to-balance` (the disabled key's balance again, so the unclaimed-property
+  path takes it). The script and workflow print counts only (`PUBLIC_LOG` withholds totals).
 - **Credits keys:** new keys are `a402_ck_` plus 32 random bytes; `KEY_RE` also matches earlier keys.
   A URL carrying a key is refused before any middleware reads it (`src/credits-key-url.js`);
   `redactSecrets` removes a key from log text. `POST /api/credits/revoke` disables any key presented,

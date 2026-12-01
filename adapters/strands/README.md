@@ -136,3 +136,5 @@ Same shape, different framework:
 Source: [`adapters/strands/`](https://github.com/MikeyPetrillo/Agent402/tree/main/adapters/strands).
 Issues + PRs welcome on the [main repo](https://github.com/MikeyPetrillo/Agent402).
 MIT licensed.
+
+Calls to the hosted service at agent402.tools are subject to its [Terms of Service](https://agent402.tools/terms).

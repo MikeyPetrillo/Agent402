@@ -86,6 +86,7 @@ import { rugcheckEnabled } from "./rugcheck-switch.js";
 import { cleanSaleSource } from "./sale-source.js";
 import { createWithConsent, REPORT_REFUND_LINE, FOLLOWUPS_FIELD, START_NOW_FIELD, followupsOptedOut, startNowAgreed, consentRecordOf } from "./checkout-consent.js";
 import { REPORT_MODEL_NOTE, reportIsModelWritten } from "./report-disclosure.js";
+import { checkoutTaxFields, lineTaxFields, productTaxFields } from "./checkout-tax.js";
 
 // ---- Public reports -------------------------------------------------------
 // A buyer may make a delivered report public: it gets a second, unguessable
@@ -718,7 +719,7 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
     const input = String(inputValue ?? "").trim();
     if (!input) { const e = new Error(`Please provide ${p.inputLabel}.`); e.statusCode = 400; throw e; }
     if (input.length > 2000) { const e = new Error("Input is too long."); e.statusCode = 400; throw e; }
-    // The buyer accepts the terms (checkbox, naming arbitration and the class
+    // The buyer accepts the terms (checkbox, naming the courts and the class
     // waiver), sees the refund rule above the pay button, asks for the report
     // to start at once (the withdrawal acknowledgment), and may turn the
     // follow-up emails off (src/checkout-consent.js).
@@ -729,13 +730,16 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
       // Promotion codes are created in the Stripe dashboard (a first-report
       // code, a partner code); the one-shot flow accepted none until 2026-08-28.
       allow_promotion_codes: true,
-      ...(String(process.env.STRIPE_AUTOMATIC_TAX || "").toLowerCase() === "true" ? { automatic_tax: { enabled: true } } : {}),
+      // Billing address, tax ID, a saved Customer, and the computed tax only
+      // while STRIPE_AUTOMATIC_TAX=true (src/checkout-tax.js).
+      ...checkoutTaxFields({ mode: "payment" }),
       line_items: [{
         quantity: 1,
         price_data: {
           currency: "usd",
           unit_amount: p.price,
-          product_data: { name: p.label, description: `On: ${input.slice(0, 120)}` },
+          ...lineTaxFields(),
+          product_data: { name: p.label, description: `On: ${input.slice(0, 120)}`, ...productTaxFields() },
         },
       }],
       // The report input rides in metadata - we NEVER trust the client for it on
@@ -744,7 +748,7 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
       metadata: { product: productKey, ...chunkInput(input), ...(from ? { source: from } : {}) },
       success_url: `${baseUrl}/r/{CHECKOUT_SESSION_ID}`,
       cancel_url: `${baseUrl}/reports?canceled=1`,
-      // No customer account created; a one-off charge.
+      // A one-off charge; the saved Customer holds the billing address and tax ID.
       payment_intent_data: { description: `Agent402 ${p.label}` },
     }, baseUrl);
     return { id: session.id, url: session.url };
@@ -1072,7 +1076,7 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
     if (email) { try { onDelivered?.({ sessionId, email, product: p.slug, kind: p.kind, label: p.label, input, followupsOptOut: followupsOptedOut(session) }); } catch { /* follow-ups never break delivery */ } }
     // Book what Stripe actually collected (a promotion code lowers it), never the list price.
     const paidUsd = Number.isFinite(Number(session.amount_total)) ? Number(session.amount_total) / 100 : p.price / 100;
-    try { onSale?.({ sessionId, product: p.slug, priceUsd: paidUsd, listPriceUsd: p.price / 100, paymentIntent: typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id || null, source: cleanSaleSource(session.metadata?.source) }); } catch { /* accounting never breaks delivery */ }
+    try { onSale?.({ sessionId, product: p.slug, priceUsd: paidUsd, listPriceUsd: p.price / 100, paymentIntent: typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id || null, source: cleanSaleSource(session.metadata?.source), billing: session.customer_details?.address || null }); } catch { /* accounting never breaks delivery */ }
   }
   // The same, for a record a replay booked: the session (the address, what
   // was paid) is read again from Stripe, never kept in the journal.

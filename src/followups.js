@@ -20,6 +20,7 @@
 // kept: a reply reaches our mailbox with its own address, so the stored copy
 // is needed only to send. Finished records (no address) are deleted
 // RECORD_KEEP_MS after the purchase.
+import { monitorSalesEnabled } from "./wind-down.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -196,7 +197,8 @@ export function createFollowups({ storePath = defaultStorePath(), sendEmail, mon
         const age = now() - r.createdAt;
         if (!r.sent.monitor && age >= STEP_DELAYS_MS.monitor) {
           n++;
-          const mon = monitorFor(r.kind);
+          // Winding down (src/wind-down.js): no monitor is offered.
+          const mon = monitorSalesEnabled() ? monitorFor(r.kind) : null;
           if (!mon) { if (await settle(r, "monitor", "no-monitor")) out.skipped++; }
           else {
             const mine = await claim(r, "monitor");

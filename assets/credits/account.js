@@ -327,7 +327,7 @@
     root.appendChild(list);
     if (!s.balances.length) list.appendChild(h("p", { class: "lede", text: "No balance is on this email yet." }));
     s.balances.forEach(function (b) { list.appendChild(balanceCard(b, s.packs || [], s.lowNoticeUsd)); });
-    root.appendChild(h("p", { class: "note", text: "Each balance holds at most " + usd(s.capUsd) + ". Credits never expire and carry no fees." }));
+    root.appendChild(h("p", { class: "note", text: "Each balance holds at most " + usd(s.capUsd) + ". Credits never expire and carry no fees. " + (s.inactiveNote || "") }));
     bind(root);
   }
   function load() {

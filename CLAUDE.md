@@ -49,6 +49,10 @@ LLC: credit the entity, never a personal name.
   `REFERRAL_PAY_TO`, `REFERRAL_FACILITATOR_URL`, `REFERRAL_SIGNER_KEY`, `REFERRAL_SLUGS`,
   `REFERRAL_SETUP_URL`, `REFERRAL_COMMISSION_BPS`, `REFERRAL_MERCHANT_ID` and
   `REFERRAL_PAYOUT_ADDRESS`; `.claude/rules/payments.md`).
+- `src/child-safety-events.js` (`/__operator/child-safety-events.json`): private events from provider
+  refusals that name minors and from abuse reports, kept a year, never media; `childSafetyReport` reads
+  pending or due until the operator marks each one, and reported blocks the wallet
+  (`src/wallet-blocklist-extra.js`, read beside `WALLET_BLOCKLIST`).
 - `src/refund-ledger.js` + `scripts/refund-run.js`: charged-but-failed is recorded as a debt and
   repaid only after on-chain proof (`src/payment-verify.js`).
 - `src/settle-first.js`, `src/settle-first-body.js`, `src/settle-first-meter.js`,
@@ -551,6 +555,10 @@ hosts; unset = its public hosts. Per-variable notes and thresholds live in `CLAU
 bucket credentials (`BACKUP_S3_*`) live on Railway only, shown by `railway bucket credentials` and pasted by the operator
 into the service variables, never in Actions: the deploy job's variable upsert must not name a
 variable whose source of truth is Railway (`scripts/test-ci-secretless-install.js`).
+`PRIVACY_EU_REPRESENTATIVE` and `PRIVACY_UK_REPRESENTATIVE` (JSON: name, address, email, optional
+since) name our data protection representatives on `/privacy` and `/dpa` (`src/privacy-representatives.js`):
+unset prints nothing (never a placeholder) and the operator view of `/api/gateway-status` reads
+`privacyRepresentatives` attention.
 The direct inference upstream's daily spend alarm reads `DIRECT_UPSTREAM_DAILY_ALERT_USD`
 (Railway; `0` or `off` turns it off; `src/direct-upstream-spend.js`): an alarm only, it never
 refuses, caps or reroutes a call.

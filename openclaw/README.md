@@ -174,3 +174,5 @@ debited twice, and uptime and transactions are published from outside
 production.
 
 Zero dependencies. MIT. Maintained by Havok Holdings LLC.
+
+Calls to the hosted service at agent402.tools are subject to its [Terms of Service](https://agent402.tools/terms).

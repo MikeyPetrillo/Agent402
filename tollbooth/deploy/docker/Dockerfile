@@ -24,6 +24,10 @@ EXPOSE 4021
 RUN apk add --no-cache su-exec && su-exec node true \
   && mkdir -p /var/lib/tollbooth && chown node:node /var/lib/tollbooth
 # Its own name: the node base image already has a docker-entrypoint.sh.
+# What the image is (OCI annotations); the package it installs carries its own LICENSE file.
+LABEL org.opencontainers.image.title="agent402-tollbooth" \
+      org.opencontainers.image.vendor="Havok Holdings LLC" \
+      org.opencontainers.image.licenses="MIT"
 COPY tollbooth-entrypoint.sh /usr/local/bin/tollbooth-entrypoint.sh
 RUN chmod 0755 /usr/local/bin/tollbooth-entrypoint.sh
 # No Dockerfile USER, on purpose: a replay record written by an earlier image

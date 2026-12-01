@@ -147,12 +147,14 @@ for (const file of ["CHANGELOG.md", "src/changelog.js"]) {
   // The wires follow the MPP switch, as the home h1 does.
   const keep = process.env.MPP_SECRET_KEY;
   const descOf = () => (companyPage("https://agent402.tools").match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
+  const sellOf = () => (companyPage("https://agent402.tools").match(/paid in USDC over ([^.]*)\./) || [])[1] || "";
   process.env.MPP_SECRET_KEY = "test-mpp-secret";
-  const on = descOf();
+  const on = descOf(), sellOn = sellOf();
   delete process.env.MPP_SECRET_KEY;
-  const off = descOf();
+  const off = descOf(), sellOff = sellOf();
   if (keep === undefined) delete process.env.MPP_SECRET_KEY; else process.env.MPP_SECRET_KEY = keep;
   ok(/over x402 and MPP,/.test(on) && /over x402,/.test(off) && !/MPP/.test(off), `/company names MPP only while MPP is offered ("${off.slice(0, 120)}")`);
+  ok(sellOn === "x402 and MPP" && sellOff === "x402", `/company's "What we sell" row names MPP only while MPP is offered ("${sellOn}" / "${sellOff}")`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -152,7 +152,7 @@ export function describeDomainChanges(prev, next) {
  * @param {(s:string)=>void} [deps.log]
  * @param {(ms:number)=>Promise<void>} [deps.sleep]
  */
-export function createMonitorScheduler({ subs, generate, probeDomain, normDomain, latestFiling, resolveManager, notify, baseUrl, storePath, now = () => Date.now(), ownerId, log = console.log, uptimeMs = () => process.uptime() * 1000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), manageUrlFor = () => `${baseUrl}/monitors`, billingFor = () => null, refreshStatus = null, probeRecalls = null, probeIpos = null, probeInsiderFilings = null, probeTokenBrief = null, describeTokenChanges = null, probeCompanyFilings = null, describeFilingChanges = null }) {
+export function createMonitorScheduler({ subs, generate, probeDomain, normDomain, latestFiling, resolveManager, notify, baseUrl, storePath, now = () => Date.now(), ownerId, log = console.log, uptimeMs = () => process.uptime() * 1000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), manageUrlFor = () => `${baseUrl}/monitors`, billingFor = () => null, refreshStatus = null, probeRecalls = null, probeIpos = null, probeInsiderFilings = null, probeTokenBrief = null, describeTokenChanges = null, probeCompanyFilings = null, describeFilingChanges = null, termsNoticeDate = () => process.env.MONITOR_TERMS_NOTICE_DATE }) {
   const path = storePath || STORE_PATH();
   const doc = createJsonDocument({ file: path, log });
   const usePg = doc.backend === "pg";
@@ -730,6 +730,66 @@ export function createMonitorScheduler({ subs, generate, probeDomain, normDomain
     return sent;
   }
 
+  // Two notices every subscriber gets, card or wallet, each sent by the
+  // tick and recorded in the subscription's state only when the mail went out
+  // (a send that did not is tried again next tick; one log line per tick).
+  //
+  // The yearly reminder: once in each year of a subscription's life, from
+  // RENEWAL_REMINDER_LEAD_MS (14 days) before the anniversary of its start,
+  // an email that names the monitor, the price and period, and how to cancel.
+  //
+  // The terms notice: MONITOR_TERMS_NOTICE_DATE (YYYY-MM-DD, set by the
+  // operator when the terms that cover subscriptions change in a way that
+  // matters to a subscriber) sends each subscription that began before that
+  // day one email naming the day and how to cancel. Unset, a day that is
+  // not a calendar day, or a day after today: nothing is sent. A subscription
+  // is told once per day value.
+  //
+  // No price notice exists because no price change does: a subscription is
+  // created with its price inline and nothing here or in the subscription
+  // modules updates it (scripts/test-monitor-scheduler.js reads for that).
+  const YEAR_MS = 365 * DAY;
+  const RENEWAL_REMINDER_LEAD_MS = 14 * DAY;
+  function termsNoticeDay() {
+    let v = "";
+    try { v = String(termsNoticeDate() || "").trim(); } catch { v = ""; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+    const ms = Date.parse(`${v}T00:00:00Z`);
+    if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== v || ms > now()) return null;
+    return { day: v, ms };
+  }
+  async function lifecycleNotices(active) {
+    const out = { reminders: 0, termsNotices: 0, unsent: 0 };
+    const terms = termsNoticeDay();
+    for (const rec of active) {
+      if (!rec?.email) continue;
+      const p = MONITOR_PRODUCTS[rec.product];
+      const born = Date.parse(rec.createdAt || "");
+      if (!p || !Number.isFinite(born)) continue;
+      if (!fence()) break;
+      const st = stateOf(rec.subId);
+      const base = { to: rec.email, label: p.label, target: rec.target, ...billingOf(rec, st.lastReportId), priceCents: Number.isFinite(rec?.renewalCents) && rec.renewalCents > 0 ? rec.renewalCents : p.price };
+      // Year n's reminder is due from 14 days before the nth anniversary.
+      const year = Math.floor((now() - born + RENEWAL_REMINDER_LEAD_MS) / YEAR_MS);
+      if (year >= 1 && !(Number(st.renewalReminderYear) >= year)) {
+        try {
+          const delivered = await notify({ ...base, reason: "renewal-reminder", reportUrl: st.lastReportId ? `${baseUrl}/m/${st.lastReportId}` : `${baseUrl}/monitors` });
+          if (delivered === false) throw new Error("the email was not sent");
+          st.renewalReminderYear = year; st.renewalReminderAt = now(); out.reminders++;
+        } catch { out.unsent++; }
+      }
+      if (terms && born < terms.ms && st.termsNoticeFor !== terms.day) {
+        try {
+          const delivered = await notify({ ...base, reason: "terms-updated", termsDate: terms.day, reportUrl: `${baseUrl}/terms` });
+          if (delivered === false) throw new Error("the email was not sent");
+          st.termsNoticeFor = terms.day; st.termsNoticeAt = now(); out.termsNotices++;
+        } catch { out.unsent++; }
+      }
+    }
+    if (out.unsent) log(`[monitors] ${out.unsent} renewal or terms notice(s) not sent; retried next tick`);
+    return out;
+  }
+
   async function runTick({ force, subId }) {
     const started = now();
     const summary = { full: 0, alert: 0, checked: 0, skip: 0, error: 0, deferred: 0, active: 0 };
@@ -746,7 +806,11 @@ export function createMonitorScheduler({ subs, generate, probeDomain, normDomain
     }
     const active = listed.filter((r) => typeof r?.subId === "string" && r.subId && (!subId || r.subId === subId));
     summary.active = active.length;
-    if (!subId) summary.trialNotices = await trialEndNotices(active);
+    if (!subId) {
+      summary.trialNotices = await trialEndNotices(active);
+      const sent = await lifecycleNotices(active);
+      summary.renewalReminders = sent.reminders; summary.termsNotices = sent.termsNotices;
+    }
     for (const rec of active) {
       // Fencing: a tick whose lease was lost stops here; the next holder
       // picks up the subscriptions not yet run.

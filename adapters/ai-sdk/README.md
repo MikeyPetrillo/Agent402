@@ -110,3 +110,5 @@ before any work, and the search yields to the event loop while it runs.
 ## License
 
 MIT - part of [Agent402](https://github.com/MikeyPetrillo/Agent402).
+
+Calls to the hosted service at agent402.tools are subject to its [Terms of Service](https://agent402.tools/terms).

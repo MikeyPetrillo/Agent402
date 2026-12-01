@@ -248,6 +248,7 @@ t node scripts/test-credits-pg.js
 t node scripts/test-lightning-invoices-pg.js
 # The Lightning wallet as a separate service, on a booted paid server and REAL postgres: invoices minted by the service and paid; a paid proof from a blocked region held (451, listed for the operator, never claimed, owed or planned for a refund); the service unreachable drops only the Lightning option and reads unavailable
 t node scripts/test-lightning-wallet-service-pg.js
+t node scripts/test-child-safety-events-pg.js
 # A retried settle books what the first one took; another container's sweep leaves a live hold.
 t node scripts/test-credits-failures-pg.js
 # Erasure on request reaches the rows: alert, follow-up and subscription documents, credit keys and the card failure counter; a dry run writes nothing.
@@ -310,7 +311,7 @@ t node scripts/test-programmatic-gate-wait.js
 # Seller registration conversion/churn table (first_seen immutable, last_settled_seen sticky — offline)
 t node scripts/test-seller-registrations.js
 
-# @step 6: Offline suites (45 scripts, one process each)
+# @step 6: Offline suites (48 scripts, one process each)
 # Composite-spend guard (research/dossier upstream-drain protection)
 t node scripts/test-composite-guard.js
 t node scripts/test-run-time-note.js
@@ -353,6 +354,12 @@ t node scripts/test-seller-succession.js
 t node scripts/test-seller-remove.js
 t node scripts/test-third-party-routes.js
 t node scripts/test-nc-sales-tax.js
+# A sale's buyer country and region: the CDN's headers only on a proven request, the billing address on card and credits sales, no public reader
+t node scripts/test-buyer-location.js
+# The operator's EU and UK VAT report: card and wallet sales by buyer country and quarter, the tax inside the gross, what is left out
+t node scripts/test-vat-report.js
+# Child-safety events: a provider refusal naming minors writes one private row (a violence refusal writes none), no media kept, the word, reported blocks the wallet, the prune, /terms
+t node scripts/test-child-safety-events.js
 t node scripts/test-evidence-watch.js
 # Two surfaces that told a consumer something false (paging base, find-miss wish)
 t node scripts/test-index-paging-and-find-bridge.js

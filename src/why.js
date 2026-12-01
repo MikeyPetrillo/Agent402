@@ -8,6 +8,7 @@
 // surfaces (llms.txt, MCP instructions, package READMEs) point at it, so the
 // points live in ONE place and read the same everywhere. First-party
 // claims only: no comparisons, no third-party names, evergreen "500+" counts.
+import { monitorSalesEnabled } from "./wind-down.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { esc } from "./ledger-chrome.js";
 import { routingProofSentence } from "./routing-proof.js";
@@ -64,9 +65,10 @@ export const WHY_POINTS = [
     kicker: "05 / DELIVERABLES",
     t: "Finished work, ready to use.",
     h: "Finished work, ready to use.",
-    s: "Dossiers, 13F holdings, filing reports, domain audits and deep research from live sources; monitors re-run them on change.",
-    p: `Company dossiers, insider flow, 13F holdings, filing reports, IPO digests, domain audits, token risk, deep research, market briefs, recall watch and a professional article package, grounded in live sources, most with a downloadable data appendix. Monitors check for free on a schedule and re-run the paid report when the facts change, up to ${MAX_FULL_PER_SUB_30D} full reports in any 30 days; past that a change arrives as an alert.`,
-    links: [["/reports", "report products"], ["/monitors", "monitors"]],
+    // The monitor sentences and link read the wind-down switch at render time.
+    get s() { return `Dossiers, 13F holdings, filing reports, domain audits and deep research from live sources${monitorSalesEnabled() ? "; monitors re-run them on change" : ""}.`; },
+    get p() { return `Company dossiers, insider flow, 13F holdings, filing reports, IPO digests, domain audits, token risk, deep research, market briefs, recall watch and a professional article package, grounded in live sources, most with a downloadable data appendix.${monitorSalesEnabled() ? ` Monitors check for free on a schedule and re-run the paid report when the facts change, up to ${MAX_FULL_PER_SUB_30D} full reports in any 30 days; past that a change arrives as an alert.` : ""}`; },
+    get links() { return monitorSalesEnabled() ? [["/reports", "report products"], ["/monitors", "monitors"]] : [["/reports", "report products"]]; },
     more: [],
   },
   {

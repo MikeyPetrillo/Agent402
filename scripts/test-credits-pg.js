@@ -393,9 +393,13 @@ try {
     ok((await A.claim(`cs_pgl${refused}`)).status === "over_limit" && refunds.length === r0, "pg: a refused session re-claimed answers over_limit and refunds nothing");
     // A failed refund keeps its kind through regexp_replace and is listed as owed.
     lstripe.refunds.create = async () => { throw new Error("card closed"); };
+    // (A session refused under the earlier EU and UK VAT rule, which a
+    // purchase no longer meets: an EU purchase with no VAT number mints.)
+    paid("cs_pgeu", "eu2@x.com", "fp_eu2", { address: { country: "FR" } });
+    ok((await A.claim("cs_pgeu")).status === "minted", "pg: an EU purchase with no VAT number is issued its credits");
     paid("cs_pgtax", "eu@x.com", "fp_eu", { address: { country: "FR" } });
-    const tx = await A.claim("cs_pgtax");
-    ok(tx.status === "tax_id_required" && tx.refunded === false, "pg: an EU purchase without a VAT number is refused; its failed refund is reported");
+    const tx = await A._internals.refuseAndRefund("cs_pgtax", "pi_cs_pgtax", "refused-taxid", "eu_uk_tax_id_required");
+    ok(tx.status === "tax_id_required" && tx.refunded === false, "pg: a session refused under the earlier rule reports its failed refund");
     ok((await B.refusalsToRefund()).includes("cs_pgtax") && (await B.claim("cs_pgtax")).status === "tax_id_required", "pg: the other instance lists it as owed and keeps its kind");
     await B.markRefusalRefunded("cs_pgtax");
     const after = await A.claim("cs_pgtax");

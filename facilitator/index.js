@@ -27,7 +27,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import tls from "node:tls";
 import https from "node:https";
 import { createHash, X509Certificate } from "node:crypto";
-import { openFacilitatorRefusal, tokenMatches } from "./access-policy.js";
+import { openFacilitatorRefusal, tokenMatches, relayOnlyRefusal, relayOnlySwitch, addressList } from "./access-policy.js";
 
 // Distrusted intermediate CAs: refuse any TLS chain (Soroban RPC, Horizon,
 // anything this process connects to) that passes through one of these keys.
@@ -110,6 +110,14 @@ const PORT = Number(process.env.PORT) || 4021;
 const AUTH_TOKEN = (process.env.FACILITATOR_AUTH_TOKEN || "").trim();
 const ALLOWED_PAYTO = (process.env.FACILITATOR_ALLOWED_PAYTO || "")
   .split(",").map((s) => s.trim()).filter(Boolean);
+// Relay-only mode (access-policy.js relayOnlyRefusal): off unless set. Each
+// /verify and /settle then admits only a buyer-signed transfer to the
+// requested payTo whose parties are neither this signer, a listed own wallet
+// (FACILITATOR_OWN_WALLETS) nor a screened address
+// (FACILITATOR_SCREENED_ADDRESSES); a settle is verified first to name its payer.
+const RELAY_ONLY = relayOnlySwitch(process.env.FACILITATOR_RELAY_ONLY);
+const OWN_WALLETS = addressList(process.env.FACILITATOR_OWN_WALLETS);
+const SCREENED = addressList(process.env.FACILITATOR_SCREENED_ADDRESSES);
 // 1 XLM, not 5. At the observed per-settlement fee, 1 XLM is hundreds of
 // settlements and 5 XLM was thousands - a threshold that pages while years of
 // runway remain is an alarm nobody reads. Raised bids do not change this much.
@@ -142,6 +150,7 @@ const HEALTH_TIMEOUT_MS = Number(process.env.FACILITATOR_HEALTH_TIMEOUT_MS) || 1
 const openRefusal = openFacilitatorRefusal({
   network: NETWORK, authToken: AUTH_TOKEN, allowedPayTo: ALLOWED_PAYTO,
   allowOpen: process.env.FACILITATOR_ALLOW_OPEN === "1",
+  relayOnly: RELAY_ONLY,
 });
 if (openRefusal) {
   console.error(openRefusal);
@@ -155,6 +164,9 @@ if (!ALLOWED_PAYTO.length) {
 }
 
 const signer = loadSigner();
+/** The relay rule's refusal reason for this payer and requirement, or null (relay-only mode). */
+const relayRefusalOf = (payer, requirements) => relayOnlyRefusal({ payer, payTo: requirements?.payTo, signerAddress: signer.address, ownWallets: OWN_WALLETS, screened: SCREENED });
+if (RELAY_ONLY) console.log(`[startup] relay-only: buyer-signed transfers to the requested payTo only; ${OWN_WALLETS.length} own wallet(s) and ${SCREENED.length} screened address(es) refused besides the signer.`);
 // Outermost on getAccount, so each reread goes through failover and timeout.
 installSignerReread(signer.address);
 const horizon = getHorizonClient(NETWORK);
@@ -270,6 +282,8 @@ app.post("/verify", requireAuth, async (req, res) => {
   }
   try {
     const result = await withTimeout(facilitator.verify(paymentPayload, paymentRequirements), VERIFY_TIMEOUT_MS, "verify");
+    const relayRefused = RELAY_ONLY && result?.isValid ? relayRefusalOf(result.payer, paymentRequirements) : null;
+    if (relayRefused) return res.status(200).json(invalidVerify(relayRefused, result.payer));
     res.status(200).json(normalizeVerify(result));
   } catch (err) {
     console.error("[/verify] dispatch error:", err);
@@ -285,6 +299,14 @@ app.post("/settle", requireAuth, async (req, res) => {
   }
   if (ALLOWED_PAYTO.length && !ALLOWED_PAYTO.includes(paymentRequirements.payTo)) {
     return res.status(200).json(invalidSettle("payto_not_allowed", paymentRequirements.network));
+  }
+  // Relay-only: verified first, so the relay rule reads the payer before
+  // anything is submitted; a refused or invalid payment submits nothing.
+  if (RELAY_ONLY) {
+    let v = null;
+    try { v = await withTimeout(facilitator.verify(paymentPayload, paymentRequirements), VERIFY_TIMEOUT_MS, "verify"); } catch { v = null; }
+    const refused = !v?.isValid ? (v?.invalidReason || "relay_verify_failed") : relayRefusalOf(v.payer, paymentRequirements);
+    if (refused) return res.status(200).json(invalidSettle(refused, paymentRequirements.network));
   }
   // This request's settle context, kept in the request: the catch below reads
   // the hash this settle submitted, never another request's.

@@ -138,7 +138,10 @@ ok(/payerBalanceBucket/.test(posthog) && /coarse balance bucket/.test(privacy), 
     const { publicRefundView } = await import("../src/refund-lookup.js");
     const words = { 3: "three" };
     ok(DORMANCY_YEARS === 3 && terms.includes(`An owed amount not repaid within ${words[DORMANCY_YEARS]} years is presumed abandoned under North Carolina law and is then reported and paid to the state's unclaimed property program as that law requires; a claim for it is made to that program.`)
-      && !/where the owner can claim it\./.test(terms), "/terms: an owed amount is presumed abandoned after the dormancy rule's years, remitted as the law requires, and claimed from the program");
+      // The credits item's own sentence (#credits-inactive, owner-approved
+      // wording for every surface that says credits never expire) is the one
+      // place /terms says "where the owner can claim it".
+      && !/where the owner can claim it\./.test(terms.replace(/A balance with no activity for three years is paid to North Carolina\S{1,6}s unclaimed property program, where the owner can claim it\./, "")), "/terms: an owed amount is presumed abandoned after the dormancy rule's years, remitted as the law requires, and claimed from the program");
     const note = publicRefundView("0x" + "6a".repeat(32), { status: "remitted", priceUsd: 0.01, network: "eip155:8453", evidence: "0x" + "6a".repeat(32) }).note;
     ok(/write to us at help@agent402\.tools for the report reference/.test(note), "the lookup's remitted note says the owner can write to us for the report reference");
   }
@@ -429,6 +432,26 @@ ok(/\?trial=1/.test(terms) && /\?trial=1/.test(privacy), "/terms and /privacy bo
   for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   ok(on.includes(NOTE), "/trust: with referral links offered, the receipt step says a referral purchase carries no signed receipt");
   ok(!off.includes(NOTE) && !/referral/i.test(off), "/trust: with no referral links, the page names none");
+}
+
+// Disputes are decided by courts: no surface a buyer reads or accepts names
+// arbitration or a jury waiver, and the checkout consent names what /terms says.
+{
+  const { readdirSync, statSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { termsAcceptanceMessage } = await import("../src/checkout-consent.js");
+  const ROOT = new URL("..", import.meta.url).pathname;
+  const WORDS = /\barbitration\b|\barbitrator|\bjury (?:trial|waiver)|\bclass arbitration/i;
+  const walk = (d, out = []) => { for (const n of readdirSync(join(ROOT, d))) { if (n === "node_modules" || n === "generated") continue; const p = join(d, n); if (statSync(join(ROOT, p)).isDirectory()) walk(p, out); else if (/\.(js|mjs|md|json|txt|php|ya?ml)$/.test(n) && n !== "package-lock.json") out.push(p); } return out; };
+  const files = [...["src", "wiki", "docs", "mcp", "client", "tollbooth", "adapters", "openclaw", "plugins", "skills", "facilitator", "services"].flatMap((d) => { try { return walk(d); } catch { return []; } }), "README.md", "llms-install.md"];
+  const hits = files.filter((p) => { try { return WORDS.test(readFileSync(join(ROOT, p), "utf8")); } catch { return false; } });
+  ok(files.length > 500 && WORDS.test("binding individual arbitration") && WORDS.test("the right to a jury trial") && !WORDS.test("compare-and-swap arbitrates between processes") && !WORDS.test("personal injury"), `control: the sweep reads ${files.length} files and its pattern matches the clause that was removed`);
+  ok(hits.length === 0, `no shipped file names arbitration or a jury waiver${hits.length ? ` (${hits.join(", ")})` : ""}`);
+  ok(!WORDS.test(terms) && /decided by the state and federal courts located in North Carolina/.test(terms) && /To the extent the law allows, you and we each agree to bring claims only in an individual capacity/.test(terms), "/terms: disputes go to the North Carolina courts; the class waiver holds as far as the law allows");
+  ok(/THIS LIMIT DOES NOT REDUCE ANY REFUND OR REPAYMENT THESE TERMS SAY WE OWE YOU/.test(terms) && /Nothing in this section waives a right you have by law/.test(terms) && /Nothing here waives a right you have by law/.test(terms), "/terms keeps the liability cap's refund carve-out and both rights-by-law lines");
+  const consent = termsAcceptanceMessage("https://agent402.tools");
+  const dropdown = (src("src/checkout-consent.js").match(/label: "(I agree to the Terms[^"]*)"/) || [])[1] || "";
+  ok(/the courts that decide a dispute and the class-action waiver\]\(https:\/\/agent402\.tools\/terms#disputes\)/.test(consent) && /North Carolina courts and class waiver/.test(dropdown) && dropdown.length <= 100 && /id="disputes"/.test(termsPage("https://agent402.tools")), `the checkout consent names the courts and the class waiver and links the section that states them (dropdown ${dropdown.length} chars)`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

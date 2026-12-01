@@ -52,6 +52,13 @@ ok(c.url === "https://checkout.stripe.com/pay/cs_new", "createCheckout returns a
 ok(stripe._lastCreate.mode === "subscription", "checkout is subscription mode");
 ok(stripe._lastCreate.line_items[0].price_data.recurring.interval === "month", "price is monthly recurring");
 ok(stripe._lastCreate.subscription_data.metadata.target === "example.com", "target rides on subscription metadata");
+{
+  const { REPORT_TAX_CODE } = await import("../src/checkout-tax.js");
+  const a = stripe._lastCreate, line = a.line_items[0].price_data;
+  ok(a.billing_address_collection === "required" && a.tax_id_collection?.enabled === true && a.customer_creation === undefined, "the monitor checkout collects the billing address and a tax ID (subscription mode saves a Customer itself)");
+  ok(line.tax_behavior === "inclusive" && line.product_data.tax_code === REPORT_TAX_CODE, "the monitor line carries a tax code and a tax-included price");
+  ok((String(process.env.STRIPE_AUTOMATIC_TAX || "") === "true") === (a.automatic_tax?.enabled === true), "the computed tax follows STRIPE_AUTOMATIC_TAX");
+}
 let threw = false; try { await subs.createCheckout("nope", "x"); } catch { threw = true; }
 ok(threw, "createCheckout rejects an unknown product");
 threw = false; try { await subs.createCheckout("domain-monitor", ""); } catch { threw = true; }
