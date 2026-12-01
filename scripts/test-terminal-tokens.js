@@ -159,6 +159,25 @@ for (const [label, payload] of PAYLOADS) {
   }
 }
 
+// A row's own link is a path or query on this site or an http(s) address;
+// any other scheme falls back to the row's seller link.
+{
+  const { rosterHref } = await import("../src/market-terminal.js");
+  const fallback = "?seller=shop.example#detail";
+  const kept = ["/base#detail", "?seller=a.example#detail", "#detail", "https://shop.example/x", "http://shop.example/"];
+  const dropped = ["javascript:alert(1)", " JavaScript:alert(1)", "data:text/html,<script>alert(1)</script>", "vbscript:x", "//evil.example/x", "/\\evil.example", "shop.example", "", null, 7, { toString: () => "javascript:alert(1)" }];
+  ok(kept.every((h) => rosterHref({ host: "shop.example", href: h }) === h), "roster link: a site path, a query, a fragment and an http(s) address are kept");
+  ok(dropped.every((h) => rosterHref({ host: "shop.example", href: h }) === fallback), `roster link: every other scheme or shape falls back to the seller link (${dropped.filter((h) => rosterHref({ host: "shop.example", href: h }) !== fallback).map(String).join(" | ") || "all"})`);
+  const row = terminalRoster([{ host: "shop.example", href: "javascript:alert(1)", calls: 1, usd: 1, buyers: 1, tools: 1, routable: true }], null);
+  ok(!/javascript:/i.test(row) && row.includes('href="?seller=shop.example#detail"'), "roster: a row whose link names a script scheme renders the seller link");
+  // A seller record's counts are rendered as numbers, whatever the record holds.
+  const { sellerCardHtml } = await import("../src/market-page.js");
+  const bait = `<img src=x onerror=alert(1)>`;
+  const card = sellerCardHtml("base", { toolCount: bait, routable: true, homepage: "https://shop.example" }, { host: "shop.example" }, { totals: {} }, null, null, "7d");
+  const control = sellerCardHtml("base", { toolCount: "1234", routable: true, homepage: "https://shop.example" }, { host: "shop.example" }, { totals: {} }, null, null, "7d");
+  ok(card.includes('id="seller-card"') && !card.includes("onerror") && />1,234</.test(control), "seller card: a tool count that is not a number renders as 0, and a numeric string renders as its number");
+}
+
 // --- honesty ---------------------------------------------------------------
 const capped = terminalStatusBar({ chainName: "Base", asset: "USDC", sellerCount: 2, activity: { ...activity, truncated: true }, scopeLabel: "X" });
 ok(/SCAN CAPPED|FLOOR/.test(capped), "a truncated scan is reported as a floor in the status bar, not passed off as a total");
