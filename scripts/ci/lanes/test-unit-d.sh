@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (252 scripts, one process each)
+# @step 1: Offline suites (253 scripts, one process each)
 # Scripts read src/server.js and src/x402-index.js through serverSource()/indexSource(), so a moved module is inlined back at its marker (offline)
 t node scripts/test-server-source-readers.js
 # Client route discovery and output validation (clean-room behavior test, offline)
@@ -206,6 +206,8 @@ t node scripts/test-answer-charges.js
 t node scripts/test-answer-charges-paid.js
 # The Data Processing Addendum: offered on request, entity, roles, SCC modules and UK Addendum by reference, the /trust sub-processors, other recipients, breach notice, links, sitemap and date
 t node scripts/test-dpa-page.js
+# EU and UK representatives on /privacy and /dpa: printed only while set, escaped, never a placeholder; the operator word and the date
+t node scripts/test-privacy-representatives.js
 # TTS per-request quote: anchors, round-up, floor, the served body, refusals before any spend (offline); the margin at every length against the private rows
 t node scripts/test-tts-quote.js
 t node scripts/test-tts-margins.js

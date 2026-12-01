@@ -543,6 +543,10 @@ hosts; unset = its public hosts. Per-variable notes and thresholds live in `CLAU
 bucket credentials (`BACKUP_S3_*`) live on Railway only, shown by `railway bucket credentials` and pasted by the operator
 into the service variables, never in Actions: the deploy job's variable upsert must not name a
 variable whose source of truth is Railway (`scripts/test-ci-secretless-install.js`).
+`PRIVACY_EU_REPRESENTATIVE` and `PRIVACY_UK_REPRESENTATIVE` (JSON: name, address, email, optional
+since) name our data protection representatives on `/privacy` and `/dpa` (`src/privacy-representatives.js`):
+unset prints nothing (never a placeholder) and the operator view of `/api/gateway-status` reads
+`privacyRepresentatives` attention.
 The direct inference upstream's daily spend alarm reads `DIRECT_UPSTREAM_DAILY_ALERT_USD`
 (Railway; `0` or `off` turns it off; `src/direct-upstream-spend.js`): an alarm only, it never
 refuses, caps or reroutes a call.

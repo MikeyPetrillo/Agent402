@@ -306,7 +306,7 @@ t node scripts/test-programmatic-gate-wait.js
 # Seller registration conversion/churn table (first_seen immutable, last_settled_seen sticky — offline)
 t node scripts/test-seller-registrations.js
 
-# @step 6: Offline suites (45 scripts, one process each)
+# @step 6: Offline suites (46 scripts, one process each)
 # Composite-spend guard (research/dossier upstream-drain protection)
 t node scripts/test-composite-guard.js
 t node scripts/test-run-time-note.js
@@ -349,6 +349,8 @@ t node scripts/test-seller-succession.js
 t node scripts/test-seller-remove.js
 t node scripts/test-third-party-routes.js
 t node scripts/test-nc-sales-tax.js
+# A sale's buyer country and region: the CDN's headers only on a proven request, the billing address on card and credits sales, no public reader
+t node scripts/test-buyer-location.js
 t node scripts/test-evidence-watch.js
 # Two surfaces that told a consumer something false (paging base, find-miss wish)
 t node scripts/test-index-paging-and-find-bridge.js

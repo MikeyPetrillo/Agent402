@@ -37,6 +37,7 @@ import { evmActivityStoreEnabled, evmActivityMaxWallets, EVM_ACTIVITY_KEEP_DAYS 
 import { oneHopPublicBounds } from "./sanctions-screen.js";
 import { sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
 import { endedRecordRetentionPublic, offerRetentionPublic } from "./mpp-subscription-retention.js";
+import { representativesText, withRepresentativesDate } from "./privacy-representatives.js";
 import { publicIndexPrivacyText, publicIndexNoSaleText, withPublicIndexDate, PUBLIC_INDEX_ANCHOR } from "./facilitator-public-index.js";
 import { referralOffered } from "./referral-gate.js";
 import { LEGAL_ENTITY_NAME, FORMER_LEGAL_NAME } from "./legal-entity.js";
@@ -119,6 +120,10 @@ export function privacyPage(baseUrl) {
   const directUpstream = directUpstreamPrivacyText();
   const directUpstreamParty = directUpstreamThirdPartyText();
   const directUpstreamWhere = directUpstreamLocationText();
+  // Our EU and UK representatives (src/privacy-representatives.js): each
+  // sentence renders only while its setting is set, never a placeholder, and
+  // the printed date then moves to its "since" once reached.
+  const representatives = representativesText();
 
   const extraCss = `
 .pv-wrap{max-width:760px;margin:0 auto;padding:56px 30px}
@@ -348,7 +353,10 @@ so every claim below is verifiable in code.</p>
   timestamps are public on-chain by the protocol's design, not collected by us. ${gatewayBatched ? "Circle Gateway batched payments are verified and settled by Circle Gateway off chain; the sales ledger keeps Gateway's transfer id for them. " : ""}Payment verification ${gatewayBatched ? "for every other payment " : ""}is
   performed by the payment facilitators (Coinbase CDP and per-chain facilitators, or Tempo's relay) and
   we keep a sales ledger of settled payments (wallet address, amount, chain, transaction id) for accounting
-  and for refunding a call that was charged but failed.  The public <a href="/scorecard">buyer scorecard</a> is computed from that ledger and publishes monthly
+  and for refunding a call that was charged but failed. For tax records each sale in that ledger also keeps the
+  buyer's country and first-level region (such as a US state): for a wallet payment, as the network that carries our
+  traffic reports them for the request; for a card or credits sale, from the billing address. Never the IP address,
+  city or postal code.  The public <a href="/scorecard">buyer scorecard</a> is computed from that ledger and publishes monthly
   counts only (paying wallets, returning wallets, settled payments and amounts by chain), never a wallet
   address; a count under 3 reads "&lt;3", and a month with fewer than 3 wallets is withheld.${scorecardPublishesTx() ? " It also links a few sample settlement transactions on public block explorers, which show the paying wallet on chain." : ""}</li>${solanaActivityStoreEnabled() ? `
   <li><b>Solana wallet activity.</b> To draw a Solana wallet's 30-day activity on its chain page, we read the payments that
@@ -365,7 +373,8 @@ so every claim below is verifiable in code.</p>
   <li><b>Card purchases (reports, monitors and prepaid credits).</b> Card details are entered on Stripe's
   hosted checkout and processed by <a href="https://stripe.com/privacy" rel="noopener">Stripe</a>; we never see card
   numbers. Stripe gives us the email address you entered, a customer and session id, and the payment
-  status. A delivered report is private to its link unless you choose "Make public" on it, which gives it a second, unguessable address that anyone can read and search engines may index (you can make it private again any time, and the report never contains your name or email). We use the email to deliver what you bought and, after a one-off report, for at most two follow-up emails about that purchase (the monitor for the same subject two days later, other reports a week later); you can turn them off at checkout ("No follow-up emails"), and each carries a link that stops them; if a report fails we email you about the refund. The report link, monitor reports and alerts are
+  status. A report or monitor checkout also asks for your billing address and lets a business enter its tax ID; Stripe
+  keeps both with the customer record, and we use them for tax records and to treat a business buyer as one. A delivered report is private to its link unless you choose "Make public" on it, which gives it a second, unguessable address that anyone can read and search engines may index (you can make it private again any time, and the report never contains your name or email). We use the email to deliver what you bought and, after a one-off report, for at most two follow-up emails about that purchase (the monitor for the same subject two days later, other reports a week later); you can turn them off at checkout ("No follow-up emails"), and each carries a link that stops them; if a report fails we email you about the refund. The report link, monitor reports and alerts are
   sent through a transactional email provider (ZeptoMail, with Resend as a fallback). Stripe keeps the
   email address with your payment; the report record on our server holds the session id, your input, the
   finished report and the signed receipt we issued for it at delivery (SHA-256 digests of the request and of
@@ -598,7 +607,7 @@ the record within ${backupKeepDays()} days.</p>
 <h2 id="your-rights">Your rights (EU, UK and Switzerland)</h2>
 <p>If you are in the European Economic Area, the United Kingdom or Switzerland, the controller of the data described
 on this page is <strong>${LEGAL_ENTITY_NAME}</strong> (formerly ${FORMER_LEGAL_NAME})
-(see <a href="/company">/company</a>). Our legal bases are: the contract you enter by paying, for a paid
+(see <a href="/company">/company</a>).${representatives ? ` ${representatives}` : ""} Our legal bases are: the contract you enter by paying, for a paid
 call or a purchase, a receipt and a refund; our legitimate interest in running and protecting the service, for the operational logs, the record of refused payments,
 rate limiting, abuse control and, outside the regions above, the page counters; our legal obligations and our
 legitimate interest in not dealing with sanctioned parties, for sanctions screening and the records it keeps;
@@ -656,5 +665,5 @@ ${ledgerFooterCompact()}`;
   ]);
   const page = body.replace("<!--lg-top-->", `${summary}\n${legalJumpList(body)}`);
 
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/privacy", extraCss: extraCss + LEGAL_SUMMARY_CSS, body: withUpstreamKeyDate(withDirectUpstreamDate(withPublicIndexDate(withCreditsSalesDate(page)))) });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/privacy", extraCss: extraCss + LEGAL_SUMMARY_CSS, body: withRepresentativesDate(withUpstreamKeyDate(withDirectUpstreamDate(withPublicIndexDate(withCreditsSalesDate(page))))) });
 }

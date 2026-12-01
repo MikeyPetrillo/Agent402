@@ -116,7 +116,7 @@ Set these on your host. None are committed to the repo. This table is the common
 | `CREDITS_INDEXES`, `CREDITS_INDEX_DELAY_MS` | No | With `STATE_DATABASE_URL`, the prepaid credits balance page finds a balance by key id or email through two expression indexes on the `records` table, built `CONCURRENTLY` in the background `CREDITS_INDEX_DELAY_MS` (default 60000) after the store loads, by one container at a time; `CREDITS_INDEXES=off` leaves the build to an operator |
 | `STRIPE_WEBHOOK_SECRET` | With Stripe | Signing secret for the Stripe webhook endpoint (subscription status, invoices, credits purchases, refunds and disputes). The webhook is verified only when set |
 | `STRIPE_PROFILE_ID` | No | With `STRIPE_SECRET_KEY`, mounts cards over the MPP wire (`stripe/charge` via Shared Payment Tokens) on routes priced $0.50 or more |
-| `STRIPE_AUTOMATIC_TAX` | No | `true` adds Stripe Tax to every Checkout Session (enable Stripe Tax in the dashboard first) |
+| `STRIPE_AUTOMATIC_TAX` | No | `true` computes Stripe Tax on report and monitor checkouts, taken out of the tax-included price (enable Stripe Tax in the dashboard first) |
 | `EMAIL_FROM` | For emails | Verified sender address; with a provider key below, report links, monitor reports and credits keys are emailed |
 | `ZEPTOMAIL_TOKEN` | No | Zoho ZeptoMail send-mail token (with or without the `Zoho-enczapikey` prefix); `ZEPTOMAIL_URL` overrides the regional API base |
 | `RESEND_API_KEY` | No | Resend API key, the alternative email provider (ZeptoMail wins when both are set) |

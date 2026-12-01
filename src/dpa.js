@@ -19,6 +19,7 @@ import { COMPANY_MAILBOXES } from "./company.js";
 import { LEGAL_ENTITY_NAME, FORMER_LEGAL_NAME } from "./legal-entity.js";
 import { companyPostalLine } from "./email.js";
 import { OP_SESSION_TTL_MS, opSessionIdleMs, durationWords } from "./operator-session-limits.js";
+import { representativesText, withRepresentativesDate } from "./privacy-representatives.js";
 
 export const DPA_DATE = "2026-11-30";
 export const DPA_SUBPROCESSOR_REQUEST_DAYS = 30;
@@ -31,6 +32,9 @@ export function dpaPage(baseUrl) {
   const mail = COMPANY_MAILBOXES.operator;
   const postal = companyPostalLine();
   const subs = [...trustSubprocessors(), DPA_MAILBOX_ROW];
+  // Our EU and UK representatives (src/privacy-representatives.js): printed
+  // only while set, never a placeholder; the date moves to their "since".
+  const representatives = representativesText();
   const extraCss = `
 .dp-wrap{max-width:760px;margin:0 auto;padding:56px 30px}
 .dp-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:18px}
@@ -160,10 +164,10 @@ the competent authority.</p>
 </ul>
 
 <h2>8. Contact</h2>
-<p>Data protection questions, objections and breach contacts: <a href="mailto:${esc(mail)}">${esc(mail)}</a>.</p>
+<p>Data protection questions, objections and breach contacts: <a href="mailto:${esc(mail)}">${esc(mail)}</a>.${representatives ? ` ${representatives}` : ""}</p>
 </div>
 </section>
 </div>
 ${ledgerFooterCompact()}`;
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/dpa", extraCss, body, robots: "noindex" });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/dpa", extraCss, body: withRepresentativesDate(body), robots: "noindex" });
 }

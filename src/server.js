@@ -936,6 +936,7 @@ import { createSharedPayToStore, parseSharedPayTosEnv } from "./shared-paytos.js
 import { paysThirdParty } from "./third-party-routes.js";
 import { ncTaxReport, NC_TAXABLE_SLUGS, monthBounds } from "./nc-sales-tax.js";
 import { saleLocationOf, billingLocationOf } from "./buyer-location.js";
+import { privacyRepresentativesStatus } from "./privacy-representatives.js";
 import { evidenceWatchList, LOW_VOLUME_USD } from "./evidence-watch.js";
 import { outboundDestinationStore } from "./outbound-destinations.js";
 import { stateStoresReady, stateStoresLoaded, stateDbStatus, stateDbEnabled, stopLeases, releaseHeldLeases, closeStateDb, setUnloadedStoresProbe, unloadedStateStores, stateQueryStats, stateQuery, stateDbSchema } from "./state-db.js";
@@ -5108,6 +5109,9 @@ app.get("/api/gateway-status", async (req, res) => {
     // blocked-property report is unfiled; the operator view adds the regional
     // block's counts. The events themselves are /__operator/sanctions-events.json.
     // attention: the regional block is on and cannot fire (no CDN provenance; sanctionsReportWord).
+    // Our EU and UK data protection representatives (src/privacy-representatives.js):
+    // operator view only; attention while either setting is unset.
+    ...(full ? { privacyRepresentatives: privacyRepresentativesStatus() } : {}),
     sanctionsReport: (() => { try { const status = sanctionsReportWord(sanctionsReportStatus()); return full ? { status, geo: sanctionedRegionsView(), geoBlock: geoBlockProvenance() } : { status }; } catch { return { status: "unknown" }; } })(),
     mppEvmDomainFallback: full ? mppFallbackStatus() : publicFallback(mppFallbackStatus()),
     loopLag: full ? loopLagStatus() : publicLoopLag(loopLagStatus()),
