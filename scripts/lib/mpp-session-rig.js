@@ -13,7 +13,7 @@ import { createFakeTempo } from "./fake-tempo-escrow.js";
 
 export const TREASURY = "0x1111111111111111111111111111111111111111";
 export const SECRET = "session-suite-secret";
-export const PRICES = { "/api/ok": 0.01, "/api/fail": 0.01, "/api/slow": 0.01, "/api/echo": 0.01, "/api/cheap": 0.001, "/api/dear": 0.05, "/api/identity": 0.01, "/api/big": 0.01 };
+export const PRICES = { "/api/ok": 0.01, "/api/fail": 0.01, "/api/slow": 0.01, "/api/echo": 0.01, "/api/cheap": 0.001, "/api/dear": 0.05, "/api/identity": 0.01, "/api/big": 0.01, "/api/stored": 0.01 };
 
 /** The environment a session suite runs under; `extra` overrides. */
 export function sessionEnv(extra = {}) {
@@ -108,6 +108,8 @@ export async function makeApp(sessions, { slowMs = 150, onCharged = () => {}, on
   app.get("/api/cheap", ok);
   app.get("/api/dear", ok);
   app.get("/api/identity", ok);
+  // An answer the idempotency store served again (it sets this header).
+  app.get("/api/stored", (req, res) => { served.push(req.path); res.setHeader("X-Idempotent-Replay", "true"); res.json({ ok: true, stored: true }); });
   app.post("/api/echo", (req, res) => { served.push(req.path); res.json({ echo: req.body }); });
   app.get("/api/fail", (req, res) => { served.push(req.path); res.status(500).json({ error: "boom" }); });
   app.get("/api/slow", (req, res) => { served.push(req.path); setTimeout(() => res.json({ ok: true }), slowMs); });

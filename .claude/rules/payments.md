@@ -748,6 +748,8 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   takes a forgiveness ticket like an x402 channel call (`mppSessionHungUp`): credited on a granted,
   abandoned ticket, else booked owed under `mpp-session-hangup:<uuid>`. A buyer already gone
   before the route starts gets the hold back with no ticket (`releaseMppSessionCall`: nothing ran).
+  An answer the idempotency store served again (`X-Idempotent-Replay`) gives its hold back too. A
+  refusal says the call was not charged through `NOT_CHARGED` only (`scripts/test-copy-absolutes.js`).
   Every hold is listed in the store (`holds`) from the hold to its outcome; one with no outcome
   after `MPP_SESSION_HOLD_STALE_SECONDS` (600: a process that stopped mid-call) is given back by
   the sweep, once. Books: one sale per kept

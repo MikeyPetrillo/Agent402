@@ -210,6 +210,19 @@ await test("a call is charged only on a final 200: a 500 gives the hold back and
   await s.app.close();
 });
 
+await test("a stored answer served again (an idempotent replay) is not charged again", async () => {
+  const s = await scene();
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const r = await s.buyer.pay(`${s.app.base}/api/stored`);
+  assert.equal(r.res.status, 200);
+  assert.equal(r.res.headers.get("payment-receipt"), null);
+  await new Promise((r2) => setTimeout(r2, 80));
+  assert.equal((await channelOf(s, a.payload.channelId)).spent, U(0.01), "the replay's hold went back");
+  assert.equal(s.charged.length, 1);
+  assert.deepEqual(await s.store.holds.list(), []);
+  await s.app.close();
+});
+
 await test("the route's own input refusal comes before any hold", async () => {
   const s = await scene({ app: { preValidate: (req) => (req.query.bad ? { status: 400, body: { error: "bad input" } } : null) } });
   const a = await s.buyer.pay(`${s.app.base}/api/ok`);

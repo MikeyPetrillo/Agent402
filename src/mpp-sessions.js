@@ -64,6 +64,7 @@ import { relayPayerScreen } from "./payer-screen-rails.js";
 import { signingHalted } from "./signing-halt.js";
 import { mppChallengesSuppressed } from "./mpp-fallback.js";
 import { clientGoneBeforeFirstByte } from "./hangup-settlement.js";
+import { NOT_CHARGED } from "./not-charged.js";
 
 export const MPP_SESSION_WIRE = "mpp-session";
 export const MPP_SESSION_RAIL = "mpp-session";
@@ -493,7 +494,13 @@ export function mppSessionCallKept(req, res) {
   const call = mppSessionCallOf(req);
   if (!call) return false;
   if (call.state === "charged") return true;
-  return call.state === "held" && res?.statusCode === 200 && !clientGoneBeforeFirstByte(req);
+  return call.state === "held" && res?.statusCode === 200 && !isStoredAnswer(res) && !clientGoneBeforeFirstByte(req);
+}
+// An answer served again from the idempotency store (src/idempotency.js): the
+// first serving was the charge, so this one's hold goes back, as a credits
+// hold does.
+function isStoredAnswer(res) {
+  try { return String(res.getHeader("X-Idempotent-Replay") ?? "").toLowerCase() === "true" || String(res.getHeader("X-Replayed-Answer") ?? "") === "1"; } catch { return false; }
 }
 /** Give back the hold of a session call whose route never ran (the buyer was
  *  gone before the call started). No ticket is needed: nothing was spent.
@@ -637,22 +644,22 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
     if (credential?.challenge?.method !== "tempo" || credential?.challenge?.intent !== "session") return next();
     req.mppTempoCredential = true;
     const e = getEngine();
-    if (!e) return refuse402(req, res, "Session payments are not available on this server right now. Nothing was charged.", { kind: "method-unsupported", drop: true, next });
+    if (!e) return refuse402(req, res, `Session payments are not available on this server right now. ${NOT_CHARGED}`, { kind: "method-unsupported", drop: true, next });
     const notOurs = sessionChallengeNotOurs(credential.challenge, { secretKey, realm });
-    if (notOurs) return refuse402(req, res, `This credential does not answer a session challenge this server issued (${notOurs}). Nothing was charged.`, { kind: "invalid-challenge", hint: "Request the resource again and pay a fresh challenge." });
+    if (notOurs) return refuse402(req, res, `This credential does not answer a session challenge this server issued (${notOurs}). ${NOT_CHARGED}`, { kind: "invalid-challenge", hint: "Request the resource again and pay a fresh challenge." });
     const payload = credential.payload || {};
     const action = payload.action;
-    if (!["open", "voucher", "topUp", "close"].includes(action)) return refuse402(req, res, "The credential names no session action. Nothing was charged.", { kind: "invalid-payload" });
+    if (!["open", "voucher", "topUp", "close"].includes(action)) return refuse402(req, res, `The credential names no session action. ${NOT_CHARGED}`, { kind: "invalid-payload" });
     const item = priceFor(req.method, req.path, req);
     const cfg = mppSessionConfig();
-    if (!mppSessionOfferedFor(item, cfg)) return refuse402(req, res, "This route does not take session payments. Nothing was charged; pay it with one of the offers in this answer.", { kind: "method-unsupported", drop: true, next });
+    if (!mppSessionOfferedFor(item, cfg)) return refuse402(req, res, `This route does not take session payments. ${NOT_CHARGED} Pay it with one of the offers in this answer.`, { kind: "method-unsupported", drop: true, next });
     const captured = capturedRequestOf(req, baseUrl);
     const content = (action === "open" || action === "voucher") && isContentRequest(captured);
     const challengeAmount = BigInt(credential.challenge.request.amount);
     if (content) {
       const expected = usdToBaseUnits(Number(item.priceUsd), DECIMALS);
-      if (challengeAmount < expected) return refuse402(req, res, "The challenge this credential answers is priced below this route. Nothing was charged.", { kind: "payment-insufficient", hint: "Request this resource again and pay its own challenge." });
-      if (usdOf(challengeAmount) > cfg.channelMaxUsd) return refuse402(req, res, "This call is priced above what a session carries. Nothing was charged.", { kind: "method-unsupported", drop: true, next });
+      if (challengeAmount < expected) return refuse402(req, res, `The challenge this credential answers is priced below this route. ${NOT_CHARGED}`, { kind: "payment-insufficient", hint: "Request this resource again and pay its own challenge." });
+      if (usdOf(challengeAmount) > cfg.channelMaxUsd) return refuse402(req, res, `This call is priced above what a session carries. ${NOT_CHARGED}`, { kind: "method-unsupported", drop: true, next });
       // The route's own input check, before anything is held.
       if (typeof preValidate === "function") {
         const bad = preValidate(req);
@@ -667,12 +674,12 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
     const src = /^did:pkh:eip155:\d+:(0x[0-9a-fA-F]{40})$/.exec(String(credential.source || ""));
     const named = [payload.descriptor?.payer, payload.descriptor?.authorizedSigner, payload.authorizedSigner, src?.[1]].filter((a) => ADDRESS_RE.test(String(a || "")) && BigInt(a) !== 0n);
     const screened = relayPayerScreen(named, "before session validate");
-    if (screened) return sendMppProblem(res, mppProblem("verification-failed", "This payment cannot be accepted. Nothing was charged.", { status: 403 }));
+    if (screened) return sendMppProblem(res, mppProblem("verification-failed", `This payment cannot be accepted. ${NOT_CHARGED}`, { status: 403 }));
     const channelId = lower(payload.channelId);
     const method = e.methods[0];
     let parsed;
     try { parsed = { ...credential, payload: method.schema.credential.payload.parse(payload) }; }
-    catch { return refuse402(req, res, "The credential payload is malformed. Nothing was charged.", { kind: "invalid-payload" }); }
+    catch { return refuse402(req, res, `The credential payload is malformed. ${NOT_CHARGED}`, { kind: "invalid-payload" }); }
     const request = credential.challenge.request;
     let payer = null;
     try {
@@ -690,18 +697,18 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
         if (content && unsettled + amount > channelMax) {
           await withTimeout(settleMppSessionChannel(channelId, { log }), 10_000);
           unsettled = unsettledOf(await e.store.get(channelId));
-          if (unsettled + amount > channelMax) return refuse402(req, res, "This session has reached its unsettled limit while a settlement is pending. Nothing was charged; pay this call with another offer in this answer, or retry shortly.", { kind: "payment-required", drop: true, retryAfter: 30, next });
+          if (unsettled + amount > channelMax) return refuse402(req, res, `This session has reached its unsettled limit while a settlement is pending. ${NOT_CHARGED} Pay this call with another offer in this answer, or retry shortly.`, { kind: "payment-required", drop: true, retryAfter: 30, next });
         }
         if (payer) {
           const mine = await payerChannels(e.store, payer);
-          if (action === "open" && !mine.byChannel.has(channelId) && mine.byChannel.size >= cfg.payerMaxChannels) return refuse402(req, res, "This wallet already holds the most sessions this server keeps open at once. Nothing was charged and the channel was not opened; use an open session or another offer in this answer.", { kind: "payment-required", drop: true, next });
+          if (action === "open" && !mine.byChannel.has(channelId) && mine.byChannel.size >= cfg.payerMaxChannels) return refuse402(req, res, `This wallet already holds the most sessions this server keeps open at once, so the channel was not opened. ${NOT_CHARGED} Use an open session or another offer in this answer.`, { kind: "payment-required", drop: true, next });
           let others = 0n;
           for (const [id, u] of mine.byChannel) if (id !== channelId) others += u;
-          if (content && others + unsettled + amount > usdToBaseUnits(cfg.payerMaxUsd, DECIMALS)) return refuse402(req, res, "This wallet's sessions have reached their unsettled limit while settlements are pending. Nothing was charged; pay this call with another offer in this answer, or retry shortly.", { kind: "payment-required", drop: true, retryAfter: 30, next });
+          if (content && others + unsettled + amount > usdToBaseUnits(cfg.payerMaxUsd, DECIMALS)) return refuse402(req, res, `This wallet's sessions have reached their unsettled limit while settlements are pending. ${NOT_CHARGED} Pay this call with another offer in this answer, or retry shortly.`, { kind: "payment-required", drop: true, retryAfter: 30, next });
         }
-        if (content && agg.unsettled + amount > usdToBaseUnits(cfg.globalMaxUsd, DECIMALS)) return refuse402(req, res, "Session payments are paused while settlements catch up. Nothing was charged; pay this call with another offer in this answer.", { kind: "payment-required", drop: true, retryAfter: 60, next });
+        if (content && agg.unsettled + amount > usdToBaseUnits(cfg.globalMaxUsd, DECIMALS)) return refuse402(req, res, `Session payments are paused while settlements catch up. ${NOT_CHARGED} Pay this call with another offer in this answer.`, { kind: "payment-required", drop: true, retryAfter: 60, next });
       }
-      if (signingHalted() && (action === "close" || action === "open")) return refuse402(req, res, "Session payments are paused. Nothing was charged.", { kind: "method-unsupported", drop: true, retryAfter: 60, next });
+      if (signingHalted() && (action === "close" || action === "open")) return refuse402(req, res, `Session payments are paused. ${NOT_CHARGED}`, { kind: "method-unsupported", drop: true, retryAfter: 60, next });
       // Supervised from before its first charge.
       if (action === "open" || action === "voucher") await e.store.open.add(channelId, { at: Date.now() });
     } catch (err) {
@@ -710,7 +717,7 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
       noteStoreFault();
       try { log(`[mpp-session] could not check a credential: ${String(err?.shortMessage || err?.message || err).slice(0, 160)}`); } catch { /* logging only */ }
       res.setHeader("Retry-After", "5");
-      return sendMppProblem(res, mppProblem("internal-payment-error", "The session could not be checked just now, so no run was started and nothing was charged. Retry the same request.", { status: 503 }));
+      return sendMppProblem(res, mppProblem("internal-payment-error", `The session could not be checked just now, so no run was started. ${NOT_CHARGED} Retry the same request.`, { status: 503 }));
     }
     // The terminal step: open or top up on chain, accept the voucher and hold
     // this call's price, or close. One store update holds the price.
@@ -738,7 +745,7 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
         const call = { channelId, callId: randomUUID(), amountAtomic: challengeAmount };
         const how = await creditMppSessionCall(call);
         if (how !== "credited") { try { onCreditRefused(req, { tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer, priceUsd: usdOf(challengeAmount) }, how); } catch { /* booking only */ } }
-        return sendMppProblem(res, mppProblem("verification-failed", "This payment cannot be accepted. Nothing was charged.", { status: 403 }));
+        return sendMppProblem(res, mppProblem("verification-failed", `This payment cannot be accepted.${how === "credited" ? ` ${NOT_CHARGED}` : ""}`, { status: 403 }));
       }
     }
     const receiptHeader = (() => { try { return Receipt.serialize(receipt); } catch { return null; } })();
@@ -764,7 +771,7 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
       const how = await creditMppSessionCall(call);
       if (how !== "credited") { try { onCreditRefused(req, { tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer, priceUsd: call.priceUsd }, how); } catch { /* booking only */ } }
       res.setHeader("Retry-After", "5");
-      return sendMppProblem(res, mppProblem("internal-payment-error", "The session could not be recorded just now, so no run was started and nothing was charged. Retry with a fresh voucher.", { status: 503 }));
+      return sendMppProblem(res, mppProblem("internal-payment-error", `The session could not be recorded just now, so no run was started.${how === "credited" ? ` ${NOT_CHARGED}` : ""} Retry with a fresh voucher.`, { status: 503 }));
     }
     agg = { ...agg, unsettled: agg.unsettled + challengeAmount };
     // The hold given back (the answer did not end 200, or nothing ran).
@@ -797,7 +804,7 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
     // The receipt rides a 200 only: on anything else the hold is given back.
     const origWriteHead = res.writeHead;
     res.writeHead = function mppSessionReceiptHead(...args) {
-      try { if (res.statusCode === 200 && receiptHeader && !res.headersSent) res.setHeader("Payment-Receipt", receiptHeader); } catch { /* the answer goes out regardless */ }
+      try { if (res.statusCode === 200 && receiptHeader && !res.headersSent && !isStoredAnswer(res)) res.setHeader("Payment-Receipt", receiptHeader); } catch { /* the answer goes out regardless */ }
       return origWriteHead.apply(this, args);
     };
     res.once("finish", () => {
@@ -805,7 +812,7 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
       // A buyer gone before the first byte is the hang-up recorder's to
       // decide (mppSessionHungUp); a hold nobody decides is the sweep's.
       if (clientGoneBeforeFirstByte(req)) return;
-      if (res.statusCode === 200) {
+      if (res.statusCode === 200 && !isStoredAnswer(res)) {
         call.state = "charged";
         void dropHold(call);
         try { onCharged(req, call); } catch { /* bookkeeping only */ }
