@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1181 variables in 118 groups.
+1179 variables in 118 groups.
 
 ## Contents
 
@@ -1706,8 +1706,6 @@ holds it.
 | `JEV_MODEL` | Jev model. | `jev-1.14.0` | `src/discovery-rerank.js`, `src/tool-judge.js`, `src/tools/judge-kit.js` and 1 more |
 | `JOB_NOTIFY` | Job-done notices (on, exactly; off by default): an async job or MCP task may name an optional https URL for one signed POST, or one optional email address for one plain message, when it ends (src/job-notify.js); either is held in memory until sent or the job expires. |  | `src/job-notify.js` |
 | `JOB_NOTIFY_STOPS_DIR` | Directory for the job-done email stop list, one file per stopped address's keyed hash (never an address), when no state database is configured; memory when unset (src/job-notify-stops.js). With a state database each stop is one row in its records table. |  | `src/job-notify-stops.js` |
-| `JUPITER_API_BASE` | Jupiter API base. |  | `src/tools/solana-intel-kit.js` |
-| `JUPITER_API_KEY` | Jupiter API key (a credential, set on the host). |  | `src/tools/solana-intel-kit.js` |
 | `KALSHI_TOOLS` | on lists the prediction-market tools that read the Kalshi API; unset or any other value leaves them unlisted and their routes answer a free 503. |  | `src/kalshi-switch.js` |
 | `LARGE_BODY_INFLIGHT_MAX_MB` | Large body inflight maximum MB. |  | `src/large-body-gate.js` |
 | `LEASE_RELEASE_RETRY_MS` | Lease release retry, in milliseconds. |  | `src/state-db.js` |

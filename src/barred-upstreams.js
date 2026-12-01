@@ -1,6 +1,6 @@
 // Data sources this server does not read, serve or credit: each one's terms
-// bar commercial use of its data without written permission, and the tools
-// that read one were rebuilt on cleared sources. No tracked file outside this
+// bar commercial use of its data, or passing it on, without written
+// permission, and the tools that read one were rebuilt on cleared sources. No tracked file outside this
 // list and its guard names one (scripts/test-barred-upstreams.js scans the
 // shipped code, the ops scripts, the docs, the wiki and the package READMEs),
 // so a read, a credit line or a description cannot bring one back.
@@ -17,6 +17,16 @@ export const BARRED_UPSTREAMS = Object.freeze([
     hosts: Object.freeze(["gopluslabs.io"]),
     reason: "its API license bars commercial use of its data without written permission",
     replacedBy: "src/tools/token-facts.js (token-safety, token-risk, token-risk-pro)",
+  }),
+  Object.freeze({
+    name: "Jupiter token index",
+    // The source as a source (its index, API, license, credit line or a
+    // setting named for it). The bare word is a token's own name in the
+    // examples and is not matched.
+    mention: "powered[\\s_-]by[\\s_-]jupiter|jupiter(?:'s)?[\\s_-]?(?:api|index|audit|aggregator|token[\\s_-]index|license|lookup|search)|jupiter_[a-z]",
+    hosts: Object.freeze(["jup.ag"]),
+    reason: "its API license bars passing on content obtained through the API and combining it with content from other sources",
+    replacedBy: "src/tools/solana-pool-price.js and the chain reads in src/tools/solana-intel-kit.js (sol-token-safety, sol-token-search, sol-price, token-brief)",
   }),
 ]);
 

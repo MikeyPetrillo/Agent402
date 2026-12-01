@@ -6,13 +6,16 @@
 // shapes on fixtures cut from live responses (2026-08-22), the upstream error
 // mapping (429 -> 503, 5xx -> 502, 400/404 -> 422, non-JSON -> 502, transport
 // deadline expiry or transport failure -> 503 naming the upstream and the
-// step), and that every request goes to one of the three
-// allowed hosts with the validated mint in the path.
+// step), and that every request goes to one of the
+// allowed hosts (the two public sources and the chain lane) with the
+// validated mint in the path.
 
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { isHost, urlMatches } from "./lib/url-host.js";
-import { SOLANA_INTEL_TOOLS, MINTS, __test, jupiterBase, jupiterHeaders, tokenIndexLookup, priceOfMint, SOL_PRICE_MAX_MINTS } from "../src/tools/solana-intel-kit.js";
-import { RUGCHECK_ATTRIBUTION, JUPITER_ATTRIBUTION } from "../src/data-attribution.js";
+import { SOLANA_INTEL_TOOLS, MINTS, __test, pricePoolsOf, chainPriceOf, SOL_USD_POOL, PAIR_INDEX_FIGURES, SOL_PRICE_MAX_MINTS } from "../src/tools/solana-intel-kit.js";
+import { POOL_PROGRAMS, base58Of, decodePool, decodeMint, decodeTokenMetadata, tokenAccountAmount, poolPriceAinB } from "../src/tools/solana-pool-price.js";
+import { RUGCHECK_ATTRIBUTION } from "../src/data-attribution.js";
+import { WHIRL, CPMM, B58, b58bytes, b64, MINT_PARSED, METADATA, MINT_BYTES, SQRT_POOL, VAULT_POOL, TOKEN_ACCOUNT, rpcResult } from "./lib/solana-chain-fixtures.js";
 import { TOKEN_FACTS_NOTICE } from "../src/token-claims.js";
 
 const realFetch = globalThis.fetch;
@@ -23,7 +26,7 @@ const h = (slug) => SOLANA_INTEL_TOOLS.find((t) => t.slug === slug).handler;
 const jsonRes = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(body) });
 const textRes = (text, status = 200) => ({ ok: status >= 200 && status < 300, status, text: async () => text });
 
-const ALLOWED_HOSTS = new Set(["api.rugcheck.xyz", "api.dexscreener.com", "api.jup.ag", "rpc.test.invalid"]);
+const ALLOWED_HOSTS = new Set(["api.rugcheck.xyz", "api.dexscreener.com", "rpc.test.invalid", "solana-rpc.publicnode.com"]);
 let calls = [];
 const stub = (handler) => {
   calls = [];
@@ -62,7 +65,7 @@ const RC_SUMMARY_CLEAN = { tokenProgram: "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEp
 const RC_REPORT = {
   mint: JUP, tokenProgram: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", creator: null, creatorBalance: 0,
   token: { mintAuthority: null, supply: 6862431164927844, decimals: 6, isInitialized: true, freezeAuthority: "7dGbd2QZcCKcTndnHcTL8q7SMVXAkp688NTQYwrRCrar" },
-  tokenMeta: { name: "Jupiter", symbol: "JUP", uri: "https://static.jup.ag/jup/metadata.json", mutable: true, updateAuthority: "61aq585V8cR2sZBeawJFt2NPqmN7zDi1sws4KLs5xHXV" },
+  tokenMeta: { name: "Jupiter", symbol: "JUP", uri: "https://static.token.example/metadata.json", mutable: true, updateAuthority: "61aq585V8cR2sZBeawJFt2NPqmN7zDi1sws4KLs5xHXV" },
   topHolders: [
     { address: "A1", owner: "O1", amount: 1, decimals: 6, pct: 30, uiAmount: 1700000000.1, insider: false },
     { address: "A2", owner: "POOL", amount: 1, decimals: 6, pct: 20, uiAmount: 1, insider: false },
@@ -93,7 +96,7 @@ const DS_PAIR = (over = {}) => ({
   priceChange: { m5: 0.1, h1: -0.4, h6: -0.01, h24: -6.39 },
   liquidity: { usd: 71508214.54, base: 10384, quote: 56337 }, fdv: 6949791664855, marketCap: 3296507768964,
   pairCreatedAt: Date.now() - 36 * 3_600_000,
-  info: { imageUrl: "https://cdn/x.png", websites: [{ url: "https://jup.ag" }], socials: [] },
+  info: { imageUrl: "https://cdn/x.png", websites: [{ url: "https://token.example" }], socials: [] },
   ...over,
 });
 
@@ -121,20 +124,19 @@ const DS_PRICES = [
   // USDC appears only as a quote token: its price is the base's USD price over its price in USDC.
   PRICE_PAIR("sol-deep-dup", SOL, USDC, 93.7085, 93.7, 48_000_000, 3.93, "bsc"),
 ];
-// One RPC answer for the mint accounts: each parsed mint carries its decimals.
-const RPC_MINTS = (decimals, slot = 440919037) => ({ jsonrpc: "2.0", id: 1, result: { context: { slot }, value: decimals.map((d) => (d == null ? null : { data: { parsed: { info: { decimals: d } } } })) } });
-
-const JUP_TOKEN = {
-  id: JUP, name: "Jupiter", symbol: "JUP", decimals: 6, dev: "JUPh", circSupply: 3320312968.08, totalSupply: 6862431164.927844, tokenProgram: "Tokenkeg",
-  mintAuthority: null, freezeAuthority: null, holderCount: 835540, fdv: 1395785031.7767274, mcap: 675335464.9800633, usdPrice: 0.20339512313219738, liquidity: 3092754.4836603072,
-  firstPool: { id: "2psp", createdAt: "2024-01-29T17:33:29Z" },
-  audit: { mintAuthorityDisabled: true, freezeAuthorityDisabled: true, topHoldersPercentage: 15.283979984372376, devMints: 1 },
-  organicScore: 99.31366867390821, organicScoreLabel: "high", isVerified: true, tags: ["strict", "verified", "defi"], createdAt: "2025-07-25T13:18:02Z", updatedAt: "2026-08-22T12:11:21Z",
-  stats24h: { priceChange: -2.4, holderChange: 0.1, liquidityChange: -1.2, buyVolume: 26393315.63, sellVolume: 25232958.32, numBuys: 1696, numSells: 1735, numTraders: 1191, numNetBuyers: 668 },
-};
-// USDC shape: audit block lacks the *Disabled flags, top-level authorities present (live 2026-08-22).
-const JUP_TOKEN_USDC = { ...JUP_TOKEN, id: USDC, name: "USD Coin", symbol: "USDC", mintAuthority: "BJE5", freezeAuthority: "7dGb", audit: { topHoldersPercentage: 20 } };
-const JUP_TOKEN_OTHER = { ...JUP_TOKEN, id: "9BEcn9aPEmhSPbPQeFGjidRiEKki46fVQDyPpSQXPA2D", name: "Jupiter Lend USDC", symbol: "jlUSDC" };
+// ---- chain fixtures (scripts/lib/solana-chain-fixtures.js) ---------------
+const RPC = "https://rpc.test.invalid/solana";
+const PUBLIC_LANE_HOST = "solana-rpc.publicnode.com";
+const rpcAnswer = (opts, table) => Promise.resolve(jsonRes(rpcResult(JSON.parse(opts.body), table)));
+const rpcCalls = () => calls.filter((c) => isHost(c.url, "rpc.test.invalid") || isHost(c.url, PUBLIC_LANE_HOST)).map((c) => JSON.parse(c.opts.body));
+/** Every key an answer carries, at any depth. */
+function keysDeep(v, out = new Set()) {
+  if (Array.isArray(v)) for (const x of v) keysDeep(x, out);
+  else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { out.add(k); keysDeep(x, out); }
+  return out;
+}
+const indexFiguresIn = (answer) => PAIR_INDEX_FIGURES.filter((k) => keysDeep(answer).has(k));
+const VAULT_A = "EP2ib6dYdEeqD8MfE2ezHCxX3kP3K2eLKkirfPm5eyMx", VAULT_B = "D6NdKrKNQPmRZCCnG1GqXtF7MMoHB7qR6GU5TkG59Qz1";
 
 try {
   // --------------------------------------------------------------------------
@@ -184,67 +186,111 @@ try {
   await throws(h("sol-price")({ mints: [] }), 400, "price: empty mints");
   await throws(h("sol-price")({ mints: Array.from({ length: SOL_PRICE_MAX_MINTS + 1 }, () => JUP) }), 400, `price: ${SOL_PRICE_MAX_MINTS + 1} mints`);
   await throws(h("sol-price")({ mints: [JUP, "bad"] }), 400, "price: one bad mint fails the batch");
-  await throws(tokenIndexLookup(""), 400, "token index lookup: empty query");
   ok(calls.length === 0, "no egress happened during validation failures");
 
   // --------------------------------------------------------------------------
-  // sol-token-safety
+  // sol-token-safety: the mint account on chain + the report summary
   // --------------------------------------------------------------------------
-  stub((url) => {
-    if (isHost(url, "api.rugcheck.xyz")) return Promise.resolve(jsonRes(RC_SUMMARY));
-    if (urlMatches(url, "api.jup.ag", "/tokens/v2/search")) return Promise.resolve(jsonRes([JUP_TOKEN_OTHER, JUP_TOKEN]));
+  const prevRpcSafety = process.env.SOLANA_RPC_URL;
+  process.env.SOLANA_RPC_URL = RPC;
+  // Ten largest accounts hold 462 of a supply of 1000 (raw units).
+  const TOP_ACCOUNTS = [...Array.from({ length: 10 }, (_, k) => ({ address: `T${k}`, amount: k === 0 ? "300" : "18", decimals: 6 })), { address: "T10", amount: "500", decimals: 6 }];
+  const safetyStub = (table, summary = RC_SUMMARY) => (url, opts) => {
+    if (isHost(url, "api.rugcheck.xyz") && url.endsWith("/report/summary")) return Promise.resolve(jsonRes(summary));
+    if (url === RPC) return rpcAnswer(opts, table);
     return Promise.reject(new Error("unexpected url " + url));
-  });
+  };
+  stub(safetyStub({ accounts: (k, idx) => (idx === 0 ? MINT_PARSED({ supply: "1000" }) : METADATA(JUP, "Jupiter", "JUP")), largest: TOP_ACCOUNTS }));
   let r = await h("sol-token-safety")({ mint: JUP });
-  ok(calls.length === 2 && calls.some((c) => c.url === `https://api.rugcheck.xyz/v1/tokens/${JUP}/report/summary`), "safety: RugCheck summary URL carries the mint");
-  ok(calls.some((c) => c.url.includes(`/tokens/v2/search?query=${JUP}`)), "safety: Jupiter search URL carries the mint");
+  ok(calls.length === 3 && calls.some((c) => c.url === `https://api.rugcheck.xyz/v1/tokens/${JUP}/report/summary`), `safety: three reads, the summary URL carries the mint (${calls.length})`);
+  {
+    const rc = rpcCalls();
+    const acct = rc.find((b) => b.method === "getMultipleAccounts");
+    ok(rc.length === 2 && acct.params[0][0] === JUP && acct.params[0].length === 2 && acct.params[1].encoding === "jsonParsed" && rc.some((b) => b.method === "getTokenLargestAccounts" && b.params[0] === JUP), "safety: ONE batched account read (the mint and its metadata account) and one largest-accounts read, both for the mint");
+    ok(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(acct.params[0][1]) && acct.params[0][1] !== JUP, "safety: the second address is the mint's derived metadata account");
+  }
+  ok(calls.every((c) => !/jup\.ag/.test(c.url)) && calls.every((c) => ALLOWED_HOSTS.has(new URL(c.url).host)), "safety: no read leaves for a token index");
   ok(r.lpLockedPct === 8.98, "safety: lpLockedPct");
   // The source's own score, risk levels and verdict words never reach the
   // answer (owner decision 2026-11-24): only facts computed here.
   ok(!["score", "scoreNormalised", "risks", "riskCounts", "riskLevel", "rugged", "verdict"].some((k) => k in r) && !/danger|"warn"|"good"/i.test(JSON.stringify(r)), "safety: no score, risk level, risk label or verdict word is passed through");
   ok(r.flags.map((f) => f.id).join() === "lp-locked-under-50" && r.flags[0].value === 8.98 && r.unknown.length === 0, `safety: the named facts found, with values (${JSON.stringify(r.flags)})`);
   ok(r.notice === TOKEN_FACTS_NOTICE, "safety: the fixed notice rides the answer");
-  ok(r.token.symbol === "JUP" && r.token.holderCount === 835540, "safety: Jupiter exact-mint match picked (not the first row)");
-  ok(!["isVerified", "organicScore", "organicScoreLabel"].some((k) => k in r.token), "safety: the aggregator's own verified flag and organic score are not passed through");
-  ok(r.authorities.mintAuthorityDisabled === true && r.authorities.freezeAuthorityDisabled === true, "safety: authorities from Jupiter audit");
-  ok(r.holders.topHoldersPct === 15.28 && r.holders.devMints === 1, "safety: holder facts");
-  ok(Array.isArray(r.source) && r.source.includes("rugcheck") && typeof r.fetchedAt === "string", "safety: source + fetchedAt");
-  ok(r.credit === `${RUGCHECK_ATTRIBUTION} ${JUPITER_ATTRIBUTION}`, "safety: the answer credits both sources it reads, each in its required words");
+  ok(r.token.name === "Jupiter" && r.token.symbol === "JUP" && r.token.decimals === 6, "safety: name and symbol from the metadata account, decimals from the mint account");
+  ok(r.authorities.mintAuthorityDisabled === true && r.authorities.freezeAuthorityDisabled === true && r.authorities.mintAuthority === null, "safety: authorities from the mint account");
+  ok(r.holders.topHoldersPct === 46.2, `safety: the ten largest accounts' share of the supply read on chain, the eleventh left out (${r.holders.topHoldersPct})`);
+  // The answer shape is the one buyers had: every key still there.
+  ok(JSON.stringify(Object.keys(r.token)) === '["name","symbol","decimals","holderCount","launchpad"]' && JSON.stringify(Object.keys(r.holders)) === '["topHoldersPct","devBalancePct","devMints"]' && JSON.stringify(Object.keys(r.authorities)) === '["mintAuthorityDisabled","freezeAuthorityDisabled","mintAuthority","freezeAuthority"]', "safety: the token, holders and authorities blocks keep every key");
+  ok(r.token.holderCount === null && r.token.launchpad === null && r.holders.devBalancePct === null && r.holders.devMints === null, "safety: the four fields this server does not compute are null");
+  ok(["token.holderCount", "token.launchpad", "holders.devBalancePct", "holders.devMints"].every((k) => typeof r.nullReasons[k] === "string" && r.nullReasons[k].length > 20) && !("holders.topHoldersPct" in r.nullReasons), `safety: each null carries its reason (${Object.keys(r.nullReasons).join(", ")})`);
+  ok(JSON.stringify(r.source) === '["rugcheck","solana-rpc"]' && r.blockId === 440919037 && typeof r.fetchedAt === "string", "safety: source names the chain read, with the slot");
+  ok(r.credit === RUGCHECK_ATTRIBUTION, "safety: the answer credits the report source, and no other");
+  ok(r.fullReport === null && !calls.some((c) => c.url.endsWith("/report")), "safety: the chain read carried token and authorities, so the full report is never read");
+  {
+    // The published example has the answer's own keys.
+    const ex = SOLANA_INTEL_TOOLS.find((t) => t.slug === "sol-token-safety").discovery.output.example;
+    const missing = Object.keys(r).filter((k) => !(k in ex) && k !== "note" && k !== "untrustedContent");
+    ok(missing.length === 0 && JSON.stringify(Object.keys(ex.token)) === JSON.stringify(Object.keys(r.token)), `safety: the published example carries the answer's keys (missing: ${missing.join(", ") || "none"})`);
+  }
 
-  ok(r.fullReport === null && !calls.some((c) => c.url.endsWith("/report")), "safety: summary + Jupiter carried every field, so the full report is never read");
+  // Live authorities read live, with their addresses; a token program's own
+  // metadata extension names the token when there is no metadata account.
+  stub(safetyStub({ accounts: (k, idx) => (idx === 0 ? MINT_PARSED({ supply: "1000", mintAuthority: "BJE5MMbqXjVwjAF7oxwPYXnTXDyspzZyt4vwenNw5ruG", freezeAuthority: "7dGbd2QZcCKcTndnHcTL8q7SMVXAkp688NTQYwrRCrar", extensions: [{ extension: "tokenMetadata", state: { name: "PayPal USD", symbol: "PYUSD" } }] }) : null), largest: [{ address: "T", amount: "600", decimals: 6 }] }, RC_SUMMARY_CLEAN));
+  r = await h("sol-token-safety")({ mint: USDC });
+  ok(r.authorities.mintAuthorityDisabled === false && r.authorities.freezeAuthorityDisabled === false && r.authorities.mintAuthority === "BJE5MMbqXjVwjAF7oxwPYXnTXDyspzZyt4vwenNw5ruG", "safety: live authorities read live, with their addresses");
+  ok(["mint-authority-live", "freeze-authority-live", "top-holders-50-or-more"].every((id) => r.flags.some((f) => f.id === id)) && r.holders.topHoldersPct === 60, `safety: live authorities and a 60% top share are flags (${r.flags.map((f) => f.id).join(",")})`);
+  ok(r.token.name === "PayPal USD" && r.token.symbol === "PYUSD", "safety: the token program's own metadata extension names the token");
 
-  // Jupiter does not index the mint: the full report fills token and
-  // authorities (and only those), and says so.
-  stub((url) => url.endsWith("/report/summary") ? Promise.resolve(jsonRes(RC_SUMMARY_CLEAN)) : url.endsWith(`/tokens/${PUMP}/report`) ? Promise.resolve(jsonRes({ ...RC_REPORT, mint: PUMP })) : Promise.resolve(jsonRes([])));
+  // No metadata anywhere: name and symbol are null, each with its reason.
+  stub(safetyStub({ accounts: (k, idx) => (idx === 0 ? MINT_PARSED({ supply: "1000" }) : null), largest: TOP_ACCOUNTS }));
   r = await h("sol-token-safety")({ mint: PUMP });
-  ok(calls.length === 3 && calls.filter((c) => c.url.endsWith(`/tokens/${PUMP}/report`)).length === 1, `safety: a Jupiter miss reads the full report once (${calls.length} reads)`);
+  ok(r.token.name === null && r.token.symbol === null && /no name/.test(r.nullReasons["token.name"]) && /no symbol/.test(r.nullReasons["token.symbol"]) && r.token.decimals === 6, "safety: a mint with no metadata answers null name and symbol with the reason");
+  // A metadata account that names another mint is not this mint's name.
+  stub(safetyStub({ accounts: (k, idx) => (idx === 0 ? MINT_PARSED({ supply: "1000" }) : METADATA(USDC, "USD Coin", "USDC")), largest: TOP_ACCOUNTS }));
+  r = await h("sol-token-safety")({ mint: PUMP });
+  ok(r.token.name === null, "safety: a metadata account naming another mint is not read as this mint's name");
+
+  // The largest-accounts read not answering leaves the share null with why;
+  // the rest of the answer lands.
+  stub(safetyStub({ accounts: (k, idx) => (idx === 0 ? MINT_PARSED({ supply: "1000" }) : METADATA(JUP, "Jupiter", "JUP")), largest: null }));
+  r = await h("sol-token-safety")({ mint: JUP });
+  ok(r.holders.topHoldersPct === null && /refused/.test(r.nullReasons["holders.topHoldersPct"]) && r.unknown.some((u) => u.field === "topHoldersPct" && /refused/.test(u.reason)) && r.token.symbol === "JUP", `safety: a refused largest-accounts read is a null with its reason, in nullReasons and unknown (${r.nullReasons["holders.topHoldersPct"]})`);
+  // With no RPC configured the public lane reads the mint, and says the
+  // largest-accounts read is not served there (no request is sent for it).
+  delete process.env.SOLANA_RPC_URL;
+  stub((url, opts) => (url.endsWith("/report/summary") ? Promise.resolve(jsonRes(RC_SUMMARY)) : isHost(url, PUBLIC_LANE_HOST) ? rpcAnswer(opts, { accounts: (k, idx) => (idx === 0 ? MINT_PARSED({ supply: "1000" }) : METADATA(JUP, "Jupiter", "JUP")) }) : Promise.reject(new Error("unexpected url " + url))));
+  r = await h("sol-token-safety")({ mint: JUP });
+  ok(rpcCalls().length === 1 && rpcCalls()[0].method === "getMultipleAccounts" && r.token.symbol === "JUP" && r.holders.topHoldersPct === null && /public chain lane/.test(r.nullReasons["holders.topHoldersPct"]), "safety: the public lane reads the mint in one request and sends no largest-accounts read");
+  process.env.SOLANA_RPC_URL = RPC;
+
+  // The chain read does not answer: the full report fills token and
+  // authorities (and only those), and says so.
+  stub((url, opts) => url.endsWith("/report/summary") ? Promise.resolve(jsonRes(RC_SUMMARY_CLEAN)) : url.endsWith(`/tokens/${PUMP}/report`) ? Promise.resolve(jsonRes({ ...RC_REPORT, mint: PUMP })) : Promise.resolve(textRes("x", 500)));
+  r = await h("sol-token-safety")({ mint: PUMP });
+  ok(calls.filter((c) => c.url.endsWith(`/tokens/${PUMP}/report`)).length === 1, `safety: a chain read that does not answer reads the full report once (${calls.length} reads)`);
   ok(!("riskLevel" in r) && !("scoreNormalised" in r) && r.flags.some((f) => f.id === "freeze-authority-live" && f.value === "7dGbd2QZcCKcTndnHcTL8q7SMVXAkp688NTQYwrRCrar"), "safety: a live freeze authority from the report is a flag with its address; no score");
-  ok(r.token?.symbol === "JUP" && r.token.decimals === 6 && r.token.holderCount === 2873512 && !("isVerified" in r.token) && !("organicScore" in r.token) && r.token.launchpad === "Pump.Fun", "safety: token block from the report; no outside verified flag or score");
+  ok(r.token?.symbol === "JUP" && r.token.decimals === 6 && r.token.holderCount === 2873512 && r.token.launchpad === "Pump.Fun" && !("token.holderCount" in r.nullReasons), "safety: token block from the report, and a field it filled carries no null reason");
   ok(r.authorities?.mintAuthorityDisabled === true && r.authorities.freezeAuthorityDisabled === false && r.authorities.freezeAuthority === "7dGbd2QZcCKcTndnHcTL8q7SMVXAkp688NTQYwrRCrar", "safety: authorities from the report (a live freeze authority reads live, with its address)");
-  ok(r.holders === null, "safety: holders stays null without Jupiter (no measure is substituted)");
-  ok(r.fullReport?.read === true && r.fullReport.needed.join(",") === "token,authorities" && r.fullReport.filled.join(",") === "token,authorities" && r.source.includes("rugcheck-report"), `safety: fullReport names what it filled (${JSON.stringify(r.fullReport)})`);
+  ok(r.holders.topHoldersPct === null && r.holders.devMints === null && typeof r.nullReasons["holders.topHoldersPct"] === "string", "safety: the holders block keeps its keys, null with reasons, when the chain did not answer");
+  ok(r.fullReport?.read === true && r.fullReport.needed.join(",") === "token,authorities" && r.fullReport.filled.join(",") === "token,authorities" && r.source.includes("rugcheck-report") && r.blockId === null, `safety: fullReport names what it filled (${JSON.stringify(r.fullReport)})`);
 
   // The report read failing is not the buyer's loss: the fields stay null,
   // the answer still lands, and fullReport says why.
-  stub((url) => url.endsWith("/report/summary") ? Promise.resolve(jsonRes(RC_SUMMARY_CLEAN)) : url.endsWith("/report") ? Promise.resolve(textRes("x", 500)) : Promise.resolve(jsonRes([])));
+  stub((url) => url.endsWith("/report/summary") ? Promise.resolve(jsonRes(RC_SUMMARY_CLEAN)) : Promise.resolve(textRes("x", 500)));
   r = await h("sol-token-safety")({ mint: PUMP });
-  ok(r.token === null && r.authorities === null && r.unknown.some((u) => u.field === "mintAuthorityDisabled" && /full report/.test(u.reason)) && r.fullReport?.read === false && r.fullReport.why === "upstream-error" && !r.source.includes("rugcheck-report"), `safety: a failed report read leaves null blocks and names why (${JSON.stringify(r.fullReport)})`);
+  ok(r.token === null && r.authorities === null && r.unknown.some((u) => u.field === "mintAuthorityDisabled" && /full report/.test(u.reason)) && r.fullReport?.read === false && r.fullReport.why === "upstream-error" && !r.source.includes("rugcheck-report"), `safety: a failed report read leaves null blocks and says why (${JSON.stringify(r.fullReport)})`);
 
-  // A summary with no score no longer reads the full report: no published
-  // field needs it while Jupiter indexes the mint.
-  stub((url) => url.endsWith("/report/summary") ? Promise.resolve(jsonRes({ tokenProgram: "T", risks: [], lpLockedPct: 5 })) : url.endsWith("/report") ? Promise.resolve(jsonRes(RC_REPORT)) : Promise.resolve(jsonRes([JUP_TOKEN_OTHER, JUP_TOKEN])));
-  r = await h("sol-token-safety")({ mint: JUP });
-  ok(r.lpLockedPct === 5 && r.token.symbol === "JUP" && r.fullReport === null && !calls.some((c) => c.url.endsWith("/report")), `safety: a scoreless summary needs no report read (${JSON.stringify(r.fullReport)})`);
+  // An address that holds no mint account: the chain answered, so the full
+  // report is not read for it, and the answer says what the address is not.
+  stub(safetyStub({ accounts: () => null }, RC_SUMMARY_CLEAN));
+  r = await h("sol-token-safety")({ mint: PUMP });
+  ok(r.token === null && r.fullReport === null && r.unknown.some((u) => /no token mint account/.test(u.reason)), `safety: an address with no mint account says so and reads no report (${JSON.stringify(r.unknown).slice(0, 160)})`);
+  if (prevRpcSafety === undefined) delete process.env.SOLANA_RPC_URL; else process.env.SOLANA_RPC_URL = prevRpcSafety;
 
   // Concurrent reads of one mint's full report share one request.
   stub((url) => url.endsWith(`/tokens/${JUP}/report`) ? new Promise((res) => setTimeout(() => res(jsonRes(RC_REPORT)), 20)) : Promise.reject(new Error("bad url " + url)));
   await Promise.all([h("sol-token-report")({ mint: JUP }), h("sol-token-holders")({ mint: JUP, limit: 5 })]);
   ok(calls.length === 1 && __test.reportReadsInflight() === 0, `report + holders in parallel for one mint spend one report read (${calls.length})`);
-
-  stub((url) => url.includes("rugcheck") ? Promise.resolve(jsonRes(RC_SUMMARY_CLEAN)) : Promise.resolve(jsonRes([JUP_TOKEN_USDC])));
-  r = await h("sol-token-safety")({ mint: USDC });
-  ok(r.authorities.mintAuthorityDisabled === false && r.authorities.freezeAuthorityDisabled === false && r.authorities.mintAuthority === "BJE5", "safety: live authorities derived when audit flags are absent");
-
   // --------------------------------------------------------------------------
   // sol-token-report
   // --------------------------------------------------------------------------
@@ -285,7 +331,7 @@ try {
   // The RPC fallback restores it. CI holds no SOLANA_RPC_URL, so the live path
   // is unreachable there and this is the only place the logic is pinned.
   const RC_NO_HOLDERS = { ...RC_REPORT, topHolders: [] };
-  const RPC = "https://rpc.test.invalid/k";
+  const HOLDERS_RPC = "https://rpc.test.invalid/k";  // this block's own lane
   const rpcStub = (largest, owners) => (url, opts) => {
     if (new URL(String(url)).host !== "rpc.test.invalid") return Promise.resolve(jsonRes(RC_NO_HOLDERS));
     const body = JSON.parse(opts.body);
@@ -304,57 +350,72 @@ try {
     { data: { parsed: { info: { owner: "W2" } } } },
   ];
   const prevRpc = process.env.SOLANA_RPC_URL;
-  process.env.SOLANA_RPC_URL = RPC;
+  process.env.SOLANA_RPC_URL = HOLDERS_RPC;
   stub(rpcStub(LARGEST, OWNERS));
   r = await h("sol-token-holders")({ mint: JUP, limit: 10 });
-  ok(r.holders.length === 2, "holders: RPC fallback fills the table RugCheck emptied");
-  ok(r.holders[0].tokenAccount === "TA1" && r.holders[0].owner === "W1", "holders: RPC rows carry the owner wallet, not just the token account");
+  ok(r.holders.length === 2, "holders: HOLDERS_RPC fallback fills the table RugCheck emptied");
+  ok(r.holders[0].tokenAccount === "TA1" && r.holders[0].owner === "W1", "holders: HOLDERS_RPC rows carry the owner wallet, not just the token account");
   // pct is a share of the mint's own raw supply, the figure RugCheck published,
   // never a share of the top 20 (which would read 75% for a 3-of-4 holder).
-  ok(r.holders[0].pct === 30 && r.holders[1].pct === 10, "holders: RPC pct is measured against total supply");
+  ok(r.holders[0].pct === 30 && r.holders[1].pct === 10, "holders: HOLDERS_RPC pct is measured against total supply");
   ok(r.concentration && r.concentration.top1Pct === 30, "holders: concentration is computed on the fallback rows");
   ok(r.holdersSource === "solana-rpc" && r.source === "rugcheck+rpc", "holders: the fallback names its own source");
   ok(r.credit === RUGCHECK_ATTRIBUTION, "holders: the answer credits RugCheck (its holder count) on the fallback path too");
   // The insider flag only exists on the RugCheck path. Saying so is the
   // difference between "no insiders" and "we did not measure insiders".
-  ok(r.insiderFlagAvailable === false && r.holders.every((x) => x.insider === false), "holders: insider flag declared unavailable on the RPC path");
+  ok(r.insiderFlagAvailable === false && r.holders.every((x) => x.insider === false), "holders: insider flag declared unavailable on the HOLDERS_RPC path");
   ok(!r.note, "holders: a filled table carries no empty-data note");
   // sol-token-report shares the block and had the same hollow shape.
   stub(rpcStub(LARGEST, OWNERS));
   r = await h("sol-token-report")({ mint: JUP });
   ok((r.holders?.rows || []).length === 2 && r.holders.concentration.top1Pct === 30, "report: the same fallback fills its holders block");
-  // An RPC that answers nothing degrades to the honest empty, never a crash and
+  // An HOLDERS_RPC that answers nothing degrades to the honest empty, never a crash and
   // never an invented table.
   stub(rpcStub([], []));
   r = await h("sol-token-holders")({ mint: JUP });
-  ok(r.holders.length === 0 && r.concentration === null && r.holdersSource === null, "holders: a silent RPC leaves an honest empty");
+  ok(r.holders.length === 0 && r.concentration === null && r.holdersSource === null, "holders: a silent HOLDERS_RPC leaves an honest empty");
   ok(/no top-holder table/i.test(String(r.note)), "holders: the empty case says why, naming both sources");
-  // With no RPC configured at all the fallback is skipped, not attempted.
+  // With no HOLDERS_RPC configured at all the fallback is skipped, not attempted.
   process.env.SOLANA_RPC_URL = "";
   stub(() => Promise.resolve(jsonRes(RC_NO_HOLDERS)));
   r = await h("sol-token-holders")({ mint: JUP });
-  ok(r.holders.length === 0 && calls.every((c) => new URL(c.url).host === "api.rugcheck.xyz"), "holders: no RPC configured means no RPC call");
+  ok(r.holders.length === 0 && calls.every((c) => new URL(c.url).host === "api.rugcheck.xyz"), "holders: no HOLDERS_RPC configured means no HOLDERS_RPC call");
   if (prevRpc === undefined) delete process.env.SOLANA_RPC_URL; else process.env.SOLANA_RPC_URL = prevRpc;
 
   // --------------------------------------------------------------------------
-  // sol-token-pairs
+  // sol-token-pairs: computed rows, none of the index's own figures
   // --------------------------------------------------------------------------
   stub((url) => url === `https://api.dexscreener.com/token-pairs/v1/solana/${JUP}`
-    ? Promise.resolve(jsonRes([DS_PAIR({ pairAddress: "small", liquidity: { usd: 100 } }), DS_PAIR(), DS_PAIR({ chainId: "ethereum", pairAddress: "eth" })]))
+    ? Promise.resolve(jsonRes([DS_PAIR({ pairAddress: "small", liquidity: { usd: 100 }, priceUsd: "1042.47" }), DS_PAIR(), DS_PAIR({ chainId: "ethereum", pairAddress: "eth" })]))
     : Promise.reject(new Error("bad url " + url)));
   r = await h("sol-token-pairs")({ mint: JUP, limit: 5 });
-  ok(r.totalPairs === 2 && r.pairs[0].pairAddress === "EoFt" && r.pairs[1].pairAddress === "small", "pairs: solana-only, sorted by liquidity");
+  ok(r.totalPairs === 2 && r.pairs[0].pairAddress === "EoFt" && r.pairs[1].pairAddress === "small", "pairs: solana-only, deepest first");
   const p0 = r.pairs[0];
-  ok(p0.priceUsd === 992.83 && p0.priceNative === 0.9139 && p0.liquidityUsd === 71508214.54 && p0.volume.h24 === 149471020.95, "pairs: numeric strings parsed");
-  ok(p0.txns24h.buys === 1180 && p0.txns1h.sells === 43 && p0.priceChangePct.h24 === -6.39, "pairs: txns + price change");
+  ok(indexFiguresIn(r).length === 0, `pairs: no figure of the pair index is answered at any depth (found: ${indexFiguresIn(r).join(", ") || "none"})`);
+  ok(!/992\.83|71508214|149471020|6949791664855/.test(JSON.stringify(r)), "pairs: the index's price, liquidity, volume and FDV values are nowhere in the answer");
+  ok(p0.liquidityRank === 1 && r.pairs[1].liquidityRank === 2 && p0.liquiditySharePct === 100 && r.pairs[1].liquiditySharePct === 0, `pairs: rank by depth and share of the token's liquidity (${p0.liquiditySharePct}, ${r.pairs[1].liquiditySharePct})`);
+  ok(p0.priceDeviationPct === 0 && r.pairs[1].priceDeviationPct === 5, `pairs: each pair's price against the liquidity-weighted median across the token's pairs (${p0.priceDeviationPct}, ${r.pairs[1].priceDeviationPct})`);
+  ok(JSON.stringify(p0.momentum) === '{"m5":"flat","h1":"flat","h6":"flat","h24":"down"}', `pairs: momentum bands per window (${JSON.stringify(p0.momentum)})`);
+  ok(p0.flow.buyShare24h === 0.49 && p0.flow.buyShare1h === 0.35 && p0.flow.buyShare5m === 0.29 && p0.flow.volumeTrend === "fading", `pairs: buy shares per window and the volume trend (${JSON.stringify(p0.flow)})`);
   ok(p0.ageHours > 35 && p0.ageHours < 37 && typeof p0.pairCreatedAt === "string", "pairs: age in hours from pairCreatedAt");
   ok(p0.hasProfile === true && p0.labels[0] === "DLMM" && p0.quote.symbol === "MET", "pairs: profile flag, labels, quote");
-  ok(r.totals.liquidityUsd === 71508314.54 && r.totals.txns24h === 4858, "pairs: totals summed across solana pairs");
+  ok(r.totals.liquidityBand === "deep" && r.totals.turnover24h === 4.18 && r.totals.buyShare24h === 0.49 && Object.keys(r.totals).length === 3, `pairs: totals are a band and two ratios (${JSON.stringify(r.totals)})`);
   // Computed signals: bands, buy share, turnover and flags per pair; where the
   // token's liquidity sits across pairs.
   ok(p0.signals.liquidityBand === "deep" && p0.signals.age === "young" && p0.signals.buyShare24h === 0.49 && p0.signals.turnover24h === 2.09 && p0.signals.flags.length === 0, `pairs: the deep pair reads deep, young, balanced, no flags (${JSON.stringify(p0.signals)})`);
   ok(r.pairs[1].signals.liquidityBand === "dust" && r.pairs[1].signals.flags.includes("dust-liquidity") && r.pairs[1].signals.flags.includes("high-turnover"), `pairs: a $100 pool with that volume reads dust and high turnover (${JSON.stringify(r.pairs[1].signals)})`);
   ok(r.analysis.dexCount === 1 && r.analysis.topPairSharePct === 100 && r.analysis.concentration === 1 && r.analysis.deepPairs === 1 && r.analysis.flaggedPairs["dust-liquidity"] === 1, `pairs: analysis names where the liquidity sits (${JSON.stringify(r.analysis)})`);
+  {
+    // A single priced pair has no median to deviate from; a pair with no
+    // figures reads null, never a band.
+    const one = __test.computedPairs([__test.shapePair(DS_PAIR())]);
+    ok(one[0].priceDeviationPct === null && one[0].liquiditySharePct === 100, "computed rows: one priced pair has no deviation");
+    const bare = __test.computedPairs([__test.shapePair({ chainId: "solana", pairAddress: "bare", baseToken: { address: JUP } })])[0];
+    ok(bare.momentum.h24 === null && bare.flow.buyShare24h === null && bare.flow.volumeTrend === null && bare.liquiditySharePct === null, "computed rows: unknown figures read null, never a band");
+    ok(JSON.stringify(__test.pairTotals([])) === '{"liquidityBand":null,"turnover24h":null,"buyShare24h":null}', "totals: no pairs, no bands");
+    const ex = SOLANA_INTEL_TOOLS.find((t) => t.slug === "sol-token-pairs").discovery.output.example;
+    ok(indexFiguresIn(ex).length === 0 && JSON.stringify(Object.keys(ex.pairs[0])) === JSON.stringify(Object.keys(p0)), `pairs: the published example has the answer's row keys and none of the index's figures (${indexFiguresIn(ex).join(", ") || "none"})`);
+  }
   {
     const { pairSignals, PAIR_SIGNAL_FLAGS } = __test;
     const sig = (over) => pairSignals({ liquidityUsd: 50_000, volume: { h24: 1000 }, txns24h: { buys: 95, sells: 5 }, ageHours: 2, hasProfile: false, ...over });
@@ -374,6 +435,8 @@ try {
   r = await h("sol-token-search")({ query: "JUP token", limit: 10 });
   ok(r.totalSolanaPairs === 2 && r.pairs[0].pairAddress === "first" && r.pairs[1].pairAddress === "second", "search: solana-only, upstream relevance order kept (not re-sorted by liquidity)");
   ok(r.pairs[0].hasProfile === false && r.pairs[1].hasProfile === true, "search: hasProfile distinguishes bare pairs");
+  ok(r.pairs[0].liquidityRank === 2 && r.pairs[1].liquidityRank === 1, "search: the depth rank says which row is deeper while the order stays the index's");
+  ok(indexFiguresIn(r).length === 0, `search: no figure of the pair index is answered (found: ${indexFiguresIn(r).join(", ") || "none"})`);
   ok(r.pairs.every((x) => x.signals && Array.isArray(x.signals.flags)) && r.analysis && r.analysis.tickerMints === 0, `search: rows carry signals; a query that is not a ticker names no ticker mint (${JSON.stringify(r.analysis)})`);
   ok(r.query === "JUP token" && r.source === "dexscreener", "search: echoes query + source");
   // Two mints answer to one ticker: the thinner one's rows are marked.
@@ -382,10 +445,11 @@ try {
     : Promise.reject(new Error("bad url " + url)));
   r = await h("sol-token-search")({ query: "JUP" });
   ok(r.analysis.tickerMints === 2 && r.analysis.deepestTickerMint === JUP && r.pairs[0].signals.tickerShadow === true && r.pairs[1].signals.tickerShadow === false, `search: a copied ticker on a thinner pool is a tickerShadow (${JSON.stringify(r.analysis)})`);
+  ok(r.analysis.deepestTickerSharePct === 100 && r.analysis.deepestTickerLiquidityBand === "deep" && !("deepestTickerLiquidityUsd" in r.analysis), `search: the deepest ticker mint's share and band, not its liquidity figure (${JSON.stringify(r.analysis)})`);
   stub(() => Promise.resolve(jsonRes({ schemaVersion: "1.0.0", pairs: [] })));
   r = await h("sol-token-search")({ query: "zzzz" });
   ok(r.totalSolanaPairs === 0 && r.pairs.length === 0, "search: no match -> empty list, not an error");
-  ok(r.fallback.ran === true && r.fallback.status === "nothing-found" && r.complete === true, "search: an empty fallback that answered is a complete empty answer");
+  ok(r.fallback.ran === true && r.fallback.status === "nothing-found" && r.complete === true && calls.length === 3, `search: an empty fallback that answered is a complete empty answer after the first search and two more forms (${calls.length} reads)`);
 
   // A matching Solana row in the search: no fallback read at all.
   stub((url) => ((u) => u.host === "api.dexscreener.com" && u.pathname === "/latest/dex/search" && u.searchParams.get("q") === "JUP")(new URL(url))
@@ -393,115 +457,87 @@ try {
     : Promise.reject(new Error("bad url " + url)));
   r = await h("sol-token-search")({ query: "JUP", limit: 2 });
   ok(calls.length === 1 && r.fallback.ran === false && r.fallback.status === "not-needed", `search: Solana hits -> one read, no fallback (${calls.length} call(s))`);
-  ok(!("credit" in r), "search: an answer the token index did not feed carries no credit for it");
+  ok(!("credit" in r), "search: the answer carries no credit line (no source it reads asks for one)");
   ok(r.returned === 2 && r.matched === 3 && r.complete === false && r.truncated === true && r.totalSolanaPairs === 3, "search: partial fields count the limit cut");
   ok(/relevance order/.test(r.note), "search: relevance-order note when no fallback ran");
 
-  // The ticker is busy on other chains: the search holds no Solana pair, so the
-  // mints come from the token index (in its own search order; its verified
-  // flag neither ranks nor is passed through) and pairs are read by mint.
+  // The ticker is busy on other chains: the first search holds no matching
+  // Solana pair, so the same index is asked again in the forms a Solana
+  // ticker is listed under. No other source is read.
   {
     const WIF = "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm";
     const KWIF = "6Rwcmkz9yiYVM5EzyMcr4JsQPGEAWhcUvLvfBperYnUt";
-    const SWORD = "5tCju6YNxHq5zrA6tGndr6F7TK42mpUFmeE31cSFpump";
     const BONK = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
-    const tok = (id, symbol, name, isVerified) => ({ ...JUP_TOKEN, id, symbol, name, isVerified, tags: isVerified ? ["verified"] : ["unknown"] });
-    const JUP_WIF = [tok(WIF, "$WIF", "dogwifhat", true), tok(KWIF, "KWIF", "Kitten Wif Hat", true), { id: "not a mint" }, tok(SWORD, "swordcat", "cat wif sword", undefined)];
     const base = (addr, symbol, name) => ({ baseToken: { address: addr, symbol, name }, quoteToken: { address: SOL, name: "Wrapped SOL", symbol: "SOL" } });
     const OTHER_CHAINS = [DS_PAIR({ chainId: "robinhood", pairAddress: "rh", ...base("0xrh", "WIF", "dogwifhat") }), DS_PAIR({ chainId: "ethereum", pairAddress: "eth", ...base("0xeth", "WIF", "WIF") })];
-    const TOP = [DS_PAIR({ pairAddress: "w1", liquidity: { usd: 100 }, ...base(WIF, "$WIF", "dogwifhat") }), DS_PAIR({ pairAddress: "k1", liquidity: { usd: 9e9 }, ...base(KWIF, "KWIF", "Kitten Wif Hat") }), DS_PAIR({ pairAddress: "s1", ...base(SWORD, "swordcat", "cat wif sword") })];
-    const ALL = [DS_PAIR({ pairAddress: "w1", liquidity: { usd: 100 }, ...base(WIF, "$WIF", "dogwifhat") }), DS_PAIR({ pairAddress: "w2", liquidity: { usd: 5000 }, ...base(WIF, "$WIF", "dogwifhat") }), DS_PAIR({ pairAddress: "wq", liquidity: { usd: 1e12 }, baseToken: { address: BONK, symbol: "Bonk", name: "Bonk" }, quoteToken: { address: WIF, symbol: "$WIF" } })];
-    const route = ({ search = OTHER_CHAINS, jup = () => Promise.resolve(jsonRes(JUP_WIF)), top = () => Promise.resolve(jsonRes(TOP)), all = () => Promise.resolve(jsonRes(ALL)) } = {}) => (url) => {
-      if (urlMatches(url, "api.dexscreener.com", "/latest/dex/search") && new URL(url).searchParams.has("q")) return Promise.resolve(jsonRes({ schemaVersion: "1.0.0", pairs: search }));
-      if (urlMatches(url, "api.jup.ag", "/tokens/v2/search") && new URL(url).searchParams.has("query")) return jup(url);
-      if (urlMatches(url, "api.dexscreener.com", "/tokens/v1/solana/")) return top(url);
-      if (urlMatches(url, "api.dexscreener.com", "/token-pairs/v1/solana/")) return all(url);
-      return Promise.reject(new Error("bad url " + url));
+    const CASHTAG = [DS_PAIR({ pairAddress: "w1", liquidity: { usd: 100 }, ...base(WIF, "$WIF", "dogwifhat") }), DS_PAIR({ pairAddress: "w2", liquidity: { usd: 5000 }, ...base(WIF, "$WIF", "dogwifhat") }), DS_PAIR({ pairAddress: "k1", liquidity: { usd: 9e9 }, ...base(KWIF, "KWIF", "Kitten Wif Hat") }), DS_PAIR({ pairAddress: "x1", ...base(BONK, "wif", "another wif") }), DS_PAIR({ chainId: "bsc", pairAddress: "b1", ...base("0xb", "WIF", "WIF") })];
+    const qOf = (url) => new URL(url).searchParams.get("q");
+    const route = ({ first = OTHER_CHAINS, cashtag = () => Promise.resolve(jsonRes({ pairs: CASHTAG })), vsSol = () => Promise.resolve(jsonRes({ pairs: [] })), byMint = () => Promise.resolve(jsonRes([])) } = {}) => (url) => {
+      if (urlMatches(url, "api.dexscreener.com", "/token-pairs/v1/solana/")) return byMint(url);
+      if (!urlMatches(url, "api.dexscreener.com", "/latest/dex/search")) return Promise.reject(new Error("bad url " + url));
+      const q = qOf(url);
+      if (q.startsWith("$")) return cashtag(url);
+      if (/ SOL$/.test(q)) return vsSol(url);
+      return Promise.resolve(jsonRes({ schemaVersion: "1.0.0", pairs: first }));
     };
     stub(route());
     r = await h("sol-token-search")({ query: "wif", limit: 10 });
     const order = r.pairs.map((p) => p.pairAddress).join(",");
-    ok(order === "w2,w1,k1,s1,wq", `search fallback: the first mint's pairs by liquidity, then the other mints in rank order, then quote-side pairs (got ${order})`);
-    ok(r.totalSolanaPairs === 5 && r.returned === 5 && r.matched === 5 && r.complete === true, "search fallback: w1 from both reads is deduped by pair address");
-    ok(r.fallback.ran === true && r.fallback.why === "no-solana-pairs" && r.fallback.status === "found", `search fallback: says why it ran (${JSON.stringify(r.fallback).slice(0, 120)})`);
-    ok(r.fallback.mints.map((m) => m.mint).join(",") === [WIF, KWIF, SWORD].join(",") && !("isVerified" in r.fallback.mints[0]) && r.fallback.mints[0].symbol === "$WIF", "search fallback: listed mints first, invalid ids dropped, no outside verified flag");
-    ok(calls.some((c) => c.url === `https://api.dexscreener.com/tokens/v1/solana/${WIF},${KWIF},${SWORD}`) && calls.some((c) => c.url === `https://api.dexscreener.com/token-pairs/v1/solana/${WIF}`), "search fallback: pairs read by mint for Solana");
-    ok(calls.length === 4 && /token index/.test(r.note), "search fallback: four reads, and the note explains the order");
-    ok(r.credit === JUPITER_ATTRIBUTION, "search fallback: an answer whose mints came from the token index carries its credit");
-    // The index's verified flag never reorders its mints: an unflagged mint the
-    // index ranks first stays first.
-    stub(route({ jup: () => Promise.resolve(jsonRes([tok(SWORD, "swordcat", "cat wif sword", undefined), tok(WIF, "$WIF", "dogwifhat", true), tok(KWIF, "KWIF", "Kitten Wif Hat", true)])) }));
-    r = await h("sol-token-search")({ query: "wif", limit: 10 });
-    ok(r.fallback.mints.map((m) => m.mint).join(",") === [SWORD, WIF, KWIF].join(",") && !JSON.stringify(r).includes("isVerified"), `search fallback: mints keep the token index's own order, never ranked by its verified flag (got ${r.fallback.mints.map((m) => m.symbol).join(",")})`);
-    ok(!/verified/i.test(SOLANA_INTEL_TOOLS.find((x) => x.slug === "sol-token-search").description), "the listing never says the index's mints are verified");
+    ok(order === "w2,w1,x1", `search fallback: the first mint's pairs by depth, then the next mint's; a pair whose ticker is another word is left out (got ${order})`);
+    ok(calls.length === 2 && qOf(calls[1].url) === "$wif" && calls.every((c) => isHost(c.url, "api.dexscreener.com")), `search fallback: one more read, the cashtag form, to the same index (${calls.map((c) => qOf(c.url)).join(" | ")})`);
+    ok(r.fallback.ran === true && r.fallback.why === "no-solana-pairs" && r.fallback.status === "found" && r.fallback.mints.map((m) => m.mint).join(",") === [WIF, BONK].join(",") && r.fallback.mints[0].symbol === "$WIF", `search fallback: says why it ran and lists the mints found (${JSON.stringify(r.fallback).slice(0, 160)})`);
+    ok(r.totalSolanaPairs === 3 && r.complete === true && /asked again/.test(r.note) && r.source === "dexscreener" && !("credit" in r), "search fallback: a complete answer from the one index, with the note that explains the order");
+    ok(indexFiguresIn(r).length === 0, "search fallback: no figure of the pair index is answered");
+
+    // The cashtag form finds nothing: the ticker against SOL is tried, and
+    // that is the last read.
+    stub(route({ cashtag: () => Promise.resolve(jsonRes({ pairs: [] })), vsSol: () => Promise.resolve(jsonRes({ pairs: CASHTAG })) }));
+    r = await h("sol-token-search")({ query: "wif" });
+    ok(calls.length === 3 && qOf(calls[2].url) === "wif SOL" && r.fallback.status === "found" && r.pairs.length === 3, `search fallback: the second form is tried when the first finds nothing (${calls.length} reads)`);
 
     // Solana rows that do not match the query: they follow the mints' pairs.
-    stub(route({ search: [...OTHER_CHAINS, DS_PAIR({ pairAddress: "d1", ...base(BONK, "DOGE", "not it") }), DS_PAIR({ pairAddress: "w2", ...base(WIF, "XYZ", "relabeled") })] }));
+    stub(route({ first: [...OTHER_CHAINS, DS_PAIR({ pairAddress: "d1", ...base(BONK, "DOGE", "not it") })] }));
     r = await h("sol-token-search")({ query: "WIF", limit: 30 });
-    ok(r.pairs.map((p) => p.pairAddress).join(",") === "w2,w1,k1,s1,d1,wq" && r.fallback.why === "no-matching-solana-pairs", `search fallback: unmatched search rows after the mints' pairs, deduped (got ${r.pairs.map((p) => p.pairAddress).join(",")})`);
+    ok(r.pairs.map((p) => p.pairAddress).join(",") === "w2,w1,x1,d1" && r.fallback.why === "no-matching-solana-pairs", `search fallback: unmatched first-search rows after the mints' pairs (got ${r.pairs.map((p) => p.pairAddress).join(",")})`);
+
+    // A mint address nothing matched is read by its pairs, in one read.
+    stub(route({ first: [], byMint: () => Promise.resolve(jsonRes([DS_PAIR({ pairAddress: "m1", ...base(WIF, "$WIF", "dogwifhat") })])) }));
+    r = await h("sol-token-search")({ query: WIF });
+    ok(calls.length === 2 && calls[1].url === `https://api.dexscreener.com/token-pairs/v1/solana/${WIF}` && r.pairs.length === 1 && r.fallback.mints[0].mint === WIF, "search fallback: a mint address is read by its pairs");
 
     // Matching is folded: "$WIF" answers "wif", a word of the query counts.
-    ok(__test.pairMatchesQuery({ base: { symbol: "$WIF", name: "dogwifhat" } }, "wif") && __test.pairMatchesQuery({ base: { symbol: "WIF" } }, "WIF/SOL") && __test.pairMatchesQuery({ base: { address: WIF } }, WIF) && !__test.pairMatchesQuery({ base: { symbol: "KWIF", name: "Kitten Wif Hat" } }, "wif"), "search: query match folds case and symbols, reads words, and takes a mint");
+    ok(__test.pairMatchesQuery({ base: { symbol: "$WIF", name: "dogwifhat" } }, "wif") && __test.pairMatchesQuery({ base: { symbol: "WIF" } }, "WIF/SOL") && __test.pairMatchesQuery({ base: { address: WIF } }, WIF) && !__test.pairMatchesQuery({ base: { symbol: "KWIF", name: "Kitten Wif Hat" } }, "wif"), "search: query match folds case and punctuation, and reads a mint address");
 
-    // Fallback upstream failure with Solana rows in hand: answer them, flagged.
-    stub(route({ search: [DS_PAIR({ pairAddress: "d1", ...base(BONK, "DOGE", "not it") })], jup: () => Promise.resolve(textRes("x", 500)) }));
+    // A fallback read fails with Solana rows in hand: answer them, flagged.
+    stub(route({ first: [DS_PAIR({ pairAddress: "d1", ...base(BONK, "DOGE", "not it") })], cashtag: () => Promise.resolve(textRes("x", 500)) }));
     r = await h("sol-token-search")({ query: "wif" });
-    ok(r.pairs.length === 1 && r.pairs[0].pairAddress === "d1" && r.fallback.status === "unavailable" && r.fallback.unavailable.upstream === "Jupiter" && r.fallback.unavailable.reason === "upstream-error", `search fallback: Jupiter 500 -> the search's rows, fallback marked unavailable (${JSON.stringify(r.fallback.unavailable)})`);
+    ok(r.pairs.length === 1 && r.pairs[0].pairAddress === "d1" && r.fallback.status === "unavailable" && r.fallback.unavailable.upstream === "DexScreener" && r.fallback.unavailable.reason === "upstream-error", `search fallback: a failed read -> the search's rows, fallback marked unavailable (${JSON.stringify(r.fallback.unavailable)})`);
     ok(r.complete === false && r.truncated === true && /relevance order/.test(r.note), "search fallback: an unavailable fallback is never a complete answer");
-    ok(!("credit" in r), "search fallback: a token index that did not answer is not credited");
 
-    // Nothing found and the fallback did not answer: a 5xx, never a hollow 200.
-    stub(route({ jup: () => Promise.reject(Object.assign(new Error("timeout"), { name: "TimeoutError" })) }));
-    try { await h("sol-token-search")({ query: "wif" }); ok(false, "search fallback: Jupiter deadline with no rows resolved"); }
-    catch (e) { ok(e.statusCode === 503 && /^Jupiter did not answer the token search read/.test(e.message), `search fallback: Jupiter deadline with no rows -> 503 (got ${e.statusCode} "${e.message}")`); }
-    stub(route({ jup: () => Promise.resolve(textRes("x", 500)) }));
-    await throws(h("sol-token-search")({ query: "wif" }), 502, "search fallback: Jupiter 500 with no rows -> 502");
-    stub(route({ top: () => Promise.resolve(textRes("x", 502)), all: () => Promise.resolve(textRes("x", 429)) }));
-    await throws(h("sol-token-search")({ query: "wif" }), 502, "search fallback: both pair reads fail with no rows -> 5xx");
-    stub(route({ jup: () => Promise.resolve(jsonRes({ error: "bad" }, 400)) }));
-    await throws(h("sol-token-search")({ query: "wif" }), 503, "search fallback: Jupiter 4xx with no rows -> 503, not a 422 blaming the query");
-    // A definite Jupiter 4xx is Jupiter's own answer: attributed upstream.
-    try { await h("sol-token-search")({ query: "wif" }); ok(false, "search fallback: Jupiter 4xx with no rows resolved"); }
-    catch (e) { ok(e.statusCode === 503 && e.attribution === "upstream" && /read answered with a refusal \(HTTP 4xx\) instead of results/.test(e.message) && !/did not answer/.test(e.message), `search fallback: Jupiter 4xx with no rows is attributed upstream and says it answered (got ${e.statusCode} ${e.attribution} "${e.message}")`); }
-    // The call's budget runs out during the pair search, before the Jupiter
+    // Nothing found and a fallback read did not answer: a 5xx, never a hollow 200.
+    stub(route({ cashtag: () => Promise.reject(Object.assign(new Error("timeout"), { name: "TimeoutError" })) }));
+    try { await h("sol-token-search")({ query: "wif" }); ok(false, "search fallback: a deadline with no rows resolved"); }
+    catch (e) { ok(e.statusCode === 503 && /^DexScreener did not answer the pair search read/.test(e.message), `search fallback: a deadline with no rows -> 503 (got ${e.statusCode} "${e.message}")`); }
+    stub(route({ cashtag: () => Promise.resolve(textRes("x", 500)) }));
+    await throws(h("sol-token-search")({ query: "wif" }), 502, "search fallback: a 500 with no rows -> 502");
+    stub(route({ cashtag: () => Promise.resolve(jsonRes({ error: "bad" }, 400)) }));
+    try { await h("sol-token-search")({ query: "wif" }); ok(false, "search fallback: a 4xx with no rows resolved"); }
+    catch (e) { ok(e.statusCode === 503 && e.attribution === "upstream" && /read answered with a refusal \(HTTP 4xx\) instead of results/.test(e.message) && !/did not answer/.test(e.message), `search fallback: a 4xx with no rows is a 503 attributed upstream, not a 422 blaming the query (got ${e.statusCode} ${e.attribution} "${e.message}")`); }
+    // The call's budget runs out during the first search, before a fallback
     // read is sent: no request left, so the 503 is ours (budget-spent).
     {
       const realNow = Date.now;
-      let jupCalls = 0;
-      const routed = route({ jup: () => { jupCalls++; return Promise.resolve(jsonRes(JUP_WIF)); } });
+      let more = 0;
+      const routed = route({ cashtag: () => { more++; return Promise.resolve(jsonRes({ pairs: CASHTAG })); } });
       stub((url) => {
-        // The pair search is answered at the very end of the call's budget.
-        if (urlMatches(url, "api.dexscreener.com", "/latest/dex/search")) { const t = realNow(); Date.now = () => t + __test.DEADLINES.HANDLER_BUDGET_MS; }
+        // The first search is answered at the very end of the call's budget.
+        if (!qOf(url).startsWith("$")) { const t = realNow(); Date.now = () => t + __test.DEADLINES.HANDLER_BUDGET_MS; }
         return routed(url);
       });
       try { await h("sol-token-search")({ query: "wif" }); ok(false, "search fallback: spent budget with no rows resolved"); }
-      catch (e) { ok(e.statusCode === 503 && e.attribution === "ours" && e.hint === "budget-spent" && jupCalls === 0 && /^Solana token search found no pairs\. No Jupiter token search read was sent: our \d+ s limit for this call was used up by its earlier steps\. Retry shortly\.$/.test(e.message), `search fallback: budget spent before the Jupiter read -> 503 attributed ours, budget-spent, no request sent (got ${e.statusCode} ${e.attribution} ${e.hint} ${jupCalls} "${e.message}")`); }
+      catch (e) { ok(e.statusCode === 503 && e.attribution === "ours" && e.hint === "budget-spent" && more === 0 && /^Solana token search found no pairs\. No DexScreener pair search read was sent: our \d+ s limit for this call was used up/.test(e.message), `search fallback: a spent budget is our 503 and sends no read (got ${e.statusCode} ${e.attribution} ${e.hint} "${e.message}")`); }
       finally { Date.now = realNow; }
     }
-
-    // One pair read fails: what the other read gave, flagged partial.
-    stub(route({ all: () => Promise.resolve(textRes("x", 500)) }));
-    r = await h("sol-token-search")({ query: "wif" });
-    ok(r.pairs.map((p) => p.pairAddress).join(",") === "w1,k1,s1" && r.fallback.status === "partial" && r.fallback.unavailable.step === "token pairs" && r.complete === false, `search fallback: one pair read down -> partial answer, not complete (got ${r.pairs.map((p) => p.pairAddress).join(",")} ${r.fallback.status})`);
-    ok(JSON.stringify(r.source) === JSON.stringify(["dexscreener", "jupiter"]), `search fallback: the answer names both sources when the fallback ran (got ${JSON.stringify(r.source)})`);
-
-    // One pair read fails and the one that answered holds no Solana pair:
-    // zero rows with a read down is a 5xx (not charged), never an empty 200
-    // that reads as "no such token" (status "partial", 2026-11-07 review).
-    const NON_SOL = [DS_PAIR({ chainId: "ethereum", pairAddress: "e1", ...base("0xe1", "WIF", "WIF") })];
-    stub(route({ top: () => Promise.resolve(jsonRes(NON_SOL)), all: () => Promise.resolve(textRes("x", 500)) }));
-    await throws(h("sol-token-search")({ query: "wif" }), 502, "search fallback: token pairs read down and the other read holds no Solana pair -> 5xx, not an empty 200");
-    stub(route({ top: () => Promise.resolve(textRes("x", 502)), all: () => Promise.resolve(jsonRes([])) }));
-    await throws(h("sol-token-search")({ query: "wif" }), 502, "search fallback: pairs-by-mint read down and the other read empty -> 5xx");
-    stub(route({ top: () => Promise.reject(Object.assign(new Error("timeout"), { name: "TimeoutError" })), all: () => Promise.resolve(jsonRes([])) }));
-    try { await h("sol-token-search")({ query: "wif" }); ok(false, "search fallback: a pair read deadline with no rows resolved"); }
-    catch (e) { ok(e.statusCode >= 500 && e.statusCode < 600, `search fallback: a pair read deadline with no rows -> 5xx (got ${e.statusCode})`); }
-
-    // Fallback ran and found nothing, every read answering: a complete empty
-    // 200 that still names both sources.
-    stub(route({ jup: () => Promise.resolve(jsonRes([])) }));
-    r = await h("sol-token-search")({ query: "wif" });
-    ok(r.pairs.length === 0 && r.complete === true && r.fallback.status === "nothing-found" && JSON.stringify(r.source) === '["dexscreener","jupiter"]', `search fallback: nothing found with every read answering -> complete empty 200 naming both sources (${JSON.stringify(r.source)})`);
   }
 
   // --------------------------------------------------------------------------
@@ -514,66 +550,135 @@ try {
   });
   r = await h("sol-trending")({ limit: 10 });
   ok(calls.length === 2, "trending: both lists fetched in one call");
-  ok(r.boosts.length === 2 && r.boosts[0].mint === PUMP && r.boosts[0].boostAmount === 500 && r.boosts[0].links.length === 2, "trending: boosts solana-only, amount + links");
+  ok(r.boosts.length === 2 && r.boosts[0].mint === PUMP && r.boosts[0].boostRank === 1 && r.boosts[1].boostRank === 2, "trending: boosts solana-only, ranked by spend");
+  ok(indexFiguresIn(r).length === 0 && !("description" in r.boosts[0]) && !("links" in r.boosts[0]) && !("description" in r.profiles[0]) && !/cats have arrived|catszn/.test(JSON.stringify(r)), `trending: no boost amount, description text or link list is answered (found: ${indexFiguresIn(r).join(", ") || "none"})`);
   ok(r.profiles.length === 1 && r.profiles[0].mint === "AiRG" && r.profiles[0].communityTakeover === true, "trending: profiles solana-only, cto flag");
   ok(r.counts.boostsSolana === 2 && r.counts.boostsAll === 3 && r.counts.profilesSolana === 1 && r.counts.profilesAll === 2, "trending: counts");
-  ok(r.boosts[0].boostSharePct === 83.3 && r.boosts[1].boostSharePct === 16.7 && r.analysis.boostTotal === 600 && r.analysis.top5BoostSharePct === 100, `trending: boost shares over the Solana spend (${r.boosts.map((b) => b.boostSharePct)}, ${JSON.stringify(r.analysis)})`);
+  ok(r.boosts[0].boostSharePct === 83.3 && r.boosts[1].boostSharePct === 16.7 && r.boosts[0].boostBand === "heavy" && r.analysis.top5BoostSharePct === 100, `trending: boost shares and bands over the Solana spend (${r.boosts.map((b) => b.boostSharePct)}, ${JSON.stringify(r.analysis)})`);
   ok(r.boosts[0].linkCount === 2 && r.boosts[0].hasWebsite === true && r.boosts[0].hasSocials === true && r.profiles[0].hasWebsite === false && r.profiles[0].hasSocials === true, "trending: link completeness per row");
   ok(r.analysis.communityTakeovers === 1 && Array.isArray(r.analysis.boostedAndNewlyProfiled) && r.analysis.boostedAndNewlyProfiled.length === 0 && r.profiles[0].alsoBoosted === false, "trending: takeovers and the boosted-and-profiled overlap");
+  {
+    const ex = SOLANA_INTEL_TOOLS.find((t) => t.slug === "sol-trending").discovery.output.example;
+    ok(indexFiguresIn(ex).length === 0 && JSON.stringify(Object.keys(ex.boosts[0])) === JSON.stringify(Object.keys(r.boosts[0])) && JSON.stringify(Object.keys(ex.profiles[0])) === JSON.stringify(Object.keys(r.profiles[0])), "trending: the published example has the answer's row keys");
+  }
   stub((url) => url.endsWith("/token-boosts/top/v1") ? Promise.resolve(jsonRes(DS_BOOSTS)) : Promise.reject(new Error("profiles must not be fetched: " + url)));
   r = await h("sol-trending")({ list: "boosts", limit: 1 });
   ok(calls.length === 1 && r.boosts.length === 1 && r.profiles === null, "trending: list=boosts fetches one endpoint, profiles null");
-
   // --------------------------------------------------------------------------
-  // sol-price: the deepest pair per mint; decimals and slot on chain
+  // sol-price: the pair index names the pools; the price is computed from the
+  // pool accounts read on chain
   // --------------------------------------------------------------------------
   {
-    const RPC = "https://rpc.test.invalid/solana";
     const prevRpc = process.env.SOLANA_RPC_URL;
-    // Without an RPC configured: one pair read, decimals and slot null.
-    delete process.env.SOLANA_RPC_URL;
-    stub((url) => url === `https://api.dexscreener.com/tokens/v1/solana/${SOL},${JUP},${PUMP},${USDC}` ? Promise.resolve(jsonRes(DS_PRICES)) : Promise.reject(new Error("bad url " + url)));
-    r = await h("sol-price")({ mints: [SOL, JUP, PUMP, JUP, USDC] });
-    ok(calls.length === 1 && r.count === 3 && r.missing.length === 1 && r.missing[0] === PUMP, `price: one read for the batch, duplicates collapsed, an unpriced mint under missing (${calls.length} reads)`);
-    ok(r.prices[SOL].priceUsd === 93.7085 && r.prices[SOL].priceChange24hPct === 3.93 && r.priceFrom[SOL] === "base", "price: the deepest base-side pair sets price and 24h change, not a thinner pair");
-    ok(r.prices[SOL].liquidityUsd === 51_001_000, `price: liquidity sums every Solana pair read that holds the mint, base or quote, each once (${r.prices[SOL].liquidityUsd})`);
-    ok(Math.abs(r.prices[USDC].priceUsd - 93.7085 / 93.7) < 1e-9 && r.prices[USDC].priceChange24hPct === null && r.priceFrom[USDC] === "quote", `price: a quote-only mint is priced from its pair, with no change figure (${r.prices[USDC].priceUsd})`);
-    ok(r.prices[SOL].decimals === null && r.prices[SOL].blockId === null && r.source === "dexscreener", "price: no RPC configured, decimals and slot stay null");
-    // With an RPC: the mint accounts are read once, in input order, beside the pair read.
     process.env.SOLANA_RPC_URL = RPC;
-    stub((url, opts) => {
-      if (url === RPC) { const b = JSON.parse(opts.body); ok(b.method === "getMultipleAccounts" && b.params[0].join(",") === [SOL, JUP].join(",") && b.params[1].encoding === "jsonParsed", "price: one getMultipleAccounts read for the mints, jsonParsed"); return Promise.resolve(jsonRes(RPC_MINTS([9, 6]))); }
-      return urlMatches(url, "api.dexscreener.com", "/tokens/v1/solana/") ? Promise.resolve(jsonRes(DS_PRICES)) : Promise.reject(new Error("bad url " + url));
-    });
-    r = await h("sol-price")({ mints: `${SOL},${JUP}` });
-    ok(r.count === 2 && r.prices[SOL].decimals === 9 && r.prices[JUP].decimals === 6 && r.prices[JUP].blockId === 440919037, "price: comma-string input; decimals and the slot come from the chain");
-    // The chain read failing leaves the prices whole.
-    stub((url) => (url === RPC ? Promise.resolve(textRes("x", 500)) : Promise.resolve(jsonRes(DS_PRICES))));
+    const UNLISTED = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
+    // The index's own prices (93.7085, 0.2035, 0.0071) differ from what the
+    // pools hold on chain (100, 0.2, 0.005): the answer must carry the latter.
+    const INDEX = [
+      PRICE_PAIR("sol-deep", SOL, USDC, 93.7085, 93.7, 48_000_000, 3.93),
+      PRICE_PAIR("sol-thin", SOL, USDC, 95, 95, 1_000, 9),
+      PRICE_PAIR("jup-sol", JUP, SOL, 0.2035, 0.00217, 3_000_000, -2.4),
+      PRICE_PAIR("pump-cp", PUMP, USDC, 0.0071, 0.0071, 20_000, 31),
+      PRICE_PAIR("sol-deep-dup", SOL, USDC, 93.7085, 93.7, 48_000_000, 3.93, "bsc"),
+    ];
+    // SOL at 100 USDC: one raw unit of SOL (9 decimals) in raw USDC (6) is 0.1.
+    const SOL_AT_100 = SQRT_POOL(SOL, USDC, 0.1);
+    const CHAIN = {
+      [SOL_USD_POOL]: SOL_AT_100,
+      "sol-deep": SOL_AT_100,
+      "sol-thin": SQRT_POOL(SOL, USDC, 0.095),
+      // JUP (6 decimals) at 0.002 SOL (9): one raw JUP is 2 raw SOL.
+      "jup-sol": SQRT_POOL(JUP, SOL, 2),
+      "pump-cp": VAULT_POOL(PUMP, USDC, VAULT_A, VAULT_B),
+      // 1,000,000 PUMP against 5,000 USDC: 0.005 USDC each, 10,000 USD deep.
+      [VAULT_A]: TOKEN_ACCOUNT(1_000_000n * 10n ** 6n),
+      [VAULT_B]: TOKEN_ACCOUNT(5_000n * 10n ** 6n),
+      [JUP]: MINT_BYTES(6), [PUMP]: MINT_BYTES(6), [UNLISTED]: MINT_BYTES(5),
+    };
+    const priceStub = (index, chain) => (url, opts) => {
+      if (url === RPC || isHost(url, PUBLIC_LANE_HOST)) return typeof chain === "function" ? chain(url, opts) : rpcAnswer(opts, { accounts: chain });
+      return urlMatches(url, "api.dexscreener.com", "/tokens/v1/solana/") ? Promise.resolve(jsonRes(index)) : Promise.reject(new Error("bad url " + url));
+    };
+    stub(priceStub(INDEX, CHAIN));
+    r = await h("sol-price")({ mints: [SOL, JUP, PUMP, JUP, USDC, UNLISTED] });
+    const near = (a, b) => Math.abs(a - b) <= Math.abs(b) * 1e-9;
+    ok(r.count === 4 && r.missing.length === 1 && r.missing[0] === UNLISTED && /no pool/.test(r.missingWhy[UNLISTED]), `price: duplicates collapsed, an unlisted mint under missing with why (${JSON.stringify(r.missingWhy)})`);
+    ok(near(r.prices[SOL].priceUsd, 100) && near(r.prices[JUP].priceUsd, 0.2) && near(r.prices[PUMP].priceUsd, 0.005), `price: each price is the pool's own, computed on chain, not the index's figure (${r.prices[SOL].priceUsd}, ${r.prices[JUP].priceUsd}, ${r.prices[PUMP].priceUsd})`);
+    ok(!/93\.7085|0\.2035|0\.0071|48000000/.test(JSON.stringify(r)), "price: the index's own price, liquidity and change figures are nowhere in the answer");
+    ok(r.prices[SOL].pool === "sol-deep" && r.prices[SOL].quote === "USDC" && r.priceFrom[SOL] === "pool-sqrt-price", "price: the deepest listed pool is the one read, and the answer names it and the method");
+    ok(r.prices[JUP].quote === "SOL" && r.prices[JUP].decimals === 6 && r.prices[JUP].blockId === 440919037, "price: a SOL-quoted pool is converted with the SOL reference pool; decimals and the slot come from the chain");
+    ok(r.priceFrom[PUMP] === "pool-vault-balances" && r.prices[PUMP].liquidityUsd === 10000 && r.prices[SOL].liquidityUsd === null, `price: depth is computed from two vault balances, and null for a concentrated pool (${r.prices[PUMP].liquidityUsd})`);
+    ok(near(r.prices[USDC].priceUsd, 1) && r.prices[USDC].quote === "SOL", `price: a mint listed only as a quote token is priced through its pool (${r.prices[USDC].priceUsd})`);
+    ok(Object.values(r.prices).every((p) => p.priceChange24hPct === null) && typeof r.nullReasons.priceChange24hPct === "string" && typeof r.nullReasons.liquidityUsd === "string", "price: the 24h change is null with its reason");
+    ok(r.prices[SOL].liquidityBand === "deep" && r.prices[SOL].momentum24h === "up" && r.prices[PUMP].liquidityBand === "thin" && r.prices[PUMP].momentum24h === "up-strong" && r.prices[JUP].momentum24h === "flat", "price: depth and 24h momentum are bands computed from the index");
+    ok(JSON.stringify(r.source) === '["solana-rpc","dexscreener"]' && /1 USD/.test(r.note), "price: the answer names both reads and the dollar-stablecoin assumption");
+    {
+      const rc = rpcCalls();
+      const dex = calls.filter((c) => isHost(c.url, "api.dexscreener.com"));
+      ok(dex.length === 1 && dex[0].url === `https://api.dexscreener.com/tokens/v1/solana/${SOL},${JUP},${PUMP},${USDC},${UNLISTED}`, "price: one pair read for the batch");
+      ok(rc.length === 2 && rc.every((b) => b.method === "getMultipleAccounts" && b.params[1].encoding === "base64") && rc[0].params[0][0] === SOL_USD_POOL && rc[0].params[0].includes("jup-sol") && rc[1].params[0].join(",") === [VAULT_A, VAULT_B].join(","), `price: two bounded chain stages, the pools then the vaults (${rc.map((b) => b.params[0].length).join(" + ")} accounts)`);
+      const ex = SOLANA_INTEL_TOOLS.find((t) => t.slug === "sol-price").discovery.output.example;
+      ok(JSON.stringify(Object.keys(ex.prices[JUP])) === JSON.stringify(Object.keys(r.prices[SOL])) && Object.keys(r).every((k) => k in ex || k === "untrustedContent" || k === "note" || k === "nullReasons"), "price: the published example has the answer's keys (the two prose fields aside, which the 402's byte budget leaves to the answer)");
+      ok(["priceUsd", "priceChange24hPct", "liquidityUsd", "decimals", "blockId"].every((k) => k in r.prices[SOL]), "price: every field the answer had before is still there");
+    }
+    // A pool whose program is not decoded: the next listed pool prices it; with
+    // none left the mint is missing, with why.
+    stub(priceStub(INDEX, { ...CHAIN, "sol-deep": { owner: "UnknownProgram1111111111111111111111111111", data: b64(new Uint8Array(700)) } }));
     r = await h("sol-price")({ mints: [SOL] });
-    ok(r.count === 1 && r.prices[SOL].priceUsd === 93.7085 && r.prices[SOL].decimals === null && r.prices[SOL].blockId === null, "price: an RPC failure leaves decimals and slot null, never the call");
+    ok(near(r.prices[SOL].priceUsd, 95) && r.prices[SOL].pool === "sol-thin", `price: an undecodable pool falls to the next listed one (${r.prices[SOL]?.priceUsd})`);
+    stub(priceStub([PRICE_PAIR("odd", PUMP, USDC, 1, 1, 5, 0)], { odd: { owner: "UnknownProgram1111111111111111111111111111", data: b64(new Uint8Array(700)) }, [PUMP]: MINT_BYTES(6) }));
+    r = await h("sol-price")({ mints: [PUMP] });
+    ok(r.count === 0 && r.missing[0] === PUMP && /not one this server decodes/.test(r.missingWhy[PUMP]), `price: no decodable pool -> missing with why (${r.missingWhy[PUMP]})`);
+    // A pool quoted in a token with no USD reference here is not priced.
+    stub(priceStub([PRICE_PAIR("exotic", PUMP, JUP, 1, 1, 5, 0)], {}));
+    r = await h("sol-price")({ mints: [PUMP] });
+    ok(r.count === 0 && /SOL or a dollar stablecoin/.test(r.missingWhy[PUMP]) && rpcCalls().length === 0, "price: a pool against a token with no USD reference is not read and not priced");
+    // The chain lane not answering at all is a 503 (never charged), never a
+    // 200 whose prices are all missing.
+    stub(priceStub(INDEX, () => Promise.resolve(textRes("x", 500))));
+    await throws(h("sol-price")({ mints: [SOL, JUP] }), 503, "price: the chain lane down -> 503, not a hollow 200");
+    // The vault read failing leaves that mint missing with why; the others land.
+    stub(priceStub(INDEX, (url, opts) => (JSON.parse(opts.body).params[0][0] === VAULT_A ? Promise.resolve(textRes("x", 500)) : rpcAnswer(opts, { accounts: CHAIN }))));
+    r = await h("sol-price")({ mints: [SOL, PUMP] });
+    ok(near(r.prices[SOL].priceUsd, 100) && r.missing[0] === PUMP && /vault balances were not read/.test(r.missingWhy[PUMP]), `price: a failed vault read costs only the mints that needed it (${JSON.stringify(r.missingWhy)})`);
+    // With no RPC configured the public lane is read, ten accounts a call.
+    delete process.env.SOLANA_RPC_URL;
+    stub(priceStub(INDEX, CHAIN));
+    r = await h("sol-price")({ mints: `${SOL},${JUP},${PUMP}` });
+    ok(near(r.prices[JUP].priceUsd, 0.2) && calls.filter((c) => isHost(c.url, PUBLIC_LANE_HOST)).length === 2 && !calls.some((c) => isHost(c.url, "rpc.test.invalid")) && rpcCalls().every((b) => b.params[0].length <= 10), "price: comma-string input; with no RPC configured the public lane is read, at most ten accounts a call");
+    process.env.SOLANA_RPC_URL = RPC;
     // Past the pair index's 30 addresses a request, the batch is read in two.
-    const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
     const many = Array.from({ length: 31 }, (_, k) => `${"So1".padEnd(42, "1")}${B58[k]}`);
-    stub((url) => (url === RPC ? Promise.resolve(jsonRes(RPC_MINTS([]))) : Promise.resolve(jsonRes([]))));
+    stub(priceStub([], {}));
     r = await h("sol-price")({ mints: many });
-    ok(calls.filter((c) => isHost(c.url, "api.dexscreener.com")).length === 2 && r.missing.length === 31, `price: ${many.length} mints are read in two pair requests`);
+    ok(calls.filter((c) => isHost(c.url, "api.dexscreener.com")).length === 2 && r.missing.length === 31 && rpcCalls().length === 0, `price: ${many.length} mints are read in two pair requests, and no pool means no chain read`);
     if (prevRpc === undefined) delete process.env.SOLANA_RPC_URL; else process.env.SOLANA_RPC_URL = prevRpc;
-    // The pricing rule, offline.
-    ok(priceOfMint(PUMP, DS_PRICES) === null, "priceOfMint: no pair holds the mint, null");
-    ok(priceOfMint(SOL, [PRICE_PAIR("z", SOL, USDC, 0, 0, 9e9, 1)]) === null, "priceOfMint: a pair with no price never prices the mint");
+    // The planning and pricing rules, offline.
+    const plan = pricePoolsOf(SOL, INDEX.filter((p) => p.chainId === "solana"));
+    ok(plan.pairs === 3 && plan.candidates.map((c) => c.pool).join(",") === "sol-deep,sol-thin" && pricePoolsOf(UNLISTED, INDEX).pairs === 0, `pricePoolsOf: the two deepest pools with a USD reference, each pair once (${plan.candidates.map((c) => c.pool).join(",")})`);
+    const ctx = { pools: new Map([["p", decodePool(WHIRL, Buffer.from(SQRT_POOL(JUP, SOL, 2).data[0], "base64"))]]), decimals: new Map([[JUP, 6], [SOL, 9]]), balances: new Map(), solUsd: null, unread: new Map() };
+    ok(/SOL reference pool/.test(chainPriceOf(JUP, [{ pool: "p", other: SOL }], ctx).why) && near(chainPriceOf(JUP, [{ pool: "p", other: SOL }], { ...ctx, solUsd: 50 }).priceUsd, 0.1), "chainPriceOf: a SOL-quoted pool needs the SOL reference, and uses it");
+    ok(/does not hold this mint/.test(chainPriceOf(PUMP, [{ pool: "p", other: SOL }], { ...ctx, solUsd: 50 }).why), "chainPriceOf: a pool account that does not hold the mint never prices it");
   }
 
   // --------------------------------------------------------------------------
-  // The token index lookup the token brief reads (not a catalog route)
+  // Pool, mint and metadata layouts (src/tools/solana-pool-price.js)
   // --------------------------------------------------------------------------
-  stub((url) => url === `https://api.jup.ag/tokens/v2/search?query=${JUP}` ? Promise.resolve(jsonRes([JUP_TOKEN_OTHER, JUP_TOKEN])) : Promise.reject(new Error("bad url " + url)));
-  r = await tokenIndexLookup(JUP, 5);
-  ok(r.count === 2 && r.tokens[0].mint === JUP && r.tokens[1].symbol === "jlUSDC", "lookup: exact mint match sorted first");
-  const t0 = r.tokens[0];
-  ok(t0.holderCount === 835540 && t0.marketCapUsd === 675335464.9800633 && !("organicScore" in t0) && !("isVerified" in t0) && !("organicScoreLabel" in t0) && !t0.tags.some((x) => /verif|strict/.test(x)), "lookup: profile fields; no outside verified flag, score or rating tag");
-  ok(t0.audit.mintAuthorityDisabled === true && t0.audit.topHoldersPct === 15.28 && t0.firstPool.id === "2psp", "lookup: audit + first pool");
-  ok(t0.stats24h.numTraders === 1191 && t0.stats24h.priceChangePct === -2.4, "lookup: 24h stats");
-
+  {
+    const bytes = (acct) => new Uint8Array(Buffer.from(acct.data[0], "base64"));
+    ok(base58Of(b58bytes(JUP)) === JUP && base58Of(b58bytes(SOL)) === SOL && base58Of(new Uint8Array(32)) === "1".repeat(32), "base58: 32 bytes round-trip, leading zero bytes included");
+    const sq = decodePool(WHIRL, bytes(SQRT_POOL(JUP, SOL, 2)));
+    ok(sq.kind === "sqrt" && sq.mintA === JUP && sq.mintB === SOL && Math.abs(poolPriceAinB(sq, 6, 9) - 0.002) < 1e-12, "decodePool: a concentrated pool's mints and square-root price");
+    const vp = decodePool(CPMM, bytes(VAULT_POOL(PUMP, USDC, VAULT_A, VAULT_B)));
+    ok(vp.kind === "vaults" && vp.vaultA === VAULT_A && vp.vaultB === VAULT_B && poolPriceAinB(vp, 6, 6, new Map([[VAULT_A, 200n], [VAULT_B, 50n]])) === 0.25 && poolPriceAinB(vp, 6, 6, new Map()) === null && poolPriceAinB(vp, 6, 6, new Map([[VAULT_A, 0n], [VAULT_B, 50n]])) === null, "decodePool: a constant-product pool's vaults; the price is the balance ratio, null without balances or with an empty side");
+    ok(poolPriceAinB({ kind: "bins", activeId: 100, binStep: 25 }, 6, 6) === Number((1.0025 ** 100).toPrecision(10)) && poolPriceAinB(sq, null, 9) === null, "poolPriceAinB: a bin pool's active bin; no price without decimals");
+    ok(decodePool("UnknownProgram1111111111111111111111111111", bytes(SQRT_POOL(JUP, SOL, 2))) === null && decodePool(WHIRL, new Uint8Array(100)) === null && decodePool(WHIRL, "not bytes") === null, "decodePool: an unlisted program, short bytes or a non-buffer decode to null");
+    ok(POOL_PROGRAMS[WHIRL] && Object.keys(POOL_PROGRAMS).length === 6 && Object.keys(POOL_PROGRAMS).every((k) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(k)), "POOL_PROGRAMS: six pool programs, each a base58 address");
+    ok(decodeMint(bytes(MINT_BYTES(9))).decimals === 9 && decodeMint(bytes(MINT_BYTES(9))).mintAuthority === null && decodeMint(new Uint8Array(82)) === null, "decodeMint: decimals and a revoked authority; an uninitialized account is not a mint");
+    const md = decodeTokenMetadata(bytes(METADATA(JUP, "Jupiter", "JUP")));
+    ok(md.mint === JUP && md.name === "Jupiter" && md.symbol === "JUP" && decodeTokenMetadata(new Uint8Array(10)) === null, "decodeTokenMetadata: the mint, name and symbol, padding stripped");
+    ok(tokenAccountAmount(bytes(TOKEN_ACCOUNT(12345n))) === 12345n && tokenAccountAmount(new Uint8Array(10)) === null, "tokenAccountAmount: the raw balance");
+  }
   // --------------------------------------------------------------------------
   // Upstream error mapping (every class, no body relayed)
   // --------------------------------------------------------------------------
@@ -591,7 +696,7 @@ try {
   stub(() => Promise.resolve(textRes("Route not found", 404)));
   await throws(h("sol-price")({ mints: [SOL] }), 422, "404 -> 422");
   stub(() => Promise.resolve(textRes(SECRET_BODY, 403)));
-  await throws(tokenIndexLookup("x"), 502, "403 -> 502");
+  await throws(h("sol-token-pairs")({ mint: JUP }), 502, "403 -> 502");
   stub(() => Promise.resolve(textRes("<html>cloudflare</html>", 200)));
   await throws(h("sol-token-search")({ query: "x" }), 502, "non-JSON 200 -> 502");
   // Deadline expiry (AbortSignal.timeout rejects with TimeoutError) is our own
@@ -600,13 +705,14 @@ try {
   // or "unknown", never a 504 and never charged.
   stub(() => Promise.reject(Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" })));
   try { await h("sol-token-safety")({ mint: JUP }); ok(false, "deadline expiry resolved"); }
-  catch (e) { ok(e.statusCode === 503 && e.attribution === "ours" && e.hint === "our-deadline" && /^(RugCheck did not answer the report summary|Jupiter did not answer the token search) read within our \d+ s limit/.test(e.message), `deadline expiry -> 503 naming upstream and step, attributed to our own limit (got ${e.statusCode} "${e.message}")`); }
+  catch (e) { ok(e.statusCode === 503 && e.attribution === "ours" && e.hint === "our-deadline" && /^RugCheck did not answer the report summary read within our \d+ s limit/.test(e.message), `deadline expiry -> 503 naming upstream and step, attributed to our own limit (got ${e.statusCode} "${e.message}")`); }
   stub(() => Promise.reject(Object.assign(new Error("fetch failed"), { code: "ECONNRESET" })));
-  try { await tokenIndexLookup(JUP); ok(false, "connection reset resolved"); }
-  catch (e) { ok(e.statusCode === 503 && e.attribution === "unknown" && e.hint === "connect-failed" && /^Jupiter is unreachable from here \(token search read/.test(e.message), `connection reset -> 503 naming upstream and step, attribution unknown (got ${e.statusCode} "${e.message}")`); }
-  // One leg failing fails the parallel tool (no half answers billed as whole).
-  stub((url) => url.includes("rugcheck") ? Promise.resolve(jsonRes(RC_SUMMARY)) : Promise.resolve(textRes("x", 500)));
-  await throws(h("sol-token-safety")({ mint: JUP }), 502, "safety: Jupiter leg 500 -> whole call 502");
+  try { await h("sol-token-pairs")({ mint: JUP }); ok(false, "connection reset resolved"); }
+  catch (e) { ok(e.statusCode === 503 && e.attribution === "unknown" && e.hint === "connect-failed" && /^DexScreener is unreachable from here \(token pairs read/.test(e.message), `connection reset -> 503 naming upstream and step, attribution unknown (got ${e.statusCode} ${e.attribution} "${e.message}")`); }
+  // The summary failing fails the tool (no half answer billed as whole); the
+  // chain legs failing never do: their fields are null with why.
+  stub((url) => url.includes("rugcheck") ? Promise.resolve(textRes("x", 500)) : Promise.resolve(jsonRes({})));
+  await throws(h("sol-token-safety")({ mint: JUP }), 502, "safety: the summary leg 500 -> whole call 502");
 
   // No upstream body text may reach the buyer on any error path.
   const errs = [];
@@ -617,7 +723,7 @@ try {
   ok(errs.length === 4 && errs.every((m) => !m.includes(SECRET_BODY) && !m.includes("xyz")), "no upstream error body is relayed in any error message");
 
   // The timeout signal is an AbortSignal with a bounded deadline on every call.
-  stub((url, opts) => { ok(opts.signal instanceof AbortSignal, "request carries an AbortSignal (timeout)"); return Promise.resolve(jsonRes(DS_PRICES)); });
+  stub((url, opts) => { ok(opts.signal instanceof AbortSignal, "request carries an AbortSignal (timeout)"); return Promise.resolve(jsonRes([])); });
   await h("sol-price")({ mints: [SOL] });
 
   // A STALLED upstream, through the real signal: the stub never answers and
@@ -682,7 +788,7 @@ try {
     // budget, and the report cap leaves at least the RPC floor behind it, so the
     // holder-table fallback can start after a slow report instead of being
     // skipped every time the report is slow.
-    ok([D.RUGCHECK_REPORT_MS, D.RUGCHECK_SUMMARY_MS, D.JUPITER_MS, D.DEXSCREENER_MS, D.RPC_MS].every((cap) => cap < D.HANDLER_BUDGET_MS) && D.RUGCHECK_REPORT_MS + D.RPC_FLOOR_MS <= D.HANDLER_BUDGET_MS,
+    ok([D.RUGCHECK_REPORT_MS, D.RUGCHECK_SUMMARY_MS, D.READ_MS, D.DEXSCREENER_MS, D.RPC_MS].every((cap) => cap < D.HANDLER_BUDGET_MS) && D.RUGCHECK_REPORT_MS + D.RPC_FLOOR_MS <= D.HANDLER_BUDGET_MS,
       `every read cap sits inside the handler budget and the report cap leaves the RPC floor (${JSON.stringify(D)})`);
   }
 } finally {
@@ -703,65 +809,19 @@ try {
   restore();
 }
 
-// One host serves keyed and keyless calls, so the key alone decides the plan:
-// key present = the key rides every token index read, no key = a keyless
-// read of the same host. The key is sent only to the configured host.
-ok(jupiterBase({}) === "https://api.jup.ag" && jupiterBase({ JUPITER_API_KEY: "k-test" }) === "https://api.jup.ag", "Jupiter: one default host, with a key and without one");
-ok(jupiterBase({ JUPITER_API_BASE: "https://gw.example/" }) === "https://gw.example", "Jupiter: JUPITER_API_BASE overrides the host (trailing slash dropped)");
-ok(jupiterBase({ JUPITER_API_BASE: "http://evil.example" }) === "https://api.jup.ag" && jupiterBase({ JUPITER_API_BASE: "https://x.example/path" }) === "https://api.jup.ag", "Jupiter: a non-https or path-bearing base is refused, falling back to the default");
-const kenv = { JUPITER_API_KEY: "k-test" };
-ok(jupiterHeaders("https://api.jup.ag/tokens/v2/search?query=x", kenv)["x-api-key"] === "k-test", "Jupiter: key present, the key rides requests to the default host with no other setting");
-ok(!jupiterHeaders("https://api.rugcheck.xyz/v1/x", kenv)["x-api-key"] && !jupiterHeaders("https://api.jup.ag.evil.example/x", kenv)["x-api-key"] && !jupiterHeaders("https://lite-api.jup.ag/x", kenv)["x-api-key"], "Jupiter: the key never goes to another host, including a lookalike");
-ok(jupiterHeaders("https://gw.example/x", { ...kenv, JUPITER_API_BASE: "https://gw.example" })["x-api-key"] === "k-test" && !jupiterHeaders("https://api.jup.ag/x", { ...kenv, JUPITER_API_BASE: "https://gw.example" })["x-api-key"], "Jupiter: with an override the key follows the configured host only");
-ok(Object.keys(jupiterHeaders("https://api.jup.ag/tokens/v2/search", {})).length === 0 && Object.keys(jupiterHeaders("https://api.jup.ag/x", { JUPITER_API_KEY: "  " })).length === 0, "Jupiter: no key configured (or a blank one), no header: a keyless read");
-{
-  // The caller path: the handler's own read carries the key when one is set,
-  // and no key header when none is.
-  const prevKey = process.env.JUPITER_API_KEY, prevBase = process.env.JUPITER_API_BASE;
-  const seen = [];
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = async (url, init) => {
-    const u = String(url);
-    seen.push({ url: u, key: new Headers(init?.headers || {}).get("x-api-key") });
-    if (u.startsWith("https://api.rugcheck.xyz/")) return jsonRes({ tokenProgram: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", lpLockedPct: 60, risks: [] });
-    if (u.startsWith("https://api.jup.ag/tokens/v2/search")) return jsonRes([JUP_TOKEN]);
-    throw new Error("unexpected url " + u);
-  };
-  try {
-    delete process.env.JUPITER_API_BASE;
-    process.env.JUPITER_API_KEY = "k-live-path";
-    await h("sol-token-safety")({ mint: JUP });
-    const keyed = seen.find((c) => c.url.startsWith("https://api.jup.ag/"));
-    ok(keyed && keyed.key === "k-live-path", "Jupiter: with a key set, the tool's token index read goes to the keyed host with the key");
-    ok(seen.filter((c) => !c.url.startsWith("https://api.jup.ag/")).every((c) => c.key === null), "Jupiter: no other upstream of the same call sees the key");
-    seen.length = 0;
-    delete process.env.JUPITER_API_KEY;
-    await h("sol-token-safety")({ mint: JUP });
-    const keyless = seen.find((c) => c.url.startsWith("https://api.jup.ag/"));
-    ok(keyless && keyless.key === null, "Jupiter: with no key, the same read is keyless on the same host");
-  } finally {
-    globalThis.fetch = realFetch;
-    if (prevKey === undefined) delete process.env.JUPITER_API_KEY; else process.env.JUPITER_API_KEY = prevKey;
-    if (prevBase === undefined) delete process.env.JUPITER_API_BASE; else process.env.JUPITER_API_BASE = prevBase;
-  }
-}
-
-// RugCheck credit: on the answers and the published examples; the catalog
-// text is unchanged (sol-token-safety keeps Jupiter's sentence there).
-for (const slug of ["sol-token-report", "sol-token-holders"]) {
+// Credits: the report source on the three answers built on it and on their
+// published examples; the catalog text is unchanged. No other source this kit
+// reads asks for a credit line, and none is carried.
+for (const slug of ["sol-token-safety", "sol-token-report", "sol-token-holders"]) {
   const t = SOLANA_INTEL_TOOLS.find((x) => x.slug === slug);
-  ok(t.credit === RUGCHECK_ATTRIBUTION && !t.description.includes(RUGCHECK_ATTRIBUTION), `${slug}: answers carry the RugCheck credit, the catalog text is unchanged`);
+  ok(t.credit === RUGCHECK_ATTRIBUTION && !t.description.includes(RUGCHECK_ATTRIBUTION) && t.discovery.output.example.credit === RUGCHECK_ATTRIBUTION, `${slug}: answers and the published example carry the report source's credit, the catalog text is unchanged`);
 }
+for (const t of SOLANA_INTEL_TOOLS) ok(!t.attribution && (t.credit === undefined || t.credit === RUGCHECK_ATTRIBUTION), `${t.slug}: no attribution tail and no other credit`);
+// The kit reads no token index: its source names no such host or helper.
 {
-  const t = SOLANA_INTEL_TOOLS.find((x) => x.slug === "sol-token-safety");
-  ok(t.attribution === "jupiter" && t.description.endsWith(JUPITER_ATTRIBUTION), "sol-token-safety: description keeps Jupiter's sentence");
-}
-{
-  const t = SOLANA_INTEL_TOOLS.find((x) => x.slug === "sol-token-safety");
-  ok(t.credit === `${RUGCHECK_ATTRIBUTION} ${JUPITER_ATTRIBUTION}` && t.discovery.output.example.credit === t.credit, "sol-token-safety: answers and the published example credit both sources");
-}
-for (const slug of ["sol-token-report", "sol-token-holders"]) {
-  ok(SOLANA_INTEL_TOOLS.find((x) => x.slug === slug).discovery.output.example.credit === RUGCHECK_ATTRIBUTION, `${slug}: published example carries the RugCheck credit`);
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../src/tools/solana-intel-kit.js", import.meta.url), "utf8") + readFileSync(new URL("../src/tools/token-brief-kit.js", import.meta.url), "utf8");
+  ok(!/jup\.ag|tokens\/v2\/search|tokenIndexLookup|x-api-key/i.test(src), "the Solana kits read no token index (no host, no lookup, no key header)");
 }
 
 // A tool listed whatever RUGCHECK_TOOLS says never points a buyer at one the

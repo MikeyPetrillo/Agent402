@@ -1,5 +1,5 @@
 // Solana intel kit - token risk facts, liquidity and price intel for SPL
-// tokens, from public keyless APIs and our own Solana RPC:
+// tokens, from our own Solana chain reads and public keyless APIs:
 //
 //   RugCheck    api.rugcheck.xyz      authorities, metadata, LP lock, top
 //                                     holders, markets, lockers, insiders
@@ -8,11 +8,15 @@
 //                                     answers list named facts, each computed
 //                                     here from the report's fields, with the
 //                                     token facts notice, src/token-claims.js)
-//   DexScreener api.dexscreener.com   pairs per mint (and the price read from
-//                                     them), search, boosted/new tokens
-//   Jupiter     api.jup.ag            token search/audit (an input to the
-//                                     safety and search answers)
-//   Solana RPC  SOLANA_RPC_URL        holder accounts, mint decimals and slot
+//   DexScreener api.dexscreener.com   which pools trade a mint, search,
+//                                     boosted/new tokens: read to compute
+//                                     with (ranks, shares, deviations, bands,
+//                                     flags); its own figures are not
+//                                     answered
+//   Solana RPC  SOLANA_RPC_URL, else  the mint account and its metadata, the
+//               a public lane         largest token accounts, pool accounts
+//                                     and vault balances (prices are computed
+//                                     from these, src/tools/solana-pool-price.js)
 //
 // Every handler validates the base58 mint BEFORE any egress, keeps ONE request
 // per upstream (sol-token-safety fans out to two small ones in parallel), bounds
@@ -46,7 +50,9 @@ export { RUGCHECK_SLUGS, rugcheckEnabled };
 import { TOKEN_FACTS_NOTICE } from "../token-claims.js";
 const MAX_BODY_BYTES = 24 * 1024 * 1024;  // the hard ceiling on any one upstream document read here.
 import { readBytesCapped, readTextCapped, decodeUtf8 } from "../capped-body.js";
-import { JUPITER_ATTRIBUTION, RUGCHECK_ATTRIBUTION, attribute, creditAnswers, addCredit } from "../data-attribution.js";
+import { RUGCHECK_ATTRIBUTION, creditAnswers } from "../data-attribution.js";
+import { PUBLICNODE_RPCS, answerRpcLanes, alchemySolanaRpc } from "../rpc-terms.js";
+import { decodePool, decodeMint, decodeTokenMetadata, tokenAccountAmount, poolPriceAinB } from "./solana-pool-price.js";
 // Read a body under a byte cap: `res.text()` has no cap of its own, so a
 // broken or hostile upstream could push an unbounded buffer into memory once
 // per concurrent call. A declared Content-Length over the cap is refused before
@@ -66,8 +72,8 @@ async function readBodyWithinCap(res, capBytes, label) {
 // fallback reads) still answers while a short payment window is open: this
 // server's own router signs 30 s authorizations and the facilitator refuses one
 // within six seconds of expiry, so the answer must be on the wire inside 20 s.
-// The caps are sized from measured normal answers (summary, Jupiter and
-// DexScreener reads under a second; the RugCheck full report 1.2 s on a blue
+// The caps are sized from measured normal answers (summary, chain and
+// pair index reads under a second; the RugCheck full report 1.2 s on a blue
 // chip at 2.8 MB) with room for a slow day. A read that outlives its cap is the
 // upstream's outage: the tool answers a 503 that names the upstream and the
 // step (never charged, settlement runs after the handler) instead of waiting
@@ -80,7 +86,7 @@ const RUGCHECK_SUMMARY_MS = 8_000;
 // 15 s: a slow day ran a healthy report past 12 s; the holders tool's
 // optional RPC fill still fits the 20 s budget behind it.
 const RUGCHECK_REPORT_MS = 15_000;
-const JUPITER_MS = 8_000;
+const READ_MS = 8_000;
 const DEXSCREENER_MS = 8_000;
 const RPC_MS = 5_000;
 // An optional read is not started with less than this left in the budget.
@@ -98,25 +104,6 @@ const UA = "Mozilla/5.0 (compatible; Agent402/1.0; +https://agent402.tools)";
 
 const RUGCHECK = "https://api.rugcheck.xyz/v1";
 const DEXSCREENER = "https://api.dexscreener.com";
-// One gateway serves the token index with a key and without one: a request
-// that carries JUPITER_API_KEY in x-api-key is metered on the key's plan, and
-// one with no key is served at the keyless limit (the provider's migration
-// guide: keyless requests on this host replace the earlier keyless host,
-// which is being wound down). So the key alone decides the plan: key present
-// = keyed calls, no key = keyless calls, same host. JUPITER_API_BASE still
-// overrides the host. Both are read at call time, so a variable write needs
-// no code change.
-const JUPITER_DEFAULT = "https://api.jup.ag";
-export function jupiterBase(env = process.env) {
-  const v = String(env.JUPITER_API_BASE || "").trim().replace(/\/+$/, "");
-  return /^https:\/\/[a-z0-9.-]+$/i.test(v) ? v : JUPITER_DEFAULT;
-}
-export function jupiterHeaders(url, env = process.env) {
-  const key = String(env.JUPITER_API_KEY || "").trim();
-  // The key goes only to the Jupiter host it was issued for.
-  return key && String(url).startsWith(jupiterBase(env) + "/") ? { "x-api-key": key } : {};
-}
-
 // Well-known mints used in examples and as defaults.
 export const MINTS = {
   SOL: "So11111111111111111111111111111111111111112",
@@ -167,7 +154,7 @@ async function upstreamJson(url, opts = {}) {
   if (opts.label !== "RugCheck") return upstreamJsonOnce(url, opts);
   // A read capped below its own timeout by the handler's budget times out on
   // the caller's clock, not RugCheck's.
-  const ownCap = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : JUPITER_MS;
+  const ownCap = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : READ_MS;
   const budgetShortened = capOf(ownCap, opts.budget === undefined ? currentBudget() : opts.budget) < ownCap;
   try {
     const out = await upstreamJsonOnce(url, opts);
@@ -182,7 +169,7 @@ async function upstreamJson(url, opts = {}) {
   }
 }
 
-async function upstreamJsonOnce(url, { label, step = "data", timeoutMs = JUPITER_MS, budget, method = "GET", body, notFound } = {}) {
+async function upstreamJsonOnce(url, { label, step = "data", timeoutMs = READ_MS, budget, method = "GET", body, notFound } = {}) {
   // The read gets its own cap, or what is left of the handler's budget if
   // that is shorter; a budget already spent refuses before any egress
   // (upstreamFetch). The deadline classes are the shared module's.
@@ -193,7 +180,6 @@ async function upstreamJsonOnce(url, { label, step = "data", timeoutMs = JUPITER
       "User-Agent": UA,
       Accept: "application/json",
       ...(body ? { "Content-Type": "application/json" } : {}),
-      ...(label === "Jupiter" ? jupiterHeaders(url) : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
   }, ctx);
@@ -226,6 +212,138 @@ async function upstreamJsonOnce(url, { label, step = "data", timeoutMs = JUPITER
 }
 
 const stamp = () => new Date().toISOString();
+
+// ---------------------------------------------------------------------------
+// Our own chain reads
+// ---------------------------------------------------------------------------
+// A chain read goes to the configured Solana RPC (SOLANA_RPC_URL, else the
+// keyed lane), or, on a server with neither, to a public RPC whose terms
+// permit commercial use (src/rpc-terms.js). The public lane answers ten accounts a call and no
+// largest-accounts read. Every read here is bounded (CHAIN_MAX_CALLS account
+// reads per stage, each under RPC_MS and the handler's budget) and none
+// throws: an account that was not read is listed with why, and the caller
+// answers null with that reason.
+function chainLane(env = process.env) {
+  const own = String(env.SOLANA_RPC_URL || "").trim() || alchemySolanaRpc(env);
+  if (own) return { url: own, batch: 100, own: true };
+  // The answer-lane rule (src/rpc-terms.js): a server with a keyed lane never
+  // reads a paid answer from the public one, so the public lane is what the
+  // rule leaves for a server with no key.
+  const [open] = answerRpcLanes([PUBLICNODE_RPCS.solana], "solana", env);
+  return { url: open || PUBLICNODE_RPCS.solana, batch: 10, own: false };
+}
+const CHAIN_MAX_CALLS = 3;
+const CHAIN_WHY = Object.freeze({
+  budget: "the chain read was not started because earlier reads used the time budget",
+  bounded: "the chain read was not made: this call's bounded account reads were used by the other mints",
+  deadline: "the Solana RPC did not answer within its deadline",
+  unreachable: "the Solana RPC could not be reached",
+  refused: "the Solana RPC refused the read",
+});
+const chainWhyOf = (e) => (e?.upstreamFailure === "deadline" || e?.upstreamFailure === "unreachable" ? e.upstreamFailure : "refused");
+const bytesOf = (data) => (Array.isArray(data) && typeof data[0] === "string" ? new Uint8Array(Buffer.from(data[0], "base64")) : null);
+
+/** Accounts by address, read in batches on the chain lane. Answers
+ *  { accounts: Map(address -> { owner, data (bytes or null), parsed } | null
+ *  for an address with no account), unread: Map(address -> why), slot }. */
+async function chainAccounts(addresses, budget, { encoding = "base64" } = {}) {
+  const lane = chainLane();
+  const keys = [...new Set(addresses.filter((a) => typeof a === "string" && a))];
+  const accounts = new Map(), unread = new Map();
+  let slot = null;
+  if (!keys.length) return { accounts, unread, slot };
+  if (budget && budget.remaining() < RPC_FLOOR_MS) {
+    for (const k of keys) unread.set(k, "budget");
+    return { accounts, unread, slot };
+  }
+  const chunks = [];
+  for (let k = 0; k < keys.length; k += lane.batch) chunks.push(keys.slice(k, k + lane.batch));
+  for (const chunk of chunks.slice(CHAIN_MAX_CALLS)) for (const k of chunk) unread.set(k, "bounded");
+  await Promise.all(chunks.slice(0, CHAIN_MAX_CALLS).map(async (chunk) => {
+    try {
+      const r = await upstreamJson(lane.url, { label: "Solana RPC", step: "getMultipleAccounts", timeoutMs: RPC_MS, budget, method: "POST", body: { jsonrpc: "2.0", id: 1, method: "getMultipleAccounts", params: [chunk, { encoding }] } });
+      const value = r?.result?.value;
+      if (r?.error || !Array.isArray(value)) throw bad("Solana RPC refused the read", 502);
+      const s = num(r?.result?.context?.slot);
+      // Several batches: the answer names the earliest slot any was read at.
+      if (s != null && (slot == null || s < slot)) slot = s;
+      chunk.forEach((k, idx) => {
+        const a = value[idx];
+        accounts.set(k, a ? { owner: a.owner ?? null, data: bytesOf(a.data), parsed: a.data && !Array.isArray(a.data) ? a.data.parsed ?? null : null } : null);
+      });
+    } catch (e) {
+      for (const k of chunk) unread.set(k, chainWhyOf(e));
+    }
+  }));
+  return { accounts, unread, slot };
+}
+
+// The metadata account of a mint is at an address derived from the metadata
+// program and the mint. The derivation is local (no network).
+const METADATA_PROGRAM = "metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s";
+let solanaKit = null;
+async function metadataAddressOf(mint) {
+  const k = await (solanaKit ||= import("@solana/kit"));
+  const enc = k.getAddressEncoder();
+  const program = k.address(METADATA_PROGRAM);
+  const [pda] = await k.getProgramDerivedAddress({ programAddress: program, seeds: [new TextEncoder().encode("metadata"), enc.encode(program), enc.encode(k.address(mint))] });
+  return String(pda);
+}
+
+const chainText = (v, max = 64) => {
+  if (typeof v !== "string") return null;
+  const s = v.replace(/\0+/g, "").trim().slice(0, max);
+  return s || null;
+};
+
+/** The mint's own account, read on chain in ONE batched read with its
+ *  metadata account: decimals, supply, both authorities, the token program,
+ *  and the name and symbol (the token program's own metadata extension when
+ *  the mint carries one, else the metadata account). Never throws:
+ *  { read: false, why } when the read did not answer, { read: true,
+ *  isMint: false } when the address holds no mint account. */
+async function mintFactsOnChain(mint, budget) {
+  let pda = null;
+  try { pda = await metadataAddressOf(mint); } catch { pda = null; }
+  const { accounts, unread, slot } = await chainAccounts([mint, pda], budget, { encoding: "jsonParsed" });
+  if (unread.has(mint)) return { read: false, why: unread.get(mint) };
+  const acct = accounts.get(mint);
+  const info = acct?.parsed?.type === "mint" ? acct.parsed.info : null;
+  if (!info) return { read: true, isMint: false, slot };
+  const ext = (Array.isArray(info.extensions) ? info.extensions : []).find((e) => e?.extension === "tokenMetadata")?.state || null;
+  const md = pda && accounts.get(pda)?.data ? decodeTokenMetadata(accounts.get(pda).data) : null;
+  const meta = md && md.mint === mint ? md : null;
+  return {
+    read: true, isMint: true, slot,
+    tokenProgram: acct.owner ?? null,
+    decimals: num(info.decimals),
+    supplyRaw: info.supply ?? null,
+    mint: authorityState(info.mintAuthority),
+    freeze: authorityState(info.freezeAuthority),
+    name: chainText(ext?.name ?? meta?.name),
+    symbol: chainText(ext?.symbol ?? meta?.symbol, 16),
+  };
+}
+
+/** The raw amount the ten largest token accounts of a mint hold together,
+ *  read on the configured RPC only (the public lane does not serve this
+ *  read). Never throws: { raw: null, why } when it was not read. */
+const TOP_SHARE_ACCOUNTS = 10;
+async function topAccountsRaw(mint, budget) {
+  const lane = chainLane();
+  if (!lane.own) return { raw: null, why: "the public chain lane does not serve the largest-accounts read" };
+  if (budget && budget.remaining() < RPC_FLOOR_MS) return { raw: null, why: CHAIN_WHY.budget };
+  try {
+    const r = await upstreamJson(lane.url, { label: "Solana RPC", step: "getTokenLargestAccounts", timeoutMs: RPC_MS, budget, method: "POST", body: { jsonrpc: "2.0", id: 1, method: "getTokenLargestAccounts", params: [mint] } });
+    const value = r?.result?.value;
+    if (r?.error || !Array.isArray(value)) throw bad("Solana RPC refused the read", 502);
+    if (!value.length) return { raw: null, why: "the Solana RPC returned no token accounts" };
+    const raw = value.slice(0, TOP_SHARE_ACCOUNTS).reduce((sum, row) => sum + (Number(row?.amount) || 0), 0);
+    return { raw, why: null };
+  } catch (e) {
+    return { raw: null, why: CHAIN_WHY[chainWhyOf(e)] };
+  }
+}
 
 // The full report, read once per mint at a time. sol-token-report,
 // sol-token-holders and the safety tool's fallback all read this document;
@@ -552,22 +670,97 @@ function searchAnalysis(rows, query) {
     if (!r.signals) continue;
     r.signals.tickerShadow = Boolean(deepest && byMint.size > 1 && byMint.has(r.base?.address) && r.base.address !== deepest.mint);
   }
-  return { tickerMints: byMint.size, deepestTickerMint: deepest ? deepest.mint : null, deepestTickerLiquidityUsd: deepest ? round(deepest.liq, 2) : null };
+  const tickerTotal = [...byMint.values()].reduce((a, b) => a + b, 0);
+  return { tickerMints: byMint.size, deepestTickerMint: deepest ? deepest.mint : null, deepestTickerSharePct: deepest && tickerTotal > 0 ? round((deepest.liq / tickerTotal) * 100, 1) : null, deepestTickerLiquidityBand: deepest ? liquidityBand(deepest.liq) : null };
 }
 
 const byLiquidity = (a, b) => (b.liquidityUsd || 0) - (a.liquidityUsd || 0);
 
+// ---------------------------------------------------------------------------
+// What a list route answers. The pair index's own figures (a pair's price,
+// liquidity, fully diluted value, market cap, volume, percent change and
+// transaction counts) are read to compute with and are not answered: a row
+// carries who trades where, plus ranks, shares, deviations, ratios, bands and
+// flags computed here. scripts/test-solana-intel-kit.js holds every list
+// route to it (PAIR_INDEX_FIGURES).
+// ---------------------------------------------------------------------------
+export const PAIR_INDEX_FIGURES = Object.freeze(["priceUsd", "priceNative", "liquidityUsd", "fdv", "marketCap", "volume", "priceChangePct", "txns24h", "txns1h", "txns6h", "txns5m", "volume24hUsd", "websites", "socials", "boostAmount", "boostTotal"]);
+const MOMENTUM_BANDS = [[20, "up-strong"], [3, "up"], [-3, "flat"], [-20, "down"]];
+function momentumBand(pct) {
+  if (typeof pct !== "number" || !Number.isFinite(pct)) return null;
+  for (const [min, name] of MOMENTUM_BANDS) if (pct >= min) return name;
+  return "down-strong";
+}
+function buyShareOf(t) {
+  const b = t?.buys, s = t?.sells;
+  const n = (b || 0) + (s || 0);
+  return n > 0 && b != null && s != null ? round(b / n, 2) : null;
+}
+/** The last hour's volume against the day's hourly average. */
+function volumeTrend(v) {
+  const h1 = v?.h1, h24 = v?.h24;
+  if (h1 == null || !(h24 > 0)) return null;
+  const pace = (h1 * 24) / h24;
+  return pace >= 1.5 ? "accelerating" : pace <= 0.5 ? "fading" : "steady";
+}
+/** The value at half the total weight (the plain median when no row has weight). */
+function weightedMedian(items) {
+  const rows = items.filter((i) => Number.isFinite(i.x)).sort((a, b) => a.x - b.x);
+  if (!rows.length) return null;
+  const total = rows.reduce((s, r) => s + (r.w > 0 ? r.w : 0), 0);
+  if (!(total > 0)) return rows[Math.floor((rows.length - 1) / 2)].x;
+  let acc = 0;
+  for (const r of rows) { acc += r.w > 0 ? r.w : 0; if (acc >= total / 2) return r.x; }
+  return rows[rows.length - 1].x;
+}
+/** The rows a list route answers, in the order given. Each row's rank is its
+ *  place by depth among the rows read; its share is of the liquidity read for
+ *  the same base token; its deviation is its price against the
+ *  liquidity-weighted median price of that token's pairs (null with one
+ *  priced pair). */
+function computedPairs(rows) {
+  const byBase = new Map();
+  for (const r of rows) {
+    const k = r.base?.address;
+    if (!k) continue;
+    if (!byBase.has(k)) byBase.set(k, []);
+    byBase.get(k).push(r);
+  }
+  const ref = new Map();
+  for (const [k, list] of byBase) {
+    const priced = list.filter((r) => r.priceUsd > 0);
+    ref.set(k, {
+      total: list.reduce((s, r) => s + (r.liquidityUsd || 0), 0),
+      median: priced.length >= 2 ? weightedMedian(priced.map((r) => ({ x: r.priceUsd, w: r.liquidityUsd || 0 }))) : null,
+    });
+  }
+  const rankOf = new Map([...rows].sort(byLiquidity).map((r, k) => [r, k + 1]));
+  return rows.map((r) => {
+    const g = ref.get(r.base?.address) || { total: 0, median: null };
+    return {
+      pairAddress: r.pairAddress, dex: r.dex, labels: r.labels, base: r.base, quote: r.quote,
+      pairCreatedAt: r.pairCreatedAt, ageHours: r.ageHours, hasProfile: r.hasProfile, url: r.url,
+      liquidityRank: rankOf.get(r),
+      liquiditySharePct: g.total > 0 && r.liquidityUsd != null ? round((r.liquidityUsd / g.total) * 100, 1) : null,
+      priceDeviationPct: g.median > 0 && r.priceUsd > 0 ? round((r.priceUsd / g.median - 1) * 100, 2) : null,
+      momentum: { m5: momentumBand(r.priceChangePct?.m5), h1: momentumBand(r.priceChangePct?.h1), h6: momentumBand(r.priceChangePct?.h6), h24: momentumBand(r.priceChangePct?.h24) },
+      flow: { buyShare5m: buyShareOf(r.txns5m), buyShare1h: buyShareOf(r.txns1h), buyShare6h: buyShareOf(r.txns6h), buyShare24h: buyShareOf(r.txns24h), volumeTrend: volumeTrend(r.volume) },
+      signals: r.signals,
+    };
+  });
+}
+
 // sol-token-search fallback. The pair index's search answers its top 30 pairs
-// across every chain, so a ticker busy elsewhere can leave Solana with no row.
-// The fallback asks a Solana token index for the query's mints (in that
-// index's own search order, at most SEARCH_FALLBACK_MINTS; its verified flag
-// neither ranks nor is passed through), then reads their pairs from the pair
-// index by mint, in parallel: each listed mint's top pair in one read, and
-// the first mint's full pair list in another.
+// across every chain, so a ticker busy on other chains can leave no matching
+// Solana row. The fallback asks the same index again in the forms a Solana
+// ticker is listed under (the cashtag, then the ticker against SOL), or, for
+// a mint address, reads that mint's pairs directly: at most two more reads,
+// each under the handler's budget. Nothing found after that is answered as
+// nothing found.
 const SEARCH_FALLBACK_MINTS = 5;
-const SEARCH_FALLBACK_SOURCES = ["dexscreener", "jupiter"];
-const SEARCH_NOTE = "Rows keep DexScreener relevance order. Several tokens can share a ticker; check hasProfile, liquidity and age, then confirm the mint, its pairs and its liquidity with sol-token-pairs.";
-const FALLBACK_NOTE = "No Solana pair in DexScreener's search matched the query, so the mints came from a Solana token index (listed in fallback.mints). Row order: the first mint's pairs where it is the base token, by liquidity; the other mints' pairs in that order; the search's own Solana rows in relevance order; then pairs that hold a listed mint only as the quote token. Several tokens can share a ticker; check hasProfile, liquidity and age, then confirm the mint, its pairs and its liquidity with sol-token-pairs.";
+const SEARCH_RETRY_FORMS = Object.freeze([(q) => `$${q.replace(/^\$+/, "")}`, (q) => `${q} SOL`]);
+const SEARCH_NOTE = "Rows keep the pair index's relevance order. Several tokens can share a ticker; check hasProfile, the liquidity band and age, then confirm the mint and its pairs with sol-token-pairs.";
+const FALLBACK_NOTE = "No Solana pair in the first search matched the query, so the index was asked again in the forms a Solana ticker is listed under (the mints found are listed in fallback.mints). Row order: the first mint's pairs where it is the base token, by depth; the other mints' pairs in that order; the first search's own Solana rows in relevance order; then pairs that hold a listed mint only as the quote token. Several tokens can share a ticker; check hasProfile, the liquidity band and age, then confirm the mint and its pairs with sol-token-pairs.";
 
 const searchKey = (v) => String(v ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 /** The whole query and each word of it, folded to letters and digits. */
@@ -589,45 +782,40 @@ function fallbackFailure(err, upstream, step) {
   return { upstream, step, reason };
 }
 
-/** Resolve the query's mints and read their pairs. Never throws: a read that
- *  does not answer is reported in the result (status "unavailable" when no
- *  pair could be read, "partial" when one of the two pair reads failed). */
+/** Ask the pair index again for the query's Solana pairs. Never throws: a
+ *  read that does not answer is reported in the result (status "unavailable"
+ *  when no matching pair was read and a read did not answer). */
 async function searchFallback(query, budget) {
-  if (budget && budget.remaining() < OPTIONAL_READ_FLOOR_MS) {
-    return { status: "unavailable", mints: [], pairs: [], unavailable: { upstream: "Jupiter", step: "token search", reason: "budget" }, error: null };
+  const reads = BASE58_RE.test(query)
+    ? [{ step: "token pairs", url: `${DEXSCREENER}/token-pairs/v1/solana/${query}`, rowsOf: (d) => (Array.isArray(d) ? d : []) }]
+    : SEARCH_RETRY_FORMS.map((form) => ({ step: "pair search", url: `${DEXSCREENER}/latest/dex/search?q=${encodeURIComponent(form(query))}`, rowsOf: (d) => (Array.isArray(d?.pairs) ? d.pairs : []) }));
+  let failed = null;
+  for (const read of reads) {
+    if (budget && budget.remaining() < OPTIONAL_READ_FLOOR_MS) {
+      failed ||= { unavailable: { upstream: "DexScreener", step: read.step, reason: "budget" }, error: null };
+      break;
+    }
+    let data;
+    try {
+      data = await upstreamJson(read.url, { label: "DexScreener", step: read.step, timeoutMs: DEXSCREENER_MS, budget });
+    } catch (err) {
+      failed ||= { unavailable: fallbackFailure(err, "DexScreener", read.step), error: err };
+      continue;
+    }
+    const rows = read.rowsOf(data).filter((p) => p?.chainId === "solana").map(shapePair).filter((row) => pairMatchesQuery(row, query) || row.quote?.address === query);
+    if (!rows.length) continue;
+    const mints = [];
+    for (const row of rows) {
+      if (!pairMatchesQuery(row, query) || mints.some((m) => m.mint === row.base.address)) continue;
+      mints.push({ mint: row.base.address, symbol: row.base.symbol ?? null, name: row.base.name ?? null });
+      if (mints.length === SEARCH_FALLBACK_MINTS) break;
+    }
+    const listed = new Set(mints.map((m) => m.mint));
+    return { status: "found", mints, pairs: rows.filter((row) => listed.has(row.base.address) || listed.has(row.quote?.address) || row.quote?.address === query), unavailable: null, error: null };
   }
-  let list;
-  try {
-    list = await upstreamJson(`${jupiterBase()}/tokens/v2/search?query=${encodeURIComponent(query)}`, { label: "Jupiter", step: "token search", timeoutMs: JUPITER_MS, budget });
-  } catch (err) {
-    return { status: "unavailable", mints: [], pairs: [], unavailable: fallbackFailure(err, "Jupiter", "token search"), error: err };
-  }
-  const mints = (Array.isArray(list) ? list : [])
-    .filter((t) => typeof t?.id === "string" && BASE58_RE.test(t.id))
-    .slice(0, SEARCH_FALLBACK_MINTS)
-    .map((t) => ({ mint: t.id, symbol: t.symbol ?? null, name: t.name ?? null }));
-  if (!mints.length) return { status: "nothing-found", mints, pairs: [], unavailable: null, error: null };
-  if (budget && budget.remaining() < OPTIONAL_READ_FLOOR_MS) {
-    return { status: "unavailable", mints, pairs: [], unavailable: { upstream: "DexScreener", step: "pairs by mint", reason: "budget" }, error: null };
-  }
-  const ids = mints.map((m) => m.mint);
-  const [top, all] = await Promise.allSettled([
-    upstreamJson(`${DEXSCREENER}/tokens/v1/solana/${ids.join(",")}`, { label: "DexScreener", step: "pairs by mint", timeoutMs: DEXSCREENER_MS, budget }),
-    upstreamJson(`${DEXSCREENER}/token-pairs/v1/solana/${ids[0]}`, { label: "DexScreener", step: "token pairs", timeoutMs: DEXSCREENER_MS, budget }),
-  ]);
-  const read = (r) => (r.status === "fulfilled" && Array.isArray(r.value) ? r.value : []);
-  const pairs = [...read(all), ...read(top)].filter((p) => p?.chainId === "solana").map(shapePair);
-  const failed = [top, all].filter((r) => r.status === "rejected");
-  if (failed.length === 2) {
-    return { status: "unavailable", mints, pairs: [], unavailable: fallbackFailure(failed[0].reason, "DexScreener", "pairs by mint"), error: failed[0].reason };
-  }
-  if (failed.length === 1) {
-    const step = top.status === "rejected" ? "pairs by mint" : "token pairs";
-    return { status: "partial", mints, pairs, unavailable: fallbackFailure(failed[0].reason, "DexScreener", step), error: failed[0].reason };
-  }
-  return { status: pairs.length ? "found" : "nothing-found", mints, pairs, unavailable: null, error: null };
+  if (failed) return { status: "unavailable", mints: [], pairs: [], ...failed };
+  return { status: "nothing-found", mints: [], pairs: [], unavailable: null, error: null };
 }
-
 /** Row order: the listed mints' pairs as base token, by mint order and then
  *  liquidity (one token per group, so a liquidity sort cannot lift an
  *  impostor), the search's Solana rows in relevance order, then pairs holding a
@@ -647,12 +835,19 @@ function mergeFallbackRows(searchRows, fb) {
   return out;
 }
 
-function sumPairs(rows) {
-  return {
-    liquidityUsd: round(rows.reduce((s, r) => s + (r.liquidityUsd || 0), 0), 2),
-    volume24hUsd: round(rows.reduce((s, r) => s + (r.volume.h24 || 0), 0), 2),
-    txns24h: rows.reduce((s, r) => s + (r.txns24h.buys || 0) + (r.txns24h.sells || 0), 0),
-  };
+/** Across the pairs read: the depth band of their summed liquidity, the 24h
+ *  turnover (volume over liquidity) and the 24h buy share of transactions. */
+function pairTotals(rows) {
+  if (!rows.length) return { liquidityBand: null, turnover24h: null, buyShare24h: null };
+  const liq = rows.reduce((s, r) => s + (r.liquidityUsd || 0), 0);
+  const vol = rows.reduce((s, r) => s + (r.volume?.h24 || 0), 0);
+  const buys = rows.reduce((s, r) => s + (r.txns24h?.buys || 0), 0), sells = rows.reduce((s, r) => s + (r.txns24h?.sells || 0), 0);
+  return { liquidityBand: liquidityBand(liq), turnover24h: liq > 0 ? round(vol / liq, 2) : null, buyShare24h: buys + sells > 0 ? round(buys / (buys + sells), 2) : null };
+}
+/** A boost's share of the Solana boost spend, as a band. */
+function boostBand(sharePct) {
+  if (typeof sharePct !== "number") return null;
+  return sharePct >= 15 ? "heavy" : sharePct >= 5 ? "moderate" : "light";
 }
 
 function shapeLinks(links) {
@@ -663,123 +858,104 @@ function shapeLinks(links) {
 }
 
 // ---------------------------------------------------------------------------
-// sol-price: a mint's USD price from the deepest pair that trades it
+// sol-price: a mint's USD price computed from pool accounts read on chain
 // ---------------------------------------------------------------------------
+// The pair index says WHICH pools trade a mint (the discovery step); the
+// price is computed here from the pool's own account on our chain lane
+// (src/tools/solana-pool-price.js), never copied from the index. A pool
+// quoted in SOL is converted with the SOL price of one reference pool read in
+// the same batch; a pool quoted in a dollar stablecoin is taken at 1 USD (the
+// answer says so).
 export const SOL_PRICE_MAX_MINTS = 50;
 // The pair index reads at most this many token addresses in one request.
 const PAIR_READ_MAX_MINTS = 30;
+const USDT_MINT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
+const USD_PEGGED = new Set([MINTS.USDC, USDT_MINT]);
+const KNOWN_DECIMALS = Object.freeze({ [MINTS.SOL]: 9, [MINTS.USDC]: 6, [USDT_MINT]: 6 });
+const QUOTE_SYMBOL = Object.freeze({ [MINTS.SOL]: "SOL", [MINTS.USDC]: "USDC", [USDT_MINT]: "USDT" });
+// The deepest SOL/USDC concentrated pool: the SOL price every SOL-quoted pool
+// is converted with.
+export const SOL_USD_POOL = "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE";
+const PRICE_POOL_CANDIDATES = 2;
+const SOL_PRICE_NULL_REASONS = Object.freeze({
+  priceChange24hPct: "not computed: no price history is kept; momentum24h is the band",
+  liquidityUsd: "computed for a constant-product pool (two vault balances); null for other pool types; liquidityBand is the band",
+});
+const SOL_PRICE_NOTE = "Each price is computed from the named pool's account on chain at blockId. A USDC or USDT quote is taken at 1 USD; a SOL quote is converted with one SOL/USDC pool read in the same batch.";
+const PRICE_METHOD = Object.freeze({ sqrt: "pool-sqrt-price", bins: "pool-active-bin", vaults: "pool-vault-balances" });
 
-/** A mint's price from the pairs read: the deepest pair holding it as the
- *  base token gives its USD price and 24h change; with none, the deepest pair
- *  holding it as the quote gives the price (the base's USD price over its
- *  price in the quote token) and no change. Liquidity sums every pair read
- *  that holds the mint, each pair once. Null when no pair prices it. */
-export function priceOfMint(mint, rawPairs) {
+/** The pools to read for a mint, from the pairs the index lists: those whose
+ *  other side has a USD reference here (a dollar stablecoin or SOL), deepest
+ *  first, at most PRICE_POOL_CANDIDATES. Also the bands computed from the
+ *  index's own figures (never answered as figures): depth across every pair
+ *  read, and the deepest base pair's 24h move. */
+export function pricePoolsOf(mint, rawPairs) {
   const seen = new Set();
   const rows = [];
   for (const p of rawPairs) {
     const base = p?.baseToken?.address, quote = p?.quoteToken?.address;
-    if (base !== mint && quote !== mint) continue;
-    const key = p?.pairAddress ?? `${base}/${quote}/${rows.length}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    rows.push({ side: base === mint ? "base" : "quote", priceUsd: num(p?.priceUsd), priceNative: num(p?.priceNative), liquidityUsd: num(p?.liquidity?.usd) || 0, change24h: num(p?.priceChange?.h24) });
+    if ((base !== mint && quote !== mint) || typeof p?.pairAddress !== "string" || seen.has(p.pairAddress)) continue;
+    seen.add(p.pairAddress);
+    rows.push({ pool: p.pairAddress, other: base === mint ? quote : base, side: base === mint ? "base" : "quote", liquidityUsd: num(p?.liquidity?.usd) || 0, change24h: num(p?.priceChange?.h24) });
   }
-  const deepest = (side) => rows.filter((r) => r.side === side && r.priceUsd > 0 && (side === "base" || r.priceNative > 0)).sort((x, y) => y.liquidityUsd - x.liquidityUsd)[0] || null;
-  const liquidityUsd = round(rows.reduce((sum, r) => sum + r.liquidityUsd, 0), 2);
-  const b = deepest("base");
-  if (b) return { priceUsd: b.priceUsd, priceChange24hPct: round(b.change24h, 4), liquidityUsd, from: "base" };
-  const q = deepest("quote");
-  if (q) return { priceUsd: Number((q.priceUsd / q.priceNative).toPrecision(10)), priceChange24hPct: null, liquidityUsd, from: "quote" };
-  return null;
-}
-
-/** The mint accounts, read once on OUR Solana RPC (SOLANA_RPC_URL): each
- *  account's parsed data carries the mint's decimals, and the answer's
- *  context names the slot. { accounts: null, slot: null } when the RPC is
- *  unset, the budget cannot hold the read, or it fails; never a throw. */
-async function mintAccountsOnChain(mints, budget) {
-  const url = (process.env.SOLANA_RPC_URL || "").trim();
-  if (!url || (budget && budget.remaining() < RPC_FLOOR_MS)) return { accounts: null, slot: null };
-  try {
-    const r = await upstreamJson(url, { label: "Solana RPC", step: "getMultipleAccounts", timeoutMs: RPC_MS, budget, method: "POST", body: { jsonrpc: "2.0", id: 1, method: "getMultipleAccounts", params: [mints, { encoding: "jsonParsed" }] } });
-    const value = r?.result?.value;
-    if (r?.error || !Array.isArray(value)) return { accounts: null, slot: null };
-    return { accounts: value, slot: num(r?.result?.context?.slot) };
-  } catch {
-    return { accounts: null, slot: null };
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Jupiter shaping
-// ---------------------------------------------------------------------------
-// Jupiter's audit block omits mintAuthorityDisabled/freezeAuthorityDisabled
-// on some tokens (USDC, live authorities); the top-level authority field is
-// present there, so derive from it rather than report null.
-function authorityDisabled(auditFlag, t, field) {
-  if (typeof auditFlag === "boolean") return auditFlag;
-  if (field in t) return !t[field];
-  return null;
-}
-
-function shapeJupStats(x) {
-  if (!x) return null;
+  rows.sort((a, b) => b.liquidityUsd - a.liquidityUsd);
+  const usable = rows.filter((r) => USD_PEGGED.has(r.other) || r.other === MINTS.SOL);
+  const deepestBase = rows.find((r) => r.side === "base") || null;
   return {
-    priceChangePct: round(x.priceChange, 2), holderChangePct: round(x.holderChange, 2), liquidityChangePct: round(x.liquidityChange, 2), volumeChangePct: round(x.volumeChange, 2),
-    buyVolumeUsd: round(x.buyVolume, 2), sellVolumeUsd: round(x.sellVolume, 2), buyOrganicVolumeUsd: round(x.buyOrganicVolume, 2), sellOrganicVolumeUsd: round(x.sellOrganicVolume, 2),
-    numBuys: num(x.numBuys), numSells: num(x.numSells), numTraders: num(x.numTraders), numOrganicBuyers: num(x.numOrganicBuyers), numNetBuyers: num(x.numNetBuyers),
+    pairs: rows.length,
+    candidates: usable.slice(0, PRICE_POOL_CANDIDATES),
+    liquidityBand: rows.length ? liquidityBand(rows.reduce((s, r) => s + r.liquidityUsd, 0)) : null,
+    momentum24h: momentumBand(deepestBase?.change24h ?? null),
   };
 }
-const RATING_TAG_RE = /verif|strict|organic|trust|score/i;
-function shapeJupToken(t) {
-  if (!t) return null;
-  return {
-    mint: t.id ?? null,
-    name: t.name ?? null,
-    symbol: t.symbol ?? null,
-    decimals: num(t.decimals),
-    priceUsd: num(t.usdPrice),
-    marketCapUsd: num(t.mcap),
-    fdvUsd: num(t.fdv),
-    liquidityUsd: num(t.liquidity),
-    holderCount: num(t.holderCount),
-    circulatingSupply: num(t.circSupply),
-    totalSupply: num(t.totalSupply),
-    // The source's own verification flag and scores are its rating of the
-    // token, not a fact read from the chain: never passed on (nor the tags
-    // that carry the same rating).
-    tags: Array.isArray(t.tags) ? t.tags.filter((x) => typeof x === "string" && !RATING_TAG_RE.test(x)).slice(0, 12) : [],
-    audit: {
-      mintAuthorityDisabled: authorityDisabled(t.audit?.mintAuthorityDisabled, t, "mintAuthority"),
-      freezeAuthorityDisabled: authorityDisabled(t.audit?.freezeAuthorityDisabled, t, "freezeAuthority"),
-      topHoldersPct: round(t.audit?.topHoldersPercentage, 2),
-      devBalancePct: round(t.audit?.devBalancePercentage, 2),
-      devMints: num(t.audit?.devMints),
-    },
-    mintAuthority: t.mintAuthority ?? null,
-    freezeAuthority: t.freezeAuthority ?? null,
-    launchpad: t.launchpad ?? null,
-    dev: t.dev ?? null,
-    firstPool: t.firstPool ? { id: t.firstPool.id ?? null, createdAt: t.firstPool.createdAt ?? null } : null,
-    stats24h: shapeJupStats(t.stats24h),
-    // Intraday flow (Jupiter serves 5m/1h/6h too): a 24h total hides a dump
-    // in the last hour, and the ORGANIC split is Jupiter's own wash-trade
-    // signal - buyOrganicVolume vs buyVolume.
-    stats1h: shapeJupStats(t.stats1h),
-    stats6h: shapeJupStats(t.stats6h),
-    website: t.website ?? null,
-    twitter: t.twitter ?? null,
-    createdAt: t.createdAt ?? null,
-  };
+
+/** A mint's USD price from the pools read. `ctx`: pools Map(address ->
+ *  decoded pool | null), decimals Map(mint -> n), balances Map(vault -> raw),
+ *  solUsd (number | null), unread Map(address -> why). Answers
+ *  { priceUsd, pool, method, quote, liquidityUsd } or { priceUsd: null, why }. */
+export function chainPriceOf(mint, candidates, ctx) {
+  let why = "no pool that trades this mint against SOL or a dollar stablecoin is listed";
+  for (const c of candidates) {
+    if (ctx.unread?.has(c.pool)) { why = CHAIN_WHY[ctx.unread.get(c.pool)] || CHAIN_WHY.refused; continue; }
+    const pool = ctx.pools.get(c.pool);
+    if (!pool) { why = "the deepest pool's program is not one this server decodes"; continue; }
+    const other = pool.mintA === mint ? pool.mintB : pool.mintB === mint ? pool.mintA : null;
+    if (!other || other !== c.other) { why = "the pool account does not hold this mint against the listed token"; continue; }
+    const usdOfOther = USD_PEGGED.has(other) ? 1 : other === MINTS.SOL ? ctx.solUsd : null;
+    if (!(usdOfOther > 0)) { why = "the SOL reference pool was not read, so a SOL-quoted pool has no USD price"; continue; }
+    const aInB = poolPriceAinB(pool, ctx.decimals.get(pool.mintA), ctx.decimals.get(pool.mintB), ctx.balances);
+    if (!(aInB > 0)) { why = pool.kind === "vaults" ? "the pool's vault balances were not read" : "the mint's decimals were not read on chain"; continue; }
+    const inOther = pool.mintA === mint ? aInB : 1 / aInB;
+    // Depth is two vault balances for a constant-product pool: the other
+    // side's balance, doubled, in USD. A concentrated or bin pool's depth is
+    // spread over ranges this server does not read.
+    let liquidityUsd = null;
+    if (pool.kind === "vaults") {
+      const vault = pool.mintA === mint ? pool.vaultB : pool.vaultA;
+      const less = pool.mintA === mint ? pool.lessB : pool.lessA;
+      const raw = ctx.balances.get(vault);
+      const d = ctx.decimals.get(other);
+      if (typeof raw === "bigint" && Number.isInteger(d) && raw > less) liquidityUsd = round((Number(raw - less) / 10 ** d) * usdOfOther * 2, 2);
+    }
+    return { priceUsd: Number((inOther * usdOfOther).toPrecision(10)), pool: c.pool, method: PRICE_METHOD[pool.kind], quote: other, liquidityUsd };
+  }
+  return { priceUsd: null, why };
 }
+
+// What sol-token-safety does not compute, and why each answers null.
+const SAFETY_NOT_COMPUTED = Object.freeze({
+  holderCount: "not computed: a holder count needs a scan of every token account of the mint; sol-token-holders answers the count",
+  launchpad: "not computed: a launch venue is not a field of the mint account",
+  devBalancePct: "not computed: the chain does not name a token's developer wallet",
+  devMints: "not computed: the chain does not name a token's developer wallet",
+});
 
 // ---------------------------------------------------------------------------
 // Tools
 // ---------------------------------------------------------------------------
 export const SOLANA_INTEL_TOOLS = [
   // =========================================================================
-  // sol-token-safety - risk facts: RugCheck summary + Jupiter audit
+  // sol-token-safety - risk facts: the mint account on chain + report summary
   // =========================================================================
   {
     route: "POST /api/sol-token-safety",
@@ -788,7 +964,7 @@ export const SOLANA_INTEL_TOOLS = [
     category: "crypto",
     price: "$0.005",
     description:
-      "Risk facts for any Solana SPL token mint, read from two public sources in parallel: whether the mint authority and the freeze authority are revoked or still set (with their addresses), the share of liquidity pool tokens locked, the largest holders' combined share, dev balance and dev mints, holder count, decimals and the token program. The answer lists each named fact it found (flags: an id, a description and the measured value), what the sources did not report (unknown, with why), and a fixed notice that these are facts read from the chain and named public sources and not investment advice. Each flag is computed here from the sources' fields; no outside score, risk level or rating is passed through, and there is no verdict, so no flags is not a statement about the token. The full token report is read only when the aggregator does not index the mint, and fullReport names the fields it filled.",
+      "Risk facts for any Solana SPL token mint, from the mint's own account read on chain and a public token report summary, in parallel: whether the mint authority and the freeze authority are revoked or still set (with their addresses), the name, symbol, decimals and token program, the ten largest token accounts' combined share of supply, and the share of liquidity pool tokens locked. The answer lists each named fact it found (flags: an id, a description and the measured value), what the sources did not report (unknown, with why), and a fixed notice that these are facts read from the chain and named public sources and not investment advice. Each flag is computed here from the sources' fields; no outside score, risk level or rating is passed through, and there is no verdict, so no flags is not a statement about the token. Holder count, launch venue, dev balance and dev mints are not computed here: each answers null with its reason in nullReasons. The full token report is read only when the chain read does not answer, and fullReport names the fields it filled.",
     tags: ["solana", "token", "authorities", "liquidity", "holders", "spl", "onchain"],
     discovery: {
       bodyType: "json",
@@ -806,32 +982,37 @@ export const SOLANA_INTEL_TOOLS = [
           unknown: [],
           lpLockedPct: 8.98,
           tokenProgram: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
-          token: { name: "Jupiter", symbol: "JUP", decimals: 6, holderCount: 835540, launchpad: null },
+          token: { name: "Jupiter", symbol: "JUP", decimals: 6, holderCount: null, launchpad: null },
           authorities: { mintAuthorityDisabled: true, freezeAuthorityDisabled: true, mintAuthority: null, freezeAuthority: null },
-          holders: { topHoldersPct: 15.28, devBalancePct: null, devMints: 1 },
+          holders: { topHoldersPct: 46.2, devBalancePct: null, devMints: null },
+          nullReasons: { "token.holderCount": SAFETY_NOT_COMPUTED.holderCount, "token.launchpad": SAFETY_NOT_COMPUTED.launchpad, "holders.devBalancePct": SAFETY_NOT_COMPUTED.devBalancePct, "holders.devMints": SAFETY_NOT_COMPUTED.devMints },
           fullReport: null,
+          blockId: 440919037,
           notice: TOKEN_FACTS_NOTICE,
-          source: ["rugcheck", "jupiter"], fetchedAt: "2026-08-22T12:00:00.000Z",
+          source: ["rugcheck", "solana-rpc"], fetchedAt: "2026-08-22T12:00:00.000Z",
         },
       },
     },
     handler: async (i) => {
       const mint = takeMint(i.mint);
       const budget = budgetOf();
-      // SUMMARY FIRST. The summary (a few hundred bytes, measured ~0.4 s) and
-      // Jupiter's index entry carry every field this tool publishes for the
-      // tokens it is asked about. The full report (megabytes on a blue chip,
-      // measured 3.6 s for JUP) is read only when Jupiter does not index the
-      // mint (token, authorities). That read is optional: when it cannot
-      // finish, the fields stay null and `fullReport` says why. The summary's
-      // own score and risk levels are never read into the answer.
-      const [summary, jupList] = await Promise.all([
+      // THREE SMALL READS IN PARALLEL: the report summary (a few hundred
+      // bytes), the mint account with its metadata account (one batched chain
+      // read) and the largest token accounts (one chain read, the configured
+      // RPC only). The two chain reads never throw; a field one did not
+      // answer is null with the reason. The summary's own score and risk
+      // levels are never read into the answer.
+      const [summary, chain, top] = await Promise.all([
         upstreamJson(`${RUGCHECK}/tokens/${mint}/report/summary`, { label: "RugCheck", step: "report summary", timeoutMs: RUGCHECK_SUMMARY_MS, budget, notFound: "RugCheck has no report for that mint (not an SPL token mint?)" }),
-        upstreamJson(`${jupiterBase()}/tokens/v2/search?query=${encodeURIComponent(mint)}`, { label: "Jupiter", step: "token search", timeoutMs: JUPITER_MS, budget }),
+        mintFactsOnChain(mint, budget),
+        topAccountsRaw(mint, budget),
       ]);
-      const jt = shapeJupToken((Array.isArray(jupList) ? jupList : []).find((t) => t?.id === mint) || null);
-      const need = [];
-      if (!jt) need.push("token", "authorities");
+      const onChain = chain.read && chain.isMint;
+      const chainWhy = onChain ? null : chain.read ? "the address holds no token mint account on chain" : CHAIN_WHY[chain.why] || CHAIN_WHY.refused;
+      // The full report (megabytes on a blue chip) is read only when the
+      // chain read did not answer. That read is optional: when it cannot
+      // finish, the fields stay null and `fullReport` says why.
+      const need = chain.read ? [] : ["token", "authorities"];
       let full = null, fullReport = null;
       if (need.length) {
         if (budget && budget.remaining() < FULL_REPORT_FLOOR_MS) {
@@ -845,9 +1026,9 @@ export const SOLANA_INTEL_TOOLS = [
         }
       }
       const filled = [];
-      let token = jt ? { name: jt.name, symbol: jt.symbol, decimals: jt.decimals, holderCount: jt.holderCount, launchpad: jt.launchpad } : null;
-      let authorities = jt ? { mintAuthorityDisabled: jt.audit.mintAuthorityDisabled, freezeAuthorityDisabled: jt.audit.freezeAuthorityDisabled, mintAuthority: jt.mintAuthority, freezeAuthority: jt.freezeAuthority } : null;
-      if (full && !jt) {
+      let token = onChain ? { name: chain.name, symbol: chain.symbol, decimals: chain.decimals, holderCount: null, launchpad: null } : null;
+      let authorities = onChain ? { mintAuthorityDisabled: chain.mint.revoked, freezeAuthorityDisabled: chain.freeze.revoked, mintAuthority: chain.mint.address, freezeAuthority: chain.freeze.address } : null;
+      if (full) {
         // The report's own fields.
         token = {
           name: full?.tokenMeta?.name ?? full?.fileMeta?.name ?? null,
@@ -862,36 +1043,53 @@ export const SOLANA_INTEL_TOOLS = [
         const f = authorityState(full?.token?.freezeAuthority ?? full?.freezeAuthority);
         authorities = { mintAuthorityDisabled: m.revoked, freezeAuthorityDisabled: f.revoked, mintAuthority: m.address, freezeAuthority: f.address };
         filled.push("token", "authorities");
+        fullReport = { read: true, needed: need, filled };
       }
-      if (full) fullReport = { read: true, needed: need, filled };
       const lpLockedPct = round(summary?.lpLockedPct, 2);
-      const holders = jt ? { topHoldersPct: jt.audit.topHoldersPct, devBalancePct: jt.audit.devBalancePct, devMints: jt.audit.devMints } : null;
+      // The ten largest token accounts' share of the supply read on chain,
+      // pool and locker accounts included.
+      const supply = onChain ? Number(chain.supplyRaw) : NaN;
+      const topHoldersPct = top.raw != null && supply > 0 ? round((top.raw / supply) * 100, 2) : null;
+      const topWhy = topHoldersPct != null ? null : top.why || chainWhy || "the mint has no supply";
+      const holders = { topHoldersPct, devBalancePct: null, devMints: null };
+      const authorityWhy = authorities ? null : chain.read ? chainWhy : `${chainWhy}, and the full report did not answer`;
       const { flags, unknown } = solanaTokenFlags({
         mintAuthorityDisabled: authorities?.mintAuthorityDisabled ?? null, mintAuthority: authorities?.mintAuthority ?? null,
         freezeAuthorityDisabled: authorities?.freezeAuthorityDisabled ?? null, freezeAuthority: authorities?.freezeAuthority ?? null,
-        lpLockedPct, topHoldersPct: holders?.topHoldersPct ?? null,
-      }, jt ? {} : { mintAuthorityDisabled: "the aggregator does not index the mint and the full report did not answer", freezeAuthorityDisabled: "the aggregator does not index the mint and the full report did not answer", topHoldersPct: "the aggregator does not index the mint" });
+        lpLockedPct, topHoldersPct,
+      }, { mintAuthorityDisabled: authorityWhy, freezeAuthorityDisabled: authorityWhy, topHoldersPct: topWhy });
+      // Every null this answer carries by design, with why.
+      const nullReasons = {};
+      const reason = (path, value, why) => { if (value == null && why) nullReasons[path] = why; };
+      reason("token.name", token ? token.name : undefined, "the mint has no name in its metadata on chain");
+      reason("token.symbol", token ? token.symbol : undefined, "the mint has no symbol in its metadata on chain");
+      reason("token.holderCount", token ? token.holderCount : null, SAFETY_NOT_COMPUTED.holderCount);
+      reason("token.launchpad", token ? token.launchpad : null, SAFETY_NOT_COMPUTED.launchpad);
+      reason("holders.topHoldersPct", topHoldersPct, topWhy);
+      reason("holders.devBalancePct", null, SAFETY_NOT_COMPUTED.devBalancePct);
+      reason("holders.devMints", null, SAFETY_NOT_COMPUTED.devMints);
       return {
         mint,
         flags,
         unknown,
         lpLockedPct,
-        tokenProgram: summary?.tokenProgram ?? full?.tokenProgram ?? null,
+        tokenProgram: (onChain ? chain.tokenProgram : null) ?? summary?.tokenProgram ?? full?.tokenProgram ?? null,
         token,
         authorities,
         holders,
-        // null when the summary and Jupiter carried everything (the usual
-        // case); otherwise which fields needed the full report, which it
-        // filled, and why it could not when it could not.
+        nullReasons,
+        // null when the chain read answered (the usual case); otherwise which
+        // fields needed the full report, which it filled, and why it could
+        // not when it could not.
         fullReport,
-        note: "Flags are computed here from the sources' fields; no outside score or risk level is passed through. Jupiter fields are null when Jupiter does not index the mint; token and authorities then come from the full report when it answers (fullReport says which), and holders stays null.",
+        blockId: chain.read ? chain.slot ?? null : null,
+        note: "Flags are computed here from the mint account read on chain and the report summary; no outside score or risk level is passed through. topHoldersPct is the ten largest token accounts' share of supply, pool and locker accounts included. A field this server does not compute is null with its reason in nullReasons; when the chain read does not answer, token and authorities come from the full report (fullReport says which).",
         notice: TOKEN_FACTS_NOTICE,
-        source: filled.length ? ["rugcheck", "jupiter", "rugcheck-report"] : ["rugcheck", "jupiter"],
+        source: filled.length ? ["rugcheck", "solana-rpc", "rugcheck-report"] : ["rugcheck", "solana-rpc"],
         fetchedAt: stamp(),
       };
     },
   },
-
   // =========================================================================
   // sol-token-report - the full token report's facts, trimmed
   // =========================================================================
@@ -1082,7 +1280,7 @@ export const SOLANA_INTEL_TOOLS = [
   },
 
   // =========================================================================
-  // sol-token-pairs - DexScreener pairs for a mint
+  // sol-token-pairs - where a mint trades, computed over a public pair index
   // =========================================================================
   {
     route: "POST /api/sol-token-pairs",
@@ -1091,7 +1289,7 @@ export const SOLANA_INTEL_TOOLS = [
     category: "crypto",
     price: "$0.003",
     description:
-      "Every DEX pair trading a Solana token mint (Raydium, Orca, Meteora, Pump.fun AMM and the rest), sorted by liquidity: pair address, DEX, price in USD and in the quote token, liquidity, FDV and market cap, 5m/1h/6h/24h volume and price change, buy/sell transaction counts, pair age in hours, plus totals across pairs. Computed on top: per pair a liquidity band, an age band, the 24h buy share, the 24h turnover (volume over liquidity) and named flags (thin or dust liquidity, new pair, no profile, one-sided flow, high turnover); per token where its liquidity sits (the deepest pair's share, a concentration index from 0 to 1, deep pairs, DEX count, oldest pair). One request to a public DEX pair index, keyless.",
+      "Where a Solana token mint trades and how each market reads, computed here over a public DEX pair index (Raydium, Orca, Meteora, Pump.fun AMM and the rest), deepest pair first: pair address, DEX, base and quote token, pair age, and per pair its rank by depth, its share of the token's liquidity, its price deviation from the liquidity-weighted median across the token's pairs (a wide gap marks a stale or thin pool), momentum bands for 5m, 1h, 6h and 24h, the buy share of transactions for the same windows, whether volume is accelerating or fading, a liquidity band, an age band, 24h turnover (volume over liquidity) and named flags (thin or dust liquidity, new pair, no profile, one-sided flow, high turnover). Per token: where its liquidity sits (the deepest pair's share, a concentration index from 0 to 1, deep pairs, DEX count, oldest pair) and its overall depth band, turnover and buy share. Computed answers only: the index's own prices, liquidity, volume and market cap figures are not passed on (sol-price computes a mint's price on chain).",
     tags: ["solana", "dex", "pairs", "liquidity", "volume", "raydium", "memecoin", "spl"],
     discovery: {
       bodyType: "json",
@@ -1105,9 +1303,9 @@ export const SOLANA_INTEL_TOOLS = [
       },
       output: {
         example: {
-          mint: MINTS.JUP, totalPairs: 30, totals: { liquidityUsd: 95000000, volume24hUsd: 160000000, txns24h: 40000 },
+          mint: MINTS.JUP, totalPairs: 30, totals: { liquidityBand: "deep", turnover24h: 1.68, buyShare24h: 0.49 },
           analysis: { dexCount: 6, topPairSharePct: 75.3, concentration: 0.58, deepPairs: 4, oldestPairAgeHours: 14000, flaggedPairs: { "thin-liquidity": 9, "no-profile": 3 } },
-          pairs: [{ pairAddress: "EoFt...", dex: "meteora", labels: ["DLMM"], base: { address: MINTS.JUP, symbol: "JUP", name: "Jupiter" }, quote: { address: "METv...", symbol: "MET" }, priceUsd: 0.2034, priceNative: 0.9139, liquidityUsd: 71508214.54, fdv: 1395785031, marketCap: 675335464, volume: { m5: 257492.32, h1: 1424742.93, h6: 37797815.88, h24: 149471020.95 }, priceChangePct: { m5: 0.1, h1: -0.4, h6: -0.01, h24: -6.39 }, txns24h: { buys: 1180, sells: 1249 }, txns1h: { buys: 23, sells: 43 }, pairCreatedAt: "2025-10-28T04:06:45.000Z", ageHours: 7160.2, hasProfile: true, url: "https://dexscreener.com/solana/eoft...", signals: { liquidityBand: "deep", age: "established", buyShare24h: 0.49, turnover24h: 2.09, flags: [] } }],
+          pairs: [{ pairAddress: "EoFt...", dex: "meteora", labels: ["DLMM"], base: { address: MINTS.JUP, symbol: "JUP", name: "Jupiter" }, quote: { address: "METv...", symbol: "MET" }, pairCreatedAt: "2025-10-28T04:06:45.000Z", ageHours: 7160.2, hasProfile: true, url: "https://dexscreener.com/solana/eoft...", liquidityRank: 1, liquiditySharePct: 75.3, priceDeviationPct: 0.04, momentum: { m5: "flat", h1: "flat", h6: "flat", h24: "down" }, flow: { buyShare5m: 0.52, buyShare1h: 0.35, buyShare6h: 0.47, buyShare24h: 0.49, volumeTrend: "fading" }, signals: { liquidityBand: "deep", age: "established", buyShare24h: 0.49, turnover24h: 2.09, flags: [] } }],
           source: "dexscreener", fetchedAt: "2026-08-22T12:00:00.000Z",
         },
       },
@@ -1120,9 +1318,9 @@ export const SOLANA_INTEL_TOOLS = [
       return {
         mint,
         totalPairs: rows.length,
-        totals: sumPairs(rows),
+        totals: pairTotals(rows),
         analysis: pairsAnalysis(rows),
-        pairs: rows.slice(0, limit),
+        pairs: computedPairs(rows).slice(0, limit),
         source: "dexscreener",
         fetchedAt: stamp(),
       };
@@ -1130,7 +1328,7 @@ export const SOLANA_INTEL_TOOLS = [
   },
 
   // =========================================================================
-  // sol-token-search - DexScreener search, Solana only
+  // sol-token-search - a public pair index's search, Solana only, computed rows
   // =========================================================================
   {
     route: "POST /api/sol-token-search",
@@ -1139,7 +1337,7 @@ export const SOLANA_INTEL_TOOLS = [
     category: "crypto",
     price: "$0.003",
     description:
-      "Find Solana tokens and pairs by name, ticker or address across every DEX a public pair index covers, filtered to Solana only, in the index's relevance order. When that search holds no matching Solana pair (a ticker busy on other chains), the mints come from a Solana token index, in that index's own search order, and their pairs are read by mint. Each row: base and quote token, mint addresses, DEX, price, liquidity, 24h volume and change, transaction counts, pair age and whether the token has a filled-in profile (ticker impostors usually do not), with computed signals per row (liquidity and age bands, 24h buy share, turnover, flags). When several mints answer to the query's ticker, the answer names the one with the most liquidity and marks every other one's rows tickerShadow. Resolve a ticker to a mint here before calling sol-token-pairs or sol-price, which take mint addresses, not tickers. Keyless.",
+      "Find Solana tokens and pairs by name, ticker or address across every DEX a public pair index covers, filtered to Solana only, in the index's relevance order. When that search holds no matching Solana pair (a ticker busy on other chains), the index is asked again in the forms a Solana ticker is listed under, and a mint address is read by its pairs; a query nothing answers comes back empty and says so. Each row: base and quote token, mint addresses, DEX, pair age and whether the token has a filled-in profile (ticker impostors usually do not), with fields computed here: rank by depth, share of the token's liquidity, price deviation from the median across its pairs, momentum bands, buy shares, a liquidity band, turnover and flags. When several mints answer to the query's ticker, the answer names the one with the most liquidity, its share of that ticker's liquidity, and marks every other one's rows tickerShadow. Computed answers only: the index's own price, liquidity and volume figures are not passed on. Resolve a ticker to a mint here before calling sol-token-pairs or sol-price, which take mint addresses, not tickers.",
     tags: ["solana", "search", "token", "ticker", "dex", "memecoin", "spl"],
     discovery: {
       bodyType: "json",
@@ -1154,11 +1352,11 @@ export const SOLANA_INTEL_TOOLS = [
       output: {
         example: {
           query: "JUP", totalSolanaPairs: 28,
-          pairs: [{ pairAddress: "EoFt...", dex: "meteora", labels: ["DLMM"], base: { address: MINTS.JUP, symbol: "JUP", name: "Jupiter" }, quote: { address: MINTS.SOL, symbol: "SOL" }, priceUsd: 0.2034, priceNative: 0.00217, liquidityUsd: 1260729.15, fdv: 1395785031, marketCap: 675335464, volume: { m5: 1000, h1: 20000, h6: 100000, h24: 500000 }, priceChangePct: { m5: 0, h1: -0.3, h6: 0.2, h24: -2.4 }, txns24h: { buys: 900, sells: 850 }, txns1h: { buys: 30, sells: 28 }, pairCreatedAt: "2025-01-01T00:00:00.000Z", ageHours: 14000, hasProfile: true, url: "https://dexscreener.com/solana/eoft...", signals: { liquidityBand: "deep", age: "established", buyShare24h: 0.51, turnover24h: 0.4, flags: [], tickerShadow: false } }],
-          analysis: { tickerMints: 3, deepestTickerMint: MINTS.JUP, deepestTickerLiquidityUsd: 1260729.15 },
+          pairs: [{ pairAddress: "EoFt...", dex: "meteora", labels: ["DLMM"], base: { address: MINTS.JUP, symbol: "JUP", name: "Jupiter" }, quote: { address: MINTS.SOL, symbol: "SOL" }, pairCreatedAt: "2025-01-01T00:00:00.000Z", ageHours: 14000, hasProfile: true, url: "https://dexscreener.com/solana/eoft...", liquidityRank: 1, liquiditySharePct: 61.2, priceDeviationPct: 0.1, momentum: { m5: "flat", h1: "flat", h6: "flat", h24: "flat" }, flow: { buyShare5m: null, buyShare1h: 0.52, buyShare6h: 0.5, buyShare24h: 0.51, volumeTrend: "steady" }, signals: { liquidityBand: "deep", age: "established", buyShare24h: 0.51, turnover24h: 0.4, flags: [], tickerShadow: false } }],
+          analysis: { tickerMints: 3, deepestTickerMint: MINTS.JUP, deepestTickerSharePct: 97.4, deepestTickerLiquidityBand: "deep" },
           returned: 5, matched: 28, complete: false, truncated: true,
           fallback: { ran: false, why: null, status: "not-needed", mints: [] },
-          note: "Rows keep DexScreener relevance order.",
+          note: "Rows keep the pair index's relevance order.",
           source: "dexscreener", fetchedAt: "2026-08-22T12:00:00.000Z",
         },
       },
@@ -1172,21 +1370,21 @@ export const SOLANA_INTEL_TOOLS = [
       const data = await upstreamJson(`${DEXSCREENER}/latest/dex/search?q=${encodeURIComponent(query)}`, { label: "DexScreener", step: "pair search", timeoutMs: DEXSCREENER_MS, budget });
       // Upstream relevance order is kept on purpose: re-sorting by liquidity
       // put ticker impostors with spoofed nine-figure liquidity above the real
-      // token (measured live on "JUP"). hasProfile + liquidity let the caller
-      // rank further.
+      // token (measured live). hasProfile and the liquidity band let the
+      // caller rank further.
       const searchRows = (Array.isArray(data?.pairs) ? data.pairs : []).filter((p) => p?.chainId === "solana").map(shapePair);
       // The index's search answers only its top 30 pairs across every chain,
       // so a ticker busy on other chains can leave no Solana row at all
       // (measured 2026-11-07: "WIF" answered 30 pairs, none on Solana). When
-      // no Solana row's base token matches the query, the mints come from a
-      // Solana token index instead and their pairs are read by mint.
+      // no Solana row's base token matches the query, the index is asked
+      // again (searchFallback).
       if (searchRows.some((r) => pairMatchesQuery(r, query))) {
         const analysis = searchAnalysis(searchRows, query);
         return {
           query,
           totalSolanaPairs: searchRows.length,
           analysis,
-          pairs: searchRows.slice(0, limit),
+          pairs: computedPairs(searchRows).slice(0, limit),
           ...partialFields(searchRows.length, Math.min(searchRows.length, limit)),
           fallback: { ran: false, why: null, status: "not-needed", mints: [] },
           note: SEARCH_NOTE,
@@ -1198,11 +1396,9 @@ export const SOLANA_INTEL_TOOLS = [
       const fb = await searchFallback(query, budget);
       const rows = mergeFallbackRows(searchRows, fb);
       if (!rows.length && fb.unavailable) {
-        // Nothing found, and a read that could have found it did not answer
-        // (the whole fallback, or one of its two pair reads while the other
-        // held no Solana pair): an empty 200 would read as "no such token".
-        // Answer the upstream's 5xx instead (never charged, settlement runs
-        // after the handler).
+        // Nothing found, and a read that could have found it did not answer:
+        // an empty 200 would read as "no such token". Answer the upstream's
+        // 5xx instead (never charged, settlement runs after the handler).
         const e = fb.error;
         if (e && e.statusCode >= 500) throw e;
         // No read was sent: the call's own budget ran out first. That is ours.
@@ -1218,40 +1414,36 @@ export const SOLANA_INTEL_TOOLS = [
         if (e && e.statusCode >= 400 && e.statusCode < 500) throw Object.assign(bad(`Solana token search found no pairs and the ${fb.unavailable.upstream} ${fb.unavailable.step} read answered with a refusal (HTTP 4xx) instead of results - retry shortly`, 503), { attribution: "upstream" });
         throw Object.assign(bad(`Solana token search found no pairs and the ${fb.unavailable.upstream} ${fb.unavailable.step} read gave no usable answer - retry shortly`, 503), { attribution: "unknown" });
       }
-      const incomplete = fb.status === "unavailable" || fb.status === "partial";
+      const incomplete = fb.status === "unavailable";
       const analysis = searchAnalysis(rows, query);
-      // An answer whose mints came from the token index carries its credit.
-      const credited = (answer) => (fb.mints.length ? addCredit(answer, JUPITER_ATTRIBUTION) : answer);
-      return credited({
+      return {
         query,
         totalSolanaPairs: rows.length,
         analysis,
-        pairs: rows.slice(0, limit),
+        pairs: computedPairs(rows).slice(0, limit),
         ...partialFields(rows.length, Math.min(rows.length, limit)),
-        // A mint read that did not answer leaves pairs unread: this answer is
-        // not the whole list, whatever its row count says.
+        // A read that did not answer leaves pairs unread: this answer is not
+        // the whole list, whatever its row count says.
         ...(incomplete ? { complete: false, truncated: true } : {}),
         fallback: { ran: true, why, status: fb.status, mints: fb.mints, ...(fb.unavailable ? { unavailable: fb.unavailable } : {}) },
-        note: fb.status === "found" || fb.status === "partial" ? FALLBACK_NOTE : SEARCH_NOTE,
-        // The fallback asked the Solana token index for the mints, then the
-        // pair index for their pairs: the answer names both.
-        source: [...SEARCH_FALLBACK_SOURCES],
+        note: fb.status === "found" ? FALLBACK_NOTE : SEARCH_NOTE,
+        source: "dexscreener",
         fetchedAt: stamp(),
-      });
+      };
     },
   },
 
   // =========================================================================
-  // sol-trending - DexScreener top boosts + latest profiles, Solana only
+  // sol-trending - a public pair index's boosts and new profiles, Solana only
   // =========================================================================
   {
     route: "POST /api/sol-trending",
-    name: "Trending and newly profiled Solana tokens",
+    name: "Trending and new Solana tokens",
     slug: "sol-trending", aliases: ["trending-solana-tokens", "solana-trending-tokens"],
     category: "crypto",
     price: "$0.003",
     description:
-      "What Solana tokens are being pushed right now: a public DEX pair index's top boosted tokens (paid promotion, ranked by boost amount - a signal of marketing spend, not quality) and the latest token profiles (fresh listings with a filled-in profile), both filtered to Solana. Each row carries the mint, the index's token page URL, description snippet and links. Computed on top: each boost's share of the Solana boost spend and the top five's share, the mints that are both boosted and newly profiled, community takeovers, and per row the link count and whether it lists a website and socials. Feed the mints into sol-token-pairs to read each one's pairs, liquidity, volume and pair age, or into sol-price for its USD price, before going further. Keyless; two small reads in parallel.",
+      "What Solana tokens are being pushed right now, computed over a public DEX pair index's top boosted tokens (paid promotion: a signal of marketing spend, not quality) and its latest token profiles (fresh listings with a filled-in profile), both filtered to Solana. Each row carries the mint and the index's token page URL, with fields computed here: each boost's rank, its share of the Solana boost spend and a spend band, the top five's share, the mints that are both boosted and newly profiled, community takeovers, and per row the link count and whether it lists a website and socials. Computed answers only: the index's boost amounts, description text and link lists are not passed on. Feed the mints into sol-token-pairs to read each one's markets.",
     tags: ["solana", "trending", "boosts", "new-tokens", "memecoin", "discovery", "spl"],
     discovery: {
       bodyType: "json",
@@ -1264,10 +1456,10 @@ export const SOLANA_INTEL_TOOLS = [
       },
       output: {
         example: {
-          boosts: [{ mint: "918p...pump", boostAmount: 500, boostSharePct: 21.7, description: "The cats have arrived", links: [{ type: "website", url: "https://example.com" }], linkCount: 1, hasWebsite: true, hasSocials: false, alsoNewProfile: false, url: "https://dexscreener.com/solana/918p..." }],
-          profiles: [{ mint: "AiRG...pump", description: "", communityTakeover: false, links: [{ type: "twitter", url: "https://x.com/..." }], linkCount: 1, hasWebsite: false, hasSocials: true, alsoBoosted: false, url: "https://dexscreener.com/solana/airg..." }],
+          boosts: [{ mint: "918p...pump", boostRank: 1, boostSharePct: 21.7, boostBand: "heavy", linkCount: 1, hasWebsite: true, hasSocials: false, alsoNewProfile: false, url: "https://dexscreener.com/solana/918p..." }],
+          profiles: [{ mint: "AiRG...pump", communityTakeover: false, linkCount: 1, hasWebsite: false, hasSocials: true, alsoBoosted: false, url: "https://dexscreener.com/solana/airg..." }],
           counts: { boostsSolana: 24, boostsAll: 30, profilesSolana: 30, profilesAll: 30 },
-          analysis: { boostTotal: 2300, top5BoostSharePct: 64.1, boostedAndNewlyProfiled: [], communityTakeovers: 2 },
+          analysis: { top5BoostSharePct: 64.1, boostedAndNewlyProfiled: [], communityTakeovers: 2 },
           source: "dexscreener", fetchedAt: "2026-08-22T12:00:00.000Z",
         },
       },
@@ -1288,12 +1480,15 @@ export const SOLANA_INTEL_TOOLS = [
       const bSol = bAll.filter((t) => t?.chainId === "solana");
       const pSol = pAll.filter((t) => t?.chainId === "solana");
       // Computed over every Solana row the index returned, not only the rows
-      // shown: each boost's share of the Solana boost spend, how much of it
-      // the top five hold, the mints that are both boosted and newly
-      // profiled, and how complete each row's links are.
+      // shown: each boost's rank and share of the Solana boost spend, how
+      // much of it the top five hold, the mints that are both boosted and
+      // newly profiled, and how complete each row's links are. The amounts,
+      // the description text and the links themselves are not answered.
       const amountOf = (t) => num(t.totalAmount ?? t.amount) || 0;
       const boostTotal = bSol.reduce((a, t) => a + amountOf(t), 0);
-      const top5 = bSol.map(amountOf).sort((a, b) => b - a).slice(0, 5).reduce((a, b) => a + b, 0);
+      const ranked = [...bSol].sort((a, b) => amountOf(b) - amountOf(a));
+      const rankOf = new Map(ranked.map((t, k) => [t, k + 1]));
+      const top5 = ranked.slice(0, 5).reduce((a, t) => a + amountOf(t), 0);
       const boostedMints = new Set(bSol.map((t) => t.tokenAddress).filter(Boolean));
       const inBoth = [...new Set(pSol.map((t) => t.tokenAddress).filter((m) => m && boostedMints.has(m)))];
       const linkSignals = (links) => {
@@ -1301,42 +1496,38 @@ export const SOLANA_INTEL_TOOLS = [
         const kinds = new Set(shaped.map((l) => String(l.type || "").toLowerCase()));
         return { linkCount: shaped.length, hasWebsite: kinds.has("website"), hasSocials: [...kinds].some((k) => k && k !== "website") };
       };
+      const shareOf = (t) => (boostTotal > 0 ? round((amountOf(t) / boostTotal) * 100, 1) : null);
       return {
         boosts: wantBoosts ? bSol.slice(0, limit).map((t) => ({
           mint: t.tokenAddress ?? null,
-          boostAmount: num(t.totalAmount ?? t.amount),
-          boostSharePct: boostTotal > 0 ? round((amountOf(t) / boostTotal) * 100, 1) : null,
-          description: t.description ? String(t.description).slice(0, 200) : null,
-          links: shapeLinks(t.links),
+          boostRank: rankOf.get(t),
+          boostSharePct: shareOf(t),
+          boostBand: boostBand(shareOf(t)),
           ...linkSignals(t.links),
           alsoNewProfile: inBoth.includes(t.tokenAddress),
           url: t.url ?? null,
         })) : null,
         profiles: wantProfiles ? pSol.slice(0, limit).map((t) => ({
           mint: t.tokenAddress ?? null,
-          description: t.description ? String(t.description).slice(0, 200) : null,
           communityTakeover: Boolean(t.cto),
-          links: shapeLinks(t.links),
           ...linkSignals(t.links),
           alsoBoosted: boostedMints.has(t.tokenAddress),
           url: t.url ?? null,
         })) : null,
         counts: { boostsSolana: bSol.length, boostsAll: bAll.length, profilesSolana: pSol.length, profilesAll: pAll.length },
         analysis: {
-          boostTotal: wantBoosts ? round(boostTotal, 2) : null,
           top5BoostSharePct: wantBoosts && boostTotal > 0 ? round((top5 / boostTotal) * 100, 1) : null,
           boostedAndNewlyProfiled: wantBoosts && wantProfiles ? inBoth.slice(0, limit) : null,
           communityTakeovers: wantProfiles ? pSol.filter((t) => t.cto).length : null,
         },
-        note: "Boosts are paid promotion ranked by amount; profiles are the newest tokens with a filled-in DexScreener profile. Neither is a fact about the token's contract or holders.",
+        note: "Boosts are paid promotion ranked by spend; profiles are the newest tokens with a filled-in profile on the index. Neither is a fact about the token's contract or holders.",
         source: "dexscreener",
         fetchedAt: stamp(),
       };
     },
   },
-
   // =========================================================================
-  // sol-price - the deepest DEX pair per mint, decimals and slot on chain
+  // sol-price - a USD price per mint, computed from pool accounts on chain
   // =========================================================================
   {
     route: "POST /api/sol-price",
@@ -1345,11 +1536,11 @@ export const SOLANA_INTEL_TOOLS = [
     category: "crypto",
     price: "$0.001",
     description:
-      `USD prices for up to ${SOL_PRICE_MAX_MINTS} Solana token mints in one batch call: each mint's price and 24h change from the deepest DEX market that trades it, its liquidity, and its decimals with the slot they were read at on chain. A mint nothing prices comes back listed under missing rather than erroring the batch. Pass mint addresses, not tickers (resolve tickers with sol-token-search).`,
-    tags: ["solana", "price", "token", "spl", "batch"],
+      `USD prices for up to ${SOL_PRICE_MAX_MINTS} Solana token mints in one batch call, each computed here from a liquidity pool's own account read on chain, with the pool, the quote token, the mint's decimals and the slot (priceFrom names the method). A public pair index names the pools; its figures are answered only as depth and 24h momentum bands. The 24h change and, for some pool types, liquidityUsd are null (nullReasons says why). A mint that cannot be priced comes back under missing with the reason. Pass mint addresses, not tickers (resolve a ticker with sol-token-search first). SOL is ${MINTS.SOL}, USDC is ${MINTS.USDC}.`,
+    tags: ["solana", "price", "token", "spl", "batch", "onchain"],
     discovery: {
       bodyType: "json",
-      input: { mints: [MINTS.SOL, MINTS.JUP] },
+      input: { mints: [MINTS.JUP] },
       inputSchema: {
         properties: {
           mints: { type: "array", items: { type: "string" }, description: `1-${SOL_PRICE_MAX_MINTS} base58 mint addresses (array, or a comma-separated string).` },
@@ -1358,10 +1549,10 @@ export const SOLANA_INTEL_TOOLS = [
       },
       output: {
         example: {
-          count: 2, missing: [],
-          prices: { [MINTS.SOL]: { priceUsd: 93.7085, priceChange24hPct: 3.93, liquidityUsd: 48142746.9, decimals: 9, blockId: 440919037 }, [MINTS.JUP]: { priceUsd: 0.2035, priceChange24hPct: -2.4, liquidityUsd: 3092234.59, decimals: 6, blockId: 440919037 } },
-          priceFrom: { [MINTS.SOL]: "base", [MINTS.JUP]: "base" },
-          source: "dexscreener", fetchedAt: "2026-11-23T12:00:00.000Z",
+          count: 1, missing: [], missingWhy: {},
+          prices: { [MINTS.JUP]: { priceUsd: 0.2035, priceChange24hPct: null, liquidityUsd: null, decimals: 6, blockId: 440919037, pool: "C1Mg...", quote: "SOL", liquidityBand: "deep", momentum24h: "flat" } },
+          priceFrom: { [MINTS.JUP]: "pool-sqrt-price" },
+          source: ["solana-rpc", "dexscreener"], fetchedAt: "2026-11-23T12:00:00.000Z",
         },
       },
     },
@@ -1375,67 +1566,81 @@ export const SOLANA_INTEL_TOOLS = [
       const budget = currentBudget() || undefined;
       const chunks = [];
       for (let k = 0; k < mints.length; k += PAIR_READ_MAX_MINTS) chunks.push(mints.slice(k, k + PAIR_READ_MAX_MINTS));
-      // The pair reads decide the answer; the on-chain read only fills
-      // decimals and the slot, so it runs beside them and may come back empty.
-      const [lists, chain] = await Promise.all([
-        Promise.all(chunks.map((ids) => upstreamJson(`${DEXSCREENER}/tokens/v1/solana/${ids.join(",")}`, { label: "DexScreener", step: "pairs by mint", timeoutMs: DEXSCREENER_MS, budget }))),
-        mintAccountsOnChain(mints, budget),
-      ]);
+      // 1) DISCOVERY: which pools trade each mint.
+      const lists = await Promise.all(chunks.map((ids) => upstreamJson(`${DEXSCREENER}/tokens/v1/solana/${ids.join(",")}`, { label: "DexScreener", step: "pairs by mint", timeoutMs: DEXSCREENER_MS, budget })));
       const pairs = lists.flatMap((l) => (Array.isArray(l) ? l : [])).filter((p) => p?.chainId === "solana");
+      const plans = new Map(mints.map((m) => [m, pricePoolsOf(m, pairs)]));
+      const poolKeys = [...new Set([...plans.values()].flatMap((p) => p.candidates.map((c) => c.pool)))];
+      // 2) THE POOLS, the SOL reference pool and the mints (their decimals),
+      //    in one stage of batched account reads. The pools go first, so a
+      //    lane that reads few accounts a call reads what prices before what
+      //    only describes.
+      const needSol = [...plans.values()].some((p) => p.candidates.some((c) => c.other === MINTS.SOL));
+      const mintKeys = mints.filter((m) => !(m in KNOWN_DECIMALS));
+      const stage1 = poolKeys.length
+        ? await chainAccounts([...(needSol ? [SOL_USD_POOL] : []), ...poolKeys, ...mintKeys], budget)
+        : { accounts: new Map(), unread: new Map(), slot: null };
+      const pools = new Map();
+      for (const k of [SOL_USD_POOL, ...poolKeys]) {
+        const a = stage1.accounts.get(k);
+        pools.set(k, a?.data ? decodePool(a.owner, a.data) : null);
+      }
+      const decimals = new Map(Object.entries(KNOWN_DECIMALS));
+      for (const m of mintKeys) {
+        const d = stage1.accounts.get(m)?.data ? decodeMint(stage1.accounts.get(m).data) : null;
+        if (d) decimals.set(m, d.decimals);
+      }
+      if (poolKeys.length && poolKeys.every((k) => stage1.unread.has(k))) {
+        // No pool account was read at all: a 200 of nulls would read as "no
+        // such price". Answer the lane's outage (never charged).
+        throw Object.assign(bad(`Solana token prices could not be computed: ${CHAIN_WHY[stage1.unread.get(poolKeys[0])] || CHAIN_WHY.refused} - retry shortly`, 503), { retryAfter: 5 });
+      }
+      // 3) VAULT BALANCES for the constant-product pools, in one more stage.
+      const vaultKeys = [...pools.values()].filter((p) => p?.kind === "vaults").flatMap((p) => [p.vaultA, p.vaultB]);
+      const stage2 = vaultKeys.length ? await chainAccounts(vaultKeys, budget) : { accounts: new Map(), unread: new Map(), slot: null };
+      const balances = new Map();
+      for (const v of vaultKeys) {
+        const amount = stage2.accounts.get(v)?.data ? tokenAccountAmount(stage2.accounts.get(v).data) : null;
+        if (amount != null) balances.set(v, amount);
+      }
+      const solPool = pools.get(SOL_USD_POOL);
+      const solUsd = solPool && solPool.mintA === MINTS.SOL && solPool.mintB === MINTS.USDC ? poolPriceAinB(solPool, 9, 6, balances) : null;
+      const ctx = { pools, decimals, balances, solUsd, unread: stage1.unread };
+      const slot = stage2.slot != null && stage1.slot != null ? Math.min(stage1.slot, stage2.slot) : stage1.slot ?? stage2.slot;
       const prices = {};
       const priceFrom = {};
       const missing = [];
-      mints.forEach((m, idx) => {
-        const p = priceOfMint(m, pairs);
-        if (!p) { missing.push(m); return; }
-        const acct = chain.accounts ? chain.accounts[idx] : null;
+      const missingWhy = {};
+      for (const m of mints) {
+        const plan = plans.get(m);
+        if (!plan.pairs) { missing.push(m); missingWhy[m] = "no pool that trades this mint is listed"; continue; }
+        const p = chainPriceOf(m, plan.candidates, ctx);
+        if (p.priceUsd == null) { missing.push(m); missingWhy[m] = p.why; continue; }
         prices[m] = {
           priceUsd: p.priceUsd,
-          priceChange24hPct: p.priceChange24hPct,
+          priceChange24hPct: null,
           liquidityUsd: p.liquidityUsd,
-          decimals: num(acct?.data?.parsed?.info?.decimals),
-          blockId: chain.slot,
+          decimals: decimals.get(m) ?? null,
+          blockId: slot,
+          pool: p.pool, quote: QUOTE_SYMBOL[p.quote] ?? p.quote,
+          liquidityBand: plan.liquidityBand,
+          momentum24h: plan.momentum24h,
         };
-        priceFrom[m] = p.from;
-      });
-      return { count: Object.keys(prices).length, missing, prices, priceFrom, source: "dexscreener", fetchedAt: stamp() };
+        priceFrom[m] = p.method;
+      }
+      return { count: Object.keys(prices).length, missing, missingWhy, prices, priceFrom, nullReasons: { ...SOL_PRICE_NULL_REASONS }, note: SOL_PRICE_NOTE, source: ["solana-rpc", "dexscreener"], fetchedAt: stamp() };
     },
   },
 ];
-// Attribution the Jupiter API license requires on any product that serves its
-// data ("Powered by Jupiter", SDK & API License Agreement clause 8.4,
-// https://developers.jup.ag/docs/legal/sdk-api-license-agreement). The tools
-// that read Jupiter end their description with it; the vendor-name check in
-// scripts/test-no-third-party-names.js allows it there and nowhere else.
-// The same sentence rides every answer built on the token index, as `credit`:
-// each sol-token-safety answer (below), and a sol-token-search answer whose
-// mints came from the index (its handler).
-export { JUPITER_ATTRIBUTION };
-const JUPITER_SLUGS = new Set(["sol-token-safety", "sol-token-search"]);
-for (const t of SOLANA_INTEL_TOOLS) if (JUPITER_SLUGS.has(t.slug)) attribute(t, "jupiter");
+
 // RugCheck's report is the source of these three answers (the safety read's
 // summary, the trimmed report, the holder table and count), credited by name
 // and link on every answer (src/data-attribution.js).
 const RUGCHECK_CREDITED = new Set(["sol-token-safety", "sol-token-report", "sol-token-holders"]);
-/** The credit sol-token-safety's answers carry: both sources it reads. */
-export const SOL_TOKEN_SAFETY_CREDIT = `${RUGCHECK_ATTRIBUTION} ${JUPITER_ATTRIBUTION}`;
-for (const t of SOLANA_INTEL_TOOLS) if (RUGCHECK_CREDITED.has(t.slug)) creditAnswers(t, t.slug === "sol-token-safety" ? SOL_TOKEN_SAFETY_CREDIT : RUGCHECK_ATTRIBUTION);
-
-/** The token index entries for a mint, ticker or name, exact mint match
- *  first: one input the token brief reads (src/tools/token-brief-kit.js) and
- *  computes from. Not a catalog route. */
-export async function tokenIndexLookup(query, limit = 1) {
-  const q = String(query || "").trim();
-  if (!q || q.length > 80) throw bad('"query" must be 1-80 characters');
-  const list = await upstreamJson(`${jupiterBase()}/tokens/v2/search?query=${encodeURIComponent(q)}`, { label: "Jupiter", step: "token search", timeoutMs: JUPITER_MS });
-  const rows = (Array.isArray(list) ? list : []).map(shapeJupToken).filter(Boolean);
-  if (BASE58_RE.test(q)) rows.sort((a, b) => (b.mint === q) - (a.mint === q));
-  return { query: q, count: Math.min(rows.length, limit), tokens: rows.slice(0, limit) };
-}
-
+for (const t of SOLANA_INTEL_TOOLS) if (RUGCHECK_CREDITED.has(t.slug)) creditAnswers(t, RUGCHECK_ATTRIBUTION);
 // Exported for offline unit tests (pure shaping, no network).
-export const __test = { PAIR_SIGNAL_FLAGS, pairSignals, takeMint, takeLimit, searchKeys, pairMatchesQuery, mergeFallbackRows, shapeHolders, shapeMarkets, shapePair, shapeJupToken, priceOfMint, authorityState, solanaTokenFlags, BASE58_RE, budgetOf, topAccountsFromRpc,
-  DEADLINES: Object.freeze({ HANDLER_BUDGET_MS, RUGCHECK_SUMMARY_MS, RUGCHECK_REPORT_MS, JUPITER_MS, DEXSCREENER_MS, RPC_MS, RPC_FLOOR_MS, FULL_REPORT_FLOOR_MS, RUGCHECK_FALLBACK_MS }), reportReadsInflight: () => reportReads.inflightSize() };
+export const __test = { PAIR_SIGNAL_FLAGS, pairSignals, takeMint, takeLimit, searchKeys, pairMatchesQuery, mergeFallbackRows, shapeHolders, shapeMarkets, shapePair, computedPairs, pairTotals, searchFallback, chainLane, authorityState, solanaTokenFlags, BASE58_RE, budgetOf, topAccountsFromRpc,
+  DEADLINES: Object.freeze({ HANDLER_BUDGET_MS, RUGCHECK_SUMMARY_MS, RUGCHECK_REPORT_MS, READ_MS, DEXSCREENER_MS, RPC_MS, RPC_FLOOR_MS, FULL_REPORT_FLOOR_MS, RUGCHECK_FALLBACK_MS }), reportReadsInflight: () => reportReads.inflightSize() };
 
 // Free text in these results is written by third parties (headlines, posts,
 // casts, token names and descriptions, page titles). Anyone can mint a token or
