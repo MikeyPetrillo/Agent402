@@ -400,7 +400,7 @@ const SCHEMA = {
   type: "object",
   required: ["recipient"],
   properties: {
-    recipient: { type: "string", minLength: 3, maxLength: 80, description: "A company or recipient name as it appears on federal awards, or its 12-character UEI, e.g. \"Lockheed Martin\". A name is searched as text; an organization of exactly that name (case, punctuation and suffixes such as Inc, LLC or Corp aside) is ranked first, and a name that fits several organizations and none exactly is answered, uncharged, with the candidates and their UEIs. A UEI is exact." },
+    recipient: { type: "string", minLength: 3, maxLength: 80, description: "A company or recipient name as it appears on federal awards, or its 12-character UEI, e.g. \"Lockheed Martin\". A name is searched as text; an organization of exactly that name (case, punctuation and suffixes such as Inc, LLC or Corp aside) is ranked first, and a name that fits several organizations and none exactly is answered with the candidates and their UEIs before any report is written. A UEI is exact." },
     match: { type: "string", enum: ["exact", "any"], default: "exact", description: "\"exact\" (default) answers a name that fits several organizations and none exactly with a 422 listing the candidates; \"any\" reports on every record the name matches." },
   },
 };
