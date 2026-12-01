@@ -14,7 +14,7 @@
 // All state is injected by src/server.js (the same lookups /api/reputation
 // reads), so the summary and the detail can never describe different records.
 import { partialFields } from "../partial-answer.js";
-import { reputationSummaryOf, toolReputationOf, TOOL_REPUTATION_LEGEND, REPUTATION_LEGEND, LATENCY_BUCKETS_MS, WINDOW_DAYS, DELIVERY_LABEL, REPUTATION_METHOD_URL } from "../seller-reputation.js";
+import { reputationSummaryOf, toolReputationOf, TOOL_REPUTATION_LEGEND, REPUTATION_LEGEND, LATENCY_BUCKETS_MS, WINDOW_DAYS, DELIVERY_LABEL } from "../seller-reputation.js";
 
 export const SELLER_REPUTATION_SLUG = "seller-reputation";
 export const SELLER_REPUTATION_ROUTE = "GET /api/seller-reputation";
@@ -44,7 +44,9 @@ function exampleOutput() {
     computedAt: "2026-12-01T00:00:00.000Z",
     windowDays: WINDOW_DAYS,
     legend: REPUTATION_LEGEND,
-    methodDoc: REPUTATION_METHOD_URL,
+    // A placeholder like the notes above: the tool page prints this example, and a
+    // page prints no repository path as text (scripts/test-static-pages.js).
+    methodDoc: "(the method document's address)",
   };
   return {
     seller: "https://seller.example",
