@@ -61,6 +61,9 @@ LLC: credit the entity, never a personal name.
   kept only when its call settles; `.claude/rules/cdn.md`),
   `src/router-benchmarks.js` (`/api/router-benchmarks`, aggregates over the reputation records),
   `src/speech-additions.js` (named speech and transcription models, each gated on its cost row),
+  `src/speech-live-voices.js` (the upstream's live speech model and voice list: a bounded hourly read
+  that fails open to the voice tables), `src/report-synth-model.js` (the report kits' synthesis
+  model, the newer one only with its own cost row),
   `src/feature-flags.js` (runtime switches: a flag provider, then the variable, then the default).
 - `src/returning-wallet.js` (a lower x402 EVM `exact` quote for the wallet a request names in
   `X-Agent402-Wallet` and proves in `X-Agent402-Wallet-Proof`, off unless `RETURNING_WALLET_PRICE=on`;

@@ -10,8 +10,6 @@
 # llm-gateway-kit.js) it had four minutes of headroom.
 # Deterministic correctness proofs run FIRST - a flaky live upstream
 # (e.g. data.gov downtime) must never mask whether the tools actually work.
-# Ox Alpha tier (locked stealth model, zdr refusal, zero-cost clamp, reasoning floor, vanish gate - offline)
-t node scripts/test-ox-tier.js
 # Macro-kit tests (Treasury yield curve, debt + avg rates, ECB FX series, World Bank - live keyless APIs)
 t node scripts/test-macro-kit.js
 # No macro tool serves FRED data; us-macro-series and the computed tools read BLS, the New York Fed and Treasury; third-party series screened by their notes (offline)
@@ -202,5 +200,7 @@ t node scripts/test-accept-output-schema.js
 # moved off the critical path instead, where its duration stops mattering.
 # Pricing margin invariant (worst-case upstream < price on every gateway tier, failover links included; cap-before-spend; 410 tool_gone telemetry - offline)
 t node scripts/test-pricing-margin.js
+# Pro tier margin clamp when a model's output price equals the tier's price bound: priced at the bound, clamped to the last token (offline, own fixture)
+t node scripts/test-pro-clamp-at-cap.js
 # A model whose reasoning bills outside max_tokens is quoted and clamped for it: the metered quote covers the measured token mixes at the markup (private table, offline)
 t node scripts/test-metered-uncapped-reasoning.js

@@ -134,7 +134,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (150 scripts, one process each)
+# @step 3: Offline suites (151 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth CLI stops cleanly on SIGTERM/SIGINT: a request in flight is answered, exit 0; past the grace period it is cut, exit 1 (real CLI process)
@@ -382,6 +382,8 @@ t node scripts/test-load-shed-warmup.js
 t node scripts/test-discovery-snapshots.js
 # deploy job redeploys the render/media worker when a push changes its import closure or image inputs (offline)
 t node scripts/test-worker-deploy-step.js
+# Relay Workers: the caller's signal rides the upstream fetch; refusals before any upstream call; one compatibility date (offline)
+t node scripts/test-relay-workers.js
 t node scripts/test-decide-deploy-step.js
 # variable upsert never starts its own deploy; ClawHub publishes last (offline)
 t node scripts/test-deploy-release-order.js

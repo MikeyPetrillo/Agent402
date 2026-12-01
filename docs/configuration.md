@@ -13,11 +13,11 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1182 variables in 118 groups.
+1179 variables in 117 groups.
 
 ## Contents
 
-[AGENT402](#agent402) · [ALERT](#alert) · [ALGORAND](#algorand) · [ANALYTICS](#analytics) · [ANSWER](#answer) · [ARC](#arc) · [ATTEST](#attest) · [AVM](#avm) · [AWS](#aws) · [BACKUP](#backup) · [BASE](#base) · [BAZAAR](#bazaar) · [BROKEN](#broken) · [BUDGET](#budget) · [CDN](#cdn) · [CDP](#cdp) · [CELO](#celo) · [CIRCLE](#circle) · [COINGECKO](#coingecko) · [COMPOSITE](#composite) · [CRAWL](#crawl) · [CREDITS](#credits) · [DATABENTO](#databento) · [DECIDE](#decide) · [DECISION](#decision) · [DIRECT](#direct) · [DISCOVERY](#discovery) · [EMAIL](#email) · [EMBEDDINGS](#embeddings) · [EVM](#evm) · [EXTERNAL](#external) · [FACILITATOR](#facilitator) · [FIRST](#first) · [FLOOR](#floor) · [FREE](#free) · [FUNDING](#funding) · [FUNNEL](#funnel) · [GATEWAY](#gateway) · [HANGUP](#hangup) · [HARDCAP](#hardcap) · [HTML](#html) · [HTTP](#http) · [HUMAN](#human) · [INDEX](#index) · [INFLIGHT](#inflight) · [INK](#ink) · [JUDGE](#judge) · [LATE](#late) · [LAZY](#lazy) · [LEADERBOARD](#leaderboard) · [LEDGER](#ledger) · [LOOP](#loop) · [MCP](#mcp) · [MEMORY](#memory) · [MONAD](#monad) · [MPP](#mpp) · [MTA](#mta) · [NETWORK](#network) · [OCR](#ocr) · [ONCHAIN](#onchain) · [OPEN](#open) · [OPENROUTER](#openrouter) · [OUR](#our) · [OUTBOUND](#outbound) · [OX](#ox) · [PAYAI](#payai) · [PAYMENT](#payment) · [PENDING](#pending) · [POSTHOG](#posthog) · [POW](#pow) · [PRICE](#price) · [PROGRAMMATIC](#programmatic) · [RAILWAY](#railway) · [READY](#ready) · [RECEIPT](#receipt) · [REDIS](#redis) · [REFERRAL](#referral) · [REFUND](#refund) · [RENDER](#render) · [RERANK](#rerank) · [RETURNING](#returning) · [REVENUE](#revenue) · [ROBINHOOD](#robinhood) · [ROUTE](#route) · [ROUTER](#router) · [RUGCHECK](#rugcheck) · [SANCTIONS](#sanctions) · [SEARCH](#search) · [SELLER](#seller) · [SETTLE](#settle) · [SHARED](#shared) · [SHED](#shed) · [SIWE](#siwe) · [SOLANA](#solana) · [SOLVADOR](#solvador) · [SOR](#sor) · [SQL](#sql) · [STALL](#stall) · [STATE](#state) · [STATUS](#status) · [STELLAR](#stellar) · [STOCK](#stock) · [STRIPE](#stripe) · [SVM](#svm) · [TEMPO](#tempo) · [TOOL](#tool) · [TOP](#top) · [TRAFFIC](#traffic) · [TRIAL](#trial) · [TWEET](#tweet) · [TWITTER](#twitter) · [TYPESAFE](#typesafe) · [UPSTREAM](#upstream) · [WALLET](#wallet) · [WISH](#wish) · [X](#x) · [X402](#x402) · [Other](#other)
+[AGENT402](#agent402) · [ALERT](#alert) · [ALGORAND](#algorand) · [ANALYTICS](#analytics) · [ANSWER](#answer) · [ARC](#arc) · [ATTEST](#attest) · [AVM](#avm) · [AWS](#aws) · [BACKUP](#backup) · [BASE](#base) · [BAZAAR](#bazaar) · [BROKEN](#broken) · [BUDGET](#budget) · [CDN](#cdn) · [CDP](#cdp) · [CELO](#celo) · [CIRCLE](#circle) · [COINGECKO](#coingecko) · [COMPOSITE](#composite) · [CRAWL](#crawl) · [CREDITS](#credits) · [DATABENTO](#databento) · [DECIDE](#decide) · [DECISION](#decision) · [DIRECT](#direct) · [DISCOVERY](#discovery) · [EMAIL](#email) · [EMBEDDINGS](#embeddings) · [EVM](#evm) · [EXTERNAL](#external) · [FACILITATOR](#facilitator) · [FIRST](#first) · [FLOOR](#floor) · [FREE](#free) · [FUNDING](#funding) · [FUNNEL](#funnel) · [GATEWAY](#gateway) · [HANGUP](#hangup) · [HARDCAP](#hardcap) · [HTML](#html) · [HTTP](#http) · [HUMAN](#human) · [INDEX](#index) · [INFLIGHT](#inflight) · [INK](#ink) · [JUDGE](#judge) · [LATE](#late) · [LAZY](#lazy) · [LEADERBOARD](#leaderboard) · [LEDGER](#ledger) · [LOOP](#loop) · [MCP](#mcp) · [MEMORY](#memory) · [MONAD](#monad) · [MPP](#mpp) · [MTA](#mta) · [NETWORK](#network) · [OCR](#ocr) · [ONCHAIN](#onchain) · [OPEN](#open) · [OPENROUTER](#openrouter) · [OUR](#our) · [OUTBOUND](#outbound) · [PAYAI](#payai) · [PAYMENT](#payment) · [PENDING](#pending) · [POSTHOG](#posthog) · [POW](#pow) · [PRICE](#price) · [PROGRAMMATIC](#programmatic) · [RAILWAY](#railway) · [READY](#ready) · [RECEIPT](#receipt) · [REDIS](#redis) · [REFERRAL](#referral) · [REFUND](#refund) · [RENDER](#render) · [RERANK](#rerank) · [RETURNING](#returning) · [REVENUE](#revenue) · [ROBINHOOD](#robinhood) · [ROUTE](#route) · [ROUTER](#router) · [RUGCHECK](#rugcheck) · [SANCTIONS](#sanctions) · [SEARCH](#search) · [SELLER](#seller) · [SETTLE](#settle) · [SHARED](#shared) · [SHED](#shed) · [SIWE](#siwe) · [SOLANA](#solana) · [SOLVADOR](#solvador) · [SOR](#sor) · [SQL](#sql) · [STALL](#stall) · [STATE](#state) · [STATUS](#status) · [STELLAR](#stellar) · [STOCK](#stock) · [STRIPE](#stripe) · [SVM](#svm) · [TEMPO](#tempo) · [TOOL](#tool) · [TOP](#top) · [TRAFFIC](#traffic) · [TRIAL](#trial) · [TWEET](#tweet) · [TWITTER](#twitter) · [TYPESAFE](#typesafe) · [UPSTREAM](#upstream) · [WALLET](#wallet) · [WISH](#wish) · [X](#x) · [X402](#x402) · [Other](#other)
 
 ## AGENT402
 
@@ -342,6 +342,7 @@ holds it.
 | --- | --- | --- | --- |
 | `DECISION_ONE_DAILY_MAX_BYTES` | Decision one daily maximum bytes. |  | `src/decision-one.js` |
 | `DECISION_ONE_MAX_BODY_BYTES` | Decision one maximum body bytes. |  | `src/decision-one.js` |
+| `DECISION_ONE_SUCCESSOR` | Set to on to send the Decision-1 judgment leg to its successor model. Takes effect only while the cost table has the successor's own rate; otherwise, and by default, the current model serves. |  | `src/decision-one.js` |
 | `DECISION_ONE_URL` | Decision one URL. | `https://openrouter.ai/api/alpha/decisions` | `src/decision-one.js` |
 
 ## DIRECT
@@ -814,12 +815,13 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `OPENROUTER_API_KEY` | Model aggregator key behind the /v1 gateway and the model-backed tools; unset answers 503 on those routes. |  | `src/decision-one.js`, `src/model-catalog.js`, `src/server.js` and 4 more |
+| `OPENROUTER_API_KEY` | Model aggregator key behind the /v1 gateway and the model-backed tools; unset answers 503 on those routes. |  | `src/decision-one.js`, `src/model-catalog.js`, `src/server.js` and 5 more |
 | `OPENROUTER_FLEX` | Openrouter flex. | `on` | `src/tools/llm-gateway-kit.js` |
 | `OPENROUTER_LOW_CREDITS_USD` | Openrouter low credits, in USD. |  | `src/tools/llm-gateway-kit.js` |
 | `OPENROUTER_LOW_KEY_LIMIT_FRACTION` | Openrouter low key limit fraction. |  | `src/tools/llm-gateway-kit.js` |
 | `OPENROUTER_MANAGEMENT_KEY` | Model aggregator management key, read only for the credits low-water alarm. |  | `src/tools/llm-gateway-kit.js` |
 | `OPENROUTER_PROVIDER_SORT` | Openrouter provider sort. | `on` | `src/tools/llm-gateway-kit.js` |
+| `OPENROUTER_SPEECH_MODELS_URL` | Address of the live speech model list the speech routes read for each model's voices (a test stub; unset reads the upstream's own list, in production only). | `https://openrouter.ai/api/v1/audio/speech/models` | `src/speech-live-voices.js` |
 | `OPENROUTER_TTS_ENABLED` | Openrouter speech enabled (switch). |  | `src/changelog.js`, `src/server.js`, `src/tools/llm-gateway-kit.js` |
 
 ## OUR
@@ -841,16 +843,6 @@ holds it.
 | `OUTBOUND_LEDGER_FILE` | Outbound ledger file path. | `/data/outbound-spend.ndjson` | `src/outbound-destinations.js`, `src/outbound-ledger.js` |
 | `OUTBOUND_NEW_DEST_BURST` | Outbound new dest burst. |  | `src/outbound-destinations.js` |
 | `OUTBOUND_NEW_DEST_WINDOW_H` | Outbound new dest window, in hours. |  | `src/outbound-destinations.js` |
-
-## OX
-
-| Variable | Purpose | Default | Read in |
-| --- | --- | --- | --- |
-| `OX_ALPHA_ENABLED` | Ox alpha enabled (switch). | `off` | `src/tools/llm-gateway-kit.js` |
-| `OX_PRICING_MAX_AGE_MS` | Ox pricing maximum age, in milliseconds. |  | `src/tools/llm-gateway-kit.js` |
-| `OX_TRIAL_GLOBAL_PER_DAY` | Ox trial global per day. |  | `src/server.js` |
-| `OX_TRIAL_PER_IP_PER_DAY` | Ox trial per IP per day. |  | `src/server.js` |
-| `OX_TRIAL_PER_IP_PER_HOUR` | Ox trial per IP per hour. |  | `src/server.js` |
 
 ## PAYAI
 
@@ -946,8 +938,8 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `RAILWAY_DEPLOYMENT_ID` | Railway deployment id. | `local` | `src/state-db.js` |
-| `RAILWAY_ENVIRONMENT` | Railway environment. |  | `src/model-catalog.js`, `src/production-env.js` |
-| `RAILWAY_ENVIRONMENT_NAME` | Railway environment name. |  | `src/mcp-loopback.js`, `src/model-catalog.js`, `src/production-env.js` and 1 more |
+| `RAILWAY_ENVIRONMENT` | Railway environment. |  | `src/model-catalog.js`, `src/production-env.js`, `src/speech-live-voices.js` |
+| `RAILWAY_ENVIRONMENT_NAME` | Railway environment name. |  | `src/mcp-loopback.js`, `src/model-catalog.js`, `src/production-env.js` and 2 more |
 | `RAILWAY_GIT_COMMIT_SHA` | Build id the host platform provides; read for /health, the MCP version and asset URLs. |  | `src/ledger-chrome.js`, `src/mcp-http.js`, `src/posthog.js` and 1 more |
 | `RAILWAY_PUBLIC_DOMAIN` | Railway public domain. |  | `src/x402-index.js` |
 | `RAILWAY_REPLICA_ID` | Railway replica id. | `local` | `src/monitor-scheduler.js`, `src/state-db.js`, `src/tool-failure-monitor.js` |
@@ -1425,7 +1417,7 @@ holds it.
 | --- | --- | --- | --- |
 | `STRIPE_AUTOMATIC_TAX` | Stripe automatic tax. |  | `src/human-checkout.js`, `src/stripe-subscriptions.js` |
 | `STRIPE_PROFILE_ID` | Stripe profile id. |  | `src/mpp-stripe.js` |
-| `STRIPE_SECRET_KEY` | Turns on card checkout, monitors and the card wire (a credential, set on the host). |  | `src/human-checkout.js`, `src/mpp-stripe.js`, `src/server.js` and 2 more |
+| `STRIPE_SECRET_KEY` | Turns on card checkout, monitors and the card wire (a credential, set on the host). |  | `src/human-checkout.js`, `src/mpp-stripe.js`, `src/server.js` and 3 more |
 | `STRIPE_WEBHOOK_SECRET` | Verifies Stripe webhook signatures (a credential, set on the host). |  | `src/stripe-subscriptions.js` |
 
 ## SVM
@@ -1730,7 +1722,7 @@ holds it.
 | `NAMED_AUDIO_MODELS` | Comma list of the named speech and transcription model ids to serve beside the default chains, or all (unset: none). Each also needs its cost row, inside the route's margin bound. |  | `src/changelog.js`, `src/speech-additions.js` |
 | `NETWORKS_VERIFY_AGE_MS` | Networks verify age, in milliseconds. |  | `src/crawl-cadence.js` |
 | `NEW_CATALOG_QUOTE_BURST` | New catalog quote burst. | `60` | `src/x402-index.js` |
-| `NODE_ENV` | Runtime mode; production turns on production-only behavior such as the index crawlers and the tweet queue. |  | `src/mcp-loopback.js`, `src/model-catalog.js`, `src/posthog.js` and 13 more |
+| `NODE_ENV` | Runtime mode; production turns on production-only behavior such as the index crawlers and the tweet queue. |  | `src/mcp-loopback.js`, `src/model-catalog.js`, `src/posthog.js` and 14 more |
 | `NVD_API_KEY` | Nvd API key (a credential, set on the host). |  | `src/tools/cve-kit.js` |
 | `OFFICE_QUEUE_MAX` | Office queue maximum. |  | `src/tools/office-pool.js` |
 | `OFFICE_WORKERS_MAX` | Office workers maximum. |  | `src/tools/office-pool.js` |

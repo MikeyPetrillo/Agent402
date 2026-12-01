@@ -18,7 +18,7 @@
 //     media: { model: { worstCaseUsd, listedMaxUsd } },
 //     meter: { markup },
 //     vendor: { x: { postRead, userRead },
-//               decisions: { luna, decisionOne, gemini, jev, maxShare }, luna, decisionOne, gemini, jev: USD per 1M input tokens; maxShare: largest share of the price a call may cost
+//               decisions: { luna, decisionOne, decisionOneSuccessor, gemini, jev, maxShare }, luna, decisionOne, decisionOneSuccessor, gemini, jev: USD per 1M input tokens; maxShare: largest share of the price a call may cost
 //               cdp: { sqlQuery },                                    USD per query sent to the SQL query service
 //               direct: { minSaving? } } }                            optional: the price-guard margin, a fraction from 0
 //                                                                     to below 1, that the direct pricebook's per-call
@@ -50,11 +50,18 @@ const REQUIRED = [
   ["vendor", "x", "postRead"], ["vendor", "x", "userRead"],
   ["vendor", "decisions", "luna"], ["vendor", "decisions", "maxShare"],
   ["vendor", "decisions", "decisionOne"], ["vendor", "decisions", "gemini"], ["vendor", "decisions", "jev"],
+  // The Decision-1 leg's successor model (src/decision-one.js): sent only
+  // while DECISION_ONE_SUCCESSOR is on and this rate is present.
+  ["vendor", "decisions", "decisionOneSuccessor"],
   // The direct image models (USD per 1M tokens: prompt for text input,
   // completion for image output), which the spend meter prices from each row.
   ["openai", "gpt-image-2.6-flare"], ["openai", "gpt-image-2.6-sunburst"],
   // The image edit route's only link (llm-images-fast-kit.js).
   ["media", "black-forest-labs/flux-3-image-klein"],
+  // Not listed here on purpose: a `rowGated` image link's row
+  // (llm-images-fast-kit.js tierLinks). That row is the link's switch, added
+  // after a supervised call has measured the model, so a table without it is
+  // complete and the link stays out of the walk.
   // The image-to-video route (llm-images-fast-kit.js ANIMATE_COST_KEY): the
   // video model's 4 s silent 720p clip with a first frame, its own row so
   // either input mode reprices by one table edit.
@@ -89,7 +96,11 @@ const NONEMPTY = ["speech", "embeddings", "openai", "sttPerMinute", "media"];
 // tier whose price only a broader row (or none) would answer. Without its row
 // a flat tier prices it at the tier's max_price bound and the metered tier
 // refuses it, so a missing one is a gap.
-export const REQUIRED_MODEL_ROWS = ["openai/gpt-6.1-terra", "moonshotai/kimi-k3.1-pro", "google/gemini-4-argon", "google/gemini-3.8-flash", "anthropic/claude-fable-5.2", "openai/gpt-6.2-sol", "openai/gpt-6.2-astra", "google/gemini-4-carbon", "google/gemini-4-hydrogen", "google/gemini-4-neon", "qwen/qwen4-max"];
+export const REQUIRED_MODEL_ROWS = ["openai/gpt-6.1-terra", "moonshotai/kimi-k3.1-pro", "google/gemini-4-argon", "google/gemini-3.8-flash", "anthropic/claude-fable-5.2", "openai/gpt-6.2-sol", "openai/gpt-6.2-astra", "google/gemini-4-carbon", "google/gemini-4-hydrogen", "google/gemini-4-neon", "qwen/qwen4-max",
+  // The report products' synthesis model (src/report-synth-model.js): the kits
+  // write with it only while this exact row is present, and with the prior
+  // model otherwise.
+  "anthropic/claude-opus-5.5"];
 
 function parse(text) {
   const raw = String(text || "").trim();

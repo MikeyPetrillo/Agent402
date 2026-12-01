@@ -59,10 +59,13 @@ export default {
 
     let upstream;
     try {
+      // The caller's own signal: when the caller goes away, the upstream read
+      // ends with it and is not left running for nobody.
       upstream = await fetch(UPSTREAM, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: raw,
+        signal: request.signal,
       });
     } catch (e) {
       return new Response(`upstream fetch failed: ${e.message}`, { status: 502 });

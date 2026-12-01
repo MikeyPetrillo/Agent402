@@ -51,9 +51,9 @@ import { makeInsiderHandler, INSIDER_TIERS, probeInsiderFilings } from "./inside
 import { testSeamOn } from "../test-seams.js";
 import { notChargedHere } from "../not-charged.js";
 
-const SYNTH = "anthropic/claude-opus-5";
+import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
 // Exported so the live-catalog guard can check the id is still upstream.
-export const TICKER_PACK_MODELS = [SYNTH];
+export const TICKER_PACK_MODELS = [...REPORT_SYNTH_MODELS];
 
 // The bundle's own synthesis budget. Small on purpose: it writes the executive
 // summary and the check-next list, not the report.
@@ -765,7 +765,7 @@ ${factLines.join("\n")}`;
     steps.next("writing the pack summary");
     const packSynth = overBudget
       ? { ok: false, error: `skipped: the pack was already ${Math.round((d.now() - started) / 1000)}s in and the payment window bounds the run` }
-      : await settle(() => d.synthesize({ model: SYNTH, messages: [{ role: "user", content: synthPrompt }], max_tokens: t.synthMaxTokens, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user), SYNTH_TIMEOUT_MS + 5_000, "pack synthesis");
+      : await settle(() => d.synthesize({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt }], max_tokens: t.synthMaxTokens, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user), SYNTH_TIMEOUT_MS + 5_000, "pack synthesis");
     if (packSynth.ok) {
       spent += costOf(packSynth.data);
       // Links only to the pack's merged sources, no images or HTML (src/report-grounding.js).
@@ -875,7 +875,7 @@ ${factLines.join("\n")}`;
       holders: holderCount
         ? { ok: true, managers: holderCount, sharesReported: holderShares, scanned: holders.scanned, failedScans: holders.failedScans, matchingFilings: holders.matchingFilings, matchingRelation: holders.matchingRelation, cusipPrefix: holders.cusipPrefix, start: holders.startDate, end: holders.endDate, complete: false, note: "A sample of 13F filers from EDGAR full-text search, not the complete holder list." }
         : { ok: false, error: holdersP.ok ? "no 13F information table naming this issuer was read" : holdersP.error },
-      packSynthesis: packSynth.ok ? { ok: true, model: SYNTH } : { ok: false, error: packSynth.error },
+      packSynthesis: packSynth.ok ? { ok: true, model: reportSynthModel() } : { ok: false, error: packSynth.error },
     };
 
     const meta = {
@@ -891,7 +891,7 @@ ${factLines.join("\n")}`;
       holder_sample_managers: holderCount || null,
       holder_sample_complete: false,
       sources_cited: merged.length,
-      synthesis_model: SYNTH,
+      synthesis_model: reportSynthModel(),
       // The parts record their OWN upstream spend under their own slugs; this
       // number is the pack pass only, so nothing is double counted.
       disclaimer: DISCLAIMER,
@@ -938,9 +938,9 @@ const OUT_EXAMPLE = {
     dossier: { ok: true, sources: 20, webAngles: 4, filings10k: 1, filings10q: 3, filings8k: 6 },
     insider: { ok: true, windowDays: 90, filingsInWindow: 11, filingsRead: 11, transactions: 18, openMarketBuys: 1, buyUsd: 240000, openMarketSells: 3, sellUsd: 1850000, netOpenMarketUsd: -1610000 },
     holders: { ok: true, managers: 9, sharesReported: 1975812, scanned: 12, failedScans: 0, complete: false, note: "A sample of 13F filers from EDGAR full-text search, not the complete holder list." },
-    packSynthesis: { ok: true, model: "anthropic/claude-opus-5" },
+    packSynthesis: { ok: true, model: "anthropic/claude-opus-5.5" },
   },
-  meta: { tier: "ticker-pack", company: "Example Corp", ticker: "EXMP", cik: "0000000000", legs_produced: 3, legs: { dossier: true, insider: true, holders: true }, insider_window_days: 90, holder_sample_managers: 9, holder_sample_complete: false, sources_cited: 31, synthesis_model: "anthropic/claude-opus-5" },
+  meta: { tier: "ticker-pack", company: "Example Corp", ticker: "EXMP", cik: "0000000000", legs_produced: 3, legs: { dossier: true, insider: true, holders: true }, insider_window_days: 90, holder_sample_managers: 9, holder_sample_complete: false, sources_cited: 31, synthesis_model: "anthropic/claude-opus-5.5" },
 };
 
 export const TICKER_PACK_TOOLS = [

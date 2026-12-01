@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (32 scripts, one process each)
+# @step 1: Offline suites (34 scripts, one process each)
 # Boot /supported guard (a dead facilitator costs ONE rail, not every paid route — the 2026-08-01 Celo outage; probe-driven drop, fail-open on total blindness, escape hatch — offline)
 t node scripts/test-supported-guard.js
 # A rail dropped at boot on a failed or slow /supported read is read again on a backoff and rejoins the 402 and every derived surface without a restart
@@ -25,11 +25,15 @@ t node scripts/test-bazaar-rank-monitor.js
 t node scripts/test-verify-failed-payer-key.js
 t node scripts/test-svm-payer.js
 t node scripts/test-non-evm-payer.js
+# Stellar muxed contract address (W...): refused cleanly as a payer or payee, carried as written, never case-folded (offline)
+t node scripts/test-stellar-muxed-contract-address.js
 # Event-loop lag monitor measures a real block and stays cheap enough to leave on (offline)
 t node scripts/test-loop-lag.js
 # Tempo MPP settlement (native tempo/charge via Tempo's relay — challenge wiring + settlement-ordering proof — offline)
 t node scripts/test-mpp-tempo-shim.js
 t node scripts/test-tempo-push-debts.js
+# A retired route answers 410 before a Tempo credential is checked with the relay, claimed or broadcast (paid boot, stub relay)
+t node scripts/test-retired-route-tempo.js
 # Tempo pull credentials: per-buyer bounds key only on a sender the signature (or the chain, for an access key) proves; routes that spend before settlement refuse an unproven one
 t node scripts/test-tempo-sender.js
 t node scripts/test-ox-single-copy.js

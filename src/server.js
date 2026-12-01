@@ -129,6 +129,7 @@ import { configureHowToCall, howToCall402Field, howToCallField } from "./how-to-
 import { paymentGuide, quoteInputs, usdText } from "./payment-guide.js";
 import { gatewayCacheGate, commitGatewayCacheWrites } from "./gateway-cache-scope.js";
 import { startModelCatalogRefresh, modelCatalogWanted } from "./model-catalog.js";
+import { startSpeechListRefresh, speechListWanted } from "./speech-live-voices.js";
 import { toolErrorFields, notCallersInput } from "./tool-error-fields.js";
 import { PRE_PAYMENT_WIRES, meteredPrePaymentRefusal } from "./gateway-prepayment.js";
 import { createPrePaymentRefusalRecorder, createPrePaymentLogSampler, createCoverRefusalLogSampler, stripControlChars, withPushExceptionText } from "./prepayment-refusal.js";
@@ -811,7 +812,7 @@ import { LLM_GEMINI_TOOLS, GEMINI_PATH_BY_TIER } from "./tools/llm-gemini-kit.js
 import { refusalReason } from "./refusal-reason.js";
 import { setKnownProductKeys } from "./posthog.js";
 import { LLM_RESPONSES_TOOLS } from "./tools/llm-responses-kit.js";
-import { MARGIN as LLM_MARGIN, LLM_GATEWAY_TOOLS, TIERS, directMapGaps, PRICED_BY_MODEL_NOTE, modelsList, promptCacheKey, promptCacheGetShared, promptCacheStore, GATEWAY_TIER_BY_PATH, embeddingsCacheKey, EMBEDDINGS_PATH, rerankCacheKey, RERANK_PATH, gatewayCreditsStatus, oxAlphaAvailable, probeOxAlphaAvailability, OX_ROUTE, oxUpstreamIsFree, isFlatTier, METERED_MAX_QUOTE_USD, warmQuoteTokenCounts, QUOTE_WARM_MIN_CHARS, PAYMENT_WINDOW_TAIL_MS, UPSTREAM_TIMEOUT_MS as CHAT_UPSTREAM_TIMEOUT_MS } from "./tools/llm-gateway-kit.js";
+import { MARGIN as LLM_MARGIN, LLM_GATEWAY_TOOLS, TIERS, directMapGaps, PRICED_BY_MODEL_NOTE, modelsList, promptCacheKey, promptCacheGetShared, promptCacheStore, GATEWAY_TIER_BY_PATH, embeddingsCacheKey, EMBEDDINGS_PATH, rerankCacheKey, RERANK_PATH, gatewayCreditsStatus, isFlatTier, METERED_MAX_QUOTE_USD, warmQuoteTokenCounts, QUOTE_WARM_MIN_CHARS, PAYMENT_WINDOW_TAIL_MS, UPSTREAM_TIMEOUT_MS as CHAT_UPSTREAM_TIMEOUT_MS } from "./tools/llm-gateway-kit.js";
 // /v1/audio/speech stays behind OPENROUTER_TTS_ENABLED as a rollout gate:
 // @x402/express (v2.16) runs the handler first and settles only a <400
 // response, so a 502 is never charged — but an UNLISTED route returns no 402
@@ -823,16 +824,8 @@ import { MARGIN as LLM_MARGIN, LLM_GATEWAY_TOOLS, TIERS, directMapGaps, PRICED_B
 // Railway var to true after this ships, then run the paid canary — its
 // llm-speech leg is the standing proof. If the flag is ever pulled again,
 // also pull the canary leg, or every canary run goes red.
-// The Ox Alpha tier (v1-chat-ox) rides the same kind of switch, for the
-// opposite reason: its model is a STEALTH listing that will be withdrawn when
-// the lab unmasks it, so OX_ALPHA_ENABLED=off removes the route from the
-// catalog outright (no route, no 402, no /api/pricing row) with no code
-// change. Default is on - the id was verified live on 2026-08-22. Between a
-// withdrawal and that switch being flipped, the boot probe below downgrades
-// the tier in-process (503 + dropped from /v1/models); a >=400 cancels
-// settlement, so a withdrawn model can never produce a charge.
 const GATEWAY_TOOLS_ENABLED = [
-  ...LLM_GATEWAY_TOOLS.filter((t) => (t.slug !== "v1-audio-speech" || process.env.OPENROUTER_TTS_ENABLED === "true") && (t.slug !== "v1-chat-ox" || oxAlphaAvailable())),
+  ...LLM_GATEWAY_TOOLS.filter((t) => t.slug !== "v1-audio-speech" || process.env.OPENROUTER_TTS_ENABLED === "true"),
   // Anthropic Messages wire on the same five tiers (src/tools/llm-messages-kit.js).
   ...LLM_MESSAGES_TOOLS,
   ...LLM_GEMINI_TOOLS,
@@ -1099,37 +1092,7 @@ const TRIAL_IP_MIN = Math.max(1, Number(process.env.TRIAL_PER_IP_PER_MIN) || 3);
 const TRIAL_IP_HOUR = Math.max(1, Number(process.env.TRIAL_PER_IP_PER_HOUR) || 10);
 const trialToolLimiter = createRateLimiter("trial-tool", { perMin: TRIAL_PER_TOOL_HOUR, perHour: TRIAL_PER_TOOL_HOUR });
 const trialIpLimiter = createRateLimiter("trial-ip", { perMin: TRIAL_IP_MIN, perHour: TRIAL_IP_HOUR });
-// Slug the Ox Alpha trial is metered under. It is NOT a PoW-eligible slug: it
-// exists so the per-tool trial counter has a key, and it never reaches the
-// proof-of-work redemption path (that path keys off POW_ROUTES).
-const OX_TRIAL_SLUG = "v1-chat-ox";
-// Per-slug trial budgets. The default (1 per tool per hour) is a TASTE: enough
-// to see a tool work before paying. The Ox tier is different in kind - its
-// upstream is free while the stealth preview lasts - so it gets a real
-// allowance rather than a taste, and the cost of abuse there is our egress and
-// OpenRouter's rate limit, not our money. If the model is ever repriced,
-// `oxUpstreamIsFree()` goes false and the trial stops being offered at all,
-// which is what makes a generous number safe here.
-const OX_TRIAL_PER_HOUR = Math.max(1, Number(process.env.OX_TRIAL_PER_IP_PER_HOUR) || 25);
-const OX_TRIAL_PER_DAY = Math.max(OX_TRIAL_PER_HOUR, Number(process.env.OX_TRIAL_PER_IP_PER_DAY) || 100);
-// Server-wide daily ceiling on the Ox trial. Per-IP alone is not a bound: an
-// IPv6 allocation is a /64 or larger, so rotating addresses inside it is free.
-// The per-client key is therefore the /64 rather than the full address, and
-// this global cap is the backstop for everything that rotation still buys.
-// Past it the route simply asks for payment - it never breaks.
-const OX_TRIAL_GLOBAL_PER_DAY = Math.max(OX_TRIAL_PER_DAY, Number(process.env.OX_TRIAL_GLOBAL_PER_DAY) || 5000);
-// An IPv6 client is bucketed on its /64 (the smallest routinely-assigned
-// allocation); IPv4 keeps the full address.
-function trialClientKey(ip) {
-  const raw = String(ip || "unknown").trim();
-  if (!raw.includes(":")) return raw;
-  const hex = raw.replace(/^\[|\]$/g, "").split("%")[0];
-  const parts = hex.split(":");
-  if (parts.length < 3) return hex;
-  return parts.slice(0, 4).join(":") + "::/64";
-}
 const TRIAL_LIMITS_LABEL = `${TRIAL_PER_TOOL_HOUR} per tool per hour, ${TRIAL_IP_HOUR} per hour per client`;
-const OX_TRIAL_LIMITS_LABEL = `${OX_TRIAL_PER_HOUR} per hour, ${OX_TRIAL_PER_DAY} per day per client`;
 import { createHangupSettlementHook, clientGoneBeforeFirstByte, chargeCancelledForClientGone, settleSentWhileConnected, grantedUnsettled, clientGoneError, isClientGoneAbort, onSettleOutcome, onResponseEnd } from "./hangup-settlement.js";
 import { firstCallAllowanceEnabled, claimFirstCallAllowance, finishFirstCallAllowance, firstCallAllowanceStatus, allowanceServed, allowanceRouteRefusal } from "./first-call-allowance.js";
 import { hangupForgiven, hangupTicketDenial, hangupTicketAbandoned, hangupDebtReason, reserveHangupForgiveness, settleHangupTicket, hangupForgivenessStatus, loadHangupForgiveness, flushHangupForgiveness, hasLastingEffect, defHasLastingEffect } from "./hangup-forgiveness.js";
@@ -5690,25 +5653,17 @@ if (revenueWarmupEnabled()) {
   setInterval(revenueTick, 5 * 60_000).unref();
 }
 
-// Stealth-model availability probe (v1-chat-ox / stealth/ox-alpha). ONE
-// non-blocking read of the public OpenRouter catalog, a few seconds after
-// boot: never on the request path, never blocking listen(), and skipped under
-// X402_SYNC_ON_START=false for the same reason every other boot probe is
-// (offline tests must not reach the network). If the stealth id has been
-// withdrawn upstream, the tier drops out of GET /v1/models and answers 503
-// before any upstream call - see probeOxAlphaAvailability. It fails OPEN on an
-// unreadable catalog and re-checks hourly, so a withdrawal is caught without a
-// redeploy and a transient egress failure never disables a working tier.
-if (process.env.X402_SYNC_ON_START !== "false" && GATEWAY_TOOLS_ENABLED.some((t) => t.slug === "v1-chat-ox")) {
-  setTimeout(() => { probeOxAlphaAvailability().catch(() => {}); }, 6_000).unref();
-  setInterval(() => { probeOxAlphaAvailability().catch(() => {}); }, 60 * 60_000).unref();
-}
 // The metered route's live model list (src/model-catalog.js): an id it does
 // not carry is refused before payment. Same boot-probe switch as above
 // (a MODEL_CATALOG_URL stub turns it on in tests).
 // Production only (the route serves with a key there); a test or a self-host
 // without one never reaches the network for it.
 if (modelCatalogWanted() && GATEWAY_TOOLS_ENABLED.some((t) => t.slug === "v1-chat-metered")) startModelCatalogRefresh();
+// The upstream's live speech model and voice list (src/speech-live-voices.js):
+// the speech routes leave out a link it says cannot speak a call, and fall
+// back to their own voice tables without a fresh read. Production only, or a
+// stub URL in tests; one public read an hour.
+if (speechListWanted()) startSpeechListRefresh();
 // Recent rows are re-read from the ledger per request (withFreshRecent); only
 // the balances ride the background snapshot (every 4 hours). Wallet balances and their
 // combined total are operator-only: /api/revenue serializes through
@@ -12070,26 +12025,13 @@ if (FREE_MODE) {
     // kept offering one. They redeem against the unit-convert slug because
     // that is literally the tool being performed; verifySolution is
     // slug-scoped, so a challenge minted for unit-convert is the right one.
-    // The trial's safety property is normally STRUCTURAL: `slug` is set only for
+    // The trial's safety property is STRUCTURAL: `slug` is set only for
     // PoW-eligible (pure-CPU) routes, so a trial can never give away upstream
-    // money. The Ox Alpha tier is the one deliberate exception, and it is made
-    // safe DYNAMICALLY instead: `oxUpstreamIsFree()` is true only while a fresh
-    // read of the live catalog shows the model priced at exactly 0/0, and it
-    // fails closed on any error, any staleness, and any non-zero price. Stealth
-    // models get repriced without notice; when that happens the trial stops
-    // being offered on the next probe and the route stays paid.
-    const oxTrialSlug = (req.method === "POST" && req.path === OX_ROUTE && oxAlphaAvailable() && oxUpstreamIsFree())
-      ? OX_TRIAL_SLUG
-      : undefined;
-    // PoW REDEMPTION stays keyed strictly on PoW-eligible routes. The Ox trial
-    // must never widen it: proof-of-work is cheap and repeatable, so honouring a
-    // solved challenge on an upstream-calling route would be an unmetered free
-    // proxy. `powSlug` gates redemption; `slug` (which may be the Ox trial slug)
-    // gates only the trial counter below.
+    // money, and a solved challenge is honored on those routes alone.
     const powSlug =
       POW_ROUTES.get(`${req.method} ${req.path}`) ??
       (isRetiredConvertPath(req.path) ? RETIRED_CONVERT_POW_SLUG : undefined);
-    const slug = powSlug ?? oxTrialSlug;
+    const slug = powSlug;
     if (slug) {
       const solution = powSlug ? req.header("x-pow-solution") : null;
       if (solution) {
@@ -12140,48 +12082,28 @@ if (FREE_MODE) {
         // not offered and the caller pays. Failing the other way would turn a
         // Redis outage into unmetered free access.
         if (sharedLimitEnabled()) {
-          // The per-TOOL budget is what makes the Ox tier a usable free tier
-          // rather than a single taste; every other tool keeps the default.
-          const isOx = slug === OX_TRIAL_SLUG;
-          const toolBudget = isOx ? OX_TRIAL_PER_HOUR : TRIAL_PER_TOOL_HOUR;
-          const toolHit = await sharedSpend("trial-tool", perTool, toolBudget, 3600);
+          const toolHit = await sharedSpend("trial-tool", perTool, TRIAL_PER_TOOL_HOUR, 3600);
           if (toolHit.limited) {
             res.setHeader("X-Trial-Exhausted", "true");
-            res.setHeader("X-Trial-Limits", slug === OX_TRIAL_SLUG ? OX_TRIAL_LIMITS_LABEL : TRIAL_LIMITS_LABEL);
+            res.setHeader("X-Trial-Limits", TRIAL_LIMITS_LABEL);
           } else {
-            // Ox rides its own per-IP DAY bucket so a wallet-less caller can
-            // actually use it, while the shared hourly bucket still stops a
-            // single address from monopolising every other tool's trial.
-            const ipHit = isOx
-              ? await sharedSpend("trial-ip-ox", trialClientKey(tip), OX_TRIAL_PER_DAY, 86_400)
-              : await sharedSpend("trial-ip", tip, TRIAL_IP_HOUR, 3600);
-            // Global backstop, spent only after the per-client check passed.
-            const globalHit = isOx && !ipHit.limited
-              ? await sharedSpend("trial-ox-global", "all", OX_TRIAL_GLOBAL_PER_DAY, 86_400)
-              : { limited: false };
-            if (ipHit.limited || globalHit.limited) {
+            // The shared hourly bucket stops a single address from
+            // monopolizing every tool's trial.
+            const ipHit = await sharedSpend("trial-ip", tip, TRIAL_IP_HOUR, 3600);
+            if (ipHit.limited) {
               // Give the per-tool unit back: the caller never received a trial,
               // so it must not count against the tool they were refused.
               await sharedRefund("trial-tool", perTool, 3600);
-              // And the per-client unit if only the GLOBAL cap refused them:
-              // they passed their own allowance, so it must not be consumed.
-              if (isOx && !ipHit.limited) await sharedRefund("trial-ip-ox", trialClientKey(tip), 86_400);
               res.setHeader("X-Trial-Exhausted", "true");
-              res.setHeader("X-Trial-Limits", slug === OX_TRIAL_SLUG ? OX_TRIAL_LIMITS_LABEL : TRIAL_LIMITS_LABEL);
+              res.setHeader("X-Trial-Limits", TRIAL_LIMITS_LABEL);
             } else {
               res.setHeader("X-Trial-Accepted", "true");
-              res.setHeader("X-Trial-Limits", slug === OX_TRIAL_SLUG ? OX_TRIAL_LIMITS_LABEL : TRIAL_LIMITS_LABEL);
+              res.setHeader("X-Trial-Limits", TRIAL_LIMITS_LABEL);
               dropUnverifiedPaymentHeaders(req);
               res.on("finish", () => {
                 if (res.statusCode >= 400) {
                   sharedRefund("trial-tool", perTool, 3600).catch(() => {});
-                  // Refund the SAME bucket the request spent from, or an Ox
-                  // failure would credit a bucket it never charged.
-                  if (isOx) {
-                    sharedRefund("trial-ip-ox", trialClientKey(tip), 86_400).catch(() => {});
-                    sharedRefund("trial-ox-global", "all", 86_400).catch(() => {});
-                  }
-                  else sharedRefund("trial-ip", tip, 3600).catch(() => {});
+                  sharedRefund("trial-ip", tip, 3600).catch(() => {});
                 }
               });
               return next();
@@ -12191,7 +12113,7 @@ if (FREE_MODE) {
           trialToolLimiter.check(perTool);
           trialIpLimiter.check(tip);
           res.setHeader("X-Trial-Accepted", "true");
-          res.setHeader("X-Trial-Limits", slug === OX_TRIAL_SLUG ? OX_TRIAL_LIMITS_LABEL : TRIAL_LIMITS_LABEL);
+          res.setHeader("X-Trial-Limits", TRIAL_LIMITS_LABEL);
           dropUnverifiedPaymentHeaders(req);
           // REFUND on failure. The trial is charged at GRANT time, so without
           // this a malformed first probe returned a self-explaining 400 AND
@@ -12210,13 +12132,8 @@ if (FREE_MODE) {
           return next(); // trial granted — skip the USDC paywall
         }
         res.setHeader("X-Trial-Exhausted", "true");
-        res.setHeader("X-Trial-Limits", slug === OX_TRIAL_SLUG ? OX_TRIAL_LIMITS_LABEL : TRIAL_LIMITS_LABEL);
+        res.setHeader("X-Trial-Limits", TRIAL_LIMITS_LABEL);
       }
-      // Only a PoW-ELIGIBLE route has a challenge to offer. The Ox trial reaches
-      // this block with a wallet-only slug, and /api/pow/challenge 404s for
-      // those, so advertising it here would hand the caller a link that cannot
-      // work - the same self-contradiction the X-Trial-Available note below was
-      // written to stop.
       if (powSlug) res.setHeader("X-Pow-Challenge", `${BASE_URL}/api/pow/challenge?slug=${powSlug}`);
       // Advertise the trial ONLY when it is actually available. This header used
       // to ride on every 402, including the one that had just REFUSED a trial —

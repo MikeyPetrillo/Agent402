@@ -60,7 +60,9 @@ Loaded when a connector or front-door file is read.
   `McpError`). The SDK lifts `io.modelcontextprotocol/*` keys out of `params._meta` before a handler runs, on both
   eras: read a per-request client capability from the raw body (`declaredCapabilities`), never from `req.params._meta`.
   Our own answers ahead of the SDK (tasks, skills, the deadline cutoff) carry `resultType` on a 2026-07-28 request, and a
-  missing client capability there is a 400. `scripts/mcp-client-check.js` reads both (`MCP_CHECK_PROTOCOL=2026-07-28`
+  missing client capability there is a 400. The revision's cacheable results (the four lists, resources/read,
+  server/discover) carry `ttlMs` and `cacheScope` at the values `MCP_CACHE_HINTS` states (the SDK writes them on a
+  2026-07-28 answer only; `scripts/test-mcp-protocol-versions.js`, `scripts/test-mcp-skills.js`). `scripts/mcp-client-check.js` reads both (`MCP_CHECK_PROTOCOL=2026-07-28`
   uses the v2 client). Neither connector imports SDK v1: `@modelcontextprotocol/sdk` stays a root devDependency only as
   the 2025-era reference CLIENT the interop suites and `mcp-client-check.js` drive (the v1 client is what most hosts
   run), and as mppx's optional peer.

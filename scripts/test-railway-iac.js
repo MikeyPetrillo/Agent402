@@ -41,7 +41,7 @@ ok(proj.variables?.managed === false, "variables are unmanaged: no service varia
 ok(Object.keys(byName).sort().join(",") === "agent402-facilitator,agent402-worker", `it declares exactly the two services (${Object.keys(byName).join(", ")})`);
 ok(!proj.resources.some((r) => r.type !== "service"), "it declares no database, volume or bucket");
 
-// Railway stops reading Config as Code files on 2026-12-01; none is tracked
+// Railway stops reading Config as Code files on 2027-01-01; none is tracked
 // here, so no service can read one from this repository.
 for (const file of ["railway.facilitator.json", "railway.worker.json", "railway.json", "railway.toml"]) {
   ok(!existsSync(join(ROOT, file)), `${file} is not in the repository`);
@@ -92,6 +92,20 @@ ok((src.match(/\}\s*satisfies IntentServiceConfig;/g) || []).length === 2, "both
 ok(/^\d+\.\d+\.\d+$/.test(pkg.devDependencies?.typescript || ""), `the type checker is pinned to an exact version (${pkg.devDependencies?.typescript})`);
 ok(/\btsc --noEmit\b.*\brailway\.ts\b/.test(pkg.scripts?.typecheck || ""), "the folder has a typecheck script for railway.ts");
 ok(lock.packages?.["node_modules/typescript"]?.version === pkg.devDependencies?.typescript, "the lockfile resolves the pinned type checker");
+
+// The cutoff date and the CLI floor the runbook and the IaC file state: the
+// date the platform now gives for legacy config files, and the first CLI
+// release whose cutover is the one the steps below describe.
+{
+  const CUTOFF = "2027-01-01", SUPERSEDED = "2026-12-01", CLI_FLOOR = "5.76.2";
+  ok(runbook.includes(`Railway stops reading Config as Code files on\n${CUTOFF}`) && runbook.includes(`## Owner steps before ${CUTOFF}`), `the runbook gives the ${CUTOFF} cutoff in its lead and its steps heading`);
+  ok(src.includes(`Config as Code files on ${CUTOFF}`), `.railway/railway.ts gives the ${CUTOFF} cutoff`);
+  ok(!runbook.includes(SUPERSEDED) && !src.includes(SUPERSEDED), `neither names the superseded ${SUPERSEDED} date`);
+  const cli = /Railway CLI (\d+\.\d+\.\d+) or newer/.exec(runbook)?.[1] || "";
+  const atLeast = (v, floor) => { const a = v.split(".").map(Number), b = floor.split(".").map(Number); for (let k = 0; k < 3; k++) { if (a[k] !== b[k]) return a[k] > b[k]; } return true; };
+  ok(cli !== "" && atLeast(cli, CLI_FLOOR), `the runbook asks for Railway CLI ${CLI_FLOOR} or newer (it says ${cli || "none"})`);
+  ok(atLeast("5.76.2", CLI_FLOOR) && atLeast("5.77.1", CLI_FLOOR) && atLeast("6.0.0", CLI_FLOOR) && !atLeast("5.71.0", CLI_FLOOR) && !atLeast("5.76.1", CLI_FLOOR), "control: the version comparison admits the floor and later, not an earlier release");
+}
 
 // The runbook names each owner step.
 for (const step of ["railway config migrate status", "npm run --prefix .railway typecheck", "railway config plan", "0 to destroy", "railway config apply", "outside a CI run", "Config as Code path", "meta.build"]) {

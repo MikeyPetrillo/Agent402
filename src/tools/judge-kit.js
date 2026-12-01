@@ -20,7 +20,7 @@
 // retired a data source once already for deriving income without permission.
 
 import { upstreamCosts } from "../upstream-costs.js";
-import { askDecisionOne, decisionOneEnabled, openRouterDecisionsEnabled, jevOpenRouterModel, DECISION_ONE_MODEL, GEMINI_DECISION_MODEL, JUDGMENT_KEY_REFUSED, JUDGMENT_BALANCE_OUT, decisionsRequestBytes } from "../decision-one.js";
+import { askDecisionOne, decisionOneEnabled, openRouterDecisionsEnabled, jevOpenRouterModel, decisionOneModel, decisionOneRateKey, GEMINI_DECISION_MODEL, JUDGMENT_KEY_REFUSED, JUDGMENT_BALANCE_OUT, decisionsRequestBytes } from "../decision-one.js";
 import { capturePostHogGatewayUsage } from "../posthog.js";
 import { upstreamFetch, bodyUnderDeadline, withBudget, currentBudget, handlerBudgetMs, PAYMENT_WINDOW_BUDGET_MS, attributed, ATTRIBUTION, KIND } from "../upstream-deadline.js";
 import { noteJudgeBackend, noteJudgeWalk } from "../judge-timing.js";
@@ -49,8 +49,9 @@ const lunaMaxShare = () => upstreamCosts().vendor?.decisions?.maxShare ?? null;
 // The buyer's name for Decision-1 on /v1/judge.
 export const DECISION_ONE = "microsoft-decision-1";
 // Decision-1's input rate (USD per 1M tokens), from the private table under
-// the same rule as Luna's: no rate, no Decision-1 on the paid route.
-const decisionOneRate = () => upstreamCosts().vendor?.decisions?.decisionOne ?? null;
+// the same rule as Luna's: no rate, no Decision-1 on the paid route. The key
+// is the one for the model the leg is sent to (decisionOneRateKey).
+const decisionOneRate = () => upstreamCosts().vendor?.decisions?.[decisionOneRateKey()] ?? null;
 // The buyer's name for Gemini Decision-1, and its rate under the same rule.
 export const GEMINI_DECISION = "gemini-decision-1";
 const geminiRate = () => upstreamCosts().vendor?.decisions?.gemini ?? null;
@@ -177,8 +178,7 @@ async function callJev(body, fetchImpl = fetch) {
 
 // The Jev body with only the model changed, to one of the OpenRouter models.
 // Same error classes as post().
-const OPENROUTER_MODEL = { "decision-one": DECISION_ONE_MODEL, gemini: GEMINI_DECISION_MODEL };
-const openRouterModelOf = (b) => (b === "jev-openrouter" ? jevOpenRouterModel(JEV_PINNED) : OPENROUTER_MODEL[b]);
+const openRouterModelOf = (b) => (b === "jev-openrouter" ? jevOpenRouterModel(JEV_PINNED) : b === "decision-one" ? decisionOneModel() : b === "gemini" ? GEMINI_DECISION_MODEL : undefined);
 async function callOpenRouter(b, body, fetchImpl = fetch) {
   await settleBeforeUpstream();
   return askDecisionOne(body, { fetchImpl, timeoutMs: TIMEOUT_MS, model: openRouterModelOf(b) });

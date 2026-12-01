@@ -64,6 +64,7 @@ import { upstreamFetch, upstreamDeadline, bodyUnderDeadline, underBudgetAll, PAY
 import { settleBeforeUpstream } from "../settle-first.js";
 import { setServedModelHeaders, logSpeechServed } from "../speech-served.js";
 import { notChargedHere } from "../not-charged.js";
+import { liveSpeechAllows } from "../speech-live-voices.js";
 
 const OPENROUTER_KEY = () => (process.env.OPENROUTER_API_KEY || "").trim();
 const OPENROUTER_SPEECH_URL = "https://openrouter.ai/api/v1/audio/speech";
@@ -453,7 +454,12 @@ async function callBackups(text, voice, format, deadline, first) {
     const entry = ttsBackupEntry(id);
     const left = deadline - Date.now();
     if (!entry || left < 3_000) continue;
-    try { return await callSpeechModel(id, entry.map?.[name] || entry.map?.alloy, text, format, Math.min(TTS_LINK_TIMEOUT_MS, left)); }
+    const backupVoice = entry.map?.[name] || entry.map?.alloy;
+    // A backup the fresh live list says cannot speak this voice (gone from
+    // the list, or the voice no longer named) is not called: its refusal
+    // would end the walk. With no fresh list every backup is tried as before.
+    if (!liveSpeechAllows(id, backupVoice)) continue;
+    try { return await callSpeechModel(id, backupVoice, text, format, Math.min(TTS_LINK_TIMEOUT_MS, left)); }
     catch (e) { if (!e?.outage) throw e; last = e; }
   }
   throw last || Object.assign(bad("Speech upstream unavailable - retry shortly", 503), { outage: false });

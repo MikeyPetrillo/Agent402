@@ -263,14 +263,15 @@ console.log("\n# /v1/embeddings — token-density margin clamp");
 //    within MARGIN x the route price, like the fast/pro image tiers.
 console.log("\n# /v1/images/generations - per-link bounds");
 {
-  const { IMAGE_TIERS, withinMargin, linkBounds } = await import("../src/tools/llm-images-fast-kit.js");
+  const { IMAGE_TIERS, withinMargin, linkBounds, tierLinks } = await import("../src/tools/llm-images-fast-kit.js");
   const tier = IMAGE_TIERS["v1-images"];
   ok(tier && tier.price === IMAGES_PRICE && tier.chain.length >= 1, `images route price comes from the gateway constant ($${IMAGES_PRICE})`);
-  for (const link of tier.chain) {
+  // tierLinks: the chain, and a row-gated link once the table holds its row.
+  for (const link of tierLinks(tier)) {
     const b = linkBounds(link);
     ok(b && withinMargin(IMAGES_PRICE, b.worstCaseUsd) && b.listedMaxUsd > 0 && link.provider, `images link ${link.model}: bound within ${MARGIN} x $${IMAGES_PRICE}, provider-pinned, live price re-checked`);
   }
-  const worst = Math.max(...tier.chain.map((l) => linkBounds(l)?.worstCaseUsd ?? Infinity));
+  const worst = Math.max(...tierLinks(tier).map((l) => linkBounds(l)?.worstCaseUsd ?? Infinity));
   table.push({ tier: "v1-images", price: IMAGES_PRICE, worst, model: tier.chain[0].model });
 
   // Cap-before-spend: over-cap prompt throws with zero fetches.

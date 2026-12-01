@@ -173,7 +173,10 @@ function shapeKalshiMarket(m) {
     status: m.status ?? null,
     openTime: m.open_time ?? null,
     closeTime: m.close_time ?? null,
-    expirationTime: m.expiration_time ?? null,
+    // Kalshi publishes the latest possible expiration as
+    // `latest_expiration_time`; the older `expiration_time` is read behind it
+    // for a market object that still carries only that name.
+    expirationTime: m.latest_expiration_time ?? m.expiration_time ?? null,
     yesBid, yesAsk, noBid, noAsk, lastPrice,
     // The same five in dollars (0 to 1), which is how Kalshi now publishes them.
     yesBidUsd: asNumber(m.yes_bid_dollars, yesBid === null ? null : yesBid / 100),

@@ -481,6 +481,20 @@ export const SERVER_CARD_META_KEY = "tools.agent402/catalog";
 // The per-request revision /mcp serves beside the 2025-era ones the SDK lists
 // (SUPPORTED_PROTOCOL_VERSIONS, negotiated at initialize).
 export const MODERN_PROTOCOL_VERSION = "2026-07-28";
+// The cache fields the 2026-07-28 revision requires on its cacheable results
+// (`ttlMs`, `cacheScope`): the four list results, resources/read and
+// server/discover. Stated here per operation so the values are this server's
+// decision and not a library default. `private`: a listing can differ by the
+// request's authorization (a connector grant, a profile, the capabilities a
+// client declares), so no shared cache may serve one caller's answer to
+// another. `ttlMs` 0: a listing follows the running build and its switches,
+// so a client reads it again when it needs it. The SDK writes these on a
+// 2026-07-28 answer only; a 2025-era answer never carries them.
+const PRIVATE_NO_REUSE = Object.freeze({ ttlMs: 0, cacheScope: "private" });
+export const MCP_CACHE_HINTS = Object.freeze({
+  "tools/list": PRIVATE_NO_REUSE, "prompts/list": PRIVATE_NO_REUSE, "resources/list": PRIVATE_NO_REUSE,
+  "resources/templates/list": PRIVATE_NO_REUSE, "resources/read": PRIVATE_NO_REUSE, "server/discover": PRIVATE_NO_REUSE,
+});
 export function mcpServerCard({ baseUrl, path = "/mcp", serverName = "agent402", toolCount, mpp = mppMethodsSummary().enabled }) {
   const site = baseUrl || MCP_SERVER_WEBSITE;
   return {
@@ -846,6 +860,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         websiteUrl: baseUrl || MCP_SERVER_WEBSITE,
       },
       {
+        cacheHints: MCP_CACHE_HINTS,
         capabilities: {
           tools: {},
           prompts: {},

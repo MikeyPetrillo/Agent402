@@ -105,7 +105,9 @@ Loaded when a gateway, metering, model-catalog or report file is read.
 - **Judgment over OpenRouter** (`src/decision-one.js`): Decision-1, Gemini Decision-1 and the
   pinned Jev version (`jevOpenRouterModel`) on OpenRouter's Decisions endpoint, each on while
   `OPENROUTER_API_KEY` is set and its own switch is not `off`: `DECISION_ONE`, `GEMINI_DECISION`,
-  `JEV_OPENROUTER` (`openRouterDecisionsEnabled`). Every body carries `data_collection: "deny"`, and
+  `JEV_OPENROUTER` (`openRouterDecisionsEnabled`). The Decision-1 leg goes to its successor model
+  (`decisionOneModel()`) only while `DECISION_ONE_SUCCESSOR=on` and the table has
+  `vendor.decisions.decisionOneSuccessor`, the rate that then prices the leg; otherwise the current model. Every body carries `data_collection: "deny"`, and
   `zdr: true` for a model whose every endpoint is ZDR (`DECISIONS_ZDR_MODELS`). /v1/judge walks its
   backends in `firstAnswer` (judge-kit); the internal judges (discovery rerank, wish classification,
   tool-judge, the decide planner) walk the OpenRouter legs in turn. /v1/judge stops at any leg that
@@ -114,7 +116,10 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   an OpenRouter leg that may have billed, but a TypeSafe-leg timeout or unusable 200 still goes on to
   OpenRouter: that spend is ours, bounded by the daily ceilings. Suite: `scripts/test-decision-one.js`.
 - **Report products:** kits under `src/tools/*-report-kit.js`, `src/report-tiers.js`,
-  house style in `src/house-style.js`, samples in `src/sample-reports.js`. Every kit that serves
+  house style in `src/house-style.js`, samples in `src/sample-reports.js`. The synthesis model is one
+  decision for every kit (`reportSynthModel()`, `src/report-synth-model.js`): the newer model while the
+  private table has a row of that exact id (in `REQUIRED_MODEL_ROWS`), the prior model otherwise
+  (`scripts/test-report-synth-model.js`). Every kit that serves
   model prose passes it through `sanitizeReportProse` (`src/report-grounding.js`: a link stays a
   link only to a listed source's host; images and raw HTML are removed) and wraps fetched text in
   `quotedMaterial`; `scripts/test-report-prose-filter.js` runs each kit.
@@ -294,6 +299,15 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   names, roles, security titles); the LinkedIn article quotes the research report and its source list. The IPO digest
   calls no model: each filer-written field reaches its markdown through `filerText` (one line, no link, tag or quote
   marker). `scripts/test-report-grounding.js` runs each with a planted directive.
+- **Image links** (`src/tools/llm-images-fast-kit.js`): a tier walks `tierLinks(tier)`: its `chain`, then each
+  `rowGated` link whose bounds are in the private table (`media.<id>`; the row is the switch, added after a
+  supervised call, and is not a required key); public copy and the wiki name the chain only. Every image call sends `response_format: "b64_json"`. Suite:
+  `scripts/test-images-row-gated-link.js`.
+- **Live speech list** (`src/speech-live-voices.js`): the upstream's speech model list, read hourly in production
+  (`speechListWanted`; `OPENROUTER_SPEECH_MODELS_URL` is a test stub), bounded in bytes, entries and voices. A fresh
+  read (under 6 hours old) lets `/v1/audio/speech` and the `/api/tts` backups leave out a link whose model or voice it
+  no longer names, and accept a native voice it names that the table lacks; with no fresh read, an unusable voice
+  list for a model, or a walk it would empty, the hand-written tables decide. Suite: `scripts/test-speech-live-voices.js`.
 - **Named speech and transcription models** (`src/speech-additions.js`): newer models from providers already
   sent to, reachable only by `model` on `POST /v1/audio/speech` (`speechAdditions()`, the whole chain behind
   the named one) and on the URL transcribe routes (`sttAdditions(tier)`, `sttModelOf`; over the transcription

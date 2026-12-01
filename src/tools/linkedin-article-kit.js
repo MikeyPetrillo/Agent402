@@ -31,10 +31,10 @@ import { runImageOffThread } from "./image-pool.js";
 import { runImageOp, MAX_SRC_PIXELS, declaredDimensions } from "./image-ops.js";
 import { notChargedHere } from "../not-charged.js";
 
+import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
-const SYNTH = "anthropic/claude-opus-5";
-export const LINKEDIN_MODELS = [SYNTH];
+export const LINKEDIN_MODELS = [...REPORT_SYNTH_MODELS];
 // Upstream worst case: research base cap + synthesis (measured on the report
 // kits; this one is shorter) + 2 budget images at the images-fast tier's
 // bound, all under maxUpstreamUsd.
@@ -183,7 +183,7 @@ ${p.topic}
 ${quotedMaterial("RESEARCH REPORT", research.report)}
 === SOURCES ===
 ${quotedMaterial("SOURCES", sourceBlock)}`;
-    const sd = await d.synthesize({ model: SYNTH, messages: [{ role: "user", content: prompt }], max_tokens: t.synthMaxTokens, response_format: { type: "json_object" }, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user);
+    const sd = await d.synthesize({ model: reportSynthModel(), messages: [{ role: "user", content: prompt }], max_tokens: t.synthMaxTokens, response_format: { type: "json_object" }, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user);
     spent += costOf(sd);
     const art = parseArticleJson(textOf(sd));
     // Every model-written field links only to the research's sources and
@@ -243,7 +243,7 @@ ${quotedMaterial("SOURCES", sourceBlock)}`;
     ].filter((x) => x !== "").join("\n");
 
     const meta = { tier: tierSlug, words: wordCount, length: p.length, headlines: art.headlines.length, images: images.length, image_files: images.reduce((n, i) => n + i.files.length, 0), image_errors: imageErrors, post_chars: art.post.length, hashtags: art.hashtags.length,
-      sources_listed: sources.length, sources_full_text: sources.filter((s) => s.fullText).length, research: research.meta || null, synthesis_model: SYNTH, limits: LINKEDIN_LIMITS, disclaimer: "Grounded in cited web sources; review before publishing. Not posted on your behalf." };
+      sources_listed: sources.length, sources_full_text: sources.filter((s) => s.fullText).length, research: research.meta || null, synthesis_model: reportSynthModel(), limits: LINKEDIN_LIMITS, disclaimer: "Grounded in cited web sources; review before publishing. Not posted on your behalf." };
     const out = {
       report, title: art.headlines[0],
       article: { headline: art.headlines[0], headlines: art.headlines, subtitle: art.subtitle, body_markdown: art.body, key_takeaways: art.takeaways, word_count: wordCount },
@@ -288,7 +288,7 @@ const OUT_EXAMPLE = {
   ] }],
   sources: [{ n: 1, title: "Example", url: "https://example.com/...", snippet: "...", fullText: true }],
   tables: [],
-  meta: { tier: "linkedin-article", words: 980, images: 2, image_files: 5, post_chars: 1120, sources_listed: 12, sources_full_text: 4, synthesis_model: "anthropic/claude-opus-5" },
+  meta: { tier: "linkedin-article", words: 980, images: 2, image_files: 5, post_chars: 1120, sources_listed: 12, sources_full_text: 4, synthesis_model: "anthropic/claude-opus-5.5" },
 };
 export const LINKEDIN_TOOLS = [
   {
