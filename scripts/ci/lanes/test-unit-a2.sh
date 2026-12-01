@@ -311,7 +311,7 @@ t node scripts/test-programmatic-gate-wait.js
 # Seller registration conversion/churn table (first_seen immutable, last_settled_seen sticky — offline)
 t node scripts/test-seller-registrations.js
 
-# @step 6: Offline suites (48 scripts, one process each)
+# @step 6: Offline suites (49 scripts, one process each)
 # Composite-spend guard (research/dossier upstream-drain protection)
 t node scripts/test-composite-guard.js
 t node scripts/test-run-time-note.js
@@ -360,6 +360,8 @@ t node scripts/test-buyer-location.js
 t node scripts/test-vat-report.js
 # Child-safety events: a provider refusal naming minors writes one private row (a violence refusal writes none), no media kept, the word, reported blocks the wallet, the prune, /terms
 t node scripts/test-child-safety-events.js
+# A provider refusal that names minors writes its private row whether the paid call is answered in the request or run as a job, with the buyer's own address; another category writes none (paid boot, stub facilitator and image upstream)
+t node scripts/test-child-safety-async.js
 t node scripts/test-evidence-watch.js
 # Two surfaces that told a consumer something false (paging base, find-miss wish)
 t node scripts/test-index-paging-and-find-bridge.js

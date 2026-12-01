@@ -14130,8 +14130,13 @@ for (const tool of ALL_KIT) {
       // A provider refusal that names a category about minors is a
       // child-safety event (src/child-safety-events.js): recorded for review,
       // never answered differently.
+      // The input is read here from the request (the try block's own copy is
+      // out of scope in this catch), and nothing in the record can fail the
+      // answer: the refusal is answered as it would be without it.
       if (refusalNamesMinors(err)) {
-        void recordChildSafetyEvent({ kind: "provider-refusal-minors", route: `${req.method} ${req.path}`, slug: tool.slug, payer: payerFromRequest(req) || req.creditsKeyId || null, clientIp: clientIp(req), input, category: minorsCategoryOf(err) });
+        try {
+          void recordChildSafetyEvent({ kind: "provider-refusal-minors", route: `${req.method} ${req.path}`, slug: tool.slug, payer: payerFromRequest(req) || req.creditsKeyId || null, clientIp: clientIp(req), input: handlerInputOf(req, tool), category: minorsCategoryOf(err) }).catch(() => {});
+        } catch { /* the answer below does not depend on the record */ }
       }
       const provenance = toolErrorFields(err);
       // The stable code a caller branches on (src/stable-error-code.js).
