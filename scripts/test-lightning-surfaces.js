@@ -16,7 +16,7 @@
 // buyer's refund claim is taken once; the operator send's dry run passes and
 // a send the wallet cannot pay leaves the row owed. The status words appear.
 import "./lib/offline-stores.js";
-import { randomBytes, createHash } from "node:crypto";
+import { randomBytes, createHash, generateKeyPairSync } from "node:crypto";
 import { Challenge, Credential } from "mppx";
 import { bootPaidServer } from "./lib/paid-boot.js";
 import { fakePreimageFor } from "../src/lightning-wallet.js";
@@ -52,7 +52,9 @@ const common = { MPP_SECRET_KEY: randomBytes(16).toString("hex"), AGENT402_OPERA
 // ---------------------------------------------------------------- ON
 const SEED = randomBytes(6).toString("hex");
 const RATE = String(20_000 + Math.floor(Math.random() * 180_000));
-const srv = await bootPaidServer({ label: "ln-on", env: { ...common, MPP_LIGHTNING: "on", LIGHTNING_NETWORK: "regtest", LIGHTNING_WALLET_MNEMONIC: `test-fake:${SEED}`, LIGHTNING_MEMORY_STORE: "on", LIGHTNING_TEST_RATE_USD: RATE } });
+// A signing key of the suite's own, so a Lightning sale's signed receipt is read too.
+const RECEIPT_KEY = Buffer.from(generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" })).toString("base64");
+const srv = await bootPaidServer({ label: "ln-on", env: { ...common, RECEIPT_SIGNING_KEY: RECEIPT_KEY, RECEIPT_SIGNING_KEY_ID: "test-ln", MPP_LIGHTNING: "on", LIGHTNING_NETWORK: "regtest", LIGHTNING_WALLET_MNEMONIC: `test-fake:${SEED}`, LIGHTNING_MEMORY_STORE: "on", LIGHTNING_TEST_RATE_USD: RATE } });
 const preimageFor = (hash) => { for (let n = 1; n < 500; n++) { const p = fakePreimageFor(SEED, n); if (createHash("sha256").update(Buffer.from(p, "hex")).digest("hex") === hash) return p; } return null; };
 const pay = (ch) => Credential.serialize(Credential.from({ challenge: ch, payload: { preimage: preimageFor(ch.request.methodDetails.paymentHash) } }));
 try {
@@ -81,6 +83,9 @@ try {
   ok(paid.status === 200, `on: the preimage pays for the call (${paid.status} ${body.slice(0, 120)})`);
   const rc = paid.headers.get("payment-receipt");
   ok(rc && Buffer.from(rc, "base64url").toString().includes(ch.request.methodDetails.paymentHash), "on: the receipt names the payment hash");
+  const signed = paid.headers.get("agent402-receipt");
+  const claims = signed ? JSON.parse(Buffer.from(signed.split(".")[1], "base64url").toString()) : null;
+  ok(claims && JSON.stringify(claims).includes(ch.request.methodDetails.paymentHash) && /mpp-lightning/.test(JSON.stringify(claims)), "on: the signed receipt names the rail and the payment hash");
   const again = await fetch(`${srv.url}${OWN_TOOL}`, { headers: { Authorization: pay(ch) } });
   ok(again.status === 402, "on: the spent proof is refused the second time");
 

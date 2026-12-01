@@ -27,6 +27,7 @@ import { gateMounted } from "./gate-mounts.js";
 import { mppShimEnabled, challengeEnabledForChain } from "./mpp-shim.js";
 import { tempoEnabled, tempoSettlementMode } from "./mpp-tempo.js";
 import { stripeEnabled } from "./mpp-stripe.js";
+import { mppLightningEnabled, x402LnbtcEnabled, l402Enabled } from "./lightning-config.js";
 import { humanCheckoutEnabled } from "./human-checkout.js";
 import { subscriptionsEnabled } from "./stripe-subscriptions.js";
 import { creditsSalesEnabled, TERMS_VERSION } from "./credits-sales.js";
@@ -104,7 +105,9 @@ function liveState() {
     tempo: gateMounted("tempo") && tempoEnabled(),
     tempoMode: tempoSettlementMode(),
     stripe: gateMounted("stripe") && stripeEnabled(),
-    lightning: gateMounted("lightning"),
+    lightning: gateMounted("lightning") && mppLightningEnabled(),
+    lnbtc: gateMounted("lightning") && x402LnbtcEnabled(),
+    l402: gateMounted("lightning") && l402Enabled(),
     credits: gateMounted("credits"),
     checkout: humanCheckoutEnabled(),
     // Monitor subscriptions: by card (the Stripe key builds the engine) and
@@ -261,9 +264,9 @@ function stripeRow(L) {
 
 // Lightning (MPP lightning; x402 lnbtc and L402 ride the same invoice and
 // claim): listed only while its gate is mounted (src/lightning-rail.js).
-function lightningRow(L) {
+function lightningRow(L, { id = "mpp:lightning", protocol = "mpp", scheme = "lightning", network = "lightning", offered = L.lightning, receipt = "Payment-Receipt (MPP), naming the payment hash.", signedRail = "mpp-lightning", receiptHeader = "Payment-Receipt" } = {}) {
   return {
-    id: "mpp:lightning", protocol: "mpp", scheme: "lightning", kind: "lightning", network: "lightning", chain: "Lightning", asset: "BTC", offered: L.lightning,
+    id, protocol, scheme, kind: "lightning", network, chain: "Lightning", asset: "BTC", offered,
     features: {
       settleAfterAnswer: cell(false, "A Lightning payment is final before the tool runs (the preimage is the proof of payment); a run that then answers 400 or more, or a buyer who left before the first byte, is recorded as owed and repaid in sats on the buyer's claim.", "src/lightning-rail.js"),
       idempotencyKey: cell(false, "An Idempotency-Key is not bound to a Lightning proof; a repeat is answered by the invoice claim instead.", "src/lightning-invoices.js"),
@@ -272,8 +275,8 @@ function lightningRow(L) {
       refundOnChargedFailure: cell(true, "Recorded as owed in the refund ledger under the payment hash and repaid in sats to an invoice the buyer claims with the payment's preimage (POST /api/lightning/refund-claim).", "src/lightning-refunds.js"),
       hangupForgiveness: cell(false, "The payment is final before the run, so no forgiveness applies: an undelivered answer is recorded as owed and repaid in sats on claim.", "src/lightning-rail.js"),
       sanctionsScreening: screenCell(false, "A Lightning payment names no payer address, so this server runs no screen on this rail. Lightning pays for this server's own tools only, never an identity-bound route or one that pays an outside seller, and the regional block applies before every gate.", "lightning"),
-      receipt: cell(true, "Payment-Receipt (MPP), naming the payment hash.", "src/mpp-lightning.js"),
-      signedReceipt: signedCell(L, "mpp-lightning", "Payment-Receipt"),
+      receipt: cell(true, receipt, "src/lightning-rail.js"),
+      signedReceipt: signedCell(L, signedRail, receiptHeader),
     },
   };
 }
@@ -398,6 +401,8 @@ export function conformanceRails(L = liveState()) {
   add(tempoRow(L, true));
   add(stripeRow(L));
   if (L.lightning) add(lightningRow(L));
+  if (L.lnbtc) add(lightningRow(L, { id: "x402:exact:lnbtc", protocol: "x402", scheme: "exact", network: "lnbtc:000000000019d6689c085ae165831e93", offered: true, receipt: "PAYMENT-RESPONSE, naming the payment hash and no payer (Lightning names none).", signedRail: "x402-lnbtc", receiptHeader: "PAYMENT-RESPONSE" }));
+  if (L.l402) add(lightningRow(L, { id: "l402", protocol: "l402", scheme: "l402", offered: true, receipt: "None beyond the macaroon and preimage the buyer holds.", signedRail: "l402", receiptHeader: "the payment hash" }));
   add(creditsRow(L));
   add(checkoutRow(L));
   add(cardSubscriptionRow(L));

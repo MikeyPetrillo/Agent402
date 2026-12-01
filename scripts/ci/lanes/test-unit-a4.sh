@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (24 scripts, one process each)
+# @step 1: Offline suites (25 scripts, one process each)
 # Offsite backup (stub S3 — consistent sqlite snapshots, cache excluded, budget holds visibly, bill guard refuses over-cap, retention prunes date prefixes — offline)
 t node scripts/test-backup.js
 # backup-restore.js gives back every object shape the nightly run writes (offline)
@@ -41,6 +41,8 @@ t node scripts/test-mpp-lightning.js
 t node scripts/test-lightning-units.js
 # Lightning on a booted paid server: absent from every surface when off; when on, offered on own tools only (not my-usage, not route-execute), paid once, a failed run owed, the buyer's claim and the operator send (offline, test wallet)
 t node scripts/test-lightning-surfaces.js
+# Lightning phase 2: the x402 lnbtc scheme's own vectors and error strings, our L402 macaroons, and both on a booted mainnet server beside the MPP method (one invoice, L402 first, MPP clients still parse every challenge, each proof served once) (offline, test wallet)
+t node scripts/test-lightning-phase2.js
 
 # @step 2: Offline suites (101 scripts, one process each)
 # images-fast kit (offline)

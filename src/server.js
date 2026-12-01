@@ -705,7 +705,9 @@ import { createLateWatchLedger, startLateWatchSweep } from "./tempo-late-watches
 import { createStripeChallengeAppender, createStripeGate, stripeTxFromReceiptHeader, unconfirmedCaptureDebt } from "./mpp-stripe.js";
 import { createLightningRail } from "./lightning-rail.js";
 import { createMppLightningSurface, createMppLightningGate } from "./mpp-lightning.js";
-import { lightningAnyEnabled, lightningNetwork, lightningBootLines, mppLightningEnabled, fakeWalletConfigured, fakeWalletAllowed } from "./lightning-config.js";
+import { createLnbtcSurface, createLnbtcGate, lnbtcOfferMiddleware } from "./x402-lnbtc.js";
+import { createL402Surface, createL402Gate } from "./l402.js";
+import { lightningAnyEnabled, lightningNetwork, lightningBootLines, mppLightningEnabled, x402LnbtcEnabled, l402Enabled, fakeWalletConfigured, fakeWalletAllowed } from "./lightning-config.js";
 import { lightningWallet, lightningWalletState } from "./lightning-wallet.js";
 import { lightningInvoices } from "./lightning-invoices.js";
 import { btcUsdRate, createBtcUsdRate } from "./btc-usd-rate.js";
@@ -11977,28 +11979,17 @@ if (!FREE_MODE) {
   // scripts/test-mpp-tempo-shim.js — the evm challenge was silently dropped
   // with the mount order reversed). Resulting order: tempo, evm, stripe;
   // src/mpp-offers.js describes the same order to the discovery surfaces.
-  const tempoAppender = createTempoChallengeAppender({
-    realm: new URL(BASE_URL).host,
-    secretKey: process.env.MPP_SECRET_KEY || "",
-    priceFor: (method, path, req) => {
-      const def = CATALOG[`${method} ${path}`];
-      if (!def || upstreamKeyApplies(req, def)) return null;
-      const priceUsd = quotedPriceUsd(def, req);
-      if (!priceUsd) return null;
-      return { priceUsd, description: def.name, identityBound: isIdentityBoundRoute(def), longRunning: isLongRunningSlug(def.slug) };
-    },
-  });
-  if (tempoAppender) app.use(tempoAppender);
-
   // Lightning (src/lightning-rail.js): off unless every setting it needs is
   // present (src/lightning-config.js; the boot lines name what is missing).
   // Paid before the run; a failed run is owed and repaid in sats on claim.
   // Offered on our own tools only: never an identity-bound route, a route
   // that buys from or spends with an outside seller, one whose effect
   // outlives the answer, a long-running or metered route, a /ref copy, or a
-  // route under the Lightning floor. Its MPP challenge is appended at
-  // writeHead after the card challenge (this appender is mounted between the
-  // Tempo and card appenders; writeHead wrappers run last-mounted first).
+  // route under the Lightning floor. One invoice per 402 serves the MPP
+  // method, the x402 lnbtc accept (src/x402-lnbtc.js) and L402 (src/l402.js),
+  // each behind its own switch. The MPP challenge is appended at writeHead
+  // after the card challenge (its appender is mounted between the Tempo and
+  // card appenders; writeHead wrappers run last-mounted first).
   for (const line of lightningBootLines()) console.log(line);
   if (lightningAnyEnabled()) {
     const lightningPriceFor = (method, path, req) => {
@@ -12015,7 +12006,11 @@ if (!FREE_MODE) {
       walletOf: () => lightningWallet(),
       rate,
       network: lightningNetwork(),
-      surfaces: [createMppLightningSurface({ realm: new URL(BASE_URL).host, secretKey: process.env.MPP_SECRET_KEY || "", network: lightningNetwork() })],
+      surfaces: [
+        createMppLightningSurface({ realm: new URL(BASE_URL).host, secretKey: process.env.MPP_SECRET_KEY || "", network: lightningNetwork() }),
+        createLnbtcSurface({ baseUrl: BASE_URL }),
+        createL402Surface(),
+      ],
       isCrawler: (req) => { const ua = String(req.headers["user-agent"] || ""); return !!indexerFor(ua) || /bot|crawl|spider|slurp/i.test(ua); },
       clientIpOf: clientIp,
       // The request's country for the sale records, only from the CDN's own header.
@@ -12028,8 +12023,24 @@ if (!FREE_MODE) {
     if (!lightningTestRate()) rate.start();
     // Start the wallet now, so the first 402 does not wait on its load.
     void lightningWallet();
-    app.use(LIGHTNING_RAIL.appender("mpp"));
+    // L402's challenge goes FIRST in WWW-Authenticate (src/l402.js): its
+    // appender is mounted before every other one, so it runs last.
+    app.use(LIGHTNING_RAIL.appender("l402"));
   }
+  const tempoAppender = createTempoChallengeAppender({
+    realm: new URL(BASE_URL).host,
+    secretKey: process.env.MPP_SECRET_KEY || "",
+    priceFor: (method, path, req) => {
+      const def = CATALOG[`${method} ${path}`];
+      if (!def || upstreamKeyApplies(req, def)) return null;
+      const priceUsd = quotedPriceUsd(def, req);
+      if (!priceUsd) return null;
+      return { priceUsd, description: def.name, identityBound: isIdentityBoundRoute(def), longRunning: isLongRunningSlug(def.slug) };
+    },
+  });
+  if (tempoAppender) app.use(tempoAppender);
+  if (LIGHTNING_RAIL) app.use(LIGHTNING_RAIL.appender("mpp"));
+
 
   // Stripe cards-over-MPP: append a stripe/charge challenge to the 402 on
   // routes >= $0.50 (SPT card minimum), next to evm/tempo. Same priceFor
@@ -12073,6 +12084,9 @@ if (!FREE_MODE) {
     return def && !isIdentityBoundRoute(def) && !paysThirdParty(def) ? `${BASE_URL}/credits` : null;
   };
   if (process.env.PAYMENT_REQUIRED_BODY !== "off") app.use(paymentRequiredBodyMiddleware({ compact: PAYMENT_REQUIRED_COMPACT_ON, termsUrl: `${BASE_URL}/terms`, cardCredits: cardCreditsFor }));
+  // The x402 lnbtc accept joins the PaymentRequired the paywall writes
+  // (src/x402-lnbtc.js): mounted after the mirror, so the mirror copies it.
+  if (LIGHTNING_RAIL) app.use(lnbtcOfferMiddleware({ baseUrl: BASE_URL }));
   // A slow route's 402 recommends Prefer: respond-async (X-Async-Recommended
   // header, `async` block in the JSON body). Mounted after the mirror so its
   // send wrapper runs first and the mirror's protocol keys still win.
@@ -12265,6 +12279,8 @@ if (!FREE_MODE) {
     // unpaid request on a route Lightning pays gets one fresh invoice, offered
     // on the 402 the paywall writes (a refused proof included).
     if (mppLightningEnabled()) app.use(createMppLightningGate({ rail: LIGHTNING_RAIL, realm: new URL(BASE_URL).host, secretKey: process.env.MPP_SECRET_KEY || "" }));
+    if (x402LnbtcEnabled()) app.use(createLnbtcGate({ rail: LIGHTNING_RAIL, store: lightningInvoices(), baseUrl: BASE_URL }));
+    if (l402Enabled()) app.use(createL402Gate({ rail: LIGHTNING_RAIL }));
     app.use((req, res, next) => {
       // Final before the handler: a helper that reads no request sees it here.
       if (lightningPaymentOf(req)) markFinalBeforeHandler(currentRequestScope());
