@@ -1274,6 +1274,8 @@ export const CRYPTO_MARKETS_TOOLS = [
       if (type === "crypto") throw bad('"type" is fiat or commodity: crypto rows are no longer answered here (crypto-price answers a coin\'s checked price in any currency)');
       if (type && !["fiat", "commodity"].includes(type)) throw bad('"type" must be fiat or commodity');
       const base = i.base == null || i.base === "" ? "usd" : takeId(i.base, "base");
+      // The base this route once defaulted to: refused with the fix, before any read.
+      if (base === "btc") throw bad('use base=usd; btc is not offered as a base. Accepted bases are fiat and commodity units (usd, the default, eur, jpy, xau, ...); crypto-price answers a coin\'s checked price in any currency');
       const { data, fetchedAt, cached } = await cgGet("/exchange_rates", {}, TTL.price);
       const r = data?.rates;
       if (!r || typeof r !== "object") throw bad("Market data upstream returned an unexpected shape", 502);

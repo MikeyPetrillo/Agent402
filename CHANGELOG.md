@@ -10,6 +10,9 @@ carries its own version on npm.
 Gateway:
 - The preview chat route v1-chat-ox (v1-chat) is one of the routes that are
   retired and answer 410 naming that replacement.
+Tools:
+- exchange-rates answers per 1 USD by default; a btc base is refused with a
+  400 that says to use base=usd.
 
 ### 2026-12-01 (Unclaimed refunds)
 Refunds:

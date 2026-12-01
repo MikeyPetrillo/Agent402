@@ -187,6 +187,7 @@ ok(calls.length === 2, "cache: cleared cache fetches again");
   ok(x4.check === "no-reference" && row(x4, "eur").referenceRate === null, "exchange-rates: a fiat base the ECB does not publish says no-reference");
   await throws(h("exchange-rates")({ base: "zzz" }), 400, "exchange-rates: a base outside the table", /"base" must be a fiat or commodity unit/);
   await throws(h("exchange-rates")({ base: "btc" }), 400, "exchange-rates: the BTC base is withdrawn, with the tool that answers a coin's price", /crypto-price/);
+  await throws(h("exchange-rates")({ base: "BTC" }), 400, "exchange-rates: a btc base is refused with the exact fix and the accepted bases", /^use base=usd; btc is not offered as a base\. Accepted bases are fiat and commodity units \(usd, the default, eur, jpy, xau/);
   await throws(h("exchange-rates")({ base: "eth" }), 400, "exchange-rates: a crypto base is refused");
   await throws(h("exchange-rates")({ base: "u s" }), 400, "exchange-rates: a malformed base");
   // No fiat row asked: no reference read at all.
