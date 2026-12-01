@@ -215,6 +215,17 @@ await h("coin-ohlc")({ coin: "bitcoin", days: 7 });
 ok(calls.length === 2 && calls[0].url.searchParams.get("days") === "1" && calls[1].url.searchParams.get("days") === "7", "cache: a different input is a different key");
 // TTL expiry honoured
 ok(__test.TTL.price === 60_000 && __test.TTL.list === 300_000 && __test.TTL.coinList === 600_000, "TTL classes: 60s prices, 5min lists, 10min coin list");
+// The source asks that a cache be refreshed at least every 24 hours: no
+// window a kit keeps one of its documents for is longer (the id lists, the
+// screens' documents and the no-data memo of coin-history included).
+{
+  const M = await import("../src/tools/crypto-markets-kit.js");
+  const S = await import("../src/tools/crypto-screens-kit.js");
+  const DAY = 86_400_000;
+  const windows = { ...__test.TTL, idList: M.ID_LIST_TTL_MS, historyMiss: M.HISTORY_MISS_TTL_MS, ...Object.fromEntries(Object.entries(S.SCREEN_TTL).map(([k, v]) => [`screen.${k}`, v])) };
+  const over = Object.entries(windows).filter(([, ms]) => !(ms > 0 && ms <= DAY));
+  ok(Object.keys(windows).length >= 12 && over.length === 0, `no cache window on the market source is longer than 24 hours (${over.map(([k, ms]) => `${k}: ${ms}`).join(", ") || `${Object.keys(windows).length} windows, longest ${Math.max(...Object.values(windows)) / 3_600_000} h`})`);
+}
 {
   reset();
   const realNow = Date.now;

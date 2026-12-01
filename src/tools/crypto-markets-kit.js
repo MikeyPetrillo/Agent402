@@ -713,7 +713,7 @@ export const CRYPTO_MARKETS_TOOLS = [
     category: "crypto",
     price: "$0.008",
     description:
-      "One coin's identity and market position by id. Identity: name/symbol, market-cap rank, categories, contract addresses per platform, links, hashing algorithm and genesis date. The market block is computed here in your currency: size tier and band, turnover with its band, fully diluted value over market cap, the circulating share of supply, where the price sits in its 24h range, the 24h, 7-day, 30-day and one-year moves as bands with a trend word, a band for the distance below the all-time high, a sentiment band and flags. Computed answers, not a price feed: no price, market cap, volume, supply count or percent change is returned. For the checked price use crypto-price. Cached in-process for 5 minutes.",
+      "One coin's identity and market position by id. Identity: name/symbol, market-cap rank, categories, contract addresses per platform, links, hashing algorithm and genesis date. The market block is computed here in your currency: size tier and band, turnover with its band, fully diluted value over market cap, the circulating share of supply and where the price sits in its 24h range. It also carries the 24h, 7-day, 30-day and one-year moves as bands with a trend word, a band for the distance below the all-time high, a sentiment band and flags. Computed answers, not a price feed: no price, market cap, volume, supply count or percent change is returned. For the checked price use crypto-price. Cached in-process for 5 minutes.",
     tags: ["crypto", "coin", "profile", "metadata", "market-position", "supply", "dilution", "links"],
     discovery: {
       input: { coin: "ethereum", currency: "usd" },
@@ -1160,7 +1160,7 @@ export const CRYPTO_MARKETS_TOOLS = [
     category: "crypto",
     price: "$0.008",
     description:
-      "A market-quality board for one exchange, computed here over a page of its markets. Per market: the pair and coin id, its share of the page's USD-converted volume, the quoted bid-ask width as a band, its price against the median of the same coin's markets on the page in basis points, trust, anomaly and stale flags and the last trade time, with the concentration of volume over the page. Computed answers, not a price feed: no last price, volume or quoted spread is returned. Filter by `coins` (max 10); pages of up to 100 tickers, trimmed to `limit`. Cached in-process for 60 seconds.",
+      "A market-quality board for one exchange, computed here over a page of its markets. Per market: the pair and coin id, its share of the page's USD-converted volume and the quoted bid-ask width as a band. Each market also carries its price against the median of the same coin's markets on the page in basis points, trust, anomaly and stale flags and the last trade time, with the concentration of volume over the page. Computed answers, not a price feed: no last price, volume or quoted spread is returned. Filter by `coins` (max 10); pages of up to 100 tickers, trimmed to `limit`. Cached in-process for 60 seconds.",
     tags: ["crypto", "exchange", "tickers", "markets", "pairs", "spread", "liquidity", "market-quality"],
     discovery: {
       input: { exchange: "binance", coins: "ethereum", limit: 5 },
