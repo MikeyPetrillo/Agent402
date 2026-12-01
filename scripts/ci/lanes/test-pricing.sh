@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (97 scripts, one process each)
+# @step 1: Offline suites (98 scripts, one process each)
 # Moved here from test-unit-a (2026-08-25 rebalance): the pricing lane was
 # one 4.5-minute test; with that test bounded (see countTokensBounded in
 # llm-gateway-kit.js) it had four minutes of headroom.
@@ -146,8 +146,10 @@ t node scripts/test-router-people-data.js
 t node scripts/test-router-people-judge.js
 # Sellers whose terms forbid passing their data on stay listed and are never labeled eligible or paid, on any chain (synthetic digests, offline, one free boot)
 t node scripts/test-router-listed-only.js
-# The personal-data classifier refuses everything the frozen main copy refused, except a phrase a list separator parts outside brackets (offline, seeded corpus)
+# The personal-data classifier refuses everything the frozen main copy refused, except a phrase a list separator parts outside brackets or a lookup reached only through a tag; reported bypasses, a person-data output fuzz, the owner's buyable listings, denied owner outputs, linear time (offline, seeded corpus)
 t node scripts/test-route-category-differential.js
+# The personal-data rule and the hand-off families against real outside listing texts, scrubbed: every verdict frozen, every difference from main reviewed (offline fixture)
+t node scripts/test-route-category-corpus.js
 # The raw-text gate before the category patterns never skips text the normalized gate would pass (offline)
 t node scripts/test-route-category-gate.js
 t node scripts/test-unproven-lane-labels.js

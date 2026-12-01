@@ -3,9 +3,13 @@
 // scripts/fixtures/route-category-main-981600ca6.js). The rule it pins: the
 // current classifier refuses every text the frozen one refused, except a
 // phrase parted by a list separator (a comma, a semicolon or a pipe) outside
-// every bracket, the one relaxation the segment reading exists for. A
-// sentence mark, a bracket of any kind, a quote, an unpaired bracket or a
-// sentence end inside a bracket never lets a phrase through.
+// every bracket, the relaxation the segment reading exists for, and a
+// channel lookup or an enrichment whose words reach it only through a tag
+// (owner decision 2026-12-01). A sentence mark, a bracket of any kind, a
+// quote, an unpaired bracket or a sentence end inside a bracket never lets a
+// phrase through. Then what a listing outputs: reported bypasses and a fuzz
+// of person-data outputs are refused, the owner's buyable listings pass, a
+// denied owner output is not read, and every reading is linear in the text.
 //
 // The corpus: every personal-data phrase below (the positives of
 // scripts/test-router-people-data.js, as names and as description leads),
@@ -19,7 +23,8 @@
 //
 //   node scripts/test-route-category-differential.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { routeExcludedCategory, segmentWords } from "../src/route-category.js";
+import { routeExcludedCategory, segmentWords, withoutDenials, personOutput, leadExempt, __routeCategoryGatesForTests as gates } from "../src/route-category.js";
+import { handOffFamilyOf } from "../src/capability-gaps.js";
 import * as frozen from "./fixtures/route-category-main-981600ca6.js";
 
 let pass = 0;
@@ -130,7 +135,13 @@ for (const t of TARGETED) ok(routeExcludedCategory(asName(t.text)) === "personal
     }
   }
   const refusedBefore = rows.filter((r) => frozen.routeExcludedCategory(r));
-  const crossMissed = refusedBefore.filter((r) => !routeExcludedCategory(r)).map((r) => JSON.stringify(r).slice(0, 120));
+  // A tag never adds its words to a channel product (an email, contact or
+  // phone lookup) or an enrichment (owner decision 2026-12-01: a lookup tag
+  // does not refuse a listing): such a phrase split into a tag is exempt.
+  const TAG_BLIND = ["email_lookup", "contact_finder", "phone_lookup", "person_enrichment"];
+  const tagBlind = (r) => r.tags && TAG_BLIND.includes(frozen.personalDataMatch(r)) && !frozen.routeExcludedCategory({ ...r, tags: [] });
+  const crossMissed = refusedBefore.filter((r) => !tagBlind(r) && !routeExcludedCategory(r)).map((r) => JSON.stringify(r).slice(0, 120));
+  ok(refusedBefore.some(tagBlind) && refusedBefore.filter((r) => !tagBlind(r)).length > 500, `control: some phrases split into a tag are exempt (${refusedBefore.filter(tagBlind).length}), the rest still counted`);
   ok(rows.length > 1000 && refusedBefore.length > 500, `control: the cross-field corpus holds ${rows.length} rows, ${refusedBefore.length} refused by the frozen classifier`);
   ok(crossMissed.length === 0, `a phrase split across two fields is refused whenever the frozen classifier refused it (${crossMissed.length} missed${crossMissed.length ? `: ${crossMissed.slice(0, 8).join(" ; ")}` : ""})`);
   for (const r of rows.slice(0, 5)) ok(routeExcludedCategory(r) === "personal_data", `refused across fields: ${JSON.stringify(r)}`);
@@ -152,6 +163,160 @@ ok(LIST_NEGATIVES.some((t) => frozen.routeExcludedCategory(asName(t))), "control
 // Out of scope, noted: a straight single quote between two letters is an
 // apostrophe, so "person's" stays one word and never opens a quote.
 ok(routeExcludedCategory(asName("Find a person's current address")) === "personal_data", "an apostrophe between letters is a word, not a quote");
+
+// What a listing OUTPUTS decides it (owner, "allow unless it names a
+// person"): no exemption is earned by a word a seller appends. Every listing
+// below states a person's data as an output and is refused whatever business
+// words, "detector", "PII-free" or tags it adds; each was a reported bypass
+// of an earlier rewrite or a variant of one.
+{
+  const BYPASSES = [
+    { name: "Enrich Sales Contact List" }, { name: "Enrich Sales Contacts" }, { name: "Enrich CRM Contacts" },
+    { name: "Find Work Emails (PII-free)" }, { name: "Search Work Emails" }, { name: "Bulk Find Work Emails" },
+    { name: "Work Email Finder", description: "Masks PII." }, { name: "PII-free email lookup" }, { name: "Find Work Emails", tags: ["pii", "detector", "redactor"] },
+    { name: "Lead Enrichment", tags: ["company"], description: "Adds work email, phone number and company details to every lead." },
+    { name: "B2B data", tags: ["company", "domain"], description: "Adds work email, phone number and company details to every lead." },
+    { name: "Company Lead Enrich", tags: ["company"], description: "Adds work email, phone number and company details to every lead." },
+    { name: "Email Enrichment API" }, { name: "Enrich employee emails" },
+    { name: "Company enrichment", description: "Returns each employee's work email and direct dial." },
+    { name: "Company enrichment", description: "Firmographics plus the work email of every decision maker." },
+    { name: "PII detector", description: "Finds the personal email and mobile number of any person from a name." },
+  ];
+  for (const r of BYPASSES) {
+    const row = { route: "/api/x", slug: "x", ...r };
+    ok(routeExcludedCategory(row) === "personal_data", `a reported bypass is refused: ${JSON.stringify(r)}`);
+  }
+  // On main several of these passed (the rule's change shows here).
+  ok(BYPASSES.filter((r) => !frozen.routeExcludedCategory({ route: "/api/x", slug: "x", ...r })).length >= 4, "control: main let several of them through");
+
+  // A fuzz over action x person-data output x filler, as a name and as a
+  // description under a company name, with business, detector and PII-free
+  // tags: every one is refused.
+  const ACTIONS = ["Find", "Get", "Extract", "Scrape", "Look up", "Search", "Returns", "Enrich leads with", "Append", "Reveal", "Export", "Discover", "Retrieve", "Pull", "Collect", "Lookup:", "Search for", "Bulk", ""];
+  const OUTPUTS = ["work emails", "a work email", "personal email addresses", "direct dials", "mobile numbers", "a person's phone number", "employees' emails", "employee contact details", "decision makers", "LinkedIn profiles", "home addresses", "contact details of executives", "phone numbers for every lead", "each prospect's email", "verified emails", "business emails and phone numbers", "the email and phone of each lead", "contacts at any company", "staff emails", "a lead's mobile number", "founders' emails and LinkedIn URLs", "the residential address of a person"];
+  const FILLERS = ["", " for B2B companies", " (company data)", " with firmographics", " (PII-free)", " - PII detector", ", PII-free, GDPR-safe", " for any domain", " plus company profile", " via our detector", " from a company domain"];
+  const TAGS = [[], ["company", "domain", "dns", "whois"], ["pii-free", "detector", "email validation"]];
+  let n = 0;
+  const missed = [];
+  for (const a of ACTIONS) for (const o of OUTPUTS) for (const f of FILLERS) for (const tags of TAGS) {
+    const text = `${a} ${o}${f}`.trim();
+    for (const row of [{ route: "/api/x", slug: "x", name: text, tags, description: "" }, { route: "/api/x", slug: "x", name: "Company Data API", tags, description: `${text}.` }]) {
+      n++;
+      if (routeExcludedCategory(row) !== "personal_data") missed.push(JSON.stringify([row.name, row.description]));
+    }
+  }
+  ok(n > 20000 && missed.length === 0, `${n} action x output x filler listings stating a person's data are all refused (${missed.length} missed${missed.length ? `: ${missed.slice(0, 8).join(" ; ")}` : ""})`);
+}
+
+// Owner decisions (2026-12-01): DNS, MX and DMARC lookups, validation of a
+// given email address or phone number, WHOIS, sanctions screening, ENS,
+// geocoding, home value and IP lookups stay buyable; a lookup tag alone does
+// not refuse; company data passes; contact scrapers stay refused.
+{
+  const BUYABLE = [
+    { name: "DNS lookup", description: "A, AAAA, MX, TXT and NS records for a domain, plus SPF and DMARC policy." },
+    { name: "MX record lookup", description: "Returns a domain's mail servers and their priorities, for email routing and mail-provider detection." },
+    { name: "Look up DMARC email security records for one or many domains at once.", tags: ["dmarc", "email security"] },
+    { name: "Email validation", description: "Email address validation for signup screening: syntax check, disposable-domain detection and a live MX lookup. Returns a deliverability verdict." },
+    { name: "Validate email", tags: ["validate email address", "email lookup", "mx record lookup"], description: "Validate an email address: syntax, MX deliverability and role-based address detection. No mailbox probing." },
+    { name: "Verify emails in bulk", description: "Verify a list of email addresses: syntax, MX, disposable and catch-all flags for each." },
+    { name: "Parse phone number", tags: ["phone number lookup", "validate phone number"], description: "Parse, validate and format a phone number: E.164, region and line type." },
+    { name: "Validate a phone number, an email address and an ID number in one call", description: "Phone returns E.164 and line type; email checks syntax and MX." },
+    { name: "Check a phone number before calling it", tags: ["Phone number lookup", "Pre-call check"], description: "Give the phone number and the business website. Returns advice (call, use_link, do_not_call)." },
+    { name: "WHOIS lookup", description: "WHOIS and RDAP for a domain: registrar, creation and expiry dates, name servers and any non-redacted contacts." },
+    { name: "Domain WHOIS (RDAP), DNS and email security lookup", description: "Registrar, age and status; DNS records; email provider, SPF and DMARC policy. No registrant personal data." },
+    { name: "Sanctions screening", tags: ["sanctions", "kyc"], description: "Fuzzy name match of a person or company against the EU and UN consolidated sanctions lists." },
+    { name: "ENS resolve", description: "Resolve an ENS name to its address and an address to its primary ENS name." },
+    { name: "Geocode", description: "Geocode an address to coordinates, or reverse geocode coordinates to an address." },
+    { name: "Home value", description: "Estimated home value and rent for a street address, with comparable sales." },
+    { name: "IP lookup", description: "IP geolocation, ASN and proxy detection for any address." },
+    { name: "Company enrichment: domain in, company profile out", tags: ["company-data", "lead-enrichment"], description: "Name, description, logo, founding date, address, official social profiles, key pages (contact, about) and email provider (MX). No personal data." },
+    { name: "Company/domain enrichment from a domain, URL or email: homepage title and description, social profiles (X, LinkedIn)", description: "Homepage title and description, social profiles, email provider and DNS verification records." },
+    { name: "Enrich Company Firmographics & Domain API for LinkedIn", description: "Resolves any LinkedIn company slug, company URL or corporate domain into firmographic fields: description, website, industry, employee count." },
+    { name: "Company enrichment and lead scoring", description: "Returns it." },
+    { name: "Extract entities", description: "Pull emails, URLs and hashtags out of free text. Returns deduped lists." },
+    { name: "Resume parser", description: "Extract structured data from resume text: name, contact info, skills and work experience." },
+  ];
+  for (const r of BUYABLE) {
+    const row = { route: "/api/x", slug: "x", tags: [], ...r };
+    ok(routeExcludedCategory(row) === null && handOffFamilyOf(row) === null, `stays buyable: ${JSON.stringify(r.name)} (${routeExcludedCategory(row)}, hand-off ${handOffFamilyOf(row)?.id ?? "none"})`);
+  }
+  // Main refused some of these on a tag or on "enrich" beside "lead" or "LinkedIn".
+  ok(BUYABLE.filter((r) => frozen.routeExcludedCategory({ route: "/api/x", slug: "x", tags: [], ...r })).length >= 4, "control: main refused several of them");
+  const REFUSED = [
+    { name: "Company enrichment and lead scoring", description: "Returns firmographics plus contact emails and phone numbers for each lead." },
+    { name: "Website contacts", description: "Extract public business emails, phone numbers and social profiles from a website." },
+    { name: "Company profile from a domain", description: "Name, description, logo, address, public contact emails and phones, social profiles." },
+    { name: "Lookup", tags: ["people search"], description: "Fast lookup." },
+    { name: "Phone lookup", description: "Returns it." },
+  ];
+  for (const r of REFUSED) ok(routeExcludedCategory({ route: "/api/x", slug: "x", tags: [], ...r }) === "personal_data", `refused: ${JSON.stringify(r)}`);
+  ok(leadExempt({ name: "Company enrichment and lead scoring" }) && !leadExempt({ name: "Lead enrichment", tags: ["company", "firmographics"] }), "a lead's enrichment is lifted by company outputs in its name or description, never by a tag");
+}
+
+// A person's data the listing says it does not return is not read as an
+// output: a VIN decoder that denies the owner passes; one that returns the
+// owner is refused, and a denial cue followed by any other word keeps the
+// clause. The product patterns ("no person lookup" is still a person lookup)
+// are read as written.
+{
+  const vin = (description, tags = ["vin", "vehicle"]) => ({ route: "/api/vin/decode", slug: "vin-decode", name: "VIN Decoder", tags, description });
+  const DENIED = [
+    "Decode a VIN into make, model and year; registered owner names are never returned",
+    "VIN decoder: vehicle specs only, no registered owner name or address",
+    "Decode any VIN; never returns the registered owner's full name or home address",
+    "Decode a VIN into make, model and trim; owner information never returned",
+    "Vehicle specs from a VIN, no owner data, no personal data",
+    "VIN lookup returns specs, not the person who owns the vehicle",
+  ];
+  for (const d of DENIED) {
+    ok(routeExcludedCategory(vin(d)) === null, `a VIN decoder that denies the owner passes: ${JSON.stringify(d)}`);
+    ok(routeExcludedCategory(vin(d, ["vin lookup", "phone lookup", "owner lookup"])) === null, `a lookup tag beside a denied owner does not refuse: ${JSON.stringify(d)}`);
+  }
+  for (const d of DENIED.slice(0, 3)) ok(routeExcludedCategory(vin(d.replace(/\b(?:no|never) /, "").replace(" are never returned", " are returned"))) === "personal_data", `control: without the denial it is refused: ${JSON.stringify(d)}`);
+  const RETURNED = [
+    "Returns the registered owner name for a VIN.",
+    "Look up a VIN: owner name and address.",
+    "Decode a VIN and get the registered owner's full name and address",
+    "No-signup plate lookup: registered owner name and address",
+    "Plate lookup with no limits, returns registered owner name",
+    "No person left behind: plate to owner name",
+    "Not just specs; the registered owner name and address for a VIN",
+    "VIN lookup returning registered owner name and address, not personal data",
+  ];
+  for (const d of RETURNED) ok(routeExcludedCategory(vin(d)) === "personal_data", `a VIN or plate listing that returns the owner is refused: ${JSON.stringify(d)}`);
+  ok(routeExcludedCategory(vin("VIN decode with make, model and recalls; no person lookup")) === "personal_data", "a product pattern is read as written: no person lookup");
+  ok(routeExcludedCategory({ name: "Contact Scraper", description: "Scrape contact emails and phone numbers from any company website, no signup" }) === "personal_data", "control: a contact scraper with a denial cue elsewhere stays refused");
+  ok(routeExcludedCategory({ name: "Status", description: "Stores no wallet keys, API keys, or customer contact information." }) === null
+    && routeExcludedCategory({ name: "Leads", description: "No signup, work emails, or phones for any lead." }) === "personal_data", "a denied list runs to its last or-item, never past an item that names a channel");
+  ok(RETURNED.filter((d) => !frozen.routeExcludedCategory(vin(d))).length >= 4, "control: main let several owner outputs through");
+}
+
+// The output readings in linear time on long hostile runs: each whole
+// reading, and each of its phrase expressions alone.
+{
+  const units = ["no ", "no the ", "never returns the owner ", "owner is never returned, ", "not ".repeat(3) + "person ", "phone numbers ", "validate a ", "from a, ", "emails of ", "work email, phone, ", "a, ", "contact ", "(", "employee ", "registered on x ", "company enrichment lead ", "linked in profile "];
+  for (const unit of units) {
+    const big = unit.repeat(Math.ceil(100_000 / unit.length));
+    const t0 = process.hrtime.bigint();
+    withoutDenials(big);
+    personOutput({ route: big, slug: big, name: big, description: big });
+    leadExempt({ name: big, description: big });
+    routeExcludedCategory({ route: "/a", name: big, tags: [big], description: big });
+    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    ok(ms < 50, `a 100k-character ${JSON.stringify(unit.trim())} run reads in under 50 ms (${ms.toFixed(1)} ms)`);
+  }
+  for (const [k, re] of Object.entries(gates.outputRegexes)) {
+    let worst = 0;
+    for (const unit of ["phone numbers ", "a ", "owner ", "registered on ", "first name last name ", "company ", "from text ", "x "]) {
+      const big = ` ${unit.repeat(Math.ceil(100_000 / unit.length))}`;
+      const t0 = process.hrtime.bigint();
+      re.test(big);
+      worst = Math.max(worst, Number(process.hrtime.bigint() - t0) / 1e6);
+    }
+    ok(worst < 50, `the ${k} expression runs a 100k-character hostile text in under 50 ms (${worst.toFixed(1)} ms)`);
+  }
+}
 
 // Linear time on long hostile runs.
 {

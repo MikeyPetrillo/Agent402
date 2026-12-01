@@ -16,7 +16,7 @@
 // patterns over bounded text; no model, no network.
 
 import { stockToolServed, stockQuoteEnabled } from "./tools/stock-provider.js";
-import { segmentWords } from "./route-category.js";
+import { segmentWords, routeExcludedCategory } from "./route-category.js";
 
 const TEXT_MAX = 500;
 // Lowercase, every run of other characters one space, padded with a space at
@@ -510,7 +510,15 @@ export function handOffGap(query) {
  *  whatever task brought it up. */
 export function handOffFamilyOf(row) {
   if (!row || typeof row !== "object") return null;
-  for (const gap of CAPABILITY_GAPS) if (gap.handOff && gapNamedBy(gap, typeof row.slug === "string" ? row.slug : "", typeof row.name === "string" ? row.name : "")) return gap;
+  for (const gap of CAPABILITY_GAPS) {
+    if (!gap.handOff || !gapNamedBy(gap, typeof row.slug === "string" ? row.slug : "", typeof row.name === "string" ? row.name : "")) continue;
+    // A lead's or a LinkedIn page's enrichment whose listing states company
+    // outputs and no person's data is not a person's enrichment: the category
+    // rule reads the whole listing (src/route-category.js leadExempt) and
+    // refuses every other listing this family names.
+    if (gap.id === "person-enrichment" && routeExcludedCategory(row) === null) continue;
+    return gap;
+  }
   return null;
 }
 

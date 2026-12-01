@@ -322,7 +322,9 @@ Loaded when an index, discovery, router or buyer file is read.
   `hand_off_only` 404 before any seller is resolved and skips a listing named for
   either at buy time, and `src/route-category.js` reads every name those families accept
   (identifiers split at case boundaries) as personal data, so neither layer rests on the
-  other's wording (the cross-check in `scripts/test-capability-gaps.js`). The hosted
+  other's wording (the cross-check in `scripts/test-capability-gaps.js`); the one exception is a
+  lead's or a LinkedIn page's enrichment whose listing states company outputs and no person's data
+  (`leadExempt`), which neither layer refuses. The hosted
   connector's `catalog.find` runs the same outside-seller check `/api/find` does (`externalServes`,
   passed to `mountMcp`): a weak answer that an indexed seller serves carries `routeAcross` and
   `/api/find`'s hint, every row weak, and records no wish (`scripts/test-mcp-find-route-across.js`).
@@ -330,7 +332,13 @@ Loaded when an index, discovery, router or buyer file is read.
   `scripts/test-capability-gaps.js`.
 - **People data at buy time:** route-execute reads `peopleDataVerdict` on every outside candidate
   before any booking or signature. The personal-data rule (`src/route-category.js`) decides first and
-  alone refuses. A listing the rule passes whose words touch people (`peopleAdjacent`) is asked of the
+  alone refuses. It reads products (people search, a background check, a skip trace ...; a channel
+  lookup or an enrichment never from a tag alone) and what a listing OUTPUTS (`personOutput`): a
+  person's or a lead's inbox, number, address or profile, contacts and contact details (a company's
+  too: contact scrapers stay out), decision makers, a vehicle's or a number's owner. A mention the
+  listing takes in (validate, verify, parse, from, by, given text) or denies ("no owner data") is not
+  an output, and no business word, tag, "detector" or "PII-free" lifts a stated one. The real-listing
+  corpus (`scripts/test-route-category-corpus.js`) reviews every verdict that differs from main. A listing the rule passes whose words touch people (`peopleAdjacent`) is asked of the
   people-data judge (`judgePeopleData`, `src/tool-judge.js`: the screened listing as one JSON object,
   a noul read back, cached per listing text, the shared daily token ceiling); at or over
   `ROUTER_PEOPLE_JUDGE_PROBABILITY` (0.8) it is not bought (`peopleDataRefused: "judge"` on the run).
