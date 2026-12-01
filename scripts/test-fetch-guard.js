@@ -344,5 +344,46 @@ console.log("\nunresolved host: caller URL vs our own upstream:");
   } finally { globalThis.fetch = real; }
 }
 
+// A tool that fetches a file from the caller's URL under a size cap states
+// that cap in the description read before paying, and the handler refuses a
+// file one byte over it (and reads the body of one at it).
+{
+  const { DEFAULT_FETCH_MAX_BYTES } = await import("../src/tools/fetch-guard.js");
+  const { capText } = await import("../src/tools/answer-cap.js");
+  const { PDF_FETCH_MAX_BYTES } = await import("../src/tools/pdf.js");
+  const { DEMAND_TOOLS } = await import("../src/tools/demand-kit.js");
+  const { WEB_TOOLS, FEED_MAX_BYTES } = await import("../src/tools/web-kit.js");
+  const { MEDIA_TOOLS, MAX_MEDIA_BYTES } = await import("../src/tools/media-kit.js");
+  const { IMAGE_TOOLS, IMAGE_FETCH_MAX_BYTES } = await import("../src/tools/image-kit.js");
+  const { BROWSER_MEASURE_TOOLS } = await import("../src/tools/browser-measure-kit.js");
+  if (capText(20 * 1024 * 1024) !== "20 MB" || IMAGE_FETCH_MAX_BYTES !== DEFAULT_FETCH_MAX_BYTES) fail("capText reads a byte cap as megabytes, and image tools fetch under the default cap");
+  const real = globalThis.fetch;
+  const CASES = [["pdf-to-markdown", DEMAND_TOOLS, PDF_FETCH_MAX_BYTES], ["feed-parse", WEB_TOOLS, FEED_MAX_BYTES], ["media-info", MEDIA_TOOLS, MAX_MEDIA_BYTES], ["image-exif", IMAGE_TOOLS, IMAGE_FETCH_MAX_BYTES]];
+  try {
+    for (const [slug, tools, cap] of CASES) {
+      const tool = tools.find((t) => t.slug === slug);
+      if (!tool) fail(`${slug} is in its kit`);
+      if (!tool.description.includes(`up to ${capText(cap)}`)) fail(`${slug}: the description states the ${capText(cap)} cap (${tool.description.slice(0, 200)})`);
+      // The cap is held on the bytes received: a body one byte over it is refused.
+      let fileReads = 0;
+      const CHUNK = new Uint8Array(1024 * 1024);
+      const body = (length) => { let left = length; return new ReadableStream({ pull(c) { if (left <= 0) return c.close(); const n = Math.min(left, CHUNK.length); c.enqueue(CHUNK.subarray(0, n)); left -= n; } }); };
+      const answer = (length) => { globalThis.fetch = async (u) => { if (/robots\.txt/.test(String(u?.url || u))) return new Response("", { status: 404 }); fileReads++; return new Response(body(length), { status: 200, headers: { "content-type": "application/octet-stream" } }); }; };
+      answer(cap + 1);
+      let over = null;
+      try { await tool.handler({ url: `https://files-${slug}.example/over` }); } catch (e) { over = e; }
+      if (!over || over.statusCode !== 413 || fileReads < 1) fail(`${slug}: a file one byte over the stated cap is refused 413 (${over?.statusCode} ${over?.message})`);
+      answer(cap);
+      let at = null;
+      try { await tool.handler({ url: `https://files-${slug}.example/at` }); } catch (e) { at = e; }
+      if (at?.statusCode === 413) fail(`${slug}: a file at the stated cap is not refused for size (${at?.message})`);
+      ok(`${slug}: description states ${capText(cap)}, the handler refuses one byte more`);
+    }
+  } finally { globalThis.fetch = real; }
+  const frames = BROWSER_MEASURE_TOOLS.find((t) => t.slug === "html-frames");
+  if (!/html up to \d+ KB/.test(frames.description)) fail("html-frames: the description states its document cap");
+  ok("html-frames: description states its document cap");
+}
+
 console.log("\ntest-fetch-guard: ALL PASS");
 process.exit(0);

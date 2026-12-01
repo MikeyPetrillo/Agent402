@@ -21,7 +21,7 @@ import { assertRobotsAllow } from "./robots-gate.js";
 import { currentDispatchCallerKeys, IN_PROCESS_CALLER } from "../dispatch-caller.js";
 import { createCallerPlaces } from "../caller-places.js";
 
-const MAX_MEDIA_BYTES = 30 * 1024 * 1024;
+export const MAX_MEDIA_BYTES = 30 * 1024 * 1024;
 const FFMPEG_TIMEOUT_MS = 90_000;
 const MAX_CONCURRENT = 2;
 let active = 0;
@@ -716,12 +716,12 @@ export const MEDIA_TOOLS = [
   {
     route: "POST /api/media-info", name: "Media info (ffprobe)", slug: "media-info", category: "web", price: "$0.005",
     description:
-      "Inspect any audio/video URL with ffprobe: container, duration, bitrate, and per-stream codec details (sample rate/channels for audio, resolution/fps for video) as JSON. Only audio is decoded: a video, image or subtitle stream is read from the container headers and carries decoded: false, with null for a resolution only its decoder would know. Body: {\"url\":\"https://…/file.mp4\"}.",
+      `Inspect any audio/video URL with ffprobe: container, duration, bitrate, and per-stream codec details (sample rate/channels for audio, resolution/fps for video) as JSON. Only audio is decoded: a video, image or subtitle stream is read from the container headers and carries decoded: false, with null for a resolution only its decoder would know. The file may be up to ${capText(MAX_MEDIA_BYTES)}. Body: {"url":"https://…/file.mp4"}.`,
     tags: ["ffmpeg", "ffprobe", "audio", "video", "metadata"],
     discovery: {
       bodyType: "json",
       input: { url: "https://agent402.tools/fixtures/sample-audio.wav" },
-      inputSchema: { properties: { url: { type: "string", description: "Public URL of the media file (max 30MB)" } }, required: ["url"] },
+      inputSchema: { properties: { url: { type: "string", description: `Public URL of the media file (max ${capText(MAX_MEDIA_BYTES)})` } }, required: ["url"] },
       output: { example: { formatName: "wav", durationSec: 2, bitrate: 128312, bytes: 32078, streams: [{ type: "audio", codec: "pcm_s16le", sampleRate: 8000, channels: 1 }] } },
     },
     handler: async (i) => probeMedia(await fetchMedia(need(i, "url"))),

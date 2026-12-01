@@ -14,7 +14,8 @@
 // it. The remaining tools here take a URL, so they are wallet-only and stay
 // inline. Shared primitives live in image-ops.js so both sides run one
 // implementation.
-import { safeFetch } from "./fetch-guard.js";
+import { safeFetch, DEFAULT_FETCH_MAX_BYTES } from "./fetch-guard.js";
+import { capText } from "./answer-cap.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import {
   bad, MAX_SRC_PIXELS, FREE_MAX_SRC_PIXELS, declaredDimensions, sniffFormat, MIME,
@@ -87,12 +88,13 @@ async function transformOffThread(op, image, params) {
 // Newer tools accept EITHER a public image URL (fetched via safeFetch — SSRF
 // guard, 5MB cap, 15s timeout) OR the same base64 "image" field as the
 // original tools. URL capability = egress, so these slugs are wallet-only.
+export const IMAGE_FETCH_MAX_BYTES = DEFAULT_FETCH_MAX_BYTES;
 async function inputBuffer(i, tool, inline = {}) {
   // A data: URL where a URL is expected is an inline image: read, never fetched.
   if (isDataUrl(i.url)) return decodeB64(i.url, { name: "url", tool, ...inline });
   if (typeof i.url === "string" && i.url.trim()) {
     await assertRobotsAllow(i.url.trim());
-    const { buffer } = await safeFetch(i.url.trim(), { binary: true });
+    const { buffer } = await safeFetch(i.url.trim(), { binary: true, maxBytes: IMAGE_FETCH_MAX_BYTES });
     if (buffer.length < 8) throw bad("fetched resource is too small to be an image");
     return forDecoder(buffer, { name: "url", tool, ...inline });
   }
@@ -330,7 +332,7 @@ export const IMAGE_TOOLS = [
   {
     route: "POST /api/image-exif", name: "Image EXIF", slug: "image-exif", category: "web", price: "$0.003",
     description:
-      "Extract EXIF metadata from an image (camera make/model, timestamps, exposure, orientation, GPS). Send a public image URL or a base64 image; JPEG, PNG (eXIf chunk), TIFF and HEIC carry EXIF. Stripped images return an empty exif object, not an error.",
+      `Extract EXIF metadata from an image (camera make/model, timestamps, exposure, orientation, GPS). Send a public image URL (an image of up to ${capText(IMAGE_FETCH_MAX_BYTES)}) or a base64 image; JPEG, PNG (eXIf chunk), TIFF and HEIC carry EXIF. Stripped images return an empty exif object, not an error.`,
     tags: ["image", "exif", "metadata", "camera", "gps", "jpeg"],
     discovery: {
       bodyType: "json",
