@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (104 scripts, one process each)
+# @step 1: Offline suites (105 scripts, one process each)
 # Moved here from test-unit-a (2026-08-25 rebalance): the pricing lane was
 # one 4.5-minute test; with that test bounded (see countTokensBounded in
 # llm-gateway-kit.js) it had four minutes of headroom.
@@ -67,6 +67,8 @@ t node scripts/test-quoted-from-price.js
 t node scripts/test-quoted-402-own-request.js
 # One image's input tokens by model family equal the provider's published rule (tile, patch budget, high-resolution), and the prompt estimate moves by that figure per image (offline)
 t node scripts/test-image-input-tokens.js
+# What a model call carries upstream about the buyer: a chat body's own identity fields are not forwarded, the one derived id is a keyed digest holding no wallet, address or credential, and the direct upstream gets none (offline)
+t node scripts/test-upstream-buyer-identity.js
 # Bundle products: price derived per unit from the leg tools by the pack rule, quote capped, inputs refused before any read, computed rows, no partial 200 (offline, legs stubbed)
 t node scripts/test-bundle-products.js
 # Wholesale surface: v1 fields and error codes pinned, reliability bounded and honest, prices are the public ones, no licensed data listed, errorCode on tool errors (boots FREE_MODE, offline)
