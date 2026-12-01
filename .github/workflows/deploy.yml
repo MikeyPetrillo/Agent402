@@ -3937,9 +3937,10 @@ jobs:
       #
       # If a publish ever fails auth: the trusted-publisher config for THAT
       # package is missing or its fields do not match exactly (the
-      # environment name includes the spaces around the slash). Rollback, if
-      # ever needed, is re-adding `env: NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}`
-      # to the publish steps - the token stays valid until ~January 2027.
+      # environment name includes the spaces around the slash). The fix is
+      # that package's trusted-publisher entry on npmjs.com (owner, repo,
+      # workflow file and environment, each spelled as above), then a re-run
+      # of this job. There is no token to fall back to.
       - name: Upgrade npm for trusted publishing (OIDC)
         run: |
           npm install -g npm@11.19.0 --ignore-scripts
@@ -4587,10 +4588,10 @@ jobs:
       contents: read
       actions: read
     # F01: bind the production-mutating job to the protected GitHub environment.
-    # Today this just associates the job; once the owner configures the
-    # environment with a required reviewer + deploy-branch policy, every deploy
-    # pauses for human approval and can read environment-scoped secrets. Repo
-    # secrets keep working until they are migrated to the environment.
+    # The environment carries a deploy-branch policy and nobody reviews a run:
+    # a run from a branch outside the policy cannot start this job, and a run
+    # on main starts it at once. The job reads repo-level secrets; an
+    # environment-scoped secret would reach it the same way.
     environment: "agent402 / production"
     env:
       RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
