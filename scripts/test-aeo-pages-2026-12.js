@@ -39,7 +39,12 @@ try {
   const prices = new Set(pricing.endpoints.map((e) => e.price));
   const price = new Map(pricing.endpoints.map((e) => [e.slug, e.price]));
   const sitemaps = (await Promise.all(["/sitemap.xml", "/sitemap-pages.xml", "/sitemap-guides.xml"].map(get))).map((r) => r.text).join("\n");
+  // The short index stays inside its byte budgets (scripts/test-front-door.js):
+  // it carries the guides index and two guides; every guide and the task page
+  // are in /llms-full.txt, the /guides index and the sitemap.
   const llms = (await get("/llms.txt")).text;
+  const llmsFull = (await get("/llms-full.txt")).text;
+  ok(llms.includes(`${SITE}/guides)`) && llmsFull.includes(`${SITE}/guides)`), "/llms.txt and /llms-full.txt link the guides index");
   const index = (await get("/guides")).text;
 
   for (const slug of GUIDES) {
@@ -48,7 +53,7 @@ try {
     ok(r.status === 200, `${path} answers 200 (${r.status})`);
     ok(canonOf(r.text) === `${SITE}${path}`, `${path} is canonical to itself`);
     ok(sitemaps.includes(`<loc>${SITE}${path}</loc>`), `${path} is in the sitemap`);
-    ok(llms.includes(`${SITE}${path}`), `${path} is listed in /llms.txt`);
+    ok(llmsFull.includes(`${SITE}${path}`), `${path} is listed in /llms-full.txt`);
     ok(index.includes(`href="${path}"`), `/guides lists ${path}`);
     const prose = proseOf(r.text, "gp-wrap");
     const first = decode(stripTags((r.text.match(/<div class="gp-body">\s*<p>([\s\S]*?)<\/p>/) || [])[1] || "", " ")).replace(/\s+/g, " ").trim();
@@ -87,7 +92,7 @@ try {
     ok(r.status === 200, `${CLAUDE_PAGE} answers 200 (${r.status})`);
     ok(canonOf(r.text) === `${SITE}${CLAUDE_PAGE}`, `${CLAUDE_PAGE} is canonical to itself`);
     ok(sitemaps.includes(`<loc>${SITE}${CLAUDE_PAGE}</loc>`), `${CLAUDE_PAGE} is in the sitemap`);
-    ok(llms.includes(`${SITE}${CLAUDE_PAGE}`), `${CLAUDE_PAGE} is listed in /llms.txt`);
+    ok(llmsFull.includes(`${SITE}${CLAUDE_PAGE}`), `${CLAUDE_PAGE} is listed in /llms-full.txt`);
     const prose = proseOf(r.text, "sl-wrap");
     for (const slug of ["edgar-filings", "company-financials", "token-diligence", "stablecoin-depeg-watch"]) ok(prose.includes(price.get(slug)), `${CLAUDE_PAGE} quotes ${slug} at its catalog price (${price.get(slug)})`);
     const quoted = [...prose.matchAll(/\$\d+(?:\.\d+)?/g)].map((m) => m[0]);
