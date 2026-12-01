@@ -667,7 +667,7 @@ export function insiderPage({ ticker, data, baseUrl, degraded = false }) {
   ${(() => { const paras = insiderNarrative(name, ticker, data, insiderSummary(rows), { maxFilings: INSIDER_TIERS["insider-report"].maxFilings }); return paras.length ? `<div class="pg-glance"><h2>What the filings show</h2>${paras.map((p) => `<p>${esc(p)}</p>`).join("")}</div>` : ""; })()}
   ${byInsiderTable(rows)}
   ${rows.length ? `<div class="pg-meta">Transaction codes: P is an open-market purchase, S an open-market sale, A a grant or award, M an option exercise, F shares surrendered for tax. ${buys} open-market buy${buys === 1 ? "" : "s"} and ${sells} open-market sale${sells === 1 ? "" : "s"} in the rows above.</div>` : ""}
-  ${buySection({ family, alertKind: "insider", input: ticker, headline: `The Form 4 flow against ${name}, parsed and explained`, blurb: `The free view above is the newest few filings. The paid report reads the newest Form 4 filings of the last ${INSIDER_DEFAULT_DAYS} days (up to ${INSIDER_TIERS["insider-report"].maxFilings}), separates open-market buys and sales from awards, exercises and tax withholding, totals the flow per insider, flags 10b5-1 plans where the filing notes them, and hands you a cited write-up plus a downloadable transactions table.` })}
+  ${buySection({ family, alertKind: "insider", input: ticker, headline: `The Form 4 flow against ${name}, parsed and explained`, blurb: `The paid report reads the newest Form 4 filings of the last ${INSIDER_DEFAULT_DAYS} days (up to ${INSIDER_TIERS["insider-report"].maxFilings}): open-market buys and sales apart from awards, exercises and tax withholding, the flow per insider, 10b5-1 plans where a filing notes them, cited, with a transactions table.` })}
   ${crossLinks([
     { href: `/reports/dossier/${ticker}`, label: `${ticker} company profile` },
     { href: "/reports/insider", label: "All insider pages" },
@@ -726,7 +726,7 @@ export function fundPage({ slug, data, baseUrl, degraded = false }) {
   ${(() => { const paras = fundNarrative(name, data); return paras.length ? `<div class="pg-glance"><h2>Portfolio shape</h2>${paras.map((p) => `<p>${esc(p)}</p>`).join("")}</div>` : ""; })()}
   ${table}
   ${holdings.length ? `<div class="pg-meta">Positions are folded by CUSIP: this filing lists ${esc(fmtInt(data.lineItems))} line items across ${esc(fmtInt(data.totalHoldings))} securities. A 13F reports long US-listed equity positions held at the period end, filed up to 45 days later. It is a snapshot, not a live portfolio, and it excludes shorts, cash and most non-US holdings.</div>` : ""}
-  ${buySection({ family, alertKind: "fund", input: name, headline: `What ${name} bought, added, trimmed and exited`, blurb: `The free view above is the top of one quarter's filing. The paid report diffs the two most recent 13F filings, so you see new positions, adds, trims and exits with the size of each move, a cited write-up, and the full holdings plus changes table to download.` })}
+  ${buySection({ family, alertKind: "fund", input: name, headline: `What ${name} bought, added, trimmed and exited`, blurb: `The paid report diffs the two most recent 13F filings: new positions, adds, trims and exits with the size of each move, cited, with the full holdings and changes table.` })}
   ${crossLinks([
     { href: "/reports/fund", label: "All 13F fund pages" },
     { href: "/reports/insider", label: "Insider filings by ticker" },
@@ -810,7 +810,7 @@ export function dossierPage({ ticker, data, baseUrl, degraded = false }) {
   ${dossierFinancials(data)}
   ${table}
   ${dossierActivity(data)}
-  ${buySection({ family, alertKind: "filing", input: ticker, headline: `The full due-diligence dossier on ${name}`, blurb: `The free view above is the filing record: identity, annual results and the last year of filings. The paid dossier reads the filings: business and segments, financial trend, insider and institutional activity, litigation and risk-factor themes, recent news, and the red flags, every claim cited and delivered with a data appendix.` })}
+  ${buySection({ family, alertKind: "filing", input: ticker, headline: `The full due-diligence dossier on ${name}`, blurb: `The paid dossier reads the filings: business and segments, financial trend, insider and institutional activity, litigation and risk-factor themes, recent news and red flags, every claim cited, with a data appendix.` })}
   ${crossLinks([
     { href: `/reports/insider/${ticker}`, label: `${ticker} insider filings` },
     { href: "/reports/dossier", label: "All company profiles" },
