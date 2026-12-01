@@ -39,8 +39,7 @@ updates:
       # them to 0.16 / 0.18 and npm install died on ERESOLVE against
       # @solana/kit 5. They move with the @x402 set, never on their own. No
       # update-types qualifier on purpose: for 0.x packages Dependabot reads the
-      # middle digit as minor, so a "semver-major" ignore would never match
-      # (the @zxing note below).
+      # middle digit as minor, so a "semver-major" ignore would never match.
       # ox is pinned to the exact version mppx declares (scripts/
       # test-ox-single-copy.js reads it from the lockfile): our Tempo sender
       # imports it directly and must agree with the copy mppx signs with. It
@@ -62,32 +61,20 @@ updates:
       # red PR proves nothing.
       - dependency-name: "@solana/kit"
         update-types: ["version-update:semver-major"]
-      # better-sqlite3 major: native module, and REFUSED TWICE by the real image.
-      # 13.0.1 (2026-07-24) and 13.0.3 (2026-09-18) each broke the Railway build
-      # the same way: inside node:22-slim `npm ci --omit=dev` runs `node-gyp
-      # rebuild` in node_modules/better-sqlite3 and the image has no Python, so
-      # the build dies in about 30 seconds. 13.0.3 declares `"gypfile": false`
-      # and ships linux-x64 among its prebuilds, and a local `npm ci` on the same
-      # npm (10.9.8) builds nothing at all - so whatever makes the image decide to
-      # compile is NOT visible from a local install, which is exactly why
-      # docker-build-check.yml exists. Do not take a 13.x again until that
-      # dispatch is green on a branch.
+      # better-sqlite3 major: a native module. Whether the production image
+      # compiles it or takes a prebuild is not visible from a local install
+      # (two earlier attempts at a new major built locally and died in the
+      # image's `npm ci --omit=dev`, which has no compiler toolchain). A major
+      # is taken deliberately, after docker-build-check.yml is green on a
+      # branch that carries it.
       - dependency-name: "better-sqlite3"
         update-types: ["version-update:semver-major"]
-      # @zxing/library >=0.23 declares engines node >=24 (the deploy image is
-      # node:22-slim) and ships CJS only, which broke the named ESM imports in
-      # barcode-kit until they moved to the default export. Revisit after a Node
-      # upgrade. NOTE: no update-types qualifier on purpose — for a 0.x package
-      # Dependabot reads the MIDDLE digit as minor, so 0.21 -> 0.23 is a
-      # semver-MINOR update and a "semver-major" ignore silently never matches.
-      # That is exactly how 0.23 landed in the grouped minor/patch PR (#531) and
-      # failed it.
-      - dependency-name: "@zxing/library"
       # undici major: src/tools/fetch-guard.js hands an undici Agent to Node's
-      # built-in fetch as its dispatcher, and Node 22's fetch (bundled undici
-      # 6.x) refuses an undici 8 Agent with UND_ERR_INVALID_ARG (checked
-      # 2026-11-01 for #1824), so every guarded fetch would fail. It moves with
-      # a Node upgrade; scripts/test-undici-dispatcher.js is the check.
+      # built-in fetch as its dispatcher, and Node's bundled undici refuses an
+      # Agent from a major it does not know (UND_ERR_INVALID_ARG), so every
+      # guarded fetch would fail. The installed major is the one the image's
+      # Node accepts; the next moves with the Node major that bundles it, and
+      # scripts/test-undici-dispatcher.js is the check.
       - dependency-name: "undici"
         update-types: ["version-update:semver-major"]
       # mppx is the MPP wire (Tempo and Stripe charges). Each minor moves
@@ -95,10 +82,12 @@ updates:
       # above moves in the same change only when the new mppx declares another
       # ox. A version range, not update-types: for a 0.x package the middle
       # digit is read as minor (0.13 -> 0.16 arrived in the grouped minor/patch
-      # PR #1823). Ignore rules also apply to security PRs, so only the next
-      # lines are held and a 0.17.x patch still comes in.
+      # PR #1823). Ignore rules also apply to security PRs, so the range starts
+      # at the minor AFTER the installed one: a patch of the installed line
+      # still comes in. The change that installs a new minor moves this line
+      # with it (scripts/test-dependency-holds.js fails otherwise).
       - dependency-name: "mppx"
-        versions: [">=0.18.0"]
+        versions: [">=0.22.0"]
   # One entry per ecosystem and directory (Dependabot refuses two that overlap),
   # so the plugin scanner's own cadence is a group of its own in this entry: it
   # releases almost daily, and in the shared group every release reopened the
