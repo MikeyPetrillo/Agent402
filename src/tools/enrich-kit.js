@@ -916,7 +916,7 @@ export const ENRICH_TOOLS = [
     name: "GitHub repository enrichment",
     slug: "github-repo",
     category: "data",
-    price: "$0.001",
+    price: "$0.005",
     description:
       "Enrich a public GitHub repository: stars, forks, watchers, open issues, license, topics, primary language plus the full language byte mix with percentages, created/last-push timestamps, default branch, archived/fork flags, and homepage. Keyless (shared per-IP rate limit; the server optionally uses a GITHUB_TOKEN env var for a higher ceiling). Unknown repos return 404." + (upstreamKeySentence("github-repo") ? ` ${upstreamKeySentence("github-repo")}` : ""),
     tags: ["data", "github", "repository", "oss", "enrichment", "dev", "stars"],
