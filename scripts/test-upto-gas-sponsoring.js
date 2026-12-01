@@ -21,6 +21,7 @@
 // fetch preload, OpenRouter through scripts/lib/openrouter-stub-preload.js):
 // nothing is settled on chain and nothing is sent upstream.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { waitUntil } from "./lib/wait-until.js";
 import { createServer } from "node:http";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -412,7 +413,7 @@ try {
   // 5b2. After boot: the facilitator stops advertising the key, then advertises it again.
   {
     const b = await boot({ X402_UPTO_NETWORKS: BASE, X402_UPTO_GAS_SPONSORING: "on", X402_UPTO_GAS_REFRESH_MS: "300" });
-    const until = async (want) => { let m; for (let k = 0; k < 60; k++) { m = await challenge(b.url); if (Boolean(m.pr?.extensions?.[EIP]) === want) break; await new Promise((r) => setTimeout(r, 150)); } return m; };
+    const until = async (want) => { let m; await waitUntil(async () => { m = await challenge(b.url); return Boolean(m.pr?.extensions?.[EIP]) === want; }, { stepMs: 150 }); return m; };
     const before = await challenge(b.url);
     ok(before.status === 402 && Boolean(before.pr?.extensions?.[EIP]), "control: the key is declared at boot");
     st.baseExt = [];

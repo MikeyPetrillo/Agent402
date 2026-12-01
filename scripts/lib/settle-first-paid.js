@@ -103,7 +103,8 @@ export async function run({ ok, parts, setRig }) {
     const upto = await rig.send(CHAT, await rig.credentialFor(u, CHAT, { scheme: "upto" }));
     const uptoOrder = orderOf(u, from3);
     // (Each boot's stubs make their own Solana, Stellar and Algorand payTo and fee payer.)
-    const offerMasked = JSON.stringify(offer, (k, v) => (k === "payTo" || k === "feePayer" ? "<per-boot>" : v));
+    // A port-0 boot names its own bound port in the addresses it prints.
+    const offerMasked = JSON.stringify(offer, (k, v) => (k === "payTo" || k === "feePayer" ? "<per-boot>" : v)).split(new URL(rig.url).host).join("<per-boot host>");
     return { offer: offerMasked, served: JSON.stringify(shapeOf(served)), servedOrder, unpaid: JSON.stringify(shapeOf(unpaid)), unpaidOrder, upto: JSON.stringify(shapeOf(upto)), uptoOrder };
   }
 
@@ -225,7 +226,12 @@ export async function run({ ok, parts, setRig }) {
           const w = await rig.wallet("evm");
           rig.fund(w, 10n ** 9n);
           const from = mark();
-          const cred = await rig.credentialFor(w, METERED);
+          // The payment is built from the offer for the body it is sent with,
+          // as a buyer builds it (a body the route cannot price is quoted the
+          // from price); a body refused before any offer is paid with the offer
+          // for a well-formed one. A payment at another amount is answered the
+          // mismatch 402, which is a different check.
+          const cred = await rig.credentialFor(w, { ...METERED, body }).catch(() => null) || await rig.credentialFor(w, METERED);
           const r = await rig.send({ ...METERED, body }, cred);
           await ok((r.status === 400 || r.status === 413) && rig.outcomesOf(w).attempts === 0 && orderOf(w, from) === "nothing", `refused before any payment is taken: ${name} (${r.status}; no settle call, no model call)`);
         }

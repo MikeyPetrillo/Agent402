@@ -235,7 +235,7 @@ ok(!reportManageMessage("abcdefghij", 1).match(/^[A-Za-z0-9_-]{10,64}$/) && repo
   const subLink = (id, issuedAt) => { const exp = manageExpiryAt(issuedAt); return `sub=${id}&exp=${exp}&k=${sign(subManageMessage(id, exp))}`; };
   const legacyLink = (id) => `report=${id}&k=${sign(id)}`;
   const fresh = (qs, ip, base = B5) => fetch(`${base}/monitors/manage/fresh`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "x-test-ip": ip }, body: qs });
-  const settle5 = async (n) => { for (let i = 0; i < 50 && sent5.length < n; i++) await new Promise((r) => setTimeout(r, 10)); await new Promise((r) => setTimeout(r, 60)); };
+  const settle5 = async (n) => { await waitUntil(() => sent5.length >= n, { deadlineMs: 5_000, stepMs: 10 }); await new Promise((r) => setTimeout(r, 60)); };
   ok(typeof subs.manageableById === "function" && (await subs.manageableById("sub_a"))?.email && (await subs.manageableById("sub_c")) === null && (await subs.manageableById("sub_missing")) === null, "manageableById returns an active subscription and nothing for a canceled or unknown one");
 
   // A valid link is one redirect from the portal, whichever bearer it is.
