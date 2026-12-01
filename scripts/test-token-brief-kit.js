@@ -27,7 +27,7 @@ import { MINT_PARSED, MINT_BYTES, SQRT_POOL, rpcResult } from "./lib/solana-chai
 process.env.SOLANA_RPC_URL = "https://rpc.test.invalid/brief";
 process.env.OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || "test-key-not-real";
 
-const { TOKEN_BRIEF_TOOLS, TOKEN_BRIEF_TIERS, probeTokenBrief, describeTokenChanges, normMint, __test } =
+const { TOKEN_BRIEF_TOOLS, TOKEN_BRIEF_TIERS, probeTokenBrief, describeTokenChanges, normMint, TOP_HOLDERS_MEASURE, __test } =
   await import("../src/tools/token-brief-kit.js");
 const { TOKEN_FACTS_NOTICE } = await import("../src/token-claims.js");
 
@@ -361,7 +361,13 @@ for (const [status, expect, label] of [[500, 502, "upstream 500"], [503, 502, "u
   ok(!calls.some((u) => u.endsWith("/report")), "probe never pulls the heavy RugCheck full report");
   ok(p1.signals.mintAuthority === "revoked" && p1.signals.freezeAuthority === "revoked", "probe reads authority state");
   ok(p1.signals.lpLocked === "partial-low" && p1.signals.topHolders === "low", "probe buckets LP lock and concentration");
-  ok(Object.keys(p1.signals).join() === "mintAuthority,freezeAuthority,lpLocked,topHolders", `probe signals are the four fact buckets only (${Object.keys(p1.signals)})`);
+  ok(Object.keys(p1.signals).join() === "mintAuthority,freezeAuthority,lpLocked,topHolders,topHoldersMeasure" && p1.signals.topHoldersMeasure === TOP_HOLDERS_MEASURE, `probe signals are the four fact buckets and the concentration measure's name (${Object.keys(p1.signals)})`);
+  // A baseline from before the measure was named (or under another one) is not
+  // compared on concentration: the first probe re-bases it, no alert.
+  const legacy = { mintAuthority: p1.signals.mintAuthority, freezeAuthority: p1.signals.freezeAuthority, lpLocked: p1.signals.lpLocked, topHolders: "extreme" };
+  ok(describeTokenChanges(legacy, p1.signals).length === 0 && describeTokenChanges({ ...legacy, topHoldersMeasure: "an-older-measure" }, p1.signals).length === 0, "a baseline under another concentration measure reads no change on concentration");
+  ok(describeTokenChanges({ ...legacy, mintAuthority: "live" }, p1.signals).length === 1, "the other facts are still compared across the measure change");
+  ok(describeTokenChanges({ ...p1.signals, topHolders: "extreme" }, p1.signals).length === 1, "under the same measure a concentration crossing is a change");
   // A baseline stored with the dropped risk band reads no change on the same facts.
   ok(describeTokenChanges({ ...p1.signals, riskLevel: "danger", dangerRisks: 1, risks: ["x"] }, p1.signals).length === 0, "a legacy baseline with a risk band reads no change on the same facts");
 
