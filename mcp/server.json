@@ -85,7 +85,7 @@
         "server.describe",
         "weather.current"
       ],
-      "toolsDigest": "sha256:d1dffc97c128c457eef0e0dc0af950813be5218af2cef2be9031725f41c6369b"
+      "toolsDigest": "sha256:6f5a61df6cc0a460bf04a3501a117bb65a45fb685c4d217792a789e4b31eeb91"
     }
   }
 }

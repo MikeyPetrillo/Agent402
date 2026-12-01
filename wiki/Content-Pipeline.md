@@ -26,7 +26,7 @@ Prices and each route's chains are on [`/api/pricing`](https://agent402.tools/ap
 - `answer` returns `answer` and `citations`; the citations become the show notes and the answer feeds the script prompt.
 - The metered chat answer's `choices[0].message.content` is the script. `tts` returns the audio as base64 in `audio`; split a script longer than the tier's character cap at sentence ends.
 - Transcription and the media checks read a public URL, so the pipeline stores each audio file where it already keeps media and passes that URL on. Audio held as bytes goes to `POST /v1/audio/transcriptions` as a multipart `file`.
-- `transcribe` with `diarize: true` returns `words` with `start` and `end` in seconds. Grouped into cues (`start`, `end` in milliseconds, `text`), they go to `srt-convert` with `to` set to `srt`, `vtt`, `text` or `json`. The subtitle-pipeline skill pack returns the whole clip as one cue, for when per-line timing is not needed.
+- `transcribe` with `diarize: true` returns `words` with `start` and `end` in seconds. Grouped into cues (`start`, `end` in milliseconds, `text`), they go to `srt-convert` with `to` set to `srt`, `vtt`, `text` or `json`. `transcribe` with `format: "srt"` returns the finished SRT file in `srt`, cut from the same words. The subtitle-pipeline skill pack returns the whole clip as one cue, for when per-line timing is not needed.
 - `dub` with `json: true` returns `translation` and the spoken `audio`; without it the answer is the audio bytes with the translation in `X-Dub-Translation`.
 - `audio-normalize` and `audio-convert` return MP3 as `mp3Base64`; `media-info` returns `durationSec` and per-stream codecs.
 

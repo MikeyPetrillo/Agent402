@@ -190,6 +190,13 @@ Loaded when a media, document or worker-pool tool file is read.
   `durationUnconfirmed: true`. A file ffmpeg cannot decode is a 400 (format unreadable, no upstream call); a decoder that
   cannot run (no slot in the time the budget leaves, deadline, no ffmpeg) is a retryable 503 with no upstream call. The unmeasured count since boot
   is `transcriptionUnmeasured.sinceBoot` on `/__operator/tool-failures.json`. Suite: `scripts/test-stt-cap.js`.
+- **Subtitles (`format: "srt"`):** every transcribe route takes `format` (`json` default, `srt`; a form field on the
+  multipart wire; any other value is a 400 before the audio is fetched). `srt` is served on the word-timestamp path, as
+  `diarize:true` is (not with a named `model`), and the JSON answer also carries `srt`, cut from `words` by
+  `src/tools/srt-cues.js` (pure code: a cue ends at a pause, a sentence end, a speaker change, two lines of 42 or seven
+  seconds). One upstream call behind the same settle point; price and published example unchanged. A change to a
+  flagship tool's schema or description regenerates `mcp/server.json` (`node scripts/mcp-registry-tools.js --write`).
+  Suite: `scripts/test-stt-srt.js`.
 - **Thirty-minute tier (`transcribe-long`, `POST /api/transcribe-long`):** listed and served only with
   `TRANSCRIBE_LONG=on` (off by default; `src/tools/stt-kit.js` `sttLongEnabled`, env-gated in
   `scripts/published-slugs.js`). An audio URL only (a job replays a JSON body). Its price is the margin rule's

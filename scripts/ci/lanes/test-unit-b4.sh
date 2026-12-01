@@ -128,7 +128,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (150 scripts, one process each)
+# @step 3: Offline suites (151 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth CLI stops cleanly on SIGTERM/SIGINT: a request in flight is answered, exit 0; past the grace period it is cut, exit 1 (real CLI process)
@@ -342,6 +342,8 @@ t node scripts/test-stt-billing-limit.js
 t node scripts/test-stt-retry.js
 # transcription answers carry a language: upstream, hint, or the transcript's words
 t node scripts/test-stt-language.js
+# format "srt" adds SubRip subtitles cut from the word timestamps: one upstream call, price and example unchanged (offline)
+t node scripts/test-stt-srt.js
 # rwa-asset joins only the requested asset's market row (offline)
 t node scripts/test-rwa-asset-own-row.js
 # filing-watch form filter reads the full recent list and older filing files, bounded reads (offline)
