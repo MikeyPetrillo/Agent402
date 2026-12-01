@@ -2581,6 +2581,23 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   }
   /** USD balance for a key id (the caller never needs the key itself). */
   /** keyId -> billing address, for the keys asked (one read of the store). */
+  // Every key's own charge records in [sinceMs, untilMs): the key id, the
+  // time, the tool and the amount. For joining a credits sale the ledger
+  // booked without its key to the one key that made it (src/nc-sales-tax.js
+  // keyCreditsRowsFromHistory). A key keeps its last HISTORY_MAX events, so
+  // an older charge may no longer be listed.
+  async function chargesBetween(sinceMs, untilMs) {
+    const out = [];
+    for (const { rec } of await allKeys()) {
+      if (!rec?.keyId || !Array.isArray(rec.history)) continue;
+      for (const h of rec.history) {
+        const t = Number(h?.t);
+        if (h?.k !== "charge" || typeof h.slug !== "string" || !(t >= sinceMs) || !(t < untilMs) || !(Number(h.m) > 0)) continue;
+        out.push({ keyId: rec.keyId, t, slug: h.slug, usd: Number(h.m) / 1e6 });
+      }
+    }
+    return out;
+  }
   async function billingByKeyId(keyIds) {
     const want = new Set(keyIds || []);
     const out = new Map();
@@ -2858,5 +2875,5 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const pick = (xs) => { const hit = xs.find((x) => x.rec && x.rec.keyId === keyId); return hit ? microToUsd(hit.rec.balanceMicro) : null; };
     return usePg ? allKeys().then(pick) : pick(allKeys());
   }
-  return { authorizeGrant, grantSpentToday, sessionOwner, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, billingByKeyId, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
+  return { authorizeGrant, grantSpentToday, sessionOwner, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
 }

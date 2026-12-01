@@ -74,6 +74,44 @@ export function monthBounds(month) {
   return [Date.UTC(y, m - 1, 1), Date.UTC(y, m, 1)];
 }
 
+// A credits sale booked before the ledger kept the key (its credits_key
+// column) names no key, so it has no billing address to source it by. The
+// credits store still holds each key's own record of its charges (the tool,
+// the amount and the time). A keyless row is given a key only where that
+// link is proven: charges of the same tool and amount, within
+// KEY_MATCH_WINDOW_MS of the sale, exist on exactly ONE key. Charges on two
+// keys that both fit prove neither, and the row stays without a key (the
+// report lists it, never drops it). Each charge backs one row at most.
+export const KEY_MATCH_WINDOW_MS = 30_000;
+const microOf = (usd) => Math.round(Number(usd) * 1e6);
+const keylessCredits = (r) => r?.rail === "credits" && !(typeof r.creditsKey === "string" && r.creditsKey) && !(typeof r.payer === "string" && r.payer);
+/**
+ * @param {Array} rows     ledger rows (as ncTaxReport reads them)
+ * @param {Array<{keyId:string,t:number,slug:string,usd:number}>} charges  the keys' own charge records
+ * @returns {{ rows: Array, keyed: number, unproven: number }} the rows, a proven one carrying its key and `creditsKeyFrom: "key-history"`
+ */
+export function keyCreditsRowsFromHistory(rows, charges, { windowMs = KEY_MATCH_WINDOW_MS } = {}) {
+  const list = Array.isArray(rows) ? rows : [];
+  const bySlug = new Map();
+  for (const c of Array.isArray(charges) ? charges : []) {
+    if (!c || typeof c.keyId !== "string" || !c.keyId || typeof c.slug !== "string" || !Number.isFinite(Number(c.t)) || !(Number(c.usd) > 0)) continue;
+    const k = `${c.slug}|${microOf(c.usd)}`;
+    if (!bySlug.has(k)) bySlug.set(k, []);
+    bySlug.get(k).push({ keyId: c.keyId, t: Number(c.t), used: false });
+  }
+  let keyed = 0, unproven = 0;
+  const out = list.map((r) => {
+    if (!keylessCredits(r)) return r;
+    const fits = (bySlug.get(`${r.slug}|${microOf(r.priceUsd)}`) || []).filter((c) => !c.used && Math.abs(c.t - Number(r.ts)) <= windowMs);
+    const keysThatFit = new Set(fits.map((c) => c.keyId));
+    if (keysThatFit.size !== 1) { unproven++; return r; }
+    fits.sort((a, b) => Math.abs(a.t - Number(r.ts)) - Math.abs(b.t - Number(r.ts)))[0].used = true;
+    keyed++;
+    return { ...r, creditsKey: fits[0].keyId, creditsKeyFrom: "key-history" };
+  });
+  return { rows: out, keyed, unproven };
+}
+
 /**
  * Build the report from ledger rows ({ ts, slug, priceUsd, payer, tx, rail, creditsKey }).
  * A credits row (rail "credits") names its key in creditsKey (an older
@@ -90,8 +128,11 @@ export async function ncTaxReport(rows, { billingForKey, billingForPayment }) {
     const z = (m.byZip[zip] ||= { grossReceiptsUsd: 0, calls: 0 });
     z.grossReceiptsUsd += gross; z.calls += 1;
   };
-  let unknownAddress = 0, walletWithoutRegion = 0;
+  let unknownAddress = 0, walletWithoutRegion = 0, keyedFromHistory = 0;
   const walletNc = {};
+  // Credits sales that name no key (booked before the ledger kept it, with
+  // no proven link to one): listed by month, since no address can source them.
+  const noKey = {};
   for (const r of Array.isArray(rows) ? rows : []) {
     if (!ncTaxableKind(r?.slug) || !(Number(r.priceUsd) > 0)) continue;
     const tx = typeof r.tx === "string" ? r.tx : "";
@@ -104,7 +145,13 @@ export async function ncTaxReport(rows, { billingForKey, billingForPayment }) {
     const keyId = typeof r.creditsKey === "string" && r.creditsKey ? r.creditsKey : typeof r.payer === "string" && r.payer ? r.payer : null;
     const isCredits = rail ? rail === "credits" : !tx && !!keyId;
     const isCard = rail ? rail === "card" && /^pi_/.test(tx) : /^pi_/.test(tx);
-    if (isCredits && !keyId) { unknownAddress++; continue; }
+    if (isCredits && !keyId) {
+      unknownAddress++;
+      const k = (noKey[monthOf(r.ts)] ||= { grossReceiptsUsd: 0, calls: 0 });
+      k.grossReceiptsUsd += Number(r.priceUsd); k.calls += 1;
+      continue;
+    }
+    if (isCredits && r.creditsKeyFrom === "key-history") keyedFromHistory++;
     if (isCredits) { source = "credits"; billing = billingForKey(keyId); }
     else if (isCard) { source = "card"; billing = await billingForPayment(tx); }
     else {
@@ -126,5 +173,6 @@ export async function ncTaxReport(rows, { billingForKey, billingForPayment }) {
     m.byZip = Object.fromEntries(Object.entries(m.byZip).sort().map(([z, v]) => [z, { grossReceiptsUsd: round(v.grossReceiptsUsd), calls: v.calls }]));
   }
   for (const w of Object.values(walletNc)) w.grossReceiptsUsd = round(w.grossReceiptsUsd);
-  return { months, cardFundedSalesWithoutAddress: unknownAddress, walletSalesFromNc: walletNc, walletSalesWithoutRegion: walletWithoutRegion };
+  for (const k of Object.values(noKey)) k.grossReceiptsUsd = round(k.grossReceiptsUsd);
+  return { months, cardFundedSalesWithoutAddress: unknownAddress, creditsSalesWithoutKey: noKey, creditsSalesKeyedFromHistory: keyedFromHistory, walletSalesFromNc: walletNc, walletSalesWithoutRegion: walletWithoutRegion };
 }
