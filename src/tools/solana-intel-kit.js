@@ -10,7 +10,7 @@
 //                                     token facts notice, src/token-claims.js)
 //   DexScreener api.dexscreener.com   pairs per mint (and the price read from
 //                                     them), search, boosted/new tokens
-//   Jupiter     lite-api.jup.ag       token search/audit (an input to the
+//   Jupiter     api.jup.ag            token search/audit (an input to the
 //                                     safety and search answers)
 //   Solana RPC  SOLANA_RPC_URL        holder accounts, mint decimals and slot
 //
@@ -46,7 +46,7 @@ export { RUGCHECK_SLUGS, rugcheckEnabled };
 import { TOKEN_FACTS_NOTICE } from "../token-claims.js";
 const MAX_BODY_BYTES = 24 * 1024 * 1024;  // the hard ceiling on any one upstream document read here.
 import { readBytesCapped, readTextCapped, decodeUtf8 } from "../capped-body.js";
-import { JUPITER_ATTRIBUTION, RUGCHECK_ATTRIBUTION, attribute, creditAnswers } from "../data-attribution.js";
+import { JUPITER_ATTRIBUTION, RUGCHECK_ATTRIBUTION, attribute, creditAnswers, addCredit } from "../data-attribution.js";
 // Read a body under a byte cap: `res.text()` has no cap of its own, so a
 // broken or hostile upstream could push an unbounded buffer into memory once
 // per concurrent call. A declared Content-Length over the cap is refused before
@@ -98,11 +98,15 @@ const UA = "Mozilla/5.0 (compatible; Agent402/1.0; +https://agent402.tools)";
 
 const RUGCHECK = "https://api.rugcheck.xyz/v1";
 const DEXSCREENER = "https://api.dexscreener.com";
-// Jupiter's keyless lite-api is deprecated (its cutoff is postponed, no date
-// yet); api.jup.ag takes an x-api-key. Switching is a variable change:
-// JUPITER_API_BASE=https://api.jup.ag with JUPITER_API_KEY set. Read at call
-// time so a Railway variable write needs no code change.
-const JUPITER_DEFAULT = "https://lite-api.jup.ag";
+// One gateway serves the token index with a key and without one: a request
+// that carries JUPITER_API_KEY in x-api-key is metered on the key's plan, and
+// one with no key is served at the keyless limit (the provider's migration
+// guide: keyless requests on this host replace the earlier keyless host,
+// which is being wound down). So the key alone decides the plan: key present
+// = keyed calls, no key = keyless calls, same host. JUPITER_API_BASE still
+// overrides the host. Both are read at call time, so a variable write needs
+// no code change.
+const JUPITER_DEFAULT = "https://api.jup.ag";
 export function jupiterBase(env = process.env) {
   const v = String(env.JUPITER_API_BASE || "").trim().replace(/\/+$/, "");
   return /^https:\/\/[a-z0-9.-]+$/i.test(v) ? v : JUPITER_DEFAULT;
@@ -784,7 +788,7 @@ export const SOLANA_INTEL_TOOLS = [
     category: "crypto",
     price: "$0.005",
     description:
-      "Risk facts for any Solana SPL token mint, read from two keyless public sources in parallel: whether the mint authority and the freeze authority are revoked or still set (with their addresses), the share of liquidity pool tokens locked, the largest holders' combined share, dev balance and dev mints, holder count, decimals and the token program. The answer lists each named fact it found (flags: an id, a description and the measured value), what the sources did not report (unknown, with why), and a fixed notice that these are facts read from the chain and named public sources and not investment advice. Each flag is computed here from the sources' fields; no outside score, risk level or rating is passed through, and there is no verdict, so no flags is not a statement about the token. The full token report is read only when the aggregator does not index the mint, and fullReport names the fields it filled.",
+      "Risk facts for any Solana SPL token mint, read from two public sources in parallel: whether the mint authority and the freeze authority are revoked or still set (with their addresses), the share of liquidity pool tokens locked, the largest holders' combined share, dev balance and dev mints, holder count, decimals and the token program. The answer lists each named fact it found (flags: an id, a description and the measured value), what the sources did not report (unknown, with why), and a fixed notice that these are facts read from the chain and named public sources and not investment advice. Each flag is computed here from the sources' fields; no outside score, risk level or rating is passed through, and there is no verdict, so no flags is not a statement about the token. The full token report is read only when the aggregator does not index the mint, and fullReport names the fields it filled.",
     tags: ["solana", "token", "authorities", "liquidity", "holders", "spl", "onchain"],
     discovery: {
       bodyType: "json",
@@ -1216,7 +1220,9 @@ export const SOLANA_INTEL_TOOLS = [
       }
       const incomplete = fb.status === "unavailable" || fb.status === "partial";
       const analysis = searchAnalysis(rows, query);
-      return {
+      // An answer whose mints came from the token index carries its credit.
+      const credited = (answer) => (fb.mints.length ? addCredit(answer, JUPITER_ATTRIBUTION) : answer);
+      return credited({
         query,
         totalSolanaPairs: rows.length,
         analysis,
@@ -1231,7 +1237,7 @@ export const SOLANA_INTEL_TOOLS = [
         // pair index for their pairs: the answer names both.
         source: [...SEARCH_FALLBACK_SOURCES],
         fetchedAt: stamp(),
-      };
+      });
     },
   },
 
@@ -1401,6 +1407,9 @@ export const SOLANA_INTEL_TOOLS = [
 // https://developers.jup.ag/docs/legal/sdk-api-license-agreement). The tools
 // that read Jupiter end their description with it; the vendor-name check in
 // scripts/test-no-third-party-names.js allows it there and nowhere else.
+// The same sentence rides every answer built on the token index, as `credit`:
+// each sol-token-safety answer (below), and a sol-token-search answer whose
+// mints came from the index (its handler).
 export { JUPITER_ATTRIBUTION };
 const JUPITER_SLUGS = new Set(["sol-token-safety", "sol-token-search"]);
 for (const t of SOLANA_INTEL_TOOLS) if (JUPITER_SLUGS.has(t.slug)) attribute(t, "jupiter");
@@ -1408,7 +1417,9 @@ for (const t of SOLANA_INTEL_TOOLS) if (JUPITER_SLUGS.has(t.slug)) attribute(t, 
 // summary, the trimmed report, the holder table and count), credited by name
 // and link on every answer (src/data-attribution.js).
 const RUGCHECK_CREDITED = new Set(["sol-token-safety", "sol-token-report", "sol-token-holders"]);
-for (const t of SOLANA_INTEL_TOOLS) if (RUGCHECK_CREDITED.has(t.slug)) creditAnswers(t, RUGCHECK_ATTRIBUTION);
+/** The credit sol-token-safety's answers carry: both sources it reads. */
+export const SOL_TOKEN_SAFETY_CREDIT = `${RUGCHECK_ATTRIBUTION} ${JUPITER_ATTRIBUTION}`;
+for (const t of SOLANA_INTEL_TOOLS) if (RUGCHECK_CREDITED.has(t.slug)) creditAnswers(t, t.slug === "sol-token-safety" ? SOL_TOKEN_SAFETY_CREDIT : RUGCHECK_ATTRIBUTION);
 
 /** The token index entries for a mint, ticker or name, exact mint match
  *  first: one input the token brief reads (src/tools/token-brief-kit.js) and

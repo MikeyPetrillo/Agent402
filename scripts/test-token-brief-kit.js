@@ -94,7 +94,7 @@ const SYNTH_OK = { choices: [{ message: { content: SYNTH_TEXT } }], usage: { cos
 // ---------------------------------------------------------------------------
 let calls = [];
 let synthBodies = [];
-const ALLOWED_HOSTS = new Set(["api.rugcheck.xyz", "api.dexscreener.com", "lite-api.jup.ag", "openrouter.ai"]);
+const ALLOWED_HOSTS = new Set(["api.rugcheck.xyz", "api.dexscreener.com", "api.jup.ag", "openrouter.ai"]);
 
 /** routes: { rcReport, rcSummary, dsPairs, jupSearch, jupPrice, synth } - each a
  *  function(url, opts) => response, or a plain value used as the JSON body. */
@@ -177,7 +177,7 @@ let happy = null;
   ok(/not investment advice/i.test(happy.report), "report carries the not-investment-advice line");
   ok(happy.report.includes("## Sources"), "report appends a numbered sources section");
   ok(happy.sources.length === 5 && happy.sources[0].n === 1, `5 numbered sources (${happy.sources.length})`);
-  ok(happy.sources.every((s) => /^https:\/\/(api\.rugcheck\.xyz|api\.dexscreener\.com|lite-api\.jup\.ag)\//.test(s.url)), "every source URL is one of the three keyless upstreams");
+  ok(happy.sources.every((s) => /^https:\/\/(api\.rugcheck\.xyz|api\.dexscreener\.com|api\.jup\.ag)\//.test(s.url)), "every source URL is one of the three keyless upstreams");
 
   ok(e.identity.name === "Jupiter" && e.identity.symbol === "JUP", "identity resolved from the fetched facts");
   ok(e.identity.holderCount === 2873512, "holder count from RugCheck");
@@ -197,8 +197,8 @@ let happy = null;
   ok(m.claim_check?.passed === true && m.claim_check.rewrites === 0, "the claim check passed on the first draft");
   ok(e.probes.report && e.probes.safety && e.probes.pairs && e.probes.lookup && e.probes.price, "all five probes recorded as ok");
   {
-    const { RUGCHECK_ATTRIBUTION } = await import("../src/data-attribution.js");
-    ok(happy.credit === RUGCHECK_ATTRIBUTION, "a brief built on RugCheck's report credits it by name and link");
+    const { RUGCHECK_ATTRIBUTION, JUPITER_ATTRIBUTION } = await import("../src/data-attribution.js");
+    ok(happy.credit === `${RUGCHECK_ATTRIBUTION} ${JUPITER_ATTRIBUTION}`, "a brief built on the report and the token index credits each in its required words");
   }
 
   ok(e.buckets.mint === "revoked" && e.buckets.freeze === "revoked", "authority buckets");

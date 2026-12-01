@@ -40,7 +40,7 @@ import { completeSynthesis, proseOf, reportChat, costOf, settleWithin } from "..
 import { checkReportGrounding, sanitizeReportProse } from "../report-grounding.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { SOLANA_INTEL_TOOLS, MINTS, jupiterBase, tokenIndexLookup } from "./solana-intel-kit.js";
-import { attribute, addCredit, RUGCHECK_ATTRIBUTION } from "../data-attribution.js";
+import { attribute, addCredit, RUGCHECK_ATTRIBUTION, JUPITER_ATTRIBUTION } from "../data-attribution.js";
 import { markUntrusted } from "./provenance.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { testSeamOn } from "../test-seams.js";
@@ -463,7 +463,10 @@ ${riskBlock}`;
     // as data-not-instructions for any downstream tool-using agent.
     // RugCheck's report and summary are this brief's fact sources: a brief
     // built on either carries its credit (src/data-attribution.js).
-    return markUntrusted(probes.report || probes.safety ? addCredit(out, RUGCHECK_ATTRIBUTION) : out);
+    // The token index is read by the safety probe and the index lookup: a
+    // brief built on either carries its credit too.
+    const withReport = probes.report || probes.safety ? addCredit(out, RUGCHECK_ATTRIBUTION) : out;
+    return markUntrusted(probes.safety || probes.lookup ? addCredit(withReport, JUPITER_ATTRIBUTION) : withReport);
   };
 }
 
@@ -514,7 +517,7 @@ const OUT_EXAMPLE = {
   },
   notice: TOKEN_FACTS_NOTICE,
   untrustedContent: true,
-  credit: RUGCHECK_ATTRIBUTION,
+  credit: `${RUGCHECK_ATTRIBUTION} ${JUPITER_ATTRIBUTION}`,
 };
 
 export const TOKEN_BRIEF_TOOLS = [

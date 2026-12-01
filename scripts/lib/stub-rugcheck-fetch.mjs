@@ -28,7 +28,7 @@ globalThis.fetch = async (input, init) => {
     if (rc[1] === STALL) return stall(init);
     return json(rc[2] ? { tokenProgram: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", score: 1, score_normalised: 1, lpLockedPct: 100, risks: [] } : report(rc[1]));
   }
-  if (/^https:\/\/lite-api\.jup\.ag\/tokens\/v2\/search/.test(url)) {
+  if (/^https:\/\/api\.jup\.ag\/tokens\/v2\/search/.test(url)) {
     const q = new URL(url).searchParams.get("query");
     return json([{ id: q, name: "Fixture", symbol: "FIX", decimals: 6, usdPrice: 1, holderCount: 1000, isVerified: true, organicScore: 50, organicScoreLabel: "medium", audit: { mintAuthorityDisabled: true, freezeAuthorityDisabled: true, topHoldersPercentage: 10 }, mintAuthority: null, freezeAuthority: null }]);
   }

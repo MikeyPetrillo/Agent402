@@ -23,7 +23,7 @@ const h = (slug) => SOLANA_INTEL_TOOLS.find((t) => t.slug === slug).handler;
 const jsonRes = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(body) });
 const textRes = (text, status = 200) => ({ ok: status >= 200 && status < 300, status, text: async () => text });
 
-const ALLOWED_HOSTS = new Set(["api.rugcheck.xyz", "api.dexscreener.com", "lite-api.jup.ag", "rpc.test.invalid"]);
+const ALLOWED_HOSTS = new Set(["api.rugcheck.xyz", "api.dexscreener.com", "api.jup.ag", "rpc.test.invalid"]);
 let calls = [];
 const stub = (handler) => {
   calls = [];
@@ -192,7 +192,7 @@ try {
   // --------------------------------------------------------------------------
   stub((url) => {
     if (isHost(url, "api.rugcheck.xyz")) return Promise.resolve(jsonRes(RC_SUMMARY));
-    if (urlMatches(url, "lite-api.jup.ag", "/tokens/v2/search")) return Promise.resolve(jsonRes([JUP_TOKEN_OTHER, JUP_TOKEN]));
+    if (urlMatches(url, "api.jup.ag", "/tokens/v2/search")) return Promise.resolve(jsonRes([JUP_TOKEN_OTHER, JUP_TOKEN]));
     return Promise.reject(new Error("unexpected url " + url));
   });
   let r = await h("sol-token-safety")({ mint: JUP });
@@ -209,7 +209,7 @@ try {
   ok(r.authorities.mintAuthorityDisabled === true && r.authorities.freezeAuthorityDisabled === true, "safety: authorities from Jupiter audit");
   ok(r.holders.topHoldersPct === 15.28 && r.holders.devMints === 1, "safety: holder facts");
   ok(Array.isArray(r.source) && r.source.includes("rugcheck") && typeof r.fetchedAt === "string", "safety: source + fetchedAt");
-  ok(r.credit === RUGCHECK_ATTRIBUTION, "safety: the answer credits RugCheck by name and link");
+  ok(r.credit === `${RUGCHECK_ATTRIBUTION} ${JUPITER_ATTRIBUTION}`, "safety: the answer credits both sources it reads, each in its required words");
 
   ok(r.fullReport === null && !calls.some((c) => c.url.endsWith("/report")), "safety: summary + Jupiter carried every field, so the full report is never read");
 
@@ -393,6 +393,7 @@ try {
     : Promise.reject(new Error("bad url " + url)));
   r = await h("sol-token-search")({ query: "JUP", limit: 2 });
   ok(calls.length === 1 && r.fallback.ran === false && r.fallback.status === "not-needed", `search: Solana hits -> one read, no fallback (${calls.length} call(s))`);
+  ok(!("credit" in r), "search: an answer the token index did not feed carries no credit for it");
   ok(r.returned === 2 && r.matched === 3 && r.complete === false && r.truncated === true && r.totalSolanaPairs === 3, "search: partial fields count the limit cut");
   ok(/relevance order/.test(r.note), "search: relevance-order note when no fallback ran");
 
@@ -412,7 +413,7 @@ try {
     const ALL = [DS_PAIR({ pairAddress: "w1", liquidity: { usd: 100 }, ...base(WIF, "$WIF", "dogwifhat") }), DS_PAIR({ pairAddress: "w2", liquidity: { usd: 5000 }, ...base(WIF, "$WIF", "dogwifhat") }), DS_PAIR({ pairAddress: "wq", liquidity: { usd: 1e12 }, baseToken: { address: BONK, symbol: "Bonk", name: "Bonk" }, quoteToken: { address: WIF, symbol: "$WIF" } })];
     const route = ({ search = OTHER_CHAINS, jup = () => Promise.resolve(jsonRes(JUP_WIF)), top = () => Promise.resolve(jsonRes(TOP)), all = () => Promise.resolve(jsonRes(ALL)) } = {}) => (url) => {
       if (urlMatches(url, "api.dexscreener.com", "/latest/dex/search") && new URL(url).searchParams.has("q")) return Promise.resolve(jsonRes({ schemaVersion: "1.0.0", pairs: search }));
-      if (urlMatches(url, "lite-api.jup.ag", "/tokens/v2/search") && new URL(url).searchParams.has("query")) return jup(url);
+      if (urlMatches(url, "api.jup.ag", "/tokens/v2/search") && new URL(url).searchParams.has("query")) return jup(url);
       if (urlMatches(url, "api.dexscreener.com", "/tokens/v1/solana/")) return top(url);
       if (urlMatches(url, "api.dexscreener.com", "/token-pairs/v1/solana/")) return all(url);
       return Promise.reject(new Error("bad url " + url));
@@ -426,6 +427,7 @@ try {
     ok(r.fallback.mints.map((m) => m.mint).join(",") === [WIF, KWIF, SWORD].join(",") && !("isVerified" in r.fallback.mints[0]) && r.fallback.mints[0].symbol === "$WIF", "search fallback: listed mints first, invalid ids dropped, no outside verified flag");
     ok(calls.some((c) => c.url === `https://api.dexscreener.com/tokens/v1/solana/${WIF},${KWIF},${SWORD}`) && calls.some((c) => c.url === `https://api.dexscreener.com/token-pairs/v1/solana/${WIF}`), "search fallback: pairs read by mint for Solana");
     ok(calls.length === 4 && /token index/.test(r.note), "search fallback: four reads, and the note explains the order");
+    ok(r.credit === JUPITER_ATTRIBUTION, "search fallback: an answer whose mints came from the token index carries its credit");
     // The index's verified flag never reorders its mints: an unflagged mint the
     // index ranks first stays first.
     stub(route({ jup: () => Promise.resolve(jsonRes([tok(SWORD, "swordcat", "cat wif sword", undefined), tok(WIF, "$WIF", "dogwifhat", true), tok(KWIF, "KWIF", "Kitten Wif Hat", true)])) }));
@@ -446,6 +448,7 @@ try {
     r = await h("sol-token-search")({ query: "wif" });
     ok(r.pairs.length === 1 && r.pairs[0].pairAddress === "d1" && r.fallback.status === "unavailable" && r.fallback.unavailable.upstream === "Jupiter" && r.fallback.unavailable.reason === "upstream-error", `search fallback: Jupiter 500 -> the search's rows, fallback marked unavailable (${JSON.stringify(r.fallback.unavailable)})`);
     ok(r.complete === false && r.truncated === true && /relevance order/.test(r.note), "search fallback: an unavailable fallback is never a complete answer");
+    ok(!("credit" in r), "search fallback: a token index that did not answer is not credited");
 
     // Nothing found and the fallback did not answer: a 5xx, never a hollow 200.
     stub(route({ jup: () => Promise.reject(Object.assign(new Error("timeout"), { name: "TimeoutError" })) }));
@@ -563,7 +566,7 @@ try {
   // --------------------------------------------------------------------------
   // The token index lookup the token brief reads (not a catalog route)
   // --------------------------------------------------------------------------
-  stub((url) => url === `https://lite-api.jup.ag/tokens/v2/search?query=${JUP}` ? Promise.resolve(jsonRes([JUP_TOKEN_OTHER, JUP_TOKEN])) : Promise.reject(new Error("bad url " + url)));
+  stub((url) => url === `https://api.jup.ag/tokens/v2/search?query=${JUP}` ? Promise.resolve(jsonRes([JUP_TOKEN_OTHER, JUP_TOKEN])) : Promise.reject(new Error("bad url " + url)));
   r = await tokenIndexLookup(JUP, 5);
   ok(r.count === 2 && r.tokens[0].mint === JUP && r.tokens[1].symbol === "jlUSDC", "lookup: exact mint match sorted first");
   const t0 = r.tokens[0];
@@ -700,15 +703,48 @@ try {
   restore();
 }
 
-// Jupiter base and key are variables, so moving off the deprecated lite-api is
-// a Railway change. The key is sent only to the configured Jupiter host.
-ok(jupiterBase({}) === "https://lite-api.jup.ag", "Jupiter: the default base is today's lite-api");
-ok(jupiterBase({ JUPITER_API_BASE: "https://api.jup.ag/" }) === "https://api.jup.ag", "Jupiter: JUPITER_API_BASE switches the host (trailing slash dropped)");
-ok(jupiterBase({ JUPITER_API_BASE: "http://evil.example" }) === "https://lite-api.jup.ag" && jupiterBase({ JUPITER_API_BASE: "https://x.example/path" }) === "https://lite-api.jup.ag", "Jupiter: a non-https or path-bearing base is refused, falling back to the default");
-const kenv = { JUPITER_API_BASE: "https://api.jup.ag", JUPITER_API_KEY: "k-test" };
-ok(jupiterHeaders("https://api.jup.ag/price/v3?ids=x", kenv)["x-api-key"] === "k-test", "Jupiter: the key rides requests to the configured host");
-ok(!jupiterHeaders("https://api.rugcheck.xyz/v1/x", kenv)["x-api-key"] && !jupiterHeaders("https://api.jup.ag.evil.example/x", kenv)["x-api-key"], "Jupiter: the key never goes to another host, including a lookalike");
-ok(Object.keys(jupiterHeaders("https://lite-api.jup.ag/price/v3", {})).length === 0, "Jupiter: no key configured, no header");
+// One host serves keyed and keyless calls, so the key alone decides the plan:
+// key present = the key rides every token index read, no key = a keyless
+// read of the same host. The key is sent only to the configured host.
+ok(jupiterBase({}) === "https://api.jup.ag" && jupiterBase({ JUPITER_API_KEY: "k-test" }) === "https://api.jup.ag", "Jupiter: one default host, with a key and without one");
+ok(jupiterBase({ JUPITER_API_BASE: "https://gw.example/" }) === "https://gw.example", "Jupiter: JUPITER_API_BASE overrides the host (trailing slash dropped)");
+ok(jupiterBase({ JUPITER_API_BASE: "http://evil.example" }) === "https://api.jup.ag" && jupiterBase({ JUPITER_API_BASE: "https://x.example/path" }) === "https://api.jup.ag", "Jupiter: a non-https or path-bearing base is refused, falling back to the default");
+const kenv = { JUPITER_API_KEY: "k-test" };
+ok(jupiterHeaders("https://api.jup.ag/tokens/v2/search?query=x", kenv)["x-api-key"] === "k-test", "Jupiter: key present, the key rides requests to the default host with no other setting");
+ok(!jupiterHeaders("https://api.rugcheck.xyz/v1/x", kenv)["x-api-key"] && !jupiterHeaders("https://api.jup.ag.evil.example/x", kenv)["x-api-key"] && !jupiterHeaders("https://lite-api.jup.ag/x", kenv)["x-api-key"], "Jupiter: the key never goes to another host, including a lookalike");
+ok(jupiterHeaders("https://gw.example/x", { ...kenv, JUPITER_API_BASE: "https://gw.example" })["x-api-key"] === "k-test" && !jupiterHeaders("https://api.jup.ag/x", { ...kenv, JUPITER_API_BASE: "https://gw.example" })["x-api-key"], "Jupiter: with an override the key follows the configured host only");
+ok(Object.keys(jupiterHeaders("https://api.jup.ag/tokens/v2/search", {})).length === 0 && Object.keys(jupiterHeaders("https://api.jup.ag/x", { JUPITER_API_KEY: "  " })).length === 0, "Jupiter: no key configured (or a blank one), no header: a keyless read");
+{
+  // The caller path: the handler's own read carries the key when one is set,
+  // and no key header when none is.
+  const prevKey = process.env.JUPITER_API_KEY, prevBase = process.env.JUPITER_API_BASE;
+  const seen = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    seen.push({ url: u, key: new Headers(init?.headers || {}).get("x-api-key") });
+    if (u.startsWith("https://api.rugcheck.xyz/")) return jsonRes({ tokenProgram: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", lpLockedPct: 60, risks: [] });
+    if (u.startsWith("https://api.jup.ag/tokens/v2/search")) return jsonRes([JUP_TOKEN]);
+    throw new Error("unexpected url " + u);
+  };
+  try {
+    delete process.env.JUPITER_API_BASE;
+    process.env.JUPITER_API_KEY = "k-live-path";
+    await h("sol-token-safety")({ mint: JUP });
+    const keyed = seen.find((c) => c.url.startsWith("https://api.jup.ag/"));
+    ok(keyed && keyed.key === "k-live-path", "Jupiter: with a key set, the tool's token index read goes to the keyed host with the key");
+    ok(seen.filter((c) => !c.url.startsWith("https://api.jup.ag/")).every((c) => c.key === null), "Jupiter: no other upstream of the same call sees the key");
+    seen.length = 0;
+    delete process.env.JUPITER_API_KEY;
+    await h("sol-token-safety")({ mint: JUP });
+    const keyless = seen.find((c) => c.url.startsWith("https://api.jup.ag/"));
+    ok(keyless && keyless.key === null, "Jupiter: with no key, the same read is keyless on the same host");
+  } finally {
+    globalThis.fetch = realFetch;
+    if (prevKey === undefined) delete process.env.JUPITER_API_KEY; else process.env.JUPITER_API_KEY = prevKey;
+    if (prevBase === undefined) delete process.env.JUPITER_API_BASE; else process.env.JUPITER_API_BASE = prevBase;
+  }
+}
 
 // RugCheck credit: on the answers and the published examples; the catalog
 // text is unchanged (sol-token-safety keeps Jupiter's sentence there).
@@ -720,7 +756,11 @@ for (const slug of ["sol-token-report", "sol-token-holders"]) {
   const t = SOLANA_INTEL_TOOLS.find((x) => x.slug === "sol-token-safety");
   ok(t.attribution === "jupiter" && t.description.endsWith(JUPITER_ATTRIBUTION), "sol-token-safety: description keeps Jupiter's sentence");
 }
-for (const slug of ["sol-token-safety", "sol-token-report", "sol-token-holders"]) {
+{
+  const t = SOLANA_INTEL_TOOLS.find((x) => x.slug === "sol-token-safety");
+  ok(t.credit === `${RUGCHECK_ATTRIBUTION} ${JUPITER_ATTRIBUTION}` && t.discovery.output.example.credit === t.credit, "sol-token-safety: answers and the published example credit both sources");
+}
+for (const slug of ["sol-token-report", "sol-token-holders"]) {
   ok(SOLANA_INTEL_TOOLS.find((x) => x.slug === slug).discovery.output.example.credit === RUGCHECK_ATTRIBUTION, `${slug}: published example carries the RugCheck credit`);
 }
 

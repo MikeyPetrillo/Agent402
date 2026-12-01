@@ -10,7 +10,7 @@ globalThis.fetch = async (input, init) => {
   if (/^https:\/\/api\.rugcheck\.xyz\/v1\/tokens\/[^/]+\/report\/summary$/.test(url)) {
     return new Response(JSON.stringify({ tokenProgram: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", score: 1, score_normalised: 1, risks: [], lpLockedPct: 0 }), { status: 200, headers: { "Content-Type": "application/json" } });
   }
-  if (/^https:\/\/lite-api\.jup\.ag\//.test(url)) {
+  if (/^https:\/\/api\.jup\.ag\//.test(url)) {
     const mode = process.env.STUB_JUPITER_MODE || "503";
     if (mode === "503") return new Response("Service Unavailable", { status: 503 });
     return new Response("<html>not json</html>", { status: 200, headers: { "Content-Type": "text/html" } });
