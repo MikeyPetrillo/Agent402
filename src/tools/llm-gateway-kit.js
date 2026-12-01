@@ -1411,15 +1411,42 @@ export function cacheControlPref(input) {
 
 export const MARGIN = 0.7;   // worst-case upstream bound, as a fraction of the tier price
 const MIN_OUT_TOKENS = 64;   // a clamp below this is useless - reject with guidance instead
-const IMAGE_TOKENS = 1600;   // conservative flat per-image input estimate (high-detail tiling)
-// Per-model overrides (longest prefix wins). gpt-4o-mini counts image input
-// at many times the 4o token count (base + per-512px-tile, up to 8 tiles at
-// high detail = ~48k tokens), so the flat estimate badly under-counted it
-// (security review 2026-08-19). gpt-4.1-nano/mini use patch multipliers.
+const IMAGE_TOKENS = 1600;   // per-image input estimate where no row below names the model's family
+// One image's input tokens by model family (longest prefix wins): the most a
+// single image can cost on that family as this gateway sends it, from each
+// provider's own published image-input rules. Token counts, not prices.
+//   - Tile models (a base plus a count per 512 px tile, at most 8 tiles at
+//     high detail): the 4o and 4.1 base models, gpt-5 and o3 stay under the
+//     default; gpt-4o-mini counts each tile at many times that.
+//   - Patch models with a patch budget (32 px patches, a per-model
+//     multiplier): the budget times the multiplier, rounded up.
+//   - Models that read an image at up to 2,576 px on the long edge count up
+//     to 4,784 visual tokens for it; the earlier ones of that provider stop
+//     at 1,568.
+// A family with no row is estimated at the default.
+export const IMAGE_PATCH_BUDGET = 6_144;
+const patchTokens = (multiplier) => Math.ceil(IMAGE_PATCH_BUDGET * multiplier);
+const HIGH_RES_IMAGE_TOKENS = 4_784;
 const IMAGE_TOKENS_BY_MODEL = [
-  ["openai/gpt-4o-mini", 48_200],
-  ["openai/gpt-4.1-mini", 2_500],
+  ["openai/gpt-4o-mini", 2_833 + 8 * 5_667],
+  ["openai/gpt-4.1-mini", patchTokens(1.62)],
+  ["openai/gpt-4.1-nano", patchTokens(2.46)],
+  ["openai/gpt-5-mini", patchTokens(1.2)],
+  ["openai/gpt-5-nano", patchTokens(1.5)],
+  ["openai/o4-mini", patchTokens(1.72)],
+  // High-resolution image input is the provider's rule for every current
+  // model; the rows after this one name the earlier families that stop lower.
+  ["anthropic/", HIGH_RES_IMAGE_TOKENS],
+  ["anthropic/claude-3", IMAGE_TOKENS],
+  ["anthropic/claude-haiku-4", IMAGE_TOKENS],
+  ["anthropic/claude-sonnet-4", IMAGE_TOKENS],
+  ["anthropic/claude-opus-4", IMAGE_TOKENS],
+  ["anthropic/claude-opus-4.7", HIGH_RES_IMAGE_TOKENS],
+  ["anthropic/claude-opus-4.8", HIGH_RES_IMAGE_TOKENS],
 ];
+/** The family rows, for the guard that pins them to the published rules. */
+export const imageTokenRows = () => IMAGE_TOKENS_BY_MODEL.map(([prefix, tokens]) => ({ prefix, tokens }));
+export const DEFAULT_IMAGE_TOKENS = IMAGE_TOKENS;
 export function imageTokensFor(model) {
   const m = String(model || "");
   let best = null;
@@ -1763,7 +1790,7 @@ function estimateInputTokens(body, imageCount) {
   // Price the ENTIRE outbound body - messages, tools, response_format, stop
   // sequences - so a giant tool schema is input like any other input. Image
   // URLs are excluded from the text count (a data: URL is not prompt text)
-  // and billed flat per image instead. Exact-BPE via gpt-tokenizer (o200k),
+  // and billed per image at the model family's figure instead. Exact-BPE via gpt-tokenizer (o200k),
   // counted in bounded pieces (see countTokensBounded); deterministic, so the
   // prompt-cache key stays stable.
   const probe = { ...body };
@@ -4479,7 +4506,8 @@ async function speechHandler(input, req) {
 }
 
 /** Image blocks in a validated messages array — the margin clamp bills each
- *  a flat IMAGE_TOKENS, so the failover re-clamp needs the same count. */
+ *  at its model family's figure (imageTokensFor), so the failover re-clamp
+ *  needs the same count. */
 function countImages(messages) {
   let images = 0;
   for (const m of Array.isArray(messages) ? messages : []) {

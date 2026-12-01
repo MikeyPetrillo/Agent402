@@ -106,7 +106,7 @@ export function noForcedToolChoice(model) {
 
 /** Walk Anthropic content blocks: validate, count chars, count images, and
  *  build a token-estimate probe copy with image payloads replaced by a marker
- *  (a base64 image is not prompt text - it is billed flat per image). */
+ *  (a base64 image is not prompt text - it is billed per image at the model family's figure). */
 function probeContent(content, where, acc) {
   if (typeof content === "string") { acc.chars += content.length; return content; }
   if (!Array.isArray(content)) throw bad(`${where}.content must be a string or an array of content blocks`);
