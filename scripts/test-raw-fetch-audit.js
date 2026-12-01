@@ -150,7 +150,7 @@ const DEFAULTS = {
   "src/pending-settle.js": { n: 1, cls: "fixed", note: "the configured chain RPC (evmRpcFor), through rpc() with its timeout" },
   "src/mpp-reconcile.js": { n: 1, cls: "fixed" },
   "src/mpp-stripe.js": { n: 1, cls: "fixed" },
-  "src/mpp-tempo.js": { n: 1, cls: "fixed" },
+  "src/mpp-tempo.js": { n: 2, cls: "fixed", note: "TEMPO_RPC_URL, configured: the AccountKeychain getKey read and the account-code read (T14), each with its timeout" },
   "src/ofac-sdn.js": { n: 1, cls: "fixed" },
   "src/payment-verify.js": { n: 1, cls: "fixed" },
   "src/request-timing.js": { n: 1, cls: "wrapper" },

@@ -92,9 +92,12 @@ const relayStub = createServer((req, res) => {
 });
 await new Promise((r) => relayStub.listen(0, "127.0.0.1", r));
 const RELAY_URL = `http://127.0.0.1:${relayStub.address().port}`;
+// Offline: the Tempo RPC (the gate's account-code read, T14) points at a
+// closed local port, so a read is "unreadable" and never leaves this machine.
+const NO_RPC_URL = "http://127.0.0.1:9";
 
 let proc = spawn(process.execPath, ["src/server.js"], {
-  env: { ...bootBaseEnv, TEMPO_API_KEY: "test-tempo-key", TEMPO_RECIPIENT_ADDRESS: TREASURY, TEMPO_CURRENCY, TEMPO_API_BASE_URL: RELAY_URL },
+  env: { ...bootBaseEnv, TEMPO_API_KEY: "test-tempo-key", TEMPO_RECIPIENT_ADDRESS: TREASURY, TEMPO_CURRENCY, TEMPO_API_BASE_URL: RELAY_URL, TEMPO_RPC_URL: NO_RPC_URL },
   stdio: "ignore",
 });
 // ok() exits the process on a failure, which skips every `finally` below: kill

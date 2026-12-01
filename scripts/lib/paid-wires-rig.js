@@ -69,7 +69,7 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
   // any other pair answers the empty record. st.keyReadDelayMs delays it
   // (st.keyReadDelayFor(pair), when set, per pair).
   const chainKeys = new Set();
-  const st = { keyReadDelayMs: 0, keyReadDelayFor: null, keyReads: 0, verifyDelayMs: 0, settleDelayMs: 250, readDelayMs: 0, readDelayFor: null, llmDelayMs: 0, llmStatus: 0, images: 0, captures: 0, expired: 0, stripeCapture: "decline", verifies: 0, settleAttempts: 0, settled: 0, refused: 0, completions: 0, reads: 0, byAccount: new Map() };
+  const st = { keyReadDelayMs: 0, keyReadDelayFor: null, keyReads: 0, codeReads: 0, tempoCodes: new Map(), verifyDelayMs: 0, settleDelayMs: 250, readDelayMs: 0, readDelayFor: null, llmDelayMs: 0, llmStatus: 0, images: 0, captures: 0, expired: 0, stripeCapture: "decline", verifies: 0, settleAttempts: 0, settled: 0, refused: 0, completions: 0, reads: 0, byAccount: new Map() };
   // What reached the stubs, in order: { t: "settle", id } when a settle call
   // arrives and { t: "upstream", path } when a model call does, so a test
   // can read which came first. st.settleAnswer (when set) answers a settle
@@ -113,6 +113,12 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
       if (j.method === "eth_call" && data.startsWith("0x70a08231")) {
         const v = await readOf(`${path === "/rpc" ? "evm" : "tempo"}:0x${data.slice(-40).toLowerCase()}`);
         return v == null ? reply(500, {}) : reply(200, { jsonrpc: "2.0", id: j.id ?? 1, result: "0x" + v.toString(16) });
+      }
+      // The account code the Tempo gate reads for a sender resting on its own
+      // key (T14): none unless a test sets one in st.tempoCodes (0xef: retired).
+      if (path === "/tempo-rpc" && j.method === "eth_getCode") {
+        st.codeReads++;
+        return reply(200, { jsonrpc: "2.0", id: j.id ?? 1, result: st.tempoCodes.get(String(j?.params?.[0] || "").toLowerCase()) ?? "0x" });
       }
       if (path === "/tempo-rpc" && j.method === "eth_call" && String(j?.params?.[0]?.to || "").toLowerCase() === viemTempo.Addresses.accountKeychain.toLowerCase()) {
         st.keyReads++;

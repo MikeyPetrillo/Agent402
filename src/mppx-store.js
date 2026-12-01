@@ -19,7 +19,10 @@
 // is exactly the single-process one, and every degraded call logs.
 //
 // Claims are written with a TTL at the claim's own expiry (the challenge's),
-// so Redis never accumulates spent markers. Values round-trip through ox's
+// so Redis never accumulates spent markers. A claim may name an owner (mppx
+// 0.22+ owns a hash claim per verification attempt): releaseClaim deletes it
+// only while it still holds that owner's marker, compared byte for byte in one
+// Redis script, so an attempt never frees a claim another attempt holds. Values round-trip through ox's
 // Json, the serializer mppx's own stores use (it keeps bigints intact).
 import { Json } from "ox";
 import { Store } from "mppx";
@@ -53,6 +56,19 @@ else
 end
 return 1
 `;
+
+// Compare-and-delete: remove the key only while it holds exactly ARGV[1].
+const RELEASE_SCRIPT = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+`;
+
+// The marker mppx's own stores write: an owner only when one is given.
+function replayMarker(expires, owner) {
+  return { expires, ...(owner === undefined ? {} : { owner }), type: "mppx:replay" };
+}
 
 function isReplayMarker(v) {
   return v !== null && typeof v === "object" && v.type === "mppx:replay" && typeof v.expires === "number";
@@ -111,20 +127,38 @@ export function createMppxStore({ getClient = getSharedRedisClient, prefix = MPP
         try { await c.del(k(key)); } catch (e) { degraded("delete", e); }
       }
     },
-    /** Atomic first-use claim through `expires` (ms): SET NX with that TTL. */
-    async tryClaim(key, expires) {
+    /** Atomic first-use claim through `expires` (ms): SET NX with that TTL.
+     *  `owner` (optional) is recorded in the marker for releaseClaim. */
+    async tryClaim(key, expires, owner) {
       // mppx 0.15+ store contract: a claim whose expiry has passed is refused,
       // so a credential cannot be claimed after its challenge window closes.
       if (!Number.isFinite(expires) || expires <= Date.now()) return false;
       const c = await redis();
       if (c) {
         try {
-          const marker = { expires, type: "mppx:replay" };
+          const marker = replayMarker(expires, owner);
           const reply = await c.set(k(key), Json.stringify(marker), { NX: true, PX: ttlMsFor(marker) });
-          return reply === "OK";
+          return reply === "OK" && expires > Date.now();
         } catch (e) { degraded("tryClaim", e); }
       }
-      return local.tryClaim(key, expires);
+      return local.tryClaim(key, expires, owner);
+    },
+    /** Releases a claim only while it is `owner`'s marker (mppx 0.22+ contract).
+     *  The owner check and the delete are one Redis script over the exact
+     *  value read, so a claim re-taken by another attempt in between stays. */
+    async releaseClaim(key, owner) {
+      // Both: a claim made while redis was unreachable lives locally.
+      await local.releaseClaim(key, owner);
+      const c = await redis();
+      if (!c) return;
+      try {
+        const raw = await c.get(k(key));
+        if (raw == null) return;
+        let current = null;
+        try { current = Json.parse(raw); } catch { return; }
+        if (!isReplayMarker(current) || current.owner !== owner) return;
+        await c.eval(RELEASE_SCRIPT, { keys: [k(key)], arguments: [raw] });
+      } catch (e) { degraded("releaseClaim", e); }
     },
     /** Read, compute the change, and apply it only if the key is unchanged;
      *  retried on a concurrent write. */

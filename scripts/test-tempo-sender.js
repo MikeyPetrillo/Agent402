@@ -23,6 +23,14 @@
 //   C. The gate in-process: a route that requires a verified sender refuses an
 //      unproven pull credential BEFORE validate(); an ordinary route serves it
 //      and keys its bounds on the client IP.
+//   T. Tempo T14 (TIP-1113): an account that moved to configurable signers
+//      keeps its address and its code becomes the one byte 0xef, and Tempo
+//      stops accepting its original key, whose signature still recovers to
+//      the account offline. tempoOriginalKeyState reads that code (one
+//      eth_getCode); the gate, with verifyOriginalKey, verifies a sender
+//      resting on its own key (or on an inline authorization that key signed)
+//      only while it is not retired: retired is refused uncharged, unreadable
+//      leaves the sender unverified (a spending route answers 503).
 //   D. The real server: an unproven credential on route-execute and on
 //      seller-payability is refused before any relay call; a proven one
 //      (plain key, an access key the stubbed RPC reports active, or a new
@@ -137,7 +145,7 @@ const env = {
 process.env.TEMPO_API_KEY = "test-tempo-key";
 process.env.TEMPO_RECIPIENT_ADDRESS = TREASURY;
 process.env.TEMPO_CURRENCY = CURRENCY;
-const { inspectTempoSender, tempoSenderOf, tempoAccessKeyActive, tempoAccessKeyState, createKeychainSenderVerifier, keychainCallerOf, KEYCHAIN_UNAVAILABLE, TEMPO_SENDER_CHECK_RETRY_AFTER_S, createTempoGate, checkTempoCredentialBinding, TEMPO_SENDER_UNVERIFIED, TEMPO_KEYCHAIN_UNCONFIRMED, tempoHighSSignature, TEMPO_HIGH_S_REASON, tempoPaymentParties } = await import("../src/mpp-tempo.js");
+const { inspectTempoSender, tempoSenderOf, tempoAccessKeyActive, tempoAccessKeyState, createKeychainSenderVerifier, tempoOriginalKeyState, createOriginalKeyVerifier, TEMPO_CONFIGURABLE_ACCOUNT_CODE, keychainCallerOf, KEYCHAIN_UNAVAILABLE, TEMPO_SENDER_CHECK_RETRY_AFTER_S, createTempoGate, checkTempoCredentialBinding, TEMPO_SENDER_UNVERIFIED, TEMPO_KEYCHAIN_UNCONFIRMED, tempoHighSSignature, TEMPO_HIGH_S_REASON, tempoPaymentParties } = await import("../src/mpp-tempo.js");
 const { gatewaySettleBreakerKey } = await import("../src/gateway-settle-breaker.js");
 
 // Signed transactions, one per shape.
@@ -368,9 +376,12 @@ const TX_FIRST_USE_OX = await firstUse(oxAgent, oxKeyAuthorization({ address: ox
 const NOW_S = Math.floor(Date.now() / 1000);
 /** A JSON-RPC stub for AccountKeychain.getKey. `keys` maps "account:key" to a
  *  key record; anything else reads as the empty record (no such key). */
-function keychainRpc(keys, calls) {
+function keychainRpc(keys, calls, codes = new Map()) {
   return (body) => {
     calls.push(body.method);
+    // eth_getCode: the account code the original-key check reads (T14);
+    // an account not in `codes` has none.
+    if (body.method === "eth_getCode") return { jsonrpc: "2.0", id: body.id, result: codes.get(lc(body.params?.[0])) ?? "0x" };
     if (body.method !== "eth_call" || lc(body.params?.[0]?.to) !== lc(Addresses.accountKeychain)) return { jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "unsupported in stub" } };
     const { args } = decodeFunctionData({ abi: Abis.accountKeychain, data: body.params[0].data });
     const rec = keys.get(`${lc(args[0])}:${lc(args[1])}`) || { signatureType: 0, keyId: "0x0000000000000000000000000000000000000000", expiry: 0n, enforceLimits: false, isRevoked: false };
@@ -938,6 +949,107 @@ async function listen(app) {
 }
 
 // ---------------------------------------------------------------------------
+// T. Tempo T14: a retired original key (TIP-1113).
+// ---------------------------------------------------------------------------
+{
+  // The read: one eth_getCode; only the exact one-byte marker is retired.
+  const rpcAnswer = (result, { status = 200, error = null } = {}) => async (_url, init) => {
+    const body = JSON.parse(init.body);
+    rpcAnswer.last = body;
+    return new Response(JSON.stringify(error ? { jsonrpc: "2.0", id: body.id, error } : { jsonrpc: "2.0", id: body.id, result }), { status });
+  };
+  const acct = lc(plain.address);
+  ok(TEMPO_CONFIGURABLE_ACCOUNT_CODE === "0xef", "T: the configurable-account code marker is the one byte 0xef");
+  ok(await tempoOriginalKeyState(acct, { rpcUrl: "http://rpc.invalid", fetchImpl: rpcAnswer("0x") }) === "original" && rpcAnswer.last.method === "eth_getCode" && rpcAnswer.last.params[0] === acct,
+    "T: an account with no code keeps its original key (one eth_getCode for that account)");
+  ok(await tempoOriginalKeyState(acct, { rpcUrl: "http://rpc.invalid", fetchImpl: rpcAnswer("0xef") }) === "retired" && await tempoOriginalKeyState(acct, { rpcUrl: "http://rpc.invalid", fetchImpl: rpcAnswer("0xEF") }) === "retired",
+    "T: an account whose code is the marker has a retired original key");
+  ok(await tempoOriginalKeyState(acct, { rpcUrl: "http://rpc.invalid", fetchImpl: rpcAnswer(`0xef0100${"11".repeat(20)}`) }) === "original",
+    "T: an EIP-7702 delegation (0xef0100 + address) is not the marker: its key still signs");
+  const unread = [rpcAnswer(null, { error: { code: -32000, message: "down" } }), rpcAnswer("0x", { status: 502 }), rpcAnswer("0xzz"), rpcAnswer(7), async () => { throw new Error("ECONNRESET"); }];
+  const states = [];
+  for (const f of unread) states.push(await tempoOriginalKeyState(acct, { rpcUrl: "http://rpc.invalid", fetchImpl: f }));
+  states.push(await tempoOriginalKeyState("not-an-address", { rpcUrl: "http://rpc.invalid", fetchImpl: rpcAnswer("0x") }));
+  ok(states.every((x) => x === "unreadable"), `T: an RPC error, a non-200, a malformed answer, a throw and a bad address read as unreadable (${states.join(", ")})`);
+
+  // The cached verifier: original -> the account, retired -> null,
+  // unreadable -> unavailable (not remembered).
+  let answer = "original"; let reads = 0;
+  const v = createOriginalKeyVerifier({ check: async () => { reads++; return answer; }, ttlMs: 60_000, negativeTtlMs: 60_000 });
+  ok(await v(acct) === acct && await v(acct.toUpperCase().replace("0X", "0x")) === acct && reads === 1, `T: an original key verifies the account, and the answer is cached (${reads} read)`);
+  answer = "retired";
+  const v2 = createOriginalKeyVerifier({ check: async () => answer });
+  ok(await v2(acct) === null, "T: a retired original key verifies nothing");
+  answer = "unreadable";
+  const v3 = createOriginalKeyVerifier({ check: async () => answer });
+  ok(await v3(acct) === KEYCHAIN_UNAVAILABLE, "T: an unreadable account is unavailable, not a verdict");
+  answer = "original";
+  ok(await v3(acct) === acct, "T: ...and is read again next time (not remembered)");
+
+  // The gate, with injected reads.
+  const seen = { validate: 0, own: [] };
+  let ownAnswer = async (a) => a;
+  let keychainAnswer = async () => null;
+  const app = express();
+  app.use(createTempoGate({
+    secretKey: SECRET, realm: REALM, priceFor,
+    validate: async () => { seen.validate++; return { ok: true, validation: {} }; },
+    broadcast: async () => ({ ok: true, receipt: { method: "tempo", status: "success", reference: "0x0t", timestamp: new Date().toISOString() } }),
+    verifyKeychainSender: async (kc, o) => keychainAnswer(kc, o),
+    verifyOriginalKey: async (a, o) => { seen.own.push(a); return ownAnswer(a, o); },
+    pushSender: async () => null,
+  }));
+  app.use(paywallStub);
+  const handler = (req, res) => res.json({ sender: req.mppTempoSender ?? null, pull: req.mppTempoPull?.sender ?? null, pullLedger: req.mppTempoPull?.ledger ?? null });
+  app.get("/spend", handler);
+  app.get("/plain", handler);
+  const { server, url } = await listen(app);
+  const get = async (path, raw) => { const r = await fetch(`${url}${path}`, { headers: { Authorization: credential(raw) } }); return { status: r.status, retryAfter: r.headers.get("retry-after"), body: await r.json().catch(() => ({})) }; };
+  try {
+    let r = await get("/spend", TX_PLAIN);
+    ok(r.status === 200 && r.body.sender === acct && seen.own.at(-1) === acct, `T: an own-key sender whose key is not retired is verified after one read of that account (${JSON.stringify(r.body)})`);
+    ownAnswer = async () => null;
+    let v0 = seen.validate;
+    r = await get("/spend", TX_PLAIN);
+    ok(r.status === 402 && r.body.details?.reason === "sender-unverified" && r.body.details?.charged === false && seen.validate === v0,
+      `T: a retired original key is refused on a spending route before validate, uncharged (${r.status}, ${r.body.details?.reason})`);
+    v0 = seen.validate;
+    r = await get("/plain", TX_PLAIN);
+    ok(r.status === 402 && r.body.details?.reason === "original-key-retired" && r.body.details?.charged === false && seen.validate === v0 + 1,
+      `T: ...and on an ordinary route after validate, before any claim, as original-key-retired (${r.status}, ${r.body.details?.reason})`);
+    ownAnswer = async () => KEYCHAIN_UNAVAILABLE;
+    r = await get("/spend", TX_PLAIN);
+    ok(r.status === 503 && Number(r.retryAfter) > 0 && r.body.details?.charged === false, `T: unreadable: a spending route answers 503 with Retry-After, uncharged (${r.status})`);
+    r = await get("/plain", TX_PLAIN);
+    ok(r.status === 200 && r.body.sender === null && r.body.pullLedger === "unverified", `T: unreadable: an ordinary route serves it with no verified sender, booked as unverified (${JSON.stringify(r.body)})`);
+    ownAnswer = async () => new Promise(() => {});
+    const t0 = Date.now();
+    r = await get("/plain", TX_PLAIN);
+    ok(r.status === 200 && r.body.sender === null && Date.now() - t0 < 6000, `T: a read that never answers is bounded and leaves the sender unverified (${Date.now() - t0} ms)`);
+    // A keychain envelope signed by an access key: no original-key read (the
+    // key is checked on chain); its first use with the account's inline
+    // authorization needs both reads to vouch.
+    ownAnswer = async (a) => a;
+    keychainAnswer = async (kc) => kc.account;
+    const before = seen.own.length;
+    r = await get("/spend", TX_AGENT);
+    ok(r.status === 200 && r.body.sender === lc(root.address) && seen.own.length === before, `T: an access-key credential is verified by the keychain read alone (${JSON.stringify(r.body)})`);
+    r = await get("/spend", TX_FIRST_USE);
+    ok(r.status === 200 && r.body.sender === lc(root.address) && seen.own.at(-1) === lc(root.address), "T: a first-use authorization signed by a key that is not retired is verified (both reads)");
+    ownAnswer = async () => null;
+    r = await get("/spend", TX_FIRST_USE);
+    ok(r.status === 402 && r.body.details?.reason === "sender-unverified" && r.body.details?.charged === false, `T: a first-use authorization signed by a retired original key is refused (${r.status}, ${r.body.details?.reason})`);
+    ownAnswer = async () => KEYCHAIN_UNAVAILABLE;
+    r = await get("/spend", TX_FIRST_USE);
+    ok(r.status === 503 && r.body.details?.charged === false, `T: ...and answered 503 when the account could not be read (${r.status})`);
+  } finally {
+    server.close();
+  }
+  // Wired in production: server.js hands the gate the cached read.
+  ok(/const tempoGate = createTempoGate\(\{[\s\S]{0,600}verifyOriginalKey: verifyTempoOriginalKey/.test(serverSource()), "T: server.js gives the Tempo gate verifyOriginalKey: verifyTempoOriginalKey");
+}
+
+// ---------------------------------------------------------------------------
 // D. The real server.
 // ---------------------------------------------------------------------------
 {
@@ -968,7 +1080,8 @@ async function listen(app) {
     [`${lc(root.address)}:${lc(revokedAgent.accessKeyAddress)}`, activeRec(lc(revokedAgent.accessKeyAddress), { isRevoked: true })],
     [`${lc(root.address)}:${lc(expiredRecordAgent.accessKeyAddress)}`, activeRec(lc(expiredRecordAgent.accessKeyAddress), { expiry: BigInt(NOW_S - 10) })],
   ]);
-  const rpcHandle = keychainRpc(rpcKeys, rpcCalls);
+  const rpcCodes = new Map();
+  const rpcHandle = keychainRpc(rpcKeys, rpcCalls, rpcCodes);
   const rpc = createServer((req, res) => {
     let b = ""; req.on("data", (c) => { b += c; });
     req.on("end", () => { let out; try { out = rpcHandle(JSON.parse(b)); } catch { out = { jsonrpc: "2.0", id: 1, error: { message: "bad" } }; } res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify(out)); });
@@ -1054,6 +1167,20 @@ async function listen(app) {
     h0 = relayHits.length;
     r = await post("/api/route/execute", await signWith(newAgent), "10000", exec);
     ok(relayHits.length === h0 + 1 && r.body.details?.reason !== "sender-unverified", `D: after the key lands, the same key without the authorization reaches the relay at once (relay +${relayHits.length - h0})`);
+    ok(rpcCalls.includes("eth_getCode"), "D: a plain-key credential's account code was read (the T14 original-key check)");
+    // T14: an account that moved to configurable signers (code 0xef): its
+    // original key's signature still recovers to it, and route-execute
+    // refuses it. (A fresh account: the server caches an account's answer.)
+    const migrated = TempoAccount.fromSecp256k1(generatePrivateKey());
+    rpcCodes.set(lc(migrated.address), "0xef");
+    const otherPlain = TempoAccount.fromSecp256k1(generatePrivateKey());
+    h0 = relayHits.length;
+    r = await post("/api/route/execute", await signWith(otherPlain), "10000", exec);
+    ok(relayHits.length === h0 + 1, `D: control - another plain account (no code) still reaches the relay (relay +${relayHits.length - h0})`);
+    h0 = relayHits.length;
+    r = await post("/api/route/execute", await signWith(migrated), "10000", exec);
+    ok(r.status === 402 && relayHits.length === h0 && r.body.details?.reason === "sender-unverified" && r.body.details?.charged === false,
+      `D: route-execute refuses a credential signed by a retired original key before any relay call (status ${r.status}, relay +${relayHits.length - h0})`);
     h0 = relayHits.length;
     const plainRoute = await fetch(`${B}/api/uuid`, { headers: { Authorization: cred(TX_FORGED_KEYCHAIN, "1000") } });
     ok(plainRoute.status === 402 && relayHits.length === h0 + 1, `D: an ordinary route is not refused for the sender: the same forged keychain credential reaches the relay there (relay +${relayHits.length - h0})`);

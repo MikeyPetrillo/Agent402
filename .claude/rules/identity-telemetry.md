@@ -64,5 +64,8 @@ Loaded when a sign-in, signed-agent, payer or PostHog file is read.
   a new field goes in the allowlist and the privacy page in the same change. Bounded: one 256-entry
   queue, `POSTHOG_AI_SAMPLE` / `POSTHOG_EXCEPTION_SAMPLE` (default 1), `POSTHOG_AI_HOURLY_MAX` (3000),
   `POSTHOG_EXCEPTION_HOURLY_MAX` (120), one exception per fingerprint per 10 minutes.
+- **PostHog release id:** every event carries `$release_id`, the build's short commit (the one `/health`
+  reports), set as `POSTHOG_RELEASE_ID` before the client is built (`posthogReleaseId`, `src/posthog.js`;
+  a value set on the host wins). posthog-node stamps it; it names a public build, no person or payer.
 - New request headers read here (`signature`, `signature-input`, `signature-agent`, `content-digest`, `x-wallet-session`)
   are in `scripts/test-redos-request-headers.js`, timed directly since the boots there leave both off.

@@ -1,20 +1,24 @@
-// jimp on zod 4. jimp 1.6.1 (its newest release) declares zod ^3.23.8 in
-// every @jimp/plugin-* and @jimp/types, where zod only checks a transform's
-// option object (resize, cover, crop, rotate, flip). The root `overrides`
-// entry "jimp": { "zod": "4.6.7" } resolves that subtree to the root zod 4,
-// so no zod 3 copy is installed. No payment schema is involved.
+// jimp on zod 4. jimp 1.x declared zod ^3.23.8 in every @jimp/plugin-* and
+// @jimp/types; jimp 2 declares zod ^4. zod only checks a transform's option
+// object (resize, cover, crop, rotate, flip). The root `overrides` entry
+// "jimp": { "zod": "4.6.7" } holds that subtree on the root zod, so one zod 4
+// copy serves it and no zod 3 copy is installed. No payment schema is involved.
 //
 // What this pins:
 //   1. no nested zod under @jimp, every @jimp package resolves the root zod
 //      4, and the lockfile holds no zod 3 copy anywhere;
-//   2. every operation the image tools call gives the same output as it did
-//      on zod 3: the BASELINE digests below were recorded on zod 3.25.76
-//      with the same source image and parameters;
-//   3. jimp's option checks accept and refuse the same values as on zod 3
-//      ("throws" covers a zod refusal and a later RangeError alike; zod 4
-//      refuses w: Infinity in the schema where zod 3 let it reach the
-//      resizer, which then threw). The image handlers validate every value
-//      before jimp sees it, so no buyer reaches these refusals.
+//   2. every operation the image tools call gives the same output on every
+//      run: the BASELINE digests below were recorded on jimp 2.0.0 with the
+//      same source image and parameters, so a jimp upgrade that changes a
+//      pixel or an encoded byte is read here before it ships (2.0 resizes
+//      partly transparent pixels with premultiplied alpha and writes smaller
+//      PNGs; opaque pixels are unchanged from 1.7);
+//   3. jimp's option checks accept and refuse the same values on every run
+//      ("throws" covers a zod refusal and a later RangeError alike). jimp 2
+//      clamps a crop box to the image where 1.x threw, and refuses a 0x0
+//      cover. The image handlers validate every value before jimp sees it
+//      (image-ops.js refuses a crop box past the image's bounds and a zero
+//      size), so no buyer reaches these refusals.
 // Offline.
 //   node scripts/test-jimp-zod.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -57,47 +61,47 @@ ok(zod3.length === 0, `package-lock.json holds no zod 3 copy (${zod3.join(", ") 
 // ---- 2 + 3. outputs and option checks against the zod 3 baseline ---------------
 const BASELINE = {
   "src.png": "32e600dbff050d70",
-  "src.jpeg": "590b0dbc76e08c84",
-  "src.bmp": "ff7f861737d7ba65",
-  "png.resize.{\"width\":40}": "image/png e0d25d8bdf66ec19",
-  "png.resize.{\"height\":33}": "image/png ab8ff243c020c7e6",
-  "png.resize.{\"width\":200,\"height\":15}": "image/png 7d08d1ad88185274",
-  "png.resize.{\"width\":3,\"height\":3,\"format\":\"jpeg\",\"quality\":50}": "image/jpeg e3c11326a418f03a",
-  "png.convert.{\"format\":\"jpeg\"}": "image/jpeg 1fa904487edd2f1f",
-  "png.convert.{\"format\":\"bmp\"}": "image/bmp 892c638ba37fab83",
+  "src.jpeg": "eb452654eae4cb71",
+  "src.bmp": "b03b61e804cf9019",
+  "png.resize.{\"width\":40}": "image/png d829e2121d4d4812",
+  "png.resize.{\"height\":33}": "image/png 9236275a16178528",
+  "png.resize.{\"width\":200,\"height\":15}": "image/png 6e5f12fbba258211",
+  "png.resize.{\"width\":3,\"height\":3,\"format\":\"jpeg\",\"quality\":50}": "image/jpeg 52a065a9cb86c46a",
+  "png.convert.{\"format\":\"jpeg\"}": "image/jpeg 7b7884677229af19",
+  "png.convert.{\"format\":\"bmp\"}": "image/bmp 49bb985674942bcd",
   "png.convert.{\"format\":\"png\"}": "image/png 32e600dbff050d70",
   "png.convert.{\"format\":\"jpeg\",\"quality\":1}": "image/jpeg da39df6b8a935cdf",
-  "png.cover.{\"width\":50,\"height\":50}": "image/png 3977af7561cb3b97",
-  "png.cover.{\"width\":120,\"height\":30,\"format\":\"jpeg\"}": "image/jpeg a5850fcae6916692",
-  "png.thumbnail.{}": "image/png c2452e18f90e9af0",
-  "png.thumbnail.{\"size\":17}": "image/png 2d2c3ffd1caa49fb",
-  "png.thumbnail.{\"size\":64,\"format\":\"bmp\"}": "image/bmp 5c231d3e7aa12a0a",
-  "jpeg.resize.{\"width\":40}": "image/png 1d95caa4267ddad2",
-  "jpeg.resize.{\"height\":33}": "image/png 5ae73c3160e7a0f3",
-  "jpeg.resize.{\"width\":200,\"height\":15}": "image/png 45ecf8c3f24bd2b5",
+  "png.cover.{\"width\":50,\"height\":50}": "image/png bbc73573eb383131",
+  "png.cover.{\"width\":120,\"height\":30,\"format\":\"jpeg\"}": "image/jpeg d6e7bb2f1c670a75",
+  "png.thumbnail.{}": "image/png 61612a9e839a025f",
+  "png.thumbnail.{\"size\":17}": "image/png 3f3d4b0c47d6088b",
+  "png.thumbnail.{\"size\":64,\"format\":\"bmp\"}": "image/bmp a54d1020c32ac7b7",
+  "jpeg.resize.{\"width\":40}": "image/png 7537b2ab07980650",
+  "jpeg.resize.{\"height\":33}": "image/png 08edcf4e109629f8",
+  "jpeg.resize.{\"width\":200,\"height\":15}": "image/png 7e13605bbaba8811",
   "jpeg.resize.{\"width\":3,\"height\":3,\"format\":\"jpeg\",\"quality\":50}": "image/jpeg e8eb6486b6826932",
-  "jpeg.convert.{\"format\":\"jpeg\"}": "image/jpeg 49f5dc7a042a660b",
-  "jpeg.convert.{\"format\":\"bmp\"}": "image/bmp 50009b51e003824f",
-  "jpeg.convert.{\"format\":\"png\"}": "image/png 86189366a4ffef9a",
-  "jpeg.convert.{\"format\":\"jpeg\",\"quality\":1}": "image/jpeg 3ded3503bd9f2501",
-  "jpeg.cover.{\"width\":50,\"height\":50}": "image/png 5dce45e0fbf16008",
-  "jpeg.cover.{\"width\":120,\"height\":30,\"format\":\"jpeg\"}": "image/jpeg 01565ae6fdb58f0a",
-  "jpeg.thumbnail.{}": "image/png a3514944460a3243",
-  "jpeg.thumbnail.{\"size\":17}": "image/png 17825595a0bfda76",
-  "jpeg.thumbnail.{\"size\":64,\"format\":\"bmp\"}": "image/bmp da0976f44a8d36cf",
-  "bmp.resize.{\"width\":40}": "image/png d6240ed597ff2dc9",
-  "bmp.resize.{\"height\":33}": "image/png 3031cf7837106be5",
-  "bmp.resize.{\"width\":200,\"height\":15}": "image/png 85ad3447aac479d0",
+  "jpeg.convert.{\"format\":\"jpeg\"}": "image/jpeg 5d0a43fe7c463497",
+  "jpeg.convert.{\"format\":\"bmp\"}": "image/bmp 9e1cbaf7e6cae108",
+  "jpeg.convert.{\"format\":\"png\"}": "image/png 7d3b44d3a355f61a",
+  "jpeg.convert.{\"format\":\"jpeg\",\"quality\":1}": "image/jpeg 91dfeca90e9ac925",
+  "jpeg.cover.{\"width\":50,\"height\":50}": "image/png 64d39d7b0009d2cb",
+  "jpeg.cover.{\"width\":120,\"height\":30,\"format\":\"jpeg\"}": "image/jpeg 4992c7b9ae06f004",
+  "jpeg.thumbnail.{}": "image/png be8a1e2d41d26657",
+  "jpeg.thumbnail.{\"size\":17}": "image/png b5822ca10a8980b5",
+  "jpeg.thumbnail.{\"size\":64,\"format\":\"bmp\"}": "image/bmp 98fd98b88bc9d14c",
+  "bmp.resize.{\"width\":40}": "image/png eca3f25eeeae5750",
+  "bmp.resize.{\"height\":33}": "image/png fe3f01433f31d8d4",
+  "bmp.resize.{\"width\":200,\"height\":15}": "image/png ee86b91514a56dda",
   "bmp.resize.{\"width\":3,\"height\":3,\"format\":\"jpeg\",\"quality\":50}": "image/jpeg e8eb6486b6826932",
-  "bmp.convert.{\"format\":\"jpeg\"}": "image/jpeg e75e414afd852863",
-  "bmp.convert.{\"format\":\"bmp\"}": "image/bmp ff7f861737d7ba65",
-  "bmp.convert.{\"format\":\"png\"}": "image/png ad8b5af6a9fe463b",
-  "bmp.convert.{\"format\":\"jpeg\",\"quality\":1}": "image/jpeg ea5791c22510201d",
-  "bmp.cover.{\"width\":50,\"height\":50}": "image/png 8b01dc585b0cfeeb",
-  "bmp.cover.{\"width\":120,\"height\":30,\"format\":\"jpeg\"}": "image/jpeg 287a1e540eb1a830",
-  "bmp.thumbnail.{}": "image/png 2876abaab59adab7",
-  "bmp.thumbnail.{\"size\":17}": "image/png 3387f08e1aee0658",
-  "bmp.thumbnail.{\"size\":64,\"format\":\"bmp\"}": "image/bmp e441aa23f120fb57",
+  "bmp.convert.{\"format\":\"jpeg\"}": "image/jpeg 7e8be76b52c36b42",
+  "bmp.convert.{\"format\":\"bmp\"}": "image/bmp b03b61e804cf9019",
+  "bmp.convert.{\"format\":\"png\"}": "image/png 033ad6d56d3d7879",
+  "bmp.convert.{\"format\":\"jpeg\",\"quality\":1}": "image/jpeg c918b6d3ea4429b7",
+  "bmp.cover.{\"width\":50,\"height\":50}": "image/png c1ed02c243f26902",
+  "bmp.cover.{\"width\":120,\"height\":30,\"format\":\"jpeg\"}": "image/jpeg ab46727886d02886",
+  "bmp.thumbnail.{}": "image/png 4911e4a00f908990",
+  "bmp.thumbnail.{\"size\":17}": "image/png edcfb3ca8fa2c5e2",
+  "bmp.thumbnail.{\"size\":64,\"format\":\"bmp\"}": "image/bmp e919d83f4c5f5914",
   "direct.crop": "20x10 3209d726457af058 78deec073695a034",
   "direct.rotate90": "61x97 84e6ea91595c8dde 23ccffb30ca354da",
   "direct.rotate180": "97x61 e204821e1976a51c 273bb5e39b0e1de8",
@@ -106,28 +110,28 @@ const BASELINE = {
   "direct.flipV": "97x61 95e30e93ce6f9913 94fcb101bf57e977",
   "direct.flipHV": "97x61 e204821e1976a51c 273bb5e39b0e1de8",
   "direct.crop+rotate+flip": "40x50 0cc74b8155a8bab2 93be95864659da53",
-  "direct.resizeW96": "96x60 0d3397df019561a0 ab2ae00b8df947c9",
-  "direct.resizeW50": "50x31 12ab46de569191ca 06fd2cc207da90da",
-  "direct.cover": "30x70 d6cb50e03f3f741a 77160f1b8e930dfb",
-  "direct.coverBig": "300x70 8383399b921729a8 2f41144bddeee55e",
+  "direct.resizeW96": "96x60 572a46f07317a369 f92e6861a2cfe1ef",
+  "direct.resizeW50": "50x31 e2cd1732cb04118d 203b38ae712d0494",
+  "direct.cover": "30x70 3cdd77ce4b439f59 67b614f7e765829b",
+  "direct.coverBig": "300x70 a9b7f3611e7d5d81 a884fc54ccbfbd4e",
   "edge.resize{}": "refused",
   "edge.resize w=-1": "refused",
-  "edge.resize w=0": "OK 1x1 953d4394b186d5e0",
-  "edge.resize w=1.5": "OK 2x1 4888f25a9aeec6b5",
+  "edge.resize w=0": "OK 1x1 4d7e8e0ff9adbee7",
+  "edge.resize w=1.5": "OK 2x1 20d7f3f16586d849",
   "edge.resize w=Infinity": "threw",
   "edge.resize w=NaN": "refused",
   "edge.resize w='10'": "refused",
-  "edge.resize extra key": "OK 10x6 cedcbe283317a595",
-  "edge.crop neg": "threw",
-  "edge.crop over": "threw",
+  "edge.resize extra key": "OK 10x6 7dc0fa7c39881526",
+  "edge.crop neg": "OK 8x10 3a3477ab23b1fb33",
+  "edge.crop over": "OK 7x11 6d2e30fae7c90b2e",
   "edge.crop missing": "refused",
-  "edge.rotate 45": "OK 114x114 c1c7bcaa6253644c",
+  "edge.rotate 45": "OK 113x113 7ad3ff2ca9a3e2c7",
   "edge.rotate '90'": "refused",
   "edge.rotate obj": "OK 61x97 84e6ea91595c8dde",
   "edge.flip none": "OK 97x61 df55b121ad0eca26",
   "edge.flip bad": "refused",
   "edge.cover w only": "refused",
-  "edge.cover 0": "OK 0x0 e3b0c44298fc1c14",
+  "edge.cover 0": "threw",
 };
 
 const { Jimp } = await import("jimp");
