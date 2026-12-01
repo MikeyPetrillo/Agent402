@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
 import { BASE_UNPROVEN_DEFAULT_USD } from "../src/base-unproven.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0;
 const ok = (c, m) => { if (!c) { console.error(`FAIL - ${m}`); process.exit(1); } pass++; console.log(`ok - ${m}`); };
@@ -31,11 +32,11 @@ const srv = await bootServer({
 try {
   const base = srv.url;
   let detail = null;
-  for (let i = 0; i < 120; i++) {
-    try { const r = await fetch(`${base}/api/index?seller=${encodeURIComponent(origin)}`); if (r.ok) { detail = await r.json(); break; } } catch {}
-    await new Promise((r) => setTimeout(r, 500));
-  }
-  ok(detail && detail.origin === origin, "the seeded seller is in the index");
+  await waitUntil(async () => {
+    try { const r = await fetch(`${base}/api/index?seller=${encodeURIComponent(origin)}`); if (r.ok) { detail = await r.json(); return true; } } catch {}
+    return false;
+  }, { stepMs: 500 });
+  ok(detail && detail.origin === origin, "the seeded seller is in the index inside the 60 s deadline");
   const tool = (detail.tools || [])[0];
   ok(tool && tool.routerDispatchByChain?.base?.unprovenTier === true && tool.routerDispatchByChain.base.unprovenMaxUsd === BASE_UNPROVEN_DEFAULT_USD && BASE_UNPROVEN_DEFAULT_USD === 0.05, `a $0.05 seller's own tool row shows the unproven tier at the $0.05 default ceiling (${JSON.stringify(tool?.routerDispatchByChain?.base)})`);
   ok(tool.executeVia && tool.executeViaCallableNow === true && tool.executeViaLane === "unproven" && tool.executeViaWhenEligible === undefined, `the seller's own tool row carries the same callable-now affordance as the route row (${JSON.stringify({ executeVia: !!tool.executeVia, now: tool.executeViaCallableNow, lane: tool.executeViaLane })})`);

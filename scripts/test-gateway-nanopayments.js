@@ -79,6 +79,7 @@ import { EventEmitter } from "node:events";
 import { planRefunds, executeRefunds, GATEWAY_NO_ID_HOLD } from "./refund-run.js";
 import { CIRCLE_FACILITATOR_BASE } from "../src/circle-supported.js";
 import { LASTING_EFFECT_SLUG_LIST, hasLastingEffect, defHasLastingEffect } from "../src/hangup-forgiveness.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0;
 const check = async (name, fn) => {
@@ -2143,10 +2144,8 @@ await check("the pending book and its resolver run whatever the switch and the b
       const { env } = await read402(base);
       assert.ok(env.accepts.every((a) => a.extra?.name !== GATEWAY_KIND_NAME), `${label}: no batched accept`);
       let refunds = [];
-      for (let i = 0; i < 40 && !refunds.length; i++) {
-        await sleep(250);
-        refunds = ((await (await fetch(`${base}/__operator/refunds.json?status=all`, { headers: { Authorization: `Bearer ${OP}` } })).json()).refunds || []);
-      }
+      await sleep(250);
+      assert.ok(await waitUntil(async () => (refunds = ((await (await fetch(`${base}/__operator/refunds.json?status=all`, { headers: { Authorization: `Bearer ${OP}` } })).json()).refunds || [])).length > 0, { stepMs: 250 }), `${label}: the settled entry is booked as a debt inside the 60 s deadline`);
       assert.equal(refunds.length, 1, `${label}: the settled entry became one owed debt`);
       assert.equal(refunds[0].wire, GATEWAY_WIRE);
       assert.equal(refunds[0].slug, "seeded-slug", `${label}: under the slug booked with the entry`);

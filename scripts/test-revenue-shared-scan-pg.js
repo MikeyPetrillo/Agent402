@@ -6,6 +6,7 @@
 
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import { requireTestPg } from "./lib/test-pg.js";
+import { waitUntil } from "./lib/wait-until.js";
 requireTestPg({ label: "test-revenue-shared-scan-pg" });
 
 let pass = 0, fail = 0;
@@ -29,7 +30,7 @@ try {
   // A replica still waiting out the lease answers "warming" (its designed cold
   // path), so a poll reads that as not yet, never as the answer.
   const read = (M) => M.revenueSnapshot({}).catch((e) => { if (e?.snapshotWarming) return null; throw e; });
-  const settle = async (M) => { await read(M); for (let i = 0; i < 250; i++) { await sleep(40); const s = await read(M); if (s && s.rails?.[0]?.rail === "Base" && s.asOf && !s.stale) return s; } return M.revenueSnapshot({}); };
+  const settle = async (M) => { await read(M); let s = null; if (await waitUntil(async () => { s = await read(M); return Boolean(s && s.rails?.[0]?.rail === "Base" && s.asOf && !s.stale); }, { stepMs: 40 })) return s; return M.revenueSnapshot({}); };
 
   // Two replicas asking at once: the lease lets one scan; the other waits its
   // pause, then adopts the saved snapshot.

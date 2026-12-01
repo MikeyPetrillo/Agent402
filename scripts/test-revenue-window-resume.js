@@ -17,6 +17,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { mkdtempSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -130,17 +131,17 @@ if (resumable && typeof live._forgetWindowScansForTest === "function") {
   // A fresh scan (not the saved last-good copy a cold call may serve first).
   const freshSnapshot = async () => {
     live._setRevenueSnapshotDepsForTest({ store: null });
-    for (let i = 0; i < 400; i++) {
-      const s = await live.revenueSnapshot({ walletAddress: W, solanaWallet: "" }).catch(() => null);
-      if (s?.rails?.some((r) => r.recentSource)) return s;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    return null;
+    let s = null;
+    const fresh = await waitUntil(async () => {
+      s = await live.revenueSnapshot({ walletAddress: W, solanaWallet: "" }).catch(() => null);
+      return Boolean(s?.rails?.some((r) => r.recentSource));
+    }, { stepMs: 50 });
+    return fresh ? s : null;
   };
   const snap1 = await freshSnapshot();
   ok(Array.isArray(snap1?.rails) && snap1.rails.some((r) => r.rail === "Base" && r.recentSource === "chain-scan"), "the snapshot read Base by its window scan");
   // The refresh saves without waiting; give the file write a turn.
-  for (let i = 0; i < 50 && !existsSync(process.env.REVENUE_WINDOW_SCAN_FILE); i++) await new Promise((r) => setTimeout(r, 20));
+  await waitUntil(() => existsSync(process.env.REVENUE_WINDOW_SCAN_FILE), { stepMs: 20 });
   const saved = existsSync(process.env.REVENUE_WINDOW_SCAN_FILE) ? JSON.parse(readFileSync(process.env.REVENUE_WINDOW_SCAN_FILE, "utf8")) : null;
   ok(saved?.chains?.base?.head >= H0.base, "the window state is written to its store");
   live._forgetWindowScansForTest();

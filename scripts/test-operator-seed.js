@@ -9,6 +9,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = 3447;
@@ -16,7 +17,6 @@ const TOKEN = "test-operator-token-for-seed-route-0123456789";
 let pass = 0, fail = 0, proc = null;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
 const stop = () => { try { proc?.kill("SIGKILL"); } catch { /* gone */ } };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
   cwd: ROOT, stdio: "ignore",
@@ -24,8 +24,8 @@ proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
 });
 const base = `http://127.0.0.1:${PORT}`;
 let up = false;
-for (let i = 0; i < 60 && !up; i++) { try { up = (await fetch(`${base}/health`)).ok; } catch { /* booting */ } if (!up) await sleep(500); }
-if (!up) { console.log("FAIL - server did not boot"); stop(); process.exit(1); }
+up = await waitUntil(async () => { try { return (await fetch(`${base}/health`)).ok; } catch { return false; /* booting */ } }, { deadlineMs: 120_000, stepMs: 500 });
+if (!up) { console.log("FAIL - server did not boot inside the 120 s deadline"); stop(); process.exit(1); }
 
 const post = (body, auth = true) => fetch(`${base}/__operator/index/seed`, {
   method: "POST", headers: { "content-type": "application/json", ...(auth ? { authorization: `Bearer ${TOKEN}` } : {}) }, body: JSON.stringify(body),

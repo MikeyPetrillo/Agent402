@@ -13,6 +13,7 @@ import { bootServer } from "./lib/boot-server.js";
 import { stripScripts } from "./lib/html-text.js";
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { createHumanCheckout, readPublicReport, listPublicReports } from "../src/human-checkout.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0;
 let proc = null;
@@ -25,7 +26,6 @@ ok(reportHeadline({ report: "no heading here", title: "havok.holdings", product:
 ok(Object.keys(HP).every((k) => reportHeadline({ report: "", input: "x", product: k }).startsWith(HP[k].label + ": ")), "every product in HUMAN_PRODUCTS falls back to its own label");
 ok(reportHeadline({ report: "# BERKSHIRE HATHAWAY INC — FUND PORTFOLIO REPORT\n" }) === "Berkshire Hathaway Inc: Fund Portfolio Report", "H1 normalised: no em dashes, all-caps title-cased");
 ok(reportHeadline({ report: "# NVIDIA CORP (NVDA) — Company Due-Diligence Dossier\n" }) === "NVIDIA CORP (NVDA): Company Due-Diligence Dossier", "mixed-case H1 keeps its casing, dash becomes a colon");
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // The booted server reads DEFAULT_DIR (the same resolver the engine uses), so
 // the record must live there: this suite's own HUMAN_CHECKOUT_DIR (ownStoreEnv),
@@ -45,7 +45,7 @@ const hc = createHumanCheckout({ stripe, generate, baseUrl: "http://x.test", sto
 created.push(join(DIR, `${SID}.json`));
 
 let done = await hc.fulfill(SID);
-for (let i = 0; i < 100 && done.status !== "done"; i++) { await sleep(50); done = await hc.fulfill(SID); }
+await waitUntil(async () => (done = await hc.fulfill(SID)).status === "done", { stepMs: 50 });
 ok(done.status === "done" && done.public === undefined, `a fresh delivered report is not public (status ${done.status})`);
 ok(hc.setPublic("cs_nope_000000", true).status === "not_found" && hc.setPublic("junk", true).status === "invalid", "publishing needs a real, delivered session id");
 const pub = hc.setPublic(SID, true);

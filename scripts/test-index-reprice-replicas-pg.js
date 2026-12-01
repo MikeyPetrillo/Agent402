@@ -11,6 +11,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requireTestPg } from "./lib/test-pg.js";
+import { waitUntil } from "./lib/wait-until.js";
 requireTestPg({ label: "test-index-reprice-replicas-pg" });
 
 process.env.X402_INDEX_CRAWL = "off";
@@ -55,7 +56,7 @@ try {
 
   // A seller re-registers on A: the real re-price path (no document re-read).
   A.loadRemovedOrigins();
-  for (let i = 0; i < 100 && !A.removalsKnown(); i++) await new Promise((res) => setTimeout(res, 20));
+  await waitUntil(() => A.removalsKnown(), { stepMs: 20 });
   const r = await A.registerOrigin(X, { crawl: async () => null });
   ok(r.listed === true && r.reverify?.routesRechecked === true, "A re-prices the origin through registerOrigin");
   ok(usd(priceOn(A, "/a")) === 0.02, `A serves the learned price (${priceOn(A, "/a")})`);

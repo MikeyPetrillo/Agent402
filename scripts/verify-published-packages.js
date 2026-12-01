@@ -17,6 +17,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { waitUntil } from "./lib/wait-until.js";
 
 const TARGET = process.env.TARGET_URL || "https://agent402.tools";
 let pass = 0;
@@ -36,7 +37,6 @@ async function retryOnce(fn, isTransient, label) {
 }
 
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { console.error("FAIL:", m); process.exitCode = 1; } };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const dir = mkdtempSync(join(tmpdir(), "a402-pubverify-"));
 console.log(`scratch: ${dir}`);
@@ -76,8 +76,8 @@ try {
 
   const rpc = async (id, method, params) => {
     proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
-    for (let i = 0; i < 120; i++) { if (replies.has(id)) return replies.get(id); await sleep(250); }
-    return null;
+    await waitUntil(() => replies.has(id), { deadlineMs: 60_000, stepMs: 250 });
+    return replies.get(id) ?? null;
   };
 
   const init = await rpc(1, "initialize", {

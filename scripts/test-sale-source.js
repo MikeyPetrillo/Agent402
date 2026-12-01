@@ -28,6 +28,7 @@ import { join } from "node:path";
 import vm from "node:vm";
 import Database from "better-sqlite3";
 import { bootServer } from "./lib/boot-server.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, failed = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
@@ -102,7 +103,7 @@ for (const bad of ["newsletter", "ASK402", " ask402", "ask402 ", "ask402<script>
   }
   await hc.createSession("dossier", "AAPL");
   ok(!("source" in stripe._last.metadata), "a checkout that named none carries none");
-  const settle = async (id) => { for (let i = 0; i < 200; i++) { const r = await hc.fulfill(id); if (r.status === "done" || r.status === "error") return r; await new Promise((r2) => setTimeout(r2, 10)); } return { status: "timeout" }; };
+  const settle = async (id) => { let r = null; return (await waitUntil(async () => { r = await hc.fulfill(id); return r.status === "done" || r.status === "error"; }, { stepMs: 10 })) ? r : { status: "timeout" }; };
   for (const id of Object.keys(sessions)) ok((await settle(id)).status === "done", `${id}: the report is delivered`);
   const sold = (id) => sales.find((s) => s.sessionId === id);
   ok(sold("cs_src")?.source === "ask402", "the sale hook reads the source from the paid session");

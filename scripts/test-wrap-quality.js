@@ -373,7 +373,9 @@ async function settle(page) {
     // spinner to go (bounded), then for fonts, then one frame, so the audit
     // measures the bound text and never a page whose content has not arrived.
     window.__wrapPhase = "spinner";
-    for (let k = 0; k < 150 && document.querySelector("#app[data-api] > .status .spin"); k++) await new Promise((r) => setTimeout(r, 100));
+    // A deadline of wall time, not a count of pauses (a loaded runner stretches
+    // each pause); this runs in the page, so the shared helper is not in reach.
+    for (const until = Date.now() + 60_000; Date.now() < until && document.querySelector("#app[data-api] > .status .spin");) await new Promise((r) => setTimeout(r, 100));
     const drawn = !document.querySelector("#app[data-api] > .status .spin");
     window.__wrapPhase = "fonts";
     await document.fonts.ready;
@@ -507,7 +509,7 @@ try {
             return log;
           }
           if (found === null) {
-            const msg = `FAIL - ${key} content never drew (its loading spinner was still showing after the wait)`;
+            const msg = `FAIL - ${key} content never drew (its loading spinner was still showing at the 60 s deadline)`;
             console.log(msg);
             log.push(msg); failures++; counts[key] = "never-drew";
             return log;

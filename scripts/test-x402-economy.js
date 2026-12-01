@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { waitUntil } from "./lib/wait-until.js";
 
 const dir = mkdtempSync(join(tmpdir(), "a402-econ-"));
 process.env.X402_ECONOMY_DB = join(dir, "test-economy.db");
@@ -112,12 +113,12 @@ try { rmSync(dir, { recursive: true, force: true }); } catch { /* handle still o
   proc.on("exit", () => { exited = true; });
   try {
     let up = false;
-    for (let i = 0; i < 180 && !exited; i++) {
-      try { if ((await fetch(`http://127.0.0.1:${PORT}/health`)).ok) { up = true; break; } } catch { /* still booting */ }
-      await new Promise((r) => setTimeout(r, 500));
-    }
+    await waitUntil(async () => {
+      try { if ((await fetch(`http://127.0.0.1:${PORT}/health`)).ok) up = true; } catch { /* still booting */ }
+      return up || exited;
+    }, { deadlineMs: 120_000, stepMs: 500 });
     if (!up) {
-      ok(false, `server never became healthy on :${PORT} (exited=${exited}) — boot log tail:\n${bootLog.join("").slice(-2000)}`);
+      ok(false, `server never became healthy on :${PORT} inside the 120 s deadline (exited=${exited}); boot log tail:\n${bootLog.join("").slice(-2000)}`);
     } else {
       for (const path of ["/x402-economy", "/economy"]) {
         try {

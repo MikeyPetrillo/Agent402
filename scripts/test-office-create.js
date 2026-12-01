@@ -41,6 +41,7 @@ import { handlerInputOf } from "../src/handler-input.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
 import { TYPICAL_PRICE_RANGE } from "../src/typical-price-range.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let fail = 0, pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`ASSERT FAIL - ${m}`); } };
@@ -516,9 +517,9 @@ for (const [label, [handler, input]] of Object.entries(largest)) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   try {
     let B = null;
-    for (let i = 0; i < 240 && !B; i++) { const m = log.match(/listening on :(\d+)/); if (m) B = `http://127.0.0.1:${m[1]}`; else await sleep(500); }
+    await waitUntil(() => { const m = log.match(/listening on :(\d+)/); if (m) B = `http://127.0.0.1:${m[1]}`; return !!m; }, { deadlineMs: 120_000, stepMs: 500 });
     if (!B) throw new Error(`server never came up:\n${log.slice(-600)}`);
-    for (let i = 0; i < 60; i++) { try { if ((await fetch(`${B}/health`)).ok) break; } catch { /* not yet */ } await sleep(500); }
+    await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
     const post = async (slug, body) => {
       const r = await fetch(`${B}/api/${slug}`, { method: "POST", headers: { "content-type": "application/json" }, body });
       let json = null; try { json = await r.json(); } catch { /* not JSON */ }

@@ -31,6 +31,7 @@ import { bootServer } from "./lib/boot-server.js";
 import { personalDataMatch, routeExcludedCategory, PERSONAL_DATA_PATTERNS, segmentWords } from "../src/route-category.js";
 import { dispatchEligibility, DISPATCH_REASONS } from "../src/dispatch-eligibility.js";
 import { buildRouteExecuteTool } from "../src/tools/route-execute.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0;
 const procs = new Set();
@@ -352,12 +353,12 @@ const pool = await import("../src/router-pool.js");
 
     // /api/route: never ranked; the business route is.
     let people = null;
-    for (let i = 0; i < 60 && !people; i++) {
+    await waitUntil(async () => {
       const r = await fetch(`${base}/api/route?q=${encodeURIComponent("people search")}&include=external&top=10`);
       if (r.ok) { const j = await r.json(); if (!j.indexing) people = j; }
-      if (!people) await new Promise((r) => setTimeout(r, 500));
-    }
-    ok(people && !(people.results || []).some((r) => r.slug === "people-search") && people.categoryExcluded >= 1, `/api/route never ranks the people-search route and says one was left out (categoryExcluded ${people?.categoryExcluded})`);
+      return Boolean(people);
+    }, { stepMs: 500 });
+    ok(people && !(people.results || []).some((r) => r.slug === "people-search") && people.categoryExcluded >= 1, `/api/route answers inside the 60 s deadline, never ranks the people-search route and says one was left out (categoryExcluded ${people?.categoryExcluded})`);
     const firms = await (await fetch(`${base}/api/route?q=${encodeURIComponent("company enrichment")}&include=external&top=10`)).json();
     const fRow = (firms.results || []).find((r) => r.seller === ORIGIN && r.slug === "company-enrich");
     ok(fRow && fRow.routerDispatchEligible === true && fRow.executeViaCallableNow === true, "/api/route ranks the same seller's company-enrichment route as callable now");

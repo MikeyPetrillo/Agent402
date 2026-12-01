@@ -30,6 +30,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { SKILL_PACKS, packPageCopy } from "../src/skills.js";
 import { attributionTailOf } from "../src/data-attribution.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = 3091;
@@ -38,7 +39,6 @@ const BASE = `http://127.0.0.1:${PORT}`;
 let pass = 0;
 const fail = (m) => { console.error("FAIL:", m); try { proc.kill("SIGKILL"); } catch {} process.exit(1); };
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m); };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Mirror src/skills.js esc() (src/ledger-chrome.js): escape &, <, >, " and '.
 // Re-implemented here (instead of imported) so the test stays self-contained,
@@ -59,7 +59,7 @@ const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
 });
 
 try {
-  for (let i = 0; i < 40; i++) { try { if ((await fetch(`${BASE}/health`)).ok) break; } catch {} await sleep(500); }
+  await waitUntil(async () => { try { return (await fetch(`${BASE}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
 
   ok(SKILL_PACKS.length > 0, `source: SKILL_PACKS is non-empty (${SKILL_PACKS.length} packs)`);
 

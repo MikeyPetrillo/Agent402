@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requireTestPg } from "./lib/test-pg.js";
 import { startPgRelay } from "./lib/pg-relay.js";
+import { waitUntil } from "./lib/wait-until.js";
 requireTestPg({ label: "test-overlap-stores-pg" });
 const relay = await startPgRelay(process.env.STATE_DATABASE_URL);
 process.env.STATE_DATABASE_URL = relay.url;
@@ -208,8 +209,8 @@ try {
     await sdb.documents.del("email-status.json");
     EA.noteEmailOutcome(true, { provider: "p" }); EB.noteEmailOutcome(true, { provider: "p" }); EA.noteEmailOutcome(false, { status: 429, code: "LE_102", provider: "p" }); EB.noteEmailOutcome(true, { provider: "p" });
     let body = null;
-    for (let i = 0; i < 40; i++) { body = (await sdb.documents.get("email-status.json"))?.body; if ((body?.sentTotal || 0) + (body?.failedTotal || 0) >= 4) break; await new Promise((r) => setTimeout(r, 50)); }
-    ok(body?.sentTotal === 3 && body?.failedTotal === 1, `email: both containers' send counts add up in the row (${body?.sentTotal} sent, ${body?.failedTotal} failed)`);
+    await waitUntil(async () => { body = (await sdb.documents.get("email-status.json"))?.body; return (body?.sentTotal || 0) + (body?.failedTotal || 0) >= 4; }, { stepMs: 50 });
+    ok(body?.sentTotal === 3 && body?.failedTotal === 1, `email: both containers' send counts add up in the row inside the 60 s deadline (${body?.sentTotal} sent, ${body?.failedTotal} failed)`);
   }
 
   // ---- Stripe webhook tally --------------------------------------------------
@@ -223,8 +224,8 @@ try {
     await new Promise((r) => setTimeout(r, 300));
     for (let i = 0; i < 3; i++) { await SA.handleWebhook("{}", "sig").catch(() => {}); await SB.handleWebhook("{}", "sig").catch(() => {}); }
     let t = null;
-    for (let i = 0; i < 40; i++) { t = (await sdb.documents.get("stripe-subscriptions.json.webhooks.json"))?.body; if ((t?.verified || 0) >= 6) break; await new Promise((r) => setTimeout(r, 50)); }
-    ok(t?.verified === 6 && t?.byType?.["ping.test"] === 6, `stripe tally: both containers' verified webhooks add up in the row (${t?.verified})`);
+    await waitUntil(async () => { t = (await sdb.documents.get("stripe-subscriptions.json.webhooks.json"))?.body; return (t?.verified || 0) >= 6; }, { stepMs: 50 });
+    ok(t?.verified === 6 && t?.byType?.["ping.test"] === 6, `stripe tally: both containers' verified webhooks add up in the row inside the 60 s deadline (${t?.verified})`);
     delete process.env.STRIPE_WEBHOOK_SECRET;
   }
 

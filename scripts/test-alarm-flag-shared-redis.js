@@ -15,6 +15,7 @@
 // not coverage. Locally it prints how to point one at the test and exits 0.
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import { randomBytes } from "node:crypto";
+import { waitUntil } from "./lib/wait-until.js";
 
 if (!String(process.env.REDIS_URL || "").trim()) {
   const msg = "test-alarm-flag-shared-redis: no REDIS_URL; start a local redis and export REDIS_URL=redis://127.0.0.1:6379";
@@ -38,9 +39,9 @@ let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Poll a status reader until it reads `want` (the writes are fire and forget). */
-async function reads(fn, want, tries = 150) {
+async function reads(fn, want, deadlineMs = 60_000) {
   let last = null;
-  for (let i = 0; i < tries; i++) { last = (await fn()).status; if (last === want) break; await sleep(20); }
+  await waitUntil(async () => (last = (await fn()).status) === want, { deadlineMs, stepMs: 20 });
   return last;
 }
 const wallet = (n) => `0x${String(n).padStart(40, "a")}`;
@@ -59,7 +60,7 @@ ok(sharedLimitsMode() === "redis", `the shared store is Redis (${sharedLimitsMod
   ok(gwA.gatewaySettleBreakerGlobalAlarm().alarm === true, "container A's own alarm is raised by the trip");
   const word = await reads(() => gwB.gatewaySettleFailuresStatus(), "burst");
   ok(gwB.gatewaySettleBreakerGlobalAlarm().alarm === false, "container B's own latch stays clear (it recorded nothing)");
-  ok(word === "burst", `container B reads burst from the flag container A's trip wrote (${word})`);
+  ok(word === "burst", `container B reads burst inside the 60 s deadline from the flag container A's trip wrote (${word})`);
   const full = await gwB.gatewaySettleFailuresStatus({ full: true });
   ok(full.status === "burst" && Date.parse(full.until) > Date.now() && full.trips === 0, "container B's operator read carries the flag's lift time and none of its own trips");
 }
@@ -76,7 +77,7 @@ ok(sharedLimitsMode() === "redis", `the shared store is Redis (${sharedLimitsMod
   ok((await cgA.compositeGuardAlarmStatus()).status === "burst", "container A's own alarm is raised by the trip");
   const word = await reads(() => cgB.compositeGuardAlarmStatus(), "burst");
   ok(cgB._compositeGuardState().globalAlarmUntil === 0 || !(cgB._compositeGuardState().globalAlarmUntil > Date.now()), "container B's own latch stays clear (it recorded nothing)");
-  ok(word === "burst", `container B reads burst from the flag container A's trip wrote (${word})`);
+  ok(word === "burst", `container B reads burst inside the 60 s deadline from the flag container A's trip wrote (${word})`);
 }
 
 await gwA._gatewaySettleBreakerReset();

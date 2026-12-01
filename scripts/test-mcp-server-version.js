@@ -10,11 +10,11 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const pkg = JSON.parse(readFileSync(join(ROOT, "mcp", "package.json"), "utf8"));
 const registry = JSON.parse(readFileSync(join(ROOT, "mcp", "server.json"), "utf8"));
@@ -49,8 +49,8 @@ let exited = null;
 proc.on("exit", (code, signal) => { exited = { code, signal }; });
 try {
   let base = null;
-  for (let i = 0; i < 240 && !base && !exited; i++) { const m = log.match(/listening on :(\d+)/); if (m) base = `http://127.0.0.1:${m[1]}`; else await sleep(250); }
-  if (!base) throw new Error(`server never came up${exited ? ` (exited ${JSON.stringify(exited)})` : ""}:\n${log.slice(-800)}`);
+  await waitUntil(() => { const m = log.match(/listening on :(\d+)/); if (m) base = `http://127.0.0.1:${m[1]}`; return !!m || !!exited; }, { deadlineMs: 120_000, stepMs: 250 });
+  if (!base) throw new Error(`server did not come up inside the 120 s deadline${exited ? ` (exited ${JSON.stringify(exited)})` : ""}:\n${log.slice(-800)}`);
   const res = await fetch(`${base}/mcp`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },

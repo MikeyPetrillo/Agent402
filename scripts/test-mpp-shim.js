@@ -21,6 +21,7 @@ import { Fetch, Mppx as MppClient, evm } from "mppx/client";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { verifyTypedData } from "viem";
 import { translateCredential, translateCredentialDetailed, challengeHeaderFromPaymentRequired } from "../src/mpp-shim.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const PORT = 3077;
 const FAC_PORT = 3078;
@@ -34,7 +35,6 @@ let proc = null;
 let facilitator = null;
 const fail = (m) => { console.error("FAIL:", m); proc?.kill("SIGKILL"); facilitator?.close(); process.exit(1); };
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m); };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // The 402 body carries every key of the decoded PAYMENT-REQUIRED header,
 // deep-equal (the header stays authoritative; see src/payment-required-body.js).
 // A problem document explains itself in `detail`, so it carries every key but
@@ -84,7 +84,7 @@ proc = spawn(process.execPath, ["src/server.js"], {
 });
 
 try {
-  for (let i = 0; i < 120; i++) { try { if ((await fetch(`${B}/health`)).ok) break; } catch {} await sleep(500); }
+  await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
 
   // ---- 1. The 402 carries BOTH wires, and the MPP challenge is spec-sound ----
   const r402 = await fetch(`${B}/api/uuid`);

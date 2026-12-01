@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync, writeFileSync, statSync, readFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const { outcomeOf, rowOf, routerCallsReport, truncatePayer, windowOf, createRouterCallStore, keepDaysOf, OUTCOMES, MAX_DAYS, DEFAULT_DAYS, MAX_ROWS, MAX_PENDING } = await import("../src/router-calls.js");
 const { noteRouterRun } = await import("../src/tools/route-execute.js");
@@ -198,7 +199,7 @@ ok(bad === 5 && windowOf({ now: NOW }).days === DEFAULT_DAYS && windowOf({ days:
     await gap.text();
     const report = async (q = "", h = { "X-Operator-Token": TOKEN }) => fetch(`${base}/__operator/router-calls.json${q}`, { headers: h });
     let body = null;
-    for (let i = 0; i < 40; i++) { body = await (await report()).json(); if (body.total >= 3) break; await new Promise((r) => setTimeout(r, 100)); }
+    await waitUntil(async () => (body = await (await report()).json()).total >= 3, { stepMs: 100 });
     const outcomes = (body.calls || []).map((c) => `${c.status}:${c.outcome}`).sort();
     ok(own.status === 200 && body.calls?.some((c) => c.outcome === "own_tool" && c.tool === "hash" && c.priceUsd === 0 && c.slug === "route-execute"), `a booted router call by slug is recorded as our own tool, not charged in free mode (${outcomes.join(", ")})`);
     ok(unknown.status === 404 && body.calls?.some((c) => c.status === 404 && c.outcome === "refused"), "an unknown slug is recorded as refused");

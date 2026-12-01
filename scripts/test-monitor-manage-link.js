@@ -16,6 +16,7 @@ import { monitorsPage } from "../src/monitors-page.js";
 import { createManageLinkHandler, MANAGE_LINK_ANSWER, subManageMessage } from "../src/monitor-manage-link.js";
 import { createLimiter } from "../src/rate-limit.js";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok - " + m); } else { fail++; console.error("NOT OK - " + m); } };
@@ -136,7 +137,7 @@ await settle(1);
 ok(sent.length === 0, "an unknown email triggers no send");
 const rKnown = await post("KNOWN@example.com", "ip2");
 const bKnown = await rKnown.text();
-await settle(1);
+await waitUntil(() => sent.length >= 1, { stepMs: 10 }); await new Promise((r) => setTimeout(r, 50));
 ok(rUnknown.status === 200 && rKnown.status === 200 && bKnown === bUnknown, "a known and an unknown email get the same status and the same body");
 ok(JSON.parse(bKnown).message === MANAGE_LINK_ANSWER, "the answer is the fixed no-discovery sentence");
 ok(sent.length === 1, `a known email triggers exactly one send (${sent.length})`);

@@ -20,6 +20,7 @@ import { createServer } from "node:http";
 import { bootServer } from "./lib/boot-server.js";
 import { STOCK_SLUGS } from "../src/tools/stock-provider.js";
 import { STOCK_CORE_PACK_SLUGS as STOCK_PACK_SLUGS, STOCK_TRIMMED_PACK_SLUGS, STOCK_SERVED_PACK_SLUGS, PACK_PRICE_TABLE, PACK_PRICES_WITHOUT_STOCK } from "../src/skills.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 // The kit's published examples as the databento provider publishes them.
 process.env.STOCK_DATA_PROVIDER = "databento";
@@ -28,7 +29,6 @@ delete process.env.STOCK_DATA_PROVIDER;
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const servers = [];
 let facilitator = null, dbStub = null;
 const cleanup = () => { for (const s of servers) s.child.kill("SIGKILL"); facilitator?.close(); dbStub?.close(); };
@@ -132,8 +132,8 @@ try {
     // The payment gates are ready once a priced route asks 402 (the facilitator
     // read finishes after /health answers); only then is "no challenge" a finding.
     let priced = null;
-    for (let i = 0; i < 60; i++) { priced = await fetch(`${base}/api/crypto-price?coins=bitcoin`); if (priced.status === 402) break; await sleep(500); }
-    ok(priced.status === 402, `control: a priced route on the same boot asks 402 (got ${priced.status})`);
+    await waitUntil(async () => (priced = await fetch(`${base}/api/crypto-price?coins=bitcoin`)).status === 402, { stepMs: 500 });
+    ok(priced.status === 402, `control: a priced route on the same boot asks 402 inside the 60 s deadline (got ${priced.status})`);
     const bad = [];
     for (const path of [...[...STOCK_SLUGS].map((s) => `/api/${s}?symbol=AAPL`), ...[...STOCK_PACK_SLUGS].map((s) => `/api/skill/${s}`)]) {
       for (const method of ["GET", "POST"]) {

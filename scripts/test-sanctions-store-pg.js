@@ -28,6 +28,7 @@ import { requireTestPg } from "./lib/test-pg.js";
 import { bound, gapMeter } from "./lib/ours-clock.js";
 import { stallSyncWrites } from "./lib/stalled-disk.js";
 import { startPgRelay } from "./lib/pg-relay.js";
+import { waitUntil } from "./lib/wait-until.js";
 const { url } = requireTestPg({ label: "test-sanctions-store-pg" });
 // Through a relay, so the last section can cut the database mid-save.
 const relay = await startPgRelay(url);
@@ -205,7 +206,7 @@ try {
       await settle();
       const m = gapMeter(1);
       let flushed = false;
-      for (let i = 0; i < 40 && !flushed; i++) { flushed = await doc.flush(); if (!flushed) await new Promise((r) => setTimeout(r, 200)); }
+      flushed = await waitUntil(() => doc.flush(), { stepMs: 200 });
       await settle();
       const gap = m.stop();
       const r = await rowOf("t-outage.json");

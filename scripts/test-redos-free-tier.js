@@ -43,6 +43,7 @@ import { FREE_TIER_SLUGS } from "../src/free-tier.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { oursMs, bound, OURS_READING } from "./lib/ours-clock.js";
 import { shardFromEnv, pickShard, runsSoloChecks } from "./lib/ci-shards.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const BOUND_MS = Number(process.env.REDOS_BOUND_MS) || 250;
@@ -292,13 +293,13 @@ async function timedCall(B, job) {
 
 try {
   let B = null;
-  for (let i = 0; i < 180 && !B; i++) {
+  await waitUntil(() => {
     const m = srvLog.match(/listening on :(\d+)/);
     if (m) B = `http://127.0.0.1:${m[1]}`;
-    else await sleep(500);
-  }
-  if (!B) throw new Error(`server never came up:\n${srvLog.slice(-800)}`);
-  for (let i = 0; i < 60; i++) { try { if ((await fetch(`${B}/health`)).ok) break; } catch { /* not yet */ } await sleep(500); }
+    return Boolean(B);
+  }, { deadlineMs: 120_000, stepMs: 500 });
+  if (!B) throw new Error(`server never came up inside the 120 s deadline:\n${srvLog.slice(-800)}`);
+  await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; /* not yet */ } }, { deadlineMs: 120_000, stepMs: 500 });
   ok(true, `offline server booted at ${B}`);
   await sleep(3000); // let boot-time work settle before measuring
 

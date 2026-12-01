@@ -28,6 +28,7 @@ import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { bootServer } from "./lib/boot-server.js";
 import { urlMatches } from "./lib/url-host.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 delete process.env.UPSTREAM_COSTS_JSON;
 delete process.env.UPSTREAM_COSTS_FILE;
@@ -414,18 +415,18 @@ setEnv({});
   const child = srv.child;
   const url = srv.url;
   let up = false;
-  for (let i = 0; i < 240 && !up; i++) {
+  await waitUntil(async () => {
     try { up = (await realFetch(`${url}/health`)).ok; } catch { /* booting */ }
-    if (!up) await new Promise((r) => setTimeout(r, 500));
-  }
+    return up;
+  }, { deadlineMs: 120_000, stepMs: 500 });
   try {
-    ok(up, "server booted with the direct upstream configured");
+    ok(up, "server booted inside the 120 s deadline with the direct upstream configured");
     let pub = null;
-    for (let i = 0; i < 40; i++) {
+    const refreshed = await waitUntil(async () => {
       pub = await (await realFetch(`${url}/api/gateway-status`)).json().catch(() => null);
-      if (pub?.directUpstream?.status === "ok") break;
-      await new Promise((r) => setTimeout(r, 250));
-    }
+      return pub?.directUpstream?.status === "ok";
+    }, { stepMs: 250 });
+    ok(refreshed, `the background refresh at boot reads ok inside the 60 s deadline (${JSON.stringify(pub?.directUpstream)})`);
     ok(pub?.directUpstream?.status === "ok" && Object.keys(pub.directUpstream).join(",") === "status", `the background refresh ran at boot; gateway-status carries the word only (${JSON.stringify(pub?.directUpstream)})`);
     const op = await (await realFetch(`${url}/api/gateway-status`, { headers: { "X-Operator-Token": TOKEN } })).json().catch(() => null);
     ok(op?.directUpstream?.status === "ok" && Object.keys(op.directUpstream).join(",") === "status", "the operator read of gateway-status carries no reason while ok");

@@ -36,6 +36,7 @@ import {
 import { HEADER_NOTE_KEY, withoutPaymentRequired } from "../src/payment-required-body.js";
 import { CORS_DEFAULT_ALLOW_HEADERS } from "../src/cors.js";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, proc = null, facilitator = null;
 const serverLog = [];
@@ -219,8 +220,7 @@ const boundBase = async (child) => {
   return port ? `http://127.0.0.1:${port}` : null;
 };
 const waitUp = async (base) => {
-  for (let i = 0; i < 240; i++) { try { if ((await fetch(`${base}/health`)).ok) return true; } catch { /* booting */ } await sleep(500); }
-  return false;
+  return waitUntil(async () => { try { return (await fetch(`${base}/health`)).ok; } catch { return false; /* booting */ } }, { deadlineMs: 120_000, stepMs: 500 });
 };
 
 const GW = JSON.stringify({ model: "openai/gpt-5", max_tokens: 300, messages: [{ role: "user", content: "Reply with the single word: settled" }] });

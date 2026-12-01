@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 import { EVM_RUN_SECONDS, runTimeNote } from "../src/evm-validity.js";
 import { settleFirstSlugs } from "../src/settle-first-tools.js";
 import { SETTLE_FIRST_SENTENCE } from "../src/settle-first-copy.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -20,7 +21,7 @@ const proc = spawn(process.execPath, ["src/server.js"], {
 });
 try {
   const B = `http://127.0.0.1:${PORT}`;
-  for (let i = 0; i < 120; i++) { try { if ((await fetch(`${B}/health`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 500)); }
+  await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
   const j = await (await fetch(`${B}/api/pricing`)).json();
   const eps = j.endpoints || j;
   const bySlug = new Map(eps.map((e) => [e.slug, e]));

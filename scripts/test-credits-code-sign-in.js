@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import express from "express";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const DIR = mkdtempSync(join(tmpdir(), "credits-code-"));
 process.on("exit", () => rmSync(DIR, { recursive: true, force: true }));
@@ -87,7 +88,7 @@ async function ask(email, { ip = "198.51.100.1", pack } = {}) {
   const before = mail.length;
   const r = await req("/credits/account/sign-in", { method: "POST", body: { email, ...(pack ? { pack } : {}) }, headers: { ...SAME, "x-test-ip": ip } });
   const body = await r.json();
-  for (let i = 0; i < 50 && mail.length === before; i++) await new Promise((res) => setTimeout(res, 10));
+  await waitUntil(() => mail.length > before, { stepMs: 10 });
   return { status: r.status, body, cookie: pair(cookieNamed(r, CODE_COOKIE)), setCookie: cookieNamed(r, CODE_COOKIE), code: codeOf(mail[before]), mail: mail[before] };
 }
 const typeCode = (cookie, code, ip = "198.51.100.1") => req("/credits/account/sign-in/code", { method: "POST", body: { code }, headers: { ...SAME, cookie, "x-test-ip": ip } });

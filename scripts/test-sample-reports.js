@@ -12,6 +12,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { bootServer } from "./lib/boot-server.js";
 import { SAMPLES, SAMPLE_PRODUCTS, sampleLinkFor, samplePaths, endsMidSentence, midSentence } from "../src/sample-reports.js";
 import { HUMAN_PRODUCTS } from "../src/human-checkout.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0;
 let proc = null;
@@ -138,7 +139,7 @@ try {
       prep(dom.window.document.getElementById("app"));
       dom.window.fetch = async (u, o) => { calls.push([String(u), o && o.method]); return { ok: true, json: async () => (String(u).includes("/api/buy") ? {} : drawnPage.j) }; };
       dom.window.eval(viewerJs);
-      for (let i = 0; i < 20 && calls.length === 0; i++) await sleep(10);
+      await waitUntil(() => calls.length > 0, { stepMs: 10 });
       await sleep(30);
       return { dom, calls, app: dom.window.document.getElementById("app") };
     };

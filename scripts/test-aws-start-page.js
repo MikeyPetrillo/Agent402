@@ -22,6 +22,7 @@ import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import { bootPaidServer } from "./lib/paid-boot.js";
 import { pageText } from "./lib/html-text.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const { AWS_DEFAULT_SLUGS } = await import("../src/aws-marketplace-gate.js");
 const { AWS_LISTING_GROUPS, awsDescriptionOf, awsPointersIn, sentencesOf } = await import("../src/aws-listing.js");
@@ -62,7 +63,8 @@ try {
   const origin = new URL(/<link rel="canonical" href="([^"]+)\/terms"/.exec(termsHtml)[1]).origin;
   // The gate is built asynchronously: the page answers once it is.
   let page;
-  for (let i = 0; i < 50; i++) { page = await fetch(`${srv.url}/aws/start`); if (page.status === 200) break; await new Promise((r) => setTimeout(r, 200)); }
+  const built = await waitUntil(async () => (page = await fetch(`${srv.url}/aws/start`)).status === 200, { stepMs: 200 });
+  ok(built, `the gate is built and /aws/start answers inside the 60 s deadline (${page.status})`);
   const op = await (await fetch(`${srv.url}/__operator/aws.json`, { headers: { "x-operator-token": OP } })).json();
   const served = op.routes || [];
   ok(op.enabled === true && served.length === 74 && (op.notServed || []).length === 0, `defaults: 74 served, none refused (${served.length} served; refused ${JSON.stringify(op.notServed)})`);

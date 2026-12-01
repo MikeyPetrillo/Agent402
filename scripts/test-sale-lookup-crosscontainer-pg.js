@@ -12,6 +12,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { requireTestPg } from "./lib/test-pg.js";
+import { waitUntil } from "./lib/wait-until.js";
 requireTestPg({ label: "test-sale-lookup-crosscontainer-pg" });
 
 let pass = 0, fail = 0;
@@ -58,12 +59,11 @@ try {
       await holder.query(`LOCK TABLE ${S}.sale_feedback IN ACCESS EXCLUSIVE MODE`);
       const running = sl.salesLedgerRefresh();
       let waiting = false;
-      for (let i = 0; i < 200 && !waiting; i++) {
+      waiting = await waitUntil(async () => {
         const r = await other.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%sale_feedback%'");
-        waiting = r.rows[0].n > 0;
-        if (!waiting) await new Promise((r2) => setTimeout(r2, 25));
-      }
-      ok(waiting, "a pull is running, past its read of the sales table");
+        return r.rows[0].n > 0;
+      }, { stepMs: 25 });
+      ok(waiting, "a pull is running, past its read of the sales table, inside the 60 s deadline");
       await other.query(`INSERT INTO ${S}.sales (ts, slug, price_usd, rail, network, payer, tx, internal, wire) VALUES ($1, 'uuid', 0.001, 'usdc', 'base', $2, $3, 0, 'x402')`, [Date.now(), BUYER, TX2]);
       const lookup = sl.saleByTxFresh(TX2);
       await new Promise((r) => setTimeout(r, 100));

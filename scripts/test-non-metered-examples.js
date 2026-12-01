@@ -300,6 +300,7 @@ import { isFredMaintenancePage, fredMaintenanceError } from "../src/tools/macro-
 import { dnsSourceVerdict, packOutageVerdict, upstreamOutageVerdict, bundleOutageVerdict, upstreamFailureLogPath, failuresBetween, directReadStatus, hollowAnswerVerdict, sourceAllowanceVerdict, declaredSourceVerdict, directReadAnswer, directReadWithin, pairedReadUrls, pairedReadWithin } from "./lib/upstream-outage.js";
 import { CG_API_HOSTS } from "../src/tools/coingecko-endpoint.js";
 import { BUNDLE_LEGS } from "../src/tools/bundle-kit.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 // WHICH TOOLS HAVE AN UPSTREAM. WALLET_ONLY_SLUGS (src/pow.js) is the egress
 // set: a tool outside it is graded below as pure computation, where a 429 or
@@ -730,11 +731,8 @@ let srv = null;
 let srvLog = "";
 async function boot() {
   if (EXTERNAL) {
-    for (let i = 0; i < 60; i++) {
-      try { if ((await fetch(`${TARGET}/health`)).ok) return; } catch { /* */ }
-      await sleep(500);
-    }
-    throw new Error(`external server at ${TARGET} never became healthy`);
+    if (await waitUntil(async () => { try { return (await fetch(`${TARGET}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 })) return;
+    throw new Error(`external server at ${TARGET} did not become healthy inside the 120 s deadline`);
   }
   // Strip metered keys so a mis-filter cannot burn budget even if a slug slips
   // through. Keep DATA_GOV unset → DEMO_KEY (honest free-public path).
@@ -761,12 +759,13 @@ async function boot() {
   srv = spawn(process.execPath, ["--import", "./scripts/lib/own-examples-preload.js", "--import", "./scripts/lib/upstream-failure-log-preload.js", "src/server.js"], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
   srv.stdout.on("data", (d) => { srvLog += d; if (srvLog.length > 200_000) srvLog = srvLog.slice(-100_000); });
   srv.stderr.on("data", (d) => { srvLog += d; if (srvLog.length > 200_000) srvLog = srvLog.slice(-100_000); });
-  for (let i = 0; i < 120; i++) {
-    try { if ((await fetch(`${TARGET}/health`)).ok) return; } catch { /* */ }
+  const up = await waitUntil(async () => {
+    try { if ((await fetch(`${TARGET}/health`)).ok) return true; } catch { /* */ }
     if (srv.exitCode != null) throw new Error(`server exited ${srv.exitCode}:\n${srvLog.slice(-800)}`);
-    await sleep(500);
-  }
-  throw new Error(`server never came up:\n${srvLog.slice(-800)}`);
+    return false;
+  }, { deadlineMs: 120_000, stepMs: 500 });
+  if (up) return;
+  throw new Error(`server did not come up inside the 120 s deadline:\n${srvLog.slice(-800)}`);
 }
 
 function stop() {

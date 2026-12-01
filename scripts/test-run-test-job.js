@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { load } from "js-yaml";
 import { expandedDeployWorkflow, rawDeployWorkflow } from "./lib/ci-workflow.js";
 import { evalIf, fillExpressions, rewritePort, testCalls, runBash, serverStepEnv } from "./ci/run-test-job.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const RUNNER = join(ROOT, "scripts", "ci", "run-test-job.js");
@@ -105,8 +106,8 @@ ok(rewritePort("sudo dmesg | x || true\n  sudo -n ls", 1) === "sudo -n dmesg | x
     const bg = existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8").trim()) : 0;
     const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
     let gone = false;
-    for (let i = 0; i < 50 && !gone; i++) { gone = bg > 0 && !alive(bg); if (!gone) await new Promise((r) => setTimeout(r, 100)); }
-    ok(bg > 0 && gone, `the step's background child dies with it (pid ${bg})`);
+    gone = await waitUntil(() => bg > 0 && !alive(bg), { stepMs: 100 });
+    ok(bg > 0 && gone, `the step's background child dies with it inside the 60 s deadline (pid ${bg})`);
     if (bg > 0 && alive(bg)) try { process.kill(bg, "SIGKILL"); } catch {}
     writeFileSync(join(dir, "quick.sh"), "exit 0\n");
     const quick = runBash(join(dir, "quick.sh"), { PATH: process.env.PATH }, { cwd: dir, logFd: "ignore" });

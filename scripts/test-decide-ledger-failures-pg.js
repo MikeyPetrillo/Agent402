@@ -23,6 +23,7 @@ import Database from "better-sqlite3";
 import { requireTestPg } from "./lib/test-pg.js";
 import { startPgRelay } from "./lib/pg-relay.js";
 import { journalHolds } from "./lib/journal-probe.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const CHILD = process.env.DECIDE_FAIL_CHILD === "1";
 if (!CHILD) requireTestPg({ label: "test-decide-ledger-failures-pg" });
@@ -268,7 +269,7 @@ if (CHILD) {
       if (String(process.env.REDIS_URL || "").trim()) ok(o.claims === 0, `...the exited child never claimed its journal, so no lease of a gone holder stands in the restart's way (${o.claims} claims)`);
       const L2 = openDecideLedger(join(childDir, "ledger.db"));
       await L2.ready;
-      for (let i = 0; i < 30 && L2.pendingCount(); i++) await wait(100);
+      ok(await waitUntil(() => !L2.pendingCount(), { stepMs: 100 }), "...the restarted ledger drains its journal inside the 60 s deadline");
       const runRow = (await q(`SELECT status, spent_micro FROM ${T("runs")} WHERE id = $1`, [o.runId]))[0];
       const credits = await q(`SELECT state, amount_micro FROM ${T("credits")} WHERE decision_id = $1`, [o.decisionId]);
       const holds = await q(`SELECT micro FROM ${T("seller_spend")} WHERE run_id = $1`, [o.runId]);

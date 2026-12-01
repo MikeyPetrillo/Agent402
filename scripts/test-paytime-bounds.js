@@ -41,6 +41,7 @@ import { x402ResourceServer } from "@x402/core/server";
 import { buildRouteExecuteTool, SVM_BUDGET_MS_DEFAULT } from "../src/tools/route-execute.js";
 import { bootServer } from "./lib/boot-server.js";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, proc = null, facilitator = null, orStub = null;
 const serverLog = [];
@@ -780,8 +781,8 @@ const hangUpMidRun = async (t, payer, ip, counter) => {
 
 try {
   let up = false;
-  for (let i = 0; i < 120; i++) { try { if ((await fetch(`${B}/health`)).ok) { up = true; break; } } catch { /* booting */ } await sleep(500); }
-  ok(up, "paid server booted with the OpenRouter stub preload");
+  up = await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; /* booting */ } }, { deadlineMs: 120_000, stepMs: 500 });
+  ok(up, "paid server booted with the OpenRouter stub preload inside the 120 s deadline");
 
   // 2a. Control: a connected buyer with a stock authorization is served.
   {

@@ -34,6 +34,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports
 import "./lib/file-mode.js";
 import { bootPaidWires, WIRES, tallyOf, sleep } from "./lib/paid-wires-rig.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, rig = null;
 const fail = async (m) => { console.error(`FAIL - ${m}`); for (const l of (rig?.log() || "").split("\n").filter(Boolean).slice(-25)) console.error("  server:", l.slice(0, 300)); await rig?.stop().catch(() => {}); process.exit(1); };
@@ -47,11 +48,10 @@ const HARD_MAX = 10, UNREAD_MAX = 4, N_BURST = 30, N_HONEST = 20;
 const BREAKER_ENV = { GATEWAY_SETTLE_BREAKER_HARD_MAX: String(HARD_MAX), GATEWAY_SETTLE_BREAKER_WINDOW_MS: "600000" };
 const idle = async () => {
   let s = null;
-  for (let i = 0; i < 100; i++) {
+  await waitUntil(async () => {
     s = await rig.operator("/api/gateway-status");
-    if (s?.inflightCover?.runsInFlight === 0 && s?.inflightCover?.walletsInFlight === 0 && s?.settleFailures?.runsInFlightCounted === 0) return s;
-    await sleep(200);
-  }
+    return s?.inflightCover?.runsInFlight === 0 && s?.inflightCover?.walletsInFlight === 0 && s?.settleFailures?.runsInFlightCounted === 0;
+  }, { stepMs: 200 });
   return s;
 };
 
@@ -184,7 +184,7 @@ try {
       const gcred = await rig.credentialFor(genuine, SQL);
       const r0 = rig.st.keyReads;
       const fp = Promise.all(fcreds.map((c) => rig.send(SQL, c)));
-      for (let i = 0; i < 100 && rig.st.keyReads - r0 < 16; i++) await sleep(10);
+      await waitUntil(() => rig.st.keyReads - r0 >= 16, { stepMs: 10 });
       const t1 = Date.now();
       const g = await rig.send(SQL, gcred);
       const gt = Date.now() - t1;
@@ -375,7 +375,7 @@ try {
       const o = rig.outcomesOf(w);
       await ok(o.attempts === 12 && o.refused === 11, `${wire}: 12 runs covered when admitted, 11 refused for funds at settlement (${JSON.stringify(o)}; ${JSON.stringify(tallyOf(rs))})`);
       let g = null;
-      for (let i = 0; i < 25; i++) { g = await rig.operator("/api/gateway-status"); if (g.settleFailures.overrunTrips > trips) break; await sleep(200); }
+      await waitUntil(async () => (g = await rig.operator("/api/gateway-status")).settleFailures.overrunTrips > trips, { stepMs: 200 });
       trips++;
       await ok(g.settleFailures.status === "burst" && g.settleFailures.overrunTrips === trips, `${wire}: settleFailures reads burst (${g.settleFailures.status}, trips ${g.settleFailures.overrunTrips})`);
       await ok((await rig.gatewayStatus()).settleFailures.status === "burst", `${wire}: the public word reads burst`);

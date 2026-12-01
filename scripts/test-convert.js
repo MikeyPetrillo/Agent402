@@ -25,6 +25,7 @@ import { dirname, join } from "node:path";
 import * as gen from "../src/tools/convert-gen.js";
 import { KIT2 } from "../src/tools/kit2.js";
 import { CATALOG_FLOOR } from "./sync-count.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const { UNIT_CATEGORIES, convertAnyUnit } = gen;
 
@@ -136,7 +137,6 @@ catch (e) { ok(e.statusCode === 400 && e.message.includes("length") && e.message
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = 3097;
 const BASE = `http://127.0.0.1:${PORT}`;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
   cwd: ROOT,
@@ -175,9 +175,8 @@ const assert410 = async (label, res, { value, from, to }) => {
 };
 
 try {
-  let up = false;
-  for (let i = 0; i < 40; i++) { try { if ((await fetch(`${BASE}/health`)).ok) { up = true; break; } } catch {} await sleep(500); }
-  ok(up, "free-mode server boots (health 200)");
+  const up = await waitUntil(async () => { try { return (await fetch(`${BASE}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
+  ok(up, "free-mode server boots inside the 120 s deadline (health 200)");
 
   // Old POST form: body {value} — transparently served, real conversion.
   await assertServed("POST retired route served",

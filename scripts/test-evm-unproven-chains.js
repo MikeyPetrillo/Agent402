@@ -10,6 +10,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "evm-unproven-chains-test-"));
 process.env.OUTBOUND_LEDGER_FILE = join(scratch, "outbound-spend.ndjson");
@@ -192,11 +193,12 @@ reset();
   const read = async (extra) => {
     const srv = await bootServer({ stores: "evm-unproven", env: { ...bootEnv, ...extra } });
     try {
-      for (let i = 0; i < 120; i++) {
-        try { const r = await fetch(`${srv.url}/api/index?seller=${encodeURIComponent(origin)}`); if (r.ok) return (await r.json()).tools?.[0] || null; } catch { /* booting */ }
-        await new Promise((r) => setTimeout(r, 500));
-      }
-      return null;
+      let row = null;
+      await waitUntil(async () => {
+        try { const r = await fetch(`${srv.url}/api/index?seller=${encodeURIComponent(origin)}`); if (r.ok) { row = (await r.json()).tools?.[0] || null; return true; } } catch { /* booting */ }
+        return false;
+      }, { deadlineMs: 120_000, stepMs: 500 });
+      return row;
     } finally { await srv.stop(); }
   };
   const listed = await read({ SOR_EVM_UNPROVEN_CHAINS: "celo" });

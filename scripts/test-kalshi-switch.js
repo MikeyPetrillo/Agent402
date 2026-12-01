@@ -18,6 +18,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { createServer } from "node:http";
 import { bootServer } from "./lib/boot-server.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 delete process.env.KALSHI_TOOLS;
 const { KALSHI_SLUGS, kalshiToolsEnabled } = await import("../src/kalshi-switch.js");
@@ -25,7 +26,6 @@ const { PREDICTION_MARKET_TOOLS, predictionMarketToolsEnabled } = await import("
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const servers = [];
 let facilitator = null;
 const cleanup = () => { for (const s of servers) s.child.kill("SIGKILL"); facilitator?.close(); };
@@ -145,7 +145,7 @@ try {
       X402_SYNC_ON_START: "",
       FACILITATOR_URL: `http://127.0.0.1:${FAC_PORT}`, AGENT402_BASE_RPC: `http://127.0.0.1:${FAC_PORT}/rpc`, TRUST_PROXY_HOPS: "1", CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", MPP_SECRET_KEY: "", TEMPO_API_KEY: "", STRIPE_SECRET_KEY: "" });
     let priced = null;
-    for (let i = 0; i < 60; i++) { priced = await fetch(`${base}/api/crypto-price?coins=bitcoin`); if (priced.status === 402) break; await sleep(500); }
+    await waitUntil(async () => (priced = await fetch(`${base}/api/crypto-price?coins=bitcoin`)).status === 402, { stepMs: 500 });
     ok(priced.status === 402, `control: a priced route on the same boot asks 402 (got ${priced.status})`);
     const bad = [];
     for (const s of KALSHI_SLUGS) {

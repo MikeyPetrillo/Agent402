@@ -42,6 +42,7 @@ import { buildReportReadyEmail } from "../src/email.js";
 import { reportDoneHtml } from "../src/report-prerender.js";
 import { CONFORMANCE_PATH } from "../src/conformance.js";
 import { withSignedReceipt, MCP_SIGNED_RECEIPT_META } from "../src/mcp-http.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, rig = null;
 const fail = async (m) => { console.error(`FAIL - ${m}`); for (const l of (rig?.log() || "").split("\n").filter(Boolean).slice(-20)) console.error("  server:", l.slice(0, 300)); await rig?.stop().catch(() => {}); process.exit(1); };
@@ -340,7 +341,7 @@ const strictJson = (events) => events.every((e) => e.data === "[DONE]" || (() =>
   const stripe = { checkout: { sessions: { retrieve: async (id) => { const s = sessions[id]; if (!s) throw new Error("No such session"); return s; } } }, refunds: { create: async () => ({ id: "re_1" }) } };
   const generate = async (_kind, slug, input) => ({ report: `# REPORT (${slug})\n\nAnalysis of ${input}. [1]`, title: `T:${input}`, sources: [], tables: [] });
   const hc = createHumanCheckout({ stripe, generate, baseUrl: "https://agent402.tools", storeDir: dir, onSale: () => {}, signDelivery: (d) => createCheckoutReceipt({ iss: "https://agent402.tools", ...d }, signer), log: () => {} });
-  const done = async (id) => { for (let i = 0; i < 100; i++) { const r = await hc.fulfill(id); if (r.status !== "generating") return r; await new Promise((res) => setTimeout(res, 10)); } return hc.fulfill(id); };
+  const done = async (id) => { let r = null; await waitUntil(async () => (r = await hc.fulfill(id)).status !== "generating", { stepMs: 10 }); return r; };
   const rec = await done("cs_receipt_paid");
   const v = verifyReceipt(rec.receipt || "", { keys, responseBody: rec.report, request: { method: "POST", path: CHECKOUT_RECEIPT_PATH, body: { product: "dossier", input: "AAPL" } } });
   await ok(rec.status === "done" && v.valid && v.checks.response && v.checks.request, `a delivered card report carries a receipt over the checkout and the report's text (${v.reason})`);
@@ -391,7 +392,7 @@ try {
     {
       const url = r.headers.get("x-agent402-receipt-url") || "";
       let got = null;
-      for (let i = 0; i < 20 && !got; i++) { const g = await fetch(url.replace(/^https?:\/\/[^/]+/, rig.url)); if (g.status === 200) got = await g.json(); else await new Promise((res) => setTimeout(res, 100)); }
+      await waitUntil(async () => { const g = await fetch(url.replace(/^https?:\/\/[^/]+/, rig.url)); if (g.status === 200) got = await g.json(); return Boolean(got); }, { stepMs: 100 });
       const bySettlement = await fetch(`${rig.url}/api/receipt/${encodeURIComponent(cv.record.settlement)}`);
       await ok(/\/api\/receipt\/[A-Za-z0-9_-]{22}$/.test(url) && got?.receipt === receipt && verifyReceipt(got.receipt, { keys: keyDoc.keys, responseBody: body }).valid, `${wire}: the stream's head names GET /api/receipt/<token>, which answers the same receipt the stream carried`);
       await ok(bySettlement.status === 400, `${wire}: the receipt is not read by the call's public settlement (${bySettlement.status})`);
@@ -431,7 +432,7 @@ try {
     {
       const url = s.headers.get("x-agent402-receipt-url") || "";
       let got = null;
-      for (let i = 0; i < 20 && !got && url; i++) { const g = await fetch(url.replace(/^https?:\/\/[^/]+/, rig.url)); if (g.status === 200) got = await g.json(); else await new Promise((res) => setTimeout(res, 100)); }
+      if (url) await waitUntil(async () => { const g = await fetch(url.replace(/^https?:\/\/[^/]+/, rig.url)); if (g.status === 200) got = await g.json(); return Boolean(got); }, { stepMs: 100 });
       const { body: sb, receipt: sr } = splitStreamedReceipt(sbytes);
       await ok(/\/api\/receipt\/[A-Za-z0-9_-]{22}$/.test(url) && got?.receipt === sr && verifyReceipt(got.receipt, { keys: keyDoc.keys, responseBody: sb }).valid, `credits: the stream's head names GET /api/receipt/<token>, which answers the receipt the stream carried (${url ? "named" : "no header"})`);
     }

@@ -12,6 +12,7 @@
 // not coverage. Locally it prints how to point one at the test and exits 0.
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import { randomBytes } from "node:crypto";
+import { waitUntil } from "./lib/wait-until.js";
 
 if (!String(process.env.REDIS_URL || "").trim()) {
   const msg = "test-upstream-hard-caps-redis: no REDIS_URL; start a local redis and export REDIS_URL=redis://127.0.0.1:6379";
@@ -30,7 +31,6 @@ const B = await import("../src/upstream-hard-caps.js?container=b");
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 const T0 = Date.parse("2026-10-19T12:00:00Z");
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 ok(sharedLimitsMode() === "redis", `the shared store is Redis (${sharedLimitsMode()})`);
 ok(A !== B && A.hardCapStatus !== B.hardCapStatus, "two separate module instances (two containers)");
@@ -46,12 +46,12 @@ ok(A !== B && A.hardCapStatus !== B.hardCapStatus, "two separate module instance
   await A.syncHardCaps(T0);
   // A's flush is fire and forget; B's sync reads the shared total once it lands.
   let seen = 0;
-  for (let i = 0; i < 100 && seen < 5; i++) {
+  await waitUntil(async () => {
     await B.syncHardCaps(T0);
     seen = B.hardCapStatus(T0).upstreams.brave.usedToday;
-    if (seen < 5) await sleep(20);
-  }
-  ok(seen === 5, `container B reads the day's shared total after syncing (usedToday ${seen})`);
+    return seen >= 5;
+  }, { stepMs: 20 });
+  ok(seen === 5, `container B reads the day's shared total after syncing, inside the 60 s deadline (usedToday ${seen})`);
   ok(B.takeHardCap("brave", T0) === false, "container B refuses its first call once the shared total reached the ceiling");
   const after = B.hardCapStatus(T0);
   ok(after.upstreams.brave.status === "capped" && after.upstreams.brave.refusedToday === 1, "container B reads capped and counts its refusal");

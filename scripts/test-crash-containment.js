@@ -32,10 +32,10 @@ import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { copyModuleTree } from "./lib/tree-copy.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.log("FAIL -", m); } };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const ROOT = realpathSync(join(dirname(fileURLToPath(import.meta.url)), ".."));
 const SRC = join(ROOT, "src");
@@ -204,13 +204,12 @@ try {
   proc.stdout.on("data", (d) => { stdout += d; });
   proc.stderr.on("data", (d) => { stderr += d; });
   let port = 0;
-  for (let i = 0; i < 600 && !port; i++) {
+  await waitUntil(() => {
     const m = stdout.match(/listening on :(\d+)/);
     if (m) port = Number(m[1]);
-    else if (proc.exitCode !== null) break;
-    else await sleep(100);
-  }
-  ok(port > 0, `server booted on port ${port}`);
+    return port > 0 || proc.exitCode !== null;
+  }, { deadlineMs: 120_000, stepMs: 100 });
+  ok(port > 0, `server booted inside the 120 s deadline on port ${port}`);
   const base = `http://127.0.0.1:${port}`;
   const op = { headers: { authorization: `Bearer ${TOKEN}` } };
   const alive = async () => { try { return (await fetch(`${base}/health`)).ok && proc.exitCode === null; } catch { return false; } };

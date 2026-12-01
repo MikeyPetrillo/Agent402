@@ -47,6 +47,7 @@ import { P256, Secp256k1, Hash, Hex } from "ox";
 import { TxEnvelopeTempo, SignatureEnvelope, KeyAuthorization, AccountConfig } from "ox/tempo";
 import { bootServer } from "./lib/boot-server.js";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { console.error("FAIL:", m); process.exit(1); } };
@@ -517,7 +518,7 @@ const activeRec = (key, extra = {}) => ({ signatureType: 0, keyId: key, expiry: 
     // The flood's own next key is still refused at once.
     ok((await Promise.race([read(4000, A), sleep(200).then(() => "waiting")])) === KEYCHAIN_UNAVAILABLE, "B: the flooding address's own next key is unavailable at once");
     // Drain everything.
-    for (let i = 0; i < 400 && (q.readsInFlight() || q.readsQueued()); i++) { while (gates.length) gates.shift()(); await sleep(1); }
+    await waitUntil(() => { if (!(q.readsInFlight() || q.readsQueued())) return true; while (gates.length) gates.shift()(); return false; }, { stepMs: 1 });
     await Promise.all([...flood, ...others, late]);
     ok(q.readsInFlight() === 0 && q.readsQueued() === 0 && q.callersHolding() === 0, `B: every read and place is released once the reads end (${q.callersHolding()} addresses still counted)`);
   }
@@ -732,8 +733,8 @@ async function listen(app) {
     for (let i = 0; i < 16; i++) flood.push(get("/plain", oxKeychain({ account: victim, key: generatePrivateKey() })));
     // Every slot held before the genuine key is sent (the requests above are
     // read in the server as they arrive, which a loaded machine can delay).
-    for (let i = 0; i < 500 && flooded.readsInFlight() < 16; i++) await sleep(10);
-    ok(flooded.readsInFlight() === 16, `C: precondition: 16 key reads in flight hold every slot (${flooded.readsInFlight()})`);
+    await waitUntil(() => flooded.readsInFlight() >= 16, { stepMs: 10 });
+    ok(flooded.readsInFlight() === 16, `C: precondition: 16 key reads in flight hold every slot inside the 60 s deadline (${flooded.readsInFlight()})`);
     const tq = Date.now();
     const full = await get("/plain", TX_AGENT);
     const fullMs = Date.now() - tq;
@@ -824,7 +825,7 @@ async function listen(app) {
   const call = async (raw, { from, wait = false } = {}) => { const r = await fetch(`${url}/hold${wait ? "?wait=1" : ""}`, { headers: { Authorization: credential(raw), "X-Forwarded-For": from } }); return { status: r.status, body: await r.json().catch(() => ({})) }; };
   const hold = () => { let done; const promise = new Promise((r) => { done = r; }); open = { promise, done }; };
   const X = "198.51.100.7", Y = "203.0.113.9", Z = "192.0.2.44";
-  const until = async (cond) => { for (let i = 0; i < 300 && !cond(); i++) await sleep(10); return cond(); };
+  const until = async (cond) => { await waitUntil(cond, { stepMs: 10 }); return cond(); };
   const idle = () => until(() => inflightCoverStatus().runsInFlight === 0);
   try {
     // A new config for every request, each naming a different funded account.
@@ -1111,8 +1112,8 @@ async function listen(app) {
   process.on("exit", (code) => { if (code) console.error(`--- server log (last ${serverLog.length} lines) ---\n${serverLog.join("\n")}`); try { proc.kill("SIGKILL"); } catch { /* gone */ } });
   try {
     let healthy = false;
-    for (let i = 0; i < 120 && !healthy; i++) { try { healthy = (await fetch(`${B}/health`)).ok; } catch { /* booting */ } if (!healthy) await sleep(500); }
-    ok(healthy, "D: the server booted");
+    await waitUntil(async () => { try { healthy = (await fetch(`${B}/health`)).ok; } catch { /* booting */ } return healthy; }, { deadlineMs: 120_000, stepMs: 500 });
+    ok(healthy, "D: the server booted inside the 120 s deadline");
     const realm = SITE_HOST;
     const cred = (raw, amount = "10000") => credential(raw, { amount, realm, secretKey: REAL_SECRET });
     const post = async (path, raw, amount, body) => {

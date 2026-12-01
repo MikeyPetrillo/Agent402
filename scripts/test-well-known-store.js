@@ -12,6 +12,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { spawn } from "node:child_process";
 import { registerWellKnown, removeWellKnown, getWellKnown, validWellKnownPath, listWellKnown } from "../src/well-known-store.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let passed = 0, failed = 0;
 const ok = (cond, msg) => {
@@ -65,11 +66,9 @@ const proc = spawn(process.execPath, ["src/server.js"], {
   env: { ...process.env, FREE_MODE: "true", PORT: String(PORT), X402_INDEX_CRAWL: "off", AGENT402_OPERATOR_TOKEN: OP },
   stdio: ["ignore", "pipe", "pipe"],
 });
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 try {
-  let up = false;
-  for (let i = 0; i < 120; i++) { try { if ((await fetch(`${B}/health`)).ok) { up = true; break; } } catch {} await sleep(500); }
-  ok(up, "free-mode server booted");
+  const up = await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
+  ok(up, "free-mode server booted inside the 120 s deadline");
 
   const doc = { service: "directory.example", challenge_id: "test-123", challenge: "directory-domain-test", domain: "agent402.tools", agent_name: "agent402" };
   const unauth = await fetch(`${B}/__operator/well-known`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: "example-verification/test-123", body: doc }) });

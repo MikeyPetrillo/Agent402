@@ -6,6 +6,7 @@
 // once it has answered. Offline.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 const { createLateWatchLedger, LATE_WATCH_GRACE_MS, LATE_WATCH_GIVE_UP_MS, LATE_WATCH_KEEP_MAX, lateWatchKey } = await import("../src/tempo-late-watches.js");
 const { createJsonDocument } = await import("../src/json-document.js");
 const { watchLateTempoLanding, configureTempoLateWatches, _lateTempoWatchCount } = await import("../src/mpp-tempo.js");
@@ -75,7 +76,7 @@ const DUE = 40 + LATE_WATCH_GRACE_MS + 1;
   const doc = fresh();
   const L = createLateWatchLedger({ doc, log: () => {} });
   configureTempoLateWatches(L);
-  const settle = async () => { for (let i = 0; i < 100 && _lateTempoWatchCount() > 0; i++) await sleep(5); await sleep(20); };
+  const settle = async () => { if (!(await waitUntil(() => _lateTempoWatchCount() === 0, { stepMs: 5 }))) console.error("a late-landing watch did not end inside the 60 s deadline"); await sleep(20); };
   watchLateTempoLanding("AUTH-clean", { confirm: async () => null, onLanded: async () => true, delays: [0], log: () => {}, record: { method: "GET", path: "/a" } });
   await settle();
   ok(!(await entries(doc)).includes(lateWatchKey("AUTH-clean")), "a watch whose reads all answered and found nothing removes its entry");

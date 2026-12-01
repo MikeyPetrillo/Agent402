@@ -15,6 +15,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { waitUntil } from "./lib/wait-until.js";
 
 // Route PostHog captures to the in-memory test sink BEFORE anything imports
 // posthog.js (the module freezes its mode at import time).
@@ -582,8 +583,8 @@ console.log("\n# tool_gone — retired-route telemetry");
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   try {
     let up = false;
-    for (let i = 0; i < 120; i++) { try { if ((await fetch(`${B}/health`)).ok) { up = true; break; } } catch {} await sleep(500); }
-    ok(up, "free-mode server booted");
+    up = await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
+    ok(up, "free-mode server booted inside the 120 s deadline");
 
     // Retired routes we CAN answer are transparently served (200 + shim
     // markers) and emit NO event — tool_gone is reserved for the teaching

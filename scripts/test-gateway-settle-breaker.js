@@ -11,6 +11,7 @@
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import { EventEmitter } from "node:events";
 import { readFile } from "node:fs/promises";
+import { waitUntil } from "./lib/wait-until.js";
 
 // Thresholds are set before the module loads (it reads env at import, like
 // the composite guard). Short window so expiry is testable in-process.
@@ -1342,8 +1343,8 @@ if (process.env.REDIS_URL) {
   if (b._gatewaySettleBreakerShared) {
     const { shared } = await import("../src/shared-limits.js");
     let until = 0;
-    for (let i = 0; i < 40 && !(until > Date.now()); i++) { until = (await shared.flagGet("gwb-alarm", "all")).until || 0; if (!(until > Date.now())) await sleep(25); }
-    ok(until > Date.now(), "the shared alarm flag is set, so every replica's word reads burst");
+    await waitUntil(async () => (until = (await shared.flagGet("gwb-alarm", "all")).until || 0) > Date.now(), { stepMs: 25 });
+    ok(until > Date.now(), "the shared alarm flag is set inside the 60 s deadline, so every replica's word reads burst");
   }
   // It clears the way the alarm clears: one window later.
   await sleep(950);

@@ -27,6 +27,7 @@ import { serverSource } from "./lib/server-source.js";
 import { randomBytes } from "node:crypto";
 import { bootServer } from "./lib/boot-server.js";
 import { urlMatches } from "./lib/url-host.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 delete process.env.UPSTREAM_COSTS_JSON;
 delete process.env.UPSTREAM_COSTS_FILE;
@@ -830,17 +831,17 @@ const TOKEN = "direct-upstream-test-operator-token-0123456789";
 async function boot(extraEnv) {
   const srv = await bootServer({ env: { FREE_MODE: "true", X402_INDEX_CRAWL: "off", X402_SYNC_ON_START: "false", AGENT402_OPERATOR_TOKEN: TOKEN, ...extraEnv }, stores: "direct-upstream", readyPath: null });
   let up = false;
-  for (let i = 0; i < 240 && !up; i++) {
+  await waitUntil(async () => {
     try { up = (await realFetch(`${srv.url}/health`)).ok; } catch { /* booting */ }
-    if (!up) await new Promise((r) => setTimeout(r, 500));
-  }
+    return up;
+  }, { deadlineMs: 120_000, stepMs: 500 });
   return { child: srv.child, url: srv.url, up, log: { join: () => srv.log() }, srv };
 }
 const stop = (b) => b.srv.stop();
 {
   const b = await boot({ ...ON, ...BOOT_STUBS, DIRECT_UPSTREAM_SINCE: "2026-01-01", DIRECT_UPSTREAM_NAME: "Example <Inference> & Co", DIRECT_UPSTREAM_POLICY_URL: "https://example.com/privacy?a=1&b=2" });
   try {
-    ok(b.up, "server booted with the direct upstream configured");
+    ok(b.up, "server booted inside the 120 s deadline with the direct upstream configured");
     const anon = await realFetch(`${b.url}/__operator/direct-upstream.json`);
     const wrong = await realFetch(`${b.url}/__operator/direct-upstream.json`, { headers: { Authorization: "Bearer not-the-token-0123456789-abcdef" } });
     ok(anon.status === 404 && wrong.status === 404, "the operator view answers 404 without the operator token");

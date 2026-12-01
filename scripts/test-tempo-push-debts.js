@@ -28,6 +28,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Challenge, Credential } from "mppx";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 process.env.REFUND_DB_DIR = mkdtempSync(join(tmpdir(), "a402-push-debts-"));
 const TREASURY = "0x000000000000000000000000000000000000dEaD";
@@ -834,7 +835,8 @@ for (const [label, i, firstBody, fail] of [["an unanswered finalize", 76, { text
   const job = await accepted.json();
   ok(accepted.status === 202 && typeof job.statusUrl === "string", `a push credential with Prefer: respond-async on the long-running route is taken as a job (${accepted.status})`);
   let doc = null;
-  for (let i = 0; i < 100; i++) { doc = await (await fetch(`${FB}${job.statusUrl}`)).json(); if (doc.status === "failed" || doc.status === "completed") break; await new Promise((r) => setTimeout(r, 50)); }
+  const jobEnded = await waitUntil(async () => { doc = await (await fetch(`${FB}${job.statusUrl}`)).json(); return doc.status === "failed" || doc.status === "completed"; }, { stepMs: 50 });
+  ok(jobEnded, `the job ends inside the 60 s deadline (${doc?.status})`);
   const rows = rowsFor(h);
   ok(doc?.status === "failed" && doc.error?.httpStatus === 402 && doc.error?.body?.details?.refundOwed === true && rows.length === 1 && rows[0].status === "owed" && handlerRuns === runs,
     `the job's run is refused 402 by the gate, the transfer booked as owed once, the handler not run (${JSON.stringify(doc?.error?.body?.details)})`);
@@ -846,7 +848,8 @@ for (const [label, i, firstBody, fail] of [["an unanswered finalize", 76, { text
   const bad = await fetch(`${FB}/long`, { method: "POST", headers: { "content-type": "application/json", Authorization: pushCred(hashFor(987655)), Prefer: "respond-async" }, body: JSON.stringify({ text: "x" }) });
   if (bad.status === 202) {
     const bj = await bad.json(); let bd = null;
-    for (let i = 0; i < 100; i++) { bd = await (await fetch(`${FB}${bj.statusUrl}`)).json(); if (bd.status === "failed" || bd.status === "completed") break; await new Promise((r) => setTimeout(r, 50)); }
+    const badEnded = await waitUntil(async () => { bd = await (await fetch(`${FB}${bj.statusUrl}`)).json(); return bd.status === "failed" || bd.status === "completed"; }, { stepMs: 50 });
+    ok(badEnded, `control: the job ends inside the 60 s deadline (${bd?.status})`);
     ok(bd?.status === "failed" && /Nothing was charged\./.test(bd.message || "") && rowsFor(hashFor(987655)).length === 0, `control: a job whose credential names no confirmed transfer books nothing and says nothing was charged (${bd?.message})`);
   } else ok(false, `control: the unconfirmed credential was not taken as a job (${bad.status})`);
   await new Promise((r) => fsrv.close(r));

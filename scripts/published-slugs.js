@@ -35,6 +35,7 @@ import { pathToFileURL } from "node:url";
 import { getFreePort } from "./lib/free-port.js";
 import { REPO_ROOT, inlinedModules } from "./lib/server-source.js";
 import { RETIRED_TOOLS, RETIRED_PACKS } from "../src/retired-tools.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 export const SNAPSHOT_URL = new URL("./published-slugs.json", import.meta.url);
 
@@ -129,10 +130,7 @@ export async function liveSegments() {
     stdio: ["ignore", "ignore", "inherit"],
   });
   try {
-    for (let i = 0; i < 180; i++) {
-      try { if ((await fetch(`http://127.0.0.1:${port}/health`)).ok) break; } catch { /* booting */ }
-      await new Promise((r) => setTimeout(r, 500));
-    }
+    await waitUntil(async () => { try { return (await fetch(`http://127.0.0.1:${port}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
     const pricing = await (await fetch(`http://127.0.0.1:${port}/api/pricing`)).json();
     return segmentsOf((pricing.endpoints || []).map((e) => e.path));
   } finally { proc.kill("SIGTERM"); }

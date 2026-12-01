@@ -22,6 +22,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { bootServer } from "./lib/boot-server.js";
 import { ownStoreEnv } from "./lib/own-stores.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -267,7 +268,7 @@ try {
     if (!minted) throw new Error(`no payment header minted for ${path}`);
     return { name, value: minted };
   }
-  const settledSales = async (s, n) => { for (let i = 0; i < 60; i++) { const rows = salesRows(s); if (rows.length >= n) return rows; await sleep(100); } return salesRows(s); };
+  const settledSales = async (s, n) => { await waitUntil(() => salesRows(s).length >= n, { stepMs: 100 }); return salesRows(s); };
 
   // Control: a signed payment settles, books a sale, and its resend with the
   // same Idempotency-Key is the stored answer.
@@ -280,7 +281,7 @@ try {
     ok(r.status === 200 && body && typeof body === "object", `control: a signed payment is served (${r.status} ${JSON.stringify(body).slice(0, 80)})`);
     ok(fac.verify - v0 === 1 && fac.settle - s0 === 1, `control: one verify, one settle (${fac.verify - v0}, ${fac.settle - s0})`);
     const rows = await settledSales(ctl, 1);
-    ok(rows.length === 1 && rows[0].slug === "uuid", `control: the sale is booked (${JSON.stringify(rows)})`);
+    ok(rows.length === 1 && rows[0].slug === "uuid", `control: the sale is booked inside the 60 s deadline (${JSON.stringify(rows)})`);
     const again = await fetch(`${ctl.base}/api/uuid`, { headers: { [pay.name]: pay.value, "Idempotency-Key": key } });
     const againBody = await again.json().catch(() => null);
     ok(again.status === 200 && JSON.stringify(againBody) === JSON.stringify(body) && fac.settle - s0 === 1, `control: the resend is the committed answer, no second settle (${again.status})`);

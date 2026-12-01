@@ -19,9 +19,9 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
+import { waitUntil } from "./lib/wait-until.js";
 
 const PORT = 3091, FAC_PORT = 3092;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const facilitator = createServer((req, res) => {
   res.writeHead(200, { "Content-Type": "application/json" });
@@ -45,7 +45,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 
 try {
   const BASE = `http://127.0.0.1:${PORT}`;
-  for (let i = 0; i < 120; i++) { try { if ((await fetch(`${BASE}/health`)).ok) break; } catch {} await sleep(500); }
+  await waitUntil(async () => { try { return (await fetch(`${BASE}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
 
   // Baseline: an ordinary request to the wildcard-matched legacy route must
   // require payment (402) - proves the route is actually paywall-gated,

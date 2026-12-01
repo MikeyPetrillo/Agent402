@@ -8,6 +8,7 @@ import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -194,8 +195,8 @@ if (String(process.env.STATE_DATABASE_URL || "").trim()) {
     }
     await heal();
     let landed = null;
-    for (let i = 0; i < 40 && landed !== 2; i++) { landed = (await sdb.documents.get("e1.json"))?.body?.ok; if (landed !== 2) await new Promise((r) => setTimeout(r, 50)); }
-    ok(landed === 2, `once the pool answers again the held body lands without waiting out its timer (${landed})`);
+    await waitUntil(async () => (landed = (await sdb.documents.get("e1.json"))?.body?.ok) === 2, { stepMs: 50 });
+    ok(landed === 2, `once the pool answers again the held body lands inside the 60 s deadline without waiting out its timer (${landed})`);
     if (retryMs === undefined) delete process.env.STATE_STORE_RETRY_MS; else process.env.STATE_STORE_RETRY_MS = retryMs;
 
     // ---- update(): two writers never drop each other (H8) --------------------

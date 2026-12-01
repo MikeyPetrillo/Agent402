@@ -17,6 +17,7 @@ import { outcomeRailOf } from "../src/payment-rail.js";
 import { createToolFailureMonitor, toolLaneOf, toolClassOf, upstreamKindOfError, upstreamKindOfStatus, BUCKET_MS, DAY_MS } from "../src/tool-failure-monitor.js";
 import { withSettleDemotion, isDemoted, demotedList, isFundsRefusal, _resetSettleDemotion } from "../src/settle-demotion.js";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 async function check(name, fn) {
@@ -1070,11 +1071,11 @@ child.stderr.on("data", (d) => log.push(...String(d).split("\n")));
 const base = srv.url;
 try {
   let up = false;
-  for (let i = 0; i < 240 && !up; i++) {
+  await waitUntil(async () => {
     try { up = (await fetch(`${base}/health`)).ok; } catch { /* booting */ }
-    if (!up) await new Promise((r) => setTimeout(r, 500));
-  }
-  assert.ok(up, "server booted");
+    return up;
+  }, { deadlineMs: 120_000, stepMs: 500 });
+  assert.ok(up, "server booted inside the 120 s deadline");
   await check("public words carry only `status`", async () => {
     const b = await (await fetch(`${base}/api/gateway-status`)).json();
     for (const k of ["toolFailures", "upstreamHealth"]) assert.deepEqual(Object.keys(b[k]), ["status"], k);

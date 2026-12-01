@@ -5,6 +5,7 @@
 //   STATE_DATABASE_URL=postgres://... node scripts/test-leaderboard-peer-adopt-pg.js
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import { requireTestPg } from "./lib/test-pg.js";
+import { waitUntil } from "./lib/wait-until.js";
 requireTestPg({ label: "test-leaderboard-peer-adopt-pg" });
 
 const sdb = await import("../src/state-db.js");
@@ -24,7 +25,7 @@ try {
   ok(held === true || held?.owner === "other-container" || held, "the other container holds the refresh lease");
   // ...and has saved a fresh board.
   A.__persistLeaderboardSnapshotForTest(snap("2026-10-19T15:00:00.000Z", "https://fresh.example"));
-  for (let i = 0; i < 50; i++) { await wait(100); if (await W.adoptPeerLeaderboardSnapshot().catch(() => false)) break; }
+  await wait(100); await waitUntil(() => W.adoptPeerLeaderboardSnapshot().catch(() => false), { stepMs: 100 });
   ok(B.getLeaderboardSnapshot()?.asOf !== "2026-10-19T15:00:00.000Z", "before its tick, B does not have the saved board");
   // A tick on B is skipped by the lease and adopts what was saved.
   const r = await B.__refreshTickForTest({});

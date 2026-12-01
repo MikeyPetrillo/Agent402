@@ -38,6 +38,7 @@ import { fileURLToPath } from "node:url";
 import { privateKeyToAccount } from "viem/accounts";
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { EVM_BUYER_CHAIN_BY_NETWORK, EVM_BUYER_CHAINS } from "../src/evm-buyer-chains.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const FIX = JSON.parse(readFileSync(join(ROOT, "scripts", "golden-trajectories.json"), "utf8"));
@@ -239,18 +240,18 @@ const cleanup = () => { try { proc.kill("SIGKILL"); } catch { /* gone */ } selle
 const die = (m) => { if (process.env.GOLDEN_SERVER_LOG) writeFileSync(process.env.GOLDEN_SERVER_LOG, logText); console.error(`FAIL: ${m}`); for (const l of serverLog.filter((x) => !/^\s+at /.test(x)).slice(-60)) console.error(`  server: ${l}`); cleanup(); process.exit(1); };
 
 let B = null;
-for (let i = 0; i < 480 && !B && !exited; i++) { const m = logText.match(/listening on :(\d+)/); if (m) B = `http://127.0.0.1:${m[1]}`; else await sleep(250); }
-if (!B) die(`server never came up${exited ? ` (exited ${JSON.stringify(exited)})` : ""}`);
+await waitUntil(() => { const m = logText.match(/listening on :(\d+)/); if (m) B = `http://127.0.0.1:${m[1]}`; return B || exited; }, { deadlineMs: 120_000, stepMs: 250 });
+if (!B) die(`server never came up inside the 120 s deadline${exited ? ` (exited ${JSON.stringify(exited)})` : ""}`);
 let ready = false;
-for (let i = 0; i < 240 && !ready && !exited; i++) {
+await waitUntil(async () => {
   try {
     const n = (await (await fetch(`${B}/api/index?limit=1`)).json()).sellerCount || 0;
     const r = await (await fetch(`${B}/api/route?q=quasar%20spectrum&include=external&top=5`)).json();
     ready = n >= SELLERS.length && !r.indexing && (r.results || []).some((x) => x.seller === "https://quasar-prime.golden.test");
   } catch { /* warming */ }
-  if (!ready) await sleep(250);
-}
-if (!ready) die("the index never served the golden sellers");
+  return ready || exited;
+}, { deadlineMs: 120_000, stepMs: 250 });
+if (!ready) die("the index never served the golden sellers inside the 120 s deadline");
 while (!existsSync(ctlFile)) await sleep(50);
 const CTL = `http://127.0.0.1:${readFileSync(ctlFile, "utf8").trim()}`;
 
@@ -260,12 +261,8 @@ const acceptFor = async (path, network = "eip155:8453") => {
   if (accepts[key]) return accepts[key];
   // The payment gate answers 402 once its facilitator's kinds are read at boot.
   let r = null;
-  for (let k = 0; k < 120; k++) {
-    r = await fetch(`${B}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
-    if (r.status === 402) break;
-    await sleep(250);
-  }
-  if (r.status !== 402) die(`unpaid ${path} answered ${r.status}, not 402`);
+  await waitUntil(async () => (r = await fetch(`${B}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status === 402, { stepMs: 250 });
+  if (r.status !== 402) die(`unpaid ${path} answered ${r.status}, not 402, inside the 60 s deadline`);
   const req402 = unb64(r.headers.get("payment-required"));
   accepts[key] = (req402.accepts || []).find((a) => a.network === network && a.scheme === "exact");
   if (!accepts[key]) die(`${path} offers no exact ${network} accept`);

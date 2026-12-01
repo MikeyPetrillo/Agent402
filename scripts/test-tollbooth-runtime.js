@@ -18,6 +18,7 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = 4099;
@@ -26,7 +27,6 @@ const BASE = `http://127.0.0.1:${PORT}`;
 let pass = 0;
 const fail = (m) => { console.error("FAIL:", m); try { proc.kill("SIGKILL"); } catch {} process.exit(1); };
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m); };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Boot the published CLI entrypoint. TOLLBOOTH_UPSTREAM points at a closed
 // port — the dashboard + stats routes mount before the proxy and don't need a
@@ -44,12 +44,10 @@ const proc = spawn(process.execPath, [join(ROOT, "tollbooth", "index.js")], {
 
 try {
   // Wait for the listener — the dashboard route is the cheapest readiness probe.
-  let up = false;
-  for (let i = 0; i < 80; i++) {
-    try { const r = await fetch(`${BASE}/__tollbooth`); if (r.ok) { up = true; break; } } catch {}
-    await sleep(250);
-  }
-  ok(up, `tollbooth listens on :${PORT} and serves /__tollbooth`);
+  const up = await waitUntil(async () => {
+    try { return (await fetch(`${BASE}/__tollbooth`)).ok; } catch { return false; }
+  }, { deadlineMs: 120_000, stepMs: 250 });
+  ok(up, `tollbooth listens on :${PORT} and serves /__tollbooth inside the 120 s deadline`);
 
   const dashRes = await fetch(`${BASE}/__tollbooth`);
   ok(dashRes.status === 200, `/__tollbooth → 200 (got ${dashRes.status})`);

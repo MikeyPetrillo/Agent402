@@ -24,6 +24,7 @@ import { dirname, join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
 import { OUR_EVM_WALLETS } from "../src/revenue-live.js";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, fail = 0;
@@ -122,9 +123,9 @@ const lanes = async () => {
   }
   return out;
 };
-const waitLanes = async (cond) => { let l = await lanes(); for (let i = 0; i < 100 && !cond(l); i++) { await sleep(100); l = await lanes(); } return l; };
+const waitLanes = async (cond) => { let l; await waitUntil(async () => cond(l = await lanes()), { stepMs: 100 }); return l; };
 try {
-  for (let i = 0; i < 60; i++) { try { if ((await fetch(`${BASE}/api/pow`)).ok) break; } catch {} await sleep(500); }
+  await waitUntil(async () => { try { return (await fetch(`${BASE}/api/pow`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
   const ours = [...OUR_EVM_WALLETS][0];
   ok(typeof ours === "string" && ours.startsWith("0x"), "an own EVM wallet to forge");
   const forged = Buffer.from(JSON.stringify({ x402Version: 2, payload: { signature: "0x00", authorization: { from: ours, to: "0x000000000000000000000000000000000000dEaD", value: "1000", validAfter: "0", validBefore: "9999999999", nonce: "0x" + "00".repeat(32) } } })).toString("base64");
@@ -139,6 +140,7 @@ try {
   const body = await r.json().catch(() => ({}));
   ok(typeof body.hex === "string" && body.hex.startsWith("b94d27b9"), "the answer is the tool's own");
   const l1 = await waitLanes((l) => l.outside + l.synthetic + l.free >= 1);
+  ok(l1.outside + l1.synthetic + l1.free >= 1, "the free call is counted on a lane inside the 60 s deadline");
   ok(l1.snapshots >= 1, `the monitor published its snapshot to Redis (${l1.snapshots})`);
   ok(l1.free === 1 && l1.synthetic === 0 && l1.outside === 0, `the forged header does not move the free call onto our own lane: it counts on the free lane (free ${l1.free}, outside ${l1.outside}, synthetic ${l1.synthetic})`);
 
@@ -146,10 +148,10 @@ try {
   // The paywall answers 402 once its facilitator's supported kinds are read.
   const quote = () => fetch(`${BASE}/api/hash`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "hello world" }) });
   let unpaid = await quote();
-  for (let i = 0; i < 60 && unpaid.status !== 402; i++) { await sleep(500); unpaid = await quote(); }
+  await waitUntil(async () => (unpaid = await quote()).status === 402, { stepMs: 500 });
   const offer = JSON.parse(Buffer.from(unpaid.headers.get("payment-required") || "", "base64").toString("utf8") || "{}");
   const accepted = (offer.accepts || []).find((a) => a.network === "eip155:8453" && a.scheme === "exact");
-  ok(unpaid.status === 402 && !!accepted, `the paid control has a Base offer (${unpaid.status})`);
+  ok(unpaid.status === 402 && !!accepted, `the paid control has a Base offer inside the 60 s deadline (${unpaid.status})`);
   const credential = Buffer.from(JSON.stringify({
     x402Version: 2, resource: offer.resource, accepted,
     payload: { signature: "0x" + "11".repeat(65), authorization: { from: ours, to: accepted?.payTo, value: accepted?.amount, validAfter: "0", validBefore: "9999999999", nonce: "0x" + randomBytes(32).toString("hex") } },
@@ -157,6 +159,7 @@ try {
   const paid = await fetch(`${BASE}/api/hash`, { method: "POST", headers: { "Content-Type": "application/json", "Payment-Signature": credential }, body: JSON.stringify({ text: "hello world" }) });
   ok(paid.status === 200, `the paid control from our own wallet is served (${paid.status})`);
   const l2 = await waitLanes((l) => l.synthetic >= 1);
+  ok(l2.synthetic >= 1, "the own-wallet paid call is counted inside the 60 s deadline");
   ok(l2.synthetic === 1 && l2.free === 1 && l2.outside === 0, `an own-wallet paid call lands on the synthetic lane (synthetic ${l2.synthetic}, free ${l2.free}, outside ${l2.outside})`);
 } finally {
   if (fail) for (const l of serverLog.slice(-30)) console.error("  server:", l);

@@ -11,6 +11,7 @@ import { rmSync, mkdirSync, mkdtempSync, writeFileSync, existsSync, readFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 // Every store this suite writes lives under one fresh temp root of its own,
 // so two runs, or a booted server, never read each other's files.
@@ -70,9 +71,10 @@ const generate = async (kind, slug, input, ctx) => {
 const mk = () => createHumanCheckout({ stripe, generate, baseUrl: "https://agent402.tools", storeDir: DIR, onSale: (s) => sales.push(s), now, log: () => {} });
 let hc = mk();
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-async function settle(id, tries = 50) {
-  for (let i = 0; i < tries; i++) { const r = hc.peek(id); if (r && r.status !== "generating") return r; await wait(10); }
-  return hc.peek(id);
+async function settle(id, deadlineMs = 60_000) {
+  let r = null;
+  await waitUntil(() => (r = hc.peek(id)) && r.status !== "generating", { deadlineMs, stepMs: 10 });
+  return r;
 }
 
 // products & gating
@@ -118,7 +120,7 @@ ok(stripe._last.allow_promotion_codes === true, "one-shot Checkout accepts promo
   const s2 = { checkout: { sessions: { retrieve: async (id) => { if (!optSessions[id]) throw new Error("No such session"); return optSessions[id]; } } }, refunds: { create: async () => ({ id: "re_x", status: "succeeded" }) } };
   const hc2 = createHumanCheckout({ stripe: s2, generate: async (kind, slug, input) => ({ report: `# R ${input}`, title: input, sources: [], tables: [] }), baseUrl: "https://agent402.tools", storeDir: mkdtempSync(join(tmpdir(), "hc-optout-")), onSale: () => {}, onDelivered: (d) => delivered.push(d), now, log: () => {} });
   await hc2.fulfill("cs_optout"); await hc2.fulfill("cs_optin");
-  for (let i = 0; i < 100 && delivered.length < 2; i++) await wait(10);
+  await waitUntil(() => delivered.length >= 2, { stepMs: 10 });
   const out = delivered.find((d) => d.sessionId === "cs_optout"), inn = delivered.find((d) => d.sessionId === "cs_optin");
   ok(out?.followupsOptOut === true && inn?.followupsOptOut === false, `the delivery hook carries the buyer's follow-up choice (${JSON.stringify(delivered.map((d) => [d.sessionId, d.followupsOptOut]))})`);
   const src = serverSource();
@@ -252,7 +254,7 @@ ok(refunds.length === 3, "...and not refunded again on the next poll");
   sessions.cs_owednew = { id: "cs_owednew", payment_status: "paid", payment_intent: "pi_owednew", metadata: { product: "research", input: "FAIL" } };
   refundFail = true;
   await fresh.fulfill("cs_owednew");
-  for (let i = 0; i < 50 && fresh.peek("cs_owednew")?.status === "generating"; i++) await wait(10);
+  await waitUntil(() => fresh.peek("cs_owednew")?.status !== "generating", { stepMs: 10 });
   refundFail = false;
   ok(fresh.peek("cs_owednew")?.refundOwed === true && fresh.peek("cs_owednew").product === "research" && (await fresh.owedRefunds()).some((x) => x.id === "cs_owednew" && x.product === "research"), "control: a new owed report refund names its product and is on the owed list");
   clock += 31_000;

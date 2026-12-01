@@ -18,6 +18,7 @@
 import "./lib/file-mode.js"; // file backends: never the caller's database or Redis
 import { bootServer } from "./lib/boot-server.js";
 import { createServer } from "node:http";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -302,11 +303,12 @@ ok(/max-age/.test(pub.headers.get("cache-control") || ""), "the public read is s
 {
   // The public reads above started its balance read; it is never awaited by an answer.
   let w = null, op = null;
-  for (let i = 0; i < 50 && !(w?.readings >= 1); i++) {
+  const read = await waitUntil(async () => {
     op = await (await fetch(`${base}/api/gateway-status`, { headers: { "X-Operator-Token": TOKEN } })).json();
     w = op?.fundingRunway?.wallets?.["watch:canary-example"];
-    if (!(w?.readings >= 1)) await new Promise((r) => setTimeout(r, 100));
-  }
+    return w?.readings >= 1;
+  }, { stepMs: 100 });
+  ok(read, "the watched wallet's balance read lands inside the 60 s deadline");
   ok(w?.readings === 1 && w.line === 5 && w.unit === "USD" && w.status === "unknown", `the OPERATOR runway carries the watched wallet's reading with its own line (${JSON.stringify(w)})`);
   for (let i = 0; i < 5; i++) await fetch(`${base}/api/gateway-status`);
   ok(watchReads === 1, `status reads inside the sample interval read the watched wallet once (${watchReads} reads)`);

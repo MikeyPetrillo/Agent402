@@ -19,6 +19,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { spawn } from "node:child_process";
 import { Jimp, JimpMime } from "jimp";
+import { waitUntil } from "./lib/wait-until.js";
 
 const PORT = 3221;
 const B = `http://127.0.0.1:${PORT}`;
@@ -41,7 +42,7 @@ const proc = spawn(process.execPath, ["src/server.js"], {
 });
 
 try {
-  for (let i = 0; i < 60; i++) { try { if ((await fetch(`${B}/health`)).ok) break; } catch {} await sleep(500); }
+  await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
 
   const big = new Jimp({ width: 4000, height: 4000, color: 0x3366ffff });
   const image = (await big.getBuffer(JimpMime.png)).toString("base64");

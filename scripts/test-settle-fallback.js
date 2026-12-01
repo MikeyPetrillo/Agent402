@@ -33,6 +33,7 @@ import {
   isRetryableSettleRefusal,
   facilitatorUrlList,
 } from "../src/payments.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let failures = 0;
 const check = (name, fn) => {
@@ -383,7 +384,6 @@ await (async () => {
   const keep = (c) => { for (const l of String(c).split("\n")) if (l.trim()) log.push(l.slice(0, 400)); if (log.length > 200) log.splice(0, log.length - 200); };
   keep(srv.log());
   proc.stdout.on("data", keep); proc.stderr.on("data", keep);
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let nonce = 0;
   const PAYER = "0x00000000000000000000000000000000000000c7";
   const credential = (accepted) => Buffer.from(JSON.stringify({
@@ -394,9 +394,9 @@ await (async () => {
   const failuresBefore = failures;
   try {
     let up = false;
-    for (let i = 0; i < 120 && !up; i++) { try { up = (await fetch(`${B}/health`)).ok; } catch { /* booting */ } if (!up) await sleep(500); }
+    await waitUntil(async () => { try { up = (await fetch(`${B}/health`)).ok; } catch { /* booting */ } return up; }, { deadlineMs: 120_000, stepMs: 500 });
     await check("e2e: the paid server boots with the Solvador fallback on", async () => {
-      assert.ok(up, "server never came up");
+      assert.ok(up, "server never came up inside the 120 s deadline");
       assert.ok(log.some((l) => /Settle fallback: ON - chain Solvador/.test(l)), "boot line names the Solvador fallback");
     });
     let accepted;
@@ -424,11 +424,11 @@ await (async () => {
       assert.ok(log.some((l) => /recovered eip155:42220 settlement via Solvador fallback/.test(l)), "the recovery is logged");
       const { default: Database } = await import("better-sqlite3");
       let row = null;
-      for (let i = 0; i < 40 && !row; i++) {
+      await waitUntil(() => {
         try { const db = new Database(salesDb, { readonly: true }); row = db.prepare("SELECT rail, network, tx, payer FROM sales WHERE tx = ?").get(SV_TX) || null; db.close(); } catch { /* not written yet */ }
-        if (!row) await sleep(250);
-      }
-      assert.ok(row, "the sale is in the ledger");
+        return !!row;
+      }, { stepMs: 250 });
+      assert.ok(row, "the sale is in the ledger inside the 60 s deadline");
       assert.equal(row.rail, "usdc");
       // The ledger's chain name comes from the settle receipt (networkFromPaymentResponse), as for any Celo sale.
       assert.equal(row.network, "celo");
@@ -525,7 +525,6 @@ await (async () => {
   const keep = (c) => { for (const l of String(c).split("\n")) if (l.trim()) log.push(l.slice(0, 400)); if (log.length > 200) log.splice(0, log.length - 200); };
   keep(srv.log());
   proc.stdout.on("data", keep); proc.stderr.on("data", keep);
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let nonce = 0;
   const credential = (accepted) => Buffer.from(JSON.stringify({
     x402Version: 2, resource: accepted.resource, accepted,
@@ -539,10 +538,10 @@ await (async () => {
   const failuresBefore = failures;
   try {
     let up = false;
-    for (let i = 0; i < 120 && !up; i++) { try { up = (await fetch(`${B}/health`)).ok; } catch { /* booting */ } if (!up) await sleep(500); }
+    await waitUntil(async () => { try { up = (await fetch(`${B}/health`)).ok; } catch { /* booting */ } return up; }, { deadlineMs: 120_000, stepMs: 500 });
     let accepted;
     await check("demotion e2e: the paid server boots and offers Celo", async () => {
-      assert.ok(up, "server never came up");
+      assert.ok(up, "server never came up inside the 120 s deadline");
       const r = await fetch(`${B}${PATH}`);
       assert.equal(r.status, 402);
       const req402 = JSON.parse(Buffer.from(r.headers.get("payment-required"), "base64").toString("utf8"));
@@ -654,7 +653,6 @@ await (async () => {
   const keep = (c) => { for (const l of String(c).split("\n")) if (l.trim()) log.push(l.slice(0, 400)); if (log.length > 200) log.splice(0, log.length - 200); };
   keep(srv.log());
   proc.stdout.on("data", keep); proc.stderr.on("data", keep);
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const credential = (accepted) => Buffer.from(JSON.stringify({
     x402Version: 2, resource: accepted.resource, accepted,
     payload: { signature: "0x" + "11".repeat(65), authorization: { from: "0x" + "e1".repeat(20), to: accepted.payTo, value: accepted.amount, validAfter: "0", validBefore: "9999999999", nonce: "0x" + "8801".padStart(64, "0") } },
@@ -663,9 +661,9 @@ await (async () => {
   const failuresBefore = failures;
   try {
     let up = false;
-    for (let i = 0; i < 120 && !up; i++) { try { up = (await fetch(`${B}/health`)).ok; } catch { /* booting */ } if (!up) await sleep(500); }
+    await waitUntil(async () => { try { up = (await fetch(`${B}/health`)).ok; } catch { /* booting */ } return up; }, { deadlineMs: 120_000, stepMs: 500 });
     await check("pending fallback e2e: Solvador pending then refused, Celo settles -> 200; counted fallbackSettled, never retrySettled", async () => {
-      assert.ok(up, "server never came up");
+      assert.ok(up, "server never came up inside the 120 s deadline");
       const r0 = await fetch(`${B}${PATH}`);
       assert.equal(r0.status, 402);
       const req402 = JSON.parse(Buffer.from(r0.headers.get("payment-required"), "base64").toString("utf8"));
@@ -838,9 +836,9 @@ await (async () => {
   const failuresBefore = failures;
   try {
     let up = false;
-    for (let i = 0; i < 120 && !up; i++) { try { up = (await fetch(`${B}/health`)).ok; } catch { /* booting */ } if (!up) await sleep(500); }
+    await waitUntil(async () => { try { up = (await fetch(`${B}/health`)).ok; } catch { /* booting */ } return up; }, { deadlineMs: 120_000, stepMs: 500 });
     await check("fallback pending e2e: boots, offers exact on Base", async () => {
-      assert.ok(up, "server never came up");
+      assert.ok(up, "server never came up inside the 120 s deadline");
       const r = await fetch(`${B}${PATH}`, { method: "POST", headers: { "content-type": "application/json" }, body: BODY });
       assert.equal(r.status, 402);
       const req402 = JSON.parse(Buffer.from(r.headers.get("payment-required"), "base64").toString("utf8"));
@@ -1061,7 +1059,6 @@ await (async () => {
   const keep = (c) => { for (const l of String(c).split("\n")) if (l.trim()) log.push(l.slice(0, 400)); if (log.length > 200) log.splice(0, log.length - 200); };
   keep(srv.log());
   proc.stdout.on("data", keep); proc.stderr.on("data", keep);
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let nonce = 0;
   const credential = (accepted) => Buffer.from(JSON.stringify({
     x402Version: 2, resource: accepted.resource, accepted,
@@ -1071,17 +1068,17 @@ await (async () => {
   const failuresBefore = failures;
   try {
     let up = false;
-    for (let i = 0; i < 120 && !up; i++) { try { up = (await fetch(`${B}/health`)).ok; } catch { /* booting */ } if (!up) await sleep(500); }
+    await waitUntil(async () => { try { up = (await fetch(`${B}/health`)).ok; } catch { /* booting */ } return up; }, { deadlineMs: 120_000, stepMs: 500 });
     let accepted;
     await check("robinhood e2e: the server boots, offers USDG on 4663 as before, and drops the facilitator that does not list it", async () => {
-      assert.ok(up, "server never came up");
+      assert.ok(up, "server never came up inside the 120 s deadline");
       const r = await fetch(`${B}${PATH}`);
       assert.equal(r.status, 402);
       const req402 = JSON.parse(Buffer.from(r.headers.get("payment-required"), "base64").toString("utf8"));
       accepted = (req402.accepts || []).find((a) => a.network === RH);
       assert.ok(accepted, `no Robinhood accept in ${JSON.stringify((req402.accepts || []).map((a) => a.network))}`);
       assert.equal(accepted.extra?.name, "Global Dollar", "the buyer signs the same USDG domain");
-      for (let i = 0; i < 20 && !log.some((l) => /does not advertise exact on eip155:4663 - dropped/.test(l)); i++) await sleep(100);
+      assert.ok(await waitUntil(() => log.some((l) => /does not advertise exact on eip155:4663 - dropped/.test(l)), { stepMs: 100 }), "a facilitator is logged as dropped inside the 60 s deadline");
       assert.ok(log.some((l) => new RegExp(`127\\.0\\.0\\.1:${RH3}\\) does not advertise exact on eip155:4663 - dropped`).test(l)), "the third is dropped, by name");
     });
     await check("robinhood e2e: the first reverts -> the second settles once -> 200 with its tx; the dropped one is never asked", async () => {

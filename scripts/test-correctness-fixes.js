@@ -5,6 +5,7 @@
 // server under TZ=UTC (the date tools assume a UTC host, as prod is).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { spawn } from "node:child_process";
+import { waitUntil } from "./lib/wait-until.js";
 
 const PORT = 3099;
 const B = `http://127.0.0.1:${PORT}`;
@@ -12,7 +13,6 @@ const proc = spawn(process.execPath, ["src/server.js"], {
   env: { ...process.env, FREE_MODE: "true", PORT: String(PORT), TZ: "UTC" },
   stdio: "ignore",
 });
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let pass = 0, failed = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
 const post = async (p, b) => (await fetch(`${B}/api/${p}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) })).json();
@@ -20,7 +20,7 @@ const postRaw = (p, b) => fetch(`${B}/api/${p}`, { method: "POST", headers: { "C
 const get = async (p, q) => (await fetch(`${B}/api/${p}?${new URLSearchParams(q)}`)).json();
 
 try {
-  for (let i = 0; i < 120; i++) { try { if ((await fetch(`${B}/health`)).ok) break; } catch {} await sleep(500); }
+  await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
 
   ok((await post("duration", { value: "500ms" })).seconds === 0.5, "duration: 500ms -> 0.5s (ms no longer dead regex branch)");
   ok((await get("timezone-convert", { datetime: "2026-01-15T09:00:00", from: "Europe/London", to: "America/New_York" })).utc === "2026-01-15T09:00:00.000Z", "timezone-convert: naive datetime read in the from-zone");

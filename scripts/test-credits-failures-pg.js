@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
 import { requireTestPg } from "./lib/test-pg.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 requireTestPg({ label: "test-credits-failures-pg" });
 process.env.CREDITS_ABANDONED_HOLD_MS = "1500";
@@ -70,7 +71,7 @@ try {
     await gate(req, res, () => {});
     armCommit = 1;
     res.emit("finish");
-    for (let i = 0; i < 60 && req.creditsCharged == null; i++) await wait(50);
+    ok(await waitUntil(() => req.creditsCharged != null, { stepMs: 50 }), "the finish handler books the charge inside the 60 s deadline");
     const b = await row();
     ok(b.spentMicro === 1_000_000 && b.balanceMicro === 4_000_000 && b.heldMicro === 0, `the debit moved once (spent ${b.spentMicro}, balance ${b.balanceMicro}, held ${b.heldMicro})`);
     ok(b.calls === 1, `the call is counted once (${b.calls})`);
@@ -93,7 +94,7 @@ try {
     const mid = await row();
     ok(swept.released === 0 && mid.heldMicro === 1_000_000, `another container's sweep leaves the running request's hold (released ${swept.released}, held ${mid.heldMicro})`);
     res.emit("finish");
-    for (let i = 0; i < 60 && req.creditsCharged == null; i++) await wait(50);
+    ok(await waitUntil(() => req.creditsCharged != null, { stepMs: 50 }), "the finish handler books the charge inside the 60 s deadline");
     const fin = await row();
     ok(fin.spentMicro === 1_000_000 && fin.heldMicro === 0 && fin.balanceMicro === 4_000_000, `the delivered 200 is charged $1 (spent ${fin.spentMicro}, held ${fin.heldMicro})`);
     // An abandoned hold (no request holds it) is still returned by a sweep.
