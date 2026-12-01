@@ -432,6 +432,37 @@ export function catalogPayableOn(defs, caip2) {
   return { payable, total: list.length, excluded: { evmOnly, pinned: [...pinned].map(([networks, count]) => ({ networks, count })) } };
 }
 
+/** Whether a chain page is thin (the rule in programmatic-pages.js: a body
+ *  that differs from its parent's template only by a parameter, here the
+ *  chain). A chain page holds data of its own when an outside seller
+ *  advertises the chain or this host has settled an outside call on it. It
+ *  is thin only when both are read and both are empty: an index with no
+ *  outside seller at all has not been read, and figures that are missing or
+ *  not this chain's decide nothing, so the page keeps its own canonical. Pure. */
+export function chainPageThin(chainKey, snapshot, host) {
+  const C = CHAIN_PAGES[chainKey];
+  if (!C || !Array.isArray(snapshot?.sellers)) return false;
+  const outside = snapshot.sellers.filter((s) => s && s.local !== true);
+  if (!outside.length) return false;
+  if (outside.some((s) => (s.networks || []).some(C.isNetwork))) return false;
+  if (!host || host.network !== chainKey) return false;
+  return !(Number(host.externalAllTime?.settlements) > 0);
+}
+/** The parent a thin chain page names as its canonical: the all-chains directory. */
+export const CHAIN_PAGE_PARENT = "/marketplace";
+// What the sitemap reads to leave thin chain pages out: the server hands in a
+// reader of the same snapshot and host figures its chain routes render from
+// (it sits above this module in the import graph). Unset, no chain is thin.
+let chainFactsReader = null;
+export function setChainPageFactsReader(fn) { chainFactsReader = typeof fn === "function" ? fn : null; }
+/** The chain keys whose page is thin right now. */
+export function thinChainKeys() {
+  if (!chainFactsReader) return [];
+  return Object.keys(CHAIN_PAGES).filter((key) => {
+    try { const f = chainFactsReader(key) || {}; return chainPageThin(key, f.snapshot, f.host); } catch { return false; }
+  });
+}
+
 /** Sellers with a rail on this chain: the local catalog always qualifies
  *  (every local tool's 402 offers this chain); remote sellers qualify when
  *  their crawled 402s advertise a matching network. */
@@ -1160,7 +1191,8 @@ ${ledgerFooterCompact()}`;
     // A long chain name takes the shorter form rather than a clamp mid-phrase.
     title: fitTitle([`Agent402 on ${C.chainName}: pay-per-call tools for AI agents`, `Agent402 on ${C.chainName}: tools for AI agents`], META_TITLE_MAX),
     description: `Agent402 on ${C.chainName}: ${tools.length} pay-per-call tools for AI agents, settled in ${C.asset} on ${C.chainName}.${C.mpp ? " x402 and MPP (Machine Payments Protocol) both accepted." : ""} ${noSignupSentence("No signup, no API keys - the wallet is the account.")}`,
-    canonical: `${baseUrl}/${chainKey}`,
+    // A thin chain page names the all-chains directory (chainPageThin).
+    canonical: chainPageThin(chainKey, snapshot, host) ? `${baseUrl}${CHAIN_PAGE_PARENT}` : `${baseUrl}/${chainKey}`,
     baseUrl,
     activePath: `/${chainKey}`,
     jsonLd,

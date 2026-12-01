@@ -175,11 +175,21 @@ function keepThin(path, thin) {
 export const entityDegraded = (path) => degradedEntities.has(path) || thinEntities.has(path);
 export function markEntityDegraded(kind, slug) { degradedEntities.add(`/reports/${kind}/${slug}`); }
 
+// THIN PAGES, the one rule (entity pages here, chain pages in market-page.js):
+// a page is thin when its body differs from its parent's template only by a
+// parameter substitution (the ticker, the manager, the chain) and holds no data
+// of its own. A thin page is still served (200) and still linked; its
+// rel=canonical names the parent, and it takes no sitemap slot, since a
+// sitemap lists only URLs whose canonical is themselves. A page with data of
+// its own keeps a canonical to itself.
+/** The parent of an entity page: its family hub (/reports/insider/AAPL -> /reports/insider). */
+export const entityParentUrl = (canonical) => String(canonical).replace(/\/[^/]+$/, "");
 /** A page whose free data stays too thin to stand on its own: an insider page
  *  with fewer than THIN_INSIDER_ROWS transactions (or detail EDGAR could not
  *  read), a fund page with no holdings table, a company page with no annual
- *  results and no filing activity. Such a page is still served, but noindex
- *  and out of the sitemap, until a build with the data replaces it. */
+ *  results and no filing activity. Such a page is still served, but noindex,
+ *  canonical to its hub and out of the sitemap, until a build with the data
+ *  replaces it. */
 export const THIN_INSIDER_ROWS = 3;
 export function entityThin(kind, data) {
   if (!data) return true;
@@ -612,7 +622,9 @@ function metaTags(items) {
 
 function shell({ title, description, canonical, baseUrl, body, jsonLd, degraded = false }) {
   return ledgerShell({
-    title, description, canonical, baseUrl, activePath: "/reports",
+    // A degraded or thin page is the family template with a name in it: its
+    // canonical is the hub (the thin-page rule above).
+    title, description, canonical: degraded ? entityParentUrl(canonical) : canonical, baseUrl, activePath: "/reports",
     // A degraded page states no numbers: its meta tag says noindex, matching
     // the X-Robots-Tag header the route sends with it.
     ...(degraded ? { robots: "noindex, follow" } : {}),

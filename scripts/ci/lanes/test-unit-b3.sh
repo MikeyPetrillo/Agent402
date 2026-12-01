@@ -24,7 +24,7 @@ t node scripts/test-tool-page-words.js
 # Every tool category is a CATEGORIES key (breadcrumb + category page), decide included (offline + booted)
 TARGET_URL=http://localhost:3000 t node scripts/test-tool-categories.js
 
-# @step 2: Offline suites (36 scripts, one process each)
+# @step 2: Offline suites (37 scripts, one process each)
 # Static page renders smoke (every HTML surface returns 200 with the right page-specific title)
 t node scripts/test-static-pages.js
 # Home, /sell and /docs read as short answers first: at most 50 words of paragraph above the first h2 and 700 words in view (boots FREE_MODE, offline)
@@ -51,6 +51,8 @@ t env TARGET_URL=http://127.0.0.1:3000 node scripts/test-doc-snippets.js
 t node scripts/test-og-cards.js
 # SEO meta ratchet: title <= 70, description <= 165, exactly one H1, canonical on every hand-written page (reader pass 2026-09-08)
 t node scripts/test-seo-meta.js
+# Thin pages: a chain page with no outside seller and no settled outside call names /marketplace as canonical and leaves the sitemap, one with its own data keeps its own; a sample of every sitemap family is its own canonical (boots a FREE_MODE server)
+t node scripts/test-thin-canonical.js
 # Operator auth (A402-07 no ?token= query; session cookie + header; hardened cookie flags — spawns child)
 t node scripts/test-operator-auth.js
 # Every route the booted router registers under /__operator refuses a caller without the token
