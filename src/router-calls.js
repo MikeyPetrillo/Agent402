@@ -60,7 +60,7 @@ const str = (v, max = 80) => (typeof v === "string" && v ? v.slice(0, max) : nul
 
 /** What the run did, from the final status and what the handler noted
  *  (`run`: { searched, kind: "own"|"external", ok, tool, seller, chain,
- *  spentUsd, delivered, sellerPaid, attempts }). A 404 is "no seller" only
+ *  spentUsd, delivered, sellerPaid, attempts, peopleDataRefused }). A 404 is "no seller" only
  *  for a task that was searched; an unknown slug is a refusal. Pure. */
 export function outcomeOf(status, run) {
   const s = Number(status) || 0;
@@ -89,6 +89,9 @@ export function rowOf({ at = Date.now(), slug, status, charged = false, priceUsd
     internal: Boolean(internal),
     outcome,
     ...(run?.kind === "own" ? { tool: str(run.tool, 80) } : {}),
+    // An outside listing set aside as personal data at buy time, and by what
+    // (the rule or the people-data judge; src/tools/route-execute.js).
+    ...(run?.peopleDataRefused === "rule" || run?.peopleDataRefused === "judge" ? { peopleDataRefused: run.peopleDataRefused } : {}),
     ...(external ? {
       seller: hostOf(run.seller) || str(run.seller, 120),
       chain: str(run.chain, 60),

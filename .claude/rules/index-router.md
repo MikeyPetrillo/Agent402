@@ -328,6 +328,15 @@ Loaded when an index, discovery, router or buyer file is read.
   `/api/find`'s hint, every row weak, and records no wish (`scripts/test-mcp-find-route-across.js`).
   A new family adds `asks`, `covers`, `terms` and a case with controls in
   `scripts/test-capability-gaps.js`.
+- **People data at buy time:** route-execute reads `peopleDataVerdict` on every outside candidate
+  before any booking or signature. The personal-data rule (`src/route-category.js`) decides first and
+  alone refuses; a denied output ("no owner data", "owner name never returned") is not read as the
+  product. A listing the rule passes whose words touch people (`peopleAdjacent`) is asked of the
+  people-data judge (`judgePeopleData`, `src/tool-judge.js`: the screened listing as one JSON object,
+  a noul read back, cached per listing text, the shared daily token ceiling); at or over
+  `ROUTER_PEOPLE_JUDGE_PROBABILITY` (0.8) it is not bought (`peopleDataRefused: "judge"` on the run).
+  No judgment (FREE_MODE, `ROUTER_PEOPLE_JUDGE=off`, no backend, a timeout) leaves the rule's verdict:
+  the judge only adds refusals (`scripts/test-router-people-judge.js`).
 - **Phrase aliases and arithmetic in words:** `src/phrase-aliases.js` is an opt-in table
   (`PHRASE_ALIASES`, slug to phrases) beside the curated `aliases`, read by `/api/find` and
   `/api/route` for this host's own rows only. A phrase scores each of its words like a covered name

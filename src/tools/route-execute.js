@@ -30,7 +30,8 @@ import { nonEvmPayerFromRequest } from "../non-evm-payer.js";
 import { ALGORAND_MAINNET_CAIP2, ALGORAND_MAINNET_LEGACY_CAIP2 } from "../avm-network.js";
 import { findTools } from "../find.js";
 import { capabilityGap, gapNamedBy, capabilityGapLabel, handOffGap, handOffFamilyOf } from "../capability-gaps.js";
-import { judgeTool, decide, orderByJudgment, CRITERION_NAME_MAX, CRITERION_DESC_MAX, CRITERION_TAG_MAX, CRITERION_TAGS_MAX } from "../tool-judge.js";
+import { judgeTool, decide, orderByJudgment, judgePeopleData, peopleJudgeEnabled, PEOPLE_REFUSE_PROBABILITY, CRITERION_NAME_MAX, CRITERION_DESC_MAX, CRITERION_TAG_MAX, CRITERION_TAGS_MAX } from "../tool-judge.js";
+import { routeExcludedCategory, peopleAdjacent } from "../route-category.js";
 import { judgeReadableListing, looksLikeListingInjection } from "../listing-screen.js";
 import { stripHiddenCharacters } from "../hidden-chars.js";
 import { observeDelivery, unpaidNonAnswerReason } from "../response-observation.js";
@@ -373,6 +374,26 @@ export function sellerJudgeListing(r) {
     tags: clean && Array.isArray(r?.tags) ? r.tags.filter((t) => typeof t === "string") : [],
   }, { links: false, max: CRITERION_DESC_MAX, nameMax: CRITERION_NAME_MAX, tagMax: CRITERION_TAG_MAX, shownTags: CRITERION_TAGS_MAX });
 }
+/** Whether the router may buy this outside listing, as people data goes.
+ *  The rule (src/route-category.js) decides first: a listing it refuses is
+ *  refused (`by: "rule"`) and no model is asked. A listing it passes whose
+ *  words touch people (peopleAdjacent) is asked of the people-data judge
+ *  (src/tool-judge.js judgePeopleData) over the screened listing
+ *  (sellerJudgeListing); a probability at or over PEOPLE_REFUSE_PROBABILITY
+ *  refuses it (`by: "judge"`). No judgment (unavailable, over the ceiling,
+ *  timed out, unreadable) leaves the rule's pass standing (`judged: false`):
+ *  the judge only ever adds a refusal, so seller text that steers it can at
+ *  most give back the rule's own verdict. Never throws. */
+export async function peopleDataVerdict(ext, { judge = judgePeopleData, timeoutMs } = {}) {
+  if (routeExcludedCategory(ext)) return { refuse: true, by: "rule" };
+  if (!peopleAdjacent(ext)) return { refuse: false, by: "rule" };
+  let j = null;
+  try { j = await judge(sellerJudgeListing(ext), { timeoutMs }); } catch { j = null; }
+  const p = j && typeof j.personal === "number" && Number.isFinite(j.personal) ? j.personal : null;
+  if (p == null) return { refuse: false, by: "rule", judged: false };
+  if (p >= PEOPLE_REFUSE_PROBABILITY()) return { refuse: true, by: "judge", p };
+  return { refuse: false, by: "judge", p };
+}
 /** What /api/route's judge reads of one row: the same screened listing
  *  (sellerJudgeListing; our own rows under the host "agent402"), and the
  *  price as a figure we format from the parsed number (priceUsd), never the
@@ -541,7 +562,7 @@ export function noteRouterRun(req, patch) {
   } catch { /* a note never changes a payment */ }
 }
 
-export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TIERS[0], resolveExternal = null, payExternal = null, externalEnabled = () => false, externalChains = () => ["base"], spendingWalletStatus = cachedSpendingWalletStatus, recordPurchase = recordRouterPurchase, retractPurchase = retractRouterPurchase }) {
+export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TIERS[0], resolveExternal = null, payExternal = null, externalEnabled = () => false, externalChains = () => ["base"], spendingWalletStatus = cachedSpendingWalletStatus, recordPurchase = recordRouterPurchase, retractPurchase = retractRouterPurchase, judgePeople = judgePeopleData }) {
   const EXEC_PRICE_USD = tier.execPriceUsd;
   const UNDERLYING_MAX_USD = tier.underlyingMaxUsd;
   const routeSuffix = tier.slug.replace("route-execute", "");
@@ -901,6 +922,25 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             traceStep(req, "skip", { origin: ext.seller, reason: "listed_only" });
             lastErr = bad(`The router lists that outside seller and does not buy from it; a buyer can pay it directly. Nothing was spent.${notChargedOn(req)}`, 409);
             if (hasNext) continue; throw lastErr;
+          }
+          // Never a listing that sells personal data about a person
+          // (peopleDataVerdict: the rule, then the people-data judge for a
+          // people-adjacent listing the rule passed), read here at buy time
+          // before any booking or signature; the next candidate is tried. The
+          // judge waits at most what this call can spare beyond one seller
+          // leg; with no judgment the rule's verdict stands.
+          {
+            const left = callBudgetLeftMs();
+            const judgeMs = left == null ? undefined : Math.max(0, left - PAY_X402_MIN_LEG_MS);
+            const people = await peopleDataVerdict(ext, { judge: judgeMs === 0 ? async () => null : judgePeople, timeoutMs: judgeMs });
+            if (people.judged === false && (judgePeople !== judgePeopleData || peopleJudgeEnabled())) console.warn(`[sor] people-data judge gave no answer for ${chain} candidate ${ext.seller}; the rule's pass stands`);
+            if (people.refuse) {
+              if (people.by === "judge") console.warn(`[sor] refusing ${chain} candidate ${ext.seller}: judged to sell personal data about individuals (p=${people.p.toFixed(2)})`);
+              traceStep(req, "skip", { origin: ext.seller, reason: "category_excluded", by: people.by });
+              noteRouterRun(req, { peopleDataRefused: people.by });
+              lastErr = bad(`The router lists that outside seller and does not buy from it: routes that sell personal data about individuals are listed but not bought by the router. A buyer can pay it directly. Nothing was spent.${notChargedOn(req)}`, 409);
+              if (hasNext) continue; throw lastErr;
+            }
           }
           // Never our own wallet (ownPayoutOf above): refused before any
           // booking or signature, and the next candidate is tried.
