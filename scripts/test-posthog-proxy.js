@@ -93,7 +93,7 @@ try {
     try { if ((await fetch(`http://127.0.0.1:${PORT}/health`)).ok) { up = true; return true; } } catch { /* booting */ }
     return false;
   }, { deadlineMs: 120_000, stepMs: 500 });
-  ok(up, `server booted inside the 120 s deadline${up ? "" : ` — tail:\n${log.join("").slice(-1200)}`}`);
+  ok(up, `server booted inside the 120 s deadline${up ? "" : `; tail:\n${log.join("").slice(-1200)}`}`);
   if (up) {
     // Disallowed method is refused before any upstream fetch.
     ok((await status("/e/anything", { method: "DELETE" })) === 405, "disallowed method (DELETE) → 405");

@@ -53,7 +53,7 @@ t node scripts/test-mcp-oauth-pages.js
 # Class guard, per-key limits: every spelling of an address or mailbox is one key, every limiter in src/ registered with its identity, and the limiters batches 6 and 7 touched hold their bound rotated across a /64, a /48, mailbox spellings and payment headers, sequentially and in parallel (offline, bare express, port 0)
 t node scripts/test-limiter-identity.js
 
-# @step 2: Offline suites (43 scripts, one process each)
+# @step 2: Offline suites (44 scripts, one process each)
 # /llms.txt content lock (tool count + discovery URLs + PoW/MCP/wallet signals)
 t node scripts/test-llms-txt.js
 # Every HTML page names /llms.txt (head link + Link header); /api/pricing and the x402 manifest name EVM-only routes
@@ -67,6 +67,8 @@ t node scripts/test-recipes-page.js
 t node scripts/test-no-third-party-names.js
 # No hidden character (TAG text, zero-width, bidi, variation-selector carrier, soft hyphen) in an instruction file: CLAUDE.md, .claude, wiki, docs, READMEs, the MCP instructions module
 t node scripts/test-hidden-chars.js
+# A wait for an outcome runs under a deadline of wall time (waitUntil), never a counted run of pauses a loaded runner cuts short; quiet periods and retries named with reasons (offline)
+t node scripts/test-wait-deadlines.js
 # A payment log line in src/ prints a wallet by its first characters only (shortPayer), outside a reasoned allowlist (offline)
 t node scripts/test-log-payer-short.js
 # US spelling in public copy: README, wiki, docs, package READMEs, legal and guide pages, tool descriptions (offline)
