@@ -223,7 +223,9 @@ app.post("/__operator/refunds/update", express.json({ limit: "16kb" }), async (r
 // aggregate and detailed counts and totals for the November 1 report, and
 // each row's id for the "remit" action above; and, while prepaid credits are
 // built, `credits`: unspent balances with no activity for three years by the
-// cutoff, as counts and totals (no key, key id or email). A route rather than
+// cutoff, as counts and totals, and each listed key's id and balance for the
+// credits remit below (never the key itself or an email). A held (blocked)
+// row is listed with `held: true`, in the detailed block. A route rather than
 // a refund-run flag: it reads the whole ledger in this process (refunds.json
 // pages at 500), and its answer reaches only an operator terminal, never a
 // workflow log. No payer address in it; owners are counted, never named.
@@ -242,6 +244,25 @@ app.get("/__operator/refunds/dormant.json", async (req, res) => {
   if (!rows) return res.status(503).set("Cache-Control", "private, no-store").json({ error: "the refund ledger could not be read; retry shortly" });
   const report = dormancyReport(rows, now, { credits });
   res.set("Cache-Control", "private, no-store").json(report);
+});
+// Record a credits key's unspent balance as reported and paid to the state as
+// unclaimed property (src/credits.js remitDormant): the balance the report
+// for the last June 30 cutoff lists goes to zero with the report reference
+// and a note, so the key can never spend it. Body { keyId, reference, note }.
+// Never automatic; 404 while prepaid credits are not built.
+app.post("/__operator/credits/remit", express.json(), async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  const store = typeof creditsStore === "function" ? creditsStore() : null;
+  if (!store?.remitDormant) return res.status(404).json({ error: "prepaid credits are not built on this server" });
+  const keyId = String(req.body?.keyId || "");
+  if (!/^[0-9a-f]{12}$/.test(keyId)) return res.status(400).json({ error: "keyId must be a 12-character key id" });
+  let out;
+  try { out = await store.remitDormant(keyId, { reference: req.body?.reference, note: req.body?.note }); }
+  catch { return res.status(503).json({ error: "the credits store did not confirm this write; read the key (credits.json) before retrying" }); }
+  if (out?.status === "invalid") return res.status(400).json({ error: "remit needs a report reference (printable, up to 120 characters) and a note" });
+  if (out?.status === "not_found") return res.status(404).json({ error: "no key with that id" });
+  if (out?.status !== "remitted") return res.status(409).json({ error: "not remitted - that key's balance is not listed by the last June 30 cutoff's report (activity within three years, a call in flight, no balance, or a payment returned to the buyer)" });
+  res.json({ ok: true, ...out });
 });
 // @inline-end
 }
