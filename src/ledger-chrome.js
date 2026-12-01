@@ -135,6 +135,8 @@ export function sepRowCss(sel, pad = 10) {
 }
 
 export const LEDGER_CSS = `
+/* <small> takes a step of the scale, not the browser's relative "smaller". */
+small{font-size:var(--fs-sm)}
 /* A heading that exists for structure rather than for the eye. A screen reader
    announces heading LEVEL as structure, so h1 straight to h3 tells a listener
    there is a section title they have missed. Where a visual design genuinely

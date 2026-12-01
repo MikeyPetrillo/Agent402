@@ -3356,6 +3356,13 @@ jobs:
       - name: Controls and focus in a browser (skip link, focus ring, control contrast, target size, code block copy, storefront labels)
         run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-a11y-controls.js
 
+      # Computed styles, read in Chromium at 375 and 1440 px on every mapped page
+      # and one page of each generated family: each font size is a --fs-* step
+      # and each text and background color a token value, with the allowed sets
+      # read from the served stylesheet. One browser, pages in sequence.
+      - name: Rendered design tokens (computed font sizes and colors are token values, 375 + 1440 px; real browser)
+        run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-rendered-tokens.js
+
       - name: gov-data Catalog API v4 (retired CKAN v3 proxy 404s on catalog-old)
         run: node scripts/test-gov-data.js
       # The sweep server's own log (the boot step wrote it to a file), its last
