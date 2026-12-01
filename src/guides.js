@@ -599,8 +599,8 @@ broken endpoint is not judged only as a whole.
 - **A price mismatch** means the 402 asks something other than the listing:
   read the 402 before signing, and keep a per-call cap in your client.
 
-A seller can ask for a fresh measurement with
-\`POST ${REPUTATION_RECHECK_PATH}?seller=<host>\`.
+A seller sends \`POST ${REPUTATION_RECHECK_PATH}?seller=<host>\`
+to ask for a fresh measurement of its own record.
 
 ## Let the router use it for you
 
