@@ -11,7 +11,9 @@
 //     CredentialReplayedError, which the gate classifies as its "replay"
 //     refusal; a replica with a private memory store (the control) accepts the
 //     same credential, so the shared store is what refuses it;
-//   - building the method warns nothing about an in-memory store.
+//   - building the method warns nothing about an in-memory store;
+//   - owned claims (mppx 0.22): released only by their owner, atomically;
+//   - a minted challenge carries a fresh _mpp_nonce (push needs one).
 // Offline: the chain and redis are stubs; nothing moves.
 //   node scripts/test-mppx-store.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -27,8 +29,9 @@ import { readFileSync, rmSync } from "node:fs";
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 
-// A node-redis-shaped fake: GET, SET (NX, PX), DEL and the one EVAL script the
-// store sends (compare-and-set), over one Map with expiries. Two stores handed
+// A node-redis-shaped fake: GET, SET (NX, PX), DEL and the two EVAL scripts the
+// store sends (compare-and-set, and compare-and-delete with one argument),
+// over one Map with expiries. Two stores handed
 // the same fake are two replicas on one redis.
 function fakeRedis() {
   const data = new Map();
@@ -44,9 +47,11 @@ function fakeRedis() {
       return "OK";
     },
     async del(k) { this.calls.push("del"); return data.delete(k) ? 1 : 0; },
-    async eval(_script, { keys: [k], arguments: [expectAbsent, expected, op, value, px] }) {
+    async eval(_script, { keys: [k], arguments: args }) {
       this.calls.push("eval");
       const cur = live(k)?.v ?? null;
+      if (args.length === 1) { if (cur === args[0]) { data.delete(k); return 1; } return 0; }
+      const [expectAbsent, expected, op, value, px] = args;
       if (expectAbsent === "1" ? cur !== null : cur !== expected) return 0;
       if (op === "set") data.set(k, { v: value, at: Date.now() + Number(px) });
       else data.delete(k);
@@ -83,6 +88,42 @@ const { createMppxStore, MPPX_STORE_PREFIX } = await import("../src/mppx-store.j
   ok(!redis.data.has(`${MPPX_STORE_PREFIX}mppx:charge:0xpast`), "and the refused claim writes no marker");
   ok(await mem.tryClaim("mppx:charge:0xpast", Date.now() - 1) === false, "memory: a claim whose expiry has passed is refused");
   ok(await a.tryClaim("mppx:charge:0xnan", NaN) === false, "a claim with no finite expiry is refused");
+
+  // Owned claims (mppx 0.22 contract): the owner rides in the marker, and a
+  // release frees the claim only while that owner's marker is the one held.
+  ok(typeof a.releaseClaim === "function", "the store implements releaseClaim, so mppx 0.22's Tempo charge accepts it");
+  ok(await a.tryClaim("mppx:charge:0xown", exp, "attempt-1") === true, "redis: an owned claim is granted");
+  ok(await b.tryClaim("mppx:charge:0xown", exp, "attempt-2") === false, "redis: another owner is refused the held claim");
+  ok((await b.get("mppx:charge:0xown"))?.owner === "attempt-1", "the marker records its owner");
+  await b.releaseClaim("mppx:charge:0xown", "attempt-2");
+  ok(await b.tryClaim("mppx:charge:0xown", exp, "attempt-2") === false, "a release by a different owner leaves the claim held");
+  await b.releaseClaim("mppx:charge:0xown", undefined);
+  ok(await b.tryClaim("mppx:charge:0xown", exp) === false, "a release with no owner leaves an owned claim held");
+  await b.releaseClaim("mppx:charge:0xown", "attempt-1");
+  ok(await b.tryClaim("mppx:charge:0xown", exp, "attempt-3") === true, "the owner's release (from any replica) frees it for the next attempt");
+  // The owner check and the delete are one script over the value read: a
+  // claim re-taken between the read and the delete is not removed.
+  ok(await a.tryClaim("mppx:charge:0xswap", exp, "old") === true, "redis: claim for the swap race");
+  const swapStore = createMppxStore({ getClient: async () => ({
+    get: redis.get.bind(redis), set: redis.set.bind(redis), del: redis.del.bind(redis),
+    async eval(sc, o) {
+      // Between the read and the delete, the claim expires and a new owner takes it.
+      redis.data.delete(`${MPPX_STORE_PREFIX}mppx:charge:0xswap`);
+      await a.tryClaim("mppx:charge:0xswap", exp, "new");
+      return redis.eval(sc, o);
+    },
+  }) });
+  await swapStore.releaseClaim("mppx:charge:0xswap", "old");
+  ok((await a.get("mppx:charge:0xswap"))?.owner === "new", "a release never deletes a claim another owner took after the read");
+  ok(await mem.tryClaim("mppx:charge:0xmown", exp, "o1") === true && await mem.tryClaim("mppx:charge:0xmown", exp, "o2") === false, "memory: owned claims are first-use");
+  await mem.releaseClaim("mppx:charge:0xmown", "o2");
+  ok(await mem.tryClaim("mppx:charge:0xmown", exp, "o2") === false, "memory: a different owner's release keeps the claim");
+  await mem.releaseClaim("mppx:charge:0xmown", "o1");
+  ok(await mem.tryClaim("mppx:charge:0xmown", exp, "o2") === true, "memory: the owner's release frees it");
+  // mppx's own helpers take the store as a custom optimized store.
+  ok(await Store.tryClaim(a, "mppx:charge:0xhelper", exp, "h1") === true, "Store.tryClaim with an owner runs on this store (no migration refusal)");
+  await Store.releaseClaim(a, "mppx:charge:0xhelper", "h1");
+  ok(await a.tryClaim("mppx:charge:0xhelper", exp) === true, "Store.releaseClaim frees the owner's claim through this store");
 
   // update(): compare-and-set, bigints intact, and a race is retried.
   await a.put("k:budget", { n: 1n });
@@ -188,6 +229,14 @@ const header = mintTempoChallenge({ priceUsd: 0.01, realm: REALM, secretKey: SEC
 ok(!warnings.some((w) => /in-memory store/.test(w)), "building the tempo method warns nothing about an in-memory store (it was handed one)");
 const ch = Challenge.deserialize(header);
 currentChallenge = ch;
+// mppx 0.22+ settles a push credential only for a challenge carrying a
+// per-issuance nonce under the HMAC; each mint carries a fresh one.
+{
+  const nonceOf = (c) => { try { return JSON.parse(Buffer.from(String(c.opaque || ""), "base64url").toString("utf8"))?._mpp_nonce; } catch { return undefined; } };
+  const again = Challenge.deserialize(mintTempoChallenge({ priceUsd: 0.01, realm: REALM, secretKey: SECRET }));
+  ok(typeof nonceOf(ch) === "string" && nonceOf(ch).length >= 20, "a minted Tempo challenge carries an _mpp_nonce in its HMAC-bound opaque");
+  ok(nonceOf(again) !== nonceOf(ch) && again.id !== ch.id, "two mints of the same price carry different nonces and ids");
+}
 const credential = Credential.serialize({ challenge: ch, payload: { type: "hash", hash: HASH }, source: `did:pkh:eip155:4217:${PAYER}` });
 
 const first = await broadcastTempoCredential(credential);

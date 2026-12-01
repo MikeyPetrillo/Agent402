@@ -35,6 +35,7 @@
 // stateful session/channel protocol (TIP-1034, for pay-per-token streaming)
 // — deliberately out of scope here; see the approved plan.
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomBytes } from "node:crypto";
 import { mppProblem, markMppProblem, sendMppProblem } from "./mpp-problem.js";
 import { installPushRefusalBody } from "./push-refusal-body.js";
 import { Challenge, Credential, Errors, Method } from "mppx";
@@ -670,6 +671,9 @@ export function isSponsoredTempoCredential(authorizationHeader) {
  *  parseable price — callers must never advertise a challenge nobody can
  *  actually settle. `secretKey` is the same MPP_SECRET_KEY the "evm" side
  *  already uses (one HMAC secret, not a second one to provision). */
+/** The challenge metadata key mppx reads as the per-issuance nonce. */
+export const TEMPO_CHALLENGE_NONCE_KEY = "_mpp_nonce";
+
 export function mintTempoChallenge({ priceUsd, description, realm, secretKey, timeoutSeconds = 300, sponsored = false }) {
   if (!tempoEnabled()) return null;
   // No secret, no challenge: an HMAC over an empty key is a challenge anyone
@@ -701,6 +705,10 @@ export function mintTempoChallenge({ priceUsd, description, realm, secretKey, ti
   const challenges = envCurrencies().map((currency, i) => Challenge.fromMethod(group[i] || group[0], {
     realm,
     expires: new Date(Date.now() + timeoutSeconds * 1000),
+    // A per-issuance nonce, bound by the challenge HMAC, as an mppx server
+    // issues one (mppx 0.22+ refuses a push or proof credential for a
+    // challenge without it): each offer is its own challenge.
+    meta: { [TEMPO_CHALLENGE_NONCE_KEY]: randomBytes(16).toString("base64url") },
     request: {
       amount: usdToTokenDecimalString(amount, decimals),
       chainId: TEMPO_MAINNET_CHAIN_ID,
