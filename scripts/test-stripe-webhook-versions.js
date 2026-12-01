@@ -52,6 +52,7 @@ function rig(label, { failRefundOnce = false } = {}) {
     onRefundUpdated: async (r) => { if (refundFails > 0) { refundFails--; throw new Error("store not ready"); } calls.push(["refundUpdated", { id: r.id, status: r.status, pi: r.payment_intent, metadata: r.metadata }]); },
     onFraudWarning: async (pi, w) => { calls.push(["fraudWarning", pi, w]); return { status: "ok" }; },
     onPaymentFailed: async (f) => { calls.push(["paymentFailed", f]); },
+    onTaxIdUpdated: async (c) => { calls.push(["taxIdUpdated", c]); },
   });
   return { subs, calls };
 }
@@ -60,6 +61,7 @@ const deliver = (subs, event, secret) => { const body = JSON.stringify(event); r
 // One event per type the handler reads. `base` is the object both releases
 // send; `added` is what the releases after EARLIER added to it.
 const EVENTS = [
+  { type: "customer.tax_id.updated", base: { id: "txi_v", object: "tax_id", customer: "cus_v", type: "eu_vat", value: "DE123456789", verification: { status: "verified" } }, added: {} },
   { type: "checkout.session.completed", base: { id: "cs_sub", object: "checkout.session", mode: "subscription", subscription: "sub_v", customer: "cus_v", customer_details: { email: "v@example.com", tax_ids: [] }, metadata: { product: "domain-monitor", target: "example.com" }, amount_subtotal: 500, total_details: { amount_discount: 0, amount_tax: 0 } },
     added: { customer_details: { email: "v@example.com", tax_ids: [{ type: "pt_nif", value: "123456789" }] } } },
   { type: "checkout.session.completed", base: { id: "cs_pay", object: "checkout.session", mode: "payment", payment_intent: "pi_pay", customer_details: { email: "p@example.com", tax_ids: [{ type: "eu_vat", value: "DE123456789" }] }, metadata: {} }, added: {} },
@@ -164,6 +166,27 @@ process.env.STRIPE_WEBHOOK_SECRET_NEXT = NEW_SECRET;
     deliver(both.subs, eventOf(refund, 101, STRIPE_API_VERSION), NEW_SECRET),
   ]);
   ok([a, b].filter((r) => r.duplicate).length === 1 && both.calls.length === 1, `both endpoints' deliveries arriving together are applied once (hook calls: ${both.calls.length})`);
+  // Two servers (two handlers, each with its own memory of event ids) sharing
+  // one store: the endpoints' deliveries reach both at the same moment, and
+  // the event is applied once. The claim is one atomic step on the shared
+  // store, never a read and then a write.
+  for (let round = 0; round < 5; round++) {
+    const s1 = rig(`replica-a-${round}`), s2 = rig(`replica-b-${round}`);
+    const [x, y] = await Promise.all([
+      deliver(s1.subs, eventOf(refund, 200 + round, EARLIER), OLD_SECRET),
+      deliver(s2.subs, eventOf(refund, 200 + round, STRIPE_API_VERSION), NEW_SECRET),
+    ]);
+    ok([x, y].filter((r) => r.duplicate).length === 1 && s1.calls.length + s2.calls.length === 1, `round ${round}: two servers on one store apply one event once (hook calls: ${s1.calls.length} + ${s2.calls.length})`);
+  }
+  // A claim released by a failed delivery is open to the other server.
+  {
+    const s1 = rig("release-a", { failRefundOnce: true }), s2 = rig("release-b");
+    const upd = EVENTS.find((e) => e.type === "refund.updated");
+    let c = 0;
+    try { await deliver(s1.subs, eventOf(upd, 300, EARLIER), OLD_SECRET); } catch (e) { c = e.statusCode; }
+    const later = await deliver(s2.subs, eventOf(upd, 300, STRIPE_API_VERSION), NEW_SECRET);
+    ok(c === 503 && !later.duplicate && s2.calls.length === 1, "a delivery that was not stored on one server is applied by the other");
+  }
   // Not stored on the first delivery: its endpoint sends it again and it is applied.
   const retry = rig("retry", { failRefundOnce: true });
   const upd = EVENTS.find((e) => e.type === "refund.updated");

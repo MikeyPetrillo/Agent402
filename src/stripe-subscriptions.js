@@ -569,8 +569,16 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
       // deliver the same event id at the same moment, and the second one must
       // find the first already here.
       seenEvents.set(eventKey, Date.now());
+      // Across servers the claim is ONE atomic step on the shared store (a
+      // counter the first claimant takes to 1), never a read and then a write:
+      // two replicas reading "unseen" together would both apply the event.
+      // An unreadable store falls back to this process's memory alone.
+      const claim = await shared.counterAdd("stripe-event-claim", eventKey, 1, 86_400_000).catch(() => null);
+      if (claim?.ok && claim.value > 1) return { received: true, type, duplicate: true };
+      // The flag a server of the earlier release reads and writes (a deploy's
+      // overlap): honored, and still written for it.
       const prior = await shared.flagGet("stripe-event", eventKey).catch(() => null);
-      if (prior?.ok && prior.until > Date.now()) return { received: true, type, duplicate: true };
+      if (prior?.ok && prior.until > Date.now()) { if (claim?.ok) await shared.counterClear("stripe-event-claim", eventKey).catch(() => null); seenEvents.delete(eventKey); return { received: true, type, duplicate: true }; }
       await shared.flagSet("stripe-event", eventKey, Date.now() + 86_400_000).catch(() => null);
       if (seenEvents.size > 5000) for (const [k, t] of seenEvents) { if (Date.now() - t > 86_400_000 || seenEvents.size > 5000) seenEvents.delete(k); else break; }
     }
@@ -762,14 +770,14 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
         default: break; // ignore unrelated events
       }
     } catch (e) {
-      if (eventKey) { seenEvents.delete(eventKey); await shared.flagSet("stripe-event", eventKey, 0).catch(() => null); }
+      if (eventKey) { seenEvents.delete(eventKey); await shared.counterClear("stripe-event-claim", eventKey).catch(() => null); await shared.flagSet("stripe-event", eventKey, 0).catch(() => null); }
       throw e;
     }
     if (!stored) {
       // Database mode: a record waits in the local journal (a backstop). The
       // event is not acknowledged until the record is in the database, so
       // Stripe delivers it again; its id is forgotten so that retry is applied.
-      if (eventKey) { seenEvents.delete(eventKey); await shared.flagSet("stripe-event", eventKey, 0).catch(() => null); }
+      if (eventKey) { seenEvents.delete(eventKey); await shared.counterClear("stripe-event-claim", eventKey).catch(() => null); await shared.flagSet("stripe-event", eventKey, 0).catch(() => null); }
       const e = new Error("Webhook received; its record is not stored yet, retry later");
       e.statusCode = 503;
       throw e;
