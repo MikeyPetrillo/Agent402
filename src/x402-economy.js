@@ -279,7 +279,23 @@ LIMIT 1`;
 // what we paid a seller is never that seller's proof, the rule the
 // leaderboard fold applies (src/leaderboard.js ourWallets).
 const ourWalletsSql = (wallets = OUR_EVM_WALLETS) => [...wallets].map((a) => `'${String(a).toLowerCase().replace(/[^0-9a-fx]/g, "")}'`).join(",") || "''";
-export const merchantsQuery = (since, { ourWallets = OUR_EVM_WALLETS } = {}) => `
+// The published snapshot names the twelve busiest (TOP_MERCHANTS_PUBLISHED);
+// the router's chain join reads further down the same ranking
+// (chainJoinMerchantLimit, SOR_CHAIN_JOIN_MERCHANTS, default 500), from the
+// same one query, so a seller below the top twelve whose own wallet clears the
+// settlement floor (payments and distinct payers, our wallets left out) is
+// credited by the same rule. The longer list is held in this module only and
+// is never part of the published snapshot.
+export const TOP_MERCHANTS_PUBLISHED = 12;
+const CHAIN_JOIN_ROWS = Symbol("chainJoinRows");
+export const CHAIN_JOIN_MERCHANTS_DEFAULT = 500;
+export const CHAIN_JOIN_MERCHANTS_MAX = 2000;
+export function chainJoinMerchantLimit(env = process.env) {
+  const n = Number(env.SOR_CHAIN_JOIN_MERCHANTS);
+  if (!Number.isFinite(n) || n <= 0) return CHAIN_JOIN_MERCHANTS_DEFAULT;
+  return Math.min(CHAIN_JOIN_MERCHANTS_MAX, Math.max(TOP_MERCHANTS_PUBLISHED, Math.floor(n)));
+}
+export const merchantsQuery = (since, { ourWallets = OUR_EVM_WALLETS, limit = TOP_MERCHANTS_PUBLISHED } = {}) => `
 WITH auth_txs AS (
   SELECT DISTINCT transaction_hash
   FROM base.events
@@ -300,7 +316,7 @@ WHERE address = '${USDC_BASE}'
   AND (lower(toString(parameters['from'])) IN (${ourWalletsSql(ourWallets)})) = 0
 GROUP BY merchant
 ORDER BY payments DESC
-LIMIT 12`;
+LIMIT ${Math.max(1, Math.min(CHAIN_JOIN_MERCHANTS_MAX, Math.floor(Number(limit)) || TOP_MERCHANTS_PUBLISHED))}`;
 
 const usd = (units) => Number(units || 0) / 1e6;
 
@@ -338,7 +354,7 @@ async function buildEconomySnapshot() {
   // failed query still leaves the others rendering.
   const dailyRes = await settle(runSql(dailyQuery(utcStamp(30 * DAY_MS))));
   const volRes = await settle(runSql(volumeQuery(utcStamp(7 * DAY_MS))));
-  const merchRes = await settle(runSql(merchantsQuery(utcStamp(7 * DAY_MS))));
+  const merchRes = await settle(runSql(merchantsQuery(utcStamp(7 * DAY_MS), { limit: chainJoinMerchantLimit() })));
   if (dailyRes.status === "fulfilled") {
     out.daily = (dailyRes.value.rows || []).map((r) => ({
       day: r.day,
@@ -363,12 +379,15 @@ async function buildEconomySnapshot() {
     out.errors.push(`volume: ${String(volRes.reason?.message || volRes.reason).slice(0, 200)}`);
   }
   if (merchRes.status === "fulfilled") {
-    out.topMerchants = (merchRes.value.rows || []).map((r) => ({
+    const rows = (merchRes.value.rows || []).map((r) => ({
       merchant: r.merchant,
       payments: Number(r.payments),
       payers: Number(r.payers),
       volumeUsd: Number(usd(r.volume_units).toFixed(2)),
     }));
+    out.topMerchants = rows.slice(0, TOP_MERCHANTS_PUBLISHED);
+    // Held beside the snapshot, never in it (see chainJoinMerchants).
+    Object.defineProperty(out, CHAIN_JOIN_ROWS, { value: rows, enumerable: false });
   } else {
     out.errors.push(`merchants: ${String(merchRes.reason?.message || merchRes.reason).slice(0, 200)}`);
   }
@@ -406,6 +425,19 @@ function startEconomyRefresh() {
  */
 export function economySnapshotCached() {
   return cached;
+}
+// The router's chain-join rows: the same ranking as topMerchants, read further
+// down (chainJoinMerchantLimit). A non-enumerable property of the cached
+// snapshot under a symbol key, so JSON.stringify of the snapshot (the public
+// /api/x402-economy answer and every page) never carries it.
+export function chainJoinMerchants(snapshot = cached) {
+  const rows = snapshot?.[CHAIN_JOIN_ROWS];
+  return Array.isArray(rows) ? rows : (Array.isArray(snapshot?.topMerchants) ? snapshot.topMerchants : []);
+}
+/** Tests only: a snapshot carrying chain-join rows, as the builder makes it. */
+export function __snapshotWithChainJoinRows(snapshot, rows) {
+  Object.defineProperty(snapshot, CHAIN_JOIN_ROWS, { value: rows, enumerable: false, configurable: true });
+  return snapshot;
 }
 
 export async function x402EconomySnapshot() {

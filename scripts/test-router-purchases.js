@@ -176,13 +176,13 @@ const FLOORS = { minSettled: 50, minPayers: 3 };
   ok(custom.includes(`'0x${"12".repeat(20)}'`) && !custom.includes([...OUR_EVM_WALLETS][0]), "the exclusion list is the wallet set given");
   ok(!/'[^']*'[^,)]*'/.test(custom.split("IN (").pop().split(")")[0]), "the list is quoted hex only");
   const econ = readFileSync(new URL("src/x402-economy.js", ROOT), "utf8");
-  ok(/const merchRes = await settle\(runSql\(merchantsQuery\(utcStamp\(7 \* DAY_MS\)\)\)\)/.test(econ), "the snapshot builder runs this query for topMerchants (the router's chain join reads them)");
+  ok(/const merchRes = await settle\(runSql\(merchantsQuery\(utcStamp\(7 \* DAY_MS\), \{ limit: chainJoinMerchantLimit\(\) \}\)\)\)/.test(econ), "the snapshot builder runs this query for topMerchants and the router's chain join");
   const server = serverSource();
   const at = server.indexOf("function buildEvidenceBindingByOrigin(");
   const builder = server.slice(at, server.indexOf("\n}\n", at));
   ok(/routerPurchases: routerPurchasesSnapshot\(\)/.test(builder), "the server's binding is built with the router's purchase record");
   ok(/^routerPurchaseStore\(\)\.load\(\);/m.test(server) && server.indexOf("routerPurchaseStore().load();") < server.indexOf("function buildEvidenceBindingByOrigin("), "the server loads the purchase record at boot, before the first evidence build");
-  ok(/merchants: econ\.topMerchants/.test(server.slice(server.indexOf("function buildChainProven("), server.indexOf("function buildChainProven(") + 400)), "the chain join reads topMerchants");
+  ok(/const merchants = chainJoinMerchants\(econ\);/.test(server.slice(server.indexOf("function buildChainProven("), server.indexOf("function buildChainProven(") + 400)), "the chain join reads the chain-join rows of the same query");
 }
 
 // --- 5. Solana: a debit from one of our wallets is not a credit ------------

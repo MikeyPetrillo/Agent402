@@ -195,7 +195,7 @@ import { parseRobots, robotsAllows } from "./tools/kit.js";
 import { partialFields, clampFields } from "./partial-answer.js";
 import { responseContractOf, packResponseContract, responseContractProjection } from "./response-contract.js";
 import { deliveryProjection } from "./response-observation.js";
-import { sellerReputation, sellerDeliveryRoutes, toolReputationOf, TOOL_REPUTATION_LEGEND } from "./seller-reputation.js";
+import { sellerReputation, sellerDeliveryRoutes, reputationSummaryOf, toolReputationSummaryOf, TOOL_REPUTATION_SUMMARY_LEGEND } from "./seller-reputation.js";
 import { capabilityGap, gapNamedBy } from "./capability-gaps.js";
 import { requestContractOf, requestContractFromInputSchema, packRequestContract, requestContractProjection, requestContractStrength } from "./request-contract.js";
 import { toolList } from "./pages.js";
@@ -11423,11 +11423,11 @@ export function sellerDetail(originOrHost) {
       // A verdict other than a 402 carries `reason` (PAYWALL_REASONS).
       paywall: paywallWithReason(v.paywall),
       // What our own crawl and paid calls say about this seller over a rolling
-      // window (src/seller-reputation.js): each metric with its method,
-      // sample size and last measurement, scored only past its minimum
-      // sample. It never carries a payment, buyer or settlement count.
-      reputation: sellerReputation(origin),
-      toolReputationLegend: TOOL_REPUTATION_LEGEND,
+      // window (src/seller-reputation.js), as the free summary: a verdict and
+      // a word per metric, no score, sample size or count. The paid
+      // seller-reputation tool carries the measurements behind each word.
+      reputation: reputationSummaryOf(sellerReputation(origin)),
+      toolReputationLegend: TOOL_REPUTATION_SUMMARY_LEGEND,
       // The origin this seller's manifest is served from by permanent redirect,
       // when the crawl recorded one: live probes (and paywall.url) go there.
       ...(v.redirectedTo ? { redirectedTo: v.redirectedTo } : {}),
@@ -11541,7 +11541,7 @@ export function sellerDetail(originOrHost) {
         ...listingBasisProjection(t),
         // This route's price reading and the router's delivery on it (the
         // method is stated once, in toolReputationLegend).
-        reputation: toolReputationOf(t, { routes: deliveryRoutes, url: sellerRouteUrl(origin, t.route) }),
+        reputation: toolReputationSummaryOf(t, { routes: deliveryRoutes, url: sellerRouteUrl(origin, t.route) }),
         // The seller's documentation link, checked once per stored row and
         // origin (src/seller-docs-url.js). This record is the only surface
         // that carries it.

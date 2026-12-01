@@ -61,6 +61,38 @@ TypeScript declarations ship with the package (since 0.12.0): `index.d.ts` for
 `agent402-tollbooth` (`createTollbooth`, `TollboothConfig`, the stores and sinks)
 and `edge.d.ts` for `agent402-tollbooth/edge`.
 
+## Set up a site in one command
+
+```bash
+npx agent402-tollbooth init \
+  --upstream https://your-origin.example \
+  --public-url https://your-site.example \
+  --payto 0xYourWallet \
+  --facilitator https://your-facilitator.example \
+  --list /articles,/docs
+npx agent402-tollbooth --config tollbooth.env
+```
+
+`init` writes `tollbooth.env` (mode 0600): the `TOLLBOOTH_*` settings below, a
+fresh `TOLLBOOTH_SECRET` and a fresh `TOLLBOOTH_ADMIN_TOKEN`. `--config <file>`
+(or `TOLLBOOTH_CONFIG`) starts the gate from it; a setting already in the
+environment wins over the file. Without `--payto` the config charges AI
+agents in proof-of-work only; with it, `--facilitator` is required (a
+`base-sepolia` dry run defaults to `https://x402.org/facilitator`). `--price`
+(default `$0.001`), `--network` (default `base`), `--mode` and `--port` set the
+rest; `--force` replaces an existing file.
+
+`--list` makes the site listable in an x402 index: while the gate settles
+payments it serves `/.well-known/x402` free, naming those paths at the gate's
+price, payTo and network, and it answers an index's paywall probe and router
+(the `Agent402-Probe` and `Agent402-Router` user-agents) with the same 402 as
+any other agent. `init` prints the registration call for the Agent402 index:
+
+```bash
+curl -X POST https://agent402.tools/api/index/register \
+  -H 'content-type: application/json' -d '{"origin":"https://your-site.example"}'
+```
+
 ## Use it as Express middleware
 
 ```js
@@ -364,6 +396,8 @@ Read by the bundled proxy / Express entry point (`index.js`):
 | env | default | meaning |
 |---|---|---|
 | `TOLLBOOTH_UPSTREAM` | – | Origin the built-in reverse proxy forwards to |
+| `TOLLBOOTH_CONFIG` | – | A config file `init` wrote (same as `--config <file>`); the environment wins over it |
+| `TOLLBOOTH_LIST_PATHS` | – | Comma list of paths (not `/`) the gate names at `/.well-known/x402` so an x402 index can list the site; served only while the gate settles payments |
 | `TOLLBOOTH_PAYTO` | – | Wallet address; advertises a USDC x402 quote (and, with `TOLLBOOTH_FACILITATOR_URL`, settles it) |
 | `TOLLBOOTH_FACILITATOR_URL` | – | x402 facilitator that settles your network. With `TOLLBOOTH_PAYTO` the CLI builds a real `@x402/express` middleware and takes payment over x402 **and** MPP (0.8.0). Needs `@x402/express @x402/core @x402/evm` installed; refuses to start without them, and refuses with one line naming the network when the facilitator's `/supported` list does not settle `exact` on `TOLLBOOTH_NETWORK` (a facilitator it cannot reach yet is retried on the first paid request) |
 | `TOLLBOOTH_FACILITATOR_HEADERS` | – | Optional JSON object of auth headers sent on the facilitator's `/verify`, `/settle`, `/supported` (e.g. `{"X-API-Key":"…"}`) |

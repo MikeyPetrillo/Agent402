@@ -40,6 +40,13 @@ const shapes = [
   { rec: { f: NOW - 40 * DAY, lc: NOW, lp: NOW, c: series(5, 20), p: series(5, 10), l: [], q: [4, 1, NOW] }, ourSideDays: [today, today - 1], recheck: { requestedAt: NOW } },
 ];
 for (const [i, sh] of shapes.entries()) check(`reputation record, shape ${i}`, JSON.stringify(R.reputationOf({ ...sh, now: NOW })));
+for (const [i, sh] of shapes.entries()) check(`reputation summary, shape ${i}`, JSON.stringify(R.reputationSummaryOf(R.reputationOf({ ...sh, now: NOW }))));
+check("summary legends", [R.REPUTATION_SUMMARY_LEGEND, R.TOOL_REPUTATION_SUMMARY_LEGEND].join(" | "));
+{
+  const { buildSellerReputationTool } = await import("../src/tools/seller-reputation-kit.js");
+  const t = buildSellerReputationTool({ resolveKey: () => null, getEntry: () => null, getDetail: () => ({}), getRoutes: () => null, routeUrl: () => null, isSelf: () => false, readiness: () => ({ ready: true }) });
+  check("the paid detail tool's name, description and example", [t.name, t.description, JSON.stringify(t.discovery.output.example)].join(" | "));
+}
 check("metric labels", Object.values(R.METRIC_LABELS).join(" | "));
 check("metric methods", Object.values(R.METHODS).join(" | "));
 check("legends and fixed phrases", [R.REPUTATION_LEGEND, R.TOOL_REPUTATION_LEGEND, R.DELIVERY_LABEL, R.OUR_SIDE_ISSUE].join(" | "));

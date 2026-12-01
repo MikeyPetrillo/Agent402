@@ -18,7 +18,7 @@ import { onGatedRailOffered } from "./gated-rails.js";
 import { CATEGORIES } from "./pages.js";
 import { CHAIN_ORDER, chainChipTitle } from "./chain-logos.js";
 import { discoveryNote } from "./discovery-note.js";
-import { sellerReputation, METRIC_LABELS, WINDOW_DAYS as REPUTATION_WINDOW_DAYS } from "./seller-reputation.js";
+import { sellerReputation, reputationSummaryOf, METRIC_LABELS, WINDOW_DAYS as REPUTATION_WINDOW_DAYS } from "./seller-reputation.js";
 import { hostCardHtml, hostCardNotes } from "./host-entry.js";
 import { standingCountsExcludingHost } from "./standing.js";
 import { ALGORAND_MAINNET_CAIP2 } from "./avm-network.js";
@@ -759,18 +759,17 @@ export function sellerCardHtml(chainKey, seller, sel, activity, stat, payTo, win
 }
 
 // The seller's reputation, one line: what this server's own crawl and the
-// router's own paid calls measured (src/seller-reputation.js). Scores as
-// percentages with their sample size; a metric under its minimum sample reads
-// "not enough data". Nothing on it counts payments or buyers.
+// router's own paid calls measured (src/seller-reputation.js), as the free
+// summary: one word per metric (high, medium, low), "not enough data" under
+// its minimum sample. No score, sample size or count is on it.
 export function sellerReputationLineHtml(seller, host) {
   if (!seller?.origin) return "";
-  const rep = sellerReputation(seller.origin);
-  const pct = (m) => `${Math.round(m.score * 100)}%`;
+  const rep = reputationSummaryOf(sellerReputation(seller.origin));
   const parts = Object.entries(METRIC_LABELS).map(([k, label]) => {
     const m = rep.metrics[k];
-    return m.status === "scored" ? `${esc(label)} ${pct(m)} (n=${m.sampleSize})` : `${esc(label)}: not enough data (n=${m.sampleSize})`;
+    return m?.status === "scored" ? `${esc(label)} ${esc(m.level)}` : `${esc(label)}: not enough data`;
   });
-  const overall = rep.overall.status === "scored" ? `overall ${pct(rep.overall)}` : "overall: not enough data";
+  const overall = rep.verdict !== "not-enough-data" ? `overall ${esc(rep.verdict)}` : "overall: not enough data";
   const issue = rep.measurementIssue ? ` &middot; ${rep.measurementIssue.days.length} day(s) left out: ${esc(rep.measurementIssue.status)}` : "";
   const rechecked = ` &middot; last re-checked ${rep.lastRecheckedAt ? esc(rep.lastRecheckedAt.slice(0, 10)) : "never"}`;
   return `<div id="seller-reputation" style="padding:10px 16px;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--on-panel-dim);line-height:1.7;border-top:1px solid var(--panel-rule-2);overflow-wrap:anywhere;">reputation, our own measurements over ${REPUTATION_WINDOW_DAYS} days &middot; ${overall} &middot; ${parts.join(" &middot; ")}${issue}${rechecked} &middot; <a href="/api/reputation?seller=${encodeURIComponent(host)}" rel="nofollow" style="color:var(--accent-lit);text-decoration:none;">method and data &rarr;</a></div>`;

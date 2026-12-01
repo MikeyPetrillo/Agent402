@@ -331,6 +331,10 @@ export const WALLET_ONLY_SLUGS = new Set([
   // argument as bestsellers: the inputs cost us to collect, so the read is
   // metered rather than proof-of-work farmable.
   "seller-dossier", "seller-payability",
+  // seller-reputation is the measured detail behind the free summary on
+  // /api/reputation (scores, samples, latency, per-route history): the paid
+  // tier of a free/paid split, so never proof-of-work farmable.
+  "seller-reputation",
   // flights-kit.js pays outside sellers from our wallet per call.
   "flight-search", "flight-status",
   // B20 kit — RPC egress against Base (b20-feature-id is pure CPU and stays PoW-eligible).

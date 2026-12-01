@@ -1,0 +1,147 @@
+// `npx agent402-tollbooth init` writes a config that boots, and a listed
+// gate is something the seller index can read.
+//
+//   1. buildInitConfig refuses a bad address, a price that is not a dollar
+//      amount, a payTo without a facilitator (a price nobody could pay), a
+//      listing without settlement and a listed "/" (the index drops the root).
+//   2. The real CLI: `init` writes the file 0600 with a fresh secret and admin
+//      token, refuses to overwrite without --force, and the gate started with
+//      `--config <file>` (PORT 0 from the file) boots: an AI crawler is
+//      answered 402 with a proof-of-work challenge, a browser is proxied to
+//      the upstream free, and a setting in the environment wins over the file.
+//   3. A listed config (payTo, a stub facilitator, --list /articles): the
+//      gate serves /.well-known/x402 free, the index's own paywall probe and
+//      router user-agents are answered 402 with the x402 challenge, a browser
+//      still passes free, and the document read by the index's manifest reader
+//      (src/x402-index.js normaliseManifestTools) yields a priced row at the
+//      gate's payTo and network.
+import "./lib/offline-stores.js";
+import { createServer } from "node:http";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { buildInitConfig, parseConfig, LISTING_AGENT_TOKENS, DISCOVERY_PATH } from "../tollbooth/init.js";
+import { normaliseManifestTools } from "../src/x402-index.js";
+import { PROBE_UA, ROUTER_UA } from "../src/user-agents.js";
+
+const CLI = fileURLToPath(new URL("../tollbooth/index.js", import.meta.url));
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
+const PAYTO = "0x000000000000000000000000000000000000dEaD";
+const BROWSER = { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15", accept: "text/html,application/xhtml+xml" };
+
+// ---------------------------------------------------------------- 1. validation
+{
+  const throws = (o) => { try { buildInitConfig(o); return null; } catch (e) { return e.message; } };
+  ok(/--payto/.test(throws({ payto: "0x12" }) || ""), "a short address is refused");
+  ok(/--price/.test(throws({ price: "free" }) || "") && /--price/.test(throws({ price: "$0" }) || ""), "a price that is not a dollar amount above zero is refused");
+  ok(/--facilitator/.test(throws({ payto: PAYTO }) || ""), "a payTo without a facilitator is refused (it could only advertise a price nobody can pay)");
+  ok(/--list needs --payto/.test(throws({ list: "/a" }) || ""), "a listing without settlement is refused");
+  ok(/other than "\/"/.test(throws({ payto: PAYTO, facilitator: "https://f.example", list: "/" }) || ""), "listing the root alone is refused");
+  const t = buildInitConfig({ payto: PAYTO, network: "base-sepolia" });
+  ok(t.entries.some(([k, v]) => k === "TOLLBOOTH_FACILITATOR_URL" && /x402\.org/.test(v)), "base-sepolia defaults to the test facilitator");
+  const a = buildInitConfig({}), b = buildInitConfig({});
+  const sec = (c) => c.entries.find(([k]) => k === "TOLLBOOTH_SECRET")[1];
+  ok(sec(a) !== sec(b) && /^[0-9a-f]{64}$/.test(sec(a)) && a.entries.some(([k]) => k === "TOLLBOOTH_ADMIN_TOKEN"), "every config gets its own secret and admin token");
+  ok(parseConfig("# c\nTOLLBOOTH_PRICE=\"$0.002\"\nOTHER=1\nPORT=0\n").TOLLBOOTH_PRICE === "$0.002" && !("OTHER" in parseConfig("OTHER=1")), "the reader takes TOLLBOOTH_* and PORT, unquoted, and nothing else");
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Start the CLI and read the bound port from its banner.
+async function start(args, env = {}) {
+  const child = spawn(process.execPath, [CLI, ...args], { env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  let out = "";
+  child.stdout.on("data", (c) => { out += c; });
+  child.stderr.on("data", (c) => { out += c; });
+  for (let i = 0; i < 100; i++) {
+    const m = /listening on :(\d+)/.exec(out);
+    if (m) return { child, port: Number(m[1]), out: () => out };
+    if (child.exitCode !== null) break;
+    await sleep(100);
+  }
+  child.kill("SIGKILL");
+  throw new Error(`the gate did not start: ${out.slice(0, 600)}`);
+}
+const stop = async (c) => { if (!c) return; c.child.kill("SIGTERM"); for (let i = 0; i < 50 && c.child.exitCode === null; i++) await sleep(50); if (c.child.exitCode === null) c.child.kill("SIGKILL"); };
+
+const upstream = createServer((req, res) => { res.writeHead(200, { "content-type": "text/plain" }); res.end(`upstream ${req.url}`); });
+await new Promise((r) => upstream.listen(0, "127.0.0.1", r));
+const UP = `http://127.0.0.1:${upstream.address().port}`;
+const dir = mkdtempSync(join(tmpdir(), "a402-tb-init-"));
+
+// ---------------------------------------------------------------- 2. init, then boot
+{
+  const file = join(dir, "plain.env");
+  const r = spawnSync(process.execPath, [CLI, "init", "--upstream", UP, "--port", "0", "--out", file], { encoding: "utf8" });
+  ok(r.status === 0 && /wrote/.test(r.stdout) && /--config/.test(r.stdout), `init writes the file and says how to start it (exit ${r.status}${r.stderr ? `: ${r.stderr.trim()}` : ""})`);
+  const text = readFileSync(file, "utf8");
+  ok((statSync(file).mode & 0o777) === 0o600, `the file is 0600 (${(statSync(file).mode & 0o777).toString(8)})`);
+  ok(/^TOLLBOOTH_UPSTREAM=http:\/\/127\.0\.0\.1:\d+$/m.test(text) && /^TOLLBOOTH_SECRET=[0-9a-f]{64}$/m.test(text) && /^PORT=0$/m.test(text), "it names the upstream, a secret and the port");
+  const again = spawnSync(process.execPath, [CLI, "init", "--upstream", UP, "--out", file], { encoding: "utf8" });
+  ok(again.status === 2 && /--force/.test(again.stderr) && readFileSync(file, "utf8") === text, "a second init without --force is refused and leaves the file");
+  const bad = spawnSync(process.execPath, [CLI, "init", "--payto", PAYTO, "--out", join(dir, "x.env")], { encoding: "utf8" });
+  ok(bad.status === 2 && /--facilitator/.test(bad.stderr), "init with a payTo and no facilitator exits 2 naming the flag");
+  let g = null;
+  try {
+    g = await start(["--config", file]);
+    ok(!/TOLLBOOTH_SECRET not set/.test(g.out()), "the gate read its secret from the file");
+    const bot = await fetch(`http://127.0.0.1:${g.port}/page`, { headers: { "user-agent": "GPTBot/1.0" } });
+    const bj = await bot.json().catch(() => null);
+    ok(bot.status === 402 && bj?.proofOfWork, `an AI crawler is answered 402 with a proof-of-work challenge (${bot.status})`);
+    const human = await fetch(`http://127.0.0.1:${g.port}/page`, { headers: BROWSER });
+    ok(human.status === 200 && (await human.text()) === "upstream /page", "a browser is proxied to the upstream free");
+  } catch (e) { ok(false, `the init config boots (${String(e?.message || e).slice(0, 300)})`); } finally { await stop(g); }
+  // The environment wins over the file.
+  let h = null;
+  try {
+    h = await start(["--config", file], { TOLLBOOTH_MODE: "all" });
+    const human = await fetch(`http://127.0.0.1:${h.port}/page`, { headers: BROWSER });
+    ok(human.status === 402, `TOLLBOOTH_MODE=all in the environment wins over the file's bots (${human.status})`);
+  } catch (e) { ok(false, `env override boots (${String(e?.message || e).slice(0, 200)})`); } finally { await stop(h); }
+  const missing = spawnSync(process.execPath, [CLI, "--config", join(dir, "nope.env")], { encoding: "utf8", timeout: 20_000 });
+  ok(missing.status === 1 && /could not be read/.test(missing.stderr), "a config file that cannot be read refuses to start");
+}
+
+// ---------------------------------------------------------------- 3. a listed gate
+{
+  const fac = createServer((req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(req.url === "/supported" ? { kinds: [{ x402Version: 2, scheme: "exact", network: "eip155:8453" }], extensions: [], signers: {} } : {}));
+  });
+  await new Promise((r) => fac.listen(0, "127.0.0.1", r));
+  const file = join(dir, "listed.env");
+  const r = spawnSync(process.execPath, [CLI, "init", "--upstream", UP, "--public-url", "https://site.example", "--payto", PAYTO, "--facilitator", `http://127.0.0.1:${fac.address().port}`, "--price", "$0.002", "--list", "/articles,/docs", "--port", "0", "--out", file], { encoding: "utf8" });
+  ok(r.status === 0 && /api\/index\/register/.test(r.stdout) && /"origin":"https:\/\/site\.example"/.test(r.stdout), `init with --list prints the index registration for the public address (exit ${r.status})`);
+  let g = null;
+  try {
+    g = await start(["--config", file]);
+    const doc = await fetch(`http://127.0.0.1:${g.port}${DISCOVERY_PATH}`, { headers: { "user-agent": "GPTBot/1.0" } });
+    const dj = await doc.json().catch(() => null);
+    ok(doc.status === 200 && dj?.resources?.length === 2 && dj.resources[0].resource === "https://site.example/articles", `${DISCOVERY_PATH} is served free, even to a crawler, naming the listed paths at the public address`);
+    for (const ua of [PROBE_UA, ROUTER_UA]) {
+      const p = await fetch(`http://127.0.0.1:${g.port}/articles`, { headers: { "user-agent": ua } });
+      ok(p.status === 402 && !!p.headers.get("payment-required"), `${ua.split(";")[1]?.trim() || ua}: answered 402 with the x402 challenge (${p.status})`);
+    }
+    ok(LISTING_AGENT_TOKENS.every((t) => PROBE_UA.includes(t) || ROUTER_UA.includes(t)), "the listing tokens are the index's own probe and router user-agents");
+    const human = await fetch(`http://127.0.0.1:${g.port}/articles`, { headers: BROWSER });
+    ok(human.status === 200, `a browser still passes free (${human.status})`);
+    const rows = normaliseManifestTools(dj, "https://site.example");
+    ok(rows.length === 2 && rows[0].route === "/articles" && rows[0].price === "$0.002" && rows[0].payToByNetwork?.["eip155:8453"] === PAYTO, `the index's manifest reader lists it: a priced row at the gate's payTo (${JSON.stringify(rows[0] || null).slice(0, 200)})`);
+  } catch (e) { ok(false, `the listed config boots (${String(e?.message || e).slice(0, 300)})`); } finally { await stop(g); fac.close(); }
+  // Without settlement the document is not served.
+  const pf = join(dir, "pow.env");
+  writeFileSync(pf, "TOLLBOOTH_LIST_PATHS=/articles\nPORT=0\nTOLLBOOTH_SECRET=" + "ab".repeat(32) + "\n");
+  let q = null;
+  try {
+    q = await start(["--config", pf]);
+    const doc = await fetch(`http://127.0.0.1:${q.port}${DISCOVERY_PATH}`, { headers: BROWSER });
+    ok(doc.status !== 200 || !(await doc.json().catch(() => null))?.resources, "a gate that does not settle serves no discovery document");
+    ok(/not listable/.test(q.out()), "and says so at start");
+  } catch (e) { ok(false, `pow-only listed config (${String(e?.message || e).slice(0, 200)})`); } finally { await stop(q); }
+}
+
+upstream.close();
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

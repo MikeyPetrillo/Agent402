@@ -9,14 +9,18 @@ read of each route's 402, and the router's own paid calls to the seller.
 
 | Surface | What it returns |
 |---|---|
-| `GET /api/reputation?seller=<host>` | The seller's record and one row per route (up to 200, with `returned`, `matched`, `complete` and `truncated`). Free, cached for five minutes. |
+| `GET /api/reputation?seller=<host>` | The free summary: a `verdict` and one word per metric (`high`, `medium`, `low` or `not-enough-data`), and one row per route with its price comparison and delivery word (up to 200, with `returned`, `matched`, `complete` and `truncated`). No score, sample size or count. Cached for five minutes. |
+| `GET /api/seller-reputation?seller=<host>` | The paid detail behind those words: each metric's score, sample size, minimum and method, the paywall latency in buckets with the median and 90th percentile, each route's prices read and delivery sample, and the day-by-day history over the window. Priced in `/api/pricing`; wallet-only. |
 | `POST /api/reputation/recheck?seller=<host>` | Asks for a fresh measurement of the seller. Free; answers `202` with `crawlBy` and `recordBy` (see [Corrections](#corrections)). |
-| `GET /api/index?seller=<host>` | The same record as `reputation`, and a compact `reputation` on each route row (`toolReputationLegend` states the method once). |
-| The seller card on a chain page (`/base?seller=<host>`) | One line: each metric as a percentage with its sample size, or "not enough data". |
+| `GET /api/index?seller=<host>` | The same summary as `reputation`, and the summary on each route row (`toolReputationLegend` states the method once). |
+| The seller card on a chain page (`/base?seller=<host>`) | One line: each metric as its word, or "not enough data". |
+
+A word follows the metric's score: `high` at 0.9 or more, `medium` at 0.6 or
+more, `low` under 0.6. `verdict` is the same word for the overall score.
 
 ## Metrics
 
-Every metric carries `status` (`scored` or `not-enough-data`), `score` (0 to
+In the paid detail, every metric carries `status` (`scored` or `not-enough-data`), `score` (0 to
 1, only when scored), `sampleSize`, `minSampleSize`, `windowDays` (30),
 `lastMeasuredAt` and `method`. A metric is scored only when its sample in the
 window reaches the minimum; below it the record says `not-enough-data` and
