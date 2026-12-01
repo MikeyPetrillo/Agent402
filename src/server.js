@@ -4122,8 +4122,8 @@ try {
     // Both carry the key's billing country and region (src/buyer-location.js).
     // taxStatus: consumer-unverified for a VAT number not yet confirmed,
     // reverse-charge once it is (src/credits.js taxStatusOf).
-    onLoad: ({ pack, priceUsd, keyId, paymentIntent, billing, taxStatus }) => recordSale({ slug: `credits:${pack}`, priceUsd, rail: "card-prepaid", network: "stripe", payer: keyId, tx: paymentIntent, wire: "stripe-checkout", ...billingLocationOf(billing), taxStatus }),
-    onDebit: ({ slug, priceUsd, keyId, via, billing, taxStatus }) => recordSale({ slug, priceUsd, rail: "credits", network: "stripe", payer: keyId, tx: null, wire: "credits", via, ...billingLocationOf(billing), taxStatus }),
+    onLoad: ({ pack, priceUsd, keyId, paymentIntent, billing, taxStatus }) => recordSale({ slug: `credits:${pack}`, priceUsd, rail: "card-prepaid", network: "stripe", payer: keyId, tx: paymentIntent, wire: "stripe-checkout", ...billingLocationOf(billing), taxStatus, creditsKey: keyId }),
+    onDebit: ({ slug, priceUsd, keyId, via, billing, taxStatus }) => recordSale({ slug, priceUsd, rail: "credits", network: "stripe", payer: keyId, tx: null, wire: "credits", via, ...billingLocationOf(billing), taxStatus, creditsKey: keyId }),
     // A VAT number confirmed after the sale: the key's sales are relabeled
     // reverse-charge; no balance changes.
     onTaxVerified: ({ paymentIntents }) => relabelCreditsTax(paymentIntents),
@@ -7066,7 +7066,7 @@ app.get("/__operator/nc-sales-tax.json", async (req, res) => {
     const [since] = monthBounds(months[0]);
     const [, until] = monthBounds(months[months.length - 1]);
     const rows = externalSalesForSlugs(Object.keys(NC_TAXABLE_SLUGS), since, until);
-    const keyIds = [...new Set(rows.filter((r) => !r.tx && r.payer).map((r) => r.payer))];
+    const keyIds = [...new Set(rows.filter((r) => r.rail === "credits" && r.creditsKey).map((r) => r.creditsKey))];
     const keyBilling = _credits ? await _credits.billingByKeyId(keyIds) : new Map();
     const stripeClient = process.env.STRIPE_SECRET_KEY ? newStripeClient(process.env.STRIPE_SECRET_KEY) : null;
     const paymentBilling = new Map();

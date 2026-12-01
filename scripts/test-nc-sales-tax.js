@@ -48,6 +48,22 @@ ok(r.months["2026-11"].byZip["27601"]?.calls === 2 && r.months["2026-11"].byZip[
 ok(r.months["2026-12"].byZip.unknown?.calls === 1, "an NC sale without a ZIP is kept as unknown, not dropped");
 ok(r.cardFundedSalesWithoutAddress === 1, "a card-funded sale with no address on file is counted, not silently dropped");
 ok(!lookups.includes("0xdeadbeef") && lookups.includes("pi_nc"), "wallet payments are not looked up; card payments are");
+// A credits row as the server records it: rail credits, payer NULL (the
+// payer column holds wallet addresses only), the key in creditsKey.
+{
+  const keyed = new Map([["a1b2c3d4e5f6", { country: "US", state: "NC", postal: "27701" }], ["0f0f0f0f0f0f", { country: "US", state: "SC", postal: "29201" }]]);
+  const prod = [
+    { ts: nov, slug: "tts", priceUsd: 0.05, payer: null, tx: null, rail: "credits", creditsKey: "a1b2c3d4e5f6" }, // NC key: counts
+    { ts: nov, slug: "dub", priceUsd: 0.2, payer: null, tx: null, rail: "credits", creditsKey: "a1b2c3d4e5f6" },  // NC key: counts
+    { ts: nov, slug: "tts", priceUsd: 0.05, payer: null, tx: null, rail: "credits", creditsKey: "0f0f0f0f0f0f" }, // SC key: not NC
+    { ts: nov, slug: "tts", priceUsd: 0.05, payer: null, tx: null, rail: "credits", creditsKey: null },           // no key: no address
+  ];
+  const asked = [];
+  const pr = await ncTaxReport(prod, { billingForKey: (id) => { asked.push(id); return keyed.get(id) || null; }, billingForPayment: async () => null });
+  ok(pr.months["2026-11"]?.bySource.credits === 2 && Math.abs(pr.months["2026-11"].grossReceiptsUsd - 0.25) < 1e-9 && pr.months["2026-11"].byZip["27701"]?.calls === 2, `credits sales recorded with a NULL payer are found by their key and sourced to its NC billing address (${JSON.stringify(pr.months)})`);
+  ok(asked.includes("a1b2c3d4e5f6") && asked.includes("0f0f0f0f0f0f"), "the key is looked up from creditsKey");
+  ok(pr.cardFundedSalesWithoutAddress === 1 && pr.walletSalesWithoutRegion === 0, "a credits row with no key counts as card-funded without an address, never as a wallet sale");
+}
 // Wallet sales: sourced to NC only on a proven US-NC region (the ledger's
 // buyer_region, src/buyer-location.js); one from elsewhere is not, and one with
 // no proven region is counted as unsourced.
@@ -99,6 +115,7 @@ ok(termsDate === TERMS_VERSION, `TERMS_VERSION is the date in the /terms source 
 }
 // G.S. 105-164.7(2): the tax-included statement on each taxable tool's page.
 ok(/if \(ncTaxableKind\(tool\.slug\)\) facts\.push\(`Sales tax: the price includes North Carolina sales tax/.test(src("pages.js")), "taxable tool pages state the price includes NC sales tax");
+ok(/const keyIds = \[\.\.\.new Set\(rows\.filter\(\(r\) => r\.rail === "credits" && r\.creditsKey\)\.map\(\(r\) => r\.creditsKey\)\)\];/.test(src("server.js")) && /billingForKey: \(id\) => keyBilling\.get\(id\)/.test(src("server.js")), "the operator report looks credits keys up from the ledger's credits_key, never the payer column");
 ok(/walletSalesFromNc: report\.walletSalesFromNc/.test(src("server.js")) && /buyer_region AS buyerRegion/.test(src("sales-ledger.js")), "the operator report carries the wallet line, read from the ledger's region column");
 ok(/ncTaxReport\(rows/.test(src("server.js")) && /externalSalesForSlugs\(Object\.keys\(NC_TAXABLE_SLUGS\)/.test(src("server.js")), "the operator report is built from the sales ledger");
 

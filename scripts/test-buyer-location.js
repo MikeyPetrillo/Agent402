@@ -76,6 +76,15 @@ const req = (headers, viaCdn) => ({ headers, viaCdn });
     ok(after.pi_tax1.price_usd === 20, "the amount is unchanged");
     ok(sl.relabelCreditsTax(["not-a-pi"]) === 0 && sl.cleanTaxStatus("bogus") === null, "a bad id or status changes nothing");
   }
+  // A credits row keeps its key in credits_key (payer holds wallets only, so a
+  // key id there is stored NULL), and the tax report's reader returns it.
+  {
+    sl.recordSale({ slug: "tts", priceUsd: 0.05, rail: "credits", network: "stripe", payer: "a1b2c3d4e5f6", tx: null, wire: "credits", creditsKey: "a1b2c3d4e5f6" });
+    sl.recordSale({ slug: "tts", priceUsd: 0.05, rail: "credits", network: "stripe", payer: null, tx: null, wire: "credits", creditsKey: "not a key" });
+    const cr = sl.externalSalesForSlugs(["tts"], 0, Date.now() + 1000).filter((r) => r.rail === "credits");
+    ok(cr.length === 2 && cr.every((r) => r.payer === null), "a credits row's payer is NULL, as production records it");
+    ok(cr.some((r) => r.creditsKey === "a1b2c3d4e5f6") && cr.some((r) => r.creditsKey === null), "its key is in creditsKey; an unclean key stores NULL");
+  }
 }
 
 // Every sale writer passes the location; no public reader selects it.
@@ -86,13 +95,13 @@ const req = (headers, viaCdn) => ({ headers, viaCdn });
   ok(/bookCappedServe\(\{[^}]*\.\.\.saleLocationOf\(req\)/.test(server), "a resend served after a cut carries it");
   ok(/onSale: \(\{[^}]*billing \}\) => \{\s*recordSale\(\{[^}]*\.\.\.billingLocationOf\(billing\)/.test(server), "a card report sale carries the billing location");
   ok(/onInvoicePaid: \(\{[^}]*billing \}\) => \{\s*recordSale\(\{[^}]*\.\.\.billingLocationOf\(billing\)/.test(server), "a card monitor invoice carries the billing location");
-  ok(/onLoad: \(\{[^}]*billing, taxStatus \}\) => recordSale\(\{[^\n]*\.\.\.billingLocationOf\(billing\), taxStatus \}/.test(server) && /onDebit: \(\{[^}]*billing, taxStatus \}\) => recordSale\(\{[^}]*\.\.\.billingLocationOf\(billing\), taxStatus \}/.test(server), "credits packs and debits carry the key's billing location and tax status");
+  ok(/onLoad: \(\{[^}]*billing, taxStatus \}\) => recordSale\(\{[^\n]*\.\.\.billingLocationOf\(billing\), taxStatus, creditsKey: keyId \}/.test(server) && /onDebit: \(\{[^}]*billing, taxStatus \}\) => recordSale\(\{[^}]*\.\.\.billingLocationOf\(billing\), taxStatus, creditsKey: keyId \}/.test(server), "credits packs and debits carry the key's billing location and tax status");
   ok(/\.\.\.\(req \? saleLocationOf\(req\) : \{\}\)/.test(src("referral-gate.js")), "a referral sale carries it");
   const ledger = src("sales-ledger.js");
   // The readers that select the location are the two operator tax reports'
   // (NC sales tax and VAT), and the server calls each only inside an
   // operator route.
-  const readers = [...ledger.matchAll(/export function (\w+)\([^)]*\) \{[^]*?\n\}/g)].filter((m) => /SELECT[^;`"]*\bbuyer_(?:country|region)\b[^;`"]*FROM/.test(m[0])).map((m) => m[1]);
+  const readers = [...ledger.matchAll(/export function (\w+)\([^)]*\) \{[^]*?\n\}/g)].filter((m) => /SELECT[^;`"]*\b(?:buyer_country|buyer_region|credits_key|tax_status)\b[^;`"]*FROM/.test(m[0])).map((m) => m[1]);
   ok(readers.sort().join() === "externalSalesForSlugs,salesForBuyerCountries", `only the operator's tax-report readers select the location (${readers.join(", ")})`);
   for (const fn of readers) {
     const calls = [...server.matchAll(new RegExp(`\\b${fn}\\(`, "g"))].map((m) => m.index);

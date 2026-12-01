@@ -419,6 +419,10 @@ try {
     ok((await sl.relabelCreditsTax(["pi_taxpg"])) === 1, "the relabel moves it in Postgres");
     const tr = (await q(`SELECT tax_status, price_usd FROM ${S}.sales WHERE tx = 'pi_taxpg'`))[0];
     ok(tr?.tax_status === "reverse-charge" && Number(tr.price_usd) === 20, `relabeled reverse-charge, amount unchanged (${JSON.stringify(tr)})`);
+    ok((await sl.recordSale({ slug: "tts", priceUsd: 0.05, rail: "credits", network: "stripe", payer: K, tx: null, wire: "credits", creditsKey: K })) === true, "a credits debit with its key lands");
+    const ck = (await q(`SELECT payer, credits_key FROM ${S}.sales WHERE rail = 'credits' AND credits_key = $1`, [K]))[0];
+    ok(ck && ck.payer === null && ck.credits_key === K, `Postgres keeps the key in credits_key while payer stays NULL (${JSON.stringify(ck)})`);
+    ok(sl.externalSalesForSlugs(["tts"], 0, Date.now() + 1000).some((r) => r.rail === "credits" && r.creditsKey === K), "the mirror the tax report reads carries the key");
   }} finally {
   await sdb.__dropStateSchema();
   await sdb.closeStateDb();

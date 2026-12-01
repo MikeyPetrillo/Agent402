@@ -75,8 +75,9 @@ export function monthBounds(month) {
 }
 
 /**
- * Build the report from ledger rows ({ ts, slug, priceUsd, payer, tx }).
- * A row with a credits key id as payer and no tx is a credits charge; a row
+ * Build the report from ledger rows ({ ts, slug, priceUsd, payer, tx, rail, creditsKey }).
+ * A credits row (rail "credits") names its key in creditsKey (an older
+ * hand-built row: a key id as payer and no tx); a row
  * whose tx is a PaymentIntent (pi_...) is a per-call card payment.
  *   billingForKey(keyId)      -> the key's billing address or null
  *   billingForPayment(piId)   -> the payment's billing address or null (may be async)
@@ -97,9 +98,14 @@ export async function ncTaxReport(rows, { billingForKey, billingForPayment }) {
     let billing = null, source = null;
     // Classified by the ledger's rail when the row carries it; older rows by shape.
     const rail = typeof r.rail === "string" ? r.rail : null;
-    const isCredits = rail ? rail === "credits" : !tx && typeof r.payer === "string" && !!r.payer;
+    // A credits row names its key in creditsKey (the ledger's credits_key);
+    // payer holds wallet addresses only, so it is null on a credits row
+    // recorded by the server and read only for older hand-built rows.
+    const keyId = typeof r.creditsKey === "string" && r.creditsKey ? r.creditsKey : typeof r.payer === "string" && r.payer ? r.payer : null;
+    const isCredits = rail ? rail === "credits" : !tx && !!keyId;
     const isCard = rail ? rail === "card" && /^pi_/.test(tx) : /^pi_/.test(tx);
-    if (isCredits && typeof r.payer === "string" && r.payer) { source = "credits"; billing = billingForKey(r.payer); }
+    if (isCredits && !keyId) { unknownAddress++; continue; }
+    if (isCredits) { source = "credits"; billing = billingForKey(keyId); }
     else if (isCard) { source = "card"; billing = await billingForPayment(tx); }
     else {
       // A wallet payment: no billing address; sourced to NC only on a proven US-NC region.
