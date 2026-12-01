@@ -151,8 +151,13 @@ ok(JSON.stringify(summarizeInput({ url: " https://news.example/a " })) === '{"ur
 
 // --- the definition and the lists ----------------------------------------------
 ok(tool.slug === SUMMARIZE_SLUG && tool.route === "POST /api/summarize" && tool.modelBacked === true, "summarize is POST /api/summarize and marked modelBacked");
-ok(tool.price === pdfDef.price, `the price is pdf-summarize's, read from its definition (${tool.price})`);
-ok(!/\$\d/.test(readFileSync(new URL("../src/tools/summarize-kit.js", import.meta.url), "utf8")), "the kit types no price");
+{
+  // One typed price, on the definition; never above the PDF twin, whose read is the heavier one.
+  const typed = readFileSync(new URL("../src/tools/summarize-kit.js", import.meta.url), "utf8").match(/\$\d[\d.]*/g) || [];
+  const usd = (p) => Number(String(p).replace("$", ""));
+  ok(typed.length === 1 && typed[0] === tool.price, `the kit types one price, its own list price (${typed.join(", ")})`);
+  ok(usd(tool.price) > 0 && usd(tool.price) <= usd(pdfDef.price), `the price is at most pdf-summarize's (${tool.price} against ${pdfDef.price})`);
+}
 ok(/AI-generated/.test(tool.description) && /Model-backed/.test(tool.description) && !/—/.test(tool.description), "the description says the summary is AI-generated and model-backed, with no em dash");
 for (const [name, has] of [["WALLET_ONLY_SLUGS", (s) => WALLET_ONLY_SLUGS.has(s)], ["METERED_SLUGS", (s) => METERED_SLUGS.has(s)], ["ROBOTS_GATED_SLUGS", (s) => ROBOTS_GATED_SLUGS.includes(s)]]) {
   ok(has("pdf-summarize") && has(SUMMARIZE_SLUG), `summarize is on ${name}, as pdf-summarize is`);

@@ -15,21 +15,20 @@
 // chat handler is called. So a refused input or an unreadable page reaches no
 // settle point and no model.
 //
-// PRICE. pdf-summarize's list price, read from its definition, never typed.
+// PRICE. Its own list price, set on its definition below: a page or a text is
+// a lighter read than a PDF, and the two routes are priced apart.
 //
 // HONESTY. The summary is model-generated; the description says so, and the
 // catalog marks the tool modelBacked.
 import { extractArticle } from "./extract.js";
 import { LLM_GATEWAY_TOOLS } from "./llm-gateway-kit.js";
-import { PDF_SUMMARIZE_TOOLS, SUMMARY_MODEL, summaryMaxWords, clipForSummary } from "./pdf-summarize-kit.js";
+import { SUMMARY_MODEL, summaryMaxWords, clipForSummary } from "./pdf-summarize-kit.js";
 
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
 }
 
 export const SUMMARIZE_SLUG = "summarize";
-const pdfDef = PDF_SUMMARIZE_TOOLS.find((t) => t.slug === "pdf-summarize");
-if (!pdfDef) throw new Error("summarize-kit: pdf-summarize missing from PDF_SUMMARIZE_TOOLS - was it renamed?");
 const chatDef = LLM_GATEWAY_TOOLS.find((t) => t.slug === "v1-chat");
 if (!chatDef) throw new Error("summarize-kit: v1-chat tool missing from LLM_GATEWAY_TOOLS - was it renamed?");
 
@@ -112,7 +111,7 @@ export const SUMMARIZE_TOOLS = [
     name: "Summarize a web page or text",
     slug: SUMMARIZE_SLUG,
     category: "web",
-    price: pdfDef.price,
+    price: "$0.009",
     modelBacked: true,
     description:
       "Summarize a web page, news article or blog post from its URL, or any text you send, and return a concise AI-generated summary; the model is told to add nothing beyond the source and can still make mistakes. Body: {\"url\":\"https://…\"} or {\"text\":\"…\"}, plus \"maxWords\":200?. The page is read as extract reads it (robots.txt honored, public addresses only). Model-backed: the summary is written by a model through the same OpenAI-compatible gateway as /v1/chat/completions, and the model that served is disclosed in the response. For a PDF use pdf-summarize.",
