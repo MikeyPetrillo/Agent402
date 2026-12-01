@@ -117,6 +117,16 @@ ok(kempty.liquidityUsd === 0 && kempty.yesBidSize === 0 && !("liquidityUsdNote" 
 ok(kn.liquidityUsdNote === undefined, "a nonzero legacy figure is kept with no note");
 ok(kmissing.yesBidSize === null, "an absent size field is null");
 
+// The market object no longer carries `expiration_time`: the latest possible
+// expiration is `latest_expiration_time`. The shaper reads the new name first
+// and the old one behind it, so either shape gives a non-null expirationTime.
+const kexpNew = shapeKalshiMarket({ ticker: "X-27", close_time: "2026-12-31T23:59:00Z", latest_expiration_time: "2027-01-08T15:00:00Z", expected_expiration_time: "2027-01-01T15:00:00Z" });
+ok(kexpNew.expirationTime === "2027-01-08T15:00:00Z", `a market of the current shape reads latest_expiration_time (got ${kexpNew.expirationTime})`);
+ok(kshaped.expirationTime === "2027-01-01T00:00:00Z", "a market that carries only expiration_time still reads it");
+const kexpBoth = shapeKalshiMarket({ ticker: "Y-27", expiration_time: "2027-01-01T00:00:00Z", latest_expiration_time: "2027-01-08T15:00:00Z" });
+ok(kexpBoth.expirationTime === "2027-01-08T15:00:00Z", "with both names present the current one wins");
+ok(kmissing.expirationTime === null, "a market with neither name reads null");
+
 // ----------------------------------------------------------------------------
 // Input validation — all 6 tools
 // ----------------------------------------------------------------------------
