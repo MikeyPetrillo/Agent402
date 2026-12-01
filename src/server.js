@@ -4,6 +4,7 @@ import "./tls-distrust-boot.js"; // refuse TLS chains through a distrusted inter
 import { SERVER_VERSION } from "./server-version.js";
 import { mtaStsPolicy } from "./mta-sts.js";
 import { securityHeaders, answerClientError, addApiHeaderPrefix } from "./security-headers.js";
+import { lastModifiedMiddleware } from "./last-modified.js";
 import { operatorRoutesOf } from "./operator-routes.js";
 import { createLargeBodyGate, largeBodyInflightMaxBytes, httpRequestTimeoutMs, unlessBodyUnread, UNPAID_LIMITS as LARGE_BODY_UNPAID_LIMITS } from "./large-body-gate.js";
 import { createMcpLargeJson } from "./mcp-large-body.js";
@@ -4282,6 +4283,9 @@ app.use(compression({
 // After the compressor: the discovery documents' plain bytes are kept for the
 // load gate above (src/discovery-snapshots.js).
 app.use(DISCOVERY_SNAPSHOTS.capture);
+// Last-Modified on the pages dated by their own text (guides, posts,
+// articles, wiki docs, legal pages), from the date the sitemap gives them.
+app.use(lastModifiedMiddleware());
 // Anthropic-SDK base-URL convention: every Anthropic client (the SDK, Claude
 // Code, the Agent SDK) appends `/v1/messages` to ANTHROPIC_BASE_URL, so a
 // buyer pointing one at a TIER (`https://agent402.tools/v1/metered`) posts to
