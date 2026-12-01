@@ -2,6 +2,7 @@
 // Offline tests for facilitator/access-policy.js: the open-mainnet startup
 // refusal and the constant-time bearer compare, plus that index.js wires both
 // and that the module ships in the package and the image.
+import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
