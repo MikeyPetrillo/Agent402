@@ -28,6 +28,16 @@
 // 429 -> 503 with a retry hint, 5xx -> 502, 401/403 -> 422 (plan limit),
 // deadline/network -> 503 naming the step. Every result carries `source` + `fetchedAt` (the
 // time the upstream answer was fetched, so a cached answer says so).
+//
+// COMPUTED ANSWERS. The source's terms allow products that incorporate its
+// data, not its own figures passed along, so every tool here answers figures
+// computed in this process (shares, ranks, percentiles, ratios, bands,
+// deviations, flags; src/tools/market-computed.js) with a `method` field
+// stating each formula and a `withdrawn` field naming what it stopped
+// returning. No tool answers a field named in RAW_SOURCE_FIELDS
+// (src/resale-terms.js), with one exception: coin-price-by-contract keeps a
+// token's price, checked against a second source, and so stays off every
+// third party's list (markResaleBarred).
 
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
@@ -53,7 +63,7 @@ export const TTL = Object.freeze({ price: 60_000, list: 300_000, coinList: 600_0
 const MAX_ENTRIES = 256;
 const cache = createCgCache("markets", { max: MAX_ENTRIES, keepParsed: true });
 
-export function clearCryptoMarketsCache() { cache.clear(); historyMisses.clear(); ecbTable = null; ecbDownUntil = 0; }
+export function clearCryptoMarketsCache() { cache.clear(); historyMisses.clear(); ecbTable = null; ecbDownUntil = 0; contractRefsDownUntil = 0; }
 
 // --- exchange-rates' reference: the ECB's rates ---------------------------------
 // The cross rates exchange-rates computes are compared with the European
@@ -128,6 +138,7 @@ import { attribute, creditAnswers, COINGECKO_CREDIT } from "../data-attribution.
 import { markResaleBarred, markResaleComputed, markResaleCleared, MARKET_DATA_RESALE_REASON, MARKET_DATA_CLEARANCE } from "../resale-terms.js";
 import { createCgCache } from "./coingecko-cache.js";
 import { ratesUrl, latestShape } from "./frankfurter.js";
+import { round, sharePct, ratioOf, medianOf, percentileOf, hhiOf, placesOf, sum, moveBand, MOVE_SCALE, turnoverBand, sizeBand, capTier, athBand, spreadBand, agreementOf, scoreBand, METHOD_MOVE, METHOD_TURNOVER, METHOD_SIZE, METHOD_TIER, METHOD_ATH, METHOD_HHI } from "./market-computed.js";
 import { lookbackStats, dailyStats, activityStats, candleShape, observationsOf, windowOf, METHOD_SUMMARY, METHOD_DAILY, METHOD_ACTIVITY, METHOD_CANDLES, METHOD_CLOSE, lookbackOptional } from "./lookback-stats.js";
 export { resetCgRateLimit };
 
@@ -480,36 +491,181 @@ async function readCandles(i) {
   return { coin, currency, days, data, fetchedAt, cached };
 }
 
+// --- computed answers -------------------------------------------------------------
+const nowMs = () => Date.now();
+const ageSecondsOf = (isoTime) => { const t = Date.parse(isoTime ?? ""); return Number.isFinite(t) ? Math.max(0, Math.round((nowMs() - t) / 1000)) : null; };
+const yearsSince = (year) => (num(year) == null ? null : Math.max(0, new Date().getUTCFullYear() - num(year)));
+const daysSince = (isoTime) => { const t = Date.parse(isoTime ?? ""); return Number.isFinite(t) ? Math.max(0, Math.floor((nowMs() - t) / DAY_MS)) : null; };
+const upShare = (xs) => { const s = xs.filter((x) => x != null); return s.length ? round((s.filter((x) => x > 0).length / s.length) * 100, 1) : null; };
+
+// coin-price-by-contract's second source. A token whose contract belongs to a
+// coin with a market on the second source (crypto-kit's symbol map) is
+// checked against it. The contracts come from the coin list read with its
+// platforms, reduced when fetched to those coins only and kept an hour. A
+// list that cannot be read leaves the price answer whole (check:
+// "unavailable") and is not tried again for CONTRACT_REFS_BACKOFF_MS, so a
+// refused read is not repeated by every call behind it.
+export const CONTRACT_REFS_BACKOFF_MS = 60_000;
+let contractRefs = null, contractRefsDownUntil = 0;
+/** { contract -> coin id } for `platform`, for coins the second source lists; null when the list cannot be read. */
+async function referenceIdsOf(platform, hasReferenceMarket) {
+  contractRefs ||= { name: "reference-contracts", fn: (d) => {
+    const out = {};
+    for (const c of Array.isArray(d) ? d : []) {
+      if (!hasReferenceMarket(c?.id)) continue;
+      for (const [plat, addr] of Object.entries(c.platforms || {})) if (plat && typeof addr === "string" && addr) (out[plat] ||= {})[contractKey(addr)] = c.id;
+    }
+    return out;
+  } };
+  if (Date.now() < contractRefsDownUntil) return null;
+  try { const { data } = await cgGet("/coins/list", { include_platform: "true" }, ID_LIST_TTL_MS, contractRefs); return data?.[platform] || {}; } catch { contractRefsDownUntil = Date.now() + CONTRACT_REFS_BACKOFF_MS; return null; }
+}
+// EVM addresses compare case-insensitively; every other form is compared as written.
+const contractKey = (addr) => (/^0x[0-9a-fA-F]{40}$/.test(addr) ? addr.toLowerCase() : addr);
+
+const CONTRACT_PRICE_METHOD = `price: the market source's last price for the token, the one figure of its own in this answer. stale: its timestamp is older than 10 minutes. divergencePct: the price's gap in percent to the second source's oracle price, for a token whose contract belongs to a coin that source lists a market for (null otherwise). move24h: the 24h move as a band. ${METHOD_MOVE}`;
+const CONTRACT_PRICE_WITHDRAWN = "marketCap, volume24h and change24hPct are withdrawn (the source's own figures): move24h is the 24h change as a band.";
+
+// One profile read (validated, gated, cached 5 minutes): the document as the
+// source gave it, for code in this process only.
+async function readProfile(i) {
+  const coin = takeId(i.coin, "coin");
+  const currency = takeCurrency(i.currency);
+  await knownIdGate("coin", coin);
+  const { data: d, fetchedAt, cached } = await cgGet(`/coins/${encodeURIComponent(coin)}`, {
+    // The community_data and developer_data blocks were removed upstream on
+    // 2026-08-28; the sentiment figure read here is a top-level field.
+    localization: "false", tickers: "false", market_data: "true", community_data: "false", developer_data: "false", sparkline: "false",
+  }, TTL.list);
+  if (!d || typeof d !== "object" || !d.id) throw bad("Market data upstream returned an unexpected shape", 502);
+  return { coin, currency, d, fetchedAt, cached };
+}
+const profilePlatforms = (d) => Object.entries(d.detail_platforms || {})
+  .filter(([k]) => k !== "")
+  .map(([platform, v]) => ({ platform, contract: v?.contract_address || null, decimals: num(v?.decimal_place) }));
+/** The figures of a profile's market block, for computing only: never answered by a route. */
+function profileFigures(d, currency) {
+  const md = d.market_data || {};
+  const pick = (obj) => (obj && typeof obj === "object" ? num(obj[currency]) : null);
+  return {
+    price: pick(md.current_price), marketCap: pick(md.market_cap), fullyDilutedValuation: pick(md.fully_diluted_valuation), volume24h: pick(md.total_volume),
+    high24h: pick(md.high_24h), low24h: pick(md.low_24h),
+    change24hPct: pct(md.price_change_percentage_24h_in_currency?.[currency] ?? md.price_change_percentage_24h),
+    change7dPct: pct(md.price_change_percentage_7d_in_currency?.[currency] ?? md.price_change_percentage_7d),
+    change30dPct: pct(md.price_change_percentage_30d_in_currency?.[currency] ?? md.price_change_percentage_30d),
+    change1yPct: pct(md.price_change_percentage_1y_in_currency?.[currency] ?? md.price_change_percentage_1y),
+    ath: pick(md.ath), athDate: iso(md.ath_date?.[currency]), athChangePct: pct(md.ath_change_percentage?.[currency]),
+    atl: pick(md.atl), atlDate: iso(md.atl_date?.[currency]),
+    circulatingSupply: num(md.circulating_supply), totalSupply: num(md.total_supply), maxSupply: num(md.max_supply),
+    lastUpdated: iso(md.last_updated || d.last_updated),
+  };
+}
+/** coin-profile's `market` block, computed from the figures (pure; exported for tests). */
+export function profileMarket(m, { rank = null, currency = "usd" } = {}) {
+  const turnoverPct = sharePct(m.volume24h, m.marketCap, 4);
+  const fdvToCapRatio = ratioOf(m.fullyDilutedValuation, m.marketCap, 2);
+  const supplyCap = m.maxSupply != null && m.maxSupply > 0 ? m.maxSupply : m.totalSupply;
+  const below = m.price != null && m.ath > 0 ? Math.min(0, (m.price / m.ath - 1) * 100) : null;
+  const width = m.high24h != null && m.low24h != null ? m.high24h - m.low24h : null;
+  const moves = { d1: moveBand(m.change24hPct), d7: moveBand(m.change7dPct, MOVE_SCALE.d7), d30: moveBand(m.change30dPct, MOVE_SCALE.d30), y1: moveBand(m.change1yPct, MOVE_SCALE.y1) };
+  const dirs = [moves.d1, moves.d7, moves.d30].map((b) => (b == null ? null : /up/.test(b) ? 1 : /down/.test(b) ? -1 : 0));
+  const trend = dirs.some((x) => x == null) ? null : dirs.every((x) => x > 0) ? "aligned-up" : dirs.every((x) => x < 0) ? "aligned-down" : "mixed";
+  const flags = [];
+  if (fdvToCapRatio != null && fdvToCapRatio > 2) flags.push("dilution-overhang");
+  if (turnoverPct != null && turnoverPct < 1) flags.push("thin-turnover");
+  if (turnoverPct != null && turnoverPct > 25) flags.push("high-turnover");
+  if (below != null && below < -80) flags.push("deep-drawdown");
+  if (below != null && below > -5) flags.push("near-high");
+  return {
+    capTier: capTier(rank), sizeBand: currency === "usd" ? sizeBand(m.marketCap) : null,
+    turnoverPct, turnoverBand: turnoverBand(turnoverPct),
+    fdvToCapRatio, circulatingSharePct: sharePct(m.circulatingSupply, supplyCap), supplyCapped: m.maxSupply != null && m.maxSupply > 0,
+    rangePosition24hPct: width != null && width > 0 && m.price != null ? round(Math.min(100, Math.max(0, ((m.price - m.low24h) / width) * 100)), 1) : null,
+    rangeWidth24hPct: width != null && m.low24h > 0 ? round((width / m.low24h) * 100, 2) : null,
+    moves, trend,
+    athDrawdownBand: athBand(below), athAgeDays: daysSince(m.athDate),
+    atlMultiple: ratioOf(m.price, m.atl, 2), atlAgeDays: daysSince(m.atlDate),
+    flags, lastUpdated: m.lastUpdated, ageSeconds: ageSecondsOf(m.lastUpdated),
+  };
+}
+const PROFILE_METHOD = `market is computed here from the coin's market snapshot in the currency asked. ${METHOD_TIER} ${METHOD_SIZE} ${METHOD_TURNOVER} fdvToCapRatio: fully diluted value over market cap; circulatingSharePct: circulating supply over the maximum supply (the total where none is set; supplyCapped says which); rangePosition24hPct: where the price sits between the 24h low (0) and high (100); rangeWidth24hPct: the 24h high less the low, over the low x 100; moves: the 24h, 7-day, 30-day and one-year moves as bands, and trend whether the first three agree. ${METHOD_MOVE} ${METHOD_ATH} athAgeDays and atlAgeDays: days since the all-time high and low; atlMultiple: the price over the all-time low. sentimentBand: the share of up votes as positive (60% or more), negative (40% or less) or mixed. Flags: dilution-overhang (fdvToCapRatio above 2), thin-turnover (under 1%), high-turnover (above 25%), deep-drawdown (more than 80% below the high), near-high (within 5%).`;
+const PROFILE_WITHDRAWN = "description, watchlistUsers, sentimentUpPct and the market block's price, marketCap, fullyDilutedValuation, volume24h, high24h, low24h, the percent changes, ath, atl and the supply counts are withdrawn (the source's own text and figures); crypto-price answers the coin's checked price.";
+
+const CATEGORY_METHOD = `Over every category the source lists. rank: the place in the order asked; capVsLargestPct: the category's market cap over the largest category's x 100 (categories overlap, so no share of a total is given); move24h: the 24h market-cap move as a band; change24hPercentile: the share of categories (0-100) whose move is at or below it; change24hVsMedianPct: the move less the median category's. ${METHOD_MOVE} turnoverPct: 24h volume over market cap x 100. Flags: leading and lagging mark the three strongest and the three weakest categories by 24h move among those at least 0.1% of the largest.`;
+const CATEGORY_WITHDRAWN = "marketCap, marketCapChange24hPct, volume24h, topCoins and updatedAt are withdrawn (the source's own figures and lists); the order, the bands and the percentiles are computed here.";
+
+const DEFI_METHOD = `Computed here from the DeFi totals and the whole-market totals. defiSharePct: DeFi market cap over the whole crypto market cap x 100; defiToEthRatioPct: DeFi market cap over ETH's x 100; defiTurnoverPct: DeFi 24h volume over DeFi market cap x 100 (turnoverBand: thin under 1%, normal under 5%, active under 20%, heavy); defiVolumeSharePct: DeFi 24h volume over the whole market's x 100; relativeTurnover: DeFi turnover over the whole market's turnover (above 1: DeFi trades more for its size); topCoin.concentration: the largest DeFi coin's share of DeFi as dominant (30% or more), leading (15% or more) or modest. marketTotals says whether the whole-market totals were read; without them the shares of the whole market are null.`;
+const DEFI_WITHDRAWN = "defiMarketCapUsd, ethMarketCapUsd, defiVolume24hUsd, defiDominancePct and topCoin.defiDominancePct are withdrawn (the source's own figures); defiSharePct is the dominance computed here.";
+
+// The exchange board's universe: the source's 250 highest-ranked venues in one read.
+const EXCHANGE_UNIVERSE = 250;
+const exchangeFigures = (e) => ({ id: e?.id ?? null, name: e?.name ?? null, country: e?.country ?? null, year: num(e?.year_established), centralized: typeof e?.centralized === "boolean" ? e.centralized : null, url: e?.url ?? null, trust: num(e?.trust_score), reported: num(e?.trade_volume_24h_btc), normalized: num(e?.trade_volume_24h_btc_normalized) });
+// A venue's 24h volume: the normalized figure where the source gives one,
+// else the reported one (the source's list and profile carry the reported
+// figure only, read 2026-12-01).
+const venueVolume = (f) => (f.normalized > 0 ? f.normalized : f.reported > 0 ? f.reported : null);
+function exchangeRow(f, { total }) {
+  const trustBand = scoreBand(f.trust);
+  const age = yearsSince(f.year);
+  const flags = [];
+  if (trustBand === "low") flags.push("low-trust");
+  if (age != null && age < 2) flags.push("new-venue");
+  return { id: f.id, name: f.name, country: f.country, yearEstablished: f.year, url: f.url, trustBand, volumeSharePct: sharePct(venueVolume(f), total), flags };
+}
+const EXCHANGE_METHOD = `Over the ${EXCHANGE_UNIVERSE} highest-ranked venues. rank: the place in the source's trust order; trustBand: its 1-10 trust score as high (8 or more), medium (5 or more) or low; volumeSharePct: the venue's 24h volume (the normalized figure where the source gives one, else the reported one) over the venues' summed volume x 100. hhi: the concentration of that volume over the board. ${METHOD_HHI} Flags: low-trust, new-venue (under 2 years).`;
+const EXCHANGE_WITHDRAWN = "trustScore, trustScoreRank, volume24hBtc, volume24hBtcNormalized, description, coinsCount and pairsCount are withdrawn (the source's own figures and text), and a list row no longer carries centralized (the source's list does not give it; a profile does); shares and bands are computed here.";
+
+const TICKERS_METHOD = `Over the page of tickers read (up to 100). volumeSharePct: the market's USD volume over the page's summed USD volume x 100; spreadBand: the quoted bid-ask width as tight (0.05% or less), normal (0.3% or less) or wide; deviationVsCoinMedianBps: the market's USD price against the median USD price of the same coin's markets on the page, in basis points (null with fewer than two); trust, anomaly and stale are the source's flags. hhi: the concentration of volume over the page. ${METHOD_HHI} Flags: stale, anomaly, wide-spread, price-outlier (50 bps or more from the coin's median).`;
+const TICKERS_WITHDRAWN = "last, volume24h, lastUsd, volume24hUsd, lastBtc, spreadPct, targetCoinId and tradeUrl are withdrawn (the source's own figures and links); crypto-price answers a coin's checked price and exchange-spread its price across venues.";
+
+const RATES_METHOD = `rate: units of the row's currency per 1 base, a cross computed here from the market source's table (each unit's quote against one common unit, divided). referenceRate: the European Central Bank's reference rate for the same pair (per 1 referenceBase: the base when it is a fiat unit, else USD); divergencePct: the market cross's gap to it in percent; agreement: agree (within 0.25%), drift (within 1%), diverge. Only fiat and commodity units are answered, and the base is one of them.`;
+const RATES_WITHDRAWN = "perBtc, the crypto rows and the BTC base are withdrawn (the source's own table); crypto-price answers a coin's checked price in any currency.";
+
+const SEARCH_MATCH = Object.freeze({ symbol: 100, id: 95, name: 90, prefix: 60, contains: 30, related: 10 });
+/** How a search row matches the query, scored here (pure; exported for tests). */
+export function matchOf(query, { id = null, symbol = null, name = null } = {}) {
+  const q = String(query).trim().toLowerCase();
+  const f = [symbol, id, name].map((x) => (typeof x === "string" ? x.toLowerCase() : ""));
+  const type = f[0] === q ? "symbol" : f[1] === q ? "id" : f[2] === q ? "name" : f.some((x) => x.startsWith(q)) ? "prefix" : f.some((x) => x.includes(q)) ? "contains" : "related";
+  return { matchType: type, matchScore: SEARCH_MATCH[type] };
+}
+const SEARCH_METHOD = `matchType and matchScore are computed here from the query: symbol (100, the ticker equals it), id (95), name (90), prefix (60, a ticker, id or name starts with it), contains (30) or related (10, matched by the source alone). Coins are ordered by matchScore, then by market-cap place (rank). ${METHOD_TIER} best: the first coin, with confidence exact (one coin matches the ticker, id or name exactly), ambiguous (several coins share the exact ticker: the largest by market cap is named and ambiguousSymbols counts them) or likely.`;
+
+const RWA_METHOD = `Computed here from each asset's onchain market row. capRank: the place by market cap among the rows read; capSharePct and volumeSharePct: the row's share of their summed market cap and 24h volume; move24h: the 24h price move as a band. ${METHOD_MOVE} ${METHOD_TURNOVER} rangePosition24hPct: where the price sits between the 24h low (0) and high (100); rangeWidth24hPct: the 24h high less the low, over the low x 100; netIssuance24hPct: the market cap's 24h change less the price's ((1 + cap change) / (1 + price change) - 1, in percent): tokens minted (positive) or redeemed. tracking.premiumBps: a tokenized commodity's price against the troy-ounce spot cross rate, in basis points (positive = above it); referenceStatus says whether the reference was read. summary: the rows read, the concentration of market cap, the largest row's share and the share of rows up on the day. ${METHOD_HHI} Flags: thin-turnover (under 1%), off-reference (100 bps or more from the reference), net-minting or net-redeeming (1% or more in a day).`;
+const RWA_WITHDRAWN = "price, marketCap, volume24h, high24h, low24h, change24h, change24hPct, marketCapChange24h, marketCapChange24hPct, image and tracking.referencePrice are withdrawn (the source's own figures); shares, ratios, bands and the premium are computed from them here.";
+const ISSUER_METHOD = `Computed here from the issuer's totals and token list. ${METHOD_TURNOVER} capChange24hPct: the 24h change in tokenized market cap over the cap a day earlier x 100, and capMove24h its band. ${METHOD_MOVE} platformMix: the platforms its tokens are issued on, each with its token count and share of the tokens; multiPlatformSharePct: the share of tokens issued on more than one platform.`;
+const ISSUER_WITHDRAWN = "marketCap, marketCapChange24h and volume24h are withdrawn (the source's own figures); the turnover, the change and the platform mix are computed here.";
+
 // --- tools --------------------------------------------------------------------
 export const CRYPTO_MARKETS_TOOLS = [
   // ===========================================================================
-  // coin-price-by-contract: token prices by platform + contract address.
+  // coin-price-by-contract: a token's checked price by platform + contract.
   // ===========================================================================
   {
     route: "GET /api/coin-price-by-contract",
-    name: "Token price by contract address",
+    name: "Checked token price by contract address",
     slug: "coin-price-by-contract",
     category: "crypto",
     price: "$0.005",
     description:
-      "Live price, market cap, 24h volume and 24h change for ERC-20 / SPL / other chain tokens looked up by CONTRACT ADDRESS on a named platform (ethereum, base, polygon-pos, arbitrum-one, optimistic-ethereum, binance-smart-chain, solana, avalanche, ...). Up to 25 contracts per call, any vs currency (default usd). The address-first sibling of crypto-price: use it when an agent holds a token address from a wallet, a DEX pair or a contract scan and has no coin id. Unknown addresses come back as null rather than failing the batch. Responses are cached in-process for 60 seconds.",
+      "Checked live price for chain tokens looked up by CONTRACT ADDRESS on a platform. Works for ERC-20, SPL and other tokens on ethereum, base, polygon-pos, arbitrum-one, optimism, solana and more. A computed, cross-checked answer, not a market-data feed. Per token: the price, a staleness flag and the 24h move as a band. In usd, a token of a coin with a perpetual on Hyperliquid, an on-chain perp exchange, also carries divergencePct against that oracle price; check says whether a check ran. The market cap, volume and 24h change figures are not returned. Up to 25 contracts per call, any vs currency. Use it when an agent holds a token address and no coin id. Unknown addresses come back as null. Cached in-process for 60 seconds.",
     tags: ["crypto", "token", "price", "contract", "erc20", "evm", "solana", "market-data"],
     discovery: {
       input: { platform: "ethereum", contracts: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", currency: "usd" },
       inputSchema: {
         properties: {
-          platform: { type: "string", maxLength: 100, description: "Asset platform id: ethereum, base, polygon-pos, arbitrum-one, optimistic-ethereum, binance-smart-chain, solana, avalanche, ... " },
-          contracts: { type: "string", description: "Comma-separated contract addresses (max 25). Also accepts an array." },
-          currency: { type: "string", maxLength: 8, description: "vs currency (default usd): fiat (usd, eur) or crypto (btc, eth)." },
+          platform: { type: "string", maxLength: 100, description: "Asset platform id: ethereum, base, polygon-pos, arbitrum-one, solana, ..." },
+          contracts: { type: "string", description: "Comma-separated contract addresses (max 25), or an array." },
+          currency: { type: "string", maxLength: 8, description: "vs currency (default usd)." },
         },
         required: ["platform", "contracts"],
       },
       output: {
         example: {
           source: "coingecko", fetchedAt: "2026-08-22T13:20:00.000Z", cached: false,
-          platform: "ethereum", currency: "usd", count: 1,
+          platform: "ethereum", currency: "usd", count: 1, check: "no-reference",
           tokens: [
-            { contract: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", price: 0.999916, marketCap: 73514026487.98, volume24h: 26092767405.46, change24hPct: 0.0212, lastUpdated: "2026-08-22T13:15:40.000Z" },
+            { contract: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", price: 0.9999, lastUpdated: "2026-08-22T13:15:40.000Z", stale: false, divergencePct: null, move24h: "flat" },
           ],
         },
       },
@@ -521,47 +677,57 @@ export const CRYPTO_MARKETS_TOOLS = [
       await knownIdGate("platform", platform);
       const { data, fetchedAt, cached } = await cgGet(`/simple/token_price/${encodeURIComponent(platform)}`, {
         contract_addresses: contracts.join(","), vs_currencies: currency,
-        include_market_cap: "true", include_24hr_vol: "true", include_24hr_change: "true", include_last_updated_at: "true",
+        include_24hr_change: "true", include_last_updated_at: "true",
       }, TTL.price);
       if (!data || typeof data !== "object" || Array.isArray(data)) throw bad("Market data upstream returned an unexpected shape", 502);
       // Upstream keys EVM addresses lowercase; look up case-insensitively so a
       // checksummed input still matches.
       const byLower = new Map(Object.entries(data).map(([k, v]) => [k.toLowerCase(), v]));
+      // The check (crypto-kit applyPriceCheck) runs over the priced rows; the
+      // 24h change is read into its band and not answered.
+      const K = await import("./crypto-kit.js");
+      const priced = contracts.some((c) => byLower.has(c.toLowerCase()));
+      const refs = currency === "usd" && priced ? await referenceIdsOf(platform, K.hasReferenceMarket) : {};
+      const computed = new Map(), coinIds = new Map();
       const tokens = contracts.map((c) => {
         const row = byLower.get(c.toLowerCase());
-        if (!row) return { contract: c, price: null, marketCap: null, volume24h: null, change24hPct: null, lastUpdated: null };
-        return {
-          contract: Object.keys(data).find((k) => k.toLowerCase() === c.toLowerCase()) || c,
-          price: num(row[currency]),
-          marketCap: num(row[`${currency}_market_cap`]),
-          volume24h: num(row[`${currency}_24h_vol`]),
-          change24hPct: pct(row[`${currency}_24h_change`]),
-          lastUpdated: iso(row.last_updated_at),
-        };
+        if (!row) return { contract: c, price: null, lastUpdated: null, stale: null, divergencePct: null, move24h: null };
+        const contract = Object.keys(data).find((k) => k.toLowerCase() === c.toLowerCase()) || c;
+        const out = { contract, price: num(row[currency]), lastUpdated: iso(row.last_updated_at) };
+        // The coin the contract belongs to, when the second source lists a market for it (never answered).
+        coinIds.set(out, refs?.[contractKey(contract)] ?? refs?.[contractKey(c)] ?? null);
+        computed.set(out, { move24h: K.priceRowComputed({ change: num(row[`${currency}_24h_change`]) }, currency).move24h });
+        return out;
       });
-      return { source: SOURCE, fetchedAt, cached, platform, currency, count: tokens.filter((t) => t.price != null).length, tokens };
+      let check = await K.applyPriceCheck(tokens.filter((t) => computed.has(t)).map((t) => [coinIds.get(t), t]), currency);
+      if (refs === null) check = "unavailable";
+      // The row keeps the staleness flag and the gap; the check's other
+      // fields (the age, the agreement word, the second source's own change)
+      // are crypto-price's.
+      for (const t of tokens) if (computed.has(t)) { delete t.ageSeconds; delete t.agreement; delete t.referenceChange24hPct; Object.assign(t, computed.get(t)); }
+      return K.checkCredited({ source: SOURCE, fetchedAt, cached, platform, currency, count: tokens.filter((t) => t.price != null).length, check, tokens, method: CONTRACT_PRICE_METHOD, withdrawn: CONTRACT_PRICE_WITHDRAWN }, check);
     },
   },
 
   // ===========================================================================
-  // coin-profile: one coin's full profile + market snapshot.
+  // coin-profile: one coin's identity + a market position computed here.
   // ===========================================================================
   {
     route: "GET /api/coin-profile",
     name: "Coin profile",
-    // A search-only name: the profile carries the coin's current market snapshot.
+    // A search-only name: the profile carries the coin's market position.
     slug: "coin-profile", aliases: ["coin-snapshot"],
     category: "crypto",
     price: "$0.008",
     description:
-      "Full profile of one coin by id: name/symbol, description, categories, contract addresses per platform, links (homepage, explorers, repos, social), hashing algorithm and genesis date. Adds a market snapshot in your currency: price, rank, market cap, fully diluted valuation, 24h volume, ATH/ATL with dates and distance, circulating/total/max supply, 24h/7d/30d/1y change. One call for the metadata a token-risk or research agent otherwise assembles from five. Cached in-process for 5 minutes.",
-    tags: ["crypto", "coin", "profile", "metadata", "market-data", "supply", "ath", "links"],
+      "One coin's identity and market position by id. Identity: name/symbol, market-cap rank, categories, contract addresses per platform, links, hashing algorithm and genesis date. The market block is computed here in your currency: size tier and band, turnover with its band, fully diluted value over market cap, the circulating share of supply and where the price sits in its 24h range. It also carries the 24h, 7-day, 30-day and one-year moves as bands with a trend word, a band for the distance below the all-time high, a sentiment band and flags. Computed answers, not a price feed: no price, market cap, volume, supply count or percent change is returned. For the checked price use crypto-price. Cached in-process for 5 minutes.",
+    tags: ["crypto", "coin", "profile", "metadata", "market-position", "supply", "dilution", "links"],
     discovery: {
       input: { coin: "ethereum", currency: "usd" },
       inputSchema: {
         properties: {
           coin: { type: "string", maxLength: 100, description: "Coin id (bitcoin, ethereum, usd-coin, ...). Use coin-search to resolve a symbol." },
-          currency: { type: "string", maxLength: 8, description: "vs currency for the market block (default usd)." },
+          currency: { type: "string", maxLength: 8, description: "vs currency the market block is measured in (default usd)." },
         },
         required: ["coin"],
       },
@@ -569,44 +735,26 @@ export const CRYPTO_MARKETS_TOOLS = [
         example: {
           source: "coingecko", fetchedAt: "2026-08-22T13:20:00.000Z", cached: false,
           id: "ethereum", symbol: "ETH", name: "Ethereum", rank: 2, currency: "usd",
-          description: "Ethereum is a global, open-source platform for decentralized applications...",
           categories: ["Smart Contract Platform", "Layer 1 (L1)"],
           platforms: [{ platform: "ethereum", contract: null, decimals: null }],
           links: { homepage: "https://www.ethereum.org/", explorers: ["https://etherscan.io/"], repos: ["https://github.com/ethereum/go-ethereum"], twitter: "ethereum", reddit: "https://www.reddit.com/r/ethereum", whitepaper: null },
-          hashingAlgorithm: "Ethash", genesisDate: "2015-07-30",
-          market: { price: 2424.5, marketCap: 292876442962, fullyDilutedValuation: 292876442962, volume24h: 14200000000, high24h: 2480.1, low24h: 2390.2, change24hPct: 1.2, change7dPct: -3.1, change30dPct: 8.4, change1yPct: -12.9, ath: 4878.26, athDate: "2021-11-10T14:24:19.604Z", athChangePct: -50.3, atl: 0.432979, atlDate: "2015-10-20T00:00:00.000Z", circulatingSupply: 120700000, totalSupply: 120700000, maxSupply: null, lastUpdated: "2026-08-22T13:19:00.000Z" },
-          sentimentUpPct: 71.4, watchlistUsers: 2200000,
+          hashingAlgorithm: "Ethash", genesisDate: "2015-07-30", ageDays: 4041,
+          market: { capTier: "top-10", sizeBand: "mega", turnoverPct: 4.8485, turnoverBand: "normal", fdvToCapRatio: 1, circulatingSharePct: 100, supplyCapped: false, rangePosition24hPct: 38.2, rangeWidth24hPct: 3.76, moves: { d1: "up", d7: "down", d30: "up", y1: "down" }, trend: "mixed", athDrawdownBand: "50-80% below", athAgeDays: 1746, atlMultiple: 5599.58, atlAgeDays: 3959, flags: [], lastUpdated: "2026-08-22T13:19:00.000Z", ageSeconds: 60 },
+          sentimentBand: "positive",
         },
       },
     },
     handler: async (i) => {
-      const coin = takeId(i.coin, "coin");
-      const currency = takeCurrency(i.currency);
-      await knownIdGate("coin", coin);
-      const { data: d, fetchedAt, cached } = await cgGet(`/coins/${encodeURIComponent(coin)}`, {
-    // CoinGecko removes the community_data and developer_data BLOCKS on
-    // 2026-08-28 (their changelog, 2026-08-14). The two figures this tool
-    // surfaces are top-level fields that survive the removal - probed live
-    // 2026-08-22: sentiment_votes_up_percentage and watchlist_portfolio_users
-    // both answer with community_data off - so we stop asking for a block that
-    // is about to stop existing.
-        localization: "false", tickers: "false", market_data: "true", community_data: "false", developer_data: "false", sparkline: "false",
-      }, TTL.list);
-      if (!d || typeof d !== "object" || !d.id) throw bad("Market data upstream returned an unexpected shape", 502);
-      const md = d.market_data || {};
-      const pick = (obj) => (obj && typeof obj === "object" ? num(obj[currency]) : null);
-      const platforms = Object.entries(d.detail_platforms || {})
-        .filter(([k]) => k !== "")
-        .map(([platform, v]) => ({ platform, contract: v?.contract_address || null, decimals: num(v?.decimal_place) }));
+      const { currency, d, fetchedAt, cached } = await readProfile(i);
       const firstUrl = (arr) => (Array.isArray(arr) ? arr.find((u) => typeof u === "string" && u) || null : null);
       const urls = (arr, n) => (Array.isArray(arr) ? arr.filter((u) => typeof u === "string" && u).slice(0, n) : []);
       const links = d.links || {};
+      const rank = num(d.market_cap_rank), up = num(d.sentiment_votes_up_percentage);
       return {
         source: SOURCE, fetchedAt, cached,
-        id: d.id, symbol: upper(d.symbol), name: d.name ?? null, rank: num(d.market_cap_rank), currency,
-        description: trim((d.description?.en || "").replace(/\s+/g, " ").trim(), 600) || null,
+        id: d.id, symbol: upper(d.symbol), name: d.name ?? null, rank, currency,
         categories: Array.isArray(d.categories) ? d.categories.filter((c) => typeof c === "string").slice(0, 25) : [],
-        platforms,
+        platforms: profilePlatforms(d),
         links: {
           homepage: firstUrl(links.homepage),
           explorers: urls(links.blockchain_site, 3),
@@ -616,25 +764,10 @@ export const CRYPTO_MARKETS_TOOLS = [
           whitepaper: links.whitepaper || null,
         },
         hashingAlgorithm: d.hashing_algorithm ?? null,
-        genesisDate: d.genesis_date ?? null,
-        market: {
-          price: pick(md.current_price),
-          marketCap: pick(md.market_cap),
-          fullyDilutedValuation: pick(md.fully_diluted_valuation),
-          volume24h: pick(md.total_volume),
-          high24h: pick(md.high_24h),
-          low24h: pick(md.low_24h),
-          change24hPct: pct(md.price_change_percentage_24h_in_currency?.[currency] ?? md.price_change_percentage_24h),
-          change7dPct: pct(md.price_change_percentage_7d_in_currency?.[currency] ?? md.price_change_percentage_7d),
-          change30dPct: pct(md.price_change_percentage_30d_in_currency?.[currency] ?? md.price_change_percentage_30d),
-          change1yPct: pct(md.price_change_percentage_1y_in_currency?.[currency] ?? md.price_change_percentage_1y),
-          ath: pick(md.ath), athDate: iso(md.ath_date?.[currency]), athChangePct: pct(md.ath_change_percentage?.[currency]),
-          atl: pick(md.atl), atlDate: iso(md.atl_date?.[currency]),
-          circulatingSupply: num(md.circulating_supply), totalSupply: num(md.total_supply), maxSupply: num(md.max_supply),
-          lastUpdated: iso(md.last_updated || d.last_updated),
-        },
-        sentimentUpPct: pct(d.sentiment_votes_up_percentage),
-        watchlistUsers: num(d.watchlist_portfolio_users),
+        genesisDate: d.genesis_date ?? null, ageDays: daysSince(d.genesis_date ? `${d.genesis_date}T00:00:00Z` : null),
+        market: profileMarket(profileFigures(d, currency), { rank, currency }),
+        sentimentBand: up == null ? null : up >= 60 ? "positive" : up <= 40 ? "negative" : "mixed",
+        method: PROFILE_METHOD, withdrawn: PROFILE_WITHDRAWN,
       };
     },
   },
@@ -827,17 +960,17 @@ export const CRYPTO_MARKETS_TOOLS = [
   },
 
   // ===========================================================================
-  // coin-categories: market cap by category.
+  // coin-categories: a sector rotation board computed over every category.
   // ===========================================================================
   {
     route: "GET /api/coin-categories",
-    name: "Crypto categories by market cap",
+    name: "Crypto sector rotation board",
     slug: "coin-categories",
     category: "crypto",
     price: "$0.005",
     description:
-      "Coin categories (Layer 1, Meme, AI, DeFi, Stablecoins, RWA, ...) ranked by market cap, with 24h market cap change %, 24h volume and the top-3 coins per category. Order by market_cap_desc (default), market_cap_asc, market_cap_change_24h_desc/asc, name_asc/desc; optional `query` substring filter on category name/id; limit 1-100 (default 25). The sector-rotation view: which narratives are gaining or bleeding today. Cached in-process for 5 minutes.",
-    tags: ["crypto", "categories", "sectors", "narrative", "market-cap", "rotation", "defi", "meme", "ai"],
+      "A sector rotation board over every coin category (Layer 1, Meme, AI, DeFi, Stablecoins, RWA, ...), computed here. Per category: its place in the order asked, its size against the largest category, turnover, the 24h market-cap move as a band, its percentile and gap to the median category by that move, and a flag on the day's leaders and laggards. Computed answers, not a price feed: no category's market cap, volume or percent change is returned. Order by market_cap_desc (default), market_cap_asc, market_cap_change_24h_desc/asc, name_asc/desc; optional `query` filter; limit 1-100. Cached in-process for 5 minutes.",
+    tags: ["crypto", "categories", "sectors", "narrative", "rotation", "breadth", "defi", "meme", "ai"],
     discovery: {
       input: { order: "market_cap_desc", limit: 10 },
       inputSchema: {
@@ -852,7 +985,7 @@ export const CRYPTO_MARKETS_TOOLS = [
           source: "coingecko", fetchedAt: "2026-08-22T13:20:00.000Z", cached: false,
           order: "market_cap_desc", count: 1, totalCategories: 400,
           categories: [
-            { rank: 1, id: "smart-contract-platform", name: "Smart Contract Platform", marketCap: 2261471553524.96, marketCapChange24hPct: 1.1784, volume24h: 95000000000, topCoins: ["bitcoin", "ethereum", "solana"], updatedAt: "2026-08-22T13:15:00.000Z" },
+            { rank: 1, id: "smart-contract-platform", name: "Smart Contract Platform", capVsLargestPct: 100, turnoverPct: 4.2, move24h: "up", change24hPercentile: 64.8, change24hVsMedianPct: 0.7, flags: [] },
           ],
         },
       },
@@ -865,43 +998,57 @@ export const CRYPTO_MARKETS_TOOLS = [
       const query = i.query == null || i.query === "" ? null : String(i.query).trim().toLowerCase().slice(0, 64);
       const { data, fetchedAt, cached } = await cgGet("/coins/categories", { order }, TTL.list);
       if (!Array.isArray(data)) throw bad("Market data upstream returned an unexpected shape", 502);
-      // Image URLs for top coins carry the coin image path, which includes the
-      // numeric image id, not the coin id. Keep the names readable by deriving
-      // from the URL's trailing file stem; callers wanting ids use coin-search.
-      const stem = (u) => (typeof u === "string" ? (u.split("/").pop() || "").split(".")[0].split("?")[0] || null : null);
-      const rows = data.map((c, idx) => ({
-        rank: idx + 1,
-        id: c.id ?? null, name: c.name ?? null,
-        marketCap: num(c.market_cap), marketCapChange24hPct: pct(c.market_cap_change_24h), volume24h: num(c.volume_24h),
-        topCoins: Array.isArray(c.top_3_coins_id) && c.top_3_coins_id.length ? c.top_3_coins_id.slice(0, 3) : (Array.isArray(c.top_3_coins) ? c.top_3_coins.map(stem).filter(Boolean) : []),
-        updatedAt: iso(c.updated_at),
-      }));
+      // Each category's cap, volume and 24h cap change are read to compute
+      // the columns and are not answered.
+      const caps = data.map((c) => num(c.market_cap)), moves = data.map((c) => num(c.market_cap_change_24h));
+      const largest = Math.max(0, ...caps.filter((x) => x != null));
+      const places = placesOf(moves), median = medianOf(moves);
+      // The three strongest and weakest categories of some size (0.1% of the
+      // largest or more) by 24h move are flagged.
+      const sized = [...data.keys()].filter((k) => places[k] != null && caps[k] != null && caps[k] >= largest * 0.001).sort((a, b) => places[a] - places[b]);
+      const leading = new Set(sized.slice(0, 3)), lagging = new Set(sized.slice(-3).filter((k) => !leading.has(k)));
+      const rows = data.map((c, idx) => {
+        const turnoverPct = sharePct(num(c.volume_24h), caps[idx], 2);
+        return {
+          rank: idx + 1,
+          id: c.id ?? null, name: c.name ?? null,
+          capVsLargestPct: sharePct(caps[idx], largest), turnoverPct,
+          move24h: moveBand(moves[idx]), change24hPercentile: percentileOf(moves, moves[idx]),
+          change24hVsMedianPct: moves[idx] != null && median != null ? round(moves[idx] - median, 2) : null,
+          flags: leading.has(idx) ? ["leading"] : lagging.has(idx) ? ["lagging"] : [],
+        };
+      });
       const filtered = query ? rows.filter((r) => (r.name || "").toLowerCase().includes(query) || (r.id || "").includes(query)) : rows;
-      return { source: SOURCE, fetchedAt, cached, order, query, count: Math.min(limit, filtered.length), totalCategories: rows.length, categories: filtered.slice(0, limit) };
+      return {
+        source: SOURCE, fetchedAt, cached, order, query, count: Math.min(limit, filtered.length), totalCategories: rows.length,
+        categories: filtered.slice(0, limit),
+        method: CATEGORY_METHOD, withdrawn: CATEGORY_WITHDRAWN,
+      };
     },
   },
 
   // ===========================================================================
-  // global-defi: DeFi slice of the global market.
+  // global-defi: DeFi's place in the whole market, computed here.
   // ===========================================================================
   {
     route: "GET /api/global-defi",
-    name: "Global DeFi market",
+    name: "Global DeFi market structure",
     slug: "global-defi",
     category: "crypto",
     price: "$0.005",
     description:
-      "Global DeFi snapshot: DeFi market cap (USD), ETH market cap, DeFi-to-ETH ratio, 24h DeFi trading volume, DeFi dominance % of the whole crypto market, and the top DeFi coin with its share of DeFi. The DeFi companion of crypto-global (whole-market caps and BTC/ETH dominance); this is token market value, not locked value. Cached in-process for 5 minutes.",
-    tags: ["crypto", "defi", "global", "dominance", "market-cap", "macro"],
+      "DeFi's place in the crypto market, computed here from the DeFi totals and the whole-market totals. It answers DeFi's share of the whole market cap, the DeFi-to-ETH ratio, DeFi turnover with its band, DeFi's share of whole-market volume, its turnover relative to the whole market's, and the top DeFi coin with a concentration band. Computed answers, not a price feed: no market cap or volume is returned. This is token market value, not locked value. Cached in-process for 5 minutes.",
+    tags: ["crypto", "defi", "global", "dominance", "turnover", "macro"],
     discovery: {
       input: {},
       inputSchema: { properties: {} },
       output: {
         example: {
           source: "coingecko", fetchedAt: "2026-08-22T13:20:00.000Z", cached: false,
-          defiMarketCapUsd: 112237506811.1, ethMarketCapUsd: 292876442962.28, defiToEthRatioPct: 38.3317,
-          defiVolume24hUsd: 10184726070.56, defiDominancePct: 4.1566,
-          topCoin: { name: "Lido Staked Ether", defiDominancePct: 20.7086 },
+          marketTotals: "read",
+          defiSharePct: 4.16, defiToEthRatioPct: 38.3, defiTurnoverPct: 9.07, turnoverBand: "active",
+          defiVolumeSharePct: 9.9, relativeTurnover: 2.4,
+          topCoin: { name: "Lido Staked Ether", concentration: "leading" },
         },
       },
     },
@@ -909,102 +1056,128 @@ export const CRYPTO_MARKETS_TOOLS = [
       const { data, fetchedAt, cached } = await cgGet("/global/decentralized_finance_defi", {}, TTL.list);
       const d = data?.data;
       if (!d || typeof d !== "object") throw bad("Market data upstream returned an unexpected shape", 502);
+      // The whole-market totals are a second read; without them the shares of
+      // the whole market are null and the DeFi-only figures stand.
+      let g = null;
+      try { g = (await cgGet("/global", {}, TTL.list)).data?.data ?? null; } catch { g = null; }
+      const cap = num(d.defi_market_cap), vol = num(d.trading_volume_24h);
+      const total = num(g?.total_market_cap?.usd), totalVol = num(g?.total_volume?.usd);
+      const defiTurnoverPct = sharePct(vol, cap, 4), marketTurnover = sharePct(totalVol, total, 4);
+      const top = num(d.top_coin_defi_dominance);
       return {
         source: SOURCE, fetchedAt, cached,
-        defiMarketCapUsd: num(d.defi_market_cap), ethMarketCapUsd: num(d.eth_market_cap), defiToEthRatioPct: pct(d.defi_to_eth_ratio),
-        defiVolume24hUsd: num(d.trading_volume_24h), defiDominancePct: pct(d.defi_dominance),
-        topCoin: { name: d.top_coin_name ?? null, defiDominancePct: pct(d.top_coin_defi_dominance) },
+        marketTotals: total != null ? "read" : "unavailable",
+        defiSharePct: sharePct(cap, total, 4), defiToEthRatioPct: sharePct(cap, num(d.eth_market_cap), 4),
+        defiTurnoverPct, turnoverBand: turnoverBand(defiTurnoverPct),
+        defiVolumeSharePct: sharePct(vol, totalVol), relativeTurnover: ratioOf(defiTurnoverPct, marketTurnover, 2),
+        topCoin: { name: d.top_coin_name ?? null, concentration: top == null ? null : top >= 30 ? "dominant" : top >= 15 ? "leading" : "modest" },
+        method: DEFI_METHOD, withdrawn: DEFI_WITHDRAWN,
       };
     },
   },
 
   // ===========================================================================
-  // exchanges: ranked list, or one exchange's volume/trust profile.
+  // exchanges: a venue concentration board, or one venue's place on it.
   // ===========================================================================
   {
     route: "GET /api/exchanges",
-    name: "Crypto exchanges",
+    name: "Crypto exchange concentration board",
     slug: "exchanges",
     category: "crypto",
     price: "$0.003",
     description:
-      "Crypto exchanges ranked by trust score: id, name, country, year established, trust score (1-10) and rank, 24h volume in BTC (and normalized), centralized flag and URL; limit 1-100 (default 25). Pass `exchange` (an id such as binance, gdax, kraken) for ONE exchange's profile instead: the same fields plus description, trade volume incl. and excl. wash-trade normalization, ticker count and social links. Cached in-process for 5 minutes. Use exchange-tickers for an exchange's markets.",
-    tags: ["crypto", "exchanges", "cex", "trust-score", "volume", "venue"],
+      `A venue board over the ${EXCHANGE_UNIVERSE} highest-ranked crypto exchanges, computed here. Per exchange: id, name, country, year established, URL, the source's trust score as a band, its share of the 24h volume traded across the whole board and flags for low-trust and new venues, with the concentration of that volume over the board given as a Herfindahl index. Computed answers, not a price feed: no venue's volume or trust score is returned. limit 1-100 (default 25), \`page\` for the next rows. Pass \`exchange\` (an id such as binance, gdax, kraken) for ONE exchange's place on the board instead, with its centralized flag, listed-market count, pairs per coin and social links. Cached in-process for 5 minutes.`,
+    tags: ["crypto", "exchanges", "cex", "concentration", "volume-share", "venue"],
     discovery: {
       input: { limit: 10 },
       inputSchema: {
         properties: {
           limit: { type: "number", description: "List mode: 1-100 exchanges (default 25)." },
           page: { type: "number", description: "List mode: page number (default 1)." },
-          exchange: { type: "string", maxLength: 100, description: "Profile mode: one exchange id (binance, gdax, kraken, okex, bybit_spot, ...)." },
+          exchange: { type: "string", maxLength: 100, description: "Profile mode: one exchange id (binance, gdax, kraken, ...)." },
         },
       },
       output: {
         example: {
           source: "coingecko", fetchedAt: "2026-08-22T13:20:00.000Z", cached: false,
           mode: "list", page: 1, count: 1,
+          hhi: 1180,
           exchanges: [
-            { rank: 1, id: "gdax", name: "Coinbase Exchange", country: "United States", yearEstablished: 2012, trustScore: 10, trustScoreRank: 1, volume24hBtc: 28651.7, volume24hBtcNormalized: 28651.7, centralized: true, url: "https://www.coinbase.com/" },
+            { rank: 1, id: "gdax", name: "Coinbase Exchange", country: "United States", yearEstablished: 2012, url: "https://www.coinbase.com/", trustBand: "high", volumeSharePct: 6.4, flags: [] },
           ],
         },
       },
     },
     handler: async (i) => {
       const exchange = takeId(i.exchange, "exchange", { required: false });
+      const board = async () => {
+        const { data, fetchedAt, cached } = await cgGet("/exchanges", { per_page: EXCHANGE_UNIVERSE, page: 1 }, TTL.list);
+        if (!Array.isArray(data)) throw bad("Market data upstream returned an unexpected shape", 502);
+        const figs = data.map(exchangeFigures);
+        const vols = figs.map(venueVolume);
+        return { figs, total: sum(vols.map((v) => v ?? 0)), vols, fetchedAt, cached };
+      };
       if (exchange) {
         await knownIdGate("exchange", exchange);
         const { data: d, fetchedAt, cached } = await cgGet(`/exchanges/${encodeURIComponent(exchange)}`, {}, TTL.list);
         if (!d || typeof d !== "object" || !d.name) throw bad("Market data upstream returned an unexpected shape", 502);
+        // Its place on the board is a second read; without it the share and
+        // the rank are null and the venue's own columns stand.
+        let b = null;
+        try { b = await board(); } catch { b = null; }
+        const at = b ? b.figs.findIndex((f) => f.id === exchange) : -1;
+        const f = exchangeFigures({ ...d, id: exchange });
+        const coins = num(d.coins), pairs = num(d.pairs);
         return {
           source: SOURCE, fetchedAt, cached, mode: "profile",
           exchange: {
-            id: exchange, name: d.name ?? null, country: d.country ?? null, yearEstablished: num(d.year_established),
-            description: trim((d.description || "").replace(/\s+/g, " ").trim(), 400) || null,
-            url: d.url ?? null, centralized: typeof d.centralized === "boolean" ? d.centralized : null,
-            trustScore: num(d.trust_score), trustScoreRank: num(d.trust_score_rank),
-            volume24hBtc: num(d.trade_volume_24h_btc), volume24hBtcNormalized: num(d.trade_volume_24h_btc_normalized),
+            rank: at >= 0 ? at + 1 : null,
+            ...exchangeRow(f, { total: at >= 0 ? b.total : null }),
+            centralized: f.centralized,
+            onBoard: b ? at >= 0 : null,
             tickerCount: Array.isArray(d.tickers) ? d.tickers.length : null,
-            coinsCount: num(d.coins), pairsCount: num(d.pairs),
+            pairsPerCoin: ratioOf(pairs, coins, 2),
             hasTradingIncentive: typeof d.has_trading_incentive === "boolean" ? d.has_trading_incentive : null,
             links: { twitter: d.twitter_handle || null, facebook: d.facebook_url || null, reddit: d.reddit_url || null, telegram: d.telegram_url || null },
           },
+          method: EXCHANGE_METHOD, withdrawn: EXCHANGE_WITHDRAWN,
         };
       }
       const limit = takeInt(i.limit, "limit", { min: 1, max: 100, dflt: 25 });
       const page = takeInt(i.page, "page", { min: 1, max: 50, dflt: 1 });
-      const { data, fetchedAt, cached } = await cgGet("/exchanges", { per_page: limit, page }, TTL.list);
-      if (!Array.isArray(data)) throw bad("Market data upstream returned an unexpected shape", 502);
-      const exchanges = data.map((e, idx) => ({
-        rank: (page - 1) * limit + idx + 1,
-        id: e.id ?? null, name: e.name ?? null, country: e.country ?? null, yearEstablished: num(e.year_established),
-        trustScore: num(e.trust_score), trustScoreRank: num(e.trust_score_rank),
-        volume24hBtc: num(e.trade_volume_24h_btc), volume24hBtcNormalized: num(e.trade_volume_24h_btc_normalized),
-        centralized: typeof e.centralized === "boolean" ? e.centralized : null, url: e.url ?? null,
-      }));
-      return { source: SOURCE, fetchedAt, cached, mode: "list", page, count: exchanges.length, exchanges };
+      const b = await board();
+      const from = (page - 1) * limit;
+      const exchanges = b.figs.slice(from, from + limit).map((f, idx) => ({ rank: from + idx + 1, ...exchangeRow(f, { total: b.total }) }));
+      const hhi = hhiOf(b.vols);
+      return {
+        source: SOURCE, fetchedAt: b.fetchedAt, cached: b.cached, mode: "list", page, count: exchanges.length,
+        hhi,
+        exchanges,
+        method: EXCHANGE_METHOD, withdrawn: EXCHANGE_WITHDRAWN,
+      };
     },
   },
 
   // ===========================================================================
-  // exchange-tickers: one exchange's markets.
+  // exchange-tickers: one exchange's market-quality board.
   // ===========================================================================
   {
     route: "GET /api/exchange-tickers",
-    name: "Exchange tickers",
+    name: "Exchange market-quality board",
     slug: "exchange-tickers",
     category: "crypto",
     price: "$0.008",
     description:
-      "Markets (tickers) listed on one exchange: base/target pair, last price, 24h volume, USD- and BTC-converted last price and volume, bid-ask spread %, trust score (green/yellow/red), anomaly and stale flags, trade URL and last trade time. Filter by `coins` (coin ids, max 10); pages of up to 100 tickers (`page`), trimmed to `limit` (default 50). Where is a coin actually trading, at what spread, and is the volume trusted. Cached in-process for 60 seconds.",
-    tags: ["crypto", "exchange", "tickers", "markets", "pairs", "spread", "volume", "liquidity"],
+      "A market-quality board for one exchange, computed here over a page of its markets. Per market: the pair and coin id, its share of the page's USD-converted volume and the quoted bid-ask width as a band. Each market also carries its price against the median of the same coin's markets on the page in basis points, trust, anomaly and stale flags and the last trade time, with the concentration of volume over the page. Computed answers, not a price feed: no last price, volume or quoted spread is returned. Filter by `coins` (max 10); pages of up to 100 tickers, trimmed to `limit`. Cached in-process for 60 seconds.",
+    tags: ["crypto", "exchange", "tickers", "markets", "pairs", "spread", "liquidity", "market-quality"],
     discovery: {
       input: { exchange: "binance", coins: "ethereum", limit: 5 },
       inputSchema: {
         properties: {
-          exchange: { type: "string", maxLength: 100, description: "Exchange id (binance, gdax, kraken, ...). See the exchanges tool." },
-          coins: { type: "string", description: "Optional comma-separated coin ids to filter (max 10), e.g. \"bitcoin,ethereum\"." },
-          page: { type: "number", description: "Page of 100 tickers upstream (default 1)." },
-          limit: { type: "number", description: "Max tickers returned from that page, 1-100 (default 50)." },
+          exchange: { type: "string", maxLength: 100, description: "Exchange id (binance, gdax, kraken, ...)." },
+          coins: { type: "string", description: "Optional comma-separated coin ids (max 10)." },
+          page: { type: "number", description: "Page of 100 tickers (default 1)." },
+          limit: { type: "number", description: "Tickers returned, 1-100 (default 50)." },
         },
         required: ["exchange"],
       },
@@ -1012,8 +1185,9 @@ export const CRYPTO_MARKETS_TOOLS = [
         example: {
           source: "coingecko", fetchedAt: "2026-08-22T13:20:00.000Z", cached: false,
           exchange: "binance", exchangeName: "Binance", page: 1, count: 1,
+          hhi: 5210,
           tickers: [
-            { base: "ETH", target: "USDT", coinId: "ethereum", targetCoinId: "tether", last: 2424.51, volume24h: 412000.5, lastUsd: 2424.6, volume24hUsd: 998000000, lastBtc: 0.0314, spreadPct: 0.01, trustScore: "green", anomaly: false, stale: false, tradeUrl: "https://www.binance.com/en/trade/ETH_USDT", lastTradedAt: "2026-08-22T13:19:30.000Z" },
+            { base: "ETH", target: "USDT", coinId: "ethereum", volumeSharePct: 69, spreadBand: "tight", deviationVsCoinMedianBps: 0.4, trust: "green", anomaly: false, stale: false, lastTradedAt: "2026-08-22T13:19:30.000Z", flags: [] },
           ],
         },
       },
@@ -1026,48 +1200,70 @@ export const CRYPTO_MARKETS_TOOLS = [
       await knownIdGate("exchange", exchange);
       const { data: d, fetchedAt, cached } = await cgGet(`/exchanges/${encodeURIComponent(exchange)}/tickers`, { coin_ids: coins ? coins.join(",") : undefined, page, include_exchange_logo: "false" }, TTL.price);
       if (!d || !Array.isArray(d.tickers)) throw bad("Market data upstream returned an unexpected shape", 502);
-      const tickers = d.tickers.slice(0, limit).map((t) => ({
-        base: t.base ?? null, target: t.target ?? null, coinId: t.coin_id ?? null, targetCoinId: t.target_coin_id ?? null,
-        last: num(t.last), volume24h: num(t.volume),
-        lastUsd: num(t.converted_last?.usd), volume24hUsd: num(t.converted_volume?.usd), lastBtc: num(t.converted_last?.btc),
-        spreadPct: pct(t.bid_ask_spread_percentage), trustScore: t.trust_score ?? null,
-        anomaly: Boolean(t.is_anomaly), stale: Boolean(t.is_stale),
-        tradeUrl: t.trade_url ?? null, lastTradedAt: iso(t.last_traded_at),
-      }));
-      return { source: SOURCE, fetchedAt, cached, exchange, exchangeName: d.name ?? null, page, coins, count: tickers.length, tickers };
+      // Each market's price, volume and quoted spread are read to compute the
+      // columns over the whole page and are not answered.
+      const figs = d.tickers.map((t) => ({ t, usd: num(t.converted_last?.usd), vol: num(t.converted_volume?.usd), spread: num(t.bid_ask_spread_percentage) }));
+      const vols = figs.map((f) => (f.vol > 0 ? f.vol : null));
+      const total = sum(vols.map((v) => v ?? 0));
+      const byCoin = new Map();
+      for (const f of figs) if (f.t.coin_id && f.usd > 0) byCoin.set(f.t.coin_id, [...(byCoin.get(f.t.coin_id) || []), f.usd]);
+      const rows = figs.map((f, k) => {
+        const { t } = f;
+        const peers = byCoin.get(t.coin_id) || [];
+        const med = peers.length >= 2 ? medianOf(peers) : null;
+        const dev = med > 0 && f.usd > 0 ? round(((f.usd - med) / med) * 10_000, 1) : null;
+        const band = spreadBand(f.spread), stale = Boolean(t.is_stale), anomaly = Boolean(t.is_anomaly);
+        const flags = [];
+        if (stale) flags.push("stale");
+        if (anomaly) flags.push("anomaly");
+        if (band === "wide") flags.push("wide-spread");
+        if (dev != null && Math.abs(dev) >= 50) flags.push("price-outlier");
+        return {
+          base: t.base ?? null, target: t.target ?? null, coinId: t.coin_id ?? null,
+          volumeSharePct: sharePct(vols[k], total), spreadBand: band, deviationVsCoinMedianBps: dev,
+          trust: t.trust_score ?? null, anomaly, stale,
+          lastTradedAt: iso(t.last_traded_at), flags,
+        };
+      });
+      const tickers = rows.slice(0, limit);
+      return {
+        source: SOURCE, fetchedAt, cached, exchange, exchangeName: d.name ?? null, page, coins, count: tickers.length,
+        hhi: hhiOf(vols),
+        tickers,
+        method: TICKERS_METHOD, withdrawn: TICKERS_WITHDRAWN,
+      };
     },
   },
 
   // ===========================================================================
-  // exchange-rates: cross rates in a base the caller picks, computed here
-  // from the market table and checked against the ECB reference rates.
+  // exchange-rates: fiat and commodity cross rates computed here from the
+  // market table and checked against the ECB reference rates.
   // ===========================================================================
   {
     route: "GET /api/exchange-rates",
-    name: "BTC exchange rates",
+    name: "Crypto-market cross rates, checked",
     slug: "exchange-rates",
     category: "crypto",
     price: "$0.005",
     description:
-      "BTC-denominated exchange rates for ~60 units: crypto, fiat and commodities (gold, silver ounces), each with perBtc (units per 1 BTC), name and type. rate is the same cross per 1 `base` (default btc; base=usd, eur, eth or xau quotes another unit), computed here. A fiat row the European Central Bank publishes carries referenceRate (the ECB rate per 1 referenceBase: the base when fiat, else USD) and divergencePct, the market cross's gap to it in percent; check says whether that ran. Optional `currencies` and `type` (crypto, fiat, commodity) filters. Cached in-process: the market table 60 seconds, the reference rates 30 minutes.",
+      "Crypto-market exchange rates for fiat currencies and commodities, computed as crosses. Each row carries rate (units per 1 `base`, default usd; base=eur, jpy or xau quotes another unit). A fiat row the European Central Bank publishes also carries referenceRate (the ECB rate per 1 referenceBase: the base when fiat, else USD), divergencePct, the market cross's gap to it in percent, and an agreement word; check says whether that ran. Computed answers, not a price feed: no per-BTC figure and no crypto row is returned (crypto-price answers a coin's checked price in any currency). Optional `currencies` and `type` (fiat, commodity) filters. Cached in-process: the market table 60 seconds, the reference rates 30 minutes.",
     tags: ["crypto", "exchange-rates", "btc", "fiat", "gold", "cross-rate", "fx", "ecb"],
     discovery: {
-      input: { currencies: "eur,eth" },
+      input: { currencies: "eur" },
       inputSchema: {
         properties: {
-          currencies: { type: "string", description: "Optional comma-separated unit codes to keep (usd, eur, eth, xau, ...). Default: all." },
-          type: { type: "string", description: "Optional filter: crypto, fiat or commodity." },
-          base: { type: "string", maxLength: 100, description: "Unit `rate` is quoted in (default btc): usd, eur, eth, xau, ..." },
+          currencies: { type: "string", description: "Optional comma-separated unit codes to keep (eur, jpy, xau, ...). Default: all." },
+          type: { type: "string", description: "Optional filter: fiat or commodity." },
+          base: { type: "string", maxLength: 100, description: "Unit `rate` is quoted in (default usd): eur, jpy, xau, ..." },
         },
       },
       output: {
         example: {
           source: "coingecko", fetchedAt: "2026-08-22T13:20:00.000Z", cached: false,
-          base: "BTC", count: 2, check: "ecb-reference", referenceBase: "USD", referenceDate: "2026-08-21",
+          base: "USD", count: 1, check: "ecb-reference", referenceBase: "USD", referenceDate: "2026-08-21",
           referenceSource: ECB_REFERENCE_SOURCE,
           rates: [
-            { code: "eur", name: "Euro", unit: "€", type: "fiat", perBtc: 65600.2, rate: 65600.2, referenceRate: 0.8521, divergencePct: -0.0411 },
-            { code: "eth", name: "Ether", unit: "ETH", type: "crypto", perBtc: 31.813, rate: 31.813, referenceRate: null, divergencePct: null },
+            { code: "eur", name: "Euro", unit: "€", type: "fiat", rate: 0.8518, referenceRate: 0.8521, divergencePct: -0.04, agreement: "agree" },
           ],
         },
       },
@@ -1075,42 +1271,50 @@ export const CRYPTO_MARKETS_TOOLS = [
     handler: async (i) => {
       const want = i.currencies == null || i.currencies === "" ? null : new Set(takeIdList(i.currencies, "currencies", 60));
       const type = i.type == null || i.type === "" ? null : String(i.type).trim().toLowerCase();
-      if (type && !["crypto", "fiat", "commodity"].includes(type)) throw bad('"type" must be crypto, fiat or commodity');
-      // No `base` is the answer this route has always given: BTC as the base,
-      // every row's perBtc. `base=<code>` quotes the crosses in another unit.
-      const base = i.base == null || i.base === "" ? "btc" : takeId(i.base, "base");
+      if (type === "crypto") throw bad('"type" is fiat or commodity: crypto rows are no longer answered here (crypto-price answers a coin\'s checked price in any currency)');
+      if (type && !["fiat", "commodity"].includes(type)) throw bad('"type" must be fiat or commodity');
+      const base = i.base == null || i.base === "" ? "usd" : takeId(i.base, "base");
       const { data, fetchedAt, cached } = await cgGet("/exchange_rates", {}, TTL.price);
       const r = data?.rates;
       if (!r || typeof r !== "object") throw bad("Market data upstream returned an unexpected shape", 502);
+      // The table quotes every unit against one common unit; a cross is one
+      // quote over another, so the common unit cancels and is never answered.
       const keyOf = (code) => Object.keys(r).find((k) => k.toLowerCase() === code);
-      const perBtcOf = (code) => { const k = keyOf(code); return k == null ? null : num(r[k]?.value); };
-      const basePerBtc = perBtcOf(base);
-      if (!(basePerBtc > 0)) throw bad(`"base" must be a unit code in the table (e.g. usd, eur, btc, eth, xau); "${base}" is not one`);
+      const quoteOf = (code) => { const k = keyOf(code); return k == null ? null : num(r[k]?.value); };
+      const typeOf = (code) => r[keyOf(code)]?.type ?? null;
+      const answered = (t) => t === "fiat" || t === "commodity";
+      const baseQuote = quoteOf(base);
+      if (!(baseQuote > 0) || !answered(typeOf(base))) throw bad(`"base" must be a fiat or commodity unit in the table (e.g. usd, eur, jpy, xau); "${base}" is not one (crypto-price answers a coin's checked price in any currency)`);
+      const quotes = new Map();
       const rates = Object.entries(r)
-        .filter(([code, v]) => (!want || want.has(code.toLowerCase())) && (!type || v?.type === type))
+        .filter(([code, v]) => answered(v?.type) && (!want || want.has(code.toLowerCase())) && (!type || v?.type === type))
         .map(([code, v]) => {
-          const perBtc = num(v?.value);
-          return { code, name: v?.name ?? null, unit: v?.unit ?? null, type: v?.type ?? null, perBtc, rate: perBtc == null ? null : sig(perBtc / basePerBtc), referenceRate: null, divergencePct: null };
+          const q = num(v?.value);
+          const row = { code, name: v?.name ?? null, unit: v?.unit ?? null, type: v?.type ?? null, rate: q == null ? null : sig(q / baseQuote), referenceRate: null, divergencePct: null, agreement: null };
+          quotes.set(row, q);
+          return row;
         });
+      if (want && !rates.length) throw bad('"currencies" names no fiat or commodity unit in the table (e.g. eur, jpy, xau)', 422);
       // The reference check: each fiat row's cross against the reference base
       // (the base itself when it is a fiat unit, else USD), set beside the
       // ECB's rate for the same pair. Nothing to compare (no fiat row but the
       // reference base) reads no reference; a reference that cannot be read
       // leaves the rates as they are.
-      const isFiat = (code) => r[keyOf(code)]?.type === "fiat";
-      const refBaseCode = isFiat(base) ? base : "usd";
-      const refBasePerBtc = perBtcOf(refBaseCode);
+      const refBaseCode = typeOf(base) === "fiat" ? base : "usd";
+      const refBaseQuote = quoteOf(refBaseCode);
       let check = "no-reference", ref = null;
-      if (refBasePerBtc > 0 && rates.some((row) => row.type === "fiat" && row.code.toLowerCase() !== refBaseCode)) {
+      if (refBaseQuote > 0 && rates.some((row) => row.type === "fiat" && row.code.toLowerCase() !== refBaseCode)) {
         ref = await readEcbTable();
         check = !ref ? "unavailable" : "no-reference";
         const refBase = ref ? ecbPerUsd(ref, refBaseCode) : null;
         if (refBase) {
           for (const row of rates) {
             const refCode = row.type === "fiat" ? ecbPerUsd(ref, row.code.toLowerCase()) : null;
-            if (!refCode || row.perBtc == null) continue;
+            const q = quotes.get(row);
+            if (!refCode || q == null) continue;
             row.referenceRate = sig(refCode / refBase);
-            row.divergencePct = +(((row.perBtc / refBasePerBtc - row.referenceRate) / row.referenceRate) * 100).toFixed(4);
+            row.divergencePct = +(((q / refBaseQuote - row.referenceRate) / row.referenceRate) * 100).toFixed(4);
+            row.agreement = agreementOf(row.divergencePct);
             check = ECB_CHECK;
           }
         }
@@ -1119,12 +1323,13 @@ export const CRYPTO_MARKETS_TOOLS = [
         source: SOURCE, fetchedAt, cached, base: base.toUpperCase(), count: rates.length, check,
         ...(check === ECB_CHECK ? { referenceBase: refBaseCode.toUpperCase(), referenceDate: ref.date, referenceSource: ECB_REFERENCE_SOURCE } : {}),
         rates,
+        method: RATES_METHOD, withdrawn: RATES_WITHDRAWN,
       };
     },
   },
 
   // ===========================================================================
-  // coin-search: query -> coins / exchanges / categories.
+  // coin-search: query -> coins / exchanges / categories, scored here.
   // ===========================================================================
   {
     route: "GET /api/coin-search",
@@ -1133,7 +1338,7 @@ export const CRYPTO_MARKETS_TOOLS = [
     category: "crypto",
     price: "$0.005",
     description:
-      "Resolve a name or ticker to coin ids: full-text search returning matching coins (id, symbol, name, market cap rank, ordered by rank), exchanges (id, name, market type) and categories (id, name), plus NFT collections. `limit` per group 1-50 (default 10). The id resolver for every other coin tool: an agent holding \"PEPE\" or \"render\" gets the canonical id here before calling coin-profile, coin-ohlc or coin-history. Cached in-process for 5 minutes.",
+      "Resolve a name or ticker to coin ids, with the match scored here. Matching coins carry id, symbol, name, market-cap rank and tier, matchType and matchScore, ordered by score then rank; exchanges, categories and NFT collections carry a matchType. `best` names the coin to use with a confidence word (exact, ambiguous, likely), so an agent holding a ticker does not pick a namesake. Computed answers, not a price feed: no price or market figure is returned. `limit` per group 1-50 (default 10). The id resolver for every other coin tool. Cached in-process for 5 minutes.",
     tags: ["crypto", "search", "resolve", "symbol", "coin-id", "exchanges", "categories", "lookup"],
     discovery: {
       input: { query: "usdc", limit: 5 },
@@ -1147,9 +1352,10 @@ export const CRYPTO_MARKETS_TOOLS = [
       output: {
         example: {
           source: "coingecko", fetchedAt: "2026-08-22T13:20:00.000Z", cached: false,
-          query: "usdc", counts: { coins: 5, exchanges: 0, categories: 1, nfts: 0 },
-          coins: [{ id: "usd-coin", symbol: "USDC", name: "USDC", rank: 6 }],
-          exchanges: [], categories: [{ id: "usdc-stablecoins", name: "USDC Stablecoins" }], nfts: [],
+          query: "usdc", counts: { coins: 1, exchanges: 0, categories: 1, nfts: 0 },
+          best: { id: "usd-coin", confidence: "exact" }, ambiguousSymbols: 1,
+          coins: [{ id: "usd-coin", symbol: "USDC", name: "USDC", rank: 6, capTier: "top-10", matchType: "symbol", matchScore: 100 }],
+          exchanges: [], categories: [{ id: "usdc-stablecoins", name: "USDC Stablecoins", matchType: "prefix" }], nfts: [],
         },
       },
     },
@@ -1162,12 +1368,21 @@ export const CRYPTO_MARKETS_TOOLS = [
       const { data: d, fetchedAt, cached } = await cgGet("/search", { query }, TTL.list);
       if (!d || typeof d !== "object") throw bad("Market data upstream returned an unexpected shape", 502);
       const arr = (x) => (Array.isArray(x) ? x : []);
-      const coins = arr(d.coins).map((c) => ({ id: c.id ?? null, symbol: upper(c.symbol), name: c.name ?? null, rank: num(c.market_cap_rank) }))
-        .sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9)).slice(0, limit);
-      const exchanges = arr(d.exchanges).slice(0, limit).map((e) => ({ id: e.id ?? null, name: e.name ?? null, marketType: e.market_type ?? null }));
-      const categories = arr(d.categories).slice(0, limit).map((c) => ({ id: c.id ?? null, name: c.name ?? null }));
-      const nfts = arr(d.nfts).slice(0, limit).map((n) => ({ id: n.id ?? null, symbol: n.symbol ?? null, name: n.name ?? null }));
-      return { source: SOURCE, fetchedAt, cached, query, counts: { coins: coins.length, exchanges: exchanges.length, categories: categories.length, nfts: nfts.length }, coins, exchanges, categories, nfts };
+      // Every match is scored here against the query; coins are ordered by
+      // that score, then by market-cap place.
+      const all = arr(d.coins).map((c) => {
+        const row = { id: c.id ?? null, symbol: upper(c.symbol), name: c.name ?? null, rank: num(c.market_cap_rank) };
+        return { ...row, capTier: capTier(row.rank), ...matchOf(query, row) };
+      }).sort((a, b) => b.matchScore - a.matchScore || (a.rank ?? 1e9) - (b.rank ?? 1e9));
+      const exactSymbols = all.filter((c) => c.matchType === "symbol").length;
+      const top = all[0] || null;
+      const best = !top ? null : { id: top.id, confidence: top.matchScore >= 90 ? (top.matchType === "symbol" && exactSymbols > 1 ? "ambiguous" : "exact") : "likely" };
+      const coins = all.slice(0, limit);
+      const typed = (row) => ({ ...row, matchType: matchOf(query, row).matchType });
+      const exchanges = arr(d.exchanges).slice(0, limit).map((e) => ({ ...typed({ id: e.id ?? null, name: e.name ?? null }), marketType: e.market_type ?? null }));
+      const categories = arr(d.categories).slice(0, limit).map((c) => typed({ id: c.id ?? null, name: c.name ?? null }));
+      const nfts = arr(d.nfts).slice(0, limit).map((n) => typed({ id: n.id ?? null, symbol: n.symbol ?? null, name: n.name ?? null }));
+      return { source: SOURCE, fetchedAt, cached, query, counts: { coins: coins.length, exchanges: exchanges.length, categories: categories.length, nfts: nfts.length }, best, ambiguousSymbols: exactSymbols, coins, exchanges, categories, nfts, method: SEARCH_METHOD };
     },
   },
 
@@ -1222,10 +1437,10 @@ export const rwaHasReference = (id) => Object.hasOwn(RWA_SPOT_UNITS, String(id ?
 // The reference is a second read behind the market read, through the same
 // minute bucket and upstream: it can be refused (the bucket's last token went
 // to the market read, an upstream 429 or 5xx) while the market read stands.
-// A reference that is not read is null with `referenceStatus` saying why,
-// never a number: a table row that is missing, zero or not a number is not a
-// price, so it cannot read as 0.
-//   read                   referencePrice is the spot rate
+// A premium whose reference is not read is null with `referenceStatus` saying
+// why, never a number: a table row that is missing, zero or not a number is
+// not a price, so it cannot read as 0.
+//   read                   the premium is measured against the spot rate
 //   rate_table_unreadable  the exchange-rate table could not be read now
 //   rate_not_listed        the table holds no usable rate for the metal or the currency
 const positiveNum = (v) => { const n = num(v); return n != null && n > 0 ? n : null; };
@@ -1246,7 +1461,8 @@ async function rwaSpotPrices(currency) {
   return out;
 }
 /** The `tracking` block for one shaped RWA row, given rwaSpotPrices' answer
- *  (null when it could not be read). */
+ *  (null when it could not be read): the premium and whether the reference
+ *  was read. The reference price itself is not answered. */
 export function rwaTracking(row, spot) {
   const unit = rwaHasReference(row?.id) ? RWA_SPOT_UNITS[row.id] : null;
   if (!unit) return null;
@@ -1254,67 +1470,47 @@ export function rwaTracking(row, spot) {
   const price = num(row?.price);
   return {
     reference: RWA_SPOT_NAMES[unit],
-    referencePrice: ref == null ? null : +ref.toPrecision(8),
     premiumBps: ref != null && price != null ? +(((price - ref) / ref) * 10_000).toFixed(2) : null,
     referenceStatus: ref != null ? "read" : (spot ? "rate_not_listed" : "rate_table_unreadable"),
   };
 }
-/** Add `tracking` to every shaped row, reading the reference only when a row needs it. */
-async function withRwaTracking(rows, currency) {
-  const spot = rows.some((r) => rwaHasReference(r?.id)) ? await rwaSpotPrices(currency) : null;
-  return rows.map((r) => ({ ...r, tracking: rwaTracking(r, spot) }));
+/** The reference prices for `rows` (shaped), read only when a row needs one. */
+const rwaSpotFor = async (rows, currency) => (rows.some((r) => rwaHasReference(r?.id)) ? rwaSpotPrices(currency) : null);
+/** What an RWA row answers, computed from its shaped market row `m` (the
+ *  source's figures, never answered) and the reference prices (pure;
+ *  exported for tests). */
+export function rwaComputed(m, spot) {
+  const turnoverPct = sharePct(m.volume24h, m.marketCap, 4);
+  const width = m.high24h != null && m.low24h != null ? m.high24h - m.low24h : null;
+  const issuance = m.marketCapChange24hPct != null && m.change24hPct != null && m.change24hPct > -100 ? round(((1 + m.marketCapChange24hPct / 100) / (1 + m.change24hPct / 100) - 1) * 100, 2) : null;
+  const tracking = rwaTracking(m, spot);
+  const flags = [];
+  if (turnoverPct != null && turnoverPct < 1) flags.push("thin-turnover");
+  if (tracking?.premiumBps != null && Math.abs(tracking.premiumBps) >= 100) flags.push("off-reference");
+  if (issuance != null && issuance >= 1) flags.push("net-minting");
+  if (issuance != null && issuance <= -1) flags.push("net-redeeming");
+  return {
+    id: m.id, symbol: m.symbol, name: m.name, type: m.type, currency: m.currency,
+    turnoverPct, turnoverBand: turnoverBand(turnoverPct), move24h: moveBand(m.change24hPct),
+    rangePosition24hPct: width != null && width > 0 && m.price != null ? round(Math.min(100, Math.max(0, ((m.price - m.low24h) / width) * 100)), 1) : null,
+    rangeWidth24hPct: width != null && m.low24h > 0 ? round((width / m.low24h) * 100, 2) : null,
+    netIssuance24hPct: issuance, tracking, flags, lastUpdated: m.lastUpdated,
+  };
 }
+// rwa-list and rwa-issuers were RETIRED 2026-12-01: each served one of the
+// source's id lists with nothing computed here (src/retired-tools.js points
+// them at rwa-markets, whose `q` finds an asset by name or symbol, and
+// rwa-issuer, whose `name` finds an issuer).
 const RWA_TOOLS = [
   {
-    route: "GET /api/rwa-list",
-    name: "Tokenized assets list",
-    slug: "rwa-list", aliases: ["tokenized-assets-list", "tokenized-assets", "tokenized-stocks"],
-    category: "crypto",
-    price: "$0.003",
-    description:
-      "Every real-world asset with a tokenized onchain version in the coin index: stocks, ETFs and commodities, with id, symbol, name and type. Filter by type or a name/symbol substring; ids feed rwa-markets and rwa-asset. Counts by type ride along. Cached in-process for 10 minutes.",
-    tags: ["crypto", "rwa", "tokenized", "stocks", "etf", "commodities", "list"],
-    discovery: {
-      input: { type: "commodity" },
-      inputSchema: {
-        properties: {
-          type: { type: "string", description: "stock | etf | commodity (default: all)." },
-          q: { type: "string", description: "Case-insensitive substring on name or symbol (e.g. nvidia, gold, spy)." },
-          limit: { type: "integer", description: "Max rows (1-700, default 200)." },
-        },
-      },
-      output: {
-        example: {
-          source: "coingecko", fetchedAt: "2026-09-02T18:50:00.000Z", cached: false,
-          total: 649, byType: { stock: 461, etf: 186, commodity: 2 }, filters: { type: "commodity", q: null }, count: 2,
-          assets: [{ id: "gold", symbol: "XAU", name: "Gold", type: "commodity" }, { id: "silver", symbol: "XAG", name: "Silver", type: "commodity" }],
-        },
-      },
-    },
-    handler: async (i) => {
-      const type = takeRwaType(i.type);
-      const q = i.q == null || i.q === "" ? null : String(i.q).trim().toLowerCase().slice(0, 60);
-      const limit = takeInt(i.limit, "limit", { min: 1, max: 700, dflt: 200 });
-      const { data, fetchedAt, cached } = await cgGet("/rwas/list", {}, TTL.coinList);
-      const all = Array.isArray(data) ? data : [];
-      const byType = {};
-      for (const a of all) byType[a?.asset_type ?? "unknown"] = (byType[a?.asset_type ?? "unknown"] || 0) + 1;
-      const assets = all
-        .filter((a) => (!type || a?.asset_type === type) && (!q || String(a?.name || "").toLowerCase().includes(q) || String(a?.symbol || "").toLowerCase().includes(q)))
-        .slice(0, limit)
-        .map((a) => ({ id: a.id ?? null, symbol: typeof a.symbol === "string" ? a.symbol.toUpperCase() : null, name: a.name ?? null, type: a.asset_type ?? null }));
-      return { source: SOURCE, fetchedAt, cached, total: all.length, byType, filters: { type, q }, count: assets.length, assets };
-    },
-  },
-  {
     route: "GET /api/rwa-markets",
-    name: "Tokenized asset markets",
-    slug: "rwa-markets",
+    name: "Tokenized asset market board",
+    slug: "rwa-markets", aliases: ["tokenized-assets-list", "tokenized-assets", "tokenized-stocks"],
     category: "crypto",
     price: "$0.006",
     description:
-      "Live market rows for tokenized real-world assets (stocks, ETFs and commodities such as gold), ranked by market cap or volume a page at a time: price, market cap, 24h volume, 24h high and low and change, in your currency. Filter by type or pass ids. Figures are the onchain wrappers' markets (what is tokenized and trading), not the underlying's exchange listing. Each row carries tracking against its reference asset: a tokenized commodity (gold, silver) against the troy-ounce spot rate, with referencePrice, premiumBps (positive = above the reference) and referenceStatus (read, or why referencePrice is null: rate_table_unreadable, rate_not_listed); a stock or ETF has tracking: null, since no price for the listed share is read here. Cached in-process for 60 seconds.",
-    tags: ["crypto", "rwa", "tokenized", "stocks", "etf", "commodities", "market-data", "price"],
+      "A board of tokenized real-world assets (stocks, ETFs and commodities such as gold), computed here from the onchain wrappers' markets a page at a time. Per asset: rank and share of the page's market cap and 24h volume, turnover with its band, the 24h move as a band, where the price sits in its 24h range, net issuance (tokens minted or redeemed) and flags. A summary gives the concentration of market cap and the share of assets up on the day. A tokenized commodity also carries tracking against the troy-ounce spot rate: premiumBps and referenceStatus (read, rate_table_unreadable, rate_not_listed); a stock or ETF has tracking: null. Computed answers, not a price feed: no price, market cap or volume is returned. Filter by type, pass ids, or pass `q` to find assets by name or symbol. Cached in-process for 60 seconds.",
+    tags: ["crypto", "rwa", "tokenized", "stocks", "etf", "commodities", "market-board", "issuance"],
     discovery: {
       input: { type: "stock", order: "market_cap_desc", perPage: 10 },
       inputSchema: {
@@ -1322,6 +1518,7 @@ const RWA_TOOLS = [
           currency: { type: "string", maxLength: 8, description: "vs currency (default usd)." },
           type: { type: "string", description: "stock | etf | commodity (default: all)." },
           ids: { type: "string", description: "Comma-separated asset ids to fetch instead of a ranked page (max 50), e.g. gold,nvidia." },
+          q: { type: "string", description: "Find assets by name or symbol (nvidia, gold, spy); up to 50 matches." },
           order: { type: "string", description: "market_cap_desc (default) | market_cap_asc | volume_desc | volume_asc." },
           perPage: { type: "integer", description: "Rows per page (1-100, default 25)." },
           page: { type: "integer", description: "Page number (default 1)." },
@@ -1331,24 +1528,43 @@ const RWA_TOOLS = [
         example: {
           source: "coingecko", fetchedAt: "2026-09-02T18:50:00.000Z", cached: false,
           currency: "usd", type: "stock", order: "market_cap_desc", page: 1, perPage: 10, count: 1,
-          markets: [{ id: "circle-internet-group", symbol: "CRCL", name: "Circle Internet Group", type: "stock", image: "https://coin-images.coingecko.com/coins/images/68595/large/crclon_160x160.png", currency: "usd", price: 89.14, marketCap: 274735360, volume24h: 32316372, high24h: 90.12, low24h: 86.22, change24h: 0.3088, change24hPct: 0.34762, marketCapChange24h: 3496406, marketCapChange24hPct: 1.28905, lastUpdated: "2026-09-02T18:49:30Z", tracking: null }],
+          summary: { rowsRead: 10, hhi: 2140, topCapSharePct: 31.6, advancingSharePct: 60 },
+          markets: [{ capRank: 1, capSharePct: 31.6, volumeSharePct: 22.4, id: "circle-internet-group", symbol: "CRCL", name: "Circle Internet Group", type: "stock", currency: "usd", turnoverPct: 11.76, turnoverBand: "active", move24h: "flat", rangePosition24hPct: 74.9, rangeWidth24hPct: 4.52, netIssuance24hPct: 0.94, tracking: null, flags: [], lastUpdated: "2026-09-02T18:49:30Z" }],
         },
       },
     },
     handler: async (i) => {
       const currency = takeCurrency(i.currency);
       const type = takeRwaType(i.type);
-      const ids = i.ids == null || i.ids === "" ? null : takeIdList(i.ids, "ids", 50);
+      let ids = i.ids == null || i.ids === "" ? null : takeIdList(i.ids, "ids", 50);
+      const q = i.q == null || i.q === "" ? null : String(i.q).trim().toLowerCase().slice(0, 60);
       const order = i.order == null || i.order === "" ? "market_cap_desc" : String(i.order).trim().toLowerCase();
       if (!RWA_ORDERS.has(order)) throw bad('"order" must be one of market_cap_desc, market_cap_asc, volume_desc, volume_asc');
       const perPage = takeInt(i.perPage ?? i.per_page, "perPage", { min: 1, max: 100, dflt: 25 });
       const page = takeInt(i.page, "page", { min: 1, max: 100, dflt: 1 });
+      // `q` resolves names and symbols to ids against the asset list (a
+      // second read, kept 10 minutes); the list itself is not answered.
+      if (q && !ids) {
+        const { data: list } = await cgGet("/rwas/list", {}, TTL.coinList);
+        ids = (Array.isArray(list) ? list : [])
+          .filter((a) => typeof a?.id === "string" && (!type || a.asset_type === type) && (String(a.name || "").toLowerCase().includes(q) || String(a.symbol || "").toLowerCase().includes(q)))
+          .slice(0, 50).map((a) => a.id.toLowerCase());
+        if (!ids.length) throw bad(`No tokenized asset matches "${q}"${type ? ` of type ${type}` : ""} - try another name or symbol`, 422);
+      }
       const { data, fetchedAt, cached } = await cgGet("/rwas/markets", {
         vs_currency: currency, asset_type: type || undefined, ids: ids ? ids.join(",") : undefined, order, per_page: perPage, page,
       }, TTL.price);
-      const rows = Array.isArray(data) ? data : [];
-      const markets = await withRwaTracking(rows.map((r) => shapeRwaMarket(r, currency)), currency);
-      return { source: SOURCE, fetchedAt, cached, currency, type, ids, order, page, perPage, count: rows.length, markets };
+      const shaped = (Array.isArray(data) ? data : []).map((r) => shapeRwaMarket(r, currency));
+      const spot = await rwaSpotFor(shaped, currency);
+      const caps = shaped.map((m) => (m.marketCap > 0 ? m.marketCap : null)), vols = shaped.map((m) => (m.volume24h > 0 ? m.volume24h : null));
+      const capTotal = sum(caps.map((v) => v ?? 0)), volTotal = sum(vols.map((v) => v ?? 0)), places = placesOf(caps);
+      const markets = shaped.map((m, k) => ({ capRank: places[k], capSharePct: sharePct(caps[k], capTotal), volumeSharePct: sharePct(vols[k], volTotal), ...rwaComputed(m, spot) }));
+      return {
+        source: SOURCE, fetchedAt, cached, currency, type, ids, q, order, page, perPage, count: markets.length,
+        summary: { rowsRead: markets.length, hhi: hhiOf(caps), topCapSharePct: sharePct(Math.max(0, ...caps.map((v) => v ?? 0)), capTotal), advancingSharePct: upShare(shaped.map((m) => m.change24hPct)) },
+        markets,
+        method: RWA_METHOD, withdrawn: RWA_WITHDRAWN,
+      };
     },
   },
   {
@@ -1358,22 +1574,22 @@ const RWA_TOOLS = [
     category: "crypto",
     price: "$0.006",
     description:
-      "One tokenized real-world asset by id (gold, nvidia, tesla, spy ...): identity, type, image and web slug joined with its onchain market row - price, market cap, 24h volume and change in your currency, and tracking against its reference asset (gold and silver against the troy-ounce spot rate: referencePrice, premiumBps and referenceStatus; null for a stock or ETF). Cached upstream reads, one answer. Use rwa-list to find the id.",
-    tags: ["crypto", "rwa", "tokenized", "stock", "commodity", "market-data", "profile"],
+      "One tokenized real-world asset by id (gold, nvidia, tesla, spy ...). Its identity and type come with a market block computed here from its onchain market row: turnover (24h volume over market cap), the 24h move as a band and net issuance (tokens minted or redeemed over the day). Gold and silver also carry tracking against the troy-ounce spot rate. Computed answers, not a price feed: no price is returned. Cached upstream reads.",
+    tags: ["crypto", "rwa", "tokenized", "stock", "commodity", "premium", "profile"],
     discovery: {
       input: { id: "gold", currency: "usd" },
       inputSchema: {
         properties: {
-          id: { type: "string", maxLength: 100, description: "Asset id from rwa-list (gold, nvidia, tesla, ...)." },
-          currency: { type: "string", maxLength: 8, description: "vs currency for the market block (default usd)." },
+          id: { type: "string", maxLength: 100, description: "Asset id (gold, nvidia, tesla, ...); rwa-markets with q finds one." },
+          currency: { type: "string", maxLength: 8, description: "vs currency the market block is measured in (default usd)." },
         },
         required: ["id"],
       },
       output: {
         example: {
           source: "coingecko", fetchedAt: "2026-09-02T18:50:00.000Z", cached: false,
-          id: "gold", symbol: "XAU", name: "Gold", type: "commodity", image: "https://coin-images.coingecko.com/coins/images/10481/large/logo.png", webSlug: "gold", lastUpdated: "2026-09-02T18:49:00Z",
-          market: { id: "gold", symbol: "XAU", name: "Gold", type: "commodity", image: "https://coin-images.coingecko.com/coins/images/10481/large/logo.png", currency: "usd", price: 4376.6, marketCap: 5219552133, volume24h: 557496353, high24h: 4394.94, low24h: 4289.36, change24h: 42.77, change24hPct: 0.98698, marketCapChange24h: 44135859, marketCapChange24hPct: 0.8528, lastUpdated: "2026-09-02T18:49:00Z", tracking: { reference: "XAU spot", referencePrice: 4361.2, premiumBps: 35.31, referenceStatus: "read" } },
+          id: "gold", symbol: "XAU", name: "Gold", type: "commodity",
+          market: { turnoverPct: 10.7, move24h: "flat", netIssuance24hPct: -0.1, tracking: { reference: "XAU spot", premiumBps: 35.3, referenceStatus: "read" } },
         },
       },
     },
@@ -1386,38 +1602,18 @@ const RWA_TOOLS = [
       // Only the row for this id: a markets answer without it means no market
       // data for this asset, never another asset's row.
       const row = Array.isArray(mk.data) ? mk.data.find((r) => r?.id === id) || null : null;
-      const market = row ? (await withRwaTracking([shapeRwaMarket(row, currency)], currency))[0] : null;
+      const shaped = row ? shapeRwaMarket(row, currency) : null;
+      // The market block sits under the asset's identity and carries the
+      // columns that say how it trades and tracks; the board (rwa-markets)
+      // carries the bands, the 24h range and the flags.
+      const marketOf = ({ turnoverPct, move24h, netIssuance24hPct, tracking }) => ({ turnoverPct, move24h, netIssuance24hPct, tracking });
+      const market = shaped ? marketOf(rwaComputed(shaped, await rwaSpotFor([shaped], currency))) : null;
       return {
         source: SOURCE, fetchedAt: mk.fetchedAt, cached: meta.cached && mk.cached,
         id: d.id ?? id, symbol: typeof d.symbol === "string" ? d.symbol.toUpperCase() : null, name: d.name ?? null, type: d.asset_type ?? null,
-        image: d.image?.large ?? d.image?.small ?? (typeof d.image === "string" ? d.image : null), webSlug: d.web_slug ?? null, lastUpdated: d.last_updated ?? null,
         market,
+        method: RWA_METHOD, withdrawn: RWA_WITHDRAWN,
       };
-    },
-  },
-  {
-    route: "GET /api/rwa-issuers",
-    name: "Tokenized asset issuers",
-    slug: "rwa-issuers",
-    category: "crypto",
-    price: "$0.003",
-    description:
-      "The issuers behind tokenized real-world assets (Coinbase, Backpack Securities, Ondo, xStocks and the rest): id and name, for rwa-issuer. Cached in-process for 5 minutes.",
-    tags: ["crypto", "rwa", "tokenized", "issuers", "list"],
-    discovery: {
-      input: {},
-      inputSchema: { properties: {} },
-      output: {
-        example: {
-          source: "coingecko", fetchedAt: "2026-09-02T18:50:00.000Z", cached: false, count: 33,
-          issuers: [{ id: "coinbase-ecosystem", name: "Coinbase" }, { id: "backpack-securities-ecosystem", name: "Backpack Securities" }],
-        },
-      },
-    },
-    handler: async () => {
-      const { data, fetchedAt, cached } = await cgGet("/rwas/issuers/list", {}, TTL.list);
-      const issuers = (Array.isArray(data) ? data : []).map((x) => ({ id: x?.id ?? null, name: x?.name ?? null }));
-      return { source: SOURCE, fetchedAt, cached, count: issuers.length, issuers };
     },
   },
   {
@@ -1427,33 +1623,59 @@ const RWA_TOOLS = [
     category: "crypto",
     price: "$0.006",
     description:
-      "One issuer of tokenized real-world assets by id: aggregate tokenized market cap, 24h cap change and 24h volume, plus every token it issues with symbol, name and contract address per platform (e.g. Coinbase's Base-chain tokenized Apple, Nvidia, Meta, Alphabet). Use rwa-issuers for ids. Cached in-process for 5 minutes.",
-    tags: ["crypto", "rwa", "tokenized", "issuer", "contracts", "market-data"],
+      "One issuer of tokenized real-world assets by id, or by `name`. It answers the turnover of its tokenized market with its band, the 24h change in its tokenized market cap, the mix of platforms its tokens are issued on, and every token it issues with symbol, name and contract address per platform (e.g. Coinbase's Base-chain tokenized Apple, Nvidia, Meta, Alphabet). Computed answers, not a price feed: no market cap or volume is returned. Cached in-process for 5 minutes.",
+    tags: ["crypto", "rwa", "tokenized", "issuer", "contracts", "platform-mix"],
     discovery: {
       input: { id: "coinbase-ecosystem" },
       inputSchema: {
-        properties: { id: { type: "string", maxLength: 100, description: "Issuer id from rwa-issuers (coinbase-ecosystem, ...)." } },
-        required: ["id"],
+        properties: {
+          id: { type: "string", maxLength: 100, description: "Issuer id (coinbase-ecosystem, ...)." },
+          name: { type: "string", maxLength: 100, description: "Issuer name, when id is absent." },
+        },
       },
       output: {
         example: {
           source: "coingecko", fetchedAt: "2026-09-02T18:50:00.000Z", cached: false,
-          id: "coinbase-ecosystem", name: "Coinbase", marketCap: 9982908.56, marketCapChange24h: 100918.35, volume24h: 20001148.07, updatedAt: "2026-09-02T17:00:00Z", count: 4,
+          id: "coinbase-ecosystem", name: "Coinbase", updatedAt: "2026-09-02T17:00:00Z", count: 4,
+          turnoverPct: 200.35, turnoverBand: "heavy", capChange24hPct: 1.02, capMove24h: "up",
+          platformMix: [{ platform: "base", tokens: 4, sharePct: 100 }], multiPlatformSharePct: 0,
           tokens: [{ id: "nvidia-coinbase-tokenized-stock", symbol: "NVDAC", name: "NVIDIA (Coinbase Tokenized Stock)", platforms: { base: "0xb20000000000000000000078ee7ce2fe4908108c" } }],
         },
       },
     },
     handler: async (i) => {
-      const id = takeId(i.id, "id");
+      let id = takeId(i.id, "id", { required: false });
+      if (!id) {
+        if (typeof i.name !== "string" || !i.name.trim()) throw bad('"id" is required (an issuer id such as "coinbase-ecosystem"), or pass "name"');
+        const want = i.name.trim().toLowerCase().slice(0, 100);
+        // The issuer list resolves a name to its id; the list is not answered.
+        const { data: list } = await cgGet("/rwas/issuers/list", {}, TTL.list);
+        const rows = (Array.isArray(list) ? list : []).filter((x) => typeof x?.id === "string");
+        const exact = rows.filter((x) => String(x.name || "").toLowerCase() === want || x.id.toLowerCase() === want);
+        const hits = exact.length ? exact : rows.filter((x) => String(x.name || "").toLowerCase().includes(want) || x.id.toLowerCase().includes(want));
+        if (hits.length !== 1) throw bad(hits.length ? `"name" matches ${hits.length} issuers - pass one id: ${hits.slice(0, 5).map((x) => x.id).join(", ")}` : `No issuer of tokenized assets matches "${want}"`, 422);
+        id = takeId(hits[0].id, "id");
+      }
       const { data: d, fetchedAt, cached } = await cgGet(`/rwas/issuers/${encodeURIComponent(id)}`, {}, TTL.list);
       const tokens = (Array.isArray(d?.tokens) ? d.tokens : []).map((t) => ({
         id: t?.id ?? null, symbol: typeof t?.symbol === "string" ? t.symbol.toUpperCase() : null, name: t?.name ?? null,
         platforms: Object.fromEntries(Object.entries(t?.platforms || {}).filter(([k, v]) => k && typeof v === "string" && v)),
       }));
+      // The issuer's cap, its 24h change and volume are read to compute the
+      // figures below and are not answered.
+      const cap = num(d?.market_cap), delta = num(d?.market_cap_change_24h);
+      const turnoverPct = sharePct(num(d?.volume_24h), cap, 4);
+      const capChange24hPct = cap != null && delta != null && cap - delta > 0 ? round((delta / (cap - delta)) * 100, 2) : null;
+      const mix = new Map();
+      for (const t of tokens) for (const plat of Object.keys(t.platforms)) mix.set(plat, (mix.get(plat) || 0) + 1);
       return {
-        source: SOURCE, fetchedAt, cached, id: d?.id ?? id, name: d?.name ?? null,
-        marketCap: num(d?.market_cap), marketCapChange24h: num(d?.market_cap_change_24h), volume24h: num(d?.volume_24h), updatedAt: d?.updated_at ?? null,
-        count: tokens.length, tokens,
+        source: SOURCE, fetchedAt, cached, id: d?.id ?? id, name: d?.name ?? null, updatedAt: d?.updated_at ?? null,
+        count: tokens.length,
+        turnoverPct, turnoverBand: turnoverBand(turnoverPct), capChange24hPct, capMove24h: moveBand(capChange24hPct),
+        platformMix: [...mix].sort((a, b) => b[1] - a[1]).map(([platform, n]) => ({ platform, tokens: n, sharePct: sharePct(n, tokens.length, 1) })),
+        multiPlatformSharePct: tokens.length ? round((tokens.filter((t) => Object.keys(t.platforms).length > 1).length / tokens.length) * 100, 1) : null,
+        tokens,
+        method: ISSUER_METHOD, withdrawn: ISSUER_WITHDRAWN,
       };
     },
   },
@@ -1463,14 +1685,41 @@ CRYPTO_MARKETS_TOOLS.push(...RWA_TOOLS);
 // COINGECKO_ATTRIBUTION in coingecko-rate.js), in the description and as the
 // `credit` field of every answer.
 for (const t of CRYPTO_MARKETS_TOOLS) creditAnswers(attribute(t, "coingecko"), COINGECKO_CREDIT);
-// Resale terms (src/resale-terms.js): each of these answers the source's data
-// as it came, so none is resold through a third party.
-markResaleBarred(CRYPTO_MARKETS_TOOLS, ["coin-price-by-contract", "coin-profile", "coin-categories", "global-defi", "exchanges", "exchange-tickers", "exchange-rates", "coin-search", "rwa-list", "rwa-markets", "rwa-asset", "rwa-issuers", "rwa-issuer"], MARKET_DATA_RESALE_REASON);
+// Resale terms (src/resale-terms.js): coin-price-by-contract still answers a
+// token's price as the source gave it (beside the checks computed here), so
+// it is not resold through a third party.
+markResaleBarred(CRYPTO_MARKETS_TOOLS, ["coin-price-by-contract"], MARKET_DATA_RESALE_REASON);
 // The history tools answer statistics computed here from a series and never
 // the series (src/tools/lookback-stats.js), on every surface alike.
 export const COMPUTED_HISTORY_SLUGS = Object.freeze(["coin-history", "coin-ohlc", "coin-market-chart-range"]);
-markResaleComputed(CRYPTO_MARKETS_TOOLS, COMPUTED_HISTORY_SLUGS);
-markResaleCleared(CRYPTO_MARKETS_TOOLS, COMPUTED_HISTORY_SLUGS, MARKET_DATA_CLEARANCE);
+// The boards, the profile and the resolver answer shares, ranks, percentiles,
+// ratios, bands, deviations and flags computed here, and none of the source's
+// own figures (scripts/test-crypto-markets-kit.js drives every handler with
+// marked values).
+export const COMPUTED_MARKET_SLUGS = Object.freeze(["coin-profile", "coin-categories", "global-defi", "exchanges", "exchange-tickers", "exchange-rates", "coin-search", "rwa-markets", "rwa-asset", "rwa-issuer"]);
+markResaleComputed(CRYPTO_MARKETS_TOOLS, [...COMPUTED_HISTORY_SLUGS, ...COMPUTED_MARKET_SLUGS]);
+markResaleCleared(CRYPTO_MARKETS_TOOLS, [...COMPUTED_HISTORY_SLUGS, ...COMPUTED_MARKET_SLUGS], MARKET_DATA_CLEARANCE);
+
+/** The profile leg of a bundle product (src/tools/bundle-kit.js
+ *  token-diligence): one coin's profile with the source's market figures, for
+ *  code in this process, at coin-profile's price and under the same pacing
+ *  and budget as the public route. It is not a catalog entry and no route
+ *  serves it; the bundle answers ratios and flags computed from the figures
+ *  and never the figures. */
+export const COIN_PROFILE_LEG = {
+  slug: "coin-profile",
+  get price() { return CRYPTO_MARKETS_TOOLS.find((t) => t.slug === "coin-profile").price; },
+  handler: async (i) => {
+    const { currency, d } = await readProfile(i);
+    const homepage = Array.isArray(d.links?.homepage) ? d.links.homepage.find((u) => typeof u === "string" && u) || null : null;
+    return {
+      id: d.id, symbol: upper(d.symbol), name: d.name ?? null,
+      categories: Array.isArray(d.categories) ? d.categories.filter((c) => typeof c === "string").slice(0, 25) : [],
+      platforms: profilePlatforms(d), links: { homepage }, genesisDate: d.genesis_date ?? null,
+      market: profileFigures(d, currency),
+    };
+  },
+};
 
 /** The candle leg of a bundle product (src/tools/bundle-kit.js token-diligence):
  *  one coin's candles for code in this process, at coin-ohlc's price and under
@@ -1489,11 +1738,11 @@ export const COIN_CANDLES_LEG = {
   },
 };
 
-export const __test = { takeId, takeCurrency, takeInt, takeBool, takeIdList, takeContracts, takeTime, takeLookback, cgGet, TTL, MAX_ENTRIES, MAX_HISTORY_DAYS, takeRwaType, shapeRwaMarket, historyMissSize: () => historyMisses.size, clearHistoryMisses: () => historyMisses.clear() };
+export const __test = { takeId, takeCurrency, takeInt, takeBool, takeIdList, takeContracts, takeTime, takeLookback, cgGet, TTL, MAX_ENTRIES, MAX_HISTORY_DAYS, takeRwaType, shapeRwaMarket, profileFigures, historyMissSize: () => historyMisses.size, clearHistoryMisses: () => historyMisses.clear() };
 
 // The step a buyer reads in a deadline 503, from the upstream path.
 function stepOf(path) { return String(path || "").replace(/^\/api\/v3\//, "").split("?")[0].split("/").filter((seg) => /^[a-z_]+$/.test(seg)).join(" ").replace(/_/g, " ") || "market data"; }
 
 // Every handler runs under one budget (src/upstream-deadline.js), and a call
 // that ends in an error counts its reads on the unsettled share of the day.
-underBudgetAll(cgScopeAll([...CRYPTO_MARKETS_TOOLS, COIN_CANDLES_LEG]), PAYMENT_WINDOW_BUDGET_MS);
+underBudgetAll(cgScopeAll([...CRYPTO_MARKETS_TOOLS, COIN_CANDLES_LEG, COIN_PROFILE_LEG]), PAYMENT_WINDOW_BUDGET_MS);

@@ -54,11 +54,18 @@
       "expect": {
         "equals": {
           "count": 3,
-          "currency": "eur"
+          "currency": "eur",
+          "coins[0].rank": 1
         },
         "populated": [
-          "coins[0]"
-        ]
+          "coins[0]",
+          "coins[0].turnoverBand",
+          "coins[0].move24h",
+          "method"
+        ],
+        "gt": {
+          "coins[0].capSharePct": 10
+        }
       },
       "paceKey": "coingecko",
       "pace": 5000

@@ -19,18 +19,18 @@ export const PACK_PAGE_COPY = {
   },
   "market-brief": {
     steps: [
-      "Get the coin's live price, 24h change, market cap and volume from crypto-price.",
-      "Pull the top trending coins from crypto-trending.",
-      "Get total market cap, BTC dominance, 24h volume and active coins from crypto-global.",
+      "Get the coin's checked price, with move, turnover and size bands, from crypto-price.",
+      "Pull the trending attention board from crypto-trending.",
+      "Get BTC dominance, breadth and whole-market turnover from crypto-global.",
     ],
   },
   "crypto-research": {
     steps: [
-      "Get the live price, 24h change, volume and market cap from crypto-price.",
-      "Pull supply, all-time high and 7d/30d performance from crypto-market.",
+      "Get the checked price, with move, turnover and size bands, from crypto-price.",
+      "Pull rank, cap share, turnover and move percentiles from crypto-market.",
       "Read the window's return, volatility and max drawdown from crypto-history.",
       "Check crypto-trending for whether the coin is on the most-searched list.",
-      "Pull total market cap, BTC dominance and 24h volume from crypto-global.",
+      "Pull BTC dominance, breadth and whole-market turnover from crypto-global.",
       "Read the last week of headlines for the coin with search-news.",
       "Convert the top two or three articles to clean markdown with extract.",
     ],
@@ -104,10 +104,10 @@ export const PACK_PAGE_COPY = {
   },
   "crypto-dossier": {
     steps: [
-      "Get the live price, 24h change, market cap and volume from crypto-price.",
+      "Get the checked price, with move, turnover and size bands, from crypto-price.",
       "Read the 90-day return, volatility and drawdown from crypto-history.",
       "Check crypto-trending for whether the coin is on the most-searched list.",
-      "Pull total market cap, BTC dominance and 24h volume from crypto-global.",
+      "Pull BTC dominance, breadth and whole-market turnover from crypto-global.",
       "Search the web for recent news about the coin with search.",
       "Convert the top article to clean markdown with extract.",
     ],
@@ -163,11 +163,11 @@ export const PACK_PAGE_COPY = {
     ],
   },
   "defi-protocol-scanner": {
-    use: "Before allocating to a DeFi protocol or its token: you want its price, market scale, supply and valuation profile, and the latest news without hopping between explorers.",
+    use: "Before allocating to a DeFi protocol or its token: you want its price, market scale, dilution and supply profile, and the latest news without hopping between explorers.",
     steps: [
-      "Get the token's live price and 24h move with crypto-price.",
-      "Read market cap, volume and rank from crypto-market for scale and liquidity.",
-      "Read supply, fully diluted value, all-time high and low from coin-profile.",
+      "Get the token's checked price and 24h move band with crypto-price.",
+      "Read rank, cap share and turnover from crypto-market for scale and liquidity.",
+      "Read dilution, circulating share and the all-time-high band from coin-profile.",
       "Search the web for recent news, audits or incidents the data does not yet show.",
     ],
   },
@@ -333,7 +333,7 @@ export const PACK_PAGE_COPY = {
     steps: [
       "Read fed funds (New York Fed EFFR), CPI, unemployment (BLS) and the Sahm Rule.",
       "Read the Treasury curve, 90 days of history, the 10y-2y spread, debt and average rates.",
-      "Snapshot crypto: top coins by market cap, trending coins and global market stats.",
+      "Snapshot crypto: the board of the largest coins, trending coins and global market structure.",
       "Read live Base gas with gas-estimate so execution cost rides the same refresh.",
     ],
   },

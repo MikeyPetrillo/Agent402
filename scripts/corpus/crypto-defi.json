@@ -92,8 +92,17 @@
      "count": 1
     },
     "matches": {
-     "categories[0].name": "meme"
-    }
+     "categories[0].name": "meme",
+     "categories[0].move24h": "^(sharp-down|down|flat|up|sharp-up)$"
+    },
+    "gt": {
+     "totalCategories": 50,
+     "categories[0].change24hPercentile": -1
+    },
+    "populated": [
+     "categories[0].capVsLargestPct",
+     "method"
+    ]
    },
    "paceKey": "coingecko",
    "pace": 5000
@@ -244,7 +253,17 @@
      "platform": "base"
     },
     "populated": [
-     "tokens[0]"
+     "tokens[0]",
+     "tokens[0].move24h"
+    ],
+    "gt": {
+     "tokens[0].price": 100
+    },
+    "matches": {
+     "check": "^(hyperliquid-oracle|no-reference|unavailable)$"
+    },
+    "falsy": [
+     "tokens[0].stale"
     ]
    },
    "paceKey": "coingecko",
@@ -258,15 +277,22 @@
    },
    "expect": {
     "matches": {
-     "symbol": "^sol$"
+     "symbol": "^sol$",
+     "market.turnoverBand": "^(thin|normal|active|heavy)$",
+     "market.capTier": "^top-"
     },
     "populated": [
      "rank",
-     "description",
-     "links"
+     "links",
+     "market.turnoverPct",
+     "market.moves.d1",
+     "method"
     ],
     "minCount": {
      "categories": 1
+    },
+    "gt": {
+     "market.fdvToCapRatio": 0.5
     }
    },
    "paceKey": "coingecko",
@@ -294,8 +320,31 @@
    "expect": {
     "populated": [
      "counts",
-     "coins[0].id"
-    ]
+     "coins[0].id",
+     "coins[0].matchType",
+     "best.id"
+    ],
+    "matches": {
+     "best.confidence": "^(exact|ambiguous|likely)$"
+    }
+   },
+   "paceKey": "coingecko",
+   "pace": 5000
+  },
+  {
+   "slug": "coin-search",
+   "name": "an exact ticker is scored as one",
+   "input": {
+    "query": "usdc",
+    "limit": 3
+   },
+   "expect": {
+    "equals": {
+     "coins[0].id": "usd-coin",
+     "coins[0].matchType": "symbol",
+     "coins[0].matchScore": 100,
+     "best.id": "usd-coin"
+    }
    },
    "paceKey": "coingecko",
    "pace": 5000
@@ -477,23 +526,44 @@
   },
   {
    "slug": "exchange-rates",
-   "name": "btc-denominated rates, the default, with the reference check beside",
+   "name": "usd crosses, the default, with the reference check beside",
    "input": {
-    "currencies": "usd,jpy",
+    "currencies": "eur,jpy",
     "type": "fiat"
    },
    "expect": {
     "equals": {
      "count": 2,
-     "base": "BTC",
-     "rates[0].code": "usd"
+     "base": "USD",
+     "rates[0].code": "eur"
     },
     "gt": {
-     "rates[0].perBtc": 1000,
-     "rates[0].rate": 1000
+     "rates[1].rate": 10,
+     "rates[0].rate": 0.3
+    },
+    "lt": {
+     "rates[0].rate": 3
     },
     "matches": {
      "check": "^(ecb-reference|unavailable)$"
+    },
+    "populated": [
+     "method"
+    ]
+   },
+   "paceKey": "coingecko",
+   "pace": 5000
+  },
+  {
+   "slug": "exchange-rates",
+   "name": "the btc base is withdrawn and the refusal names the price tool",
+   "input": {
+    "base": "btc"
+   },
+   "expect": {
+    "status": 400,
+    "matches": {
+     "error": "crypto-price"
     }
    },
    "paceKey": "coingecko",
@@ -505,17 +575,20 @@
    "input": {
     "currencies": "usd,jpy",
     "type": "fiat",
-    "base": "usd"
+    "base": "eur"
    },
    "expect": {
     "equals": {
      "count": 2,
-     "base": "USD",
-     "rates[0].code": "usd",
-     "rates[0].rate": 1
+     "base": "EUR",
+     "rates[0].code": "usd"
     },
     "gt": {
-     "rates[1].rate": 10
+     "rates[1].rate": 10,
+     "rates[0].rate": 0.3
+    },
+    "lt": {
+     "rates[0].rate": 3
     }
    },
    "paceKey": "coingecko",
@@ -533,8 +606,14 @@
     "gte": {
      "count": 1
     },
+    "gt": {
+     "hhi": 0
+    },
     "populated": [
-     "tickers[0]"
+     "tickers[0]",
+     "tickers[0].volumeSharePct",
+     "tickers[0].spreadBand",
+     "method"
     ]
    },
    "paceKey": "coingecko",
@@ -549,11 +628,43 @@
    "expect": {
     "equals": {
      "mode": "profile",
-     "exchange.id": "kraken"
+     "exchange.id": "kraken",
+     "exchange.centralized": true
     },
     "populated": [
      "exchange.name",
-     "exchange.country"
+     "exchange.country",
+     "exchange.trustBand"
+    ],
+    "gt": {
+     "exchange.yearEstablished": 2000,
+     "exchange.volumeSharePct": 0
+    }
+   },
+   "paceKey": "coingecko",
+   "pace": 5000
+  },
+  {
+   "slug": "exchanges",
+   "name": "the board's shares and concentration",
+   "input": {
+    "limit": 5
+   },
+   "expect": {
+    "equals": {
+     "mode": "list",
+     "count": 5,
+     "exchanges[0].rank": 1
+    },
+    "gt": {
+     "hhi": 100,
+     "exchanges[0].volumeSharePct": 0
+    },
+    "lt": {
+     "hhi": 10000
+    },
+    "populated": [
+     "exchanges[0].trustBand"
     ]
    },
    "paceKey": "coingecko",
@@ -561,14 +672,23 @@
   },
   {
    "slug": "global-defi",
-   "name": "defi totals",
+   "name": "defi shares and turnover",
    "input": {},
    "expect": {
     "gt": {
-     "defiMarketCapUsd": 1000000000
+     "defiToEthRatioPct": 1,
+     "defiTurnoverPct": 0.01
+    },
+    "lt": {
+     "defiToEthRatioPct": 500
+    },
+    "matches": {
+     "marketTotals": "^(read|unavailable)$",
+     "turnoverBand": "^(thin|normal|active|heavy)$"
     },
     "populated": [
-     "topCoin"
+     "topCoin.name",
+     "topCoin.concentration"
     ]
    },
    "paceKey": "coingecko",
@@ -725,11 +845,19 @@
    "expect": {
     "equals": {
      "id": "silver",
-     "type": "commodity"
+     "type": "commodity",
+     "market.tracking.reference": "XAG spot"
     },
     "populated": [
-     "market"
-    ]
+     "market",
+     "market.move24h"
+    ],
+    "gt": {
+     "market.turnoverPct": 0
+    },
+    "matches": {
+     "market.tracking.referenceStatus": "^(read|rate_table_unreadable|rate_not_listed)$"
+    }
    },
    "paceKey": "coingecko",
    "pace": 5000
@@ -759,34 +887,47 @@
    "pace": 5000
   },
   {
-   "slug": "rwa-issuers",
-   "name": "issuer list",
-   "input": {},
+   "slug": "rwa-issuer",
+   "name": "an issuer found by name",
+   "input": {
+    "name": "coinbase"
+   },
    "expect": {
+    "equals": {
+     "id": "coinbase-ecosystem"
+    },
     "gte": {
-     "count": 10
+     "count": 1
     },
     "populated": [
-     "issuers[0].id"
+     "tokens[0].id",
+     "platformMix[0].platform",
+     "method"
     ]
    },
    "paceKey": "coingecko",
    "pace": 5000
   },
   {
-   "slug": "rwa-list",
-   "name": "search by name",
+   "slug": "rwa-markets",
+   "name": "find an asset by name",
    "input": {
     "q": "tesla",
-    "limit": 5
+    "perPage": 5
    },
    "expect": {
     "gte": {
      "count": 1
     },
     "equals": {
-     "assets[0].id": "tesla"
-    }
+     "q": "tesla"
+    },
+    "populated": [
+     "ids[0]",
+     "markets[0].id",
+     "markets[0].turnoverBand",
+     "summary.hhi"
+    ]
    },
    "paceKey": "coingecko",
    "pace": 5000
@@ -802,11 +943,17 @@
    "expect": {
     "equals": {
      "count": 3,
-     "type": "etf"
+     "type": "etf",
+     "markets[0].tracking": null
     },
     "populated": [
-     "markets[0]"
-    ]
+     "markets[0]",
+     "markets[0].capSharePct",
+     "summary.hhi"
+    ],
+    "gte": {
+     "markets[0].capRank": 1
+    }
    },
    "paceKey": "coingecko",
    "pace": 5000
@@ -819,13 +966,11 @@
    },
    "expect": {
     "matches": {
-     "markets[0].tracking.reference": "^X(AU|AG) spot$"
-    },
-    "gt": {
-     "markets[0].tracking.referencePrice": 0
+     "markets[0].tracking.reference": "^X(AU|AG) spot$",
+     "markets[0].tracking.referenceStatus": "^(read|rate_table_unreadable|rate_not_listed)$"
     },
     "populated": [
-     "markets[0].tracking.premiumBps"
+     "markets[0].turnoverPct"
     ]
    },
    "paceKey": "coingecko",

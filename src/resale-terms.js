@@ -145,7 +145,8 @@ export const MARKET_DATA_CLEARANCE = "computed over market data whose terms allo
  *  read or summed from them (a coin's price, market cap, fully diluted value,
  *  volume, all-time high and low, the 24-hour range, supply counts, the
  *  source's own percent changes, a pool's liquidity or reserve, a venue's
- *  funding rate, basis, quoted bid-ask or open interest, a trade's size):
+ *  funding rate, basis, quoted bid-ask or open interest, a trade's size, the
+ *  whole market's or a sector's totals, a venue's volume, a per-BTC quote):
  *  never answered by a tool cleared with MARKET_DATA_CLEARANCE. A share,
  *  ratio, deviation, percentile, rank, band or score computed here is named
  *  otherwise and is not on the list. */
@@ -156,6 +157,9 @@ export const RAW_MARKET_FIELDS = Object.freeze([
   "change24hPct", "change7dPct", "change30dPct", "change1yPct", "athChangePct", "athDrawdownPct",
   "liquidityUsd", "reserveUsd", "lockedLiquidityPct", "medianUsd", "p90Usd", "largestUsd",
   "fundingPct", "fundingRate", "basisPct", "bidAskPct", "openInterestUsd", "totalUsd", "minPct", "maxPct",
+  // Whole-market, DeFi, venue and table figures the boards stopped answering.
+  "totalMarketCap", "totalVolume24h", "marketCapChange24h", "marketCapChange24hPct", "defiMarketCapUsd", "ethMarketCapUsd", "defiVolume24hUsd",
+  "volume24hBtc", "volume24hBtcNormalized", "perBtc", "priceBtc", "lastUsd", "lastBtc",
 ]);
 
 /** Field names that hold a source's historical series or a value read from
@@ -192,6 +196,9 @@ export const WITHDRAWN_SOURCE_FIELDS = Object.freeze({
   "coin-ohlc": Object.freeze(["bars"]),
   "coin-market-chart-range": Object.freeze(["points"]),
   "token-price-history": Object.freeze(["first", "last", "high", "low", "points"]),
+  "crypto-global": Object.freeze(["totalMarketCap", "totalVolume24h", "marketCapChange24hPct"]),
+  "global-defi": Object.freeze(["defiMarketCapUsd", "ethMarketCapUsd", "defiVolume24hUsd"]),
+  "rwa-issuer": Object.freeze(["marketCap", "marketCapChange24h", "volume24h"]),
 });
 
 /** Declare, beside a tool's handler, what its answer becomes on a /ref copy

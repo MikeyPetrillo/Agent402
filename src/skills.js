@@ -212,21 +212,21 @@ const SKILL_PACKS_ALL = [
     slug: "defi-protocol-scanner",
     title: "DeFi protocol scanner",
     tagline:
-      "Due-diligence a DeFi protocol in one workflow: live token price, market context, the token's fundamentals (supply, valuation, all-time high and low, links), and recent news - the market and off-chain picture together.",
+      "Due-diligence a DeFi protocol in one workflow: checked token price, its place on the market board, the token's market position (dilution, circulating share, distance below the all-time high, links), and recent news - the market and off-chain picture together.",
     useCase:
-      "Evaluating a DeFi protocol or its token before allocating - you want the token price, its scale in the broader market, the token's supply and valuation profile, and the latest news, without hopping between explorers and aggregators.",
+      "Evaluating a DeFi protocol or its token before allocating - you want the token price, its scale in the broader market, the token's dilution and supply profile, and the latest news, without hopping between explorers and aggregators.",
     promptArgs: [
       { name: "protocol", description: "The protocol token's coin id (e.g. aave, uniswap)", required: true, substitute: "aave" },
     ],
     toolSlugs: ["crypto-price", "crypto-market", "coin-profile", "search"],
     workflow: [
-      "Get the token's live price with crypto-price - the current quote and 24h move.",
-      "Pull crypto-market for market cap, volume, and rank so you know the token's scale and liquidity.",
-      "Read the token's fundamentals from coin-profile - circulating, total and max supply, fully diluted value, all-time high and low, categories and project links.",
+      "Get the token's checked price with crypto-price - the current quote, its gap to a second source, and the 24h move as a band.",
+      "Pull crypto-market for the board of the largest coins - rank, share of market cap and volume, and turnover - so you know the scale and liquidity the token is measured against.",
+      "Read the token's market position from coin-profile - rank, turnover, fully diluted value over market cap, the circulating share of supply, the distance below the all-time high as a band, categories and project links.",
       "Search the web for recent news, audits, or incidents the price and the profile don't yet reflect.",
     ],
     claudePrompt:
-      "Scan the aave DeFi protocol using Agent402's defi-protocol-scanner skill pack. (1) Get the token's live price, (2) pull market cap and volume, (3) read the token's supply and valuation profile, (4) search for recent news or security incidents. Summarize as a due-diligence note: price and momentum, market scale, token fundamentals, and any risk flags from the news.",
+      "Scan the aave DeFi protocol using Agent402's defi-protocol-scanner skill pack. (1) Get the token's checked price, (2) pull the market board for scale (rank, cap share, turnover), (3) read the token's dilution and supply profile, (4) search for recent news or security incidents. Summarize as a due-diligence note: price and momentum, market scale, token fundamentals, and any risk flags from the news.",
   },
   {
     slug: "security-audit",
@@ -291,7 +291,7 @@ const SKILL_PACKS_ALL = [
     slug: "market-brief",
     title: "Crypto market brief",
     tagline:
-      "Quick crypto market snapshot: price for a specific coin, trending coins, and global market stats (total cap, BTC dominance, volume) - one call.",
+      "Quick crypto market snapshot: checked price for a specific coin, the trending attention board, and global market structure (BTC dominance, breadth, turnover) - one call.",
     useCase:
       "An agent needs to answer 'what's happening in crypto right now?' without making 3 separate calls. Covers the price-check + market-context combo agents buy most.",
     promptArgs: [
@@ -303,12 +303,12 @@ const SKILL_PACKS_ALL = [
       "crypto-global",
     ],
     workflow: [
-      "Get the live price, 24h change, market cap, and volume for the requested coin via crypto-price.",
-      "Pull the top trending coins from crypto-trending - what the market is paying attention to right now.",
-      "Get global market stats from crypto-global - total market cap, BTC dominance, 24h volume, active coins.",
+      "Get the checked price for the requested coin via crypto-price - the price, its gap to a second source, and the 24h move, turnover and size as bands.",
+      "Pull the trending attention board from crypto-trending - what the market is paying attention to right now, and whether that attention is large-cap-led.",
+      "Get global market structure from crypto-global - BTC and ETH dominance, the stablecoin share, breadth and whole-market turnover.",
     ],
     claudePrompt:
-      "Give me a quick crypto market brief focused on bitcoin. Use Agent402's market-brief skill pack to get the current BTC price, today's trending coins, and global market stats. Summarize in bullet points.",
+      "Give me a quick crypto market brief focused on bitcoin. Use Agent402's market-brief skill pack to get the current BTC price, today's trending coins, and global market structure (dominance, breadth, turnover). Summarize in bullet points.",
   },
   {
     slug: "financial-analysis",
@@ -416,7 +416,7 @@ const SKILL_PACKS_ALL = [
     workflow: [
       "Pull the four macro indicators: fed funds rate (30 days, New York Fed EFFR), CPI year-over-year and unemployment rate (12 months), both from BLS, and the Sahm Rule recession indicator computed from the BLS unemployment rate.",
       "Read the Treasury complex: full yield curve, 90 days of yield history, the 10y-2y spread, total public debt, and average interest rates on the debt.",
-      "Snapshot crypto: top coins by market cap, trending coins, and global market stats (total cap, BTC dominance, volume).",
+      "Snapshot crypto: the board of the largest coins (cap share, turnover, move bands), trending coins, and global market structure (BTC dominance, breadth, turnover).",
       "Read live Base gas via gas-estimate so onchain execution cost rides the same refresh.",
     ],
     claudePrompt:
@@ -455,9 +455,9 @@ const SKILL_PACKS_ALL = [
     slug: "crypto-research",
     title: "Crypto research",
     tagline:
-      "Pull live price, market structure, look-back return and risk statistics, trending status, global market context, and recent news for a single coin in one pass.",
+      "Pull checked price, market structure, look-back return and risk statistics, trending status, global market context, and recent news for a single coin in one pass.",
     useCase:
-      "Building a one-pager on a token, prepping for a positioning decision, or monitoring a new listing - you want price, supply, sentiment, and headlines without leaving the agent loop.",
+      "Building a one-pager on a token, prepping for a positioning decision, or monitoring a new listing - you want price, market structure, attention, and headlines without leaving the agent loop.",
     promptArgs: [
       { name: "coin", description: "Coin ticker or coin id (e.g. BTC, ETH, bitcoin)", required: true, substitute: "BTC" },
     ],
@@ -471,16 +471,16 @@ const SKILL_PACKS_ALL = [
       "extract",
     ],
     workflow: [
-      "Get the live quote from crypto-price - last price, 24h change, 24h volume, and market cap.",
-      "Pull the market overview from crypto-market - circulating supply, max supply, ATH, ATH date, and 7d/30d performance for the deep dive.",
+      "Get the checked quote from crypto-price - last price, its gap to a second source, and the 24h move, turnover and size as bands.",
+      "Pull the market board from crypto-market - rank, share of market cap and volume, turnover, 24h and 7-day move bands with percentiles, and the distance below the all-time high as a band, for the deep dive.",
       "Read the return, annualized volatility, and max drawdown over a chosen window from crypto-history, which computes them (it answers statistics, not a price series).",
       "Check crypto-trending to see whether the coin is on the market-data index's most-searched list - a fast read on retail attention.",
-      "Pull crypto-global for total market cap, BTC dominance, and 24h volume - contextualizes the coin's move against the broader market.",
+      "Pull crypto-global for BTC dominance, breadth, and whole-market turnover - contextualizes the coin's move against the broader market.",
       "Pull the last week of search-news headlines for the coin - catalysts, partnerships, exploit reports.",
       "For the top 2–3 headlines, use extract to convert the article to clean markdown for the brief.",
     ],
     claudePrompt:
-      "Build a one-page research brief on BTC. Use Agent402 to pull: (1) live quote (price, 24h change, volume), (2) market overview (supply, ATH, 30d performance), (3) the 90-day return, volatility and max drawdown, (4) whether BTC is in the trending list, (5) Bitcoin dominance and total market cap context from crypto-global, (6) the last 7 days of news headlines via search-news, (7) clean markdown of the top 2–3 articles via extract. Output a clean markdown brief.",
+      "Build a one-page research brief on BTC. Use Agent402 to pull: (1) checked quote (price, gap to a second source, 24h move band), (2) market board (rank, cap share, turnover, move percentiles), (3) the 90-day return, volatility and max drawdown, (4) whether BTC is in the trending list, (5) Bitcoin dominance and breadth context from crypto-global, (6) the last 7 days of news headlines via search-news, (7) clean markdown of the top 2–3 articles via extract. Output a clean markdown brief.",
   },
   {
     slug: "content-extraction",
@@ -1377,11 +1377,11 @@ const SKILL_PACKS_ALL = [
       "Call date-format with datetime='now' (or the current ISO timestamp) to get a formatted snapshot timestamp - ISO, date-only, and day of week. This anchors the comparison to a specific point in time so the caller can track changes across repeated runs. The unix timestamp is useful as a cache key or filename.",
       "Call stock-quote with symbol=<ticker> to get the equity's latest close: price, previousClose, changeAbs, changePct, dayHigh, dayLow and volume. This is end-of-day, not an intraday print; volume is the consolidated market total (null, with coverage three-venue, when a read fell back to three venues) - note the timestamp from step 1 so the caller knows which session it is.",
       "Call stock-history with symbol=<ticker> and days=250 to get a trailing-year price series (250 sessions is the maximum this endpoint serves). Extract the first and last data points to compute the year-over-year return: ((last - first) / first * 100). This is the equity's trailing-12-month performance.",
-      "Call crypto-price with coins=<coin> and currency=usd to get the live crypto price: price, market_cap, 24h_volume, 24h_change. This is the 'right now' read for the crypto side.",
+      "Call crypto-price with coins=<coin> and currency=usd to get the checked crypto price: coins.<id>.price, with referenceChange24hPct (a 24h change computed from a second source), the 24h move as a band, turnover and a size band. This is the 'right now' read for the crypto side.",
       "Call crypto-history with coin=<coin>, days=365, and currency=usd and read summary.changePct: the coin's one-year return, computed by the tool (it answers statistics, not a price series). Then return { timestamp: <step 1>, stock: { symbol, price, change, changePercent, yearReturn }, crypto: { coin, price, change24h, yearReturn }, comparison: { stockOutperforms: stockYearReturn > cryptoYearReturn, spreadPct: Math.abs(stockYearReturn - cryptoYearReturn) } } as the final payload.",
     ],
     claudePrompt:
-      "Build a cross-asset price comparison for ticker=AAPL vs coin=bitcoin using Agent402.\n\n(1) date-format with datetime=new Date().toISOString() - returns {iso, date, dayOfWeek, unix}. Save as snapshot timestamp.\n\n(2) stock-quote with symbol=AAPL - returns {price, previousClose, changeAbs, changePct, dayHigh, dayLow, volume, venueVolume, coverage}.\n\n(3) stock-history with symbol=AAPL, days=250 - returns {bars: [{day, close}]}. Compute stockYearReturn = ((bars[last].close - bars[0].close) / bars[0].close * 100).toFixed(2).\n\n(4) crypto-price with coins=bitcoin, currency='usd' - returns [{price, market_cap, change_24h}].\n\n(5) crypto-history with coin=bitcoin, days='365', currency='usd' - returns {summary: {changePct, volatilityPct, maxDrawdownPct}} (computed statistics, no price series). Take cryptoYearReturn = summary.changePct.toFixed(2).\n\nFinal return: {timestamp: {iso: <step 1 iso>, date: <step 1 date>, dayOfWeek: <step 1 dayOfWeek>}, stock: {symbol: 'AAPL', price: <step 2 price>, change: <step 2 change>, changePercent: <step 2 changePercent>, yearReturn: stockYearReturn}, crypto: {coin: 'bitcoin', price: <step 4 price>, change24h: <step 4 change_24h>, yearReturn: cryptoYearReturn}, comparison: {stockOutperforms: parseFloat(stockYearReturn) > parseFloat(cryptoYearReturn), spreadPct: Math.abs(parseFloat(stockYearReturn) - parseFloat(cryptoYearReturn)).toFixed(2)}}. Budget: $" + fmtPackUsd(PACK_PRICES["price-monitor"]) + " for the one pack call (the price /api/pricing lists); 4 of 5 tools are wallet-only (external API calls); date-format is pure-CPU.",
+      "Build a cross-asset price comparison for ticker=AAPL vs coin=bitcoin using Agent402.\n\n(1) date-format with datetime=new Date().toISOString() - returns {iso, date, dayOfWeek, unix}. Save as snapshot timestamp.\n\n(2) stock-quote with symbol=AAPL - returns {price, previousClose, changeAbs, changePct, dayHigh, dayLow, volume, venueVolume, coverage}.\n\n(3) stock-history with symbol=AAPL, days=250 - returns {bars: [{day, close}]}. Compute stockYearReturn = ((bars[last].close - bars[0].close) / bars[0].close * 100).toFixed(2).\n\n(4) crypto-price with coins=bitcoin, currency='usd' - returns {coins: {bitcoin: {price, referenceChange24hPct, move24h, turnoverPct}}}.\n\n(5) crypto-history with coin=bitcoin, days='365', currency='usd' - returns {summary: {changePct, volatilityPct, maxDrawdownPct}} (computed statistics, no price series). Take cryptoYearReturn = summary.changePct.toFixed(2).\n\nFinal return: {timestamp: {iso: <step 1 iso>, date: <step 1 date>, dayOfWeek: <step 1 dayOfWeek>}, stock: {symbol: 'AAPL', price: <step 2 price>, change: <step 2 change>, changePercent: <step 2 changePercent>, yearReturn: stockYearReturn}, crypto: {coin: 'bitcoin', price: <step 4 coins.bitcoin.price>, change24h: <step 4 coins.bitcoin.referenceChange24hPct>, yearReturn: cryptoYearReturn}, comparison: {stockOutperforms: parseFloat(stockYearReturn) > parseFloat(cryptoYearReturn), spreadPct: Math.abs(parseFloat(stockYearReturn) - parseFloat(cryptoYearReturn)).toFixed(2)}}. Budget: $" + fmtPackUsd(PACK_PRICES["price-monitor"]) + " for the one pack call (the price /api/pricing lists); 4 of 5 tools are wallet-only (external API calls); date-format is pure-CPU.",
     promptArgs: [
       {
         name: "ticker",
@@ -1596,7 +1596,7 @@ const SKILL_PACKS_ALL = [
     slug: "crypto-dossier",
     title: "Crypto dossier",
     tagline:
-      "Everything about a cryptocurrency in one call: live price, 90-day return and risk statistics, trending status, global market context, news search, and top article extraction.",
+      "Everything about a cryptocurrency in one call: checked price, 90-day return and risk statistics, trending status, global market context, news search, and top article extraction.",
     useCase:
       "Building a one-pager on a token for a portfolio decision, writing a research note, or monitoring a new listing - price, look-back statistics, market context, and headlines in a single payment.",
     promptArgs: [
@@ -1611,15 +1611,15 @@ const SKILL_PACKS_ALL = [
       "extract",
     ],
     workflow: [
-      "Get the live price from crypto-price - last price, 24h change, market cap, and volume.",
+      "Get the checked price from crypto-price - last price, its gap to a second source, and the 24h move, turnover and size as bands.",
       "Read the 90-day return, annualized volatility, and max drawdown from crypto-history, which computes them (statistics, not a price series).",
       "Check crypto-trending to see whether the coin is on the most-searched list - a fast read on retail attention.",
-      "Pull crypto-global for total market cap, BTC dominance, and 24h volume - contextualizes the coin's move.",
+      "Pull crypto-global for BTC dominance, breadth, and whole-market turnover - contextualizes the coin's move.",
       "Search the web for recent cryptocurrency news about the coin to catch catalysts and red flags.",
       "Extract the top news article as clean markdown for the brief's headline analysis.",
     ],
     claudePrompt:
-      "Build a comprehensive crypto dossier on bitcoin using Agent402's crypto-dossier skill pack: (1) live price + 24h change, (2) the 90-day return, volatility and drawdown, (3) trending status, (4) global market context (BTC dominance, total cap), (5) recent news search, (6) full text of the top article. Output a structured brief with sections for price action, market context, and news catalyst.",
+      "Build a comprehensive crypto dossier on bitcoin using Agent402's crypto-dossier skill pack: (1) checked price + 24h move band, (2) the 90-day return, volatility and drawdown, (3) trending status, (4) global market context (BTC dominance, breadth), (5) recent news search, (6) full text of the top article. Output a structured brief with sections for price action, market context, and news catalyst.",
   },
 
   {
@@ -1764,9 +1764,9 @@ const SKILL_PACKS_ALL = [
     slug: "defi-dashboard",
     title: "DeFi dashboard",
     tagline:
-      "DeFi market overview: DeFi market cap and dominance, ETH price, Base gas, and global crypto stats in one call.",
+      "DeFi market overview: DeFi's share of the market and its turnover, ETH price, Base gas, and global crypto structure in one call.",
     useCase:
-      "Quick DeFi health check - DeFi market cap, its share of the whole market and 24h volume, ETH price context, gas costs, and market-wide metrics.",
+      "Quick DeFi health check - DeFi's share of the whole market, its ratio to ETH and its turnover, ETH price context, gas costs, and market-wide structure.",
     promptArgs: [],
     toolSlugs: [
       "global-defi",
@@ -1775,13 +1775,13 @@ const SKILL_PACKS_ALL = [
       "crypto-global",
     ],
     workflow: [
-      "Pull the DeFi market cap, its dominance of the whole market and 24h DeFi volume.",
+      "Pull DeFi's share of the whole market cap, its ratio to ETH, and DeFi turnover against the whole market's.",
       "Get the live ETH price as the reference asset for DeFi.",
       "Check Base gas for current transaction costs.",
-      "Pull global crypto market stats for total cap and dominance context.",
+      "Pull global crypto market structure for dominance and breadth context.",
     ],
     claudePrompt:
-      "Give me a DeFi market overview using Agent402's defi-dashboard skill pack. Get (1) DeFi market cap, dominance and 24h volume, (2) ETH price, (3) Base gas tiers, (4) global crypto stats. Summarize the health of DeFi right now.",
+      "Give me a DeFi market overview using Agent402's defi-dashboard skill pack. Get (1) DeFi's share of the market, its ratio to ETH and its turnover, (2) ETH price, (3) Base gas tiers, (4) global crypto structure. Summarize the health of DeFi right now.",
   },
 
   {
