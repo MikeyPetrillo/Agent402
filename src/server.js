@@ -66,7 +66,7 @@ import { manageTokenFrom, MANAGE_RESPONSE_HEADERS } from "./manage-token.js";
 import express from "express";
 import compression from "compression";
 import { readFileSync } from "node:fs";
-import { COUNTRIES_DATABASE_PATH, COUNTRIES_LICENSE_PATH } from "./data-attribution.js";
+import { COUNTRIES_DATABASE_PATH, COUNTRIES_LICENSE_PATH, beforeAttributions } from "./data-attribution.js";
 import { llmsLinkMiddleware } from "./llms-link.js";
 import { extractArticle, fetchPageMeta } from "./tools/extract.js";
 import { dnsLookup } from "./tools/dns.js";
@@ -2853,7 +2853,8 @@ for (const def of Object.values(CATALOG)) {
   const runS = EVM_RUN_SECONDS[def.slug];
   if (runS && !def.runSeconds) {
     def.runSeconds = runS;
-    def.description = `${String(def.description || "").trim()} ${runTimeNote(runS, { settlesFirst: def.settlesFirst === true })}`;
+    // Before a source's attribution, which stays the last sentence (the listing cut keeps a trailing credit whole).
+    def.description = beforeAttributions(def.description, runTimeNote(runS, { settlesFirst: def.settlesFirst === true }));
   }
   // The route's async profile (src/slow-routes.js): which routes run as a job
   // on "Prefer: respond-async", which are advertised as slow, and the numbers

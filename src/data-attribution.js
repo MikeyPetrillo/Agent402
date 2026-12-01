@@ -276,6 +276,17 @@ export function withAttributions(text, sentences) {
   return missing.length ? `${s} ${missing.join(" ")}` : s;
 }
 
+/** `text` with `sentence` added before the run of attribution sentences it
+ *  ends with, or at the end when it ends with none: a sentence the server adds
+ *  to a description (a slow route's run-time note) leaves a source's credit
+ *  the last thing in it, where the listing cut keeps it whole. */
+export function beforeAttributions(text, sentence) {
+  const s = String(text ?? "").trim();
+  const tail = attributionTailOf(s);
+  if (!tail) return `${s} ${sentence}`;
+  return `${s.slice(0, s.length - tail.length).trimEnd()} ${sentence} ${tail}`;
+}
+
 /** `text` with every attribution sentence taken out: the text the catalog
  *  search ranks on (src/find.js, catalog.search in src/mcp-http.js). The
  *  sentences are legal notices, not what a tool does, so a query never
