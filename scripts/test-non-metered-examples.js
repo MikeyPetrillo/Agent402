@@ -99,7 +99,7 @@ const COINGECKO_SLUGS = new Set([
   "coin-price-by-contract", "coin-profile", "coin-history", "coin-ohlc", "coin-market-chart-range",
   "coin-categories", "global-defi", "exchanges", "exchange-tickers", "exchange-rates", "coin-search",
   "price-coingecko",
-  "rwa-list", "rwa-markets", "rwa-asset", "rwa-issuers", "rwa-issuer",
+  "rwa-markets", "rwa-asset", "rwa-issuer",
   // crypto-screens-kit.js: the computed answers whose endpoints answer keyless
   // (its two pool tools need a key and are in METERED_SLUGS).
   "funding-screener", "stablecoin-depeg-watch", "exchange-spread", "defi-screener", "chain-board",

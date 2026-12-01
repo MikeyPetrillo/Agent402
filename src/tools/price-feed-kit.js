@@ -103,11 +103,11 @@ export const PRICE_FEED_TOOLS = [
     category: "crypto",
     price: "$0.001",
     description:
-      "Checked live spot price for up to 25 coins by coin id, one row per id in the order asked: a computed, cross-checked answer, not a market-data feed. prices[] of {id, price, lastUpdated, ageSeconds, stale, divergencePct, agreement, referenceChange24hPct, move24h}. stale is true when the upstream timestamp is older than 10 minutes; divergencePct, in usd, is the gap in percent to the oracle price of the coin's perpetual on Hyperliquid, an on-chain perp exchange (null where it lists none), agreement reads it as agree, drift or diverge, referenceChange24hPct is the 24h change computed here from that second source, and check names it or says why no check ran (usd-only, no-reference, unavailable). Identify coins by their coin ID slug (bitcoin, ethereum, solana, usd-coin, ...), as an array or a comma-separated string; for ticker symbols (BTC, ETH) plus turnover and size bands use crypto-price. Defaults to USD; pass vsCurrency to denominate in EUR, JPY, ETH, BTC, etc. move24h (the 24h move as a band; the percent itself is not returned) is filled only when include24hChange is true. An unknown id comes back with a null price and is listed in unknown.",
+      "Checked live spot price for up to 25 coins by coin id, one row per id in the order asked. A computed, cross-checked answer, not a market-data feed. prices[] of {id, price, lastUpdated, ageSeconds, stale, divergencePct, agreement, referenceChange24hPct, move24h}. stale is true when the upstream timestamp is older than 10 minutes; divergencePct, in usd, is the gap in percent to the oracle price of the coin's perpetual on Hyperliquid, an on-chain perp exchange (null where it lists none), agreement reads it as agree, drift or diverge, and check names that second source or says why no check ran (usd-only, no-reference, unavailable). Identify coins by their coin ID slug (bitcoin, ethereum, solana, usd-coin, ...), as an array or a comma-separated string; for ticker symbols (BTC, ETH) use crypto-price. Defaults to USD; pass vsCurrency for EUR, JPY, ETH, BTC, etc. move24h (the 24h move as a band; the percent is not returned) is filled only when include24hChange is true. An unknown id comes back with a null price and is listed in unknown.",
     tags: ["crypto", "price", "spot", "market"],
     discovery: {
       bodyType: "json",
-      input: { ids: ["bitcoin", "ethereum"] },
+      input: { ids: ["bitcoin"] },
       inputSchema: {
         properties: {
           ids: { type: ["array", "string"], items: { type: "string" }, description: "Coin IDs (e.g. bitcoin, ethereum, solana): an array, or one comma-separated string. 1-25 entries." },
@@ -118,10 +118,9 @@ export const PRICE_FEED_TOOLS = [
       },
       output: {
         example: {
-          count: 2, vsCurrency: "usd", check: "hyperliquid-oracle", credit: CHECKED_CREDIT,
+          count: 1, vsCurrency: "usd", check: "hyperliquid-oracle", credit: CHECKED_CREDIT,
           prices: [
             { id: "bitcoin", price: 67000.12, move24h: null, lastUpdated: "2026-09-24T14:50:20.000Z", ageSeconds: 42, stale: false, divergencePct: 0.03, agreement: "agree", referenceChange24hPct: 1.39 },
-            { id: "ethereum", price: 3500.05, move24h: null, lastUpdated: "2026-09-24T14:50:20.000Z", ageSeconds: 42, stale: false, divergencePct: -0.05, agreement: "agree", referenceChange24hPct: 2.21 },
           ],
         },
       },

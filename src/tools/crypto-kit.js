@@ -25,7 +25,7 @@ import { cgTake, cgRefusal, isCoinGeckoHost, cgScopeAll, cgNoteUnknownId, cgUnkn
 import { cgBase, cgKeyHeaders } from "./coingecko-endpoint.js";
 import { attribute, creditAnswers, addCredit, COINGECKO_CREDIT, HYPERLIQUID_ATTRIBUTION } from "../data-attribution.js";
 import { markResaleBarred, markResaleComputed, MARKET_DATA_RESALE_REASON, markResaleCleared, MARKET_DATA_CLEARANCE } from "../resale-terms.js";
-import { round, sharePct, medianOf, percentileOf, hhiOf, sum, moveBand, MOVE_SCALE, turnoverBand, sizeBand, capTier, athBand, agreementOf, METHOD_MOVE, METHOD_TURNOVER, METHOD_SIZE, METHOD_TIER, METHOD_ATH, METHOD_HHI, METHOD_AGREEMENT } from "./market-computed.js";
+import { round, sharePct, medianOf, percentileOf, sum, moveBand, MOVE_SCALE, turnoverBand, sizeBand, capTier, athBand, agreementOf, METHOD_MOVE, METHOD_TURNOVER, METHOD_SIZE, METHOD_TIER, METHOD_ATH, METHOD_HHI, METHOD_AGREEMENT } from "./market-computed.js";
 import { createCgCache } from "./coingecko-cache.js";
 import { knownIdsGate, knownIdGate, lookbackAnswer, WITHDRAWN_NOTES } from "./crypto-markets-kit.js";
 import { METHOD_SUMMARY, METHOD_DAILY, METHOD_ACTIVITY, METHOD_CLOSE, lookbackOptional } from "./lookback-stats.js";
@@ -452,7 +452,7 @@ const marketFigures = (c) => {
     below: price != null && ath != null && ath > 0 ? Math.min(0, (price / ath - 1) * 100) : null,
   };
 };
-const MARKET_METHOD = `Over the ${SCREEN_UNIVERSE} largest coins by market cap. rank: the place by market cap; capSharePct and volumeSharePct: the coin's share of their summed market cap and 24h volume; change24hVsMedianPct: the coin's 24h move less the median 24h move among them; change24hPercentile and change7dPercentile: the share of them (0-100) whose move is at or below the coin's; move24h and move7d: the moves as bands. ${METHOD_MOVE} ${METHOD_TURNOVER} ${METHOD_TIER} ${METHOD_ATH} breadth: the share of the coins up on the day, the ten largest coins' share of the summed cap, and the concentration of the cap. ${METHOD_HHI} Flags: high-turnover (above 25%), deep-drawdown (more than 80% below the high), outlier-move (24h move 10 points or more from the median).`;
+const MARKET_METHOD = `Over the ${SCREEN_UNIVERSE} largest coins by market cap. rank: the place by market cap; capSharePct: the coin's share of their summed market cap; change24hVsMedianPct: the coin's 24h move less the median 24h move among them; change24hPercentile: the share of them (0-100) whose 24h move is at or below the coin's; move24h and move7d: the moves as bands. ${METHOD_MOVE} ${METHOD_TURNOVER} ${METHOD_ATH} Flags: high-turnover (above 25%), deep-drawdown (more than 80% below the high), outlier-move (24h move 10 points or more from the median).`;
 const MARKET_WITHDRAWN = "price, change24hPct, change7dPct, volume24h, marketCap, circulatingSupply, ath, athDate and athDrawdownPct are withdrawn (the source's own figures); crypto-price answers a coin's checked price.";
 const TRENDING_METHOD = `trendRank: the place on the market-data site's most-searched list (1 = most searched); capRank: the place by market cap; rankGap: capRank less trendRank (positive: attention ahead of size); move24h: the 24h USD move as a band. ${METHOD_MOVE} ${METHOD_TIER} summary: the share of trending coins inside the 100 largest, the median capRank, the share up on the day, and attention as large-cap-led (half or more inside the 100 largest), small-cap-led (half or more outside the 250 largest or unranked) or mixed. Flags: outside-top-250, unranked, sharp-move.`;
 const TRENDING_WITHDRAWN = "priceBtc and score are withdrawn (the source's own figures); trendRank is the list position, and crypto-price answers a coin's checked price.";
@@ -476,10 +476,10 @@ export const CRYPTO_TOOLS = [
     category: "data",
     price: "$0.001",
     description:
-      "Checked live crypto price for one or many coins in any vs_currency (usd, eur, btc, eth, etc): a computed, cross-checked answer, not a market-data feed. Per coin: the price, stale and ageSeconds (stale: the upstream timestamp is older than 10 minutes) and, in usd, divergencePct with an agreement word (agree, drift, diverge): the gap to the oracle price of the coin's perpetual on Hyperliquid, an on-chain perp exchange (null where it lists none), plus referenceChange24hPct, the 24h change computed here from that second source. Each row also carries move24h (the 24h move as a band), turnoverPct (24h volume over market cap) with its band, and a size band; check names the second source or says why no check ran, and `method` states every formula. The 24h change, volume and market cap figures themselves are not returned. For a ranked board use crypto-market, for look-back statistics crypto-history. Accepts ticker symbols (BTC, ETH, SOL) for the top ~50 by market cap, or canonical coin ids (e.g. \"render-token\") for any of the ~15k tracked coins. Batched: up to 25 coins per call.",
+      "Checked live crypto price for one or many coins in any vs_currency (usd, eur, btc, eth, etc). A computed, cross-checked answer, not a market-data feed. Per coin: the price, stale and ageSeconds (stale: the upstream timestamp is older than 10 minutes) and, in usd, divergencePct with an agreement word: the gap to the oracle price of the coin's perpetual on Hyperliquid, an on-chain perp exchange (null where it lists none), plus referenceChange24hPct, the 24h change computed here from that second source. Each row also carries move24h (the 24h move as a band), turnoverPct (24h volume over market cap) with its band, and a size band; check names the second source or says why no check ran. The 24h change, volume and market cap figures themselves are not returned. Accepts ticker symbols (BTC, ETH, SOL) for the top ~50 by market cap, or canonical coin ids for any tracked coin. Batched: up to 25 coins per call.",
     tags: ["crypto", "price", "market-data", "bitcoin", "ethereum", "defi", "cryptocurrency", "btc", "eth", "spot"],
     discovery: {
-      input: { coins: "BTC,ETH", currency: "usd" },
+      input: { coins: "BTC", currency: "usd" },
       inputSchema: {
         properties: {
           coins: { type: "string", description: "Comma-separated symbols or ids (e.g. \"BTC,ETH\" or \"bitcoin,ethereum\"). Max 25." },
@@ -490,12 +490,11 @@ export const CRYPTO_TOOLS = [
       output: {
         example: {
           currency: "usd",
-          count: 2,
+          count: 1,
           check: "hyperliquid-oracle",
           credit: CHECKED_CREDIT,
           coins: {
-            bitcoin: { price: 67234.12, lastUpdated: "2026-06-20T00:30:00Z", ageSeconds: 42, stale: false, divergencePct: 0.03, agreement: "agree", referenceChange24hPct: 1.39, move24h: "up", turnoverPct: 2.1288, turnoverBand: "normal", sizeBand: "mega" },
-            ethereum: { price: 3520.45, lastUpdated: "2026-06-20T00:30:00Z", ageSeconds: 42, stale: false, divergencePct: -0.05, agreement: "agree", referenceChange24hPct: 2.21, move24h: "up", turnoverPct: 3.357, turnoverBand: "normal", sizeBand: "mega" },
+            bitcoin: { price: 67234.12, lastUpdated: "2026-06-20T00:30:00Z", ageSeconds: 42, stale: false, divergencePct: 0.03, agreement: "agree", referenceChange24hPct: 1.39, move24h: "up", turnoverPct: 2.13, turnoverBand: "normal", sizeBand: "mega" },
           },
         },
       },
@@ -546,14 +545,14 @@ export const CRYPTO_TOOLS = [
     category: "data",
     price: "$0.003",
     description:
-      `A computed board of the largest coins by market capitalization: per coin its rank, share of the board's market cap and of its 24h volume, turnover (24h volume over market cap) with a band, the 24h and 7-day moves as bands, the 24h move against the board's median with its percentile, a size tier, a band for the distance below the all-time high, and flags; breadth comes with it (the share of coins up on the day, the ten largest coins' share of the cap, a concentration index). Computed answers, not a price feed: no coin's own price, market cap, volume, supply or percent change is returned, and \`method\` states every formula. Default 10 rows, max 100, ranked over the ${SCREEN_UNIVERSE} largest coins. As a screener, any of minMarketCap, minVolume24h, minTurnoverPct (24h volume as a percent of market cap), minChange24hPct, maxChange24hPct, maxBelowAthPct, or a sort (change24h_desc, change24h_asc, change7d_desc, change7d_asc, volume_desc, turnover_desc) screens those coins and answers up to limit rows, with matched, returned, complete and truncated, and scan fields that say no coin below rank ${SCREEN_UNIVERSE} was read. For a coin's checked price use crypto-price.`,
+      `A computed board of the largest coins by market capitalization. Per coin: rank, share of the board's market cap, turnover (24h volume over market cap) with a band, the 24h and 7-day moves as bands, the 24h move against the board's median with its percentile among the coins, a band for the distance below the all-time high, and flags. Computed answers, not a price feed: no coin's own price, market cap, volume, supply or percent change is returned. Default 10 rows, max 100, ranked over the ${SCREEN_UNIVERSE} largest coins. As a screener, any of minMarketCap, minVolume24h, minTurnoverPct, minChange24hPct, maxChange24hPct, maxBelowAthPct, or a sort (change24h_desc, change24h_asc, change7d_desc, change7d_asc, volume_desc, turnover_desc) screens those coins and answers up to limit rows, with matched, returned, complete and truncated, and scan fields that say no coin below rank ${SCREEN_UNIVERSE} was read.`,
     tags: ["crypto", "market", "ranking", "marketcap", "top-coins", "screener", "breadth"],
     discovery: {
       input: { limit: 10, currency: "usd" },
       inputSchema: {
         properties: {
           limit: { type: "number", description: "Number of coins to return (1-100, default 10)" },
-          currency: { type: "string", maxLength: 8, description: "vs_currency the moves and screen bounds are measured in (default: usd)" },
+          currency: { type: "string", maxLength: 8, description: "vs_currency (default: usd)" },
           minMarketCap: { type: "number", description: "Screen: market cap at least this" },
           minVolume24h: { type: "number", description: "Screen: 24h volume at least this" },
           minTurnoverPct: { type: "number", description: "Screen: 24h volume / market cap, percent" },
@@ -567,10 +566,8 @@ export const CRYPTO_TOOLS = [
         example: {
           currency: "usd",
           count: 1,
-          universe: 250,
-          breadth: { advancingSharePct: 61.2, top10CapSharePct: 84.6, hhi: 3480 },
           coins: [
-            { rank: 1, id: "bitcoin", symbol: "btc", name: "Bitcoin", capTier: "top-10", capSharePct: 56.41, volumeSharePct: 31.07, turnoverPct: 2.1288, turnoverBand: "normal", move24h: "up", move7d: "up", change24hVsMedianPct: 0.87, change24hPercentile: 68.4, change7dPercentile: 71.2, athDrawdownBand: "within 20%", flags: [] },
+            { rank: 1, id: "bitcoin", symbol: "btc", name: "Bitcoin", capSharePct: 56.4, turnoverPct: 2.13, turnoverBand: "normal", move24h: "up", move7d: "up", change24hVsMedianPct: 0.87, change24hPercentile: 68.4, athDrawdownBand: "within 20%", flags: [] },
           ],
         },
       },
@@ -586,8 +583,8 @@ export const CRYPTO_TOOLS = [
       const data = await jsonGet(marketsUrl(currency));
       if (!Array.isArray(data)) throw bad("CoinGecko returned unexpected shape for /coins/markets", 502);
       const figs = data.map(marketFigures);
-      const capTotal = sum(figs.map((f) => (f.cap > 0 ? f.cap : 0))), volTotal = sum(figs.map((f) => (f.vol > 0 ? f.vol : 0)));
-      const ch24s = figs.map((f) => f.ch24), ch7s = figs.map((f) => f.ch7);
+      const capTotal = sum(figs.map((f) => (f.cap > 0 ? f.cap : 0)));
+      const ch24s = figs.map((f) => f.ch24);
       const median24 = medianOf(ch24s);
       // Each entry pairs the answered row with the figures the screen and the
       // sort read; only `row` is answered.
@@ -601,22 +598,16 @@ export const CRYPTO_TOOLS = [
         return {
           marketCap: f.cap, volume24h: f.vol, turnoverPct, change24hPct: f.ch24, change7dPct: f.ch7, athDrawdownPct: f.below, rank: f.rank,
           row: {
-            rank: f.rank, id: f.id, symbol: f.symbol, name: f.name, capTier: capTier(f.rank),
-            capSharePct: sharePct(f.cap, capTotal), volumeSharePct: sharePct(f.vol, volTotal),
+            rank: f.rank, id: f.id, symbol: f.symbol, name: f.name,
+            capSharePct: sharePct(f.cap, capTotal),
             turnoverPct, turnoverBand: turnoverBand(turnoverPct),
             move24h: moveBand(f.ch24), move7d: moveBand(f.ch7, MOVE_SCALE.d7),
-            change24hVsMedianPct: vsMedian, change24hPercentile: percentileOf(ch24s, f.ch24), change7dPercentile: percentileOf(ch7s, f.ch7),
+            change24hVsMedianPct: vsMedian, change24hPercentile: percentileOf(ch24s, f.ch24),
             athDrawdownBand: athBand(f.below), flags,
           },
         };
       });
-      const up = ch24s.filter((x) => x != null);
-      const breadth = {
-        advancingSharePct: up.length ? round((up.filter((x) => x > 0).length / up.length) * 100, 1) : null,
-        top10CapSharePct: sharePct(sum(figs.map((f) => f.cap ?? 0).sort((a, b) => b - a).slice(0, 10)), capTotal),
-        hhi: hhiOf(figs.map((f) => f.cap)),
-      };
-      const head = { currency, universe: figs.length, breadth };
+      const head = { currency };
       const tail = { method: MARKET_METHOD, withdrawn: MARKET_WITHDRAWN };
       if (!screen.active) {
         const coins = entries.slice(0, limit).map((e) => e.row);
@@ -695,7 +686,7 @@ export const CRYPTO_TOOLS = [
     category: "data",
     price: "$0.001",
     description:
-      "What the market is paying attention to, computed from the coins most searched on the market-data site in the last 24 hours (currently ~15): per coin its place on the list, its place by market cap with a size tier, the gap between the two (attention ahead of size), the 24h move as a band, and flags for coins outside the 250 largest and sharp moves; a summary says how much of the list sits inside the 100 largest coins, the median size, the share up on the day and whether attention is large-cap-led or small-cap-led. Computed answers, not a price feed: no price or search score is returned, and `method` states every formula. Useful signal for detecting narrative shifts before they hit price charts.",
+      "What the market is paying attention to, computed from the coins most searched on the market-data site in the last 24 hours (currently ~15). Per coin: its place on the list, its place by market cap with a size tier, the gap between the two, the 24h move as a band, and flags. A summary says how much of the list sits inside the 100 largest coins and whether attention is large-cap-led or small-cap-led. Computed answers, not a price feed: no price or search score is returned.",
     tags: ["crypto", "trending", "discovery", "sentiment", "attention"],
     discovery: {
       input: {},
@@ -755,7 +746,7 @@ export const CRYPTO_TOOLS = [
     category: "data",
     price: "$0.003",
     description:
-      `The structure of the whole crypto market, computed here from the whole-market totals and the ${SCREEN_UNIVERSE} largest coins: BTC and ETH dominance, the stablecoin share, the ten largest coins' share and the rest, whole-market turnover (24h volume over market cap) with a band, the market cap's 24h move as a band, breadth (the share of coins up on the day, the median move as a band, a concentration index) and regime flags (btc-led, alt-heavy, broad-advance, broad-decline, heavy-turnover). Computed answers, not a price feed: no total market cap, volume or count is returned, and \`method\` states every formula. Every figure is a share, a ratio or a band, so \`currency\` is accepted and echoed but changes nothing.`,
+      "The structure of the whole crypto market, computed here: BTC and ETH dominance, the stablecoin share, the ten largest coins' share, whole-market turnover with a band, the market cap's 24h move as a band, breadth and regime flags. Computed answers, not a price feed: no total market cap, volume or count is returned. Every figure is a share, a ratio or a band, so `currency` is echoed and changes nothing.",
     tags: ["crypto", "global", "market", "dominance", "macro", "breadth"],
     discovery: {
       input: { currency: "usd" },

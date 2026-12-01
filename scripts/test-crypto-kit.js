@@ -168,13 +168,13 @@ for (const [slug, args, label] of [
     fresh(); cg = marketPage;
     const plain = await market({ limit: 2 });
     const [pa, pb] = plain.coins;
-    ok(plain.count === 2 && plain.universe === 5 && calls.length === 1 && calls[0].params.get("per_page") === String(SCREEN_UNIVERSE) && !("matched" in plain) && !("screen" in plain), `crypto-market: a plain call ranks the whole universe in one read and answers the top limit, with no screen fields`);
+    ok(plain.count === 2 && calls.length === 1 && calls[0].params.get("per_page") === String(SCREEN_UNIVERSE) && !("matched" in plain) && !("screen" in plain), `crypto-market: a plain call ranks the whole universe in one read and answers the top limit, with no screen fields`);
     ok(rawKeysOf(plain).length === 0, `crypto-market: the answer carries no source figure (${rawKeysOf(plain).join(", ") || "none"})`);
     ok(!/4000000000|400000000\b|"ath"|2024-01-01/.test(JSON.stringify(plain)), "crypto-market: no market cap, volume or all-time-high value of the source is in the answer");
-    ok(pa.turnoverPct === 10 && pa.turnoverBand === "active" && pa.capSharePct === 36.36 && pa.volumeSharePct === 35.09 && pa.capTier === "top-10", `crypto-market: turnover and the shares of the universe's cap and volume (${pa.turnoverPct}, ${pa.capSharePct}, ${pa.volumeSharePct})`);
+    ok(pa.turnoverPct === 10 && pa.turnoverBand === "active" && pa.capSharePct === 36.36 && pb.capSharePct === 27.27 && !("capTier" in pa), `crypto-market: turnover and the share of the universe's cap (${pa.turnoverPct}, ${pa.capSharePct})`);
     ok(pa.move24h === "sharp-up" && pa.move7d === "flat" && pb.move7d === "flat" && pa.change24hVsMedianPct === -1.5 && pa.change24hPercentile === 50 && pb.change24hPercentile === 75, `crypto-market: moves as bands, against the universe median, with percentiles (${pa.move24h}, ${pa.change24hVsMedianPct}, ${pa.change24hPercentile})`);
     ok(pa.athDrawdownBand === "within 20%" && pb.athDrawdownBand === "50-80% below" && Array.isArray(pa.flags), `crypto-market: the distance below the high is a band (${pa.athDrawdownBand}, ${pb.athDrawdownBand})`);
-    ok(plain.breadth.advancingSharePct === 75 && plain.breadth.top10CapSharePct === 100 && plain.breadth.hhi === 2603 && /capSharePct/.test(plain.method) && /withdrawn/.test(plain.withdrawn), `crypto-market: breadth over the universe, the method and what was withdrawn (${JSON.stringify(plain.breadth)})`);
+    ok(Object.keys(pa).join() === "rank,id,symbol,name,capSharePct,turnoverPct,turnoverBand,move24h,move7d,change24hVsMedianPct,change24hPercentile,athDrawdownBand,flags" && /capSharePct/.test(plain.method) && /withdrawn/.test(plain.withdrawn), "crypto-market: a row carries the computed columns only; the method and what was withdrawn are stated");
     fresh(); cg = marketPage;
     const scr = await market({ limit: "2", minMarketCap: "1e9", sort: "change24h_desc" });
     ok(calls[0].params.get("per_page") === String(SCREEN_UNIVERSE) && rawKeysOf(scr).length === 0, `crypto-market: a screen reads the top ${SCREEN_UNIVERSE} once and answers no source figure`);

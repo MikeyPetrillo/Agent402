@@ -15,7 +15,7 @@ import { tempoOfferedFor, tempoEnabled } from "./mpp-tempo.js";
 export const MPP_FLAGSHIP = [
   { slug: "search-lite", group: "Web", why: "Web search: up to five ranked results with title, URL and snippet." },
   { slug: "extract", group: "Web", why: "Read one known URL as clean markdown, with title, byline and word count." },
-  { slug: "crypto-price", group: "Crypto and markets", why: "Spot price, 24h change, volume and market cap for several coins in one call." },
+  { slug: "crypto-price", group: "Crypto and markets", why: "Checked spot price for several coins in one call: the gap to a second source, a staleness flag, and move, turnover and size bands." },
   { slug: "sol-price", group: "Crypto and markets", why: "USD price for up to 50 Solana token mints from the deepest DEX pair, with liquidity and the slot read on chain." },
   { slug: "perp-funding", group: "Crypto and markets", why: "Current perpetual funding rate, annualized, plus recent hourly prints." },
   { slug: "lending-rates", group: "Crypto and markets", why: "Aave v3 and Compound v3 supply and borrow rates read from the contracts, with the gap between the two per asset." },
