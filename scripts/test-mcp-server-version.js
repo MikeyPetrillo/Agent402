@@ -29,6 +29,30 @@ ok(registry.version === pkg.version, `the registry entry lists the package versi
   ok(missing === "0.0.0" && warned === 1, "a missing mcp/package.json reads as 0.0.0 with one warning");
   ok(real === pkg.version, "the package file's version is read as written");
 }
+// The registry entry lists every variable the package README's configuration
+// table documents, and that table holds every variable the package reads.
+{
+  const readme = readFileSync(join(ROOT, "mcp", "README.md"), "utf8");
+  const documented = [...readme.matchAll(/^\| `([A-Z][A-Z0-9_]+)` \|/gm)].map((m) => m[1]);
+  const listed = registry.packages[0].environmentVariables.map((e) => e.name);
+  const read = new Set();
+  for (const f of ["index.js", "init.js", "setup.js", "key-store.js", "config-dir.js", "media-output.js", "spend-ledger.js", "wallet-key.js", "wallet-new.js", "async-job.js", "stdio-call.js", "discovery.js", "networks.js"]) {
+    let src; try { src = readFileSync(join(ROOT, "mcp", f), "utf8"); } catch { continue; }
+    for (const m of src.matchAll(/process\.env\.([A-Z][A-Z0-9_]+)|env(?:Usd)?\(\s*"([A-Z][A-Z0-9_]+)"/g)) { const n = m[1] || m[2]; if (/^(AGENT402_|AGENT_KEY$|SOLANA_AGENT_KEY$)/.test(n)) read.add(n); }
+  }
+  ok(documented.length >= 15 && documented.includes("AGENT_KEY"), `the README configuration table is read (${documented.length} variables)`);
+  const unlisted = documented.filter((n) => !listed.includes(n));
+  const undocumented = listed.filter((n) => !documented.includes(n));
+  ok(unlisted.length === 0, `mcp/server.json lists every documented variable${unlisted.length ? `; missing: ${unlisted.join(", ")}` : ""}`);
+  ok(undocumented.length === 0, `every variable mcp/server.json lists is documented${undocumented.length ? `; extra: ${undocumented.join(", ")}` : ""}`);
+  const unknown = [...read].filter((n) => !documented.includes(n));
+  ok(unknown.length === 0, `every variable the package reads is in the README table${unknown.length ? `; missing: ${unknown.join(", ")}` : ""}`);
+  const secret = (n) => registry.packages[0].environmentVariables.find((e) => e.name === n)?.isSecret === true;
+  ok(["AGENT_KEY", "SOLANA_AGENT_KEY", "AGENT402_CREDITS_KEY"].every(secret), "the key variables are marked secret");
+  // An install line never carries a wallet key as an argument, where a
+  // shell keeps it in its history: the package README points at setup.
+  ok(!/-e\s+(?:SOLANA_)?AGENT_KEY=/.test(readme) && /agent402-mcp@\d+\.\d+\.\d+ setup/.test(readme), "the package README puts no wallet key on a command line and names setup");
+}
 const dockerfile = readFileSync(join(ROOT, "Dockerfile"), "utf8");
 ok(/^COPY\s+mcp\/package\.json\s+\.\/mcp\/package\.json\s*$/m.test(dockerfile), "the image copies mcp/package.json, which the connector reads at import");
 
