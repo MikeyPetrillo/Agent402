@@ -35,3 +35,11 @@ export const REPO_NAMESPACE = `io.github.${REPO_SLUG.split("/")[0]}`;
 
 /** A path inside the repository: repoUrl("issues"), repoUrl("wiki/Security-Model"). */
 export const repoUrl = (path = "") => (path ? `${REPO_URL}/${String(path).replace(/^\/+/, "")}` : REPO_URL);
+
+/** The repository tree at the commit this server was built from
+ *  (RAILWAY_GIT_COMMIT_SHA, else GIT_COMMIT_SHA), or null when the build does
+ *  not name one: the footer links it as the source of the running version. */
+export function runningSourceUrl(env = process.env) {
+  const sha = String(env.RAILWAY_GIT_COMMIT_SHA || env.GIT_COMMIT_SHA || "").trim().toLowerCase();
+  return /^[0-9a-f]{7,40}$/.test(sha) ? `${REPO_URL}/tree/${sha}` : null;
+}
