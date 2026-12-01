@@ -672,7 +672,7 @@ try {
     ok(r.failed && r.logged.some((l) => /under no DNS source zone-tool declares/.test(l)), "(dns) a failed query outside the declared zone FAILS");
     asked = [];
     r = await grade(dnsFails, [{ slug: "zone-tool", ok: false, error: "lookup failed: ESERVFAIL" }]);
-    ok(!r.failed && JSON.stringify(asked) === '["TXT origin.zone.example","TXT zone.example"]', `(dns) a resolver failure naming no query is read by the declared names (${asked.join(",")})`);
+    ok(r.failed && asked.length === 0 && r.logged.some((l) => /names no query/.test(l)), `(dns) a resolver failure naming no query FAILS without a read: it cannot be tied to the declared source (${asked.join(",") || "nothing asked"})`);
     const noStep = { error: `No step in the "dns-pack" pack succeeded, so there is nothing to return. zone-tool: ${TIMEOUT}; calc-tool: nothing to read` };
     r = await grade(dnsFails, [], { status: 502, json: noStep });
     ok(!r.failed && /^report - dns-pack: blocked by upstream, not ours \(no step ran; zone-tool: /.test(r.lines[0] || ""), `(dns) a no-step answer whose first step is so excused is reported blocked by upstream (${r.lines.join(" | ")})`);

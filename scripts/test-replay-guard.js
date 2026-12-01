@@ -22,6 +22,12 @@ import { serverSource } from "./lib/server-source.js";
 import { waitUntil } from "./lib/wait-until.js";
 delete process.env.REDIS_URL;
 const { paymentReplayKey, paymentValidBeforeMs, consumedHoldFor, createReplayGuard, CONSUMED_VALIDITY_MARGIN_MS, SETTLED_HOLD_MS, MAX_SETTLED_VALIDITY_HOLD_MS, MAX_SETTLED_MARK_HOLD_MS, MAX_VALIDITY_HOLD_MS } = await import("../src/replay-guard.js");
+// The earlier key names end on dates (LEGACY_NONCE_TWIN_ENDS,
+// LEGACY_BARE_ENTRY_ENDS). This suite's deploy-window cases read them
+// against a clock before both; the dated block below drives it across each.
+const { setLegacyNameClockForTest, LEGACY_NONCE_TWIN_ENDS, LEGACY_BARE_ENTRY_ENDS } = await import("../src/replay-guard.js");
+const TWIN_ENDS = Date.parse(LEGACY_NONCE_TWIN_ENDS), BARE_ENDS = Date.parse(LEGACY_BARE_ENTRY_ENDS);
+setLegacyNameClockForTest(() => TWIN_ENDS - 1);
 const { __setTestClient } = await import("../src/shared-limit.js");
 
 let passed = 0, failed = 0;
@@ -1321,6 +1327,74 @@ const { replayGuardStoreStatus } = await import("../src/replay-guard.js");
   } finally {
     globalThis.setInterval = realSetInterval;
     globalThis.clearInterval = realClearInterval;
+    __setTestClient(null);
+  }
+}
+
+// ---- The earlier key names end on their dates ------------------------------
+// A nonce key ("n2:") stops writing at its earlier name ("n:") on the first
+// date and stops reading it on the second; an untagged entry at any earlier
+// name holds nothing from the second. A "c:" name keeps its tagged entries
+// (one header under two derivations) on both sides.
+{
+  const A = "0x" + "a".repeat(40);
+  const keyOf = (o) => paymentReplayKey(fakeReq({ "x-payment": evmCred(o) }));
+  const nName = (k) => "n:" + k.split(":")[2];
+  const mem = memoryRedis();
+  __setTestClient(mem);
+  try {
+    ok(Number.isFinite(TWIN_ENDS) && Number.isFinite(BARE_ENDS) && TWIN_ENDS < BARE_ENDS, `dated: the write date (${LEGACY_NONCE_TWIN_ENDS}) comes before the read date (${LEGACY_BARE_ENTRY_ENDS})`);
+    ok(BARE_ENDS - TWIN_ENDS >= SETTLED_HOLD_MS, "dated: the read date leaves at least an earlier build's own hold after the write date");
+    const g = createReplayGuard(), g2 = createReplayGuard();
+    // Before the first date: written and read.
+    setLegacyNameClockForTest(() => TWIN_ENDS - 1);
+    const k1 = keyOf({ nonce: "0xd1", from: A });
+    ok(await g.begin(k1) === "ok" && Boolean(await mem.get("replay:f:" + nName(k1))), "dated, before the write date: a claim is written at the nonce key's earlier name");
+    await g.settle(k1);
+    ok(String(await mem.get("replay:c:" + nName(k1))).startsWith("v2|"), "dated, before the write date: so is the tagged consumed mark");
+    // From the first date: nothing is written there, an earlier build's entries are still read.
+    setLegacyNameClockForTest(() => TWIN_ENDS);
+    const k2 = keyOf({ nonce: "0xd2", from: A });
+    ok(await g.begin(k2) === "ok" && !(await mem.get("replay:f:" + nName(k2))), "dated, from the write date: no claim is written at the earlier name");
+    ok(await g2.begin(k2) === "inflight", "dated, from the write date: the payment's own name still refuses a concurrent copy");
+    await g.settle(k2);
+    ok(!(await mem.get("replay:c:" + nName(k2))) && Boolean(await mem.get("replay:c:n2:" + k2.split(":")[1])), "dated, from the write date: the consumed mark is written under the payment's own name only");
+    ok(await g2.begin(k2) === "consumed" && await g2.held(k2) === "consumed", "dated, from the write date: and still refuses a re-send");
+    const k3 = keyOf({ nonce: "0xd3", from: A });
+    await mem.set("replay:c:" + nName(k3), String(Date.now()), { EX: 3600 });
+    ok(await g.begin(k3) === "consumed" && await g.held(k3) === "consumed", "dated, between the dates: an untagged mark at the earlier name is still honored");
+    const k4 = keyOf({ nonce: "0xd4", from: A });
+    await mem.set("replay:f:" + nName(k4), String(Date.now()), { NX: true, EX: 120 });
+    ok(await g.begin(k4) === "inflight" && await g.held(k4) === "inflight", "dated, between the dates: so is an untagged claim there");
+    ok(!(await mem.get("replay:f:n2:" + k4.split(":")[1])), "dated, between the dates: the refused call gave back its own claim");
+    // From the second date: the earlier name is not read.
+    setLegacyNameClockForTest(() => BARE_ENDS - 1);
+    ok(await g.held(k3) === "consumed", "dated, a moment before the read date: the untagged mark still holds");
+    setLegacyNameClockForTest(() => BARE_ENDS);
+    const gets = [];
+    const realGet = mem.get.bind(mem), realMGet = typeof mem.mGet === "function" ? mem.mGet.bind(mem) : null;
+    mem.get = async (k) => { gets.push(k); return realGet(k); };
+    if (realMGet) mem.mGet = async (ks) => { gets.push(...ks); return realMGet(ks); };
+    ok(await g.held(k3) === null && await g.begin(k3) === "ok", "dated, from the read date: an untagged mark at the earlier name holds nothing");
+    await g.release(k3);
+    ok(await g.held(k4) === null && await g.begin(k4) === "ok", "dated, from the read date: nor does an untagged claim there");
+    await g.release(k4);
+    ok(gets.length > 0 && !gets.some((k) => String(k).startsWith("replay:c:n:") || String(k).startsWith("replay:f:n:")), "dated, from the read date: a nonce key's earlier name is not read at all");
+    mem.get = realGet; if (realMGet) mem.mGet = realMGet;
+    ok(await g2.begin(k2) === "consumed", "dated, from the read date: a payment settled under its own name is still refused");
+    // A "c:" name: its untagged entries end on the read date, its tagged ones never.
+    const t1 = `t2:${"1".repeat(64)}:${"e".repeat(64)}`, t1other = `t2:${"2".repeat(64)}:${"e".repeat(64)}`;
+    await mem.set("replay:c:c:" + "f".repeat(64), String(Date.now()), { EX: 3600 });
+    ok(await g.held(`t2:${"3".repeat(64)}:${"f".repeat(64)}`) === null, "dated, from the read date: an untagged mark at a header-hash name holds nothing");
+    setLegacyNameClockForTest(() => BARE_ENDS - 1);
+    ok(await g.held(`t2:${"3".repeat(64)}:${"f".repeat(64)}`) === "consumed", "dated, before the read date: it did");
+    setLegacyNameClockForTest(() => BARE_ENDS);
+    ok(await g.begin(t1) === "ok" && String(await mem.get("replay:f:c:" + "e".repeat(64))).startsWith("v2|t2:"), "dated, from both dates: a header-hash name is still claimed, tagged");
+    ok(await g2.begin(t1other) === "inflight", "dated, from both dates: the same header under another derivation is refused in flight");
+    await g.settle(t1);
+    ok(await g2.begin(t1other) === "consumed" && await g2.held(t1other) === "consumed", "dated, from both dates: and consumed once settled");
+  } finally {
+    setLegacyNameClockForTest(() => TWIN_ENDS - 1);
     __setTestClient(null);
   }
 }

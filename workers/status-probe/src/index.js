@@ -35,15 +35,35 @@ import { REOPEN_WINDOW_MS, reopenCandidate } from "./reopen-window.js";
 const REQUIRED_NETWORK = "eip155:8453"; // Base is always expected in the offer
 const CATALOG_FLOOR = 400; // matches the heartbeat + sync-count floor
 
-/** Fetch with a hard timeout so one hung endpoint can't stall the whole run. */
+/** Fetch with a hard timeout so one hung endpoint can't stall the whole run.
+ *  A redirect is never followed unless the caller asks (`redirect: "follow"`):
+ *  the answer read is the one the probed address gave. Followed, a redirect
+ *  would be graded as the page it led to, a POST behind a 301 would arrive as
+ *  a GET, and the token header a probe carries would go to wherever the
+ *  redirect pointed. A 3xx therefore reads as that check's failure. */
 async function grab(url, init = {}, ms = 15000) {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), ms);
   try {
-    return await fetch(url, { ...init, signal: ctl.signal });
+    return await fetch(url, { redirect: "manual", ...init, signal: ctl.signal });
   } finally {
     clearTimeout(t);
   }
+}
+
+export const DEFAULT_PROD = "https://agent402.tools";
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
+/** The origin a run probes, from the PROD variable. Plain http is read as
+ *  https (the probe's token never leaves in the clear, and no check starts on
+ *  the address that only redirects), except to a loopback host, which is a
+ *  local stub. Anything that is not an http(s) URL reads as the default. */
+export function probeTarget(raw) {
+  let u;
+  try { u = new URL(String(raw || DEFAULT_PROD)); } catch { return DEFAULT_PROD; }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return DEFAULT_PROD;
+  if (u.username || u.password) return DEFAULT_PROD;
+  if (u.protocol === "http:" && !LOOPBACK_HOSTS.has(u.hostname)) u.protocol = "https:";
+  return u.origin + u.pathname.replace(/\/+$/, "");
 }
 
 // ---------------------------------------------------------------------------
@@ -362,6 +382,8 @@ export const MAX_ISSUE_WRITES = 16;
 
 async function gh(path, token, init = {}) {
   return grab(`https://api.github.com${path}`, {
+    // The issues API answers a moved repository with a redirect on its own host.
+    redirect: "follow",
     ...init,
     headers: {
       Accept: "application/vnd.github+json",
@@ -1579,7 +1601,7 @@ async function openOrReopen(token, title, now, closedList) {
 export async function syncAlarms(env, { fetchStatus, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), confirmDelayMs = CONFIRM_DELAY_MS, openList = null, maxWrites = MAX_ISSUE_WRITES, probe = null } = {}) {
   const token = env.GITHUB_ISSUES_TOKEN;
   if (!token) return { opened: [], closed: [], bad: [], error: "no GITHUB_ISSUES_TOKEN (alarms disabled)" };
-  const prod = env.PROD || "https://agent402.tools";
+  const prod = probeTarget(env.PROD);
   // Two endpoints, one reading. /api/status is fetched alongside because the
   // settlement alarm lives there; a failure to read it is NOT fatal - the
   // gateway alarms are still judgeable, and an absent status simply makes the
@@ -1712,7 +1734,7 @@ export const DOWN_TITLE = "Scheduled check needs review: availability";
 export async function syncOutage(env, { apiFailed, detail = "", sleep = (ms) => new Promise((r) => setTimeout(r, ms)), confirmDelayMs = 45000, healthRead, openList = null } = {}) {
   const token = env.GITHUB_ISSUES_TOKEN;
   if (!token) return { action: "none", error: "no GITHUB_ISSUES_TOKEN" };
-  const prod = env.PROD || "https://agent402.tools";
+  const prod = probeTarget(env.PROD);
   const read = healthRead || (async () => { try { return (await grab(`${prod}/health`, {}, 15000)).ok; } catch { return false; } });
   let down = false;
   if (apiFailed) {
@@ -1756,7 +1778,7 @@ export function tokenEquals(got, want) {
 // `timing` exists for the tests (no real 20 s / 30 s pauses); the scheduler and
 // /run pass nothing.
 export async function run(env, timing = {}) {
-  const prod = env.PROD || "https://agent402.tools";
+  const prod = probeTarget(env.PROD);
   const token = probeToken(env);
   if (!token) {
     // Fail loudly in the log rather than posting unauthenticated: a silent skip

@@ -29,7 +29,7 @@ import { markAiVoice } from "../ai-voice.js";
 import { OPENROUTER_ATTRIBUTION } from "../openrouter-attribution.js";
 import { upstreamCosts, upstreamCostsLoaded, rowRateAt, REQUIRED_MODEL_ROWS } from "../upstream-costs.js";
 export { OPENROUTER_ATTRIBUTION };
-import { meterMarkup, METER_FLOOR_USD, METER_MIN_SETTLE_USD, setMeterSentinel, recordStreamedUsage } from "../gateway-meter.js";
+import { meterMarkup, METER_MIN_SETTLE_USD, meteredQuoteRawUsd, setMeterSentinel, recordStreamedUsage } from "../gateway-meter.js";
 import { flattenNamespaceForChat } from "./tool-namespaces.js";
 import { createHash, createHmac } from "node:crypto";
 // Static import (not agent-kit's lazy pattern): validateRequest must stay
@@ -4851,6 +4851,7 @@ function makeHandler(routeTier) {
       const price = directPriceDecision(outbound.model, { inputTokens, outputTokens: plan.body.max_tokens, maxPrice: outbound.provider?.max_price });
       if (!price.go) { noteDirectSkip(price.skip); return false; }
       if (price.probe) noteDirectSkip("measure_probe_sent");
+      if (price.admitted) noteDirectSkip("measure_admit_sent");
       if (!directShareDraw(directCfg)) { noteDirectSkip("share"); return false; }
       const grant = directBreakerTake();
       if (!grant) { noteDirectSkip("breaker_open"); return false; }
@@ -5099,7 +5100,8 @@ function meteredQuoteFromNormalized(body, imageCount) {
   const markup = meterMarkup();
   if (markup == null || !upstreamCostsLoaded()) return TIERS["v1-chat-metered"].maxQuoteUsd;
   const wc = worstCaseUpstreamCost(body, TIERS["v1-chat-metered"], imageCount);
-  const raw = Math.max(METER_MIN_SETTLE_USD, wc.totalUsd * markup + METER_FLOOR_USD);
+  const raw = meteredQuoteRawUsd(wc.totalUsd * markup);
+  if (raw == null) return TIERS["v1-chat-metered"].maxQuoteUsd;
   return Math.ceil(raw * 1e6) / 1e6; // round UP to a micro-dollar: never quote below the arithmetic
 }
 /** Metered quote for an already-validated PROBE (a body shaped the way

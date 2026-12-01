@@ -4,13 +4,19 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (50 scripts, one process each)
+# @step 1: Offline suites (53 scripts, one process each)
 # "Router Sybil resistance (M6 — Attack IV: per-seller diversity cap, metadata-injection listings dropped)"
 t node scripts/test-router-sybil.js
 # Data-kit tests (barcode-lookup, fx-rate, weather-forecast — live keyless APIs)
 t node scripts/test-data-kit.js
 # Holidays kit: public-holidays v4 contract, cache bounds, business-day math on published calendars, rails, exchanges (offline)
 t node scripts/test-holidays-kit.js
+# Dated rows: calendars that run out, paths that switch themselves off on a date, renewals; graded on both sides of each date (offline)
+t node scripts/test-dated-rows.js
+# Dependency holds: a version-range ignore starts after the installed line, no reason names another Node major, Socket accepts name held versions (offline)
+t node scripts/test-dependency-holds.js
+# Deploy job's Bazaar gate: validator runs graded per route, the step's own shell driven with canned runs (offline)
+t node scripts/test-bazaar-gate.js
 # id-validate, build-log-triage, json-repair vectors and bounds (offline)
 t node scripts/test-validate-more-kit.js
 # The sweeps' server answers examples naming its own /samples/ and /fixtures/ files from itself, never production (offline)

@@ -5,7 +5,7 @@
 // spend (OpenAI, OpenRouter, …) is already burned by the time the facilitator
 // rejects the dead txn. algokit's DEFAULT validity window is 10 rounds (~28s),
 // so any tool slower than that fails deterministically for default-configured
-// buyers: proven live by image-gen-premium (~60s of gpt-image-2) in sweep run
+// buyers: proven live by image-gen-premium (~60s of image generation) in sweep run
 // 29974531159 ("txn dead: round 63358474 outside of 63358452--63358462").
 //
 // This guard rejects BEFORE the handler runs — a 422 cancels settlement, the
@@ -27,7 +27,7 @@ const AVG_ROUND_SECONDS = 2.8;
 // better for both sides.
 const DEFAULT_REQUIRED_SECONDS = 20;
 export const SLOW_TOOL_SECONDS = {
-  "image-gen-premium": 90, // gpt-image-2 medium 1536: ~35-50s typical, 75s upstream cap
+  "image-gen-premium": 90, // medium quality at 1536: ~35-50s typical, 75s upstream cap
   // A decision is answered within its depth budget (at most 26s) plus the
   // service call's margin; the signed window must outlive that.
   "decide": 35,

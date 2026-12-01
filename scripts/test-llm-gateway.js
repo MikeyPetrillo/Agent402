@@ -1510,6 +1510,17 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   const mid = meteredQuoteUsd({ model: "anthropic/claude-opus-5", messages: [{ role: "user", content: "write an essay" }], max_tokens: 2000 });
   const more = meteredQuoteUsd({ model: "anthropic/claude-opus-5", messages: [{ role: "user", content: "write an essay" }], max_tokens: 4000 });
   ok(mid.usd > M.price && more.usd > mid.usd, "the quote grows with max_tokens on a priced model");
+  {
+    // Above the plateau the quote is the marked-up worst case plus the meter
+    // floor (one settlement), rounded up to a micro-dollar; on it, the from price.
+    const { worstCaseUpstreamCost: wcOf } = await import("../src/tools/llm-gateway-kit.js");
+    const { meterMarkup, METER_FLOOR_USD, METER_FROM_PLATEAU_USD } = await import("../src/gateway-meter.js");
+    const midBody = { model: "anthropic/claude-opus-5", messages: [{ role: "user", content: "write an essay" }], max_tokens: 2000 };
+    const cost = wcOf(validateRequest(midBody, "v1-chat-metered"), M, 0).totalUsd * meterMarkup();
+    ok(cost > METER_FROM_PLATEAU_USD && mid.usd === Math.ceil((cost + METER_FLOOR_USD) * 1e6) / 1e6 && mid.usd - cost >= M.price - 1e-9, "a priced quote is its marked-up worst case plus the meter floor: what is left over the model's cost is at least one settlement");
+    const tinyCost = wcOf(validateRequest({ model: "openai/gpt-5-nano", messages: [{ role: "user", content: "hi" }], max_tokens: 5 }, "v1-chat-metered"), M, 0).totalUsd * meterMarkup();
+    ok(tinyCost > 0 && tinyCost <= METER_FROM_PLATEAU_USD, "the nano \"hi\" sits on the plateau, which is why it quotes the from price");
+  }
   // claude-fable-5.1 is the priciest admitted row with no upstream expiration
   // date (gpt-5-pro, priced above it, retires 2026-12-11).
   const huge = meteredQuoteUsd({ model: "anthropic/claude-fable-5.1", messages: [{ role: "user", content: "x ".repeat(95000) }], max_tokens: 8192, n: 2 });

@@ -522,6 +522,70 @@
     {
       "q": "current ethereum price",
       "top": "crypto-price"
+    },
+    {
+      "q": "monitor a website for changes",
+      "top": "page-change"
+    },
+    {
+      "q": "what changed on this website",
+      "top": "page-change"
+    },
+    {
+      "q": "text to speech voiceover",
+      "top": "tts"
+    },
+    {
+      "q": "mcp server risk assessment",
+      "top": "mcp-package-check"
+    },
+    {
+      "q": "mcp server risk evaluation",
+      "top": "mcp-package-check"
+    },
+    {
+      "q": "database authorization before a production postgres write",
+      "top": "sql-guard"
+    },
+    {
+      "q": "x402 compatibility",
+      "top": "x402-audit"
+    },
+    {
+      "q": "x402 diagnostics",
+      "top": "x402-audit"
+    },
+    {
+      "q": "csv data quality profiling",
+      "top": "csv-lint"
+    },
+    {
+      "q": "tabular data audit",
+      "top": "csv-lint"
+    },
+    {
+      "q": "canonicalize json sort keys",
+      "top": "json-format"
+    },
+    {
+      "q": "website audit",
+      "top": "domain-audit"
+    },
+    {
+      "q": "text summarization",
+      "top": "summarize"
+    },
+    {
+      "q": "whale transfers",
+      "top": "asset-transfers"
+    },
+    {
+      "q": "cited answer",
+      "top": "answer"
+    },
+    {
+      "q": "validate utm",
+      "top": "url-parse"
     }
   ],
   "gaps": [

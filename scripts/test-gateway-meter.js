@@ -1,6 +1,6 @@
 // The metered-settlement pricing rule.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { meteredUsd, meterMarkup, METER_FLOOR_USD, METER_MIN_SETTLE_USD, isMeterable, applyMeteredSettlement } from "../src/gateway-meter.js";
+import { meteredUsd, meterMarkup, METER_FLOOR_USD, METER_MIN_SETTLE_USD, METER_FROM_PLATEAU_USD, meteredQuoteRawUsd, isMeterable, applyMeteredSettlement } from "../src/gateway-meter.js";
 import { setUpstreamCostsForTest } from "../src/upstream-costs.js";
 
 // The real markup is private; the rule is tested on a FAKE one.
@@ -9,6 +9,24 @@ const METER_MARKUP = meterMarkup();
 
 let pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { console.error("FAIL:", m); process.exit(1); } };
+
+// The fixed part of a metered quote is one settlement: the smallest amount
+// the rail is proven to settle. Under that, the quote of a small call could
+// not carry its own settle. (0.001 is the measured pass recorded beside
+// METER_MIN_SETTLE_USD; a lower override of that variable does not lower it.)
+ok(METER_FLOOR_USD >= 0.001 && METER_FLOOR_USD >= METER_MIN_SETTLE_USD, `the quote's fixed part is at least one settlement (${METER_FLOOR_USD} vs ${METER_MIN_SETTLE_USD})`);
+// The quote: above the plateau, the marked-up worst case plus the floor, so
+// what is left after the model's cost is never under one settlement.
+for (const cost of [METER_FROM_PLATEAU_USD + 1e-6, 0.0002, 0.001, 0.0053, 0.02, 0.4]) {
+  const q = meteredQuoteRawUsd(cost);
+  ok(Math.abs(q - (cost + METER_FLOOR_USD)) < 1e-12 && q - cost >= METER_MIN_SETTLE_USD - 1e-12, `a quote for a marked-up worst case of ${cost} carries the floor on top (${q})`);
+}
+// On the plateau (no model work to speak of) the quote is the smallest
+// settle: the tier's "from" price, and what the listing keep-alive pays.
+ok(METER_FROM_PLATEAU_USD > 0 && METER_FROM_PLATEAU_USD <= METER_MIN_SETTLE_USD / 20, `the plateau is at most a twentieth of one settle (${METER_FROM_PLATEAU_USD})`);
+for (const cost of [0, 1e-6, METER_FROM_PLATEAU_USD]) ok(meteredQuoteRawUsd(cost) === METER_MIN_SETTLE_USD, `a marked-up worst case of ${cost} is quoted at the smallest settle`);
+ok(meteredQuoteRawUsd(METER_FROM_PLATEAU_USD + 1e-6) > meteredQuoteRawUsd(METER_FROM_PLATEAU_USD), "the quote never falls as the worst case grows");
+for (const bad of [NaN, -1, Infinity, "abc", undefined]) ok(meteredQuoteRawUsd(bad) === null, `a worst case that is not a cost (${String(bad)}) has no quote`);
 
 // What this exists to fix: a small flat-tier call pays the whole tier price.
 // Metered, a small call bills whichever floor is higher - ours, or the one the

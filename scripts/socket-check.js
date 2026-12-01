@@ -67,9 +67,10 @@ const ADVISORY_TYPES = new Set([
 // Documented accepts, keyed "namespace/name@version:alertType" (one exact
 // version, so a later version of the same package is judged afresh) or
 // "namespace/name:alertType". Each entry needs a REASON - an allowlist
-// without justification is just a mute button.
+// without justification is just a mute button. An exact-version entry is
+// removed when no scanned lockfile holds that version any more
+// (scripts/test-dependency-holds.js).
 const ACCEPTED = new Map([
-  ["zod@3.25.76:cve", "GHSA-mrhx-c7xc-m3w5 (memory on a large failing array) is patched only in zod 4.6.6+; no patched 3.x exists. zod 3 is held by the x402, CDP and image libraries, which parse header-sized or our own inputs; the MCP SDK, which parses request bodies, is pinned to zod 4.6.7 by overrides. Drop this entry when those libraries move to zod 4."],
 ]);
 
 const warn = (msg) => console.log(`\n::warning::${msg}\n[socket] ${msg}`);

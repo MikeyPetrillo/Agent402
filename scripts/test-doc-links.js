@@ -51,6 +51,25 @@ ok(real.length === 0, `no dead internal link in the repository's markdown${real.
 const wf = readFileSync(join(ROOT, ".github/workflows/doc-links.yml"), "utf8");
 ok(/\n  schedule:\n/.test(wf) && !/\n  (push|pull_request|pull_request_target):/.test(wf), "doc-links.yml runs on a schedule (and by hand), never on a push or pull request");
 ok(/node scripts\/doc-links\.js --external/.test(wf) && /permissions:\n\s+contents: read/.test(wf), "it runs the external check with a read-only token");
+// A failed weekly run pages: one issue under the fixed neutral title, filed by
+// the one opener, closed by the first passing run; and the run itself still
+// fails, after the page. The step that fetches outside pages holds no token.
+{
+  const { load } = await import("js-yaml");
+  const job = load(wf).jobs["doc-links"];
+  const steps = job.steps || [];
+  const at = (re) => steps.findIndex((x) => re.test(String(x.run || "")));
+  const checkAt = at(/doc-links\.js --external/), pageAt = at(/check-issue\.js/), failAt = at(/exit 1/);
+  const page = steps[pageAt] || {}, checkStep = steps[checkAt] || {};
+  ok(checkAt >= 0 && pageAt > checkAt && failAt > pageAt, "the check runs, then the page step, then the step that fails the run");
+  ok(checkStep.id === "check" && /PIPESTATUS\[0\]/.test(checkStep.run) && /exit 0/.test(checkStep.run) && !checkStep.env && !job.env, "the check step records its exit code and holds no token (nor does the job)");
+  ok(/TITLE="Scheduled check needs review: doc-links"/.test(page.run) && page.if === "always()" && /steps\.check\.outputs\.exit/.test(String(page.env?.RESULT)), "the page step reads the check's exit code under the neutral title, whatever the earlier steps did");
+  ok(/if \[ "\$RESULT" != "0" \]/.test(page.run) && /node scripts\/check-issue\.js --title "\$TITLE"/.test(page.run) && /gh issue close "\$OPEN"/.test(page.run), "a failed run opens or comments through the one opener; a passing run closes the open issue");
+  ok(!/check\.log/.test(page.run), "nothing the check printed reaches the issue");
+  const failStep = steps[failAt] || {};
+  ok(failStep.if === "always()" && /\[ "\$RESULT" = "0" \] \|\|/.test(failStep.run), "the run still fails on a dead link (or a check that never reported)");
+  ok(/issues: write/.test(wf), "the token may write issues");
+}
 
 console.log(`\ntest-doc-links: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

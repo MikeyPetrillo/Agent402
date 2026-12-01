@@ -206,6 +206,16 @@ export const nonceClaimKey = (network, nonce, from = "") => {
 // its settled claims last (SETTLED_TTL_SECONDS): an untagged claim there is an
 // earlier build's and is honored; this build's own is tagged (LEGACY_TAG), so
 // another signer's claim on the same nonce is not.
+// The earlier build's last settled claim lapses SETTLED_TTL_SECONDS after the
+// deploy that replaced it, so from LEGACY_CLAIM_ENDS the name is neither read
+// nor written: nothing an earlier build wrote there is left to honor. A
+// tagged claim taken before that moment is still released by its holder. A
+// build from before the signer joined the key must not be deployed again
+// once this date has passed (it would read none of this build's claims).
+export const LEGACY_CLAIM_ENDS = "2026-12-10T00:00:00Z";
+const LEGACY_CLAIM_ENDS_MS = Date.parse(LEGACY_CLAIM_ENDS);
+/** True while the earlier build's claim name is still read and written. */
+export const legacyClaimActive = (now = Date.now()) => now < LEGACY_CLAIM_ENDS_MS;
 export const legacyNonceClaimKey = (network, nonce) => `nonce:${String(network)}:${String(nonce).toLowerCase()}`;
 // A Stellar address is kept as signed (never case-folded); the nonce is an
 // int64 in decimal.
@@ -281,7 +291,7 @@ export const DUPLICATE_AUTHORIZATION = "duplicate_authorization";
  * Register BEFORE the settle-failure hooks; register the release with
  * registerSettlementClaimRelease AFTER them.
  */
-export function registerSettlementClaimHooks(server) {
+export function registerSettlementClaimHooks(server, { now = () => Date.now() } = {}) {
   server.onBeforeVerify((ctx) => { try { stamp(reqOf(ctx)); } catch { /* never touch a payment */ } });
   server.onBeforeSettle(async (ctx) => {
     let refuse = false;
@@ -305,7 +315,8 @@ export function registerSettlementClaimHooks(server) {
       // tagged, so neither build serves the other's payment twice. Another
       // signer's tagged claim on the same nonce is a different payment.
       // An earlier build never claimed a Permit2 authorization, so it has no such name.
-      const legacy = a && !a.permit2 && !refuse ? legacyNonceClaimKey(a.network, a.nonce) : null;
+      // Off from LEGACY_CLAIM_ENDS (legacyClaimActive).
+      const legacy = a && !a.permit2 && !refuse && legacyClaimActive(now()) ? legacyNonceClaimKey(a.network, a.nonce) : null;
       if (legacy && legacy !== keys[0]) {
         const r = await claimSettlementKey(legacy, LEGACY_TAG + s.id, { ttlSeconds: INFLIGHT_TTL_SECONDS });
         if (r.claimed) { if (!s.nonceKeys.includes(legacy)) s.nonceKeys.push(legacy); }

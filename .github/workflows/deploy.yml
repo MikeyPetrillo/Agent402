@@ -2073,7 +2073,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (50 scripts, one process each)
+      - name: Offline suites (53 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 1
 
       - name: "Redis integration (the REAL client against a REAL server — cap-of-1, refund, cache round trip; the gap that made a redis major bump undecidable)"
@@ -3937,9 +3937,10 @@ jobs:
       #
       # If a publish ever fails auth: the trusted-publisher config for THAT
       # package is missing or its fields do not match exactly (the
-      # environment name includes the spaces around the slash). Rollback, if
-      # ever needed, is re-adding `env: NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}`
-      # to the publish steps - the token stays valid until ~January 2027.
+      # environment name includes the spaces around the slash). The fix is
+      # that package's trusted-publisher entry on npmjs.com (owner, repo,
+      # workflow file and environment, each spelled as above), then a re-run
+      # of this job. There is no token to fall back to.
       - name: Upgrade npm for trusted publishing (OIDC)
         run: |
           npm install -g npm@11.19.0 --ignore-scripts
@@ -4587,10 +4588,10 @@ jobs:
       contents: read
       actions: read
     # F01: bind the production-mutating job to the protected GitHub environment.
-    # Today this just associates the job; once the owner configures the
-    # environment with a required reviewer + deploy-branch policy, every deploy
-    # pauses for human approval and can read environment-scoped secrets. Repo
-    # secrets keep working until they are migrated to the environment.
+    # The environment carries a deploy-branch policy and nobody reviews a run:
+    # a run from a branch outside the policy cannot start this job, and a run
+    # on main starts it at once. The job reads repo-level secrets; an
+    # environment-scoped secret would reach it the same way.
     environment: "agent402 / production"
     env:
       RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
@@ -5464,9 +5465,13 @@ jobs:
           X_BEARER_TOKEN: ""
           WALLET_ADDRESS: ""
         run: |
-          BEST=9
-          INVALID=0
+          # Graded per route over the runs (scripts/bazaar-gate.js): a route
+          # passes when any run reads it valid, fails when a run reads it
+          # INVALID and none reads it valid, and is only warned about when no
+          # run could read it. A run's own exit code decides nothing.
+          GATE=9
           HINT=""
+          RUNS=""
           for i in 1 2 3; do
             set +e
             OUT=$(TARGET_URL=https://agent402.tools node scripts/bazaar-validate.js 2>&1); CODE=$?
@@ -5474,17 +5479,21 @@ jobs:
             echo "--- run $i: exit $CODE"
             echo "$OUT" | grep -E '^(FAIL|\?\?) |INVALID|UNREADABLE' || true
             echo "$OUT" | tail -40
-            if [ "$CODE" -lt "$BEST" ]; then BEST=$CODE; fi
-            if [ "$CODE" = "1" ]; then INVALID=$((INVALID + 1)); fi
+            printf '%s\n' "$OUT" > "$RUNNER_TEMP/bazaar-run-$i.txt"
+            RUNS="$RUNS $RUNNER_TEMP/bazaar-run-$i.txt"
             if echo "$OUT" | grep -q '^NONJSON-INVALID '; then HINT=" If the failing route is a binary listing, X402_BINARY_LISTINGS=off on the service returns every listing to its earlier shape."; fi
-            if [ "$CODE" = "0" ]; then break; fi
+            set +e
+            VERDICT=$(node scripts/bazaar-gate.js $RUNS); GATE=$?
+            set -e
+            echo "$VERDICT"
+            if [ "$GATE" = "0" ]; then break; fi
             if [ "$i" -lt 3 ]; then sleep 60; fi
           done
           echo "$OUT" | grep '^WARN not-indexed ' | while IFS= read -r LINE; do echo "::warning::Bazaar: $LINE"; done || true
-          case "$BEST" in
+          case "$GATE" in
             0) echo "Every checked route validates on the new build." ;;
-            2) echo "::warning::The Bazaar validator could not be read on any run (CDP-side); no listing verdict for this build." ;;
-            *) echo "::error::No Bazaar validator run was clean against the new build: $INVALID of $i run(s) read a checked route INVALID, the rest could not be read.$HINT"; exit 1 ;;
+            2) echo "::warning::The Bazaar validator could not read every checked route on any run (CDP-side); no listing verdict for those routes on this build." ;;
+            *) echo "::error::A checked route read INVALID against the new build and valid on no run (of $i); the routes are listed above. A route no run could read could not be read.$HINT"; exit 1 ;;
           esac
 
       # Every install line (README, guides, llms-install.md, the connector's

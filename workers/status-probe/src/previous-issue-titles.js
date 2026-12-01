@@ -43,6 +43,7 @@ export const PREVIOUS_TITLES = Object.freeze({
   "direct-upstream": ["directUpstream: the direct upstream is degraded"],
   "direct-upstream-balance": ["directUpstreamBalance: the direct upstream's prepaid balance is exhausted"],
   "direct-upstream-spend": ["directUpstreamSpend: the direct upstream's daily spend is high"],
+  "doc-links": [],
   "discovery-consistency": ["Discovery self-consistency: live prod drifted from source"],
   "evm-buyer-wallets": ["EVM chains upstream buyer wallet LOW (x402)"],
   "evm-buyer-wallets-read": ["EVM chains upstream buyer wallet UNREADABLE (x402)"],

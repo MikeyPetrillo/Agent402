@@ -342,6 +342,17 @@ for (const file of ["spend.yml", "algorand-rail-canary.yml"]) {
   const npmSecrets = (l) => [...l.matchAll(SECRET_REF)].map((m) => m[1] || m[2]).filter((n) => /npm/i.test(n));
   const holders = files.filter((f) => liveLines(f).some((l) => npmSecrets(l).length || /^\s*NODE_AUTH_TOKEN\s*:/i.test(l) || /^\s*NPM_CONFIG_[A-Z0-9_]*AUTH[A-Z0-9_]*\s*:/i.test(l)));
   ok(holders.length === 0, `no workflow reads an npm secret (any case, dot or index) or binds NODE_AUTH_TOKEN or an npm_config auth variable (${holders.join(", ") || "none"})`);
+  // A comment is read too: a rollback note that says to bind an npm secret
+  // names a secret that does not exist and a way of publishing the registry
+  // is retiring.
+  const commentLines = (f) => readFileSync(new URL(f, dir), "utf8").split("\n").filter((l) => /^\s*#/.test(l));
+  const advised = files.filter((f) => commentLines(f).some((l) => npmSecrets(l).length || /NODE_AUTH_TOKEN\s*:/i.test(l)));
+  ok(advised.length === 0, `no workflow comment advises binding an npm secret or NODE_AUTH_TOKEN (${advised.join(", ") || "none"})`);
+  // deploy.yml's environment is a branch policy with no reviewer: its
+  // comments must not describe an approval pause its jobs do not have.
+  const envs = [...new Set(readFileSync(new URL("deploy.yml", dir), "utf8").split("\n").map((l) => /^\s+environment:\s*["']?([^"'#]+?)["']?\s*$/.exec(l)?.[1]).filter(Boolean))];
+  const pauses = commentLines("deploy.yml").filter((l) => /human approval|required reviewer|pauses? for/i.test(l));
+  ok(envs.length === 1 && pauses.length === 0, `deploy.yml binds one environment (${envs.join(", ")}) and no comment there describes a reviewer pause (${pauses.length} such lines)`);
   const dumps = files.filter((f) => liveLines(f).some((l) => /toJSON\(\s*secrets\s*\)/i.test(l)));
   ok(dumps.length === 0, `no workflow hands a step every secret through toJSON(secrets) (${dumps.join(", ") || "none"})`);
   // A token can reach npm without an env binding: a run line that sets the

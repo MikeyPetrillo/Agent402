@@ -17,15 +17,20 @@
 //      route's prompt price plus the clamped max_tokens at its completion
 //      price, direct against the lowest routable OpenRouter endpoint, with the
 //      threshold (below) applied; a call that does not pass stays on OpenRouter.
-//   3. A measured backstop: each served answer's reported cost is scored
+//   3. A measure: each served answer's reported cost is scored
 //      against what that same route's listed prices (the book at the time)
 //      charge for the same prompt and completion tokens, a realized-to-listed
 //      ratio per route per model. A side holding the minimum sample scales
 //      its listed per-call figure by its own ratio before the comparison above,
 //      so unlike traffic (direct serves text-only calls, OpenRouter also the
-//      model's tool calls) is never compared as is. A call the scaled
-//      comparison keeps on OpenRouter still goes direct on a small probe share,
-//      so the direct ratio keeps getting samples and the model can come back.
+//      model's tool calls) is never compared as is. Once a side holds its
+//      sample the scaled comparison decides both ways: it keeps a call on
+//      OpenRouter that the listing would send direct, and sends direct a call
+//      the listing would keep (OpenRouter's answers bill above its lowest
+//      listed endpoint when another endpoint serves them). A call the listing
+//      passes and the scaled comparison keeps on OpenRouter still goes direct
+//      on a small probe share, so the direct ratio keeps getting samples and
+//      the model can come back.
 //
 // Fail closed (the call goes to OpenRouter): no book yet, a book older than
 // three refresh intervals, a model missing from the direct listing, a prompt
@@ -335,16 +340,20 @@ export function directPriceDecision(orId, { inputTokens, outputTokens, maxPrice 
   const cap = maxPrice && typeof maxPrice === "object" ? maxPrice : null;
   const routable = cap ? e.endpoints.filter((x) => !(x.prompt > Number(cap.prompt) + 1e-9) && !(x.completion > Number(cap.completion) + 1e-9)) : e.endpoints;
   if (!routable.length) return { go: false, skip: "price_no_endpoint" };
-  if (!listedCheaper(e.direct, routable, inputTokens, outputTokens)) return { go: false, skip: "price_guard" };
-  if (measured(orId).scales) {
-    const sc = scaledRows(orId, e.direct, routable);
-    if (!listedCheaper(sc.direct, sc.endpoints, inputTokens, outputTokens)) {
-      // The probe share keeps direct sampled while the measure holds it off.
-      if (rng() * 100 < probePct()) return { go: true, probe: true };
-      return { go: false, skip: "measured_guard" };
-    }
-  }
-  return { go: true };
+  const listedPass = listedCheaper(e.direct, routable, inputTokens, outputTokens);
+  // No side holds its sample: the listed prices decide.
+  if (!measured(orId).scales) return listedPass ? { go: true } : { go: false, skip: "price_guard" };
+  // A side holds its sample: the comparison is made on what each route bills
+  // (its listed row scaled by its own ratio), and that decides both ways. A
+  // call the listing alone would keep on OpenRouter goes direct when the
+  // bills say direct passes the threshold (counted measure_admit_sent).
+  const sc = scaledRows(orId, e.direct, routable);
+  if (listedCheaper(sc.direct, sc.endpoints, inputTokens, outputTokens)) return listedPass ? { go: true } : { go: true, admitted: true };
+  // Neither the listing nor the bills pass: nothing to sample.
+  if (!listedPass) return { go: false, skip: "price_guard" };
+  // The probe share keeps direct sampled while the measure holds it off.
+  if (rng() * 100 < probePct()) return { go: true, probe: true };
+  return { go: false, skip: "measured_guard" };
 }
 
 // ---- state word and operator view ----------------------------------------------
@@ -354,8 +363,13 @@ function modelState(orId) {
   const e = bookEntry(orId);
   if (e.reason === "unread" || e.reason === "stale") return "book_unreadable";
   if (e.reason) return "listed_prices";
+  // With a sampled side the bills decide (directPriceDecision), so a model
+  // the listing alone would hold reads ok while the bills pass somewhere.
+  if (measured(orId).scales) {
+    if (!measureBlocks(orId, e.direct, e.endpoints)) return "ok";
+    return listedNotCheaperAnywhere(e.direct, e.endpoints) ? "listed_prices" : "measured_cost";
+  }
   if (listedNotCheaperAnywhere(e.direct, e.endpoints)) return "listed_prices";
-  if (measureBlocks(orId, e.direct, e.endpoints)) return "measured_cost";
   return "ok";
 }
 /** Reason codes that read degraded: something is wrong. */
