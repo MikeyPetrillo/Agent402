@@ -45,6 +45,9 @@
   // The utm_source this page was opened with, in the shape src/sale-source.js
   // keeps (the server drops any name not on its list); never stored.
   var saleSource = (function () { try { var v = new URLSearchParams(location.search).get("utm_source") || ""; return /^[a-z0-9][a-z0-9_-]{0,31}$/.test(v) ? v : ""; } catch (e) { return ""; } })();
+  // Both ride the sign-in, so the emailed link (opened with neither in its
+  // address) lands in a session that still holds them.
+  function signInBody(email) { var b = { email: email }; if (chosenPack) b.pack = chosenPack; if (saleSource) b.source = saleSource; return b; }
   // ---- signed out: the email form, then the code form, from the page's templates
   function signInForm() {
     var tpl = document.getElementById("acct-signin");
@@ -60,7 +63,7 @@
       err.className = "err";
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { input.setAttribute("aria-invalid", "true"); err.textContent = "Enter your email address."; input.focus(); return; }
       input.removeAttribute("aria-invalid"); btn.disabled = true;
-      post("/sign-in", chosenPack ? { email: email, pack: chosenPack } : { email: email }).then(function (j) {
+      post("/sign-in", signInBody(email)).then(function (j) {
         btn.disabled = false;
         if (j._status === 200) { codeForm(j.message); return; }
         err.textContent = j.error || "Something went wrong. Please try again.";

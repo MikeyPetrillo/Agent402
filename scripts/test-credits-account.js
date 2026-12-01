@@ -7,6 +7,12 @@
 // real sender runs once with fetch replaced, so nothing leaves the process).
 process.env.EMAIL_FROM = "credits@agent402.tools";
 process.env.ZEPTOMAIL_TOKEN = "zepto-test-token";
+// No mail leaves this suite: a send to the mail provider made by the credits
+// store (a new key's email) is answered here; section (8) replaces fetch whole.
+{
+  const netFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => (/zeptomail/i.test(String(url)) ? { ok: true, status: 200, text: async () => "{}", json: async () => ({}) } : netFetch(url, init));
+}
 process.env.RESEND_API_KEY = "";
 process.env.COMPANY_POSTAL_ADDRESS = "PO Box 1, Test Town, NC 00000";
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -440,6 +446,53 @@ ok(oneClick.status === 200 && (await oneClick.json()).ok === true && (await cr.b
 const keyInUrl = ROUTES.some(([, p]) => /a402_/.test(p)) || /a402_/.test(acct.noticeOffLink(L.keyId)) || /a402_/.test(acct.signInLink("k@x.com"));
 ok(!keyInUrl, "no route or link of the page carries a key");
 server.close();
+
+// ---- the visit's source rides the sign-in to the purchase --------------------------
+// The emailed link opens the balance page with no campaign tag in its
+// address, so the source asked for at sign-in is kept in the link's signed
+// token (and beside the emailed code) and read back by the purchase.
+{
+  on();
+  const seen = [];
+  const stubCredits = new Proxy(cr, { get: (t, k) => (k === "createCheckout" ? async (pack, o) => { seen.push({ pack, ...o }); return { url: "https://checkout.example/c" }; } : t[k]) });
+  const mailed = [];
+  const store2 = (() => { let body = {}; return { read: async () => ({ ok: true, body }), update: async (fn) => { const next = await fn(JSON.parse(JSON.stringify(body))); if (next && typeof next === "object" && Object.keys(next).length) body = next; return { ok: true }; } }; })();
+  const a2 = createCreditsAccount({ credits: cr, baseUrl: "https://agent402.tools", secret: accountSecretFrom("sk_test_fixture"), sendEmail: async (m) => { mailed.push(m); return true; }, store: typeof store?.update === "function" ? store : store2, ipLimiter: createLimiter(`t-src-${Math.random()}`, { perMin: 100, perHour: 1000 }), emailLimiter: createLimiter(`t-src-e-${Math.random()}`, { perMin: 100, perHour: 1000 }) });
+  const claims = (tok) => a2.readToken(tok);
+  ok(claims(a2.signInToken("s@x.com", Date.now(), "credits-5", "ask402"))?.s === "ask402" && claims(a2.signInToken("s@x.com", Date.now(), "credits-5", "ask402")).p === "credits-5", "the link's token carries a listed source beside the pack");
+  ok(!("s" in claims(a2.signInToken("s@x.com", Date.now(), null, "newsletter"))) && !("s" in claims(a2.signInToken("s@x.com", Date.now(), null, "ask402<script>"))) && !("s" in claims(a2.signInToken("s@x.com"))), "an unlisted or malformed source, or none, puts nothing in the token");
+  ok(new URL(a2.signInLink("s@x.com", null, "ask402")).search.includes("t=") && !/utm_|ask402/.test(a2.signInLink("s@x.com", null, "ask402")), "the emailed link shows no source in its address");
+  const app2 = express();
+  app2.use(express.json());
+  mountCreditsAccount(app2, { express, account: a2, credits: stubCredits, baseUrl: "https://agent402.tools", salesOn: () => true, clientIp: (r) => r.ip, page: { account: pageOf("account"), verify: pageOf("verify"), notice: pageOf("notice"), noticeOff: pageOf("noticeOff") }, writeLimiter: createLimiter("t-w-src", { perMin: 1000, perHour: 1000 }), packs: () => Object.entries(CREDIT_PACKS).map(([id, p]) => ({ id, usd: p.cents / 100 })), capUsd: () => 100 });
+  const s2 = await new Promise((r) => { const x = app2.listen(0, "127.0.0.1", () => r(x)); });
+  const B2 = `http://127.0.0.1:${s2.address().port}`;
+  const call = (path, body, headers = {}, form = false) => fetch(`${B2}${path}`, { method: "POST", redirect: "manual", headers: { "content-type": form ? "application/x-www-form-urlencoded" : "application/json", ...SAME, ...headers }, body: form ? new URLSearchParams(body).toString() : JSON.stringify(body) });
+  const signInVia = async (email, source) => {
+    const before = mailed.length;
+    const r = await call("/credits/account/sign-in", { email, ...(source ? { source } : {}) });
+    for (let i = 0; i < 100 && mailed.length === before; i++) await new Promise((res) => setTimeout(res, 10));
+    const link = /https:\/\/agent402\.tools\/credits\/account\/verify\?t=[^\s"<]+/.exec(mailed.at(-1)?.text || "")?.[0];
+    const t = link ? new URL(link).searchParams.get("t") : "";
+    const v = await call("/credits/account/verify", { t }, {}, true);
+    return { status: r.status, link, cookie: (v.headers.get("set-cookie") || "").split(";")[0] };
+  };
+  const tagged = await signInVia("src1@x.com", "ask402");
+  ok(tagged.status === 200 && tagged.link && tagged.cookie.startsWith(`${ACCOUNT_COOKIE}=`), "a sign-in asked for with a source mails a link that signs in");
+  await call("/credits/account/buy", { pack: "credits-5" }, { cookie: tagged.cookie });
+  ok(seen.at(-1)?.source === "ask402" && seen.at(-1).email === "src1@x.com", `a purchase after the emailed link, whose request names no source, is booked under the sign-in's (${seen.at(-1)?.source})`);
+  await call("/credits/account/buy", { pack: "credits-5", source: "x" }, { cookie: tagged.cookie });
+  ok(seen.at(-1)?.source === "x", "a source in the purchase request itself (the page's own address) is the one used");
+  const bad = await signInVia("src2@x.com", "newsletter");
+  await call("/credits/account/buy", { pack: "credits-5" }, { cookie: bad.cookie });
+  ok(bad.cookie && seen.at(-1)?.email === "src2@x.com" && seen.at(-1).source == null, "an unlisted source at sign-in reaches no purchase");
+  const none = await signInVia("src3@x.com", null);
+  await call("/credits/account/buy", { pack: "credits-5" }, { cookie: none.cookie });
+  ok(seen.at(-1)?.email === "src3@x.com" && seen.at(-1).source == null, "control: a sign-in with no source books none");
+  const acctJs = (await import("node:fs")).readFileSync(new URL("../assets/credits/account.js", import.meta.url), "utf8");
+  ok(acctJs.includes('post("/sign-in", signInBody(email))') && acctJs.includes("if (saleSource) b.source = saleSource;"), "the page sends its address's source with the sign-in request");
+  await new Promise((r) => s2.close(r));
+}
 
 // ---- (8) our emails, through the real sender (fetch replaced) -----------------------------
 const sent = [];
