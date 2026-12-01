@@ -51,6 +51,16 @@ try {
 
   const res = await fetch(`${BASE}/api/pricing`);
   ok(res.status === 200, `/api/pricing → 200 (got ${res.status})`);
+  // The canonical address rides a Link header: the server's own BASE_URL,
+  // the same on a request with a query string.
+  {
+    const want = /^<(https?:\/\/[^>]+)\/api\/pricing>; rel="canonical"$/;
+    const link = String(res.headers.get("link") || "");
+    const withQuery = await fetch(`${BASE}/api/pricing?utm_source=x&page=2`);
+    const linkQ = String(withQuery.headers.get("link") || "");
+    const selfBase = (await withQuery.json()).baseUrl;
+    ok(want.test(link) && linkQ === link && link === `<${selfBase}/api/pricing>; rel="canonical"`, `/api/pricing names its canonical address (its own baseUrl) in a Link header, query or not (${link || "none"})`);
+  }
   ok((res.headers.get("content-type") || "").includes("application/json"), "content-type is application/json");
   const body = await res.json();
 

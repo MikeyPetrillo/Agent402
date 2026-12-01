@@ -11145,6 +11145,9 @@ function pricingNetworksFor(def) {
 }
 app.get("/api/pricing", (_req, res) => {
   const endpointCount = Object.keys(CATALOG).length;
+  // The one address of this document, whatever host or query the request
+  // came in on (a JSON body has no <link> to carry it).
+  res.set("Link", `<${BASE_URL}/api/pricing>; rel="canonical"`);
   return res.json({
     name: "Agent402.Tools",
     description: `Agent402.Tools - pay-per-call tools for AI agents over x402 or MPP (Machine Payments Protocol), both on the same 402; the applied layer of Agentic Finance - ${endpointCount} priced endpoints, most of them deterministic code (browser, search, PDFs, OCR, finance, EDGAR, crypto, macro, memory) and the model-backed ones marked modelBacked, an OpenAI-compatible LLM gateway at /v1 (flat-priced chat from $0.003, embeddings $0.002, images - no API key, the wallet is the account); ${SKILL_PACKS.length} of those endpoints are curated multi-tool skill packs, also callable as MCP prompts. Free via in-process proof-of-work or pay per call in ${RAILS_OR}. Open-source and self-hostable. MCP connector: ${BASE_URL}/mcp.`,
