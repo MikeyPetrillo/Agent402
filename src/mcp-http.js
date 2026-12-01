@@ -1753,7 +1753,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
               // A caller that passed no query is told which argument to pass,
               // not shown an empty string in quotes.
               message: q
-                ? `No tools matched "${q}". Full catalog: ${baseUrl}/tools. ${WISH_HINT_TEXT}`
+                ? `No tools matched ${quotedEcho(q, 200)}. Full catalog: ${baseUrl}/tools. ${WISH_HINT_TEXT}`
                 : `catalog.search needs a "query" argument: what the tool should do (for example "convert miles to kilometers"). Full catalog: ${baseUrl}/tools. ${WISH_HINT_TEXT}`,
               hint: WISH_HINT_TEXT,
             });
@@ -1849,7 +1849,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             return mcpJsonResult({
               task: taskStr,
               results: [],
-              message: routeAcross ? `No tool here does "${taskStr}"; an indexed outside seller does: ${routeAcross}` : `No tool matched "${taskStr}". Browse the catalog: ${baseUrl}/tools. ${WISH_HINT_TEXT}`,
+              message: routeAcross ? `No tool here does ${quotedEcho(taskStr, 200)}; an indexed outside seller does: ${routeAcross}` : `No tool matched ${quotedEcho(taskStr, 200)}. Browse the catalog: ${baseUrl}/tools. ${WISH_HINT_TEXT}`,
               ...(routeFields || (weak && !relatedSellers ? { hint: WISH_HINT_TEXT } : {})),
             });
           }
