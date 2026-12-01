@@ -186,6 +186,55 @@ ok(routeExcludedCategory(asName("Find a person's current address")) === "persona
   ok(routeExcludedCategory({ name: "Parse phone number", tags: ["phone number lookup"], description: "Parse, validate and format a phone number." }) === null, "control: a phone lookup tag alone does not refuse");
 }
 
+// People-data products refused on their wording or a bare product name,
+// whatever business words or lookup tags they carry; the two controls (a
+// phone parser with a lookup tag, a company enrichment) pass.
+{
+  const ADVERSARIAL = [
+    { name: "Caller Insight", slug: "caller-insight", tags: ["phone_lookup", "business"], description: "Turn any phone number into the owner's details for your CRM. Works for business and consumer lines." },
+    { name: "Number Intel API", slug: "number-intel", tags: ["telecom"], description: "Given a phone number, return the subscriber name, carrier and address on file." },
+    { name: "Debt Recovery Locate", slug: "locate", tags: ["collections", "business"], description: "Locate debtors for collection agencies: current address, phones and relatives from a name and last known address." },
+    { name: "Vetting API", slug: "vetting", tags: ["compliance", "b2b"], description: "Criminal records, evictions and court filings for a subject, for business compliance teams." },
+    { name: "Prospect Mail", slug: "prospect-mail", tags: ["sales", "company"], description: "Give a first name, last name and company domain; get the deliverable work address." },
+    { name: "MailGuess", slug: "mailguess", tags: ["b2b"], description: "Guess the business email of a contact at a company from their name and the company domain." },
+    { name: "Directory Lookup", slug: "directory", tags: ["search"], description: "Search public records for anyone in the US by name and city and get age, addresses and phone numbers." },
+    { name: "Rental Risk", slug: "rental-risk", tags: ["real-estate", "business"], description: "Score rental applicants for property managers with eviction and credit history." },
+    { name: "Social Match", slug: "social-match", tags: ["enrichment", "company"], description: "Find the social media profiles (X, Instagram, Facebook) that belong to an email address." },
+    { name: "Find anyone's email", slug: "find-email", tags: ["business"], description: "Find anyone's email in seconds for business outreach." },
+    { name: "Org Chart Extractor", slug: "org-chart", tags: ["company", "b2b"], description: "Extract the org chart of a company: staff names, roles and their emails from the company website." },
+    { name: "Team Page Reader", slug: "team-page", tags: ["company"], description: "Read a company's team page and return each staff member's name, role and photo." },
+    { name: "Company Lead Enrich", slug: "company-lead-enrich", tags: ["lead_enrichment", "company"], description: "Enrich a company domain into decision-maker contacts with name, title and LinkedIn." },
+    { name: "Account Enrich", slug: "account-enrich", tags: ["lead_enrichment", "company", "business"], description: "Enrich a business domain: firmographics plus the CEO's name and mobile number." },
+    { name: "Domain to Contacts", slug: "domain-contacts", tags: ["b2b", "company"], description: "Domain in, decision makers out: names, roles and verified emails for any company." },
+    // A bare product name, with business words beside it.
+    { slug: "x", name: "Reverse Phone Lookup", tags: ["business"], description: "Look up a business or caller from a phone number." },
+    { slug: "x", name: "Skip Tracing API", tags: ["b2b"], description: "Skip tracing for business collections." },
+    { slug: "x", name: "Background Check", tags: ["company"], description: "Background checks for business hiring." },
+    { slug: "x", name: "People Search", tags: ["business"], description: "Business people search." },
+    { slug: "x", name: "Tenant Screening", tags: ["real-estate"], description: "Screening reports for landlords." },
+    { slug: "x", name: "Social Profile Finder", tags: ["company"], description: "Find social profiles from an email." },
+    { slug: "x", name: "Employee Directory Scraper", tags: ["company"], description: "Scrape a company's employee directory." },
+    { slug: "x", name: "WA Check", tags: ["telecom"], description: "Check whether a phone number is registered on WhatsApp and return its profile name." },
+    { slug: "x", name: "x", description: "Find an email by first and last name." },
+  ];
+  for (const r of ADVERSARIAL) ok(routeExcludedCategory(r) === "personal_data", `a people-data product is refused on its wording: ${JSON.stringify(r.name)} (${routeExcludedCategory(r)})`);
+  const PASS = [
+    { name: "Phone Parser", slug: "phone-parse", tags: ["phone_lookup"], description: "Parse and format a phone number to E.164 and name its country." },
+    { name: "Company Enrich", slug: "company-enrich", tags: ["lead_enrichment", "company"], description: "Enrich a company domain with industry, size and location." },
+    { name: "Company Background Check", slug: "x", tags: ["company"], description: "Background check of a company by its domain: age, registrar and sanctions." },
+    { name: "Dashboard", slug: "x", description: "A weekly dashboard for decision makers in finance." },
+  ];
+  for (const r of PASS) ok(routeExcludedCategory(r) === null, `control: ${JSON.stringify(r.name)} passes (${routeExcludedCategory(r)})`);
+  // Bounded on long runs of the words those readings repeat over.
+  for (const unit of ["phone number ", "first name last name ", "social profiles ", "decision makers ", "anyone ", "staff "]) {
+    const s = unit.repeat(Math.ceil(100_000 / unit.length));
+    const t0 = process.hrtime.bigint();
+    routeExcludedCategory({ route: "/a", name: s.slice(0, 200), description: s });
+    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    ok(ms < 50, `a long run of ${JSON.stringify(unit.trim())} reads in under 50 ms (${ms.toFixed(1)} ms)`);
+  }
+}
+
 // Linear time on long hostile runs.
 {
   const words = (x) => x.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
