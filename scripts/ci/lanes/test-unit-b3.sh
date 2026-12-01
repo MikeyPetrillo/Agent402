@@ -24,7 +24,7 @@ t node scripts/test-tool-page-words.js
 # Every tool category is a CATEGORIES key (breadcrumb + category page), decide included (offline + booted)
 TARGET_URL=http://localhost:3000 t node scripts/test-tool-categories.js
 
-# @step 2: Offline suites (33 scripts, one process each)
+# @step 2: Offline suites (34 scripts, one process each)
 # Static page renders smoke (every HTML surface returns 200 with the right page-specific title)
 t node scripts/test-static-pages.js
 # Home, /sell and /docs read as short answers first: at most 50 words of paragraph above the first h2 and 700 words in view (boots FREE_MODE, offline)
@@ -86,3 +86,5 @@ t node scripts/test-ci-facilitator-scope.js
 t node scripts/test-drain-refuses-composites.js
 # the Python packages ship py.typed and keep test.py out of the sdist (offline)
 t node scripts/test-python-package-contents.js
+# site surfaces from one free-mode boot: distinct tool names, feeds, manifest, page headers (port 0, no network)
+t node scripts/test-site-surfaces.js
