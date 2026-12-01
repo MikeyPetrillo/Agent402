@@ -98,9 +98,9 @@ function rankedRows(snapshot, walletAddress, limit = HTML_ROWS) {
 const SOLANA_ROWS = 12;
 export function solanaSectionHtml(sol) {
   if (!sol || !Array.isArray(sol.rows)) return "";
-  // inboundTransfers is the field's name; callsSettled is its deprecated alias
-  // and is read only as a fallback for a board built before the rename.
-  const transfersOf = (r) => Number(r.inboundTransfers ?? r.callsSettled) || 0;
+  // inboundTransfers is the field's name, set on every row when the board is
+  // read (solana-leaderboard.js); the API's callsSettled alias is not read here.
+  const transfersOf = (r) => Number(r.inboundTransfers) || 0;
   const rows = sol.rows.filter((r) => !r.self && transfersOf(r) > 0).slice(0, SOLANA_ROWS);
   const hostOf = (u) => { try { return new URL(u).host; } catch { return String(u || ""); } };
   const body = rows.length ? rows.map((r, i) => {
