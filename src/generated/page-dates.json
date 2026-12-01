@@ -4,7 +4,7 @@
     "src/accessibility-page.js": "2026-11-24",
     "src/adapter-docs.js": "2026-11-29",
     "src/agentcore-page.js": "2026-11-24",
-    "src/agentic-finance.js": "2026-11-23",
+    "src/agentic-finance.js": "2026-12-01",
     "src/api-explorer.js": "2026-11-18",
     "src/base-no-gas.js": "2026-11-23",
     "src/blog.js": "2026-12-01",
@@ -547,7 +547,7 @@
     },
     "/learn/mpp": {
       "published": "2026-09-24",
-      "modified": "2026-11-21"
+      "modified": "2026-12-01"
     },
     "/learn/pay-per-call-api": {
       "published": "2026-09-24",

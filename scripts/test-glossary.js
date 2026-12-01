@@ -51,6 +51,10 @@ ok(GLOSSARY.every((t) => !/[<>]/.test(t.def) && !/[<>]/.test(t.name)), "definiti
 ok(GLOSSARY.every((t) => Array.isArray(t.see) && t.see.length > 0 && t.see.every(([href]) => href.startsWith("/"))), "every term links to at least one deep page, all internal");
 const allText = GLOSSARY.map((t) => [t.name, t.def, ...(t.see || []).map((s) => s[1])].join(" ")).join("\n");
 ok(!/\b\d{3,4} tools\b/.test(allText) && /500\+/.test(allText), "counts stay evergreen (500+), no exact tool counts");
+// The free tier is an allowlist: /agentic-finance promises proof-of-work for most pure-CPU tools, not all.
+ok(/Most pure-CPU tools are also payable with a proof-of-work solve/.test(agenticFinancePage("https://agent402.tools")) && !/[.;] Pure-CPU tools are also payable/.test(agenticFinancePage("https://agent402.tools")), "/agentic-finance scopes the proof-of-work tier to most pure-CPU tools");
+// MPP's Payment-Receipt names the settlement; it is not a signature (src/mpp-shim.js).
+ok(!/signed Payment-Receipt/.test(glossaryPage("https://agent402.tools")), "the glossary never calls the Payment-Receipt signed");
 for (const must of ["agentic-finance", "agentic-commerce", "x402", "mpp", "http-402", "facilitator", "eip-3009", "payment-receipt", "settlement", "dual-stack", "proof-of-work-tier", "smart-order-router", "tollbooth"]) {
   ok(ids.includes(must), `core term present: #${must}`);
 }

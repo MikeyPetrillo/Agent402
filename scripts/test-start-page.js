@@ -234,6 +234,17 @@ ok(allOn.includes(BASE_NO_GAS_PLAIN) && allOff.includes(BASE_NO_GAS_PLAIN) && !a
   ok(/most paid tools by card from a credits balance/.test(a(on, FAQ_PHONE_Q)) && !/card|credit/i.test(a(salesOnly, FAQ_PHONE_Q)) && /Paid tools run from a computer with a wallet/.test(a(salesOnly, FAQ_PHONE_Q)), "the phone answer says a card pays only with credits on sale and the connector sign-in on");
   ok([off, on].every((items) => a(items, FAQ_PHONE_Q).includes(`href="${START_PATH}#${START_PHONE_ID}"`)) && startPage(ORIGIN, catalog).includes(`id="${START_PHONE_ID}"`), "the phone answer links the phone card on /start");
   ok(!/\$\d/.test(a(off, FAQ_FREE_Q) + a(off, FAQ_CRYPTO_Q) + a(off, FAQ_PHONE_Q) + a(off, FAQ_DATA_Q)) && a(off, FAQ_FREE_Q).includes('href="/pricing"'), "the four answers type no price; the free answer links /pricing");
+  // The account answer: with credits on sale a buyer signs in with an email
+  // (/credits, the balance page, the connector sign-in), so "nothing here has a
+  // signup" is said only while nothing is sold that way.
+  const ACCOUNT_Q = "Do I need an account or API key?";
+  ok(/Nothing here has a signup/.test(a(off, ACCOUNT_Q)) && !/sign in/i.test(a(off, ACCOUNT_Q)), "credits off: the account answer says nothing has a signup");
+  ok(!/Nothing here has a signup/.test(a(on, ACCOUNT_Q)) && /you sign in with your email to buy them, to open your balance and to connect an MCP app to it/.test(a(on, ACCOUNT_Q)) && /is the only credential, charged per call/.test(a(on, ACCOUNT_Q)), "credits on sale with the connector sign-in: the account answer names the email sign-in and all three uses");
+  ok(!/Nothing here has a signup/.test(a(salesOnly, ACCOUNT_Q)) && /you sign in with your email to buy them and to open your balance\./.test(a(salesOnly, ACCOUNT_Q)) && !/MCP app/.test(a(salesOnly, ACCOUNT_Q)), "credits on sale, connector sign-in off: the account answer names no app");
+  // A credits key never pays a wallet-scoped route or one that buys from an
+  // outside seller (the credits gate refuses both), on sale or not.
+  const CARD_Q = "Can I pay by card instead of crypto?";
+  ok([off, on, salesOnly].every((items) => /pays? any paid tool except the wallet-scoped ones and the routes that buy from an outside seller/.test(a(items, CARD_Q)) && !/pays any tool\b/.test(a(items, CARD_Q))), "the card answer names what a credits key does not pay, in every state");
   // Both states of the facilitator public index disclosure: /privacy scopes its
   // no-sale sentence while the disclosure renders, and the FAQ says the same.
   const prevChains = process.env.FACILITATOR_PUBLIC_INDEX_CHAINS;

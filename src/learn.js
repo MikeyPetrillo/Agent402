@@ -233,7 +233,7 @@ export const LEARN = [
     title: "MPP challenges and credentials: the Payment auth scheme by header",
     guide: ["mpp", "MPP", "What is MPP?"],
     description: "MPP on Agent402, header by header: WWW-Authenticate: Payment, Authorization: Payment and Payment-Receipt, with a real challenge and how to pay it.",
-    summary: "MPP (the Machine Payments Protocol) carries pay-per-request payments through HTTP's standard authentication headers: a 402 challenges with WWW-Authenticate: Payment, the client answers with an Authorization: Payment credential, and the settled response returns a signed Payment-Receipt. Its evm method settles USDC by EIP-3009; its tempo method settles natively on Tempo.",
+    summary: "MPP (the Machine Payments Protocol) carries pay-per-request payments through HTTP's standard authentication headers: a 402 challenges with WWW-Authenticate: Payment, the client answers with an Authorization: Payment credential, and the settled response returns a Payment-Receipt naming the settlement. Its evm method settles USDC by EIP-3009; its tempo method settles natively on Tempo.",
     sections: [
       ["Payment as an HTTP auth scheme", [
         P(`The web already has a way for a server to say "you need to present something before I answer": the ${C("WWW-Authenticate")} and ${C("Authorization")} headers defined in RFC 9110, the mechanism behind login prompts. MPP adds a scheme to it called ${C("Payment")}. A server challenges with ${C("WWW-Authenticate: Payment")}, the client answers with ${C("Authorization: Payment")}, and a successful answer carries a signed ${C("Payment-Receipt")}.`),
