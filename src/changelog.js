@@ -88,7 +88,7 @@ const ENTRIES = [
     items: [
       "Tools: Crypto-market, crypto-trending, crypto-global, coin-profile, coin-categories, global-defi, exchanges, exchange-tickers, exchange-rates, coin-search, rwa-markets, rwa-asset and rwa-issuer answer figures computed here (shares, ranks, percentiles, ratios, bands and flags) and state each formula in `method`; the price, market cap, volume, supply and percent-change fields they returned are withdrawn, and each answer names them in `withdrawn`.",
       "Tools: Crypto-price and price-coingecko keep the price and add `ageSeconds`, `agreement` and `referenceChange24hPct` (a 24h change computed from the second source); their 24h change, volume and market cap fields give way to bands and a turnover ratio. coin-price-by-contract keeps the price with `stale`, `move24h` and, for a token of a coin the second source lists, `divergencePct`.",
-      "Tools: Exchange-rates answers fiat and commodity crosses per 1 USD by default, each fiat row checked against the reference rate; `perBtc`, the crypto rows and the BTC base are withdrawn. coin-profile no longer returns a description, and rwa-markets takes `q` to find an asset by name or symbol and rwa-issuer takes `name`.",
+      "Tools: Exchange-rates answers fiat and commodity crosses per 1 BTC by default, as before, or per 1 of a fiat or commodity `base`, each fiat row checked against the reference rate; `perBtc` and the crypto rows are withdrawn. coin-profile no longer returns a description, and rwa-markets takes `q` to find an asset by name or symbol and rwa-issuer takes `name`.",
       "Tools: rwa-list and rwa-issuers are retired and answer 410 naming rwa-markets and rwa-issuer.",
     ],
   },
