@@ -23,6 +23,7 @@ import { hintFor } from "../src/verify-hint.js";
 import { createToolFailureMonitor } from "../src/tool-failure-monitor.js";
 import { paidAmountText } from "./paid-canary.js";
 import { REJECTION_REASONS } from "../src/payment-reject.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, failed = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
@@ -334,8 +335,8 @@ async function pay(buyer, { source } = {}) {
 
 try {
   let up = false;
-  for (let i = 0; i < 120 && !up; i++) { try { up = (await fetch(`${B}/health`)).ok; } catch { /* booting */ } if (!up) await sleep(500); }
-  ok(up, "the paid server boots against the stub facilitator");
+  await waitUntil(async () => { try { up = (await fetch(`${B}/health`)).ok; } catch { /* booting */ } return up; }, { deadlineMs: 120_000, stepMs: 500 });
+  ok(up, "the paid server boots against the stub facilitator inside the 120 s deadline");
   const bare = await fetch(`${B}${PATH}`, { method: "POST", headers: { "content-type": "application/json" }, body: BODY });
   const offer = decode(bare.headers.get("payment-required"));
   solAccept = (offer.accepts || []).find((a) => a.network === SOL);

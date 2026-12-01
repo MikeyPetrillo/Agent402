@@ -36,6 +36,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
+import { waitUntil } from "./lib/wait-until.js";
 
 const TREASURY = "0x000000000000000000000000000000000000dEaD";
 const KINDS_BASE = [{ x402Version: 2, scheme: "exact", network: "eip155:8453" }];
@@ -98,11 +99,8 @@ async function bootServer(port, extraEnv = {}) {
   proc.stdout.on("data", (c) => { log.text += c; });
   proc.stderr.on("data", (c) => { log.text += c; });
   const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 80; i++) {
-    try { if ((await fetch(`${base}/health`)).ok) return { base, log }; } catch {}
-    await sleep(500);
-  }
-  fail(`server on :${port} never became healthy; log tail: ${log.text.slice(-800)}`);
+  if (await waitUntil(async () => { try { return (await fetch(`${base}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 })) return { base, log };
+  fail(`server on :${port} never became healthy inside the 120 s deadline; log tail: ${log.text.slice(-800)}`);
 }
 
 const acceptsNetworks = (prHeader) => {

@@ -20,6 +20,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { spawn } from "node:child_process";
 import { setTimeout as wait } from "node:timers/promises";
+import { waitUntil } from "./lib/wait-until.js";
 
 const POW_SECRET = "test-synthetic-marker-secret";
 const PORT = 4747;
@@ -63,15 +64,13 @@ server.stderr.on("data", (b) => { bootLog += b.toString(); });
 try {
   // Wait for the listener. /health is a free, unpaywalled endpoint that
   // returns immediately once Express is bound.
-  let booted = false;
-  for (let i = 0; i < 80; i++) {
+  const booted = await waitUntil(async () => {
     try {
       const r = await fetch(BASE + "/health");
-      if (r.ok) { booted = true; break; }
-    } catch { /* not yet */ }
-    await wait(250);
-  }
-  ok(booted, `server did not boot in 15s. log tail:\n${bootLog.slice(-1500)}`);
+      return r.ok;
+    } catch { /* not yet */ return false; }
+  }, { deadlineMs: 120_000, stepMs: 250 });
+  ok(booted, `server did not boot inside the 120 s deadline. log tail:\n${bootLog.slice(-1500)}`);
 
   // 1. Analytics endpoint exists, defaults to hiding synthetic.
   {

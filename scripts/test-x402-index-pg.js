@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requireTestPg } from "./lib/test-pg.js";
 import { oursMs } from "./lib/ours-clock.js";
+import { waitUntil } from "./lib/wait-until.js";
 import "./lib/uncapped-sellers.js"; // every seeded tool is kept: the large sellers here are the point
 requireTestPg({ label: "test-x402-index-pg" });
 
@@ -187,8 +188,8 @@ try {
     // A removal made on the other container reaches this one on its pull.
     const rm = m2.removeOrigin(HUGE, { note: "test" });
     ok(rm?.removed === true, "the other container removes the origin");
-    for (let i = 0; i < 40 && m1._cacheForTests().has(HUGE); i++) { await new Promise((r) => setTimeout(r, 50)); await m1.pullIndexChanges(); }
-    ok(!m1._cacheForTests().has(HUGE) && m1.isRemovedOrigin(HUGE), "the pull purges an origin the other container removed");
+    await waitUntil(async () => { if (!m1._cacheForTests().has(HUGE)) return true; await m1.pullIndexChanges(); return !m1._cacheForTests().has(HUGE); }, { stepMs: 50 });
+    ok(!m1._cacheForTests().has(HUGE) && m1.isRemovedOrigin(HUGE), "the pull purges an origin the other container removed, inside the 60 s deadline");
     await sdb.records.del(COLLECTION, HUGE);
     m2._cacheForTests().delete(HUGE);
     ok((await ids()).join() === [A, C].join(), "the large seller's row is removed again before the next boot");

@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
 import { serverSource, indexSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const dir = mkdtempSync(join(tmpdir(), "seller-funding-"));
 process.env.LEADERBOARD_SNAPSHOT_FILE = join(dir, "leaderboard-snapshot.json");
@@ -1427,7 +1428,7 @@ const SELF_FLAG = /USDC this seller's wallet had sent its payers|USDC that walle
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${srv.address().port}`;
   const opts = { bazaarUrl: `${base}/bazaar`, rpcs: [`${base}/rpc`, `${base}/rpc-fallback`], spanBlocks: 1_000, chunkBlocks: 500, fundingHistoryFromBlock: 0, intervalMs: 3_600_000, firstDelayMs: 0 };
-  const waitForScan = async (after) => { for (let i = 0; i < 200; i++) { const s = LB.getLeaderboardSnapshot(); if (s.asOf && s.asOf !== after && !s.warming && LB.getLeaderboardFundingScan()) return s; await new Promise((r) => setTimeout(r, 25)); } return null; };
+  const waitForScan = async (after) => { let s = null; const landed = await waitUntil(() => { s = LB.getLeaderboardSnapshot(); return !!(s.asOf && s.asOf !== after && !s.warming && LB.getLeaderboardFundingScan()); }, { stepMs: 25 }); return landed ? s : null; };
   try {
     const direct = await runLeaderboard({ ...opts, now: NOW });
     ok(direct.walletsQueried === 2 && !direct.leaderboard.some((r) => r.wallets.includes(ZERO_ADDRESS)), "scan: a listing whose payTo is the zero address is not scanned (burns are not sales)");
@@ -1437,6 +1438,7 @@ const SELF_FLAG = /USDC this seller's wallet had sent its payers|USDC that walle
     LB._resetLeaderboardCacheForTests();
     LB.startLeaderboardRefresh(opts);
     const first = await waitForScan(null);
+    ok(first, "refresh 1: the scan lands inside the 60 s deadline");
     const outbound1 = rpcCalls.filter((p) => Array.isArray(p.topics?.[1]) && p.topics?.[2] === null);
     const hist1 = rpcCalls.filter((p) => Array.isArray(p.topics?.[1]) && Array.isArray(p.topics?.[2]));
     const histOut = hist1.filter((p) => p.topics[1].includes(topic(LOOP)));
@@ -1456,6 +1458,7 @@ const SELF_FLAG = /USDC this seller's wallet had sent its payers|USDC that walle
     rpcCalls.length = 0;
     LB.startLeaderboardRefresh(opts);
     const second = await waitForScan(first?.asOf);
+    ok(second, "refresh after a restart: the scan lands inside the 60 s deadline");
     const outbound2 = rpcCalls.filter((p) => Array.isArray(p.topics?.[1]));
     ok(second && outbound2.length === 1 && parseInt(outbound2[0].fromBlock, 16) === 10_001 && parseInt(outbound2[0].toBlock, 16) === 10_400, `refresh after a restart: the persisted cursors are used, only the new blocks are read (${outbound2.map((p) => `${parseInt(p.fromBlock, 16)}-${parseInt(p.toBlock, 16)}`).join(",")})`);
     ok(LB.getLeaderboardWalletEvidence()[LOOP]?.selfFundedCalls === 5 && LB.getLeaderboardWalletEvidence()[LOOP]?.grossCallsSettled === 5, "...and the pools remembered from the first process (funded before the first window) net the new payments");

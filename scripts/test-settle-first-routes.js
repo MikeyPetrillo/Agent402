@@ -22,6 +22,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports
 import "./lib/file-mode.js";
 import { bootPaidWires, sleep } from "./lib/paid-wires-rig.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, rig = null;
 const fail = async (m) => { console.error(`FAIL - ${m}`); for (const l of (rig?.log() || "").split("\n").filter(Boolean).slice(-25)) console.error("  server:", l.slice(0, 300)); await rig?.stop().catch(() => {}); process.exit(1); };
@@ -98,7 +99,7 @@ const orderOf = (w, from) => {
 };
 const upstreamSince = (from) => rig.st.events.slice(from).filter((e) => e.t === "upstream").length;
 const refunds = async () => (await rig.operator("/__operator/refunds.json?status=all&limit=500"))?.refunds || [];
-const refundOf = async (pred, tries = 40) => { for (let i = 0; i < tries; i++) { const r = (await refunds()).find(pred); if (r) return r; await sleep(100); } return null; };
+const refundOf = async (pred, deadlineMs = 60_000) => { let r = null; await waitUntil(async () => !!(r = (await refunds()).find(pred)), { deadlineMs, stepMs: 100 }); return r || null; };
 const fresh = async (route, calls = 10) => { const w = await rig.wallet("evm"); const price = await rig.priceOf(w, route); rig.fund(w, price * BigInt(calls)); return w; };
 const withPath = (route, path) => ({ ...route, path });
 

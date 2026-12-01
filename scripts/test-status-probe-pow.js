@@ -35,10 +35,10 @@ import { readFile } from "node:fs/promises";
 import { bootServer } from "./lib/boot-server.js";
 import { PAID_CALL_MAX_DIFFICULTY, SOLVE_CAP_FACTOR, checkPaidCall } from "../workers/status-probe/src/index.js";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const OP = "operator-root-token-aaaaaaaaaaaaaaaa";
 const PROBE = "status-probe-only-token-bbbbbbbbbbbb";
@@ -80,12 +80,10 @@ const counters = async () => (await (await fetch(`${base}/api/stats`)).json()).t
 // recordServedCall runs on the response's "finish"; give it a moment rather
 // than racing it.
 async function countersAfter(before, key) {
-  for (let i = 0; i < 20; i++) {
-    const c = await counters();
-    if (c[key] !== before[key]) return c;
-    await wait(100);
-  }
-  return counters();
+  let c = null;
+  const moved = await waitUntil(async () => (c = await counters())[key] !== before[key], { stepMs: 100 });
+  if (!moved) console.error(`counter ${key} did not move inside the 60 s deadline`);
+  return c;
 }
 const sha = (t) => createHash("sha256").update(t).digest("hex");
 

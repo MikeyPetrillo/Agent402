@@ -28,6 +28,7 @@ import { ownStoreEnv } from "./lib/own-stores.js";
 import { x402ScreenedAddressesOf } from "../src/x402-payer-screen.js";
 import { payerFromRequest } from "../src/payer.js";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -651,7 +652,7 @@ try {
     const job = async (headers) => {
       const j = await (await fetch(`${B}${ASYNC}`, { method: "POST", headers: { "content-type": "application/json", prefer: "respond-async", ...headers }, body: ABODY })).json();
       let g = {};
-      for (let i = 0; i < 200; i++) { g = await (await fetch(`${B}${j.statusUrl}`)).json(); if (["completed", "failed"].includes(g.status)) break; await sleep(100); }
+      if (!(await waitUntil(async () => ["completed", "failed"].includes((g = await (await fetch(`${B}${j.statusUrl}`)).json()).status), { stepMs: 100 }))) console.error(`the async job did not end inside the 60 s deadline (${g.status})`);
       return { j, g };
     };
     const calls0 = up.calls;

@@ -11,6 +11,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { bootServer } from "./lib/boot-server.js";
 import { makeWorld, startLane, addr } from "./lib/solana-rpc-stub.mjs";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -59,10 +60,10 @@ try {
   const a = await boot();
   ok(a.up, "the first server booted");
   let html = "", st = null;
-  for (let i = 0; i < 80; i++) { html = await panel(a.base); if (txCard(html) === PAYMENTS) break; await sleep(250); }
+  await waitUntil(async () => txCard(html = await panel(a.base)) === PAYMENTS, { stepMs: 250 });
   st = await op(a.base);
   const cold = st.solanaHistory?.callers?.["activity-cold"];
-  ok(txCard(html) === PAYMENTS, `the first boot's panel shows the wallet's ${PAYMENTS} payments (${txCard(html)})`);
+  ok(txCard(html) === PAYMENTS, `the first boot's panel shows the wallet's ${PAYMENTS} payments inside the 60 s deadline (${txCard(html)})`);
   ok(cold?.public === PAYMENTS && cold?.keyed === 0, `read cold through the public lane (${JSON.stringify({ public: cold?.public, keyed: cold?.keyed })})`);
   ok(st.solanaHistory?.activityStore?.misses === 1 && st.solanaHistory.activityStore.waiting === 1, `the store had no row for it and one state waits to be written (${JSON.stringify(st.solanaHistory?.activityStore)})`);
   ok(!existsSync(stores.SOLANA_ACTIVITY_FILE), "control: nothing was written on the page's path");
@@ -97,11 +98,11 @@ try {
     const c = await boot();
     ok(c.up, "the third server booted on the same store, its stored chart past the TTL");
     let html3 = "";
-    for (let i = 0; i < 80; i++) { html3 = await panel(c.base); if (txCard(html3) === PAYMENTS + NEW) break; await sleep(250); }
+    await waitUntil(async () => txCard(html3 = await panel(c.base)) === PAYMENTS + NEW, { stepMs: 250 });
     const st3 = await op(c.base);
     const callers3 = st3.solanaHistory?.callers || {};
     const reads3 = pub.calls.getTransaction + keyed.calls.getTransaction;
-    ok(txCard(html3) === PAYMENTS + NEW, `the refresh past the TTL adds the ${NEW} new payments (${txCard(html3)})`);
+    ok(txCard(html3) === PAYMENTS + NEW, `the refresh past the TTL adds the ${NEW} new payments inside the 60 s deadline (${txCard(html3)})`);
     ok(!callers3["activity-cold"] && reads3 === NEW, `the refresh resumed from the stored cursors: ${reads3} transaction reads for ${NEW} new payments, no cold read (${Object.keys(callers3).join(",") || "no caller"})`);
     await c.stop();
   }

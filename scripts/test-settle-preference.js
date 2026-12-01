@@ -28,6 +28,7 @@ import {
   SETTLE_VIA_HEADER, installSettlePreference, registerSettlePreference, resetSettlePreferences,
   runWithSettlePreference, settlePreferenceMiddleware, settleViaOf,
 } from "../src/settle-preference.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const SOL = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
 const BASE = "eip155:8453";
@@ -44,7 +45,6 @@ const stubs = [];
 const cleanup = () => { proc?.kill("SIGKILL"); for (const s of stubs) s.close(); };
 const fail = (m) => { console.error("FAIL:", m); cleanup(); process.exit(1); };
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m); };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------------------------------------------------------------------------
 // Unit: the header read, the gate, the scoped lookups.
@@ -151,11 +151,11 @@ proc.stdout.on("data", (c) => { log.text += c; });
 proc.stderr.on("data", (c) => { log.text += c; });
 {
   let up = false;
-  for (let i = 0; i < 120 && !up; i++) {
+  await waitUntil(async () => {
     try { up = (await fetch(`${B}/health`)).ok; } catch { /* booting */ }
-    if (!up) await sleep(500);
-  }
-  if (!up) fail(`server never became healthy; log tail: ${log.text.slice(-1200)}`);
+    return up;
+  }, { deadlineMs: 120_000, stepMs: 500 });
+  if (!up) fail(`server never became healthy inside the 120 s deadline; log tail: ${log.text.slice(-1200)}`);
 }
 
 const decode = (h) => JSON.parse(Buffer.from(h, "base64").toString("utf8"));

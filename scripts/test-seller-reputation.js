@@ -21,13 +21,13 @@ import { join } from "node:path";
 import { EventEmitter } from "node:events";
 import { bootServer } from "./lib/boot-server.js";
 import { serverSource, indexSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const R = await import("../src/seller-reputation.js");
 const { requestTimingMiddleware } = await import("../src/request-timing.js");
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 10, 18, 12, 0, 0);
 const day = (ms) => Math.floor(ms / DAY);
@@ -358,18 +358,18 @@ const unlabeled = (t) => String(t).split(LABEL).join("");
     if (!srv) throw new Error("no server");
     ok(true, "server booted");
     let sellers = 0;
-    for (let i = 0; i < 60 && sellers < 3; i++) {
+    await waitUntil(async () => {
       try { sellers = (await (await fetch(`${base}/api/index?limit=1`)).json()).sellerCount || 0; } catch { /* warming */ }
-      if (sellers < 3) await sleep(500);
-    }
-    ok(sellers >= 3, `the index warm-started with the seeded sellers (${sellers})`);
+      return sellers >= 3;
+    }, { stepMs: 500 });
+    ok(sellers >= 3, `the index warm-started with the seeded sellers inside the 60 s deadline (${sellers})`);
     // The pass runs once after SELLER_REPUTATION_FIRST_MS and rewrites the file.
     let stored = null;
-    for (let i = 0; i < 40; i++) {
+    const passLanded = await waitUntil(() => {
       try { stored = JSON.parse(readFileSync(repFile, "utf8")); } catch { stored = null; }
-      if (stored?.sellers?.[THIN]) break;
-      await sleep(250);
-    }
+      return !!stored?.sellers?.[THIN];
+    }, { stepMs: 250 });
+    ok(passLanded, "the reputation pass rewrites the stored record inside the 60 s deadline");
     ok(stored?.sellers?.[THIN] && stored.sellers[SCORED].lc === now - 60_000, "the pass folded every indexed seller's newest crawl into the stored record");
     ok(!stored?.sellers?.["https://stale.example"], "a seller unseen for the window left the stored record");
     ok(stored?.sellers?.[SCORED]?.lp === now - 30_000 && stored.sellers[SCORED].l.includes(210), "the paywall reading and its answer time were folded once");

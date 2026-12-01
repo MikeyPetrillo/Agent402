@@ -28,6 +28,7 @@ import { esc } from "../src/ledger-chrome.js";
 import { REPO_SLUG } from "../src/repo-link.js";
 import { vendorHits, loadVendorData } from "./lib/vendor-names.js";
 import { stripScripts, stripTags } from "./lib/html-text.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 // Port 0: the kernel assigns a free port, read back from the server's
@@ -37,7 +38,6 @@ let BASE = null;
 let pass = 0;
 const fail = (m) => { console.error("FAIL:", m); try { proc.kill("SIGKILL"); } catch {} process.exit(1); };
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m); };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Each page is keyed by its path with the anchor string we expect to find
 // inside the served <title>. The anchor proves we got the right handler;
@@ -91,9 +91,9 @@ let bootLog = "";
 proc.stdout.on("data", (d) => { if (!BASE) bootLog = (bootLog + d).slice(-20_000); });
 
 try {
-  for (let i = 0; i < 180 && !BASE; i++) { const m = bootLog.match(/listening on :(\d+)/); if (m) BASE = `http://127.0.0.1:${m[1]}`; else await sleep(500); }
-  if (!BASE) fail(`server never printed its port:\n${bootLog.slice(-600)}`);
-  for (let i = 0; i < 40; i++) { try { if ((await fetch(`${BASE}/health`)).ok) break; } catch {} await sleep(500); }
+  await waitUntil(() => { const m = bootLog.match(/listening on :(\d+)/); if (m) BASE = `http://127.0.0.1:${m[1]}`; return !!BASE; }, { deadlineMs: 120_000, stepMs: 500 });
+  if (!BASE) fail(`server never printed its port inside the 120 s deadline:\n${bootLog.slice(-600)}`);
+  await waitUntil(async () => { try { return (await fetch(`${BASE}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
 
   for (const { path, titleSubstr } of PAGES) {
     const res = await fetch(`${BASE}${path}`);

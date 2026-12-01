@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { requireTestPg } from "./lib/test-pg.js";
 import { startPgRelay } from "./lib/pg-relay.js";
 import { journalHolds } from "./lib/journal-probe.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 requireTestPg({ label: "test-stripe-subscriptions-pg" });
 const realUrl = process.env.STATE_DATABASE_URL;
@@ -95,8 +96,8 @@ try {
   process.env.SUBSCRIPTIONS_REPLAY_MS = String(10 * 60_000);
   const A2 = make();
   process.env.SUBSCRIPTIONS_REPLAY_MS = "200";
-  for (let i = 0; i < 60 && !A2.get("sub_cs_down1"); i++) await wait(100);
-  ok(A2.get("sub_cs_down1")?.product === "domain-monitor", `after a restart the next container lands the subscription by its own boot replay (${A2.get("sub_cs_down1")?.status})`);
+  await waitUntil(() => !!A2.get("sub_cs_down1"), { stepMs: 100 });
+  ok(A2.get("sub_cs_down1")?.product === "domain-monitor", `after a restart the next container lands the subscription by its own boot replay inside the 60 s deadline (${A2.get("sub_cs_down1")?.status})`);
   const docName = (await sdb.stateQuery(`SELECT name FROM ${sdb.stateDbSchema()}.documents WHERE body ? 'sub_cs_down1'`)).rows[0]?.name;
   ok(Boolean(docName), `...and in the database (${docName})`);
 

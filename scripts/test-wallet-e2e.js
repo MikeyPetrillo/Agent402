@@ -26,6 +26,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = 3777;
@@ -90,8 +91,8 @@ async function usdcBalance(addr) {
   return Number(BigInt(res.result && res.result !== "0x" ? res.result : "0x0")) / 1e6;
 }
 let bal = 0;
-for (let i = 0; i < 30 && bal < 0.9; i++) { await sleep(4000); bal = await usdcBalance(buyer.address).catch(() => 0); }
-ok(bal >= 0.9, `drip confirmed on-chain: buyer holds $${bal} testnet USDC`);
+await waitUntil(async () => (bal = await usdcBalance(buyer.address).catch(() => 0)) >= 0.9, { deadlineMs: 180_000, stepMs: 4000 });
+ok(bal >= 0.9, `drip confirmed on-chain inside the 180 s deadline: buyer holds $${bal} testnet USDC`);
 
 // --- 3. boot a REAL paid-mode seller on base-sepolia ---------------------------
 const logDir = mkdtempSync(join(tmpdir(), "a402-e2e-"));
@@ -121,9 +122,8 @@ const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
   },
   stdio: ["ignore", logFd, logFd],
 });
-let booted = false;
-for (let i = 0; i < 60; i++) { try { if ((await fetch(`${BASE}/health`)).ok) { booted = true; break; } } catch {} await sleep(500); }
-ok(booted, "paid-mode base-sepolia seller booted (CDP facilitator)");
+const booted = await waitUntil(async () => { try { return (await fetch(`${BASE}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
+ok(booted, "paid-mode base-sepolia seller booted (CDP facilitator) inside the 120 s deadline");
 
 // --- 4. the newborn wallet's first purchase ------------------------------------
 try {

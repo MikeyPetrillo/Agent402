@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requireTestPg } from "./lib/test-pg.js";
+import { waitUntil } from "./lib/wait-until.js";
 requireTestPg({ label: "test-seller-funding-switch-pg" });
 
 const DIR = mkdtempSync(join(tmpdir(), "funding-switch-pg-"));
@@ -29,8 +30,8 @@ try {
   const off = A.setSellerFundingEnabled(false, { note: "operator off" });
   ok(off.enabled === false, "A is off at once");
   // Let A's write land.
-  for (let i = 0; i < 50 && A.sellerFundingSwitch().operator?.persisted !== true; i++) await new Promise((r) => setTimeout(r, 20));
-  ok(A.sellerFundingSwitch().operator?.persisted === true, "A's choice is stored in the row");
+  await waitUntil(() => A.sellerFundingSwitch().operator?.persisted === true, { stepMs: 20 });
+  ok(A.sellerFundingSwitch().operator?.persisted === true, "A's choice is stored in the row inside the 60 s deadline");
   ok(B.sellerFundingEnabled() === true, "B has not re-read yet");
   const changed = await B.refreshSellerFundingSwitch();
   ok(changed === true && B.sellerFundingEnabled() === false, "B is off after one re-read of the row");
@@ -38,7 +39,7 @@ try {
 
   // And back the other way.
   B.setSellerFundingEnabled(true, { note: "back on" });
-  for (let i = 0; i < 50 && B.sellerFundingSwitch().operator?.persisted !== true; i++) await new Promise((r) => setTimeout(r, 20));
+  ok(await waitUntil(() => B.sellerFundingSwitch().operator?.persisted === true, { stepMs: 20 }), "B's choice is stored in the row inside the 60 s deadline");
   await A.refreshSellerFundingSwitch();
   ok(A.sellerFundingEnabled() === true, "B's choice reaches A after one re-read");
 
@@ -47,7 +48,7 @@ try {
   A.setSellerFundingEnabled(false, { note: "local wins" });
   await inflight;
   ok(A.sellerFundingEnabled() === false, "a re-read in flight never undoes the choice made after it started");
-  for (let i = 0; i < 50 && A.sellerFundingSwitch().operator?.persisted !== true; i++) await new Promise((r) => setTimeout(r, 20));
+  ok(await waitUntil(() => A.sellerFundingSwitch().operator?.persisted === true, { stepMs: 20 }), "A's local choice is stored in the row inside the 60 s deadline");
   await B.refreshSellerFundingSwitch();
   ok(B.sellerFundingEnabled() === false, "and it reaches B");
 } catch (e) {
