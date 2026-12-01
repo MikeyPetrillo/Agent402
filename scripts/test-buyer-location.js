@@ -61,6 +61,21 @@ const req = (headers, viaCdn) => ({ headers, viaCdn });
   ok(rows["0xloc1"]?.buyerCountry === "US" && rows["0xloc1"]?.buyerRegion === "US-NC", "a proven sale stores its country and region");
   ok(rows["0xloc2"] && rows["0xloc2"].buyerCountry === null && rows["0xloc2"].buyerRegion === null, "a sale from an unproven peer stores no location");
   ok(rows["0xloc3"] && rows["0xloc3"].buyerCountry === null && rows["0xloc3"].buyerRegion === null, "unclean values store NULL");
+  // A credits key sold as a consumer sale (VAT number not yet confirmed) is
+  // relabeled reverse-charge once confirmed; amounts never change.
+  {
+    const Database = (await import("better-sqlite3")).default;
+    const K = "abcdef012345";
+    sl.recordSale({ slug: "credits:credits-20", priceUsd: 20, rail: "card-prepaid", network: "stripe", payer: K, tx: "pi_tax1", wire: "stripe-checkout", taxStatus: "consumer-unverified" });
+    sl.recordSale({ slug: "credits:credits-20", priceUsd: 20, rail: "card-prepaid", network: "stripe", payer: K, tx: "pi_tax2", wire: "stripe-checkout", taxStatus: "consumer-unverified" });
+    const read = () => { const d = new Database(process.env.SALES_LEDGER_DB, { readonly: true }); const r = Object.fromEntries(d.prepare("SELECT tx, price_usd, tax_status FROM sales WHERE rail = 'card-prepaid'").all().map((x) => [x.tx, x])); d.close(); return r; };
+    ok(read().pi_tax1?.tax_status === "consumer-unverified", "a credits sale records consumer-unverified");
+    ok(sl.relabelCreditsTax(["pi_tax1"]) === 1, "the relabel moves the sale that loaded the key");
+    const after = read();
+    ok(after.pi_tax1.tax_status === "reverse-charge" && after.pi_tax2.tax_status === "consumer-unverified", "only that sale is relabeled reverse-charge");
+    ok(after.pi_tax1.price_usd === 20, "the amount is unchanged");
+    ok(sl.relabelCreditsTax(["not-a-pi"]) === 0 && sl.cleanTaxStatus("bogus") === null, "a bad id or status changes nothing");
+  }
 }
 
 // Every sale writer passes the location; no public reader selects it.
@@ -71,7 +86,7 @@ const req = (headers, viaCdn) => ({ headers, viaCdn });
   ok(/bookCappedServe\(\{[^}]*\.\.\.saleLocationOf\(req\)/.test(server), "a resend served after a cut carries it");
   ok(/onSale: \(\{[^}]*billing \}\) => \{\s*recordSale\(\{[^}]*\.\.\.billingLocationOf\(billing\)/.test(server), "a card report sale carries the billing location");
   ok(/onInvoicePaid: \(\{[^}]*billing \}\) => \{\s*recordSale\(\{[^}]*\.\.\.billingLocationOf\(billing\)/.test(server), "a card monitor invoice carries the billing location");
-  ok(/onLoad: \(\{[^}]*billing \}\) => recordSale\(\{[^\n]*\.\.\.billingLocationOf\(billing\)/.test(server) && /onDebit: \(\{[^}]*billing \}\) => recordSale\(\{[^}]*\.\.\.billingLocationOf\(billing\)/.test(server), "credits packs and debits carry the key's billing location");
+  ok(/onLoad: \(\{[^}]*billing, taxStatus \}\) => recordSale\(\{[^\n]*\.\.\.billingLocationOf\(billing\), taxStatus \}/.test(server) && /onDebit: \(\{[^}]*billing, taxStatus \}\) => recordSale\(\{[^}]*\.\.\.billingLocationOf\(billing\), taxStatus \}/.test(server), "credits packs and debits carry the key's billing location and tax status");
   ok(/\.\.\.\(req \? saleLocationOf\(req\) : \{\}\)/.test(src("referral-gate.js")), "a referral sale carries it");
   const ledger = src("sales-ledger.js");
   // The readers that select the location are the two operator tax reports'

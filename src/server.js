@@ -967,7 +967,7 @@ import { usdcDomainVerdict, usdcDomainMismatchDetail, unsignableByStockBuyer } f
 import { acceptsFromLive402 } from "./x402-live-quote.js";
 import { spend as sharedSpend, refund as sharedRefund, sharedLimitEnabled } from "./shared-limit.js";
 import { x402SalesWindow, operatorSalesByToolAsync, operatorSalesByWalletAsync } from "./sales-ledger.js";
-import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, answerDigestWindow, recordSale, externalSalesForSlugs, salesForBuyerCountries, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, mppSales, cardSales, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf } from "./sales-ledger.js";
+import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, answerDigestWindow, recordSale, relabelCreditsTax, externalSalesForSlugs, salesForBuyerCountries, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, mppSales, cardSales, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf } from "./sales-ledger.js";
 import { correctServerLedger, summaryOf as saleRepeatsSummary } from "./sale-repeats-correction.js";
 import { createScorecard, scorecardBody, scorecardPage, sampleOk as scorecardSampleOk, scorecardNetworkKey, SCORECARD_MONTHS, SCORECARD_MIN_GROUP, SCORECARD_SAMPLES, scorecardPublishesTx } from "./scorecard.js";
 import { reconcileSettlements } from "./settlement-reconcile.js";
@@ -4059,7 +4059,7 @@ try {
     onFraudWarning: (paymentIntent, o) => (_credits ? _credits.fraudWarning(paymentIntent, o) : null),
     // A credits payment that did not go through counts against its purchase checks.
     onPaymentFailed: (f) => (_credits ? _credits.notePaymentFailed(f) : null),
-    // A VAT number's check finished: a credits session held for it is claimed again.
+    // A VAT number's check finished: a credits key sold as a consumer sale is relabeled once it is verified.
     onTaxIdUpdated: (customer) => (_credits ? _credits.taxIdUpdated(customer) : null),
   }) : null;
 } catch (e) { console.warn("[monitors] subscriptions init failed:", String(e?.message || e).slice(0, 200)); _subs = null; }
@@ -4120,8 +4120,13 @@ try {
     // non-paying rail "card-prepaid" for reconciliation, so /revenue counts
     // the money once - when it is spent (rail "credits" below).
     // Both carry the key's billing country and region (src/buyer-location.js).
-    onLoad: ({ pack, priceUsd, keyId, paymentIntent, billing }) => recordSale({ slug: `credits:${pack}`, priceUsd, rail: "card-prepaid", network: "stripe", payer: keyId, tx: paymentIntent, wire: "stripe-checkout", ...billingLocationOf(billing) }),
-    onDebit: ({ slug, priceUsd, keyId, via, billing }) => recordSale({ slug, priceUsd, rail: "credits", network: "stripe", payer: keyId, tx: null, wire: "credits", via, ...billingLocationOf(billing) }),
+    // taxStatus: consumer-unverified for a VAT number not yet confirmed,
+    // reverse-charge once it is (src/credits.js taxStatusOf).
+    onLoad: ({ pack, priceUsd, keyId, paymentIntent, billing, taxStatus }) => recordSale({ slug: `credits:${pack}`, priceUsd, rail: "card-prepaid", network: "stripe", payer: keyId, tx: paymentIntent, wire: "stripe-checkout", ...billingLocationOf(billing), taxStatus }),
+    onDebit: ({ slug, priceUsd, keyId, via, billing, taxStatus }) => recordSale({ slug, priceUsd, rail: "credits", network: "stripe", payer: keyId, tx: null, wire: "credits", via, ...billingLocationOf(billing), taxStatus }),
+    // A VAT number confirmed after the sale: the key's sales are relabeled
+    // reverse-charge; no balance changes.
+    onTaxVerified: ({ paymentIntents }) => relabelCreditsTax(paymentIntents),
     // Our own emails (src/credits-account.js), sent only while credits are on sale.
     onLowBalance: (n) => { void _creditsAccount?.sendLowBalance(n); },
     onReceipt: (r) => { void _creditsAccount?.sendReceipt(r); },
@@ -6323,7 +6328,7 @@ if (_credits) {
   });
   app.get("/__operator/credits.json", async (req, res) => {
     if (!operatorAuthed(req)) return operatorNotFound(req, res);
-    res.set("Cache-Control", "no-store").json({ ...(await _credits.status()), keyAttempts: _credits.badKeyStats(), refusalsToRefund: await _credits.refusalsToRefund(), taxIdHolds: await _credits.taxIdHolds(), refundRequestsOwed: await _credits.refundRequestsOwed(), fraudReviews: await _credits.fraudReviews(), disputesToReview: await _credits.disputesToReview() });
+    res.set("Cache-Control", "no-store").json({ ...(await _credits.status()), keyAttempts: _credits.badKeyStats(), refusalsToRefund: await _credits.refusalsToRefund(), refundRequestsOwed: await _credits.refundRequestsOwed(), fraudReviews: await _credits.fraudReviews(), disputesToReview: await _credits.disputesToReview() });
   });
   // After reading a dispute's outcome in Stripe (one closed with a status
   // neither won nor lost, listed as disputesToReview): records it, lost takes
@@ -6341,18 +6346,6 @@ if (_credits) {
   });
   // After refunding a refused purchase by hand in Stripe: clears it from
   // creditsRefunds. Body { session: "cs_..." }.
-  // A paid session held for its VAT number's check (taxIdHolds): "verified"
-  // after a check by hand issues the key; "refund" refunds it in full.
-  app.post("/__operator/credits/tax-id-hold", express.json(), async (req, res) => {
-    if (!operatorAuthed(req)) return operatorNotFound(req, res);
-    const s = String(req.body?.session || ""), decision = String(req.body?.decision || "");
-    if (!/^cs_[A-Za-z0-9_]+$/.test(s) || (decision !== "verified" && decision !== "refund")) return res.status(400).json({ error: "session (cs_...) and decision (verified or refund) are required" });
-    try {
-      const out = await _credits.resolveTaxIdHold(s, decision);
-      if (!out) return res.status(404).json({ error: "that session is not held for a VAT number" });
-      res.json({ ok: true, session: s, decision, status: out.status });
-    } catch (e) { res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
-  });
   app.post("/__operator/credits/refusal-refunded", express.json(), async (req, res) => {
     if (!operatorAuthed(req)) return operatorNotFound(req, res);
     const s = String(req.body?.session || "");

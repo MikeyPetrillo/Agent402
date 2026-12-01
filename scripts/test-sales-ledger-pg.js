@@ -310,18 +310,7 @@ try {
     ok(w?.asset === CC && w?.token_amount === "125000000000000000", "the write-through file carries them too");
   }
 
-  // ---- the buyer's country and region for tax records (src/buyer-location.js) ----
-  {
-    ok((await sl.recordSale({ slug: "tts", priceUsd: 0.05, rail: "usdc", network: "base", payer: BUYER, tx: "0xloc1", wire: "x402", buyerCountry: "US", buyerRegion: "US-NC" })) === true, "a located sale lands");
-    ok((await sl.recordSale({ slug: "tts", priceUsd: 0.05, rail: "usdc", network: "base", payer: BUYER, tx: "0xloc2", wire: "x402", buyerCountry: "usa", buyerRegion: "NC" })) === true, "a sale with unclean location fields lands");
-    const rows = await q(`SELECT tx, buyer_country, buyer_region FROM ${S}.sales WHERE tx IN ('0xloc1', '0xloc2', '0xfile2') ORDER BY tx`);
-    const l1 = rows.find((r) => r.tx === "0xloc1"), l2 = rows.find((r) => r.tx === "0xloc2"), old = rows.find((r) => r.tx === "0xfile2");
-    ok(l1?.buyer_country === "US" && l1?.buyer_region === "US-NC", `Postgres keeps the buyer's country and region (${JSON.stringify(l1)})`);
-    ok(l2 && l2.buyer_country === null && l2.buyer_region === null, "unclean location fields are stored as NULL");
-    ok(old && old.buyer_country === null && old.buyer_region === null, "an imported row from before the columns reads NULL");
-    const mirrored = sl.externalSalesForSlugs(["tts"], 0, Date.now() + 1000).find((r) => r.tx === "0xloc1");
-    ok(mirrored?.buyerRegion === "US-NC", "the mirror the tax report reads carries the region");
-  }
+
 
   // ---- a card sale's named source: a column in the table, the mirror and the file ----
   {
@@ -413,7 +402,24 @@ try {
     ok(dry.matched.length === 1 && dry.changed === 0 && done.changed === 1, `marked internal in database mode (${JSON.stringify({ dry, done })})`);
     ok(JSON.stringify(r.internal) === "[1]" && r.again.matched.length === 0, `a fresh process reads the row internal from the table (${JSON.stringify(r)})`);
   }
-} finally {
+
+  // ---- the buyer's country and region for tax records (src/buyer-location.js) ----
+  {
+    ok((await sl.recordSale({ slug: "tts", priceUsd: 0.05, rail: "usdc", network: "base", payer: BUYER, tx: "0xloc1", wire: "x402", buyerCountry: "US", buyerRegion: "US-NC" })) === true, "a located sale lands");
+    ok((await sl.recordSale({ slug: "tts", priceUsd: 0.05, rail: "usdc", network: "base", payer: BUYER, tx: "0xloc2", wire: "x402", buyerCountry: "usa", buyerRegion: "NC" })) === true, "a sale with unclean location fields lands");
+    const rows = await q(`SELECT tx, buyer_country, buyer_region FROM ${S}.sales WHERE tx IN ('0xloc1', '0xloc2', '0xfile2') ORDER BY tx`);
+    const l1 = rows.find((r) => r.tx === "0xloc1"), l2 = rows.find((r) => r.tx === "0xloc2"), old = rows.find((r) => r.tx === "0xfile2");
+    ok(l1?.buyer_country === "US" && l1?.buyer_region === "US-NC", `Postgres keeps the buyer's country and region (${JSON.stringify(l1)})`);
+    ok(l2 && l2.buyer_country === null && l2.buyer_region === null, "unclean location fields are stored as NULL");
+    ok(old && old.buyer_country === null && old.buyer_region === null, "an imported row from before the columns reads NULL");
+    const mirrored = sl.externalSalesForSlugs(["tts"], 0, Date.now() + 1000).find((r) => r.tx === "0xloc1");
+    ok(mirrored?.buyerRegion === "US-NC", "the mirror the tax report reads carries the region");
+    const K = "abcdef012345";
+    ok((await sl.recordSale({ slug: "credits:credits-20", priceUsd: 20, rail: "card-prepaid", network: "stripe", payer: K, tx: "pi_taxpg", wire: "stripe-checkout", taxStatus: "consumer-unverified" })) === true, "a consumer-unverified credits sale lands");
+    ok((await sl.relabelCreditsTax(["pi_taxpg"])) === 1, "the relabel moves it in Postgres");
+    const tr = (await q(`SELECT tax_status, price_usd FROM ${S}.sales WHERE tx = 'pi_taxpg'`))[0];
+    ok(tr?.tax_status === "reverse-charge" && Number(tr.price_usd) === 20, `relabeled reverse-charge, amount unchanged (${JSON.stringify(tr)})`);
+  }} finally {
   await sdb.__dropStateSchema();
   await sdb.closeStateDb();
   rmSync(DIR, { recursive: true, force: true });

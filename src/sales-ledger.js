@@ -221,6 +221,14 @@ for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUM
 // reader selects them (the operator's tax reports do).
 for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN buyer_country TEXT"); } catch { /* exists */ } }
 for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN buyer_region TEXT"); } catch { /* exists */ } }
+// Additive column: a credits sale's VAT treatment. "consumer-unverified" when
+// the buyer gave a VAT number the authority has not yet confirmed (sold as a
+// consumer, VAT inside the price), "reverse-charge" once it is confirmed
+// (relabelCreditsTax; the balance never changes), NULL otherwise.
+for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN tax_status TEXT"); } catch { /* exists */ } }
+const TAX_STATUSES = new Set(["consumer-unverified", "reverse-charge"]);
+/** A tax status safe to store, else null. */
+export const cleanTaxStatus = (v) => (typeof v === "string" && TAX_STATUSES.has(v) ? v : null);
 const ASSET_RE = /^[A-Za-z0-9:_\-]{1,128}$/;
 const TOKEN_AMOUNT_RE = /^[0-9]{1,78}$/;
 /** A token id safe to store (an EVM address, a mint, an ASA id), else null. */
@@ -274,7 +282,7 @@ const IMPORT_NAME = basename(DB_PATH);
 // in-memory mirror and the write-through file only in database mode, so file
 // mode's file is untouched.
 if (USE_PG) for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN sale_uid TEXT"); } catch { /* exists */ } }
-const SALE_COLS = ["id", "ts", "slug", "price_usd", "rail", "network", "payer", "tx", "internal", "wire", "quote_usd", "response_sha256", "attest_uid", "attest_tx", "via", "run_key", "source", "asset", "token_amount", "buyer_country", "buyer_region", ...(USE_PG ? ["sale_uid"] : [])];
+const SALE_COLS = ["id", "ts", "slug", "price_usd", "rail", "network", "payer", "tx", "internal", "wire", "quote_usd", "response_sha256", "attest_uid", "attest_tx", "via", "run_key", "source", "asset", "token_amount", "buyer_country", "buyer_region", "tax_status", ...(USE_PG ? ["sale_uid"] : [])];
 const FEEDBACK_COLS = ["tx", "sale_id", "slug", "payer", "verdict", "reason", "ts"];
 const PG_DDL = () => `
   CREATE TABLE IF NOT EXISTS ${T("sales")} (
@@ -305,6 +313,7 @@ const PG_DDL = () => `
   ALTER TABLE ${T("sales")} ADD COLUMN IF NOT EXISTS token_amount TEXT;
   ALTER TABLE ${T("sales")} ADD COLUMN IF NOT EXISTS buyer_country TEXT;
   ALTER TABLE ${T("sales")} ADD COLUMN IF NOT EXISTS buyer_region TEXT;
+  ALTER TABLE ${T("sales")} ADD COLUMN IF NOT EXISTS tax_status TEXT;
   CREATE TABLE IF NOT EXISTS ${T("sale_feedback")} (
     tx          TEXT PRIMARY KEY,
     sale_id     BIGINT NOT NULL,
@@ -335,6 +344,7 @@ const saleRowOf = (r) => cleanRow({
   token_amount: cleanTokenAmount(r.token_amount ?? null),
   buyer_country: cleanBuyerCountry(r.buyer_country ?? null),
   buyer_region: cleanBuyerRegion(r.buyer_region ?? null),
+  tax_status: cleanTaxStatus(r.tax_status ?? null),
   ...(USE_PG ? { sale_uid: r.sale_uid ?? null } : {}),
 });
 const feedbackRowOf = (r) => cleanRow({ tx: r.tx, sale_id: Number(r.sale_id), slug: r.slug, payer: r.payer, verdict: r.verdict, reason: r.reason ?? null, ts: Number(r.ts) });
@@ -372,7 +382,8 @@ const SALE_INS_TYPES = ["bigint", "text", "double precision", "text", "text", "t
  *  key as a fourteenth (an entry queued before it existed lands with NULL),
  *  and its source as a fifteenth (the same), and its asset and token amount
  *  as the sixteenth and seventeenth (the same), and the buyer's country and
- *  region as the eighteenth and nineteenth (the same). */
+ *  region as the eighteenth and nineteenth (the same), and its tax status as
+ *  the twentieth (the same). */
 const uidOf = (vals) => (Array.isArray(vals) && typeof vals[11] === "string" && vals[11] ? vals[11] : null);
 /** INSERT a sale unless the same sale is already there. With a sale_uid that
  *  is the identity (the live write and the replay of one sale share it, two
@@ -383,8 +394,8 @@ const uidOf = (vals) => (Array.isArray(vals) && typeof vals[11] === "string" && 
 /** False for a sale whose settlement can hold one sale only (src/sale-repeats.js) and already holds one. */
 const PG_NOT_BOOKED = () => `NOT (${oneSaleScopeSql().replace(/\brail\b/g, "$4::text").replace(/\bnetwork\b/g, "$5::text").replace(/\btx\b/g, "$7::text")}
     AND EXISTS (SELECT 1 FROM ${T("sales")} f WHERE f.tx = $7::text AND ${oneSaleScopeSql("f")}))`;
-const INSERT_SALE_BY_UID = () => `INSERT INTO ${T("sales")} (${SALE_INS_COLS.join(", ")}, sale_uid, via, run_key, source, asset, token_amount, buyer_country, buyer_region)
-  SELECT ${SALE_INS_COLS.map((_, i) => `$${i + 1}::${SALE_INS_TYPES[i]}`).join(", ")}, $12::text, $13::text, $14::text, $15::text, $16::text, $17::text, $18::text, $19::text
+const INSERT_SALE_BY_UID = () => `INSERT INTO ${T("sales")} (${SALE_INS_COLS.join(", ")}, sale_uid, via, run_key, source, asset, token_amount, buyer_country, buyer_region, tax_status)
+  SELECT ${SALE_INS_COLS.map((_, i) => `$${i + 1}::${SALE_INS_TYPES[i]}`).join(", ")}, $12::text, $13::text, $14::text, $15::text, $16::text, $17::text, $18::text, $19::text, $20::text
   WHERE ${PG_NOT_BOOKED()}
   ON CONFLICT (sale_uid) DO NOTHING RETURNING *`;
 const INSERT_SALE_IF_ABSENT_ROW = () => `INSERT INTO ${T("sales")} (${SALE_INS_COLS.join(", ")})
@@ -395,7 +406,7 @@ const INSERT_SALE_IF_ABSENT_ROW = () => `INSERT INTO ${T("sales")} (${SALE_INS_C
   RETURNING *`;
 /** Insert-if-absent for one queued sale; resolves the row when this call inserted it. */
 async function insertSaleIfAbsent(vals) {
-  if (uidOf(vals)) return (await stateQuery(INSERT_SALE_BY_UID(), [...vals.slice(0, 12), cleanSalePath(vals[12]), cleanRunKey(vals[13]), cleanSaleSource(vals[14]), cleanSaleAsset(vals[15] ?? null), cleanTokenAmount(vals[16] ?? null), cleanBuyerCountry(vals[17] ?? null), cleanBuyerRegion(vals[18] ?? null)])).rows[0] || null;
+  if (uidOf(vals)) return (await stateQuery(INSERT_SALE_BY_UID(), [...vals.slice(0, 12), cleanSalePath(vals[12]), cleanRunKey(vals[13]), cleanSaleSource(vals[14]), cleanSaleAsset(vals[15] ?? null), cleanTokenAmount(vals[16] ?? null), cleanBuyerCountry(vals[17] ?? null), cleanBuyerRegion(vals[18] ?? null), cleanTaxStatus(vals[19] ?? null)])).rows[0] || null;
   return (await stateQuery(INSERT_SALE_IF_ABSENT_ROW(), vals.slice(0, 11))).rows[0] || null;
 }
 const FEEDBACK_IF_NEWER = () => `INSERT INTO ${T("sale_feedback")} (tx, sale_id, slug, payer, verdict, reason, ts) VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -618,7 +629,7 @@ export function salesDeadLetterState() {
 export async function _salesDeadLetterEntries() { return deadLetter ? deadLetter.entries() : []; }
 
 const insertSale = db.prepare(
-  "INSERT INTO sales (ts, slug, price_usd, rail, network, payer, tx, internal, wire, quote_usd, response_sha256, via, run_key, source, asset, token_amount, buyer_country, buyer_region) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+  "INSERT INTO sales (ts, slug, price_usd, rail, network, payer, tx, internal, wire, quote_usd, response_sha256, via, run_key, source, asset, token_amount, buyer_country, buyer_region, tax_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 );
 
 /** Settle tx hash/signature out of the base64 PAYMENT-RESPONSE receipt. */
@@ -639,7 +650,7 @@ export function txFromPaymentResponse(headerValue) {
  * when the write failed), queued behind earlier writes so rows land in call
  * order; the serving path does not wait on it.
  */
-export function recordSale({ slug, priceUsd, rail, network, payer, tx, synthetic, wire, quoteUsd, responseSha256, via, runKey = null, source = null, asset = null, tokenAmount = null, buyerCountry = null, buyerRegion = null }) {
+export function recordSale({ slug, priceUsd, rail, network, payer, tx, synthetic, wire, quoteUsd, responseSha256, via, runKey = null, source = null, asset = null, tokenAmount = null, buyerCountry = null, buyerRegion = null, taxStatus = null }) {
   try {
     const p = normalizePayerAddress(payer); // lowercases EVM only — base58/Stellar stay case-exact
     const internal = Boolean(synthetic) || rail === "heartbeat" || (p !== null && BURNERS.has(p));
@@ -661,7 +672,7 @@ export function recordSale({ slug, priceUsd, rail, network, payer, tx, synthetic
       // The sale's own id, and the sale on local disk BEFORE it is queued: a
       // crash, a kill or a database that hangs through the shutdown flush
       // leaves it there, and the replay lands it once (by this id).
-      const pgVals = [...vals, randomUUID(), cleanSalePath(via), cleanRunKey(runKey), cleanSaleSource(source), cleanSaleAsset(asset), cleanTokenAmount(tokenAmount), cleanBuyerCountry(buyerCountry), cleanBuyerRegion(buyerRegion)];
+      const pgVals = [...vals, randomUUID(), cleanSalePath(via), cleanRunKey(runKey), cleanSaleSource(source), cleanSaleAsset(asset), cleanTokenAmount(tokenAmount), cleanBuyerCountry(buyerCountry), cleanBuyerRegion(buyerRegion), cleanTaxStatus(taxStatus)];
       return trackQueuedSale(pgVals[6], writer.write("record-sale", async () => {
         let row = await insertSaleIfAbsent(pgVals);
         // No row: this sale is already there (an earlier attempt whose reply was lost).
@@ -673,7 +684,7 @@ export function recordSale({ slug, priceUsd, rail, network, payer, tx, synthetic
       }, { kind: "sale", payload: pgVals, onError: false }));
     }
     if (isOneSaleSettlement({ rail: vals[3], network: vals[4], tx: vals[6] }) && qSettlementBooked.get(vals[6])) { refuseRepeatSale(vals[1], vals[4]); return undefined; }
-    insertSale.run(...vals, cleanSalePath(via), cleanRunKey(runKey), cleanSaleSource(source), cleanSaleAsset(asset), cleanTokenAmount(tokenAmount), cleanBuyerCountry(buyerCountry), cleanBuyerRegion(buyerRegion));
+    insertSale.run(...vals, cleanSalePath(via), cleanRunKey(runKey), cleanSaleSource(source), cleanSaleAsset(asset), cleanTokenAmount(tokenAmount), cleanBuyerCountry(buyerCountry), cleanBuyerRegion(buyerRegion), cleanTaxStatus(taxStatus));
   } catch { /* never break serving for accounting */ }
   return USE_PG ? Promise.resolve(false) : undefined;
 }
@@ -996,6 +1007,29 @@ export async function saleByTxFresh(tx, { force = false } = {}) {
  *  the same row is a no-op (returns false), so a racing double attest can
  *  never overwrite the first UID. Database mode: a Promise of the verdict,
  *  decided by `UPDATE ... WHERE attest_uid IS NULL RETURNING` in Postgres. */
+/**
+ * A credits key's VAT number was confirmed: the credits it was loaded with
+ * (the pack and top-up sales, rail card-prepaid, by their PaymentIntents)
+ * recorded as consumer-unverified are relabeled reverse-charge. A debit
+ * carries the key's status when it is booked (the ledger keeps no key id on
+ * it). Amounts never change. Answers the rows changed (database mode: a
+ * Promise of it).
+ */
+export function relabelCreditsTax(paymentIntents, status = "reverse-charge") {
+  const pis = (Array.isArray(paymentIntents) ? paymentIntents : []).filter((x) => typeof x === "string" && /^pi_[A-Za-z0-9_]{1,200}$/.test(x));
+  const st = cleanTaxStatus(status);
+  if (!pis.length || !st) return USE_PG ? Promise.resolve(0) : 0;
+  if (USE_PG) {
+    return pgWrite("relabel-credits-tax", async () => {
+      const r = await stateQuery(`UPDATE ${T("sales")} SET tax_status = $1, updated_at = ${PG_NOW_MS} WHERE tx = ANY($2::text[]) AND rail = 'card-prepaid' AND tax_status = 'consumer-unverified' RETURNING *`, [st, pis]);
+      for (const row of r.rows) { applySale(row); writeThrough(fileSale, saleRowOf(row)); }
+      return r.rows.length;
+    }, 0);
+  }
+  try { return db.prepare(`UPDATE sales SET tax_status = ? WHERE tx IN (${pis.map(() => "?").join(",")}) AND rail = 'card-prepaid' AND tax_status = 'consumer-unverified'`).run(st, ...pis).changes; }
+  catch { return 0; }
+}
+
 export function setAttestation(id, { uid, attestTx }) {
   if (USE_PG) {
     return pgWrite("set-attestation", async () => {

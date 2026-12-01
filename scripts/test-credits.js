@@ -378,7 +378,8 @@ try { rmSync(DIR, { recursive: true, force: true }); } catch { /* ignore */ }
   };
   const vatChecks = {}; // customer -> [{ type, value, verification: { status } }]
   let t = Date.parse("2026-10-28T12:00:00Z");
-  const lc = createCredits({ stripe: lstripe, baseUrl: "https://agent402.tools", storeDir: LDIR, now: () => t, log: () => {} });
+  const loads = [], relabeled = [];
+  const lc = createCredits({ stripe: lstripe, baseUrl: "https://agent402.tools", storeDir: LDIR, now: () => t, log: () => {}, onLoad: (x) => loads.push(x), onTaxVerified: (x) => relabeled.push(`${x.keyId}:${(x.paymentIntents || []).join("+")}`) });
   const buy = (id, { email = "a@x.com", card = "fp_a", pack = "credits-100" } = {}) => {
     ls[id] = { id, mode: "payment", payment_status: "paid", payment_intent: "pi_" + id, customer_details: { email }, metadata: { credits_pack: pack } };
     fp["pi_" + id] = card;
@@ -523,31 +524,32 @@ try { rmSync(DIR, { recursive: true, force: true }); } catch { /* ignore */ }
   ok((await euBuy("cs_de2", { country: "DE", taxIds: [{ type: "eu_vat", value: "DE123456789" }] })).status === "minted", "an EU business with a VAT ID is issued a key");
   ok((await euBuy("cs_de3", { country: "DE", taxIds: [{ type: "us_ein", value: "12-3456789" }] })).status === "tax_id_required", "a tax ID that is not an EU or UK VAT number does not count");
   ok((await euBuy("cs_us", { country: "US" })).status === "minted" && (await euBuy("cs_ch", { country: "CH" })).status === "minted", "other countries are unaffected");
-  // A VAT number with the right format is not enough: only one the tax
-  // authority confirms (the saved Customer's tax ID, verification.status) is.
+  // A VAT number the authority has not confirmed never refuses, refunds or
+  // holds a purchase: the credits are issued as a consumer sale
+  // (consumer-unverified), and relabeled reverse-charge once Stripe confirms
+  // it, with no balance change.
   {
-    const r1 = refunds.length;
-    const un = await euBuy("cs_vat_un", { country: "DE", taxIds: [{ type: "eu_vat", value: "DE999999999" }], vat: "unverified" });
-    ok(un.status === "tax_id_required" && un.refunded === true && refunds.length === r1 + 1 && !un.key, "an unverified VAT number issues no key and is refunded");
-    // Live control: the same purchase with a verified number is issued a key.
-    ok((await euBuy("cs_vat_ok", { country: "DE", taxIds: [{ type: "eu_vat", value: "DE 999 999 999" }], vat: "verified" })).status === "minted", "control: a verified VAT number is issued a key");
-    const r2 = refunds.length;
-    const pend = await euBuy("cs_vat_pend", { country: "FR", taxIds: [{ type: "eu_vat", value: "FR12345678901" }], vat: "pending" });
-    ok(pend.status === "tax_id_pending" && refunds.length === r2 && !pend.key, "a VAT number still being checked holds the session: no key, no refund");
-    ok((await lc.taxIdHolds()).some((h) => h.sessionId === "cs_vat_pend"), "the held session is listed for the operator");
-    ok((await euBuy("cs_vat_na", { country: "GB", taxIds: [{ type: "gb_vat", value: "GB123456789" }], vat: "unavailable" })).status === "tax_id_pending", "an unavailable check holds too");
-    // The check finishes: the webhook claims the held session again.
+    const loadOf = (sid) => loads.find((l) => l.sessionId === sid);
+    for (const [sid, country, type, value, vat] of [["cs_vat_un", "DE", "eu_vat", "DE999999999", "unverified"], ["cs_vat_pend", "FR", "eu_vat", "FR12345678901", "pending"], ["cs_vat_na", "GB", "gb_vat", "GB123456789", "unavailable"]]) {
+      const r1 = refunds.length;
+      const out = await euBuy(sid, { country, taxIds: [{ type, value }], vat });
+      ok(out.status === "minted" && out.key && refunds.length === r1, `a ${vat} VAT number is issued its credits, no refund (${out.status})`);
+      ok(loadOf(sid)?.taxStatus === "consumer-unverified", `the ${vat} sale is recorded consumer-unverified`);
+    }
+    // Control: a verified number is a reverse-charge sale from the start.
+    const okBuy = await euBuy("cs_vat_ok", { country: "DE", taxIds: [{ type: "eu_vat", value: "DE 999 999 999" }], vat: "verified" });
+    ok(okBuy.status === "minted" && loadOf("cs_vat_ok")?.taxStatus === "reverse-charge", "control: a verified VAT number is a reverse-charge sale");
+    ok(loadOf("cs_us")?.taxStatus === null, "a sale outside the EU and the UK carries no tax status");
+    // Verified later: the key is relabeled, its balance unchanged.
+    const keyId = loadOf("cs_vat_pend").keyId;
+    const before = await lc.balanceById(keyId);
+    ok((await lc.taxIdUpdated("cus_cs_vat_pend")) === 0 && relabeled.length === 0, "a webhook while the number is still unconfirmed relabels nothing");
     vatChecks.cus_cs_vat_pend[0].verification.status = "verified";
-    ok((await lc.taxIdUpdated("cus_cs_vat_pend")) === 1 && (await lc.claim("cs_vat_pend")).status === "claimed", "a check that verifies later issues the key through the webhook");
-    ok(!(await lc.taxIdHolds()).some((h) => h.sessionId === "cs_vat_pend"), "an issued session leaves the held list");
-    // The operator decides a held session: refund.
-    const r3 = refunds.length;
-    const out = await lc.resolveTaxIdHold("cs_vat_na", "refund");
-    ok(out?.status === "tax_id_required" && refunds.length === r3 + 1 && !(await lc.taxIdHolds()).some((h) => h.sessionId === "cs_vat_na"), "the operator's refund decision refunds a held session and clears it");
-    // Or verified after a check by hand.
-    await euBuy("cs_vat_hand", { country: "IE", taxIds: [{ type: "eu_vat", value: "IE1234567T" }], vat: "pending" });
-    ok((await lc.resolveTaxIdHold("cs_vat_hand", "verified"))?.status === "minted", "the operator's verified decision issues the key");
-    ok((await lc.resolveTaxIdHold("cs_nope", "refund")) === null, "a session that is not held is not decided");
+    ok((await lc.taxIdUpdated("cus_cs_vat_pend")) === 1 && relabeled.join() === `${keyId}:pi_cs_vat_pend`, "once Stripe verifies it the webhook relabels the sale that loaded that key");
+    const after = await lc.balanceById(keyId);
+    ok(JSON.stringify(after) === JSON.stringify(before) && before, `the balance is unchanged by the relabel (${JSON.stringify(after)})`);
+    ok((await lc.taxIdUpdated("cus_cs_vat_pend")) === 0, "a second webhook relabels nothing more");
+    ok(lc.taxIdHolds === undefined && lc.resolveTaxIdHold === undefined, "there is no held-session list");
   }
   process.env.CREDITS_EU_UK_REQUIRE_TAX_ID = "off";
   ok((await euBuy("cs_fr", { country: "FR" })).status === "minted", "CREDITS_EU_UK_REQUIRE_TAX_ID=off lifts the rule");
