@@ -854,6 +854,10 @@ export const NETWORK_TOOLS2 = [
     // Search names only. The mapping service it reads is not a geolocation
     // source, so no alias or tag offers it as one.
     aliases: ["ip-lookup", "ip-to-asn", "asn-lookup"],
+    // The DNS zone it reads (no HTTP host): a sweep excuses its resolver
+    // failure only when the runner's own read of the same query fails too
+    // (scripts/lib/upstream-outage.js dnsSourceVerdict).
+    upstreamDns: ["origin.asn.cymru.com", "asn.cymru.com"],
     category: "network",
     price: "$0.001",
     description:

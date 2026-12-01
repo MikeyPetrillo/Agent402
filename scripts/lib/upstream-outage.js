@@ -28,6 +28,7 @@ import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { promises as dnsPromises } from "node:dns";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -116,7 +117,9 @@ function kits(root) {
 // `host: "api.open-meteo.com"`); a bare name must end in a letter TLD, so a
 // version string never reads as a host.
 const HOST_LITERAL = /https?:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)+)|["'`]((?:[a-z0-9-]+\.)+[a-z]{2,})["'`]/gi;
-const hostsIn = (s) => new Set([...s.matchAll(HOST_LITERAL)].map((m) => (m[1] || m[2]).toLowerCase()));
+// A DNS source's names (`upstreamDns: [...]`) are zones the tool queries, never
+// hosts it reads over HTTP: they are left out of every host list.
+const hostsIn = (s) => new Set([...s.replace(DECLARED_DNS_ALL, "").matchAll(HOST_LITERAL)].map((m) => (m[1] || m[2]).toLowerCase()));
 /** A tool's definition text in src/tools/ (from its `route: "` to the next
  *  one) and its kit file's, or null when the slug is not defined there. */
 function definitionOf(slug, root) {
@@ -537,6 +540,85 @@ export async function declaredSourceVerdict({ slug, error = null, read = directR
     seen.push(`${h} HTTP ${status}`);
   }
   return { verdict: "fail", reason: `${slug}'s declared source answers the runner's direct read (${seen.join(", ")})` };
+}
+
+// A DNS SOURCE IS READ BY THE SAME QUERY THROUGH THE SAME RESOLVERS.
+// A tool whose upstream is a DNS zone it queries for data (not a lookup of a
+// name the caller chose) declares the zone's names in its own definition as a
+// literal list: `upstreamDns: ["zone.example"]`. Its failed answer is graded
+// by the runner's own read of that zone alone, and excused only when ALL of
+// these hold:
+//
+//   1. the answer names a resolver failure, in node's words
+//      (`query<Type> <CODE> <name>`, CODE one of DNS_RESOLVER_FAILURES); a
+//      parse error, a 500 or any other answer of such a tool is ours;
+//   2. the failed query is a declared name or a name under one (an answer
+//      that names no query is read by the declared names themselves);
+//   3. the runner's own read of that query, right now, through the resolvers
+//      the tool asks (the host's own resolver and the public ones,
+//      RUNNER_PUBLIC_RESOLVERS), each held to DNS_READ_MS, gets a resolver
+//      failure or no answer from every one of them.
+//
+// An answer from any resolver (records, or an authoritative "no such name"
+// or "no data") means the zone answers: the failure is ours and it fails.
+const DECLARED_DNS = /\bupstreamDns:\s*\[([^\]]*)\]/;
+const DECLARED_DNS_ALL = new RegExp(DECLARED_DNS.source, "g");
+export const DNS_RESOLVER_FAILURES = Object.freeze(new Set(["ETIMEOUT", "ESERVFAIL", "ECONNREFUSED", "EREFUSED"]));
+// The public resolvers the DNS-sourced tool asks beside the host's own
+// (asn-info's fallback, src/tools/network-kit2.js; a test holds the two equal).
+export const RUNNER_PUBLIC_RESOLVERS = Object.freeze(["8.8.8.8", "9.9.9.9", "1.1.1.1"]);
+export const DNS_READ_MS = 5_000;
+const DNS_QUERY_ERROR = /\bquery(A|Aaaa|Any|Caa|Cname|Mx|Naptr|Ns|Ptr|Soa|Srv|Txt) (E[A-Z]+) ([A-Za-z0-9_.-]{1,253})\b/;
+const DNS_CODE = /\b(E[A-Z]{4,})\b/;
+const DNS_ANSWERED = new Set(["ENOTFOUND", "ENODATA"]);
+/** The DNS names a tool's own definition declares (`upstreamDns`), lowercased. */
+export function upstreamDnsForSlug(slug, root = ROOT) {
+  const def = definitionOf(slug, root);
+  const m = def ? DECLARED_DNS.exec(def.own) : null;
+  return new Set(m ? [...m[1].matchAll(/["'`]([A-Za-z0-9_.-]+)["'`]/g)].map((x) => x[1].toLowerCase().replace(/\.$/, "")) : []);
+}
+/** True when the tool's own definition declares a DNS source. */
+export const declaresUpstreamDns = (slug, root = ROOT) => upstreamDnsForSlug(slug, root).size > 0;
+/** The runner's own read of `type name`, asked of the host's resolver and
+ *  each of `servers` at once, each held to `ms`: one row per resolver,
+ *  { via, answered, code } (code null for records, "no answer" past `ms`). */
+export async function runnerDnsRead({ type, name, servers = RUNNER_PUBLIC_RESOLVERS, ms = DNS_READ_MS }) {
+  const ask = (server) => new Promise((resolve) => {
+    const via = server || "host resolver";
+    const r = server ? new dnsPromises.Resolver({ timeout: ms, tries: 1 }) : new dnsPromises.Resolver();
+    if (server) r.setServers([server]);
+    let done = false;
+    const end = (row) => { if (done) return; done = true; clearTimeout(timer); try { r.cancel(); } catch { /* already settled */ } resolve(row); };
+    const timer = setTimeout(() => end({ via, answered: false, code: "no answer" }), ms);
+    r.resolve(name, type).then(() => end({ via, answered: true, code: null }), (e) => end({ via, answered: DNS_ANSWERED.has(e?.code), code: String(e?.code || "error") }));
+  });
+  return Promise.all([ask(null), ...servers.map(ask)]);
+}
+const readFailed = (row) => !row.answered && (row.code === "no answer" || DNS_RESOLVER_FAILURES.has(row.code));
+/** The verdict on a failed answer of a tool that declares a DNS source: null
+ *  when it declares none (the caller's other rules grade it), else
+ *  { verdict: "upstream", dns, evidence } or { verdict: "fail", reason }. */
+export async function dnsSourceVerdict({ slug, error = null, resolve = runnerDnsRead, root = ROOT }) {
+  const zones = upstreamDnsForSlug(slug, root);
+  if (!zones.size) return null;
+  const msg = String(error || "");
+  const q = DNS_QUERY_ERROR.exec(msg);
+  const code = q ? q[2] : DNS_CODE.exec(msg)?.[1];
+  if (!code || !DNS_RESOLVER_FAILURES.has(code)) return { verdict: "fail", reason: `${slug} declares a DNS source and its answer is no resolver failure (ours): ${msg.slice(0, 100)}` };
+  const type = q ? q[1].toUpperCase() : "TXT";
+  const name = q ? q[3].toLowerCase().replace(/\.$/, "") : null;
+  const zone = name ? [...zones].find((z) => name === z || name.endsWith(`.${z}`)) : null;
+  if (name && !zone) return { verdict: "fail", reason: `the failed query ${name} is under no DNS source ${slug} declares` };
+  const queries = name ? [{ name, zone }] : [...zones].map((z) => ({ name: z, zone: z }));
+  const seen = [];
+  for (const { name: n, zone: z } of queries) {
+    const rows = await resolve({ type, name: n });
+    const said = rows.map((r) => `${r.via} ${r.answered ? (r.code || "answered") : r.code}`).join(", ");
+    if (!rows.length || !rows.every(readFailed)) return { verdict: "fail", reason: `${slug}'s ${type} query ${n} failed ${code} on the server, and the runner's own read of it answers (${said})` };
+    seen.push({ n, z, said });
+  }
+  const zs = [...new Set(seen.map((x) => x.z))];
+  return { verdict: "upstream", dns: zs, evidence: `${slug} declares the DNS source ${zs.join(", ")}; the server's ${type} query failed ${code}, and the runner's own read of ${seen.map((x) => `${x.n} (${x.said})`).join("; ")} fails too` };
 }
 
 // A PACK STEP'S UPSTREAM FAILURE IS READ FROM THE SERVER'S OWN RECORD.

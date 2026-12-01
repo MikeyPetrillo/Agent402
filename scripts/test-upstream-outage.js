@@ -16,7 +16,7 @@ import {
   directReadFails, directReadStatus, upstreamOutageVerdict, accessRefusalStatus,
   bundleLegAnswer, bundleOutageVerdict, declaresUpstreamHosts, legRefusalStatus,
   hollowAnswerVerdict, HOLLOW_READS, declaredSourceVerdict, RUNNER_SOURCE_READS, packOutageVerdict, packUpstreamHosts,
-  directReadWithin, timeoutDeadlineMs,
+  directReadWithin, timeoutDeadlineMs, upstreamDnsForSlug, declaresUpstreamDns, runnerDnsRead, RUNNER_PUBLIC_RESOLVERS,
 } from "./lib/upstream-outage.js";
 import { certLogTimeoutMessage, CERT_LOG_WINDOW_MS } from "../src/tools/network-kit2.js";
 import { createPackGrader } from "./lib/pack-sweep-grade.js";
@@ -623,6 +623,96 @@ try {
     }
     const packSweep = readFileSync(join(ROOT, "scripts/test-pack-examples.js"), "utf8");
     ok(packSweep.includes("createPackGrader(") && packSweep.includes("grader.judge(") && packSweep.includes("grader.grade("), "(pack) the skill-pack sweep grades every pack through the shared grader");
+  }
+
+  // ---- DNS source: a tool whose upstream is a DNS zone it queries
+  // (`upstreamDns`, dnsSourceVerdict) is excused for a resolver failure only
+  // when the runner's own read of the same query, through the same resolvers,
+  // fails too; any other failure of it is ours (scripts/lib/pack-sweep-grade.js)
+  {
+    const dnsRoot = join(work, "dns-tree");
+    mkdirSync(join(dnsRoot, "src", "tools"), { recursive: true });
+    writeFileSync(join(dnsRoot, "src", "tools", "dns-stub-kit.js"), `const BASE = "https://kit-wide.example/";\nexport const T = [{ route: "POST /api/zone-tool", slug: "zone-tool", upstreamDns: ["origin.zone.example", "zone.example"], handler: () => q() }, { route: "POST /api/plain-dns", slug: "plain-dns", handler: () => q(BASE) }, { route: "GET /api/calc", slug: "calc-tool", handler: () => compute() }];\n`);
+    const TIMEOUT = "ASN lookup failed: queryTxt ETIMEOUT 4.3.2.1.origin.zone.example";
+    const rowsOf = (answered, code) => [{ via: "host resolver", answered, code }, ...RUNNER_PUBLIC_RESOLVERS.map((via) => ({ via, answered, code }))];
+    let asked = [];
+    const dnsFails = async (q) => { asked.push(`${q.type} ${q.name}`); return rowsOf(false, "ETIMEOUT"); };
+    const dnsAnswers = async (q) => { asked.push(`${q.type} ${q.name}`); return rowsOf(true, null); };
+    const oneAnswers = async (q) => { asked.push(`${q.type} ${q.name}`); return [...rowsOf(false, "ESERVFAIL").slice(1), { via: "host resolver", answered: true, code: "ENODATA" }]; };
+    const noHttp = async () => { throw new Error("an HTTP read for a DNS source"); };
+    // Words that read "upstream" to the sweep's wording rules: they never decide a DNS-sourced step.
+    const loose = { test: () => true };
+    const grade = async (resolveDns, steps, { notOurs = { test: () => false }, status = 200, json } = {}) => {
+      const logged = [];
+      const g = createPackGrader({ read: noHttp, resolveDns, root: dnsRoot, log: (l) => logged.push(l) });
+      const body = json || { summary: "1/2 steps succeeded", steps: [{ slug: "calc-tool", ok: true }, ...steps] };
+      await g.judge(body, ["calc-tool", "zone-tool", "plain-dns"]);
+      return { ...g.grade({ slug: "dns-pack", status, json: body, toolSlugs: ["calc-tool", "zone-tool", "plain-dns"], notOurs }), logged };
+    };
+    asked = [];
+    let r = await grade(dnsFails, [{ slug: "zone-tool", ok: false, error: TIMEOUT }]);
+    ok(!r.failed && r.lines.some((l) => l === "report - dns-pack: 1 step(s) blocked by a key/upstream, not ours: zone-tool")
+      && r.logged.some((l) => /^report - zone-tool: DNS source failure excused: zone-tool declares the DNS source origin\.zone\.example; the server's TXT query failed ETIMEOUT, and the runner's own read of 4\.3\.2\.1\.origin\.zone\.example \(host resolver ETIMEOUT, 8\.8\.8\.8 ETIMEOUT, 9\.9\.9\.9 ETIMEOUT, 1\.1\.1\.1 ETIMEOUT\) fails too$/.test(l))
+      && JSON.stringify(asked) === '["TXT 4.3.2.1.origin.zone.example"]',
+      `(dns) a resolver failure the runner's own read of the same query gets too is excused, reported and its evidence named (${r.lines.join(" | ")}; ${r.logged.join(" | ")}; asked ${asked.join(",")})`);
+    r = await grade(dnsAnswers, [{ slug: "zone-tool", ok: false, error: TIMEOUT }], { notOurs: loose });
+    ok(r.failed && r.lines.some((l) => /^FAIL - dns-pack: 1 step\(s\) fail/.test(l)) && r.logged.some((l) => /zone-tool: DNS source failure not excused: .*runner's own read of it answers/.test(l)),
+      `(dns) the server's resolver failure while the runner's read of the same query answers FAILS, whatever the words (${r.lines.join(" | ")})`);
+    r = await grade(oneAnswers, [{ slug: "zone-tool", ok: false, error: TIMEOUT }], { notOurs: loose });
+    ok(r.failed, `(dns) one resolver answering the runner (an authoritative no-data included) FAILS the step (${r.logged.join(" | ")})`);
+    asked = [];
+    r = await grade(dnsFails, [{ slug: "plain-dns", ok: false, error: TIMEOUT }]);
+    ok(r.failed && asked.length === 0, `(dns, control) the same failure from a tool that declares no DNS source is never excused by the DNS rule, and nothing is asked (${r.lines.join(" | ")}; asked ${asked.length})`);
+    for (const error of ["ASN lookup failed: Unexpected token < in JSON", "Internal error", "upstream answered garbage (HTTP 500)", "queryTxt ENOTFOUND 4.3.2.1.origin.zone.example"]) {
+      asked = [];
+      r = await grade(dnsFails, [{ slug: "zone-tool", ok: false, error }], { notOurs: loose });
+      ok(r.failed && asked.length === 0 && r.logged.some((l) => /DNS source failure not excused: .*no resolver failure \(ours\)/.test(l)), `(dns) a DNS-sourced step's non-resolver failure FAILS with its resolver failing the runner and its words read loose: "${error}"`);
+    }
+    r = await grade(dnsFails, [{ slug: "zone-tool", ok: false, error: "queryTxt ETIMEOUT 4.3.2.1.other.example" }], { notOurs: loose });
+    ok(r.failed && r.logged.some((l) => /under no DNS source zone-tool declares/.test(l)), "(dns) a failed query outside the declared zone FAILS");
+    asked = [];
+    r = await grade(dnsFails, [{ slug: "zone-tool", ok: false, error: "lookup failed: ESERVFAIL" }]);
+    ok(!r.failed && JSON.stringify(asked) === '["TXT origin.zone.example","TXT zone.example"]', `(dns) a resolver failure naming no query is read by the declared names (${asked.join(",")})`);
+    const noStep = { error: `No step in the "dns-pack" pack succeeded, so there is nothing to return. zone-tool: ${TIMEOUT}; calc-tool: nothing to read` };
+    r = await grade(dnsFails, [], { status: 502, json: noStep });
+    ok(!r.failed && /^report - dns-pack: blocked by upstream, not ours \(no step ran; zone-tool: /.test(r.lines[0] || ""), `(dns) a no-step answer whose first step is so excused is reported blocked by upstream (${r.lines.join(" | ")})`);
+    r = await grade(dnsAnswers, [], { status: 502, json: noStep, notOurs: loose });
+    ok(r.failed, `(dns) the same no-step answer FAILS when the runner's read answers (${r.lines.join(" | ")})`);
+    // Each failed step is read on its own: a later answer's other query is asked again.
+    {
+      const g = createPackGrader({ read: noHttp, resolveDns: dnsFails, root: dnsRoot, log: () => {} });
+      asked = [];
+      for (const ip of ["4.3.2.1", "8.7.6.5"]) await g.judge({ steps: [{ slug: "zone-tool", ok: false, error: `queryTxt ETIMEOUT ${ip}.origin.zone.example` }] }, ["zone-tool"]);
+      ok(asked.length === 2, `(dns) two answers' different queries are each read (${asked.join(",")})`);
+    }
+    // The declaration: asn-info declares the zone its handler queries, the
+    // runner asks the resolvers its fallback asks, and the zone's names are no HTTP host.
+    const { CYMRU_FALLBACK } = await import("../src/tools/network-kit2.js");
+    ok(JSON.stringify([...CYMRU_FALLBACK]) === JSON.stringify([...RUNNER_PUBLIC_RESOLVERS]), "(dns) the runner asks the public resolvers asn-info's fallback asks");
+    const asnZones = upstreamDnsForSlug("asn-info");
+    ok(declaresUpstreamDns("asn-info") && asnZones.has("origin.asn.cymru.com") && asnZones.has("asn.cymru.com"), `(dns) asn-info declares the DNS zone it reads (${[...asnZones]})`);
+    const asnHosts = upstreamHostsForSlug("asn-info");
+    ok(![...asnZones].some((z) => asnHosts.has(z)) && !upstreamHostsForSlug("cert-transparency").has("asn.cymru.com"), "(dns) a declared DNS name is never read as an HTTP host, the tool's own or its kit's");
+    ok(upstreamDnsForSlug("cert-transparency").size === 0 && upstreamDnsForSlug("dns-lookup").size === 0, "(dns) a tool that declares no DNS source has none");
+    // The strict sweep grades asn-info's own answer by the same rule.
+    const { sourceRefusalGrade } = await import("./test-non-metered-examples.js");
+    const asn = { slug: "asn-info", method: "post", path: "/api/asn-info" };
+    const real = { status: 502, body: { error: "ASN lookup failed: queryTxt ETIMEOUT 8.8.8.8.origin.asn.cymru.com" } };
+    let sg = await sourceRefusalGrade(asn, real, noHttp, undefined, undefined, dnsFails);
+    ok(/^asn-info: answered 502 .*runner's own read of 8\.8\.8\.8\.origin\.asn\.cymru\.com .* fails too/.test(sg?.skip || ""), `(dns, strict) the catalog sweep excuses asn-info's resolver failure the runner's read gets too (${sg?.skip || sg?.fail})`);
+    sg = await sourceRefusalGrade(asn, real, noHttp, undefined, undefined, dnsAnswers);
+    ok(/not excused: .*answers/.test(sg?.fail || ""), `(dns, strict) and FAILS it when the runner's read answers (${sg?.fail || sg?.skip})`);
+    // The real read: a resolver that never answers is held to the bound.
+    const { createSocket } = await import("node:dgram");
+    const silent = createSocket("udp4");
+    await new Promise((res) => silent.bind(0, "127.0.0.1", res));
+    try {
+      const t0 = Date.now();
+      const rows = await runnerDnsRead({ type: "TXT", name: "agent402-runner-read.invalid", servers: [`127.0.0.1:${silent.address().port}`], ms: 300 });
+      const stub = rows.find((x) => x.via.startsWith("127.0.0.1"));
+      ok(rows.length === 2 && rows[0].via === "host resolver" && stub && !stub.answered && ["no answer", "ETIMEOUT"].includes(stub.code) && Date.now() - t0 < 2_000,
+        `(dns) the runner's read asks the host resolver and each named server, a silent one held to its bound (${JSON.stringify(rows)}; ${Date.now() - t0} ms)`);
+    } finally { silent.close(); }
   }
 
   // ---- wiring: the strict sweep grades a bundle's failure by the bundle rule
