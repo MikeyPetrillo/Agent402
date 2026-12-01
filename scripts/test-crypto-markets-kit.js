@@ -516,6 +516,15 @@ ok(tp.check === "usd-only" && calls.length === 1 && /divergencePct/.test(tp.meth
   freshCheck(); listStatus = 500; setRoutes(); resetCgRateLimit();
   const unread = await raw({ platform: "ethereum", contracts: LINK });
   ok(unread.check === "unavailable" && unread.tokens[0].price === 20.2 && unread.tokens[0].divergencePct === null, "coin-price-by-contract: a contract list that cannot be read answers the price with check unavailable");
+  {
+    // Inside the back-off a second call (another contract, so its price is a
+    // new read) does not read the list again.
+    const listReads = () => calls.filter((x) => x.url.pathname === "/api/v3/coins/list").length;
+    const before = listReads();
+    resetCgRateLimit();
+    const again = await raw({ platform: "ethereum", contracts: "0xbeef" });
+    ok(before >= 1 && listReads() === before && again.check === "unavailable" && again.tokens[0].price === 3, `coin-price-by-contract: a contract list that could not be read is not read again inside its back-off (${before} -> ${listReads()})`);
+  }
   freshCheck(); hlStatus = 500; setRoutes(); resetCgRateLimit();
   const down = await raw({ platform: "ethereum", contracts: LINK });
   ok(down.check === "unavailable" && down.tokens[0].price === 20.2 && down.credit === COINGECKO_CREDIT, "coin-price-by-contract: a second source that does not answer leaves the price whole, uncredited");

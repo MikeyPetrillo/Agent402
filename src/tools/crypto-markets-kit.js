@@ -63,7 +63,7 @@ export const TTL = Object.freeze({ price: 60_000, list: 300_000, coinList: 600_0
 const MAX_ENTRIES = 256;
 const cache = createCgCache("markets", { max: MAX_ENTRIES, keepParsed: true });
 
-export function clearCryptoMarketsCache() { cache.clear(); historyMisses.clear(); ecbTable = null; ecbDownUntil = 0; }
+export function clearCryptoMarketsCache() { cache.clear(); historyMisses.clear(); ecbTable = null; ecbDownUntil = 0; contractRefsDownUntil = 0; }
 
 // --- exchange-rates' reference: the ECB's rates ---------------------------------
 // The cross rates exchange-rates computes are compared with the European
@@ -501,8 +501,12 @@ const upShare = (xs) => { const s = xs.filter((x) => x != null); return s.length
 // coin-price-by-contract's second source. A token whose contract belongs to a
 // coin with a market on the second source (crypto-kit's symbol map) is
 // checked against it. The contracts come from the coin list read with its
-// platforms, reduced when fetched to those coins only and kept an hour.
-let contractRefs = null;
+// platforms, reduced when fetched to those coins only and kept an hour. A
+// list that cannot be read leaves the price answer whole (check:
+// "unavailable") and is not tried again for CONTRACT_REFS_BACKOFF_MS, so a
+// refused read is not repeated by every call behind it.
+export const CONTRACT_REFS_BACKOFF_MS = 60_000;
+let contractRefs = null, contractRefsDownUntil = 0;
 /** { contract -> coin id } for `platform`, for coins the second source lists; null when the list cannot be read. */
 async function referenceIdsOf(platform, hasReferenceMarket) {
   contractRefs ||= { name: "reference-contracts", fn: (d) => {
@@ -513,7 +517,8 @@ async function referenceIdsOf(platform, hasReferenceMarket) {
     }
     return out;
   } };
-  try { const { data } = await cgGet("/coins/list", { include_platform: "true" }, ID_LIST_TTL_MS, contractRefs); return data?.[platform] || {}; } catch { return null; }
+  if (Date.now() < contractRefsDownUntil) return null;
+  try { const { data } = await cgGet("/coins/list", { include_platform: "true" }, ID_LIST_TTL_MS, contractRefs); return data?.[platform] || {}; } catch { contractRefsDownUntil = Date.now() + CONTRACT_REFS_BACKOFF_MS; return null; }
 }
 // EVM addresses compare case-insensitively; every other form is compared as written.
 const contractKey = (addr) => (/^0x[0-9a-fA-F]{40}$/.test(addr) ? addr.toLowerCase() : addr);
