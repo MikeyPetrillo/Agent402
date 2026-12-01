@@ -107,6 +107,11 @@
       "renamedTo": "agent402-model-provider"
     },
     {
+      "name": "agent402-receipt-verify",
+      "registry": "npm",
+      "path": "receipt-verify"
+    },
+    {
       "name": "agent402-runner-tools",
       "registry": "npm",
       "path": "adapters/openai-agents"
