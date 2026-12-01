@@ -4,8 +4,9 @@
 //   node scripts/ci/run-test-job.js                 the `test` job, every step
 //   node scripts/ci/run-test-job.js --list [--json] the plan: what runs, what is skipped and why
 //   node scripts/ci/run-test-job.js --only <text>   only steps whose name holds <text> (the server still boots)
-//   node scripts/ci/run-test-job.js --job <name>    another job without services or a matrix
-//   node scripts/ci/run-test-job.js --keep-going    run every step after a failure too
+//   node scripts/ci/run-test-job.js --job <name>    another job (every matrix shard in turn; --shard N for one)
+//   node scripts/ci/run-test-job.js --all-lanes     every test lane publish-gate waits on, shard by shard
+//   node scripts/ci/run-test-job.js --keep-going    run every step after a failure too (and every lane after a failed one)
 //   node scripts/ci/run-test-job.js --with-secrets  fill `${{ secrets.X }}` from this shell's X
 //
 // Why: the lane files (scripts/ci/lanes) are not the whole of CI. The `test`
@@ -34,15 +35,26 @@
 //     a /tmp store with another local boot; every `localhost:3000`,
 //     `127.0.0.1:3000` and `PORT=3000` in every step is rewritten to that port,
 //     and TARGET_URL names it for every step. `sudo` becomes `sudo -n`.
+//   - services: a job that lists redis or postgres gets the runner's own, started
+//     once per run in a temp directory on free ports below 32768 (redis-server with
+//     appendonly yes; initdb + pg_ctl with user postgres, trust auth, a socket
+//     directory of its own), and every `127.0.0.1:6379` / `:5432` in the job's
+//     steps and env is rewritten to them. Nothing else ever reads those servers.
+//   - a matrix job runs once per `matrix.shard` value, each shard with its own
+//     RUNNER_TEMP (the lane runner's shard counter lives there) and server port;
+//     `${{ matrix.shard }}` and `matrix.shard == N` read that shard.
+//   - GITHUB_ENV, GITHUB_OUTPUT, GITHUB_PATH and GITHUB_STEP_SUMMARY are files
+//     under RUNNER_TEMP; what a step appends to GITHUB_ENV is in the env of every
+//     later step of its job, as on a runner.
 //   - `if:` is evaluated for success(), failure(), always() and cancelled();
 //     a step after a failure runs only when its `if:` says so (or --keep-going).
 //   - a step is skipped only by a rule in SKIP_RULES, listed with its reason by
 //     --list. A step no rule covers and the runner cannot evaluate stops the plan.
-// scripts/test-run-test-job.js holds --list to the workflow: every run step that
-// calls a test is planned to run, never skipped.
-import { readFileSync, writeFileSync, mkdtempSync, openSync, closeSync, rmSync, existsSync } from "node:fs";
+// scripts/test-run-test-job.js holds --list to the workflow for EVERY lane job and
+// shard: every run step that calls a test is planned to run, never skipped.
+import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, openSync, closeSync, rmSync, existsSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
-import { createServer } from "node:net";
+import { createServer, connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -67,7 +79,33 @@ export const SKIP_RULES = [
     reason: "dependency install (npm ci, apt-get): node_modules is the shared install and is never reinstalled through",
     match: (s) => typeof s.run === "string" && s.run.trim().split("\n").every((l) => /^\s*(#.*)?$/.test(l) || /^\s*(sudo\s+)?(npm\s+(ci|install)|apt-get\s+(update|install))\b/.test(l)),
   },
+  {
+    id: "system-packages",
+    reason: "the runner image's system packages (scripts/ci-apt-install.sh: ffmpeg, Playwright Chromium): the host's own ffmpeg and Playwright browser stand in",
+    match: (s) => typeof s.run === "string" && /^\s*bash scripts\/ci-apt-install\.sh\b/.test(s.run.trim()),
+  },
 ];
+
+/** The test lanes: every job publish-gate waits on, except the marker and tree gates. */
+export function laneJobs(workflowText = rawDeployWorkflow()) {
+  const wf = load(workflowText) || {};
+  const needs = [].concat(wf.jobs?.["publish-gate"]?.needs || []);
+  return needs.filter((n) => n !== "markers" && n !== "tree-gate");
+}
+
+/** The shards of a job: its `matrix.shard` values, or [null] for a job with no matrix. */
+export function jobShards(jobName, workflowText = rawDeployWorkflow()) {
+  const job = (load(workflowText) || {}).jobs?.[jobName];
+  if (!job) throw new Error(`deploy.yml has no job "${jobName}"`);
+  const m = job.strategy?.matrix;
+  if (!m) return [null];
+  const keys = Object.keys(m).filter((k) => k !== "include" && k !== "exclude");
+  if (keys.length !== 1 || keys[0] !== "shard" || m.include || m.exclude) throw new Error(`job ${jobName} has a matrix other than one shard list (${keys.join(", ")}): this runner mirrors matrix.shard only`);
+  return [...m.shard];
+}
+
+/** The service images this runner can stand in for. */
+export const SERVICES = { redis: /^redis:/, postgres: /^postgres:/ };
 
 /**
  * CI=true only on the runner's OS. Under CI a suite requires what the Linux
@@ -88,11 +126,16 @@ export function testCalls(run) {
 const SERVER_STEP = /node src\/server\.js\s*&/;
 
 /** Evaluate a step's `if:` against the job's state; null when it is not one this runner knows. */
-export function evalIf(expr, failed) {
+export function evalIf(expr, failed, ctx = {}) {
   if (expr === undefined || expr === null) return !failed;
   const e = String(expr).replace(/^\$\{\{\s*|\s*\}\}$/g, "").trim();
   const known = { "success()": !failed, "failure()": failed, "always()": true, "!cancelled()": true, "cancelled()": false };
-  return e in known ? known[e] : null;
+  if (e in known) return known[e];
+  // `matrix.shard == N` (a step of one shard): read against the shard being run, and
+  // like any bare condition on a runner it also needs nothing to have failed.
+  const m = /^matrix\.shard\s*(==|!=)\s*'?(\d+)'?$/.exec(e);
+  if (m && ctx.shard !== undefined && ctx.shard !== null) return !failed && ((String(ctx.shard) === m[2]) === (m[1] === "=="));
+  return null;
 }
 
 /**
@@ -100,24 +143,51 @@ export function evalIf(expr, failed) {
  * makes for a fork PR (no secret reaches it), so the fork flag reads true there
  * and false with --with-secrets. Every other context reads blank.
  */
-function contextValue(path, withSecrets) {
+function contextValue(path, withSecrets, shard) {
   if (path === "github.event.pull_request.head.repo.fork") return !withSecrets;
+  if (path === "matrix.shard" && shard !== undefined && shard !== null) return String(shard);
   return "";
 }
 
 /** One `${{ }}` body: a context, a 'literal', or `a && 'x' || 'y'` over those. */
-function evalExpression(inner, withSecrets, env) {
+function evalExpression(inner, withSecrets, env, shard) {
   const sec = /^secrets\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(inner);
   if (sec) return withSecrets ? env[sec[1]] ?? "" : "";
-  const term = (t) => { t = t.trim(); const lit = /^'([^']*)'$/.exec(t); return lit ? lit[1] : /^[\w.-]+$/.test(t) ? contextValue(t, withSecrets) : ""; };
+  const term = (t) => { t = t.trim(); const lit = /^'([^']*)'$/.exec(t); return lit ? lit[1] : /^[\w.-]+$/.test(t) ? contextValue(t, withSecrets, shard) : ""; };
   const tern = /^(.+?)\s*&&\s*(.+?)\s*\|\|\s*(.+)$/.exec(inner);
   const v = tern ? (term(tern[1]) && term(tern[2])) || term(tern[3]) : term(inner);
   return v === true ? "true" : v === false ? "" : String(v);
 }
 
 /** Fill `${{ ... }}`: secrets from the shell with --with-secrets, the contexts above, the rest blank. */
-export function fillExpressions(text, { withSecrets = false, env = process.env } = {}) {
-  return String(text).replace(/\$\{\{\s*([^}]*?)\s*\}\}/g, (_, inner) => evalExpression(inner, withSecrets, env));
+export function fillExpressions(text, { withSecrets = false, env = process.env, shard = null } = {}) {
+  return String(text).replace(/\$\{\{\s*([^}]*?)\s*\}\}/g, (_, inner) => evalExpression(inner, withSecrets, env, shard));
+}
+
+/** Point the CI service addresses (redis 6379, postgres 5432 on the runner's loopback) at the run's own. */
+export function rewriteServices(text, services = {}) {
+  let out = String(text);
+  if (services.redisPort) out = out.replace(/\b(localhost|127\.0\.0\.1):6379\b/g, `127.0.0.1:${services.redisPort}`);
+  if (services.postgresPort) out = out.replace(/\b(localhost|127\.0\.0\.1):5432\b/g, `127.0.0.1:${services.postgresPort}`);
+  return out;
+}
+
+/** KEY=value and KEY<<DELIM ... DELIM lines a step appended to GITHUB_ENV. */
+export function parseGithubEnv(text) {
+  const out = {};
+  const lines = String(text || "").split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const heredoc = /^([A-Za-z_][A-Za-z0-9_]*)<<(.+)$/.exec(lines[i]);
+    if (heredoc) {
+      const body = [];
+      while (++i < lines.length && lines[i] !== heredoc[2]) body.push(lines[i]);
+      out[heredoc[1]] = body.join("\n");
+      continue;
+    }
+    const kv = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(lines[i]);
+    if (kv) out[kv[1]] = kv[2];
+  }
+  return out;
 }
 
 /**
@@ -133,15 +203,39 @@ export function rewritePort(text, port) {
 }
 
 /**
- * The plan for one job: { job, env, steps: [{ index, name, action, rule?, reason?, if?, run?, env?, tests }] }.
+ * The job's server step: it boots src/server.js in the background on the CI port
+ * (PORT=3000, or no PORT at all) and leaves it running for the later steps. A step
+ * that boots a server of its own on another port is an ordinary step (its servers
+ * are stopped with the job's other step process groups when the job ends).
+ */
+export function isServerStep(run) {
+  const text = String(run || "");
+  if (!/(?:^|[\s;&|(])node(?:\s+--import\s+\S+)*\s+src\/server\.js\b[^\n]*&\s*$/m.test(text) || /\bkill\b/.test(text)) return false;
+  const ports = [...text.matchAll(/\bPORT=(\d+)/g)].map((m) => m[1]);
+  return ports.every((p) => p === String(CI_PORT));
+}
+
+/**
+ * The plan for one job (one shard of a matrix job):
+ * { job, shard, env, services, steps: [{ index, name, action, rule?, reason?, if?, run?, env?, tests }] }.
  * action is "run", "server" or "skip". Throws on a job or step this runner cannot mirror.
  */
-export function planJob(jobName = "test", workflowText = rawDeployWorkflow(), root = new URL("../../", import.meta.url)) {
+export function planJob(jobName = "test", workflowText = rawDeployWorkflow(), root = new URL("../../", import.meta.url), { shard } = {}) {
   const wf = load(expandWorkflow(workflowText, root).text) || {};
   const job = wf.jobs?.[jobName];
   if (!job) throw new Error(`deploy.yml has no job "${jobName}"`);
-  if (job.services) throw new Error(`job ${jobName} needs services (${Object.keys(job.services).join(", ")}): run its lane with bash scripts/ci/run-step.sh and your own Redis/Postgres`);
-  if (job.strategy?.matrix) throw new Error(`job ${jobName} is a matrix (shards): run its lane with bash scripts/ci/run-step.sh`);
+  const services = Object.entries(job.services || {}).map(([name, svc]) => {
+    const kind = Object.keys(SERVICES).find((k) => SERVICES[k].test(String(svc?.image || "")));
+    if (!kind) throw new Error(`job ${jobName} needs service ${name} (${svc?.image}), which this runner cannot stand in for: add it to SERVICES`);
+    return kind;
+  });
+  const shards = jobShards(jobName, workflowText);
+  if (shards[0] !== null) {
+    if (shard === undefined || shard === null) shard = shards[0];
+    if (!shards.map(String).includes(String(shard))) throw new Error(`job ${jobName} has shards ${shards.join(", ")}, not ${shard}`);
+  } else shard = null;
+  const ctx = { shard };
+  let servers = 0;
   const steps = (job.steps || []).map((s, index) => {
     const name = s.name || s.uses || String(s.run || "").split("\n")[0];
     const base = { index, name, if: s.if, tests: testCalls(s.run) };
@@ -150,10 +244,12 @@ export function planJob(jobName = "test", workflowText = rawDeployWorkflow(), ro
     if (s.uses) throw new Error(`step ${index} (${name}) uses ${s.uses}, which no skip rule covers: add a rule with its reason to SKIP_RULES`);
     if (typeof s.run !== "string") throw new Error(`step ${index} (${name}) has neither run nor uses`);
     if (s.shell || s["working-directory"]) throw new Error(`step ${index} (${name}) sets shell or working-directory, which this runner does not mirror yet`);
-    if (s.if !== undefined && evalIf(s.if, false) === null) throw new Error(`step ${index} (${name}) has if: ${s.if}, which this runner cannot evaluate`);
-    return { ...base, action: SERVER_STEP.test(s.run) ? "server" : "run", run: s.run, env: s.env || {}, timeoutMinutes: s["timeout-minutes"] };
+    if (s.if !== undefined && evalIf(s.if, false, ctx) === null) throw new Error(`step ${index} (${name}) has if: ${s.if}, which this runner cannot evaluate`);
+    const server = isServerStep(s.run);
+    if (server && ++servers > 1) throw new Error(`job ${jobName} has more than one step that leaves a server running (step ${index}, ${name}): this runner keeps one`);
+    return { ...base, action: server ? "server" : "run", run: s.run, env: s.env || {}, timeoutMinutes: s["timeout-minutes"] };
   });
-  return { job: jobName, env: job.env || {}, steps };
+  return { job: jobName, shard, env: job.env || {}, services: [...new Set(services)], steps };
 }
 
 async function portFree(port) {
@@ -179,31 +275,47 @@ async function freeLowPort() {
 }
 
 function parseArgs(argv) {
-  const o = { job: "test", only: [], list: false, json: false, keepGoing: false, withSecrets: false, workflow: null };
+  const o = { job: "test", jobSet: false, shard: null, allLanes: false, only: [], list: false, json: false, keepGoing: false, withSecrets: false, workflow: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--list") o.list = true;
     else if (a === "--json") o.json = true;
     else if (a === "--keep-going") o.keepGoing = true;
     else if (a === "--with-secrets") o.withSecrets = true;
-    else if (a === "--job" || a === "--lane") o.job = argv[++i];
+    else if (a === "--all-lanes") o.allLanes = true;
+    else if (a === "--job" || a === "--lane") { o.job = argv[++i]; o.jobSet = true; }
+    else if (a === "--shard") o.shard = argv[++i];
     else if (a === "--only") o.only.push(String(argv[++i] || "").toLowerCase());
     else if (a === "--workflow") o.workflow = argv[++i];
-    else if (a === "-h" || a === "--help") { console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 9).map((l) => l.replace(/^\/\/ ?/, "")).join("\n")); process.exit(0); }
+    else if (a === "-h" || a === "--help") { console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 10).map((l) => l.replace(/^\/\/ ?/, "")).join("\n")); process.exit(0); }
     else throw new Error(`unknown argument ${a}`);
   }
+  if (o.allLanes && o.jobSet) throw new Error("--all-lanes and --job are two different runs: pick one");
+  if (o.shard !== null && o.allLanes) throw new Error("--shard names one shard of one --job");
   return o;
 }
 
+/** The (job, shard) runs a command line asks for, in workflow order. */
+export function selectedRuns(o, workflowText = rawDeployWorkflow()) {
+  const jobs = o.allLanes ? laneJobs(workflowText) : [o.job];
+  const runs = [];
+  for (const job of jobs) {
+    const shards = jobShards(job, workflowText);
+    for (const shard of shards) if (o.shard === null || o.shard === undefined || String(shard) === String(o.shard)) runs.push({ job, shard });
+  }
+  if (!runs.length) throw new Error(`job ${o.job} has no shard ${o.shard}`);
+  return runs;
+}
+
+const runLabel = (plan) => `${plan.job}${plan.shard !== null && plan.shard !== undefined ? ` shard ${plan.shard}` : ""}`;
+
 function printPlan(plan) {
-  console.log(`job ${plan.job}: ${plan.steps.length} steps`);
+  console.log(`job ${runLabel(plan)}: ${plan.steps.length} steps${plan.services.length ? ` (services: ${plan.services.join(", ")}, the runner's own)` : ""}`);
   for (const s of plan.steps) {
     const tag = s.action === "skip" ? `skip (${s.rule})` : s.action;
-    console.log(`${String(s.index).padStart(3)}  ${tag.padEnd(15)} ${s.name}${s.if !== undefined ? `  [if: ${String(s.if).replace(/\s+/g, " ")}]` : ""}`);
-    for (const t of s.tests) console.log(`${" ".repeat(21)}${t}`);
+    console.log(`${String(s.index).padStart(3)}  ${tag.padEnd(24)} ${s.name}${s.if !== undefined ? `  [if: ${String(s.if).replace(/\s+/g, " ")}]` : ""}`);
+    for (const t of s.tests) console.log(`${" ".repeat(30)}${t}`);
   }
-  console.log("\nskip rules:");
-  for (const r of SKIP_RULES) console.log(`  ${r.id}: ${r.reason}`);
 }
 
 function baseEnv(runnerTemp) {
@@ -263,90 +375,192 @@ async function waitHealthy(port, ms) {
   return false;
 }
 
-async function main() {
-  const o = parseArgs(process.argv.slice(2));
-  const plan = planJob(o.job, o.workflow ? readFileSync(o.workflow, "utf8") : rawDeployWorkflow());
-  if (o.list) {
-    if (o.json) console.log(JSON.stringify({ job: plan.job, skipRules: SKIP_RULES.map(({ id, reason }) => ({ id, reason })), steps: plan.steps.map(({ run, env, ...s }) => s) }, null, 1));
-    else printPlan(plan);
-    return 0;
+/** True once something answers a TCP connect on 127.0.0.1:port. */
+async function tcpUp(port, ms) {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    const up = await new Promise((resolve) => {
+      const c = connect({ host: "127.0.0.1", port });
+      c.once("connect", () => { c.destroy(); resolve(true); });
+      c.once("error", () => resolve(false));
+    });
+    if (up) return true;
+    await new Promise((r) => setTimeout(r, 200));
   }
+  return false;
+}
 
+/**
+ * The run's own Redis and Postgres for one job (CI gives every job fresh service
+ * containers, so every job here gets fresh servers too). Each lives under `dir`, on
+ * a free port below 32768; Redis with appendonly on, Postgres with user postgres and
+ * trust auth (CI's password is then never read) and a socket directory of its own.
+ * Returns { redisPort?, postgresPort?, stop() }.
+ */
+export async function startServices(kinds, dir, { spawnFn = spawn, run = spawnSync } = {}) {
+  const out = { stops: [] };
+  out.stop = () => { for (const f of out.stops.splice(0).reverse()) { try { f(); } catch {} } };
+  try {
+    if (kinds.includes("redis")) {
+      const port = await freeLowPort();
+      const rdir = join(dir, "redis");
+      mkdirSync(rdir, { recursive: true });
+      const child = spawnFn("redis-server", ["--port", String(port), "--bind", "127.0.0.1", "--appendonly", "yes", "--dir", rdir, "--save", ""], { stdio: "ignore", detached: true });
+      out.stops.push(() => { try { process.kill(-child.pid, "SIGTERM"); } catch { try { child.kill("SIGTERM"); } catch {} } });
+      if (!(await tcpUp(port, 20_000))) throw new Error(`redis-server did not answer on port ${port} (is redis-server on PATH?)`);
+      out.redisPort = port;
+    }
+    if (kinds.includes("postgres")) {
+      const port = await freeLowPort();
+      const data = join(dir, "pg");
+      // A short socket directory: a Unix socket path has a ~100 byte limit.
+      const sock = mkdtempSync(join(tmpdir(), "pgs-"));
+      const init = run("initdb", ["-D", data, "-U", "postgres", "--auth=trust", "-E", "UTF8", "--no-instructions"], { encoding: "utf8" });
+      if (!init || init.status !== 0) throw new Error(`initdb failed (is initdb on PATH?): ${String(init?.stderr || init?.error || "").slice(0, 300)}`);
+      const started = run("pg_ctl", ["-D", data, "-l", join(dir, "pg.log"), "-w", "-o", `-p ${port} -k ${sock} -c listen_addresses=127.0.0.1 -c fsync=off`, "start"], { encoding: "utf8" });
+      out.stops.push(() => { run("pg_ctl", ["-D", data, "-m", "immediate", "-w", "stop"], { stdio: "ignore" }); rmSync(sock, { recursive: true, force: true }); });
+      if (!started || started.status !== 0) throw new Error(`pg_ctl start failed: ${String(started?.stderr || started?.error || "").slice(0, 300)}`);
+      out.postgresPort = port;
+    }
+  } catch (e) { out.stop(); throw e; }
+  return out;
+}
+
+/**
+ * Run one job (one shard) in order. Returns { label, results, failed }.
+ * `o` carries keepGoing, withSecrets and only.
+ */
+async function runJob(plan, o) {
   const tmp = mkdtempSync(join(tmpdir(), "run-test-job-"));
   const port = await freeLowPort();
   const target = `http://127.0.0.1:${port}`;
+  const label = runLabel(plan);
+  const fill = (v) => fillExpressions(v, { withSecrets: o.withSecrets, shard: plan.shard });
+  let services = { stop() {} };
+  if (plan.services.length) services = await startServices(plan.services, join(tmp, "services"));
+  const rewrite = (v) => rewriteServices(rewritePort(fill(v), port), services);
+  const ghFiles = { GITHUB_ENV: join(tmp, "github-env"), GITHUB_OUTPUT: join(tmp, "github-output"), GITHUB_PATH: join(tmp, "github-path"), GITHUB_STEP_SUMMARY: join(tmp, "step-summary") };
+  for (const f of Object.values(ghFiles)) writeFileSync(f, "");
   const jobEnv = {};
-  for (const [k, v] of Object.entries(plan.env)) jobEnv[k] = rewritePort(fillExpressions(v, o), port);
-  const base = { ...baseEnv(tmp), ...jobEnv, TARGET_URL: target };
+  for (const [k, v] of Object.entries(plan.env)) jobEnv[k] = rewrite(v);
+  let base = { ...baseEnv(tmp), ...ghFiles, ...jobEnv, TARGET_URL: target };
   const serverLog = join(tmp, "server.log");
   let serverPgid = null;
-  const stopServer = () => {
-    if (serverPgid === null) return;
-    try { process.kill(-serverPgid, "SIGTERM"); } catch {}
-    const pg = serverPgid;
+  // Every step's process group: a step may leave a server of its own running
+  // (as on a runner, where the job's end stops it); the job's end stops them here.
+  const groups = [];
+  const stopGroups = () => {
+    for (const pg of groups.splice(0)) { try { process.kill(-pg, "SIGTERM"); } catch {} setTimeout(() => { try { process.kill(-pg, "SIGKILL"); } catch {} }, 3000).unref(); }
     serverPgid = null;
-    setTimeout(() => { try { process.kill(-pg, "SIGKILL"); } catch {} }, 3000).unref();
   };
-  // A step runs in its own process group, so a Ctrl-C at the terminal does not
-  // reach it: the runner ends the running step's group with its own.
-  let stepPgid = null;
-  const stopStep = () => { if (stepPgid !== null) { try { process.kill(-stepPgid, "SIGKILL"); } catch {} stepPgid = null; } };
-  for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { stopStep(); stopServer(); process.exit(130); });
-  process.on("exit", () => { stopStep(); stopServer(); });
+  CLEANUP.add(stopGroups);
+  CLEANUP.add(services.stop);
 
   const selected = (s) => s.action === "server" || !o.only.length || o.only.some((t) => s.name.toLowerCase().includes(t));
   const results = [];
   let failed = false;
-  console.log(`run-test-job: job ${plan.job}, server port ${port}, RUNNER_TEMP ${tmp}${o.withSecrets ? ", secrets from this shell" : ", secrets blank (the fork-PR run)"}${CI_HOST ? ", CI=true" : `, CI unset on ${process.platform} (CI_HOST)`}`);
-  for (const s of plan.steps) {
-    if (s.action === "skip") { results.push({ s, status: "skipped", why: s.rule }); continue; }
-    if (!selected(s)) { results.push({ s, status: "skipped", why: "--only" }); continue; }
-    // --keep-going runs a step as if nothing had failed, and a failure() step once something has.
-    const go = o.keepGoing ? evalIf(s.if, false) || evalIf(s.if, failed) : evalIf(s.if, failed);
-    if (!go) { results.push({ s, status: "skipped", why: failed ? "after a failure" : "if: false" }); continue; }
-    const stepEnv = {};
-    for (const [k, v] of Object.entries(s.env)) stepEnv[k] = rewritePort(fillExpressions(v, o), port);
-    const env = s.action === "server" ? serverStepEnv(base, stepEnv) : { ...base, ...stepEnv };
-    if (stepInstallsWithPip(s.run)) Object.assign(env, pipStepEnv(env, tmp));
-    const script = join(tmp, `step-${s.index}.sh`);
-    writeFileSync(script, rewritePort(fillExpressions(s.run, o), port));
-    console.log(`\n==> [${s.index}] ${s.name}`);
-    const t0 = Date.now();
-    let code;
-    if (s.action === "server") {
-      const fd = openSync(serverLog, "a");
-      const { child, done } = runBash(script, env, { logFd: fd });
-      serverPgid = child.pid;
-      code = await done;
-      closeSync(fd);
-      // CI's own wait is 20 s; a cold local boot can take longer, so the runner waits on.
-      if (code === 0 && !(await waitHealthy(port, 120_000))) code = 1;
-      console.log(code === 0 ? `server up on ${target} (log ${serverLog})` : `server did not come up: see ${serverLog}`);
-    } else {
-      const run = runBash(script, env, { timeoutMs: s.timeoutMinutes ? s.timeoutMinutes * 60_000 : 0 });
-      stepPgid = run.child.pid;
-      code = await run.done;
-      stepPgid = null;
-      if (run.state.timedOut) console.log(`step ${s.index} passed its ${s.timeoutMinutes} min timeout: its process group was killed`);
+  console.log(`\n######## run-test-job: job ${label}, server port ${port}, RUNNER_TEMP ${tmp}${services.redisPort ? `, redis :${services.redisPort}` : ""}${services.postgresPort ? `, postgres :${services.postgresPort}` : ""}${o.withSecrets ? ", secrets from this shell" : ", secrets blank (the fork-PR run)"}${CI_HOST ? ", CI=true" : `, CI unset on ${process.platform} (CI_HOST)`}`);
+  try {
+    for (const s of plan.steps) {
+      if (s.action === "skip") { results.push({ s, status: "skipped", why: s.rule }); continue; }
+      if (!selected(s)) { results.push({ s, status: "skipped", why: "--only" }); continue; }
+      // --keep-going runs a step as if nothing had failed, and a failure() step once something has.
+      const ctx = { shard: plan.shard };
+      const go = o.keepGoing ? evalIf(s.if, false, ctx) || evalIf(s.if, failed, ctx) : evalIf(s.if, failed, ctx);
+      if (!go) { results.push({ s, status: "skipped", why: failed ? "after a failure" : "if: false" }); continue; }
+      const stepEnv = {};
+      for (const [k, v] of Object.entries(s.env)) stepEnv[k] = rewrite(v);
+      const env = s.action === "server" ? serverStepEnv(base, stepEnv) : { ...base, ...stepEnv };
+      if (stepInstallsWithPip(s.run)) Object.assign(env, pipStepEnv(env, tmp));
+      const script = join(tmp, `step-${s.index}.sh`);
+      writeFileSync(script, rewrite(s.run));
+      console.log(`\n==> [${label} ${s.index}] ${s.name}`);
+      const t0 = Date.now();
+      let code;
+      if (s.action === "server") {
+        const fd = openSync(serverLog, "a");
+        const { child, done } = runBash(script, env, { logFd: fd });
+        serverPgid = child.pid;
+        groups.push(child.pid);
+        code = await done;
+        closeSync(fd);
+        // CI's own wait is 20 s; a cold local boot can take longer, so the runner waits on.
+        if (code === 0 && !(await waitHealthy(port, 120_000))) code = 1;
+        console.log(code === 0 ? `server up on ${target} (log ${serverLog})` : `server did not come up: see ${serverLog}`);
+      } else {
+        const run = runBash(script, env, { timeoutMs: s.timeoutMinutes ? s.timeoutMinutes * 60_000 : 0 });
+        STEP.pgid = run.child.pid;
+        groups.push(run.child.pid);
+        code = await run.done;
+        STEP.pgid = null;
+        if (run.state.timedOut) console.log(`step ${s.index} passed its ${s.timeoutMinutes} min timeout: its process group was killed`);
+      }
+      // What the step appended to GITHUB_ENV is in every later step's env, as on a runner.
+      try { base = { ...base, ...parseGithubEnv(readFileSync(ghFiles.GITHUB_ENV, "utf8")) }; } catch {}
+      const secs = Math.round((Date.now() - t0) / 1000);
+      results.push({ s, status: code === 0 ? "ok" : "failed", code, secs });
+      if (code !== 0) failed = true;
     }
-    const secs = Math.round((Date.now() - t0) / 1000);
-    results.push({ s, status: code === 0 ? "ok" : "failed", code, secs });
-    if (code !== 0) failed = true;
+  } finally {
+    stopGroups();
+    services.stop();
+    CLEANUP.delete(stopGroups);
+    CLEANUP.delete(services.stop);
   }
-  stopServer();
 
   const ran = results.filter((r) => r.status === "ok" || r.status === "failed");
   const bad = results.filter((r) => r.status === "failed");
-  console.log(`\nrun-test-job summary (job ${plan.job}): ${ran.length} ran, ${results.length - ran.length} skipped, ${bad.length} failed`);
+  console.log(`\nrun-test-job summary (job ${label}): ${ran.length} ran, ${results.length - ran.length} skipped, ${bad.length} failed`);
   for (const r of results) {
     const head = r.status === "skipped" ? `skip  (${r.why})` : `${r.status === "ok" ? "ok  " : "FAIL"}  exit ${r.code}, ${r.secs}s`;
     console.log(`  [${String(r.s.index).padStart(2)}] ${head.padEnd(28)} ${r.s.name}`);
   }
   if (!bad.length) rmSync(tmp, { recursive: true, force: true });
   else console.log(`logs kept in ${tmp}`);
-  return bad.length ? 1 : 0;
+  return { label, ran: ran.length, failed: bad.map((r) => `[${r.s.index}] ${r.s.name.slice(0, 70)} (exit ${r.code})`), secs: results.reduce((n, r) => n + (r.secs || 0), 0) };
+}
+
+const CLEANUP = new Set();
+const STEP = { pgid: null };
+
+async function main() {
+  const o = parseArgs(process.argv.slice(2));
+  const text = o.workflow ? readFileSync(o.workflow, "utf8") : rawDeployWorkflow();
+  const runs = selectedRuns(o, text);
+  const plans = runs.map(({ job, shard }) => planJob(job, text, undefined, { shard }));
+  if (o.list) {
+    const view = (plan) => ({ job: plan.job, shard: plan.shard, services: plan.services, skipRules: SKIP_RULES.map(({ id, reason }) => ({ id, reason })), steps: plan.steps.map(({ run, env, ...s }) => s) });
+    if (o.json) console.log(JSON.stringify(o.allLanes || plans.length > 1 ? { runs: plans.map(view) } : view(plans[0]), null, 1));
+    else {
+      for (const plan of plans) { printPlan(plan); console.log(""); }
+      console.log("skip rules:");
+      for (const r of SKIP_RULES) console.log(`  ${r.id}: ${r.reason}`);
+    }
+    return 0;
+  }
+  // A step runs in its own process group, so a Ctrl-C at the terminal does not
+  // reach it: the runner ends the running step's group, the servers and the services.
+  const stopAll = () => { if (STEP.pgid !== null) { try { process.kill(-STEP.pgid, "SIGKILL"); } catch {} STEP.pgid = null; } for (const f of [...CLEANUP]) { try { f(); } catch {} } };
+  for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { stopAll(); process.exit(130); });
+  process.on("exit", stopAll);
+
+  const summary = [];
+  for (const plan of plans) {
+    let r;
+    try { r = await runJob(plan, o); }
+    catch (e) { r = { label: runLabel(plan), ran: 0, failed: [`could not start: ${e.message}`], secs: 0 }; }
+    summary.push(r);
+    if (r.failed.length && !o.keepGoing && plans.length > 1) { console.log(`\n${r.label} failed: stopping (--keep-going runs every lane)`); break; }
+  }
+  if (plans.length > 1) {
+    console.log(`\nrun-test-job lanes (${summary.length} of ${plans.length} run):`);
+    for (const r of summary) console.log(`  ${r.failed.length ? "FAIL" : "ok  "}  ${r.label.padEnd(24)} ${String(r.ran).padStart(3)} steps ${String(r.secs).padStart(5)}s${r.failed.length ? `  ${r.failed.join("; ")}` : ""}`);
+    for (const plan of plans.slice(summary.length)) console.log(`  not run  ${runLabel(plan)}`);
+  }
+  return summary.some((r) => r.failed.length) || summary.length < plans.length ? 1 : 0;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  main().then((code) => process.exit(code), (e) => { console.error(`run-test-job: ${e.message}`); process.exit(2); });
+  // Exit once stdout has drained: a large --list --json into a pipe is cut short by an immediate exit.
+  main().then((code) => process.stdout.write("", () => process.exit(code)), (e) => { console.error(`run-test-job: ${e.message}`); process.exit(2); });
 }

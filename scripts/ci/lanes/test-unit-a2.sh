@@ -105,7 +105,7 @@ t node scripts/test-replay-consumed-hold.js
 # @step 4: State database (REAL postgres: documents/records/log lines/leases; every migrated store imports its file once and reads the row; loops skip under another holder's lease; idempotency answers and claims shared over REAL redis)
 # The journals move to Redis only while its persistence reads on (src/redis-persistence.js);
 # the service image starts without append-only, so turn it on first.
-docker exec "$REDIS_CONTAINER_ID" redis-cli CONFIG SET appendonly yes
+node scripts/ci/redis-appendonly.js
 t node scripts/test-state-db.js
 t node scripts/test-stores-pg.js
 # MPP session payments with their channel state on a REAL postgres (every scenario of the offline suite, the restart through a new store instance)

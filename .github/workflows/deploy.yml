@@ -1369,7 +1369,6 @@ jobs:
 
       - name: "State database (REAL postgres: documents/records/log lines/leases; every migrated store imports its file once and reads the row; loops skip under another holder's lease; idempotency answers and claims shared over REAL redis)"
         env:
-          REDIS_CONTAINER_ID: ${{ job.services.redis.id }}
           REDIS_URL: redis://127.0.0.1:6379
           LEDGER_JOURNAL_REDIS: "on"
           STATE_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
