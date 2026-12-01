@@ -25,6 +25,7 @@
 // the stream finishes.) Streamed responses are not idempotency-replayable (the
 // cache hooks res.json only).
 
+import { patchFamilyOf, patchFamilyMost, imagePartsOf, partTokens, DEFAULT_DETAIL } from "./image-input-tokens.js";
 import { markAiVoice } from "../ai-voice.js";
 import { OPENROUTER_ATTRIBUTION } from "../openrouter-attribution.js";
 import { upstreamCosts, upstreamCostsLoaded, rowRateAt, REQUIRED_MODEL_ROWS } from "../upstream-costs.js";
@@ -1448,6 +1449,12 @@ const IMAGE_TOKENS_BY_MODEL = [
 export const imageTokenRows = () => IMAGE_TOKENS_BY_MODEL.map(([prefix, tokens]) => ({ prefix, tokens }));
 export const DEFAULT_IMAGE_TOKENS = IMAGE_TOKENS;
 export function imageTokensFor(model) {
+  // A patch family with no budget at the provider's default level: the most
+  // one image costs when its level and size are not known (a wire that
+  // cannot name a level). A part whose level and size are known is priced by
+  // imageTokensOfBody below.
+  const family = patchFamilyOf(model);
+  if (family) return patchFamilyMost(family);
   const m = String(model || "");
   let best = null;
   for (const [prefix, tok] of IMAGE_TOKENS_BY_MODEL) if (m.startsWith(prefix) && (!best || prefix.length > best[0].length)) best = [prefix, tok];
@@ -1786,6 +1793,35 @@ export function _clearQuoteWarm() { warmCounts.clear(); warmChars = 0; warmHits 
 // was a single quadratic chunk, 353 ms measured, on a default-on cache path.
 const countEmbeddingTokensBounded = (text) => countInPieces(countEmbeddingTokens, text);
 
+/** The image tokens of a body: on a patch family, each image part the body
+ *  holds at the level it is sent and, when the picture rides in the request,
+ *  its real size (src/tools/image-input-tokens.js); any image the body does
+ *  not hold as a part, and every image on another family, at the family's
+ *  figure. A part that names no level is priced at the provider's own size:
+ *  the wires that can name a level write the default into the part
+ *  (applyImageDetailDefault), so what is priced is always what is sent. */
+export function imageTokensOfBody(body, imageCount) {
+  const n = Math.max(0, Number(imageCount) || 0);
+  const family = patchFamilyOf(body?.model);
+  if (!family || !n) return n * imageTokensFor(body?.model);
+  const parts = imagePartsOf(body).slice(0, n);
+  let sum = 0;
+  for (const p of parts) sum += partTokens(family, p);
+  return sum + (n - parts.length) * patchFamilyMost(family);
+}
+/** Name the default level on every image part that names none, when the
+ *  model is a patch family; any other body is returned as it is. */
+export function applyImageDetailDefault(model, messages) {
+  if (!patchFamilyOf(model) || !Array.isArray(messages)) return messages;
+  let changed = false;
+  const out = messages.map((m) => {
+    if (!Array.isArray(m?.content) || !m.content.some((b) => b?.type === "image_url" && b.image_url && typeof b.image_url === "object" && b.image_url.detail === undefined)) return m;
+    changed = true;
+    return { ...m, content: m.content.map((b) => (b?.type === "image_url" && b.image_url && typeof b.image_url === "object" && b.image_url.detail === undefined ? { ...b, image_url: { ...b.image_url, detail: DEFAULT_DETAIL } } : b)) };
+  });
+  return changed ? out : messages;
+}
+
 function estimateInputTokens(body, imageCount) {
   // Price the ENTIRE outbound body - messages, tools, response_format, stop
   // sequences - so a giant tool schema is input like any other input. Image
@@ -1796,7 +1832,7 @@ function estimateInputTokens(body, imageCount) {
   const probe = { ...body };
   delete probe.max_tokens;
   const text = JSON.stringify(probe, (k, v) => (k === "image_url" ? undefined : v));
-  return Math.ceil(countQuoteTokens(text) * TOKEN_SAFETY) + imageCount * imageTokensFor(body.model);
+  return Math.ceil(countQuoteTokens(text) * TOKEN_SAFETY) + imageTokensOfBody(body, imageCount);
 }
 
 /** The prompt size, in the upstream's own tokens, that picks a long-context
@@ -2341,7 +2377,7 @@ export function validateRequest(input, tierSlug, { clamp = true } = {}) {
   // and the margin clamp still runs afterwards on every tier).
   if (tier.minTokens && maxTokens < tier.minTokens) maxTokens = Math.min(tier.minTokens, tier.maxTokens);
 
-  const body = { model, messages, max_tokens: maxTokens };
+  const body = { model, messages: applyImageDetailDefault(model, messages), max_tokens: maxTokens };
   for (const k of PASSTHROUGH) if (input[k] !== undefined) body[k] = input[k];
   // Sampling knobs a model does not take. GPT-6 Astra lists neither
   // `temperature` nor `top_p` among its supported parameters and OpenRouter

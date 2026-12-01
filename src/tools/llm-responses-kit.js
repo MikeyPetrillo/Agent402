@@ -43,6 +43,7 @@ import { gatewaySettleBreakerCheck } from "../gateway-settle-breaker.js";
 import { settleBeforeUpstream } from "../settle-first.js";
 import { flattenNamespaceForResponses, attributeNamespaces } from "./tool-namespaces.js";
 import { notChargedHere } from "../not-charged.js";
+import { patchFamilyOf, imageProbeFields, DEFAULT_DETAIL } from "./image-input-tokens.js";
 const OPENROUTER_RESPONSES_URL = "https://openrouter.ai/api/v1/responses";
 const MAX_TOOLS = 64;
 const MAX_INPUT_ITEMS = 200; // default; a tier may raise it (`maxInputItems`) - the metered tier does
@@ -105,7 +106,8 @@ function probeParts(parts, where, acc) {
         if (!url) throw bad(`${where}.content[${i}].image_url is required (http(s) URL or data: URI)`);
         if (url.startsWith("data:") ? url.length > 1_500_000 : (!/^https?:\/\//.test(url) || url.length > 2048)) throw bad(`${where}.content[${i}].image_url must be an http(s) URL or a data: URI under ~1MB`);
         acc.images++;
-        return { type: "input_image" };
+        // The level named and the inline picture's size, for the estimate; never the picture.
+        return { type: "input_image", ...imageProbeFields(url, IMAGE_DETAIL.has(p.detail) ? p.detail : acc.imageDetail) };
       }
       case "input_file":
         throw bad(`${where}.content[${i}]: input_file is not served (file parsing is metered upstream) - extract the text first, e.g. POST /api/pdf-text`);
@@ -143,10 +145,14 @@ function forwardLogprobs(list) {
     ...(Array.isArray(l.top_logprobs) ? { top_logprobs: l.top_logprobs.filter((t) => t && str(t.token) && num(t.logprob)).map(forwardLogprob) } : {}),
   }));
 }
+// The level written into an image part that names none: set per request
+// (the default on a patch family, src/tools/image-input-tokens.js), read by
+// forwardPart, which runs synchronously inside one request's validation.
+let forwardDetail = null;
 function forwardPart(p) {
   if (p.type === "input_image") {
     const image_url = str(p.image_url) ? p.image_url : { url: p.image_url.url };
-    return { type: "input_image", image_url, ...(IMAGE_DETAIL.has(p.detail) ? { detail: p.detail } : {}) };
+    return { type: "input_image", image_url, ...(IMAGE_DETAIL.has(p.detail) ? { detail: p.detail } : forwardDetail ? { detail: forwardDetail } : {}) };
   }
   if (p.type === "output_text") {
     const logprobs = forwardLogprobs(p.logprobs);
@@ -224,7 +230,9 @@ export function validateResponsesRequest(input, tierSlug) {
     // Metered: an id the live list does not carry is refused, as on the chat wire.
     refuseUnlistedMeteredModel(tier, model);
   }
-  const acc = { chars: 0, images: 0 };
+  // An image part that names no level is sent, and estimated, at the default on a patch family.
+  forwardDetail = patchFamilyOf(model) ? DEFAULT_DETAIL : null;
+  const acc = { chars: 0, images: 0, imageDetail: forwardDetail || undefined };
   let probeInput;
   let forwardInput = input.input;
   if (typeof input.input === "string") { acc.chars += input.input.length; probeInput = input.input; }

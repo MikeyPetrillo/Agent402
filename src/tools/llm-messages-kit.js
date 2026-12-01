@@ -32,6 +32,7 @@
 // supported (classifyPrompt reads text blocks). Buyer-settable OpenRouter
 // knobs are the same as the chat wire: zdr, cache_control (top-level, the
 // Anthropic-native per-block cache_control passes through untouched).
+import { imageProbeFields } from "./image-input-tokens.js";
 import { createHash } from "node:crypto";
 import {
   substitutedFrom, TIERS, AUTO_RANKINGS, classifyPrompt, canonicalModel, tierAllows, tierFor,
@@ -133,7 +134,8 @@ function probeContent(content, where, acc) {
           throw bad(`${where}.content[${i}].source.type must be "base64" or "url"`);
         }
         acc.images++;
-        return { type: "image" }; // probe marker: tokens billed flat
+        // Probe marker: the inline picture's size for the estimate, never the picture. This wire names no level.
+        return { type: "image", ...(src.type === "base64" ? imageProbeFields(`data:${src.media_type};base64,${src.data}`) : {}) };
       }
       case "tool_use":
         if (typeof b.id !== "string" || typeof b.name !== "string") throw bad(`${where}.content[${i}] tool_use needs id + name`);

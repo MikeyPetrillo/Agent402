@@ -13,6 +13,8 @@
 // the same provider at most 1,568.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 process.env.OPENROUTER_API_KEY ||= "test-key-never-used";
+const { costsOrStandIn } = await import("./lib/stand-in-costs.js");
+costsOrStandIn("test-image-input-tokens");
 const { imageTokensFor, imageTokenRows, DEFAULT_IMAGE_TOKENS, IMAGE_PATCH_BUDGET, promptTokensFor, TIERS } = await import("../src/tools/llm-gateway-kit.js");
 
 let pass = 0, fail = 0;
@@ -56,6 +58,68 @@ ok(imageTokenRows().every((r) => typeof r.prefix === "string" && r.prefix.includ
     // A family whose tokenizer the estimate scales for carries that factor on the whole prompt, images included: never under the figure.
     ok(Number.isFinite(d1) && d1 >= imageTokensFor(model) && d1 <= imageTokensFor(model) * 1.5 && Math.abs(d3 - 3 * d1) <= 3, `${model}: each image adds at least its family's figure to the prompt estimate (${d1} for one, ${d3} for three, figure ${imageTokensFor(model)})`);
   }
+}
+
+// ---- the patch families with no budget at the provider's default level ----------
+// Published rule (same source, same day): 32 px patches times 1.2; "low" fits
+// 512 x 512; "high" fits 2048 x 2048 and 2,500 patches; with no level, "auto"
+// or "original" the image is read at its own size, up to 30,000 patches.
+{
+  const T = await import("../src/tools/image-input-tokens.js");
+  const { imageTokensOfBody, applyImageDetailDefault } = await import("../src/tools/llm-gateway-kit.js");
+  const { validateResponsesRequest } = await import("../src/tools/llm-responses-kit.js");
+  const { deflateSync, crc32 } = await import("node:zlib");
+  // A real PNG of a chosen size (one row repeated), and a GIF and WebP header.
+  const png = (w, h) => {
+    const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type, "latin1"), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc32(td) >>> 0); return Buffer.concat([len, td, c]); };
+    const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 1; ihdr[9] = 0;
+    const raw = Buffer.alloc((Math.ceil(w / 8) + 1) * h);
+    return `data:image/png;base64,${Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]).toString("base64")}`;
+  };
+  const gif = (w, h) => { const b = Buffer.alloc(16); b.write("GIF89a", 0, "latin1"); b.writeUInt16LE(w, 6); b.writeUInt16LE(h, 8); return `data:image/gif;base64,${b.toString("base64")}`; };
+  const s = (u) => { const z = T.inlineImageSize(u); return z ? `${z.width}x${z.height}` : null; };
+  ok(s(png(640, 480)) === "640x480" && s(png(6000, 4000)) === "6000x4000" && s(gif(300, 200)) === "300x200", "an inline PNG or GIF is read for its declared size, from its header");
+  ok(s("https://example.com/a.png") === null && s("data:image/png;base64,AAAA") === null && s("data:text/html;base64,AAAA") === null && s(null) === null && s(`data:image/png;base64,${"A".repeat(2_000_000)}`) === null, "a link, a broken picture and a non-image have no size, and nothing throws");
+  // The arithmetic, recomputed from the published terms.
+  ok(T.patchesAt("low", 6000, 4000) === 16 * 11 && T.patchesAt("low", 100, 100) === 16 && T.patchesAt("high", 640, 480) === 20 * 15 && T.patchesAt("original", 640, 480) === 300, "a small image is counted in its own 32 px patches at every level, never enlarged");
+  ok(T.patchesAt("high", 6000, 4000) <= 2500 && T.patchesAt("high", 6000, 4000) >= 2300 && T.patchesAt("original", 6000, 4000) === 188 * 125, `a large image is held to 2,500 patches at high and read whole at its own size (${T.patchesAt("high", 6000, 4000)}, ${T.patchesAt("original", 6000, 4000)})`);
+  ok(T.patchesAt("original", 20000, 20000) <= 30000 && T.patchesAt("original", 20000, 20000) >= 29000 && T.patchesAt("high", 0, 0) === 2500 && T.patchesAt("bogus", 640, 480) === 300, "the per-image limit caps the provider's own size, and an unknown size is the level's most");
+  for (const model of ["openai/gpt-6-luna", "openai/gpt-6.1-terra", "openai/gpt-6-astra", "openai/gpt-5.6-sol"]) {
+    ok(T.patchFamilyOf(model)?.multiplier === 1.2 && imageTokensFor(model) === 36000, `${model}: a patch family, whose most for an image of unknown level and size is 30,000 patches x 1.2`);
+  }
+  ok(T.patchFamilyOf("openai/gpt-5-mini") === null && T.patchFamilyOf("anthropic/claude-opus-5.5") === null && imageTokensFor("openai/gpt-5") === DEFAULT_IMAGE_TOKENS, "the budgeted and tile families are not patch families");
+  // The chat wire names the default level and prices what it sends.
+  const M = "openai/gpt-6-luna";
+  const part = (url, detail) => ({ type: "image_url", image_url: { url, ...(detail ? { detail } : {}) } });
+  const msgs = (...parts) => [{ role: "user", content: [{ type: "text", text: "describe" }, ...parts] }];
+  const named = applyImageDetailDefault(M, msgs(part(png(640, 480)), part("https://example.com/big.jpg"), part(png(6000, 4000), "auto"), part(png(6000, 4000), "low")));
+  ok(JSON.stringify(named[0].content.slice(1).map((b) => b.image_url.detail)) === JSON.stringify(["high", "high", "auto", "low"]), "an image with no level is sent at high; a level the caller named is kept");
+  const untouched = msgs(part(png(640, 480)));
+  ok(applyImageDetailDefault("anthropic/claude-opus-5.5", untouched) === untouched && applyImageDetailDefault(M, msgs(part(png(64, 64), "high")))[0].content[1].image_url.detail === "high" && untouched[0].content[1].image_url.detail === undefined, "another family's body is returned as it is, and the caller's own object is never changed");
+  const tok = (m) => imageTokensOfBody({ model: M, messages: m }, m[0].content.length - 1);
+  ok(tok(applyImageDetailDefault(M, msgs(part(png(640, 480))))) === Math.ceil(300 * 1.2), `a small inline image is priced at its own patches (${tok(applyImageDetailDefault(M, msgs(part(png(640, 480)))))} tokens)`);
+  ok(tok(applyImageDetailDefault(M, msgs(part("https://example.com/big.jpg")))) === 3000, "a linked image sent at high is estimated at the most high allows: its patch budget times the multiplier");
+  ok(tok(msgs(part(png(6000, 4000), "auto"))) === Math.ceil(188 * 125 * 1.2) && tok(msgs(part("https://example.com/big.jpg", "auto"))) === 36000 && tok(msgs(part(png(6000, 4000), "low"))) === Math.ceil(176 * 1.2), "a caller who asks for the image's own size is quoted for it; low is low");
+  ok(tok(msgs(part("https://example.com/big.jpg"))) === 36000, "a part that reaches the estimate with no level named is priced at the provider's own size, never under");
+  ok(imageTokensOfBody({ model: M, messages: [] }, 2) === 72000 && imageTokensOfBody({ model: "anthropic/claude-opus-5.5", messages: msgs(part(png(64, 64))) }, 1) === 4784 && imageTokensOfBody({ model: M }, 0) === 0, "an image the body does not hold is the family's most; another family keeps its figure");
+  // The chat wire's own validation is where the default is written.
+  try {
+    const { validateRequest } = await import("../src/tools/llm-gateway-kit.js");
+    const caller = msgs(part("https://example.com/big.jpg"), part(png(640, 480), "low"));
+    const v = validateRequest({ model: M, messages: caller, max_tokens: 64 }, "v1-chat-metered", { clamp: false });
+    const levels = v.messages[0].content.slice(1).map((b) => b.image_url.detail);
+    ok(JSON.stringify(levels) === JSON.stringify(["high", "low"]) && caller[0].content[1].image_url.detail === undefined && imageTokensOfBody(v, 2) === 3000 + Math.ceil(16 * 12 * 1.2), `a validated chat body on a patch family goes out at high where no level was named (${JSON.stringify(levels)})`);
+    const other = validateRequest({ model: "anthropic/claude-haiku-5.5", messages: msgs(part("https://example.com/a.png")), max_tokens: 64 }, "v1-chat-metered", { clamp: false });
+    ok(other.messages[0].content[1].image_url.detail === undefined, "a validated chat body on another family names no level");
+  } catch (e) { ok(false, `the chat wire validated (${e.message})`); }
+  // The Responses wire: the same default, and the probe keeps the level and the size.
+  try {
+    const r = validateResponsesRequest({ model: M, input: [{ role: "user", content: [{ type: "input_text", text: "describe" }, { type: "input_image", image_url: png(640, 480) }, { type: "input_image", image_url: "https://example.com/big.jpg", detail: "low" }] }], max_output_tokens: 64 }, "v1-chat-metered");
+    const sent = r.body.input[0].content.filter((p) => p.type === "input_image").map((p) => p.detail);
+    ok(JSON.stringify(sent) === JSON.stringify(["high", "low"]) && imageTokensOfBody(r.probe, r.imageCount) === Math.ceil(300 * 1.2) + Math.ceil(256 * 1.2) && !JSON.stringify(r.probe).includes("base64"), `the Responses wire sends high where none is named and its probe prices the level and size, holding no picture (${JSON.stringify(sent)}, ${imageTokensOfBody(r.probe, r.imageCount)})`);
+    const o = validateResponsesRequest({ model: "anthropic/claude-haiku-5.5", input: [{ role: "user", content: [{ type: "input_image", image_url: "https://example.com/a.png" }] }], max_output_tokens: 64 }, "v1-chat-metered");
+    ok(o.body.input[0].content[0].detail === undefined, "on another family the Responses wire names no level");
+  } catch (e) { ok(false, `the Responses wire validated (${e.message})`); }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
