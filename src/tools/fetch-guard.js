@@ -13,6 +13,8 @@ import { FETCH_UA, PROBE_UA, CRAWLER_UA } from "../user-agents.js";
 import { noteHostRequest } from "../seller-load.js";
 
 const MAX_BYTES = 5 * 1024 * 1024;
+/** The size a fetch is held to when its caller names none. */
+export const DEFAULT_FETCH_MAX_BYTES = MAX_BYTES;
 const FETCH_TIMEOUT_MS = 15000;
 
 const SSRF_BLOCK_CODE = "ESSRFBLOCKED";

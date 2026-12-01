@@ -20,7 +20,7 @@ import { backfillBrokenPackRefunds, backfillNamedSales } from "../refund-backfil
 import { backupPlan, backupStatus, runBackup } from "../backup.js";
 import { brokenListingsSummary, indexMemoryFigures, listSuccessions, quoteProbeStatsSnapshot, revokeSuccession, warmRoutableSellerSummaries } from "../x402-index.js";
 import { containedTurnsSummary } from "../contained-turn.js";
-import { correctServerLedger, summaryOf as saleRepeatsSummary } from "../sale-repeats-correction.js";
+import { correctServerLedger, summaryOf as saleRepeatsSummary, SALES_LOCK_BUSY } from "../sale-repeats-correction.js";
 import { createMppReconciler, fetchTransfersFromFeed, fetchTransfersFromRpc } from "../mpp-reconcile.js";
 import { createSearchData } from "../search-data.js";
 import { datasetRecorded, datasetStatus, runDatasetSnapshot } from "../dataset-snapshot.js";
@@ -423,7 +423,7 @@ app.post("/__operator/sale-repeats/apply", async (req, res) => {
   if (!Number.isInteger(expect) || expect < 0) return res.status(400).json({ error: "expect must be the repeat-row count the dry run answered (an integer)" });
   try {
     const r = await correctServerLedger({ filePath: salesLedgerFilePath, apply: true, expect });
-    if (r.busy) return res.status(409).json({ error: "a correction is already running", reason: r.busy });
+    if (r.busy) return res.status(409).json({ error: r.busy === SALES_LOCK_BUSY ? "the sales table was busy and nothing was moved; send the correction again" : "a correction is already running", reason: r.busy });
     const summary = saleRepeatsSummary(r.plan);
     if (r.refused) return res.status(409).json({ error: `expect ${expect} but the ledger holds ${r.plan.rows} repeat row(s); read the dry run again`, applied: false, ...summary });
     res.json({ applied: true, moved: r.moved, ...summary, note: "a running server leaves the moved rows out of its own figures already; its in-memory copy drops them at its next restart, and they stay out after it (a boot never copies a moved row back from the ledger file)" });

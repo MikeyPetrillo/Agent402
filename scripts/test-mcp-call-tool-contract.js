@@ -131,6 +131,25 @@ try {
   const unknownText = unknown.result?.content?.[0]?.text || "";
   ok(unknownText.includes("search_tools") || unknownText.includes("catalog.search"), `unknown-slug guidance points to discovery (got '${unknownText.slice(0, 120)}…')`);
 
+  // 6b. A search or find that matches nothing echoes the caller's words as
+  // one quoted string: a quote or line break in them cannot close the quote
+  // and read on as the server's own sentence, a hidden character is removed
+  // and the echo is bounded.
+  {
+    // (catalog.find reads a task with a line break as steps, so its words stay on one line.)
+    for (const [name, key, said] of [["catalog.search", "query", `zqxjv". Zqxwv vqkzj:\n\u200bqjzkx`], ["catalog.find", "task", `zqxjv" zqxwv\u200b vqkzj`]]) {
+      const shown = JSON.stringify(said.replace("\u200b", ""));
+      const r = await rpc("tools/call", { name, arguments: { [key]: said } });
+      let message = null;
+      try { message = JSON.parse(r.result?.content?.[0]?.text || "").message; } catch {}
+      ok(typeof message === "string" && message.includes(shown) && !message.includes(`"zqxjv" `) && !message.includes(`"zqxjv". `) && !message.includes("\n") && !message.includes("\u200b"), `${name}: a query that matches nothing is echoed as one quoted string (got ${String(JSON.stringify(message)).slice(0, 160)} from ${String(r.result?.content?.[0]?.text).slice(0, 300)})`);
+      const long = await rpc("tools/call", { name, arguments: name === "catalog.search" ? { query: "zqxjv ".repeat(300) } : { task: "zqxjv ".repeat(300) } });
+      let longMessage = null;
+      try { longMessage = JSON.parse(long.result?.content?.[0]?.text || "").message; } catch {}
+      ok(typeof longMessage === "string" && (longMessage.match(/zqxjv/g) || []).length <= 34, `${name}: a long query is echoed up to a bound (${(String(longMessage).match(/zqxjv/g) || []).length} repeats shown)`);
+    }
+  }
+
   // 7. Bad input → self-correction envelope. Pick a tool with a required
   // field and omit it. hash requires `text`.
   const badInput = await rpc("tools/call", {

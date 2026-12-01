@@ -603,8 +603,14 @@ async function snapshot(url) {
   const out = [];
   for (const [method, path, body] of DIRECT) {
     const r = await fetch(`${url}${path}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
-    const headers = [...r.headers.entries()].filter(([k]) => !["date", "x-request-id", "x-response-time", "etag", "server-timing", "connection", "keep-alive"].includes(k)).sort();
-    out.push({ status: r.status, headers, body: await r.text() });
+    // Each boot names its own bound port in its URLs: that one value is set
+    // aside (in the body, and in the challenge header once decoded), so the
+    // two boots are compared on everything else, byte for byte.
+    const own = new URL(url).host;
+    const level = (t) => String(t).split(own).join("SERVER");
+    const headers = [...r.headers.entries()].filter(([k]) => !["date", "x-request-id", "x-response-time", "etag", "server-timing", "connection", "keep-alive", "content-length"].includes(k))
+      .map(([k, v]) => [k, level(k === "payment-required" ? Buffer.from(v, "base64").toString("utf8") : v)]).sort();
+    out.push({ status: r.status, headers, body: level(await r.text()) });
   }
   return out;
 }
@@ -627,7 +633,7 @@ try {
   const snapOn = await snapshot(on.url);
   const same = snapOn.every((s, i) => s.status === snapOff[i].status && JSON.stringify(s.headers) === JSON.stringify(snapOff[i].headers) && s.body === snapOff[i].body);
   ok(same && snapOn.some((s) => s.status === 402), "switch on: every direct route's 402 (status, headers, body) is byte-identical to the switch off");
-  const offers = snapOn.flatMap((s) => { const h = s.headers.find(([k]) => k === "payment-required"); return h ? JSON.parse(Buffer.from(h[1], "base64").toString("utf8")).accepts : []; });
+  const offers = snapOn.flatMap((s) => { const h = s.headers.find(([k]) => k === "payment-required"); return h ? JSON.parse(h[1]).accepts : []; }); // the snapshot keeps this header decoded
   ok(offers.length > 0 && offers.every((a) => a.network !== "aws:base" && a.asset !== "iso4217:USD"), "and no direct 402 carries the AWS offer");
 
   const jw = await fetch(`${on.url}/aws/.well-known/jwks.json`);

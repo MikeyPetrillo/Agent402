@@ -16,7 +16,7 @@ import { redactSecrets } from "../tools/redact.js";
 import express from "express";
 
 export function registerOperatorMarketplace(app, ctx) {
-const { REFERRAL_BOOK, REFERRAL_GATE, REFERRAL_LEGS, REFERRAL_ROUTES, dropSurface, operatorAuthed, operatorNotFound } = ctx;
+const { REFERRAL_BOOK, REFERRAL_GATE, REFERRAL_LEGS, REFERRAL_ROUTES, dropSurface, operatorAuthed, operatorHeavyLimited, operatorNotFound } = ctx;
 // @inline-begin
 // Our own AWS Marketplace buys booked as outside sales before their buyer was
 // listed in AWS_MARKETPLACE_OWN_BUYERS: marked internal by payment id, or by a
@@ -55,6 +55,15 @@ app.get("/__operator/referral-legs.json", async (req, res) => {
   const thisYear = new Date().getUTCFullYear();
   const y = /^\d{4}$/.test(String(req.query?.year || "")) ? Number(req.query.year) : thisYear;
   try { res.json({ enabled: true, ...(await REFERRAL_LEGS.totals(y)), recorded: REFERRAL_LEGS.view() }); } catch (e) { res.status(503).json({ error: "the split records could not be read", detail: redactSecrets(String(e?.message || e)).slice(0, 160) }); }
+});
+// Read every recorded split's recipients against the sanctions list as it is
+// now (the same pass the server runs as the list refreshes). Counts only.
+app.post("/__operator/referral-legs/rescreen", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  if (operatorHeavyLimited(req, res)) return;
+  res.set("Cache-Control", "private, no-store");
+  if (!REFERRAL_LEGS) return res.json({ enabled: false });
+  res.json({ enabled: true, ...(await REFERRAL_LEGS.rescreen()) });
 });
 // Per tool over one window (?days=, default 30, at most 90): the answers the
 // referral copy served, the sales booked for it in the sales ledger (gross and

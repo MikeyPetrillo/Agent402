@@ -24,6 +24,7 @@
 import { runHtml } from "./html-pool.js";
 import { underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 import { ssrfDispatcher, safeFetch, assertPublicUrl, isSsrfBlock, retryTransient } from "./fetch-guard.js";
+import { capText } from "./answer-cap.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 
 // A tool fetching for its caller says so (src/user-agents.js).
@@ -66,7 +67,7 @@ export function waybackLink(url, timestamp) {
 // ============================================================================
 // feed-parse — fetch + parse RSS 2.0 / Atom / RSS 1.0 (RDF) into normal JSON.
 // ============================================================================
-const FEED_MAX_BYTES = 3 * 1024 * 1024;
+export const FEED_MAX_BYTES = 3 * 1024 * 1024;
 const FEED_MAX_ITEMS = 50;
 const FEED_DEFAULT_ITEMS = 20;
 // The parse and the walk run in the HTML worker (feedFromXml in
@@ -161,7 +162,7 @@ export const WEB_TOOLS = [
     category: "web",
     price: "$0.001",
     description:
-      "Fetch an RSS 2.0, Atom, or RSS 1.0 feed URL and parse it into normalized JSON: feed title/description/link plus items (title, link, id, published, author, plain-text summary, categories). Deterministic pure-XML parse with a lenient recovery pass for common malformations (reported in a warnings array). Item count is bounded (default 20, max 50). SSRF-guarded.",
+      `Fetch an RSS 2.0, Atom, or RSS 1.0 feed URL and parse it into normalized JSON: feed title/description/link plus items (title, link, id, published, author, plain-text summary, categories). Deterministic pure-XML parse with a lenient recovery pass for common malformations (reported in a warnings array). Item count is bounded (default 20, max 50), and the feed may be up to ${capText(FEED_MAX_BYTES)}. SSRF-guarded.`,
     tags: ["web", "rss", "atom", "feed", "parse", "monitoring", "news"],
     discovery: {
       bodyType: "json",

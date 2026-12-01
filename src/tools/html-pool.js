@@ -7,7 +7,10 @@
 // HTML tools include free ones, so on the main thread one such request stalls
 // every other request. Here it holds one worker until JOB_TIMEOUT_MS, then the
 // worker is terminated (the only lever: a thread inside a synchronous parse
-// never reads another message) and the caller gets a 503.
+// never reads another message) and the caller gets a 503. Markup nested deeper
+// than the tools read is refused in the worker before the parse
+// (./html-nesting.js), so the time limit is left for pages that are slow for
+// another reason.
 //
 // Bounds and why each one exists (measured on a dense 5 MB page, the largest
 // html-strip accepts: ~4 s and ~670 MB of heap):
@@ -115,7 +118,7 @@ function assign(slot, job) {
   clearTimeout(slot.idleTimer);
   slot.worker.ref();
   job.timer = setTimeout(() => {
-    settle(slot, job.reject, unavailable(`HTML processing took longer than ${Math.round(JOB_TIMEOUT_MS / 1000)} s and was stopped (very deeply nested markup is the usual cause)`));
+    settle(slot, job.reject, unavailable(`HTML processing took longer than ${Math.round(JOB_TIMEOUT_MS / 1000)} s and was stopped (markup with very many nested elements is the usual cause)`));
     retire(slot);
     pump();
   }, JOB_TIMEOUT_MS);

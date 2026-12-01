@@ -61,6 +61,7 @@ import { createDiscoverySnapshots } from "./discovery-snapshots.js";
 import { createBoundedMemo, SHED } from "./bounded-memo.js";
 import { createInFlightGauge, raceDeadline } from "./inflight-gauge.js";
 import { posthogProxyPathAllowed, posthogProxyTypeAllowed, noteRefusedPosthogPath } from "./posthog-proxy.js";
+import { wantsEarlyListener, bindEarlyListener, adoptEarlyListener } from "./early-listener.js";
 import { manageTokenFrom, MANAGE_RESPONSE_HEADERS } from "./manage-token.js";
 import express from "express";
 import compression from "compression";
@@ -668,7 +669,7 @@ import { startMppCrawler, registerMppOrigin, validateOriginInput as validateMppO
 import { startMppLeaderboard, mppLeaderboardSnapshot } from "./mpp-leaderboard.js";
 import { addBoardRefreshQuietCheck, boardRefreshStatus } from "./board-refresh-slots.js";
 import { tempoSelfRecipient, tempoDiscoveryInfo, tempoEnabled, tempoSettlementMode, tempoRefusalProblem } from "./mpp-tempo.js";
-import { startSanctionsScreen, sanctionsScreenStarted, sanctionsScreenStatus, sanctionsScreenOperatorView } from "./sanctions-screen.js";
+import { startSanctionsScreen, sanctionsScreenStarted, sanctionsScreenStatus, sanctionsScreenOperatorView, screenAddresses, sanctionsListRefreshMs } from "./sanctions-screen.js";
 import { createX402PayerScreen, x402PayerScreenView } from "./x402-payer-screen.js";
 import { settleComplianceView } from "./settle-compliance.js";
 import { sanctionedRegionsMiddleware, sanctionedRegionsView, sanctionsReportWord, geoBlockProvenance, warnGeoBlockProvenance } from "./sanctioned-regions.js";
@@ -1200,7 +1201,10 @@ registerOfferedNetworks(enabledNetworks(NETWORK).map((n) => PAY_NETWORKS[n]).fil
 const FREE_MODE = process.env.FREE_MODE === "true";
 // FR4-06: fail fast on a partial render-worker config (one of URL/token set).
 assertWorkerConfig();
-const BASE_URL = process.env.BASE_URL || `http://127.0.0.1:${PORT}`;
+// A PORT=0 boot with no BASE_URL binds its listener now, so its own address
+// is known to everything below (src/early-listener.js).
+const EARLY_LISTENER = wantsEarlyListener(process.env) ? await bindEarlyListener() : null;
+const BASE_URL = process.env.BASE_URL || `http://127.0.0.1:${EARLY_LISTENER ? EARLY_LISTENER.address().port : PORT}`;
 // render's read (src/tools/render-static.js): the served HTML when it carries
 // the page's content, else headless Chromium, on the secretless browser worker
 // when one is configured (F02/F04) and in-process otherwise. The URL's
@@ -4144,7 +4148,8 @@ app.all(/^\/e\/(.*)$/, express.raw({ type: () => true, limit: "2mb", inflate: fa
   if (limitedWithRetryAfter(res, phProxyLimiter.check(ip))) return res.status(429).end();
   // Only the paths the analytics library uses (src/posthog-proxy.js), checked
   // before any upstream call.
-  if (!posthogProxyPathAllowed(req.params[0] || "")) {
+  // A path that names a project token is relayed for the site's own only.
+  if (!posthogProxyPathAllowed(req.params[0] || "", process.env.POSTHOG_API_KEY || "")) {
     noteRefusedPosthogPath(req.params[0] || "", req.headers["sec-fetch-site"]);
     return res.status(404).end();
   }
@@ -11105,7 +11110,18 @@ let REFERRAL_LEGS = null;
 if (REFERRAL_ROUTES) {
   try {
     REFERRAL_BOOK = createReferralBook();
-    REFERRAL_LEGS = createReferralLegs();
+    // Each proven sale's split recipients are read against the sanctions list
+    // after the fact (the contract picks them inside the settlement): a
+    // listed one is a sanctions event an operator reviews, and the sale stands.
+    REFERRAL_LEGS = createReferralLegs({
+      screen: (address) => { const r = screenAddresses([address]); return r.ok ? false : r.reason === "listed" ? true : null; },
+      onListed: (hit) => recordSanctionsEvent({ kind: "split-leg-listed", address: hit.to, rail: "referral", network: "eip155:8453", amount: hit.amount, asset: "USDC", route: `GET /ref/${hit.slug}`, via: "referral-legs", detail: `settled referral sale, transaction ${String(hit.tx).slice(0, 80)}` }),
+    });
+    // Every stored payment is read again as the list is refreshed (and once
+    // shortly after boot, for a payment recorded before a list was loaded).
+    { const again = () => { REFERRAL_LEGS.rescreen().catch(() => {}); };
+      setTimeout(again, 5 * 60_000).unref();
+      setInterval(again, sanctionsListRefreshMs()).unref(); }
     // The owed answers, a file each on this process's disk, apart from the
     // book's index and never in the state database (the nightly backup copies
     // that; the directory's name is one the file backup leaves out).
@@ -11317,7 +11333,7 @@ app.post("/__operator/aws/reviewed", express.json(), async (req, res) => {
   res.set("Cache-Control", "private, no-store").json({ ok: true, paymentId: id });
 });
 // @inline src/server/operator-marketplace.js
-registerOperatorMarketplace(app, { REFERRAL_BOOK, REFERRAL_GATE, REFERRAL_LEGS, REFERRAL_ROUTES, dropSurface, operatorAuthed, operatorNotFound });
+registerOperatorMarketplace(app, { REFERRAL_BOOK, REFERRAL_GATE, REFERRAL_LEGS, REFERRAL_ROUTES, dropSurface, operatorAuthed, operatorHeavyLimited, operatorNotFound });
 
 // Tempo push-transfer debts (src/tempo-push-debts.js), built with the Tempo
 // gate below; read again at finish to void a debt whose transfer was served.
@@ -14289,6 +14305,9 @@ void loadPeopleDelivery();
 // more before it listens, as a slow store load does, so the readiness suite can
 // tell a hold measured from process start from one measured from listen.
 if (READY_TEST_HOOKS) { const ms = Math.min(30_000, Math.max(0, Number(testSeam("READY_TEST_LISTEN_DELAY_MS")) || 0)); if (ms) await new Promise((ok) => setTimeout(ok, ms)); }
+// A listener bound at the top of this file (a PORT=0 boot with no BASE_URL)
+// is the one the app listens on: it is handed over here, already bound.
+if (EARLY_LISTENER) app.listen = (_port, onListening) => adoptEarlyListener(EARLY_LISTENER, app, onListening);
 const httpServer = app.listen(PORT, () => {
   listenedAt = Date.now();
   noteListening(listenedAt);

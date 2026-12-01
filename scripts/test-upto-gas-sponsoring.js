@@ -70,6 +70,41 @@ const buyer = privateKeyToAccount(`0x${"4b".repeat(32)}`);
   const r = gasSponsoringKeys([EIP, ERC], [BASE, ARC], ex);
   ok(JSON.stringify(r.keys) === JSON.stringify([EIP]) && r.refused.length === 1 && r.refused[0].key === ERC && r.refused[0].networks[0] === ARC, "a key is declared only when the settler of EVERY upto network advertises it");
   ok(gasSponsoringKeys([EIP], [BASE], new Map()).keys.length === 0, "a network whose settler read nothing declares nothing");
+  {
+    // The declaration follows the settlers' /supported after boot: a key a
+    // settler stops listing is withdrawn from every declaring route's 402,
+    // a round that could not be read changes nothing, the key returns when
+    // it is listed again, and a key not declared at boot is never added.
+    const { createGasSponsoringRefresher, uptoExtensionsByNetwork } = await import("../src/upto-gas-sponsoring.js");
+    const sup = (network, extensions, scheme = "upto") => ({ kinds: [{ x402Version: 2, scheme, network }], extensions });
+    const first = uptoExtensionsByNetwork([sup(BASE, [EIP]), sup(BASE, []), sup(ARC, [EIP, ERC]), sup("eip155:137", [ERC], "exact")]);
+    ok(JSON.stringify([...first]) === JSON.stringify([[BASE, [EIP]], [ARC, [EIP, ERC]]]), "each upto network's extension list is its first advertising client's; an exact-only read names none");
+    const declarations = gasSponsoringDeclarations([EIP]);
+    const routes = [{ bazaar: { info: 1 }, [EIP]: { info: { ...declarations[EIP].info } } }, { "payment-identifier": {}, [EIP]: { info: { ...declarations[EIP].info } } }];
+    const untouched = { bazaar: { info: 1 } }; // a route that declared nothing at boot is not in the list
+    let answer = [sup(BASE, [EIP]), sup(ARC, [EIP, ERC])];
+    const lines = [];
+    const r = createGasSponsoringRefresher({ bootKeys: [EIP], uptoCaip2: [BASE, ARC], declarations, routeExtensions: routes, readSupported: async () => answer, log: (l) => lines.push(l) });
+    const same = await r.refresh();
+    ok(same.changed === false && same.read === true && routes.every((x) => EIP in x) && lines.length === 0, "a read that agrees with boot changes nothing and logs nothing");
+    answer = [sup(BASE, [EIP]), sup(ARC, [ERC])];
+    const gone = await r.refresh();
+    ok(gone.changed === true && gone.withdrawn.join() === EIP && routes.every((x) => !(EIP in x)) && routes[0].bazaar.info === 1 && "payment-identifier" in routes[1] && r.live().length === 0 && /WITHDREW/.test(lines.join()), "a key one settler stops listing is withdrawn from every declaring route, and nothing else on the route moves");
+    answer = [sup(BASE, [EIP]), null];
+    const unread = await r.refresh();
+    answer = () => { throw new Error("down"); };
+    const r2 = createGasSponsoringRefresher({ bootKeys: [EIP], uptoCaip2: [BASE], declarations, routeExtensions: [{ [EIP]: { info: {} } }], readSupported: async () => { throw new Error("down"); }, log: () => {} });
+    const threw = await r2.refresh();
+    ok(unread.changed === false && unread.read === false && routes.every((x) => !(EIP in x)) && threw.read === false && r2.live().join() === EIP, "a round in which a client could not be read changes nothing, in either direction");
+    answer = [sup(BASE, [EIP, ERC]), sup(ARC, [EIP, ERC])];
+    const back = await r.refresh();
+    ok(back.changed === true && back.restored.join() === EIP && routes.every((x) => JSON.stringify(x[EIP]) === JSON.stringify(declarations[EIP])) && routes.every((x) => !(ERC in x)) && !(EIP in untouched), "the key returns, as declared at boot, when every settler lists it again; a key not declared at boot is never added");
+    answer = [sup(BASE, [EIP], "exact"), sup(ARC, [EIP])];
+    const noUpto = await r.refresh();
+    ok(noUpto.changed === true && routes.every((x) => !(EIP in x)), "a network whose clients were all read and none advertises upto withdraws the key");
+    const src = (await import("node:fs")).readFileSync(new URL("../src/payments.js", import.meta.url), "utf8");
+    ok(/if \(declareGas\) \{ Object\.assign\(ext, uptoGasDeclarations\); uptoGasRouteExtensions\.push\(ext\); \}/.test(src) && /createGasSponsoringRefresher\(\{\s*bootKeys: uptoGasKeys, uptoCaip2, declarations: uptoGasDeclarations, routeExtensions: uptoGasRouteExtensions,/.test(src) && /setInterval\(\(\) => \{ sponsoring\.refresh\(\)\.catch\(\(\) => \{\}\); \}, UPTO_GAS_REFRESH_MS\);\s*if \(typeof t\.unref === "function"\) t\.unref\(\);/.test(src) && /extensions: Object\.keys\(ext\)\.length \? ext : undefined/.test(src), "the paywall hands the refresher each declaring route's own extensions object and reads /supported again on an unref'd timer");
+  }
   const d = gasSponsoringDeclarations([EIP, ERC]);
   ok(JSON.stringify(d[EIP].info) === JSON.stringify(declareEip2612GasSponsoringExtension()[EIP].info)
     && JSON.stringify(d[ERC].info) === JSON.stringify(declareErc20ApprovalGasSponsoringExtension()[ERC].info), "the declared info is the SDK helper's, word for word");
@@ -372,6 +407,23 @@ try {
     await rf.text();
     orMode = "ok";
     ok(rf.status >= 400 && st.baseSettles.length === n1, `an upstream failure answers ${rf.status} and settles nothing`);
+    await stop(b);
+  }
+  // 5b2. After boot: the facilitator stops advertising the key, then advertises it again.
+  {
+    const b = await boot({ X402_UPTO_NETWORKS: BASE, X402_UPTO_GAS_SPONSORING: "on", X402_UPTO_GAS_REFRESH_MS: "300" });
+    const until = async (want) => { let m; for (let k = 0; k < 60; k++) { m = await challenge(b.url); if (Boolean(m.pr?.extensions?.[EIP]) === want) break; await new Promise((r) => setTimeout(r, 150)); } return m; };
+    const before = await challenge(b.url);
+    ok(before.status === 402 && Boolean(before.pr?.extensions?.[EIP]), "control: the key is declared at boot");
+    st.baseExt = [];
+    const gone = await until(false);
+    ok(gone.status === 402 && !GAS_KEYS_IN(gone.pr) && gone.pr.accepts.some((a) => a.scheme === "upto") && JSON.stringify(gone.pr.accepts) === JSON.stringify(before.pr.accepts) && Object.keys(before.pr.extensions).filter((k) => k !== EIP).every((k) => k in gone.pr.extensions), "once the facilitator stops advertising the key the 402 stops declaring it, with the accepts and every other extension as they were");
+    ok(/WITHDREW eip2612GasSponsoring/.test(b.log.text), "and the withdrawal is logged");
+    const fixed = await challenge(b.url, "/api/uuid");
+    ok(fixed.status === 402 && !GAS_KEYS_IN(fixed.pr), "a route that never declared it still declares nothing");
+    st.baseExt = [EIP];
+    const back = await until(true);
+    ok(back.hdr === before.hdr && back.body === before.body, "when the facilitator advertises it again the 402 is byte for byte the one served at boot");
     await stop(b);
   }
   // 5c. Switch on, the facilitator does not advertise the key: refused, logged.

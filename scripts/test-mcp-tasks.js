@@ -544,7 +544,7 @@ const swept = rebooted.get(orphanId);
 ok(/restart/i.test(swept.statusMessage || ""), "the record says plainly that a restart interrupted it");
 // The run's key is on the record, so the sales ledger was read for the run's
 // own sale: none, not charged (test-mcp-task-orphan-charge.js covers the rest).
-ok(/^[0-9a-f]{32}$/.test(String(swept.runKey)) && /not charged/i.test(swept.statusMessage || ""), `and says it was not charged once the sales ledger was read for the run's own sale (run key recorded: ${Boolean(swept.runKey)})`);
+ok(/^[0-9a-f]{32}$/.test(String(swept.runKey)) && /no charge for it is on our books/i.test(swept.statusMessage || "") && !/not charged/i.test(swept.statusMessage || ""), `and says it was not charged once the sales ledger was read for the run's own sale (run key recorded: ${Boolean(swept.runKey)})`);
 const doneRec = rebooted.get(handle.taskId);
 ok(doneRec && doneRec.status === "completed" && doneRec.result, "a COMPLETED task and its result survive the restart intact");
 
@@ -718,7 +718,7 @@ rmSync(TMP, { recursive: true, force: true });
 {
   const { readFileSync: rf } = await import("node:fs");
   const src = rf(new URL("../src/mcp-tasks.js", import.meta.url), "utf8");
-  ok(/ORPHAN_MESSAGE = `[^`]*not charged[^`]*\$\{PUSH_EXCEPTION\}/.test(src) && /ORPHAN_ERROR[^\n]*not charged\$\{PUSH_EXCEPTION\}/.test(src) && /ORPHAN_UNREAD_MESSAGE = `[^`]*\$\{PUSH_EXCEPTION\}/.test(src), "the restart-orphan messages carry the Tempo push exception");
+  ok(/ORPHAN_MESSAGE = `[^`]*No charge for it is on our books[^`]*\$\{PUSH_EXCEPTION\}/.test(src) && /ORPHAN_ERROR[^\n]*no charge on our books\$\{PUSH_EXCEPTION\}/.test(src) && /ORPHAN_UNREAD_MESSAGE = `[^`]*\$\{PUSH_EXCEPTION\}/.test(src), "the restart-orphan messages carry the Tempo push exception");
 }
 
 console.log(`\ntest-mcp-tasks: ${pass} passed, ${fail} failed`);

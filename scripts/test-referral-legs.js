@@ -47,8 +47,62 @@ ok(totalsByRecipient(rows, 2025)[0].units === "999", "another year counts only i
   await legs.record({ key: "m1", split: split(A, "10", B, "5"), at: at2026 });
   ok(legs.view().store === "memory" && (await legs.totals(2026)).byRecipient[0].units === "10", "without a database the rows are kept in this process");
 }
+{ // After the fact: each recorded split's recipients are read against the sanctions list.
+  const { screenRecipients } = await import("../src/referral-legs.js");
+  const C = "0x" + "c3".repeat(20);
+  let listed = new Set([B]);
+  let haveList = true;
+  const screen = (a) => (haveList ? listed.has(a) : null);
+  ok(screenRecipients(legsRow({ key: "s", split: split(A, "1", B, "2"), at: at2026 }), screen).result === "listed" && screenRecipients(legsRow({ key: "s", split: split(A, "1", C, "2"), at: at2026 }), screen).result === "clear" && screenRecipients(legsRow({ key: "s", split: split(A, "1", C, "2"), at: at2026 }), () => null).result === "unscreened" && screenRecipients(legsRow({ key: "s", split: split(A, "1", C, "2"), at: at2026 }), null).result === "unscreened" && screenRecipients(legsRow({ key: "s", split: split(A, "1", C, "2"), at: at2026 }), () => { throw new Error("x"); }).result === "unscreened", "a row reads listed, clear, or unscreened when there is no list, no screen or the screen throws");
+  const hits = [], errors = [];
+  const puts = new Map();
+  const store = { put: async (c, id, body) => { puts.set(id, structuredClone(body)); return true; }, list: async () => [...puts.entries()].map(([id, body]) => ({ id, body: structuredClone(body) })) };
+  const legs = createReferralLegs({ db: true, store, screen, onListed: (h) => { hits.push(h); }, log: { warn() {}, error: (l) => errors.push(l) }, now: () => at2026 });
+  ok(await legs.record({ key: "p1", slug: "hash", payer: "0xp", tx: "0xtx1", split: split(A, "4250", B, "750"), at: at2026 }) === true && hits.length === 1 && hits[0].to === B && hits[0].amount === "750" && hits[0].tx === "0xtx1" && hits[0].slug === "hash" && puts.get("p1").screened.result === "listed" && puts.get("p1").screened.listed.join() === B, `a recipient on the list is reported once, with the payment's transaction and the leg's amount, and the row keeps the finding (${JSON.stringify(hits[0])})`);
+  ok(errors.length === 1 && /sanctions list/.test(errors[0]) && !errors[0].includes(B), "an error line names the sale and the transaction's opening characters, never the address");
+  await legs.record({ key: "p2", slug: "hash", payer: "0xp", tx: "0xtx2", split: split(A, "4250", C, "750"), at: at2026 });
+  haveList = false;
+  await legs.record({ key: "p3", slug: "hash", payer: "0xp", tx: "0xtx3", split: split(A, "4250", C, "750"), at: at2026 });
+  ok(hits.length === 1 && puts.get("p2").screened.result === "clear" && puts.get("p3").screened.result === "unscreened" && legs.view().screen.listedSinceBoot === 1 && legs.view().screen.unscreenedSinceBoot === 1, "a clear payment reports nothing, and one recorded with no list loaded is stored all the same, marked unscreened");
+  // The list arrives, and later gains an address an earlier payment paid.
+  haveList = true;
+  const first = await legs.rescreen();
+  ok(first.rows === 3 && first.listed === 1 && first.unscreened === 0 && first.newlyListed === 0 && hits.length === 1 && puts.get("p3").screened.result === "clear", `a rescreen reads the payment recorded without a list, and reports the known finding no second time (${JSON.stringify(first)})`);
+  listed = new Set([B, C]);
+  const second = await legs.rescreen();
+  ok(second.listed === 3 && second.newlyListed === 2 && hits.length === 3 && hits.slice(1).every((h) => h.to === C) && hits.map((h) => h.tx).sort().join() === "0xtx1,0xtx2,0xtx3" && puts.get("p2").screened.listed.join() === C, `an address listed after the sale is found on every stored payment that paid it, once each (${JSON.stringify(second)})`);
+  listed = new Set();
+  const third = await legs.rescreen();
+  ok(third.listed === 3 && third.newlyListed === 0 && hits.length === 3 && puts.get("p1").screened.result === "listed", "a finding stays on its row after the address leaves the list, and is not reported again");
+  // A report that throws, or a store that fails, never fails the record.
+  const rough = createReferralLegs({ db: false, screen: () => true, onListed: () => { throw new Error("down"); }, log: {} });
+  ok(await rough.record({ key: "r1", slug: "hash", tx: "0xt", split: split(A, "1", B, "1"), at: at2026 }) === true && rough.view().screen.reported === 2, "a report that throws never fails the record");
+  const none = createReferralLegs({ db: false });
+  await none.record({ key: "n1", split: split(A, "1", B, "1"), at: at2026 });
+  ok(none.view().screen === null && (await none.rescreen()).read === false, "with no screen configured nothing is read and the view says so");
+}
+{ // The event an operator reviews: kept by the sanctions events store, due until filed.
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "legs-events-"));
+  process.env.SANCTIONS_EVENTS_FILE = join(dir, "events.jsonl");
+  try {
+    const ev = await import("../src/sanctions-events.js");
+    ev.__resetSanctionsEventsForTests();
+    ok(ev.SANCTIONS_EVENT_KINDS["split-leg-listed"] === "review" && ev.sanctionsReportStatus() === "clear", "control: no event, the report word reads clear");
+    const row = await ev.recordSanctionsEvent({ kind: "split-leg-listed", address: B, rail: "referral", network: "eip155:8453", amount: "750", asset: "USDC", route: "GET /ref/hash", detail: "settled referral sale, transaction 0xtx1" });
+    await ev.flushSanctionsEvents();
+    await ev.refreshSanctionsEvents();
+    ok(row?.report === "review" && typeof row.dueBy === "string" && ev.sanctionsReportStatus() === "due", `a listed split leg is an event due for an operator's review (${row?.report}, word ${ev.sanctionsReportStatus()})`);
+    const filed = await ev.markSanctionsEventsFiled({ ids: [row.id], reference: "reviewed" });
+    await ev.refreshSanctionsEvents();
+    ok(ev.sanctionsReportStatus() === "clear", `and the word clears once an operator records the review (${JSON.stringify(filed).slice(0, 80)})`);
+  } finally { rmSync(dir, { recursive: true, force: true }); delete process.env.SANCTIONS_EVENTS_FILE; }
+}
 { // Wiring: the server hands the gate the recorder and lists it on the operator view.
   const src = serverSource();
+  ok(/REFERRAL_LEGS = createReferralLegs\(\{\s*screen: \(address\) => \{ const r = screenAddresses\(\[address\]\); return r\.ok \? false : r\.reason === "listed" \? true : null; \},\s*onListed: \(hit\) => recordSanctionsEvent\(\{ kind: "split-leg-listed", address: hit\.to, rail: "referral"/.test(src) && /setInterval\(again, sanctionsListRefreshMs\(\)\)\.unref\(\)/.test(src) && /app\.post\("\/__operator\/referral-legs\/rescreen"/.test(src), "the server screens each recorded split against the sanctions list, writes a listed leg as a sanctions event, and reads the stored ones again as the list refreshes");
   ok(/recordSplitLegs: \(row\) => REFERRAL_LEGS\?\.record\(row\)/.test(src) && /splitLegs: REFERRAL_LEGS \? REFERRAL_LEGS\.view\(\) : null/.test(src) && /app\.get\("\/__operator\/referral-legs\.json", async \(req, res\) => \{\s*if \(!operatorAuthed\(req\)\) return operatorNotFound\(req, res\);/.test(src), "server.js records each proven split and serves it on operator routes only");
 }
 

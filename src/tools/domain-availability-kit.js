@@ -56,6 +56,9 @@ const MAX_RETRY_AFTER_S = 300;
 // and the registration under it.
 const MAX_PARENT_LOOKUPS = 3;
 
+// Said before the call is paid (the description) as well as in the answer:
+// "not registered" is the registry's record, not a promise the name can be had.
+export const RESERVED_CAVEAT = "A name the registry reserves or blocks can read as not registered.";
 export const AVAILABILITY_NOTE = "Read from the registry's RDAP service at checkedAt. Availability can change at any moment, and a name the registry reserves or blocks can read as not registered; registration itself happens at a registrar. The answer states registration only: registrar and status read null.";
 
 const bad = (msg) => Object.assign(new Error(msg), { statusCode: 400 });
@@ -282,7 +285,7 @@ export const DOMAIN_AVAILABILITY_TOOLS = [
     aliases: ["domain-available", "domain-name-availability", "is-domain-registered"],
     category: "network",
     price: "$0.001",
-    description: "Is a domain name registered? Asks the TLD's own registry over RDAP, the IETF registration data protocol (IANA's bootstrap names the registry): registered true, false, or null for a name under a registered domain (registeredParent names it), the registry's notices as links (registryNotices, its terms among them) when it gives them, and when the registry was read. The answer states registration only, so registrar and status read null. Lookups to each registry are paced and held to a daily limit. Availability can change at any moment; registration happens at a registrar.",
+    description: `Is a domain name registered? Asks the TLD's own registry over RDAP, the IETF registration data protocol (IANA's bootstrap names the registry): registered true, false, or null for a name under a registered domain (registeredParent names it), the registry's notices as links (registryNotices, its terms among them) when it gives them, and when the registry was read. The answer states registration only, so registrar and status read null. Lookups to each registry are paced and held to a daily limit. ${RESERVED_CAVEAT} Availability can change at any moment; registration happens at a registrar.`,
     tags: ["domain", "availability", "rdap", "registration", "available", "whois"],
     discovery: {
       bodyType: "json",

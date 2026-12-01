@@ -169,6 +169,14 @@ function extraMark(r) {
  *  hides rows it is not showing, so search, sort and deep links keep working
  *  with the script absent or broken. Rows carry their own numbers as data-*
  *  so the script never re-derives a figure the server already computed. */
+/** A row's link: its own `href` when that is a path or query on this site or
+ *  an http(s) address; anything else (another scheme, a protocol-relative
+ *  address) is dropped for the row's seller link. */
+export function rosterHref(r) {
+  const own = typeof r?.href === "string" ? r.href.trim() : "";
+  const safe = /^https?:\/\//i.test(own) || /^[/?#](?![/\\])/.test(own);
+  return safe ? own : `?seller=${encodeURIComponent(r?.host ?? "")}#detail`;
+}
 export function terminalRoster(rows = [], selectedHost = null, { measured = true } = {}) {
   if (!rows.length) return `<div class="t-empty">no sellers indexed on this rail yet</div>`;
   const maxCalls = Math.max(...rows.filter((r) => !r.local).map((r) => Number(r.calls) || 0), 1);
@@ -181,7 +189,7 @@ export function terminalRoster(rows = [], selectedHost = null, { measured = true
     const share = r.local ? 0 : Math.round(((Number(r.calls) || 0) / maxCalls) * 100);
     const n = r.local ? "host" : String(++rank).padStart(3, "0");
     return `<a class="t-row${sel ? " is-sel" : ""}" role="row" tabindex="${sel || (!selectedHost && i === 0) ? 0 : -1}"
-       href="${esc(r.href || `?seller=${encodeURIComponent(r.host)}#detail`)}"
+       href="${esc(rosterHref(r))}"
        data-t-row data-host="${esc(r.host)}" data-calls="${Number(r.calls) || 0}" data-usd="${Number(r.usd) || 0}"
        data-buyers="${Number(r.buyers) || 0}" data-tools="${Number(r.tools) || 0}" data-idx="${i}"
        ${sel ? 'aria-current="true"' : ""}>

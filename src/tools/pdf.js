@@ -7,12 +7,15 @@ import { assertRobotsAllow } from "./robots-gate.js";
 // neither OOM nor return an unsendable response.
 const MAX_EXTRACTED_TEXT_BYTES = 8 * 1024 * 1024;
 
+/** The largest PDF fetched from a caller's URL. */
+export const PDF_FETCH_MAX_BYTES = 20 * 1024 * 1024;
+
 /**
  * Fetch a PDF and extract its text content.
  */
 export async function pdfToText(rawUrl) {
   await assertRobotsAllow(rawUrl);
-  const { finalUrl, buffer } = await safeFetch(rawUrl, { binary: true, maxBytes: 20 * 1024 * 1024 });
+  const { finalUrl, buffer } = await safeFetch(rawUrl, { binary: true, maxBytes: PDF_FETCH_MAX_BYTES });
   const PDFParse = await loadPdfParse();
   const parser = new PDFParse({ data: buffer });
   try {

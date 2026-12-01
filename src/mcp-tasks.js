@@ -318,8 +318,11 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
 
   const runs = new Map(); // taskId -> AbortController for the live loopback
   const expired = (rec) => rec.ttlMs != null && now() - (rec.createdAtMs || 0) > rec.ttlMs;
-  const ORPHAN_MESSAGE = `This run did not survive a server restart and was not completed. You were not charged: payment settles only on a delivered result${PUSH_EXCEPTION}. ${SETTLE_FIRST_SENTENCE} Please call again.`.replace("  ", " ");
-  const ORPHAN_ERROR = () => ({ code: TASK_INTERNAL_ERROR, message: `Task run interrupted by a server restart; not charged${PUSH_EXCEPTION}.` });
+  // No sale under the run's key. The words state what the books hold, not
+  // what the chain holds: a settlement sent just before the restart can land
+  // with its sale never booked, so they also say where a payment is checked.
+  const ORPHAN_MESSAGE = `This run did not survive a server restart and was not completed. No charge for it is on our books: payment settles only on a delivered result${PUSH_EXCEPTION}. If your wallet shows a payment for this call, check it, free, by its transaction at GET /api/refunds/lookup?tx=<hash>. ${SETTLE_FIRST_SENTENCE} Please call again.`.replace("  ", " ");
+  const ORPHAN_ERROR = () => ({ code: TASK_INTERNAL_ERROR, message: `Task run interrupted by a server restart; no charge on our books${PUSH_EXCEPTION}.` });
   // Charged before the restart (a sale on the books for this run).
   const ORPHAN_CHARGED_MESSAGE = (tx) => `This run did not survive a server restart and was not completed, but its payment settled before the restart${tx ? ` (transaction ${tx})` : ""}. The charge is recorded as owed in our refund ledger and repaid after review.${tx ? ` Check it, free, at GET /api/refunds/lookup?tx=${tx}.` : ""} A new call is a new paid call.`;
   const ORPHAN_CHARGED_ERROR = () => ({ code: TASK_INTERNAL_ERROR, message: "Task run interrupted by a server restart after its payment settled; the charge is recorded as owed and repaid after review." });

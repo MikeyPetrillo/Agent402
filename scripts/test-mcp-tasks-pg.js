@@ -63,7 +63,7 @@ try {
     const k0 = await s0.get(keyedOrphan.taskId);
     ok(k0?.status === "failed" && /payment settled before the restart/.test(k0.statusMessage || "") && (k0.statusMessage || "").includes(TX0) && booked0.length === 1 && booked0[0].receipt?.transaction === TX0, `0: the first sweep, before this process loaded the sales ledger, words the run with its own sale charged and books it once (${String(k0?.statusMessage).slice(0, 100)}; ${booked0.length} booked)`);
     const l0 = await s0.get(legacyOrphan.taskId);
-    ok(l0?.status === "failed" && !/not charged/i.test(l0.statusMessage || "") && !/settled before the restart/.test(l0.statusMessage || ""), `0: a record from before run keys with a sale of its tool on the books is never told "not charged" (${String(l0?.statusMessage).slice(0, 100)})`);
+    ok(l0?.status === "failed" && !/not charged|no charge/i.test(l0.statusMessage || "") && !/settled before the restart/.test(l0.statusMessage || ""), `0: a record from before run keys with a sale of its tool on the books is never told "not charged" (${String(l0?.statusMessage).slice(0, 100)})`);
     await s0.close();
 
     // While the ledger has not loaded, the sweep leaves the orphan working
@@ -80,7 +80,7 @@ try {
     clock += 61_000;
     await sw.sweep();
     const w1 = await sw.get(waitOrphan.taskId);
-    ok(w1?.status === "failed" && !/not charged/i.test(w1.statusMessage || "") && !/settled before the restart/.test(w1.statusMessage || ""), `0: past the wait it is worded with neither claim, never "not charged" (${String(w1?.statusMessage).slice(0, 80)})`);
+    ok(w1?.status === "failed" && !/not charged|no charge/i.test(w1.statusMessage || "") && !/settled before the restart/.test(w1.statusMessage || ""), `0: past the wait it is worded with neither claim, never "not charged" (${String(w1?.statusMessage).slice(0, 80)})`);
     await sw.close();
   }
 
@@ -100,7 +100,7 @@ try {
   ok(mark && mark.source === DIR, `the import is marked once under the directory's name (${COLLECTION})`);
   ok((await records.count(COLLECTION)) === 2, "both unexpired records were imported, the expired one was not");
   const swept = await s1.get(orphan.taskId);
-  ok(swept?.status === "failed" && /restart/i.test(swept.statusMessage) && /not charged/i.test(swept.statusMessage),
+  ok(swept?.status === "failed" && /restart/i.test(swept.statusMessage) && /no charge for it is on our books/i.test(swept.statusMessage),
     "a working record from a boot with no lease is resolved as FAILED, not charged (its run died with its process)");
   ok((await s1.get(done.taskId))?.result?.content?.[0]?.text === "kept", "a completed record and its result come through the import intact");
 
@@ -174,12 +174,12 @@ try {
   const r = await s2.sweep();
   ok(r.orphaned === 4, `once the lease is gone the sweep resolves the dead container's working runs (${JSON.stringify(r)})`);
   const gA = await s2.get(sibA.taskId), gB = await s2.get(sibB.taskId);
-  ok(/settled before the restart/.test(gA?.statusMessage || "") && gB?.status === "failed" && /not charged/i.test(gB.statusMessage || ""), `two runs of one tool: the one whose key the sale carries is charged, the other is not (${String(gB?.statusMessage).slice(0, 60)})`);
+  ok(/settled before the restart/.test(gA?.statusMessage || "") && gB?.status === "failed" && /no charge for it is on our books/i.test(gB.statusMessage || ""), `two runs of one tool: the one whose key the sale carries is charged, the other is not (${String(gB?.statusMessage).slice(0, 60)})`);
   const dead = await s2.get(live.taskId);
-  ok(dead?.status === "failed" && /not charged/i.test(dead.statusMessage || ""), "...as failed and not charged when the sales ledger holds no sale for it");
+  ok(dead?.status === "failed" && /no charge for it is on our books/i.test(dead.statusMessage || ""), "...as failed and not charged when the sales ledger holds no sale for it");
   const paidDead = await s2.get(paidLive.taskId);
   const paidBooked = s2Charged.filter((x) => x.receipt?.transaction === `0x${"2e".repeat(32)}`);
-  ok(paidDead?.status === "failed" && /payment settled before the restart/.test(paidDead.statusMessage || "") && !/not charged/i.test(paidDead.statusMessage || "") && s2Charged.length === 2 && paidBooked.length === 1 && paidBooked[0].receipt.success === true && paidBooked[0].receipt.payer === PAYER, `...and as charged, booked once to the sale's payer, when the sales ledger holds its sale (${String(paidDead?.statusMessage).slice(0, 90)}; ${s2Charged.length} booked)`);
+  ok(paidDead?.status === "failed" && /payment settled before the restart/.test(paidDead.statusMessage || "") && !/not charged|no charge/i.test(paidDead.statusMessage || "") && s2Charged.length === 2 && paidBooked.length === 1 && paidBooked[0].receipt.success === true && paidBooked[0].receipt.payer === PAYER, `...and as charged, booked once to the sale's payer, when the sales ledger holds its sale (${String(paidDead?.statusMessage).slice(0, 90)}; ${s2Charged.length} booked)`);
   ok((await s2.get(rec.taskId))?.status === "completed", "a completed task survives the sweep");
 
   // (c) a settled 200 whose result cannot be retained records a refund debt.

@@ -21,6 +21,16 @@ const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - 
 // `x.port` where this file assigns x from `await bootServer(...)`: the port the child bound.
 const bootedReadBack = (expr, src) => { const b = expr.match(/^([A-Za-z_$][\w$]*)\.port$/); return !!b && new RegExp(`\\b${b[1]}\\s*=\\s*await\\s+bootServer\\(`).test(src); };
 
+// The file binds a server to port 0 (the port the OS picks), in either spelling.
+const BINDS_PORT_ZERO = /\.listen\(\s*(?:0\b|\{[^}]*\bport:\s*0\b)/;
+// `<server>.address().port` counts as a read-back only in a file that binds port 0.
+const ownReadBack = (expr, src) => /\.address\(\)\.port\b/.test(expr) && BINDS_PORT_ZERO.test(src);
+// Literals at or above 32768 handed to listen() or set as a child's PORT.
+const ephemeralLiterals = (src) => [
+  ...[...src.matchAll(/\.listen\(\s*(\d+)\b/g)].filter((m) => Number(m[1]) >= 32768).map((m) => `listen(${m[1]})`),
+  ...[...src.matchAll(/\.listen\(\s*\{[^}]*\bport:\s*(\d+)\b/g)].filter((m) => Number(m[1]) >= 32768).map((m) => `listen({ port: ${m[1]} })`),
+  ...[...src.matchAll(/(?<![A-Za-z0-9_])PORT\d*:\s*(?:String\()?["'`]?(\d+)\b/g)].filter((m) => Number(m[1]) >= 32768).map((m) => `PORT: ${m[1]}`),
+];
 const files = readdirSync(DIR).filter((f) => /^test-.*\.js$/.test(f) && f !== "test-port-hygiene.js");
 const offenders = [];
 let assignments = 0;
@@ -33,7 +43,8 @@ for (const f of files) {
     const expr = m[1].trim();
     assignments++;
     if (/getFreePorts?\(/.test(expr)) continue;
-    if (/\.address\(\)\.port\b/.test(expr)) continue; // read back from a server the test itself bound (port 0)
+    // Read back from a server the test itself bound: only where the file binds port 0.
+    if (/\.address\(\)\.port\b/.test(expr)) { if (!ownReadBack(expr, src)) offenders.push(`${f}: ${expr} (a port read back, but no listen(0) in the file)`); continue; }
     if (bootedReadBack(expr, src)) continue; // read back from a bootServer() child (PORT=0)
     if (/process\.env\./.test(expr)) {
       // env-provided with a literal fallback: the fallback must be sane too
@@ -50,7 +61,18 @@ for (const f of files) {
     offenders.push(`${f}: ${expr} (unrecognized port expression)`);
   }
 }
+// A literal handed straight to listen() or to a child's PORT is a port choice
+// too, whatever the variable beside it is called.
+for (const f of files) {
+  const src = readFileSync(join(DIR, f), "utf8");
+  for (const lit of ephemeralLiterals(src)) offenders.push(`${f}: ${lit} (literal in the ephemeral range)`);
+}
 ok(assignments >= 30, `found ${assignments} port assignments across ${files.length} test files (the scan sees the fleet)`);
+{
+  ok(ownReadBack("srv.address().port", "await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const PORT = srv.address().port;") && !ownReadBack("srv.address().port", "srv.listen(PICKED); const PORT = srv.address().port;") && !ownReadBack("cfg.port", "srv.listen(0)"), "control: a port read back from address() is accepted only where the file binds port 0");
+  ok(BINDS_PORT_ZERO.test("srv.listen(0, '127.0.0.1', r)") && BINDS_PORT_ZERO.test("server.listen({ host: '127.0.0.1', port: 0 })") && !BINDS_PORT_ZERO.test("srv.listen(40123)") && !BINDS_PORT_ZERO.test("srv.listen(PORT)"), "control: a port-0 bind is told from a bind to a named or literal port");
+  ok(ephemeralLiterals("a.listen(45000); b.listen( 32768, h); spawn(x, { env: { PORT: \"51000\" } }); c.listen({ port: 60999 })").length === 4 && ephemeralLiterals("a.listen(0); b.listen(3097); c.listen(32767); env = { PORT: \"3131\", REPORT: \"45000\" }; d.listen(port)").length === 0, "control: a literal in the ephemeral range is seen in listen() and in a child's PORT, and a lower one is not");
+}
 ok(offenders.length === 0, `no test derives its port from pid/random or picks one in the ephemeral range${offenders.length ? `:\n  ${offenders.join("\n  ")}` : ""}`);
 
 // A server.js boot on a RESERVED port is the narrower hazard the rules above

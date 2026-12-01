@@ -7,7 +7,7 @@
 //   node scripts/test-run-test-job.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -129,6 +129,38 @@ ok(rewritePort("sudo dmesg | x || true\n  sudo -n ls", 1) === "sudo -n dmesg | x
   for (const d of [a.STATS_DB_DIR, b.STATS_DB_DIR, dirname(c.TRAFFIC_DIR)]) if (d && d.startsWith(tmpdir())) rmSync(d, { recursive: true, force: true });
   const src = readFileSync(RUNNER, "utf8");
   ok(/s\.action === "server" \? serverStepEnv\(base, stepEnv\)/.test(src), "the runner boots the server step with serverStepEnv");
+}
+
+// A step that installs with pip runs against a Python environment of the
+// run's own: a system Python marked externally managed refuses the install.
+{
+  const { stepInstallsWithPip, pipStepEnv } = await import("./ci/run-test-job.js");
+  const pipSteps = Object.values((load(expandedDeployWorkflow()) || {}).jobs || {}).flatMap((j) => j.steps || []).filter((s) => stepInstallsWithPip(s.run));
+  ok(pipSteps.length >= 1 && stepInstallsWithPip("  python3 -m pip install --quiet requests\n") && !stepInstallsWithPip("node scripts/test-x.js\n# pip is not used here"), `the runner sees the steps that install with pip (${pipSteps.length} in the workflow's jobs)`);
+  const tmp = mkdtempSync(join(tmpdir(), "rtj-pip-"));
+  try {
+    const calls = [];
+    const made = pipStepEnv({ PATH: "/usr/bin:/bin" }, tmp, { run: (cmd, args) => { calls.push([cmd, ...args].join(" ")); mkdirSync(join(tmp, "python-venv", "bin"), { recursive: true }); writeFileSync(join(tmp, "python-venv", "bin", "python3"), ""); return { status: 0 }; } });
+    ok(calls.length === 1 && calls[0] === `python3 -m venv ${join(tmp, "python-venv")}` && made.PATH === `${join(tmp, "python-venv", "bin")}:/usr/bin:/bin` && made.VIRTUAL_ENV === join(tmp, "python-venv"), `the environment is made under the run's temp directory and put first on PATH (${calls[0]})`);
+    const again = pipStepEnv({ PATH: "/usr/bin:/bin" }, tmp, { run: () => { calls.push("again"); return { status: 0 }; } });
+    ok(calls.length === 1 && again.PATH === made.PATH, "a second pip step of the run uses the same environment");
+    const none = pipStepEnv({ PATH: "/usr/bin:/bin" }, join(tmp, "other"), { run: () => ({ status: 1 }) });
+    ok(Object.keys(none).length === 0, "a python3 that cannot make one leaves the step's environment as it was");
+    const src = readFileSync(RUNNER, "utf8");
+    ok(/if \(stepInstallsWithPip\(s\.run\)\) Object\.assign\(env, pipStepEnv\(env, tmp\)\);/.test(src), "the runner gives every such step that environment");
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+}
+
+// The timing clock (scripts/lib/ours-clock.js) requires the scheduler's own
+// reading under CI on Linux only: a local run of the gate with CI set on a
+// host with no such file reads thread CPU instead of throwing at import.
+{
+  const { schedstatRequired, OURS_READING } = await import("./lib/ours-clock.js");
+  ok(schedstatRequired({ ci: "true", platform: "linux" }) && !schedstatRequired({ ci: "true", platform: "darwin" }) && !schedstatRequired({ ci: "", platform: "linux" }) && !schedstatRequired({ ci: undefined, platform: "darwin" }), "the clock requires schedstat under CI on Linux, and nowhere else");
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", `const m = await import(${JSON.stringify(new URL("./lib/ours-clock.js", import.meta.url).href)}); console.log(m.OURS_READING);`], { env: { ...process.env, CI: "true" }, encoding: "utf8" });
+  ok(r.status === 0 && r.stdout.trim() === OURS_READING, `with CI set the clock loads on this host (${process.platform}) and reads ${r.stdout.trim() || r.stderr.slice(0, 120)}`);
+  const users = ["test-stall-routes.js", "test-route-query-async.js"].filter((f) => { const s = readFileSync(join(ROOT, "scripts", f), "utf8"); return /if \(schedstatRequired\(\)\) assert\.ok\(SCHEDSTAT/.test(s) && !/if \(process\.env\.CI\) assert\.ok\(SCHEDSTAT/.test(s); });
+  ok(users.length === 2, `the suites that read schedstat themselves follow the same rule (${users.join(", ")})`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -87,6 +87,18 @@ function capabilityMap(catalog, powSlugs) {
  * /.well-known/x402. Designed so a discovery agent can decide "use this seller"
  * from a single GET, then drill into /openapi.json or each route's 402 for terms.
  */
+/** Each resource address of the catalog with the methods of the routes served at it. */
+function resourceUrls(catalog, baseUrl) {
+  const byUrl = new Map();
+  for (const route of Object.keys(catalog)) {
+    const [method, path] = route.split(" ");
+    const url = `${baseUrl}${path || route}`;
+    if (!byUrl.has(url)) byUrl.set(url, []);
+    byUrl.get(url).push(path ? method : "");
+  }
+  return byUrl;
+}
+
 export function serviceManifest({ baseUrl, network, networks, wallet, walletName, payToByNetwork = null, payToByRoute = null, catalog, toolCount, powSlugs, powDifficulty, prices }) {
   const powEligible = [...powSlugs];
   // The chains this instance takes, from the networks it enabled at boot (not
@@ -113,6 +125,11 @@ export function serviceManifest({ baseUrl, network, networks, wallet, walletName
     // so the honest fix here is "list the URL once" rather than emitting the
     // same address twice with no way for a consumer to tell why.
     resources: [...new Set(Object.keys(catalog).map((route) => `${baseUrl}${route.split(" ")[1] || route}`))],
+    // The list above holds each address once and `capabilities.tools` counts
+    // routes, so the two differ by the routes that share an address. Stated
+    // here in fields, so a reader that compares the counts finds why.
+    resourceCount: resourceUrls(catalog, baseUrl).size,
+    resourcesSharedByRoutes: [...resourceUrls(catalog, baseUrl)].filter(([, methods]) => methods.length > 1).map(([url, methods]) => ({ url, methods })),
     about: `${REPO}#agent402-in-the-x402-ecosystem`,
     name: "Agent402.Tools",
     summary:

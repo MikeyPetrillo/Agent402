@@ -217,7 +217,10 @@ created so you can fetch it${referralOn ? `, and the answer to a call bought thr
 ${Math.round(IDEM_TTL_MS / 60000)} minutes so that the same payment sent again gets the same answer` : ""}. Generated
 content may be inaccurate, incomplete, or unsuitable for your purpose; it is not professional, legal,
 financial, or medical advice. Your use of generated content, including any obligation to verify it or
-mark it as AI-generated where the law or the section below requires, is your responsibility.</p>${sharesOn ? `
+mark it as AI-generated where the law or the section below requires, is your responsibility.</p>
+<p id="status-labels">A status label a tool returns beside a figure (for example on-peg, stressed or depegged
+for a stablecoin) reports that the figure crossed a fixed threshold the tool states. It is not a rating, a
+forecast or a recommendation.</p>${sharesOn ? `
 <p>A web.answer call made with <code>share=true</code>${sharesOffered ? " publishes" : " while sharing was offered published"} a shared answer page: it shows the
 caller-supplied question and a model-generated answer, and we may remove it at any time.</p>` : ""}
 

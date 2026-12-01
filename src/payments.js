@@ -20,7 +20,7 @@ import { UptoEvmScheme } from "@x402/evm/upto/server";
 import { pinFacilitatorSigners } from "./upto-signer.js";
 import { attributionTailOf, ATTRIBUTIONS, COINGECKO_ATTRIBUTION, JUPITER_ATTRIBUTION, withoutLicenseFields, withoutAnswerOnlyFields } from "./data-attribution.js";
 import { isBinaryListing, listingMimeTypeOf, binaryOutputExample, binaryOutputSchema, binaryListingsEnabled, withBinaryOutputType, JSON_MIME } from "./tool-media-type.js";
-import { uptoNetworksWanted, uptoListedByName, gasSponsoringWanted, gasSponsoringKeys, gasSponsoringDeclarations, isMeteredGatewayRoute, uptoNetworkKept } from "./upto-gas-sponsoring.js";
+import { uptoNetworksWanted, uptoListedByName, gasSponsoringWanted, gasSponsoringKeys, gasSponsoringDeclarations, isMeteredGatewayRoute, uptoNetworkKept, uptoExtensionsByNetwork as uptoExtensionsOf, createGasSponsoringRefresher } from "./upto-gas-sponsoring.js";
 import { installSettlePreference, registerSettlePreference } from "./settle-preference.js";
 import { createSvmFacilitatorSplit, parseSvmShare, SOLANA_MAINNET as SVM_SPLIT_NETWORK, SVM_REQUOTE_SENTENCE } from "./svm-facilitator-split.js";
 import { ExactSvmScheme } from "@x402/svm/exact/server";
@@ -228,6 +228,9 @@ export function facilitatorUrlList(raw) {
 const ROBINHOOD_CAIP2 = "eip155:4663";
 // How often a listed Robinhood fallback that could not be reached is asked
 // for its /supported again before it is tried.
+// How often the facilitators' /supported is read again for the upto gas
+// sponsoring keys the 402s declare.
+const UPTO_GAS_REFRESH_MS = Math.max(250, Number(process.env.X402_UPTO_GAS_REFRESH_MS) || 10 * 60_000);
 const ROBINHOOD_FALLBACK_RECHECK_MS = Math.max(1000, Number(process.env.ROBINHOOD_FALLBACK_RECHECK_MS) || 120_000);
 // ROBINHOOD_FACILITATOR_URL is an ordered, comma-separated list. The first is
 // the facilitator every Robinhood payment settles through, exactly as a single
@@ -2664,13 +2667,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     const reads = await Promise.all(facilitatorClients.map(async (client) => {
       try { return await client.getSupported(); } catch { return null; /* a facilitator that cannot be reached advertises nothing */ }
     }));
-    for (const sup of reads) {
-      for (const k of sup?.kinds || []) {
-        if (String(k?.scheme || "").toLowerCase() !== "upto" || !k?.network) continue;
-        const net = String(k.network);
-        if (!advertised.has(net)) uptoExtensionsByNetwork.set(net, Array.isArray(sup?.extensions) ? sup.extensions : []);
-        advertised.add(net);
-      }
+    for (const [net, extensions] of uptoExtensionsOf(reads)) {
+      uptoExtensionsByNetwork.set(net, extensions);
+      advertised.add(net);
     }
     const claimed = wanted.filter((c) => advertised.has(c));
 
@@ -2719,10 +2718,12 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     }
     const { keys, refused: notHonored } = gasSponsoringKeys(wantedKeys, uptoCaip2, uptoExtensionsByNetwork);
     for (const { key: extension, networks } of notHonored) console.warn(`x402 upto gas sponsoring: REFUSING ${extension}, the facilitator settling upto on ${networks.join(", ")} does not advertise it.`);
-    if (keys.length) console.log(`x402 upto gas sponsoring: declaring ${keys.join(", ")} on the metered upto routes (${uptoCaip2.join(", ")}); read from /supported at boot only, so a facilitator change takes effect at the next restart`);
+    if (keys.length) console.log(`x402 upto gas sponsoring: declaring ${keys.join(", ")} on the metered upto routes (${uptoCaip2.join(", ")}); /supported is read again every ${Math.round(UPTO_GAS_REFRESH_MS / 60_000)} minutes and a key its settler stops listing is withdrawn; a key first listed after boot waits for the next restart`);
     return keys;
   })();
   const uptoGasDeclarations = uptoGasKeys.length ? gasSponsoringDeclarations(uptoGasKeys) : null;
+  // Each declaring route's extensions object, for the refresh below.
+  const uptoGasRouteExtensions = [];
 
   // x402 `batch-settlement` (payment channels; src/batch-settlement.js).
   // Unset X402_BATCH_SETTLEMENT_NETWORKS registers nothing and every 402 is
@@ -3235,7 +3236,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       acceptsBuilders.set(route, () => withOutputSchemaOnFirstAccept(acceptsFor(item), firstAcceptSchema));
       // Permit2 gas sponsorship: a metered /v1 route that offers upto
       // (src/upto-gas-sponsoring.js). Top level, one copy per 402.
-      if (declareGas) Object.assign(ext, uptoGasDeclarations);
+      if (declareGas) { Object.assign(ext, uptoGasDeclarations); uptoGasRouteExtensions.push(ext); }
       return [
         route,
         {
@@ -3382,6 +3383,18 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   const httpServer = httpServerOverCore(routes);
   installSettleFirst(httpServer);
   const vendorMw = withBazaarHidden(routes, () => paymentMiddlewareFromHTTPServer(httpServer, undefined, undefined, false));
+  // The sponsoring keys the 402s declare follow what the settling
+  // facilitators advertise now (src/upto-gas-sponsoring.js): read again on a
+  // timer that never holds the process open.
+  if (uptoGasKeys.length && uptoGasRouteExtensions.length) {
+    const sponsoring = createGasSponsoringRefresher({
+      bootKeys: uptoGasKeys, uptoCaip2, declarations: uptoGasDeclarations, routeExtensions: uptoGasRouteExtensions,
+      // A request of its own per client, past the 60 s memo (its answer becomes the memo).
+      readSupported: () => Promise.all(facilitatorClients.map(async (client) => { try { return await (typeof client.__a402FreshSupported === "function" ? client.__a402FreshSupported() : client.getSupported()); } catch { return null; } })),
+    });
+    const t = setInterval(() => { sponsoring.refresh().catch(() => {}); }, UPTO_GAS_REFRESH_MS);
+    if (typeof t.unref === "function") t.unref();
+  }
   scheduleBazaarRouteCheck(routes);
   if (mcpHttpServer) scheduleBazaarRouteCheck(mcpRouteConfigs);
   if (!syncOnStart) return withMcpTwins(vendorMw, mcpVendorMw);

@@ -5454,6 +5454,33 @@ const BLANK = { REFERRAL_PAY_TO: "", REFERRAL_FACILITATOR_URL: "", REFERRAL_SIGN
   } finally { await free.stop(); }
 }
 
+{
+  // A copy is paid by x402 alone. With the prepaid-credits gate, the card
+  // gate and the MPP wire all mounted, each one acts on its credential on the
+  // direct route (the control) and none of them reads it on /ref: the copy
+  // answers its own 402, the one a request with no credential gets.
+  const rails = await bootPaidServer({ label: "referral-other-rails", env: { ...REF_ENV, STRIPE_SECRET_KEY: "sk_test_x", STRIPE_PROFILE_ID: "profile_test_x", MPP_SECRET_KEY: "m".repeat(48), CREDITS_SALES: "on" } });
+  try {
+    const mounted = /Prepaid card credits enabled/.test(rails.log()) && /Stripe MPP settlement enabled/.test(rails.log()) && /MPP dual-stack shim enabled/.test(rails.log()) && /Referral gate enabled for 1 route\(s\): hash/.test(rails.log());
+    const CREDENTIALS = { credits: { authorization: `Bearer a402_${"y".repeat(32)}` }, mpp: { authorization: "Payment eyJ4IjoxfQ" } };
+    const shape = (r) => JSON.stringify({ status: r.status, accepts: r.json?.accepts ?? null, error: r.json?.error ?? null, type: r.json?.type ?? null });
+    const directBare = await call(`${rails.url}/api/hash`, { body: { text: "abc" } });
+    const refBare = await call(`${rails.url}/ref/hash`, { body: { text: "abc" } });
+    const directCredits = await call(`${rails.url}/api/hash`, { body: { text: "abc" }, headers: CREDENTIALS.credits });
+    const directMpp = await call(`${rails.url}/api/hash`, { body: { text: "abc" }, headers: CREDENTIALS.mpp });
+    ok(mounted && directCredits.headers.get("x-credits-error") === "unknown" && /malformed-credential/.test(directMpp.json?.type || "") && /^Payment /.test(directBare.headers.get("www-authenticate") || ""), `control: on the direct route the credits gate answers a credits key and the MPP wire answers a Payment credential (${directCredits.headers.get("x-credits-error")}, ${directMpp.json?.type})`);
+    const leaks = [];
+    for (const method of ["GET", "POST"]) {
+      for (const [name, headers] of Object.entries(CREDENTIALS)) {
+        const r = await call(`${rails.url}/ref/hash`, method === "GET" ? { method, headers } : { body: { text: "abc" }, headers });
+        const bare = method === "GET" ? await call(`${rails.url}/ref/hash`, { method }) : refBare;
+        if (r.status !== 402 || shape(r) !== shape(bare) || r.json?.accepts?.length !== 1 || r.json.accepts[0].payTo !== PAY_TO || r.headers.get("x-credits-error") || r.headers.get("x-credits-balance") || r.headers.get("www-authenticate") || r.headers.get("payment-receipt") || r.json?.hex) leaks.push(`${method} ${name}: ${r.status} ${r.text.slice(0, 120)}`);
+      }
+    }
+    ok(refBare.status === 402 && !refBare.headers.get("www-authenticate") && leaks.length === 0, `a credits key or an MPP Payment credential on /ref is read by no gate: the copy answers its own 402 with the one x402 accept, on GET and POST (${leaks.join("; ") || "4 of 4"})`);
+  } finally { await rails.stop(); }
+}
+
 // --- the wiring of every limiter twin (a boot of its own: its ceilings are tiny) ----------
 {
   const w = await bootPaidServer({

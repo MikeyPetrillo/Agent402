@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1209 variables in 119 groups.
+1210 variables in 119 groups.
 
 ## Contents
 
@@ -172,7 +172,7 @@ holds it.
 | `BASE_NOTIFICATIONS_API_KEY` | Base notifications API key (a credential, set on the host); /health reports only whether it is set. |  | `src/server.js` |
 | `BASE_RPCS` | Base RPC endpoints. |  | `src/leaderboard.js` |
 | `BASE_SEPOLIA_DENIM_ACTIVATION_TIMESTAMP` | Base sepolia denim activation timestamp. |  | `src/chain-block-time.js` |
-| `BASE_URL` | Public origin of this deployment, used in links, examples, the canonical host and operator Origin checks. | `https://agent402.tools` | `src/answer-share.js`, `src/data-attribution.js`, `src/job-notify.js` and 6 more |
+| `BASE_URL` | Public origin of this deployment, used in links, examples, the canonical host and operator Origin checks. | `https://agent402.tools` | `src/answer-share.js`, `src/data-attribution.js`, `src/early-listener.js` and 7 more |
 
 ## BAZAAR
 
@@ -903,7 +903,7 @@ holds it.
 | `POSTHOG_AI_EVENTS` | PostHog model-call analytics events ($ai_generation); off unless set to on (with POSTHOG_API_KEY). The privacy page describes them only while on. |  | `src/posthog-observability.js` |
 | `POSTHOG_AI_HOURLY_MAX` | Most PostHog model-call events sent per hour. |  | `src/posthog-observability.js` |
 | `POSTHOG_AI_SAMPLE` | Share of model calls sent to PostHog, 0 to 1. |  | `src/posthog-observability.js` |
-| `POSTHOG_API_KEY` | Posthog API key (a credential, set on the host). |  | `src/ledger-chrome.js`, `src/posthog.js` |
+| `POSTHOG_API_KEY` | Posthog API key (a credential, set on the host). |  | `src/ledger-chrome.js`, `src/posthog.js`, `src/server.js` |
 | `POSTHOG_EXCEPTIONS` | PostHog error tracking events ($exception); off unless set to on (with POSTHOG_API_KEY). The privacy page describes them only while on. |  | `src/posthog-observability.js` |
 | `POSTHOG_EXCEPTION_HOURLY_MAX` | Most PostHog error events sent per hour. |  | `src/posthog-observability.js` |
 | `POSTHOG_EXCEPTION_SAMPLE` | Share of errors sent to PostHog, 0 to 1. |  | `src/posthog-observability.js` |
@@ -1666,6 +1666,7 @@ holds it.
 | `X402_SYNC_ON_START` | X402 sync on start. |  | `src/leaderboard.js`, `src/model-catalog.js`, `src/payments.js` and 3 more |
 | `X402_UPSTREAM_BUYER_ADDRESS` | X402 upstream buyer address. |  | `src/own-wallets.js`, `src/payee-totals.js`, `src/payments.js` and 3 more |
 | `X402_UPSTREAM_BUYER_KEY` | Private key of the Base spending wallet route-execute buys with (a credential, set on the host). |  | `src/payee-totals.js`, `src/tools/attest-kit.js`, `src/upstream-buyer-status.js` and 1 more |
+| `X402_UPTO_GAS_REFRESH_MS` | How often the facilitators are read again for the upto gas sponsoring keys the 402s declare, in milliseconds. |  | `src/payments.js` |
 | `X402_UPTO_GAS_SPONSORING` | X402 upto gas sponsoring. |  | `src/upto-gas-sponsoring.js` |
 | `X402_UPTO_NETWORKS` | X402 upto networks. |  | `src/payments.js`, `src/upto-gas-sponsoring.js` |
 
@@ -1771,7 +1772,7 @@ holds it.
 | `PAYEE_TOTALS_MARK_USD` | The yearly total at which the operator's recipient list marks an address (default 2000). |  | `src/server.js` |
 | `PDF_QUEUE_MAX` | PDF queue maximum. |  | `src/tools/pdf-offthread.js` |
 | `PDF_WORKERS_MAX` | PDF workers maximum. |  | `src/tools/pdf-offthread.js` |
-| `PORT` | TCP port the server listens on (0 asks the kernel for a free one; the bound port is printed in the listening line). | `3000` | `src/server.js` |
+| `PORT` | TCP port the server listens on (0 asks the kernel for a free one; the bound port is printed in the listening line). | `3000` | `src/early-listener.js`, `src/server.js` |
 | `PRIVACY_EU_REPRESENTATIVE` | Our EU data protection representative, JSON (raw or base64) with name, address, email and an optional since date (YYYY-MM-DD); /privacy and /dpa print it only while set, and the operator view of /api/gateway-status reads privacyRepresentatives attention while it or the UK one is unset (src/privacy-representatives.js). |  | `src/privacy-representatives.js` |
 | `PRIVACY_UK_REPRESENTATIVE` | Our UK data protection representative, in the same JSON form as PRIVACY_EU_REPRESENTATIVE (src/privacy-representatives.js). |  | `src/privacy-representatives.js` |
 | `QUOTE_DRIFT_FACTOR` | Quote drift factor. |  | `src/x402-index.js` |

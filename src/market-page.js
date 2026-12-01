@@ -714,7 +714,7 @@ export function sellerCardHtml(chainKey, seller, sel, activity, stat, payTo, win
   const vol = Number(fromLb ? stat.usd : t.usd ?? 0);
   const buyers = Number(fromLb ? stat.buyers : t.buyers ?? 0);
   const winLabel = fromLb ? (windowLabel || "7d") : `${activity?.days || 30}d`;
-  const toolN = seller.toolCount || 0;
+  const toolN = Number(seller.toolCount) || 0; // a count is rendered as a number, whatever the record holds
   // Three states, not two. A registry-only record (the origin never answered
   // us) is neither "healthy" nor proven dead: we hold a third party's listing
   // and nothing from the seller. Calling that "healthy" is what put ~32% of the
@@ -1296,7 +1296,7 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
   // "42 tools · 21 paid" when the seller's document distinguishes paid from
   // free: total surface stays honest (x402scan parity) without letting a
   // padded free surface read as paid depth. Absent when the split is unknown.
-  const paidSuffix = (s) => (s.paidToolCount != null && s.paidToolCount !== s.toolCount ? ` &middot; ${s.paidToolCount} paid` : "");
+  const paidSuffix = (s) => (s.paidToolCount != null && s.paidToolCount !== s.toolCount ? ` &middot; ${(Number(s.paidToolCount) || 0).toLocaleString("en-US")} paid` : "");
 
   // Most settled calls, then healthy, then tool-rich - same ordering rationale
   // as the per-chain roster. THIS HOST is NOT pinned: the neutral-index claim

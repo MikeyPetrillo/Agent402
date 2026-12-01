@@ -317,7 +317,11 @@ async function challenge(url) {
   const r = await fetch(url, { headers: { Accept: "application/json" } });
   const body = await r.text();
   const pr = r.headers.get("payment-required");
-  return { status: r.status, pr: pr ? decode(pr) : null, raw: pr, body };
+  // Each boot names its own bound port in its URLs: `level` sets that one
+  // value aside (the header decoded first), so two boots compare on the rest.
+  const own = new URL(url).host;
+  const level = (t) => String(t).split(own).join("SERVER");
+  return { status: r.status, pr: pr ? decode(pr) : null, raw: pr, body, level: { raw: pr ? level(Buffer.from(pr, "base64").toString("utf8")) : null, body: level(body) } };
 }
 const solAccept = (pr) => (pr?.accepts || []).find((a) => a.network === SOL && a.scheme === "exact");
 const withoutFee = (pr) => ({ ...pr, accepts: (pr.accepts || []).map((a) => (a.network === SOL ? { ...a, extra: { ...a.extra, feePayer: "<fee>" } } : a)) });
@@ -442,9 +446,9 @@ await stop();
 await boot({}, "unset");
 const unsetQuotes = [];
 for (let i = 0; i < 12; i++) unsetQuotes.push(await challenge(route(i)));
-ok(unsetQuotes.every((q, i) => q.raw === brokenQuotes[i].raw && q.body === brokenQuotes[i].body), "unset: every 402 (header and body) is byte-identical to a boot whose listed facilitator is not used");
+ok(unsetQuotes.every((q, i) => q.level.raw === brokenQuotes[i].level.raw && q.level.body === brokenQuotes[i].level.body) && unsetQuotes.every((q) => q.level.raw && q.level.raw !== q.raw), "unset: every 402 (header and body) is byte-identical to a boot whose listed facilitator is not used");
 ok(unsetQuotes.every((q) => solAccept(q.pr)?.extra?.feePayer === FEE_A), "unset: every quote names the boot-order facilitator");
-ok(unsetQuotes.every((q, i) => fees[i] !== FEE_A || (q.raw === quotes[i].raw && q.body === quotes[i].body)), "unset: every quote the split gave the boot-order facilitator is byte-identical to the unset one");
+ok(unsetQuotes.every((q, i) => fees[i] !== FEE_A || (q.level.raw === quotes[i].level.raw && q.level.body === quotes[i].level.body)), "unset: every quote the split gave the boot-order facilitator is byte-identical to the unset one");
 c0 = counts();
 r = await pay(route(1), solAccept(unsetQuotes[1].pr), FEE_A);
 ok(r.status === 200 && isDeepStrictEqual(delta(c0, counts()), [[1, 1], [0, 0], [0, 0]]), "unset: a paid A transaction settles at the boot-order facilitator");

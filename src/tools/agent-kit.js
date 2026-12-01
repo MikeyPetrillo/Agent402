@@ -24,6 +24,24 @@ const parseMaybeJson = (v, label) => {
   if (typeof v !== "string") return v;
   try { return JSON.parse(v); } catch (e) { throw bad(`"${label}" is not valid JSON: ${e.message}`); }
 };
+// text-chunk: the text a call may send, and how much it may get back. Overlap
+// repeats text, so the answer is bounded on its own (chunks, and their total
+// length in the unit asked for), counted before any chunk is built.
+const CHUNK_TEXT_MAX_CHARS = 200_000;
+export const CHUNK_MAX_COUNT = 5_000;
+export const CHUNK_MAX_OUTPUT_UNITS = 1_000_000;
+/** How many chunks a walk of `n` units makes, and their total length. */
+export function chunkPlan(n, size, step) {
+  if (n <= 0) return { count: 0, total: 0 };
+  if (n <= size) return { count: 1, total: n };
+  const count = Math.ceil((n - size) / step) + 1;
+  return { count, total: (count - 1) * size + (n - (count - 1) * step) };
+}
+function assertChunkPlan(n, size, step, unit) {
+  const { count, total } = chunkPlan(n, size, step);
+  if (count > CHUNK_MAX_COUNT) throw bad(`This split makes ${count} chunks; a call returns at most ${CHUNK_MAX_COUNT}. Use a larger "size" or a smaller "overlap", or send the text in parts.`);
+  if (total > CHUNK_MAX_OUTPUT_UNITS) throw bad(`This split returns ${total} ${unit} in all; a call returns at most ${CHUNK_MAX_OUTPUT_UNITS}. Use a smaller "overlap", or send the text in parts.`);
+}
 const clampInt = (v, dflt, min, max) => {
   const n = parseInt(v, 10);
   if (!Number.isFinite(n)) return dflt;
@@ -148,16 +166,16 @@ export const AGENT_TOOLS = [
   {
     route: "POST /api/text-chunk", name: "Text chunk (RAG)", slug: "text-chunk", category: "text", price: "$0.001",
     description:
-      "Split text into overlapping chunks for RAG ingestion - by characters (default) or by exact LLM tokens. Returns the chunks plus offsets. Deterministic, no model needed.",
+      `Split text into overlapping chunks for RAG ingestion - by characters (default) or by exact LLM tokens. Returns the chunks plus offsets. A call returns at most ${CHUNK_MAX_COUNT.toLocaleString("en-US")} chunks. Deterministic, no model needed.`,
     tags: ["chunk", "rag", "split", "embeddings", "tokens"],
     discovery: {
       bodyType: "json",
       input: { text: "The x402 protocol lets an agent pay for a single request. A server answers with payment terms, the agent signs a stablecoin authorization, and the request is retried with the payment attached. Payment settles on chain, so the server needs no account and the agent needs no subscription. The x402 protocol prices each request on its own, and payment terms travel with the request itself.", size: 120, overlap: 20, unit: "chars" },
       inputSchema: {
         properties: {
-          text: { type: "string", description: "Text to split into chunks (max 500KB)" },
+          text: { type: "string", description: `Text to split into chunks (max ${CHUNK_TEXT_MAX_CHARS.toLocaleString("en-US")} characters)` },
           size: { type: "number", description: "chunk size (default 800)" },
-          overlap: { type: "number", description: "overlap between chunks (default 0)" },
+          overlap: { type: "number", description: `overlap between chunks (default 0); the chunks together hold at most ${CHUNK_MAX_OUTPUT_UNITS.toLocaleString("en-US")} characters or tokens` },
           unit: { type: "string", description: "chars (default) | tokens" },
           model: { type: "string", description: "tokenizer model when unit=tokens (default gpt-4o)" },
         },
@@ -166,7 +184,7 @@ export const AGENT_TOOLS = [
       output: { example: { unit: "chars", size: 120, overlap: 20, count: 4, chunks: ["The x402 protocol lets an agent pay for a single request. A server answers with payment terms, the agent signs a stablec", "gent signs a stablecoin authorization, and the request is retried with the payment attached. Payment settles on chain, s"] } },
     },
     handler: async (i) => {
-      const text = cap(need(i, "text"));
+      const text = cap(need(i, "text"), CHUNK_TEXT_MAX_CHARS);
       const unit = i.unit === undefined || i.unit === null || i.unit === "" ? "chars" : String(i.unit).trim().toLowerCase();
       if (unit !== "chars" && unit !== "tokens") { const e = new Error('"unit" must be chars or tokens'); e.statusCode = 400; throw e; }
       const size = clampInt(i.size, 800, 1, 100_000);
@@ -176,6 +194,7 @@ export const AGENT_TOOLS = [
       if (unit === "tokens") {
         const { enc, encoding } = await getEncoder(i.model || "gpt-4o");
         const toks = enc.encode(text);
+        assertChunkPlan(toks.length, size, step, "tokens");
         for (let s = 0; s < toks.length; s += step) {
           chunks.push(enc.decode(toks.slice(s, s + size)));
           if (s + size >= toks.length) break; // reached the end; skip redundant tail chunks
@@ -186,6 +205,7 @@ export const AGENT_TOOLS = [
       // split, and stop once a chunk reaches the end so a large overlap can't emit
       // redundant tail chunks wholly contained in earlier ones.
       const cp = [...text];
+      assertChunkPlan(cp.length, size, step, "characters");
       for (let s = 0; s < cp.length; s += step) {
         chunks.push(cp.slice(s, s + size).join(""));
         if (s + size >= cp.length) break;

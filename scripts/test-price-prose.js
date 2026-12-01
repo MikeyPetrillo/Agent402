@@ -194,6 +194,17 @@ for (const [name, html] of [["/reports", humanReportsPage("https://agent402.tool
     "POST /v1/metered/chat/completions": { slug: "v1-chat-metered", price: "$0.0013", category: "llm" },
     "GET /api/answer": { slug: "answer", price: "$0.081", category: "search" },
   };
+  {
+    // The paid card scopes its "all tools" line: every tool is sold on an EVM
+    // chain, and the ones keyed on the paying wallet on an EVM chain only,
+    // counted from the catalog.
+    const text = (html) => html.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ");
+    const pricing = text(ledgerPricingPage("https://agent402.tools", odd));
+    const two = text(ledgerPricingPage("https://agent402.tools", { ...odd, "GET /api/my-usage": { slug: "my-usage", price: "$0.004", category: "agent" } }));
+    const none = text(ledgerPricingPage("https://agent402.tools", Object.fromEntries(Object.entries(odd).filter(([, d]) => d.category !== "memory"))));
+    ok(/All 10 tools on an EVM chain, including browser & memory/.test(pricing) && !/All 10 tools, including/.test(pricing) && /1 wallet-identity tool takes an EVM payment only/.test(pricing), "/pricing says every tool is sold on an EVM chain and counts the wallet-identity ones sold there only");
+    ok(/2 wallet-identity tools \(memory among them\) take an EVM payment only/.test(two) && /All 9 tools on an EVM chain/.test(none) && !/wallet-identity/.test(none), "...the count follows the catalog, and the line is absent when it has none");
+  }
   const home = ledgerHomePage("https://agent402.tools", odd, {}, null, [], {});
   ok(/POST \/v1\/metered\/chat\/completions<\/span><span[^>]*>from \$0\.0013</.test(home), "the homepage gateway row states the catalog price");
   ok(/GET \/api\/answer<\/span><span[^>]*>\$0\.081</.test(home), "...and the answer row");
