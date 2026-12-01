@@ -172,7 +172,7 @@ holds it.
 | `BASE_NOTIFICATIONS_API_KEY` | Base notifications API key (a credential, set on the host); /health reports only whether it is set. |  | `src/server.js` |
 | `BASE_RPCS` | Base RPC endpoints. |  | `src/leaderboard.js` |
 | `BASE_SEPOLIA_DENIM_ACTIVATION_TIMESTAMP` | Base sepolia denim activation timestamp. |  | `src/chain-block-time.js` |
-| `BASE_URL` | Public origin of this deployment, used in links, examples, the canonical host and operator Origin checks. | `https://agent402.tools` | `src/answer-share.js`, `src/data-attribution.js`, `src/job-notify.js` and 6 more |
+| `BASE_URL` | Public origin of this deployment, used in links, examples, the canonical host and operator Origin checks. | `https://agent402.tools` | `src/answer-share.js`, `src/data-attribution.js`, `src/early-listener.js` and 7 more |
 
 ## BAZAAR
 
@@ -1744,7 +1744,7 @@ holds it.
 | `PAID_TIMING_WINDOW` | Paid timing window. |  | `src/paid-phase-timing.js` |
 | `PDF_QUEUE_MAX` | PDF queue maximum. |  | `src/tools/pdf-offthread.js` |
 | `PDF_WORKERS_MAX` | PDF workers maximum. |  | `src/tools/pdf-offthread.js` |
-| `PORT` | TCP port the server listens on (0 asks the kernel for a free one; the bound port is printed in the listening line). | `3000` | `src/server.js` |
+| `PORT` | TCP port the server listens on (0 asks the kernel for a free one; the bound port is printed in the listening line). | `3000` | `src/early-listener.js`, `src/server.js` |
 | `QUOTE_DRIFT_FACTOR` | Quote drift factor. |  | `src/x402-index.js` |
 | `QUOTE_MAX_AGE_MS` | Quote maximum age, in milliseconds. |  | `src/crawl-cadence.js` |
 | `RAILS_TEST_GRADUATE` | Rails test graduate. |  | `src/rails.js` |

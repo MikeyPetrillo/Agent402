@@ -79,8 +79,8 @@ Loaded when a connector or front-door file is read.
   orphan is worded from the sales ledger by that key: a sale under it is charged and booked once
   through `onChargedFailure` to the sale's own payer (keyed `task-<taskId>` when it has no tx); none
   under it and no sale of the tool in the window that names no run says no charge is on our books and
-  where a payment the wallet shows is checked (`ORPHAN_MESSAGE`, with the Tempo push exception; never
-  an absolute "not charged", since a settlement sent just before the restart can land unbooked); anything else
+  where a payment the wallet shows is checked (`ORPHAN_MESSAGE`, with the Tempo push exception; it
+  states the books, never the chain, since a settlement sent just before the restart can land unbooked); anything else
   (an unkeyed sale of the tool in the window, a keyless record from before keys, an unreadable
   ledger) claims neither and books nothing. The ledger is read only once loaded (bounded wait and
   pull); the database sweep leaves an orphan working while it has not loaded, for up to
