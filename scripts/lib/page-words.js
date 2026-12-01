@@ -210,7 +210,9 @@ const dropAll = (s, re) => { let prev; do { prev = s; s = s.replace(re, " "); } 
 export function toolProseWordList(html) {
   let s = stripScripts(String(html ?? ""));
   for (const re of [/<pre\b[^>]*>[\s\S]*?<\/pre\s*>/gi, /<code\b[^>]*>[\s\S]*?<\/code\s*>/gi, /<table\b[^>]*>[\s\S]*?<\/table\s*>/gi,
-    /<figure\b[^>]*>[\s\S]*?<\/figure\s*>/gi, /<nav\b[^>]*>[\s\S]*?<\/nav\s*>/gi, /<h1\b[^>]*>[\s\S]*?<\/h1\s*>/gi]) s = dropAll(s, re);
+    /<figure\b[^>]*>[\s\S]*?<\/figure\s*>/gi, /<nav\b[^>]*>[\s\S]*?<\/nav\s*>/gi, /<h1\b[^>]*>[\s\S]*?<\/h1\s*>/gi,
+    // A control's label (the run button) is not a sentence of the page.
+    /<button\b[^>]*>[\s\S]*?<\/button\s*>/gi]) s = dropAll(s, re);
   // Entities read as the characters they show (a no-break space as a space), so
   // "webhook&#39;s" is one word, as a reader sees it.
   const text = stripTags(s).replace(/&nbsp;|&#160;/g, " ").replace(/&#39;|&rsquo;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">")

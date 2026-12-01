@@ -866,7 +866,7 @@ ${TOOL_RUN_SCRIPT()}`;
   const column = bodyNoGuides.slice(0, bodyNoGuides.indexOf(GUIDES_SLOT_END));
   const firstH2 = column.search(/<h2\b/);
   const bodyWords = firstH2 < 0 ? 0 : proseWordCount(column.slice(firstH2).replace(/<p class="tp-sub tp-about">[\s\S]*?<\/p\s*>/i, " ").replace(GUIDES_SLOT, " ")
-    .replace(/<(pre|table|figure|nav|script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " "));
+    .replace(/<(pre|table|figure|nav|script|style|button)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " "));
   const fitting = [];
   for (const g of inGuides) {
     if (bodyWords + proseWordCount(guideSection([...fitting, g])) > TOOL_BODY_MAX_WORDS) break;
