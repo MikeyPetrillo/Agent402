@@ -256,7 +256,7 @@ export const PERSONAL_DATA_PATTERNS = Object.freeze([
   // Email, contact and phone lookups as products: "email lookup", "work
   // email search", "contact finder", "phone number lookup".
   { id: "email_lookup", re: /\b(?:(?:work|business|professional|corporate|personal) )?emails? (?:address(?:es)? )?(?:lookup|lookups|look up|finders?|discovery|locator)\b|\b(?:work|business|professional|corporate|personal) emails? (?:address(?:es)? )?(?:search|searches)\b/ },
-  { id: "contact_finder", re: /\bcontacts? (?:finder|finders|lookup|look up|locator|discovery|enrich|enrichment)\b/ },
+  { id: "contact_finder", re: /\bcontacts? (?:finder|finders|lookup|look up|locator|discovery|enrich|enrichment|scraper|scrapers|scraping|extractor|extractors|extraction|harvester|harvesting)\b/ },
   { id: "phone_lookup", re: /\bphone (?:number |numbers )?(?:lookup|lookups|look up|finder|owner|owners)\b/ },
   // Enrichment of a person, a contact, a staff member or an inbox: refused
   // whatever else the listing says. Enrichment of a lead or a prospect
@@ -341,11 +341,13 @@ export function routeTextOf(row, lead = leadOf, sep = " | ") {
 // Person data OUT: what the listing says it returns. A listing whose stated
 // outputs hold a person's data is refused whatever else it says (its business
 // words, a "detector", "PII-free", its tags or LinkedIn): an individual's
-// email, phone or address, contacts and contact details (a company's
-// published contacts too: owner decision 2026-11-30, contact scrapers stay
-// out), a person's or a lead's profile, decision makers, an owner's name. A
-// listing whose outputs are records about domains, companies, networks,
-// places or text the caller supplies is not (scripts/test-router-people-data.js).
+// email, phone or address, contact names, a person's or a lead's profile,
+// decision makers, an owner's name; and a listing whose name, slug or path
+// makes contacts its product (a contact scraper, owner decision 2026-11-30).
+// A listing whose outputs are records about domains, companies, networks,
+// places or text the caller supplies is not, and neither is a business's
+// general contact details listed among a record's outputs in its
+// description (owner decision 2026-12-01; scripts/test-router-people-data.js).
 //
 // Read on the name, the slug, the route path and the description (its first
 // OUT_DESC_MAX characters, every sentence), each field alone, never the tags.
@@ -433,7 +435,7 @@ export function withoutDenials(text) {
 // home, or a LinkedIn profile); "dm" a decision maker (always a person).
 const CHANNELS = [
   ["contact details", "c"], ["contact info", "c"], ["contact information", "c"], ["contact data", "c"], ["contact emails", "c"], ["contact numbers", "c"],
-  ["contact phones", "c"], ["contact persons", "c"], ["contact people", "c"], ["contact email", "s"], ["contact number", "s"], ["contact phone", "s"], ["contact person", "s"],
+  ["contact phones", "c"], ["contact persons", "a"], ["contact people", "a"], ["contact names", "a"], ["contact name", "a"], ["contact email", "s"], ["contact number", "s"], ["contact phone", "s"], ["contact person", "a"],
   ["email addresses", "p"], ["email address", "s"], ["mail addresses", "p"], ["phone numbers", "p"], ["phone number", "s"], ["telephone numbers", "p"], ["telephone number", "s"],
   ["mobile numbers", "a"], ["mobile number", "a"], ["mobile phones", "a"], ["mobile phone", "a"], ["cell numbers", "a"], ["cell number", "a"], ["cell phones", "a"], ["cell phone", "a"],
   ["direct dials", "a"], ["direct dial", "a"], ["direct lines", "a"], ["direct line", "a"], ["whatsapp numbers", "p"], ["decision makers", "dm"], ["decision maker", "dm"],
@@ -455,6 +457,11 @@ const INFRA_AFTER = wordSet("security provider providers authentication auth set
 // Before the channel: a message, a check's subject or the caller's own list.
 const NOT_OUT_BEFORE = wordSet("inbound outbound incoming outgoing transactional marketing cold spam phishing received sent forwarded disposable temporary throwaway burner catch fake test duplicate duplicated existing your own crm saved imported uploaded given input supplied provided sender recipient invalid bounced");
 // Before the channel: it is data handed back.
+// Before the channel, in a description: a person's own inbox or number,
+// not a business's general one (owner decision 2026-12-01: a main phone,
+// an info@ or sales@ inbox, a contact page or a registry's business contact
+// passes; a role contact is read as tied to a person).
+const PERSON_OUT_MOD = wordSet("work professional corporate direct mobile cell personal private home verified role");
 const OUTPUT_MOD = wordSet("work business professional corporate company public published contact role generic verified direct mobile cell press sales support info found extracted scraped enriched raw blurred real shared official main primary listed personal private home current best");
 // A person the channel belongs to ("employee emails", "a lead's phone",
 // "emails of executives"). Apostrophes are dropped, so "lead's" reads "leads".
@@ -557,7 +564,7 @@ function personBound(tok, i, len, strict) {
 const EMAIL_KIND = /email|mail/;
 const baseOf = (w) => (EMAIL_KIND.test(w) ? "email" : /phone|mobile|cell|dial|line|number|telephone/.test(w) ? "phone" : "contact");
 /** Whether one field's text states a person's data as an output (above). */
-function statesPersonOutput(text) {
+function statesPersonOutput(text, general = false) {
   for (const tok of outClauses(withoutDenials(text))) {
     const plain = ` ${tok.filter(isWord).join(" ")} `;
     const web = SITE_SOURCE.test(plain);
@@ -595,6 +602,10 @@ function statesPersonOutput(text) {
       if (m.kind === "prof") { if (m.first === "linkedin" && !NOT_PERSON_BEFORE.has(m.prev)) return true; continue; }
       if (m.kind === "addr") { if (m.prev === "home" || m.prev === "residential" || m.prev === "personal" || m.prev === "private") return true; continue; }
       if (NOT_OUT_BEFORE.has(m.prev)) continue;
+      // A description that lists a business's general contact details among
+      // its outputs is not a person's data; only the name, slug or path
+      // naming contacts as the product reads them so (a contact scraper).
+      if (general) { if (PERSON_OUT_MOD.has(m.prev)) return true; continue; }
       if (OUTPUT_MOD.has(m.prev) || m.prev === "with") return true;
       // Given text as the source lifts only an unmodified mention.
       if (textOnly) continue;
@@ -643,13 +654,13 @@ const OUT_FIELD_MAX = NAME_MAX;
 function outFields(row) {
   const path = (asText(row.route) || asText(row.path)).slice(0, OUT_FIELD_MAX).replace(/[^\p{L}\p{N}]+/gu, " ");
   const ids = [asText(row.slug), asText(row.name)].map((x) => x.slice(0, OUT_FIELD_MAX)).flatMap((x) => (splitCase(x) === x ? [x] : [x, splitCase(x)])).map((x) => x.replace(/[_-]+/g, " "));
-  return [path, ...ids, asText(row.description).slice(0, OUT_DESC_MAX)].filter(Boolean);
+  return [...[path, ...ids].map((t) => [t, false]), [asText(row.description).slice(0, OUT_DESC_MAX), true]].filter(([t]) => t);
 }
 /** "person_data_out" when the listing states a person's data as an output, or null. */
 export function personOutput(row) {
   if (!row || typeof row !== "object") return null;
-  for (const f of outFields(row)) {
-    if (statesPersonOutput(f)) return "person_data_out";
+  for (const [f, general] of outFields(row)) {
+    if (statesPersonOutput(f, general)) return "person_data_out";
     const t = withoutDenials(f);
     if (PERSON_DATA_STEMS.test(t.toLowerCase()) && PERSON_DATA_OUT.test(plainWords(t))) return "person_data_out";
   }
