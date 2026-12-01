@@ -73,6 +73,18 @@ for (const dir of dirs) {
   if (dir.startsWith("adapters/")) for (const m of text.matchAll(OPENAI_MODEL)) models.set(`${readme}:${m[1] || m[2] || m[3]}`, m[1] || m[2] || m[3]);
 }
 const distinct = [...new Set(models.values())];
+// 5. The model provider's setup generates a wallet only when viem resolves
+//    (an optional peer nothing installs): its README says so beside the
+//    setup line, and the code still has the branch that prints what to install.
+{
+  const readme = readFileSync(join(ROOT, "openclaw/README.md"), "utf8");
+  const cli = readFileSync(join(ROOT, "openclaw/cli.js"), "utf8");
+  const pkg = JSON.parse(readFileSync(join(ROOT, "openclaw/package.json"), "utf8"));
+  const optionalPeer = pkg.peerDependenciesMeta?.viem?.optional === true && !pkg.dependencies?.viem;
+  ok(optionalPeer && /import\("viem\/accounts"\)/.test(cli) && /install viem \+ @x402\/fetch \+ @x402\/evm and rerun/.test(cli), "control: viem is an optional peer of the model provider and setup names the packages when it is absent");
+  const install = readme.slice(readme.indexOf("## Install"), readme.indexOf("## Install") + 1400);
+  ok(!/it mints a wallet and prints/.test(readme) && /optional peers/.test(install) && /npm i @x402\/fetch @x402\/evm viem/.test(install) && /without them `setup` generates no wallet/.test(install.replace(/\n/g, " ")), "the model provider README says setup generates a wallet only with the optional wallet packages installed");
+}
 ok(models.size >= 3, `the adapter READMEs' OpenAI examples are found (${models.size}): zero would mean the scan is blind`);
 ok(distinct.length === 1, `every adapter README's OpenAI example names one model (${distinct.join(", ")})${distinct.length > 1 ? `: ${[...models.keys()].join(", ")}` : ""}`);
 
