@@ -87,7 +87,7 @@ updates:
       # still comes in. The change that installs a new minor moves this line
       # with it (scripts/test-dependency-holds.js fails otherwise).
       - dependency-name: "mppx"
-        versions: [">=0.22.0"]
+        versions: [">=0.23.0"]
   # One entry per ecosystem and directory (Dependabot refuses two that overlap),
   # so the plugin scanner's own cadence is a group of its own in this entry: it
   # releases almost daily, and in the shared group every release reopened the
