@@ -7,10 +7,10 @@
 // wallet-only tools when you pass a payFetch).
 //
 //   import OpenAI from "openai";
-//   import { agent402Tools, agent402Execute } from "agent402-function-calling";
+//   import { agent402Toolkit, agent402Execute } from "agent402-function-calling";
 //
 //   const openai = new OpenAI();
-//   const { tools, execute } = await agent402Tools({ slugs: ["extract","hash","render"] });
+//   const { tools, execute } = await agent402Toolkit({ slugs: ["extract","hash","render"] });
 //
 //   const res = await openai.chat.completions.create({
 //     model: "gpt-4o-mini",
@@ -207,6 +207,11 @@ function shortDesc(summary, description) {
   const d = (description || summary || "").split("\n\n")[0].trim();
   return d.length > 280 ? d.slice(0, 277) + "..." : d;
 }
+
+/** The same function under the name of what it returns: a toolkit of
+ *  `{ tools, execute, client }` (the definitions, the executor that runs a
+ *  tool call, and the client behind it). `agent402Tools` stays exported. */
+export const agent402Toolkit = agent402Tools;
 
 export default agent402Tools;
 

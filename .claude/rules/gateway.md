@@ -315,8 +315,11 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   reaches the model inside `quotedMaterial`. A read the source refuses as malformed is our 500. Not marked cleared
   for resale. Suite: `scripts/test-contractor-report.js`; live probe leg in `scripts/test-report-probes.js`.
   Off unless `CONTRACTOR_REPORT=on` (`src/contractor-report-switch.js`): unlisted, unsold on `/reports`, a free 503
-  on its route ahead of every gate, no upstream read; README and the reports wiki page do not name it while it is off
-  on the hosted server. Suite: `scripts/test-contractor-report-switch.js`.
+  on its route ahead of every gate, no upstream read; a markdown page names it only on a line that names the switch (the reports wiki page and
+  `mcp/README.md` each carry that line, with no typed price). A name search ranks the profiles of an organization
+  of exactly that name first (`recipientMatch`); a name that fits several organizations and none exactly is a 422
+  with `candidates` (names and UEIs) thrown before the synthesis call, unless the input says `match: "any"` (the
+  card path does: that buyer has paid). Suite: `scripts/test-contractor-report-switch.js`.
 - **Named speech and transcription models** (`src/speech-additions.js`): newer models from providers already
   sent to, reachable only by `model` on `POST /v1/audio/speech` (`speechAdditions()`, the whole chain behind
   the named one) and on the URL transcribe routes (`sttAdditions(tier)`, `sttModelOf`; over the transcription

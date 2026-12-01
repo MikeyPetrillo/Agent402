@@ -150,6 +150,52 @@ try {
   ok(thin.sources.length === 3 && thin.tables.map((t) => t.name).join() === "fiscal_years,agencies,awards" && /Sub-award records: not read\./.test(synthPrompt) && thin.meta.contract_awards_total === null && /award counts not read/.test(thin.report), "an optional read that fails is left out, said to be not read, and its source is not listed");
   e = await fails(FIXTURE, { recipient: "ab" });
   ok(e?.statusCode === 400 && sent.length === 0, "a refused input makes no read at all");
+
+  // ---------------------------------------------------------- 5b. which organization a name means
+  {
+    const { normOrgName, recipientMatch } = K;
+    ok(normOrgName("The Example-Systems, Inc.") === "EXAMPLE SYSTEMS" && normOrgName("example systems L.L.C.") === "EXAMPLE SYSTEMS" && normOrgName("Example Systems Corporation") === "EXAMPLE SYSTEMS" && normOrgName("Example Systems Federal LLC") === "EXAMPLE SYSTEMS FEDERAL" && normOrgName("Inc") === "INC", "a name compares without case, punctuation, a leading THE or its legal suffixes, and is never emptied");
+    const profile = (name, uei, level = "C", amount = 1) => ({ id: "ffca72e5-fba2-798a-6969-2a6c45e9f985-" + level, duns: "123456789", uei, name, recipient_level: level, amount });
+    // The subsidiary is listed first by the source (it holds the larger awards).
+    const subsidiaryFirst = { ...FIXTURE, recipients: { page_metadata: { total: 3 }, results: [profile("EXAMPLE SYSTEMS FEDERAL LLC", "ZZZ999YYY888", "C", 900), profile("EXAMPLE SYSTEMS, INC.", "ABC123DEF456", "C", 5), profile("Example Systems Inc", "QQQ111WWW222", "P", 4)] } };
+    stub(subsidiaryFirst);
+    const won = await probeContractor("Example Systems", { now: NOW });
+    ok(won.match.kind === "exact" && won.match.organization === "EXAMPLE SYSTEMS, INC." && String(won.match.ueis) === "ABC123DEF456,QQQ111WWW222" && won.match.organizations === 2, `the organization of exactly the searched name is the match, with every UEI it holds (${JSON.stringify(won.match)})`);
+    ok(won.recipients.map((r) => r.uei).join() === "ABC123DEF456,QQQ111WWW222,ZZZ999YYY888", `its profiles are ranked ahead of a subsidiary the source listed first (${won.recipients.map((r) => r.name).join(" | ")})`);
+    stub(subsidiaryFirst);
+    prose = "## Snapshot\nContract obligations were $749,000.25 [2].";
+    const exact = await handler({ recipient: "Example Systems" });
+    ok(synthCalls === 1 && exact.meta.match.kind === "exact" && exact.meta.match.mode === "exact" && exact.meta.match.organization === "EXAMPLE SYSTEMS, INC." && exact.tables.find((t) => t.name === "recipients").rows[0][1] === "ABC123DEF456", "an exact match is reported, named in the meta, and first in the profiles table");
+    ok(/1\. EXAMPLE SYSTEMS, INC\. · EXACT NAME MATCH · UEI ABC123DEF456/.test(synthPrompt) && /An award or sub-award that names another recipient belongs to that other recipient\./.test(synthPrompt) && !/EXAMPLE SYSTEMS FEDERAL LLC · EXACT/.test(synthPrompt), "the material marks the exact match and says another recipient's awards are not its own");
+    ok(/ Source: USAspending\.gov, U\.S\. Department of the Treasury, Bureau of the Fiscal Service, https:\/\/www\.usaspending\.gov\. Accessed \d{4}-\d{2}-\d{2}\. Not affiliated/.test(exact.report) && exact.meta.citation === K.sourceCitation() && K.sourceCitation(NOW).endsWith("Accessed 2026-12-01."), "the report cites the source the way the source suggests, with the day it was read");
+
+    // Several organizations, none of that name: answered with the candidates, before the model.
+    const several = { ...FIXTURE, recipients: { page_metadata: { total: 45 }, results: [profile("EXAMPLE SYSTEMS HOLDING CORPORATION", "MBP111AAA222", "P"), profile("EXAMPLE SYSTEMS FEDERAL LLC", "ZZZ999YYY888"), profile("EXAMPLE SYSTEMS FEDERAL, L.L.C.", "KHK333BBB444"), profile("EXAMPLE SYSTEMS FEDERAL LLC", "ZZZ999YYY888", "P")] } };
+    e = await fails(several, { recipient: "Example Sys" });
+    ok(e?.statusCode === 422 && e.hint === "ambiguous-recipient" && e.charged === false && synthCalls === 0, `a name that fits several organizations and none exactly is a 422 and the model is never called (${e?.statusCode} ${e?.hint}, ${synthCalls} model calls)`);
+    ok(JSON.stringify(e?.candidates) === JSON.stringify([{ name: "EXAMPLE SYSTEMS HOLDING CORPORATION", ueis: ["MBP111AAA222"] }, { name: "EXAMPLE SYSTEMS FEDERAL LLC", ueis: ["ZZZ999YYY888", "KHK333BBB444"] }]), `the refusal names each organization once with its UEIs (${JSON.stringify(e?.candidates)})`);
+    ok(/matches several organizations/.test(e.message) && /EXAMPLE SYSTEMS HOLDING CORPORATION \(UEI MBP111AAA222\)/.test(e.message) && /"match": "any"/.test(e.message) && !/duns|123456789/i.test(JSON.stringify([e.message, e.candidates])), "its message names the candidates and both ways to ask again, and no DUNS number");
+    const { toolErrorFields } = await import("../src/tool-error-fields.js");
+    const body = toolErrorFields(e);
+    ok(body.hint === "ambiguous-recipient" && body.charged === false && body.candidates?.length === 2 && body.candidates[1].ueis.length === 2 && typeof body.fix === "string", `the answer's body carries the candidates, the hint and the fix (${Object.keys(body).join(", ")})`);
+    ok(toolErrorFields(Object.assign(new Error("x"), { statusCode: 422, candidates: e.candidates })).candidates === undefined && toolErrorFields(Object.assign(new Error("x"), { statusCode: 422, hint: "ambiguous-recipient", candidates: [{ name: "A\u0000B", ueis: ["bad", "ZZZ999YYY888"], duns: "123456789" }] })).candidates[0].ueis.join() === "ZZZ999YYY888", "control: only that refusal carries candidates, each held to a name and well-formed UEIs");
+    // The settle point belongs to the synthesis call: the refusal is thrown before the handler reaches it.
+    const kitSrc = readFileSync(new URL("../src/tools/contractor-report-kit.js", import.meta.url), "utf8");
+    ok(kitSrc.indexOf("throw ambiguousRecipient(") > 0 && kitSrc.indexOf("throw ambiguousRecipient(") < kitSrc.indexOf("reportChat({ model: SYNTH"), "the refusal sits before the synthesis call, the run's settle point");
+    stub(several);
+    prose = "## Snapshot\nContract obligations were $749,000.25 [2].";
+    const any = await handler({ recipient: "Example Sys", match: "any" });
+    ok(synthCalls === 1 && any.meta.match.mode === "any" && any.meta.match.kind === "several" && any.meta.match.organizations === 2, "control: the same name with match any is reported on, and the meta says several organizations matched");
+    // One organization under another spelling, a UEI, and an unread profile list are not ambiguous.
+    stub({ ...FIXTURE, recipients: { page_metadata: { total: 2 }, results: [profile("EXAMPLE SYSTEMS FEDERAL LLC", "ZZZ999YYY888"), profile("EXAMPLE SYSTEMS FEDERAL, L.L.C.", "KHK333BBB444")] } });
+    ok((await handler({ recipient: "Example Sys" })).meta.match.kind === "single", "one organization under another spelling is reported on");
+    stub(several);
+    ok((await handler({ recipient: "ZZZ999YYY888" })).meta.match.kind === "uei", "a UEI search is never ambiguous");
+    stub({ ...several, recipients: down });
+    ok((await handler({ recipient: "Example Sys" })).meta.match.kind === "unread", "with the profile read failed the name is searched as text, as before");
+    e = await fails(FIXTURE, { recipient: "Example Systems", match: "loose" });
+    ok(e?.statusCode === 400 && /"match"/.test(e.message) && sent.length === 0, "an unknown match word is refused 400 with no read");
+  }
 } finally { globalThis.fetch = realFetch; }
 
 // ------------------------------------------------------------ 6. wiring
@@ -183,7 +229,23 @@ try {
   try { ok(!/contractor/i.test(humanReportsPage("https://example.test")), "with the product off sale the storefront shows no card and no copy for it"); }
   finally { HUMAN_PRODUCTS[slug] = saved; }
   const server = serverSource();
-  ok(/contractor: \(v\) => \(\{ recipient: v \}\)/.test(server) && /contractor: \(\) => \(out\?\.query \? `Federal awards: \$\{out\.query\}`/.test(server) && (server.match(/\.\.\.CONTRACTOR_TOOLS/g) || []).length === 3, "the card path hands the buyer's text to the handler as `recipient`, titles the report, and the kit is in the catalog, the model-backed list and the card handlers");
+  ok(/contractor: \(v\) => \(\{ recipient: v, match: "any" \}\)/.test(server) && /contractor: \(\) => \(out\?\.query \? `Federal awards: \$\{out\.query\}`/.test(server) && (server.match(/\.\.\.CONTRACTOR_TOOLS/g) || []).length === 3, "the card path hands the buyer's text to the handler as `recipient` and, the card already paid, asks for every match, titles the report, and the kit is in the catalog, the model-backed list and the card handlers");
+  // Static markdown: the report is behind CONTRACTOR_REPORT, so a page names
+  // it only on a line that names the switch, and never types its price.
+  {
+    const { execFileSync } = await import("node:child_process");
+    const root = new URL("..", import.meta.url).pathname;
+    const files = execFileSync("git", ["ls-files", "README.md", "llms-install.md", "wiki", "docs", "examples", "mcp/README.md", "client/README.md", "tollbooth/README.md", "adapters", "openclaw"], { cwd: root, encoding: "utf8" }).split("\n").filter((f) => f.endsWith(".md"));
+    const NAMES = /contractor-report|federal contractor/i, SWITCH = /CONTRACTOR_REPORT/;
+    const scanLines = (text) => String(text).split("\n").filter((l) => NAMES.test(l) && !SWITCH.test(l));
+    ok(scanLines("run `contractor-report` for it").length === 1 && scanLines("with CONTRACTOR_REPORT=on, `contractor-report` is listed").length === 0, "control: a line that names the report without its switch is flagged, one that names the switch is not");
+    const loose = files.flatMap((f) => scanLines(readFileSync(root + f, "utf8")).map((l) => `${f}: ${l.trim().slice(0, 100)}`));
+    ok(files.length > 60 && loose.length === 0, `no markdown page names the report apart from its switch (${files.length} files; ${loose.join(" | ") || "none"})`);
+    for (const f of ["wiki/Reports-and-Monitors.md", "mcp/README.md"]) {
+      const lines = readFileSync(root + f, "utf8").split("\n").filter((l) => SWITCH.test(l) && /contractor-report/.test(l));
+      ok(lines.length === 1 && /api\/pricing/.test(lines[0]) && !/\$\d/.test(lines[0]) && /model-backed/.test(lines[0]) && /not listed/.test(lines[0]), `${f} documents the report with its switch, points at the live price list and types no price`);
+    }
+  }
   for (const [f, re] of [["../assets/js/reports.js", /"contractor": "contractor-report"/], ["../assets/js/report-view.js", /contractor: "Federal Contractor Report"/], ["../src/sample-reports.js", /contractor: "recipient"/]]) ok(re.test(readFileSync(new URL(f, import.meta.url), "utf8")), `${f.split("/").pop()} knows the report kind`);
 }
 

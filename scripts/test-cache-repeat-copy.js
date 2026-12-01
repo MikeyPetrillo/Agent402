@@ -58,7 +58,8 @@ ok(unscoped.length === 0, `every free cached repeat is scoped to the payer that 
 for (const [file, re, what] of [
   ["src/tools/llm-gateway-kit.js", /payer that paid for it[^"]{0,400}Other payers and payment methods are charged on each call[\s\S]*?payer that paid for it[^"]{0,400}Other payers and payment methods are charged on each call/, "embeddings and rerank descriptions"],
   ["src/skill-md.js", /X-Cache: hit[\s\S]{0,120}payer that paid for it[\s\S]{0,400}Other payers and payment methods are charged/, "skill.md X-Cache line"],
-  ["README.md", /payer that paid for it[\s\S]{0,600}charged on each call/, "README gateway paragraph"],
+  // The README's gateway section lives on the wiki's LLM-Gateway page.
+  ["wiki/LLM-Gateway.md", /payer that paid for it[\s\S]{0,600}charged on each call/, "wiki LLM-Gateway gateway paragraph (moved from the README)"],
   ["wiki/Embeddings.md", /payer that paid for it[\s\S]{0,400}charged on each call/, "wiki Embeddings callout"],
   ["src/payments.js", /"v1-embeddings": "[^"]*payer that paid for it[^"]*"/, "Bazaar embeddings description"],
 ]) ok(re.test(readFileSync(join(ROOT, file), "utf8")), `${what} scope the free repeat to the paying payer`);

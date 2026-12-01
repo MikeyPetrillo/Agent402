@@ -75,12 +75,25 @@ export function toolErrorFields(err) {
     // The request fields a caller left out (route-execute's chat completion
     // check): at most eight field names.
     ...(missingFieldsOf(err) ? { missing: missingFieldsOf(err) } : {}),
+    // The organizations a name fits when it fits several and none exactly
+    // (a 422 with hint ambiguous-recipient, src/tools/contractor-report-kit.js):
+    // at most ten names, each with at most five UEIs to ask again by.
+    ...(candidatesOf(err) ? { candidates: candidatesOf(err) } : {}),
     // One plain sentence or two on how to recover (bounded, printable text).
     ...(typeof err?.fix === "string" && FIX_RE.test(err.fix) ? { fix: err.fix } : {}),
   };
 }
 
 const FIELD_NAME_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+const UEI_RE = /^[A-Z0-9]{12}$/;
+function candidatesOf(err) {
+  if (Number(err?.statusCode) !== 422 || err?.hint !== "ambiguous-recipient" || !Array.isArray(err?.candidates)) return null;
+  const out = err.candidates.slice(0, 10).filter((c) => c && typeof c.name === "string" && c.name).map((c) => ({
+    name: c.name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").slice(0, 200),
+    ueis: (Array.isArray(c.ueis) ? c.ueis : []).filter((u) => typeof u === "string" && UEI_RE.test(u)).slice(0, 5),
+  }));
+  return out.length ? out : null;
+}
 function missingFieldsOf(err) {
   const m = err?.missing;
   if (Number(err?.statusCode) !== 400 || !Array.isArray(m) || !m.length || m.length > 8) return null;

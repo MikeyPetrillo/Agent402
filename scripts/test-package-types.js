@@ -211,6 +211,29 @@ try {
     ok(!error && status === 0 && diags.length === 0, `${mine[0].name}: ${mine.length} strict nodenext consumer(s) compile against the package as installed${diags.length ? `:\n  ${diags.slice(0, 12).map(show).join("\n  ")}` : status !== 0 ? ` (tsc exit ${status})` : ""}`);
   }
   ok(consumers >= 13, `${consumers} strict nodenext consumers compiled across the packages`);
+  // 5. agent402-function-calling exports its toolkit builder under two
+  // names: agent402Toolkit (what it returns: { tools, execute, client }) and
+  // agent402Tools (the earlier name). One function object, declared with one
+  // type, both from the package entry; its README teaches the new name.
+  {
+    const dir = "adapters/openai-tools";
+    const src = readFileSync(join(ROOT, dir, "index.js"), "utf8");
+    const rt = runtimeExports(join(ROOT, dir, "index.js"));
+    ok(rt.has("agent402Tools") && rt.has("agent402Toolkit") && /^export const agent402Toolkit = agent402Tools;$/m.test(src) && /^export default agent402Tools;$/m.test(src), "agent402-function-calling: agent402Toolkit is agent402Tools itself, beside it and the default export");
+    writeFileSync(join(tmp, "alias.ts"), [
+      `import * as m from "agent402-function-calling";`,
+      `export const a: typeof m.agent402Tools = m.agent402Toolkit;`,
+      `export const b: typeof m.agent402Toolkit = m.agent402Tools;`,
+      `export async function shape() { const { tools, execute, client } = await m.agent402Toolkit({ slugs: ["hash"] }); return [tools.length, execute, client]; }`,
+      "",
+    ].join("\n"));
+    const { diags, status, error } = compile("alias", ["alias.ts"]);
+    ok(!error && status === 0 && diags.length === 0, `agent402-function-calling: both names are declared with one type${diags.length ? `: ${diags.map(show).join("; ")}` : ""}`);
+    const readme = readFileSync(join(ROOT, dir, "README.md"), "utf8");
+    const code = [...readme.matchAll(/```[a-z]*\n([\s\S]*?)```/g)].map((m) => m[1]).join("\n");
+    ok(/import \{ agent402Toolkit \} from "agent402-function-calling"/.test(code) && (code.match(/await agent402Toolkit\(/g) || []).length >= 4 && !/agent402Tools\b/.test(code), "agent402-function-calling: every README example imports and calls agent402Toolkit");
+    ok(/`agent402Tools`, the earlier name, is the same function and stays exported/.test(readme), "agent402-function-calling: its README says the earlier name still works");
+  }
   for (const [dir, line] of Object.entries(MISUSE)) {
     const c = consumer.find((x) => x.dir === dir && !x.spec.includes("/", x.name.length));
     if (!c) { ok(false, `${dir}: has a consumer for its misuse check`); continue; }

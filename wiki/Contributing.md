@@ -21,3 +21,34 @@ The fastest, most valuable contribution is a new tool; bug fixes and docs are ju
 Edit the wiki in [`wiki/`](https://github.com/MikeyPetrillo/Agent402/tree/main/wiki) in the repository: CI publishes it from `main`, so don't edit the GitHub wiki directly.
 
 See also [[Configuration]] and [[Architecture]].
+
+## Add your own tool (~15 lines)
+
+A tool is just an object in a kit array. Drop this into any file in
+[`src/tools/`](https://github.com/MikeyPetrillo/Agent402/tree/main/src/tools) (e.g. append to `AGENT_TOOLS` in `src/tools/agent-kit.js`)
+and it's live - routed, schema-published, MCP-exposed, and covered by the
+"every tool answers its own example" CI check:
+
+```js
+{
+  route: "POST /api/reverse",
+  name: "Reverse text",
+  slug: "reverse",
+  category: "text",
+  price: "$0.001",                       // free via proof-of-work once listed in src/free-tier.js
+  description: "Reverse a string. Example: {\"text\":\"abc\"} → {\"reversed\":\"cba\"}",
+  discovery: {
+    inputSchema: { properties: { text: { type: "string" } }, required: ["text"] },
+    example: { text: "abc" },            // CI calls this and checks it works
+  },
+  handler: (input) => {
+    if (typeof input.text !== "string") { const e = new Error('"text" required'); e.statusCode = 400; throw e; }
+    return { reversed: [...input.text].reverse().join("") };
+  },
+}
+```
+
+That's the whole contract: `handler(input)` returns a JSON-serializable object
+(or throws an `Error` with `.statusCode` for a 4xx). A new tool is wallet-only;
+a pure-CPU tool joins the free proof-of-work tier when its slug is added to
+`FREE_TIER_SLUGS` in `src/free-tier.js`. See [CONTRIBUTING.md](https://github.com/MikeyPetrillo/Agent402/blob/main/CONTRIBUTING.md) for the full walkthrough.

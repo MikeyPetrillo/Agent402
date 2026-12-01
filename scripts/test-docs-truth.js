@@ -318,6 +318,8 @@ for (const file of files) {
   }
   for (const m of text.matchAll(/\/skills\/([a-z0-9-]+)/g)) {
     if (packSlugs.has(m[1])) continue;
+    // A repository path (blob/main/skills/<dir>/...) is a file, not a pack page.
+    if (/github\.com\/[^\s)]*\/(?:blob|tree)\/main$/.test(text.slice(Math.max(0, (m.index ?? 0) - 80), m.index ?? 0))) continue;
     badSlugLinks++;
     if (badSlugLinks <= 12) console.error(`  dead pack link: ${rel} -> /skills/${m[1]}`);
   }
@@ -342,11 +344,14 @@ ok(badSlugLinks === 0, `every /tools and /skills link resolves to a real entry (
 ok(exactCounts === 0, `no doc hard-codes an exact catalog count (${exactCounts} found)`);
 ok(wrongFirstAsk === 0, `no doc says the connector's first payment ask is JSON-RPC -32042 (${wrongFirstAsk} found; it is a tool result, -32042 is the tasks path)`);
 
-// The README's /v1 section names every /v1 route the served catalog lists, so
+// The /v1 section (moved from the README to the wiki's LLM-Gateway page, which
+// the README links) names every /v1 route the served catalog lists, so
 // a new wire or route (the Gemini wire, transcription, image edits) is in the
 // table a reader scans. A brace form (`/v1/{nano,pro}/messages`) names each.
 {
-  const readme = readFileSync(join(ROOT, "README.md"), "utf8");
+  const gatewayPage = readFileSync(join(ROOT, "wiki", "LLM-Gateway.md"), "utf8");
+  const readme = gatewayPage.slice(gatewayPage.indexOf("\n## LLM gateway (`/v1`)"));
+  ok(gatewayPage.includes("\n## LLM gateway (`/v1`)") && readFileSync(join(ROOT, "README.md"), "utf8").includes("https://github.com/MikeyPetrillo/Agent402/wiki/LLM-Gateway#"), "the /v1 section is on the wiki's LLM-Gateway page and the README links it");
   const named = new Set();
   for (const m of readme.matchAll(/`(?:(?:POST|GET) )?(\/v1[^`\s]*)`/g)) {
     let forms = [m[1]];
@@ -355,7 +360,7 @@ ok(wrongFirstAsk === 0, `no doc says the connector's first payment ask is JSON-R
   }
   const v1 = (pricing.endpoints || []).map((e) => e.route || e.path).filter((r) => /^\/v1\//.test(r || ""));
   const unnamed = v1.filter((r) => !named.has(r));
-  ok(v1.length >= 20 && unnamed.length === 0, `the README names every served /v1 route (${v1.length} served${unnamed.length ? `; missing ${unnamed.join(", ")}` : ""})`);
+  ok(v1.length >= 20 && unnamed.length === 0, `the /v1 section the README links names every served /v1 route (${v1.length} served${unnamed.length ? `; missing ${unnamed.join(", ")}` : ""})`);
 }
 
 console.log(`\n${failed ? "FAILED" : "OK"}: ${passed} passed, ${failed} failed`);

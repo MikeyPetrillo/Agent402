@@ -110,6 +110,11 @@ for (const name of ["ai-sdk", "langchain", "google-adk", "openai-agents"]) {
 // 2) The catalog-to-tools adapters (openapi.json + /api/pricing on global fetch).
 for (const name of ["anthropic-tools", "openai-tools", "llamaindex", "strands"]) {
   const { agent402Tools } = await import(pathToFileURL(join(ROOT, "adapters", name, "index.js")).href);
+  if (name === "openai-tools") {
+    // The toolkit name is the same function object as the earlier name.
+    const m = await import(pathToFileURL(join(ROOT, "adapters", name, "index.js")).href);
+    ok(typeof m.agent402Toolkit === "function" && m.agent402Toolkit === m.agent402Tools && m.default === m.agent402Tools, `${name}: agent402Toolkit and agent402Tools are one function`);
+  }
   {
     const h = stubHost({ "/openapi.json": 1, "/api/pricing": 2 });
     const out = await withGlobalFetch(h.fetchImpl, () => agent402Tools({ baseUrl: BASE }));

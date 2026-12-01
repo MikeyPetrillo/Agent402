@@ -194,3 +194,26 @@ Packs live in [`src/skills.js`](https://github.com/MikeyPetrillo/Agent402/blob/m
 - [[MCP Connector]] - how to wire the connector into Claude / Cline / any MCP-aware client
 - [[Getting Started]] - your first call (free, no wallet) in 60 seconds
 - [[x402-Index-and-Router]] - what Agent402 looks like inside the wider x402 ecosystem
+
+## Skill packs - 80+ multi-tool workflows
+
+For jobs that span several tools - "audit a domain", "diagnose deliverability",
+"work up a time-series", "peel an opaque blob" - Agent402 ships curated
+**skill packs**: ordered, typed sequences of tool calls with a Claude-ready
+prompt template. Callable as **MCP prompts** (`prompts/list` → `prompts/get { name, arguments }`)
+or plain HTTP at `GET /api/skill-packs/{slug}/prompt` (every slug is listed in the
+free JSON index at [`/api/skill-packs.json`](https://agent402.tools/api/skill-packs.json)).
+A task-shaped query to `catalog.search` (the hosted connector's search tool; the older `search_tools` name still works as an alias) returns the matching pack alongside individual tools.
+
+| Featured pack | Chains | Use it for |
+|---|---|---|
+| [`security-audit`](https://agent402.tools/skills/security-audit) | cert-transparency · dns-lookup · spf-check · dmarc-check · http-headers · tls-cert · tech-stack | Domain security posture |
+| [`trend-analysis`](https://agent402.tools/skills/trend-analysis) | us-macro-series · stats-summary · moving-average · linear-regression · outliers · correlation · forecast-eval | Quant workup on any time series |
+| [`structured-scrape`](https://agent402.tools/skills/structured-scrape) | extract · render · html-select · html-table · html-strip · html-links · html-meta | Deterministic scraping decision tree |
+| [`decode-blob`](https://agent402.tools/skills/decode-blob) | jwt-decode · gunzip · brotli-decompress · base64 · hex · json-format · hash | Identify and peel any opaque string |
+| [`forecasting-bake-off`](https://agent402.tools/skills/forecasting-bake-off) | us-macro-series · forecast-eval · forecast-naive · forecast-ses · forecast-holt · forecast-holt-winters | Rank 4 forecasters by RMSE, pick the winner |
+| [`document-intel`](https://agent402.tools/skills/document-intel) | pdf-info · pdf-to-markdown · pdf-extract-pages · image-ocr · barcode-decode · pdf-merge · images-to-pdf | PDF/OCR/barcode pipeline |
+| [`status-snapshot`](https://agent402.tools/skills/status-snapshot) | dns-lookup · http-check · http-headers · tls-cert · robots-check | One-shot service-health sweep |
+
+All 80+ packs at [`/skills`](https://agent402.tools/skills) · JSON index at [`/api/skill-packs.json`](https://agent402.tools/api/skill-packs.json) ·
+on MCP the packs appear under `prompts/list` so any MCP-aware client picks them up automatically.

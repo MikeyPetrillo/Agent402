@@ -194,7 +194,10 @@ const flat = (s) => { let out = "", inTag = false; for (const ch of s) { if (inT
 // --- README: the leaderboard's refresh cadence ----------------------------------
 {
   const { LEADERBOARD_DEFAULT_REFRESH_MS, cadenceWords } = await import("../src/refresh-cadence.js");
-  const readme = read("README.md");
+  // One line stays on the README's first screen; the index section's line
+  // moved with that section to the wiki's x402-Index-and-Router page.
+  const readme = `${read("README.md")}\n${read("wiki/x402-Index-and-Router.md").slice(read("wiki/x402-Index-and-Router.md").indexOf("## x402 Index - Find"))}`;
+  ok(read("README.md").split("\n").some((l) => l.includes("/api/leaderboard") && /snapshot/i.test(l)) && read("wiki/x402-Index-and-Router.md").includes("## x402 Index - Find"), "the README's first screen and the wiki's index section each carry a leaderboard line");
   const words = cadenceWords(LEADERBOARD_DEFAULT_REFRESH_MS);
   const lines = readme.split("\n").filter((l) => l.includes("/api/leaderboard") && /snapshot/i.test(l));
   ok(lines.length >= 2 && lines.every((l) => l.includes(`The snapshot refreshes ${words}`)), `README's leaderboard lines say the snapshot refreshes ${words} (${lines.length} lines)`);
@@ -245,7 +248,8 @@ const flat = (s) => { let out = "", inTag = false; for (const ch of s) { if (inT
 
 // --- README: tollbooth is described on its own terms -----------------------------
 {
-  const readme = read("README.md").replace(/\s+/g, " ");
+  // The tollbooth section moved from the README to the wiki's Payments-and-x402 page; both are read.
+  const readme = `${read("README.md")}\n${read("wiki/Payments-and-x402.md")}`.replace(/\s+/g, " ");
   const COMPARED = /crypto-native answer to|no CDN lock-in/;
   ok(COMPARED.test("The open, crypto-native answer to another product: no CDN lock-in"), "control: the comparison sentence is read");
   ok(!COMPARED.test(readme) && readme.includes("Open source and self-hosted: no platform lock-in, no card processor required"), "README describes tollbooth as open source and self-hosted, with no comparison to another product");
