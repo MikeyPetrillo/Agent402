@@ -49,8 +49,8 @@
     "src/seo.js": "2026-11-30",
     "src/server.js": "2026-12-01",
     "src/skill-md.js": "2026-11-29",
-    "src/skill-page-copy.js": "2026-11-27",
-    "src/skills.js": "2026-11-30",
+    "src/skill-page-copy.js": "2026-12-01",
+    "src/skills.js": "2026-12-01",
     "src/speech-page.js": "2026-11-22",
     "src/stable-error-code.js": "2026-11-20",
     "src/start-page.js": "2026-11-29",
@@ -216,7 +216,7 @@
     "src/tools/seller-payability-kit.js": "2026-11-24",
     "src/tools/seller-trust.js": "2026-11-22",
     "src/tools/sentence-ends.js": "2026-11-09",
-    "src/tools/skill-runner.js": "2026-11-28",
+    "src/tools/skill-runner.js": "2026-12-01",
     "src/tools/solana-intel-kit.js": "2026-11-27",
     "src/tools/sql-guard-kit.js": "2026-11-23",
     "src/tools/sql-guard.js": "2026-08-27",
@@ -307,7 +307,7 @@
     "wiki/Self-Hosting.md": "2026-11-26",
     "wiki/Seller-Reputation.md": "2026-11-21",
     "wiki/Sessions-and-Channels.md": "2026-11-22",
-    "wiki/Skill-Packs.md": "2026-11-27",
+    "wiki/Skill-Packs.md": "2026-12-01",
     "wiki/Solana.md": "2026-11-23",
     "wiki/Stellar.md": "2026-11-24",
     "wiki/TTS.md": "2026-11-24",
@@ -619,6 +619,10 @@
     "/skills/email-security": {
       "published": "2026-07-04",
       "modified": "2026-11-08"
+    },
+    "/skills/energy-weather": {
+      "published": "2026-12-01",
+      "modified": "2026-12-01"
     },
     "/skills/entity-enrich": {
       "published": "2026-07-14",
@@ -1443,6 +1447,7 @@
     "earnings-watch": "src/skills.js",
     "email-deliverability": "src/skills.js",
     "email-security": "src/skills.js",
+    "energy-weather": "src/skills.js",
     "entity-enrich": "src/skills.js",
     "feed-watch": "src/skills.js",
     "financial-analysis": "src/skills.js",

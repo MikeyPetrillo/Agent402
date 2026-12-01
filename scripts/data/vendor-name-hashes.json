@@ -48,7 +48,7 @@
   ],
   "955d3d03f58c01c26cbe": [
    "^weather-(current|daily|hourly|history|air-quality|probability|market-brackets|market-board|window|thresholds|risk-brief)$::^description$",
-   "^skill-(weather-brief|location-intel|trip-planner)$::^description$",
+   "^skill-(weather-brief|energy-weather|location-intel|trip-planner)$::^description$",
    "^(degree-days|weather-anomaly|forecast-skill|seasonal-outlook|solar-forecast|solar-history|wind-power-forecast)$::^description$"
   ],
   "d76719767962ec08da79": [

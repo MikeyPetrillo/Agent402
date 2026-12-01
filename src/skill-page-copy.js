@@ -405,6 +405,15 @@ export const PACK_PAGE_COPY = {
       "Read PM2.5, PM10, ozone and the US AQI category with weather-air-quality.",
     ],
   },
+  "energy-weather": {
+    lead: "Weather in energy terms for one location: degree days for two weeks back and one ahead, the weekly seasonal outlook and a 7-day solar PV forecast, in one call.",
+    use: "Sizing heating or cooling load, planning solar output or tracking growing degree days for a place, with past and forecast days labeled.",
+    steps: [
+      "Read heating, cooling and growing degree days per day, past and forecast, with degree-days.",
+      "Read about 6 weeks of temperature and precipitation anomalies with seasonal-outlook.",
+      "Read 7 days of solar irradiation, expected energy and peak hour with solar-forecast.",
+    ],
+  },
   "cheapest-rail": {
     use: "Pick the chain and the moment for real onchain work: compare gas across chains, read the winner's tiers, estimate your transaction and convert to dollars. x402 payments themselves are gasless.",
     steps: [
