@@ -33,6 +33,8 @@ t node scripts/test-crawl-signals.js
 t node scripts/test-new-guides-2026-11.js
 # Search landing for crypto history statistics: only routes whose answers are computed here, the source's credit and link, not-advice line, catalog prices, no figure and no series route named (boots FREE_MODE)
 t node scripts/test-crypto-history-stats-page.js
+# Buyer-question pages (no-signup payment, signed receipts, seller reliability, pay-per-crawl, model gateway, x402 vs MPP, SEC filings in Claude): 200, canonical, sitemap, llms.txt, short answer, catalog prices only, switch-true receipt copy, no market-price route (boots FREE_MODE)
+t node scripts/test-aeo-pages-2026-12.js
 # Machine catalogs in parts: /openapi.json?category= and ?tag= subsets, /tools/<category>.md within its size budget
 t node scripts/test-agent-catalogs.js
 # /api/find envelope + top-1 ranking lock (per-row shape + known queries → known top slugs)
