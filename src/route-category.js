@@ -376,10 +376,43 @@ const PERSONAL_OUTPUT = / (?:full|first and last) names? | names? (?:and )?(?:jo
 function personalOutputs(row) {
   return [asText(row.name), leadOf(asText(row.description)), firstSentenceOf(asText(row.description))].some((t) => rawGate(t) && PERSONAL_OUTPUT.test(plainWords(t)));
 }
+// A person's data as the product, refused on the wording alone (the name,
+// the lead, as plain words), whatever business words or tags the listing
+// carries: a phone number in and its owner, subscriber or caller name out;
+// a phone registered on a service and its profile name; relatives, known
+// associates or an address history; anyone looked up by name; an email
+// found from a person's name; the social profiles behind an email or a
+// phone; staff names or a company's decision makers by name; applicants
+// screened or scored.
+const PERSON_DATA_OUT = new RegExp([
+  " phone numbers?(?: [a-z0-9]+){0,6} (?:owners?|subscribers?|callers?) (?:full )?(?:names?|details|identity|address|addresses|info|information|profile) ",
+  " who owns (?:a |an |any |this |that |the )?(?:phone |mobile |cell )?(?:number|phone) ",
+  " caller (?:id )?names? ",
+  " phone numbers?(?: [a-z0-9]+){0,4} (?:is |are )?registered (?:on|with)(?: [a-z0-9]+){0,8} (?:profile names?|display names?|names?|owners?|profile pictures?|photos?) ",
+  " (?:relatives|known associates|possible associates|address history|past addresses|previous addresses|last known address(?:es)?) ",
+  " locates? (?:a |the |any )?debtors? ",
+  " (?:anyone|anybody|any person|someone)(?: [a-z0-9]+){0,4} by (?:their |full |first and last )?names? ",
+  " (?:emails?|email address(?:es)?|work address(?:es)?)(?: [a-z0-9]+){0,2} (?:by|from) (?:a |their |his |her )?(?:full |first and last |first )?names? ",
+  " first names?(?: and)? last names?(?: [a-z0-9]+){0,8} (?:work |business |personal )?(?:emails?|email address(?:es)?|address) ",
+  " social (?:media )?(?:profiles?|accounts?)(?: [a-z0-9]+){0,8} (?:belong to|belongs to|belonging to|for|from|of|behind|by|linked to) (?:an |a |the |any )?(?:email|e mail|phone|phone number|person|persons|people|name) ",
+  " (?:staff|employee|employees|team members?|staff members?)(?: s)? (?:names?|emails?|email addresses|phones?|phone numbers) ",
+  " decision makers?(?: [a-z0-9]+){0,3} (?:names?|contacts?|emails?|phones?|linkedin) ",
+  " (?:score|scores|scoring|screen|screens|vet|vets|vetting) (?:rental |job |prospective )?(?:applicants|tenants|renters|candidates) ",
+].join("|"));
+// A bare name that is itself a people-data product ("Background Check",
+// "Tenant Screening", "People Search"), whatever the description adds.
+const NAMED_PEOPLE_PRODUCT = /^ (?:instant |bulk |online )?(?:background checks?|tenant screening|employment screening|social (?:media )?profile finder|employee directory(?: scraper)?|people (?:search|finder|lookup)|person (?:search|lookup|finder)|skip trac(?:e|er|ing)|reverse (?:phone|email|cell|mobile)(?: number| address)? (?:lookup|search))(?: api| tool| service| scraper| check| checks)? $/;
+const PERSON_DATA_STEMS = /phone|owner|subscriber|caller|relative|associate|address|debtor|anyone|anybody|someone|person|email|staff|employ|team member|decision|social|applicant|tenant|renter|candidate|background|screening|people|skip|reverse/;
+function personDataOut(row) {
+  const name = plainWords(asText(row.name));
+  if (PERSON_DATA_STEMS.test(name) && NAMED_PEOPLE_PRODUCT.test(name)) return "named_people_product";
+  return [asText(row.name), leadOf(asText(row.description)), firstSentenceOf(asText(row.description))]
+    .some((t) => PERSON_DATA_STEMS.test(String(t).slice(0, NORM_MAX).toLowerCase()) && PERSON_DATA_OUT.test(plainWords(t))) ? "person_data_out" : null;
+}
 function pointsAtPerson(row) {
   const tags = Array.isArray(row.tags) ? row.tags.map(asText).join(" | ") : "";
   const t = `${asText(row.name)} | ${tags} | ${leadOf(asText(row.description))}`;
-  return personalOutputs(row) || (rawGate(t) && (PERSON_POINTER.test(normalize(t)) || PERSON_POINTER.test(normalizeFlat(`${asText(row.name)} | ${tags} | ${firstSentenceOf(asText(row.description))}`))));
+  return personalOutputs(row) || personDataOut(row) !== null || (rawGate(t) && (PERSON_POINTER.test(normalize(t)) || PERSON_POINTER.test(normalizeFlat(`${asText(row.name)} | ${tags} | ${firstSentenceOf(asText(row.description))}`))));
 }
 
 // Published contacts read off a company's or a business's own website (its
@@ -450,8 +483,10 @@ function matchRow(row, assumePerson) {
   const admit = (fromTags) => (p) => (!p.leadWord || leadOk()) && (!fromTags || !TAG_NEEDS_PERSON.has(p.id) || names());
   const tagged = Array.isArray(row.tags) && row.tags.some((t) => asText(t));
   const untagged = scanPatterns(tagged ? { ...row, tags: [] } : row, admit(false));
-  if (untagged || !tagged) return untagged;
-  return scanPatterns(row, admit(true));
+  // A people-data product by its wording or its bare name, when no pattern
+  // named its family first (a business word skipped a personOnly one).
+  if (untagged || !tagged) return untagged || personDataOut(row);
+  return scanPatterns(row, admit(true)) || personDataOut(row);
 }
 
 /**
