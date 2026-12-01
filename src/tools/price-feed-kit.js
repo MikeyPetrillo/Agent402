@@ -2,10 +2,11 @@
 //
 //   • price-coingecko: spot prices by coin id, each checked here the way
 //     crypto-price checks its own (src/tools/crypto-kit.js applyPriceCheck):
-//     `stale` from the upstream timestamp and, in USD, `divergencePct`
-//     against a second source, with `check` naming that source. The answer
-//     is this server's computed product over the price read, not the read
-//     passed along.
+//     `stale` and `ageSeconds` from the upstream timestamp and, in USD,
+//     `divergencePct` with its `agreement` word against a second source and
+//     that source's own 24h change, with `check` naming the source. The one
+//     figure of the price source's own in the answer is the price; its 24h
+//     change is read into a band (`move24h`) and not answered.
 //
 // Wallet-only (each call costs egress + counts against the upstream's public
 // rate limit), never PoW-eligible. Covered by scripts/test-price-feed-kit.js.
@@ -16,7 +17,12 @@ import { attribute, creditAnswers, COINGECKO_CREDIT } from "../data-attribution.
 import { markResaleBarred, MARKET_DATA_RESALE_REASON } from "../resale-terms.js";
 import { createCgCache } from "./coingecko-cache.js";
 import { knownIdsGate } from "./crypto-markets-kit.js";
-import { applyPriceCheck, checkCredited, CHECKED_CREDIT } from "./crypto-kit.js";
+import { applyPriceCheck, checkCredited, CHECKED_CREDIT, priceRowComputed } from "./crypto-kit.js";
+import { METHOD_AGREEMENT, METHOD_MOVE } from "./market-computed.js";
+/** The formulas of the answer, carried as `method`. */
+export const FEED_METHOD = `price: the market source's last price, the one figure of its own in this answer. stale: its timestamp is older than 10 minutes; ageSeconds: now less that timestamp. ${METHOD_AGREEMENT} referenceChange24hPct: the second source's oracle price now against its perpetual's price a day earlier, in percent, computed here. move24h (with include24hChange): the 24h move as a band. ${METHOD_MOVE}`;
+/** What the answer stopped returning, carried as `withdrawn`. */
+export const FEED_WITHDRAWN = "change24h is withdrawn (the source's own figure): move24h is its band, and referenceChange24hPct is a 24h change computed from the second source.";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 // DEADLINES (src/upstream-deadline.js): each read has its own cap, composed
 // with the handler budget, and a read that outlives it is a 503 naming the
@@ -97,7 +103,7 @@ export const PRICE_FEED_TOOLS = [
     category: "crypto",
     price: "$0.001",
     description:
-      "Checked live spot price for up to 25 coins by coin id, one row per id in the order asked: prices[] of {id, price, change24h, lastUpdated, stale, divergencePct}. stale is true when the upstream timestamp is older than 10 minutes; divergencePct, in usd, is the gap in percent to the oracle price of the coin's perpetual on Hyperliquid, an on-chain perp exchange (null where it lists none), and check names that second source or says why no check ran (usd-only, no-reference, unavailable). Identify coins by their coin ID slug (bitcoin, ethereum, solana, usd-coin, ...), as an array or a comma-separated string; for ticker symbols (BTC, ETH) plus volume and market cap use crypto-price. Defaults to USD; pass vsCurrency to denominate in EUR, JPY, ETH, BTC, etc. change24h is filled only when include24hChange is true. An unknown id comes back with a null price and is listed in unknown.",
+      "Checked live spot price for up to 25 coins by coin id, one row per id in the order asked: a computed, cross-checked answer, not a market-data feed. prices[] of {id, price, lastUpdated, ageSeconds, stale, divergencePct, agreement, referenceChange24hPct, move24h}. stale is true when the upstream timestamp is older than 10 minutes; divergencePct, in usd, is the gap in percent to the oracle price of the coin's perpetual on Hyperliquid, an on-chain perp exchange (null where it lists none), agreement reads it as agree, drift or diverge, referenceChange24hPct is the 24h change computed here from that second source, and check names it or says why no check ran (usd-only, no-reference, unavailable). Identify coins by their coin ID slug (bitcoin, ethereum, solana, usd-coin, ...), as an array or a comma-separated string; for ticker symbols (BTC, ETH) plus turnover and size bands use crypto-price. Defaults to USD; pass vsCurrency to denominate in EUR, JPY, ETH, BTC, etc. move24h (the 24h move as a band; the percent itself is not returned) is filled only when include24hChange is true. An unknown id comes back with a null price and is listed in unknown.",
     tags: ["crypto", "price", "spot", "market"],
     discovery: {
       bodyType: "json",
@@ -106,7 +112,7 @@ export const PRICE_FEED_TOOLS = [
         properties: {
           ids: { type: ["array", "string"], items: { type: "string" }, description: "Coin IDs (e.g. bitcoin, ethereum, solana): an array, or one comma-separated string. 1-25 entries." },
           vsCurrency: { type: "string", description: "Quote currency (default usd). Supports any vs_currencies value the coin index lists." },
-          include24hChange: { type: "boolean", description: "Include 24h % change in the response (default false)." },
+          include24hChange: { type: "boolean", description: "Fill move24h, the 24h move as a band (default false)." },
         },
         required: ["ids"],
       },
@@ -114,8 +120,8 @@ export const PRICE_FEED_TOOLS = [
         example: {
           count: 2, vsCurrency: "usd", check: "hyperliquid-oracle", credit: CHECKED_CREDIT,
           prices: [
-            { id: "bitcoin", price: 67000.12, change24h: null, lastUpdated: "2026-09-24T14:50:20.000Z", stale: false, divergencePct: 0.03 },
-            { id: "ethereum", price: 3500.05, change24h: null, lastUpdated: "2026-09-24T14:50:20.000Z", stale: false, divergencePct: -0.05 },
+            { id: "bitcoin", price: 67000.12, move24h: null, lastUpdated: "2026-09-24T14:50:20.000Z", ageSeconds: 42, stale: false, divergencePct: 0.03, agreement: "agree", referenceChange24hPct: 1.39 },
+            { id: "ethereum", price: 3500.05, move24h: null, lastUpdated: "2026-09-24T14:50:20.000Z", ageSeconds: 42, stale: false, divergencePct: -0.05, agreement: "agree", referenceChange24hPct: 2.21 },
           ],
         },
       },
@@ -147,11 +153,12 @@ export const PRICE_FEED_TOOLS = [
       const data = await feedFetch(url, { step: "simple price" });
       const prices = ids.map((id) => {
         const row = data[id];
-        if (!row) return { id, price: null, change24h: null, lastUpdated: null, stale: null, divergencePct: null };
+        if (!row) return { id, price: null, move24h: null, lastUpdated: null, ageSeconds: null, stale: null, divergencePct: null, agreement: null, referenceChange24hPct: null };
         return {
           id,
           price: typeof row[vs] === "number" ? row[vs] : null,
-          change24h: wantChange && typeof row[`${vs}_24h_change`] === "number" ? row[`${vs}_24h_change`] : null,
+          // The source's 24h change is read into its band and not answered.
+          move24h: wantChange && typeof row[`${vs}_24h_change`] === "number" ? priceRowComputed({ change: row[`${vs}_24h_change`] }, vs).move24h : null,
           // When CoinGecko last refreshed this price: a spot price without a
           // timestamp cannot be judged fresh or stale.
           lastUpdated: Number.isFinite(row.last_updated_at) ? new Date(row.last_updated_at * 1000).toISOString() : null,
@@ -170,7 +177,7 @@ export const PRICE_FEED_TOOLS = [
       // source. It runs after the refusals above, so an answer that is a 4xx
       // never spends the reference read.
       const check = await applyPriceCheck(prices.filter((p) => data[p.id]).map((p) => [p.id, p]), vs);
-      return checkCredited({ count: prices.length, vsCurrency: vs, check, prices, ...(unknown.length ? { unknown } : {}) }, check);
+      return checkCredited({ count: prices.length, vsCurrency: vs, check, prices, ...(unknown.length ? { unknown } : {}), method: FEED_METHOD, withdrawn: FEED_WITHDRAWN }, check);
     },
   },
 ];
@@ -178,7 +185,9 @@ export const PRICE_FEED_TOOLS = [
 // COINGECKO_ATTRIBUTION in coingecko-rate.js), in the description and as the
 // `credit` field of every answer.
 for (const t of PRICE_FEED_TOOLS) if (t.slug === "price-coingecko") creditAnswers(attribute(t, "coingecko"), COINGECKO_CREDIT);
-// Resale terms (src/resale-terms.js): the source's price as it came.
+// Resale terms (src/resale-terms.js): the answer still carries the source's
+// price as it came (beside the checks computed here), so it is not resold
+// through a third party.
 markResaleBarred(PRICE_FEED_TOOLS, ["price-coingecko"], MARKET_DATA_RESALE_REASON);
 
 // Every handler runs under one budget (src/upstream-deadline.js).
