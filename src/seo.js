@@ -697,7 +697,7 @@ ${flatTiersLine()}
 - [/api/route](${baseUrl}/api/route): Smart Order Router - rank tools across every x402 seller crawled from public registries; \`include:"external"\` excludes Agent402 for neutral cross-seller discovery
 - [/api/route/execute](${baseUrl}/api/route/execute): the SOR that also PAYS. Send a task, and Agent402 resolves the best-matching tool, buys the result from the seller over x402 (any proven seller in the open index, not just ours), and sells it to you with a receipt - one payment, one request, one wallet. You never hold a wallet on their chain or sign up with them. \`{"task":"...","include":"external"}\`. Proportional tiers: ${execTierSentence} - an over-cap task gets a self-correcting 409 naming the tier that fits${catalog["POST /api/decide"] ? `\n- [/api/decide](${baseUrl}/api/decide): a paid decision. Describe a job; get a call-ready plan over this catalog and outside x402 sellers with a recently verified 402: steps, fallbacks, params that validate against each tool's schema, cost and latency estimates. Depth quick $${decidePrices().quick} / plan $${decidePrices().plan} / full $${decidePrices().full}. The ranking formula has no first-party term and every tool carries firstParty. The fee returns as a ${decideCreditHours()}-hour credit toward \`POST /api/decide/execute\`, which runs the plan and is paid from a wallet on Base (it buys from outside sellers with our wallet, so a prepaid credits key or a card does not pay it; third-party steps at the seller's price plus a ${decideRoutingFeePct()}% markup). Its 402 lists \`upto\` first: sign the budget as a ceiling and only what the run spent is charged; \`exact\` follows at the plan's listed step prices, and any part a run does not spend is repaid on chain. A decisionId is kept 30 days; execute it again with \`"replan":true\` to plan the saved task again on current prices and reliability first (the decision price for its depth is added to the quote; the answer's \`replanned\` field lists each changed step). Report outcomes free at \`POST /api/decide/feedback\`.` : ""}
 - [/api/index](${baseUrl}/api/index): the seller index, PAGINATED - one page, 250 max, never the whole set. The response says so: complete false, a Link header with rel=next, and sellerCount for the total. For ONE origin use ?seller=<host>, which pages nothing and returns its full row with crawl history (toolCount is the routes held; toolsTotal and toolsCapped say when a listing was cut at the per-seller cap)
-- [/api/leaderboard](${baseUrl}/api/leaderboard): public on-chain ranking of x402 sellers by Base USDC settled volume, served as the TOP N and never the whole board - 25 rows by default, 50 the ceiling, and \`totalSellers\` carries how many are ranked in all, so a seller you cannot see in the rows may simply rank below them. Only sellers that SETTLED inside \`windowServed\` rank at all (pipeline: public x402 discovery registry → \`eth_getLogs\` on Base USDC → per-call ceiling filter, reported as \`maxCallUsd\` → aggregate by payTo; params \`?sort=usd|calls\`, \`?top=N\`, \`?include=external|all\`) - same data as the MCP tool \`sellers.list\` (listed when a wallet or credits key is set) and the \`agent402-client\` SDK method \`topSellers()\`
+- [/api/leaderboard](${baseUrl}/api/leaderboard): public on-chain ranking of x402 sellers by Base USDC settled volume, served as the TOP N and never the whole board - 25 rows by default, 50 the ceiling, and \`totalSellers\` carries how many are ranked in all, so a seller you cannot see in the rows may simply rank below them. Only sellers that SETTLED inside \`windowServed\` rank at all (pipeline: public x402 discovery registry → \`eth_getLogs\` on Base USDC → per-call ceiling filter, reported as \`maxCallUsd\` → aggregate by payTo; params \`?sort=usd|calls\`, \`?top=N\`, \`?include=external|all\`) - same data as the MCP tool \`sellers.list\` (${sellersListWhere()}) and the \`agent402-client\` SDK method \`topSellers()\`
 - [/api/mpp-index](${baseUrl}/api/mpp-index): the MPP seller index (live-verified WWW-Authenticate: Payment sellers with the payment offers their real 402 makes: method, recipient, currency, chain)
 - [/api/mpp-leaderboard](${baseUrl}/api/mpp-leaderboard): on-chain ranking of MPP sellers by inbound USDC.e transfers on Tempo to their live recipient (window, distinct payers, volume; \`routable\` = the router will pay them)
 - [/.well-known/x402](${baseUrl}/.well-known/x402): one-fetch service manifest (identity, payment options, capability map, MCP, trust signals)
@@ -814,6 +814,17 @@ export function surfaceClause(text) {
 /** /llms.txt: the short index an agent reads first (about 16 KB). Its title,
  *  summary line and sections are taken from the full text, so they never drift;
  *  the skill-pack and per-category tool lists sit in /llms-full.txt. */
+/** Where the MCP tool sellers.list is listed, as a reader can act on it: the
+ *  npm server lists it for a wallet key (mcp/index.js SHOW_ROUTER); the hosted
+ *  connector lists it only while this server's own switch is on
+ *  (src/mcp-http.js), which is the operator's setting and never a caller's,
+ *  so the sentence names the state and not the variable. */
+export function sellersListWhere(env = process.env) {
+  return env.AGENT402_SHOW_ROUTER === "1"
+    ? "listed on the hosted connector, and by the npm server when a wallet key is set"
+    : "listed by the npm server when a wallet key is set";
+}
+
 export function llmsTxt(baseUrl, catalog) {
   const full = llmsFullBody(baseUrl, catalog).split("\n");
   const title = full[0];
@@ -881,7 +892,7 @@ export function llmsTxt(baseUrl, catalog) {
     [`- [/mcp/server-card](`, `- [/mcp/server-card](${baseUrl}/mcp/server-card): MCP server card`],
     [`- [/api/refunds](`, `- [/api/refunds](${baseUrl}/api/refunds?tx=): free refund status of one transaction's payments`],
     // The counting method, the filters and the SDK and MCP readers are in /llms-full.txt.
-    [`- [/api/leaderboard](`, `- [/api/leaderboard](${baseUrl}/api/leaderboard): x402 sellers ranked by Base USDC settled (\`eth_getLogs\`, \`?sort=usd|calls\`); SDK \`topSellers()\`, MCP \`sellers.list\` (listed on hosted /mcp only with \`AGENT402_SHOW_ROUTER=1\`)`],
+    [`- [/api/leaderboard](`, `- [/api/leaderboard](${baseUrl}/api/leaderboard): x402 sellers ranked by Base USDC settled (\`eth_getLogs\`, \`?sort=usd|calls\`); SDK \`topSellers()\`, MCP \`sellers.list\` (${sellersListWhere()})`],
   ];
   const surfaceBrief = (line) => {
     const hit = brief.find(([prefix]) => line.startsWith(prefix));
