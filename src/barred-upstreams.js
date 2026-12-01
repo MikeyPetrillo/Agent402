@@ -23,7 +23,7 @@ export const BARRED_UPSTREAMS = Object.freeze([
     // The source as a source (its index, API, license, credit line or a
     // setting named for it). The bare word is a token's own name in the
     // examples and is not matched.
-    mention: "powered[\\s_-]by[\\s_-]jupiter|jupiter(?:'s)?[\\s_-]?(?:api|index|audit|aggregator|token[\\s_-]index|license|lookup|search)|jupiter_[a-z]",
+    mention: "powered[\\s_-]by[\\s_-]jupiter|jupiter(?:'s)?[\\s_-]?(?:api|index|audit|aggregator|token[\\s_-]index|license|lookup|search)|jupiter_[a-z0-9_]+",
     hosts: Object.freeze(["jup.ag"]),
     reason: "its API license bars passing on content obtained through the API and combining it with content from other sources",
     replacedBy: "src/tools/solana-pool-price.js and the chain reads in src/tools/solana-intel-kit.js (sol-token-safety, sol-token-search, sol-price, token-brief)",

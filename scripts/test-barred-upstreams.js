@@ -26,6 +26,12 @@ ok(B.BARRED_UPSTREAMS.length >= 1 && B.BARRED_UPSTREAMS.every((u) => u.name && u
 // ---- 3. controls first, so a pattern that matches nothing cannot pass -------
 for (const s of ["https://api.gopluslabs.io/api/v1/token_security/1", "api.gopluslabs.io", "GoPlus token_security", "Powered by Go Plus", "go-plus", "GOPLUSLABS.IO"]) ok(re.test(s), `CONTROL: the pattern catches "${s}"`);
 for (const s of ["algoplus", "goplusx", "notgopluslabs.io.example", "go plusher", "plus go"]) ok(!re.test(s), `CONTROL: the pattern passes "${s}"`);
+// The second entry is a source named after a common word, which is also the
+// name of a token in the examples: the source is matched (its hosts, its
+// credit line, its index, API and settings), the bare word is not.
+for (const s of ["https://api.jup.ag/tokens/v2/search?query=x", "lite-api.jup.ag", "static.jup.ag", "Powered by Jupiter.", "Jupiter token index entry", "Jupiter's API", "the Jupiter API license", "JUPITER_API_KEY", "jupiter_ms"]) ok(re.test(s), `CONTROL: the pattern catches "${s}"`);
+for (const s of ['name: "Jupiter"', "Solana Token Due-Diligence Brief: Jupiter (JUP)", "jupiter-exchange-solana", "jup.agency.example", "notjup.ag.example", "Jupiter is a planet"]) ok(!re.test(s), `CONTROL: the pattern passes "${s}"`);
+ok(B.isBarredUpstream("https://api.jup.ag/x") && B.isBarredUpstream("lite-api.jup.ag") && !B.isBarredUpstream("https://jup.ag.example/x"), "the host check reads the second source's hosts too");
 {
   // Each host is read as literal text: a backslash or a metacharacter in a
   // host matches only itself.
@@ -69,6 +75,18 @@ ok(B.isBarredUpstream("https://api.gopluslabs.io/x") && B.isBarredUpstream("gopl
     ok(!re.test(said), `${t.slug}: no description, credit, logo or example names a barred source`);
     ok(t.resaleCleared === true && !t.creditLogo, `${t.slug}: cleared for resale on its computed sources, and carries no logo credit`);
   }
+  // The Solana tools that read the token index before: no attribution key, no
+  // credit sentence but the report source's, no example or description
+  // naming the index, and no handler source reading its host.
+  const { SOLANA_INTEL_TOOLS } = await import("../src/tools/solana-intel-kit.js");
+  const { TOKEN_BRIEF_TOOLS } = await import("../src/tools/token-brief-kit.js");
+  for (const t of [...SOLANA_INTEL_TOOLS, ...TOKEN_BRIEF_TOOLS]) {
+    const said = JSON.stringify({ d: t.description, n: t.name, c: t.credit ?? null, e: t.discovery?.output?.example, s: t.discovery?.inputSchema });
+    ok(!re.test(said) && !t.attribution && !/jupiter/i.test(String(t.credit || "")), `${t.slug}: no description, credit or example names a barred source, and no attribution tail`);
+  }
+  ok(!("jupiter" in DA.ATTRIBUTIONS), "the attribution table has no key for a barred source");
+  const solKits = ["src/tools/solana-intel-kit.js", "src/tools/solana-pool-price.js", "src/tools/token-brief-kit.js"].map((f) => readFileSync(new URL(f, root), "utf8"));
+  ok(solKits.every((k) => !re.test(k)), "the Solana kits name no barred host or source");
   // Each handler's source text reads no barred host.
   const kits = ["src/tools/token-facts.js", "src/tools/token-safety-kit.js", "src/tools/token-risk-kit.js"].map((f) => readFileSync(new URL(f, root), "utf8"));
   ok(kits.every((k) => !re.test(k)), "the token kits name no barred host or source");
