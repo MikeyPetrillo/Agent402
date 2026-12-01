@@ -11,7 +11,8 @@
 //      refund ledger's booking) once, on the sale's proof and to the payer
 //      the sale was booked to (the one the gate verified);
 //   b. no sale under the key and no sale of the tool in the window that
-//      names no run: "You were not charged", as before;
+//      names no run: "No charge for it is on our books", with where a
+//      payment the wallet shows is checked (never the absolute "not charged");
 //   c. a record with neither key nor payer: neither claim;
 //   d. a record made before runs named a key (a payer, no key): a sale found
 //      for it cannot be tied to it (neither claim, nothing booked), none
@@ -73,9 +74,12 @@ const restart = async (dir, opts = {}) => {
   await s.orphansChecked?.();
   return { s, booked, logs };
 };
-const charged = (r, tx) => r?.status === "failed" && /payment settled before the restart/.test(r.statusMessage) && (!tx || r.statusMessage.includes(tx)) && !/not charged/i.test(r.statusMessage);
-const notCharged = (r) => r?.status === "failed" && /You were not charged/.test(r.statusMessage) && /not charged/.test(r.error?.message || "");
-const neither = (r) => r?.status === "failed" && /restart/.test(r.statusMessage) && !/not charged/i.test(r.statusMessage) && !/settled before the restart/.test(r.statusMessage) && /\/api\/refunds\/lookup\?tx=/.test(r.statusMessage) && !/not charged/i.test(r.error?.message || "");
+const charged = (r, tx) => r?.status === "failed" && /payment settled before the restart/.test(r.statusMessage) && (!tx || r.statusMessage.includes(tx)) && !/not charged|no charge/i.test(r.statusMessage);
+// No sale on the books: the words say that, never the absolute "not charged"
+// (a settlement sent just before the restart may have landed unbooked), and
+// say where a payment the wallet shows is checked.
+const notCharged = (r) => r?.status === "failed" && /No charge for it is on our books/.test(r.statusMessage) && !/not charged/i.test(r.statusMessage) && /If your wallet shows a payment for this call, check it, free, by its transaction at GET \/api\/refunds\/lookup\?tx=<hash>/.test(r.statusMessage) && /no charge on our books/.test(r.error?.message || "") && !/not charged/i.test(r.error?.message || "");
+const neither = (r) => r?.status === "failed" && /restart/.test(r.statusMessage) && !/not charged|no charge/i.test(r.statusMessage) && !/settled before the restart/.test(r.statusMessage) && /\/api\/refunds\/lookup\?tx=/.test(r.statusMessage) && !/not charged|no charge/i.test(r.error?.message || "");
 
 // a. charged: the run's own sale, under its key.
 {
@@ -91,7 +95,7 @@ const neither = (r) => r?.status === "failed" && /restart/.test(r.statusMessage)
   const r = s.get(rec.taskId);
   ok(charged(r, TX), `a. a run whose own sale is on the books says its payment settled and names the transaction (${String(r?.statusMessage).slice(0, 140)})`);
   ok(/recorded as owed in our refund ledger and repaid after review/.test(r.statusMessage) && r.statusMessage.includes(`/api/refunds/lookup?tx=${TX}`), "a. ...and that the charge is owed back after review, with the free lookup");
-  ok(!/not charged/i.test(r.error?.message || "") && /payment settled/.test(r.error?.message || ""), `a. the error says the same (${r.error?.message})`);
+  ok(!/not charged|no charge/i.test(r.error?.message || "") && /payment settled/.test(r.error?.message || ""), `a. the error says the same (${r.error?.message})`);
   ok(booked.length === 1 && booked[0].slug === "research" && booked[0].receipt.success === true && booked[0].receipt.transaction === TX && booked[0].receipt.payer === W("5A01").toLowerCase() && booked[0].receipt.network === "eip155:8453" && booked[0].priceUsd === 0.5, `a. the charge is booked once, on the sale's proof, to the payer the sale was booked to (${JSON.stringify(booked)})`);
   const again = await restart(dir);
   ok(again.booked.length === 0, "a. a later boot books nothing more for a run already worded");
