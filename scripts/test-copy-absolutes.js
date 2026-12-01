@@ -1252,7 +1252,8 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     && /authorizationValidBefore/.test(UNC) && /lastValidRound/.test(UNC) && /expirationLedger/.test(UNC) && /names none, before the paying wallet shows/.test(UNC)
     && /settled_refund_owed was charged/.test(UNC) && /booked as owed/.test(UNC) && /refundStatusUrl/.test(UNC),
     "the shared clause names the unconfirmed and the owed receipts, the instruction scoped to the answer's expiry or the wallet, and both retry verbs");
-  ok(claims >= 8, `the success:false not-charged claim is found where it is made (${claims} places)`);
+  // Seven places: the README's own copy of the failed-call point is gone (it links wiki/Why-Pay-Here.md, read here).
+  ok(claims >= 7, `the success:false not-charged claim is found where it is made (${claims} places)`);
   ok(bare.length === 0, `every success:false not-charged claim carries the unconfirmed-receipt clause${bare.length ? ` (missing: ${bare.join(", ")})` : ""}`);
   ok("a PAYMENT-RESPONSE with success: false means settlement was refused, you were not charged on x402.".match(CLAIM) && !carries("receipt success:false, safe to retry."),
     "control: the unscoped sentence is matched and is not taken as carrying the clause");
@@ -1442,7 +1443,8 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
         if (!/A call paid before it ran answers (?:\\?`)?(?:\$\{C\("charged: true"\)\}|charged: true)/.test(text.slice(m.index, m.index + 1600))) missing.push(`${rel}:${text.slice(0, m.index).split("\n").length}`);
       }
     }
-    ok(n >= 4 && missing.length === 0, `every "no receipt, or success:false" claim says a call paid before it ran answers charged: true (${n} places${missing.length ? `; missing: ${missing.join(", ")}` : ""})`);
+    // Three places since the README links the wiki page for this point and no longer repeats it.
+    ok(n >= 3 && read("wiki/Why-Pay-Here.md").match(RECEIPT) && missing.length === 0, `every "no receipt, or success:false" claim says a call paid before it ran answers charged: true (${n} places${missing.length ? `; missing: ${missing.join(", ")}` : ""})`);
   }
 
   // Served surfaces print the sentence only while runs can settle first: no

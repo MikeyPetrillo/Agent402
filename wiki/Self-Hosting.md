@@ -175,3 +175,59 @@ TARGET_URL=http://localhost:3000 node scripts/test-all.js
 - [[Operations]]: CI pipeline, heartbeat watchdog, deploys
 - [[Configuration]], [[Troubleshooting]] and [[Upgrading]]
 - Per rail: [[Solana]], [[Stellar]], [[Algorand]], [[Tempo]], [[Card Payments|Card-Payments]], [[Credits]]
+
+## Optional: charge per call with x402
+
+The same server can require payment per call - useful if you host a public
+instance. Payments are the default posture: a bare `npm start` **fails closed**,
+exiting unless `WALLET_ADDRESS` is set - running without payments is the
+explicit opt-in (`FREE_MODE=true npm start`). To charge, set `WALLET_ADDRESS`
++ CDP facilitator keys (free at [portal.cdp.coinbase.com](https://portal.cdp.coinbase.com))
+and agents pay in USDC on Base (or Solana, Polygon, Arbitrum One, Monad, Celo, Avalanche C-Chain, Sei, OP Mainnet, Arc, Ink, Stellar,
+Algorand - or USDG on Robinhood Chain via `PAYMENT_NETWORKS=…,robinhood` +
+`ROBINHOOD_FACILITATOR_URL`) via standard x402 clients:
+
+Every 402 is valid under `@x402/core`'s own schemas (at most five tags, CI-checked
+on all routes) and carries a typed output schema twice: in the `bazaar` discovery
+extension and as `accepts[0].outputSchema` on the first accept, so a client that
+reads the spec's field sees the response shape before paying.
+
+Optional: `GATEWAY_NANOPAYMENTS=on` adds a Circle Gateway batched accept on Arc
+and Base beside the plain one (same price, same payTo; buyers who deposited
+USDC into Gateway sign per call with no gas, and Gateway settles off chain into
+your Gateway balance, withdrawn with `scripts/gateway-withdraw.js`). Off by
+default; see the wiki's Self-Hosting page. Buyers pay it from `agent402-client`
+with the `gateway` option ([wiki: Circle Gateway](https://github.com/MikeyPetrillo/Agent402/wiki/Circle-Gateway)).
+
+```js
+import { wrapFetchWithPayment } from "@x402/fetch";
+import { x402Client } from "@x402/core/client";
+import { registerExactEvmScheme } from "@x402/evm/exact/client";
+import { privateKeyToAccount } from "viem/accounts";
+
+const client = new x402Client();
+registerExactEvmScheme(client, { signer: privateKeyToAccount(KEY) });
+const payFetch = wrapFetchWithPayment(fetch, client);
+const res = await payFetch("https://agent402.tools/api/extract", {
+  method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ url: "https://agent402.tools/guides/x402-in-5-minutes" }),
+});
+```
+
+**MPP dual-stack.** The paywall also speaks MPP (Machine Payments Protocol -
+the IETF-track `Payment` HTTP auth scheme from [tempoxyz/mpp](https://github.com/tempoxyz/mpp)):
+the same 402 carries a `WWW-Authenticate: Payment` challenge, `Authorization:
+Payment` credentials settle, and settled responses return a `Payment-Receipt`.
+MPP has two methods here: `evm` settles identically to x402 (EIP-3009 USDC,
+same facilitator, same price); `tempo` settles natively via
+[Tempo](https://tempo.com)'s own relay (TIP-1034/TIP-20, no x402 facilitator
+involved) - a genuinely separate settlement path, set `TEMPO_API_KEY` to
+enable it. An [`mppx`](https://www.npmjs.com/package/mppx) client works out
+of the box for either method; set `MPP_SECRET_KEY` to enable the shim on your
+own instance. Same URL either way - the buyer's client picks the dialect.
+
+Agents without a wallet still use every pure-CPU tool by solving a single-use
+sha256 proof-of-work (a fraction of a second on a laptop; the MCP servers do it automatically). Details:
+[wiki: Paying with x402](https://github.com/MikeyPetrillo/Agent402/wiki/Paying-with-x402)
+· [Paying with MPP](https://github.com/MikeyPetrillo/Agent402/wiki/Paying-with-MPP)
+· [Paying with Compute](https://github.com/MikeyPetrillo/Agent402/wiki/Paying-with-Compute).

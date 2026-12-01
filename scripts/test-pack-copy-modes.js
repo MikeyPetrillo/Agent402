@@ -145,7 +145,8 @@ ok(/token the wallet holds/.test(pack?.tagline || "") && !/for a given address|c
   const texts = files.map((f) => [f, readFileSync(new URL(f, ROOT), "utf8")]);
   const named = texts.filter(([, body]) => body.split("\n").some(namesOne)).map(([f]) => f);
   const found = texts.flatMap(([f, body]) => lineFindings(f, body));
-  ok(named.includes("README.md") && named.includes("wiki/Tool-Catalog.md") && found.length === 0, `no README, wiki or docs line says a look-back tool returns a series (${named.length} files name one)${found.length ? `: ${found.join("; ")}` : ""}`);
+  // The README's catalog section, which named these tools, lives on wiki/Tool-Catalog.md; the README is still read.
+  ok(files.includes("README.md") && named.includes("wiki/Tool-Catalog.md") && found.length === 0, `no README, wiki or docs line says a look-back tool returns a series (${named.length} files name one)${found.length ? `: ${found.join("; ")}` : ""}`);
   const packStrings = (p) => { const out = [p.tagline, p.useCase, p.claudePrompt, ...(p.workflow || [])]; for (const stock of [true, false]) { const c = packPageCopy(p, { stock }); out.push(c.lead, c.use, ...(c.steps || [])); } return out.filter(Boolean); };
   // Sentence by sentence: one that names only the pack's other tools (a
   // stock-history step does return daily closes) is about those tools.

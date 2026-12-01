@@ -551,7 +551,8 @@ for (const [name, html] of [["/reports", humanReportsPage("https://agent402.tool
     for (const n of r.names) seen.add(n);
     for (const w of r.wrong) stale.push(`${f}: ${w}`);
   }
-  for (const f of ["README.md", "wiki/LLM-Gateway.md", "wiki/x402-Index-and-Router.md", "wiki/MCP-Connector.md", "mcp/README.md", "docs/base-mcp-plugin.md", "mcp/index.js"]) ok(quoting.includes(f), `${f} types the tier ladder and is read`);
+  // The README's index section, which typed the ladder, lives on wiki/x402-Index-and-Router.md.
+  for (const f of ["wiki/LLM-Gateway.md", "wiki/x402-Index-and-Router.md", "wiki/MCP-Connector.md", "mcp/README.md", "docs/base-mcp-plugin.md", "mcp/index.js"]) ok(quoting.includes(f), `${f} types the tier ladder and is read`);
   ok(quotes >= 30 && [...byName.keys()].every((n) => seen.has(n)), `${quotes} typed tier figures on ${quoting.length} surfaces, every tier among them - if this drops the check below is vacuous`);
   ok(stale.length === 0, `every typed route-execute tier price and cap equals the catalog's${stale.length ? ` - ${stale.join(" | ")}` : ""}`);
 }
