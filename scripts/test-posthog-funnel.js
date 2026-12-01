@@ -466,6 +466,24 @@ try {
   ok(forced.ok === true, `key + POSTHOG_FORCE=true overrides a non-prod NODE_ENV (got ${JSON.stringify(forced)})`);
   const nokey = await initWith({ NODE_ENV: "production" });
   ok(nokey.ok === false && nokey.reason === "no-key", `no key stays a no-op regardless of NODE_ENV (got ${JSON.stringify(nokey)})`);
+  // Every event carries the build as $release_id: the client is built with
+  // POSTHOG_RELEASE_ID set from the commit (the short form /health reports),
+  // and a value the host sets wins.
+  const releaseWith = (env) => new Promise((resolve) => {
+    const p = spawn(process.execPath, ["--input-type=module", "-e",
+      'const m = await import(new URL("../src/posthog.js", "file://" + process.cwd() + "/scripts/").href); const r = m.initPostHog(); console.log(JSON.stringify({ ok: r.ok, env: process.env.POSTHOG_RELEASE_ID ?? null, client: m._posthogClientReleaseIdForTest() }))'],
+      { env: { PATH: process.env.PATH, ...env }, cwd: process.cwd(), stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    p.stdout.on("data", (d) => { out += d; });
+    p.on("close", () => { try { resolve(childJson(out)); } catch { resolve({ ok: null, raw: out }); } });
+  });
+  const SHA = "0123456789abcdef0123456789abcdef01234567";
+  const built = await releaseWith({ ...FAKE, NODE_ENV: "production", RAILWAY_GIT_COMMIT_SHA: SHA });
+  ok(built.ok === true && built.env === "0123456" && built.client === "0123456", `the client stamps the build's short commit as $release_id (got ${JSON.stringify(built)})`);
+  const hostSet = await releaseWith({ ...FAKE, NODE_ENV: "production", RAILWAY_GIT_COMMIT_SHA: SHA, POSTHOG_RELEASE_ID: "release-7" });
+  ok(hostSet.client === "release-7", `a POSTHOG_RELEASE_ID set on the host wins (got ${JSON.stringify(hostSet)})`);
+  const none = await releaseWith({ ...FAKE, NODE_ENV: "production" });
+  ok(none.ok === true && none.env === null && none.client == null, `no commit known: no release id is invented (got ${JSON.stringify(none)})`);
 }
 
 // The call site must hand over the resource the buyer's v2 payload names: v2

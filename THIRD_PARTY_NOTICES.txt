@@ -109,8 +109,8 @@ Packages: 512. Licenses: MIT 388, Apache-2.0 79, ISC 21, BSD-2-Clause 7, BSD-3-C
   @payai/facilitator@2.4.6  Apache-2.0
   @pdf-lib/standard-fonts@1.0.0  MIT
   @pdf-lib/upng@1.0.1  MIT
-  @posthog/core@1.69.2  MIT
-  @posthog/types@1.427.1  MIT
+  @posthog/core@1.69.3  MIT
+  @posthog/types@1.428.0  MIT
   @redis/bloom@6.4.0  MIT
   @redis/client@6.4.0  MIT
   @redis/json@6.4.0  MIT
@@ -425,7 +425,7 @@ Packages: 512. Licenses: MIT 388, Apache-2.0 79, ISC 21, BSD-2-Clause 7, BSD-3-C
   postgres-bytea@1.0.1  MIT
   postgres-date@1.0.7  MIT
   postgres-interval@1.2.0  MIT
-  posthog-node@6.0.6  MIT
+  posthog-node@6.2.1  MIT
   pptxgenjs@4.0.1  MIT
   process-nextick-args@2.0.1  MIT
   proxy-addr@2.0.8  MIT

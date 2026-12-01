@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1181 variables in 118 groups.
+1182 variables in 118 groups.
 
 ## Contents
 
@@ -898,6 +898,7 @@ holds it.
 | `POSTHOG_PROXY_MAX_CONCURRENT` | PostHog proxy maximum concurrent requests. |  | `src/server.js` |
 | `POSTHOG_PROXY_MAX_PER_MIN` | PostHog proxy requests per minute, per IP. |  | `src/server.js` |
 | `POSTHOG_PROXY_TIMEOUT_MS` | PostHog proxy upstream timeout, in milliseconds. |  | `src/server.js` |
+| `POSTHOG_RELEASE_ID` | The release id every PostHog event carries ($release_id). Unset, the server sets it to the build's short commit, the one /health reports. |  | `src/posthog.js` |
 | `POSTHOG_TEST_CAPTURE` | Posthog test capture. |  | `src/posthog.js` |
 
 ## POW
@@ -947,7 +948,7 @@ holds it.
 | `RAILWAY_DEPLOYMENT_ID` | Railway deployment id. | `local` | `src/state-db.js` |
 | `RAILWAY_ENVIRONMENT` | Railway environment. |  | `src/model-catalog.js`, `src/production-env.js` |
 | `RAILWAY_ENVIRONMENT_NAME` | Railway environment name. |  | `src/mcp-loopback.js`, `src/model-catalog.js`, `src/production-env.js` and 1 more |
-| `RAILWAY_GIT_COMMIT_SHA` | Build id the host platform provides; read for /health, the MCP version and asset URLs. |  | `src/ledger-chrome.js`, `src/mcp-http.js`, `src/server.js` |
+| `RAILWAY_GIT_COMMIT_SHA` | Build id the host platform provides; read for /health, the MCP version and asset URLs. |  | `src/ledger-chrome.js`, `src/mcp-http.js`, `src/posthog.js` and 1 more |
 | `RAILWAY_PUBLIC_DOMAIN` | Railway public domain. |  | `src/x402-index.js` |
 | `RAILWAY_REPLICA_ID` | Railway replica id. | `local` | `src/monitor-scheduler.js`, `src/state-db.js`, `src/tool-failure-monitor.js` |
 | `RAILWAY_STATIC_URL` | Railway static URL. |  | `src/x402-index.js` |
@@ -1688,7 +1689,7 @@ holds it.
 | `GA_MEASUREMENT_ID` | Analytics measurement id. |  | `src/ledger-chrome.js` |
 | `GITHUB_TOKEN` | GitHub token (a credential, set on the host); the github-repo tool sends it to lift the keyless rate limit. |  | `src/tools/enrich-kit.js` |
 | `GITHUB_TRAFFIC_TOKEN` | Github traffic token (a credential, set on the host). |  | `src/transparency.js` |
-| `GIT_COMMIT_SHA` | Build id for /health, the MCP version and asset URLs when the host platform does not provide one. | `dev` | `src/ledger-chrome.js`, `src/mcp-http.js`, `src/server.js` |
+| `GIT_COMMIT_SHA` | Build id for /health, the MCP version and asset URLs when the host platform does not provide one. | `dev` | `src/ledger-chrome.js`, `src/mcp-http.js`, `src/posthog.js` and 1 more |
 | `GLAMA_MAINTAINER_EMAIL` | Maintainer address published in /.well-known/glama.json (a fork sets its own). | `help@agent402.tools` | `src/server.js` |
 | `GOOGLE_SITE_VERIFICATION` | Google site verification. |  | `src/ledger-chrome.js` |
 | `GSC_SERVICE_ACCOUNT_JSON` | Search Console service account JSON. |  | `src/search-data.js` |

@@ -715,6 +715,7 @@
     "POSTHOG_EXCEPTION_SAMPLE": "Share of errors sent to PostHog, 0 to 1.",
     "POSTHOG_FORCE": "Posthog force.",
     "POSTHOG_HOST": "Posthog host.",
+    "POSTHOG_RELEASE_ID": "The release id every PostHog event carries ($release_id). Unset, the server sets it to the build's short commit, the one /health reports.",
     "POSTHOG_PAYWALL_FLUSH_MS": "Posthog paywall flush, in milliseconds.",
     "POSTHOG_PROXY_INFLIGHT_STALE_MS": "PostHog proxy in-flight entry lifetime, in milliseconds.",
     "POSTHOG_PROXY_MAX_BYTES": "PostHog proxy maximum answer bytes.",
