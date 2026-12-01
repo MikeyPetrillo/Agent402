@@ -643,6 +643,19 @@ The server log carries a [tweet-queue] line for every outcome (ids and status co
       : "/api/gateway-status reports sanctionsReport.status=due: an event in the private sanctions store needs a report within ten business days. Read /__operator/sanctions-events.json, file it as the private procedure says, then mark it filed (POST /__operator/sanctions-events/filed). Auto-closes when the word reads clear."),
   },
   {
+    // A child-safety event awaiting review (childSafetyReport on
+    // /api/gateway-status, src/child-safety-events.js): pending (under a day
+    // old) and due (older) page until an operator marks it; clear closes;
+    // unknown or absent does neither. Same title as heartbeat.yml.
+    title: "Scheduled check needs review: child-safety-report",
+    verdict: ({ gateway: b }) => {
+      const w = b.childSafetyReport?.status;
+      if (w === "pending" || w === "due") return "bad";
+      return w === "clear" ? "good" : "quiet";
+    },
+    body: ({ gateway: b }) => `/api/gateway-status reports childSafetyReport.status=${b.childSafetyReport?.status === "due" ? "due" : "pending"}: an event in the private child-safety store awaits review. Read /__operator/child-safety-events.json, follow the private procedure, then mark it (POST /__operator/child-safety-events/mark: reported with the report id, or not-reportable with a reason). Auto-closes when the word reads clear.`,
+  },
+  {
     // Owed refunds and unspent credit balances an unclaimed-property report
     // lists (unclaimedReport on /api/gateway-status, operator-only: answered
     // to this Worker's probe token, src/refund-dormancy.js):

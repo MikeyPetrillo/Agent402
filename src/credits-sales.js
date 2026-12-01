@@ -38,12 +38,18 @@ export const creditsHoldersServed = () => creditsSalesSwitch() && creditsGuardsR
 // scripts/test-nc-sales-tax.js checks they match).
 export const TERMS_VERSION = "2026-12-02";
 
+// Hard ceilings in code: credits stay a small, closed-loop balance spent only
+// on our own services whatever the settings say. A setting may lower either
+// limit below its ceiling, never raise it above (scripts/test-credits-sales-gate.js).
+export const CREDITS_BALANCE_CEILING_USD = 1000;
+export const CREDITS_DAILY_CEILING_USD = 5000;
+
 // The most one buyer may buy in any 24 hours (CREDITS_DAILY_MAX_USD, default
-// $50), in cents. Read at call time; src/credits.js enforces it, and a pack
-// above it is not offered.
+// $50, never above CREDITS_DAILY_CEILING_USD), in cents. Read at call time;
+// src/credits.js enforces it, and a pack above it is not offered.
 export const creditsDailyMaxCents = () => {
   const n = Number(process.env.CREDITS_DAILY_MAX_USD);
-  return Math.round((Number.isFinite(n) && n > 0 ? n : 50) * 100);
+  return Math.round(Math.min(Number.isFinite(n) && n > 0 ? n : 50, CREDITS_DAILY_CEILING_USD) * 100);
 };
 
 // Purchase checks (src/credits.js): counts in windows, read at call time from
@@ -62,7 +68,7 @@ export const mcpOAuthGuards = () => {
 export const PURCHASE_REFUSED = "This purchase can't be completed right now. Try again later or contact help@agent402.tools.";
 
 // The most one key's balance may hold (CREDITS_BALANCE_MAX_USD, default $100,
-// the largest pack), in cents. A purchase issues a new key holding one pack; a
+// the largest pack, never above CREDITS_BALANCE_CEILING_USD), in cents. A purchase issues a new key holding one pack; a
 // top-up from the balance page adds a pack to it. A pack above the cap is not
 // offered and a checkout for it is refused; a top-up the balance has no room
 // for is refused before payment, with the room stated; a paid session above
@@ -70,7 +76,7 @@ export const PURCHASE_REFUSED = "This purchase can't be completed right now. Try
 // in full and adds nothing (src/credits.js). Read at call time.
 export const creditsBalanceMaxCents = () => {
   const n = Number(process.env.CREDITS_BALANCE_MAX_USD);
-  return Math.round((Number.isFinite(n) && n > 0 ? n : 100) * 100);
+  return Math.round(Math.min(Number.isFinite(n) && n > 0 ? n : 100, CREDITS_BALANCE_CEILING_USD) * 100);
 };
 
 // The date the text /terms and /privacy show only while credits are on sale

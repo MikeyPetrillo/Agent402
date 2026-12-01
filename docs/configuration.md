@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1184 variables in 118 groups.
+1186 variables in 118 groups.
 
 ## Contents
 
@@ -289,12 +289,11 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `CREDITS_ABANDONED_HOLD_MS` | Credits abandoned hold, in milliseconds. |  | `src/credits.js` |
-| `CREDITS_BALANCE_MAX_USD` | The most one credits key's balance may hold, in USD; a pack or top-up above it is not offered. | `100` | `src/changelog.js`, `src/credits-sales.js` |
-| `CREDITS_DAILY_MAX_USD` | The most one buyer may buy in prepaid credits in any 24 hours, in USD; a pack above it is not offered. | `50` | `src/credits-sales.js` |
+| `CREDITS_BALANCE_MAX_USD` | The most one credits key's balance may hold, in USD; a pack or top-up above it is not offered. Never above the code ceiling CREDITS_BALANCE_CEILING_USD (1000): a larger value reads as the ceiling. | `100` | `src/changelog.js`, `src/credits-sales.js` |
+| `CREDITS_DAILY_MAX_USD` | The most one buyer may buy in prepaid credits in any 24 hours, in USD; a pack above it is not offered. Never above the code ceiling CREDITS_DAILY_CEILING_USD (5000): a larger value reads as the ceiling. | `50` | `src/credits-sales.js` |
 | `CREDITS_DEBIT_WAIT_MS` | Credits debit wait, in milliseconds. | `3000` | `src/credits.js` |
 | `CREDITS_DIR` | Card store directories when no state database is set (default <data root>/credits and <data root>/human-checkout). |  | `src/credits.js` |
 | `CREDITS_EFW_AUTO_REFUND` | off, false, 0 or no stops the card refund made without review of a key's unspent balance after an early fraud warning (the key is still frozen and the balance listed as owed); on by default, inside the private table's day total (CREDITS_GUARDS_JSON). |  | `src/credits.js` |
-| `CREDITS_EU_UK_REQUIRE_TAX_ID` | Credits eu uk require tax id. |  | `src/credits.js` |
 | `CREDITS_GUARDS_FILE` | A file holding the private credits table, read when CREDITS_GUARDS_JSON is unset. |  | `src/credits-guards.js` |
 | `CREDITS_GUARDS_JSON` | The private credits table (src/credits-guards.js): purchase checks, the card review outcomes a purchase is refused on, the automatic fraud-warning refund day total, the failed credits key bound, the connector sign-in limits and the balance page sign-in email budgets, as raw JSON or base64. A credential-like secret set on the host; never committed. Without a complete table credit sales and the connector sign-in stay off. docs/example-credits-guards.json shows the format. |  | `src/credits-guards.js` |
 | `CREDITS_HOLD_REFRESH_MAX_MS` | Credits hold refresh maximum, in milliseconds. |  | `src/credits.js` |
@@ -1422,7 +1421,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `STRIPE_AUTOMATIC_TAX` | Stripe automatic tax. |  | `src/human-checkout.js`, `src/stripe-subscriptions.js` |
+| `STRIPE_AUTOMATIC_TAX` | true computes tax on report and monitor checkouts, taken out of the tax-included price (src/checkout-tax.js); unset adds no tax line. Turn it on only once the tax registrations are added in Stripe. |  | `src/checkout-tax.js` |
 | `STRIPE_PROFILE_ID` | Stripe profile id. |  | `src/mpp-stripe.js` |
 | `STRIPE_SECRET_KEY` | Turns on card checkout, monitors and the card wire (a credential, set on the host). |  | `src/human-checkout.js`, `src/mpp-stripe.js`, `src/server.js` and 2 more |
 | `STRIPE_WEBHOOK_SECRET` | Verifies Stripe webhook signatures (a credential, set on the host). |  | `src/stripe-subscriptions.js` |
@@ -1664,6 +1663,7 @@ holds it.
 | `CHAIN_SELLER_VIEW_MEMO_MAX_MB` | Chain seller view memo maximum MB. |  | `src/server.js` |
 | `CHALLENGE_VARIABLE_MAX_BYTES` | Challenge variable maximum bytes. |  | `src/payments.js` |
 | `CHARGED_FAILURE_ALARM_HOURS` | Hours a paid call that settled and then answered an error keeps the chargedFailures status word on recent. Unset = 6. | `6` | `src/server.js` |
+| `CHILD_SAFETY_EVENTS_FILE` | The child-safety events file when no state database is set (default agent402-child-safety-events.json under /data or the temp directory; src/child-safety-events.js). |  | `src/child-safety-events.js` |
 | `CHUNK_BLOCKS` | Chunk blocks. | `9000` | `src/leaderboard.js` |
 | `CI` | Set by CI runners; while set, the index crawlers stay off unless their switch is on. |  | `src/crawl-switch.js` |
 | `COHORT_CALLS_PER_HOUR` | Cohort calls per hour. |  | `src/sales-ledger.js` |
@@ -1744,6 +1744,8 @@ holds it.
 | `PDF_QUEUE_MAX` | PDF queue maximum. |  | `src/tools/pdf-offthread.js` |
 | `PDF_WORKERS_MAX` | PDF workers maximum. |  | `src/tools/pdf-offthread.js` |
 | `PORT` | TCP port the server listens on (0 asks the kernel for a free one; the bound port is printed in the listening line). | `3000` | `src/server.js` |
+| `PRIVACY_EU_REPRESENTATIVE` | Our EU data protection representative, JSON (raw or base64) with name, address, email and an optional since date (YYYY-MM-DD); /privacy and /dpa print it only while set, and the operator view of /api/gateway-status reads privacyRepresentatives attention while it or the UK one is unset (src/privacy-representatives.js). |  | `src/privacy-representatives.js` |
+| `PRIVACY_UK_REPRESENTATIVE` | Our UK data protection representative, in the same JSON form as PRIVACY_EU_REPRESENTATIVE (src/privacy-representatives.js). |  | `src/privacy-representatives.js` |
 | `QUOTE_DRIFT_FACTOR` | Quote drift factor. |  | `src/x402-index.js` |
 | `QUOTE_MAX_AGE_MS` | Quote maximum age, in milliseconds. |  | `src/crawl-cadence.js` |
 | `RAILS_TEST_GRADUATE` | Rails test graduate. |  | `src/rails.js` |

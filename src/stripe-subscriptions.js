@@ -23,6 +23,7 @@ import { cleanSaleSource } from "./sale-source.js";
 import { appendPeriodReceipt } from "./receipt-signing.js";
 import { shared } from "./shared-limits.js";
 import { createWithConsent, autoRenewField, START_NOW_FIELD, monitorRenewalStatement, consentRecordOf } from "./checkout-consent.js";
+import { checkoutTaxFields, lineTaxFields, productTaxFields } from "./checkout-tax.js";
 
 // The monitoring products. Each subscribes to a `target` (a domain, a fund,
 // etc.) and re-runs a report kind on a cadence (src/monitor-scheduler.js).
@@ -174,7 +175,7 @@ const shapeTally = (t) => (t && typeof t === "object" ? { ...emptyTally(), ...t,
  *   while signing is off; called on invoice.paid with an amount paid, and the
  *   answer is kept on the record (`signedReceipts`, the newest last)
  */
-export function createStripeSubscriptions({ stripe, baseUrl, storePath, validateTarget = {}, onInvoicePaid, onPaymentSession, onChargeReversed, onDisputeClosed, onRefundUpdated, onFraudWarning = null, onPaymentFailed = null, signPeriod = null }) {
+export function createStripeSubscriptions({ stripe, baseUrl, storePath, validateTarget = {}, onInvoicePaid, onPaymentSession, onChargeReversed, onDisputeClosed, onRefundUpdated, onFraudWarning = null, onPaymentFailed = null, onTaxIdUpdated = null, signPeriod = null }) {
   const path = storePath || STORE_PATH();
   const doc = createJsonDocument({ file: path, log: () => {} });
   const tallyDoc = createJsonDocument({ file: path + TALLY_SUFFIX, log: () => {} });
@@ -409,14 +410,17 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
     const session = await createWithConsent(stripe, {
       mode: "subscription",
       custom_fields: [autoRenewField(p.price), START_NOW_FIELD],
-      ...(String(process.env.STRIPE_AUTOMATIC_TAX || "").toLowerCase() === "true" ? { automatic_tax: { enabled: true } } : {}),
+      // Billing address, tax ID, and the computed tax only while
+      // STRIPE_AUTOMATIC_TAX=true (src/checkout-tax.js).
+      ...checkoutTaxFields({ mode: "subscription" }),
       line_items: [{
         quantity: 1,
         price_data: {
           currency: "usd",
           unit_amount: p.price,
           recurring: { interval: "month" },
-          product_data: { name: p.label, description: `Monitoring: ${target.slice(0, 120)}` },
+          ...lineTaxFields(),
+          product_data: { name: p.label, description: `Monitoring: ${target.slice(0, 120)}`, ...productTaxFields() },
         },
       }],
       // metadata rides on BOTH the session and the subscription, so either the
@@ -644,7 +648,7 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
             // The claim could not be read: not acknowledged, so Stripe delivers
             // the event again and the claim decides then.
             if (first === null) { stored = false; break; }
-            if (first) { try { onInvoicePaid({ invoiceId: inv.id, subId, product: (subId && store.get(subId)?.product) || null, amountUsd: inv.amount_paid / 100, customer: inv.customer, source: cleanSaleSource((inv.parent?.subscription_details?.metadata || inv.subscription_details?.metadata || {}).source) }); } catch { /* accounting never breaks the webhook */ } }
+            if (first) { try { onInvoicePaid({ invoiceId: inv.id, subId, product: (subId && store.get(subId)?.product) || null, amountUsd: inv.amount_paid / 100, customer: inv.customer, source: cleanSaleSource((inv.parent?.subscription_details?.metadata || inv.subscription_details?.metadata || {}).source), billing: inv.customer_address || null }); } catch { /* accounting never breaks the webhook */ } }
           }
           break;
         }
@@ -705,6 +709,14 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
             const card = obj?.last_payment_error?.payment_method?.card || null;
             try { await onPaymentFailed({ source: typeof obj.metadata.ref_source === "string" ? obj.metadata.ref_source : null, cardFingerprint: card?.fingerprint || null }); } catch { /* never fail the webhook on a hook */ }
           }
+          break;
+        }
+        case "customer.tax_id.updated": {
+          // A tax ID's check with the authority finished (verified or not):
+          // a credits session held for it is claimed again (the hook).
+          const obj = event.data.object;
+          const customer = idOf(obj?.customer);
+          if (customer && typeof onTaxIdUpdated === "function") { try { await onTaxIdUpdated(customer); } catch { /* never fail the webhook on a hook */ } }
           break;
         }
         case "charge.dispute.closed": {

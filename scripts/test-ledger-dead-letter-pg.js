@@ -111,10 +111,11 @@ try {
   const queued = (await sl._salesDeadLetterEntries()).find((e) => e.kind === "sale" && e.payload[6] === "0xdl-sale2")?.payload;
   // (twelve values and the sale_uid, then the arrival path, src/sale-path.js,
   // then the run key, src/mcp-tasks.js, then the card sale's source,
-  // src/sale-source.js, then the paid token and its base-unit amount)
-  ok(queued?.length === 17, `a queued sale carries seventeen values (${queued?.length})`);
-  await sdb.stateQuery(`INSERT INTO ${S}.sales (ts, slug, price_usd, rail, network, payer, tx, internal, wire, quote_usd, response_sha256, sale_uid, via, run_key, source, asset, token_amount)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`, queued);
+  // src/sale-source.js, then the paid token and its base-unit amount, then
+  // the buyer's country and region, src/buyer-location.js)
+  ok(queued?.length === 21, `a queued sale carries twenty-one values (${queued?.length})`);
+  await sdb.stateQuery(`INSERT INTO ${S}.sales (ts, slug, price_usd, rail, network, payer, tx, internal, wire, quote_usd, response_sha256, sale_uid, via, run_key, source, asset, token_amount, buyer_country, buyer_region, tax_status, credits_key)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`, queued);
   // ---- (4) and a fresh boot reading the same file is the one that replays --------
   const childSrc = `
     const rl = await import(${JSON.stringify(join(ROOT, "src/refund-ledger.js"))});
@@ -266,7 +267,9 @@ try {
       const sourced = [realNow(), "dossier", 2, "card", "stripe", null, "pi_source-entry", 0, "stripe-checkout", null, null, "00000000-0000-4000-8000-00000000a7a4", null, null, "ask402"];
       // One queued with the paid token and its base units (seventeen values) lands with both.
       const tokened = [realNow(), "uuid", 0.01, "usdc", "robinhood", PAYER, "0xasset-entry", 0, "x402", null, null, "00000000-0000-4000-8000-00000000a7a5", null, null, null, "eip155:4663:0xtoken", "250000000000000000"];
-      for (const v of [pre, keyed, sourced, tokened]) f.prepare("INSERT INTO pg_dead_letter (kind, payload, at) VALUES ('sale', ?, ?)").run(JSON.stringify(v), realNow());
+      // One queued with the buyer's country and region (nineteen values) lands with both.
+      const located = [realNow(), "tts", 0.05, "usdc", "base", PAYER, "0xloc-entry", 0, "x402", null, null, "00000000-0000-4000-8000-00000000a7a6", null, null, null, null, null, "US", "US-NC"];
+      for (const v of [pre, keyed, sourced, tokened, located]) f.prepare("INSERT INTO pg_dead_letter (kind, payload, at) VALUES ('sale', ?, ?)").run(JSON.stringify(v), realNow());
       f.close();
     }
     await settle();
@@ -278,9 +281,12 @@ try {
     ok(assetRows.length === 2 && assetRows.find((r) => r.tx === "pi_source-entry")?.asset === null && assetRows.find((r) => r.tx === "pi_source-entry")?.token_amount === null
       && assetRows.find((r) => r.tx === "0xasset-entry")?.asset === "eip155:4663:0xtoken" && assetRows.find((r) => r.tx === "0xasset-entry")?.token_amount === "250000000000000000",
       `an entry queued before the token columns (fifteen values) lands with none, one with them lands with both (${JSON.stringify(assetRows)})`);
+    const locRows = (await sdb.stateQuery(`SELECT tx, buyer_country, buyer_region FROM ${S}.sales WHERE tx IN ('0xasset-entry', '0xloc-entry') ORDER BY tx`)).rows;
+    ok(locRows.length === 2 && locRows.find((r) => r.tx === "0xasset-entry")?.buyer_country === null && locRows.find((r) => r.tx === "0xloc-entry")?.buyer_country === "US" && locRows.find((r) => r.tx === "0xloc-entry")?.buyer_region === "US-NC",
+      `an entry queued before the location columns (seventeen values) lands with none, one with them lands with both (${JSON.stringify(locRows)})`);
     cutRelay();
     await sl.recordSale({ slug: "uid", priceUsd: 0.01, rail: "usdc", network: "base", payer: PAYER, tx: "0xuid-entry" });
-    ok((await sl._salesDeadLetterEntries()).some((e) => Array.isArray(e.payload) && e.payload.length === 17 && /^[0-9a-f-]{36}$/.test(e.payload[11]) && e.payload[12] === null && e.payload[13] === null && e.payload[14] === null && e.payload[15] === null && e.payload[16] === null), "a new entry carries the sale's id as a twelfth value, its arrival path as a thirteenth, its run key as a fourteenth, its source as a fifteenth and the paid token and its base units as the last two");
+    ok((await sl._salesDeadLetterEntries()).some((e) => Array.isArray(e.payload) && e.payload.length === 21 && /^[0-9a-f-]{36}$/.test(e.payload[11]) && e.payload[12] === null && e.payload[13] === null && e.payload[14] === null && e.payload[15] === null && e.payload[16] === null && e.payload[17] === null && e.payload[18] === null && e.payload[19] === null && e.payload[20] === null), "a new entry carries the sale's id as a twelfth value, its arrival path as a thirteenth, its run key as a fourteenth, its source as a fifteenth, the paid token and its base units, the buyer's country and region, the tax status and the credits key last");
     // A sale that arrived from one of our client packages keeps its path through the outage.
     await sl.recordSale({ slug: "via", priceUsd: 0.01, rail: "usdc", network: "base", payer: PAYER, tx: "0xvia-entry", via: "agent402-client/x" });
     ok((await sl._salesDeadLetterEntries()).some((e) => Array.isArray(e.payload) && e.payload[6] === "0xvia-entry" && e.payload[12] === "agent402-client/x"), "a queued sale carries its arrival path (agent402-client/x)");

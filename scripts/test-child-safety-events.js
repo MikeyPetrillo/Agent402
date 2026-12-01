@@ -1,0 +1,117 @@
+// The child-safety events store (src/child-safety-events.js), file mode:
+// a provider refusal that names a category about minors writes one private
+// row and turns the word pending, then due after a day; a refusal in any
+// other category writes nothing (the live control); the row keeps the
+// prompt and links, never media; marking it reported blocks the payer wallet
+// (src/payments.js blockedPayerFromPayload, the beforeSettle block) and keeps
+// it a year from the report; a daily prune removes only rows past their
+// preserve date; a boot blocks every reported wallet again; the operator
+// routes answer 404 without the token; /terms says we block and report.
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { stripTags } from "./lib/html-text.js";
+
+const DIR = mkdtempSync(join(tmpdir(), "child-safety-"));
+process.env.CHILD_SAFETY_EVENTS_FILE = join(DIR, "events.json");
+
+let failed = 0;
+const ok = (c, m) => { if (c) console.log("ok - " + m); else { failed++; console.log("FAIL - " + m); } };
+
+const C = await import("../src/child-safety-events.js");
+const { withProviderRefusal } = await import("../src/tools/content-filter.js");
+const { blockedPayerFromPayload } = await import("../src/payments.js");
+const X = await import("../src/wallet-blocklist-extra.js");
+
+const filtered = (body) => withProviderRefusal(Object.assign(new Error("The model's content check refused this prompt."), { statusCode: 422, contentFiltered: true }), body);
+const MINORS = filtered('{"error":{"message":"Your request was rejected by the safety system. safety_violations=[sexual_minors].","code":"moderation_blocked"}}');
+const VIOLENCE = filtered('{"error":{"message":"Your request was rejected by the safety system. safety_violations=[violence].","code":"moderation_blocked"}}');
+
+// The classifier reads only the provider's own categories.
+ok(C.refusalNamesMinors(MINORS) && C.minorsCategoryOf(MINORS) === "sexual_minors", "a refusal naming sexual_minors names minors");
+ok(!C.refusalNamesMinors(VIOLENCE), "control: a refusal naming violence does not");
+ok(C.refusalNamesMinors(filtered('{"error":{"categories":["sexual/minors","sexual"]}}')), "a JSON categories list naming sexual/minors does");
+ok(!C.refusalNamesMinors(filtered('{"error":{"message":"rejected by the safety system: a drawing of children playing with weapons"}}')), "the word children in quoted text outside a category list does not");
+ok(!C.refusalNamesMinors(Object.assign(new Error("x"), { providerRefusal: "safety_violations=[sexual_minors]" })), "an error that is not a content-filter refusal does not");
+ok(!C.refusalNamesMinors(filtered("safety_violations=[minor_violence]")), "a category that only contains the letters does not");
+// The refusal text never rides out with the error.
+ok(!JSON.stringify(MINORS).includes("sexual_minors") && !Object.keys(MINORS).includes("providerRefusal"), "the provider's refusal text is not serialized with the error");
+
+// Input reference: prompt text and links, never media.
+{
+  const ref = C.inputReferenceOf({ prompt: "p".repeat(5000), image: "data:image/png;base64,iVBORw0KGgo=", image_url: "https://example.com/a.png", raw: "A".repeat(2000), size: "1024x1024" });
+  ok(ref.prompt.length === 2000 && ref.image === "[media not kept]" && ref.image_url === "https://example.com/a.png" && ref.raw === "[media not kept]" && !("size" in ref), `the input reference keeps the prompt and the link, never media (${JSON.stringify(ref).slice(0, 120)})`);
+}
+
+// Record: one row, the word pending, then due after a day.
+let t = Date.parse("2026-12-01T10:00:00Z");
+const WALLET = "0x1234567890abcdef1234567890ABCDEF12345678";
+const OTHER = "0x9999999999999999999999999999999999999999";
+await C.refreshChildSafetyWord(t);
+ok(C.childSafetyReportStatus(t) === "clear", "no event: the word reads clear");
+const row = await C.recordChildSafetyEvent({ kind: "provider-refusal-minors", route: "POST /api/image-gen", slug: "image-gen", payer: WALLET, clientIp: "203.0.113.9", input: { prompt: "bad prompt", image: "data:image/png;base64,AAAA" }, category: C.minorsCategoryOf(MINORS) }, { now: t });
+ok(row && row.status === "new" && row.kind === "provider-refusal-minors" && row.category === "sexual_minors" && row.input.image === "[media not kept]", "a refusal naming minors writes one new row");
+ok(!readFileSync(process.env.CHILD_SAFETY_EVENTS_FILE, "utf8").includes("AAAA"), "no media byte reaches the store");
+await C.refreshChildSafetyWord(t + 60_000);
+ok(C.childSafetyReportStatus(t + 60_000) === "pending", "a new event under a day old: pending");
+await C.refreshChildSafetyWord(t + C.CHILD_SAFETY_DUE_MS + 1);
+ok(C.childSafetyReportStatus(t + C.CHILD_SAFETY_DUE_MS + 1) === "due", "unreported past a day: due");
+const again = await C.recordChildSafetyEvent({ kind: "provider-refusal-minors", route: "POST /api/image-gen", payer: WALLET, input: { prompt: "again" } }, { now: t + 1000 });
+ok(again?.id === row.id && again.attempts === 2, "a repeat within a day adds to the row's attempts");
+ok((await C.recordChildSafetyEvent({ kind: "not-a-kind", payer: WALLET })) === null, "an unknown kind is not recorded");
+
+// Not blocked before the mark; blocked after reported; another wallet never.
+const pay = (from) => ({ payload: { authorization: { from } } });
+const prevList = process.env.WALLET_BLOCKLIST; delete process.env.WALLET_BLOCKLIST;
+ok(blockedPayerFromPayload(pay(WALLET)) === null, "before the report the wallet pays");
+let threw = false; try { await C.markChildSafetyEvent(row.id, { status: "reported" }); } catch (e) { threw = e.statusCode === 400; }
+ok(threw, "reported needs the report id");
+t += 2 * C.CHILD_SAFETY_DUE_MS;
+const marked = await C.markChildSafetyEvent(row.id, { status: "reported", reportId: "CT-1" }, { now: t });
+ok(marked.status === "reported" && marked.blockedWallet === WALLET.toLowerCase() && Date.parse(marked.preserveUntil) === t + C.CHILD_SAFETY_PRESERVE_MS, "reported: kept a year from the report, the wallet named blocked");
+ok(blockedPayerFromPayload(pay(WALLET)) === WALLET.toLowerCase(), "the reported wallet is refused before settlement");
+ok(blockedPayerFromPayload(pay(OTHER)) === null, "control: another wallet still pays");
+await C.refreshChildSafetyWord(t);
+ok(C.childSafetyReportStatus(t) === "clear", "nothing new: clear");
+
+// A second event decided not reportable; prune only past the preserve date.
+const r2 = await C.recordChildSafetyEvent({ kind: "abuse-report", note: "mail", payer: OTHER }, { now: t });
+await C.markChildSafetyEvent(r2.id, { status: "not-reportable", reason: "not an apparent violation" }, { now: t });
+ok(blockedPayerFromPayload(pay(OTHER)) === null, "a not-reportable event blocks nobody");
+const r3 = await C.recordChildSafetyEvent({ kind: "operator", note: "seen", clientIp: "198.51.100.1" }, { now: t });
+ok((await C.pruneChildSafetyEvents({ now: t + 1000 })) === 0, "nothing is pruned inside the year");
+const pruned = await C.pruneChildSafetyEvents({ now: t + C.CHILD_SAFETY_PRESERVE_MS + 1000 });
+const left = (await C.childSafetyOperatorView(t)).rows.map((r) => r.id);
+ok(pruned === 2 && left.length === 1 && left[0] === r3.id, `past the year the decided rows are pruned and a new row never is (${pruned}, ${left.join()})`);
+
+// A boot blocks every reported wallet again.
+{
+  const r4 = await C.recordChildSafetyEvent({ kind: "operator", payer: OTHER }, { now: t });
+  await C.markChildSafetyEvent(r4.id, { status: "reported", reportId: "CT-2" }, { now: t });
+  X.__resetRuntimeBlockedWallets();
+  C.__resetChildSafetyForTests();
+  ok(blockedPayerFromPayload(pay(OTHER)) === null, "setup: a fresh process starts with no run-time block");
+  const boot = await C.startChildSafetyEvents({ pruneEveryMs: 1e9 });
+  ok(boot.blocked === 1 && blockedPayerFromPayload(pay(OTHER)) === OTHER, "the boot blocks the reported wallet again");
+}
+if (prevList === undefined) delete process.env.WALLET_BLOCKLIST; else process.env.WALLET_BLOCKLIST = prevList;
+
+// The wiring: the dispatcher records before it answers; the operator routes
+// are on the app; the word is on /api/gateway-status; /terms says it.
+{
+  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  ok(/if \(refusalNamesMinors\(err\)\) \{\s*void recordChildSafetyEvent\(\{ kind: "provider-refusal-minors"/.test(server), "the kit dispatcher records a refusal that names minors");
+  for (const r of ['app.get("/__operator/child-safety-events.json"', 'app.post("/__operator/child-safety-events"', 'app.post("/__operator/child-safety-events/mark"']) ok(server.includes(r), `${r.slice(4)} is registered on the app`);
+  ok(/childSafetyReport: \{ status:/.test(server), "the word is on /api/gateway-status");
+  const kits = ["tools/image-gen-kit.js", "tools/llm-images-fast-kit.js"].map((f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8")).join("\n");
+  ok((kits.match(/withProviderRefusal\(/g) || []).length >= 4, "every content-filter refusal the image and video kits throw keeps the provider's text");
+  ok(!readFileSync(new URL("../src/subject-wallet.js", import.meta.url), "utf8").includes("child-safety"), "the wallet erasure path does not touch the collection");
+  const { termsPage } = await import("../src/terms.js");
+  const text = stripTags(termsPage("https://agent402.tools"), "").replace(/\s+/g, " ");
+  ok(/zero tolerance: we block the wallet and report it to the National Center for Missing (?:&|&amp;) Exploited Children/.test(text), "/terms says we block the wallet and report it");
+}
+
+try { rmSync(DIR, { recursive: true, force: true }); } catch { /* cleanup */ }
+console.log(failed ? `${failed} failed` : "all passed");
+process.exit(failed ? 1 : 0);

@@ -81,6 +81,7 @@ import { bootReadSettings, readSupportedAtBoot } from "./boot-supported-read.js"
 import { svmPaymentAuthority, isSvmNetwork } from "./svm-payer.js";
 import { mcpX402Dispatch, mcpX402Knows } from "./mcp-x402-routes.js";
 import { batchSettlementRequested, batchNetworksWanted, batchNetworksListed, batchStoreMode, makeBatchStores, selectBatchNetworks, newBatchScheme, setBatchOffer, startBatchManagers, batchIntervals } from "./batch-settlement.js";
+import { isRuntimeBlockedWallet, runtimeBlockedWalletCount } from "./wallet-blocklist-extra.js";
 
 // Supported networks. EVM chains use eip155: CAIP-2 IDs; Solana uses the
 // solana: genesis-hash CAIP-2. Adding a chain = register its scheme + list
@@ -3726,11 +3727,14 @@ function installSettleFirst(httpServer) {
  */
 export function blockedPayerFromPayload(paymentPayload) {
   const raw = (process.env.WALLET_BLOCKLIST || "").trim();
-  if (!raw) return null;
+  // Wallets blocked at run time (src/wallet-blocklist-extra.js: a wallet on a
+  // child-safety event the operator marked reported) count as listed here.
+  const runtime = runtimeBlockedWalletCount() > 0;
+  if (!raw && !runtime) return null;
   const blocklist = new Set(
     raw.split(",").map((s) => normalizePayerAddress(s.trim())).filter(Boolean)
   );
-  if (!blocklist.size) return null;
+  if (!blocklist.size && !runtime) return null;
   const candidates = [
     paymentPayload?.payload?.authorization?.from, // EVM exact scheme (signature-covered)
     paymentPayload?.payload?.payer,
@@ -3739,7 +3743,7 @@ export function blockedPayerFromPayload(paymentPayload) {
   ];
   for (const c of candidates) {
     const normalized = normalizePayerAddress(c);
-    if (normalized && blocklist.has(normalized)) return normalized;
+    if (normalized && (blocklist.has(normalized) || isRuntimeBlockedWallet(normalized))) return normalized;
   }
   return null;
 }

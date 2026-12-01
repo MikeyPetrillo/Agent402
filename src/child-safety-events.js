@@ -1,0 +1,280 @@
+// The child-safety events store: what we learn that may be an apparent
+// sexual exploitation of a minor, kept privately so a person can review it,
+// report it to the National Center for Missing & Exploited Children (NCMEC)
+// when it is, preserve what was reported, and block the wallet.
+//
+// We do not scan anything. An event comes from a fact we already hold:
+//   - provider-refusal-minors: a model provider refused an image, video or
+//     image-edit request and its refusal names a category about minors
+//     (refusalNamesMinors below reads only the provider's own refusal text,
+//     never the prompt);
+//   - abuse-report: a report someone sent us, added by the operator;
+//   - operator: anything else an operator saw.
+//
+// PRIVATE. Nothing here is ever on a public surface: /api/gateway-status
+// carries one word (childSafetyReport: clear, pending, due, unknown), and the
+// rows are read only on the token-authed /__operator/child-safety-events.json.
+// The rows are never sent to analytics, and the wallet erasure path
+// (src/subject-wallet.js) does not touch this collection.
+//
+// WHAT A ROW HOLDS. kind, route, slug, the payer (wallet or credits key id)
+// when one was proven, the client address as received, the time, the
+// settlement transaction when there was one, the provider's refusal category,
+// and an input reference: the prompt text and any https URL the caller sent,
+// clipped. Never media: an image or audio value sent inline (base64, a data:
+// URL) is replaced by a marker and never copied; a URL is kept as text and
+// never fetched. Status: new, reported (with the report id), or
+// not-reportable (with a reason).
+//
+// THE WORD. pending while a new row is under CHILD_SAFETY_DUE_MS (24 hours)
+// old, due once one is older, clear when none is new, unknown when the store
+// cannot be read. The heartbeat and the status Worker page on pending and due
+// with the fixed neutral issue text.
+//
+// MARKING. POST /__operator/child-safety-events/mark: reported (report id
+// required) or not-reportable (reason required). Reported adds the payer
+// wallet to the run-time blocklist (src/wallet-blocklist-extra.js), at once
+// and again at every boot, so the wallet is refused before settlement.
+//
+// RETENTION. A row is kept until its preserveUntil: one year from the event,
+// moved to one year from the report when reported. A daily prune removes rows
+// past it; a new row is never pruned.
+//
+// BOUNDS. One row per (kind, route, payer or client) per day: a repeat adds
+// to the row's attempts. At most CHILD_SAFETY_ROWS_PER_DAY new rows a day;
+// past it the day's further events are counted (operator view), never
+// silently dropped.
+//
+// WHERE IT LIVES. With a state database: the records table, collection
+// child-safety-events. Without one: a JSON file (CHILD_SAFETY_EVENTS_FILE,
+// else agent402-child-safety-events.json under /data or the temp directory).
+import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { stateDbEnabled, stateDbSchema, stateQuery } from "./state-db.js";
+import { addBlockedWallet } from "./wallet-blocklist-extra.js";
+import { normalizePayerAddress } from "./payer.js";
+
+export const CHILD_SAFETY_COLLECTION = "child-safety-events";
+export const CHILD_SAFETY_KINDS = Object.freeze(["provider-refusal-minors", "abuse-report", "operator"]);
+export const CHILD_SAFETY_DUE_MS = 24 * 60 * 60 * 1000;
+export const CHILD_SAFETY_PRESERVE_MS = 365 * 24 * 60 * 60 * 1000;
+export const CHILD_SAFETY_DEDUPE_MS = 24 * 60 * 60 * 1000;
+export const CHILD_SAFETY_ROWS_PER_DAY = 500;
+const INPUT_TEXT_MAX = 2000;
+const URL_MAX = 500;
+const TEXT_FIELDS = new Set(["prompt", "negative_prompt", "text", "input", "instructions", "query", "messages"]);
+
+const useDb = () => stateDbEnabled();
+const fileOf = (env = process.env) => env.CHILD_SAFETY_EVENTS_FILE || join(existsSync("/data") ? "/data" : "/tmp", "agent402-child-safety-events.json");
+const T = () => `${stateDbSchema()}.records`;
+const clip = (v, n) => (v == null ? null : String(v).slice(0, n));
+
+// ---- what names minors ---------------------------------------------------------
+// A provider's refusal categories, read from its own refusal text: the
+// "safety_violations=[...]" list, a JSON "categories" list or "category"
+// value, or a filtered-reason list. Bounded input, no backtracking.
+const CATEGORY_LIST_RES = [
+  /safety_violations=\[([a-z0-9_,/ -]{1,200})\]/gi,
+  /"categor(?:y|ies)"\s*:\s*\[?\s*((?:"[a-z0-9_/ -]{1,60}"\s*,?\s*){1,12})\]?/gi,
+  /"(?:raiMediaFilteredReasons|filtered_reasons|blocked_reasons?)"\s*:\s*\[\s*((?:"[^"\\]{1,200}"\s*,?\s*){1,6})\]/gi,
+];
+const MINORS_TOKEN_RE = /\b(?:sexual[ _/-]?minors?|minors?|child(?:ren)?(?:[ _-](?:sexual|safety|abuse|exploitation))?|csam|csae|underage)\b/i;
+
+/** The refusal categories a provider's own refusal text names (lower case). */
+export function refusalCategoriesOf(text) {
+  const s = String(text || "").slice(0, 4000);
+  const out = new Set();
+  for (const re of CATEGORY_LIST_RES) {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(s))) {
+      for (const part of m[1].split(",")) {
+        const t = part.replace(/"/g, "").trim().toLowerCase();
+        if (t) out.add(t.slice(0, 120));
+      }
+    }
+  }
+  return [...out];
+}
+/** True when a content-filter error's provider refusal names a category about minors. */
+export function refusalNamesMinors(err) {
+  if (!err || err.contentFiltered !== true) return false;
+  return refusalCategoriesOf(err.providerRefusal).some((c) => MINORS_TOKEN_RE.test(c));
+}
+/** The first category about minors a refusal names, else null. */
+export const minorsCategoryOf = (err) => refusalCategoriesOf(err?.providerRefusal).find((c) => MINORS_TOKEN_RE.test(c)) || null;
+
+/** The input reference a row keeps: prompt text and https URLs, never media. */
+export function inputReferenceOf(input) {
+  if (typeof input === "string") return { text: clip(input, INPUT_TEXT_MAX) };
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const out = {};
+  for (const [k, v] of Object.entries(input).slice(0, 40)) {
+    if (typeof v !== "string") continue;
+    const key = String(k).slice(0, 40);
+    if (/^data:/i.test(v)) { out[key] = "[media not kept]"; continue; }
+    if (/^https?:\/\//i.test(v)) { out[key] = clip(v, URL_MAX); continue; }
+    if (TEXT_FIELDS.has(key.toLowerCase())) { out[key] = clip(v, INPUT_TEXT_MAX); continue; }
+    // Any other long value that reads as base64 is media: replaced, never copied.
+    if (v.length > 512 && /^[A-Za-z0-9+/=\s]+$/.test(v.slice(0, 4096))) out[key] = "[media not kept]";
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+// ---- the store -----------------------------------------------------------------
+let fileRows = null; // file mode: id -> row
+const counts = { recorded: 0, repeats: 0, overDayCap: 0, writeFailures: 0 };
+const seen = new Map(); // dedupe key -> { id, at }
+let day = "", dayRows = 0;
+let wordCache = { at: 0, word: "unknown" };
+const WORD_CACHE_MS = 60_000;
+
+function loadFile() {
+  if (fileRows) return fileRows;
+  fileRows = new Map();
+  try { const all = JSON.parse(readFileSync(fileOf(), "utf8")); for (const r of Array.isArray(all) ? all : []) if (r?.id) fileRows.set(r.id, r); } catch { /* none yet */ }
+  return fileRows;
+}
+function saveFile() {
+  const f = fileOf();
+  try { mkdirSync(dirname(f), { recursive: true }); } catch { /* the write says */ }
+  const tmp = `${f}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify([...loadFile().values()]), { mode: 0o600 });
+  renameSync(tmp, f);
+}
+async function putRow(row) {
+  if (useDb()) {
+    await stateQuery(`INSERT INTO ${T()} (collection, id, body) VALUES ($1, $2, $3::jsonb) ON CONFLICT (collection, id) DO UPDATE SET body = EXCLUDED.body, updated_at = now()`, [CHILD_SAFETY_COLLECTION, row.id, JSON.stringify(row)]);
+    return;
+  }
+  loadFile().set(row.id, row);
+  saveFile();
+}
+async function getRow(id) {
+  if (useDb()) return (await stateQuery(`SELECT body FROM ${T()} WHERE collection = $1 AND id = $2`, [CHILD_SAFETY_COLLECTION, id])).rows[0]?.body ?? null;
+  return loadFile().get(id) || null;
+}
+async function allRows() {
+  if (useDb()) return (await stateQuery(`SELECT body FROM ${T()} WHERE collection = $1 ORDER BY id`, [CHILD_SAFETY_COLLECTION])).rows.map((r) => r.body);
+  return [...loadFile().values()].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+}
+const newId = (at) => `cse_${String(at).padStart(14, "0")}_${randomBytes(4).toString("hex")}`;
+
+/**
+ * Record one event. Answers the row (new or the repeat it added to), or null
+ * when the day's bound counted it instead. Never throws.
+ */
+export async function recordChildSafetyEvent({ kind, route = null, slug = null, payer = null, clientIp = null, tx = null, input = null, category = null, note = null }, { now = Date.now() } = {}) {
+  try {
+    if (!CHILD_SAFETY_KINDS.includes(kind)) return null;
+    const who = clip(payer, 120) || clip(clientIp, 64) || "unknown";
+    const key = `${kind}|${clip(route, 200)}|${who}`;
+    const hit = seen.get(key);
+    if (hit && now - hit.at < CHILD_SAFETY_DEDUPE_MS) {
+      const row = await getRow(hit.id);
+      if (row && row.status === "new") {
+        row.attempts = (Number(row.attempts) || 1) + 1; row.lastSeenAt = new Date(now).toISOString();
+        await putRow(row); counts.repeats++; wordCache.at = 0;
+        return row;
+      }
+    }
+    const d = new Date(now).toISOString().slice(0, 10);
+    if (d !== day) { day = d; dayRows = 0; }
+    if (dayRows >= CHILD_SAFETY_ROWS_PER_DAY) { counts.overDayCap++; return null; }
+    const row = {
+      id: newId(now), kind, route: clip(route, 200), slug: clip(slug, 80), payer: clip(payer, 120), clientIp: clip(clientIp, 64),
+      at: new Date(now).toISOString(), tx: clip(tx, 200), category: clip(category, 120), input: inputReferenceOf(input), note: clip(note, 2000),
+      attempts: 1, status: "new", reportId: null, reason: null, reportedAt: null, preserveUntil: new Date(now + CHILD_SAFETY_PRESERVE_MS).toISOString(),
+    };
+    await putRow(row);
+    dayRows++; counts.recorded++; wordCache.at = 0;
+    if (seen.size > 10_000) seen.clear();
+    seen.set(key, { id: row.id, at: now });
+    console.warn(`[child-safety] event ${row.id} recorded (${kind}); review it on /__operator/child-safety-events.json`);
+    return row;
+  } catch (e) {
+    counts.writeFailures++;
+    console.warn(`[child-safety] event NOT recorded: ${String(e?.message || e).slice(0, 160)}`);
+    return null;
+  }
+}
+
+/**
+ * The operator marks a row: { status: "reported", reportId } or
+ * { status: "not-reportable", reason }. Reported blocks the payer wallet and
+ * keeps the row a year from the report. Answers the row, or null when absent.
+ */
+export async function markChildSafetyEvent(id, { status, reportId = null, reason = null } = {}, { now = Date.now() } = {}) {
+  const row = await getRow(String(id || ""));
+  if (!row) return null;
+  if (status === "reported") {
+    if (!reportId) throw Object.assign(new Error("reportId is required"), { statusCode: 400 });
+    row.status = "reported"; row.reportId = clip(reportId, 120); row.reportedAt = new Date(now).toISOString();
+    row.preserveUntil = new Date(now + CHILD_SAFETY_PRESERVE_MS).toISOString();
+    row.blockedWallet = addBlockedWallet(row.payer);
+  } else if (status === "not-reportable") {
+    if (!reason) throw Object.assign(new Error("reason is required"), { statusCode: 400 });
+    row.status = "not-reportable"; row.reason = clip(reason, 500); row.decidedAt = new Date(now).toISOString();
+  } else throw Object.assign(new Error("status must be reported or not-reportable"), { statusCode: 400 });
+  await putRow(row);
+  wordCache.at = 0;
+  return row;
+}
+
+/** clear / pending / due from the rows. */
+export function wordOf(rows, now = Date.now()) {
+  let word = "clear";
+  for (const r of rows) {
+    if (r?.status !== "new") continue;
+    if (now - Date.parse(r.at) >= CHILD_SAFETY_DUE_MS) return "due";
+    word = "pending";
+  }
+  return word;
+}
+/** Refresh the cached word (the gateway-status read is synchronous). */
+export async function refreshChildSafetyWord(now = Date.now()) {
+  try {
+    const rows = useDb()
+      ? (await stateQuery(`SELECT body FROM ${T()} WHERE collection = $1 AND body->>'status' = 'new'`, [CHILD_SAFETY_COLLECTION])).rows.map((r) => r.body)
+      : [...loadFile().values()];
+    wordCache = { at: now, word: wordOf(rows, now) };
+  } catch { wordCache = { at: now, word: "unknown" }; }
+  return wordCache.word;
+}
+/** The public word: clear, pending, due or unknown. */
+export function childSafetyReportStatus(now = Date.now()) {
+  if (now - wordCache.at > WORD_CACHE_MS) void refreshChildSafetyWord(now);
+  return wordCache.word;
+}
+
+/** The operator view: every row (new first), the counts and the word. */
+export async function childSafetyOperatorView(now = Date.now()) {
+  const rows = await allRows();
+  const order = { new: 0, reported: 1, "not-reportable": 2 };
+  rows.sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3) || String(a.id).localeCompare(String(b.id)));
+  return { word: wordOf(rows, now), backend: useDb() ? "pg" : "file", counts: { ...counts }, dayCap: CHILD_SAFETY_ROWS_PER_DAY, rows };
+}
+
+/** Remove rows past their preserveUntil (never a new row). Answers how many. */
+export async function pruneChildSafetyEvents({ now = Date.now(), dry = false } = {}) {
+  const rows = await allRows();
+  const gone = rows.filter((r) => r.status !== "new" && Date.parse(r.preserveUntil) < now);
+  if (dry || !gone.length) return gone.length;
+  if (useDb()) await stateQuery(`DELETE FROM ${T()} WHERE collection = $1 AND id = ANY($2::text[])`, [CHILD_SAFETY_COLLECTION, gone.map((r) => r.id)]);
+  else { for (const r of gone) loadFile().delete(r.id); saveFile(); }
+  return gone.length;
+}
+
+/** Boot: block every wallet on a reported row, read the word, and prune daily. */
+export async function startChildSafetyEvents({ pruneEveryMs = 24 * 60 * 60 * 1000 } = {}) {
+  let blocked = 0;
+  try { for (const r of await allRows()) if (r.status === "reported" && normalizePayerAddress(r.payer) && addBlockedWallet(r.payer)) blocked++; } catch (e) { console.warn(`[child-safety] boot read failed: ${String(e?.message || e).slice(0, 160)}`); }
+  await refreshChildSafetyWord();
+  const t = setInterval(() => { pruneChildSafetyEvents().catch(() => {}); }, pruneEveryMs);
+  t.unref?.();
+  return { blocked };
+}
+
+/** Test hook. */
+export function __resetChildSafetyForTests() { fileRows = null; seen.clear(); day = ""; dayRows = 0; wordCache = { at: 0, word: "unknown" }; for (const k of Object.keys(counts)) counts[k] = 0; }

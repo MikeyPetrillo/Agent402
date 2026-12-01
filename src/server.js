@@ -937,6 +937,10 @@ import { routerPurchasesSnapshot, routerPurchaseStore } from "./router-purchases
 import { createSharedPayToStore, parseSharedPayTosEnv } from "./shared-paytos.js";
 import { paysThirdParty } from "./third-party-routes.js";
 import { ncTaxReport, NC_TAXABLE_SLUGS, monthBounds } from "./nc-sales-tax.js";
+import { saleLocationOf, billingLocationOf } from "./buyer-location.js";
+import { vatReport, quarterBounds, quarterOf, VAT_COUNTRIES, VAT_STANDARD_RATES } from "./vat-report.js";
+import { privacyRepresentativesStatus } from "./privacy-representatives.js";
+import { recordChildSafetyEvent, markChildSafetyEvent, childSafetyOperatorView, childSafetyReportStatus, startChildSafetyEvents, refusalNamesMinors, minorsCategoryOf } from "./child-safety-events.js";
 import { evidenceWatchList, LOW_VOLUME_USD } from "./evidence-watch.js";
 import { outboundDestinationStore } from "./outbound-destinations.js";
 import { stateStoresReady, stateStoresLoaded, stateDbStatus, stateDbEnabled, stopLeases, releaseHeldLeases, closeStateDb, setUnloadedStoresProbe, unloadedStateStores, stateQueryStats, stateQuery, stateDbSchema } from "./state-db.js";
@@ -965,7 +969,7 @@ import { usdcDomainVerdict, usdcDomainMismatchDetail, unsignableByStockBuyer } f
 import { acceptsFromLive402 } from "./x402-live-quote.js";
 import { spend as sharedSpend, refund as sharedRefund, sharedLimitEnabled } from "./shared-limit.js";
 import { x402SalesWindow, operatorSalesByToolAsync, operatorSalesByWalletAsync } from "./sales-ledger.js";
-import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, answerDigestWindow, recordSale, externalSalesForSlugs, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, mppSales, cardSales, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf } from "./sales-ledger.js";
+import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, answerDigestWindow, recordSale, relabelCreditsTax, externalSalesForSlugs, salesForBuyerCountries, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, mppSales, cardSales, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf } from "./sales-ledger.js";
 import { correctServerLedger, summaryOf as saleRepeatsSummary } from "./sale-repeats-correction.js";
 import { createScorecard, scorecardBody, scorecardPage, sampleOk as scorecardSampleOk, scorecardNetworkKey, SCORECARD_MONTHS, SCORECARD_MIN_GROUP, SCORECARD_SAMPLES, scorecardPublishesTx } from "./scorecard.js";
 import { reconcileSettlements } from "./settlement-reconcile.js";
@@ -3249,6 +3253,9 @@ app.use(sanctionedRegionsMiddleware({
 { const t = setTimeout(contained("sanctions-events-refresh", () => { refreshSanctionsEvents().catch(() => {}); }), 2_000); t.unref?.(); }
 // Changes a killed process journaled and did not write: landed now, then while any remain.
 startSanctionsJournalReplay();
+// Child-safety events (src/child-safety-events.js): every wallet on a
+// reported event is blocked again, the word is read, and a daily prune runs.
+{ const t = setTimeout(contained("child-safety-start", () => { startChildSafetyEvents().catch(() => {}); }), 2_000); t.unref?.(); }
 // Money records past their retention period (src/ledger-retention.js): sales
 // and resolved refunds at 7 years, sanctions events at 10. A daily leased pass,
 // a dry run unless LEDGER_RETENTION=apply. LEDGER_RETENTION=off skips the money
@@ -4031,8 +4038,8 @@ try {
     // Each paid period (the first invoice and every renewal) gets a signed
     // receipt while receipts are served (src/receipt-signing.js).
     signPeriod: (d) => (receiptsServed() ? createSubscriptionReceipt({ iss: BASE_URL, ...d }) : null),
-    onInvoicePaid: ({ invoiceId, product, amountUsd, source }) => {
-      recordSale({ slug: product || "monitor", priceUsd: amountUsd, rail: "card", network: "stripe", payer: null, tx: invoiceId, wire: "stripe-subscription", source });
+    onInvoicePaid: ({ invoiceId, product, amountUsd, source, billing }) => {
+      recordSale({ slug: product || "monitor", priceUsd: amountUsd, rail: "card", network: "stripe", payer: null, tx: invoiceId, wire: "stripe-subscription", source, ...billingLocationOf(billing) });
       try { capturePostHogHumanFunnel({ step: "monitor_paid", product: product || "monitor", priceUsd: amountUsd }); } catch { /* telemetry never breaks the request */ }
     },
     // One-shot payment sessions are fulfilled from the webhook too, so a buyer
@@ -4055,6 +4062,8 @@ try {
     onFraudWarning: (paymentIntent, o) => (_credits ? _credits.fraudWarning(paymentIntent, o) : null),
     // A credits payment that did not go through counts against its purchase checks.
     onPaymentFailed: (f) => (_credits ? _credits.notePaymentFailed(f) : null),
+    // A VAT number's check finished: a credits key sold as a consumer sale is relabeled once it is verified.
+    onTaxIdUpdated: (customer) => (_credits ? _credits.taxIdUpdated(customer) : null),
   }) : null;
 } catch (e) { console.warn("[monitors] subscriptions init failed:", String(e?.message || e).slice(0, 200)); _subs = null; }
 // The SAME monitor products, subscribed to with a WALLET instead of a card
@@ -4113,8 +4122,14 @@ try {
     // A pack PURCHASE is cash received, not revenue earned: booked on the
     // non-paying rail "card-prepaid" for reconciliation, so /revenue counts
     // the money once - when it is spent (rail "credits" below).
-    onLoad: ({ pack, priceUsd, keyId, paymentIntent }) => recordSale({ slug: `credits:${pack}`, priceUsd, rail: "card-prepaid", network: "stripe", payer: keyId, tx: paymentIntent, wire: "stripe-checkout" }),
-    onDebit: ({ slug, priceUsd, keyId, via }) => recordSale({ slug, priceUsd, rail: "credits", network: "stripe", payer: keyId, tx: null, wire: "credits", via }),
+    // Both carry the key's billing country and region (src/buyer-location.js).
+    // taxStatus: consumer-unverified for a VAT number not yet confirmed,
+    // reverse-charge once it is (src/credits.js taxStatusOf).
+    onLoad: ({ pack, priceUsd, keyId, paymentIntent, billing, taxStatus }) => recordSale({ slug: `credits:${pack}`, priceUsd, rail: "card-prepaid", network: "stripe", payer: keyId, tx: paymentIntent, wire: "stripe-checkout", ...billingLocationOf(billing), taxStatus, creditsKey: keyId }),
+    onDebit: ({ slug, priceUsd, keyId, via, billing, taxStatus }) => recordSale({ slug, priceUsd, rail: "credits", network: "stripe", payer: keyId, tx: null, wire: "credits", via, ...billingLocationOf(billing), taxStatus, creditsKey: keyId }),
+    // A VAT number confirmed after the sale: the key's sales are relabeled
+    // reverse-charge; no balance changes.
+    onTaxVerified: ({ paymentIntents }) => relabelCreditsTax(paymentIntents),
     // Our own emails (src/credits-account.js), sent only while credits are on sale.
     onLowBalance: (n) => { void _creditsAccount?.sendLowBalance(n); },
     onReceipt: (r) => { void _creditsAccount?.sendReceipt(r); },
@@ -5113,6 +5128,12 @@ app.get("/api/gateway-status", async (req, res) => {
     // blocked-property report is unfiled; the operator view adds the regional
     // block's counts. The events themselves are /__operator/sanctions-events.json.
     // attention: the regional block is on and cannot fire (no CDN provenance; sanctionsReportWord).
+    // Child-safety events (src/child-safety-events.js): pending while a new
+    // event is under a day old, due once one is older, clear when none is new.
+    childSafetyReport: { status: (() => { try { return childSafetyReportStatus(); } catch { return "unknown"; } })() },
+    // Our EU and UK data protection representatives (src/privacy-representatives.js):
+    // operator view only; attention while either setting is unset.
+    ...(full ? { privacyRepresentatives: privacyRepresentativesStatus() } : {}),
     sanctionsReport: (() => { try { const status = sanctionsReportWord(sanctionsReportStatus()); return full ? { status, geo: sanctionedRegionsView(), geoBlock: geoBlockProvenance() } : { status }; } catch { return { status: "unknown" }; } })(),
     mppEvmDomainFallback: full ? mppFallbackStatus() : publicFallback(mppFallbackStatus()),
     loopLag: full ? loopLagStatus() : publicLoopLag(loopLagStatus()),
@@ -6428,8 +6449,8 @@ if (humanCheckoutEnabled()) {
       // Card sales land in the SAME sales ledger as x402 settlements (rail
       // "card", network "stripe", the PaymentIntent as tx) so /revenue and the
       // operator surfaces see the human front door.
-      onSale: ({ product, priceUsd, paymentIntent, source }) => {
-        recordSale({ slug: product, priceUsd, rail: "card", network: "stripe", payer: null, tx: paymentIntent, wire: "stripe-checkout", source });
+      onSale: ({ product, priceUsd, paymentIntent, source, billing }) => {
+        recordSale({ slug: product, priceUsd, rail: "card", network: "stripe", payer: null, tx: paymentIntent, wire: "stripe-checkout", source, ...billingLocationOf(billing) });
         try { capturePostHogHumanFunnel({ step: "paid", product, priceUsd }); } catch { /* telemetry never breaks the request */ }
       },
       // A signed receipt over the purchase and the delivered report, while
@@ -7046,6 +7067,56 @@ app.get("/__operator/evidence-watch.json", (req, res) => {
     rows: listed,
   });
 });
+// Child-safety events (src/child-safety-events.js): the private rows, the
+// operator's intake of an abuse report or anything an operator saw, and the
+// mark (reported with the report id, which blocks the payer wallet, or
+// not-reportable with a reason). Token-authed; never on a public surface.
+app.get("/__operator/child-safety-events.json", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  try { res.set("Cache-Control", "private, no-store").json(await childSafetyOperatorView()); }
+  catch (e) { res.status(503).set("Cache-Control", "private, no-store").json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
+});
+app.post("/__operator/child-safety-events", express.json({ limit: "64kb" }), async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  const b = req.body || {};
+  const kind = String(b.kind || "abuse-report");
+  if (kind !== "abuse-report" && kind !== "operator") return res.status(400).json({ error: "kind must be abuse-report or operator" });
+  const row = await recordChildSafetyEvent({ kind, route: b.route ?? null, payer: b.payer ?? null, clientIp: b.clientIp ?? null, tx: b.tx ?? null, input: typeof b.input === "string" || (b.input && typeof b.input === "object") ? b.input : null, note: b.note ?? null });
+  if (!row) return res.status(503).json({ error: "the event was not recorded (see the server log)" });
+  res.set("Cache-Control", "private, no-store").json({ ok: true, id: row.id });
+});
+app.post("/__operator/child-safety-events/mark", express.json(), async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  const { id, status, reportId = null, reason = null } = req.body || {};
+  try {
+    const row = await markChildSafetyEvent(String(id || ""), { status, reportId, reason });
+    if (!row) return res.status(404).json({ error: "no event with that id" });
+    res.set("Cache-Control", "private, no-store").json({ ok: true, id: row.id, status: row.status, blockedWallet: row.blockedWallet || null });
+  } catch (e) { res.status(Number(e?.statusCode) || 503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
+});
+// EU and UK VAT on consumer sales (src/vat-report.js): card and wallet sales
+// by buyer country and calendar quarter, tax-included gross and the tax in
+// it at the standard rate. ?quarter=YYYY-Qn (default: this quarter and last).
+app.get("/__operator/vat.json", (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  const now = Date.now();
+  const thisQ = quarterOf(now);
+  const [thisStart] = quarterBounds(thisQ);
+  const lastQ = quarterOf(thisStart - 1);
+  const asked = quarterBounds(req.query.quarter) ? String(req.query.quarter) : null;
+  const [since] = quarterBounds(asked || lastQ);
+  const [, until] = quarterBounds(asked || thisQ);
+  try {
+    const report = vatReport(salesForBuyerCountries(VAT_COUNTRIES, since, until));
+    res.set("Cache-Control", "private, no-store").json({
+      note: "Consumer sales by buyer country: card report and monitor sales by billing country, wallet sales by the country the network reports for the request, and credits calls by the key's billing country unless its VAT number is verified (reverse charged); the credits pack itself, marketplace sales and our own traffic are not included. Gross is tax-included; taxUsd = gross x r / (1 + r) at the standard rate r (check the rates against the current table before filing). A card buyer that gave a verified VAT number is reverse charged and is taken out by hand.",
+      rates: VAT_STANDARD_RATES,
+      quarters: report.quarters,
+    });
+  } catch (e) {
+    res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) });
+  }
+});
 // North Carolina sales tax on card-funded sales of the taxable routes (NC_TAXABLE_SLUGS),
 // by month and billing ZIP, for filing (src/nc-sales-tax.js). Built from the
 // sales ledger; ?month=YYYY-MM (default: this month and last).
@@ -7059,7 +7130,7 @@ app.get("/__operator/nc-sales-tax.json", async (req, res) => {
     const [since] = monthBounds(months[0]);
     const [, until] = monthBounds(months[months.length - 1]);
     const rows = externalSalesForSlugs(Object.keys(NC_TAXABLE_SLUGS), since, until);
-    const keyIds = [...new Set(rows.filter((r) => !r.tx && r.payer).map((r) => r.payer))];
+    const keyIds = [...new Set(rows.filter((r) => r.rail === "credits" && r.creditsKey).map((r) => r.creditsKey))];
     const keyBilling = _credits ? await _credits.billingByKeyId(keyIds) : new Map();
     const stripeClient = process.env.STRIPE_SECRET_KEY ? newStripeClient(process.env.STRIPE_SECRET_KEY) : null;
     const paymentBilling = new Map();
@@ -7078,10 +7149,12 @@ app.get("/__operator/nc-sales-tax.json", async (req, res) => {
       },
     });
     res.set("Cache-Control", "no-store").json({
-      note: "gross receipts are tax-included: card-funded sales (credits keys and per-call card payments) of the taxable routes, billed to a North Carolina address. Tax in a tax-included amount = gross x r / (1 + r) at the combined state and county rate r for each billing ZIP's county. Wallet payments carry no address and are not included.",
+      note: "gross receipts are tax-included: card-funded sales (credits keys and per-call card payments) of the taxable routes, billed to a North Carolina address. Tax in a tax-included amount = gross x r / (1 + r) at the combined state and county rate r for each billing ZIP's county. Wallet payments carry no address: walletSalesFromNc counts wallet sales of the taxable routes whose proven network region is US-NC (treated as NC-sourced, tax remitted from net); walletSalesWithoutRegion counts those with no proven region (unsourced).",
       taxableRoutes: NC_TAXABLE_SLUGS,
       months: report.months,
       cardFundedSalesWithoutAddress: report.cardFundedSalesWithoutAddress,
+      walletSalesFromNc: report.walletSalesFromNc,
+      walletSalesWithoutRegion: report.walletSalesWithoutRegion,
     });
   } catch (e) {
     res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) });
@@ -12366,7 +12439,7 @@ app.use(createIdempotency({
       // evidence before a later owed insert can land.
       ledgerShared: refundLedgerBackend === "pg",
       book: ({ tx, network, payer, priceUsd }) => bookCappedServe({
-        slug: def.slug, tx, network, payer, priceUsd, wire: x402WireOf(req), ...tokenColumnsOf(paidTokenOf(paymentHeaderOf(req))),
+        slug: def.slug, tx, network, payer, priceUsd, wire: x402WireOf(req), ...tokenColumnsOf(paidTokenOf(paymentHeaderOf(req))), ...saleLocationOf(req),
         synthetic: isSyntheticRequest(req), internal: isSyntheticRequest(req) || isOwnWallet(payer), ownWallet: isOwnWallet(payer),
         clientUa: String(req.headers["user-agent"] || "").trim().split(/\s+/)[0].slice(0, 40) || null,
       }, {
@@ -13347,6 +13420,9 @@ app.use((req, res, next) => {
             // The token paid in and its base-unit amount (x402 only; card,
             // credits and Tempo carry none here). Never a USD figure.
             ...(rail === "usdc" && !req.tempoSettled && !req.stripeSettled ? tokenColumnsOf(paidTokenOf(paymentHeaderOf(req), settleReceipt)) : {}),
+            // The buyer's country and region for tax records, from the CDN's
+            // own headers on a request proven to come through it (src/buyer-location.js).
+            ...saleLocationOf(req),
           });
           // A Tempo push transfer booked as owed when its first request was
           // refused on input is now claimed and served: void that debt.
@@ -14578,6 +14654,12 @@ for (const tool of ALL_KIT) {
       if (err?.shed === true) res.locals.shed = true;
       // A list still loading after a boot (a retry with Retry-After) is warming, not a failure.
       if (err?.warming === true && status === 503) markWarming(res);
+      // A provider refusal that names a category about minors is a
+      // child-safety event (src/child-safety-events.js): recorded for review,
+      // never answered differently.
+      if (refusalNamesMinors(err)) {
+        void recordChildSafetyEvent({ kind: "provider-refusal-minors", route: `${req.method} ${req.path}`, slug: tool.slug, payer: payerFromRequest(req) || req.creditsKeyId || null, clientIp: clientIp(req), input, category: minorsCategoryOf(err) });
+      }
       const provenance = toolErrorFields(err);
       // The stable code a caller branches on (src/stable-error-code.js).
       Object.assign(provenance, errorCodeField(status));

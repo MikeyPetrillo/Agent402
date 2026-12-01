@@ -467,7 +467,7 @@ const fmtExecTierUsd = (n) => {
 
 import { decideConfig as _decideConfig } from "./decide/config.js";
 const decidePrices = () => _decideConfig().prices;
-const decideRoutingFeePct = () => _decideConfig().routingFeePct;
+const decideRoutingFeePct = () => _decideConfig().resaleMarginPct;
 const decideCreditHours = () => _decideConfig().credit.ttlHours;
 
 /** The Circle Gateway batched option, as one sentence for llms.txt, from the
