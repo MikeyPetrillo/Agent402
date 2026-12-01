@@ -90,7 +90,7 @@
     "marked": "^18.3.0",
     "mppx": "0.22.3",
     "music-metadata": "^12.8.1",
-    "ox": "0.14.65",
+    "ox": "0.14.67",
     "pdf-lib": "^1.17.1",
     "pdf-parse": "^2.4.5",
     "pg": "^8.23.1",
@@ -105,7 +105,7 @@
     "tesseract.js": "^7.0.0",
     "turndown": "^7.2.5",
     "undici": "8.13.1",
-    "viem": "2.57.19",
+    "viem": "2.58.8",
     "write-excel-file": "4.1.1"
   },
   "optionalDependencies": {
@@ -137,7 +137,8 @@
     },
     "jimp": {
       "zod": "4.6.7"
-    }
+    },
+    "ox": "0.14.67"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.4.0",
