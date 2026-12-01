@@ -44,7 +44,7 @@ holds it.
 | `AGENT402_OPERATOR_TOKEN` | Token that unlocks /__operator/* and the operator view of public surfaces (a credential, set on the host). |  | `src/server.js` |
 | `AGENT402_REPO_URL` | Agent402 repo URL. |  | `src/repo-link.js` |
 | `AGENT402_ROUTER_WORKER` | Agent402 router worker. |  | `src/router-pool.js` |
-| `AGENT402_SHOW_ROUTER` | Agent402 show router. |  | `src/discovery.js`, `src/mcp-http.js` |
+| `AGENT402_SHOW_ROUTER` | Agent402 show router. |  | `src/discovery.js`, `src/mcp-http.js`, `src/seo.js` |
 | `AGENT402_TASK_DATA_DIR` | Agent402 task data directory. |  | `src/mcp-tasks.js` |
 | `AGENT402_X402_V1_ACCEPTS` | Agent402 x402 v1 accepts. |  | `src/x402-v1-accepts.js` |
 
