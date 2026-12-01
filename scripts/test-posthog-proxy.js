@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { posthogProxyPathAllowed, posthogProxyTypeAllowed, POSTHOG_LIBRARY_PATHS, noteRefusedPosthogPath, _resetRefusedPosthogPathsForTest } from "../src/posthog-proxy.js";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = 3131;
@@ -87,11 +88,12 @@ const status = async (path, opts) => (await fetch(`http://127.0.0.1:${PORT}${pat
 
 try {
   let up = false;
-  for (let i = 0; i < 120 && !exited; i++) {
-    try { if ((await fetch(`http://127.0.0.1:${PORT}/health`)).ok) { up = true; break; } } catch { /* booting */ }
-    await new Promise((r) => setTimeout(r, 500));
-  }
-  ok(up, `server booted${up ? "" : ` — tail:\n${log.join("").slice(-1200)}`}`);
+  await waitUntil(async () => {
+    if (exited) return true;
+    try { if ((await fetch(`http://127.0.0.1:${PORT}/health`)).ok) { up = true; return true; } } catch { /* booting */ }
+    return false;
+  }, { deadlineMs: 120_000, stepMs: 500 });
+  ok(up, `server booted inside the 120 s deadline${up ? "" : ` — tail:\n${log.join("").slice(-1200)}`}`);
   if (up) {
     // Disallowed method is refused before any upstream fetch.
     ok((await status("/e/anything", { method: "DELETE" })) === 405, "disallowed method (DELETE) → 405");

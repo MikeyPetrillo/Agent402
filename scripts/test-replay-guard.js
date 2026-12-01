@@ -19,6 +19,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import express from "express";
 import { randomBytes } from "node:crypto";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 delete process.env.REDIS_URL;
 const { paymentReplayKey, paymentValidBeforeMs, consumedHoldFor, createReplayGuard, CONSUMED_VALIDITY_MARGIN_MS, SETTLED_HOLD_MS, MAX_SETTLED_VALIDITY_HOLD_MS, MAX_SETTLED_MARK_HOLD_MS, MAX_VALIDITY_HOLD_MS } = await import("../src/replay-guard.js");
 const { __setTestClient } = await import("../src/shared-limit.js");
@@ -214,7 +215,7 @@ function evmCred({ network = "eip155:8453", nonce = "0xabc", from = "0x" + "1".r
     // The store answers again: the queued mark is written and the queue empties.
     const kv = new Map();
     __setTestClient({ isReady: true, get: async (k) => kv.get(k) ?? null, set: async (k, v, o = {}) => { if (o.NX && kv.has(k)) return null; kv.set(k, v); return "OK"; }, del: async (k) => (kv.delete(k) ? 1 : 0), expire: async () => 1 });
-    for (let i = 0; i < 200 && g._state().pendingConsumed > 0; i++) await new Promise((r) => setTimeout(r, 20));
+    await waitUntil(() => g._state().pendingConsumed === 0, { stepMs: 20 });
     ok(g._state().pendingConsumed === 0 && [...kv.keys()].some((k) => k.includes("hung-fast")), "once the store answers, the queued mark is written");
     // The payment the store never answered for was not consumed: with the store back it is claimed.
     ok(await g.begin("n:hung-long", undefined, { requireShared: true }) === "ok", "the refused payment was not consumed: once the store answers, the same payment is claimed");
@@ -1197,8 +1198,8 @@ const { replayGuardStoreStatus } = await import("../src/replay-guard.js");
     r.lapse("replay:f:n:split");
     ok(await a.begin("n:split") === "consumed", "store split: this process refuses the settled payment after the store recovers");
     ok(await a.held("n:split") === "consumed", "store split: held() reads it consumed too");
-    for (let i = 0; i < 50 && !r.kv.has("replay:c:n:split"); i++) await new Promise((res) => setTimeout(res, 10));
-    ok(r.kv.has("replay:c:n:split"), "store split: the consumed mark is written in the background once the store answers");
+    await waitUntil(() => r.kv.has("replay:c:n:split"), { stepMs: 10 });
+    ok(r.kv.has("replay:c:n:split"), "store split: the consumed mark is written in the background once the store answers, inside the 60 s deadline");
     ok(await b.begin("n:split") === "consumed", "store split: another replica then reads the payment consumed");
     const after = replayGuardStoreStatus({ full: true });
     ok(after.status === "ok" && after.consumedWritesRecovered === before.consumedWritesRecovered + 1 && a._state().pendingConsumed === 0, `store split: the background write ends and the word returns to ok (${JSON.stringify(after)})`);
@@ -1241,8 +1242,8 @@ const { replayGuardStoreStatus } = await import("../src/replay-guard.js");
     r.setDown(true);
     await g.begin("n:local2");
     r.setDown(false);
-    for (let i = 0; i < 50 && !r.kv.has("replay:f:n:local2"); i++) await new Promise((res) => setTimeout(res, 5));
-    ok(r.kv.has("replay:f:n:local2"), "local claim: written to the store once it answers");
+    await waitUntil(() => r.kv.has("replay:f:n:local2"), { stepMs: 5 });
+    ok(r.kv.has("replay:f:n:local2"), "local claim: written to the store once it answers, inside the 60 s deadline");
     ok(await createReplayGuard().begin("n:local2") === "inflight", "local claim: so another replica reads it in flight");
     await g.settle("n:local2");
     ok(!r.kv.has("replay:f:n:local2") && r.kv.has("replay:c:n:local2") && g._state().inFlight === 0, "local claim: settle after recovery writes the mark and drops the claim");
@@ -1302,7 +1303,7 @@ const { replayGuardStoreStatus } = await import("../src/replay-guard.js");
     ok(tries > 0 && tries <= 4, `pending queue: a pass stops at the first write the store refuses (${tries} writes tried over about three passes)`);
     r.set = set0;
     r.setDown(false);
-    for (let i = 0; i < 200 && g._state().pendingConsumed > 0; i++) await new Promise((res) => setTimeout(res, 10));
+    await waitUntil(() => g._state().pendingConsumed === 0, { stepMs: 10 });
     let written = 0;
     for (let i = 0; i < N; i++) if (r.kv.has(`replay:c:n:q${i}`)) written++;
     const after = replayGuardStoreStatus({ full: true });
@@ -1314,7 +1315,7 @@ const { replayGuardStoreStatus } = await import("../src/replay-guard.js");
     r.setDown(true);
     const ab0 = replayGuardStoreStatus({ full: true }).consumedWritesAbandoned;
     await short.settle("n:qshort");
-    for (let i = 0; i < 100 && short._state().pendingConsumed > 0; i++) await new Promise((res) => setTimeout(res, 10));
+    await waitUntil(() => short._state().pendingConsumed === 0, { stepMs: 10 });
     ok(short._state().pendingConsumed === 0 && replayGuardStoreStatus({ full: true }).consumedWritesAbandoned === ab0 + 1 && live === 0, "pending queue: a mark whose hold ended is dropped as abandoned and the loop stops");
     r.setDown(false);
   } finally {

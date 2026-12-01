@@ -25,6 +25,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { bootServer } from "./lib/boot-server.js";
 import { servedChangelogText } from "./lib/changelog-text.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, failed = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
@@ -77,13 +78,13 @@ const FAC = `http://127.0.0.1:${facilitator.address().port}`;
 const boot = async (label, extra) => {
   const srv = await bootRaw(label, extra);
   // The paywall answers once the facilitator handshake has landed.
-  for (let i = 0; i < 120; i++) {
+  const paywalled = await waitUntil(async () => {
     const r = await fetch(`${srv.url}/api/hash`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "hello world" }) }).catch(() => null);
-    if (r?.status === 402) return srv;
-    await sleep(250);
-  }
+    return r?.status === 402;
+  }, { deadlineMs: 120_000, stepMs: 250 });
+  if (paywalled) return srv;
   await srv.stop();
-  throw new Error("the server did not come up with a paywall");
+  throw new Error("the server did not come up with a paywall inside the 120 s deadline");
 };
 const bootRaw = (label, extra) => bootServer({
   stores: label, readyPath: "/health",

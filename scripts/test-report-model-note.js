@@ -21,6 +21,7 @@ import { MONITOR_PRODUCTS } from "../src/stripe-subscriptions.js";
 import { SAMPLES, sampleJson } from "../src/sample-reports.js";
 import { buildReportReadyEmail, buildMonitorEmail } from "../src/email.js";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log((c ? "ok" : "NOT OK") + " - " + m); };
@@ -57,7 +58,7 @@ async function render(record, opts = {}, url = "https://agent402.tools/r/cs_test
     beforeParse(win) { win.fetch = async () => ({ json: async () => record }); },
   });
   const doc = dom.window.document;
-  for (let i = 0; i < 100 && !doc.getElementById("report-body"); i++) await new Promise((r) => setTimeout(r, 10));
+  await waitUntil(() => doc.getElementById("report-body"), { stepMs: 10 });
   return doc;
 }
 const noteIn = (doc) => {

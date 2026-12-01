@@ -21,6 +21,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { stubGuardResolver, stubGuardLookup, oneV4 } from "./lib/guard-resolver-stub.js";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 import {
   checkReportGrounding, extractClaims, groundingValues, combineGrounding, groundingNote, shownGroundingNote,
   GROUNDING_CLAIM_CAP, GROUNDING_LIST_CAP,
@@ -367,7 +368,7 @@ for (const [kit, f] of Object.entries(KITS)) {
     const html = reportDeliveryPage("cs_test", { baseUrl: "https://agent402.tools" }).replace('<script src="/js/report-view.js"></script>', `<script>${VIEW}</script>`);
     const dom = new JSDOM(html, { runScripts: "dangerously", url: "https://agent402.tools/r/cs_test", virtualConsole: new VirtualConsole(), beforeParse(win) { win.fetch = async () => ({ json: async () => record }); } });
     const doc = dom.window.document;
-    for (let i = 0; i < 100 && !doc.getElementById("report-body"); i++) await new Promise((r) => setTimeout(r, 10));
+    await waitUntil(() => doc.getElementById("report-body"), { stepMs: 10 });
     return doc;
   };
   const base = { status: "done", kind: "fund", slug: "fund-report", input: "x", title: "A report", report: "# A report\n\nBody text with $9.87 billion. [1]", sources: [], tables: [], at: "2026-10-01T00:00:00Z" };

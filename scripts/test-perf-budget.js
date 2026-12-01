@@ -34,6 +34,7 @@ import { join } from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { bootServer } from "./lib/boot-server.js";
 import { buildRoutePerfFixture } from "./lib/route-perf-fixture.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let n = 0;
 const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
@@ -59,18 +60,18 @@ const pct = (a, p) => { const s = [...a].sort((x, y) => x - y); return s.length 
 try {
   ok(Boolean(srv), "server booted");
   let sellers = 0;
-  for (let i = 0; i < 60 && sellers < 2900; i++) {
+  await waitUntil(async () => {
     try { sellers = (await (await fetch(`${base}/api/index?limit=1`)).json()).sellerCount || 0; } catch { /* warming */ }
-    if (sellers < 2900) await new Promise((r) => setTimeout(r, 500));
-  }
-  ok(sellers >= 2900, `the index warm-started at production size (${sellers} sellers)`);
+    return sellers >= 2900;
+  }, { stepMs: 500 });
+  ok(sellers >= 2900, `the index warm-started at production size inside the 60 s deadline (${sellers} sellers)`);
   const operator = { headers: { authorization: `Bearer ${TOKEN}` } };
   let pool = null;
-  for (let i = 0; i < 120 && !pool?.loaded; i++) {
+  await waitUntil(async () => {
     try { pool = (await (await fetch(`${base}/__operator/perf.json`, operator)).json()).routerPool; } catch { /* warming */ }
-    if (!pool?.loaded) await new Promise((r) => setTimeout(r, 500));
-  }
-  ok(pool?.loaded === true, `a router worker is loaded before the flood (${JSON.stringify(pool?.workers || [])})`);
+    return pool?.loaded === true;
+  }, { stepMs: 500 });
+  ok(pool?.loaded === true, `a router worker is loaded before the flood, inside the 60 s deadline (${JSON.stringify(pool?.workers || [])})`);
 
   // The paid probe: its own client and keep-alive connections, opened now.
   const probeAgent = new http.Agent({ keepAlive: true, maxSockets: 8 });

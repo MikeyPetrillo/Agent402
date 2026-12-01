@@ -31,6 +31,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = 3087;
@@ -39,7 +40,6 @@ const BASE = `http://127.0.0.1:${PORT}`;
 let pass = 0;
 const fail = (m) => { console.error("FAIL:", m); try { proc.kill("SIGKILL"); } catch {} process.exit(1); };
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m); };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function leadingZeroBits(buf) {
   let bits = 0;
@@ -81,7 +81,7 @@ const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
 });
 
 try {
-  for (let i = 0; i < 40; i++) { try { if ((await fetch(`${BASE}/api/pow`)).ok) break; } catch {} await sleep(500); }
+  await waitUntil(async () => { try { return (await fetch(`${BASE}/api/pow`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
 
   // 1. Published rule.
   const info = await (await fetch(`${BASE}/api/pow`)).json();

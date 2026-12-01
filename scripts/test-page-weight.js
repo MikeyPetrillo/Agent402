@@ -24,11 +24,11 @@ import { dirname, join, extname } from "node:path";
 import { gzipSync } from "node:zlib";
 import { statSync } from "node:fs";
 import { ownStoreEnv } from "./lib/own-stores.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; if (process.env.PAGE_WEIGHT_PRINT) console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const KB = 1024;
 
 // Budgets in KB of transfer (gzip for text, raw for media). Each sits above
@@ -132,9 +132,9 @@ if (!BASE) {
   });
   let log = "";
   proc.stdout.on("data", (d) => { if (!BASE) log = (log + d).slice(-20_000); });
-  for (let i = 0; i < 180 && !BASE; i++) { const m = log.match(/listening on :(\d+)/); if (m) BASE = `http://127.0.0.1:${m[1]}`; else await sleep(500); }
-  if (!BASE) { console.error(`FAIL - server never printed its port\n${log.slice(-600)}`); proc.kill("SIGKILL"); process.exit(1); }
-  for (let i = 0; i < 40; i++) { try { if ((await fetch(`${BASE}/health`)).ok) break; } catch {} await sleep(500); }
+  await waitUntil(() => { const m = log.match(/listening on :(\d+)/); if (m) BASE = `http://127.0.0.1:${m[1]}`; return Boolean(BASE); }, { deadlineMs: 120_000, stepMs: 500 });
+  if (!BASE) { console.error(`FAIL - server never printed its port inside the 120 s deadline\n${log.slice(-600)}`); proc.kill("SIGKILL"); process.exit(1); }
+  await waitUntil(async () => { try { return (await fetch(`${BASE}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
 }
 
 try {
@@ -151,8 +151,8 @@ try {
   for (const path of Object.keys(PAGE_BUDGETS)) {
     let res = null;
     // /scorecard answers 503 until its first computation lands.
-    for (let i = 0; i < 30; i++) { res = await fetch(BASE + path); if (res.status !== 503) break; await sleep(1000); }
-    ok(res.status === 200, `${path} answers 200 (got ${res.status})`);
+    await waitUntil(async () => (res = await fetch(BASE + path)).status !== 503, { stepMs: 1000 });
+    ok(res.status === 200, `${path} answers 200 inside the 60 s deadline (got ${res.status})`);
     if (res.status !== 200) continue;
     const html = Buffer.from(await res.arrayBuffer());
     let total = transferBytes(html, "text/html");

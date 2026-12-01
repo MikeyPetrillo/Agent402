@@ -34,6 +34,7 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { bootPaidServer } from "./lib/paid-boot.js";
 import { bootServer } from "./lib/boot-server.js";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const tmp = mkdtempSync(join(tmpdir(), "a402-referral-"));
 process.env.SALES_LEDGER_DB = join(tmp, "sales.db");
@@ -3208,7 +3209,7 @@ try {
       const t0 = Date.now();
       const sSilent = sendCounted(silent, body, { chunkBytes: 1000, idleMs: 60, maxMs: 5000 });
       const sSlow = sendCounted(slow, Buffer.alloc(100_000, 0x61), { chunkBytes: 1000, idleMs: 5000, maxMs: 150 });
-      for (let i = 0; i < 100 && !(silent.destroyed && slow.destroyed); i++) await wait(10);
+      await waitUntil(() => silent.destroyed && slow.destroyed, { stepMs: 10 });
       const took = Date.now() - t0;
       await wait(120);
       ok(silent.destroyed === true && sSilent.ended === "idle" && silent.parts === 1 && silent.ended === 0 && sSilent.taken === 0 && sentOutcome(sSilent).how === "partial" && took < 1000, `a piece that is never confirmed (a layer that drops the write callback, a reader that stopped) ends the send at the no-progress bound: the response is destroyed, nothing more is written, and the counts read partial (${JSON.stringify(sSilent)} after ${took} ms)`);
@@ -3247,7 +3248,7 @@ try {
       const slowOne = await pay();
       rig.stalled.length = 0;
       const stalledCall = big(slowOne, { "x-test-stall": "16384" });
-      for (let i = 0; i < 200 && rig.stalled.length === 0; i++) await wait(10);
+      await waitUntil(() => rig.stalled.length > 0, { stepMs: 10 });
       const beforeSweep = appD.book.get(slowOne.key);
       const pass = await appD.gate.sweepOnce();
       const midSend = appD.book.get(slowOne.key);
@@ -3268,7 +3269,7 @@ try {
         const un = await pay();
         rig.stalled.length = 0;
         const unCall = big(un, { "x-test-stall": "16384" });
-        for (let i = 0; i < 200 && rig.stalled.length === 0; i++) await wait(10);
+        await waitUntil(() => rig.stalled.length > 0, { stepMs: 10 });
         fac.reset();
         const asSent = appD.book.get(un.key);
         fac.land(un.p.authorization, "0x" + "ab12".repeat(16));
@@ -3326,7 +3327,7 @@ try {
         const took = Date.now() - t0;
         // Where the client already has its 200, the send is still open here until the bound: a re-send is told so.
         const early = clientSees === 200 ? await cutCall(`${appI.url}/ref/big`, { body: { n: 5000 }, headers: { "payment-signature": c.p.header, "x-test-ip": freshIp() } }) : { status: 409 };
-        for (let i = 0; i < 100 && appI.book.get(c.key)?.delivered !== false; i++) await wait(20);
+        await waitUntil(() => appI.book.get(c.key)?.delivered === false, { stepMs: 20 });
         const ended = Date.now() - t0;
         const e = appI.book.get(c.key);
         ok(r.status === clientSees && took < 3000 && ended < 3000 && e?.state === "charged-undelivered" && e.delivered === false && e.partial === true && !(Number(e.sendingUntil) > 0) && (clientSees === 200 ? early.status === 409 : true), `${name}: the send ends at the no-progress bound instead of waiting forever, the entry reads partly served and the answer is kept (the client saw ${r.status}; ended after ${ended} ms; ${e?.state}, partial ${e?.partial})`);
@@ -6176,7 +6177,7 @@ try {
     // The facilitator lands the payment and never answers; the process is killed in that wait.
     fac.mode.settle = () => { fac.land(p.authorization, tx); return { hang: true }; };
     const pending = rawPost(`${a.url}/ref/hash`, { text: "abc" }, { "payment-signature": p.header }, 60_000);
-    for (let i = 0; i < 100 && fac.of("/settle").length === 0; i++) await wait(50);
+    await waitUntil(() => fac.of("/settle").length > 0, { stepMs: 50 });
     const intent = JSON.parse(readFileSync(stores.REFERRAL_BOOK_FILE, "utf8"));
     const entry = Object.values(intent.entries || {})[0];
     ok(fac.of("/settle").length === 1 && entry?.state === "intent" && entry.payer === p.authorization.from.toLowerCase() && entry.slug === "hash" && entry.amount === acc.amount && entry.nonce === p.authorization.nonce.toLowerCase() && entry.validBefore === Number(p.authorization.validBefore) && entry.intentAt > 0, `while /settle is in flight the intent is on disk: payer, slug, amount, nonce, validBefore and the time (${JSON.stringify(entry).slice(0, 200)})`);
@@ -6186,12 +6187,11 @@ try {
     b = await bootPaidServer({ label: "referral-kill-b", env });
     let open = null;
     // The sweep leaves the intent to its own request for the settle timeout plus 15 s, then reads the chain.
-    for (let i = 0; i < 60; i++) {
+    await waitUntil(async () => {
       open = (await call(`${b.url}/__operator/referral.json`, { method: "GET", headers: { "x-operator-token": TOKEN_OP } })).json?.open?.[0] || null;
-      if (open?.state === "charged-undelivered") break;
-      await wait(500);
-    }
-    ok(open?.state === "charged-undelivered" && open.tx === tx && open.saleBooked === true && /CHARGED-BUT-NOT-SERVED: a settlement left open landed on chain \(hash .*sale booked/.test(b.log()), `after the restart the sweep reads the open intent against the chain, books the sale and keeps the case (${JSON.stringify(open).slice(0, 220)})`);
+      return open?.state === "charged-undelivered";
+    }, { stepMs: 500 });
+    ok(open?.state === "charged-undelivered" && open.tx === tx && open.saleBooked === true && /CHARGED-BUT-NOT-SERVED: a settlement left open landed on chain \(hash .*sale booked/.test(b.log()), `after the restart the sweep reads the open intent against the chain inside the 60 s deadline, books the sale and keeps the case (${JSON.stringify(open).slice(0, 220)})`);
     const again = await call(`${b.url}/ref/hash`, { body: { text: "abc" }, headers: { "payment-signature": p.header } });
     ok(again.status === 200 && again.json?.hex === createHash("sha256").update("abc").digest("hex") && again.json.transaction === tx, `the charged buyer's re-send to the new process returns the answer stored with the open entry, with its transaction: nothing runs a second time (${again.status} ${again.text.slice(0, 90)})`);
     await wait(200);

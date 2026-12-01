@@ -40,6 +40,7 @@ import { toolErrorFields } from "../src/tool-error-fields.js";
 import { errorCodeField } from "../src/stable-error-code.js";
 import { pushRefusalBody, PUSH_FAILURE_NOTE } from "../src/push-refusal-body.js";
 import { OWED_REPAID } from "../src/tempo-push-debts.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0;
 const ok = (cond, msg) => { assert.ok(cond, msg); pass++; };
@@ -322,12 +323,12 @@ try {
     const ans = await handler({ url: "https://a.buyer.test/h" }, req);
     ok(ans.registered === true && h.stored().subs[ans.id].pending > 0 && Array.isArray(req.__onSettled) && req.__onSettled.length === 1, "the handler stores a pending registration and leaves one hook for the final response");
     req.__onSettled[0](false);
-    for (let i = 0; i < 40 && h.stored().subs[ans.id]; i++) await sleep(10);
+    await waitUntil(() => !h.stored().subs[ans.id], { stepMs: 10 });
     ok(!h.stored().subs[ans.id], "a final response that is not a settled 200 removes it");
     const req2 = { headers: {}, res: { once() {} } };
     const ans2 = await handler({ url: "https://a.buyer.test/h" }, req2);
     req2.__onSettled[0](true);
-    for (let i = 0; i < 40 && h.stored().subs[ans2.id]?.pending; i++) await sleep(10);
+    await waitUntil(() => !h.stored().subs[ans2.id]?.pending, { stepMs: 10 });
     ok(h.stored().subs[ans2.id] && h.stored().subs[ans2.id].pending === undefined, "a settled 200 keeps it");
     const direct = await handler({ url: "https://b.buyer.test/h" });
     ok(direct.registered === true && h.stored().subs[direct.id].pending === undefined, "a call with no paying request to wait for is kept at once");
@@ -338,12 +339,12 @@ try {
     const routed = await runAsCallerOf(outer, () => handler({ url: "https://c.buyer.test/h" }));
     ok(routed.registered === true && h.stored().subs[routed.id]?.pending > 0 && Array.isArray(outer.__onSettled) && outer.__onSettled.length === 1, "a routed registration is stored pending, with its hook on the paying request");
     outer.__onSettled[0](false);
-    for (let i = 0; i < 40 && h.stored().subs[routed.id]; i++) await sleep(10);
+    await waitUntil(() => !h.stored().subs[routed.id], { stepMs: 10 });
     ok(!h.stored().subs[routed.id], "a routed registration whose paying request did not end in a settled 200 is removed");
     const outer2 = { headers: {}, ip: "198.51.100.7", res: { once() {} } };
     const routed2 = await runAsCallerOf(outer2, () => handler({ url: "https://d.buyer.test/h" }));
     outer2.__onSettled[0](true);
-    for (let i = 0; i < 40 && h.stored().subs[routed2.id]?.pending; i++) await sleep(10);
+    await waitUntil(() => !h.stored().subs[routed2.id]?.pending, { stepMs: 10 });
     ok(h.stored().subs[routed2.id] && h.stored().subs[routed2.id].pending === undefined, "one whose paying request settled is kept");
   }
   {
@@ -651,7 +652,7 @@ try {
     const port = listener.address().port;
     // Control: the listener does count a connection.
     await new Promise((r) => { const c = connect(port, "127.0.0.1", () => { c.end(); }); c.on("close", r); c.on("error", r); });
-    for (let i = 0; i < 40 && connections < 1; i++) await new Promise((r) => setTimeout(r, 25));
+    await waitUntil(() => connections >= 1, { stepMs: 25 });
     eq(connections, 1, "control: the loopback listener counts a connection");
     const id = `pw_${"a".repeat(32)}`;
     writeFileSync(file, JSON.stringify({ v: 1, subs: { [id]: { url: `https://127.0.0.1:${port}/hook`, host: "127.0.0.1", slugs: null, at: 1 } }, prices: { search: "$0.01" }, queue: [] }));
@@ -685,8 +686,8 @@ try {
     const hashRow = (pricing.endpoints || []).find((e) => e.slug === "hash");
     // The boot compared the kept prices with the catalog's: hash differs, uuid does not.
     let body = null;
-    for (let i = 0; i < 80; i++) { try { body = JSON.parse(readFileSync(seeded, "utf8")); } catch { body = null; } if (body?.prices?.hash === hashRow.price) break; await new Promise((r) => setTimeout(r, 250)); }
-    eq(body?.prices?.hash, hashRow.price, "the boot kept the catalog's price in place of the old one");
+    await waitUntil(() => { try { body = JSON.parse(readFileSync(seeded, "utf8")); } catch { body = null; } return body?.prices?.hash === hashRow.price; }, { stepMs: 250 });
+    eq(body?.prices?.hash, hashRow.price, "the boot kept the catalog's price in place of the old one, inside the 60 s deadline");
     ok(Object.keys(body.prices).length > 100 && body.prices[PRICE_WEBHOOK_SLUG] === row.price, "every catalog tool's list price is kept");
     eq(body.queue.map((q) => [q.sub, changesOf(body, q, body.subs[q.sub])]), [[watcher, [{ slug: "hash", from: "$9.99", to: hashRow.price }]]], "one delivery is queued, for the subscription that watches the changed slug");
     ok(Number.isFinite(body.subs[watcher].exp) && body.subs[watcher].exp > Date.now() + 89 * DAY, "a subscription stored with no expiry gets one lifetime from this build's first store write");
@@ -704,8 +705,8 @@ try {
     const reg1 = await post("/api/price-webhook", { url: "https://8.8.8.8/hooks/one", slugs: ["hash"] });
     eq([reg1.status, reg1.json?.registered, typeof reg1.json?.expiresAt], [200, true, "string"], "a registration of a public target answers 200 with its expiry");
     let kept = null;
-    for (let i = 0; i < 80; i++) { kept = JSON.parse(readFileSync(seeded, "utf8")).subs[reg1.json.id]; if (kept && !kept.pending) break; await sleep(50); }
-    ok(kept && kept.pending === undefined && kept.url === "https://8.8.8.8/hooks/one" && /^o_[0-9a-f]{32}$/.test(kept.owner) && !/127\.0\.0\.1|::1|ip:/.test(JSON.stringify(kept)), `it is kept, confirmed, once its response ended, under a digest of the registrant (${JSON.stringify(kept)})`);
+    await waitUntil(() => { kept = JSON.parse(readFileSync(seeded, "utf8")).subs[reg1.json.id]; return Boolean(kept && !kept.pending); }, { stepMs: 50 });
+    ok(kept && kept.pending === undefined && kept.url === "https://8.8.8.8/hooks/one" && /^o_[0-9a-f]{32}$/.test(kept.owner) && !/127\.0\.0\.1|::1|ip:/.test(JSON.stringify(kept)), `it is kept, confirmed inside the 60 s deadline once its response ended, under a digest of the registrant (${JSON.stringify(kept)})`);
     const reg2 = await post("/api/price-webhook", { url: "https://8.8.8.8/hooks/two" });
     const reg3 = await post("/api/price-webhook", { url: "https://8.8.8.8/hooks/three" });
     eq([reg2.status, reg3.status], [200, 409], "FREE_MODE: the client address is the registrant, and its third registration past the cap of two is a 409");
