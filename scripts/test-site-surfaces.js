@@ -174,6 +174,45 @@ try {
     const company = (await text("/company")).body;
     ok(/href="\/support"/.test(company) && /href="\/refunds"/.test(company), "/company links both pages");
   }
+
+  // 8. The facilitator and self-hosting guides: each answers under its own
+  //    canonical, is in the sitemap and on the guides index, links only pages
+  //    that answer, and what it tells a reader to run or set is real: the
+  //    self-hosting guide's check commands answer on this very server (booted
+  //    the way the guide says), the settings both name are in the
+  //    configuration reference, and the routes they cite exist.
+  {
+    const unesc = (t) => t.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+    const config = readFileSync(join(ROOT, "docs", "configuration.md"), "utf8");
+    const index = (await text("/guides")).body;
+    const sitemap = (await text("/sitemap-guides.xml")).body + (await text("/sitemap.xml")).body;
+    for (const slug of ["x402-facilitators", "self-host-x402-server"]) {
+      const { r, body } = await text(`/guides/${slug}`);
+      ok(r.status === 200 && body.includes(`<link rel="canonical" href="${BASE}/guides/${slug}"`), `/guides/${slug} answers under its own canonical (${r.status})`);
+      ok(index.includes(`href="/guides/${slug}"`) && sitemap.includes(`${BASE}/guides/${slug}<`), `/guides/${slug} is on the guides index and in the sitemap`);
+      ok(!/\{\{[^}]+\}\}/.test(body), `/guides/${slug}: no unresolved token`);
+      const article = body.slice(body.indexOf("<h1"), body.lastIndexOf("<footer"));
+      const links = [...new Set([...article.matchAll(/href="(\/[^"#]*)(?:#[^"]*)?"/g)].map((m) => m[1]))].filter((h) => h !== "/");
+      for (const href of links) { const lr = await get(href); ok(lr.status === 200, `/guides/${slug} links ${href}, which answers 200 (${lr.status})`); }
+      const vars = [...new Set(unesc(article).match(/\b(?:FREE_MODE|WALLET_ADDRESS|NETWORK|FACILITATOR_URL|BASE_URL|PAYMENT_NETWORKS|PORT)\b/g) || [])];
+      const unknown = vars.filter((v) => !new RegExp("`" + v + "`").test(config));
+      ok(vars.length >= 1 && unknown.length === 0, `/guides/${slug}: every setting it names is in the configuration reference (${vars.join(", ")})${unknown.length ? `; missing: ${unknown.join(", ")}` : ""}`);
+    }
+    const host = unesc((await text("/guides/self-host-x402-server")).body);
+    ok(host.includes("FREE_MODE=true npm start") && host.includes("curl -s http://127.0.0.1:3000/health") && host.includes(`-d '{"text":"hello world","algo":"sha256"}'`), "the self-hosting guide prints the boot line and the two check commands");
+    const health = await get("/health");
+    const hashed = await get("/api/hash", { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"text":"hello world","algo":"sha256"}' });
+    const hj = await hashed.json().catch(() => null);
+    ok(health.status === 200 && hashed.status === 200 && JSON.stringify(hj).includes("b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"), `the guide's check commands answer on a server booted with FREE_MODE=true (${health.status}, ${hashed.status})`);
+    const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+    ok(typeof pkg.scripts?.start === "string", "npm start is a script of the repository");
+    const fac = unesc((await text("/guides/x402-facilitators")).body);
+    for (const ep of ["GET /supported", "POST /verify", "POST /settle"]) ok(fac.includes(ep), `the facilitator guide names ${ep}`);
+    const facCode = readFileSync(join(ROOT, "facilitator", "index.js"), "utf8");
+    ok(["/supported", "/verify", "/settle"].every((e) => new RegExp(`["'\`]${e}["'\`]`).test(facCode)), "control: the repository's own facilitator serves those three endpoints");
+    ok((await get("/api/rails")).status === 200, "the rails route the guide cites answers");
+    ok(!/and the payer holds the funds/.test(fac), "the verify step claims only what the offer fixes");
+  }
 } finally {
   await srv.stop();
 }

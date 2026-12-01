@@ -1825,6 +1825,203 @@ routing everything through one chain regardless of what you sent.
 `,
   },
   {
+    slug: "x402-facilitators",
+    metaDescription: "What an x402 facilitator does: it verifies a signed payment and settles it on chain for the server. The three endpoints, fallbacks, and running your own.",
+    title: "x402 facilitators: what they do and how a server picks one",
+    description:
+      "An x402 facilitator verifies a signed payment and settles it on chain on a server's behalf. What its three endpoints do, when settlement happens, how fallbacks work, and when to run your own.",
+    md: `
+An x402 server does not need its own chain node, and a buyer does not send a
+transaction. Between them sits a **facilitator**: a service the server asks to
+check a signed payment and to put it on chain. This guide covers what a
+facilitator does, when it is called, and what a server does when one fails.
+
+## The three endpoints
+
+A facilitator speaks three HTTP endpoints, the same on every network:
+
+- \`GET /supported\`: the schemes and networks it settles. A server reads it to
+  learn which rails it can offer.
+- \`POST /verify\`: given a signed payment and the offer it answers, is the
+  payment valid? Right asset, right amount, right recipient, and still in
+  its validity window.
+- \`POST /settle\`: submit the payment on chain and report the transaction.
+
+The server holds no buyer key at any point. The buyer signs an authorization
+for exactly the amount in the offer; the facilitator submits it. On an EVM
+chain that authorization is EIP-3009, so the facilitator pays the network fee
+and the paying wallet needs only the stablecoin, no gas token.
+
+## When each one is called
+
+1. The agent calls a paid route with no payment and gets \`402\` with the offer.
+2. The agent signs the payment and sends the call again.
+3. The server asks the facilitator to **verify** it.
+4. The server runs the route.
+5. Only when the answer is a success does the server ask the facilitator to
+   **settle**. An answer with an error status cancels settlement,
+   so a failed x402 call is not charged (a payment that lands late is repaid after on-chain proof).
+${SETTLE_FIRST_SENTENCE}
+
+The order matters: verify before the work, settle after it. The step-by-step
+headers are in [how x402 works](/learn/x402).
+
+## One rail, more than one facilitator
+
+A facilitator is a dependency like any other, so a server should not hang a
+rail on one. Agent402 reads each facilitator's \`/supported\` at boot. One that
+fails the check drops only its own rail from the offer: the other rails, and
+the free proof-of-work tier, keep working. Where a network has more than one
+facilitator, a settlement the first one cannot complete is tried on the next.
+
+The rails on offer right now are at
+[\`/api/rails\`](https://agent402.tools/api/rails), and every \`402\` lists its
+live \`accepts\` per network.
+
+## A timeout is not a failure
+
+The hard case is a settle call that ends without an answer. The transfer may
+have been submitted and may still land. A server that reads the timeout as
+"not paid" and answers an error has charged a buyer and told them it did not.
+
+So a settle that ends in doubt is checked against the chain before it is
+believed. On Agent402, a payment that lands after the call was answered with
+an error is recorded as owed back to the paying wallet and repaid after
+on-chain proof; [the refunds page](/refunds) has the rule and a lookup for one
+transaction.
+
+## Running your own
+
+You can run a facilitator yourself. The repository ships one for Stellar in
+\`facilitator/\`: it joins the official x402 packages for Stellar, serves the
+three endpoints above, settles one payment at a time (its signer account has
+one sequence number), and confirms each settlement on chain. It is what this
+service runs for its own Stellar rail. Setup, the access controls and the
+timeouts are on [the Stellar facilitator page](/docs/Stellar-Facilitator).
+
+A server points at a facilitator with one setting, \`FACILITATOR_URL\`; the
+full list of settings is in [the configuration reference](/docs/Configuration).
+
+## Related
+
+- [Why Agent402 settles on many chains](/guides/why-many-chains)
+- [Sell your API over x402](/guides/sell-your-api-over-x402)
+- [Self-host an x402 tool server](/guides/self-host-x402-server)
+`,
+  },
+  {
+    slug: "self-host-x402-server",
+    metaDescription: "Run your own x402 tool server from the open-source Agent402 repository: boot it free, switch on payment to your own wallet, and add a tool of your own.",
+    title: "Self-host an x402 tool server",
+    description:
+      "Run the open-source Agent402 server on your own machine: boot it with every tool free, switch on x402 payment to your own wallet, and add a tool of your own in one object.",
+    md: `
+Agent402 is open source and the hosted service runs the same code as the
+repository. This guide boots a copy on your own machine, turns on payment to
+your own wallet, and adds a tool. Most tools are deterministic code; the
+model-backed ones (the \`/v1\` gateway, the report products, the media and
+answer tools) need an upstream key of your own and stay off until you set one.
+
+## 1. Boot it free
+
+You need Node.js and git. Clone
+[the repository](https://github.com/MikeyPetrillo/Agent402), then:
+
+\`\`\`bash
+cd Agent402
+npm install
+FREE_MODE=true npm start        # every tool runs free, no wallet needed
+\`\`\`
+
+The server listens on port 3000 (\`PORT\` changes it). Check it:
+
+\`\`\`bash
+curl -s http://127.0.0.1:3000/health
+curl -s -X POST http://127.0.0.1:3000/api/hash \\
+  -H "Content-Type: application/json" \\
+  -d '{"text":"hello world","algo":"sha256"}'
+\`\`\`
+
+\`FREE_MODE\` is the explicit opt-in to run without payment: a bare
+\`npm start\` exits unless a receiving wallet is set, so a public server is
+never free by accident.
+
+The repository's \`Dockerfile\` builds the same server with the browser, media
+and OCR tools' system packages installed:
+
+\`\`\`bash
+docker build -t agent402 .
+docker run -p 3000:3000 -e FREE_MODE=true agent402
+\`\`\`
+
+## 2. Turn on payment
+
+Unset \`FREE_MODE\` and give the server a wallet to be paid at:
+
+- \`WALLET_ADDRESS\`: your USDC receiving address.
+- \`NETWORK\`: the primary chain (\`base\` by default; \`base-sepolia\` for a
+  testnet run).
+- A facilitator: \`FACILITATOR_URL\`, or the keys of the default one.
+  [What a facilitator does](/guides/x402-facilitators).
+- \`BASE_URL\`: the public origin of your server. Each 402 names it as the
+  resource being paid for.
+
+Every paid route now answers \`402\` with your wallet as the recipient. An
+agent pays it the way it pays any x402 server; the settlement rule is the one
+the hosted service runs: the route runs first, and only a successful answer is
+settled. More chains are one setting, \`PAYMENT_NETWORKS\`, with a receiving
+address for each chain family.
+
+Every setting, with its default, is in
+[the configuration reference](/docs/Configuration); the longer walkthrough
+(volumes, proxies, redeploys) is [the self-hosting page](/docs/Self-Hosting).
+
+## 3. Add a tool
+
+A tool is one object in a kit array under \`src/tools/\`:
+
+\`\`\`js
+{
+  route: "POST /api/reverse",
+  name: "Reverse text",
+  slug: "reverse",
+  category: "text",
+  price: "$0.001",
+  description: "Reverse a string.",
+  discovery: {
+    inputSchema: { properties: { text: { type: "string" } }, required: ["text"] },
+    example: { text: "abc" },
+  },
+  handler: (input) => {
+    if (typeof input.text !== "string") { const e = new Error('"text" required'); e.statusCode = 400; throw e; }
+    return { reversed: [...input.text].reverse().join("") };
+  },
+}
+\`\`\`
+
+\`handler(input)\` returns JSON, or throws an \`Error\` with \`.statusCode\`
+for a refusal. The server routes it, prices it, publishes its schema in
+\`/openapi.json\` and \`/api/pricing\`, and lists it on the MCP connector. The
+test suite calls every tool with its own published example, so the example is
+part of the contract. A new tool is paid from a wallet; a pure-CPU tool joins
+the free proof-of-work tier when its slug is added to the free-tier list.
+
+## 4. Point an agent at it
+
+The buyer SDK and the MCP server both take your address:
+
+\`\`\`bash
+AGENT402_URL=http://127.0.0.1:3000 npx -y agent402-mcp@${AGENT402_MCP_VERSION}
+\`\`\`
+
+## Related
+
+- [x402 facilitators](/guides/x402-facilitators)
+- [Sell your API over x402](/guides/sell-your-api-over-x402)
+- [x402 in 5 minutes](/guides/x402-in-5-minutes)
+`,
+  },
+  {
     slug: "pay-with-coinbase-agentic-wallet",
     title: "Pay Agent402 with an Agentic Wallet, purl or the CDP SDK",
     seoTitle: "Pay Agent402 with an Agentic Wallet, purl or the CDP SDK",
