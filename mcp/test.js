@@ -72,6 +72,8 @@ const fail = (msg) => { console.error("FAIL:", msg); process.exit(1); };
 await import("./test-first-run.js");
 // 0-init) `npx agent402-mcp init`: clients, wallet, refusals (./test-init.js).
 await import("./test-init.js");
+// 0-help) `npx agent402-mcp --help`: usage, exit 0, no service call (./test-help.js).
+await import("./test-help.js");
 // 0-registry) mcp/server.json records the tools the connector describes, so
 // a change to them is a new registry version (scripts/mcp-registry-tools.js).
 {

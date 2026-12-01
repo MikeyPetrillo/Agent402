@@ -76,6 +76,33 @@ class McpError extends ProtocolError {
   constructor(code, message, data) { super(code, `MCP error ${code}: ${message}`, data); }
 }
 
+// `npx agent402-mcp --help` (or -h) prints the usage and exits 0; the server
+// below never starts and nothing is fetched.
+const USAGE = `Usage: npx -y agent402-mcp@${AGENT402_MCP_VERSION} [command]
+
+With no command, runs the Agent402 MCP server over stdio for an MCP client.
+
+Commands:
+  init           set the server up for Claude Code, Codex, Cursor and OpenCode (init --help)
+  setup          store a wallet key and print the client config
+  wallet new     make a new wallet key on this computer and store it (wallet --help)
+  --help, -h     print this and exit
+
+Environment (all optional):
+  AGENT_KEY                 EVM wallet key that pays in USDC over x402
+  SOLANA_AGENT_KEY          Solana wallet key that pays in USDC over x402
+  AGENT402_CREDITS_KEY      prepaid credits key (a402_...)
+  AGENT402_MAX_PER_CALL     refuse any single call priced above this many USD
+  AGENT402_BUDGET           cap on total USD spent this session
+  AGENT402_NETWORKS         chains to pay on, in order (for example base,solana)
+  AGENT402_URL              target service (default https://agent402.tools)
+With no key, proof-of-work tools still run free.
+
+Docs: https://agent402.tools/llms.txt`;
+if (process.argv[2] === "--help" || process.argv[2] === "-h") {
+  process.stdout.write(`${USAGE}\n`);
+  process.exit(0);
+}
 // `npx agent402-mcp setup` stores the wallet key and prints the client config
 // (./setup.js); the server below never starts.
 if (process.argv[2] === "setup") {
