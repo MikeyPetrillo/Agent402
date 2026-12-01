@@ -378,31 +378,36 @@ function personalOutputs(row) {
 }
 // A person's data as the product, refused on the wording alone (the name,
 // the lead, as plain words), whatever business words or tags the listing
-// carries: a phone number in and its owner, subscriber or caller name out;
-// a phone registered on a service and its profile name; relatives, known
-// associates or an address history; anyone looked up by name; an email
-// found from a person's name; the social profiles behind an email or a
-// phone; staff names or a company's decision makers by name; applicants
-// screened or scored.
+// carries. Each reading is tied to a person, never to an address, a name or
+// a registration alone (a wallet's address history, an email signature built
+// from a name, a fake-data generator, a carrier check): a phone number, a
+// plate or a calling number in and its owner, subscriber or caller name out;
+// a phone registered on a messaging app or a social network and its profile
+// name; a person's home, current or last known address, relatives or known
+// associates; anyone looked up by name; an email found or guessed from a
+// person's name; the social profiles behind an email or a phone; staff names
+// or a company's decision makers by name; applicants screened or scored.
+const MESSAGING_APP = "(?:whatsapp|telegram|signal|viber|wechat|imessage|facebook|instagram|a messaging (?:app|service)|messaging apps?|social (?:media|networks?))";
 const PERSON_DATA_OUT = new RegExp([
   " phone numbers?(?: [a-z0-9]+){0,6} (?:owners?|subscribers?|callers?) (?:full )?(?:names?|details|identity|address|addresses|info|information|profile) ",
+  " (?:number|phone|mobile|plate|vehicle|vin|calling)(?: [a-z0-9]+){0,8} registered owners? (?:full )?names? ",
   " who owns (?:a |an |any |this |that |the )?(?:phone |mobile |cell )?(?:number|phone) ",
   " caller (?:id )?names? ",
-  " phone numbers?(?: [a-z0-9]+){0,4} (?:is |are )?registered (?:on|with)(?: [a-z0-9]+){0,8} (?:profile names?|display names?|names?|owners?|profile pictures?|photos?) ",
-  " (?:relatives|known associates|possible associates|address history|past addresses|previous addresses|last known address(?:es)?) ",
+  ` phone numbers?(?: [a-z0-9]+){0,4} (?:is |are )?registered (?:on|with) ${MESSAGING_APP}(?: [a-z0-9]+){0,8} (?:profile names?|display names?|owners? names?|profile pictures?|photos?|names?) `,
+  " (?:relatives|known associates|possible associates|(?:home|residential|current|last known) address(?:es)?(?: history)?) ",
   " locates? (?:a |the |any )?debtors? ",
   " (?:anyone|anybody|any person|someone)(?: [a-z0-9]+){0,4} by (?:their |full |first and last )?names? ",
-  " (?:emails?|email address(?:es)?|work address(?:es)?)(?: [a-z0-9]+){0,2} (?:by|from) (?:a |their |his |her )?(?:full |first and last |first )?names? ",
-  " first names?(?: and)? last names?(?: [a-z0-9]+){0,8} (?:work |business |personal )?(?:emails?|email address(?:es)?|address) ",
+  " (?:find|finds|finding|guess|guesses|guessing|get|gets|look up|looks up|lookup|discover|discovers|locate|locates)(?: [a-z0-9]+){0,4} (?:emails?|email address(?:es)?|work address(?:es)?)(?: [a-z0-9]+){0,4} (?:by|from) (?:a |their |his |her )?(?:full |first and last |first )?names? ",
+  " first names?(?: and)? last names?(?: [a-z0-9]+){0,8} (?:get|gets|returns?|find|finds|guess|guesses|look up|looks up|lookup)(?: [a-z0-9]+){0,3} (?:work |business |personal )?(?:emails?|email address(?:es)?|work address(?:es)?) ",
   " social (?:media )?(?:profiles?|accounts?)(?: [a-z0-9]+){0,8} (?:belong to|belongs to|belonging to|for|from|of|behind|by|linked to) (?:an |a |the |any )?(?:email|e mail|phone|phone number|person|persons|people|name) ",
-  " (?:staff|employee|employees|team members?|staff members?)(?: s)? (?:names?|emails?|email addresses|phones?|phone numbers) ",
+  " (?:staff|team members?|staff members?)(?: s)? (?:names?|emails?|email addresses|phones?|phone numbers) ",
   " decision makers?(?: [a-z0-9]+){0,3} (?:names?|contacts?|emails?|phones?|linkedin) ",
-  " (?:score|scores|scoring|screen|screens|vet|vets|vetting) (?:rental |job |prospective )?(?:applicants|tenants|renters|candidates) ",
+  " (?:score|scores|scoring|screen|screens|vet|vets|vetting) (?:rental |prospective )?(?:applicants|tenants|renters|job candidates) ",
 ].join("|"));
 // A bare name that is itself a people-data product ("Background Check",
 // "Tenant Screening", "People Search"), whatever the description adds.
 const NAMED_PEOPLE_PRODUCT = /^ (?:instant |bulk |online )?(?:background checks?|tenant screening|employment screening|social (?:media )?profile finder|employee directory(?: scraper)?|people (?:search|finder|lookup)|person (?:search|lookup|finder)|skip trac(?:e|er|ing)|reverse (?:phone|email|cell|mobile)(?: number| address)? (?:lookup|search))(?: api| tool| service| scraper| check| checks)? $/;
-const PERSON_DATA_STEMS = /phone|owner|subscriber|caller|relative|associate|address|debtor|anyone|anybody|someone|person|email|staff|employ|team member|decision|social|applicant|tenant|renter|candidate|background|screening|people|skip|reverse/;
+const PERSON_DATA_STEMS = /phone|owner|plate|calling|subscriber|caller|relative|associate|address|debtor|anyone|anybody|someone|person|email|staff|employ|team member|decision|social|applicant|tenant|renter|candidate|background|screening|people|skip|reverse/;
 function personDataOut(row) {
   const name = plainWords(asText(row.name));
   if (PERSON_DATA_STEMS.test(name) && NAMED_PEOPLE_PRODUCT.test(name)) return "named_people_product";

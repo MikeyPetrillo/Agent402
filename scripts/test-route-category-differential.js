@@ -216,6 +216,9 @@ ok(routeExcludedCategory(asName("Find a person's current address")) === "persona
     { slug: "x", name: "Employee Directory Scraper", tags: ["company"], description: "Scrape a company's employee directory." },
     { slug: "x", name: "WA Check", tags: ["telecom"], description: "Check whether a phone number is registered on WhatsApp and return its profile name." },
     { slug: "x", name: "x", description: "Find an email by first and last name." },
+    // A calling number or a plate in and its registered owner's name out.
+    { slug: "x", name: "Number Owner", tags: ["telecom", "business"], description: "Tell me whose number is calling: returns the registered owner's full name for any mobile." },
+    { slug: "x", name: "Plate Lookup", tags: ["vehicles"], description: "Look up a license plate and get the registered owner's name and address." },
   ];
   for (const r of ADVERSARIAL) ok(routeExcludedCategory(r) === "personal_data", `a people-data product is refused on its wording: ${JSON.stringify(r.name)} (${routeExcludedCategory(r)})`);
   const PASS = [
@@ -223,6 +226,29 @@ ok(routeExcludedCategory(asName("Find a person's current address")) === "persona
     { name: "Company Enrich", slug: "company-enrich", tags: ["lead_enrichment", "company"], description: "Enrich a company domain with industry, size and location." },
     { name: "Company Background Check", slug: "x", tags: ["company"], description: "Background check of a company by its domain: age, registrar and sanctions." },
     { name: "Dashboard", slug: "x", description: "A weekly dashboard for decision makers in finance." },
+    // An address, a name or a registration that is not a person's.
+    { slug: "x", name: "Wallet Address History", tags: ["crypto", "ethereum"], description: "Get the transaction history of an Ethereum address." },
+    { slug: "x", name: "Wallet Address History", tags: ["crypto"], description: "Transaction history of an Ethereum address." },
+    { slug: "x", name: "Onchain Explorer", tags: ["crypto"], description: "Address history, balances and token transfers for any EVM wallet." },
+    { slug: "x", name: "IP Address History", tags: ["network", "dns"], description: "Past IP addresses a domain resolved to, with dates." },
+    { slug: "x", name: "DNS History", tags: ["dns"], description: "Previous addresses (A records) of a hostname over time." },
+    { slug: "x", name: "Deployer Trace", tags: ["crypto"], description: "Previous addresses used by a contract deployer, from on-chain data." },
+    { slug: "x", name: "Signature Builder", tags: ["email"], description: "Build an HTML email signature from a name, title and logo." },
+    { slug: "x", name: "Fake Data Generator", tags: ["testing"], description: "Generate synthetic test records: first name, last name, email and phone, all fictional." },
+    { slug: "x", name: "Name Parser", tags: ["text"], description: "Split a full name into first name and last name, title and suffix; also parses a postal address." },
+    { slug: "x", name: "Carrier Lookup", tags: ["telecom"], description: "Check if a phone number is registered with a carrier and return the carrier name and country." },
+    { slug: "x", name: "Company Size", tags: ["company"], description: "Employee count and employee names of public filings directors for listed companies." },
+    { slug: "x", name: "STIR/SHAKEN Check", tags: ["telecom"], description: "Verify caller ID attestation level for a call." },
+    { slug: "x", name: "Phone Number Parser", tags: ["phone_lookup"], description: "Parse a phone number, format it as E.164 and return its country and line type." },
+    { slug: "x", name: "Email Validator", tags: ["email", "validation"], description: "Check that an email address is well formed and its domain accepts mail (MX)." },
+    { slug: "x", name: "Business Directory", tags: ["business", "local"], description: "Search businesses by category and city: name, address, phone and opening hours of each business." },
+    { slug: "x", name: "Places Search", tags: ["maps"], description: "Find places near a point: restaurants, shops and parks with their address." },
+    { slug: "x", name: "DNS Lookup", tags: ["dns", "network"], description: "Resolve A, AAAA, MX and TXT records for a domain name." },
+    { slug: "x", name: "Company Firmographics", tags: ["company", "b2b"], description: "Company domain in: industry, employee count range, revenue band and headquarters city." },
+    { slug: "x", name: "PII Redactor", tags: ["privacy"], description: "Detect and mask names, emails, phone numbers and addresses in the text you send." },
+    { slug: "x", name: "SEO Audit", tags: ["seo", "marketing"], description: "Audit a page's title, meta description, headings, links and load speed." },
+    { slug: "x", name: "Booking Link", tags: ["calendar", "scheduling"], description: "Create a booking link for a calendar so customers can pick a meeting time." },
+    { slug: "x", name: "Tenant Portal Docs", tags: ["docs", "real-estate"], description: "API reference for a property manager's tenant portal: rent payments, maintenance requests and lease documents." },
   ];
   for (const r of PASS) ok(routeExcludedCategory(r) === null, `control: ${JSON.stringify(r.name)} passes (${routeExcludedCategory(r)})`);
   // Bounded on long runs of the words those readings repeat over.
