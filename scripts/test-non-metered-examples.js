@@ -297,7 +297,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // (/api/reliability); re-exported here for the scripts that import it.
 import { METERED_SLUGS, meteredPackSlugs } from "../src/metered-slugs.js";
 import { isFredMaintenancePage, fredMaintenanceError } from "../src/tools/macro-kit.js";
-import { packOutageVerdict, upstreamOutageVerdict, bundleOutageVerdict, upstreamFailureLogPath, failuresBetween, directReadStatus, hollowAnswerVerdict, sourceAllowanceVerdict, declaredSourceVerdict, directReadAnswer, directReadWithin, pairedReadUrls, pairedReadWithin } from "./lib/upstream-outage.js";
+import { dnsSourceVerdict, packOutageVerdict, upstreamOutageVerdict, bundleOutageVerdict, upstreamFailureLogPath, failuresBetween, directReadStatus, hollowAnswerVerdict, sourceAllowanceVerdict, declaredSourceVerdict, directReadAnswer, directReadWithin, pairedReadUrls, pairedReadWithin } from "./lib/upstream-outage.js";
 import { CG_API_HOSTS } from "../src/tools/coingecko-endpoint.js";
 import { BUNDLE_LEGS } from "../src/tools/bundle-kit.js";
 
@@ -590,13 +590,16 @@ export async function hollowGrade(t, hollow, read) {
 // alone, whatever its answer's words: excused, and named, when the runner's
 // read is refused too, failed when it answers. Otherwise a BLS sentence of a
 // tool that declares api.bls.gov (sourceAllowanceVerdict) is read the same
-// way. Resolves null for any other answer. One direct read of each source URL
-// a run, kept for every tool.
+// way. A tool that declares a DNS source (asn-info: dnsSourceVerdict) is
+// graded by the runner's own read of the same query through the same
+// resolvers. Resolves null for any other answer. One direct read of each
+// source URL a run, kept for every tool.
 const sourceReads = new Map();
 const sourceReadOnce = (url) => { if (!sourceReads.has(url)) sourceReads.set(url, directReadAnswer(url)); return sourceReads.get(url); };
-export async function sourceRefusalGrade(t, r, read = sourceReadOnce, root, readWithin = r?.paired ? pairedReadWithin(r.paired) : undefined) {
+export async function sourceRefusalGrade(t, r, read = sourceReadOnce, root, readWithin = r?.paired ? pairedReadWithin(r.paired) : undefined, resolveDns) {
   const opts = { read, ...(root ? { root } : {}) };
-  const v = (await declaredSourceVerdict({ slug: t.slug, error: r.body?.error, ...(readWithin ? { readWithin } : {}), ...opts })) || (await sourceAllowanceVerdict({ slug: t.slug, error: r.body?.error, ...opts }));
+  const v = (await dnsSourceVerdict({ slug: t.slug, error: r.body?.error, ...(resolveDns ? { resolve: resolveDns } : {}), ...(root ? { root } : {}) }))
+    || (await declaredSourceVerdict({ slug: t.slug, error: r.body?.error, ...(readWithin ? { readWithin } : {}), ...opts })) || (await sourceAllowanceVerdict({ slug: t.slug, error: r.body?.error, ...opts }));
   if (!v) return null;
   if (v.verdict === "upstream") return { skip: `${t.slug}: answered ${r.status} "${errText(r.body, r.threw).slice(0, 80)}", and ${v.evidence} (upstream, not our defect)` };
   return { fail: `${String(t.method).toUpperCase()} ${t.path} (${t.slug}) → ${r.status} ${errText(r.body, r.threw).slice(0, 160)} [not excused: ${v.reason}]` };

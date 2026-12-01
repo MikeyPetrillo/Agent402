@@ -330,8 +330,7 @@ Loaded when an index, discovery, router or buyer file is read.
   `scripts/test-capability-gaps.js`.
 - **People data at buy time:** route-execute reads `peopleDataVerdict` on every outside candidate
   before any booking or signature. The personal-data rule (`src/route-category.js`) decides first and
-  alone refuses; a denied output ("no owner data", "owner name never returned") is not read as the
-  product. A listing the rule passes whose words touch people (`peopleAdjacent`) is asked of the
+  alone refuses. A listing the rule passes whose words touch people (`peopleAdjacent`) is asked of the
   people-data judge (`judgePeopleData`, `src/tool-judge.js`: the screened listing as one JSON object,
   a noul read back, cached per listing text, the shared daily token ceiling); at or over
   `ROUTER_PEOPLE_JUDGE_PROBABILITY` (0.8) it is not bought (`peopleDataRefused: "judge"` on the run).

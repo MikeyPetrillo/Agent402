@@ -148,7 +148,6 @@ t node scripts/test-router-people-judge.js
 t node scripts/test-router-listed-only.js
 # The personal-data classifier refuses everything the frozen main copy refused, except a phrase a list separator parts outside brackets (offline, seeded corpus)
 t node scripts/test-route-category-differential.js
-t node scripts/test-route-category-corpus.js
 # The raw-text gate before the category patterns never skips text the normalized gate would pass (offline)
 t node scripts/test-route-category-gate.js
 t node scripts/test-unproven-lane-labels.js

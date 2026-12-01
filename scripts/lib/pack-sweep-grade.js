@@ -27,7 +27,14 @@
 // request the tool builds), that step of THAT answer is excused and the log
 // line names the server log as the evidence. Nothing is remembered across
 // answers: the next answer's step is read against its own window.
-import { sourceAllowanceVerdict, declaredSourceVerdict, upstreamHostsForSlug, directReadAnswer, serverLogStepVerdict, packUpstreamHosts, upstreamFailureLogPath } from "./upstream-outage.js";
+//
+// A step whose tool declares a DNS source (`upstreamDns`, dnsSourceVerdict)
+// is graded by the runner's own read of the same query through the same
+// resolvers, made when the step is judged: excused, and named, only when the
+// step's answer is a resolver failure and that read fails on every resolver
+// too. Its words decide nothing else: any other failure of such a tool is
+// ours. Each failed step is read on its own (the query differs by input).
+import { dnsSourceVerdict, declaresUpstreamDns, runnerDnsRead, sourceAllowanceVerdict, declaredSourceVerdict, upstreamHostsForSlug, directReadAnswer, serverLogStepVerdict, packUpstreamHosts, upstreamFailureLogPath } from "./upstream-outage.js";
 
 // A pack none of whose steps succeeded answers one error naming each step's
 // (src/tools/skill-runner.js): its first step, the one the rest read from,
@@ -47,13 +54,16 @@ export function firstStepOf(why, toolSlugs) {
  * each source URL a run, kept for every step); `root` is the tree whose
  * src/tools/ declares each tool's hosts; `log` takes the evidence lines.
  */
-export function createPackGrader({ read = directReadAnswer, readWithin, root, log = console.log } = {}) {
+export function createPackGrader({ read = directReadAnswer, readWithin, resolveDns = runnerDnsRead, root, log = console.log } = {}) {
   const reads = new Map();
   const memoRead = (url) => { if (!reads.has(url)) reads.set(url, read(url)); return reads.get(url); };
   const excused = new Set();
   const keyOf = (s) => `${s.slug}\n${s.error}`;
   // slug -> true (excused) / false (ours): the declared-source verdict, read once a run.
   const decided = new Map();
+  // step key -> true (excused) / false (ours): a DNS-sourced step's verdict.
+  const dnsDecided = new Map();
+  const hasDns = (slug) => declaresUpstreamDns(slug, ...(root ? [root] : []));
   const opts = root ? { root } : {};
   const hasHost = (slug) => upstreamHostsForSlug(slug, ...(root ? [root] : [])).size > 0;
   // answer -> keys of its steps the server's failure log excuses (that answer only).
@@ -68,6 +78,14 @@ export function createPackGrader({ read = directReadAnswer, readWithin, root, lo
     const first = json?.steps ? null : firstStepOf(json?.error, toolSlugs);
     for (const s of json?.steps || (first ? [first] : [])) {
       if (s.ok) continue;
+      if (hasDns(s.slug)) {
+        if (!dnsDecided.has(keyOf(s))) {
+          const d = await dnsSourceVerdict({ slug: s.slug, error: s.error, resolve: resolveDns, ...opts });
+          dnsDecided.set(keyOf(s), d?.verdict === "upstream");
+          log(d?.verdict === "upstream" ? `report - ${s.slug}: DNS source failure excused: ${d.evidence}` : `         ${s.slug}: DNS source failure not excused: ${d?.reason}`);
+        }
+        continue;
+      }
       if (!excused.has(keyOf(s)) && !decided.has(s.slug)) {
         const d = await declaredSourceVerdict({ slug: s.slug, error: s.error, read: memoRead, ...(readWithin ? { readWithin } : {}), ...opts });
         if (d) {
@@ -93,12 +111,14 @@ export function createPackGrader({ read = directReadAnswer, readWithin, root, lo
   }
   /** A failed step the source refuses the runner too, or (for that answer)
    *  whose upstream failure the server's own log holds (judged above). */
-  const sourceBlocked = (s, json) => decided.get(s.slug) === true || excused.has(keyOf(s)) || logExcused(s, json);
+  const sourceBlocked = (s, json) => dnsDecided.get(keyOf(s)) === true || decided.get(s.slug) === true || excused.has(keyOf(s)) || logExcused(s, json);
   /** A failed step that is not ours: decided by the declared source's read
    *  where there is one, never for a tool with no host, else a not-ours error
    *  or a source-blocked step. */
   const stepNotOurs = (s, notOurs, json) => {
     if (logExcused(s, json)) return true;
+    // A DNS-sourced step: only the runner's read of its query excuses it.
+    if (hasDns(s.slug)) return dnsDecided.get(keyOf(s)) === true;
     if (decided.has(s.slug)) return decided.get(s.slug);
     if (!hasHost(s.slug)) return false;
     return notOurs.test(String(s.error || "")) || sourceBlocked(s, json);
