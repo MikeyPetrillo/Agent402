@@ -1315,7 +1315,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
           claudeCodeHosted: `claude mcp add --transport http -s user agent402 ${BASE}/mcp`,
           claudeCodeNpm: `claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}`,
           cursorHosted: { mcpServers: { agent402: { url: `${BASE}/mcp` } } },
-          npm: "npx -y agent402-mcp@0.18.0",
+          npm: "npx -y agent402-mcp@0.19.0",
           init: `npx -y agent402-mcp@${AGENT402_MCP_VERSION} init`,
           codexHosted: `codex mcp add agent402 --url ${BASE}/mcp`,
           opencodeHosted: { mcp: { agent402: { type: "remote", url: `${BASE}/mcp`, enabled: true } } },
@@ -1338,7 +1338,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
         install: {
           claudeCodeHosted: `claude mcp add --transport http -s user agent402 ${BASE}/mcp`,
           claudeCodeNpm: `claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}`,
-          npm: "npx -y agent402-mcp@0.18.0",
+          npm: "npx -y agent402-mcp@0.19.0",
           init: `npx -y agent402-mcp@${AGENT402_MCP_VERSION} init`,
           codexHosted: `codex mcp add agent402 --url ${BASE}/mcp`,
           opencodeHosted: { mcp: { agent402: { type: "remote", url: `${BASE}/mcp`, enabled: true } } },

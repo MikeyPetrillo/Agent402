@@ -19,6 +19,8 @@ elizaos plugins add agent402-actions-plugin
 # or: bun add agent402-actions-plugin
 ```
 
+Requires Node.js 22 or later.
+
 Character config:
 
 ```json

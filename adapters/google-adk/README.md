@@ -16,6 +16,8 @@ Formerly `agent402-google-adk`: the same API under a new name. Change the depend
 npm install agent402-dev-kit-tools @google/adk zod
 ```
 
+Requires Node.js 22 or later.
+
 Both peers are optional: install them only if you want real ADK `FunctionTool`
 instances. Without them, use `agent402ToolSpecs()` (below), which has no deps.
 

@@ -18,6 +18,8 @@ npm install agent402-stream-tools ai zod
 npm install @ai-sdk/openai
 ```
 
+Requires Node.js 22 or later.
+
 ## Quickstart
 
 ```js

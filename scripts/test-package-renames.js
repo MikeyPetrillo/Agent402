@@ -41,11 +41,21 @@ for (const d of pubDirs) {
   ok(/^agent402-/.test(name) && !markIn(name) && !/elizaos/.test(name), `${d} publishes ${name}: agent402- first, no other party's mark`);
 }
 
+/** a >= b for two plain x.y.z versions. */
+const atOrPast = (a, b) => {
+  const [x, y] = [a, b].map((v) => /^\d+\.\d+\.\d+$/.test(String(v)) ? String(v).split(".").map(Number) : null);
+  if (!x || !y) return false;
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
+  return true;
+};
+ok(atOrPast("0.4.0", "0.3.0") && atOrPast("0.3.0", "0.3.0") && atOrPast("0.10.0", "0.9.9") && !atOrPast("0.2.9", "0.3.0") && !atOrPast("0.4.0-claim.0", "0.3.0"), "control: a version is compared by its numbers, and one under the first version is refused");
 for (const r of PACKAGE_RENAMES) {
   const tag = `${r.registry} ${r.old} -> ${r.name}`;
   if (r.registry === "npm") {
     const p = json(`${r.dir}/package.json`);
-    ok(p.name === r.name && p.version === r.version, `${tag}: ${r.dir} publishes ${p.name}@${p.version}`);
+    // r.version is the name's FIRST version; the package moves on from it,
+    // while the forwarding release keeps the caret range of that first line.
+    ok(p.name === r.name && atOrPast(p.version, r.version), `${tag}: ${r.dir} publishes ${p.name}@${p.version}, at or past its first version ${r.version}`);
     ok(new RegExp(`Formerly ${r.old}\\.`).test(p.description) && /^Agent402 /.test(p.description), `${tag}: the description leads with Agent402 and names the earlier name`);
     ok(readFileSync(join(ROOT, r.dir, "README.md"), "utf8").startsWith(`# ${r.name}\n`), `${tag}: the README's heading is the new name`);
     const s = json(`${shimDir(r)}/package.json`);

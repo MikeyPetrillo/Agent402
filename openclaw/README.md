@@ -24,6 +24,8 @@ npx agent402-model-provider setup --write        # no key? it mints a wallet and
 openclaw gateway restart
 ```
 
+Requires Node.js 22 or later.
+
 With no credits key and no `AGENT402_WALLET_KEY`, `setup` generates an EVM
 wallet into `~/.openclaw/agent402/wallet.key` (0600, the only copy, never
 printed) and prints its address: send it USDC on Base and every call is paid

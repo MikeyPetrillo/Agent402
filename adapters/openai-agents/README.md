@@ -16,6 +16,8 @@ Formerly `agent402-openai-agents`: the same API under a new name. Change the dep
 npm install agent402-runner-tools @openai/agents
 ```
 
+Requires Node.js 22 or later.
+
 ## Quickstart
 
 ```js

@@ -19,6 +19,8 @@ Formerly `agent402-openai-tools`: the same API under a new name. Change the depe
 npm install openai agent402-function-calling @x402/fetch @x402/core @x402/evm viem
 ```
 
+Requires Node.js 22 or later.
+
 The `@x402/*` and `viem` packages pay wallet-only tools from your wallet; the free tier needs only the first two.
 
 ## Use with `chat.completions`
