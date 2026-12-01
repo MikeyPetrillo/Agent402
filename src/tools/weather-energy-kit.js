@@ -1,0 +1,652 @@
+// Weather energy and climate kit: deterministic code over Open-Meteo's
+// archive, forecast, previous-runs, seasonal and satellite APIs (CC BY 4.0),
+// each read through the weather kit's one request builder (keyed host when
+// OPEN_METEO_API_KEY is set, public host otherwise):
+//   degree-days          heating, cooling and growing degree days for a date
+//                        range, past days from the archive and the next 16
+//                        days from the forecast
+//   weather-anomaly      daily mean temperature and precipitation against the
+//                        1991-2020 normal for the same days of the year
+//   forecast-skill       how the forecast for one date moved across the last
+//                        seven daily runs
+//   seasonal-outlook     weekly (about 6 weeks) or monthly (about 6 months)
+//                        temperature and precipitation against the model's own
+//                        climate
+//   solar-forecast       plane-of-array irradiation and PV energy by day for
+//                        the next 1-16 days
+//   solar-history        satellite irradiation and PV yield by month for a
+//                        past range
+//   wind-power-forecast  hub-height wind and the energy of a generic power
+//                        curve by day for the next 1-16 days
+// Every tool takes lat/lon or a place name (src/tools/weather-kit.js).
+import { markEndsAtCeiling } from "../run-ceiling.js";
+import { ATTRIBUTIONS, OPEN_METEO_ATTRIBUTION, C3S_CREDIT, openMeteoLicensed } from "../data-attribution.js";
+import { bad, openMeteoJson, resolveLocation, locationFields, tempUnitOf, LOCATION_PROPERTIES, cacheNote } from "./weather-kit.js";
+
+const DAY_MS = 86_400_000;
+const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+const round = (v, dp = 1) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v * 10 ** dp) / 10 ** dp : null);
+const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const PLACE_HOST = "geocoding-api.open-meteo.com";
+
+// --- inputs ----------------------------------------------------------------
+function numberIn(v, name, dflt, min, max) {
+  if (v === undefined || v === null || v === "") return dflt;
+  if (typeof v !== "number" && typeof v !== "string") throw bad(`"${name}" must be a number`);
+  if (typeof v === "string" && v.trim() === "") throw bad(`"${name}" must be a number`);
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < min || n > max) throw bad(`"${name}" must be a number from ${min} to ${max}`);
+  return n;
+}
+function intIn(v, name, dflt, min, max) {
+  const n = numberIn(v, name, dflt, min, max);
+  if (!Number.isInteger(n)) throw bad(`"${name}" must be a whole number from ${min} to ${max}`);
+  return n;
+}
+function dateIn(v, name) {
+  if (v === undefined || v === null || v === "") return null;
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v.trim())) throw bad(`"${name}" must be YYYY-MM-DD`);
+  const d = v.trim();
+  const t = Date.parse(`${d}T00:00:00Z`);
+  if (!Number.isFinite(t) || utcDay(t) !== d) throw bad(`"${name}" is not a valid calendar date`);
+  return d;
+}
+const dayDiff = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY_MS);
+const addDays = (d, n) => utcDay(Date.parse(`${d}T00:00:00Z`) + n * DAY_MS);
+
+/** A date range: both ends given, or the default; end on or after start, at
+ *  most `maxDays` long, inside [first, last]. */
+export function rangeIn(i, { maxDays, first, last, defaultStart, defaultEnd }) {
+  const start = dateIn(i?.start, "start") ?? defaultStart;
+  const end = dateIn(i?.end, "end") ?? defaultEnd;
+  if (end < start) throw bad('"end" must be on or after "start"');
+  if (dayDiff(start, end) + 1 > maxDays) throw bad(`The range must be ${maxDays} days or fewer`);
+  if (start < first) throw bad(`"start" must be ${first} or later`);
+  if (end > last) throw bad(`"end" must be ${last} or earlier`);
+  return { start, end, days: dayDiff(start, end) + 1 };
+}
+
+const toF = (c) => (c === null ? null : c * 9 / 5 + 32);
+const tempOut = (c, unit, dp = 1) => round(unit === "fahrenheit" ? toF(c) : c, dp);
+const deltaOut = (c, unit, dp = 1) => round(c === null ? null : unit === "fahrenheit" ? c * 9 / 5 : c, dp);
+const tempLabel = (unit) => (unit === "fahrenheit" ? "°F" : "°C");
+
+// --- degree-days -------------------------------------------------------------
+export const DEGREE_DAY_FORECAST_DAYS = 16;
+/** Degree days for one daily mean temperature (in the unit the bases are in). */
+export function degreeDaysOf(mean, { base, gddBase }) {
+  if (mean === null) return { hdd: null, cdd: null, gdd: null };
+  return { hdd: round(Math.max(0, base - mean), 2), cdd: round(Math.max(0, mean - base), 2), gdd: round(Math.max(0, mean - gddBase), 2) };
+}
+
+async function dailyMeans(api, path, loc, start, end, unit) {
+  const params = new URLSearchParams({
+    latitude: loc.lat, longitude: loc.lon, start_date: start, end_date: end,
+    daily: "temperature_2m_max,temperature_2m_min,temperature_2m_mean", temperature_unit: unit, timezone: "auto",
+  });
+  const data = await openMeteoJson(api, path, params);
+  const d = data?.daily;
+  if (!Array.isArray(d?.time)) throw bad("Open-Meteo returned no daily data", 502);
+  return d.time.map((date, k) => {
+    const hi = num(d.temperature_2m_max?.[k]), lo = num(d.temperature_2m_min?.[k]);
+    // The degree-day convention: the mean of the day's high and low.
+    return { date, tMax: hi, tMin: lo, tMean: hi !== null && lo !== null ? (hi + lo) / 2 : num(d.temperature_2m_mean?.[k]) };
+  });
+}
+
+// --- weather-anomaly: the 1991-2020 normal per 0.25 degree cell ------------
+// The normal for a day is the 30-year mean of the 15 days centered on it
+// (1991-2020), read once per ERA5 cell (0.25 degrees, the archive's own grid)
+// and kept in this process: a normal never changes, so a cell is read
+// upstream once while it stays in the set. Concurrent first reads of a cell
+// share one request. Bounded by count; the oldest cell leaves first.
+export const NORMAL_START = "1991-01-01";
+export const NORMAL_END = "2020-12-31";
+export const NORMAL_WINDOW_DAYS = 7; // each side
+export const NORMALS_CACHE_MAX = 500;
+const normalsCache = new Map(); // cell -> { temp: Float64Array(365), precip: Float64Array(365) }
+const normalsInFlight = new Map();
+export function _resetNormalsCache() { normalsCache.clear(); normalsInFlight.clear(); }
+export const cellOf = (lat, lon) => ({ lat: Math.round(lat * 4) / 4, lon: Math.round(lon * 4) / 4 });
+// Day of a 365-day year (0-364); February 29 is read as February 28.
+const MONTH_START = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+export function doyOf(date) {
+  const m = Number(date.slice(5, 7)), d = Number(date.slice(8, 10));
+  return MONTH_START[m - 1] + Math.min(d, m === 2 ? 28 : 31) - 1;
+}
+/** Per-day normals from 30 years of daily values (dates YYYY-MM-DD). */
+export function normalsFrom(times, temps, precips) {
+  const tSum = new Float64Array(365), tN = new Float64Array(365), pSum = new Float64Array(365), pN = new Float64Array(365);
+  for (let k = 0; k < times.length; k++) {
+    const doy = doyOf(String(times[k]));
+    const t = num(temps?.[k]), p = num(precips?.[k]);
+    if (t !== null) { tSum[doy] += t; tN[doy] += 1; }
+    if (p !== null) { pSum[doy] += p; pN[doy] += 1; }
+  }
+  const temp = new Float64Array(365), precip = new Float64Array(365);
+  for (let doy = 0; doy < 365; doy++) {
+    let ts = 0, tn = 0, ps = 0, pn = 0;
+    for (let w = -NORMAL_WINDOW_DAYS; w <= NORMAL_WINDOW_DAYS; w++) {
+      const j = (doy + w + 365) % 365;
+      ts += tSum[j]; tn += tN[j]; ps += pSum[j]; pn += pN[j];
+    }
+    temp[doy] = tn ? ts / tn : NaN;
+    precip[doy] = pn ? ps / pn : NaN;
+  }
+  return { temp, precip };
+}
+async function normalsFor(cell) {
+  const key = `${cell.lat},${cell.lon}`;
+  const kept = normalsCache.get(key);
+  if (kept) { normalsCache.delete(key); normalsCache.set(key, kept); return kept; }
+  if (normalsInFlight.has(key)) return normalsInFlight.get(key);
+  const read = (async () => {
+    const params = new URLSearchParams({ latitude: cell.lat, longitude: cell.lon, start_date: NORMAL_START, end_date: NORMAL_END, daily: "temperature_2m_mean,precipitation_sum", timezone: "GMT" });
+    const data = await openMeteoJson("archive", "/v1/archive", params);
+    const d = data?.daily;
+    if (!Array.isArray(d?.time) || d.time.length < 365) throw bad("Open-Meteo returned no climate normal for this location", 502);
+    const out = normalsFrom(d.time, d.temperature_2m_mean, d.precipitation_sum);
+    normalsCache.set(key, out);
+    while (normalsCache.size > NORMALS_CACHE_MAX) normalsCache.delete(normalsCache.keys().next().value);
+    return out;
+  })();
+  normalsInFlight.set(key, read);
+  try { return await read; } finally { normalsInFlight.delete(key); }
+}
+
+// --- forecast-skill ----------------------------------------------------------
+export const SKILL_LEADS = 7;
+const SKILL_FIRST = "2024-01-01";
+function dayStats(hourly, field, times, date) {
+  const vals = [];
+  for (let k = 0; k < times.length; k++) if (String(times[k]).startsWith(date)) { const v = num(hourly[field]?.[k]); if (v !== null) vals.push(v); }
+  if (vals.length < 20) return null; // a day with most hours missing is not a day
+  return vals;
+}
+
+// --- solar -------------------------------------------------------------------
+const SOLAR_PROPERTIES = Object.freeze({
+  tilt: { type: "number", description: "Panel tilt from horizontal, 0-90 degrees (default 30)" },
+  azimuth: { type: "number", description: "Panel azimuth, -180 to 180 degrees: 0 faces south, -90 east, 90 west, 180 north (default 0)" },
+  capacityKw: { type: "number", description: "System size in kW peak, 0.001-1000000 (default 1)" },
+  performanceRatio: { type: "number", description: "Share of plane-of-array energy delivered as AC, 0.1-1 (default 0.8)" },
+});
+function solarIn(i) {
+  return {
+    tilt: numberIn(i?.tilt, "tilt", 30, 0, 90),
+    azimuth: numberIn(i?.azimuth, "azimuth", 0, -180, 180),
+    capacityKw: numberIn(i?.capacityKw, "capacityKw", 1, 0.001, 1_000_000),
+    performanceRatio: numberIn(i?.performanceRatio, "performanceRatio", 0.8, 0.1, 1),
+  };
+}
+/** Sums hourly plane-of-array irradiance (W/m², each the mean of its hour) by a key of its time. */
+export function sumIrradiance(times, values, keyOf) {
+  const out = new Map();
+  for (let k = 0; k < times.length; k++) {
+    const key = keyOf(String(times[k]));
+    const row = out.get(key) ?? { whM2: 0, hours: 0, missing: 0, peak: null };
+    const v = num(values?.[k]);
+    if (v === null) row.missing += 1; else { row.whM2 += v; row.hours += 1; if (row.peak === null || v > row.peak) row.peak = v; }
+    out.set(key, row);
+  }
+  return out;
+}
+const SOLAR_METHOD = "Energy = plane-of-array irradiation (kWh/m²) x capacityKw x performanceRatio, the standard yield estimate at 1 kW/m² test conditions. It assumes no shading, snow or curtailment.";
+
+// --- wind --------------------------------------------------------------------
+export const HUB_HEIGHTS = Object.freeze([80, 120, 180]);
+/** The share of rated power a generic three-region curve gives at `v` m/s. */
+export function powerShare(v, { cutIn, rated, cutOut }) {
+  if (v === null || v < cutIn || v > cutOut) return 0;
+  if (v >= rated) return 1;
+  return (v ** 3 - cutIn ** 3) / (rated ** 3 - cutIn ** 3);
+}
+const WIND_METHOD = "A generic power curve, not a named turbine's: no output below cutIn or above cutOut, full output from rated to cutOut, and output rising with the cube of wind speed between cutIn and rated. Hourly wind at hub height from the forecast; no wake, availability or loss factors.";
+
+export const WEATHER_ENERGY_TOOLS = [
+  {
+    route: "GET /api/degree-days",
+    name: "Degree days (heating, cooling, growing)",
+    slug: "degree-days",
+    upstreamHosts: ["archive-api.open-meteo.com", "api.open-meteo.com", PLACE_HOST],
+    attribution: "open-meteo-c3s",
+    category: "data",
+    price: "$0.004",
+    description:
+      `Heating, cooling and growing degree days for any place and date range: per day and in total, past days from the reanalysis archive (1940 on) and up to ${DEGREE_DAY_FORECAST_DAYS} days ahead from the forecast, each day labeled past or forecast. Bases are yours (defaults 18 °C or 65 °F, growing base 10 °C or 50 °F); the daily mean is the average of the high and low. By coordinates or place name. ${cacheNote("archive")} ?place=Chicago&start=2025-01-01&end=2025-01-31. ${ATTRIBUTIONS["open-meteo-c3s"]}`,
+    tags: ["weather", "degree-days", "hdd", "cdd", "gdd", "energy", "agriculture"],
+    discovery: {
+      input: { lat: 41.8781, lon: -87.6298, start: "2025-01-01", end: "2025-01-31" },
+      inputSchema: {
+        properties: {
+          ...LOCATION_PROPERTIES,
+          start: { type: "string", description: "First day, YYYY-MM-DD (default 30 days ago)" },
+          end: { type: "string", description: `Last day, YYYY-MM-DD, up to ${DEGREE_DAY_FORECAST_DAYS - 1} days ahead (default yesterday); at most 366 days in all` },
+          base: { type: "number", description: "Heating and cooling base temperature (default 18 °C or 65 °F)" },
+          gddBase: { type: "number", description: "Growing degree day base temperature (default 10 °C or 50 °F)" },
+          units: { type: "string", description: "celsius (default) or fahrenheit; bases are in the same unit" },
+        },
+        required: [],
+      },
+      output: {
+        example: {
+          lat: 41.8781, lon: -87.6298, start: "2025-01-01", end: "2025-01-31", units: "°C", base: 18, gddBase: 10,
+          totals: { hdd: 728.8, cdd: 0, gdd: 0, days: 31, pastDays: 31, forecastDays: 0 },
+          days: [{ date: "2025-01-01", kind: "past", tMax: 0.8, tMin: -3.6, tMean: -1.4, hdd: 19.4, cdd: 0, gdd: 0 }],
+          method: "Daily mean = (high + low) / 2; HDD = max(0, base - mean), CDD = max(0, mean - base), GDD = max(0, mean - gddBase).",
+          source: "archive-api.open-meteo.com and api.open-meteo.com (CC BY 4.0)",
+          credit: C3S_CREDIT,
+        },
+      },
+    },
+    handler: async (i) => {
+      const unit = tempUnitOf(i.units);
+      const now = Date.now(), today = utcDay(now), yesterday = utcDay(now - DAY_MS);
+      const { start, end } = rangeIn(i, { maxDays: 366, first: "1940-01-01", last: addDays(today, DEGREE_DAY_FORECAST_DAYS - 1), defaultStart: addDays(yesterday, -29), defaultEnd: yesterday });
+      const base = numberIn(i.base, "base", unit === "fahrenheit" ? 65 : 18, -100, 150);
+      const gddBase = numberIn(i.gddBase, "gddBase", unit === "fahrenheit" ? 50 : 10, -100, 150);
+      const loc = await resolveLocation(i);
+      const rows = [];
+      if (start <= yesterday) rows.push(...(await dailyMeans("archive", "/v1/archive", loc, start, end < yesterday ? end : yesterday, unit)).map((r) => ({ ...r, kind: "past" })));
+      if (end >= today) rows.push(...(await dailyMeans("forecast", "/v1/forecast", loc, start > today ? start : today, end, unit)).map((r) => ({ ...r, kind: "forecast" })));
+      const days = rows.map((r) => ({ date: r.date, kind: r.kind, tMax: round(r.tMax), tMin: round(r.tMin), tMean: round(r.tMean, 2), ...degreeDaysOf(r.tMean, { base, gddBase }) }));
+      const sum = (k) => round(days.reduce((a, d) => a + (d[k] ?? 0), 0), 1);
+      const read = days.filter((d) => d.tMean !== null);
+      if (!read.length) throw bad("Open-Meteo returned no temperatures for this range", 502);
+      return {
+        ...locationFields(loc), start, end, units: tempLabel(unit), base, gddBase,
+        totals: { hdd: sum("hdd"), cdd: sum("cdd"), gdd: sum("gdd"), days: days.length, pastDays: days.filter((d) => d.kind === "past").length, forecastDays: days.filter((d) => d.kind === "forecast").length, ...(read.length < days.length ? { daysMissing: days.length - read.length } : {}) },
+        days,
+        method: "Daily mean = (high + low) / 2; HDD = max(0, base - mean), CDD = max(0, mean - base), GDD = max(0, mean - gddBase).",
+        source: "archive-api.open-meteo.com and api.open-meteo.com (CC BY 4.0)",
+        credit: C3S_CREDIT,
+      };
+    },
+  },
+  {
+    route: "GET /api/weather-anomaly",
+    name: "Weather anomaly against the 1991-2020 normal",
+    slug: "weather-anomaly",
+    upstreamHosts: ["archive-api.open-meteo.com", PLACE_HOST],
+    attribution: "open-meteo-c3s",
+    category: "data",
+    price: "$0.005",
+    description:
+      `How a past stretch of up to 31 days compared with the 1991-2020 normal at any place: each day's mean temperature beside its normal and the difference, and the period's mean anomaly, precipitation total and its share of normal. The normal for a day is the 30-year mean of the 15 days centered on it, from the reanalysis archive at the 0.25 degree cell. By coordinates or place name. ?place=Chicago&start=2025-01-01&end=2025-01-31. ${ATTRIBUTIONS["open-meteo-c3s"]}`,
+    tags: ["weather", "anomaly", "climate", "normal", "historical", "temperature"],
+    discovery: {
+      input: { lat: 41.8781, lon: -87.6298, start: "2025-01-01", end: "2025-01-31" },
+      inputSchema: {
+        properties: {
+          ...LOCATION_PROPERTIES,
+          start: { type: "string", description: "First day, YYYY-MM-DD, 1940 or later (default 30 days before yesterday)" },
+          end: { type: "string", description: "Last day, YYYY-MM-DD, yesterday at the latest (default yesterday); at most 31 days in all" },
+          units: { type: "string", description: "celsius (default) or fahrenheit; precipitation in mm" },
+        },
+        required: [],
+      },
+      output: {
+        example: {
+          lat: 41.8781, lon: -87.6298, start: "2025-01-01", end: "2025-01-31", units: "°C",
+          normal: { period: "1991-2020", cell: { lat: 42, lon: -87.75 }, windowDays: 15 },
+          summary: { meanTemp: -5.4, normalMeanTemp: -3.9, anomaly: -1.5, precipitation: 60.5, normalPrecipitation: 57.4, precipitationPercentOfNormal: 105, daysWarmer: 14, daysColder: 17 },
+          days: [{ date: "2025-01-01", temp: -0.4, normal: -2.4, anomaly: 2, precipitation: 0.3, normalPrecipitation: 2 }],
+          source: "archive-api.open-meteo.com (CC BY 4.0)",
+          credit: C3S_CREDIT,
+        },
+      },
+    },
+    handler: async (i) => {
+      const unit = tempUnitOf(i.units);
+      const yesterday = utcDay(Date.now() - DAY_MS);
+      const { start, end } = rangeIn(i, { maxDays: 31, first: "1940-01-01", last: yesterday, defaultStart: addDays(yesterday, -30), defaultEnd: yesterday });
+      const loc = await resolveLocation(i);
+      const cell = cellOf(loc.lat, loc.lon);
+      const params = new URLSearchParams({ latitude: loc.lat, longitude: loc.lon, start_date: start, end_date: end, daily: "temperature_2m_mean,precipitation_sum", timezone: "GMT" });
+      const [data, normals] = await Promise.all([openMeteoJson("archive", "/v1/archive", params), normalsFor(cell)]);
+      const d = data?.daily;
+      if (!Array.isArray(d?.time) || !d.time.length) throw bad("Open-Meteo returned no daily data", 502);
+      const days = d.time.map((date, k) => {
+        const t = num(d.temperature_2m_mean?.[k]), p = num(d.precipitation_sum?.[k]);
+        const doy = doyOf(String(date));
+        const nt = Number.isFinite(normals.temp[doy]) ? normals.temp[doy] : null, np = Number.isFinite(normals.precip[doy]) ? normals.precip[doy] : null;
+        return { date, t, p, nt, np };
+      });
+      const read = days.filter((x) => x.t !== null && x.nt !== null);
+      if (!read.length) throw bad("Open-Meteo returned no temperatures for this range", 502);
+      const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+      const pRead = days.filter((x) => x.p !== null && x.np !== null);
+      const pTotal = pRead.reduce((a, x) => a + x.p, 0), pNormal = pRead.reduce((a, x) => a + x.np, 0);
+      return {
+        ...locationFields(loc), start, end, units: tempLabel(unit),
+        normal: { period: "1991-2020", cell, windowDays: 2 * NORMAL_WINDOW_DAYS + 1 },
+        summary: {
+          meanTemp: tempOut(mean(read.map((x) => x.t)), unit), normalMeanTemp: tempOut(mean(read.map((x) => x.nt)), unit),
+          anomaly: deltaOut(mean(read.map((x) => x.t - x.nt)), unit),
+          precipitation: round(pTotal), normalPrecipitation: round(pNormal),
+          precipitationPercentOfNormal: pNormal > 0 ? Math.round((pTotal / pNormal) * 100) : null,
+          daysWarmer: read.filter((x) => x.t > x.nt).length, daysColder: read.filter((x) => x.t < x.nt).length,
+        },
+        days: days.map((x) => ({ date: x.date, temp: tempOut(x.t, unit), normal: tempOut(x.nt, unit), anomaly: x.t === null || x.nt === null ? null : deltaOut(x.t - x.nt, unit), precipitation: round(x.p), normalPrecipitation: round(x.np) })),
+        source: "archive-api.open-meteo.com (CC BY 4.0)",
+        credit: C3S_CREDIT,
+      };
+    },
+  },
+  {
+    route: "GET /api/forecast-skill",
+    name: "Forecast stability across runs",
+    slug: "forecast-skill",
+    upstreamHosts: ["previous-runs-api.open-meteo.com", PLACE_HOST],
+    attribution: "open-meteo",
+    category: "data",
+    price: "$0.005",
+    description:
+      `How the forecast for one date moved across the last ${SKILL_LEADS} daily runs at any place: the high, low and precipitation each run forecast for that date, by lead time in days, with the spread across runs and the change from the oldest run to the newest. For dates from ${SKILL_FIRST} to 16 days ahead. By coordinates or place name. ${cacheNote("previousRuns")} ?place=New York&date=2026-12-05. ${OPEN_METEO_ATTRIBUTION}`,
+    tags: ["weather", "forecast", "stability", "previous-runs", "prediction-markets", "temperature"],
+    discovery: {
+      input: { lat: 40.7128, lon: -74.006 },
+      inputSchema: {
+        properties: {
+          ...LOCATION_PROPERTIES,
+          date: { type: "string", description: `The forecast date, YYYY-MM-DD, ${SKILL_FIRST} to 16 days ahead (default today, UTC)` },
+          units: { type: "string", description: "celsius (default) or fahrenheit; precipitation in mm" },
+        },
+        required: [],
+      },
+      output: {
+        example: {
+          lat: 40.7128, lon: -74.006, date: "2026-12-01", timezone: "America/New_York", units: "°C",
+          runs: [
+            { leadDays: 0, issued: "2026-12-01", tempMax: 6.2, tempMin: 1.4, precipitation: 0 },
+            { leadDays: 3, issued: "2026-11-28", tempMax: 7.9, tempMin: 2.2, precipitation: 1.2 },
+            { leadDays: 7, issued: "2026-11-24", tempMax: 9.1, tempMin: 3.5, precipitation: 3.4 },
+          ],
+          spread: { tempMax: 2.9, tempMin: 2.1, precipitation: 3.4 },
+          change: { fromLeadDays: 7, toLeadDays: 0, tempMax: -2.9, tempMin: -2.1, precipitation: -3.4 },
+          method: "leadDays N is the run made N days before the date (0 is the newest). Each value is the day's high, low or total from that run's hourly forecast in the location's time zone. Raw model output at the grid point.",
+          source: "previous-runs-api.open-meteo.com (CC BY 4.0)",
+        },
+      },
+    },
+    handler: async (i) => {
+      const unit = tempUnitOf(i.units);
+      const now = Date.now();
+      const date = dateIn(i.date, "date") ?? utcDay(now);
+      const last = utcDay(now + 16 * DAY_MS);
+      if (date < SKILL_FIRST || date > last) throw bad(`"date" must be between ${SKILL_FIRST} and ${last}`);
+      const loc = await resolveLocation(i);
+      const leads = Array.from({ length: SKILL_LEADS + 1 }, (_, n) => n);
+      const field = (base, n) => (n === 0 ? base : `${base}_previous_day${n}`);
+      const params = new URLSearchParams({
+        latitude: loc.lat, longitude: loc.lon, start_date: date, end_date: date, timezone: "auto", temperature_unit: unit,
+        hourly: leads.flatMap((n) => [field("temperature_2m", n), field("precipitation", n)]).join(","),
+      });
+      const data = await openMeteoJson("previousRuns", "/v1/forecast", params);
+      const h = data?.hourly;
+      if (!Array.isArray(h?.time)) throw bad("Open-Meteo returned no hourly data", 502);
+      const runs = [];
+      for (const n of leads) {
+        const t = dayStats(h, field("temperature_2m", n), h.time, date);
+        if (!t) continue;
+        const p = dayStats(h, field("precipitation", n), h.time, date);
+        runs.push({ leadDays: n, issued: addDays(date, -n), tempMax: round(Math.max(...t)), tempMin: round(Math.min(...t)), precipitation: p ? round(p.reduce((a, b) => a + b, 0)) : null });
+      }
+      if (!runs.length) return { ...locationFields(loc), date, timezone: data.timezone ?? null, units: tempLabel(unit), found: false, runs: [], note: "No run forecast this date at this location yet.", source: "previous-runs-api.open-meteo.com (CC BY 4.0)" };
+      const spreadOf = (k) => { const v = runs.map((r) => r[k]).filter((x) => x !== null); return v.length ? round(Math.max(...v) - Math.min(...v)) : null; };
+      const newest = runs[0], oldest = runs[runs.length - 1];
+      const diff = (k) => (newest[k] === null || oldest[k] === null ? null : round(newest[k] - oldest[k]));
+      return {
+        ...locationFields(loc), date, timezone: data.timezone ?? null, units: tempLabel(unit),
+        runs,
+        spread: { tempMax: spreadOf("tempMax"), tempMin: spreadOf("tempMin"), precipitation: spreadOf("precipitation") },
+        change: runs.length > 1 ? { fromLeadDays: oldest.leadDays, toLeadDays: newest.leadDays, tempMax: diff("tempMax"), tempMin: diff("tempMin"), precipitation: diff("precipitation") } : null,
+        method: "leadDays N is the run made N days before the date (0 is the newest). Each value is the day's high, low or total from that run's hourly forecast in the location's time zone. Raw model output at the grid point.",
+        source: "previous-runs-api.open-meteo.com (CC BY 4.0)",
+      };
+    },
+  },
+  {
+    route: "GET /api/seasonal-outlook",
+    name: "Seasonal outlook (weekly and monthly)",
+    slug: "seasonal-outlook",
+    upstreamHosts: ["seasonal-api.open-meteo.com", PLACE_HOST],
+    attribution: "open-meteo",
+    category: "data",
+    price: "$0.005",
+    description:
+      `Seasonal outlook for any place: weekly for about 6 weeks or monthly for about 6 months, each period's mean temperature and precipitation and their anomaly against the model's own climate for that time of year, from the ECMWF extended-range and seasonal ensembles. By coordinates or place name. ${cacheNote("seasonal")} ?place=Des Moines&period=monthly. ${OPEN_METEO_ATTRIBUTION}`,
+    tags: ["weather", "seasonal", "outlook", "long-range", "anomaly", "agriculture", "energy"],
+    discovery: {
+      input: { lat: 41.5868, lon: -93.625, period: "monthly" },
+      inputSchema: {
+        properties: {
+          ...LOCATION_PROPERTIES,
+          period: { type: "string", enum: ["weekly", "monthly"], description: "weekly (default; about 6 weeks) or monthly (about 6 months)" },
+          units: { type: "string", description: "celsius (default) or fahrenheit; precipitation in mm per period" },
+        },
+        required: [],
+      },
+      output: {
+        example: {
+          lat: 41.5868, lon: -93.625, period: "monthly", units: "°C",
+          periods: [{ start: "2026-12-01", tempMean: -3.9, tempAnomaly: 1.2, precipitation: 31.4, precipitationAnomaly: 4.1 }],
+          method: "Each anomaly is the ensemble mean against the model's own climate for the same weeks or months of the year. Raw model output at the grid point.",
+          source: "seasonal-api.open-meteo.com (ECMWF, CC BY 4.0)",
+        },
+      },
+    },
+    handler: async (i) => {
+      const unit = tempUnitOf(i.units);
+      const period = String(i.period ?? "weekly").trim().toLowerCase() || "weekly";
+      if (period !== "weekly" && period !== "monthly") throw bad('"period" must be weekly or monthly');
+      const loc = await resolveLocation(i);
+      const params = new URLSearchParams({ latitude: loc.lat, longitude: loc.lon, [period]: "temperature_2m_mean,temperature_2m_anomaly,precipitation_mean,precipitation_anomaly" });
+      const data = await openMeteoJson("seasonal", "/v1/seasonal", params);
+      const s = data?.[period];
+      if (!Array.isArray(s?.time)) throw bad("Open-Meteo returned no seasonal data", 502);
+      const periods = s.time.map((start, k) => ({
+        start,
+        tempMean: tempOut(num(s.temperature_2m_mean?.[k]), unit), tempAnomaly: deltaOut(num(s.temperature_2m_anomaly?.[k]), unit),
+        precipitation: round(num(s.precipitation_mean?.[k])), precipitationAnomaly: round(num(s.precipitation_anomaly?.[k])),
+      })).filter((r) => r.tempMean !== null || r.tempAnomaly !== null || r.precipitation !== null);
+      if (!periods.length) throw bad("Open-Meteo returned no seasonal values for this location", 502);
+      return {
+        ...locationFields(loc), period, units: tempLabel(unit), periods,
+        method: "Each anomaly is the ensemble mean against the model's own climate for the same weeks or months of the year. Raw model output at the grid point.",
+        source: "seasonal-api.open-meteo.com (ECMWF, CC BY 4.0)",
+      };
+    },
+  },
+  {
+    route: "GET /api/solar-forecast",
+    name: "Solar PV forecast",
+    slug: "solar-forecast",
+    upstreamHosts: ["api.open-meteo.com", PLACE_HOST],
+    attribution: "open-meteo",
+    category: "data",
+    price: "$0.004",
+    description:
+      `Solar PV forecast for any place for the next 1-16 days: plane-of-array irradiation for your panel tilt and azimuth, the expected energy for your system size and performance ratio, and the peak hour, by day and in total. By coordinates or place name. ${cacheNote("forecast")} ?place=Phoenix&days=7&tilt=25&capacityKw=5. ${OPEN_METEO_ATTRIBUTION}`,
+    tags: ["weather", "solar", "pv", "irradiance", "energy", "forecast"],
+    discovery: {
+      input: { lat: 33.4484, lon: -112.074, days: 7, tilt: 25, capacityKw: 5 },
+      inputSchema: {
+        properties: {
+          ...LOCATION_PROPERTIES,
+          days: { type: "number", description: "Forecast days, 1-16 (default 7)" },
+          ...SOLAR_PROPERTIES,
+        },
+        required: [],
+      },
+      output: {
+        example: {
+          lat: 33.4484, lon: -112.074, timezone: "America/Phoenix",
+          system: { tilt: 25, azimuth: 0, capacityKw: 5, performanceRatio: 0.8 },
+          totals: { irradiationKwhM2: 38.6, energyKwh: 154.4, days: 7 },
+          days: [{ date: "2026-12-01", irradiationKwhM2: 5.6, energyKwh: 22.4, peakWm2: 812, peakHour: "2026-12-01T12:00" }],
+          method: SOLAR_METHOD,
+          source: "api.open-meteo.com (CC BY 4.0)",
+        },
+      },
+    },
+    handler: async (i) => {
+      const days = intIn(i.days, "days", 7, 1, 16);
+      const sys = solarIn(i);
+      const loc = await resolveLocation(i);
+      const params = new URLSearchParams({ latitude: loc.lat, longitude: loc.lon, hourly: "global_tilted_irradiance", tilt: sys.tilt, azimuth: sys.azimuth, forecast_days: days, timezone: "auto" });
+      const data = await openMeteoJson("forecast", "/v1/forecast", params);
+      const h = data?.hourly;
+      if (!Array.isArray(h?.time) || !h.time.length) throw bad("Open-Meteo returned no hourly data", 502);
+      const byDay = sumIrradiance(h.time, h.global_tilted_irradiance, (t) => t.slice(0, 10));
+      const peakAt = new Map();
+      for (let k = 0; k < h.time.length; k++) { const v = num(h.global_tilted_irradiance?.[k]), d = String(h.time[k]).slice(0, 10); if (v !== null && v === byDay.get(d)?.peak && !peakAt.has(d)) peakAt.set(d, h.time[k]); }
+      const rows = [...byDay.entries()].map(([date, r]) => ({ date, irradiationKwhM2: round(r.whM2 / 1000, 2), energyKwh: round((r.whM2 / 1000) * sys.capacityKw * sys.performanceRatio, 2), peakWm2: round(r.peak, 0), peakHour: peakAt.get(date) ?? null, ...(r.missing ? { hoursMissing: r.missing } : {}) }));
+      const tot = (k) => round(rows.reduce((a, r) => a + (r[k] ?? 0), 0), 2);
+      return {
+        ...locationFields(loc), timezone: data.timezone ?? null, system: sys,
+        totals: { irradiationKwhM2: tot("irradiationKwhM2"), energyKwh: tot("energyKwh"), days: rows.length },
+        days: rows, method: SOLAR_METHOD, source: "api.open-meteo.com (CC BY 4.0)",
+      };
+    },
+  },
+  {
+    route: "GET /api/solar-history",
+    name: "Solar PV history (satellite)",
+    slug: "solar-history",
+    upstreamHosts: ["satellite-api.open-meteo.com", PLACE_HOST],
+    attribution: "open-meteo",
+    category: "data",
+    price: "$0.005",
+    description:
+      `Satellite-measured solar resource for a past range of up to a year at any place: plane-of-array irradiation for your tilt and azimuth and the PV yield per kW peak by month, with the year's total and its best and worst months, for siting and finance. Coverage and start year depend on the satellite over the place. By coordinates or place name. ${cacheNote("satellite")} ?place=Madrid&start=2024-01-01&end=2024-12-31. ${OPEN_METEO_ATTRIBUTION}`,
+    tags: ["weather", "solar", "pv", "satellite", "irradiance", "history", "siting"],
+    discovery: {
+      input: { lat: 40.4168, lon: -3.7038, start: "2024-01-01", end: "2024-12-31", tilt: 30 },
+      inputSchema: {
+        properties: {
+          ...LOCATION_PROPERTIES,
+          start: { type: "string", description: "First day, YYYY-MM-DD, 1983 or later (default one year before yesterday)" },
+          end: { type: "string", description: "Last day, YYYY-MM-DD (default yesterday); at most 366 days in all" },
+          ...SOLAR_PROPERTIES,
+        },
+        required: [],
+      },
+      output: {
+        example: {
+          lat: 40.4168, lon: -3.7038, start: "2024-01-01", end: "2024-12-31",
+          system: { tilt: 30, azimuth: 0, capacityKw: 1, performanceRatio: 0.8 },
+          totals: { irradiationKwhM2: 1952.8, energyKwh: 1562.2, yieldKwhPerKwp: 1562.2, hoursMissing: 0 },
+          months: [{ month: "2024-01", irradiationKwhM2: 96.2, energyKwh: 77, yieldKwhPerKwp: 77 }],
+          best: { month: "2024-07", yieldKwhPerKwp: 186.4 }, worst: { month: "2024-01", yieldKwhPerKwp: 77 },
+          method: SOLAR_METHOD,
+          source: "satellite-api.open-meteo.com (CC BY 4.0)",
+        },
+      },
+    },
+    handler: async (i) => {
+      const yesterday = utcDay(Date.now() - DAY_MS);
+      const { start, end } = rangeIn(i, { maxDays: 366, first: "1983-01-01", last: yesterday, defaultStart: addDays(yesterday, -364), defaultEnd: yesterday });
+      const sys = solarIn(i);
+      const loc = await resolveLocation(i);
+      const params = new URLSearchParams({ latitude: loc.lat, longitude: loc.lon, hourly: "global_tilted_irradiance", tilt: sys.tilt, azimuth: sys.azimuth, start_date: start, end_date: end, timezone: "auto" });
+      const data = await openMeteoJson("satellite", "/v1/archive", params);
+      const h = data?.hourly;
+      if (!Array.isArray(h?.time) || !h.time.length) throw bad("Open-Meteo returned no satellite data", 502);
+      const byMonth = sumIrradiance(h.time, h.global_tilted_irradiance, (t) => t.slice(0, 7));
+      const months = [...byMonth.entries()].filter(([, r]) => r.hours > 0).map(([month, r]) => {
+        const kwhM2 = r.whM2 / 1000, energy = kwhM2 * sys.capacityKw * sys.performanceRatio;
+        return { month, irradiationKwhM2: round(kwhM2, 1), energyKwh: round(energy, 1), yieldKwhPerKwp: round(energy / sys.capacityKw, 1), ...(r.missing ? { hoursMissing: r.missing } : {}) };
+      });
+      const missing = [...byMonth.values()].reduce((a, r) => a + r.missing, 0);
+      if (!months.length) return { ...locationFields(loc), start, end, system: sys, found: false, months: [], note: "The satellite record holds no irradiance for this place and range.", source: "satellite-api.open-meteo.com (CC BY 4.0)" };
+      const tot = (k) => round(months.reduce((a, m) => a + m[k], 0), 1);
+      const ranked = [...months].sort((a, b) => b.yieldKwhPerKwp - a.yieldKwhPerKwp);
+      return {
+        ...locationFields(loc), start, end, system: sys,
+        totals: { irradiationKwhM2: tot("irradiationKwhM2"), energyKwh: tot("energyKwh"), yieldKwhPerKwp: tot("yieldKwhPerKwp"), hoursMissing: missing },
+        months,
+        best: { month: ranked[0].month, yieldKwhPerKwp: ranked[0].yieldKwhPerKwp }, worst: { month: ranked.at(-1).month, yieldKwhPerKwp: ranked.at(-1).yieldKwhPerKwp },
+        method: SOLAR_METHOD, source: "satellite-api.open-meteo.com (CC BY 4.0)",
+      };
+    },
+  },
+  {
+    route: "GET /api/wind-power-forecast",
+    name: "Wind power forecast",
+    slug: "wind-power-forecast",
+    upstreamHosts: ["api.open-meteo.com", PLACE_HOST],
+    attribution: "open-meteo",
+    category: "data",
+    price: "$0.004",
+    description:
+      `Wind power forecast for any place for the next 1-16 days: hub-height wind at 80, 120 or 180 m and the energy and capacity factor of a generic turbine power curve you can tune (cut-in, rated and cut-out speeds), by day and in total, with the hours above cut-out. By coordinates or place name. ${cacheNote("forecast")} ?place=Amarillo&days=7&hubHeight=120&capacityKw=3000. ${OPEN_METEO_ATTRIBUTION}`,
+    tags: ["weather", "wind", "wind-power", "energy", "forecast", "turbine"],
+    discovery: {
+      input: { lat: 35.222, lon: -101.8313, days: 7, hubHeight: 120, capacityKw: 3000 },
+      inputSchema: {
+        properties: {
+          ...LOCATION_PROPERTIES,
+          days: { type: "number", description: "Forecast days, 1-16 (default 7)" },
+          hubHeight: { type: "number", enum: [...HUB_HEIGHTS], description: "Hub height in meters: 80, 120 (default) or 180" },
+          capacityKw: { type: "number", description: "Rated power in kW, 0.001-10000000 (default 1000)" },
+          cutIn: { type: "number", description: "Cut-in wind speed, m/s (default 3)" },
+          rated: { type: "number", description: "Rated wind speed, m/s (default 12)" },
+          cutOut: { type: "number", description: "Cut-out wind speed, m/s (default 25)" },
+        },
+        required: [],
+      },
+      output: {
+        example: {
+          lat: 35.222, lon: -101.8313, timezone: "America/Chicago",
+          turbine: { hubHeight: 120, capacityKw: 3000, cutIn: 3, rated: 12, cutOut: 25 },
+          totals: { energyKwh: 201600, capacityFactor: 0.4, hours: 168, hoursAboveCutOut: 0 },
+          days: [{ date: "2026-12-01", meanWindMs: 9.2, maxWindMs: 14.1, energyKwh: 34200, capacityFactor: 0.475, hoursAboveCutOut: 0 }],
+          method: WIND_METHOD,
+          source: "api.open-meteo.com (CC BY 4.0)",
+        },
+      },
+    },
+    handler: async (i) => {
+      const days = intIn(i.days, "days", 7, 1, 16);
+      const hubHeight = intIn(i.hubHeight, "hubHeight", 120, 80, 180);
+      if (!HUB_HEIGHTS.includes(hubHeight)) throw bad(`"hubHeight" must be one of: ${HUB_HEIGHTS.join(", ")}`);
+      const capacityKw = numberIn(i.capacityKw, "capacityKw", 1000, 0.001, 10_000_000);
+      const curve = { cutIn: numberIn(i.cutIn, "cutIn", 3, 0, 20), rated: numberIn(i.rated, "rated", 12, 1, 40), cutOut: numberIn(i.cutOut, "cutOut", 25, 1, 60) };
+      if (!(curve.cutIn < curve.rated && curve.rated <= curve.cutOut)) throw bad('The curve needs cutIn < rated <= cutOut');
+      const loc = await resolveLocation(i);
+      const field = `wind_speed_${hubHeight}m`;
+      const params = new URLSearchParams({ latitude: loc.lat, longitude: loc.lon, hourly: field, wind_speed_unit: "ms", forecast_days: days, timezone: "auto" });
+      const data = await openMeteoJson("forecast", "/v1/forecast", params);
+      const h = data?.hourly;
+      if (!Array.isArray(h?.time) || !h.time.length) throw bad("Open-Meteo returned no hourly data", 502);
+      const byDay = new Map();
+      for (let k = 0; k < h.time.length; k++) {
+        const d = String(h.time[k]).slice(0, 10);
+        const r = byDay.get(d) ?? { sum: 0, n: 0, max: null, share: 0, above: 0, missing: 0 };
+        const v = num(h[field]?.[k]);
+        if (v === null) r.missing += 1;
+        else { r.sum += v; r.n += 1; if (r.max === null || v > r.max) r.max = v; r.share += powerShare(v, curve); if (v > curve.cutOut) r.above += 1; }
+        byDay.set(d, r);
+      }
+      const rows = [...byDay.entries()].filter(([, r]) => r.n > 0).map(([date, r]) => ({
+        date, meanWindMs: round(r.sum / r.n), maxWindMs: round(r.max), energyKwh: round(r.share * capacityKw, 0), capacityFactor: round(r.share / r.n, 3), hoursAboveCutOut: r.above, ...(r.missing ? { hoursMissing: r.missing } : {}),
+      }));
+      if (!rows.length) throw bad(`Open-Meteo returned no ${hubHeight} m wind for this location`, 502);
+      const hours = [...byDay.values()].reduce((a, r) => a + r.n, 0), share = [...byDay.values()].reduce((a, r) => a + r.share, 0);
+      return {
+        ...locationFields(loc), timezone: data.timezone ?? null,
+        turbine: { hubHeight, capacityKw, ...curve },
+        totals: { energyKwh: round(share * capacityKw, 0), capacityFactor: round(share / hours, 3), hours, hoursAboveCutOut: rows.reduce((a, r) => a + r.hoursAboveCutOut, 0) },
+        days: rows, method: WIND_METHOD, source: "api.open-meteo.com (CC BY 4.0)",
+      };
+    },
+  },
+];
+
+// Every upstream wait here is a safeFetch through the weather kit's read
+// helper (and a place lookup before it), so each ends at a run's ceiling
+// (src/run-ceiling.js). Open-Meteo's licence asks for links to Open-Meteo and
+// to the licence beside its data: every answer carries them.
+openMeteoLicensed(WEATHER_ENERGY_TOOLS);
+markEndsAtCeiling(WEATHER_ENERGY_TOOLS, WEATHER_ENERGY_TOOLS.map((t) => t.slug));

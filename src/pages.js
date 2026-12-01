@@ -22,7 +22,7 @@ import { isComputePayable } from "./pow.js";
 import { responseSchemaFor } from "./openapi-schema.js";
 import { sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
 import { captureNote } from "./tool-output-examples.js";
-import { ledgerShell, ledgerFooterCompact, esc as ledgerEsc, breadcrumbTrail, codeBlock, sepRowCss } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc as ledgerEsc, breadcrumbTrail, codeBlock, sepRowCss, jsSrc } from "./ledger-chrome.js";
 import { getWalletShortHtml } from "./get-a-wallet.js";
 import { firstFit } from "./seo-meta.js";
 import { SKILL_PACKS, PACK_PRICE_RANGE } from "./skills.js";
@@ -348,6 +348,33 @@ except urllib.error.HTTPError as e:
     quote = json.loads(base64.b64decode(e.headers["PAYMENT-REQUIRED"]))
     print(e.code, [(a["network"], a["amount"]) for a in quote["accepts"]])  # the price, per chain, in base units`;
 }
+
+/** The tool page's run control (assets/js/tool-run.js): the published
+ *  example sent from the browser to this same origin. A proof-of-work tool
+ *  solves the challenge in the page and shows the answer; any other tool is
+ *  sent with no payment, so the answer is the route's own 402 quote: no
+ *  wallet, nothing charged. Rendered hidden, so a page without script shows
+ *  no dead button; the script unhides it. A slow route that answers 400 to a
+ *  call with neither wait header is sent Prefer: wait, as the page says. */
+export function toolRunHtml(tool, { computePayable = false } = {}) {
+  const e = ledgerEsc;
+  const req = powSnippetRequest("", tool);
+  const prefer = !computePayable && tool.runSeconds && needsAsyncOrWait(tool.asyncProfile) ? `wait=${tool.runSeconds}` : "";
+  const label = computePayable ? "Run the example" : "Request the 402 quote";
+  return `<div class="tp-run" data-tool-run hidden>
+  <button type="button" class="btn btn-secondary btn-sm" data-run-url="${e(req.url)}" data-run-method="${e(tool.method)}"${req.body != null ? ` data-run-body="${e(req.body)}"` : ""}${computePayable ? ` data-run-pow="${e(tool.slug)}"` : ""}${prefer ? ` data-run-prefer="${e(prefer)}"` : ""}>${label}</button>
+  <p class="tp-run-status" role="status" aria-live="polite"></p>
+  ${codeBlock("", { name: computePayable ? "the answer" : "the 402 quote" }).replace('<div class="ml-code"', '<div class="ml-code" data-run-out hidden')}
+</div>`;
+}
+export const TOOL_RUN_SCRIPT = () => `<script src="${jsSrc("tool-run.js")}" defer></script>`;
+const TOOL_RUN_CSS = `
+  .tp-run { margin:4px 0 13px; }
+  .tp-run[hidden], .tp-run [hidden] { display:none; }
+  .tp-run-status { color:var(--muted); font-size:var(--fs-sm); margin:8px 0 0; min-height:1em; }
+  .tp-run .ml-code pre { max-height:28em; overflow:auto; }
+  .tp-run .ml-code pre.err { color:var(--on-panel-bad); }
+  `;
 
 function curlExample(baseUrl, tool) {
   const input = tool.discovery?.input ?? {};
@@ -767,6 +794,7 @@ await fetch("${powSnippetRequest(baseUrl, tool).url}", { method: "${tool.method}
 
   <h2 class="tp-h2">Example request</h2>
   ${codeBlock(curlExample(baseUrl, tool), { name: "the request" })}
+  ${toolRunHtml(tool, { computePayable })}
 
   <h2 class="tp-h2">Watch a call get paid</h2>
   ${paidCallFigure({ method: tool.method, path: tool.path, price: pw.short, chains: x402RailsFor(tool).length === 1 ? railsOrFor(tool) : x402RailsFor(tool).length })}
@@ -807,7 +835,8 @@ ${computePayable ? "" : `
   <ul class="tp-links">${relatedLinks}</ul>` : ""}
 </div>
 ${ledgerFooterCompact({ credits: creditsPay })}
-${paidCallScript()}`;
+${paidCallScript()}
+${TOOL_RUN_SCRIPT()}`;
 
   return ledgerShell({
     title,
@@ -818,7 +847,7 @@ ${paidCallScript()}`;
     activePath: "/tools",
     ogImage: `${baseUrl}/tools/${tool.slug}/card.png?v=${CARD_ART_VERSION}`,
     jsonLd,
-    extraCss: TOOL_PAGE_CSS + PAID_CALL_CSS,
+    extraCss: TOOL_PAGE_CSS + PAID_CALL_CSS + TOOL_RUN_CSS,
     body,
     mpp,
   });

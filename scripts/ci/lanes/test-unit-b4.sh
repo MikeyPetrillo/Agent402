@@ -360,6 +360,7 @@ t node scripts/test-flights-local-date.js
 t node scripts/test-weather-null-precip.js
 # Place lookup and the place input, ensemble probabilities, market brackets and board (caller-sent prices only), forecast windows and thresholds (offline, stubbed fetch)
 t node scripts/test-weather-probability.js
+t node scripts/test-weather-energy.js
 # Weather calculators against published values: sun times, heat index and wind chill, EPA AQI breakpoints, degree days, WMO codes (offline, no fetch)
 t node scripts/test-weather-calc-kit.js
 # Parse kit: number-words, encoding-detect, log-timestamps, csv-aggregate, json-lint; time-convert zones; csv-to-json delimiters (offline)
