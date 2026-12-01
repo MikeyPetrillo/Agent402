@@ -25,7 +25,7 @@ import { mppOfferGateSentenceIfOffered } from "./mpp-offers.js";
 import { FLAGSHIP_SLUGS, FLAGSHIP_MCP_NAMES } from "./mcp-flagship.js";
 import { creditsSalesEnabled, creditsPrepaymentPhrase } from "./credits-sales.js";
 import { TYPICAL_PRICE_RANGE } from "./typical-price-range.js";
-import { meteredRoutesInline, meteredFromPrice, meteredQuoteSentence, meteredTimeoutSentence, meteredDefaultModel, flatTiersLine } from "./metered-lead.js";
+import { meteredRoutesInline, meteredFromPrice, meteredQuoteSentence, meteredTimeoutSentence, meteredDefaultModel, flatTiersLine, meteredCurl } from "./metered-lead.js";
 // The buying-at-volume guide quotes each limit from the code that enforces it.
 import { unpaidQuoteBudgetPerHour, METERED_UNPAID_QUOTES_PER_MIN, METERED_UNPAID_QUOTES_PER_HOUR, PAID_CLIENT_QUOTE_MULTIPLIER, PAID_CLIENT_METERED_QUOTES_PER_MIN, PAID_CLIENT_METERED_QUOTES_PER_HOUR } from "./unpaid-quote-budget.js";
 import { PAID_QUOTE_TRUST_MINUTES, METERED_QUOTE_CREDITS_PER_CALL } from "./paid-quote-trust.js";
@@ -69,7 +69,15 @@ const LARGE_BODY_UNPAID_PER_HOUR = LARGE_BODY_UNPAID.PER_HOUR;
 import { TTS_TIERS, VOICES as TTS_VOICES, FORMATS as TTS_FORMATS, LITE_FORMATS as TTS_LITE_FORMATS } from "./tools/tts-kit.js";
 import { STT_TIERS, MAX_AUDIO_BYTES as STT_MAX_AUDIO_BYTES, sttLongEnabled } from "./tools/stt-kit.js";
 import { articleDates } from "./page-dates.js";
-import { receiptsServed, RECEIPT_HEADER, RECEIPT_KEYS_PATH, RECEIPT_VERIFY_PATH } from "./receipt-signing.js";
+import { receiptsServed, RECEIPT_HEADER, RECEIPT_KEYS_PATH, RECEIPT_VERIFY_PATH, RECEIPT_TYP, RECEIPT_SSE_COMMENT, RECEIPT_URL_HEADER, RECEIPT_FETCH_PATH } from "./receipt-signing.js";
+// The reliability guide quotes the reputation record's window, thresholds and paths from the module that computes it.
+import { WINDOW_DAYS as REPUTATION_WINDOW_DAYS, MIN_SAMPLES as REPUTATION_MIN_SAMPLES, RESPONSIVE_MS as REPUTATION_RESPONSIVE_MS, PRICE_MATCH_TOLERANCE, RECHECK_PATH as REPUTATION_RECHECK_PATH } from "./seller-reputation.js";
+import { gatewayProductSentence } from "./gateway-product-copy.js";
+import { mppOffered } from "./site-org.js";
+import { isComputePayable } from "./pow.js";
+const REPUTATION_PRICE_TOLERANCE_PCT = PRICE_MATCH_TOLERANCE * 100;
+const REPUTATION_MIN_PAYWALL = REPUTATION_MIN_SAMPLES.paywallUptime;
+const REPUTATION_MIN_DELIVERY = REPUTATION_MIN_SAMPLES.delivery;
 /** Where the buying-at-volume guide lives (the metered quote limiter's 429 links it). */
 export const BUYING_AT_VOLUME_PATH = "/guides/buying-at-volume";
 
@@ -156,6 +164,14 @@ function resolveGuideTokens(text, catalog) {
     // {{receiptClause}}: the signed-receipt sentences, led by a space, only
     // while this boot signs receipts (receiptsServed); nothing otherwise.
     .replace(/\{\{receiptClause\}\}/g, () => receiptsServed() ? ` A settled 200 also carries \`${RECEIPT_HEADER}\`: a receipt this server signs (EdDSA over Ed25519) over the method, path, request and answer digests, the price, rail, network, payer and settlement. The public keys are at [${RECEIPT_KEYS_PATH}](${RECEIPT_KEYS_PATH}), and \`POST ${RECEIPT_VERIFY_PATH}\` checks a receipt against them for free.` : "")
+    // {{powTools}}: how many catalog tools take a proof-of-work solution
+    // (isComputePayable), as the subject of a sentence; without a catalog,
+    // the tools in words.
+    .replace(/\{\{powTools\}\}/g, () => {
+      if (!bySlug) return "The pure-CPU tools";
+      const n = [...bySlug.values()].filter((d) => isComputePayable(d)).length;
+      return n ? `${n} pure-CPU tool${n === 1 ? "" : "s"}` : "The pure-CPU tools";
+    })
     .replace(/\{\{routingProof\}\}/g, () => routingProofSentence())
     .replace(/\{\{routerRanking\}\}/g, () => routerRankingSentence())
     // The router's other chains, read from route-execute (its fixed map plus
@@ -327,6 +343,460 @@ the moment it discovers it needs them - and the seller can prove every cent of
 revenue on-chain. Every claim in this guide is verifiable: the server is
 [open source](${REPO_URL}) and settled calls land
 at a [public wallet](https://agent402.tools/api/stats).
+`,
+  },
+  {
+    slug: "pay-for-an-api-without-signing-up",
+    metaDescription: "An AI agent pays for an API per request from its own wallet over x402 or MPP: no account, no API key. The 402 names the price; a receipt comes back.",
+    title: "How can an AI agent pay for an API without signing up?",
+    seoTitle: "Pay for an API without signing up",
+    description:
+      "Pay per request from the agent's own wallet over x402 or MPP, with no account and no API key: the 402 names the price, the wallet signs, and the answer comes back with its receipt. Pure-CPU tools are free through proof-of-work.",
+    md: () => `
+Your agent can pay per request from its own wallet, over ${mppOffered() ? "x402 or MPP" : "x402"}, with no
+account and no API key. {{powTools}} run free when the agent solves a short
+proof-of-work puzzle instead of paying. Agent402 serves 500+ tools this way,
+plus a [model gateway](/guides/usdc-model-gateway) on the OpenAI-compatible
+wire format (model-backed), and every price is in the 402 before anything is
+paid.
+
+## What the agent needs
+
+- **A wallet** holding a little ${RAILS_COUNT_MD}. The wallet is the identity:
+  there is nothing to register.
+- **A client that pays a 402**: [agent402-client](/integrations/client), the
+  open \`@x402/fetch\` wrapper, an MPP client, or an MCP client pointed at the
+  hosted connector.
+- **No wallet yet?** The pure-CPU tools take a proof-of-work solution instead
+  of money, so the agent can start before it holds a cent.
+
+## One paid call, four steps
+
+1. **Call.** The agent sends the request with no payment. The route answers
+   \`402 Payment Required\` with the price, the address it pays, and the chains
+   and assets it takes${mppOffered() ? `. The same 402 carries an x402 offer (the
+   \`PAYMENT-REQUIRED\` header) and MPP \`WWW-Authenticate: Payment\`
+   challenges, so a client pays whichever it speaks.{{mppOfferGate}}` : `, as an x402 offer in the
+   \`PAYMENT-REQUIRED\` header.`}
+2. **Sign.** The wallet signs an authorization for exactly that amount${mppOffered() ? ": an x402 payment, or an MPP credential." : "."}
+3. **Send again.** The same request goes back with the payment attached. The
+   server checks it, runs the call and settles the payment.
+4. **Read the receipt.** A settled answer carries \`PAYMENT-RESPONSE\` with
+   the settlement transaction.{{receiptClause}} [How to check a receipt](/guides/verify-signed-receipts).
+
+An x402 payment settles only after a successful answer, so an x402 call that answers an error is not charged.
+${SETTLE_FIRST_SENTENCE}
+
+## See a price (free)
+
+\`\`\`bash
+curl -i -X POST https://agent402.tools/api/extract \\
+  -H 'Content-Type: application/json' -d '{"url":"https://example.com"}'
+# HTTP/2 402: the price, payTo, network and asset
+\`\`\`
+
+This route costs {{price:extract}} a call, and the 402 says so before anything
+is signed.
+
+## Pay it from code
+
+\`\`\`js
+import { Agent402 } from "agent402-client";
+import { wrapFetchWithPayment } from "@x402/fetch";
+import { x402Client } from "@x402/core/client";
+import { registerExactEvmScheme } from "@x402/evm/exact/client";
+import { privateKeyToAccount } from "viem/accounts";
+
+const client = new x402Client();
+client.setSpendControls?.(false); // the cap below replaces the library default
+registerExactEvmScheme(client, { signer: privateKeyToAccount(process.env.AGENT_KEY) });
+const a = new Agent402({ fetch: wrapFetchWithPayment(fetch, client), x402Client: client, maxPerCallUsd: 0.05 });
+
+const page = await a.call("extract", { url: "https://example.com/article" });
+\`\`\`
+
+The same client with no wallet runs the free tools, solving the puzzle on its
+own:
+
+\`\`\`js
+import { Agent402 } from "agent402-client";
+const free = new Agent402();
+const out = await free.call("hash", { text: "hello", algo: "sha256" });
+\`\`\`
+
+## From an MCP client
+
+Add \`https://agent402.tools/mcp\` as a connector. The free tools answer
+straight away; the paid ones {{connectorPaidAnswer}}.
+
+## Before the agent pays
+
+- **Find the tool:** \`GET /api/find?q=<task>\` answers the route, its input
+  schema and its price, free.
+- **Cap the spend:** the client refuses any quote above \`maxPerCallUsd\`
+  before it signs.
+- **Check the seller:** [how to tell an x402 seller is reliable](/guides/x402-seller-reliability).
+- **Pick a wire:** [x402 vs MPP: use both](/guides/x402-vs-mpp).
+`,
+  },
+  {
+    slug: "verify-signed-receipts",
+    metaDescription: "How an AI agent checks it got what it paid for: a signed receipt over the request, the answer bytes, the price and the settlement, verified with one free call.",
+    title: "How an agent checks it got what it paid for: signed receipts",
+    seoTitle: "Check a paid call with a signed receipt",
+    description:
+      "A receipt signed over the request, a digest of the exact answer, the price, the rail and the settlement: what it says, where it arrives, and how to verify it offline or with one free call.",
+    md: () => `
+${receiptsServed()
+  ? `Every settled paid answer this server sends carries a receipt it signs: a
+compact JWS (EdDSA over Ed25519) whose record names the request, a digest of
+the exact answer bytes, the price, the rail, the network, the payer and the
+settlement. Your agent checks it against the published key, offline or with
+one free call, and keeps it as proof of what it bought.`
+  : `Agent402 signs a receipt for each settled paid answer when its operator
+sets a signing key. This instance does not sign receipts now, so its answers
+carry the settlement header alone; the format and the checks below are what a
+signing instance serves.`}
+
+## Where the receipt arrives
+
+- **A whole answer:** the \`${RECEIPT_HEADER}\` response header.
+- **A server-sent event stream:** a final comment line,
+  \`: ${RECEIPT_SSE_COMMENT} <receipt>\`, after the last byte. Event-stream
+  parsers skip comments, so a client that reads only events is unaffected.
+- **Any stream, with \`TE: trailers\` on HTTP/1.1:** an \`${RECEIPT_HEADER}\`
+  trailer.
+- **Any other stream:** the head names \`${RECEIPT_URL_HEADER}\`, and
+  \`GET ${RECEIPT_FETCH_PATH}/<key>\` returns the receipt once the answer
+  finished. The key is a random token only that head names.
+
+A 4xx or 5xx answer, a payment that did not settle, and a free or trial answer
+carry no receipt.
+
+## What it says
+
+The receipt is \`<header>.<record>.<signature>\`, each part base64url. The
+header names the key (\`kid\`) and the type \`${RECEIPT_TYP}\`. The record:
+
+| Field | Meaning |
+| --- | --- |
+| \`method\`, \`path\`, \`slug\` | the call that was paid for |
+| \`requestSha256\` | sha256 of \`"<METHOD> <path>[?<query>]\\n"\` followed by the JSON request body (\`-\` when there is none) |
+| \`responseSha256\` | sha256 of the answer bytes, before any content encoding |
+| \`priceUsd\` | the price paid |
+| \`rail\`, \`network\` | how it was paid: x402, MPP, a credits key or a card |
+| \`payer\`, \`settlement\` | who paid, and the settlement reference (an on-chain transaction for a wallet payment) |
+| \`iat\`, \`id\`, \`replay\` | when it was signed, its id, and whether the answer was a replay of an earlier paid one |
+
+## Check it with one free call
+
+Send the receipt to \`POST ${RECEIPT_VERIFY_PATH}\`, with the answer and the
+request if you want those checked too:
+
+\`\`\`bash
+curl -s -X POST https://agent402.tools${RECEIPT_VERIFY_PATH} \\
+  -H 'Content-Type: application/json' \\
+  -d '{"receipt":"<the Agent402-Receipt value>","body":"<the answer text>",
+       "request":{"method":"POST","path":"/api/hash","body":{"text":"hi"}}}'
+# {"valid":true,"reason":null,"kid":"…","checks":{"signature":true,"keyValidAtIssue":true,"response":true,"request":true},"record":{…}}
+\`\`\`
+
+\`body\` and \`request\` are optional: without them the check covers the
+signature and the key's validity on the day it was signed. With them it also
+proves the answer you hold is the one that was paid for. A failed check names
+its reason (\`bad_signature\`, \`unknown_kid\`, \`response_mismatch\`,
+\`request_mismatch\` and the rest).
+
+## Check it offline
+
+The public keys are at [${RECEIPT_KEYS_PATH}](${RECEIPT_KEYS_PATH}). Fetch
+them once and check every receipt locally:
+
+\`\`\`js
+import { createPublicKey, verify, createHash } from "node:crypto";
+
+const [head, body, sig] = receipt.split(".");
+const { kid } = JSON.parse(Buffer.from(head, "base64url"));
+const record = JSON.parse(Buffer.from(body, "base64url"));
+const doc = await (await fetch("https://agent402.tools${RECEIPT_KEYS_PATH}")).json();
+const key = doc.keys.find((k) => k.kid === kid);
+const pub = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: key.x }, format: "jwk" });
+const signed = verify(null, Buffer.from(\`\${head}.\${body}\`), pub, Buffer.from(sig, "base64url"));
+const sameAnswer = createHash("sha256").update(answerBytes).digest("hex") === record.responseSha256;
+\`\`\`
+
+Also check that \`record.iat\` falls inside the key's \`validFrom\` and
+\`validUntil\`. An earlier key stays published after a rotation, so an old
+receipt still verifies.
+
+## When a paid call fails
+
+An x402 payment settles only after a successful answer, so an x402 call that answers an error is not charged and carries no receipt.
+${SETTLE_FIRST_SENTENCE}
+A charge that is not matched by a delivered answer is recorded as owed and
+repaid after the payment is proven on chain; \`GET /api/refunds?tx=<transaction>\`
+reads its status for an EVM transaction.
+`,
+  },
+  {
+    slug: "x402-seller-reliability",
+    metaDescription: "Before an agent pays an x402 seller: a reputation record measured from a crawl and from paid calls, never from payment counts, plus the router's verdict.",
+    title: "How to tell an x402 seller is reliable before your agent pays",
+    seoTitle: "Is an x402 seller reliable? Check before paying",
+    description:
+      "A reputation record for any indexed x402 seller, measured by this server from its own crawl and its own paid calls, never from payment or buyer counts: what each metric means, how to read it, and how the router uses the same evidence.",
+    md: `
+Ask before you pay: \`GET /api/reputation?seller=<host>\` answers a record of
+what this server measured about that seller over a rolling
+${REPUTATION_WINDOW_DAYS}-day window. It is free, and it reads no payment
+count, buyer count or settlement total, so nobody can buy a better score by
+paying themselves.
+
+\`\`\`bash
+curl -s "https://agent402.tools/api/reputation?seller=seller.example"
+\`\`\`
+
+## Where the evidence comes from
+
+Two sources, both this server's own observations of the seller:
+
+1. **The seller index's crawl.** Whether the seller's own documents answered,
+   whether its paid route answered an unpaid request with a 402 and how long
+   that took, and whether the price in that 402 matches the price its
+   documents list.
+2. **The router's own paid calls.** When the [router](/guides/smart-order-router)
+   buys from the seller for a buyer: did the purchase settle and answer, or
+   did the seller take the payment and fail. Calls made for this server's own
+   probes, canaries and wallets are left out.
+
+## The metrics
+
+| Metric | What it measures |
+| --- | --- |
+| \`manifestUptime\` | the share of crawls where the seller's documents answered with routes |
+| \`paywallUptime\` | the share of unpaid probes of its paid route that answered 402 |
+| \`responsiveness\` | the share of those probes answered within ${REPUTATION_RESPONSIVE_MS} ms, beside the median |
+| \`priceMatchesListing\` | the share of routes whose live 402 asks the price the documents list (within ${REPUTATION_PRICE_TOLERANCE_PCT}%) |
+| \`delivery\` | the share of the router's paid calls that answered 200 after taking the payment |
+
+A metric is scored from 0 to 1 only once its sample is large enough
+(\`minSampleSize\`, for example ${REPUTATION_MIN_PAYWALL} probes for
+\`paywallUptime\` and ${REPUTATION_MIN_DELIVERY} paid calls for
+\`delivery\`); below that it reads \`not-enough-data\`. Each metric carries
+its method, window, sample size and when it was last measured, and the record
+has an overall score only when both uptime metrics are scored. A day on which
+this server's own crawl failed broadly is left out and named under
+\`measurementIssue\`. The answer also scores each route, so a seller with one
+broken endpoint is not judged only as a whole.
+
+## Read it before paying
+
+- **\`not-enough-data\`** means unmeasured, not unreliable. Pay small first, or
+  let the router decide.
+- **A low \`delivery\` score** is the strongest signal: that seller has taken
+  payments and failed to answer.
+- **A price mismatch** means the 402 asks something other than the listing:
+  read the 402 before signing, and keep a per-call cap in your client.
+
+A seller can ask for a fresh measurement with
+\`POST ${REPUTATION_RECHECK_PATH}?seller=<host>\`.
+
+## Let the router use it for you
+
+\`GET /api/index?seller=<host>\` adds the router's verdict for that seller on
+each chain it can pay on: whether it will buy from the seller now, and the
+reason when it will not. {{routerRanking}} Send the task to
+\`POST /api/route/execute\` and the router picks, probes the seller's live
+402 and checks its price before any money moves.
+
+## This server's own record
+
+The reputation record scores other sellers. For this server,
+[/api/reliability](/api/reliability) pairs each claim with a URL to check it,
+and [/status](/status) is measured from outside production.
+`,
+  },
+  {
+    slug: "charge-ai-crawlers",
+    metaDescription: "Charge AI crawlers per request instead of blocking them: an open-source gate in front of any site, humans free, crawlers pay in USDC or with proof-of-work.",
+    title: "Charge AI crawlers to read your site instead of blocking them",
+    seoTitle: "Charge AI crawlers per request",
+    description:
+      "agent402-tollbooth is an open-source pay-per-crawl gate for any host: people browse free, AI crawlers get a 402 and pay per request in USDC over x402 or MPP, or solve a proof-of-work. Your wallet, no signup, no CDN required.",
+    md: `
+Put [agent402-tollbooth](/tollbooth) in front of your site and AI crawlers pay
+per request instead of being blocked: people browse free, a crawler gets
+\`402 Payment Required\` and pays in USDC over x402 or MPP, or spends a little
+CPU on a proof-of-work puzzle. It is open source (MIT), runs on any host, and
+pays straight to your own wallet, with no account, no signup and no CDN
+required.
+
+## Run it in front of any site
+
+The reverse proxy needs no change to the site behind it:
+
+\`\`\`bash
+TOLLBOOTH_UPSTREAM=https://your-site.example \\
+TOLLBOOTH_PAYTO=0xYourWallet \\
+npx agent402-tollbooth          # listens on :4021; people pass free, crawlers pay
+\`\`\`
+
+## Or as middleware
+
+\`\`\`js
+import express from "express";
+import { createTollbooth } from "agent402-tollbooth";
+
+const app = express();
+// price: what one request costs a crawler, in USD (your number)
+app.use(createTollbooth({ price: process.env.CRAWL_PRICE, payTo: "0xYourWallet" }));
+\`\`\`
+
+The same gate runs on edge runtimes built on the Web Crypto and Fetch APIs
+(\`agent402-tollbooth/edge\`), and the package ships ready deploy templates.
+
+## Who pays
+
+- **Default:** requests whose User-Agent matches a known AI crawler or fetcher
+  pay; classic search indexers stay free, so search indexing is unchanged.
+- **Strict:** anything that is not a real browser page load pays.
+- **All:** every client pays or solves the puzzle, so disguising a crawler
+  gains nothing.
+- **Adaptive:** the puzzle gets harder as load climbs, so a high-volume
+  scraper pays more CPU per request.
+
+Not ready to charge? Run it in observe mode first: every request is classified
+and counted, and the dashboard shows what it would have charged, with no 402
+sent.
+
+## What the crawler sees
+
+One 402 carrying both payment wires and the puzzle: an x402 \`accepts\` entry
+with your price and wallet, MPP challenges where you turn MPP on, and a
+\`proofOfWork\` challenge. A crawler with no wallet solves the puzzle and
+retries with \`X-Pow-Solution\`; a solution is single-use and bound to that
+URL.
+
+## Next
+
+- [The tollbooth page](/tollbooth) and the [package README](${repoUrl("tree/main/tollbooth")}).
+- [Sell your API over x402](/guides/sell-your-api-over-x402), for an API
+  rather than a site.
+- [x402 vs MPP: use both](/guides/x402-vs-mpp).
+`,
+  },
+  {
+    slug: "usdc-model-gateway",
+    metaDescription: "An OpenAI-compatible model API paid per call in USDC from a wallet: no account, no API key, the price quoted in the 402 before the call runs.",
+    title: "A model API on the OpenAI-compatible wire format, paid per call in USDC",
+    seoTitle: "OpenAI-compatible model API paid in USDC",
+    description:
+      "Point an agent at a model gateway on the OpenAI-compatible wire format and pay each call in USDC from its own wallet over x402 or MPP: no account and no API key, with the price quoted in the 402 before anything runs. The answers come from third-party models.",
+    md: () => `
+The Agent402 model gateway speaks the OpenAI-compatible wire format and takes
+payment per call: an agent pays in USDC from its own wallet over ${mppOffered() ? "x402 or MPP" : "x402"},
+with no account and no API key. It is model-backed: third-party models write
+the answers.
+
+${gatewayProductSentence({ receipts: receiptsServed() })}
+
+## The metered routes
+
+${meteredRoutesInline()}, from ${meteredFromPrice()} a call. ${meteredQuoteSentence()}
+
+\`\`\`bash
+${meteredCurl("https://agent402.tools")}
+\`\`\`
+
+## Pay it from code
+
+\`\`\`js
+import { wrapFetchWithPayment } from "@x402/fetch";
+import { x402Client } from "@x402/core/client";
+import { registerExactEvmScheme } from "@x402/evm/exact/client";
+import { privateKeyToAccount } from "viem/accounts";
+
+const client = new x402Client();
+client.setSpendControls?.(false); // keep your own ceiling in code instead
+registerExactEvmScheme(client, { signer: privateKeyToAccount(process.env.AGENT_KEY) });
+const payFetch = wrapFetchWithPayment(fetch, client);
+
+const r = await payFetch("https://agent402.tools/v1/metered/chat/completions", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ model: "${meteredDefaultModel()}", max_tokens: 200,
+    messages: [{ role: "user", content: "One sentence on paying per call." }] }),
+});
+console.log((await r.json()).choices[0].message.content);
+\`\`\`
+
+Any client that takes a custom \`fetch\` can be handed \`payFetch\` the same
+way, so code written against the wire format keeps its shape.
+
+## Flat prices instead
+
+${flatTiersLine()}
+
+## Next
+
+- [Pay for an API without signing up](/guides/pay-for-an-api-without-signing-up).
+- [Check a paid call with its receipt](/guides/verify-signed-receipts).
+- [Every agent host, with config blocks](/guides/agent-hosts).
+`,
+  },
+  {
+    slug: "x402-vs-mpp",
+    metaDescription: "x402 vs MPP for an agent that buys API calls: use both. One 402 carries an x402 offer and MPP challenges, and the client pays whichever it speaks.",
+    title: "x402 vs MPP: use both",
+    seoTitle: "x402 vs MPP: use both",
+    description:
+      "One 402 from this server carries an x402 offer and MPP challenges, so an agent pays with whichever protocol its client speaks. What each one is, where they differ on the wire, and when the choice matters.",
+    md: () => `
+Use both. ${mppOffered() ? `A paid route on this server answers one 402 that carries an x402
+offer and MPP challenges side by side, and your client pays whichever it
+speaks: the same price, the same answer, the same settlement rule.{{mppOfferGate}}` : `A server that turns MPP on answers one 402 that carries an x402
+offer and MPP challenges side by side, and your client pays whichever it
+speaks. This instance offers x402 alone now.`}
+
+## The two protocols in one line each
+
+- **[x402](https://x402.org)** puts the terms in a \`PAYMENT-REQUIRED\`
+  header (an \`accepts\` list: scheme, network, asset, amount, payTo), and the
+  client retries with a signed \`PAYMENT-SIGNATURE\`. On EVM chains the
+  payment is a signed USDC transfer authorization the facilitator settles.
+- **[MPP](https://paymentauth.org)**, the Machine Payments Protocol, is a
+  \`Payment\` HTTP authentication scheme: a \`WWW-Authenticate: Payment\`
+  challenge, an \`Authorization: Payment\` credential on retry, and a
+  \`Payment-Receipt\` header back.
+
+## What is the same either way
+
+- **The price.** Both offers name the same amount for the same call.
+- **The settlement rule.** On this server the MPP \`evm\` method is
+  translated into the x402 path, so one component settles every EVM payment:
+  the same replay guard, the same payer, the same idempotency.
+- **The settle-after rule.** An x402 payment settles only after a successful answer, so an x402 call that answers an error is not charged.
+  ${SETTLE_FIRST_SENTENCE}
+
+## Where they differ
+
+| | x402 | MPP |
+| --- | --- | --- |
+| Challenge | \`PAYMENT-REQUIRED\` header and body | \`WWW-Authenticate: Payment\`, one per method |
+| Retry | \`PAYMENT-SIGNATURE\` | \`Authorization: Payment\` |
+| Receipt header | \`PAYMENT-RESPONSE\` | \`Payment-Receipt\` |
+| Chains here | ${RAILS_COUNT_MD} | the \`evm\` method on the EVM rails {{mppEvmRails}}, and \`tempo\` where the 402 names it |
+
+## When the choice matters
+
+- **Your client already speaks one.** Use it; the other offer is ignored.
+- **You want a chain only one of them covers here.** The table above says
+  which; \`/.well-known/x402\` lists the live rails.
+- **You sell.** Offer both and no buyer has to switch clients:
+  [agent402-tollbooth](/tollbooth) and this server answer both on one 402.
+
+The mechanics of how one paywall serves both:
+[x402 and MPP on the same paywall](/guides/x402-and-mpp).
 `,
   },
   {
@@ -2846,7 +3316,10 @@ ${ledgerFooterCompact()}`;
 export function guidePage(baseUrl, slug, catalog = null) {
   const found = GUIDES.find((x) => x.slug === slug);
   if (!found) return null;
-  const g = { ...found, title: resolveRailCountTokens(found.title), md: resolveGuideTokens(found.md, catalog), description: resolveGuideTokens(found.description, catalog) };
+  // A guide whose text reads a runtime switch (receipts, MPP) gives md as a
+  // function, read at render, when the gates are mounted.
+  const md = typeof found.md === "function" ? found.md() : found.md;
+  const g = { ...found, title: resolveRailCountTokens(found.title), md: resolveGuideTokens(md, catalog), description: resolveGuideTokens(found.description, catalog) };
 
   const title = fitTitle([`${g.title} - Agent402`, g.seoTitle ? `${g.seoTitle} - Agent402` : "", g.seoTitle || g.title]);
   const canonical = `${baseUrl}/guides/${g.slug}`;

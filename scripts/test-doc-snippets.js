@@ -107,7 +107,7 @@ const THIRD_PARTY = {
   "viem/accounts": ["privateKeyToAccount", "generatePrivateKey"],
   "mppx/client": ["Fetch", "evm", "tempo", "Mppx"],
   "express": ["default"],
-  "node:crypto": ["createHash", "randomBytes"],
+  "node:crypto": ["createHash", "randomBytes", "createPublicKey", "verify"],
   "@coinbase/agentkit": ["AgentKit", "CdpEvmWalletProvider", "ViemWalletProvider"],
   "@coinbase/cdp-sdk/x402": ["CdpX402Client"],
   "@coinbase/x402": ["createFacilitatorConfig", "facilitator"],
