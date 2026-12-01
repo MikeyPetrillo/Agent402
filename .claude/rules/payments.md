@@ -672,7 +672,11 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   that may add `erc20ApprovalGasSponsoring`) declares the key in `PaymentRequired.extensions` on a
   per-request priced `/v1` route that offers upto, only when the first facilitator advertising upto
   on EVERY offered upto network lists the key in its `/supported` `extensions`; the declaration is
-  the SDK helper's `info` without its schema (header budget). Sponsorship moves the one-time Permit2
+  the SDK helper's `info` without its schema (header budget). `/supported` is read again every
+  `X402_UPTO_GAS_REFRESH_MS` (10 minutes; a fresh request past the memo): a key declared at boot is
+  withdrawn from each declaring route's extensions object in place when a settler stops listing it
+  and put back when it lists it again, a round with an unreadable client changes nothing, and a key
+  not declared at boot is never added (its bytes were not fitted) (`createGasSponsoringRefresher`). Sponsorship moves the one-time Permit2
   approval's gas to the facilitator; the settled amount is still the meter's, capped at the quote
   (`src/upto-gas-sponsoring.js`, `scripts/test-upto-gas-sponsoring.js`). An upto accept past the first
   and the declaration are charged to the route's 402 budget (`uptoChallengeBytes`), so Arc upto and

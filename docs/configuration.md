@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1181 variables in 118 groups.
+1182 variables in 118 groups.
 
 ## Contents
 
@@ -886,7 +886,7 @@ holds it.
 | `POSTHOG_AI_EVENTS` | PostHog model-call analytics events ($ai_generation); off unless set to on (with POSTHOG_API_KEY). The privacy page describes them only while on. |  | `src/posthog-observability.js` |
 | `POSTHOG_AI_HOURLY_MAX` | Most PostHog model-call events sent per hour. |  | `src/posthog-observability.js` |
 | `POSTHOG_AI_SAMPLE` | Share of model calls sent to PostHog, 0 to 1. |  | `src/posthog-observability.js` |
-| `POSTHOG_API_KEY` | Posthog API key (a credential, set on the host). |  | `src/ledger-chrome.js`, `src/posthog.js` |
+| `POSTHOG_API_KEY` | Posthog API key (a credential, set on the host). |  | `src/ledger-chrome.js`, `src/posthog.js`, `src/server.js` |
 | `POSTHOG_EXCEPTIONS` | PostHog error tracking events ($exception); off unless set to on (with POSTHOG_API_KEY). The privacy page describes them only while on. |  | `src/posthog-observability.js` |
 | `POSTHOG_EXCEPTION_HOURLY_MAX` | Most PostHog error events sent per hour. |  | `src/posthog-observability.js` |
 | `POSTHOG_EXCEPTION_SAMPLE` | Share of errors sent to PostHog, 0 to 1. |  | `src/posthog-observability.js` |
@@ -1640,6 +1640,7 @@ holds it.
 | `X402_SYNC_ON_START` | X402 sync on start. |  | `src/leaderboard.js`, `src/model-catalog.js`, `src/payments.js` and 3 more |
 | `X402_UPSTREAM_BUYER_ADDRESS` | X402 upstream buyer address. |  | `src/own-wallets.js`, `src/payments.js`, `src/server.js` and 2 more |
 | `X402_UPSTREAM_BUYER_KEY` | Private key of the Base spending wallet route-execute buys with (a credential, set on the host). |  | `src/tools/attest-kit.js`, `src/upstream-buyer-status.js`, `src/x402-buyer.js` |
+| `X402_UPTO_GAS_REFRESH_MS` | How often the facilitators are read again for the upto gas sponsoring keys the 402s declare, in milliseconds. |  | `src/payments.js` |
 | `X402_UPTO_GAS_SPONSORING` | X402 upto gas sponsoring. |  | `src/upto-gas-sponsoring.js` |
 | `X402_UPTO_NETWORKS` | X402 upto networks. |  | `src/payments.js`, `src/upto-gas-sponsoring.js` |
 
