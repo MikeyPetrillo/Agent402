@@ -14,7 +14,7 @@ import { mkdtempSync, writeFileSync, rmSync, readFileSync, existsSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requireTestPg } from "./lib/test-pg.js";
-import { oursMs } from "./lib/ours-clock.js";
+import { oursMs, bound as machineBound } from "./lib/ours-clock.js";
 import "./lib/uncapped-sellers.js"; // every seeded tool is kept: the large sellers here are the point
 requireTestPg({ label: "test-x402-index-pg" });
 
@@ -157,8 +157,17 @@ try {
     ok(folded === 1 && m1.__testPullBodyReads() === reads1 + 1, `another container's newer row is read and folded once (folded ${folded}, read ${m1.__testPullBodyReads() - reads1})`);
     const after = m1._cacheForTests().get(HUGE);
     ok(JSON.stringify(after) === JSON.stringify({ ...heldBefore, ...stored }) && after.tools[5].price === "$0.002", "the folded entry is byte-identical to the held entry merged with the row as the driver parses it");
-    const bound = Math.max(60, Math.min(Number(process.env.LOOP_SLICE_BOUND_MS || 120), oneParse));
-    ok(Math.max(wOwn, wForeign) < bound, `neither pull holds the loop past ${Math.round(bound)} ms (one-call parse ${Math.round(oneParse)} ms; own ${wOwn} ms, foreign ${wForeign} ms)`);
+    // The longest turn a sliced pull of this row may take is one slice of
+    // the pull, the cache's synchronous funnel over this suite's uncapped
+    // 100,000-tool seller and any collector pause inside it: work that scales
+    // with the machine. So the bound is the larger of a floor and a multiple
+    // of a baseline timed in this process (scripts/lib/ours-clock.js, as
+    // scripts/test-route-perf.js bounds its gaps); a bound tied to one
+    // reading of a single parse read 63-64 ms against itself here. That the
+    // row is read in ranges and parsed across turns is pinned by the range and
+    // read counts below, not by this gap.
+    const PULL_GAP = machineBound(Number(process.env.LOOP_SLICE_BOUND_MS || 80), 8);
+    ok(Math.max(wOwn, wForeign) < PULL_GAP.ms, `neither pull holds the loop past ${PULL_GAP.ms} ms (${PULL_GAP.note}; one-call parse ${Math.round(oneParse)} ms; own ${wOwn} ms, foreign ${wForeign} ms)`);
     // Held as stored: this container's next save leaves the row alone.
     const stamp = await stampOf(HUGE);
     await m1.persistIndexCacheAsync(process.env.INDEX_CACHE_FILE);
@@ -168,6 +177,18 @@ try {
     // bytes), each ending on a character start.
     const chunk = m1.__testPullChunkStats();
     ok(chunk.parts > 1 && chunk.nonText === 0, `the large row was read in ${chunk.parts} ranges, every one a string (${chunk.nonText} not)`);
+    // Control: a hold inside the pull's fold longer than the bound reads past
+    // it on the same meter, so the bound can still fail. The hold is the
+    // cache's replica observer, called synchronously when the fold stores the
+    // row another container wrote.
+    {
+      await sdb.records.put(COLLECTION, HUGE, mk("$0.003", 1700000000300));
+      const holdMs = Math.round(PULL_GAP.ms * 1.5);
+      m1._setRouterReplicaObserver((kind, op, origin) => { if (kind === "cache" && op === "set" && origin === HUGE) { const until = oursMs() + holdMs; while (oursMs() < until) { /* a synchronous hold */ } } });
+      let held;
+      try { held = await gap(() => m1.pullIndexChanges()); } finally { m1._setRouterReplicaObserver(null); }
+      ok(held.out === 1 && held.worst >= PULL_GAP.ms, `control: a ${holdMs} ms hold inside the pull's fold reads past the ${PULL_GAP.ms} ms bound (read ${held.worst} ms)`);
+    }
     {
       // One, two, three and four-byte characters in a cycle, so a range end
       // falls on every offset inside each kind across the part sizes below.
