@@ -603,6 +603,7 @@ import { toolReliabilityDocument, toolOutcomesCached, toolReliabilityEnabled, TO
 import { crawlerPage } from "./crawler-page.js";
 import { companyPage, COMPANY_MAILBOXES } from "./company.js";
 import { refundsPage, supportPage, REFUNDS_PATH, SUPPORT_PATH } from "./help-pages.js";
+import { searchPage, searchQueryOf, SEARCH_PATH } from "./search-page.js";
 import { pressPage } from "./press-page.js";
 import { sampleJson, sampleMeta, midSentence } from "./sample-reports.js";
 import { createFreeAlerts, alertFormHtml, ALERT_KIND_FOR_REPORT_KIND, hostnameShapedToken } from "./free-alerts.js";
@@ -8087,6 +8088,33 @@ app.get("/api/find", (req, res) => {
   // default and told `count: 5`. Same defect as the index listing taking only
   // `limit` while a consumer guessed `perPage` (2026-09-22).
   return serveFindQuery(req, res, { q: readableAsText(req.query.q ?? req.query.task ?? req.query.query), k: req.query.k ?? req.query.top });
+});
+// /search (src/search-page.js): the same catalog ranking as /api/find, in
+// process, beside a term match over the guides and docs, rendered as a page.
+// The bare page is a cached static render. A query is an uncached search, so
+// it spends the same per-client search allowance and the same shared compute
+// budget as /api/find (a refusal is the page with a retry line and
+// Retry-After), and what it computes is charged to both. It records no query:
+// no wish, no miss, no tool-call row.
+app.get(SEARCH_PATH, (req, res) => {
+  const q = searchQueryOf(req.query.q);
+  if (!q) return htmlCache(res, 300, 900).send(searchPage(BASE_URL));
+  res.set("X-Robots-Tag", "noindex, follow");
+  const outside = !isSyntheticRequest(req) && !isDiscoveryLoopback(req);
+  const refuse = (status, retryAfter, notice) => {
+    res.set("Retry-After", String(retryAfter)).set("Cache-Control", "no-store");
+    return res.status(status).type("html").send(searchPage(BASE_URL, { q, notice }));
+  };
+  if (outside && discoveryComputeLimiter.check(clientIp(req)).limited) return refuse(429, 60, "Too many searches from this address in a short time. Try again in a minute.");
+  const clientBudget = outside ? discoveryClientBudget(clientIp(req)) : null;
+  if (clientBudget?.over()) return refuse(429, 10, "Too many searches from this address at once. Try again in a few seconds.");
+  if (outside && discoveryCpuBudget.over()) { noteShed("discovery-budget"); return refuse(503, 2, "Search is busy right now. Try again in a few seconds."); }
+  const started = Date.now();
+  const html = searchPage(BASE_URL, { q, catalog: CATALOG, powSlugs: POW_SLUGS, weakScore: FIND_WEAK_SCORE });
+  const ms = Date.now() - started;
+  discoveryCpuBudget.record(ms);
+  clientBudget?.record(ms);
+  return htmlCache(res, 60, 300).send(html);
 });
 app.post("/api/find", (req, res) => serveFindQuery(req, res, { q: readableAsText(req.body?.q ?? req.body?.task ?? req.body?.query), k: req.body?.k ?? req.body?.top }));
 // The site search endpoint (src/well-known-search.js): GET ?q= or QUERY with
