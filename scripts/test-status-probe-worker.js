@@ -13,11 +13,13 @@ import { strict as assert } from "node:assert";
 import { readFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
-import { probe, observe, run, solvePow, checkPaidCall, PAID_CALL_MAX_DIFFICULTY, SOLVE_CAP_FACTOR } from "../workers/status-probe/src/index.js";
+import { probe, observe, run, solvePow, checkPaidCall, probeTarget, DEFAULT_PROD, PAID_CALL_MAX_DIFFICULTY, SOLVE_CAP_FACTOR } from "../workers/status-probe/src/index.js";
+import { createServer } from "node:http";
 import { OPEN_BODY } from "./lib/monitor-issue-text.js";
 const OPENER_CALL = 'node scripts/check-issue.js --title "$TITLE"';
 
 const PROD = "https://prod.test";
+const NATIVE_FETCH = globalThis.fetch;
 let failures = 0;
 const check = (name, fn) => {
   try { fn(); console.log(`  ok   ${name}`); }
@@ -1441,6 +1443,80 @@ for (const [name, over, detail] of failCases) {
     assert.equal(judge({ status: both(40 * 60_000, 20 * 60_000), probe: { paywallObserved: false } })[T], "bad");
     const alarm = ALARMS.find((a) => a.title === T);
     assert.match(alarm.body({ status: both(40 * 60_000, 20 * 60_000), probe: { paywallObserved: false } }), /about 20 minutes/);
+  });
+}
+
+// ---- A probe reads the address it was given, never where it redirects ------
+console.log("status-probe worker - redirects and the probed origin");
+{
+  // Every read of production is sent with redirect "manual"; the issues API is the one host followed.
+  stub();
+  await probe(PROD, { paidCallToken: TOKEN });
+  check("every read of production is sent with redirect: manual", () => {
+    assert.ok(seen.length >= 6, `the probe made its reads (${seen.length})`);
+    for (const x of seen) assert.equal(x.init.redirect, "manual", `${x.u} is not followed`);
+  });
+  // A 3xx on a leg is that check's failure, by its status.
+  stub({ health: () => new Response("", { status: 301, headers: { location: "https://elsewhere.test/health" } }) });
+  const moved = await probe(PROD);
+  check("a redirect on a leg reads as that check's failure, named by its status", () => {
+    assert.equal(moved.components.api.ok, false);
+    assert.match(moved.components.api.detail, /health 301/);
+    assert.ok(!seen.some((x) => x.u.includes("elsewhere.test")), "nothing was asked of the redirect's target");
+  });
+
+  // Against real sockets: an origin that answers every request with a 301 to
+  // another host. The other host hears nothing, so the token it would have
+  // carried stays with the origin it was meant for.
+  const stubFetch = globalThis.fetch;
+  globalThis.fetch = NATIVE_FETCH;
+  const heard = [];
+  const target = createServer((req, res) => { heard.push({ url: req.url, method: req.method, token: req.headers["x-operator-token"] || null }); res.writeHead(200, { "content-type": "application/json" }); res.end("{}"); });
+  await new Promise((r) => target.listen(0, "127.0.0.1", r));
+  const asked = [];
+  const origin = createServer((req, res) => { asked.push(`${req.method} ${req.url}`); req.resume(); res.writeHead(301, { location: `http://127.0.0.1:${target.address().port}${req.url}` }); res.end(); });
+  await new Promise((r) => origin.listen(0, "127.0.0.1", r));
+  try {
+    const at = `http://127.0.0.1:${origin.address().port}`;
+    const paid = await checkPaidCall(at, TOKEN);
+    const all = await probe(at, { paidCallToken: TOKEN, sleep: async () => {} });
+    check("an origin that redirects everything: the redirect's target hears nothing, the token included", () => {
+      assert.ok(asked.length >= 5, `the origin was asked (${asked.join(", ")})`);
+      assert.deepEqual(heard, [], "no request reached the redirect's target");
+    });
+    check("and every check there reads as failed, never as the page behind the redirect", () => {
+      assert.equal(paid.ok, false);
+      assert.match(paid.detail, /challenge 301/);
+      for (const k of ["api", "catalog", "mcp"]) assert.equal(all.components[k]?.ok, false, `${k} is not operational`);
+      assert.ok(all.fails.length >= 3);
+    });
+  } finally {
+    await new Promise((r) => origin.close(r));
+    await new Promise((r) => target.close(r));
+    globalThis.fetch = stubFetch;
+  }
+
+  check("the probed origin: plain http is read as https, a loopback stub is left alone", () => {
+    assert.equal(probeTarget("http://agent402.tools"), "https://agent402.tools");
+    assert.equal(probeTarget("http://agent402.tools/"), "https://agent402.tools");
+    assert.equal(probeTarget("https://agent402.tools/"), "https://agent402.tools");
+    assert.equal(probeTarget("http://127.0.0.1:8080"), "http://127.0.0.1:8080");
+    assert.equal(probeTarget("http://localhost:8080/"), "http://localhost:8080");
+    assert.equal(probeTarget("http://[::1]:8080"), "http://[::1]:8080");
+    assert.equal(probeTarget("http://127.0.0.1.example.test"), "https://127.0.0.1.example.test");
+  });
+  check("the probed origin: unset, unparsable, another scheme or one carrying credentials reads as the default", () => {
+    assert.equal(DEFAULT_PROD, "https://agent402.tools");
+    for (const bad of [undefined, "", "not a url", "ftp://agent402.tools", "javascript:alert(1)", "https://user:pw@agent402.tools"]) assert.equal(probeTarget(bad), DEFAULT_PROD, String(bad));
+  });
+  // run() reads the variable through it: an http PROD is probed over https.
+  stub();
+  const prodStub = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => (String(url).startsWith("https://api.github.com") ? new Response("[]", { status: 200 }) : prodStub(url, init));
+  await run({ PROD: "http://prod.test", STATUS_PROBE_TOKEN: TOKEN }, { sleep: async () => {} });
+  check("run(): a PROD variable set to plain http is probed over https, token and all", () => {
+    assert.ok(seen.length >= 5 && seen.every((x) => x.u.startsWith("https://prod.test/")), `every read went to https (${seen.find((x) => !x.u.startsWith("https://prod.test/"))?.u || "all"})`);
+    assert.ok(seen.some((x) => x.init?.headers?.["X-Operator-Token"] === TOKEN), "the token was sent");
   });
 }
 
