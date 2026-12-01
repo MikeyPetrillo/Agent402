@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (25 scripts, one process each)
+# @step 1: Offline suites (27 scripts, one process each)
 # Offsite backup (stub S3 — consistent sqlite snapshots, cache excluded, budget holds visibly, bill guard refuses over-cap, retention prunes date prefixes — offline)
 t node scripts/test-backup.js
 # backup-restore.js gives back every object shape the nightly run writes (offline)
@@ -43,6 +43,10 @@ t node scripts/test-lightning-units.js
 t node scripts/test-lightning-surfaces.js
 # Lightning phase 2: the x402 lnbtc scheme's own vectors and error strings, our L402 macaroons, and both on a booted mainnet server beside the MPP method (one invoice, L402 first, MPP clients still parse every challenge, each proof served once) (offline, test wallet)
 t node scripts/test-lightning-phase2.js
+# Lightning wallet service (services/lightning-wallet): unsigned, forged, tampered, stale and replayed requests refused 401 before the wallet, answers signed to their request (a changed or replayed answer is not read), bounded JSON bodies, no CORS, send ceilings, the entry never prints the seed or secret; driven by the main server's own client (offline, port 0)
+t node services/lightning-wallet/test.js
+# The wallet SDK and seed live in the wallet service only: no SDK in the root manifest or lockfile, none named under src/, the main image's context leaves the service out, the service pins the SDK exactly and builds from its lockfile (offline)
+t node scripts/test-lightning-wallet-isolation.js
 
 # @step 2: Offline suites (101 scripts, one process each)
 # images-fast kit (offline)

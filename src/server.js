@@ -708,7 +708,7 @@ import { createMppLightningSurface, createMppLightningGate } from "./mpp-lightni
 import { createLnbtcSurface, createLnbtcGate, lnbtcOfferMiddleware } from "./x402-lnbtc.js";
 import { createL402Surface, createL402Gate } from "./l402.js";
 import { lightningAnyEnabled, lightningNetwork, lightningBootLines, mppLightningEnabled, x402LnbtcEnabled, l402Enabled, fakeWalletConfigured, fakeWalletAllowed } from "./lightning-config.js";
-import { lightningWallet, lightningWalletState } from "./lightning-wallet.js";
+import { lightningWallet, lightningWalletState, lightningRefundWallet, probeLightningWallet } from "./lightning-wallet.js";
 import { lightningInvoices } from "./lightning-invoices.js";
 import { btcUsdRate, createBtcUsdRate } from "./btc-usd-rate.js";
 import { mppSettledMethod, mppSettledWire, lightningPaymentOf } from "./mpp-settled-method.js";
@@ -3246,9 +3246,12 @@ app.use(sanctionedRegionsMiddleware({
   pushSender: (req) => ourTempoPushTransfer(String(req.headers?.authorization || ""), { secretKey: process.env.MPP_SECRET_KEY || "", realm: new URL(BASE_URL).host }),
   // The location headers are read in memory; the event keeps only the
   // sanctioned country or region code that is the refusal's reason.
-  record: ({ req, payer, country, region, pushHash, amount: pushAmount = null, asset: pushAsset = null, aggregate = false, kind = null, reason = null }) => {
+  // A Lightning proof's payment was final before the request: its invoice is
+  // held (src/lightning-hold.js), never repaid without a person's decision.
+  lightningHold: (a) => (LIGHTNING_RAIL ? LIGHTNING_RAIL.holdProof(a) : false),
+  record: ({ req, payer, country, region, pushHash, lightning = false, amount: pushAmount = null, asset: pushAsset = null, aggregate = false, kind = null, reason = null }) => {
     // Unproven, or past the gate's bounds: the hour's aggregate row (no address).
-    if (aggregate) return recordSanctionsAggregate({ kind, reason, rail: pushHash ? "tempo" : "x402", route: `${req.method} ${req.path}`, country, region });
+    if (aggregate) return recordSanctionsAggregate({ kind, reason, rail: lightning ? "lightning" : pushHash ? "tempo" : "x402", route: `${req.method} ${req.path}`, country, region });
     let network = null, amount = null, asset = null;
     if (pushHash) {
       return recordSanctionsEvent({ kind: "geo-payment", address: payer, rail: "tempo", network: "tempo", amount: pushAmount, asset: pushAsset, route: `${req.method} ${req.path}`, ip: req.ip, country, region, detail: `push transfer ${pushHash}, not claimed for the request` });
@@ -7568,7 +7571,7 @@ registerOperatorIndex(app, { BASE_URL, operatorAuthed, operatorDossier, operator
 // Lightning refunds in sats on the buyer's claim (src/lightning-refunds.js).
 // Registered on the app itself (the operator route list reads it); each
 // route passes to the not-found answer while the rail is off.
-mountLightningRefunds(app, { enabled: () => !!LIGHTNING_RAIL, store: () => lightningInvoices(), walletOf: () => lightningWallet(), network: () => lightningNetwork(), refundByEvidence, listRefunds, claimRefundForSend, markRefundPaid, releaseStuckSend, operatorAuthed, operatorNotFound });
+mountLightningRefunds(app, { enabled: () => !!LIGHTNING_RAIL, store: () => lightningInvoices(), walletOf: () => lightningRefundWallet(), network: () => lightningNetwork(), refundByEvidence, listRefunds, claimRefundForSend, markRefundPaid, releaseStuckSend, operatorAuthed, operatorNotFound });
 app.get("/__operator/ledger-sync.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   if (operatorHeavyLimited(req, res)) return;
@@ -11883,10 +11886,11 @@ let tempoPushDebts = null;
 // Lightning surface is switched on (src/lightning-config.js); null otherwise,
 // and then nothing anywhere offers or names Lightning.
 let LIGHTNING_RAIL = null;
-// The test wallet's fixed rate (LIGHTNING_TEST_RATE_USD): read only with the
-// test wallet outside production, so a booted suite never reads a market.
+// A fixed rate for suites (LIGHTNING_TEST_RATE_USD): read only outside
+// production, and only with the test wallet or a wallet on a test network
+// (regtest or signet), so a booted suite never reads a market.
 function lightningTestRate() {
-  if (!fakeWalletConfigured() || !fakeWalletAllowed()) return null;
+  if (!fakeWalletAllowed() || !(fakeWalletConfigured() || ["regtest", "signet"].includes(lightningNetwork()))) return null;
   const usd = Number(process.env.LIGHTNING_TEST_RATE_USD);
   if (!(usd > 0)) return null;
   const holder = createBtcUsdRate({ sources: [{ name: "test", read: async () => ({ usd, at: Date.now() }) }] });
@@ -11895,7 +11899,8 @@ function lightningTestRate() {
   holder.current = () => ({ usd, at: Date.now(), sources: 1 });
   return holder;
 }
-// The rail's timers: the received balance (the sweep-due word) every ten
+// The rail's timers: the wallet service's status read every 30 seconds, the
+// received balance (the sweep-due word) every ten
 // minutes, and the read-back of invoices minted, never spent and long
 // expired every five (one owed row for each one a buyer paid), leased so one
 // container runs it at a time.
@@ -11905,6 +11910,9 @@ function startLightningLoops(rail) {
   setTimeout(() => { void rail.readBalance().catch(() => {}); }, 15_000).unref?.();
   every(10 * 60_000, () => rail.readBalance());
   every(5 * 60_000, reconcile);
+  // The wallet service's signed status read (src/lightning-wallet-remote.js):
+  // a wallet marked down comes back here, or at the next 402 once one is due.
+  every(30_000, () => probeLightningWallet());
 }
 // The refusal record's finish hook, ahead of every payment gate (see noteRefusalOnFinish).
 app.use((req, res, next) => {

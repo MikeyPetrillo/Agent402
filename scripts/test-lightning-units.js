@@ -95,25 +95,33 @@ const L = await import("../src/lightning-rail.js");
 
 // ---- The switch.
 {
-  const full = { MPP_LIGHTNING: "on", LIGHTNING_WALLET_MNEMONIC: "word ".repeat(12).trim(), LIGHTNING_NETWORK: "mainnet", MPP_SECRET_KEY: "s", STATE_DATABASE_URL: "postgres://x" };
+  const WALLET_SECRET = "k".repeat(40);
+  const full = { MPP_LIGHTNING: "on", LIGHTNING_WALLET_URL: "http://lightning-wallet.railway.internal:8080", LIGHTNING_WALLET_SECRET: WALLET_SECRET, LIGHTNING_NETWORK: "mainnet", MPP_SECRET_KEY: "s", STATE_DATABASE_URL: "postgres://x" };
   ok(C.mppLightningEnabled(full), "every setting present: on");
   for (const k of Object.keys(full)) {
     const e = { ...full }; delete e[k];
-    ok(!C.mppLightningEnabled(e) && C.mppLightningMissing(e).some((m) => m.startsWith(k)), `${k} missing: off, and named`);
+    ok(!C.mppLightningEnabled(e) && C.mppLightningMissing(e).some((m) => m.includes(k)), `${k} missing: off, and named`);
   }
+  ok(!C.mppLightningEnabled({ ...full, LIGHTNING_WALLET_SECRET: "short" }), "a signing secret under 32 characters: off");
+  ok(!C.mppLightningEnabled({ ...full, LIGHTNING_WALLET_URL: "http://u:p@lightning-wallet.railway.internal:8080" }) && !C.mppLightningEnabled({ ...full, LIGHTNING_WALLET_URL: "file:///tmp/x" }), "a wallet address with credentials, or not http(s): off");
+  const seedOnly = { ...full, LIGHTNING_WALLET_URL: "", LIGHTNING_WALLET_SECRET: "", LIGHTNING_WALLET_MNEMONIC: "word ".repeat(12).trim() };
+  ok(!C.mppLightningEnabled(seedOnly), "a seed on this server is not a wallet: off (the seed belongs in the wallet service)");
+  const strayLines = C.lightningBootLines({ ...full, LIGHTNING_WALLET_MNEMONIC: "word ".repeat(12).trim() }).join("\n");
+  ok(/LIGHTNING_WALLET_MNEMONIC is set on this server and is never read here/.test(strayLines) && !strayLines.includes("word word"), "a seed set on this server is named in a boot line (never its value)");
   ok(!C.mppLightningEnabled({ ...full, LIGHTNING_NETWORK: "testnet4" }), "an unknown network: off");
   ok(!C.mppLightningEnabled({ ...full, MPP_LIGHTNING: "true" }), "only `on` switches it on");
   ok(!C.mppLightningEnabled({ ...full, LIGHTNING_WALLET_MNEMONIC: "test-fake:x", NODE_ENV: "production" }), "the test wallet is refused in production");
-  ok(!C.mppLightningEnabled({ ...full, STATE_DATABASE_URL: "", LIGHTNING_WALLET_MNEMONIC: "word ".repeat(12).trim(), LIGHTNING_MEMORY_STORE: "on" }), "the memory store is the test wallet's only");
+  ok(!C.mppLightningEnabled({ ...full, STATE_DATABASE_URL: "", LIGHTNING_MEMORY_STORE: "on" }), "the memory store is the test wallet's only");
   ok(C.x402LnbtcEnabled({ ...full, X402_LNBTC: "on" }) && !C.x402LnbtcEnabled({ ...full, X402_LNBTC: "on", LIGHTNING_NETWORK: "regtest" }), "x402 lnbtc: mainnet only");
   ok(!C.x402LnbtcEnabled(full) && !C.l402Enabled(full), "lnbtc and L402 are off without their own switches");
   const lines = C.lightningBootLines({ ...full, MPP_LIGHTNING: "" }).join("\n");
-  ok(!lines.includes("word word") && !lines.includes("postgres://"), "boot lines carry names, never a value");
+  ok(!lines.includes(WALLET_SECRET) && !lines.includes("postgres://"), "boot lines carry names, never a value");
   ok(C.lightningInvoiceExpirySeconds({ LIGHTNING_INVOICE_EXPIRY_SECONDS: "99999" }) === 900 && C.lightningInvoiceExpirySeconds({}) === 600 && C.lightningMinPriceUsd({}) === 0.005, "expiry clamped (default 600, at most 900); floor $0.005");
 }
 
-// ---- The wallet adapter.
+// ---- The wallet adapter (it lives in the wallet service, services/lightning-wallet).
 {
+  const A = await import("../services/lightning-wallet/spark-adapter.js");
   const calls = [];
   const sdk = {
     createLightningInvoice: async (a) => { calls.push(["create", a]); return { id: "rr1", invoice: { encodedInvoice: "lnbcrt1x", paymentHash: "AB".repeat(32), createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 600_000).toISOString() } }; },
@@ -121,14 +129,14 @@ const L = await import("../src/lightning-rail.js");
     payLightningInvoice: async (a) => { calls.push(["pay", a]); return { id: "s1", status: "TRANSFER_COMPLETED", paymentPreimage: "AA".repeat(32) }; },
     getBalance: async () => ({ satsBalance: { available: 1500n, owned: 1500n, incoming: 20n } }),
   };
-  const w = W.adaptSparkWallet(sdk, { network: "mainnet" });
+  const w = A.adaptSparkWallet(sdk, { network: "mainnet" });
   const inv = await w.createInvoice({ amountSats: 21, memo: "m", expirySeconds: 600 });
   ok(inv.id === "rr1" && inv.paymentHash === "ab".repeat(32) && calls[0][1].amountSats === 21 && calls[0][1].expirySeconds === 600, "create: amount and expiry passed, the hash lowercased");
   await w.createInvoice({ amountSats: 21, descriptionHash: "cd".repeat(32) });
   ok(calls[1][1].descriptionHash === "cd".repeat(32) && !("memo" in calls[1][1]), "create with a description hash sends no memo (they are exclusive)");
   ok(await w.invoiceStatus("paid") === "paid" && await w.invoiceStatus("other") === "expired", "status: paid, and an unpaid past its expiry reads expired");
   const sent = await w.payInvoice({ invoice: "lnbc1", maxFeeSats: 5, idempotencyKey: "refund:1" });
-  ok(sent.status === "paid" && sent.preimage === "aa".repeat(32) && calls[2][1].transferId === W.uuidOf("refund:1") && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(calls[2][1].transferId), "pay: one transfer id per idempotency key (a UUID)");
+  ok(sent.status === "paid" && sent.preimage === "aa".repeat(32) && calls[2][1].transferId === A.uuidOf("refund:1") && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(calls[2][1].transferId), "pay: one transfer id per idempotency key (a UUID)");
   const b = await w.balanceSats();
   ok(b.available === 1500 && b.incoming === 20, "balance: available and incoming sats");
   const secret = "abandon ".repeat(11) + "about";
@@ -171,6 +179,54 @@ const L = await import("../src/lightning-rail.js");
   ok(s2.status === 404 && wallet.__sent.length === 1, "a paid row is never sent again");
 }
 
+// ---- Held: a proof the region block refused (src/lightning-hold.js).
+{
+  const store = S.createLightningInvoiceStore({ memory: true });
+  const wallet = W.createFakeLightningWallet({ seed: "held", network: "regtest" });
+  let t = Date.now();
+  const mint = async () => { const o = await wallet.createInvoice({ amountSats: 40, memo: "h", expirySeconds: 600 }); await store.record({ paymentHash: o.paymentHash, network: "regtest", invoice: o.invoice, sats: 40, usdQuote: 0.02, rateUsd: 50000, rateAt: t, slug: "s", walletId: o.id, createdAt: t, expiresAt: t + 600_000 }); return o; };
+  const o = await mint();
+  const pre = wallet.__markPaid(o.id);
+  const owed = [];
+  const rail = L.createLightningRail({ priceFor: () => ({ priceUsd: 0.01, slug: "s" }), store, walletOf: async () => wallet, rate: null, network: "regtest", surfaces: [], recordOwed: (r) => { owed.push(r); return true; }, now: () => t, log: () => {} });
+  // The region block reads the proof on each surface and holds its invoice.
+  const { lightningProofOf } = await import("../src/lightning-hold.js");
+  const mppAuth = `Payment ${Buffer.from(JSON.stringify({ challenge: { method: "lightning" }, payload: { preimage: pre } })).toString("base64url")}`;
+  ok(lightningProofOf({ headers: { authorization: mppAuth } })?.paymentHash === o.paymentHash && lightningProofOf({ headers: { authorization: `L402 ${"A".repeat(20)}:${pre}` } })?.surface === "l402" && lightningProofOf({ headers: { "payment-signature": Buffer.from(JSON.stringify({ accepted: { network: "lnbtc:000000000019d6689c085ae165831e93" }, payload: { preimage: pre } })).toString("base64") } })?.surface === "lnbtc", "the proof is read on every surface (MPP, L402, x402 lnbtc), as its payment hash");
+  ok(lightningProofOf({ headers: { authorization: "Bearer x" } }) === null && lightningProofOf({ headers: { authorization: `Payment ${Buffer.from(JSON.stringify({ challenge: { method: "tempo" }, payload: { preimage: pre } })).toString("base64url")}` } }) === null, "anything else is not a Lightning proof");
+  const geo = await import("../src/sanctioned-regions.js");
+  const mw = geo.sanctionedRegionsMiddleware({ env: { SANCTIONS_GEO_BLOCK: "on" }, trustedOf: () => true, log: () => {}, lightningHold: (a) => rail.holdProof(a) });
+  const call = (headers) => new Promise((resolve) => {
+    const res = { statusCode: 200, headers: {}, status(c) { this.statusCode = c; return this; }, setHeader(k, v) { this.headers[k] = v; }, json(b) { resolve({ status: this.statusCode, body: b }); } };
+    mw({ path: "/api/tool", method: "GET", headers, ip: "203.0.113.9" }, res, () => resolve({ status: "next" }));
+  });
+  const blocked = await call({ "cf-ipcountry": "CU", authorization: mppAuth });
+  ok(blocked.status === 451 && blocked.body.held === true && blocked.body.charged === true && !JSON.stringify(blocked.body).includes(pre), "a paid proof from a blocked region: 451, held, charged, the preimage never echoed");
+  const row = await store.get(o.paymentHash);
+  ok(row.heldAt && row.outcome === "held:region" && row.country === "CU" && row.consumedAt, "the invoice row is held (outcome, country, time) and spent for nothing");
+  const unknown = await call({ "cf-ipcountry": "CU", authorization: `L402 ${"A".repeat(20)}:${randomBytes(32).toString("hex")}` });
+  ok(unknown.status === 451 && unknown.body.held === undefined && unknown.body.invoiceSpent === false && !("charged" in unknown.body), "a proof of no invoice of ours holds nothing, and says nothing was spent (no charged claim)");
+  const served = await call({ "cf-ipcountry": "US", authorization: mppAuth });
+  ok(served.status === "next", "CONTROL: the same request from a served region passes the block");
+  ok((await store.held()).map((r) => r.paymentHash).includes(o.paymentHash), "the held list names it");
+  // Held is never owed and never refunded.
+  ok((await rail.admit({ method: "GET", path: "/api/tool", headers: {} }, { send() {}, once() {}, getHeader() {} }, { surface: "mpp", preimage: pre })).problem?.details?.reason === "held", "a held invoice pays for no request afterwards");
+  t += 3_600_000;
+  const back = await rail.reconcileOnce();
+  ok(owed.length === 0 && back.owed === 0, "the read-back of unspent invoices never books a held invoice owed");
+  const rows = [{ id: 9, evidence: o.paymentHash, network: "lightning", status: "owed", priceUsd: 0.02 }];
+  const rinv = B.encodeBolt11({ network: "regtest", amountMsat: 40_000n, paymentHash: randomBytes(32).toString("hex"), description: "r", expirySeconds: 2 * 86400, privateKey: randomBytes(32) });
+  const claim = await F.judgeRefundClaim({ preimage: pre, invoice: rinv }, { store, refundByEvidence: (h) => rows.find((r) => r.evidence === h) || null, network: "regtest", now: t });
+  ok(claim.status === 409 && claim.body.refund === "held", "a refund claim on a held payment is refused, even with a debt on the books");
+  const sent = await F.sendLightningRefund({ id: 9 }, { store, wallet, listRefunds: () => rows, claimRefundForSend: async () => true, markRefundPaid: async () => true, releaseStuckSend: async () => true, now: t });
+  ok(sent.status === 409 && wallet.__sent.length === 0, "the operator's send refuses a held payment and sends nothing");
+  const RR = await import("./refund-run.js");
+  const plan = RR.planRefunds([{ ...rows[0], payer: null, slug: "s", createdAt: t - 3_600_000 }], { senders: { lightning: true }, lightningClaimed: new Set([o.paymentHash]), lightningHeld: new Set([o.paymentHash]), now: t });
+  ok(plan.send.length === 0 && (plan.held[RR.LIGHTNING_HELD_HOLD] || []).length === 1, "the refund run's plan leaves a held payment out, even with a claim on file");
+  const control = RR.planRefunds([{ ...rows[0], payer: null, slug: "s", createdAt: t - 3_600_000 }], { senders: { lightning: true }, lightningClaimed: new Set([o.paymentHash]), lightningHeld: new Set(), now: t });
+  ok(control.send.length === 1, "CONTROL: the same row, claimed and not held, is planned");
+}
+
 // ---- The refund run's Lightning family.
 {
   const RR = await import("./refund-run.js");
@@ -209,10 +265,12 @@ const L = await import("../src/lightning-rail.js");
     const h = receiptFor ? receiptHeader({ method: "lightning", status: "success", timestamp: new Date().toISOString(), reference: receiptFor }) : null;
     return new Response("{}", { status: answer, headers: h ? { "payment-receipt": h } : {} });
   };
-  const a = await mk(30);
+  // Amounts drawn from the suite's own rate, so a priced leg stays under its cap at any rate drawn.
+  const UNDER_CAP = Math.max(1, Math.floor(0.02 / rate * 1e8));
+  const a = await mk(UNDER_CAP);
   const good = await runLightningLeg({ target: "http://t", fetchImpl: site(a.c, { receiptFor: a.o.paymentHash }), walletOf: async () => payer, rateUsd: async () => rate });
   ok(good.kind === "ok", `the leg pays, is served, and reads the receipt (${good.detail})`);
-  const b = await mk(30);
+  const b = await mk(UNDER_CAP);
   ok((await runLightningLeg({ target: "http://t", fetchImpl: site(b.c, { answer: 402 }), walletOf: async () => payer, rateUsd: async () => rate })).kind === "page", "a paid proof answered 402 pages (the payment was final)");
   const c = await mk(Math.ceil(0.5 / rate * 1e8));
   ok((await runLightningLeg({ target: "http://t", fetchImpl: site(c.c), walletOf: async () => payer, rateUsd: async () => rate })).kind === "page", "a challenge above the leg's cap pages and pays nothing");

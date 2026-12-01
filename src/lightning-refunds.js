@@ -17,8 +17,18 @@
 // it paid itself: the route only sends, and answers the proof. A send that fails puts
 // the row back to owed; one whose outcome is not known stays `sending` for a
 // person to check (the same rule as every other rail).
+//
+// A HELD payment (its proof was refused by the region block,
+// src/lightning-hold.js) is never claimed, planned or sent: the claim answers
+// 409 `refund: "held"`, the status read says held (the refund run reads it and
+// leaves the row out), and the send route refuses it. The operator lists them:
+//   GET /__operator/lightning/held.json?limit=<n>
 import express from "express";
 import { decodeBolt11, paymentHashOfPreimage } from "./bolt11.js";
+import { isHeldRow } from "./lightning-invoices.js";
+
+/** The answer for a held payment (a proof the region block refused): never repaid without a person's decision. */
+const HELD_BODY = (hash) => ({ error: "this payment is held and is not repaid without a person's decision", paymentHash: hash, refund: "held" });
 
 /** Most a refund send may pay in routing fees, in sats (LIGHTNING_REFUND_MAX_FEE_SATS, default 10, 0..1000). */
 export function refundMaxFeeSats(env = process.env) {
@@ -31,6 +41,7 @@ export async function judgeRefundClaim({ preimage, invoice }, { store, refundByE
   const hash = paymentHashOfPreimage(typeof preimage === "string" ? preimage : "");
   if (!hash) return { status: 400, body: { error: "preimage must be the 64 lowercase hexadecimal characters your wallet returned when it paid" } };
   const row = await store.get(hash);
+  if (isHeldRow(row)) return { status: 409, body: HELD_BODY(hash) };
   const debt = refundByEvidence(hash);
   if (!row || !debt) return { status: 404, body: { error: "no refund is owed for this payment", paymentHash: hash } };
   if (debt.status !== "owed") return { status: 409, body: { error: `this refund is ${debt.status}`, paymentHash: hash, refund: debt.status } };
@@ -58,6 +69,7 @@ export async function sendLightningRefund({ id, dryRun = false, claimed: preClai
   if (!row) return { status: 404, body: { error: `no ${preClaimed ? "sending" : "owed"} row with that id` } };
   if (row.network !== "lightning") return { status: 400, body: { error: "not a Lightning row" } };
   const inv = await store.get(String(row.evidence || "").toLowerCase());
+  if (isHeldRow(inv)) return { status: 409, body: { ...HELD_BODY(inv.paymentHash), id: row.id } };
   if (!inv?.refundInvoice) return { status: 409, body: { error: "the buyer has not claimed this refund yet (no refund invoice on file)" } };
   const d = decodeBolt11(inv.refundInvoice);
   if (!d || (d.timestamp + d.expirySeconds) * 1000 <= now) return { status: 409, body: { error: "the claimed refund invoice has expired; the buyer may claim again" } };
@@ -99,11 +111,21 @@ export function mountLightningRefunds(app, { enabled = () => true, store: storeO
     if (!enabled()) return next();
     const h = String(req.query.paymentHash || "").toLowerCase();
     if (!/^[0-9a-f]{64}$/.test(h)) return res.status(400).json({ error: "paymentHash must be 64 hexadecimal characters" });
+    let inv = null;
+    try { inv = await store.get(h); } catch { /* status stays readable */ }
+    if (isHeldRow(inv)) return res.set("Cache-Control", "no-store").json({ paymentHash: h, refund: "held", held: true, claimed: false });
     const debt = refundByEvidence(h);
     if (!debt) return res.status(404).set("Cache-Control", "no-store").json({ paymentHash: h, refund: "none" });
-    let claimed = false;
-    try { claimed = !!(await store.get(h))?.refundInvoice; } catch { /* status stays readable */ }
-    return res.set("Cache-Control", "no-store").json({ paymentHash: h, refund: debt.status, claimed });
+    return res.set("Cache-Control", "no-store").json({ paymentHash: h, refund: debt.status, claimed: !!inv?.refundInvoice });
+  });
+  app.get("/__operator/lightning/held.json", async (req, res) => {
+    if (!operatorAuthed(req)) return operatorNotFound(req, res);
+    if (!enabled()) return res.status(404).json({ error: "Lightning is not on for this server" });
+    let rows;
+    try { rows = await store.held(Number(req.query.limit) || 200); }
+    catch { return res.status(503).set("Cache-Control", "private, no-store").json({ error: "the invoice store did not answer" }); }
+    const held = rows.map((r) => ({ paymentHash: r.paymentHash, sats: r.sats, usdQuote: r.usdQuote, slug: r.slug, route: r.route, reason: String(r.outcome || "").replace(/^held:/, ""), country: r.country, heldAt: r.heldAt, createdAt: r.createdAt }));
+    return res.set("Cache-Control", "private, no-store").set("Vary", "X-Operator-Token").json({ held, count: held.length, note: "Held payments are never repaid without a person's decision; a person decides each one." });
   });
   app.post("/__operator/lightning/refund-send", express.json({ limit: "4kb" }), async (req, res) => {
     if (!operatorAuthed(req)) return operatorNotFound(req, res);

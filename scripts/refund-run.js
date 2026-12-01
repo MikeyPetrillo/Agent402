@@ -302,6 +302,8 @@ export const evmEvidenceKey = (evidence) => {
 };
 export const LIGHTNING_UNCLAIMED_HOLD =
   "Lightning payment not claimed yet - the buyer gives an invoice with the payment's preimage (POST /api/lightning/refund-claim); stays owed until then";
+export const LIGHTNING_HELD_HOLD =
+  "Lightning payment held - its proof was refused by the region check; never repaid without a person's decision (GET /__operator/lightning/held.json lists it; a person decides)";
 export const DUPLICATE_EVIDENCE_HOLD =
   "same payment as an earlier owed row (its transaction hash in another case) - refunded once under the earliest row; void this one with a note";
 
@@ -351,6 +353,7 @@ export function planRefunds(rawRows, {
   includeReviewHolds = false,
   senders = {},              // family -> truthy when a key+implementation exists
   lightningClaimed = null,   // Set of payment hashes a buyer has claimed (null: not read, every Lightning row is planned)
+  lightningHeld = null,      // Set of payment hashes the server holds (a proof the region check refused): never planned
   now = Date.now(),          // the unclaimed-property hold reads the last cutoff at this time
 } = {}) {
   // Normalized ONCE at intake so familyOf, the accepts lookup and the row the
@@ -407,6 +410,7 @@ export function planRefunds(rawRows, {
     // with the payment's preimage) is where it is repaid, keyed on the hash.
     const lightningRow = familyOf(row.network) === "lightning";
     if (!row.payer && !lightningRow) { hold("no payer recorded - resolve manually (void with a note)", row); continue; }
+    if (lightningRow && lightningHeld && lightningHeld.has(String(row.evidence || "").toLowerCase())) { hold(LIGHTNING_HELD_HOLD, row); continue; }
     if (lightningRow && lightningClaimed && !lightningClaimed.has(String(row.evidence || "").toLowerCase())) { hold(LIGHTNING_UNCLAIMED_HOLD, row); continue; }
     const usd = Number(row.priceUsd) || 0;
     if (usd <= 0) { hold("zero amount - void with a note", row); continue; }
@@ -1212,10 +1216,16 @@ async function main() {
   });
   if (!res.ok) { console.error(`refunds.json HTTP ${res.status}`); process.exit(2); }
   const { refunds, totals } = await res.json();
-  // Which Lightning debts a buyer has claimed (an unclaimed one is held).
+  // Which Lightning debts a buyer has claimed (an unclaimed one is held), and
+  // which the server holds (a proof the region check refused: never planned).
   const lightningClaimed = new Set();
+  const lightningHeld = new Set();
   for (const r of (refunds || []).filter((x) => familyOf(normalizeNetwork(x.network)) === "lightning")) {
-    try { const c = await (await fetch(`${TARGET}/api/lightning/refund-claim?paymentHash=${encodeURIComponent(String(r.evidence || "").toLowerCase())}`)).json(); if (c?.claimed === true) lightningClaimed.add(String(r.evidence).toLowerCase()); } catch { /* held as unclaimed */ }
+    try {
+      const c = await (await fetch(`${TARGET}/api/lightning/refund-claim?paymentHash=${encodeURIComponent(String(r.evidence || "").toLowerCase())}`)).json();
+      if (c?.held === true || c?.refund === "held") lightningHeld.add(String(r.evidence).toLowerCase());
+      else if (c?.claimed === true) lightningClaimed.add(String(r.evidence).toLowerCase());
+    } catch { /* held as unclaimed */ }
   }
 
   // The real steps, built only for a live run with something to send.
@@ -1295,6 +1305,7 @@ async function main() {
       includeReviewHolds: /^(1|true|yes)$/i.test((process.env.REFUND_INCLUDE_REVIEW_HOLDS || "").trim()),
       senders,
       lightningClaimed,
+      lightningHeld,
     },
   });
   if (!out.executed) return;

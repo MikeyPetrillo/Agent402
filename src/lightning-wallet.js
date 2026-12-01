@@ -1,5 +1,5 @@
-// The Lightning wallet behind one small interface, so the hosted wallet SDK
-// can be swapped for a node of our own without touching any gate.
+// The Lightning wallet behind one small interface, so the wallet can be
+// swapped (the wallet service, or a node of our own) without touching any gate.
 //
 //   createInvoice({ amountSats, memo, descriptionHash, expirySeconds })
 //       -> { id, invoice, paymentHash, amountSats, expiresAt, createdAt }
@@ -8,22 +8,26 @@
 //       -> { status: "paid" | "pending" | "failed", preimage?, feeSats?, id? }
 //   balanceSats() -> { available, incoming }
 //
-// Receive-only by design: the only send is a refund the operator runs
-// (src/lightning-refunds.js), inside the refund caps.
+// The wallet runs in its own service (services/lightning-wallet): the seed
+// and the wallet SDK live there only, and this server signs every request to
+// it (src/lightning-wallet-remote.js; LIGHTNING_WALLET_URL and
+// LIGHTNING_WALLET_SECRET). No wallet SDK is loaded in this process.
 //
-// The hosted SDK (@buildonspark/spark-sdk) is loaded only when a Lightning
-// surface is switched on, and only from its package: when the package is not
-// installed the wallet reads `sdk-missing`, nothing is offered, and the boot
-// line says so. The seed is read once from LIGHTNING_WALLET_MNEMONIC and never
-// printed: every error this module passes on is reduced to its class name.
+// Receive-only by design: lightningWallet() hands the rail a view with no
+// send at all. The only send is a refund the operator runs
+// (src/lightning-refunds.js, through lightningRefundWallet()), inside the
+// refund caps and the service's own ceilings.
 //
-// `test-fake:<seed>` as the mnemonic selects the in-memory test wallet
-// (refused in production, src/lightning-config.js): it signs real BOLT11
-// invoices with a key derived from the seed, and derives each preimage from
-// the seed and the payment counter so a suite in another process can pay it.
+// `test-fake:<seed>` as LIGHTNING_WALLET_MNEMONIC selects the in-memory test
+// wallet (refused in production, src/lightning-config.js): it signs real
+// BOLT11 invoices with a key derived from the seed, and derives each preimage
+// from the seed and the payment counter so a suite in another process can pay
+// it. Any other value of that variable is ignored here (the seed belongs in
+// the wallet service).
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { encodeBolt11, decodeBolt11 } from "./bolt11.js";
-import { lightningNetwork, fakeWalletConfigured, fakeWalletAllowed, FAKE_WALLET_PREFIX } from "./lightning-config.js";
+import { lightningNetwork, fakeWalletConfigured, fakeWalletAllowed, FAKE_WALLET_PREFIX, remoteWalletSettings } from "./lightning-config.js";
+import { createRemoteLightningWallet } from "./lightning-wallet-remote.js";
 
 /** Reduce an error to words that can never carry a seed, key or preimage. */
 export function walletErrorClass(e) {
@@ -104,93 +108,53 @@ export function createFakeLightningWallet({ seed = randomBytes(8).toString("hex"
 }
 
 // ---------------------------------------------------------------------------
-// The hosted SDK adapter.
+// The process's wallet: the test wallet, or the wallet service.
 // ---------------------------------------------------------------------------
-/** A stable UUID (version 4 layout) for an idempotency key. */
-export function uuidOf(key) {
-  const h = createHash("sha256").update(`ln-transfer:${key}`).digest("hex");
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${((parseInt(h[16], 16) & 3) | 8).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
-}
-const SPARK_NETWORK = { mainnet: "MAINNET", regtest: "REGTEST", signet: "SIGNET" };
-const PAID_RECEIVE = new Set(["TRANSFER_COMPLETED", "LIGHTNING_PAYMENT_RECEIVED", "PAYMENT_PREIMAGE_RECOVERED", "TRANSFER_CREATED"]);
-const FAILED_RECEIVE = new Set(["TRANSFER_FAILED", "TRANSFER_CREATION_FAILED", "PAYMENT_PREIMAGE_RECOVERING_FAILED", "REFUND_SIGNING_FAILED", "REFUND_SIGNING_COMMITMENTS_QUERYING_FAILED"]);
-
-/** Wrap an initialized SDK wallet in our interface. Exported for the suite (a stub SDK object). */
-export function adaptSparkWallet(sdk, { network }) {
-  const msOf = (v) => { const t = Date.parse(v); return Number.isFinite(t) ? t : null; };
-  return {
-    kind: "spark",
-    network,
-    async createInvoice({ amountSats, memo, descriptionHash, expirySeconds = 600 } = {}) {
-      const r = await sdk.createLightningInvoice({ amountSats, expirySeconds, ...(descriptionHash ? { descriptionHash } : { memo: typeof memo === "string" ? memo.slice(0, 120) : undefined }) });
-      const inv = r?.invoice || {};
-      return { id: String(r?.id || ""), invoice: String(inv.encodedInvoice || ""), paymentHash: String(inv.paymentHash || "").toLowerCase(), amountSats, createdAt: msOf(inv.createdAt), expiresAt: msOf(inv.expiresAt) };
-    },
-    async invoiceStatus(id) {
-      const r = await sdk.getLightningReceiveRequest(String(id));
-      if (!r) return "unknown";
-      if (PAID_RECEIVE.has(r.status)) return "paid";
-      if (FAILED_RECEIVE.has(r.status)) return "failed";
-      const exp = msOf(r.invoice?.expiresAt);
-      return exp && Date.now() > exp ? "expired" : "pending";
-    },
-    async payInvoice({ invoice, maxFeeSats = 0, idempotencyKey, amountSats } = {}) {
-      // A retry under one key is one transfer (the SDK takes a UUID).
-      const r = await sdk.payLightningInvoice({ invoice, maxFeeSats, ...(amountSats ? { amountSatsToSend: amountSats } : {}), ...(idempotencyKey ? { transferId: uuidOf(idempotencyKey) } : {}) });
-      const status = String(r?.status || "");
-      const preimage = typeof r?.paymentPreimage === "string" && /^[0-9a-f]{64}$/i.test(r.paymentPreimage) ? r.paymentPreimage.toLowerCase() : null;
-      if (/SUCCEEDED|COMPLETED|PREIMAGE_PROVIDED/.test(status) || preimage) return { status: "paid", preimage, feeSats: Number(r?.fee?.originalValue) || null, id: String(r?.id || "") };
-      if (/FAILED|CANCEL/.test(status)) return { status: "failed", id: String(r?.id || "") };
-      return { status: "pending", id: String(r?.id || "") };
-    },
-    async balanceSats() {
-      const b = await sdk.getBalance();
-      const s = b?.satsBalance || {};
-      return { available: Number(s.available ?? b?.balance ?? 0), incoming: Number(s.incoming ?? 0) };
-    },
-  };
+let fake = null;           // the test wallet, once made
+let remote = null;         // the wallet service's client, once made
+/** The wallet's state, for the `lightning` status word: off | starting | ok | unavailable | init-failed. */
+export function lightningWalletState(env = process.env) {
+  if (fake) return "ok";
+  if (remote) return remote.state();
+  if (!lightningNetwork(env)) return "off";
+  if (fakeWalletConfigured(env)) return fakeWalletAllowed(env) ? "off" : "init-failed";
+  return remoteWalletSettings(env) ? "starting" : "off";
 }
 
-let current = null;        // the wallet, once loaded
-let loading = null;
-let state = "off";         // off | loading | ok | sdk-missing | init-failed
-/** The wallet's load state, for the `lightning` status word. */
-export function lightningWalletState() { return state; }
-
-/** The process's wallet, loaded on first use. Null when none can be loaded. */
-export async function lightningWallet(env = process.env) {
-  if (current) return current;
-  if (loading) return loading;
+function ensure(env) {
+  if (fake || remote) return;
   const network = lightningNetwork(env);
-  const seedSetting = String(env.LIGHTNING_WALLET_MNEMONIC || "");
-  if (!network || !seedSetting) { state = "off"; return null; }
+  if (!network) return;
   if (fakeWalletConfigured(env)) {
-    if (!fakeWalletAllowed(env)) { state = "init-failed"; return null; }
-    current = createFakeLightningWallet({ seed: seedSetting.slice(FAKE_WALLET_PREFIX.length), network });
-    state = "ok";
-    return current;
+    if (!fakeWalletAllowed(env)) return;
+    fake = createFakeLightningWallet({ seed: String(env.LIGHTNING_WALLET_MNEMONIC).slice(FAKE_WALLET_PREFIX.length), network });
+    return;
   }
-  state = "loading";
-  loading = (async () => {
-    let mod;
-    try {
-      // The specifier is built so a bundler never pulls the SDK into a build that does not use it.
-      const pkg = ["@buildonspark", "spark-sdk"].join("/");
-      mod = await import(pkg);
-    } catch { state = "sdk-missing"; console.warn("[lightning] wallet SDK package is not installed; Lightning stays off"); return null; }
-    try {
-      const { wallet } = await mod.SparkWallet.initialize({ mnemonicOrSeed: seedSetting, options: { network: SPARK_NETWORK[network] } });
-      current = adaptSparkWallet(wallet, { network });
-      state = "ok";
-      return current;
-    } catch (e) {
-      state = "init-failed";
-      console.warn(`[lightning] wallet did not initialize (${walletErrorClass(e)}); Lightning stays off`);
-      return null;
-    }
-  })().finally(() => { loading = null; });
-  return loading;
+  const r = remoteWalletSettings(env);
+  if (!r) return;
+  remote = createRemoteLightningWallet({ url: r.url, secret: r.secret, network });
+  void remote.probe();
 }
+
+/** The receive wallet for the rail (no send), or null when none is configured or the service is down. */
+export async function lightningWallet(env = process.env) {
+  ensure(env);
+  if (fake) return fake;
+  return remote ? remote.available() : null;
+}
+/** The send side, for the operator's refund send route only. Null when no wallet is configured. */
+export async function lightningRefundWallet(env = process.env) {
+  ensure(env);
+  if (fake) return fake;
+  return remote ? remote.send : null;
+}
+/** One signed status read of the wallet service (the server's loop). */
+export async function probeLightningWallet(env = process.env) {
+  ensure(env);
+  return remote ? remote.probe() : lightningWalletState(env);
+}
+/** Operator counts for the wallet service's connection, or null. */
+export function lightningWalletCounts() { return remote ? remote.counts() : null; }
 
 /** Tests: install a wallet (or null). */
-export function __setLightningWalletForTests(w) { current = w; state = w ? "ok" : "off"; loading = null; }
+export function __setLightningWalletForTests(w) { fake = w; remote = null; }

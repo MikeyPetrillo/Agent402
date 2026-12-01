@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1194 variables in 119 groups.
+1196 variables in 119 groups.
 
 ## Contents
 
@@ -706,8 +706,10 @@ holds it.
 | `LIGHTNING_NETWORK` | The Lightning network the wallet is on: mainnet, signet or regtest (no default; unset keeps Lightning off). |  | `src/lightning-config.js` |
 | `LIGHTNING_REFUND_MAX_FEE_SATS` | Most a Lightning refund send may pay in routing fees, in sats. |  | `src/lightning-refunds.js` |
 | `LIGHTNING_SWEEP_HIGH_USD` | Received Lightning balance, in USD at the current rate, past which lightningBalance reads sweep_due. |  | `src/lightning-config.js` |
-| `LIGHTNING_TEST_RATE_USD` | A fixed BTC/USD rate for the test wallet; read only with the test wallet outside production. |  | `src/server.js` |
-| `LIGHTNING_WALLET_MNEMONIC` | The Lightning receive wallet's seed (secret; Railway only). Unset keeps Lightning off. |  | `src/lightning-config.js`, `src/lightning-wallet.js` |
+| `LIGHTNING_TEST_RATE_USD` | A fixed BTC/USD rate for test suites; read only outside production, with the test wallet or a wallet on regtest or signet. |  | `src/server.js` |
+| `LIGHTNING_WALLET_MNEMONIC` | On this server only test-fake:<seed> (the in-memory test wallet, refused in production) is read; the real seed belongs in the Lightning wallet service only, and a seed set here is named in a boot line and never read. |  | `src/lightning-config.js`, `src/lightning-wallet.js` |
+| `LIGHTNING_WALLET_SECRET` | The shared secret (32 characters or more; secret) that signs every request to the Lightning wallet service and every answer from it; the same value is set on that service. Unset keeps Lightning off. |  | `src/lightning-config.js` |
+| `LIGHTNING_WALLET_URL` | The Lightning wallet service's address on the private network (http or https, no credentials); the service holds the wallet's seed and SDK. Unset keeps Lightning off. |  | `src/lightning-config.js` |
 
 ## LOOP
 

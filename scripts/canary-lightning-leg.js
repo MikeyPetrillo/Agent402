@@ -35,7 +35,7 @@ export function lightningChallengeOf(www) {
 
 /**
  * Run the leg. `walletOf()` gives the canary's payer wallet (the adapter in
- * src/lightning-wallet.js over the canary's own seed) or null; `rateUsd()` the
+ * services/lightning-wallet/spark-adapter.js over the canary's own seed) or null; `rateUsd()` the
  * canary's own BTC/USD reading or null. Returns { kind: skip|ok|warn|page, detail }.
  */
 export async function runLightningLeg({ target, fetchImpl = fetch, walletOf, rateUsd, path = LIGHTNING_LEG_PATH, maxUsd = LIGHTNING_LEG_MAX_USD } = {}) {
@@ -68,19 +68,16 @@ export async function runLightningLeg({ target, fetchImpl = fetch, walletOf, rat
 }
 
 /** The canary's payer wallet from LIGHTNING_CANARY_MNEMONIC (its own seed),
- *  through the same adapter the server uses; null when unset or when the SDK
+ *  through the wallet service's own adapter (services/lightning-wallet; the
+ *  SDK resolves from that package's install); null when unset or when the SDK
  *  package is not installed. The seed is never printed. */
 export async function canaryLightningWallet(env = process.env) {
   const seed = String(env.LIGHTNING_CANARY_MNEMONIC || "").trim();
   if (!seed) return null;
   const network = ["mainnet", "signet", "regtest"].includes(String(env.LIGHTNING_CANARY_NETWORK || "mainnet")) ? String(env.LIGHTNING_CANARY_NETWORK || "mainnet") : "mainnet";
-  const { adaptSparkWallet, walletErrorClass } = await import("../src/lightning-wallet.js");
-  let mod;
-  try { mod = await import(["@buildonspark", "spark-sdk"].join("/")); } catch { return null; }
-  try {
-    const { wallet } = await mod.SparkWallet.initialize({ mnemonicOrSeed: seed, options: { network: network.toUpperCase() } });
-    return adaptSparkWallet(wallet, { network });
-  } catch (e) { console.warn(`lightning canary wallet did not initialize (${walletErrorClass(e)})`); return null; }
+  const { loadSparkWallet } = await import("../services/lightning-wallet/spark-adapter.js");
+  const { wallet } = await loadSparkWallet({ seed, network, log: (l) => console.warn(l.replace("[lightning-wallet]", "lightning canary:")) });
+  return wallet;
 }
 /** The canary's own BTC/USD reading (the server's sources, read here). */
 export async function canaryRateUsd() {

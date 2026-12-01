@@ -14,6 +14,14 @@
 // (from the CDN's header, when the request came through it), the outcome.
 // Never the preimage.
 //
+// A proof the region block refused (src/sanctioned-regions.js) HOLDS its
+// invoice: one statement sets consumed_at, held_at and the outcome
+// `held:<reason>` on a row not yet spent, so it pays for nothing afterwards,
+// the read-back of unspent invoices never books it owed, and no refund is
+// claimed or sent for it (src/lightning-refunds.js, scripts/refund-run.js).
+// A held payment is never repaid without a person's decision: the operator reads the list
+// (GET /__operator/lightning/held.json) and decides.
+//
 // Backends: Postgres (the state database; required in production by
 // src/lightning-config.js) or an in-memory map with the same semantics, which
 // only the test wallet may use.
@@ -46,7 +54,10 @@ const rowOf = (r) => r && ({
   reconciledAt: r.reconciled_at == null ? null : Number(r.reconciled_at),
   refundInvoice: r.refund_invoice || null,
   refundClaimedAt: r.refund_claimed_at == null ? null : Number(r.refund_claimed_at),
+  heldAt: r.held_at == null ? null : Number(r.held_at),
 });
+/** True when a row is held (a proof the region block refused). */
+export const isHeldRow = (row) => !!row && (row.heldAt != null || /^held:/.test(String(row.outcome || "")));
 
 function memoryBackend() {
   const rows = new Map();
@@ -66,6 +77,8 @@ function memoryBackend() {
     async unconsumedExpired(before, limit) { return [...rows.values()].filter((r) => r.consumed_at == null && r.reconciled_at == null && r.expires_at < before).slice(0, limit).map((r) => ({ ...r })); },
     async markReconciled(h, now, outcome) { const r = rows.get(h); if (!r || r.reconciled_at != null) return false; r.reconciled_at = now; if (outcome) r.outcome = outcome; return true; },
     async consumedSince(since) { return [...rows.values()].filter((r) => r.consumed_at != null && r.consumed_at >= since).map((r) => ({ ...r })); },
+    async hold(h, { now, outcome, country }) { const r = rows.get(h); if (!r || r.consumed_at != null) return false; r.consumed_at = now; r.held_at = now; r.outcome = outcome; r.country = country; return true; },
+    async held(limit) { return [...rows.values()].filter((r) => r.held_at != null).sort((a, b) => b.held_at - a.held_at).slice(0, limit).map((r) => ({ ...r })); },
   };
 }
 
@@ -93,8 +106,11 @@ function pgBackend() {
       outcome       TEXT,
       reconciled_at BIGINT,
       refund_invoice TEXT,
-      refund_claimed_at BIGINT
+      refund_claimed_at BIGINT,
+      held_at       BIGINT
     )`);
+    await c.query(`ALTER TABLE ${T()} ADD COLUMN IF NOT EXISTS held_at BIGINT`);
+    await c.query(`CREATE INDEX IF NOT EXISTS lightning_invoices_held ON ${T()} (held_at) WHERE held_at IS NOT NULL`);
     await c.query(`CREATE INDEX IF NOT EXISTS lightning_invoices_unconsumed ON ${T()} (expires_at) WHERE consumed_at IS NULL AND reconciled_at IS NULL`);
   }).catch((e) => { ready = null; throw e; }));
   const COLS = ["payment_hash", "network", "challenge_id", "wallet_id", "invoice", "sats", "usd_quote", "rate_usd", "rate_at", "route", "slug", "request_hash", "created_at", "expires_at"];
@@ -119,6 +135,8 @@ function pgBackend() {
     async unconsumedExpired(before, limit) { await ensure(); const q = await stateQuery(`SELECT * FROM ${T()} WHERE consumed_at IS NULL AND reconciled_at IS NULL AND expires_at < $1 ORDER BY expires_at LIMIT $2`, [before, limit]); return q.rows; },
     async markReconciled(h, now, outcome) { await ensure(); const q = await stateQuery(`UPDATE ${T()} SET reconciled_at = $2, outcome = COALESCE($3, outcome) WHERE payment_hash = $1 AND reconciled_at IS NULL AND consumed_at IS NULL`, [h, now, outcome ?? null]); return q.rowCount === 1; },
     async consumedSince(since) { await ensure(); const q = await stateQuery(`SELECT * FROM ${T()} WHERE consumed_at >= $1`, [since]); return q.rows; },
+    async hold(h, { now, outcome, country }) { await ensure(); const q = await stateQuery(`UPDATE ${T()} SET consumed_at = $2, held_at = $2, outcome = $3, country = $4 WHERE payment_hash = $1 AND consumed_at IS NULL`, [h, now, outcome, country]); return q.rowCount === 1; },
+    async held(limit) { await ensure(); const q = await stateQuery(`SELECT * FROM ${T()} WHERE held_at IS NOT NULL ORDER BY held_at DESC LIMIT $1`, [limit]); return q.rows; },
   };
 }
 
@@ -153,6 +171,17 @@ export function createLightningInvoiceStore({ memory = !stateDbEnabled() } = {})
     async unconsumedExpired(before, limit = 200) { return (await b.unconsumedExpired(before, limit)).map(rowOf); },
     markReconciled: (paymentHash, outcome = null, now = Date.now()) => b.markReconciled(paymentHash, now, outcome),
     async consumedSince(since) { return (await b.consumedSince(since)).map(rowOf); },
+    /**
+     * Hold an invoice not yet spent: its proof was refused by the region
+     * block. True when this call held it (false: unknown, already spent or
+     * already held). `reason` is a short word (region, location-unreadable).
+     */
+    async hold(paymentHash, { reason = "region", country = null, now = Date.now() } = {}) {
+      if (!HASH_RE.test(String(paymentHash))) return false;
+      return b.hold(paymentHash, { now, outcome: `held:${String(reason).replace(/[^a-z-]/g, "").slice(0, 40) || "region"}`, country: typeof country === "string" && /^[A-Z]{2}$/.test(country) ? country : null });
+    },
+    /** Held invoices, newest first (the operator's list). */
+    async held(limit = 200) { return (await b.held(Math.max(1, Math.min(1000, Number(limit) || 200)))).map(rowOf); },
   };
 }
 

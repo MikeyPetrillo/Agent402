@@ -246,6 +246,8 @@ t node scripts/test-decide-ledger-failures-pg.js
 t node scripts/test-credits-pg.js
 # The Lightning invoice table on real Postgres: three containers racing one preimage, exactly one claim wins every round.
 t node scripts/test-lightning-invoices-pg.js
+# The Lightning wallet as a separate service, on a booted paid server and REAL postgres: invoices minted by the service and paid; a paid proof from a blocked region held (451, listed for the operator, never claimed, owed or planned for a refund); the service unreachable drops only the Lightning option and reads unavailable
+t node scripts/test-lightning-wallet-service-pg.js
 # A retried settle books what the first one took; another container's sweep leaves a live hold.
 t node scripts/test-credits-failures-pg.js
 # Erasure on request reaches the rows: alert, follow-up and subscription documents, credit keys and the card failure counter; a dry run writes nothing.

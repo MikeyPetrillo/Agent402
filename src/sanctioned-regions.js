@@ -51,6 +51,7 @@
 // keeps no location at all, Cloudflare's other location headers (city,
 // postal code, coordinates, time zone) are never read, and the log line names
 // no location.
+import { lightningProofOf } from "./lightning-hold.js";
 import { paymentHeaderOf } from "./payer.js";
 import { NOT_CHARGED } from "./not-charged.js";
 import { limiterKey } from "./rate-limit.js";
@@ -95,6 +96,15 @@ export const SANCTIONED_REGION_PUSH_TEXT = "This service is not available in you
 // malformed: its region cannot be read, so it is refused the same way.
 export const UNREADABLE_REGION_TEXT = `This service could not read your region for this paid request. ${NOT_CHARGED}`;
 export const UNREADABLE_REGION_PUSH_TEXT = "This service could not read your region for this paid request. The transfer this payment credential names was not claimed for this request.";
+
+// A Lightning proof's payment was final before the request arrived, so the
+// refusal cannot say nothing was charged either: its invoice is held
+// (src/lightning-hold.js), never repaid without a person's decision, and the body says so.
+export const SANCTIONED_REGION_LIGHTNING_HELD_TEXT = "This service is not available in your region. The Lightning payment this proof names was made before the request; it is held and is not repaid without a person's decision.";
+export const UNREADABLE_REGION_LIGHTNING_HELD_TEXT = "This service could not read your region for this paid request. The Lightning payment this proof names was made before the request; it is held and is not repaid without a person's decision.";
+export const REGION_LIGHTNING_NOT_SPENT_TEXT = "The Lightning invoice this proof names was not spent for this request.";
+/** How long the 451 waits for the hold to land before it answers without it. */
+export const LIGHTNING_HOLD_WAIT_MS = 2_000;
 
 /** Does an Authorization value carry the MPP `Payment` scheme? Read as the
  *  gates read it: the scheme in any case, then any whitespace. */
@@ -234,7 +244,7 @@ export function sanctionedLocationOf(req, { trusted = false, countries = sanctio
   return null;
 }
 
-const counts = { refused: 0, refusedWithPayment: 0, byCountry: {}, lastAt: null, regionHeadersSeen: 0, cdnRequests: 0, eventsRecorded: 0, paymentUnverified: 0, paymentRepeat: 0, clientCapped: 0, hourCapped: 0, nonProgram: 0, unreadableServed: 0, unreadableRefused: 0 };
+const counts = { lightningHeld: 0, lightningNotHeld: 0, refused: 0, refusedWithPayment: 0, byCountry: {}, lastAt: null, regionHeadersSeen: 0, cdnRequests: 0, eventsRecorded: 0, paymentUnverified: 0, paymentRepeat: 0, clientCapped: 0, hourCapped: 0, nonProgram: 0, unreadableServed: 0, unreadableRefused: 0 };
 
 /**
  * The geo-payment event gate: resolves what to record for a refused paid
@@ -300,6 +310,11 @@ export function sanctionedRegionsView(env = process.env) {
     // CDN requests whose location headers arrived twice, joined or malformed:
     // a paid one refused (451 location_unreadable), an unpaid one served.
     unreadableLocation: { refused: counts.unreadableRefused, served: counts.unreadableServed },
+    // Lightning proofs refused here: invoices held (never refunded
+    // automatically; GET /__operator/lightning/held.json lists them), and
+    // proofs whose invoice was not held (not ours, already spent, or the
+    // store did not answer in time).
+    lightning: { held: counts.lightningHeld, notHeld: counts.lightningNotHeld },
     byCountry: { ...counts.byCountry },
     lastAt: counts.lastAt,
     // "present" once a CDN request carried cf-region-code in this process;
@@ -313,7 +328,7 @@ export function sanctionedRegionsView(env = process.env) {
 export function __resetSanctionedRegionsForTests() {
   counts.refused = 0; counts.refusedWithPayment = 0; counts.byCountry = {}; counts.lastAt = null; counts.regionHeadersSeen = 0; counts.cdnRequests = 0;
   counts.eventsRecorded = 0; counts.paymentUnverified = 0; counts.paymentRepeat = 0; counts.clientCapped = 0; counts.hourCapped = 0; counts.nonProgram = 0;
-  counts.unreadableServed = 0; counts.unreadableRefused = 0;
+  counts.unreadableServed = 0; counts.unreadableRefused = 0; counts.lightningHeld = 0; counts.lightningNotHeld = 0;
 }
 
 /**
@@ -326,7 +341,7 @@ export function __resetSanctionedRegionsForTests() {
  * as the gate resolved it: an event with its proven payer, or an aggregate
  * (`aggregate: true`, kind, reason; best effort, never awaited).
  */
-export function sanctionedRegionsMiddleware({ env = process.env, trustedOf = (req) => req.viaCdn === true, verify = null, pushSender = null, record = null, log = console.warn, gate = null, pushGate = null } = {}) {
+export function sanctionedRegionsMiddleware({ env = process.env, trustedOf = (req) => req.viaCdn === true, verify = null, pushSender = null, record = null, log = console.warn, gate = null, pushGate = null, lightningHold = null, lightningHoldWaitMs = LIGHTNING_HOLD_WAIT_MS } = {}) {
   if (!sanctionsGeoBlockEnabled(env)) return function sanctionedRegionsOff(_req, _res, next) { next(); };
   const countries = sanctionedCountries(env);
   const passes = gate || createGeoPaymentGate({ verify });
@@ -346,6 +361,23 @@ export function sanctionedRegionsMiddleware({ env = process.env, trustedOf = (re
     },
   });
   let loggedAt = 0;
+  // A refused Lightning proof: hold its invoice (bounded wait), then answer.
+  function answerLightning(res, lnProof, { country, unreadable }) {
+    let timer;
+    const wait = new Promise((r) => { timer = setTimeout(() => r(false), lightningHoldWaitMs); timer.unref?.(); });
+    const holding = typeof lightningHold === "function"
+      ? Promise.resolve().then(() => lightningHold({ paymentHash: lnProof.paymentHash, surface: lnProof.surface, reason: unreadable ? "location-unreadable" : "region", country })).catch(() => false)
+      : Promise.resolve(false);
+    return Promise.race([holding, wait]).then((held) => {
+      clearTimeout(timer);
+      if (held === true) counts.lightningHeld++; else counts.lightningNotHeld++;
+      res.status(451);
+      res.setHeader("Cache-Control", "no-store");
+      const reason = unreadable ? "location_unreadable" : "unavailable_in_region";
+      if (held === true) return res.json({ error: unreadable ? UNREADABLE_REGION_LIGHTNING_HELD_TEXT : SANCTIONED_REGION_LIGHTNING_HELD_TEXT, reason, charged: true, held: true, paymentHash: lnProof.paymentHash });
+      return res.json({ error: `${unreadable ? "This service could not read your region for this paid request." : "This service is not available in your region."} ${REGION_LIGHTNING_NOT_SPENT_TEXT}`, reason, invoiceSpent: false });
+    });
+  }
   return function sanctionedRegions(req, res, next) {
     let trusted = false;
     try { trusted = trustedOf(req) === true; } catch { trusted = false; }
@@ -356,7 +388,8 @@ export function sanctionedRegionsMiddleware({ env = process.env, trustedOf = (re
     if (sanctionsExemptPath(req.path)) return next();
     const hit = sanctionedLocationOf(req, { trusted, countries });
     if (!hit) return next();
-    const withPayment = Boolean(paymentHeaderOf(req) || isPaymentScheme(req.headers?.authorization));
+    const lnProof = lightningProofOf(req);
+    const withPayment = Boolean(lnProof || paymentHeaderOf(req) || isPaymentScheme(req.headers?.authorization));
     if (hit.unreadable) {
       // Not a location: never recorded as an event or counted by country.
       // An unpaid request (a page, a free tool) is served. A prepaid credits
@@ -364,6 +397,7 @@ export function sanctionedRegionsMiddleware({ env = process.env, trustedOf = (re
       const creditsKey = /^Bearer a402_/.test(String(req.headers?.authorization || ""));
       if (!withPayment && !creditsKey) { counts.unreadableServed++; return next(); }
       counts.unreadableRefused++;
+      if (lnProof) return void answerLightning(res, lnProof, { country: null, unreadable: true });
       res.status(451);
       res.setHeader("Cache-Control", "no-store");
       if (pushCredentialHashOf(req)) return res.json({ error: UNREADABLE_REGION_PUSH_TEXT, reason: "location_unreadable", transferClaimed: false });
@@ -379,7 +413,7 @@ export function sanctionedRegionsMiddleware({ env = process.env, trustedOf = (re
       if (typeof record === "function") {
         try {
           Promise.resolve((pushHash ? pushPasses : passes)({ req, country: hit.country, region: hit.region }))
-            .then((ev) => (ev ? record({ req, ...ev, ...(pushHash ? { pushHash } : {}) }) : null))
+            .then((ev) => (ev ? record({ req, ...ev, ...(pushHash ? { pushHash } : {}), ...(lnProof ? { lightning: true } : {}) }) : null))
             .catch(() => {});
         } catch { /* never breaks the answer */ }
       }
@@ -388,6 +422,7 @@ export function sanctionedRegionsMiddleware({ env = process.env, trustedOf = (re
       loggedAt = Date.now();
       log(`[sanctions-geo] refused a request from a blocked region before any payment work (${counts.refused} since start)`);
     }
+    if (lnProof) return void answerLightning(res, lnProof, { country: hit.country, unreadable: false });
     res.status(451);
     res.setHeader("Cache-Control", "no-store");
     if (pushHash) return res.json({ error: SANCTIONED_REGION_PUSH_TEXT, reason: "unavailable_in_region", transferClaimed: false });

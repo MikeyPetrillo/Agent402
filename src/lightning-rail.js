@@ -18,8 +18,13 @@
 // Lightning names no payer address); the region block runs before every gate.
 //
 // Never limit buyers: past the per-address or global mint budget, or with no
-// fresh BTC/USD rate, or with the wallet not answering, only the Lightning
-// option is left out of the 402. Every other way to pay is unchanged.
+// fresh BTC/USD rate, or with the wallet service not answering (it is then
+// handed no wallet at all, src/lightning-wallet-remote.js), only the
+// Lightning option is left out of the 402. Every other way to pay is
+// unchanged.
+//
+// A proof the region block refused is held, never owed (holdProof below,
+// src/lightning-hold.js).
 //
 // The preimage is a bearer secret: it is never logged, stored or echoed. Rows
 // and logs carry the payment hash only.
@@ -28,6 +33,7 @@ import { decodeBolt11, paymentHashOfPreimage } from "./bolt11.js";
 import { usdToSats } from "./btc-usd-rate.js";
 import { lightningMinPriceUsd, lightningInvoiceExpirySeconds, lightningMintBudget, lightningSweepHighUsd } from "./lightning-config.js";
 import { walletErrorClass } from "./lightning-wallet.js";
+import { isHeldRow } from "./lightning-invoices.js";
 import { withoutChargeSentences } from "./not-charged.js";
 
 /** A failure answer on a Lightning-paid run, as JSON text: the payment was
@@ -144,7 +150,7 @@ const hasPaymentAttempt = (req) => !!(req.headers.authorization || PAYMENT_HEADE
  */
 export function createLightningRail({ priceFor, store, walletOf, rate, network, surfaces = [], isCrawler = () => false, clientIpOf = (req) => req.ip, countryOf = () => null, recordOwed = () => {}, recordChargedFailure = () => {}, isSynthetic = () => false, refundClaimUrl = "/api/lightning/refund-claim", mintWaitMs = LIGHTNING_MINT_WAIT_MS, now = () => Date.now(), log = (l) => console.warn(l) } = {}) {
   const budget = createMintBudget({ ...lightningMintBudget(), now });
-  const counts = { minted: 0, mintSkipped: 0, mintFailed: 0, mintSlow: 0, claimed: 0, refusedBeforeClaim: 0, replayed: 0, expiredOwed: 0, owed: 0, served: 0, storeUnavailable: 0 };
+  const counts = { held: 0, minted: 0, mintSkipped: 0, mintFailed: 0, mintSlow: 0, claimed: 0, refusedBeforeClaim: 0, replayed: 0, expiredOwed: 0, owed: 0, served: 0, storeUnavailable: 0 };
   const lastMintFailure = { at: 0, why: null };
   let lastMintOkAt = 0;
   const active = () => surfaces.filter((s) => s.enabled());
@@ -231,6 +237,7 @@ export function createLightningRail({ priceFor, store, walletOf, rate, network, 
     let c;
     try { c = await store.claim(hash, { surface, now: now(), country: countryOf(req) }); }
     catch { counts.storeUnavailable++; return bad("internal-payment-error", "The invoice store did not answer; nothing was spent. Retry in a few seconds.", { status: 503, details: { reason: "store-unavailable", charged: false } }); }
+    if (!c.ok && isHeldRow(c.row)) { counts.replayed++; return bad("invalid-challenge", "This invoice's payment is held: its proof was first refused by the region check. It pays for no request and is not repaid without a person's decision.", { details: { reason: "held" } }); }
     if (!c.ok) { counts.replayed++; return bad("invalid-challenge", "This invoice has already paid for a request. Request the resource again for a fresh invoice.", { details: { reason: "consumed" } }); }
     // Spent: from here a refusal is a charged failure, owed.
     if (now() > c.row.expiresAt + LIGHTNING_EXPIRY_SKEW_MS) {
@@ -242,6 +249,17 @@ export function createLightningRail({ priceFor, store, walletOf, rate, network, 
     counts.claimed++;
     settle(req, res, c.row, surface);
     return { ok: true, row: c.row };
+  }
+
+  /**
+   * Hold the invoice a refused proof paid (the region block,
+   * src/lightning-hold.js): true when this call held it. Never books owed.
+   */
+  async function holdProof({ paymentHash, reason = "region", country = null } = {}) {
+    if (!/^[0-9a-f]{64}$/.test(String(paymentHash))) return false;
+    const held = await store.hold(paymentHash, { reason, country, now: now() });
+    if (held) { counts.held++; log(`[lightning] a paid invoice is held (${reason}); it is not repaid without a person's decision`); }
+    return held;
   }
 
   function bookOwed(req, row, { httpStatus, note = null, hangupReason = null }) {
@@ -344,7 +362,7 @@ export function createLightningRail({ priceFor, store, walletOf, rate, network, 
     return balance;
   }
   function walletWord(walletState) {
-    if (walletState !== "ok") return walletState === "loading" ? "starting" : walletState === "off" ? "off" : "unavailable";
+    if (walletState !== "ok") return walletState === "starting" ? "starting" : walletState === "off" ? "off" : "unavailable";
     // Mints failing for the last ten minutes with none succeeding reads attention.
     if (lastMintFailure.at && now() - lastMintFailure.at < 10 * 60_000 && lastMintOkAt < lastMintFailure.at - 5 * 60_000) return "attention";
     return "ok";
@@ -353,6 +371,7 @@ export function createLightningRail({ priceFor, store, walletOf, rate, network, 
     minter,
     appender,
     admit,
+    holdProof,
     bookOwed,
     reconcileOnce,
     readBalance,
