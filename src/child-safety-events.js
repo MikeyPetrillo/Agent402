@@ -49,7 +49,7 @@
 // child-safety-events. Without one: a JSON file (CHILD_SAFETY_EVENTS_FILE,
 // else agent402-child-safety-events.json under /data or the temp directory).
 import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { stateDbEnabled, stateDbSchema, stateQuery } from "./state-db.js";
 import { addBlockedWallet } from "./wallet-blocklist-extra.js";
@@ -66,7 +66,10 @@ const URL_MAX = 500;
 const TEXT_FIELDS = new Set(["prompt", "negative_prompt", "text", "input", "instructions", "query", "messages"]);
 
 const useDb = () => stateDbEnabled();
-const fileOf = (env = process.env) => env.CHILD_SAFETY_EVENTS_FILE || join(existsSync("/data") ? "/data" : "/tmp", "agent402-child-safety-events.json");
+// Without a state database the rows live in CHILD_SAFETY_EVENTS_FILE or on the
+// data volume; with neither they are held in this process only, never in a
+// temp path every process on the machine shares.
+const fileOf = (env = process.env) => env.CHILD_SAFETY_EVENTS_FILE || (existsSync("/data") ? "/data/agent402-child-safety-events.json" : null);
 const T = () => `${stateDbSchema()}.records`;
 const clip = (v, n) => (v == null ? null : String(v).slice(0, n));
 
@@ -133,11 +136,14 @@ const WORD_CACHE_MS = 60_000;
 function loadFile() {
   if (fileRows) return fileRows;
   fileRows = new Map();
-  try { const all = JSON.parse(readFileSync(fileOf(), "utf8")); for (const r of Array.isArray(all) ? all : []) if (r?.id) fileRows.set(r.id, r); } catch { /* none yet */ }
+  const from = fileOf();
+  if (!from) return fileRows;
+  try { const all = JSON.parse(readFileSync(from, "utf8")); for (const r of Array.isArray(all) ? all : []) if (r?.id) fileRows.set(r.id, r); } catch { /* none yet */ }
   return fileRows;
 }
 function saveFile() {
   const f = fileOf();
+  if (!f) return;
   try { mkdirSync(dirname(f), { recursive: true }); } catch { /* the write says */ }
   const tmp = `${f}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify([...loadFile().values()]), { mode: 0o600 });

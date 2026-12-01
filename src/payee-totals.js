@@ -31,7 +31,6 @@
 // address with no host there is listed with none.
 
 import { existsSync } from "node:fs";
-import { join } from "node:path";
 
 export const PAYEE_TOTALS_DOC = "payee-totals";
 export const PAYEE_TOTALS_MAX_CALLS = 200;
@@ -394,15 +393,18 @@ export async function payeeTotalsReaders(wallets, env = process.env) {
   return readers;
 }
 
-/** Where the progress lives without a state database (PAYEE_TOTALS_FILE). */
+/** Where the progress lives without a state database: PAYEE_TOTALS_FILE or the
+ *  data volume, else null (held in this process only, never a shared temp path). */
 export function payeeTotalsFile(env = process.env) {
-  return String(env.PAYEE_TOTALS_FILE || "").trim() || join(existsSync("/data") ? "/data" : "/tmp", "payee-totals.json");
+  return String(env.PAYEE_TOTALS_FILE || "").trim() || (existsSync("/data") ? "/data/payee-totals.json" : null);
 }
+let _memoryDoc = null;
 
 /** The progress document: the state database when configured, the file otherwise. */
 export async function payeeTotalsStore(file = payeeTotalsFile()) {
   const { createJsonDocument } = await import("./json-document.js");
-  const doc = createJsonDocument({ name: PAYEE_TOTALS_DOC, file, log: () => {} });
+  // With no file the one document is kept, so a step's progress is what the next read sees.
+  const doc = file ? createJsonDocument({ name: PAYEE_TOTALS_DOC, file, log: () => {} }) : (_memoryDoc ||= createJsonDocument({ name: PAYEE_TOTALS_DOC, file: null, log: () => {} }));
   return {
     load: async () => (doc.backend === "pg" ? await doc.load(null) : doc.loadSync(null)),
     save: async (body) => { const r = await doc.update(() => body, { fallback: null }).catch(() => null); return !!r?.ok; },

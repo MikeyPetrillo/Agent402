@@ -67,6 +67,7 @@ export function ownStoreEnv(label = "server") {
     HUMAN_CHECKOUT_DIR: join(dir, "human-checkout"),
     WIND_DOWN_FILE: join(dir, "wind-down.json"),
     PAYEE_TOTALS_FILE: join(dir, "payee-totals.json"),
+    CHILD_SAFETY_EVENTS_FILE: join(dir, "child-safety-events.json"),
     WIND_DOWN_BOOK_FILE: join(dir, "wind-down-book.json"),
   };
 }
