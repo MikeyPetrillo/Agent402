@@ -118,5 +118,25 @@ for (const pin of ["own-stats.js", "offline-stores.js", "file-mode.js"]) {
   }
 }
 
+// --- 4. no new store defaults to the shared temp directory ---------------------
+// A store or switch whose file falls back to /tmp (or os.tmpdir()) is shared by
+// every process on the machine: one suite's write is every later boot's state
+// (a stored wind-down switch left one machine's boots winding down). A new
+// module's store follows the state database, its own *_FILE variable (which
+// ownStoreEnv points into the suite's own directory) or the /data volume, and
+// with none of them keeps nothing (src/wind-down.js). These modules had a temp
+// default before the rule and are the only ones allowed one.
+{
+  const TMP_DEFAULT = /"\/tmp"|"\/tmp\/|tmpdir\(\)/;
+  const BASELINE = new Set(["src/answer-share.js", "src/backup.js", "src/credits.js", "src/decide/ledger.js", "src/followups.js", "src/free-alerts.js", "src/gateway-nanopayments.js", "src/human-checkout.js", "src/mcp-tasks.js", "src/monitor-scheduler.js", "src/mpp-subscriptions.js", "src/outbound-ledger.js", "src/payment-refusals.js", "src/pow.js", "src/receipt-store.js", "src/referral-book.js", "src/refund-ledger.js", "src/revenue-ledger.js", "src/revenue-live.js", "src/router-pool.js", "src/sales-ledger.js", "src/sanctions-events.js", "src/sanctions-screen.js", "src/scan-state-store.js", "src/server.js", "src/stats.js", "src/status-store.js", "src/stock-swap-reader.js", "src/stripe-subscriptions.js", "src/tools/media-kit.js", "src/tools/memory.js", "src/tools/ocr-kit.js", "src/tools/sanctions-kit.js", "src/traffic-classifier.js", "src/upstream-call-days.js", "src/wish.js", "src/x402-economy.js"]);
+  const SRC = join(DIR, "..", "src");
+  const walkSrc = (d) => readdirSync(join(SRC, d), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walkSrc(join(d, e.name)) : e.name.endsWith(".js") ? [join(d, e.name)] : []));
+  const found = walkSrc("").map((f) => `src/${f}`).filter((f) => TMP_DEFAULT.test(readFileSync(join(DIR, "..", f), "utf8")));
+  const added = found.filter((f) => !BASELINE.has(f));
+  ok(TMP_DEFAULT.test('const DATA_ROOT = () => (existsSync("/data") ? "/data" : "/tmp");') && !TMP_DEFAULT.test('existsSync("/data") ? "/data/wind-down.json" : null'), "control: a /tmp fallback is seen and a /data-or-nothing default is not");
+  ok(found.length > 0 && added.length === 0, `no new src/ module defaults a store to the shared temp directory${added.length ? ` (${added.join(", ")})` : ""}`);
+  ok(!BASELINE.has("src/wind-down.js") && !TMP_DEFAULT.test(readFileSync(join(DIR, "..", "src/wind-down.js"), "utf8")), "the wind-down switch has no temp default");
+}
+
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

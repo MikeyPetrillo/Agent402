@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (260 scripts, one process each)
+# @step 1: Offline suites (261 scripts, one process each)
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
 t node scripts/test-buyer-contacts.js
 # Spending wallets' yearly totals per recipient: stub chain reads, bounded resumable steps, operator routes (offline)
@@ -133,6 +133,8 @@ t node scripts/test-credits-spend.js
 t node scripts/test-credits-figures.js
 # The wind-down (the /terms "If the service stops" path): a dry run moves nothing, a pass refunds a balance across its packs newest first and never twice, a refused card is listed for another method, disputed and in-flight balances are skipped, monitor periods refunded or booked once, the switch closes every credit and monitor offer (offline, Stripe stub)
 t node scripts/test-credits-winddown.js
+# The wind-down switch never stores in the shared temp directory: with no store it is env-only, a fresh boot is not winding down (offline, one FREE_MODE boot)
+t node scripts/test-wind-down-store.js
 # "Credits never expire" carries the unclaimed-property sentence on every surface; the FAQ lists every refund status; the unclaimed-refunds changelog entry and comments carry no legal framing or statute (offline)
 t node scripts/test-credits-inactive-copy.js
 # The unclaimedReport word is operator-only on /api/gateway-status (operator and probe tokens, private); the Worker and the heartbeat read it with a token; the wind-down operator routes (one FREE_MODE boot)

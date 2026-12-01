@@ -21,18 +21,24 @@
 // switch (through src/credits-sales.js) load no database code.
 import { parseSwitch } from "./feature-flags.js";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
 
 export const WIND_DOWN_DOC = "wind-down";
 export const WIND_DOWN_REFRESH_MS = 30_000;
-const DATA_ROOT = () => (existsSync("/data") ? "/data" : "/tmp");
-const fileOf = () => String(process.env.WIND_DOWN_FILE || "").trim() || join(DATA_ROOT(), "wind-down.json");
-/** Where the wind-down run's book lives without a state database. */
-export const windDownBookFile = () => String(process.env.WIND_DOWN_BOOK_FILE || "").trim() || join(DATA_ROOT(), "wind-down-book.json");
+// The store is durable or absent, never a shared temp path: WIND_DOWN_FILE
+// when set (ownStoreEnv gives every suite its own), else the /data volume when
+// the host has one; with neither, and no state database, there is no store and
+// the switch is the environment's alone (scripts/test-wind-down-store.js).
+const durableFile = () => String(process.env.WIND_DOWN_FILE || "").trim() || (existsSync("/data") ? "/data/wind-down.json" : null);
+/** Where the wind-down run's book lives without a state database: the same rule. */
+export const windDownBookFile = () => String(process.env.WIND_DOWN_BOOK_FILE || "").trim() || (existsSync("/data") ? "/data/wind-down-book.json" : null);
+const stateDbSet = () => Boolean(String(process.env.STATE_DATABASE_URL || "").trim());
+/** Whether the stored switch has a durable home (the state database or a file). */
+export const windDownStoreConfigured = () => stateDbSet() || durableFile() !== null;
 
 let doc = null;
 async function docOf() {
-  if (!doc) { const { createJsonDocument } = await import("./json-document.js"); doc ||= createJsonDocument({ name: WIND_DOWN_DOC, file: fileOf(), log: () => {} }); }
+  if (!windDownStoreConfigured()) return null;
+  if (!doc) { const { createJsonDocument } = await import("./json-document.js"); const file = durableFile(); doc ||= createJsonDocument({ name: WIND_DOWN_DOC, file, writeThroughFiles: file !== null, log: () => {} }); }
   return doc;
 }
 let state = { on: false, at: null, note: null, loaded: false };
@@ -51,13 +57,14 @@ export function windDownOn() {
 /** What the operator view shows: the switch, where it came from, and when it was set. */
 export function windDownState() {
   const env = windDownEnv();
-  return { on: windDownOn(), source: env !== null ? "env" : state.loaded ? "stored" : "unread", storedOn: state.on === true, at: state.at, note: state.note };
+  return { on: windDownOn(), source: env !== null ? "env" : !windDownStoreConfigured() ? "env-only" : state.loaded ? "stored" : "unread", storedOn: state.on === true, at: state.at, note: state.note };
 }
 
 /** Read the persisted state (boot and the refresh timer). Never throws. */
 export async function loadWindDown() {
   try {
     const d = await docOf();
+    if (!d) { state = { on: false, at: null, note: null, loaded: true, store: false }; return windDownState(); }
     const b = bodyOf(d.backend === "pg" ? await d.load(null) : d.loadSync(null));
     state = { on: b.on === true, at: typeof b.at === "string" ? b.at : null, note: typeof b.note === "string" ? b.note : null, loaded: true };
   } catch { /* the last state read stands */ }
@@ -69,6 +76,7 @@ export async function loadWindDown() {
 export async function setWindDown(on, { note = "" } = {}) {
   const next = { on: on === true, at: new Date().toISOString(), note: String(note || "").slice(0, 300) || null };
   const d = await docOf();
+  if (!d) { const e = new Error("no durable store for the wind-down switch (no state database, WIND_DOWN_FILE or /data volume): set SERVICE_WIND_DOWN=on instead; nothing changed"); e.statusCode = 503; throw e; }
   const r = await d.update((b) => ({ ...bodyOf(b), ...next }), { fallback: null }).catch(() => null);
   if (!r?.ok) { const e = new Error("the wind-down state could not be stored; nothing changed"); e.statusCode = 503; throw e; }
   state = { ...next, loaded: true };
