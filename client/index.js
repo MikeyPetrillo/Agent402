@@ -27,6 +27,15 @@ export { resetRetryFetch, isConnectionReset } from "./reset-retry.js";
 import { resetRetryFetch, isConnectionReset } from "./reset-retry.js";
 import { awaitJob, shouldRequestAsync, AsyncJobPendingError, DEFAULT_ASYNC_TIMEOUT_MS } from "./async-job.js";
 export { AsyncJobPendingError } from "./async-job.js";
+import { Agent402Error, ERROR_CODES } from "./errors.js";
+export { Agent402Error, ERROR_CODES } from "./errors.js";
+// AsyncJobPendingError lives in async-job.js, a file kept identical to the
+// MCP package's copy, so it joins the family here: its class and prototype
+// are parented to Agent402Error (its constructor's super call then runs the
+// base constructor) and its code rides the prototype.
+Object.setPrototypeOf(AsyncJobPendingError, Agent402Error);
+Object.setPrototypeOf(AsyncJobPendingError.prototype, Agent402Error.prototype);
+Object.defineProperty(AsyncJobPendingError.prototype, "code", { value: ERROR_CODES.AsyncJobPendingError, writable: true, configurable: true, enumerable: false });
 export { verifyReceipt, verifyStreamedReceipt, splitStreamedReceipt, receiptRequestDigest, RECEIPT_HEADER, RECEIPT_KEYS_PATH, RECEIPT_SSE_COMMENT } from "./receipt.js";
 import { solvePowSync, solvePowAsync, checkPowChallenge } from "./pow-solver.js";
 // An EVM private key read with or without its 0x prefix, surrounding
@@ -1300,12 +1309,13 @@ function firstCallGrantOf(r, baseUrl) {
 /** A request that could carry a payment was answered with a redirect, which
  *  is never followed. `location` is where it pointed (null when the runtime
  *  hides it, as a browser does for a manual redirect). */
-export class PaymentRedirectError extends Error {
+export class PaymentRedirectError extends Agent402Error {
   constructor(slug, url, r) {
     const location = r?.headers?.get?.("location") || null;
     const to = location ? new URL(location, url).href : null;
     super(`refusing to follow a redirect on a paid call to "${slug}": ${url} answered HTTP ${r?.status || "redirect"}${to ? ` pointing to ${to}` : ""}. Paid requests never follow redirects${to ? `; if that is the address you meant, set baseUrl to ${new URL(to).origin}` : ""}.`);
     this.name = "PaymentRedirectError";
+    this.code = ERROR_CODES.PaymentRedirectError;
     this.slug = slug;
     this.status = r?.status ?? null;
     this.location = to;
@@ -1313,20 +1323,22 @@ export class PaymentRedirectError extends Error {
   }
 }
 
-export class ResponseTooLargeError extends Error {
+export class ResponseTooLargeError extends Agent402Error {
   constructor(size, cap, { slug, paid, source } = {}) {
     super(`response for "${slug}" is ${size} bytes, over the ${cap}-byte ceiling (${source}) - refused before parsing${paid ? "; this call WAS paid" : ""}`);
     this.name = "ResponseTooLargeError";
     Object.assign(this, { size, cap, slug, paid: Boolean(paid), source });
+    this.code = ERROR_CODES.ResponseTooLargeError;
   }
 }
 
 /** A buyer-owned output validator refused a delivered body. `paid` says
  *  whether this invocation had already paid before the check ran. */
-export class OutputValidationError extends Error {
+export class OutputValidationError extends Agent402Error {
   constructor(message, { slug, contractId, paid, cacheHit, cause } = {}) {
     super(message, cause === undefined ? undefined : { cause });
     this.name = "OutputValidationError";
+    this.code = ERROR_CODES.OutputValidationError;
     this.slug = slug;
     this.contractId = contractId;
     this.paid = Boolean(paid);
@@ -1339,22 +1351,23 @@ const WALLET_REQUIRED_HINT = "construct with { fetch: payFetch } (a fetch that p
 /** A wallet-only tool was called with no way to pay: no `fetch` that pays over
  *  x402 or MPP and no `creditsKey`. Nothing was signed and nothing was charged.
  *  `code` is "WALLET_REQUIRED", so a caller can branch without reading the text. */
-export class WalletRequiredError extends Error {
+export class WalletRequiredError extends Agent402Error {
   constructor(slug) {
     super(`call "${slug}" needs payment: HTTP 402 - wallet-only tool; ${WALLET_REQUIRED_HINT}`);
     this.name = "WalletRequiredError";
-    this.code = "WALLET_REQUIRED";
+    this.code = ERROR_CODES.WalletRequiredError;
     this.slug = slug;
     this.status = 402;
     this.paid = false;
   }
 }
 
-export class SpendingLimitError extends Error {
+export class SpendingLimitError extends Agent402Error {
   constructor(message, details = {}) {
     super(message);
     this.name = "SpendingLimitError";
     Object.assign(this, details);
+    this.code = ERROR_CODES.SpendingLimitError;
   }
 }
 
@@ -1363,10 +1376,11 @@ export class SpendingLimitError extends Error {
  *  with it as PAYMENT-SIGNATURE to be served once Gateway confirms it, with
  *  no new charge. Never sign a new authorization for the same request. The
  *  amount counts against the caps (Gateway may settle it). */
-export class GatewayPendingError extends Error {
+export class GatewayPendingError extends Agent402Error {
   constructor(slug, paymentHeader, body = null) {
     super(`"${slug}" is paid on the Circle Gateway batched option and Gateway had not confirmed the payment after ${GATEWAY_PENDING_RESENDS} resends; resend the same request with the same PAYMENT-SIGNATURE header (paymentHeader) after a short wait, never a new signature${body?.hint ? ` - ${body.hint}` : ""}`);
     this.name = "GatewayPendingError";
+    this.code = ERROR_CODES.GatewayPendingError;
     this.slug = slug;
     this.paymentHeader = paymentHeader;
     this.status = 402;
@@ -1553,10 +1567,11 @@ function acceptsOf(obj) {
 /** A request the SDK abandoned after its timeout. `timeoutMs` is the wait it
  *  was given. On a paid call the paid path marks it `paid: "unknown"`: the
  *  payment may have been sent before the wait ran out. */
-export class RequestTimeoutError extends Error {
+export class RequestTimeoutError extends Agent402Error {
   constructor(timeoutMs, slug = null, cause = undefined) {
     super(`${slug ? `call "${slug}"` : "request"} gave no answer within ${timeoutMs} ms and was abandoned (timeoutMs)`, cause === undefined ? undefined : { cause });
     this.name = "RequestTimeoutError";
+    this.code = ERROR_CODES.RequestTimeoutError;
     this.timeoutMs = timeoutMs;
     this.slug = slug;
     this.paid = false;

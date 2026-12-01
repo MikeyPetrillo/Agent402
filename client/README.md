@@ -102,6 +102,14 @@ try { await new Agent402().call("extract", { url: "https://example.com" }); }
 catch (e) { if (e instanceof WalletRequiredError) console.log("pass { fetch } (x402 or MPP) or { creditsKey }"); }
 ```
 
+Every error the SDK throws by name extends `Agent402Error` and carries a
+stable `code` (`ERROR_CODES` lists them: `WALLET_REQUIRED`, `SPENDING_LIMIT`,
+`PAYMENT_REDIRECT`, `RESPONSE_TOO_LARGE`, `OUTPUT_VALIDATION`,
+`GATEWAY_PENDING`, `REQUEST_TIMEOUT`, `ASYNC_JOB_PENDING`), so one
+`instanceof Agent402Error` catches the family and a `switch (e.code)` tells
+them apart. A failure passed through from a server answer stays a plain
+`Error` with `status`.
+
 A paid call the built-in host (`DEFAULT_BASE_URL`) serves free under its
 first-call allowance (the answer carries `X-Agent402-Allowance: first-call` and
 no settlement receipt, and the JSON body a `firstCallAllowance` field) is not
