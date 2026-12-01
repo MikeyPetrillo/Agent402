@@ -69,6 +69,19 @@ try {
       ok(!r.headers.get("last-modified"), `${path}: no Last-Modified (${r.status})`);
     }
     ok(ownTextDay("/") === null && ownTextDay("/tools/hash") === null && ownTextDay("/skills/anything") === null, "the home page, tool pages and pack pages are not dated by their own text");
+    // The header is set at send time from the answer itself: the same dated
+    // path answering an error page, a non-HTML body or a POST carries none.
+    const { lastModifiedMiddleware } = await import("../src/last-modified.js");
+    const run = (method, status, type) => {
+      const headers = { "Content-Type": type };
+      const res = { statusCode: status, getHeader: (k) => headers[k], setHeader: (k, v) => { headers[k] = v; }, send() { return this; } };
+      lastModifiedMiddleware()({ method, path: "/terms" }, res, () => {});
+      res.send("x");
+      return headers["Last-Modified"] || null;
+    };
+    ok(run("GET", 200, "text/html; charset=utf-8") === httpDateOf(pageLastmod("/terms")), "a 200 HTML answer on a dated path carries the date");
+    ok(run("GET", 404, "text/html; charset=utf-8") === null && run("GET", 500, "text/html; charset=utf-8") === null, "an error page on a dated path carries none");
+    ok(run("GET", 200, "application/json") === null && run("POST", 200, "text/html; charset=utf-8") === null, "a JSON answer and a POST carry none");
   }
 
   // 4. A tool page links the guides whose text names the tool's route or
