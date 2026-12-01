@@ -149,6 +149,17 @@ ok(JSON.stringify(summarizeInput({ url: " https://news.example/a " })) === '{"ur
   __setStepsForTest({});
 }
 
+// --- the call the handler makes carries the output cap (the caller path) ---------
+{
+  const { SUMMARY_MAX_OUTPUT_TOKENS } = await import("../src/tools/summarize-kit.js");
+  let sent = null;
+  __setStepsForTest({ chat: async (body) => { sent = body; return { model: "m", choices: [{ message: { content: "A short summary." } }] }; } });
+  const out = await tool.handler({ text: "Some text to summarize, long enough to read.", maxWords: 500 });
+  ok(sent?.max_tokens === SUMMARY_MAX_OUTPUT_TOKENS && sent.max_tokens >= 1024 && sent.model === SUMMARY_MODEL, `the handler sends the explicit output cap with the call (${sent?.max_tokens})`);
+  ok(out.truncatedInput === false && /500 words/.test(sent.messages[1].content), "a short text is sent whole, with the word target");
+  __setStepsForTest({});
+}
+
 // --- the definition and the lists ----------------------------------------------
 ok(tool.slug === SUMMARIZE_SLUG && tool.route === "POST /api/summarize" && tool.modelBacked === true, "summarize is POST /api/summarize and marked modelBacked");
 {
