@@ -36,7 +36,7 @@ ok(plan({ tagExists: false, published: true, gitHead: null, commitExists: false 
 ok(plan({ tagExists: false, published: true, gitHead: "main", commitExists: true }) === "no-commit-recorded", "a gitHead that is not a commit id is not tagged");
 ok(plan({ tagExists: false, published: true, gitHead: SHA, commitExists: false }) === "commit-not-here", "a commit this repository does not hold is not tagged");
 ok(plan({ tagExists: false, published: true, gitHead: SHA, commitExists: true }) === "tag", "a published version with a commit here is tagged");
-ok(tagOf("agent402-mcp", "1.2.3") === "agent402-mcp@1.2.3", "the tag is <name>@<version>");
+ok(tagOf("a-package", "1.2.3") === "a-package@1.2.3", "the tag is <name>@<version>");
 
 // --- the package list ---
 const raw = readFileSync(join(ROOT, ".github/workflows/deploy.yml"), "utf8");

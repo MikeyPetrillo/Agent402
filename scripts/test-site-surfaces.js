@@ -3,6 +3,7 @@
 // FREE_MODE server on port 0 (no network: crawls and the start-up sync are off).
 // Each section names the defect it holds closed.
 //   node scripts/test-site-surfaces.js
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
