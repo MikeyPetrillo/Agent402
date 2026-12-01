@@ -21,9 +21,9 @@ import { get13fHoldings, resolveManager } from "./edgar-kit.js";
 import { testSeamOn } from "../test-seams.js";
 import { notChargedHere } from "../not-charged.js";
 
+import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
-const SYNTH = "anthropic/claude-opus-5";
 const GROUND = "google/gemini-3.6-flash"; // grounded web search + read. gemini-3.6-flash since 2026-09-23 (2.5-flash expires upstream 2026-10-20); it reasons by default, so the search call passes reasoning:low - measured: default spent 460 of 600 tokens thinking, low returned the full cited answer at the same cost.
 
 // synthMaxTokens carries at least 3.5 output tokens per target word
@@ -33,7 +33,7 @@ export const FUND_TIERS = {
   "fund-report": { price: "$0.60", maxUpstreamUsd: 0.35, topN: 15, changeRows: 20, searches: 2, synthMaxTokens: 5600, words: "~1,500" },
   "fund-report-max": { price: "$0.85", maxUpstreamUsd: 0.5, topN: 30, changeRows: 30, searches: 3, synthMaxTokens: 9600, words: "~2,400" },
 };
-export const FUND_MODELS = [SYNTH, GROUND];
+export const FUND_MODELS = [...REPORT_SYNTH_MODELS, GROUND];
 
 const MAX_MANAGER_CHARS = 120;
 const SEARCH_TIMEOUT_MS = 60_000;
@@ -209,7 +209,7 @@ Write a thorough, well-structured report of up to ${t.words} words with these se
 === WEB SOURCES (numbered, with snippet content) ===\n${webSourceLines}`;
 
     steps.next("writing report");
-    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: SYNTH, messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user), t.words);
+    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user), t.words);
     spent += synthCalls.reduce((a, c) => a + costOf(c), 0);
     // Links only to listed sources, no images or HTML (src/report-grounding.js).
     const prose = sanitizeReportProse(proseOf(sd, cutShort), numbered);
@@ -241,7 +241,7 @@ Write a thorough, well-structured report of up to ${t.words} words with these se
       positions, portfolio_value_usd: totalValue,
       new_positions: news.length, exited_positions: exits.length,
       added: adds.length, trimmed: trims.length,
-      web_angles: webGood.length, sources_cited: numbered.length, synthesis_model: SYNTH,
+      web_angles: webGood.length, sources_cited: numbered.length, synthesis_model: reportSynthModel(),
     };
     const out = { report, manager: managerName, cik: resolved.cik, sources: numbered, tables, meta, grounding };
     if (testSeamOn("RESEARCH_DEBUG")) out._debug = { changeBlock, topHoldings, webAnswers: webGood.map((r) => ({ q: r.q, answer: r.answer })) };
@@ -264,7 +264,7 @@ const OUT_EXAMPLE = {
   manager: "Example Capital Management LLC", cik: "0001234567",
   sources: [{ n: 1, title: "13F-HR holdings filed 2025-11-14 (period 2025-09-30) - SEC EDGAR", url: "https://www.sec.gov/..." }],
   tables: [{ name: "changes", label: "Quarter-over-quarter changes", columns: ["Issuer", "CUSIP", "Action", "Shares", "Prior shares", "Shares change", "Value (USD)"], rows: [["APPLE INC", "037833100", "ADD", "905560000", "850000000", "55560000", "176558000000"]] }],
-  meta: { tier: "fund-report", manager: "Example Capital Management LLC", cik: "0001234567", report_period: "2025-09-30", positions: 42, portfolio_value_usd: 4200000000, new_positions: 3, exited_positions: 2, sources_cited: 8, synthesis_model: "anthropic/claude-opus-5" },
+  meta: { tier: "fund-report", manager: "Example Capital Management LLC", cik: "0001234567", report_period: "2025-09-30", positions: 42, portfolio_value_usd: 4200000000, new_positions: 3, exited_positions: 2, sources_cited: 8, synthesis_model: "anthropic/claude-opus-5.5" },
 };
 
 export const FUND_TOOLS = [

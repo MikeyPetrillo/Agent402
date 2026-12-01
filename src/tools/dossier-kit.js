@@ -23,6 +23,7 @@ import { stockQuoteEnabled } from "./stock-provider.js";
 import { testSeamOn } from "../test-seams.js";
 import { notChargedHere } from "../not-charged.js";
 
+import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
 // Read at boot, like every listing switch: the quote step runs only while a
 // provider serves the newest session (never today: src/tools/stock-provider.js).
 const QUOTE_ON = stockQuoteEnabled();
@@ -30,7 +31,7 @@ const QUOTE_ON = stockQuoteEnabled();
 // Per-buyer OpenRouter `user` id (OpenRouter abuse isolation); never throws.
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
-const SYNTH = "anthropic/claude-opus-5"; // synthesis on both tiers (see research-deep eval)
+// The shared report synthesis model writes both tiers (see research-deep eval).
 const GROUND = "google/gemini-3.6-flash"; // grounded web search + read. gemini-3.6-flash since 2026-09-23 (2.5-flash expires upstream 2026-10-20); it reasons by default, so the search call passes reasoning:low - measured: default spent 460 of 600 tokens thinking, low returned the full cited answer at the same cost.
 
 // synthMaxTokens carries headroom over the word target: at least 3.5 output
@@ -42,7 +43,7 @@ export const DOSSIER_TIERS = {
   "dossier-max": { price: "$1.10", maxUpstreamUsd: 0.65, filings: 6, insiderDays: 365, searches: 8, topWeb: 32, synthMaxTokens: 11200, words: "~2,800" },
 };
 // Models routed to - exported so the live-catalog guard checks them.
-export const DOSSIER_MODELS = [SYNTH, GROUND];
+export const DOSSIER_MODELS = [...REPORT_SYNTH_MODELS, GROUND];
 
 const TICKER_RE = /^[A-Z0-9.\-]{1,10}$/;
 const SEARCH_TIMEOUT_MS = 60_000;
@@ -411,7 +412,7 @@ ${QUOTE_ON ? `=== LIVE QUOTE ===\n${quoteBlock}\n` : ""}=== SEC XBRL FINANCIALS 
 === WEB SOURCES (numbered, with snippet content) ===\n${webSourceLines}`;
 
     steps.next("writing report");
-    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: SYNTH, messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user), t.words);
+    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user), t.words);
     spent += synthCalls.reduce((a, c) => a + costOf(c), 0);
     // Links only to listed sources, no images or HTML (src/report-grounding.js).
     const prose = sanitizeReportProse(proseOf(sd, cutShort), numbered);
@@ -450,7 +451,7 @@ ${QUOTE_ON ? `=== LIVE QUOTE ===\n${quoteBlock}\n` : ""}=== SEC XBRL FINANCIALS 
       insider_filings: insiderTrades.length,
       web_angles: webGood.length,
       sources_cited: numbered.length,
-      synthesis_model: SYNTH,
+      synthesis_model: reportSynthModel(),
     };
     const out = format === "json"
       ? { dossier, company, ticker, sources: numbered, tables, meta, grounding }
@@ -479,7 +480,7 @@ const OUT_EXAMPLE = {
   company: "Example Corp", ticker: "EXMP",
   sources: [{ n: 1, title: "10-K filed 2025-11-01 - SEC EDGAR", url: "https://www.sec.gov/..." }],
   tables: [{ name: "financials", label: "SEC XBRL financials", columns: ["Metric", "Latest annual", "Annual period", "Most recent", "Recent period"], rows: [["Total revenue", "$1.2B", "FY 2024 10-K filed 2025-11-01", "$0.3B", "2025-09-30 (10-Q)"]] }],
-  meta: { tier: "dossier", company: "Example Corp", ticker: "EXMP", filings_10k: 1, filings_10q: 3, filings_8k: 5, insider_filings: 8, web_angles: 4, sources_cited: 18, synthesis_model: "anthropic/claude-opus-5" },
+  meta: { tier: "dossier", company: "Example Corp", ticker: "EXMP", filings_10k: 1, filings_10q: 3, filings_8k: 5, insider_filings: 8, web_angles: 4, sources_cited: 18, synthesis_model: "anthropic/claude-opus-5.5" },
 };
 
 export const DOSSIER_TOOLS = [

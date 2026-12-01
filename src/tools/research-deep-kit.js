@@ -23,6 +23,8 @@ import { notChargedHere } from "../not-charged.js";
 // account provider-blocked (matches every gateway tier). Never throws.
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
+import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
+
 const RERANK_URL = "https://openrouter.ai/api/v1/rerank";
 
 // Models: all already in the gateway's live-catalog guard tables (gemini flex
@@ -31,7 +33,9 @@ const M = {
   plan: "google/gemini-3.1-flash-lite",  // cheap planner (2.5-flash-lite expires upstream 2026-10-20)
   ground: "google/gemini-3.6-flash",     // grounded search + read; reasons by default, so the call passes reasoning:low
   synthStd: "anthropic/claude-sonnet-5", // circuit-breaker downgrade only (see below)
-  synthPrem: "anthropic/claude-opus-5",  // synthesis on ALL tiers
+  // Synthesis on ALL tiers: the shared report model, decided per call by the
+  // private table's row for it (src/report-synth-model.js).
+  get synthPrem() { return reportSynthModel(); },
 };
 
 // synthMaxTokens carries GENEROUS headroom over the word target, because the
@@ -49,17 +53,17 @@ const M = {
 // product is top-quality too. Tiers differentiate by research breadth
 // (searches/sources/length), not model.
 export const RESEARCH_TIERS = {
-  "research": { price: "$0.60", maxUpstreamUsd: 0.35, subQ: 3, searches: 3, topK: 15, bodies: 5, synth: M.synthPrem, synthMaxTokens: 6000, words: "~1,500" },
-  "research-pro": { price: "$0.85", maxUpstreamUsd: 0.5, subQ: 6, searches: 8, topK: 30, bodies: 8, synth: M.synthPrem, synthMaxTokens: 8800, words: "~2,200" },
-  "research-max": { price: "$1.10", maxUpstreamUsd: 0.65, subQ: 12, searches: 12, topK: 40, bodies: 10, synth: M.synthPrem, synthMaxTokens: 11200, words: "~2,800" },
+  "research": { price: "$0.60", maxUpstreamUsd: 0.35, subQ: 3, searches: 3, topK: 15, bodies: 5, synthMaxTokens: 6000, words: "~1,500" },
+  "research-pro": { price: "$0.85", maxUpstreamUsd: 0.5, subQ: 6, searches: 8, topK: 30, bodies: 8, synthMaxTokens: 8800, words: "~2,200" },
+  "research-max": { price: "$1.10", maxUpstreamUsd: 0.65, subQ: 12, searches: 12, topK: 40, bodies: 10, synthMaxTokens: 11200, words: "~2,800" },
   // Market / competitor brief: the research pipeline with a competitive-
   // intelligence PLAN frame and a fixed brief structure (thesis product #3).
-  "market-brief": { price: "$0.85", maxUpstreamUsd: 0.5, subQ: 6, searches: 8, topK: 30, bodies: 8, synth: M.synthPrem, synthMaxTokens: 8800, words: "~2,200",
+  "market-brief": { price: "$0.85", maxUpstreamUsd: 0.5, subQ: 6, searches: 8, topK: 30, bodies: 8, synthMaxTokens: 8800, words: "~2,200",
     planFrame: "You are a competitive-intelligence analyst planning a MARKET / COMPETITOR BRIEF. Cover, across the sub-questions: how the market is defined and sized; the key players and what each offers; pricing and packaging; recent moves (funding, launches, M&A, partnerships, exits); how the players differentiate and what switching costs exist; risks, regulation and open questions.",
     synthFrame: "Structure the brief as: MARKET AT A GLANCE (definition, size/growth only where sourced), KEY PLAYERS (one short grounded paragraph or bullet per player: what it does, who it serves, pricing where sourced), RECENT MOVES, HOW THEY DIFFER (positioning, moat, switching costs), RISKS & OPEN QUESTIONS, BOTTOM LINE (2-4 sentences). Only include a player or a number the sources support." },
 };
 // Models this kit routes to — exported so the live-catalog guard checks them.
-export const RESEARCH_MODELS = [M.plan, M.ground, M.synthStd, M.synthPrem];
+export const RESEARCH_MODELS = [M.plan, M.ground, M.synthStd, ...REPORT_SYNTH_MODELS];
 
 const MAX_QUERY_CHARS = 2000;
 // Page bodies for the top-ranked sources: the synthesis used to see 500-char
@@ -232,7 +236,7 @@ function makeResearchHandlerInner(tierSlug) {
     // 4) SYNTHESIZE — cited long-form report. Downgrade to the cheaper model if
     // we've already spent past the tier's upstream cap (circuit breaker; the
     // fixed pipeline shape means this effectively never fires).
-    const synthModel = spent > t.maxUpstreamUsd ? M.synthStd : t.synth;
+    const synthModel = spent > t.maxUpstreamUsd ? M.synthStd : M.synthPrem;
     const sourceBlock = sources.map((s) => `[${s.n}] ${s.title} (${s.url})${s.body ? ` - FULL TEXT${s.bodyTruncated ? ` (first ${BODY_CHARS.toLocaleString("en-US")} of ${Number(s.bodyChars).toLocaleString("en-US")} chars)` : ""}` : " - EXCERPT ONLY (a short search snippet; the page says more than this)"}\n${quotedMaterial(`SOURCE [${s.n}]`, s.body || s.snippet)}`).join("\n\n");
     // The search answers restate fetched pages, so they are quoted material too.
     const subAnswers = quotedMaterial("SUB-ANSWERS", good.map((r, i) => `Q${i + 1}: ${r.q}\n${stripInlineCites(r.answer)}`).join("\n\n"));
@@ -323,21 +327,21 @@ export const RESEARCH_DEEP_TOOLS = [
     route: "POST /v1/research/pro", name: "Deep research report - PRO (premium synthesis)", slug: "research-pro", category: "llm", price: RESEARCH_TIERS["research-pro"].price,
     description: "The deeper research tier: more sub-questions, more grounded searches, wider reranked source set, and a premium (Claude Opus class) synthesis into a ~2,200-word cited report with structured findings. For questions worth a real dossier. USDC or card (Stripe). Not cached. Information, not investment advice.",
     tags: ["llm", "research", "web-search", "grounded", "citations", "deep-research", "agent", "premium"],
-    discovery: { bodyType: "json", input: EXAMPLE, inputSchema: SCHEMA, output: { example: { ...OUT_EXAMPLE, meta: { ...OUT_EXAMPLE.meta, tier: "research-pro", synthesis_model: "anthropic/claude-opus-5" } } } },
+    discovery: { bodyType: "json", input: EXAMPLE, inputSchema: SCHEMA, output: { example: { ...OUT_EXAMPLE, meta: { ...OUT_EXAMPLE.meta, tier: "research-pro", synthesis_model: "anthropic/claude-opus-5.5" } } } },
     handler: makeResearchHandler("research-pro"),
   },
   {
     route: "POST /v1/research/max", name: "Deep research report - MAX (exhaustive)", slug: "research-max", category: "llm", price: RESEARCH_TIERS["research-max"].price,
     description: "The exhaustive tier: up to a dozen sub-questions and grounded searches, the widest reranked source set, premium synthesis into a ~2,800-word cited report with a full source table. Our most thorough single-call research report. USDC or card (Stripe). Not cached. Information, not investment advice.",
     tags: ["llm", "research", "web-search", "grounded", "citations", "deep-research", "agent", "premium"],
-    discovery: { bodyType: "json", input: EXAMPLE, inputSchema: SCHEMA, output: { example: { ...OUT_EXAMPLE, meta: { ...OUT_EXAMPLE.meta, tier: "research-max", synthesis_model: "anthropic/claude-opus-5" } } } },
+    discovery: { bodyType: "json", input: EXAMPLE, inputSchema: SCHEMA, output: { example: { ...OUT_EXAMPLE, meta: { ...OUT_EXAMPLE.meta, tier: "research-max", synthesis_model: "anthropic/claude-opus-5.5" } } } },
     handler: makeResearchHandler("research-max"),
   },
   {
     route: "POST /v1/research/market-brief", name: "Market / competitor brief (grounded)", slug: "market-brief", category: "llm", price: RESEARCH_TIERS["market-brief"].price,
     description: "Name a market, category or company and get one cited, model-backed MARKET / COMPETITOR BRIEF: how the market is defined and sized, the key players and what each offers, pricing, recent moves, how they differ, risks and a bottom line - every claim from live web research with citations, nothing from memory. The research pipeline with a competitive-intelligence plan. USDC (x402/MPP) or card (Stripe). Not cached. Information, not investment advice.",
     tags: ["llm", "research", "web-search", "grounded", "citations", "deep-research", "agent", "premium"],
-    discovery: { bodyType: "json", input: EXAMPLE, inputSchema: SCHEMA, output: { example: { ...OUT_EXAMPLE, meta: { ...OUT_EXAMPLE.meta, tier: "market-brief", synthesis_model: "anthropic/claude-opus-5" } } } },
+    discovery: { bodyType: "json", input: EXAMPLE, inputSchema: SCHEMA, output: { example: { ...OUT_EXAMPLE, meta: { ...OUT_EXAMPLE.meta, tier: "market-brief", synthesis_model: "anthropic/claude-opus-5.5" } } } },
     handler: makeResearchHandler("market-brief"),
   },
 ];

@@ -47,10 +47,10 @@ import { testSeamOn } from "../test-seams.js";
 import { notChargedHere } from "../not-charged.js";
 import { TOKEN_FACTS_NOTICE, TOKEN_CLAIM_RULE, TOKEN_NAME_MAX, TOKEN_SYMBOL_MAX, checkedTokenProse, markdownText, markdownTokenLabel, quotedTokenLabel, tokenLabel } from "../token-claims.js";
 
+import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
-const SYNTH = "anthropic/claude-opus-5";
-export const TOKEN_BRIEF_MODELS = [SYNTH];
+export const TOKEN_BRIEF_MODELS = [...REPORT_SYNTH_MODELS];
 
 // One synthesis call; every other leg is keyless (zero upstream cost). The cap
 // is the MEASURED worst case for an opus-5 synthesis, not a nominal figure.
@@ -365,7 +365,7 @@ ${riskBlock}`;
     // a draft that judges it is written once more with the violation named,
     // and a second one that still does is withheld (502, not charged).
     const draft = async (claimNote) => {
-      const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: SYNTH, messages: [{ role: "user", content: synthPrompt + claimNote + note }], max_tokens: t.synthMaxTokens, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user), t.words);
+      const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt + claimNote + note }], max_tokens: t.synthMaxTokens, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user), t.words);
       spent += synthCalls.reduce((a, c) => a + costOf(c), 0);
       // Links only to listed sources, no images or HTML (src/report-grounding.js).
       const prose = sanitizeReportProse(proseOf(sd, cutShort), numbered);
@@ -450,7 +450,7 @@ ${riskBlock}`;
       lp_locked_bucket: buckets.lpLocked, top10_bucket: buckets.topHolders,
       top10_pct: top10, lp_locked_pct: lpLockedPct, price_usd: priceUsd,
       holders_listed: holderRows.length, pairs_listed: pairRows.length, fact_flags: flags.length,
-      probes, sources_cited: numbered.length, synthesis_model: SYNTH,
+      probes, sources_cited: numbered.length, synthesis_model: reportSynthModel(),
       claim_check: { passed: true, rewrites },
       fingerprint: JSON.stringify({ mintAuthority: buckets.mint, freezeAuthority: buckets.freeze, lpLocked: buckets.lpLocked, topHolders: buckets.topHolders }),
       disclaimer: "On-chain facts from public Solana data sources (RugCheck, DexScreener, Jupiter) at the time of the request. Not investment advice, not a verdict, not exhaustive: this data cannot detect off-chain fraud or team intent.",
@@ -507,7 +507,7 @@ const OUT_EXAMPLE = {
     mint_authority: "revoked", freeze_authority: "revoked", lp_locked_bucket: "partial-low", top10_bucket: "very-high",
     top10_pct: 66.1, lp_locked_pct: 8.98, price_usd: 0.2027, holders_listed: 15, pairs_listed: 8, fact_flags: 2,
     probes: { report: true, safety: true, pairs: true, lookup: true, price: true },
-    sources_cited: 5, synthesis_model: "anthropic/claude-opus-5",
+    sources_cited: 5, synthesis_model: "anthropic/claude-opus-5.5",
     claim_check: { passed: true, rewrites: 0 },
     fingerprint: "{\"mintAuthority\":\"revoked\",\"freezeAuthority\":\"revoked\",\"lpLocked\":\"partial-low\",\"topHolders\":\"very-high\"}",
     disclaimer: "On-chain facts from public Solana data sources (RugCheck, DexScreener, Jupiter) at the time of the request. Not investment advice, not a verdict, not exhaustive.",

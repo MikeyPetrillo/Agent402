@@ -114,7 +114,10 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   an OpenRouter leg that may have billed, but a TypeSafe-leg timeout or unusable 200 still goes on to
   OpenRouter: that spend is ours, bounded by the daily ceilings. Suite: `scripts/test-decision-one.js`.
 - **Report products:** kits under `src/tools/*-report-kit.js`, `src/report-tiers.js`,
-  house style in `src/house-style.js`, samples in `src/sample-reports.js`. Every kit that serves
+  house style in `src/house-style.js`, samples in `src/sample-reports.js`. The synthesis model is one
+  decision for every kit (`reportSynthModel()`, `src/report-synth-model.js`): the newer model while the
+  private table has a row of that exact id (in `REQUIRED_MODEL_ROWS`), the prior model otherwise
+  (`scripts/test-report-synth-model.js`). Every kit that serves
   model prose passes it through `sanitizeReportProse` (`src/report-grounding.js`: a link stays a
   link only to a listed source's host; images and raw HTML are removed) and wraps fetched text in
   `quotedMaterial`; `scripts/test-report-prose-filter.js` runs each kit.

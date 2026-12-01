@@ -40,11 +40,11 @@ import { extractFilingExcerpts } from "./dossier-kit.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { notChargedHere } from "../not-charged.js";
 
+import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
-const SYNTH = "anthropic/claude-opus-5";
 // Exported so the live-catalog guard can check the id is still upstream.
-export const FILING_MODELS = [SYNTH];
+export const FILING_MODELS = [...REPORT_SYNTH_MODELS];
 
 export const FILING_TIERS = {
   "filing-report": {
@@ -739,7 +739,7 @@ ${docBlocks || "(no primary document was read for this window)"}`;
     // 5) SYNTHESIZE.
     let spent = 0;
     steps.next("writing report");
-    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: SYNTH, messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user), t.words);
+    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user), t.words);
     spent += synthCalls.reduce((a, c) => a + costOf(c), 0);
     // Links only to listed sources, no images or HTML (src/report-grounding.js).
     const prose = sanitizeReportProse(proseOf(sd, cutShort), numbered);
@@ -782,7 +782,7 @@ ${docBlocks || "(no primary document was read for this window)"}`;
       document_bytes: read.reduce((a, x) => a + (x.doc.bytes || 0), 0),
       truncated_documents: read.filter((x) => x.doc.truncated).length,
       forms_filter: forms.length ? forms : null, forms_excluded: exclude.length ? exclude : null,
-      sources_cited: numbered.length, synthesis_model: SYNTH,
+      sources_cited: numbered.length, synthesis_model: reportSynthModel(),
       disclaimer: "SEC filings as filed with the Commission (public domain); summary of public documents, not investment advice.",
     };
 
@@ -824,7 +824,7 @@ const OUT_EXAMPLE = {
     columns: ["Filed", "Form", "Form meaning", "Period", "Description", "Accession", "Read in full", "URL"],
     rows: [["2026-08-20", "8-K", "current report (material event)", "2026-08-19", "8-K", "0000000042-26-000011", "yes", "https://www.sec.gov/Archives/edgar/data/42/000000000000000000/ex8k.htm"]],
   }],
-  meta: { tier: "filing-report", company: "Example Corp", ticker: "EXMP", cik: "0000000042", window_days: 30, filings: 4, documents_read: 3, sources_cited: 5, synthesis_model: "anthropic/claude-opus-5", disclaimer: "SEC filings as filed with the Commission (public domain); summary of public documents, not investment advice." },
+  meta: { tier: "filing-report", company: "Example Corp", ticker: "EXMP", cik: "0000000042", window_days: 30, filings: 4, documents_read: 3, sources_cited: 5, synthesis_model: "anthropic/claude-opus-5.5", disclaimer: "SEC filings as filed with the Commission (public domain); summary of public documents, not investment advice." },
 };
 
 export const FILING_WATCH_TOOLS = [

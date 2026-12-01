@@ -174,8 +174,8 @@ const SCHED = { headers: { authorization: "sub:sub_abc123" } };
   // guard that notices a model moving.
   const worst = worstIn * 5e-6 + t.synthMaxTokens * 25e-6;
   ok(worst <= t.maxUpstreamUsd, `worst-case synthesis (${Math.round(worstIn)} in / ${t.synthMaxTokens} out at list rates) is within the declared cap`);
-  eq(FILING_MODELS.length, 1, "one synthesis model id is exported for the live-catalog guard");
-  eq(FILING_MODELS[0], "anthropic/claude-opus-5", "synthesis model is claude-opus-5");
+  eq(FILING_MODELS.length, 2, "both synthesis model ids are exported for the live-catalog guard");
+  ok(FILING_MODELS.includes("anthropic/claude-opus-5.5") && FILING_MODELS.includes("anthropic/claude-opus-5"), "the list names the gated model and the prior one (src/report-synth-model.js)");
   // The injected seams ARE the shipped functions.
   ok(__test.defaultResolve === resolveCompany, "the resolve seam defaults to edgar-kit's resolveCompany (cached ticker map)");
   ok(__test.defaultReadSubmissions === tickerPackSubmissions, "the submissions seam defaults to the EXISTING one-read EDGAR helper, not a duplicated fetch");
@@ -355,10 +355,10 @@ let happy = null;
   ok(happy.evidence.fingerprint === JSON.stringify(happy.evidence.filings.map((f) => `${f.accession}|${f.form.toUpperCase()}`).sort()), "evidence carries the same fingerprint the monitor compares");
   eq(happy.meta.tier, "filing-report", "meta records the tier");
   eq(happy.meta.documents_read, 3, "meta records documents read");
-  eq(happy.meta.synthesis_model, "anthropic/claude-opus-5", "meta records the synthesis model");
+  eq(happy.meta.synthesis_model, "anthropic/claude-opus-5", "meta records the synthesis model (no cost table here, so the prior model)");
   ok(/not investment advice/i.test(happy.meta.disclaimer), "meta disclaimer says not investment advice");
   eq(synthBodies[0].max_tokens, FILING_TIERS["filing-report"].synthMaxTokens, "synthesis is capped at the tier's token budget");
-  eq(synthBodies[0].model, "anthropic/claude-opus-5", "synthesis uses the declared model");
+  eq(synthBodies[0].model, "anthropic/claude-opus-5", "synthesis uses the model the gate names without a cost row");
   restore();
 }
 

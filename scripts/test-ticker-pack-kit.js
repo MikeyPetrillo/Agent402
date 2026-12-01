@@ -61,7 +61,7 @@ ok(def.discovery?.input?.ticker === "AAPL", "the documented example uses a real 
 ok(def.discovery?.output?.example?.report?.startsWith("# Ticker Pack:"), "the output example is a ticker pack report");
 ok(/not investment advice/i.test(def.discovery.output.example.meta.disclaimer || __test.DISCLAIMER), "the not-investment-advice line is part of the product");
 ok(def.tags.includes("13f") && def.tags.includes("insider") && def.tags.includes("bundle"), "tags name the bundle's three legs");
-ok(TICKER_PACK_MODELS.includes("anthropic/claude-opus-5"), "the synthesis model id is exported for the live-catalog guard");
+ok(TICKER_PACK_MODELS.includes("anthropic/claude-opus-5") && TICKER_PACK_MODELS.includes("anthropic/claude-opus-5.5"), "both synthesis model ids are exported for the live-catalog guard");
 
 // ---------------------------------------------------------------------------
 // 2. Upstream arithmetic vs price

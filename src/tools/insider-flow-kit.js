@@ -22,10 +22,10 @@ import { mapLimit } from "./map-limit.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { notChargedHere } from "../not-charged.js";
 
+import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
-const SYNTH = "anthropic/claude-opus-5";
-export const INSIDER_MODELS = [SYNTH];
+export const INSIDER_MODELS = [...REPORT_SYNTH_MODELS];
 // synthMaxTokens carries at least 3.5 output tokens per target word
 // (scripts/test-report-synthesis.js): transaction rows and figures run near 3,
 // so a lower cap stopped for length and paid for a retry.
@@ -255,7 +255,7 @@ NOTE: a gap in this material is never a finding about the company or an insider 
 
     let spent = 0;
     steps.next("writing report");
-    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: SYNTH, messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user), t.words);
+    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user), t.words);
     spent += synthCalls.reduce((a, c) => a + costOf(c), 0);
     // Links only to listed sources, no images or HTML (src/report-grounding.js).
     const prose = sanitizeReportProse(proseOf(sd, cutShort), numbered);
@@ -278,7 +278,7 @@ NOTE: a gap in this material is never a finding about the company or an insider 
     ];
     const meta = { tier: tierSlug, company: name, ticker: symbol, cik: pf.cik, window_days: days, start: pf.startDate, end: pf.endDate, filings_in_window: pf.total, filings_fetched: pf.filings.length, filings_read: good.length, coverage_from: readOldest, transactions: rows.length, derivative_transactions: drows.length, holdings_rows: holdRows.length,
       open_market_buys: buys.length, buy_usd: Math.round(sum(buys, "valueUsd")), distinct_buyers: distinctBuyers, open_market_sells: sells.length, sell_usd: Math.round(sum(sells, "valueUsd")), distinct_sellers: distinctSellers,
-      net_open_market_usd: Math.round(sum(buys, "valueUsd") - sum(sells, "valueUsd")), awards, option_exercises: exercises, tax_withholding: withheld, sources_cited: numbered.length, synthesis_model: SYNTH,
+      net_open_market_usd: Math.round(sum(buys, "valueUsd") - sum(sells, "valueUsd")), awards, option_exercises: exercises, tax_withholding: withheld, sources_cited: numbered.length, synthesis_model: reportSynthModel(),
       disclaimer: "Form 4 data as filed with the SEC; not investment advice." };
     const out = { report, company: name, ticker: symbol, cik: pf.cik, sources: numbered, tables, meta, grounding };
     // A composite that CALLS this one in-process passes `accountAs`, so the sale is
@@ -311,7 +311,7 @@ const OUT_EXAMPLE = {
   company: "Example Corp", ticker: "EXMP", cik: "0000000000",
   sources: [{ n: 1, title: "Form 4 filed 2026-08-18 by Example Officer - SEC EDGAR", url: "https://www.sec.gov/Archives/edgar/data/0000000000/000000000000000000/form4.xml" }],
   tables: [{ name: "transactions", label: "Form 4 transactions", columns: ["Date", "Filed", "Insider", "Role", "Security", "Code", "Kind", "Shares", "Price", "Value (USD)", "Owned after", "10b5-1", "Filing"], rows: [["2026-08-16", "2026-08-18", "Example Officer", "Chief Financial Officer", "Common Stock", "S", "open-market sale", "5000", "120.5", "602500", "41000", "noted", "https://www.sec.gov/Archives/edgar/data/0000000000/000000000000000000/form4.xml"]] }],
-  meta: { tier: "insider-report", company: "Example Corp", ticker: "EXMP", window_days: 90, filings_read: 6, transactions: 9, open_market_buys: 1, buy_usd: 240000, open_market_sells: 3, sell_usd: 1850000, net_open_market_usd: -1610000, sources_cited: 7, synthesis_model: "anthropic/claude-opus-5" },
+  meta: { tier: "insider-report", company: "Example Corp", ticker: "EXMP", window_days: 90, filings_read: 6, transactions: 9, open_market_buys: 1, buy_usd: 240000, open_market_sells: 3, sell_usd: 1850000, net_open_market_usd: -1610000, sources_cited: 7, synthesis_model: "anthropic/claude-opus-5.5" },
 };
 
 export const INSIDER_TOOLS = [

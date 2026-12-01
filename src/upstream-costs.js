@@ -89,7 +89,11 @@ const NONEMPTY = ["speech", "embeddings", "openai", "sttPerMinute", "media"];
 // tier whose price only a broader row (or none) would answer. Without its row
 // a flat tier prices it at the tier's max_price bound and the metered tier
 // refuses it, so a missing one is a gap.
-export const REQUIRED_MODEL_ROWS = ["openai/gpt-6.1-terra", "moonshotai/kimi-k3.1-pro", "google/gemini-4-argon", "google/gemini-3.8-flash", "anthropic/claude-fable-5.2", "openai/gpt-6.2-sol", "openai/gpt-6.2-astra", "google/gemini-4-carbon", "google/gemini-4-hydrogen", "google/gemini-4-neon", "qwen/qwen4-max"];
+export const REQUIRED_MODEL_ROWS = ["openai/gpt-6.1-terra", "moonshotai/kimi-k3.1-pro", "google/gemini-4-argon", "google/gemini-3.8-flash", "anthropic/claude-fable-5.2", "openai/gpt-6.2-sol", "openai/gpt-6.2-astra", "google/gemini-4-carbon", "google/gemini-4-hydrogen", "google/gemini-4-neon", "qwen/qwen4-max",
+  // The report products' synthesis model (src/report-synth-model.js): the kits
+  // write with it only while this exact row is present, and with the prior
+  // model otherwise.
+  "anthropic/claude-opus-5.5"];
 
 function parse(text) {
   const raw = String(text || "").trim();

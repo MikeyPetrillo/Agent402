@@ -34,13 +34,13 @@ import { readTokenFacts, probeDexPairs, privilegedFunctions, TOKEN_CHAIN_NAMES }
 import { markResaleCleared } from "../resale-terms.js";
 import { TOKEN_FACTS_NOTICE, TOKEN_CLAIM_RULE, TOKEN_NAME_MAX, TOKEN_SYMBOL_MAX, checkedTokenProse, quotedTokenLabel, tokenLabel } from "../token-claims.js";
 
+import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
 export { probeDexPairs, privilegedFunctions };
 
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
-const SYNTH = "anthropic/claude-opus-5";
 const GROUND = "google/gemini-3.6-flash"; // grounded web search + read. gemini-3.6-flash since 2026-09-23 (2.5-flash expires upstream 2026-10-20); it reasons by default, so the search call passes reasoning:low - measured: default spent 460 of 600 tokens thinking, low returned the full cited answer at the same cost.
-export const TOKEN_RISK_MODELS = [SYNTH, GROUND];
+export const TOKEN_RISK_MODELS = [...REPORT_SYNTH_MODELS, GROUND];
 
 // synthMaxTokens carries at least 3.5 output tokens per target word
 // (scripts/test-report-synthesis.js); a cap near 3 cuts the report short.
@@ -237,7 +237,7 @@ Write a clear, structured report of up to ${t.words} words: SNAPSHOT (what the t
     // a draft that judges it is written once more with the violation named,
     // and a second one that still does is withheld (502, not charged).
     const draft = async (note) => {
-      const sd = await ask({ model: SYNTH, messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user);
+      const sd = await ask({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user);
       spent += costOf(sd);
       // Links only to listed sources, no images or HTML (src/report-grounding.js).
       const prose = sanitizeReportProse(textOf(sd), web?.sources || []);
@@ -272,7 +272,7 @@ Write a clear, structured report of up to ${t.words} words: SNAPSHOT (what the t
       probes: { chain: true, dexPairs: !!dex, sourcify: !!facts.verification, simulation: facts.pool?.simulated === true, holders: ranked.length > 0, scan: !!scan },
       sources: Array.isArray(facts.sources) ? facts.sources : [],
       limits: Array.isArray(facts.limits) ? facts.limits : [],
-      synthesis_model: SYNTH,
+      synthesis_model: reportSynthModel(),
       claim_check: { passed: true, rewrites },
       disclaimer: TOKEN_FACTS_NOTICE,
     };
@@ -386,7 +386,7 @@ const OUT_EXAMPLE = {
         "reason": "no counterfeit list is read"
       }
     ],
-    "synthesis_model": "anthropic/claude-opus-5",
+    "synthesis_model": "anthropic/claude-opus-5.5",
     "claim_check": { "passed": true, "rewrites": 0 },
     "disclaimer": TOKEN_FACTS_NOTICE
   },
