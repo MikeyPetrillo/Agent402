@@ -23,7 +23,7 @@ const SPEC = {
   "lei-lookup": { price: "$0.002", category: "data" },
   "wikidata-entity": { price: "$0.005", category: "data" },
   "name-records": { price: "$0.005", category: "data" },
-  "github-repo": { price: "$0.005", category: "data" },
+  "github-repo": { price: "$0.001", category: "data" },
   "favicon-grab": { price: "$0.001", category: "web" },
 };
 for (const t of ENRICH_TOOLS) {
