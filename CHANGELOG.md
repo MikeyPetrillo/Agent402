@@ -35,13 +35,17 @@ Router:
 Operations:
 - An operator report lists the owed refunds presumed abandoned by the
   unclaimed-property cutoff being prepared or filed, with counts and totals
-  and no payer address, and the unspent prepaid credit balances with no
-  activity for three years by that cutoff, as counts and totals; a refund
-  reported to the state is recorded as remitted with its report reference.
+  and no payer address (a refund held for review is listed too, flagged
+  held), and the unspent prepaid credit balances with no activity for three
+  years by that cutoff, as counts and totals with each key's id; a refund or
+  a credit balance reported to the state is recorded as remitted with its
+  report reference, and a remitted balance can no longer be spent.
 - From July 1 a refund that report lists is held by the refund job until it
   is recorded as remitted, and the `unclaimedReport` word on
-  /api/gateway-status reads due until then, overdue after November 1; the
-  status probe and the heartbeat page on both.
+  /api/gateway-status reads due while a listed refund or credit balance
+  waits, and overdue once the November 1 due date of the earliest report
+  that listed one has passed; the status probe and the heartbeat page on
+  both.
 Site:
 - /terms and /privacy are dated 2026-12-01.
 
