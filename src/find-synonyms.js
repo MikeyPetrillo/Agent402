@@ -50,6 +50,35 @@ export const FIND_SYNONYMS = Object.freeze([
   { when: ["junk", "log"], add: ["skill-text-hygiene", "hygiene"] },
   { when: ["junk", "logs"], add: ["skill-text-hygiene", "hygiene"] },
   { when: ["clean", "junk"], add: ["skill-text-hygiene", "hygiene"] },
+  // Find-misses for tools the catalog sells under another word (demand
+  // board, 2026-11-22 stale review). Each rule names the tool by its slug.
+  // A voiceover is speech made from text.
+  { when: ["voiceover"], add: ["tts"] },
+  // Watching a website for changes is the page-change tool ("monitor" alone
+  // is the monitor products; "changes" alone is a diff of anything).
+  { when: ["website", "changes"], add: ["page-change"] },
+  { when: ["website", "changed"], add: ["page-change"] },
+  // Judging an MCP server before installing it is the package check.
+  { when: ["mcp", "risk"], add: ["mcp-package-check"] },
+  { when: ["mcp", "assessment"], add: ["mcp-package-check"] },
+  { when: ["mcp", "evaluation"], add: ["mcp-package-check"] },
+  // A statement checked before it writes is sql-guard.
+  { when: ["postgres", "write"], add: ["sql-guard"] },
+  // Reading a 402 before paying it is the x402 audit.
+  { when: ["x402", "compatibility"], add: ["x402-audit"] },
+  { when: ["x402", "diagnostics"], add: ["x402-audit"] },
+  // Profiling a table (missing values, duplicates, type conflicts) is csv-lint.
+  { when: ["csv", "profiling"], add: ["csv-lint"] },
+  { when: ["tabular"], add: ["csv-lint"] },
+  { when: ["tabular", "audit"], add: ["csv-lint"] },
+  // Canonical JSON (sorted keys) is json-format's canonical mode.
+  { when: ["canonicalize", "json"], add: ["json-format"] },
+  // Auditing a website is the domain audit.
+  { when: ["website", "audit"], add: ["domain-audit"] },
+  { when: ["summarization"], add: ["summarize"] },
+  { when: ["whale", "transfers"], add: ["asset-transfers"] },
+  { when: ["cited", "answer"], add: ["answer"] },
+  { when: ["utm"], add: ["url-parse"] },
 ].map((r) => Object.freeze({ when: Object.freeze(r.when), add: Object.freeze(r.add) })));
 
 /**
