@@ -87,7 +87,7 @@ const uk = await import("../src/upstream-key.js");
   const serverSrc = serverSource();
   const mounts = [...serverSrc.matchAll(/^(?:if \([A-Z_]+\) )?app\.use\(([^\n]*)$/gm)].map((m) => m[1]);
   const at = mounts.findIndex((m) => m.startsWith("upstreamKeyIntake()"));
-  ok(at >= 1 && mounts[at - 1].startsWith("stripMcpMarker)") && mounts.slice(0, at).every((m) => m.startsWith("stripMcpMarker)") || m.startsWith("paymentRequiredCompactMiddleware()")), `server.js removes the key right after the connector's marker strip: nothing else is mounted before it but the compact-header hook (${mounts.slice(0, at + 1).map((m) => m.slice(0, 32)).join(" | ")})`);
+  ok(at >= 1 && mounts[at - 1].startsWith("stripMcpMarker)") && mounts.slice(0, at).every((m) => m.startsWith("stripMcpMarker)") || m.startsWith("paymentRequiredCompactMiddleware()") || m.startsWith("offerSignerMiddleware(")), `server.js removes the key right after the connector's marker strip: nothing else is mounted before it but the two response-header hooks, the compact header and the offer signer, which read no request header (${mounts.slice(0, at + 1).map((m) => m.slice(0, 32)).join(" | ")})`);
   // Neither of the two reads a request's headers as a whole, names this header, or logs.
   for (const f of ["../src/mcp-loopback.js", "../src/payment-required-compact.js"]) {
     const code = readFileSync(new URL(f, import.meta.url), "utf8").split("\n").filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join("\n");
