@@ -66,6 +66,34 @@ ok(/SLUGS:\s*\$\{\{\s*inputs\.slugs\s*\}\}/.test(wf), "a dispatch can name exact
   ok(fl.init.body === '{"sites":[1]}' && fl.init.headers["Content-Type"] === "application/json" && fl.init.headers["X-H"] === "1", "a quoted route with a fromInput is paid with that body, not its example");
   const nf = await sweepRequest({ method: "POST", path: "/api/brief", fromInput: null }, ex, { target: "http://t", clip });
   ok(nf.init.body === '{"sites":[1,2,3,4,5,6]}', "a route with no fromInput is paid with its example (and the list-price hold refuses an over-list quote)");
+  // A REQUEST-PRICED route with no fromInput whose body takes the buyer's own
+  // spend ceiling (decide-execute: list $0.001, its example's plan quotes more)
+  // is sent with that ceiling at the list price, so its 402 quotes the list
+  // price; the per-signature guard is unchanged and still holds it there.
+  {
+    const spec = { paths: { "/api/decide/execute": { post: { requestBody: { content: { "application/json": {
+      example: { steps: ["ens-resolve", "wallet-balance"], params: { 1: { name: "vitalik.eth" } } },
+      schema: { properties: { steps: { type: "array" }, maxBudgetUsd: { type: "number" } } },
+    } } } } } } };
+    const ex2 = examplesFromSpec(spec);
+    ok(ex2.ceilings.get("POST /api/decide/execute") === "maxBudgetUsd", "the spend-ceiling field is read from the route's body schema");
+    const de = await sweepRequest({ method: "POST", path: "/api/decide/execute", quoted: true, priceUsd: 0.001, fromInput: null }, ex2, { target: "http://t", clip });
+    const body = JSON.parse(de.init.body);
+    ok(body.maxBudgetUsd === 0.001 && JSON.stringify(body.steps) === '["ens-resolve","wallet-balance"]' && body.params["1"].name === "vitalik.eth", `a request-priced route is sent with its ceiling at the list price over its example (${de.init.body})`);
+    const unq = await sweepRequest({ method: "POST", path: "/api/decide/execute", quoted: false, priceUsd: 0.001 }, ex2, { target: "http://t", clip });
+    ok(!("maxBudgetUsd" in JSON.parse(unq.init.body)), "control: a route not marked quoted is sent its example as published");
+    const own = await sweepRequest({ method: "POST", path: "/api/decide/execute", quoted: true, priceUsd: 0.001, fromInput: { steps: ["a", "b"] } }, ex2, { target: "http://t", clip });
+    ok(own.init.body === '{"steps":["a","b"]}', "a route with a fromInput keeps it, untouched");
+    ok(/quoted: t\.quoted === true/.test(src), "the catalog row's quoted flag is carried to the request");
+    // The real route: its schema declares the field, and the ceiling at the
+    // list price makes the exact quote the list price.
+    const { executeQuoteUsd, EXECUTE_EXAMPLE_INPUT } = await import("../src/tools/decide-kit.js");
+    const catalog = [{ slug: "ens-resolve", price: "$0.001" }, { slug: "wallet-balance", price: "$0.002" }];
+    const ledger = { getDecisionSync: () => null, getDecision: () => null };
+    const asPublished = executeQuoteUsd(EXECUTE_EXAMPLE_INPUT, { ledger, getCatalog: () => catalog, fixed: true });
+    const capped = executeQuoteUsd({ ...EXECUTE_EXAMPLE_INPUT, maxBudgetUsd: 0.001 }, { ledger, getCatalog: () => catalog, fixed: true });
+    ok(asPublished > 0.001 && capped === 0.001, `the published example quotes over the list price (${asPublished}) and the capped body at it (${capped})`);
+  }
   // A slow route (the catalog row's async block) is paid with Prefer:
   // respond-async up front, so its one buy is one signature.
   ex.set("POST /api/transcribe-long", { url: "https://e/a.mp3" });
@@ -82,6 +110,40 @@ ok(/SLUGS:\s*\$\{\{\s*inputs\.slugs\s*\}\}/.test(wf), "a dispatch can name exact
   ok(/AT_RISK_DAYS \|\| "20"/.test(src), "the at-risk age defaults to 20 days");
   ok(atRiskFailures(["/a", "/c"], new Map()).length === 0 && atRiskFailures([], fresh).length === 0, "with no feed read, or no failed buy, nothing is at risk");
   ok(/const verdict = sweepVerdict\(results, freshness, AT_RISK_DAYS\);[\s\S]{0,400}return verdict\.exitCode;/.test(src) && /Failed buys \(/.test(src), "the sweep names every failed buy and returns the verdict's exit code");
+}
+// A batch never starves its last route: it buys its stalest listings first,
+// and its signing budget is its own planned total plus a margin, so one
+// retry's extra signature still leaves room for the last route.
+{
+  const { batchSignCapMicros, stalestFirst, usdMicros } = await import("./lib/keepalive-plan.js");
+  const { signedSpendBudget } = await import("./refresh-bazaar.js");
+  const src = await readFile(new URL("./refresh-bazaar.js", import.meta.url), "utf8");
+  const day = 86400000;
+  const routes = [
+    { path: "/a", priceUsd: 0.01 }, { path: "/b", priceUsd: 0.05 }, { path: "/c", priceUsd: 0.02 }, { path: "/d", priceUsd: 0.001 },
+  ];
+  const age = new Map([["/a", 15 * day], ["/b", 27 * day], ["/c", 14 * day]]); // /d never settled
+  const order = stalestFirst(routes, (r) => age.get(r.path)).map((r) => r.path);
+  ok(JSON.stringify(order) === '["/d","/b","/a","/c"]', `a batch buys its stalest listing first, an unsettled one before all (${order.join(" ")})`);
+  const planned = routes.reduce((s2, r) => s2 + usdMicros(r.priceUsd), 0);
+  // A pass of the batch, in order, where the first buy signs twice (a retry).
+  const pass = (capMicros) => {
+    const b = signedSpendBudget(capMicros / 1e6);
+    const bought = [], starved = [];
+    stalestFirst(routes, (r) => age.get(r.path)).forEach((r, i) => {
+      if (!b.fits(r.priceUsd)) { starved.push(r.path); return; }
+      b.record(usdMicros(r.priceUsd));
+      if (i === 0) b.record(usdMicros(r.priceUsd)); // the retry's second signature
+      bought.push(r.path);
+    });
+    return { bought, starved };
+  };
+  const tight = pass(planned - usdMicros(0.02));
+  ok(tight.starved.length >= 1 && tight.starved.at(-1) === "/c", `fixture: a cap of the planned total less one route starves a route, and it is the freshest (${JSON.stringify(tight)})`);
+  const sized = pass(batchSignCapMicros(routes.map((r) => ({ micros: usdMicros(r.priceUsd) }))));
+  ok(sized.starved.length === 0 && sized.bought.length === 4, `the batch's own budget (planned total plus margin) buys every route after a retry (${JSON.stringify(sized)})`);
+  ok(batchSignCapMicros([{ micros: 2_000_000 }, { micros: 1_000 }]) === 2_001_000 + 2_000_000 && batchSignCapMicros([]) === 0, "the margin is the larger of the dearest route and a quarter of the total; an empty batch gets nothing");
+  ok(/signedSpendBudget\(batchSignCapMicros\(missing\.map/.test(src) && /stalestFirst\(missing, \(t\) => freshness\.get\(t\.path\)\)/.test(src) && /if \(estCost > MAX_SPEND_USD\)/.test(src), "the sweep signs under its batch's sized budget, buys stalest first, and still refuses an estimate over MAX_SPEND_USD");
 }
 ok(/BATCH_COUNT/.test(wf) && /BATCH_INDEX/.test(wf), "batches the pass so one run cannot time out mid-catalog");
 ok(/max-parallel:\s*1/.test(wf), "batches run sequentially - one burner address, concurrent buys race their own nonces");

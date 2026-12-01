@@ -900,6 +900,16 @@ await throwsWith(() => exec({ decisionId: "nope" }, mkReq()), 404, "Unknown deci
   const out = await exec({ steps: ["s1", "s2"], params: { 1: { text: "hi" } } }, req);
   ok(out.status === "complete" && out.decisionId.startsWith("skt_") && out.steps.length === 2, `a sketch runs end to end (${out.status}, ${out.decisionId})`);
   ok(out.steps[1].result?.s2 === "hi-s1", "step 2 takes its one required input from step 1's output");
+  // The keep-alive's buy (scripts/refresh-bazaar.js): the published sketch with
+  // maxBudgetUsd at the route's list price. It is quoted there, runs what that
+  // budget covers and answers 200, so the listing's settlement goes through.
+  {
+    const kreq = mkReq("0xkeepalive");
+    const kbody = { steps: ["s1", "s2"], params: { 1: { text: "ka" } }, maxBudgetUsd: 0.004 };
+    ok(executeQuoteUsd(kbody, { ledger, now: clock, getCatalog, fixed: true }) === 0.004, "the capped sketch's exact quote is the cap");
+    const ka = await exec(kbody, kreq);
+    ok(ka.steps[0].status === "ok" && ka.steps[1].status !== "ok" && Number(ka.spentUsd) <= 0.004 + 1e-9, `a sketch capped at its first step's price runs that step and answers (${ka.status}, spent ${ka.spentUsd}, step 2 ${ka.steps[1].status})`);
+  }
   ok(out.paidUsd === 0.01 && out.spentUsd === 0.01 && out.creditAppliedUsd === 0 && out.charges.firstPartyUsd === 0.01, `priced at list, nothing else (${out.paidUsd}/${out.spentUsd})`);
   const d2 = ledger.getDecision(out.decisionId);
   ok(d2 && d2.depth === "sketch" && d2.priceUsd === 0 && d2.settled && d2.plan[1].tool.exampleParams.q === "{{step 1}}", "the sketch is kept as a free, settled decision whose later step references the one before");
