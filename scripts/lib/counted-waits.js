@@ -173,7 +173,9 @@ function conditionFacts(toks, from, to, stepped) {
     if (["<", "<=", ">", ">="].includes(t)) {
       const near = [toks[k - 1], toks[k - 2], toks[k + 1], toks[k + 2]];
       // A bound read off a collection (`i < list.length`) walks data, not time.
-      const overData = toks[k + 2]?.t === "." && toks[k + 3]?.t === "length" || toks[k + 2]?.t === "." && toks[k + 3]?.t === "size";
+      let q = k + 1;
+      while (toks[q]?.kind === "word" && toks[q + 1]?.t === "." && toks[q + 2]?.kind === "word") q += 2;
+      const overData = q > k + 1 && (toks[q].t === "length" || toks[q].t === "size");
       if (!overData && near.some((x) => x && x.kind === "word" && stepped.has(x.t))) counted = true;
     }
   }

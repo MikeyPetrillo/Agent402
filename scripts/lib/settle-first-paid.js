@@ -9,6 +9,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootPaidWires, tallyOf, sleep } from "./paid-wires-rig.js";
+import { waitUntil } from "./wait-until.js";
 
 const CHAT = { method: "POST", path: "/v1/chat/completions", body: { messages: [{ role: "user", content: "hi" }] } };
 const STREAM = { method: "POST", path: "/v1/chat/completions", body: { messages: [{ role: "user", content: "hi" }], stream: true } };
@@ -50,7 +51,7 @@ export async function run({ ok, parts, setRig }) {
   };
   const upstreamSince = (from) => rig.st.events.slice(from).filter((e) => e.t === "upstream").length;
   const refunds = async () => (await rig.operator("/__operator/refunds.json?status=all&limit=500"))?.refunds || [];
-  const refundOf = async (pred, tries = 30) => { for (let i = 0; i < tries; i++) { const r = (await refunds()).find(pred); if (r) return r; await sleep(100); } return null; };
+  const refundOf = async (pred, deadlineMs = 60_000) => { let r = null; await waitUntil(async () => (r = (await refunds()).find(pred) || null), { deadlineMs, stepMs: 100 }); return r; };
   const status = () => rig.operator("/api/gateway-status");
   const fresh = async (wire, calls = 10, route = CHAT) => { const w = await rig.wallet(wire); const price = await rig.priceOf(w, route); rig.fund(w, price * BigInt(calls)); return { w, price }; };
   /** A wallet with a paid sale on the books: one settled call on a route that never settles first. */
@@ -292,7 +293,7 @@ export async function run({ ok, parts, setRig }) {
         await sleep(800); // the settle call (250 ms) is done, the model call is still out
         ctl.abort(); await p;
         llm(null);
-        const row = await refundOf((x) => x.payer === w.address.toLowerCase(), 60);
+        const row = await refundOf((x) => x.payer === w.address.toLowerCase());
         const o = rig.outcomesOf(w);
         const after = (await rig.operator("/__operator/refunds.json"))?.hangupForgiveness;
         await ok(orderOf(w, from) === "settle-first" && o.attempts === 1 && o.settled === 1 && owedShape(row, { status: 499, usd: 0.02 }) && row.note === `${CLASS}: answer not delivered`,
@@ -322,7 +323,7 @@ export async function run({ ok, parts, setRig }) {
         const p = rig.send(IMAGE, cred, { signal: ctl.signal }).catch(() => null);
         await sleep(800);
         ctl.abort(); await p;
-        const row = await refundOf((x) => x.payer === w.address.toLowerCase(), 60);
+        const row = await refundOf((x) => x.payer === w.address.toLowerCase());
         rig.st.llmDelayMs = 0;
         await sleep(300);
         const again = await rig.send(IMAGE, cred);

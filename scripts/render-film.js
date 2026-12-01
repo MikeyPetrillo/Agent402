@@ -36,6 +36,7 @@ import { fileURLToPath } from "node:url";
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { RAILS } from "../src/rails.js";
 import { CATEGORY_LINE, SUPPORT_LINE } from "../src/positioning.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const arg = (k, d) => { const a = process.argv.find((x) => x.startsWith(`--${k}=`)); return a ? a.slice(k.length + 3) : d; };
@@ -47,7 +48,6 @@ const OUT = outDirOf(arg("out", "dist/media"));
 const ONLY = arg("only", "");
 const CLIP_SLUGS = arg("clips", "answer,search,whois,uuid").split(",").filter(Boolean);
 const W = 1280, H = 720;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- the scene documents ---------------------------------------------------
 const font = (file) => readFileSync(join(ROOT, "assets/fonts", file)).toString("base64");
@@ -226,8 +226,8 @@ async function main() {
     proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], { cwd: ROOT, env: { ...process.env, ...ownStoreEnv("film"), ...signing, FREE_MODE: "true", PORT: "0", X402_SYNC_ON_START: "false", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off" }, stdio: ["ignore", "pipe", "ignore"] });
     let log = "";
     proc.stdout.on("data", (d) => { if (!BASE) log = (log + d).slice(-20_000); });
-    for (let i = 0; i < 180 && !BASE; i++) { const m = log.match(/listening on :(\d+)/); if (m) BASE = `http://127.0.0.1:${m[1]}`; else await sleep(500); }
-    if (!BASE) throw new Error("server never printed its port");
+    await waitUntil(() => { const m = log.match(/listening on :(\d+)/); if (m) BASE = `http://127.0.0.1:${m[1]}`; return !!BASE; }, { deadlineMs: 120_000, stepMs: 500 });
+    if (!BASE) throw new Error("server never printed its port inside the 120 s deadline");
   }
   try {
     const pricing = await (await fetch(`${BASE}/api/pricing`)).json();

@@ -30,6 +30,7 @@
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { waitUntil } from "./lib/wait-until.js";
 
 export const CATALOG_FLOOR = 400;
 export const BRAND_FLOOR = 500; // the number in the public "500+" claim
@@ -63,16 +64,15 @@ export function packBrandViolation(packs) {
 
 async function main() {
   const PORT = 3199;
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   const srv = spawn(process.execPath, ["src/server.js"], { env: { ...process.env, FREE_MODE: "true", PORT: String(PORT) }, stdio: "ignore" });
   try {
     let total = 0;
-    for (let i = 0; i < 40; i++) {
-      try { total = (await (await fetch(`http://127.0.0.1:${PORT}/health`)).json())?.meta?.toolCount || 0; if (total) break; } catch {}
-      await sleep(500);
-    }
-    if (!total) { console.error("sync-count: could not read the tool count from /health"); process.exit(2); }
+    await waitUntil(async () => {
+      try { total = (await (await fetch(`http://127.0.0.1:${PORT}/health`)).json())?.meta?.toolCount || 0; } catch { /* booting */ }
+      return total > 0;
+    }, { deadlineMs: 120_000, stepMs: 500 });
+    if (!total) { console.error("sync-count: could not read the tool count from /health inside the 120 s deadline"); process.exit(2); }
 
     let packs = 0;
     try {
