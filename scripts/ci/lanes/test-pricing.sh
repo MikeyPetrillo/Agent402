@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (102 scripts, one process each)
+# @step 1: Offline suites (103 scripts, one process each)
 # Moved here from test-unit-a (2026-08-25 rebalance): the pricing lane was
 # one 4.5-minute test; with that test bounded (see countTokensBounded in
 # llm-gateway-kit.js) it had four minutes of headroom.
@@ -150,6 +150,8 @@ t node scripts/test-router-people-data.js
 t node scripts/test-router-people-judge.js
 # An outside answer holding a person's data is never handed on: 502 (never settled), the seller barred and stored, the event without the answer; general business contacts delivered; 100k hostile answers in linear time; the operator's unbar route (offline, stub payer, one free boot)
 t node scripts/test-router-people-delivery.js
+# A lead list worded as company data: each listing passes the rule on its words, the judge is asked where its words touch people, and the delivery check withholds every such answer uncharged (offline)
+t node scripts/test-router-people-company-worded.js
 # Sellers whose terms forbid passing their data on stay listed and are never labeled eligible or paid, on any chain (synthetic digests, offline, one free boot)
 t node scripts/test-router-listed-only.js
 # The personal-data classifier refuses everything the frozen main copy refused, except a phrase a list separator parts outside brackets or a lookup reached only through a tag; reported bypasses, a person-data output fuzz, the owner's buyable listings, denied owner outputs, linear time (offline, seeded corpus)
