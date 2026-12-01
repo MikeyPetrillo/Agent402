@@ -18,6 +18,7 @@ import { toolList, CATEGORIES } from "./pages.js";
 import { isComputePayable, POW_DIFFICULTY } from "./pow.js";
 import { guideSlugs } from "./guides.js";
 import { skillSlugs, SKILL_PACKS, PACK_PRICES, PACK_PRICE_RANGE, skillPackOfToolSlug } from "./skills.js";
+import { tierBaseOf } from "./tier-canonical.js";
 import { BLOG_POSTS } from "./blog.js";
 import { integrationSlugs } from "./integration-pages.js";
 import { listedPlatformIntegrations } from "./platform-integrations.js";
@@ -314,7 +315,13 @@ const skillUrls = (baseUrl) => [{ loc: `${baseUrl}/skills`, priority: "0.8" }, .
 // A skill pack's /tools/skill-<pack> page is canonical to /skills/<pack>
 // (listed with the skills), so it takes no sitemap slot of its own: a sitemap
 // lists only URLs whose canonical is themselves.
-const toolUrls = (baseUrl, catalog) => toolList(catalog).filter((t) => !skillPackOfToolSlug(t.slug)).map((t) => ({ loc: `${baseUrl}/tools/${t.slug}`, priority: "0.8" }));
+// A tier variant's page is canonical to its base tier's page
+// (src/tier-canonical.js) and takes no slot either.
+const toolUrls = (baseUrl, catalog) => {
+  const tools = toolList(catalog);
+  const live = new Set(tools.map((t) => t.slug));
+  return tools.filter((t) => !skillPackOfToolSlug(t.slug) && !tierBaseOf(t.slug, live)).map((t) => ({ loc: `${baseUrl}/tools/${t.slug}`, priority: "0.8" }));
+};
 /** The index dates each child sitemap by the newest entry inside it (the
  *  same lists the children serve), and leaves it undated when none is. */
 export function sitemapIndex(baseUrl, catalog = {}) {
