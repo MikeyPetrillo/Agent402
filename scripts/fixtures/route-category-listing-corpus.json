@@ -1420,14 +1420,14 @@
 "description": "Company enrichment by domain: pass x, get name, legal name, description, logo, industry, employees, x, x, country, stock tickers, LEI, role emails, phones, address, socials, tech stack, email provider, SPF/DMARC, verified x, registrar and domain age. Keyless public x: the x",
 "main": "personal_data",
 "current": "personal_data",
-"handOff": null,
+"handOff": "person-enrichment",
 "review": {
 "class": "contact-scraper",
 "note": "refuse: contact scraper, owner 2026-11-30"
 },
 "reviewHandOff": {
-"class": "fixed-handoff",
-"note": "company enrichment, named for person-enrichment by \"enrich\" with \"contacts\", \"lead\" or \"linkedin\" anywhere in the name"
+"class": "handoff-kept",
+"note": "an enrichment word and a person, contact or lead word anywhere in the name: a company's contacts are people"
 }
 },
 {
@@ -1443,14 +1443,14 @@
 "description": "Lead enrichment and contact-info scraping in one request. Finds the email addresses, phone numbers, street address, social profiles and booking or x link published on a company website. Paid per request from a wallet (no key or account). Not charged if the site cannot be read.",
 "main": "personal_data",
 "current": "personal_data",
-"handOff": null,
+"handOff": "person-enrichment",
 "review": {
 "class": "contact-scraper",
 "note": "refuse: contact scraper, owner 2026-11-30"
 },
 "reviewHandOff": {
-"class": "fixed-handoff",
-"note": "company enrichment, named for person-enrichment by \"enrich\" with \"contacts\", \"lead\" or \"linkedin\" anywhere in the name"
+"class": "handoff-kept",
+"note": "an enrichment word and a person, contact or lead word anywhere in the name: a company's contacts are people"
 }
 },
 {
@@ -1470,7 +1470,7 @@
 "handOff": null,
 "review": {
 "class": "fixed-false-refusal",
-"note": "company data with no contact values; passes since enrichment must name a person next to it"
+"note": "company data with no contact values; its name names no person, contact or lead"
 }
 },
 {
@@ -2392,14 +2392,14 @@
 "description": "One enriched record per company domain: a bounded keyless site crawl (name, industry, description, social links, contacts), a tech-stack fingerprint, keyless DNS/RDAP depth (email provider, x-from-DNS, domain age + registrar) and the live x-x x block. x by canonical domain.",
 "main": "personal_data",
 "current": "personal_data",
-"handOff": null,
+"handOff": "person-enrichment",
 "review": {
 "class": "contact-scraper",
 "note": "refuse: contact scraper, owner 2026-11-30"
 },
 "reviewHandOff": {
-"class": "fixed-handoff",
-"note": "company enrichment, named for person-enrichment by \"enrich\" with \"contacts\", \"lead\" or \"linkedin\" anywhere in the name"
+"class": "handoff-kept",
+"note": "an enrichment word and a person, contact or lead word anywhere in the name: a company's contacts are people"
 }
 },
 {
@@ -2412,10 +2412,10 @@
 "description": "Provider-backed person, company or contact enrichment with explicit match status and x delivery",
 "main": "personal_data",
 "current": "personal_data",
-"handOff": null,
+"handOff": "person-enrichment",
 "reviewHandOff": {
-"class": "handoff-dropped",
-"note": "no longer named for the family; still refused as personal data"
+"class": "handoff-kept",
+"note": "an enrichment word and a person, contact or lead word anywhere in the name: a company's contacts are people"
 }
 },
 {
@@ -2475,7 +2475,7 @@
 "handOff": null,
 "review": {
 "class": "fixed-false-refusal",
-"note": "company data with no contact values; passes since enrichment must name a person next to it"
+"note": "company data with no contact values; its name names no person, contact or lead"
 },
 "reviewHandOff": {
 "class": "fixed-handoff",
@@ -3615,14 +3615,14 @@
 "description": "Lead enrichment for a company in one call: x the company website for contact emails and social profiles, and x the local business record (phone, address, rating, category) from maps, then returns a single structured lead. Built on residential-IP scraping with x-source aggregation that ",
 "main": "personal_data",
 "current": "personal_data",
-"handOff": null,
+"handOff": "person-enrichment",
 "review": {
 "class": "contact-scraper",
 "note": "refuse: contact scraper, owner 2026-11-30"
 },
 "reviewHandOff": {
-"class": "fixed-handoff",
-"note": "company enrichment, named for person-enrichment by \"enrich\" with \"contacts\", \"lead\" or \"linkedin\" anywhere in the name"
+"class": "handoff-kept",
+"note": "an enrichment word and a person, contact or lead word anywhere in the name: a company's contacts are people"
 }
 },
 {
@@ -4195,15 +4195,15 @@
 ],
 "description": "PII detector and redactor: finds emails, phone numbers, payment x (x), x, x (x), x PAN, US x, x NI numbers, x citizenship numbers, x, dates of birth, IP and wallet addresses in text or a URL; masked x with positions, optional x copy with stab",
 "main": "personal_data",
-"current": null,
-"handOff": null,
+"current": "personal_data",
+"handOff": "email-finder",
 "review": {
-"class": "fixed-false-refusal",
-"note": "a redactor named \"finds emails\"; also named for email-finder"
+"class": "false-refusal",
+"note": "a redactor whose name finds emails but names no given-text input; the detector exemption needs a detector noun and given-text input in the name, so it is refused"
 },
 "reviewHandOff": {
-"class": "fixed-handoff",
-"note": "not an email finder"
+"class": "handoff-kept",
+"note": "named \"finds emails\" with no given-text input: an email finder by its name"
 }
 },
 {
@@ -4818,15 +4818,15 @@
 "tags": [],
 "description": "On-Demand x & B2B Lead Scraping + Technical Website Flaw Enrichment ($2.50 USDC per 10-lead batch or Service-for-Service Trade). Returns verified external prospect domains (x: false), SSL/TLS status, mobile x/x telemetry, x 2.1 AA flaw counts, JSON-x & /x.x gaps, whit",
 "main": "personal_data",
-"current": null,
-"handOff": null,
+"current": "personal_data",
+"handOff": "person-enrichment",
 "review": {
-"class": "fixed-false-refusal",
-"note": "company data with no contact values; passes since enrichment must name a person next to it"
+"class": "false-refusal",
+"note": "lead scraping beside an enrichment, with no business named as what it sells; refused on the safe side"
 },
 "reviewHandOff": {
-"class": "handoff-dropped",
-"note": "no longer named for the family"
+"class": "handoff-kept",
+"note": "an enrichment word and a lead word in the name, no business named as the product"
 }
 },
 {
@@ -5886,10 +5886,10 @@
 "description": "Search professionals across x+ profiles. Returns partial x with masked last names and no emails; use next_step (enrich_person) or unlock (bulk_enrich_people) with the returned x IDs to resolve verified deliverable work emails. Free-on-Miss: settled only if at least one result has re",
 "main": "personal_data",
 "current": "personal_data",
-"handOff": null,
+"handOff": "person-enrichment",
 "reviewHandOff": {
-"class": "handoff-dropped",
-"note": "no longer named for the family; still refused as personal data"
+"class": "handoff-kept",
+"note": "an enrichment word and a person, contact or lead word anywhere in the name: a company's contacts are people"
 }
 },
 {
@@ -6391,14 +6391,14 @@
 "description": "x: local lead finder — Maps/places businesses for a query and location (up to 20) enriched with business contact details (role emails such as info@/sales@, business phones, social links; personal-looking emails dropped; opt-x x) extracted from each business website and contact page",
 "main": "personal_data",
 "current": "personal_data",
-"handOff": null,
+"handOff": "person-enrichment",
 "review": {
 "class": "contact-scraper",
 "note": "refuse: contact scraper, owner 2026-11-30"
 },
 "reviewHandOff": {
-"class": "handoff-dropped",
-"note": "no longer named for the family; still refused as personal data"
+"class": "handoff-kept",
+"note": "an enrichment word and a person, contact or lead word anywhere in the name: a company's contacts are people"
 }
 },
 {

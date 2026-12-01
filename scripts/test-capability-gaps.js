@@ -806,7 +806,10 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
         // A bracketed aside is cut out and read as its own segment.
         "Contact (enrichment) API", "Lead [enrichment] from name and company", "(People) enrichment", "Enrichment (person) API",
         // Up to two words may stand between the enrichment and the person.
-        "Enrich Sales Contact List", "Enrich our CRM contacts", "Enriched B2B sales people", "Contact list enrichment"],
+        "Enrich Sales Contact List", "Enrich our CRM contacts", "Enriched B2B sales people", "Contact list enrichment",
+        // An enrichment word and a person word anywhere in the name, whatever
+        // stands between them; a company word never excuses a person word.
+        "Enrich outbound sales prospect contacts", "Contact enrichment for any business domain", "Enrich company contacts", "Enrich CRM records with verified B2B contacts", "Enrichment API for sales contacts and people", "Enrich a company: contacts, firmographics", "Company enrichment with decision-maker contacts", "Launch leads: every enriched launch"],
     };
     for (const [id, names] of Object.entries(NAMES)) {
       const gap = byId(id);
@@ -821,13 +824,26 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
     for (const nm of ["email-validate", "Email deliverability", "emailValidate", "mailbox-provider", "Email domain check", "company-enrich", "Wallet enrich", "phone-validate", "send-email", "Enrich JSON",
       // A phrase never spans a list or clause boundary (src/route-category.js segmentWords).
       "DNS lookup, email security and SSL/TLS certificate inspection", "Domain lookup; email deliverability", "Contact page crawl / lead time stats",
-      // Enrichment of a person is named only when the two words stand together.
-      "Company enrichment and lead scoring", "Enrich a company: contacts, firmographics", "Launch leads: every enriched launch",
+      // A company enrichment that names no person, contact or lead (a bare
+      // LinkedIn beside a company object is not a person), and a lead word on a
+      // listing that sells a business.
+      "Company enrichment and lead scoring", "Enrich Company Firmographics & Domain API for LinkedIn",
       // A detector finds emails in the text it is given.
-      "PII detector and redactor: finds emails, phone numbers and IBANs", "Email redactor: finds emails in text"]) {
+      "PII detector and redactor: finds emails, phone numbers and IBANs in text", "Email redactor: finds emails in text"]) {
       const row = { slug: nm, name: nm };
       ok(handOffFamilyOf(row) === null && routeExcludedCategory({ route: "/api/x", ...row, description: "Returns it." }) === null, `CONTROL a listing named ${nm} is neither hand-off nor personal data`);
     }
+  }
+  // The person-enrichment family reads the broad co-occurrence: an enrichment
+  // word and a person, contact, lead or prospect word anywhere in the name,
+  // with one structural exemption (a bare LinkedIn beside a company object).
+  {
+    const gap = byId("person-enrichment");
+    const co = (nm) => /enrich/i.test(nm) && /\b(?:person|persons|people|contacts?|leads?|prospects?|individuals?|candidates?|linkedin)\b/i.test(nm);
+    for (const nm of ["Enrich company contacts", "Enrich CRM records with verified B2B contacts", "Enrichment API | contact sales", "Leads: enriched", "Enrich the account and its people", "Company enrichment with LinkedIn people", "Enrich LinkedIn", "Enrich data", "Company enrichment", "Contact form builder"]) {
+      ok(gapNamedBy(gap, nm, "x") === co(nm), `person-enrichment reads the co-occurrence of ${JSON.stringify(nm)} (${gapNamedBy(gap, nm, "x")})`);
+    }
+    ok(!gapNamedBy(gap, "Enrich Company Firmographics & Domain API for LinkedIn", "x") && co("Enrich Company Firmographics & Domain API for LinkedIn"), "the one exemption: a bare LinkedIn beside an enrichment of a company");
   }
   const { routeExcludedCategory: routeExcludedCategoryOf } = await import("../src/route-category.js");
   // A business lead: a name that enriches a lead (never a person or a

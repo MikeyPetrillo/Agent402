@@ -278,44 +278,61 @@ export const PERSONAL_DATA_PATTERNS = Object.freeze([
 // families accept, as a superset (scripts/test-capability-gaps.js holds the two
 // together).
 // A detector or redactor "finds emails" in the text it is given: not a finder.
-// The name must say so: a detector, redactor, masker, anonymizer, scrubber or
-// sanitizer by that noun, or a detect, redact, mask, strip or find IN given
-// text (a document, a string, a prompt, a log). A claim about the listing
-// itself ("PII-free", "privacy-safe", "compliant") is never one, and a name
-// that also points at a person or a person's data is never one.
+// The exemption is earned by the name's structure, never by a word a seller
+// can append to a finder: it needs a detector noun (a detector, redactor,
+// masker, anonymizer, scrubber or sanitizer) AND given-text input ("in text",
+// "from a document", "in logs"), and the name may carry no finder, lookup,
+// search, discovery, enrichment, append or guess wording, no contact word, no
+// person-verifying wording, no person and no person's data. A "find" counts
+// as the detector's own job only when its object is read in the given text
+// with no work, business or person word between ("finds emails, phone
+// numbers and IBANs in text"). A claim about the listing ("PII-free",
+// "privacy-safe") is never one.
 const DETECTOR_TOOL = / (?:detectors?|redactors?|maskers?|anonymi[sz]ers?|scrubbers?|sanitizers?) /;
-const DETECTOR_IN_TEXT = / (?:detect|detects|detecting|detection|redact|redacts|redacting|redaction|mask|masks|masking|anonymi[sz]e|anonymi[sz]es|anonymi[sz]ing|scrub|scrubs|scrubbing|strip|strips|stripping|find|finds|finding)(?: [a-z0-9]+){0,8} (?:in|from) (?:(?:a|an|the|any|your|given|supplied|provided|raw|free|plain) ){0,2}(?:text|texts|document|documents|string|strings|prompt|prompts|log|logs|blob|blobs|payload|payloads|message bodies|transcripts?) /;
+const TEXT_NOUN = "(?:text|texts|document|documents|string|strings|prompt|prompts|log|logs|blob|blobs|payload|payloads|message bodies|transcripts?)";
+const TEXT_DET = "(?:(?:a|an|the|any|your|given|supplied|provided|raw|free|plain) ){0,2}";
+const GIVEN_TEXT = new RegExp(` (?:in|from|within|inside) ${TEXT_DET}${TEXT_NOUN} `);
+// A list break (" | ") may stand inside the found list: "finds emails, phones in text".
+const FIND_IN_TEXT = new RegExp(` (?:find|finds|finding)(?: (?!(?:work|business|professional|corporate|personal|company|companies|domain|domains|anyone|anyones|someone|someones|for|of|by|at|from)(?: |$))(?:[a-z0-9]+|[|])){1,10} (?:in|within|inside) ${TEXT_DET}${TEXT_NOUN} `, "g");
+const NOT_DETECTOR = / (?:find|finds|finding|finder|finders|lookup|lookups|look up|looks up|search|searches|searching|discover|discovers|discovery|locate|locates|locator|enrich|enriches|enriching|enriched|enrichment|append|appends|appending|guess|guesses|guessing|contact|contacts) | (?:verify|verifies|verifying|verification|validate|validates|validating) (?:a |an |the |any )?(?:person|persons|people|identity|identities|someone|individual|individuals) /;
 const DETECTOR_PERSON = / (?:person|persons|people|peoples|individual|individuals|someone|someones|somebody|somebodys|anyone|anyones|anybody|anybodys|employee|employees|candidate|candidates|applicant|applicants|tenant|tenants|renter|renters|prospect|prospects|lead|leads|decision makers?) | (?:by|from|with) (?:a |their |his |her )?(?:full |first and last |first |last )?names? /;
 /** Whether a name or slug, read as plain words (" a b c "), names a detector
- *  or redactor of personal data in given text and nothing about a person.
- *  src/capability-gaps.js reads it for the email-finder family. */
+ *  or redactor of personal data in given text and nothing else a finder
+ *  would name. src/capability-gaps.js reads it for the email-finder family. */
 export function namesDetector(n) {
-  const s = String(n);
-  return (DETECTOR_TOOL.test(s) || DETECTOR_IN_TEXT.test(s)) && !DETECTOR_PERSON.test(s) && !PERSONAL_OUTPUT.test(s);
+  const s = String(n).slice(0, 4 * NAME_MAX);
+  return DETECTOR_TOOL.test(s) && GIVEN_TEXT.test(s) && !NOT_DETECTOR.test(s.replace(FIND_IN_TEXT, " ")) && !DETECTOR_PERSON.test(s) && !PERSONAL_OUTPUT.test(s);
 }
 // A finder of contacts named in so many words ("Find contacts"), not of a
 // contact page or form.
 const NAMED_CONTACT_FINDER = / (?:find|finds|locate|locates|discover|discovers) (?:(?:work|business|personal|direct|b2b|sales|verified) )?contacts? (?!(?:page|pages|form|forms|us|link|links|button) )/;
 const NAMED_EMAIL_FINDER = / (?:find|finds|finding|finder|finders|lookup|look up|discover|discovery|search|searches|locate|locator) (?:(?:work|business|professional|corporate|personal) )?emails? | emails? (?:address(?:es)? )?(?:finder|finders|lookup|lookups|look up|discovery|search|searches|locator) /;
-// Enrichment of a person is named when the two words stand together in one
-// segment ("Person Enrich", "Bulk Contact Enrichment", "Contact list
-// enrichment", "People & company enrichment"), or the enrichment comes first
-// with up to two words before the person ("Enrich a person", "Enrich Sales
-// Contact List"); never when they merely share a name ("Enrich a company:
-// firmographics, contacts", "Launch leads: every enriched launch"). A word
-// between them that names a company, a business, a domain or a website makes
-// the enrichment that subject's.
-// src/capability-gaps.js PERSON_ENRICH_NAMED is the same shape.
+// Enrichment of a person is named when an enrichment word and a person word
+// stand anywhere in one name or slug, whatever words stand between them or
+// around them ("Person Enrich", "Enrich Sales Contact List", "Enrich company
+// contacts", "Enrich a company: contacts, firmographics"): a company's
+// contacts are people. A bare "LinkedIn" is a person unless the enrichment's
+// own object is a company, a domain or a website ("Enrich Company
+// Firmographics & Domain API for LinkedIn"). A lead or a prospect beside an
+// enrichment is a lead enrichment, which matchRow refuses unless the listing
+// sells a business (aboutBusiness). src/capability-gaps.js reads the same
+// rule (namedEnrichment) for the person-enrichment family.
 const ENRICH_WORD = "(?:enrich|enriches|enriching|enrichment|enriched)";
-const PERSON_WORD = "(?:person|persons|people|peoples|contact|contacts|individual|individuals|candidate|candidates|linkedin)";
 const LEAD_WORD = "(?:lead|leads|prospect|prospects)";
-export const ENRICH_GAP_WORD = "(?!(?:company|companies|business|businesses|organization|organizations|org|orgs|firm|firms|domain|domains|website|websites|site|sites|firmographics?)(?: |$))[a-z0-9]+";
-// "Contact lead enrichment" is enrichment of a contact: a lead word may stand
-// between a person word and the enrichment.
-const namedEnrich = (who) => new RegExp(` ${who}(?: s)?(?: (?:and|or))?(?: (?:company|companies|business|businesses|organization|organizations))?(?: ${LEAD_WORD})?(?: (?:list|lists|data|profile|profiles|record|records|details|info))? ${ENRICH_WORD} | ${ENRICH_WORD}(?: ${ENRICH_GAP_WORD}){0,2} ${who} `);
-const NAMED_PERSON_ENRICH = namedEnrich(PERSON_WORD);
-// A lead or a prospect, read as the lead_enrichment pattern reads it.
-const NAMED_LEAD_ENRICH = namedEnrich(LEAD_WORD);
+const BUSINESS_NOUN = "(?:company|companies|business|businesses|organization|organizations|org|orgs|firm|firms|domain|domains|website|websites|site|sites|place|places|startup|startups|store|stores|shop|shops|restaurant|restaurants|merchant|merchants|brand|brands|vendor|vendors|employer|employers)";
+const ENRICH_ANY = new RegExp(` ${ENRICH_WORD} `);
+const PERSON_ANY = / (?:person|persons|people|peoples|contact|contacts|individual|individuals|candidate|candidates) /;
+const LINKEDIN_ANY = / linkedin /;
+const LEAD_ANY = new RegExp(` ${LEAD_WORD} `);
+const BUSINESS_ENRICH = new RegExp(` ${BUSINESS_NOUN}(?: (?:data|profile|profiles|record|records|domain|domains|firmographics?))? ${ENRICH_WORD} | ${ENRICH_WORD} (?:(?:a|an|the|any|one|its|your|public|b2b|corporate) ){0,2}${BUSINESS_NOUN} `);
+/** "person", "lead" or null: the enrichment a name or slug, read as plain
+ *  words (" a b c "), is named for. */
+export function namedEnrichment(n) {
+  const s = String(n).slice(0, 4 * NAME_MAX);
+  if (!ENRICH_ANY.test(s)) return null;
+  if (PERSON_ANY.test(s) || (LINKEDIN_ANY.test(s) && !BUSINESS_ENRICH.test(s))) return "person";
+  return LEAD_ANY.test(s) ? "lead" : null;
+}
 const NAME_MAX = 200;
 const splitCase = (s) => s.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2");
 const asciiWords = (seg) => seg.replace(/[^a-z0-9]+/g, " ").trim();
@@ -327,9 +344,9 @@ function namedPersonalData(field) {
   for (const n of new Set([nameWords(s), nameWords(splitCase(s)), flatNameWords(s), flatNameWords(splitCase(s))])) {
     if (NAMED_EMAIL_FINDER.test(n) && !namesDetector(n)) return "email_lookup";
     if (NAMED_CONTACT_FINDER.test(n)) return "contact_finder";
-    if (NAMED_PERSON_ENRICH.test(n)) return "person_enrichment";
+    if (namedEnrichment(n) === "person") return "person_enrichment";
   }
-  for (const n of new Set([nameWords(s), nameWords(splitCase(s)), flatNameWords(s), flatNameWords(splitCase(s))])) if (NAMED_LEAD_ENRICH.test(n)) return "lead_enrichment";
+  for (const n of new Set([nameWords(s), nameWords(splitCase(s)), flatNameWords(s), flatNameWords(splitCase(s))])) if (namedEnrichment(n) === "lead") return "lead_enrichment";
   return null;
 }
 
@@ -403,7 +420,7 @@ function personalOutputs(row) {
 // plate or a calling number in and its owner, subscriber or caller name out;
 // a phone registered on a messaging app or a social network and its profile
 // name; a person's home, current or last known address, relatives or known
-// associates; anyone looked up by name; an email found or guessed from a
+// associates; a work email or phone for each lead or contact; anyone looked up by name; an email found or guessed from a
 // person's name; the social profiles behind an email or a phone; staff names
 // or a company's decision makers by name; applicants screened or scored.
 const MESSAGING_APP = "(?:whatsapp|telegram|signal|viber|wechat|imessage|facebook|instagram|a messaging (?:app|service)|messaging apps?|social (?:media|networks?))";
@@ -422,6 +439,10 @@ const PERSON_DATA_OUT = new RegExp([
   " (?:staff|team members?|staff members?)(?: s)? (?:names?|emails?|email addresses|phones?|phone numbers) ",
   " decision makers?(?: [a-z0-9]+){0,3} (?:names?|contacts?|emails?|phones?|linkedin) ",
   " (?:score|scores|scoring|screen|screens|vet|vets|vetting) (?:rental |prospective )?(?:applicants|tenants|renters|job candidates) ",
+  // A work email or a phone number promised to every lead, prospect, contact
+  // or person, however the business is worded ("Adds work email, phone
+  // number and company details to every lead").
+  " (?:(?:work|business|professional|personal|direct|verified|mobile|cell) )?(?:emails?|email address(?:es)?|phones?|phone numbers?|mobile numbers?)(?: [a-z0-9]+){0,8} (?:to|for|of|on|per) (?:a |an |the |each |every |any |all |your |their |its )?(?:leads?|prospects?|contacts?|people|persons?|individuals?) ",
 ].join("|"));
 // A bare name that is itself a people-data product ("Background Check",
 // "Tenant Screening", "People Search"), whatever the description adds.
@@ -468,11 +489,21 @@ function contactScrape(row) {
   return [asText(row.name), leadOf(asText(row.description)), firstSentenceOf(asText(row.description))].some((t) => rawGate(t) && CONTACT_SCRAPE.test(plainWords(t)));
 }
 
-// A listing about a company, a business or a website that names no person
-// and no person's data (pointsAtPerson): its lead or prospect words mean a
-// business lead.
+// A listing that SELLS something about a company, a business, a place or a
+// website and names no person and no person's data (pointsAtPerson): its lead
+// or prospect words mean a business lead. The business must be what the
+// listing sells, read on its name and its lead only: the object of its verb,
+// a preposition or a determiner ("Score business websites", "for a business
+// domain", "whether each place"), or the noun its enrichment or lookup names
+// ("Company enrichment", "Business registry lookup"). A tag is never the
+// subject (a seller's search keywords), nor a business word that names a
+// returned field ("work email, phone number and company details").
+const BUSINESS_LEAD_IN = "(?:enrich|enriches|enriching|look up|looks up|lookup|search|searches|score|scores|scoring|qualify|qualifies|research|researches|crawl|crawls|scan|scans|audit|audits|rate|rates|find|finds|list|lists|return|returns|resolve|resolves|analy[sz]e|analy[sz]es|of|for|about|from|on|per|by|whether|each|every|any|a|an|the|one|its|their|your)";
+const BUSINESS_MOD = "(?:local|public|b2b|small|young|target|given|corporate|business|tech|saas|verified|external|own|new|recent|registered|lead|leads|prospect|prospects|up to|[0-9]+)";
+const FIELD_AFTER = "(?:details|detail|info|information|name|names|data|size|sizes|address|addresses|phone|phones|email|emails|logo|logos|social|socials|field|fields)";
+const BUSINESS_SUBJECT = new RegExp(` ${BUSINESS_LEAD_IN}(?: ${BUSINESS_MOD}){0,3} ${BUSINESS_NOUN} (?!${FIELD_AFTER} )| ${BUSINESS_NOUN}(?: (?:domain|domains|website|websites|registry|registration))? (?:${ENRICH_WORD}|lookup|lookups|look up|search|searches|research|registry|records|intel|intelligence|dossier|profile|profiles|verification|check|checks|scoring|score|scores|audit|audits|firmographics) `);
 function aboutBusiness(row) {
-  return [asText(row.name), tagsText(row), leadOf(asText(row.description))].some((t) => NOT_A_PERSON_SUBJECT.test(normalizeFlat(t))) && !pointsAtPerson(row);
+  return [asText(row.name), leadOf(asText(row.description)), firstSentenceOf(asText(row.description))].some((t) => BUSINESS_SUBJECT.test(plainWords(t))) && !pointsAtPerson(row);
 }
 
 function scanPatterns(row, admit) {
@@ -537,7 +568,7 @@ export function namedBusinessLeadOnly(row) {
   return kinds.length > 0 && kinds.every((k) => k === "lead_enrichment") && aboutBusiness(row);
 }
 
-export const __routeCategoryGatesForTests = Object.freeze({ rawGate, prefilter: (s) => PREFILTER.test(normalize(s)), prefilterSource: PREFILTER.source, tagNeedsPerson: TAG_NEEDS_PERSON, pointsAtPerson, aboutBusiness, matchAssumingPerson: (row) => matchRow(row, true), namedLeadOnly: (field) => namedPersonalData(field) === "lead_enrichment" });
+export const __routeCategoryGatesForTests = Object.freeze({ rawGate, prefilter: (s) => PREFILTER.test(normalize(s)), prefilterSource: PREFILTER.source, tagNeedsPerson: TAG_NEEDS_PERSON, pointsAtPerson, aboutBusiness, matchAssumingPerson: (row) => matchRow(row, true), namedLeadOnly: (field) => namedPersonalData(field) === "lead_enrichment", regexes: { DETECTOR_TOOL, GIVEN_TEXT, FIND_IN_TEXT, NOT_DETECTOR, DETECTOR_PERSON, ENRICH_ANY, PERSON_ANY, LEAD_ANY, BUSINESS_ENRICH, BUSINESS_SUBJECT, PERSON_DATA_OUT, PERSONAL_OUTPUT } });
 
 export function routeExcludedCategory(row) {
   return personalDataMatch(row) ? "personal_data" : null;

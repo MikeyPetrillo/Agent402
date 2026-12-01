@@ -16,7 +16,7 @@
 // patterns over bounded text; no model, no network.
 
 import { stockToolServed, stockQuoteEnabled } from "./tools/stock-provider.js";
-import { segmentWords, namedBusinessLeadOnly, namesDetector, ENRICH_GAP_WORD } from "./route-category.js";
+import { segmentWords, namedBusinessLeadOnly, namesDetector, namedEnrichment } from "./route-category.js";
 
 const TEXT_MAX = 500;
 // Lowercase, every run of other characters one space, padded with a space at
@@ -345,17 +345,15 @@ const namedForEmailFinder = (n) => !namesDetector(n) && (/ (?:find|finds|finder|
 const ENRICH_RE = / (?:enrich|enriches|enriching|enrichment|enriched) /;
 const PERSON_RE = / (?:person|persons|people|peoples|contact|contacts|lead|leads|prospect|prospects|individual|individuals|candidate|candidates|linkedin) /;
 const asksPersonEnrichment = (n) => ENRICH_RE.test(n) && PERSON_RE.test(n);
-// A listing is named for it when the two words stand together ("Person Enrich",
-// "Bulk Contact Enrichment") or the enrichment comes first with up to two
-// words before the person ("Enrich a person", "Enrich Sales Contact List"),
-// never when they merely share a name or a company word stands between them
-// ("Enrich a company: firmographics, contacts"); the same shape as
-// NAMED_PERSON_ENRICH in src/route-category.js. A query still asks
-// in any word order ("enrich this person's profile").
-const ENRICH_WORD = "(?:enrich|enriches|enriching|enrichment|enriched)";
-const PERSON_WORD = "(?:person|persons|people|peoples|contact|contacts|lead|leads|prospect|prospects|individual|individuals|candidate|candidates|linkedin)";
-const PERSON_ENRICH_NAMED = new RegExp(` ${PERSON_WORD}(?: s)?(?: (?:and|or))?(?: (?:company|companies|business|businesses|organization|organizations))?(?: (?:list|lists|data|profile|profiles|record|records|details|info))? ${ENRICH_WORD} | ${ENRICH_WORD}(?: ${ENRICH_GAP_WORD}){0,2} ${PERSON_WORD} `);
-const namedForPersonEnrichment = (n) => PERSON_ENRICH_NAMED.test(n);
+// A listing is named for it when an enrichment word and a person, contact,
+// lead or prospect word stand anywhere in its slug or its name, whatever
+// words stand between them (src/route-category.js namedEnrichment, the same
+// rule the category reads): a company word never excuses a person word ("Enrich
+// company contacts" is people). The one exemption is structural: a bare
+// "LinkedIn" beside an enrichment whose own object is a company, a domain or
+// a website. A lead word alone is a business lead only on a listing that
+// sells a business (handOffFamilyOf, namedBusinessLeadOnly).
+const namedForPersonEnrichment = (n) => namedEnrichment(n) !== null;
 
 // HAND-OFF ONLY. A family that carries `handOff` is listed and never bought:
 // /api/find and /api/route still name the outside sellers named for the job,

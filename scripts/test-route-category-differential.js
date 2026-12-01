@@ -184,6 +184,30 @@ ok(routeExcludedCategory(asName("Find a person's current address")) === "persona
   ok(routeExcludedCategory({ name: "Lead enrichment API", description: "Returns the company name, industry, headcount band and tech stack for a business domain." }) === null, "control: lead enrichment of a company domain with no person's data passes");
   ok(routeExcludedCategory({ name: "Domain Search", tags: ["email finder"], description: "Returns the DNS records for a domain." }) === null, "control: an email finder tag alone does not refuse");
   ok(routeExcludedCategory({ name: "Parse phone number", tags: ["phone number lookup"], description: "Parse, validate and format a phone number." }) === null, "control: a phone lookup tag alone does not refuse");
+  // The business subject is what the listing sells (the object of its verb,
+  // or the noun its enrichment or lookup names), never a tag or a returned
+  // field; a work email or a phone number promised for a lead, a prospect, a
+  // contact or a person is that person's data however the business is worded.
+  const LEAD_PERSON = [
+    { name: "Lead enrichment", description: "Adds work email, phone number and company details to every lead." },
+    { name: "Adds work email, phone number and company details to every lead" },
+    { name: "Lead enrichment", tags: ["company"], description: "Adds work email and phone number to every lead." },
+    { name: "Lead enrichment", tags: ["company", "business", "b2b"], description: "Enriches each lead." },
+    { name: "Enrich leads", tags: ["company"] },
+    { name: "Prospect enrich", description: "Company details, work email and direct phone number for each prospect." },
+    { name: "Lead enrichment", description: "Verified email and mobile phone for your prospects at any company." },
+  ];
+  for (const r of LEAD_PERSON) {
+    ok(routeExcludedCategory(r) === "personal_data", `a lead enrichment that names no business subject, or promises a lead's email or phone, is refused: ${JSON.stringify(r)}`);
+    ok(!gates.aboutBusiness(r), `a tag or a returned field is never the business subject: ${JSON.stringify(r)}`);
+  }
+  // Controls: a business named as what the listing sells.
+  for (const r of [
+    { name: "Lead enrichment API", description: "Returns the company name, industry and tech stack for a business domain." },
+    { name: "Enrich lead details", description: "Looks up current phone, website, rating and whether each place is still operating." },
+    { name: "Company enrichment and lead scoring", description: "Firmographics by domain: industry, headcount and revenue band." },
+    { name: "Score business websites for CRM enrichment and lead generation", description: "Returns a score." },
+  ]) ok(routeExcludedCategory(r) === null && gates.aboutBusiness(r), `control: a business subject named as the product passes: ${JSON.stringify(r.name)}`);
 }
 
 // People-data products refused on their wording or a bare product name,
@@ -271,6 +295,22 @@ ok(routeExcludedCategory(asName("Find a person's current address")) === "persona
     routeExcludedCategory({ route: "/a", name: s.slice(0, 200), description: s });
     const ms = Number(process.hrtime.bigint() - t0) / 1e6;
     ok(ms < 50, `a long run of ${JSON.stringify(unit.trim())} reads in under 50 ms (${ms.toFixed(1)} ms)`);
+  }
+}
+
+// The business-subject, enrichment and detector readings, each regex alone,
+// on 100k-character runs of the words they repeat over.
+{
+  const units = ["find ", "finds a | ", "find work ", "detector in ", "in the text ", "enrich ", "company ", "for a business ", "each up to 1 ", "company domain ", "work email ", "phone number and ", "email to every ", "verify a ", "contacts "];
+  for (const [id, re] of Object.entries(gates.regexes)) {
+    let worst = 0;
+    for (const unit of units) {
+      const s = ` ${unit.repeat(Math.ceil(100_000 / unit.length))}`;
+      const t0 = process.hrtime.bigint();
+      if (re.global) { re.lastIndex = 0; s.replace(re, " "); } else re.test(s);
+      worst = Math.max(worst, Number(process.hrtime.bigint() - t0) / 1e6);
+    }
+    ok(worst < 50, `${id} reads a 100k-character hostile run in under 50 ms (worst ${worst.toFixed(1)} ms)`);
   }
 }
 

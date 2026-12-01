@@ -94,6 +94,10 @@ const POSITIVES = [
   { route: "/v1/domain", name: "Domain Search", description: "Returns verified email addresses for a domain.", tags: ["email finder"] },
   { route: "/v1/x", name: "Lead enrichment API", description: "Returns the full name, job title, LinkedIn profile and direct phone for a business email address." },
   { route: "/v1/x", name: "Lead Enrich", description: "Enrich a lead by email: name, title, company, LinkedIn." },
+  // An enrichment and a lead word with no business named as the product.
+  { route: "/v1/launches", name: "Launch leads: every enriched launch", description: "Startups that launched this week." },
+  // A company's contacts are people.
+  { route: "/v1/x", name: "Enrich a company: contacts, firmographics", description: "Returns it." },
 ];
 const CONTROLS = [
   { route: "/api/company-enrich", name: "Company enrich", description: "Org enrich / company enrichment by domain or name. Firmographics pack: name, employees, country, industry, website." },
@@ -126,12 +130,14 @@ const CONTROLS = [
   { route: "/v1/booking", name: "Booking link", description: "Find a restaurant's online booking link from its website.", tags: ["Business phone lookup", "Lead enrichment"] },
   { route: "/v1/domain", name: "Domain Search", description: "Returns DNS records for a domain.", tags: ["email finder"] },
   // Enrichment named apart from any person word.
-  { route: "/v1/launches", name: "Launch leads: every enriched launch", description: "Startups that launched this week." },
+  // A lead word beside an enrichment is a business lead only when the listing
+  // names the business as what it sells (src/route-category.js aboutBusiness).
+  { route: "/v1/launches", name: "Launch leads: every enriched launch", description: "Lists startups that launched this week." },
   { route: "/v1/score", name: "Score business websites for CRM enrichment and lead generation", description: "Returns a score." },
   // A detector finds emails in the text it is given; a company's lead
   // enrichment in a use list; an audit of a site's contact discovery; a
   // business lead (places).
-  { route: "/v1/scan/pii", name: "PII detector and redactor: finds emails, phone numbers and IBANs", description: "Masked findings with positions in text or a URL." },
+  { route: "/v1/scan/pii", name: "PII detector and redactor: finds emails, phone numbers and IBANs in text", description: "Masked findings with positions in text or a URL." },
   { route: "/api/pa-business", name: "Business registry lookup", description: "Search state business-registration records by company name for vendor verification, due diligence, and lead enrichment. Returns filing number and registered address." },
   { route: "/v1/contact-discovery-audit", slug: "seo_contact_discovery_audit", name: "Contact page audit", description: "Returns an audit of a public website." },
   { route: "/v1/leads.enrich", name: "Enrich lead details", description: "Looks up current phone, website, rating and whether each place is still operating." },
@@ -172,7 +178,14 @@ for (const r of CONTROLS) ok(personalDataMatch(r) === null && routeExcludedCateg
   for (const name of ["Find Work Emails (PII-free)", "PII-free email finder: find anyone's work email"]) {
     ok(handOffFamilyOf({ slug: "x", name })?.id === "email-finder", `a self-described PII-free finder stays email-finder hand-off: ${JSON.stringify(name)}`);
   }
-  for (const name of ["PII detector and redactor: finds emails, phone numbers and IBANs", "Email redactor: finds emails in text", "Detect and redact personal data in text before sending it to an LLM or log: emails, phone numbers"]) {
+  // A detector word added to a finder never exempts it: the exemption needs a
+  // detector noun AND given-text input, and no finder, lookup, search,
+  // enrichment, append, person-verifying or contact wording beside them.
+  for (const name of ["Find Work Emails Detector", "Email Finder + PII Detector", "PII Redactor and Email Finder", "Find Work Emails Detector in text", "Email lookup redactor for documents", "Email search scrubber in logs", "PII detector and redactor: finds emails, phone numbers and IBANs"]) {
+    ok(routeExcludedCategory({ route: "/api/x", slug: "x", name, description: "Returns it." }) === "personal_data", `a finder with a detector word is refused: ${JSON.stringify(name)}`);
+    ok(handOffFamilyOf({ slug: "x", name })?.id === "email-finder", `a finder with a detector word stays email-finder hand-off: ${JSON.stringify(name)}`);
+  }
+  for (const name of ["PII detector and redactor: finds emails, phone numbers and IBANs in text", "Email redactor: finds emails in text", "Detect and redact personal data in text before sending it to an LLM or log: emails, phone numbers", "PII redactor: masks emails and phone numbers in documents"]) {
     ok(routeExcludedCategory({ route: "/api/x", slug: "x", name, description: "Returns it." }) === null && handOffFamilyOf({ slug: "x", name }) === null, `CONTROL a named detector or redactor of given text passes: ${JSON.stringify(name)}`);
   }
 }
