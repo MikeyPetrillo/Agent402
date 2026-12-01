@@ -1,6 +1,7 @@
 // Operator reads: the returning-wallet price, Tempo gas sponsorship, sales by
 // payer origin, router calls, judge timing, tool failures, onchain-sql
-// queries, discovery refusals, the direct upstream and the tweet queue.
+// queries, discovery refusals, people-data delivery bars, the direct upstream
+// and the tweet queue.
 //
 // Moved from src/server.js unchanged. Importing this module has no effect:
 // the exported function runs the moved code, and src/server.js calls it at the
@@ -9,6 +10,7 @@
 // lines keep their indentation, so every handler keeps its source text;
 // scripts read them inlined back into server.js through
 // scripts/lib/server-source.js.
+import express from "express";
 import { directUpstreamBalanceStatus, directUpstreamSpendStatus } from "../direct-upstream-spend.js";
 import { discoveryRefusalsReport } from "../discovery-refusals.js";
 import { directPriceBookReport } from "../gateway-direct-pricebook.js";
@@ -18,6 +20,7 @@ import { ownWalletMatch } from "../own-wallets.js";
 import { MAX_DAYS as PAYER_ORIGIN_MAX_DAYS, ourPayers, splitSalesByOrigin, windowOf as payerOriginWindow } from "../payer-origin.js";
 import { robinhoodOrderView } from "../payments.js";
 import { returningWalletStatus } from "../returning-wallet.js";
+import { peopleDeliveryReport, unbarSellerForPeopleData } from "../router-people-delivery.js";
 import { MAX_DAYS as ROUTER_CALLS_MAX_DAYS, routerCallStore, routerCallsReport, windowOf as routerCallsWindow } from "../router-calls.js";
 import { externalReturnRateAsync, salesLedgerReady, x402SalesWindow } from "../sales-ledger.js";
 import { sqlQueryStatsReport } from "../sql-query-stats.js";
@@ -124,6 +127,25 @@ app.get("/__operator/onchain-sql-queries.json", async (req, res) => {
 app.get("/__operator/discovery-refusals.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   res.set("Cache-Control", "private, no-store").json(await discoveryRefusalsReport());
+});
+// Outside sellers whose answer, bought by route-and-execute, held a person's
+// data (src/router-people-delivery.js): each barred seller's host, when and
+// which pattern, and the recent events (host, route path, chain, pattern;
+// never an answer).
+app.get("/__operator/people-delivery.json", (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store").json(peopleDeliveryReport());
+});
+// Lift a people-data delivery bar: {seller, note}. Recorded with who (the
+// header token or the browser session), when and the note.
+app.post("/__operator/people-delivery/unbar", express.json({ limit: "8kb" }), async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  const { seller, note } = req.body || {};
+  if (typeof seller !== "string" || !seller.trim()) return res.status(400).set("Cache-Control", "no-store").json({ error: 'pass {"seller":"https://seller.example","note":"why"}' });
+  const by = req.get("x-operator-token") || /^bearer\s/i.test(req.get("authorization") || "") ? "operator-token" : "operator-session";
+  const r = await unbarSellerForPeopleData({ seller, note: typeof note === "string" ? note : "", by });
+  if (r.error && !r.lift) return res.status(400).set("Cache-Control", "no-store").json({ error: r.error });
+  return res.status(r.ok ? 200 : 503).set("Cache-Control", "private, no-store").json(r);
 });
 // Direct-upstream A/B (src/gateway-direct-upstream.js): attempts, failures by
 // bucket and p50/p90 latency per upstream for the listed model ids.

@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1181 variables in 117 groups.
+1184 variables in 117 groups.
 
 ## Contents
 
@@ -476,7 +476,7 @@ holds it.
 | --- | --- | --- | --- |
 | `FREE_ALERTS` | Free alerts. |  | `src/server.js` |
 | `FREE_ALERTS_SECRET` | Free alerts secret (a credential, set on the host). |  | `src/server.js` |
-| `FREE_MODE` | true disables every payment gate (local development and tests only); identity-bound routes then have no verified payer. |  | `src/aws-marketplace-gate.js`, `src/connector-pay.js`, `src/managed-agents-page.js` and 12 more |
+| `FREE_MODE` | true disables every payment gate (local development and tests only); identity-bound routes then have no verified payer. |  | `src/aws-marketplace-gate.js`, `src/connector-pay.js`, `src/managed-agents-page.js` and 13 more |
 
 ## FUNDING
 
@@ -1138,6 +1138,9 @@ holds it.
 | `ROUTER_CALLS_FILE` | File (NDJSON, appended) of the paid router call records the operator's /__operator/router-calls.json reads (the state database holds them, append-only, when one is configured). | `/data/router-calls.ndjson` | `src/router-calls.js` |
 | `ROUTER_CALLS_KEEP_DAYS` | Days of paid router call records kept: a whole number held between 30 and 90 (default 90). |  | `src/router-calls.js` |
 | `ROUTER_EXCLUDED_SELLER_HASHES` | Extra sellers the router never buys from, as a comma list of digests (sha256 of the lowercased registrable domain, first 20 hex); a host or any parent domain that hashes to one is excluded, while discovery still lists it. |  | `src/router-listed-only.js` |
+| `ROUTER_PEOPLE_JUDGE` | Router people-data judge on the buy path; off disables it (the personal-data rule alone decides). |  | `src/tool-judge.js` |
+| `ROUTER_PEOPLE_JUDGE_PROBABILITY` | Router people-data judge: the probability at or above which a listing is not bought. |  | `src/tool-judge.js` |
+| `ROUTER_PEOPLE_JUDGE_TIMEOUT_MS` | Router people-data judge timeout, in milliseconds. |  | `src/tool-judge.js` |
 | `ROUTER_QUERY_DEADLINE_MS` | Router query deadline, in milliseconds. | `10000` | `src/router-pool.js` |
 | `ROUTER_QUEUE_MAX` | Router queue maximum. | `256` | `src/router-pool.js` |
 | `ROUTER_WORKERS` | Router worker threads (0 or off keeps queries on the serving thread; unset: 1 while the index crawler runs, else 0; at most 4). |  | `src/router-pool.js` |
