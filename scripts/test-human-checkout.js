@@ -86,6 +86,24 @@ ok(sess.url && sess.id === "cs_new", "createSession returns a Stripe Checkout ur
 await hc.createSession("research", "Q".repeat(1200));
 ok(stripe._last.metadata.input.length === 500 && stripe._last.metadata.input3.length === 200, "createSession chunks a 1200-char input across metadata keys");
 ok(stripe._last.allow_promotion_codes === true, "one-shot Checkout accepts promotion codes (dashboard-created first-report / partner codes)");
+// Tax fields (src/checkout-tax.js): billing address, tax ID, a saved Customer,
+// a digital-service tax code and a tax-included price; the computed tax only
+// while STRIPE_AUTOMATIC_TAX=true.
+{
+  const { REPORT_TAX_CODE } = await import("../src/checkout-tax.js");
+  const a = stripe._last, line = a.line_items[0].price_data;
+  ok(a.billing_address_collection === "required" && a.tax_id_collection?.enabled === true && a.customer_creation === "always", "the report checkout collects the billing address and a tax ID and saves a Customer");
+  ok(line.tax_behavior === "inclusive" && line.product_data.tax_code === REPORT_TAX_CODE && /^txcd_\d{8}$/.test(REPORT_TAX_CODE), "the report line carries a tax code and a tax-included price");
+  const prevTax = process.env.STRIPE_AUTOMATIC_TAX;
+  delete process.env.STRIPE_AUTOMATIC_TAX;
+  await hc.createSession("dossier", "AAPL");
+  ok(stripe._last.automatic_tax === undefined, "STRIPE_AUTOMATIC_TAX unset: no computed tax (as before)");
+  process.env.STRIPE_AUTOMATIC_TAX = "true";
+  await hc.createSession("dossier", "AAPL");
+  ok(stripe._last.automatic_tax?.enabled === true, "STRIPE_AUTOMATIC_TAX=true: the tax is computed");
+  if (prevTax === undefined) delete process.env.STRIPE_AUTOMATIC_TAX; else process.env.STRIPE_AUTOMATIC_TAX = prevTax;
+  await hc.createSession("research", "Q".repeat(1200));
+}
 // Consent and disclosures before purchase (src/checkout-consent.js).
 {
   const { REPORT_REFUND_LINE, termsAcceptanceMessage } = await import("../src/checkout-consent.js");

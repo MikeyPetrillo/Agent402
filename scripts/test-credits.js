@@ -373,7 +373,10 @@ try { rmSync(DIR, { recursive: true, force: true }); } catch { /* ignore */ }
     checkout: { sessions: { retrieve: async (id) => { if (!ls[id]) throw new Error("no"); return ls[id]; } } },
     paymentIntents: { retrieve: async (id) => ({ id, latest_charge: { amount_refunded: refundedCents[id] || 0, payment_method_details: { card: { fingerprint: fp[id] || null } } } }) },
     refunds: { create: async (a) => { refunds.push(a); return { id: "re_" + refunds.length }; } },
+    // The Customer's tax IDs as Stripe reports them after its check with the authority.
+    customers: { listTaxIds: async (customer) => ({ data: vatChecks[customer] || [] }) },
   };
+  const vatChecks = {}; // customer -> [{ type, value, verification: { status } }]
   let t = Date.parse("2026-10-28T12:00:00Z");
   const lc = createCredits({ stripe: lstripe, baseUrl: "https://agent402.tools", storeDir: LDIR, now: () => t, log: () => {} });
   const buy = (id, { email = "a@x.com", card = "fp_a", pack = "credits-100" } = {}) => {
@@ -506,8 +509,9 @@ try { rmSync(DIR, { recursive: true, force: true }); } catch { /* ignore */ }
   await lc.markRefusalRefunded("cs_stuck");
   ok(!(await lc.refusalsToRefund()).includes("cs_stuck") && (await lc.claim("cs_stuck")).refunded === true, "marking it refunded clears it");
   // An EU or UK billing address needs a business tax ID.
-  const euBuy = (id, { country, taxIds = [] }) => {
-    ls[id] = { id, mode: "payment", payment_status: "paid", payment_intent: "pi_" + id, customer_details: { email: `${id}@x.com`, address: { country }, tax_ids: taxIds }, metadata: { credits_pack: "credits-20" } };
+  const euBuy = (id, { country, taxIds = [], vat = "verified" }) => {
+    ls[id] = { id, mode: "payment", payment_status: "paid", payment_intent: "pi_" + id, customer: "cus_" + id, customer_details: { email: `${id}@x.com`, address: { country }, tax_ids: taxIds }, metadata: { credits_pack: "credits-20" } };
+    vatChecks["cus_" + id] = taxIds.map((x) => ({ ...x, customer: "cus_" + id, verification: { status: vat } }));
     fp["pi_" + id] = "fp_" + id;
     return lc.claim(id);
   };
@@ -519,6 +523,32 @@ try { rmSync(DIR, { recursive: true, force: true }); } catch { /* ignore */ }
   ok((await euBuy("cs_de2", { country: "DE", taxIds: [{ type: "eu_vat", value: "DE123456789" }] })).status === "minted", "an EU business with a VAT ID is issued a key");
   ok((await euBuy("cs_de3", { country: "DE", taxIds: [{ type: "us_ein", value: "12-3456789" }] })).status === "tax_id_required", "a tax ID that is not an EU or UK VAT number does not count");
   ok((await euBuy("cs_us", { country: "US" })).status === "minted" && (await euBuy("cs_ch", { country: "CH" })).status === "minted", "other countries are unaffected");
+  // A VAT number with the right format is not enough: only one the tax
+  // authority confirms (the saved Customer's tax ID, verification.status) is.
+  {
+    const r1 = refunds.length;
+    const un = await euBuy("cs_vat_un", { country: "DE", taxIds: [{ type: "eu_vat", value: "DE999999999" }], vat: "unverified" });
+    ok(un.status === "tax_id_required" && un.refunded === true && refunds.length === r1 + 1 && !un.key, "an unverified VAT number issues no key and is refunded");
+    // Live control: the same purchase with a verified number is issued a key.
+    ok((await euBuy("cs_vat_ok", { country: "DE", taxIds: [{ type: "eu_vat", value: "DE 999 999 999" }], vat: "verified" })).status === "minted", "control: a verified VAT number is issued a key");
+    const r2 = refunds.length;
+    const pend = await euBuy("cs_vat_pend", { country: "FR", taxIds: [{ type: "eu_vat", value: "FR12345678901" }], vat: "pending" });
+    ok(pend.status === "tax_id_pending" && refunds.length === r2 && !pend.key, "a VAT number still being checked holds the session: no key, no refund");
+    ok((await lc.taxIdHolds()).some((h) => h.sessionId === "cs_vat_pend"), "the held session is listed for the operator");
+    ok((await euBuy("cs_vat_na", { country: "GB", taxIds: [{ type: "gb_vat", value: "GB123456789" }], vat: "unavailable" })).status === "tax_id_pending", "an unavailable check holds too");
+    // The check finishes: the webhook claims the held session again.
+    vatChecks.cus_cs_vat_pend[0].verification.status = "verified";
+    ok((await lc.taxIdUpdated("cus_cs_vat_pend")) === 1 && (await lc.claim("cs_vat_pend")).status === "claimed", "a check that verifies later issues the key through the webhook");
+    ok(!(await lc.taxIdHolds()).some((h) => h.sessionId === "cs_vat_pend"), "an issued session leaves the held list");
+    // The operator decides a held session: refund.
+    const r3 = refunds.length;
+    const out = await lc.resolveTaxIdHold("cs_vat_na", "refund");
+    ok(out?.status === "tax_id_required" && refunds.length === r3 + 1 && !(await lc.taxIdHolds()).some((h) => h.sessionId === "cs_vat_na"), "the operator's refund decision refunds a held session and clears it");
+    // Or verified after a check by hand.
+    await euBuy("cs_vat_hand", { country: "IE", taxIds: [{ type: "eu_vat", value: "IE1234567T" }], vat: "pending" });
+    ok((await lc.resolveTaxIdHold("cs_vat_hand", "verified"))?.status === "minted", "the operator's verified decision issues the key");
+    ok((await lc.resolveTaxIdHold("cs_nope", "refund")) === null, "a session that is not held is not decided");
+  }
   process.env.CREDITS_EU_UK_REQUIRE_TAX_ID = "off";
   ok((await euBuy("cs_fr", { country: "FR" })).status === "minted", "CREDITS_EU_UK_REQUIRE_TAX_ID=off lifts the rule");
   delete process.env.CREDITS_EU_UK_REQUIRE_TAX_ID;

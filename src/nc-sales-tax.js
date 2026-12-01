@@ -19,8 +19,17 @@
 // pack was bought with, and a per-call card payment carries its own. Prices
 // are tax-included and the same everywhere (G.S. 105-164.7(2) allows this
 // when a statement says the price includes the tax; the terms, the checkout
-// and each taxable tool's page say so). Wallet payments carry no address and
-// are not sourced here.
+// and each taxable tool's page say so).
+//
+// A wallet payment carries no address. A network region is not an address,
+// so G.S. 105-164.4B(a)(5) sources such a sale to where the answer was first
+// available for transmission (our hosting region, outside North Carolina).
+// Conservatively, a wallet sale of a taxable route whose proven region (the
+// CDN's own location header on a request proven to come through it, the
+// sales ledger's buyer_region, src/buyer-location.js) is US-NC is treated as
+// sourced to North Carolina and its tax is remitted from our net: the
+// report's walletSalesFromNc line. A wallet sale with no proven region stays
+// unsourced and is counted (walletSalesWithoutRegion), never dropped.
 //
 // The report is built from the sales ledger, which every server shares, so
 // it holds every replica's sales and survives restarts: per calendar month
@@ -80,7 +89,8 @@ export async function ncTaxReport(rows, { billingForKey, billingForPayment }) {
     const z = (m.byZip[zip] ||= { grossReceiptsUsd: 0, calls: 0 });
     z.grossReceiptsUsd += gross; z.calls += 1;
   };
-  let unknownAddress = 0;
+  let unknownAddress = 0, walletWithoutRegion = 0;
+  const walletNc = {};
   for (const r of Array.isArray(rows) ? rows : []) {
     if (!ncTaxableKind(r?.slug) || !(Number(r.priceUsd) > 0)) continue;
     const tx = typeof r.tx === "string" ? r.tx : "";
@@ -91,7 +101,15 @@ export async function ncTaxReport(rows, { billingForKey, billingForPayment }) {
     const isCard = rail ? rail === "card" && /^pi_/.test(tx) : /^pi_/.test(tx);
     if (isCredits && typeof r.payer === "string" && r.payer) { source = "credits"; billing = billingForKey(r.payer); }
     else if (isCard) { source = "card"; billing = await billingForPayment(tx); }
-    else continue; // a wallet payment: no billing address
+    else {
+      // A wallet payment: no billing address; sourced to NC only on a proven US-NC region.
+      const region = typeof r.buyerRegion === "string" ? r.buyerRegion.toUpperCase() : "";
+      if (!region) { walletWithoutRegion++; continue; }
+      if (region !== "US-NC") continue;
+      const w = (walletNc[monthOf(r.ts)] ||= { grossReceiptsUsd: 0, calls: 0 });
+      w.grossReceiptsUsd += Number(r.priceUsd); w.calls += 1;
+      continue;
+    }
     if (!billing) { unknownAddress++; continue; }
     if (!isNcBilling(billing)) continue;
     add(monthOf(r.ts), zip5(billing.postal), Number(r.priceUsd), source);
@@ -101,5 +119,6 @@ export async function ncTaxReport(rows, { billingForKey, billingForPayment }) {
     m.grossReceiptsUsd = round(m.grossReceiptsUsd);
     m.byZip = Object.fromEntries(Object.entries(m.byZip).sort().map(([z, v]) => [z, { grossReceiptsUsd: round(v.grossReceiptsUsd), calls: v.calls }]));
   }
-  return { months, cardFundedSalesWithoutAddress: unknownAddress };
+  for (const w of Object.values(walletNc)) w.grossReceiptsUsd = round(w.grossReceiptsUsd);
+  return { months, cardFundedSalesWithoutAddress: unknownAddress, walletSalesFromNc: walletNc, walletSalesWithoutRegion: walletWithoutRegion };
 }

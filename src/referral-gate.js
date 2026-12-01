@@ -102,6 +102,7 @@ import { DEFAULT_KEY_BUDGET_USD, DEFAULT_GLOBAL_BUDGET_USD } from "./hangup-forg
 import { SWEEP_CHAIN_BUDGET_MS, SWEEP_UNCONFIRMED_BUDGET_SHARE } from "./referral-book.js";
 import { cdnSyncLeftMs } from "./cdn-sync-window.js";
 import { resaleClearanceRefusal, refAnswerOf } from "./resale-terms.js";
+import { saleLocationOf } from "./buyer-location.js";
 
 export const REFERRAL_NETWORK = "eip155:8453";
 export const REFERRAL_CHAIN_ID = 8453;
@@ -2193,6 +2194,8 @@ export function createReferralGate({
         payer, tx, synthetic: req ? !!isSynthetic(req) : false, responseSha256: sha, via: req ? salePathOf(req) : null,
         // The buyer's gross in USDC base units (the price_usd above is our net).
         asset: REFERRAL_ASSET, tokenAmount: String(money.grossUnits),
+        // The buyer's proven country and region, for tax records.
+        ...(req ? saleLocationOf(req) : {}),
       });
     } catch { return false; }
     if (entry) entry.saleBooked = true;

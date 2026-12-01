@@ -59,6 +59,7 @@ import { createHash } from "node:crypto";
 import { limiterKey } from "./rate-limit.js";
 import { AWS_LISTING_SLUGS } from "./aws-listing.js";
 import { createAwsUnansweredBook, awsUnansweredWord } from "./aws-unanswered.js";
+import { saleLocationOf } from "./buyer-location.js";
 
 export const AWS_NETWORK = "aws:base";
 export const AWS_RAIL = "aws";
@@ -575,7 +576,7 @@ export async function createAwsMarketplaceGate({
         try {
           // A buy from one of our own AWS buyers is ours: booked internal.
           const own = isOwnAwsBuyer(config.ownBuyers, pay.buyer);
-          recordSale({ slug: def.slug, priceUsd: flatUsdOf(def), quoteUsd: flatUsdOf(def), rail: AWS_RAIL, network: AWS_NETWORK, payer: null, tx: pay.paymentId, wire: AWS_WIRE, synthetic: own || isSynthetic(req) });
+          recordSale({ slug: def.slug, priceUsd: flatUsdOf(def), quoteUsd: flatUsdOf(def), rail: AWS_RAIL, network: AWS_NETWORK, payer: null, tx: pay.paymentId, wire: AWS_WIRE, synthetic: own || isSynthetic(req), ...saleLocationOf(req) });
           counters.booked++;
           if (own) counters.bookedOwn++;
         } catch { /* booking never fails a served call */ }

@@ -935,6 +935,7 @@ import { routerPurchasesSnapshot, routerPurchaseStore } from "./router-purchases
 import { createSharedPayToStore, parseSharedPayTosEnv } from "./shared-paytos.js";
 import { paysThirdParty } from "./third-party-routes.js";
 import { ncTaxReport, NC_TAXABLE_SLUGS, monthBounds } from "./nc-sales-tax.js";
+import { saleLocationOf, billingLocationOf } from "./buyer-location.js";
 import { evidenceWatchList, LOW_VOLUME_USD } from "./evidence-watch.js";
 import { outboundDestinationStore } from "./outbound-destinations.js";
 import { stateStoresReady, stateStoresLoaded, stateDbStatus, stateDbEnabled, stopLeases, releaseHeldLeases, closeStateDb, setUnloadedStoresProbe, unloadedStateStores, stateQueryStats, stateQuery, stateDbSchema } from "./state-db.js";
@@ -4028,8 +4029,8 @@ try {
     // Each paid period (the first invoice and every renewal) gets a signed
     // receipt while receipts are served (src/receipt-signing.js).
     signPeriod: (d) => (receiptsServed() ? createSubscriptionReceipt({ iss: BASE_URL, ...d }) : null),
-    onInvoicePaid: ({ invoiceId, product, amountUsd, source }) => {
-      recordSale({ slug: product || "monitor", priceUsd: amountUsd, rail: "card", network: "stripe", payer: null, tx: invoiceId, wire: "stripe-subscription", source });
+    onInvoicePaid: ({ invoiceId, product, amountUsd, source, billing }) => {
+      recordSale({ slug: product || "monitor", priceUsd: amountUsd, rail: "card", network: "stripe", payer: null, tx: invoiceId, wire: "stripe-subscription", source, ...billingLocationOf(billing) });
       try { capturePostHogHumanFunnel({ step: "monitor_paid", product: product || "monitor", priceUsd: amountUsd }); } catch { /* telemetry never breaks the request */ }
     },
     // One-shot payment sessions are fulfilled from the webhook too, so a buyer
@@ -4052,6 +4053,8 @@ try {
     onFraudWarning: (paymentIntent, o) => (_credits ? _credits.fraudWarning(paymentIntent, o) : null),
     // A credits payment that did not go through counts against its purchase checks.
     onPaymentFailed: (f) => (_credits ? _credits.notePaymentFailed(f) : null),
+    // A VAT number's check finished: a credits session held for it is claimed again.
+    onTaxIdUpdated: (customer) => (_credits ? _credits.taxIdUpdated(customer) : null),
   }) : null;
 } catch (e) { console.warn("[monitors] subscriptions init failed:", String(e?.message || e).slice(0, 200)); _subs = null; }
 // The SAME monitor products, subscribed to with a WALLET instead of a card
@@ -4110,8 +4113,9 @@ try {
     // A pack PURCHASE is cash received, not revenue earned: booked on the
     // non-paying rail "card-prepaid" for reconciliation, so /revenue counts
     // the money once - when it is spent (rail "credits" below).
-    onLoad: ({ pack, priceUsd, keyId, paymentIntent }) => recordSale({ slug: `credits:${pack}`, priceUsd, rail: "card-prepaid", network: "stripe", payer: keyId, tx: paymentIntent, wire: "stripe-checkout" }),
-    onDebit: ({ slug, priceUsd, keyId, via }) => recordSale({ slug, priceUsd, rail: "credits", network: "stripe", payer: keyId, tx: null, wire: "credits", via }),
+    // Both carry the key's billing country and region (src/buyer-location.js).
+    onLoad: ({ pack, priceUsd, keyId, paymentIntent, billing }) => recordSale({ slug: `credits:${pack}`, priceUsd, rail: "card-prepaid", network: "stripe", payer: keyId, tx: paymentIntent, wire: "stripe-checkout", ...billingLocationOf(billing) }),
+    onDebit: ({ slug, priceUsd, keyId, via, billing }) => recordSale({ slug, priceUsd, rail: "credits", network: "stripe", payer: keyId, tx: null, wire: "credits", via, ...billingLocationOf(billing) }),
     // Our own emails (src/credits-account.js), sent only while credits are on sale.
     onLowBalance: (n) => { void _creditsAccount?.sendLowBalance(n); },
     onReceipt: (r) => { void _creditsAccount?.sendReceipt(r); },
@@ -6307,7 +6311,7 @@ if (_credits) {
   });
   app.get("/__operator/credits.json", async (req, res) => {
     if (!operatorAuthed(req)) return operatorNotFound(req, res);
-    res.set("Cache-Control", "no-store").json({ ...(await _credits.status()), keyAttempts: _credits.badKeyStats(), refusalsToRefund: await _credits.refusalsToRefund(), refundRequestsOwed: await _credits.refundRequestsOwed(), fraudReviews: await _credits.fraudReviews(), disputesToReview: await _credits.disputesToReview() });
+    res.set("Cache-Control", "no-store").json({ ...(await _credits.status()), keyAttempts: _credits.badKeyStats(), refusalsToRefund: await _credits.refusalsToRefund(), taxIdHolds: await _credits.taxIdHolds(), refundRequestsOwed: await _credits.refundRequestsOwed(), fraudReviews: await _credits.fraudReviews(), disputesToReview: await _credits.disputesToReview() });
   });
   // After reading a dispute's outcome in Stripe (one closed with a status
   // neither won nor lost, listed as disputesToReview): records it, lost takes
@@ -6325,6 +6329,18 @@ if (_credits) {
   });
   // After refunding a refused purchase by hand in Stripe: clears it from
   // creditsRefunds. Body { session: "cs_..." }.
+  // A paid session held for its VAT number's check (taxIdHolds): "verified"
+  // after a check by hand issues the key; "refund" refunds it in full.
+  app.post("/__operator/credits/tax-id-hold", express.json(), async (req, res) => {
+    if (!operatorAuthed(req)) return operatorNotFound(req, res);
+    const s = String(req.body?.session || ""), decision = String(req.body?.decision || "");
+    if (!/^cs_[A-Za-z0-9_]+$/.test(s) || (decision !== "verified" && decision !== "refund")) return res.status(400).json({ error: "session (cs_...) and decision (verified or refund) are required" });
+    try {
+      const out = await _credits.resolveTaxIdHold(s, decision);
+      if (!out) return res.status(404).json({ error: "that session is not held for a VAT number" });
+      res.json({ ok: true, session: s, decision, status: out.status });
+    } catch (e) { res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
+  });
   app.post("/__operator/credits/refusal-refunded", express.json(), async (req, res) => {
     if (!operatorAuthed(req)) return operatorNotFound(req, res);
     const s = String(req.body?.session || "");
@@ -6366,8 +6382,8 @@ if (humanCheckoutEnabled()) {
       // Card sales land in the SAME sales ledger as x402 settlements (rail
       // "card", network "stripe", the PaymentIntent as tx) so /revenue and the
       // operator surfaces see the human front door.
-      onSale: ({ product, priceUsd, paymentIntent, source }) => {
-        recordSale({ slug: product, priceUsd, rail: "card", network: "stripe", payer: null, tx: paymentIntent, wire: "stripe-checkout", source });
+      onSale: ({ product, priceUsd, paymentIntent, source, billing }) => {
+        recordSale({ slug: product, priceUsd, rail: "card", network: "stripe", payer: null, tx: paymentIntent, wire: "stripe-checkout", source, ...billingLocationOf(billing) });
         try { capturePostHogHumanFunnel({ step: "paid", product, priceUsd }); } catch { /* telemetry never breaks the request */ }
       },
       // A signed receipt over the purchase and the delivered report, while
@@ -7014,10 +7030,12 @@ app.get("/__operator/nc-sales-tax.json", async (req, res) => {
       },
     });
     res.set("Cache-Control", "no-store").json({
-      note: "gross receipts are tax-included: card-funded sales (credits keys and per-call card payments) of the taxable routes, billed to a North Carolina address. Tax in a tax-included amount = gross x r / (1 + r) at the combined state and county rate r for each billing ZIP's county. Wallet payments carry no address and are not included.",
+      note: "gross receipts are tax-included: card-funded sales (credits keys and per-call card payments) of the taxable routes, billed to a North Carolina address. Tax in a tax-included amount = gross x r / (1 + r) at the combined state and county rate r for each billing ZIP's county. Wallet payments carry no address: walletSalesFromNc counts wallet sales of the taxable routes whose proven network region is US-NC (treated as NC-sourced, tax remitted from net); walletSalesWithoutRegion counts those with no proven region (unsourced).",
       taxableRoutes: NC_TAXABLE_SLUGS,
       months: report.months,
       cardFundedSalesWithoutAddress: report.cardFundedSalesWithoutAddress,
+      walletSalesFromNc: report.walletSalesFromNc,
+      walletSalesWithoutRegion: report.walletSalesWithoutRegion,
     });
   } catch (e) {
     res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) });
@@ -12290,7 +12308,7 @@ app.use(createIdempotency({
       // evidence before a later owed insert can land.
       ledgerShared: refundLedgerBackend === "pg",
       book: ({ tx, network, payer, priceUsd }) => bookCappedServe({
-        slug: def.slug, tx, network, payer, priceUsd, wire: x402WireOf(req), ...tokenColumnsOf(paidTokenOf(paymentHeaderOf(req))),
+        slug: def.slug, tx, network, payer, priceUsd, wire: x402WireOf(req), ...tokenColumnsOf(paidTokenOf(paymentHeaderOf(req))), ...saleLocationOf(req),
         synthetic: isSyntheticRequest(req), internal: isSyntheticRequest(req) || isOwnWallet(payer), ownWallet: isOwnWallet(payer),
         clientUa: String(req.headers["user-agent"] || "").trim().split(/\s+/)[0].slice(0, 40) || null,
       }, {
@@ -13271,6 +13289,9 @@ app.use((req, res, next) => {
             // The token paid in and its base-unit amount (x402 only; card,
             // credits and Tempo carry none here). Never a USD figure.
             ...(rail === "usdc" && !req.tempoSettled && !req.stripeSettled ? tokenColumnsOf(paidTokenOf(paymentHeaderOf(req), settleReceipt)) : {}),
+            // The buyer's country and region for tax records, from the CDN's
+            // own headers on a request proven to come through it (src/buyer-location.js).
+            ...saleLocationOf(req),
           });
           // A Tempo push transfer booked as owed when its first request was
           // refused on input is now claimed and served: void that debt.

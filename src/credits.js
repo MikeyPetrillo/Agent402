@@ -146,6 +146,11 @@ const refusalRefunded = (v) => { const o = refusalOutcome(v); return o === "refu
 // a consumer there from the first sale, so a buyer billed there gives a
 // business tax ID (CREDITS_EU_UK_REQUIRE_TAX_ID=off lifts this).
 const EU_UK = new Set(["AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE", "GB"]);
+/** Where a checkout session was billed ({ country, state, postal }), or null. */
+function billingOfSession(session) {
+  const addr = session?.customer_details?.address || {};
+  return addr.country ? { country: String(addr.country).toUpperCase(), state: addr.state ? String(addr.state).toUpperCase() : null, postal: addr.postal_code ? String(addr.postal_code) : null } : null;
+}
 const euUkTaxIdRequired = () => !/^(0|false|off|no)$/i.test(String(process.env.CREDITS_EU_UK_REQUIRE_TAX_ID || "").trim());
 const DAY_MS = 86_400_000;
 const SESSION_RE = /^cs_[A-Za-z0-9_]+$/;
@@ -316,6 +321,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   const SESSIONS = join(dir, "_sessions.json"); // sessionId -> key hash (claim-once)
   const WARNED = join(dir, "_warned.json"); // paymentIntent -> { at } (a fraud warning before any key)
   const REVEALS = join(dir, "_reveals.json"); // sessionId -> a sealed key for the buying browser's one reveal
+  const TAXHOLDS = join(dir, "_taxholds.json"); // sessionId -> { at, customer, verified? } (a paid session waiting on its VAT number's check)
   const recPath = (hash) => join(dir, `k_${hash}.json`);
   const usePg = stateDbEnabled();
   const cache = new Map(); // hash -> record (write-through; file backend only)
@@ -533,7 +539,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
           if (lowCrossed(rec, spent)) low = lowNotice(rec);
         }
         const keyId = rec.keyId;
-        return { rec, result: { n, back, s: spends.length, spent, keyId }, after: () => { for (const [, , taken, slug, via] of spends) onDebit?.({ slug, priceUsd: microToUsd(taken), keyId, via }); low?.(); } };
+        const billing = rec.billing || null;
+        return { rec, result: { n, back, s: spends.length, spent, keyId }, after: () => { for (const [, , taken, slug, via] of spends) onDebit?.({ slug, priceUsd: microToUsd(taken), keyId, via, billing }); low?.(); } };
       });
       if (out?.n) { released += out.n; micro += out.back; log(`[credits] released ${out.n} abandoned hold(s) on key ${out.keyId} ($${microToUsd(out.back)}): no settle or release landed within ${Math.round(age / 1000)} s`); }
       if (out?.s) { settled += out.s; settledMicro += out.spent; log(`[credits] debited ${out.s} settling hold(s) on key ${out.keyId} ($${microToUsd(out.spent)}): their calls answered 200 and no settle landed within ${Math.round(age / 1000)} s`); }
@@ -729,6 +736,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       // included in the price and accounted at use, so Stripe adds none here.
       billing_address_collection: "required",
       tax_id_collection: { enabled: true },
+      // A saved Customer: a VAT number given here is checked with the tax
+      // authority only once it is saved to one (taxIdVerification below).
+      customer_creation: "always",
       custom_fields: [
         { key: "use", label: { type: "custom", custom: "Use" }, type: "dropdown", optional: false, dropdown: { options: [{ label: "Business or developer use", value: "business" }] } },
         { key: "terms", label: { type: "custom", custom: "Terms of Service" }, type: "dropdown", optional: false, dropdown: { options: [{ label: "I agree to the Terms of Service", value: "agreed" }] } },
@@ -831,6 +841,86 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   }
   /** After a by-hand refund of a refused session. */
   async function markRefusalRefunded(sessionId) { await setRefusal(String(sessionId), "refunded"); }
+  // ---- EU and UK VAT numbers ------------------------------------------------
+  // A buyer billed in the EU or the UK is sold credits as a business, which
+  // needs a VAT number the tax authority confirms: a number that only has the
+  // right format is not enough. The checkout saves a Customer, Stripe checks
+  // the number against the authority and reports the result on the Customer's
+  // tax ID (verification.status). verified: the key is issued. unverified:
+  // refused and refunded in full. pending or unavailable (or unreadable): the
+  // paid session is HELD, no key and no refund, until the check finishes (the
+  // customer.tax_id.updated webhook claims it again, taxIdUpdated) or the
+  // operator decides it (POST /__operator/credits/tax-id-hold: verified after
+  // a check by hand, or refund). Held sessions are listed on
+  // /__operator/credits.json (taxIdHolds).
+  const VAT_TYPES = new Set(["eu_vat", "gb_vat"]);
+  const normVat = (v) => String(v || "").replace(/[\s.-]/g, "").toUpperCase();
+  async function taxIdVerification(session, customer) {
+    const given = new Set((Array.isArray(session?.customer_details?.tax_ids) ? session.customer_details.tax_ids : []).filter((t) => VAT_TYPES.has(t?.type) && t?.value).map((t) => normVat(t.value)));
+    if (!customer || !given.size || typeof stripe.customers?.listTaxIds !== "function") return "pending";
+    let list;
+    try { list = await stripe.customers.listTaxIds(customer, { limit: 20 }); } catch { return "pending"; }
+    const ids = (Array.isArray(list?.data) ? list.data : []).filter((t) => VAT_TYPES.has(t?.type) && given.has(normVat(t?.value)));
+    const st = ids.map((t) => String(t?.verification?.status || ""));
+    if (st.includes("verified")) return "verified";
+    if (st.length && st.every((x) => x === "unverified")) return "unverified";
+    return "pending";
+  }
+  const taxHoldsIdx = async () => (usePg ? (await readyP(), (await pgGet("_taxholds")) || {}) : readJson(TAXHOLDS) || {});
+  async function putTaxHold(sessionId, entry) {
+    if (usePg) {
+      await stateQuery(`INSERT INTO ${RT()} (collection, id, body) VALUES ($1, '_taxholds', jsonb_build_object($2::text, $3::jsonb))
+        ON CONFLICT (collection, id) DO UPDATE SET body = ${RT()}.body || jsonb_build_object($2::text, COALESCE(${RT()}.body->$2::text, '{}'::jsonb) || $3::jsonb), updated_at = now()`, [COLL, sessionId, JSON.stringify(entry)]);
+      return;
+    }
+    const idx = readJson(TAXHOLDS) || {};
+    idx[sessionId] = { ...(idx[sessionId] || {}), ...entry };
+    writeJsonAtomic(TAXHOLDS, idx);
+  }
+  async function clearTaxHold(sessionId) {
+    if (usePg) { await stateQuery(`UPDATE ${RT()} SET body = body - $2::text, updated_at = now() WHERE collection = $1 AND id = '_taxholds' AND body ? $2::text`, [COLL, sessionId]); return; }
+    const idx = readJson(TAXHOLDS);
+    if (idx && Object.hasOwn(idx, sessionId)) { delete idx[sessionId]; writeJsonAtomic(TAXHOLDS, idx); }
+  }
+  async function vatStatusOf(session, sessionId, buyer) {
+    const held = (await taxHoldsIdx())[sessionId];
+    if (held?.verified === true) return "verified"; // the operator checked it by hand
+    return taxIdVerification(session, buyer.customer);
+  }
+  async function holdForTaxId(sessionId, customer) {
+    const held = (await taxHoldsIdx())[sessionId];
+    if (!held) await putTaxHold(sessionId, { at: now(), customer: customer || null });
+    if (!held) log(`[credits] session ${sessionId} held: its VAT number is not yet verified; no key issued, no refund yet (taxIdHolds on /__operator/credits.json)`);
+    return { status: "tax_id_pending" };
+  }
+  /** Paid sessions held for their VAT number's check, oldest first. */
+  async function taxIdHolds() {
+    const idx = await taxHoldsIdx();
+    const claimed = usePg ? (await pgGet("_sessions")) || {} : sessionsIdx();
+    return Object.entries(idx).filter(([id]) => !claimed[id]).map(([sessionId, h]) => ({ sessionId, since: new Date(Number(h?.at) || 0).toISOString(), operatorVerified: h?.verified === true })).sort((a, b) => a.since.localeCompare(b.since));
+  }
+  /** A Customer's tax ID changed (webhook): claim its held sessions again. */
+  async function taxIdUpdated(customer) {
+    if (typeof customer !== "string" || !customer) return 0;
+    const idx = await taxHoldsIdx();
+    let n = 0;
+    for (const [sessionId, h] of Object.entries(idx)) if (h?.customer === customer) { n++; await claim(sessionId).catch(() => {}); }
+    return n;
+  }
+  /** The operator decides a held session: "verified" (checked by hand: issue the key) or "refund". */
+  async function resolveTaxIdHold(sessionId, decision) {
+    const idx = await taxHoldsIdx();
+    if (!Object.hasOwn(idx, sessionId)) return null;
+    if (decision === "verified") { await putTaxHold(sessionId, { verified: true }); return claim(sessionId); }
+    if (decision !== "refund") return null;
+    let session;
+    try { session = await stripe.checkout.sessions.retrieve(sessionId); } catch { return null; }
+    const paymentIntent = typeof session?.payment_intent === "string" ? session.payment_intent : session?.payment_intent?.id || null;
+    const out = await refuseAndRefund(sessionId, paymentIntent, REFUSAL_KINDS.taxId, "eu_uk_tax_id_unverified");
+    await clearTaxHold(sessionId).catch(() => {});
+    return out;
+  }
+
   // Refuse a paid session (claim-once) and refund it; only the call that
   // recorded the refusal refunds. Answers what the buyer is told.
   async function refuseAndRefund(sessionId, paymentIntent, prefix, why) {
@@ -1076,6 +1166,11 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const hasTaxId = Array.isArray(session.customer_details?.tax_ids) && session.customer_details.tax_ids.some((t) => t?.value && (t.type === "eu_vat" || t.type === "gb_vat"));
     if (buyer.refundedCents < p.cents && await warnedPayment(paymentIntent)) return refuseAndRefund(sessionId, paymentIntent, REFUSAL_KINDS.review, "fraud_warning");
     if (euUkTaxIdRequired() && EU_UK.has(country) && !hasTaxId) return refuseAndRefund(sessionId, paymentIntent, REFUSAL_KINDS.taxId, "eu_uk_tax_id_required");
+    if (euUkTaxIdRequired() && EU_UK.has(country)) {
+      const vat = await vatStatusOf(session, sessionId, buyer);
+      if (vat === "unverified") return refuseAndRefund(sessionId, paymentIntent, REFUSAL_KINDS.taxId, "eu_uk_tax_id_unverified");
+      if (vat !== "verified") return holdForTaxId(sessionId, buyer.customer);
+    }
     // The cap on one key's balance (lowered after this checkout began).
     if (p.cents > creditsBalanceMaxCents()) return refuseAndRefund(sessionId, paymentIntent, REFUSAL_KINDS.cap, "balance_cap");
     // The daily purchase limit, checked before anything is issued.
@@ -1097,8 +1192,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const hash = hashKey(key);
     const keyId = hash.slice(0, 12);
     // Where the buyer is billed (sales tax sourcing) and any business tax ID given.
-    const addr = session.customer_details?.address || {};
-    const billing = addr.country ? { country: String(addr.country).toUpperCase(), state: addr.state ? String(addr.state).toUpperCase() : null, postal: addr.postal_code ? String(addr.postal_code) : null } : null;
+    const billing = billingOfSession(session);
     const taxIds = Array.isArray(session.customer_details?.tax_ids) ? session.customer_details.tax_ids.map((t) => ({ type: String(t?.type || ""), value: String(t?.value || "") })).filter((t) => t.value) : [];
     // The buyer's answers to the required checkout fields (business use, terms).
     const fields = Object.fromEntries((Array.isArray(session.custom_fields) ? session.custom_fields : []).map((f) => [String(f?.key || ""), String(f?.dropdown?.value || "")]));
@@ -1122,7 +1216,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       save(hash, rec);
       again[sessionId] = hash; writeJsonAtomic(SESSIONS, again);
     }
-    try { onLoad?.({ sessionId, pack: packKey, priceUsd: p.cents / 100, keyId, paymentIntent }); } catch { /* accounting never breaks minting */ }
+    try { onLoad?.({ sessionId, pack: packKey, priceUsd: p.cents / 100, keyId, paymentIntent, billing }); } catch { /* accounting never breaks minting */ }
+    await clearTaxHold(sessionId).catch(() => {});
     await warnedAfterIssue(paymentIntent);
     if (email) {
       sendEmail({ to: email, subject: "Your Agent402 credits key",
@@ -1166,6 +1261,11 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const hasTaxId = Array.isArray(session.customer_details?.tax_ids) && session.customer_details.tax_ids.some((t) => t?.value && (t.type === "eu_vat" || t.type === "gb_vat"));
     if (buyer.refundedCents < p.cents && await warnedPayment(paymentIntent)) return refuseAndRefund(sessionId, paymentIntent, REFUSAL_KINDS.review, "fraud_warning");
     if (euUkTaxIdRequired() && EU_UK.has(country) && !hasTaxId) return refuseAndRefund(sessionId, paymentIntent, REFUSAL_KINDS.taxId, "eu_uk_tax_id_required");
+    if (euUkTaxIdRequired() && EU_UK.has(country)) {
+      const vat = await vatStatusOf(session, sessionId, buyer);
+      if (vat === "unverified") return refuseAndRefund(sessionId, paymentIntent, REFUSAL_KINDS.taxId, "eu_uk_tax_id_unverified");
+      if (vat !== "verified") return holdForTaxId(sessionId, buyer.customer);
+    }
     if ((await boughtInDayCents(buyer, now(), sessionId)) + p.cents > creditsDailyMaxCents()) return refuseAndRefund(sessionId, paymentIntent, REFUSAL_KINDS.limit, "daily_purchase_limit");
     if (buyer.refundedCents < p.cents && await purchaseRefused(buyer, sessionId)) return refuseAndRefund(sessionId, paymentIntent, REFUSAL_KINDS.review, "purchase_check");
     if (buyer.refundedCents >= p.cents) {
@@ -1205,7 +1305,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       if (!idx[sessionId]) { idx[sessionId] = hash; writeJsonAtomic(SESSIONS, idx); }
     }
     if (out?.dup) return claimedAnswer(await readRec(hash), sessionId);
-    try { onLoad?.({ sessionId, pack: packKey, priceUsd: p.cents / 100, keyId, paymentIntent }); } catch { /* accounting never breaks a top-up */ }
+    try { onLoad?.({ sessionId, pack: packKey, priceUsd: p.cents / 100, keyId, paymentIntent, billing: billingOfSession(session) }); } catch { /* accounting never breaks a top-up */ }
+    await clearTaxHold(sessionId).catch(() => {});
     await warnedAfterIssue(paymentIntent);
     const rec = await readRec(hash);
     receipt({ kind: "topup", email: out.email, keyId, cents: p.cents, balanceMicro: out.balanceMicro, paymentIntent, sessionId });
@@ -1237,6 +1338,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: p.cents, product_data: creditsProductData(p, { topup: true }) } }],
       billing_address_collection: "required",
       tax_id_collection: { enabled: true },
+      // A saved Customer: a VAT number given here is checked with the tax
+      // authority only once it is saved to one (taxIdVerification below).
+      customer_creation: "always",
       custom_fields: [
         { key: "use", label: { type: "custom", custom: "Use" }, type: "dropdown", optional: false, dropdown: { options: [{ label: "Business or developer use", value: "business" }] } },
         { key: "terms", label: { type: "custom", custom: "Terms of Service" }, type: "dropdown", optional: false, dropdown: { options: [{ label: "I agree to the Terms of Service", value: "agreed" }] } },
@@ -1330,7 +1434,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // A hold the sweep debited (`booked`) already booked its sale.
     if (prior) {
       const taken = Number(prior.m) || 0;
-      return { result: { balanceUsd: microToUsd(rec.balanceMicro), chargedUsd: microToUsd(taken), heldUsd: microToUsd(Number(prior.h) || taken), returnedUsd: microToUsd(Math.max(0, (Number(prior.h) || taken) - taken)) }, ...(prior.booked ? {} : { after: () => onDebit?.({ slug, priceUsd: microToUsd(taken), keyId: rec.keyId, via }) }) };
+      return { result: { balanceUsd: microToUsd(rec.balanceMicro), chargedUsd: microToUsd(taken), heldUsd: microToUsd(Number(prior.h) || taken), returnedUsd: microToUsd(Math.max(0, (Number(prior.h) || taken) - taken)) }, ...(prior.booked ? {} : { after: () => onDebit?.({ slug, priceUsd: microToUsd(taken), keyId: rec.keyId, via, billing: rec.billing || null }) }) };
     }
     // A key frozen while this call ran (a dispute or a fraud warning on the
     // payment that loaded it) takes nothing more: the hold goes back.
@@ -1351,7 +1455,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // `d`: the debit id a signed receipt names as its settlement.
     note(rec, { k: "charge", slug: slug ?? null, m: taken, ...(typeof debitId === "string" && debitId ? { d: debitId } : {}) });
     const low = lowCrossed(rec, taken) ? lowNotice(rec) : null;
-    return { rec, result: { balanceUsd: microToUsd(rec.balanceMicro), chargedUsd: microToUsd(taken), heldUsd: microToUsd(held), returnedUsd: microToUsd(returned) }, after: () => { onDebit?.({ slug, priceUsd: microToUsd(taken), keyId: rec.keyId, via }); low?.(); } };
+    return { rec, result: { balanceUsd: microToUsd(rec.balanceMicro), chargedUsd: microToUsd(taken), heldUsd: microToUsd(held), returnedUsd: microToUsd(returned) }, after: () => { onDebit?.({ slug, priceUsd: microToUsd(taken), keyId: rec.keyId, via, billing: rec.billing || null }); low?.(); } };
   }
   // What each recent settle took, by hold id (database only): kept long
   // enough for a retry of a settle whose reply was lost, then dropped.
@@ -1378,7 +1482,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     addDaySpent(a, taken);
     note(a, { k: "charge", slug: slug ?? null, m: taken });
     const low = lowCrossed(a, taken) ? lowNotice(a) : null;
-    return { rec: a, result: { balanceUsd: microToUsd(a.balanceMicro), chargedUsd: microToUsd(taken) }, after: () => { onDebit?.({ slug, priceUsd: microToUsd(taken), keyId: a.keyId }); low?.(); } };
+    return { rec: a, result: { balanceUsd: microToUsd(a.balanceMicro), chargedUsd: microToUsd(taken) }, after: () => { onDebit?.({ slug, priceUsd: microToUsd(taken), keyId: a.keyId, billing: a.billing || null }); low?.(); } };
   }
 
   // Pre-handler authorization WITH RESERVATION: the list price is moved from
@@ -2711,5 +2815,5 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const pick = (xs) => { const hit = xs.find((x) => x.rec && x.rec.keyId === keyId); return hit ? microToUsd(hit.rec.balanceMicro) : null; };
     return usePg ? allKeys().then(pick) : pick(allKeys());
   }
-  return { authorizeGrant, grantSpentToday, sessionOwner, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, billingByKeyId, refusalsToRefund, markRefusalRefunded, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
+  return { authorizeGrant, grantSpentToday, sessionOwner, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, billingByKeyId, refusalsToRefund, markRefusalRefunded, taxIdHolds, taxIdUpdated, resolveTaxIdHold, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
 }
