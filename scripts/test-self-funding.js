@@ -2,6 +2,7 @@
 //   node scripts/test-self-funding.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { acceptsForItem, SELF_FUNDING_SLUGS, AVM_SELF_FUNDING_SLUGS } from "../src/payments.js";
 import { buyerPaymentNetwork, EXEC_TIERS } from "../src/tools/route-execute.js";
 
@@ -100,8 +101,18 @@ ok(noBurner.find((a) => a.network === "eip155:8453").payTo === TREASURY, "no bur
   const unset = acceptsForItem({ slug: "route-execute", price: "$0.01" }, { ...avmRails, avmUpstreamBuyerAddress: "" })
     .find((x) => x.network === "algorand:mainnet");
   ok(unset?.payTo === ALGO_TREASURY, "no AVM buyer address -> Algorand leg falls back to treasury (safe default)");
-  const challengeTag = acceptsForItem({ slug: "route-execute", price: "$0.01" }, avmRails).find((x) => x.network === "algorand:mainnet");
-  ok(challengeTag?.extra?.tag === "x402-global-challenge", "the challenge tag survives the payTo override");
+  // The Algorand accept is the four fields every non-EVM exact accept names,
+  // on a self-funded route and a plain one alike: no `extra` of its own (the
+  // facilitator's feePayer is merged in downstream), so no marker rides it.
+  const tiered = acceptsForItem({ slug: "route-execute", price: "$0.01" }, avmRails).find((x) => x.network === "algorand:mainnet");
+  ok(isDeepStrictEqual(tiered, { scheme: "exact", payTo: AVM_BUYER, price: tiered?.price, network: "algorand:mainnet" }) && tiered?.price !== undefined,
+    `a self-funded route's Algorand accept is scheme, payTo, price and network only (got keys ${Object.keys(tiered || {}).join(",")})`);
+  ok(isDeepStrictEqual(plain, { scheme: "exact", payTo: ALGO_TREASURY, price: plain?.price, network: "algorand:mainnet" }) && plain?.price !== undefined,
+    `a normal tool's Algorand accept is the same four fields (got keys ${Object.keys(plain || {}).join(",")})`);
+  for (const slug of ["hash", "route-execute"]) {
+    const tagged = acceptsForItem({ slug, price: "$0.01" }, avmRails).filter((x) => x.extra && "tag" in x.extra);
+    ok(tagged.length === 0, `${slug}: no accept on any rail carries extra.tag (${tagged.map((x) => x.network).join(",") || "none"})`);
+  }
 }
 
 // buyerPaymentNetwork decodes the CAIP-2 from X-PAYMENT — in BOTH real wire
