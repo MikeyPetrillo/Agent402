@@ -7,6 +7,10 @@
 # links (files, anchors, wiki pages, links into this repository) are checked
 # offline on every push by scripts/test-doc-links.js. Needs no package install
 # (the script imports node: only) and no secret.
+#
+# ONE issue under a fixed title stays open while the run fails and closes on
+# the first run that passes. The issue carries the fixed neutral text and the
+# run link; which link it was is in the run log.
 name: Documentation links (weekly)
 
 on:
@@ -16,6 +20,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 concurrency:
   group: doc-links
@@ -33,5 +38,46 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
+      # No token in this step: it fetches outside pages. Its exit code is kept
+      # for the steps below, which page first and fail the run last.
       - name: Check internal and external links
-        run: node scripts/doc-links.js --external
+        id: check
+        run: |
+          set +e
+          node scripts/doc-links.js --external 2>&1 | tee check.log
+          echo "exit=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+          exit 0
+      # An open issue this check filed under a previous title gets the current
+      # one, so the lookups below find it (scripts/adopt-issue-titles.js).
+      - name: Adopt an open issue filed under a previous title
+        continue-on-error: true
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/adopt-issue-titles.js
+
+      - name: Page (open / update / close the issue)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ steps.check.outputs.exit }}
+        run: |
+          TITLE="Scheduled check needs review: doc-links"
+          RUN="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          find_issue() { ISSUE_TITLE="$1" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$1\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty'; }
+          OPEN=$(find_issue "$TITLE")
+          if [ "$RESULT" != "0" ]; then
+            if [ -n "$OPEN" ]; then
+              gh issue comment "$OPEN" --repo "$GITHUB_REPOSITORY" --body "Still needs review at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            else
+              node scripts/check-issue.js --title "$TITLE" --trust-owner
+            fi
+          elif [ -n "$OPEN" ]; then
+            gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi
+      - name: Fail the run when a link is dead
+        if: always()
+        env:
+          RESULT: ${{ steps.check.outputs.exit }}
+        run: |
+          [ "$RESULT" = "0" ] || { echo "::error::a documentation link is dead (the list is in the check step's log)"; exit 1; }
