@@ -7,7 +7,8 @@
 // Assertions break the build if our validation/parsing changes. Live calls only
 // break the build if EVERY one fails — that would mean our integration broke.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { CRYPTO_TOOLS, clearCryptoCache, resetPriceCheck, CHECK_READ_MS, CHECK_SOURCE, STALE_AFTER_SECONDS, SCREEN_UNIVERSE, referencePriceOf } from "../src/tools/crypto-kit.js";
+import { CRYPTO_TOOLS, clearCryptoCache, resetPriceCheck, CHECK_READ_MS, CHECK_SOURCE, STALE_AFTER_SECONDS, SCREEN_UNIVERSE, referencePriceOf, COMPUTED_CRYPTO_SLUGS } from "../src/tools/crypto-kit.js";
+import { RAW_SOURCE_FIELDS, RESALE_BARRED, RESALE_COMPUTED, MARKET_DATA_CLEARANCE } from "../src/resale-terms.js";
 import { resetCgRateLimit } from "../src/tools/crypto-markets-kit.js";
 import { __hlShared } from "../src/tools/hyperliquid-shared.js";
 import { COINGECKO_CREDIT, HYPERLIQUID_ATTRIBUTION } from "../src/data-attribution.js";
@@ -15,6 +16,26 @@ import { COINGECKO_CREDIT, HYPERLIQUID_ATTRIBUTION } from "../src/data-attributi
 const h = (slug) => CRYPTO_TOOLS.find((t) => t.slug === slug).handler;
 let assertFail = 0, liveOk = 0, liveErr = 0;
 const ok = (c, m) => { if (c) console.log(`ok - ${m}`); else { assertFail++; console.error(`ASSERT FAIL - ${m}`); } };
+
+// The source's own figures and series are never answered (src/resale-terms.js
+// RAW_SOURCE_FIELDS): every key of an answer, at any depth, that is on the list.
+const rawKeysOf = (v, path = "", acc = []) => { if (Array.isArray(v)) v.forEach((x) => rawKeysOf(x, `${path}[]`, acc)); else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { const at = path ? `${path}.${k}` : k; if (RAW_SOURCE_FIELDS.includes(k)) acc.push(at); rawKeysOf(x, at, acc); } return acc; };
+// crypto-price keeps one figure of the source's own: the price per coin.
+const beyondPrice = (v) => rawKeysOf(v).filter((at) => !/(^|\.)price$/.test(at));
+
+// --- the marks: one tool keeps a price and stays barred; the rest are computed and cleared ---
+{
+  const by = (slug) => CRYPTO_TOOLS.find((t) => t.slug === slug);
+  ok(by("crypto-price").resale === RESALE_BARRED && by("crypto-price").resaleCleared !== true, "crypto-price still answers a price: barred from resale, never cleared");
+  ok(["crypto-market", "crypto-trending", "crypto-global"].every((x) => COMPUTED_CRYPTO_SLUGS.includes(x) && by(x).resale === RESALE_COMPUTED && by(x).resaleCleared === true && by(x).resaleClearedBy === MARKET_DATA_CLEARANCE), "crypto-market, crypto-trending and crypto-global are marked computed and cleared over market data");
+  for (const t of CRYPTO_TOOLS) {
+    const ex = t.discovery.output.example;
+    const hits = t.slug === "crypto-price" ? beyondPrice(ex) : rawKeysOf(ex);
+    ok(hits.length === 0, `${t.slug}: the published example carries no source figure${t.slug === "crypto-price" ? " beyond the price" : ""} (${hits.join(", ") || "none"})`);
+    ok(/Powered by CoinGecko \(https:\/\/www\.coingecko\.com\/en\/api\)\./.test(t.description), `${t.slug}: the description carries the source credit`);
+    if (t.slug !== "stablecoin-peg") ok(/not a (price|market-data) feed/.test(t.description), `${t.slug}: the description says the answer is computed, not a feed`);
+  }
+}
 
 // --- deterministic validation (no network) ---
 for (const [slug, args, label] of [
@@ -59,12 +80,12 @@ for (const [slug, args, label] of [
   const hlCalls = () => calls.filter((c) => c.host === "api.hyperliquid.xyz").length;
   const nowSec = () => Math.floor(Date.now() / 1000);
   const universe = [{ name: "BTC" }, { name: "ETH" }, { name: "SOL", isDelisted: true }, { name: "kPEPE" }];
-  const ctxs = [{ oraclePx: "60000" }, { oraclePx: "2000" }, { oraclePx: "150" }, { oraclePx: "0.004" }];
+  const ctxs = [{ oraclePx: "60000", prevDayPx: "50000" }, { oraclePx: "2000", prevDayPx: "2500" }, { oraclePx: "150" }, { oraclePx: "0.004" }];
   const hlOk = () => res(200, [{ universe }, ctxs]);
   const priceRows = (u) => {
     const vs = u.searchParams.get("vs_currencies");
     const rows = {
-      bitcoin: { [vs]: 60030, last_updated_at: nowSec() - 60 },
+      bitcoin: { [vs]: 60030, [`${vs}_24h_change`]: 3.3371, [`${vs}_24h_vol`]: 24_000_000_777, [`${vs}_market_cap`]: 1_200_000_038_850, last_updated_at: nowSec() - 60 },
       ethereum: { [vs]: 1990, last_updated_at: nowSec() - STALE_AFTER_SECONDS - 60 },
       solana: { [vs]: 151, last_updated_at: nowSec() - 30 },
       pepe: { [vs]: 0.0000041, last_updated_at: nowSec() - 30 },
@@ -85,6 +106,16 @@ for (const [slug, args, label] of [
     ok(r.coins.solana.divergencePct === null && r.coins.tether.divergencePct === null, "crypto-price: a delisted perp, or none, gives null, never a number");
     ok(r.coins.bitcoin.stale === false && r.coins.ethereum.stale === true, `crypto-price: stale past ${STALE_AFTER_SECONDS} s of upstream age`);
     ok(r.coins.bitcoin.price === 60030 && r.count === 5, "crypto-price: the price answer is unchanged by the check");
+    // The computed columns: the source's 24h change, volume and market cap
+    // are read into a band and a ratio and are not answered.
+    const b = r.coins.bitcoin;
+    ok(beyondPrice(r).length === 0, `crypto-price: the answer carries no source figure beyond the price (${beyondPrice(r).join(", ") || "none"})`);
+    ok(!/3\.3371|24000000777|1200000038850/.test(JSON.stringify(r)), "crypto-price: the source's 24h change, volume and market cap values are nowhere in the answer");
+    ok(b.move24h === "up" && b.turnoverPct === 2 && b.turnoverBand === "normal" && b.sizeBand === "mega", `crypto-price: move24h, turnoverPct, turnoverBand and sizeBand are computed (${b.move24h}, ${b.turnoverPct}, ${b.turnoverBand}, ${b.sizeBand})`);
+    ok(b.agreement === "agree" && r.coins.ethereum.agreement === "drift" && r.coins.pepe.agreement === "diverge" && r.coins.solana.agreement === null, "crypto-price: agreement reads the gap as agree, drift or diverge, null with no reference");
+    ok(b.referenceChange24hPct === 20 && r.coins.ethereum.referenceChange24hPct === -20 && r.coins.pepe.referenceChange24hPct === null && r.coins.tether.referenceChange24hPct === null, `crypto-price: referenceChange24hPct is the second source's oracle price against its price a day earlier (${b.referenceChange24hPct}, ${r.coins.ethereum.referenceChange24hPct})`);
+    ok(b.ageSeconds >= 60 && b.ageSeconds < 70 && r.coins.tether.move24h === null && r.coins.tether.turnoverPct === null, "crypto-price: ageSeconds from the upstream timestamp; a row with no change or volume reads null, never a number");
+    ok(/divergencePct/.test(r.method) && /turnoverPct/.test(r.method) && /withdrawn/.test(r.withdrawn) && /change24hPct, volume24h and marketCap/.test(r.withdrawn), "crypto-price: the answer states its formulas and what was withdrawn");
     ok(calls[0].host !== "api.hyperliquid.xyz" && hlCalls() === 1 && JSON.parse(calls.at(-1).body).type === "metaAndAssetCtxs", "crypto-price: one reference read, after the price read");
     // 2. The shared document is reused inside its window.
     clearCryptoCache(); calls.length = 0;
@@ -95,6 +126,7 @@ for (const [slug, args, label] of [
     const eur = await price({ coins: "BTC", currency: "eur" });
     ok(eur.check === "usd-only" && eur.coins.bitcoin.divergencePct === null && eur.coins.bitcoin.stale === false && hlCalls() === 0, "crypto-price: a non-USD answer says usd-only and reads no reference");
     ok(eur.credit === COINGECKO_CREDIT, "crypto-price: an answer with no check read credits CoinGecko alone");
+    ok(eur.coins.bitcoin.sizeBand === null && eur.coins.bitcoin.turnoverPct === 2 && eur.coins.bitcoin.referenceChange24hPct === null, "crypto-price: the size band is USD only; a non-USD row carries no reference change");
     // 4. No coin the symbol map knows: no read.
     fresh(); cg = priceRows; hl = hlOk;
     const nr = await price({ coins: "jupiter-exchange-solana" });
@@ -135,11 +167,17 @@ for (const [slug, args, label] of [
     const market = h("crypto-market");
     fresh(); cg = marketPage;
     const plain = await market({ limit: 2 });
-    ok(plain.count === 2 && plain.coins[0].turnoverPct === 10 && plain.coins[0].athDrawdownPct === -10 && plain.coins[1].athDrawdownPct === -75, `crypto-market: turnoverPct and athDrawdownPct computed per coin (${plain.coins[0].turnoverPct}, ${plain.coins[0].athDrawdownPct})`);
-    ok(calls[0].params.get("per_page") === "2" && !("matched" in plain) && !("screen" in plain), "crypto-market: a plain call reads only the top limit and carries no screen fields");
+    const [pa, pb] = plain.coins;
+    ok(plain.count === 2 && plain.universe === 5 && calls.length === 1 && calls[0].params.get("per_page") === String(SCREEN_UNIVERSE) && !("matched" in plain) && !("screen" in plain), `crypto-market: a plain call ranks the whole universe in one read and answers the top limit, with no screen fields`);
+    ok(rawKeysOf(plain).length === 0, `crypto-market: the answer carries no source figure (${rawKeysOf(plain).join(", ") || "none"})`);
+    ok(!/4000000000|400000000\b|"ath"|2024-01-01/.test(JSON.stringify(plain)), "crypto-market: no market cap, volume or all-time-high value of the source is in the answer");
+    ok(pa.turnoverPct === 10 && pa.turnoverBand === "active" && pa.capSharePct === 36.36 && pa.volumeSharePct === 35.09 && pa.capTier === "top-10", `crypto-market: turnover and the shares of the universe's cap and volume (${pa.turnoverPct}, ${pa.capSharePct}, ${pa.volumeSharePct})`);
+    ok(pa.move24h === "sharp-up" && pa.move7d === "flat" && pb.move7d === "flat" && pa.change24hVsMedianPct === -1.5 && pa.change24hPercentile === 50 && pb.change24hPercentile === 75, `crypto-market: moves as bands, against the universe median, with percentiles (${pa.move24h}, ${pa.change24hVsMedianPct}, ${pa.change24hPercentile})`);
+    ok(pa.athDrawdownBand === "within 20%" && pb.athDrawdownBand === "50-80% below" && Array.isArray(pa.flags), `crypto-market: the distance below the high is a band (${pa.athDrawdownBand}, ${pb.athDrawdownBand})`);
+    ok(plain.breadth.advancingSharePct === 75 && plain.breadth.top10CapSharePct === 100 && plain.breadth.hhi === 2603 && /capSharePct/.test(plain.method) && /withdrawn/.test(plain.withdrawn), `crypto-market: breadth over the universe, the method and what was withdrawn (${JSON.stringify(plain.breadth)})`);
     fresh(); cg = marketPage;
     const scr = await market({ limit: "2", minMarketCap: "1e9", sort: "change24h_desc" });
-    ok(calls[0].params.get("per_page") === String(SCREEN_UNIVERSE), `crypto-market: a screen reads the top ${SCREEN_UNIVERSE} once`);
+    ok(calls[0].params.get("per_page") === String(SCREEN_UNIVERSE) && rawKeysOf(scr).length === 0, `crypto-market: a screen reads the top ${SCREEN_UNIVERSE} once and answers no source figure`);
     ok(scr.coins.map((c) => c.id).join() === "b,a" && scr.count === 2, `crypto-market: screened then sorted, cut to limit (${scr.coins.map((c) => c.id).join()})`);
     ok(scr.matched === 4 && scr.returned === 2 && scr.complete === false && scr.truncated === true, "crypto-market: matched, returned, complete and truncated say the list was cut");
     ok(scr.scanned === 5 && scr.scanCap === SCREEN_UNIVERSE && scr.scanCoversAll === false && /not in this answer/.test(scr.scanNote), "crypto-market: the scan fields say coins below the universe were not read");
@@ -157,6 +195,29 @@ for (const [slug, args, label] of [
       catch (e) { ok(e.statusCode === 400, `crypto-market: ${label} is a 400 (got ${e.statusCode})`); }
     }
     ok(calls.length === 0, "crypto-market: a refused screen reads nothing");
+
+    // crypto-trending: places, tiers, gaps and bands; no price or search score.
+    fresh();
+    const trendItem = (id, symbol, rank, ch) => ({ item: { id, symbol, name: id, market_cap_rank: rank, price_btc: 0.00012345678, score: 7, data: { price: 1.234567, price_change_percentage_24h: { usd: ch }, market_cap: "$9,876,543", total_volume: "$123,456" } } });
+    cg = () => res(200, { coins: [trendItem("big", "big", 5, 0.4), trendItem("mid", "mid", 80, 7.5), trendItem("tiny", "tny", 900, -6), trendItem("ghost", "gst", null, null)] });
+    const tr = await h("crypto-trending")({});
+    ok(rawKeysOf(tr).length === 0 && !/0\.00012345678|1\.234567|9,876,543|"priceBtc":|"score":/.test(JSON.stringify(tr)), `crypto-trending: no price, search score or market figure of the source is in the answer (${rawKeysOf(tr).join(", ") || "none"})`);
+    ok(tr.count === 4 && tr.coins[0].trendRank === 1 && tr.coins[0].capRank === 5 && tr.coins[0].capTier === "top-10" && tr.coins[0].rankGap === 4 && tr.coins[0].move24h === "flat", "crypto-trending: the place on the list, the place by cap, the tier, the gap and the move band");
+    ok(tr.coins[1].move24h === "sharp-up" && tr.coins[1].flags.join() === "sharp-move" && tr.coins[2].flags.join() === "outside-top-250,sharp-move" && tr.coins[3].flags.join() === "unranked" && tr.coins[3].rankGap === null, "crypto-trending: flags for sharp moves and coins outside the 250 largest; an unranked coin has no gap");
+    ok(tr.summary.top100SharePct === 50 && tr.summary.medianCapRank === 80 && tr.summary.advancingSharePct === 66.7 && tr.summary.attention === "large-cap-led" && /trendRank/.test(tr.method) && /priceBtc and score/.test(tr.withdrawn), `crypto-trending: the summary, the method and what was withdrawn (${JSON.stringify(tr.summary)})`);
+
+    // crypto-global: dominance, shares and breadth computed from the totals
+    // and the universe; no total of the source's own.
+    fresh();
+    const gRows = [mk("bitcoin", 1, 100, 500_000_000_123, 1, 2, 0, 100), mk("ethereum", 2, 10, 200_000_000_000, 1, -3, 0, 20), mk("tether", 3, 1, 100_000_000_000, 1, 0.01, 0, 1), mk("x", 4, 1, 50_000_000_000, 1, 4, 0, 2)];
+    cg = (u) => (u.pathname.endsWith("/global")
+      ? res(200, { data: { total_market_cap: { usd: 1_000_000_000_987 }, total_volume: { usd: 60_000_000_321 }, market_cap_change_percentage_24h_usd: -2.3456, market_cap_percentage: { btc: 49.99, eth: 19.99 }, active_cryptocurrencies: 17_543, markets: 1_391, updated_at: nowSec() - 30 } })
+      : res(200, gRows));
+    const g = await h("crypto-global")({ currency: "eur" });
+    ok(rawKeysOf(g).length === 0 && !/1000000000987|60000000321|2\.3456|17543|1391|"totalMarketCap":|"totalVolume24h":/.test(JSON.stringify(g)), `crypto-global: no total, count or percent change of the source is in the answer (${rawKeysOf(g).join(", ") || "none"})`);
+    ok(g.btcDominancePct === 50 && g.ethDominancePct === 20 && g.stablecoinSharePct === 10 && g.top10CapSharePct === 85 && g.outsideTop10SharePct === 15, `crypto-global: dominance and shares are computed here from market caps (${g.btcDominancePct}, ${g.ethDominancePct}, ${g.stablecoinSharePct}, ${g.top10CapSharePct})`);
+    ok(g.turnoverPct === 6 && g.turnoverBand === "active" && g.capMove24h === "down" && g.breadth.coinsRead === 4 && g.breadth.advancingSharePct === 75 && g.breadth.hhi === 3025 && g.flags.join() === "btc-led,broad-advance", `crypto-global: turnover, the cap move as a band, breadth and flags (${g.turnoverPct}, ${g.capMove24h}, ${JSON.stringify(g.breadth)}, ${g.flags.join()})`);
+    ok(g.currency === "eur" && g.ageSeconds >= 30 && g.ageSeconds < 40 && calls.length === 2 && calls[1].params.get("vs_currency") === "usd" && /btcDominancePct/.test(g.method) && /totalMarketCap/.test(g.withdrawn), "crypto-global: two reads (the totals and the universe in USD); the currency is echoed; the method and what was withdrawn are stated");
 
     // crypto-history answers statistics computed from the series, never the series.
     fresh();
@@ -215,7 +276,7 @@ async function live(slug, args, check, label) {
 // and the simple/price response flattening. Bitcoin always reports >$1k in USD;
 // the assertion uses a wide lower bound to ride out any black-swan repricing.
 await live("crypto-price", { coins: "BTC,ETH", currency: "usd" },
-  (r) => r.currency === "usd" && r.coins?.bitcoin?.price > 1000 && r.coins?.ethereum?.price > 100 && typeof r.coins.bitcoin.change24hPct === "number" &&
+  (r) => r.currency === "usd" && r.coins?.bitcoin?.price > 1000 && r.coins?.ethereum?.price > 100 && typeof r.coins.bitcoin.turnoverPct === "number" && typeof r.coins.bitcoin.move24h === "string" && beyondPrice(r).length === 0 &&
     typeof r.coins.bitcoin.stale === "boolean" &&
     // The second source may be down; when it answered, the two prices agree within a few percent.
     (r.check === "unavailable" ? r.coins.bitcoin.divergencePct === null : r.check === "hyperliquid-oracle" && Math.abs(r.coins.bitcoin.divergencePct) < 5),
@@ -226,7 +287,7 @@ await live("crypto-price", { coins: "BTC,ETH", currency: "usd" },
 // in case CoinGecko's ranking briefly flickers during a major rotation).
 await live("crypto-market", { limit: 10, currency: "usd" },
   (r) => r.currency === "usd" && r.count === 10 && Array.isArray(r.coins) && r.coins[0].id === "bitcoin" && r.coins[0].rank === 1 &&
-    typeof r.coins[0].turnoverPct === "number" && r.coins[0].athDrawdownPct <= 0,
+    typeof r.coins[0].turnoverPct === "number" && typeof r.coins[0].capSharePct === "number" && rawKeysOf(r).length === 0,
   "crypto-market top 10 usd");
 
 // 7-day BTC history: exercises symbol→id resolution and the statistics
@@ -240,14 +301,14 @@ await live("crypto-history", { coin: "BTC", days: 7, currency: "usd" },
 // Trending — exercises /search/trending; should always return non-empty
 // (CoinGecko's algorithm always has *something* trending in the last 24h).
 await live("crypto-trending", {},
-  (r) => r.count > 0 && Array.isArray(r.coins) && r.coins.every((c) => c.id && c.symbol),
+  (r) => r.count > 0 && Array.isArray(r.coins) && r.coins.every((c) => c.id && c.symbol && c.trendRank >= 1) && rawKeysOf(r).length === 0,
   "crypto-trending");
 
 // Global market — exercises /global parsing and dominance projection.
 // Total market cap always > $100B and < $100T; BTC dominance always > 20% and
 // < 80% in any plausible market regime.
 await live("crypto-global", { currency: "usd" },
-  (r) => r.currency === "usd" && r.totalMarketCap > 1e11 && r.totalMarketCap < 1e14 && r.btcDominancePct > 20 && r.btcDominancePct < 80,
+  (r) => r.currency === "usd" && r.turnoverPct > 0 && r.btcDominancePct > 20 && r.btcDominancePct < 80 && r.breadth?.coinsRead > 100 && rawKeysOf(r).length === 0,
   "crypto-global usd");
 
 // Stablecoin peg — default set covers the top USD stables. In any plausible
