@@ -38,6 +38,7 @@ const OPEN_METEO_APIS = Object.freeze({
   previousRuns: { host: "previous-runs-api.open-meteo.com", keyed: true },
   seasonal: { host: "seasonal-api.open-meteo.com", keyed: true },
   satellite: { host: "satellite-api.open-meteo.com", keyed: true },
+  climate: { host: "climate-api.open-meteo.com", keyed: true },
 });
 
 function openMeteoKey(env = process.env) {

@@ -31,6 +31,7 @@ const { CRYPTO_MARKETS_TOOLS } = await import("../src/tools/crypto-markets-kit.j
 const { ALCHEMY_DATA_TOOLS } = await import("../src/tools/alchemy-data-kit.js");
 const { CHAIN_TOOLS } = await import("../src/tools/chain-kit.js");
 const { HOLIDAY_TOOLS } = await import("../src/tools/holidays-kit.js");
+const { DATA_TOOLS } = await import("../src/tools/data-kit.js");
 const finMath = await import("../src/tools/finance-math-kit.js");
 const weatherCalc = await import("../src/tools/weather-calc-kit.js");
 
@@ -40,7 +41,7 @@ const kitOf = (mod) => Object.values(mod).filter((v) => Array.isArray(v) && v.le
 
 // A tool named for a tier, as the live catalog holds one: the word "plus" is its own.
 const TIER = { route: "POST /api/route-execute-plus", slug: "route-execute-plus", name: "Route and execute (plus)", category: "x402", price: "$0.05", description: "Resolve a task to a tool and run it, plus tier.", tags: ["sor", "router"], discovery: { input: { task: "x" } }, handler: async () => ({}) };
-const TOOLS = [...KIT1, ...KIT2, ...CRYPTO_TOOLS, ...CRYPTO_MARKETS_TOOLS, ...ALCHEMY_DATA_TOOLS, ...CHAIN_TOOLS, ...HOLIDAY_TOOLS, ...kitOf(finMath), ...kitOf(weatherCalc), TIER];
+const TOOLS = [...KIT1, ...KIT2, ...CRYPTO_TOOLS, ...CRYPTO_MARKETS_TOOLS, ...ALCHEMY_DATA_TOOLS, ...CHAIN_TOOLS, ...HOLIDAY_TOOLS, DATA_TOOLS.find((t) => t.slug === "public-holidays"), ...kitOf(finMath), ...kitOf(weatherCalc), TIER];
 const catalog = {};
 for (const t of TOOLS) catalog[t.route] = t;
 const has = (slug) => TOOLS.some((t) => t.slug === slug);
@@ -66,6 +67,11 @@ for (const [q, slug, words] of [
   ["decode a base64 encoded string", "base64", "base64 decode encoded string"],
   ["decode the base64-encoded string scanned from a qr code", "base64", "base64 decode encoded string"],
   ["base64 encoded string to decode", "base64", "base64 decode encoded string"],
+  ["single-use join codes", "password", "codes join"],
+  ["generate join codes for a lobby", "password", "codes join"],
+  ["nyse holiday calendar", "market-calendar", "calendar holiday nyse"],
+  ["the trading holiday calendar for 2027", "market-calendar", "calendar holiday trading"],
+  ["stock market holiday calendar", "market-calendar", "calendar holiday market"],
 ]) ok(hit(q, slug) === words, `"${q}" writes a phrase of ${slug} (${hit(q, slug) || "none"})`);
 for (const q of ["current gold price", "current stock price", "current price", "bitcoin price", "current bitcoin", "jpy volatility", "implied volatility", "volatility", "bitcoin",
   // A qualifier between the words is another task.
@@ -74,6 +80,10 @@ for (const q of ["current gold price", "current stock price", "current price", "
   "bitcoin news and market volatility", "current weather and the price of gold in bitcoin",
   // A base64-encoded string another tool works on, or a decode of something else.
   "hash a base64 encoded string", "decode a base64 encoded jwt", "decode a base64 encoded gzip string", "base64 encoded string", "decode a base64 string",
+  // The join and the codes in two places, or one of the two words.
+  "join tables on zip codes", "sql join on country code", "join two csv files on a code column", "promo codes", "join",
+  // A holiday calendar no venue qualifies, or a venue this table does not list.
+  "holiday calendar", "bank holiday calendar", "school holiday calendar", "nyse trading calendar", "nyse holiday", "market calendar",
   "", "   ", "the of a"]) ok(phraseAliasHits(q) === null, `"${q}" writes no phrase`);
 ok(phraseAliasHits(null) === null && phraseAliasHits(undefined) === null && phraseAliasHits({ toString: 1 }) === null, "a value that is no query writes no phrase");
 {
@@ -84,8 +94,10 @@ ok(phraseAliasHits(null) === null && phraseAliasHits(undefined) === null && phra
 
 // ---- the table ----
 ok(Object.keys(PHRASE_ALIASES).length >= 2, `the table lists ${Object.keys(PHRASE_ALIASES).length} tools`);
-ok(JSON.stringify(PHRASE_ALIASES) === JSON.stringify({ "crypto-price": ["current-bitcoin-price", "current-btc-price", "current-ethereum-price", "current-eth-price"], "crypto-history": ["bitcoin-volatility", "btc-volatility", "ethereum-volatility", "eth-volatility"], "base64": ["decode-base64-encoded-string"] }),
-  "the table is the nine phrases these cases cover (a new phrase adds its own case and its neighbors' controls here)");
+ok(JSON.stringify(PHRASE_ALIASES) === JSON.stringify({ "crypto-price": ["current-bitcoin-price", "current-btc-price", "current-ethereum-price", "current-eth-price"], "crypto-history": ["bitcoin-volatility", "btc-volatility", "ethereum-volatility", "eth-volatility"], "base64": ["decode-base64-encoded-string"],
+  "password": ["join-codes"],
+  "market-calendar": ["market-holiday-calendar", "exchange-holiday-calendar", "trading-holiday-calendar", "nyse-holiday-calendar", "lse-holiday-calendar", "xetra-holiday-calendar", "jpx-holiday-calendar", "hkex-holiday-calendar"] }),
+  "the table is the phrases these cases cover (a new phrase adds its own case and its neighbors' controls here)");
 for (const [slug, phrases] of Object.entries(PHRASE_ALIASES)) {
   const tool = TOOLS.find((t) => t.slug === slug);
   ok(!!tool, `${slug} is a catalog tool`);
@@ -95,14 +107,17 @@ for (const [slug, phrases] of Object.entries(PHRASE_ALIASES)) {
     ok(!(tool?.aliases || []).includes(p), `${slug}: "${p}" is not also a word-by-word alias`);
   }
 }
-ok(has("base64") && has("qr") && has("hash") && has("jwt-decode") && has("crypto-price") && has("crypto-history") && has("bond-price") && has("token-price") && has("business-days") && has("calc") && has("sun-times") && has("sharpe-ratio"), "the kits hold the tools and the neighbors these cases name");
+ok(has("password") && has("market-calendar") && has("public-holidays") && has("bank-holidays") && has("base64") && has("qr") && has("hash") && has("jwt-decode") && has("crypto-price") && has("crypto-history") && has("bond-price") && has("token-price") && has("business-days") && has("calc") && has("sun-times") && has("sharpe-ratio"), "the kits hold the tools and the neighbors these cases name");
 
 // ---- /api/route ----
 for (const [q, want] of [["current bitcoin price", "crypto-price"], ["what is the current price of bitcoin", "crypto-price"], ["current eth price", "crypto-price"],
   ["bitcoin volatility last 90 days", "crypto-history"], ["bitcoin volatility", "crypto-history"], ["volatility of ethereum", "crypto-history"],
   // One query per listed phrase, so a phrase taken off the table fails here.
   ["current btc price", "crypto-price"], ["current ethereum price", "crypto-price"], ["btc volatility", "crypto-history"], ["eth volatility last 30 days", "crypto-history"],
-  ["decode a base64 encoded string scanned from a qr code", "base64"]]) {
+  ["decode a base64 encoded string scanned from a qr code", "base64"],
+  ["single-use join codes", "password"],
+  ["market holiday calendar", "market-calendar"], ["exchange holiday calendar", "market-calendar"], ["trading holiday calendar 2027", "market-calendar"], ["nyse holiday calendar", "market-calendar"],
+  ["lse holiday calendar", "market-calendar"], ["xetra holiday calendar", "market-calendar"], ["jpx holiday calendar", "market-calendar"], ["hkex holiday calendar 2027", "market-calendar"]]) {
   const r = route(q);
   ok(r[0]?.slug === want, `route "${q}" picks ${want} (${r.slice(0, 4).map((x) => `${x.slug}:${x.score}`).join(", ")})`);
 }
@@ -157,6 +172,21 @@ for (const [q, want] of [["bond price", "bond-price"], ["token price", "token-pr
 for (const [q, want] of [["hash a base64 encoded string", "hash"], ["decode a base64 encoded jwt", "jwt-decode"]]) {
   // These write no phrase (above), so find ranks them as before; route names the tool on this partial catalog.
   ok(route(q)[0]?.slug === want, `CONTROL route "${q}" stays ${want}'s (${route(q).slice(0, 2).map((x) => x.slug).join(", ")})`);
+}
+// Join codes in the plural are the generator's, as the singular already was;
+// a venue's holiday calendar is the trading calendar, and the plain, bank and
+// school ones keep their own tools.
+for (const [q, want] of [["single-use join codes", "password"], ["generate join codes", "password"], ["nyse holiday calendar", "market-calendar"], ["trading holiday calendar 2027", "market-calendar"], ["hkex holiday calendar 2027", "market-calendar"]]) {
+  const r = find(q);
+  ok(r.results[0]?.slug === want && r.rarestTermCovered !== false, `find "${q}" picks ${want}, read as served (${r.results.slice(0, 3).map((x) => x.slug).join(", ")}; rarest ${r.rarestTerm} covered ${r.rarestTermCovered})`);
+}
+for (const [q, want] of [["holiday calendar", "public-holidays"], ["holiday calendar for germany 2027", "public-holidays"], ["bank holiday calendar uk", "bank-holidays"], ["school holiday calendar", "school-holidays"], ["settlement holiday calendar", "settlement-calendar"], ["business days excluding the holiday calendar", "country-business-days"], ["long weekends from the holiday calendar", "long-weekends"]]) {
+  ok(find(q).results[0]?.slug === want, `CONTROL find "${q}" picks ${want} (${find(q).results.slice(0, 3).map((x) => x.slug).join(", ")})`);
+}
+{
+  // The words of the phrase apart earn the generator no phrase credit: what is left is the word of its own alias.
+  const pw = (q) => find(q).results.find((x) => x.slug === "password")?.score ?? 0;
+  ok(pw("join codes") > 5 * pw("join tables on zip codes") && pw("join tables on zip codes") === pw("join tables on zip"), `find credits the join-codes phrase only where its words stand together (${Math.round(pw("join codes"))} vs ${Math.round(pw("join tables on zip codes"))} and ${Math.round(pw("join tables on zip"))})`);
 }
 for (const q of ["jpy volatility", "implied volatility", "tip calculator dollars"]) ok(find(q).rarestTermCovered === false, `CONTROL find "${q}" stays a weak match`);
 

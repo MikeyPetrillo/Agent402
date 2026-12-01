@@ -217,7 +217,7 @@ const dates = (start, n) => Array.from({ length: n }, (_, k) => day(Date.parse(`
   ok(fetched.length === 0, "a refused input makes no upstream read");
   for (const t of K.WEATHER_ENERGY_TOOLS) {
     ok(WALLET_ONLY_SLUGS.has(t.slug) && !isComputePayable(t), `${t.slug}: wallet-only (it reads the network)`);
-    ok(Array.isArray(t.upstreamHosts) && t.upstreamHosts.every((h) => /(^|\.)open-meteo\.com$/.test(h)) && t.upstreamHosts.includes("geocoding-api.open-meteo.com"), `${t.slug}: declares its Open-Meteo hosts, the place lookup included`);
+    ok(Array.isArray(t.upstreamHosts) && t.upstreamHosts.every((h) => /(^|\.)open-meteo\.com$/.test(h)) && t.upstreamHosts.includes("geocoding-api.open-meteo.com") === Boolean(t.discovery.inputSchema.properties.place), `${t.slug}: declares its Open-Meteo hosts, the place lookup included when it takes a place`);
     ok(t.endsAtCeiling === true, `${t.slug}: ends at a run's ceiling`);
     ok(/Weather data by Open-Meteo\.com/.test(t.description), `${t.slug}: the description carries the Open-Meteo credit`);
   }

@@ -134,7 +134,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (154 scripts, one process each)
+# @step 3: Offline suites (155 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth init: one command writes a 0600 config (fresh secret and admin token, refusals for a payTo without a facilitator and a root listing) that boots with --config (bots 402, browsers proxied free, the environment wins); a listed gate serves /.well-known/x402, answers the index probe and router 402, and the index's manifest reader lists it (real CLI process vs stub facilitator)
@@ -365,6 +365,8 @@ t node scripts/test-weather-null-precip.js
 # Place lookup and the place input, ensemble probabilities, market brackets and board (caller-sent prices only), forecast windows and thresholds (offline, stubbed fetch)
 t node scripts/test-weather-probability.js
 t node scripts/test-weather-energy.js
+# climate-projection: one read per call at the cell, kept yearly aggregates, refusals, upstream failures keep nothing (offline, stubbed fetch)
+t node scripts/test-climate-projection.js
 # Weather calculators against published values: sun times, heat index and wind chill, EPA AQI breakpoints, degree days, WMO codes (offline, no fetch)
 t node scripts/test-weather-calc-kit.js
 # Parse kit: number-words, encoding-detect, log-timestamps, csv-aggregate, json-lint; time-convert zones; csv-to-json delimiters (offline)

@@ -963,6 +963,7 @@
     "chain-total-supply": "src/tools/chain-rpc-kit.js",
     "checksum": "src/tools/crypto-hash-kit.js",
     "cidr": "src/tools/kit2.js",
+    "climate-projection": "src/tools/weather-energy-kit.js",
     "coin-categories": "src/tools/crypto-markets-kit.js",
     "coin-history": "src/tools/crypto-markets-kit.js",
     "coin-market-chart-range": "src/tools/crypto-markets-kit.js",
