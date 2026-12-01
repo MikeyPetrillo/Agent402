@@ -275,9 +275,12 @@ const cache = _cacheForTests();
     // here; it is timed on its own below as well, and at production's cap.
     const meter = gapMeter();
     const setMs = timeOurs(() => cache.set(big, bigValue)).ms;
-    for (let i = 0; i < 400 && (_routeIndexStatsForTest().pending || _routeIndexStatsForTest().partial); i++) await new Promise((r) => setTimeout(r, 5));
+    // Wait for the outcome under a deadline, not a fixed count of pauses: a
+    // loaded runner stretches every slice, and the gap is what is judged.
+    for (const until = Date.now() + 60_000; Date.now() < until && (_routeIndexStatsForTest().pending || _routeIndexStatsForTest().partial);) await new Promise((r) => setTimeout(r, 5));
     const { worst, worstWall } = meter.stop();
-    ok(!_routeIndexStatsForTest().partial && worst < BG_GAP.ms, `an 80,000-tool seller with ${REGISTRY_ROWS} registry rows is stored and indexed in the background without a long event-loop gap (worst ${worst.toFixed(0)} ms ours, ${worstWall.toFixed(0)} ms wall; ${BG_GAP.note})`);
+    ok(!_routeIndexStatsForTest().partial, "an 80,000-tool seller's background index finishes inside the 60 s deadline");
+    ok(worst < BG_GAP.ms, `an 80,000-tool seller with ${REGISTRY_ROWS} registry rows is stored and indexed in the background without a long event-loop gap (worst ${worst.toFixed(0)} ms ours, ${worstWall.toFixed(0)} ms wall; ${BG_GAP.note})`);
     ok(setMs < BG_GAP.ms, `...of which the store's own turn, the clean of all 80,000 rows with the cap lifted, is ${setMs.toFixed(0)} ms (${BG_GAP.note})`);
     const served = routeQuery({ query: "quux79999", top: 5, include: "external", ...ctx }).results.find((x) => x.slug === "zanzibar-79999");
     ok(served && onePassNets.length > 16000 && JSON.stringify(served.networks) === JSON.stringify(onePassNets), `...and a row with no networks of its own reads the folded union exactly as one pass over the entry's rows and then the registry's gives it (${served?.networks?.length} networks, ${onePassNets.length} in one pass)`);
@@ -296,7 +299,9 @@ const cache = _cacheForTests();
     await new Promise((r) => setTimeout(r, 10));
     const capMeter = gapMeter();
     const capSetMs = timeOurs(() => cache.set(atCap, atCapValue)).ms;
-    for (let i = 0; i < 400 && (_routeIndexStatsForTest().pending || _routeIndexStatsForTest().partial); i++) await new Promise((r) => setTimeout(r, 5));
+    // Wait for the outcome under a deadline, not a fixed count of pauses: a
+    // loaded runner stretches every slice, and the gap is what is judged.
+    for (const until = Date.now() + 60_000; Date.now() < until && (_routeIndexStatsForTest().pending || _routeIndexStatsForTest().partial);) await new Promise((r) => setTimeout(r, 5));
     const capGap = capMeter.stop();
     ok(capSetMs < STORE_TURN.ms && capGap.worst < BG_GAP.ms, `a seller at the cap is stored in ${capSetMs.toFixed(1)} ms (${STORE_TURN.note}) and indexed with no long gap (worst ${capGap.worst.toFixed(0)} ms; ${BG_GAP.note})`);
     __testSetBazaarTools(big, null); __testSetBazaarTools(atCap, null); cache.delete(atCap);

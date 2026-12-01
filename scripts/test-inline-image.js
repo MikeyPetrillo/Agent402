@@ -92,7 +92,22 @@ const OPTS = { tool: "test", formats: ["png", "jpeg"], maxBytes: 64 * 1024, maxP
     best = Math.min(best, performance.now() - t);
   }
   ok(err?.statusCode === 400 && /whitespace/.test(err.message), `a text that is half whitespace is refused 400 (got ${err?.statusCode}: ${String(err?.message).slice(0, 80)})`);
-  ok(best < 30, `...within one short loop turn (${best.toFixed(1)} ms on 11.8 MB, under 30)`);
+  // The bound is read against this machine: one regex pass over the same
+  // text is the unit, so a loaded runner moves both sides together. Copying
+  // the text (a replace or a split) costs many such passes; a bounded search
+  // costs about two.
+  let scan = Infinity, copy = Infinity;
+  for (let i = 0; i < 3; i++) {
+    let t = performance.now();
+    /[^A-Za-z0-9+/=\s]/.test(alt);
+    scan = Math.min(scan, performance.now() - t);
+    t = performance.now();
+    alt.split(" ").join("");
+    copy = Math.min(copy, performance.now() - t);
+  }
+  const bound = Math.max(30, 4 * scan);
+  ok(best < bound, `...within one short loop turn (${best.toFixed(1)} ms on 11.8 MB, under ${bound.toFixed(1)}: 30 ms or 4x one ${scan.toFixed(1)} ms scan)`);
+  ok(copy > 4 * scan, `CONTROL: copying the text takes more than the bound's 4 scans (${copy.toFixed(1)} ms vs ${scan.toFixed(1)} ms per scan)`);
 }
 
 // 2. Oversize: refused 413 before any decode.
