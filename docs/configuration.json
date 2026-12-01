@@ -1092,6 +1092,7 @@
     "STRIPE_PROFILE_ID": "Stripe profile id.",
     "STRIPE_SECRET_KEY": "Turns on card checkout, monitors and the card wire (a credential, set on the host).",
     "STRIPE_WEBHOOK_SECRET": "Verifies Stripe webhook signatures (a credential, set on the host).",
+    "STRIPE_WEBHOOK_SECRET_NEXT": "A second Stripe webhook signing secret, accepted beside `STRIPE_WEBHOOK_SECRET` while two webhook endpoints deliver (a move of the endpoint's API version); unset afterwards (a credential, set on the host).",
     "SUBSCRIPTIONS_REPLAY_MS": "Subscriptions replay, in milliseconds.",
     "SVM_FUNDING_HOLD_AFTER": "Solana funding hold after.",
     "SVM_FUNDING_RETRY_AFTER_S": "Solana funding retry after, in seconds.",
