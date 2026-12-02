@@ -353,7 +353,10 @@ eq(out.meta.legs_produced, 3, "all three content legs produced on the happy path
   ok(p.includes("Apple Inc.") && p.includes("AAPL") && p.includes(CIK), "the prompt identifies the company from the resolved fetch");
   ok(p.includes("Electronic Computers"), "the SIC description comes from the fetched submissions JSON");
   ok(p.includes("10-Q filed 2026-08-01"), "the filing dates in the prompt are the fetched ones");
-  ok(p.includes("227917808"), "the holder share counts in the prompt are the parsed ones");
+  ok(p.includes("227,917,808 shares"), "the holder share counts in the prompt are the parsed ones, with thousands separators");
+  const holdersFact = p.slice(p.indexOf("INSTITUTIONAL HOLDERS LEG"), p.indexOf("\n", p.indexOf("INSTITUTIONAL HOLDERS LEG")));
+  ok(!/\d{5,} shares/.test(holdersFact) && /Total reported in this SAMPLE: [\d,]+ shares/.test(holdersFact), `no share count reaches the model as a bare run of digits (${holdersFact.match(/Total reported in this SAMPLE: [^.]*/)?.[0]})`);
+  ok(/Net open-market flow -\$1\.6M\./.test(p) && !/\$-/.test(p), `a negative amount is written with its sign before the dollar sign (${p.match(/Net open-market flow [^.]*\.\d?\w?/)?.[0]})`);
   ok(p.includes("11") && p.includes("18"), "the insider counts in the prompt are the measured ones");
   ok(p.includes("$1.9M") || p.includes("1850000") || p.includes("$1.85M"), "the insider sale total in the prompt traces to the measured value");
   ok(/must not be summed/.test(p), "the prompt tells the model reported 13F dollar values are not comparable across filers");
@@ -365,6 +368,14 @@ eq(out.meta.legs_produced, 3, "all three content legs produced on the happy path
     ok(!p.includes(leak), `the documentation example value "${leak}" does not leak into the prompt`);
   }
   ok(!p.includes("Due-Diligence Dossier"), "the sub-reports' model-written prose is NOT fed back into the pack prompt");
+}
+
+// The pack writes its own "# Ticker Pack" title: a title the model opens with is dropped.
+{
+  const titled = { choices: [{ message: { content: "# Ticker Pack: Apple Inc. (AAPL)\n\nApple Inc. is an electronic computers issuer.\n===NEXT===\n- Read the 10-Q filed 2026-08-01." } }], usage: { cost: 0.041 } };
+  const st = stubs({ synthesize: async () => titled });
+  const o = await st.handler({ ticker: "AAPL" });
+  ok((o.report.match(/^# /gm) || []).length === 1 && /## Executive summary\n\nApple Inc\. is an electronic computers issuer\./.test(o.report), `the model's own title is dropped and the summary sits under the pack's heading (${(o.report.match(/^#+ .*/gm) || []).slice(0, 3).join(" | ")})`);
 }
 
 // ---------------------------------------------------------------------------

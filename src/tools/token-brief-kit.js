@@ -36,7 +36,7 @@
 // A changed fingerprint is what triggers a paid re-run + alert, exactly like
 // probeDomain / probeRecalls.
 import { stepProgress } from "../job-progress.js";
-import { completeSynthesis, proseOf, reportChat, costOf, settleWithin, reportReasoning } from "../report-synthesis.js";
+import { completeSynthesis, proseOf, reportChat, costOf, settleWithin, reportReasoning, stripLeadingTitle } from "../report-synthesis.js";
 import { checkReportGrounding, sanitizeReportProse } from "../report-grounding.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { SOLANA_INTEL_TOOLS, MINTS } from "./solana-intel-kit.js";
@@ -386,7 +386,7 @@ ${riskBlock}`;
       const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt + claimNote + note }], max_tokens: t.synthMaxTokens, reasoning: reportReasoning(reportSynthModel()) }, SYNTH_TIMEOUT_MS, user), t.words);
       spent += synthCalls.reduce((a, c) => a + costOf(c), 0);
       // Links only to listed sources, no images or HTML (src/report-grounding.js).
-      const prose = sanitizeReportProse(proseOf(sd, cutShort), numbered);
+      const prose = sanitizeReportProse(stripLeadingTitle(proseOf(sd, cutShort)), numbered);
       if (!prose) throw bad(`Token brief synthesis produced nothing.${notChargedHere()}`, 502);
       return { prose };
     };

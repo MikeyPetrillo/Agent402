@@ -5,7 +5,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync, readdirSync } from "node:fs";
 import { REPORT_TIERS } from "../src/report-tiers.js";
 import { LINKEDIN_WORDS } from "../src/tools/linkedin-article-kit.js";
-import { stoppedForLength, trimToCompleteBlock, completeSynthesis, proseOf, SHORTENED_NOTE, lengthRetryNote, settleWithin, reportChat, reportReasoning } from "../src/report-synthesis.js";
+import { stoppedForLength, trimToCompleteBlock, completeSynthesis, proseOf, SHORTENED_NOTE, lengthRetryNote, settleWithin, reportChat, reportReasoning, stripLeadingTitle } from "../src/report-synthesis.js";
 import { REPORT_SYNTH_MODEL, REPORT_SYNTH_PRIOR_MODEL } from "../src/report-synth-model.js";
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -128,6 +128,19 @@ for (const f of readdirSync(new URL("../src/tools/", import.meta.url)).filter((x
   const src = readFileSync(new URL(`../src/tools/${f}`, import.meta.url), "utf8");
   if (!/report-synthesis\.js/.test(src)) continue;
   ok(!/reasoning:\s*\{\s*enabled:\s*false/.test(src), `${f}: no call types reasoning enabled:false (it goes through reportReasoning)`);
+}
+// A kit that writes its own "# Title" header drops a title the model opens with.
+ok(stripLeadingTitle("# Insider Flow Report: X\n\n## Snapshot\nBody.") === "## Snapshot\nBody.", "a leading level-one title and the blank lines after it are dropped");
+ok(stripLeadingTitle("\n  # Title only") === "", "a title alone leaves nothing");
+ok(stripLeadingTitle("## Snapshot\n# Later\nBody.") === "## Snapshot\n# Later\nBody." && stripLeadingTitle("#hashtag first") === "#hashtag first", "control: a section heading, a later title and a hashtag are kept");
+// Every kit whose served report opens with a "# " header it builds in code runs
+// the model's prose through stripLeadingTitle.
+for (const f of readdirSync(new URL("../src/tools/", import.meta.url)).filter((x) => x.endsWith(".js"))) {
+  const src = readFileSync(new URL(`../src/tools/${f}`, import.meta.url), "utf8");
+  if (!/report-synthesis\.js/.test(src)) continue;
+  const ownHeader = /(?:const header = `# |^\s*\[?`# )/m.test(src);
+  if (!ownHeader) continue;
+  ok(/stripLeadingTitle\(/.test(src), `${f}: builds its own "# " title and strips the model's`);
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

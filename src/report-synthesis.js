@@ -95,6 +95,17 @@ export async function completeSynthesis(run, words) {
   return { sd, calls: [first, again], cutShort: stoppedForLength(sd) };
 }
 
+/** Model prose with a leading level-one title removed. A kit that builds its
+ *  own `# Title` header in code puts the prose under it, and the model often
+ *  opens with its own title too, so the served report read the title twice.
+ *  Only a first line that is a level-one heading goes (and the blank lines
+ *  after it); a section heading (##) and every later line are kept. */
+export function stripLeadingTitle(text) {
+  const t = String(text ?? "").replace(/^\s+/, "");
+  const m = /^#[ \t]+[^\n]*(?:\n|$)/.exec(t);
+  return m ? t.slice(m[0].length).replace(/^\s+/, "") : t;
+}
+
 /** The prose to ship: trimmed and marked when the final answer was cut. */
 export function proseOf(sd, cutShort) {
   const text = textOf(sd);

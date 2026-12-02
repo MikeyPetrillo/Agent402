@@ -41,7 +41,7 @@
 import { stepProgress } from "../job-progress.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
-import { stoppedForLength, trimToCompleteBlock, reportChat, costOf, textOf, reportReasoning } from "../report-synthesis.js";
+import { stoppedForLength, trimToCompleteBlock, reportChat, costOf, textOf, reportReasoning, stripLeadingTitle } from "../report-synthesis.js";
 import { checkReportGrounding, combineGrounding, sanitizeReportProse } from "../report-grounding.js";
 import { resolveCompany, eftsSearch, edgarGetJson, parse13fInformationTable, fetchXmlText, edgarUserAgent } from "./edgar-kit.js";
 import { secPaced } from "./sec-rate.js";
@@ -158,10 +158,12 @@ async function settle(promiseFactory, timeoutMs, label) {
 const fmtUsd = (v) => {
   if (v == null || !Number.isFinite(Number(v))) return "?";
   const n = Number(v), a = Math.abs(n);
-  if (a >= 1e9) return `$${(n / 1e9).toFixed(2)}B`;
-  if (a >= 1e6) return `$${(n / 1e6).toFixed(1)}M`;
-  if (a >= 1e3) return `$${(n / 1e3).toFixed(0)}K`;
-  return `$${Math.round(n).toLocaleString("en-US")}`;
+  // The sign goes before the dollar sign: -$168.8M, never $-168.8M.
+  const sign = n < 0 ? "-" : "";
+  if (a >= 1e9) return `${sign}$${(a / 1e9).toFixed(2)}B`;
+  if (a >= 1e6) return `${sign}$${(a / 1e6).toFixed(1)}M`;
+  if (a >= 1e3) return `${sign}$${(a / 1e3).toFixed(0)}K`;
+  return `${sign}$${Math.round(a).toLocaleString("en-US")}`;
 };
 const nf = (n) => (Number.isFinite(Number(n)) ? Number(n).toLocaleString("en-US") : "?");
 
@@ -735,7 +737,7 @@ function makeTickerPackHandlerInner(tierSlug, depsIn) {
         ? `SCHEDULE 13G/13D LEG (5%+ holder disclosures, ${g13.startDate} to ${g13.endDate}): ${g13Filers.map((f) => `${f.filer}: ${f.parsed ? (f.belowThreshold ? `reported falling BELOW 5% as of ${f.eventDate || "?"}` : `${nf(f.shares)} shares, ${nfp(f.percent)} of class as of ${f.eventDate || "?"}`) : `filed ${f.form} on ${f.filed} (not parsed)`}`).join("; ")}.`
         : `SCHEDULE 13G/13D LEG: no filing found in the window${g13P.ok ? "" : ` (${g13P.error})`} - the material does not include 5%+ holder disclosures; do not say there are none.`,
       holderCount
-        ? `INSTITUTIONAL HOLDERS LEG (13F-HR information tables, ${holders.startDate} to ${holders.endDate}): produced. EDGAR full-text search matched ${holders.matchingRelation === "gte" ? `at least ${holders.matchingFilings}` : holders.matchingFilings} information tables naming this issuer; ${holders.scanned} were scanned and ${holderCount} managers reported a position. Total reported in this SAMPLE: ${holderShares} shares. Largest reported positions in the sample, by share count: ${holders.managers.slice(0, 8).map((m) => `${m.manager || `CIK ${m.cik}`} ${m.shares} shares (value as reported ${fmtUsd(m.valueUsd)}, period ${m.period || "?"})`).join("; ")}. Reported dollar values are NOT comparable across filers (some still report thousands) and must not be summed. THIS IS A SAMPLE, NOT THE COMPLETE HOLDER LIST.`
+        ? `INSTITUTIONAL HOLDERS LEG (13F-HR information tables, ${holders.startDate} to ${holders.endDate}): produced. EDGAR full-text search matched ${holders.matchingRelation === "gte" ? `at least ${nf(holders.matchingFilings)}` : nf(holders.matchingFilings)} information tables naming this issuer; ${nf(holders.scanned)} were scanned and ${nf(holderCount)} managers reported a position. Total reported in this SAMPLE: ${nf(holderShares)} shares. Largest reported positions in the sample, by share count: ${holders.managers.slice(0, 8).map((m) => `${m.manager || `CIK ${m.cik}`} ${nf(m.shares)} shares (value as reported ${fmtUsd(m.valueUsd)}, period ${m.period || "?"})`).join("; ")}. Reported dollar values are NOT comparable across filers (some still report thousands) and must not be summed. THIS IS A SAMPLE, NOT THE COMPLETE HOLDER LIST.`
         : `INSTITUTIONAL HOLDERS LEG: no information table was read${holdersP.ok ? "" : ` (${holdersP.error})`}. Do not name any institutional holder.`,
     ];
 
@@ -769,7 +771,7 @@ ${factLines.join("\n")}`;
     if (packSynth.ok) {
       spent += costOf(packSynth.data);
       // Links only to the pack's merged sources, no images or HTML (src/report-grounding.js).
-      const text = sanitizeReportProse(textOf(packSynth.data), merged);
+      const text = sanitizeReportProse(stripLeadingTitle(textOf(packSynth.data)), merged);
       const idx = text.indexOf("===NEXT===");
       if (idx >= 0) { execSummary = text.slice(0, idx).trim(); nextSteps = text.slice(idx + "===NEXT===".length).trim(); }
       else { execSummary = text.trim(); }

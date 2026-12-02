@@ -22,7 +22,7 @@
 // the package to paste, never posts.
 import { stepProgress } from "../job-progress.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
-import { reportChat, costOf, textOf, reportReasoning } from "../report-synthesis.js";
+import { reportChat, costOf, textOf, reportReasoning, stripLeadingTitle } from "../report-synthesis.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { checkReportGrounding, sanitizeReportProse, quotedMaterial, QUOTED_MATERIAL_RULE } from "../report-grounding.js";
 import { makeResearchHandler } from "./research-deep-kit.js";
@@ -189,7 +189,7 @@ ${quotedMaterial("SOURCES", sourceBlock)}`;
     // Every model-written field links only to the research's sources and
     // carries no image or HTML (src/report-grounding.js).
     const clean = (x) => sanitizeReportProse(x, sources);
-    Object.assign(art, { headlines: art.headlines.map(clean), subtitle: clean(art.subtitle), body: clean(art.body), takeaways: art.takeaways.map(clean), post: clean(art.post) });
+    Object.assign(art, { headlines: art.headlines.map(clean), subtitle: clean(art.subtitle), body: clean(stripLeadingTitle(art.body)), takeaways: art.takeaways.map(clean), post: clean(art.post) });
     // Every number the model wrote (headlines, subtitle, article, takeaways,
     // companion post), traced to the material it was given (src/report-grounding.js).
     const grounding = checkReportGrounding([art.headlines.join("\n"), art.subtitle, art.body, art.takeaways.join("\n"), art.post].join("\n\n"), prompt);
@@ -219,28 +219,22 @@ ${quotedMaterial("SOURCES", sourceBlock)}`;
     // 4) ASSEMBLE the deliverable.
     const wordCount = art.body.split(/\s+/).filter(Boolean).length;
     const sourceList = sources.map((s) => `${s.n}. [${s.title}](${s.url})`).join("\n");
+    // Blocks are separated by a blank line: without one a heading ran on
+    // from the paragraph above it ("...call?\n## Key takeaways") and the
+    // "---" rule under the last source turned that line into a heading.
     const report = [
-      `# ${art.headlines[0]}`,
-      art.subtitle ? `*${art.subtitle}*` : "",
-      "",
+      [`# ${art.headlines[0]}`, art.subtitle ? `*${art.subtitle}*` : ""].filter(Boolean).join("\n"),
       art.body,
-      "",
       art.takeaways.length ? `## Key takeaways\n${art.takeaways.map((x) => `- ${x}`).join("\n")}` : "",
-      "",
       `## Sources\n${sourceList}`,
-      "",
       "---",
       `## Companion post (paste as a LinkedIn post, ${art.post.length} of ${LINKEDIN_LIMITS.postChars} characters)`,
-      "",
       art.post,
-      "",
       `## Alternative headlines\n${art.headlines.slice(1).map((h) => `- ${h}`).join("\n") || "- (none)"}`,
-      "",
       `## Images (${images.length}${imageErrors.length ? `, ${imageErrors.length} failed` : ""})`,
       images.map((im) => `- ${im.slot}: ${im.files.map((f) => `${f.name} ${f.width}x${f.height} (${Math.round(f.bytes / 1024)} KB)`).join(", ")}\n  alt: ${im.alt || "(none)"}`).join("\n") || "- none",
-      "",
       `## Publishing notes\n- Article cover: LinkedIn's optimal size is ${LINKEDIN_LIMITS.coverOptimal} (max ${LINKEDIN_LIMITS.coverMax}); ${LINKEDIN_LIMITS.formats}, under 3 MB.\n- Post / link-share image: 1200 x 627 (1.91:1).\n- Headline shown in full up to ~${LINKEDIN_LIMITS.headlineChars} characters; a post is capped at ${LINKEDIN_LIMITS.postChars} characters.\n- Facts are linked to their sources inline; LinkedIn keeps the links when you paste the article into the editor.\n- LinkedIn has no public API for personal articles: paste the article, upload the cover, then publish the companion post with the link-share image.`,
-    ].filter((x) => x !== "").join("\n");
+    ].filter((x) => x !== "").join("\n\n");
 
     const meta = { tier: tierSlug, words: wordCount, length: p.length, headlines: art.headlines.length, images: images.length, image_files: images.reduce((n, i) => n + i.files.length, 0), image_errors: imageErrors, post_chars: art.post.length, hashtags: art.hashtags.length,
       sources_listed: sources.length, sources_full_text: sources.filter((s) => s.fullText).length, research: research.meta || null, synthesis_model: reportSynthModel(), limits: LINKEDIN_LIMITS, disclaimer: "Grounded in cited web sources; review before publishing. Not posted on your behalf." };

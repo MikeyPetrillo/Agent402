@@ -10,7 +10,7 @@
 // remediation plan. The probes are free (only the synthesis touches OpenRouter).
 // Settlement-safe (throws >=400 on failure), WALLET_ONLY, not cached. Gated on
 // OPENROUTER_API_KEY for the synthesis (503 without it).
-import { completeSynthesis, proseOf, reportChat, costOf, settleWithin, reportReasoning } from "../report-synthesis.js";
+import { completeSynthesis, proseOf, reportChat, costOf, settleWithin, reportReasoning, stripLeadingTitle } from "../report-synthesis.js";
 import { stepProgress } from "../job-progress.js";
 import { checkReportGrounding, sanitizeReportProse, quotedMaterial, QUOTED_DATA_RULE } from "../report-grounding.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
@@ -410,7 +410,7 @@ NOTE: a gap in this material is never a finding about the domain - a probe marke
     spent += synthCalls.reduce((a, c) => a + costOf(c), 0);
     // Links only to listed sources, no images or HTML (src/report-grounding.js).
     // The audited domain is the one source a link may name.
-    const prose = sanitizeReportProse(proseOf(sd, cutShort), [{ url: `https://${domain}/` }, { url: `https://www.${domain}/` }]);
+    const prose = sanitizeReportProse(stripLeadingTitle(proseOf(sd, cutShort)), [{ url: `https://${domain}/` }, { url: `https://www.${domain}/` }]);
     if (!prose) throw bad(`Domain audit synthesis produced nothing.${notChargedHere()}`, 502);
     // Every number the model wrote, traced to the material it was given (src/report-grounding.js).
     const grounding = checkReportGrounding(prose, synthPrompt);
