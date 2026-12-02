@@ -92,7 +92,7 @@ try {
   const allowedAnchor = (h) => h.startsWith("#") || h.startsWith(`${origin}/aws/`) || h === `${origin}/aws` || /^mailto:(?:help|security)@agent402\.tools$/.test(h) || h.startsWith("https://docs.aws.amazon.com/");
   ok(anchors.length >= 4 && anchors.every(allowedAnchor), `every link on /aws/start stays on the listing (${anchors.filter((h) => !allowedAnchor(h)).join(", ") || "none off it"})`);
   const others = [...html.matchAll(/\b(?:href|src|action)="([^"]*)"/g)].map((m) => m[1]).filter((h) => !anchors.includes(h.replace(/&amp;/g, "&")));
-  ok(others.every((h) => /^\/(?:js|fonts)\/|^\/favicon\.|^\/logo\.png/.test(h)), `the page's other references are its own assets (${others.filter((h) => !/^\/(?:js|fonts)\/|^\/favicon\.|^\/logo\.png/.test(h)).join(", ") || "only assets"})`);
+  ok(others.every((h) => /^\/(?:js|fonts)\/|^\/favicon\.|^\/logo\.png|^\/manifest\.webmanifest$/.test(h)), `the page's other references are its own assets (${others.filter((h) => !/^\/(?:js|fonts)\/|^\/favicon\.|^\/logo\.png|^\/manifest\.webmanifest$/.test(h)).join(", ") || "only assets"})`);
   ok(!/<nav\b|<footer\b|<form\b/.test(html), "no site navigation, footer or form");
   const text = html.replace(/<style>[\s\S]*?<\/style>/g, "").replace(/<[^>]+>/g, " ");
   // The tables quote each tool's own purpose (a stablecoin tool names USDC); the page's own copy names no other way to pay.
@@ -176,6 +176,8 @@ try {
     const flat = pageText;
     ok(/sanctions list/.test(ELIGIBILITY_SENTENCE) && /embargoed jurisdiction/.test(ELIGIBILITY_SENTENCE), "the eligibility sentence names the sanctions list and embargoed jurisdictions");
     ok(flat(termsHtml).includes(ELIGIBILITY_SENTENCE), "/terms prints the eligibility sentence word for word");
+    const { AGE_SENTENCE } = await import("../src/eligibility-copy.js");
+    ok(flat(termsHtml).includes(AGE_SENTENCE) && flat(html).includes(AGE_SENTENCE), "/terms and /aws/start print the age rule word for word");
     ok(flat(html).includes(ELIGIBILITY_SENTENCE) && /<h2 id="eligibility">/.test(html), "/aws/start prints the same eligibility and sanctions sentence under its own heading");
   }
   {

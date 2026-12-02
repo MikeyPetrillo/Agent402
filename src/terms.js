@@ -1,6 +1,7 @@
 // Terms of Service — a stable, public ToS URL is a submission requirement for
 // the Anthropic connector directory. Kept short and honest: a no-account,
 // open-source, pay-per-call tool service.
+import { AGE_SENTENCE } from "./eligibility-copy.js";
 import { taskRetentionPublic } from "./mcp-tasks.js";
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
 import { legalSummaryBox, legalJumpList, LEGAL_SUMMARY_CSS } from "./legal-summary.js";
@@ -468,12 +469,12 @@ ${ledgerFooterCompact()}`;
   // The short version, each sentence said in full in the section it names,
   // and the jump list read from the sections themselves.
   const summary = legalSummaryBox([
-    "You must be 18 or older, or the age of majority where you live if that is higher.",
+    AGE_SENTENCE,
     "Model-backed answers come from third-party AI models and may be inaccurate.",
     `An x402 payment on our own routes settles only after a successful response.${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE}` : ""} Payments and Refunds list when a charge is owed back to the paying wallet.`,
     "Monitors renew automatically until canceled.",
-    "Liability is capped at the greater of what you paid for the call at issue or one U.S. dollar; this limit does not reduce any refund or repayment these terms say we owe you.",
-    "A dispute unresolved informally after 30 days goes to the state and federal courts in North Carolina, or to small-claims court; where the law allows, claims are brought individually and not as a class.",
+    "Liability is capped at the greater of what you paid for the call at issue or one U.S. dollar; it does not reduce any refund or repayment these terms say we owe you.",
+    "A dispute unresolved informally after 30 days goes to the state and federal courts in North Carolina, or small-claims court; where the law allows, claims are brought individually and not as a class.",
     "Where the law allows, claims must be filed within one year.",
     "This summary does not replace the full text below, which governs.",
   ]);
