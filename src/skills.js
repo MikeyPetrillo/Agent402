@@ -100,7 +100,7 @@ export const PACK_PRICE_TABLE = {
   "tx-forensics": 0.008, // 5 tools, parts $0.008
   "entity-enrich": 0.01, // 6 tools, parts $0.011
   "feed-watch": 0.005, // 4 tools, parts $0.005
-  "subtitle-pipeline": 0.03, // 3 tools, parts $0.033
+  "subtitle-pipeline": 0.028, // 3 tools, parts $0.031
   "locale-brief": 0.004, // 4 tools, parts $0.004
   "jwt-toolkit": 0.003, // 3 tools, parts $0.003
   "text-analyze": 0.004, // 3 tools, parts $0.004

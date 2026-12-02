@@ -36,7 +36,7 @@ const jsonRes = (status, body, headers = {}) => ({
 // Catalog envelope
 // ----------------------------------------------------------------------------
 // Priced 2026-08-27 against X's pay-per-use rate card (private table; page cap 10).
-const EXPECTED = { "x-search-recent": "$0.08", "x-user": "$0.015", "x-user-tweets": "$0.09", "x-tweet": "$0.008", "x-users-lookup": "$0.15" };
+const EXPECTED = { "x-search-recent": "$0.08", "x-user": "$0.015", "x-user-tweets": "$0.088", "x-tweet": "$0.008", "x-users-lookup": "$0.145" };
 ok(X_DATA_TOOLS.length === 5, `5 tools exported (got ${X_DATA_TOOLS.length})`);
 ok(!X_DATA_TOOLS.some((t) => t.slug === "x-post-counts" || t.slug === "x-trends"), "x-post-counts and x-trends are retired (src/retired-tools.js), not served");
 for (const t of X_DATA_TOOLS) {

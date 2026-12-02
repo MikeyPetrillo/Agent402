@@ -556,6 +556,101 @@ console.log("\n# X data tools: worst-case reads, expansions included, vs price")
 }
 
 // ---------------------------------------------------------------------------
+// 5d. The cost floor rule (owner decision 2026-12-02: cut to cost plus a thin
+//     margin, never a loss). A route's floor is the lowest tenth of a cent at
+//     or above (its worst-case upstream cost at its own caps plus one
+//     facilitator settlement) / MARGIN, the same share the clamp and the
+//     duration caps hold. A route repriced to the rule is pinned EQUAL to its
+//     floor: a rate rise fails here instead of selling under cost, and a rate
+//     cut fails here so the price follows it down. A route held at its price
+//     is pinned at or under its floor (no cut the rule allows was left), and
+//     every route keeps its worst case plus a settlement under the price.
+//     Figures stay in the process: only the route and PASS/FAIL print.
+console.log("\n# cost floor rule: worst case plus a settlement, over the margin share");
+{
+  const fee = upstreamCosts().fees.settlementPerCall;
+  ok(Number.isFinite(fee) && fee > 0, "cost floor: the private table holds the settlement fee");
+  const priceOf = (t) => Number(String(t?.price ?? "").replace(/[^0-9.]/g, ""));
+  const floorOf = (worst, share) => Math.ceil(((worst + fee) / share) * 1000 - 1e-9) / 1000;
+  const same = (a, b) => Math.abs(a - b) < 1e-9;
+  const verdict = (c) => (c ? "PASS" : "FAIL");
+
+  // X data tools: the kit's own worst cases, expansions billed.
+  const { X_DATA_TOOLS, xToolWorstCases } = await import("../src/tools/x-data-kit.js");
+  const xWorst = (slug, key = "usd") => Math.max(...xToolWorstCases(slug).map((c) => c[key]));
+  const xTool = (slug) => X_DATA_TOOLS.find((t) => t.slug === slug);
+  for (const slug of ["x-user-tweets", "x-users-lookup"]) {
+    const price = priceOf(xTool(slug)), floor = floorOf(xWorst(slug), MARGIN);
+    ok(same(price, floor), `${slug}: priced at its cost floor: ${verdict(same(price, floor))}`);
+  }
+  // Held: the rule leaves no cut below the list price, author reads included.
+  // x-search-recent's owner exception (2026-11-12) keeps its author reads out
+  // of the bound below, so it is held against them and not cut.
+  for (const [slug, key] of [["x-user", "usd"], ["x-tweet", "usd"], ["x-search-recent", "usdWithoutExpansions"]]) {
+    const price = priceOf(xTool(slug)), floor = floorOf(xWorst(slug), MARGIN), worst = xWorst(slug, key);
+    ok(price <= floor + 1e-9, `${slug}: held, no cut the rule allows: ${verdict(price <= floor + 1e-9)}`);
+    ok(worst + fee < price, `${slug}: worst case plus a settlement under the list price: ${verdict(worst + fee < price)}`);
+  }
+
+  // Transcription, four-minute tier, and its OpenAI-wire twin: the cap at the
+  // dearest model the tier serves (its own model, the diarize model, and every
+  // named addition admitted at the price, each at its own cap).
+  {
+    const S = await import("../src/tools/stt-kit.js");
+    const A = await import("../src/speech-additions.js");
+    const t = S.STT_TIERS.transcribe;
+    const admitted = A.admittedSttAdditions({ priceUsd: t.priceUsd, maxMinutes: t.maxMinutes, tierSlug: "transcribe", env: { NAMED_AUDIO_MODELS: "all" } });
+    const legs = [[t.model, t.maxMinutes], [t.diarizeModel, t.maxMinutes], ...admitted.map((m) => [m.id, A.sttMaxMinutesFor(m, "transcribe", t.maxMinutes)])];
+    const rates = legs.map(([m, cap]) => cap * S.upstreamUsdPerMinute(m));
+    ok(rates.every((r) => Number.isFinite(r) && r > 0), "transcribe: every model the tier serves has a per-minute row");
+    const floor = floorOf(Math.max(...rates), S.STT_MARGIN);
+    ok(same(t.priceUsd, floor), `transcribe: priced at its cost floor: ${verdict(same(t.priceUsd, floor))}`);
+    const allAdditions = A.STT_ADDITIONS.filter((m) => Number.isFinite(S.upstreamUsdPerMinute(m.id))).length;
+    ok(admitted.length === allAdditions, `transcribe: every named addition with a row is still admitted at the price (${admitted.length} of ${allAdditions})`);
+    for (const slug of ["transcribe", "v1-audio-transcriptions"]) {
+      const tool = S.STT_TOOLS.find((x) => x.slug === slug);
+      ok(same(priceOf(tool), t.priceUsd), `${slug}: the catalog price is the tier's price`);
+    }
+  }
+
+  // Nano chat tier and its three wire twins: a flat price under the margin
+  // clamp. At the tier's caps (a full-size input, the output cap) the dearest
+  // admitted model's worst case sets the floor; the clamp holds a dearer body
+  // to the share, and the rest of the price covers a settlement.
+  {
+    const nano = TIERS["v1-chat-nano"];
+    const { RETIRING_MODELS } = await import("../src/tools/llm-gateway-kit.js");
+    const keptOn = Object.entries(RETIRING_MODELS).filter(([, v]) => (v.keepOn || []).includes("v1-chat-nano")).map(([k]) => k);
+    const models = [...new Set([...nano.prefixes.filter((p) => !p.endsWith("/")), ...nano.fallbacks, nano.defaultModel, ...keptOn])];
+    const body = "the quick brown fox. ".repeat(Math.floor(nano.maxInputChars / 21));
+    let worst = 0, priced = 0, defaultWorst = NaN;
+    for (const model of models) {
+      let v;
+      try { v = validateRequest({ model, messages: [{ role: "user", content: body }], max_tokens: nano.maxTokens }, "v1-chat-nano", { clamp: false }); }
+      catch (e) { if (e.statusCode !== 400) throw e; continue; }
+      const w = worstCaseUpstreamCost(v, nano, 0).totalUsd;
+      worst = Math.max(worst, w); priced++;
+      if (model === nano.defaultModel) defaultWorst = w;
+    }
+    ok(priced >= 3, `v1-chat-nano: the full-size body is priced on the tier's models (${priced})`);
+    const floor = floorOf(worst, MARGIN);
+    ok(nano.price <= floor + 1e-9, `v1-chat-nano: held, no cut the rule allows: ${verdict(nano.price <= floor + 1e-9)}`);
+    ok(Number.isFinite(defaultWorst) && floorOf(defaultWorst, MARGIN) >= nano.price - 1e-9, `v1-chat-nano: held, no cut the rule allows on the default model alone: ${verdict(floorOf(defaultWorst, MARGIN) >= nano.price - 1e-9)}`);
+    ok(defaultWorst + fee < nano.price, `v1-chat-nano: the default model at the caps plus a settlement under the price: ${verdict(defaultWorst + fee < nano.price)}`);
+    const { LLM_MESSAGES_TOOLS } = await import("../src/tools/llm-messages-kit.js");
+    const { LLM_GEMINI_TOOLS } = await import("../src/tools/llm-gemini-kit.js");
+    const { LLM_RESPONSES_TOOLS } = await import("../src/tools/llm-responses-kit.js");
+    const twins = [LLM_GATEWAY_TOOLS.find((x) => x.slug === "v1-chat-nano"), ...[...LLM_MESSAGES_TOOLS, ...LLM_GEMINI_TOOLS, ...LLM_RESPONSES_TOOLS].filter((x) => /^v1-chat-nano-/.test(x.slug))];
+    ok(twins.length === 4 && twins.every((x) => same(priceOf(x), nano.price)), `v1-chat-nano: the four wire routes carry the tier's price (${twins.map((x) => x?.slug).join(", ")})`);
+  }
+
+  // Web search and answer: the table holds no row for their upstream yet, so
+  // their prices are not derived by the rule. A row added for them fails this
+  // check until the rule above is extended to price them.
+  ok(upstreamCosts().vendor?.brave == null, "search, search-lite, search-news, answer: no upstream row in the table, prices held");
+}
+
+// ---------------------------------------------------------------------------
 // 6. tool_gone telemetry — every retired-route hit (transparently served 200
 // or teaching 410) must be visible in PostHog.
 console.log("\n# tool_gone — retired-route telemetry");

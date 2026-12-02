@@ -53,7 +53,7 @@
     "src/server.js": "2026-12-02",
     "src/skill-md.js": "2026-12-01",
     "src/skill-page-copy.js": "2026-12-01",
-    "src/skills.js": "2026-12-01",
+    "src/skills.js": "2026-12-02",
     "src/speech-page.js": "2026-12-01",
     "src/stable-error-code.js": "2026-11-20",
     "src/start-page.js": "2026-11-29",
@@ -264,7 +264,7 @@
     "src/tools/weather-probability-kit.js": "2026-11-23",
     "src/tools/web-kit.js": "2026-12-01",
     "src/tools/wikipedia-suggest.js": "2026-11-24",
-    "src/tools/x-data-kit.js": "2026-11-24",
+    "src/tools/x-data-kit.js": "2026-12-02",
     "src/tools/x402-kit.js": "2026-11-29",
     "src/tools/xml-dom-ops.js": "2026-11-22",
     "src/transparency.js": "2026-11-30",
@@ -314,12 +314,12 @@
     "wiki/Payments-and-x402.md": "2026-12-01",
     "wiki/Reports-and-Monitors.md": "2026-12-02",
     "wiki/Robinhood-Chain.md": "2026-11-28",
-    "wiki/STT.md": "2026-12-01",
+    "wiki/STT.md": "2026-12-02",
     "wiki/Security-Model.md": "2026-12-01",
     "wiki/Self-Hosting.md": "2026-12-01",
     "wiki/Seller-Reputation.md": "2026-12-01",
     "wiki/Sessions-and-Channels.md": "2026-12-02",
-    "wiki/Skill-Packs.md": "2026-12-01",
+    "wiki/Skill-Packs.md": "2026-12-02",
     "wiki/Solana.md": "2026-11-23",
     "wiki/Stellar-Facilitator.md": "2026-12-01",
     "wiki/Stellar.md": "2026-11-24",
@@ -395,7 +395,7 @@
     },
     "/guides/content-pipeline": {
       "published": "2026-11-07",
-      "modified": "2026-12-01"
+      "modified": "2026-12-02"
     },
     "/guides/create-agent-wallet": {
       "published": "2026-07-03",
@@ -419,7 +419,7 @@
     },
     "/guides/self-host-x402-server": {
       "published": "2026-12-01",
-      "modified": "2026-12-01"
+      "modified": "2026-12-02"
     },
     "/guides/sell-your-api-over-x402": {
       "published": "2026-06-13",

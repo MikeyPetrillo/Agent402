@@ -377,7 +377,12 @@ const nowIso = () => new Date().toISOString();
 // x-tweet and a timeline looked up by id read no author: X bills each object
 // an expansion returns, so they carry authorId, null author fields and an
 // /i/web/status link. Search keeps its author expansion.
-const TIMELINE_USD = 0.09;
+// x-user-tweets and x-users-lookup are priced at the cost floor rule: the
+// lowest tenth of a cent at or above (the tool's worst-case reads from
+// xToolWorstCases plus one facilitator settlement) / MARGIN.
+// scripts/test-pricing-margin.js (the cost floor rule) pins each, so a rate rise
+// fails the test instead of selling under cost.
+const TIMELINE_USD = 0.088;
 
 async function resolveUserId(username) {
   const data = await xGet(`/users/by/username/${encodeURIComponent(username)}`, { "user.fields": USER_FIELDS });
@@ -639,7 +644,7 @@ export const X_DATA_TOOLS = [
     name: "X bulk user lookup",
     slug: "x-users-lookup",
     category: "web",
-    price: "$0.15",
+    price: "$0.145",
     description:
       "Look up up to 10 X (Twitter) accounts by username in one call. Returns each found profile with public metrics (followers, following, tweets, listed), verification status and bio, plus the list of usernames X did not resolve.",
     tags: [...SHARED_TAGS, "users", "bulk", "lookup"],

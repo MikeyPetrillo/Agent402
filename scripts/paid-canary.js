@@ -457,7 +457,7 @@ export const TOOLS = [
   },
   {
     // transcribe moved to gpt-transcribe with a 4-minute cap on 2026-09-18; the
-    // leg proves the model swap and the cap path live for $0.03 a day (the only
+    // leg proves the model swap and the cap path live for its list price a day (the only
     // STT proof before this was the local duration test). The input is the
     // tool's OWN documented example, our two-voice fixtures/sample-speech.wav:
     // fixtures/sample-audio.wav is a synthetic 2 s tone with no speech, and the
@@ -466,7 +466,7 @@ export const TOOLS = [
     path: "/api/transcribe",
     method: "POST",
     body: { url: "https://agent402.tools/fixtures/sample-speech.wav" },
-    priceUsd: 0.03,
+    priceUsd: 0.028,
     check: (r) =>
       (typeof r.text === "string" && r.text.trim().length > 0 && r.model === "gpt-transcribe") ||
       `expected a non-empty transcript from gpt-transcribe, got ${JSON.stringify(r).slice(0, 120)}`,
