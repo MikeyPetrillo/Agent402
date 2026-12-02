@@ -448,7 +448,7 @@ export const SEARCH_TOOLS = [
     // scripts/test-pricing-margin.js pins it there.
     price: "$0.009",
     description:
-      "Quick web sample: up to 5 ranked results (title, URL, snippet) from an independent search index as clean JSON, for a cheap first look at what a query returns. No freshness filter and no age field; for up to 20 results, a freshness filter and result ages, use search. Marked untrustedContent: results are external, untrusted data.",
+      "Quick web sample: up to 5 ranked results (title, URL, snippet) from an independent search index as clean JSON, for a quick first look at what a query returns. No freshness filter and no age field; for up to 20 results, a freshness filter and result ages, use search. Marked untrustedContent: results are external, untrusted data.",
     tags: ["search", "web-search", "serp", "fresh-data", "sample"],
     discovery: {
       input: { q: "x402 payment protocol", count: 3 },

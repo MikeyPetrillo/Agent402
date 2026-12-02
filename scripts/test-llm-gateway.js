@@ -209,7 +209,7 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   const nano = LLM_GATEWAY_TOOLS.find((t) => t.slug === "v1-chat-nano");
   const res = await nano.handler({ model: "openai/gpt-6-luna", messages: msg1("hi"), max_tokens: tier.maxTokens, n: 4, reasoning: { max_tokens: budget } });
   const first = outbound[0], served = outbound.find((b) => b.model === LOWER);
-  ok(res.model === LOWER && first?.model === "openai/gpt-6-luna" && first.reasoning?.max_tokens === budget && first.max_tokens === capRequested, `the requested link carries the buyer's budget under its own cap (${first?.reasoning?.max_tokens} under ${first?.max_tokens})`);
+  ok(res.model === LOWER && first?.model === "openai/gpt-6-luna" && first.reasoning?.max_tokens === budget && budget < first.max_tokens && first.max_tokens <= capRequested, `the requested link carries the buyer's budget under its own cap (${first?.reasoning?.max_tokens} under ${first?.max_tokens})`);
   // The served body's own cap (its normalized input estimate may land a token
   // off capOf's): lower than the requested link's, and at or under the budget,
   // so a budget sent unfitted would sit at or above it.
@@ -731,7 +731,8 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   };
   await nano.handler({ model: "google/gemini-3.1-flash-lite", messages: msg1(), max_tokens: 64 }, fakeReqC);
   ok(seen.reasoning?.effort === "minimal", "gemini-3.1-flash-lite on nano gets reasoning.effort minimal by default");
-  const fitOut = await nano.handler({ model: "google/gemini-3.1-flash-lite", messages: msg1(), max_tokens: TIERS["v1-chat-nano"].maxTokens, reasoning: { effort: "high", exclude: true } }, fakeReqC);
+  // The default model takes the tier's full output cap (the clamp's budget holds a settlement, so a dearer model's cap is lower).
+  const fitOut = await nano.handler({ model: "openai/gpt-6-luna", messages: msg1(), max_tokens: TIERS["v1-chat-nano"].maxTokens, reasoning: { effort: "high", exclude: true } }, fakeReqC);
   ok(seen.reasoning?.effort === "high" && seen.reasoning?.exclude === true && fitOut.agent402_reasoning_adjusted === undefined, "a buyer reasoning object that fits its cap rides through unchanged, with no adjustment field");
   const smallOut = await nano.handler({ model: "google/gemini-3.1-flash-lite", messages: msg1(), max_tokens: 64, reasoning: { effort: "high", exclude: true } }, fakeReqC);
   ok(seen.reasoning?.effort === "low" && seen.reasoning?.exclude === true && seen.max_tokens === 64 && JSON.stringify(smallOut.agent402_reasoning_adjusted) === '{"field":"reasoning.effort","requested":"high","used":"low","reason":"max_tokens"}', `a buyer effort too high for a small cap is sent at the fitted effort and disclosed (${JSON.stringify(smallOut.agent402_reasoning_adjusted)})`);

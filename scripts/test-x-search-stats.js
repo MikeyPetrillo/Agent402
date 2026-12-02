@@ -95,7 +95,7 @@ const call = async (fn, headers = {}) => {
 
 try {
   const a = await call(() => J(200, page(10, 3)));
-  ok(a.status === 200 && a.body.count === 10 && a.body.tweets[0].author?.username === "secrethandle0", `a 10-post, 3-author page answers 200 with authors flattened (${a.status})`);
+  ok(a.status === 200 && a.body.count === 10 && a.body.tweets[0].author?.username === null && typeof a.body.tweets[0].authorId === "string", `a 10-post page answers 200 with author ids, no author read (${a.status})`);
   const b = await call(() => J(200, page(10, 10)));
   ok(b.status === 200, "a 10-post, 10-author page answers 200");
   const c = await call(() => J(200, page(1, 1)));

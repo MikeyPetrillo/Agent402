@@ -121,19 +121,23 @@ globalThis.fetch = async (url, init) => { fetchCalls++; lastUrl = new URL(String
   const out = await h("x-search-recent")({ query: "x402 -is:retweet", max_results: 10, sort_order: "relevancy" });
   ok(lastUrl.origin + lastUrl.pathname === "https://api.x.com/2/tweets/search/recent", "search: hits /2/tweets/search/recent");
   ok(lastUrl.searchParams.get("query") === "x402 -is:retweet" && lastUrl.searchParams.get("max_results") === "10" && lastUrl.searchParams.get("sort_order") === "relevancy", "search: query/max_results/sort_order on the wire");
-  ok(lastUrl.searchParams.get("expansions") === "author_id" && /public_metrics/.test(lastUrl.searchParams.get("tweet.fields")) && /username/.test(lastUrl.searchParams.get("user.fields")), "search: author expansion + tweet/user fields requested");
+  ok(lastUrl.searchParams.get("expansions") === null && lastUrl.searchParams.get("user.fields") === null && /public_metrics/.test(lastUrl.searchParams.get("tweet.fields")) && /author_id/.test(lastUrl.searchParams.get("tweet.fields")), "search: tweet fields requested, no author expansion (X bills each expanded author)");
   ok(lastInit.headers.Authorization === "Bearer test-bearer-token-0123456789", "search: app-only bearer on the request");
   ok(lastInit.signal instanceof AbortSignal, "search: request carries an abort signal (timeout)");
   ok(out.source === "x-api-v2" && typeof out.fetchedAt === "string" && !Number.isNaN(Date.parse(out.fetchedAt)), "search: source + fetchedAt");
   ok(out.count === 2 && out.tweets.length === 2 && out.nextToken === "b26v89c19zqg8o3fpzbl7", "search: count + tweets + nextToken");
   const t0 = out.tweets[0];
   ok(t0.id === "1800000000000000001" && t0.text === "x402 is neat" && t0.lang === "en" && t0.createdAt === "2026-08-20T14:05:00.000Z", "search: tweet core fields");
-  ok(t0.author?.username === "example_dev" && t0.author.name === "Example Dev" && t0.author.verified === false, "search: author flattened from includes.users");
+  ok(t0.authorId === "111" && t0.author?.username === null && t0.author.name === null && t0.author.verified === null, "search: authorId kept, author fields null (no author read), whatever includes holds");
   ok(t0.metrics.likes === 12 && t0.metrics.retweets === 3 && t0.metrics.replies === 1 && t0.metrics.quotes === 0 && t0.metrics.bookmarks === 2 && t0.metrics.impressions === 1400, "search: public_metrics mapped");
-  ok(t0.url === "https://x.com/example_dev/status/1800000000000000001", "search: status URL built from author + id");
+  ok(t0.url === "https://x.com/i/web/status/1800000000000000001", "search: status URL built from the id");
   const t1 = out.tweets[1];
-  ok(t1.author === null && t1.url === "https://x.com/i/status/1800000000000000002" && t1.metrics.impressions === null, "search: missing author -> null author + /i/status URL; missing metric -> null");
+  ok(t1.authorId === "999" && t1.author?.username === null && t1.url === "https://x.com/i/web/status/1800000000000000002" && t1.metrics.impressions === null, "search: every row the same shape; missing metric -> null");
   ok(fetchCalls === 1, "search: exactly one upstream call");
+  await h("x-search-recent")({ query: "q" });
+  ok(lastUrl.searchParams.get("max_results") === "10", "search: the page defaults to 10");
+  let over = null; try { await h("x-search-recent")({ query: "q", max_results: 11 }); } catch (e) { over = e; }
+  ok(over?.statusCode === 400, "search: a page past 10 is refused before any read");
 }
 
 // x-user
@@ -366,8 +370,8 @@ if (fail) process.exit(1);
     _xSpendReset();
     globalThis.fetch = async (url) => { fetched++; lastUrl = new URL(String(url)); return reply({ data: [{ id: "11", author_id: "7" }, { id: "12", author_id: "7" }], includes: { users: [{ id: "7", username: "u7" }] }, meta: {} }); };
     await X_DATA_TOOLS.find((t) => t.slug === "x-search-recent").handler({ query: "x402" });
-    ok(lastUrl.searchParams.get("expansions") === "author_id", "search keeps the author expansion (author username on every row)");
-    ok(near(xDataSpendStatus().spentUsd, 2 * P + U, 1e-4), "search books the posts and the expanded user");
+    ok(lastUrl.searchParams.get("expansions") === null, "search sends no author expansion (its page fits its price without author reads)");
+    ok(near(xDataSpendStatus().spentUsd, 2 * P + U, 1e-4), "search books what X returns, an included user among it");
     // The daily cap refuses a read whose worst case passes it only once its expansions are counted.
     process.env.X_DATA_DAILY_MAX_USD = String(10 * P + 5 * U);
     process.env.X_DATA_DAILY_HARD_MAX_USD = String(10 * P + 5 * U);
@@ -381,7 +385,7 @@ if (fail) process.exit(1);
     const worst = (slug) => xToolWorstCases(slug).map((c) => c.usd);
     ok(near(worst("x-tweet")[0], P), "x-tweet worst case: one post, no expansion");
     const sc = xToolWorstCases("x-search-recent");
-    ok(sc.length === 1 && near(sc[0].usd, 10 * P + 10 * U) && near(sc[0].usdWithoutExpansions, 10 * P), "search worst case: a page with one expanded author per post; without expansion billing, the page alone");
+    ok(sc.length === 1 && near(sc[0].usd, 10 * P), "search worst case: the page of posts alone, no expansion");
     ok(near(worst("x-user-tweets")[0], 10 * P) && near(worst("x-user-tweets")[1], 10 * P + U), "timeline worst cases: a page by id, and a page plus the resolve hop by username");
   } finally { globalThis.fetch = realFetch; delete process.env.X_BEARER_TOKEN; delete process.env.X_DATA_DAILY_MAX_USD; delete process.env.X_DATA_DAILY_HARD_MAX_USD; _xSpendReset(); }
   console.log(`expansions: ${p} passed, ${f} failed`); if (f) process.exitCode = 1;
