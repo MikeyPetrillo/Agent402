@@ -28,7 +28,7 @@ import { MAX_FULL_PER_SUB_30D } from "./monitor-scheduler.js";
 import { REPO_URL } from "./repo-link.js";
 import { powCostPhrase } from "./pow.js";
 import { METERED_WIRES, meteredQuoteSentence, flatTiersLine } from "./metered-lead.js";
-import { categoryLine, leadSentence, SUPPORT_LINE, FOR_YOU_LINE, NEW_HERE_HREF, NEW_HERE_LABEL } from "./positioning.js";
+import { categoryLine, leadSentence, SUPPORT_LINE, FOR_YOU_SHORT, NEW_HERE_HREF, NEW_HERE_LABEL } from "./positioning.js";
 import { receiptsServed } from "./receipt-signing.js";
 // PRICES IN COPY ARE DERIVED, NEVER TYPED.
 //
@@ -305,7 +305,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
   <div style="max-width:1180px;margin:0 auto;padding:84px 30px 56px;position:relative;">
     <div class="hm-hero">
       <div class="ml-stagger" style="display:flex;flex-direction:column;gap:26px;">
-        <p class="hm-foryou" style="margin:0;"><span>${esc(FOR_YOU_LINE)}</span> <a id="hm-new-here" href="${NEW_HERE_HREF}">${esc(NEW_HERE_LABEL)}</a></p>
+        <p class="hm-foryou" style="margin:0;"><span>${esc(FOR_YOU_SHORT)}</span> <a id="hm-new-here" href="${NEW_HERE_HREF}">${esc(NEW_HERE_LABEL)}</a></p>
         <h1 class="ml-hero-h1" style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-hero);line-height:.98;margin:0;color:var(--ink);text-wrap:balance;">${esc(categoryLine({ mpp }))}</h1>
         <p class="hm-lede" style="margin:0;text-wrap:pretty;">${leadHtml}</p>
         <p class="hm-support" style="margin:0;font-size:var(--fs-base);line-height:1.55;color:var(--muted);text-wrap:pretty;">An x402 payment settles after a successful answer. ${esc(SUPPORT_LINE)}</p>
@@ -323,17 +323,17 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
       <div class="hm-obsidian receipt" style="overflow:hidden;padding-bottom:22px;">
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;padding:12px 16px;border-bottom:1px solid rgba(255,255,255,.07);">
           <span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--on-panel-dim);display:inline-flex;align-items:center;gap:8px;min-width:0;"><span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent-lit);animation:ml-pulse var(--dur-pulse) ease-in-out infinite;flex:none;"></span><span class="hm-live-h" style="white-space:nowrap;">live · every x402 and MPP payment<span class="hm-live-tail"> we see on chain</span></span></span>
-          <a href="https://live.agent402.tools" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent-lit);text-decoration:none;white-space:nowrap;">full screen ↗</a>
+          <a href="https://live.agent402.tools" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent-lit);text-decoration:none;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;margin:-12px -12px -12px 0;" aria-label="Open the live view full screen" title="Full screen">↗</a>
         </div>
         ${liveEmbed
           ? `<link rel="preconnect" href="https://live.agent402.tools"><iframe id="hm-live" src="https://live.agent402.tools/embed" title="Live x402 and MPP payments, read from the chain" style="display:block;width:100%;height:400px;border:0;background:var(--panel);"></iframe>`
           : `<a id="hm-live-link" href="https://live.agent402.tools" style="display:flex;align-items:center;justify-content:center;height:400px;background:var(--panel);color:var(--accent-lit);font-family:var(--font-mono);font-size:var(--fs-sm);text-decoration:none;">watch every x402 and MPP payment, live ↗</a>`}
         <div class="hm-live-stats" id="hm-live-stats" hidden>
-          <div class="ml-meta" style="grid-column:1/-1;font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--on-panel-dim);"><span>whole x402 + MPP ecosystem</span><span>last hour</span><span>all sellers, not only us</span></div>
-          ${[["hm-live-n", "payments · 1h"], ["hm-live-usd", "settled"], ["hm-live-buyers", "paying agents"], ["hm-live-pm", "per minute"]].map(([id, label]) => `<div><div id="${id}" style="font-weight:500;font-size:var(--fs-2xl);letter-spacing:-.03em;color:var(--on-panel);font-variant-numeric:tabular-nums;"></div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--on-panel-faint);margin-top:6px;white-space:nowrap;">${label}</div></div>`).join("")}
+          <div class="ml-meta" style="grid-column:1/-1;font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--on-panel-dim);"><span>whole x402 + MPP ecosystem</span><span>last hour</span></div>
+          ${[["hm-live-n", "payments"], ["hm-live-usd", "settled"], ["hm-live-buyers", "paying agents"], ["hm-live-pm", "per minute"]].map(([id, label]) => `<div><div id="${id}" style="font-weight:500;font-size:var(--fs-2xl);letter-spacing:-.03em;color:var(--on-panel);font-variant-numeric:tabular-nums;"></div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--on-panel-faint);margin-top:6px;white-space:nowrap;">${label}</div></div>`).join("")}
         </div>
         <div style="padding:14px 22px 16px;border-top:1px solid rgba(255,255,255,.07);display:flex;flex-direction:column;gap:12px;">
-          <div class="ml-items" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--on-panel-faint);gap:4px 16px;"><a href="https://basescan.org/address/0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0#tokentxns" style="color:var(--accent-lit);text-decoration:none;">verify settlements on Basescan ↗</a><span>+ <strong id="hm-freepow" style="color:var(--on-panel-soft);font-weight:500;">${fmtNum(viaPow)}</strong> free calls via proof-of-work</span></div>
+          <div class="ml-items" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--on-panel-faint);gap:4px 16px;"><a href="https://basescan.org/address/0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0#tokentxns" style="color:var(--accent-lit);text-decoration:none;">verify on Basescan ↗</a><span>+ <strong id="hm-freepow" style="color:var(--on-panel-soft);font-weight:500;">${fmtNum(viaPow)}</strong> free calls via proof-of-work</span></div>
         </div>
       </div>
     </div>

@@ -7,7 +7,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { stripTags } from "./lib/html-text.js";
 import { ledgerHomePage, cardPayClause, homeDescription, socialCardText } from "../src/ledger-home.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
-import { CATEGORY_LINE, SUPPORT_LINE, leadSentence, FOR_YOU_LINE, NEW_HERE_HREF } from "../src/positioning.js";
+import { CATEGORY_LINE, SUPPORT_LINE, leadSentence, FOR_YOU_LINE, FOR_YOU_SHORT, NEW_HERE_HREF } from "../src/positioning.js";
 import { homeProofFigures } from "../src/home-proof.js";
 import { serverSource } from "./lib/server-source.js";
 
@@ -164,8 +164,9 @@ const catalog = {
   // A newcomer reads what it does for them first, with no wire, coin, chain or
   // protocol name, and a link to the New here path on /start.
   const PAY_WORDS = /\b(x402|mpp|usdc|base|wallet|crypto|chain|on-?chain|stablecoins?|proof-of-work|mcp|tokens?)\b/i;
-  ok(heroText.trim().startsWith(FOR_YOU_LINE) && heroText.indexOf(FOR_YOU_LINE) < heroText.indexOf(CATEGORY_LINE), "the hero opens with what Agent402 does for you, before the category line");
-  ok(!PAY_WORDS.test(FOR_YOU_LINE) && !FOR_YOU_LINE.includes("\u2014"), `the for-you line names no payment or protocol word (${(FOR_YOU_LINE.match(PAY_WORDS) || ["none"])[0]})`);
+  ok(heroText.trim().startsWith(FOR_YOU_SHORT) && heroText.indexOf(FOR_YOU_SHORT) < heroText.indexOf(CATEGORY_LINE), "the hero opens with what Agent402 does for you, before the category line");
+  ok([FOR_YOU_LINE, FOR_YOU_SHORT].every((l) => !PAY_WORDS.test(l) && !l.includes("\u2014")), `the for-you lines name no payment or protocol word (${((FOR_YOU_LINE + FOR_YOU_SHORT).match(PAY_WORDS) || ["none"])[0]})`);
+  ok(/aria-label="Open the live view full screen"[^>]*>↗<\/a>/.test(html), "the live panel's full-screen link keeps its name for a screen reader");
   ok(new RegExp(`<a id="hm-new-here" href="${NEW_HERE_HREF}">New here\\?`).test(html), "the hero links New here to the /start path");
   // Short answers first: one primary action in the hero, and a first call the
   // reader can copy in the agents card (the same origin the page is served from).
