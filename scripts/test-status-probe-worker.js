@@ -16,6 +16,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { probe, observe, run, solvePow, checkPaidCall, probeTarget, DEFAULT_PROD, PAID_CALL_MAX_DIFFICULTY, SOLVE_CAP_FACTOR } from "../workers/status-probe/src/index.js";
 import { createServer } from "node:http";
 import { OPEN_BODY } from "./lib/monitor-issue-text.js";
+import { isHost } from "./lib/url-host.js";
 const OPENER_CALL = 'node scripts/check-issue.js --title "$TITLE"';
 
 const PROD = "https://prod.test";
@@ -1484,7 +1485,7 @@ console.log("status-probe worker - redirects and the probed origin");
   check("a redirect on a leg reads as that check's failure, named by its status", () => {
     assert.equal(moved.components.api.ok, false);
     assert.match(moved.components.api.detail, /health 301/);
-    assert.ok(!seen.some((x) => x.u.includes("elsewhere.test")), "nothing was asked of the redirect's target");
+    assert.ok(!seen.some((x) => isHost(x.u, "elsewhere.test")), "nothing was asked of the redirect's target");
   });
 
   // Against real sockets: an origin that answers every request with a 301 to
@@ -1534,10 +1535,10 @@ console.log("status-probe worker - redirects and the probed origin");
   // run() reads the variable through it: an http PROD is probed over https.
   stub();
   const prodStub = globalThis.fetch;
-  globalThis.fetch = async (url, init = {}) => (String(url).startsWith("https://api.github.com") ? new Response("[]", { status: 200 }) : prodStub(url, init));
+  globalThis.fetch = async (url, init = {}) => (isHost(url, "api.github.com", { scheme: "https" }) ? new Response("[]", { status: 200 }) : prodStub(url, init));
   await run({ PROD: "http://prod.test", STATUS_PROBE_TOKEN: TOKEN }, { sleep: async () => {} });
   check("run(): a PROD variable set to plain http is probed over https, token and all", () => {
-    assert.ok(seen.length >= 5 && seen.every((x) => x.u.startsWith("https://prod.test/")), `every read went to https (${seen.find((x) => !x.u.startsWith("https://prod.test/"))?.u || "all"})`);
+    assert.ok(seen.length >= 5 && seen.every((x) => isHost(x.u, "prod.test", { scheme: "https" })), `every read went to https (${seen.find((x) => !isHost(x.u, "prod.test", { scheme: "https" }))?.u || "all"})`);
     assert.ok(seen.some((x) => x.init?.headers?.["X-Operator-Token"] === TOKEN), "the token was sent");
   });
 }

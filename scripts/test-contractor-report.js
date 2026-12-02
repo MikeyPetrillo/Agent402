@@ -24,6 +24,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import "./lib/guard-dns-offline.js"; // the guard's name lookups answer here, not from the machine's resolver (see the file)
 import "./lib/contractor-report-on.js"; // the product under test is behind a switch that is off by default (see the file)
 import { serverSource } from "./lib/server-source.js";
+import { urlMatches } from "./lib/url-host.js";
 import { readFileSync } from "node:fs";
 
 process.env.OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || "test-key-not-real";
@@ -75,7 +76,7 @@ const stub = (answers = FIXTURE) => {
   globalThis.fetch = async (url, init) => {
     const u = String(url);
     if (u.includes("openrouter")) { synthCalls++; synthPrompt = JSON.parse(init.body).messages[0].content; return json(200, { choices: [{ message: { content: prose }, finish_reason: "stop" }], usage: { cost: 0.01 } }); }
-    if (!u.startsWith("https://api.usaspending.gov/api/v2/")) throw new Error(`offline: ${u}`);
+    if (!urlMatches(u, "api.usaspending.gov", "/api/v2/", { scheme: "https" })) throw new Error(`offline: ${u}`);
     const body = JSON.parse(init?.body || "{}");
     const leg = legOf(u, body);
     sent.push({ leg, url: u, method: init?.method, body });
