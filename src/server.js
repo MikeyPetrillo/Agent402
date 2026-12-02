@@ -11287,7 +11287,7 @@ if (REFERRAL_ROUTES) {
     });
     // Every stored payment is read again as the list is refreshed (and once
     // shortly after boot, for a payment recorded before a list was loaded).
-    { const again = () => { REFERRAL_LEGS.rescreen().catch(() => {}); };
+    { const again = contained("referral-legs-rescreen", () => { REFERRAL_LEGS.rescreen().catch(() => {}); });
       setTimeout(again, 5 * 60_000).unref();
       setInterval(again, sanctionsListRefreshMs()).unref(); }
     // The owed answers, a file each on this process's disk, apart from the
@@ -11529,14 +11529,14 @@ function lightningTestRate() {
 // expired every five (one owed row for each one a buyer paid), leased so one
 // container runs it at a time.
 function startLightningLoops(rail) {
-  const every = (ms, fn) => { const t = setInterval(() => { void fn().catch(() => {}); }, ms); t.unref?.(); };
+  const every = (ms, name, fn) => { const t = setInterval(contained(name, () => { void fn().catch(() => {}); }), ms); t.unref?.(); };
   const reconcile = leased("lightning-reconcile", { ttlMs: 5 * 60_000 }, () => rail.reconcileOnce());
-  setTimeout(() => { void rail.readBalance().catch(() => {}); }, 15_000).unref?.();
-  every(10 * 60_000, () => rail.readBalance());
-  every(5 * 60_000, reconcile);
+  setTimeout(contained("lightning-balance-first", () => { void rail.readBalance().catch(() => {}); }), 15_000).unref?.();
+  every(10 * 60_000, "lightning-balance", () => rail.readBalance());
+  every(5 * 60_000, "lightning-reconcile", reconcile);
   // The wallet service's signed status read (src/lightning-wallet-remote.js):
   // a wallet marked down comes back here, or at the next 402 once one is due.
-  every(30_000, () => probeLightningWallet());
+  every(30_000, "lightning-wallet-probe", () => probeLightningWallet());
 }
 // The refusal record's finish hook, ahead of every payment gate (see noteRefusalOnFinish).
 app.use((req, res, next) => {
