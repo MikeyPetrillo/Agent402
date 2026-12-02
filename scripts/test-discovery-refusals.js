@@ -266,7 +266,12 @@ const src = serverSource();
   ok(/rule: "load-gate"/.test(src.slice(src.indexOf("const why = shouldShedFree("), src.indexOf("// Canonical host"))), "the load gate counts a search it turns away");
   ok(/noteDiscoveryClientCall\(clientIp\(req\), \{ paid: method === "usdc" \|\| method === "credits" \}\)/.test(src), "a finished tool call marks a refused client, paid or free");
   // The limiter and the per-client share are read nowhere but the search gate.
-  ok(src.split("discoveryComputeLimiter.check(").length === 2 && src.split("discoveryClientBudget(clientIp").length === 2, "no tool route reads the search limiter or the per-client compute share");
+  // The /search page (src/search-page.js) is a search too and spends the same
+  // allowance by design; every other reader would be a tool route.
+  const searchRoute = src.slice(src.indexOf("app.get(SEARCH_PATH,"), src.indexOf("return htmlCache(res, 60, 300).send(html);", src.indexOf("app.get(SEARCH_PATH,")));
+  const outsideGate = src.replace(gate, "").replace(searchRoute, "");
+  ok(gate.split("discoveryComputeLimiter.check(").length === 2 && searchRoute.split("discoveryComputeLimiter.check(").length === 2 && searchRoute.split("discoveryClientBudget(clientIp").length === 2
+    && !outsideGate.includes("discoveryComputeLimiter.check(") && !outsideGate.includes("discoveryClientBudget(clientIp"), "no tool route reads the search limiter or the per-client compute share (the search gate and the /search page only)");
 }
 
 // --- 3. booted server
