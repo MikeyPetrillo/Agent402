@@ -229,9 +229,12 @@ export function planJob(jobName = "test", workflowText = rawDeployWorkflow(), ro
   const wf = load(expandWorkflow(workflowText, root).text) || {};
   const job = wf.jobs?.[jobName];
   if (!job) throw new Error(`deploy.yml has no job "${jobName}"`);
+  const serviceEnv = {};
   const services = Object.entries(job.services || {}).map(([name, svc]) => {
     const kind = Object.keys(SERVICES).find((k) => SERVICES[k].test(String(svc?.image || "")));
     if (!kind) throw new Error(`job ${jobName} needs service ${name} (${svc?.image}), which this runner cannot stand in for: add it to SERVICES`);
+    // The image's own settings (the postgres image's user and database).
+    serviceEnv[kind] = { ...(svc?.env || {}) };
     return kind;
   });
   const shards = jobShards(jobName, workflowText);
@@ -257,7 +260,7 @@ export function planJob(jobName = "test", workflowText = rawDeployWorkflow(), ro
     if (server && ++servers > 1) throw new Error(`job ${jobName} has more than one step that leaves a server running (step ${index}, ${name}): this runner keeps one`);
     return { ...base, action: server ? "server" : "run", run: s.run, env: s.env || {}, timeoutMinutes: s["timeout-minutes"] };
   });
-  return { job: jobName, shard, env: job.env || {}, services: [...new Set(services)], steps };
+  return { job: jobName, shard, env: job.env || {}, services: [...new Set(services)], serviceEnv, steps };
 }
 
 async function portFree(port) {
@@ -422,7 +425,7 @@ async function tcpUp(port, ms) {
  * trust auth (CI's password is then never read) and a socket directory of its own.
  * Returns { redisPort?, postgresPort?, stop() }.
  */
-export async function startServices(kinds, dir, { spawnFn = spawn, run = spawnSync } = {}) {
+export async function startServices(kinds, dir, { spawnFn = spawn, run = spawnSync, serviceEnv = {} } = {}) {
   const out = { stops: [] };
   out.stop = () => { for (const f of out.stops.splice(0).reverse()) { try { f(); } catch {} } };
   try {
@@ -440,11 +443,20 @@ export async function startServices(kinds, dir, { spawnFn = spawn, run = spawnSy
       const data = join(dir, "pg");
       // A short socket directory: a Unix socket path has a ~100 byte limit.
       const sock = mkdtempSync(join(tmpdir(), "pgs-"));
-      const init = run("initdb", ["-D", data, "-U", "postgres", "--auth=trust", "-E", "UTF8", "--no-instructions"], { encoding: "utf8" });
+      // The postgres image's settings: POSTGRES_USER (default postgres) is the
+      // superuser, POSTGRES_DB (default the user's name) is created. Trust auth,
+      // so a password in the job's URLs is accepted and never read.
+      const pgUser = String(serviceEnv.postgres?.POSTGRES_USER || "postgres");
+      const pgDb = String(serviceEnv.postgres?.POSTGRES_DB || pgUser);
+      const init = run("initdb", ["-D", data, "-U", pgUser, "--auth=trust", "-E", "UTF8", "--no-instructions"], { encoding: "utf8" });
       if (!init || init.status !== 0) throw new Error(`initdb failed (is initdb on PATH?): ${String(init?.stderr || init?.error || "").slice(0, 300)}`);
       const started = run("pg_ctl", ["-D", data, "-l", join(dir, "pg.log"), "-w", "-o", `-p ${port} -k ${sock} -c listen_addresses=127.0.0.1 -c fsync=off`, "start"], { encoding: "utf8" });
       out.stops.push(() => { run("pg_ctl", ["-D", data, "-m", "immediate", "-w", "stop"], { stdio: "ignore" }); rmSync(sock, { recursive: true, force: true }); });
       if (!started || started.status !== 0) throw new Error(`pg_ctl start failed: ${String(started?.stderr || started?.error || "").slice(0, 300)}`);
+      if (pgDb !== "postgres") {
+        const made = run("createdb", ["-h", "127.0.0.1", "-p", String(port), "-U", pgUser, pgDb], { encoding: "utf8" });
+        if (!made || made.status !== 0) throw new Error(`createdb ${pgDb} failed: ${String(made?.stderr || made?.error || "").slice(0, 300)}`);
+      }
       out.postgresPort = port;
     }
   } catch (e) { out.stop(); throw e; }
@@ -462,7 +474,7 @@ async function runJob(plan, o) {
   const label = runLabel(plan);
   const fill = (v) => fillExpressions(v, { withSecrets: o.withSecrets, shard: plan.shard });
   let services = { stop() {} };
-  if (plan.services.length) services = await startServices(plan.services, join(tmp, "services"));
+  if (plan.services.length) services = await startServices(plan.services, join(tmp, "services"), { serviceEnv: plan.serviceEnv || {} });
   const rewrite = (v) => rewriteServices(rewritePort(fill(v), port), services);
   const ghFiles = { GITHUB_ENV: join(tmp, "github-env"), GITHUB_OUTPUT: join(tmp, "github-output"), GITHUB_PATH: join(tmp, "github-path"), GITHUB_STEP_SUMMARY: join(tmp, "step-summary") };
   for (const f of Object.values(ghFiles)) writeFileSync(f, "");
@@ -578,6 +590,19 @@ async function main() {
   for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { stopAll(); process.exit(130); });
   process.on("exit", stopAll);
 
+  // Steps write into the checkout as on a runner (a screenshot, a QR code, a
+  // card image): files the run made that git does not track are removed at the
+  // end, so a local run leaves the worktree as it found it. Files already
+  // there before the run are never touched.
+  const untracked = () => { const r = spawnSync("git", ["ls-files", "--others", "--exclude-standard", "-z"], { cwd: ROOT, encoding: "utf8" }); return r.status === 0 ? new Set(r.stdout.split("\0").filter(Boolean)) : null; };
+  const before = untracked();
+  process.on("exit", () => {
+    const after = before ? untracked() : null;
+    if (!after) return;
+    const made = [...after].filter((f) => !before.has(f));
+    for (const f of made) { try { rmSync(join(ROOT, f), { force: true }); } catch { /* left for the person */ } }
+    if (made.length) console.log(`run-test-job: removed ${made.length} untracked file(s) the steps wrote into the checkout (${made.slice(0, 8).join(", ")}${made.length > 8 ? ", ..." : ""})`);
+  });
   const summary = [];
   for (const plan of plans) {
     let r;

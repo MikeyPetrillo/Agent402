@@ -156,6 +156,12 @@ ok(isServerStep("node src/server.js &\nsleep 1") && isServerStep("PORT=3000 node
     ok(calls.some((c) => /^initdb .*-U postgres --auth=trust/.test(c)) && calls.some((c) => /^pg_ctl .*-c listen_addresses=127\.0\.0\.1/.test(c) && / -k \S+/.test(c)), "Postgres is a fresh cluster with user postgres, trust auth, loopback and its own socket directory");
     svc.stop();
     ok(calls.some((c) => /^pg_ctl .* stop$/.test(c)), "stop() stops Postgres");
+    calls.length = 0;
+    const svc2 = await startServices(["postgres"], dir, { spawnFn, run, serviceEnv: { postgres: { POSTGRES_USER: "decide", POSTGRES_DB: "decide_test" } } });
+    ok(calls.some((c) => /^initdb .*-U decide --auth=trust/.test(c)) && calls.some((c) => /^createdb -h 127\.0\.0\.1 -p \d+ -U decide decide_test$/.test(c)), "the image's POSTGRES_USER and POSTGRES_DB are made as the job names them");
+    svc2.stop();
+    const b4 = planJob("test-unit-b4", undefined, undefined, { shard: 1 });
+    ok(b4.serviceEnv?.postgres?.POSTGRES_USER === "decide" && b4.serviceEnv.postgres.POSTGRES_DB === "decide_test", "the plan carries a job's service settings");
   } finally { for (const s of listeners) s.close(); rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -173,6 +179,7 @@ ok(isServerStep("node src/server.js &\nsleep 1") && isServerStep("PORT=3000 node
   ok(/no local Node \$\{s\.nodeVersion\}/.test(readFileSync(RUNNER, "utf8")), "the runner fails the setup-node step it cannot mirror rather than run the floor step on another Node");
 }
 
+ok(/const before = untracked\(\);/.test(readFileSync(RUNNER, "utf8")) && /filter\(\(f\) => !before\.has\(f\)\)/.test(readFileSync(RUNNER, "utf8")), "a run removes only the untracked files its steps wrote, never one that was there before");
 // Unit checks of the pieces the runner applies to each step.
 ok(evalIf(undefined, false) === true && evalIf(undefined, true) === false, "a step with no if: runs only while nothing has failed");
 ok(evalIf("failure()", true) === true && evalIf("failure()", false) === false && evalIf("${{ always() }}", true) === true, "failure() and always() read the job state");
