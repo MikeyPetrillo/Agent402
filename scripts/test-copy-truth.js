@@ -185,7 +185,8 @@ const flat = (s) => { let out = "", inTag = false; for (const ch of s) { if (inT
     ok(row.length > 0 && /boot warning/.test(row) && /out of the 402s/.test(row), `Self-Hosting documents ${n} and what an unset one does`);
     ok(new RegExp(`${n} is unset - "\\s*\\+\\s*"the \\w+ payment option will be OMITTED from every 402`).test(read("src/payments.js")), `the server warns and omits the option when ${n} is unset`);
   }
-  const m = serverSource().match(/const BASE_URL = process\.env\.BASE_URL \|\| `(http:\/\/[0-9.]+):\$\{PORT\}`;/);
+  // The default port is PORT, or the port a PORT=0 boot bound first (EARLY_LISTENER).
+  const m = serverSource().match(/const BASE_URL = process\.env\.BASE_URL \|\| `(http:\/\/[0-9.]+):\$\{(?:EARLY_LISTENER \? EARLY_LISTENER\.address\(\)\.port : )?PORT\}`;/);
   const baseRow = wiki.split("\n").find((l) => l.startsWith("| `BASE_URL` |")) || "";
   ok(!!m && baseRow.includes(`\`${m[1]}:<PORT>\``), `Self-Hosting documents BASE_URL and its default (${m ? m[1] : "not found"})`);
   ok(!/payTo \/ facilitator settings \(see below\)/.test(wiki), "the PAYMENT_NETWORKS row no longer points at a section that does not exist");
