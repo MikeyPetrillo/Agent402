@@ -115,7 +115,8 @@ export function auditCitations(prose, sources, subAnswersText = "") {
   const pool = norm(subAnswersText);
   for (const sent of out.split(/(?<=[.!?])\s+/)) {
     const tags = [...sent.matchAll(/\[(\d{1,3})\]/g)].map((m) => Number(m[1]));
-    const nums = [...sent.matchAll(/\$?\d[\d,]*(?:\.\d+)?%?/g)].map((m) => m[0]).filter((x) => x.replace(/\D/g, "").length >= 2);
+    // A citation marker is not a claim: [12] would read as the number 12.
+    const nums = [...sent.replace(/\[\d{1,3}\]/g, " ").matchAll(/\$?\d[\d,]*(?:\.\d+)?%?/g)].map((m) => m[0]).filter((x) => x.replace(/\D/g, "").length >= 2);
     if (!tags.length || !nums.length) continue;
     const hay = tags.map((n) => norm(`${sources[n - 1]?.body || ""} ${sources[n - 1]?.snippet || ""} ${sources[n - 1]?.title || ""}`)).join(" ") + " " + pool;
     const missing = nums.filter((x) => !hay.includes(norm(x).replace(/^\$/, "").replace(/%$/, "")));
