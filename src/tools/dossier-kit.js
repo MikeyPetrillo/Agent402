@@ -215,20 +215,42 @@ export function pickDossierPeriods(arr) {
   return { annual, latest };
 }
 
-async function pullFinancials(ticker, edgarConcept) {
+/** The rows of one concept's facts in the unit the dossier prints (USD, else
+ *  the first unit the filing used); [] when the read failed or is empty. */
+const conceptRows = (r) => {
+  const units = r?.ok ? (r.data?.units || {}) : {};
+  const unitKey = units.USD ? "USD" : Object.keys(units)[0];
+  const arr = unitKey ? units[unitKey] : [];
+  return { unitKey, arr: Array.isArray(arr) ? arr : [] };
+};
+/** Two concepts can share a label (a company moves from Revenues to
+ *  RevenueFromContractWithCustomer... and stops filing the first): the label
+ *  is read from the concept whose latest period ends last, so a series that
+ *  stopped years ago is never shown as current (a live dossier printed FY2018
+ *  revenue as the latest). On a tie the earlier concept in FIN_CONCEPTS wins.
+ *  Returns label -> tag. Pure; exported for tests. */
+export function conceptForLabel(results) {
+  const best = new Map();
+  for (const { tag, label, r } of results) {
+    const end = conceptRows(r).arr.reduce((m, x) => (x?.end && String(x.end) > m ? String(x.end) : m), "");
+    if (!end) continue;
+    const had = best.get(label);
+    if (!had || end > had.end) best.set(label, { tag, end });
+  }
+  return new Map([...best].map(([label, v]) => [label, v.tag]));
+}
+
+export async function pullFinancials(ticker, edgarConcept) {
   const results = await Promise.all(FIN_CONCEPTS.map(([tag, label]) =>
     settle(edgarConcept, { ticker, taxonomy: "us-gaap", tag }, DATA_TIMEOUT_MS).then((r) => ({ tag, label, r }))));
   const facts = {};
   for (const { tag, r } of results) { const u = r.ok ? r.data?.units?.USD : null; if (Array.isArray(u)) facts[tag] = u; }
   const bridge = incomeBridge(facts);
-  const seen = new Set(); const lines = []; const rows = [];
+  const pick = conceptForLabel(results);
+  const lines = []; const rows = [];
   for (const { tag, label, r } of results) {
-    if (seen.has(label)) continue;
-    const units = r.ok ? (r.data?.units || {}) : {};
-    const unitKey = units.USD ? "USD" : Object.keys(units)[0];
-    const arr = unitKey ? units[unitKey] : [];
-    if (!Array.isArray(arr) || !arr.length) continue;
-    seen.add(label);
+    if (pick.get(label) !== tag) continue;
+    const { unitKey, arr } = conceptRows(r);
     const isShares = /shares/i.test(unitKey || "");
     const { annual, latest } = pickDossierPeriods(arr);
     const val = (x) => isShares ? String(x.val) : fmtUsd(x.val);
