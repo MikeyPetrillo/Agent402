@@ -7,7 +7,10 @@
 //     on sale AND the connector sign-in is on (creditsConnectorOn), a priced
 //     tool the credits gate pays: not wallet-identity-bound
 //     (isIdentityBoundRoute) and not one that buys from an outside seller
-//     (paysThirdParty), the two classes the credits gate refuses;
+//     (paysThirdParty), the two classes the credits gate refuses, and not a
+//     call longer than the connector's blocking wait (isLongConnectorCall,
+//     which payOverCredits refuses): the checks src/mcp-http.js
+//     creditsConnectorPays makes;
 //   - text in: no required input holds file bytes (a field its schema
 //     describes as base64 data, such as an image or a compressed payload);
 //   - text out: its answer is JSON, not raw bytes (binaryTypesOf).
@@ -16,6 +19,7 @@ import { binaryTypesOf } from "./tool-media-type.js";
 import { isIdentityBoundRoute } from "./payments.js";
 import { paysThirdParty } from "./third-party-routes.js";
 import { creditsConnectorOn } from "./credits-sales.js";
+import { isLongConnectorCall } from "./mcp-paid-wait.js";
 
 /** What the filter means with no card path (free tools only). */
 export const PHONE_READY_DEFINITION = "Works on phone: free on the hosted connector, with text in and text out (no file or image to send).";
@@ -39,7 +43,7 @@ export function takesFileBytes(tool) {
 
 /** True when card credits pay this tool through the connector sign-in. */
 export function creditsPayOnConnector(tool) {
-  return Boolean(tool && !isComputePayable(tool) && !isIdentityBoundRoute(tool) && !paysThirdParty(tool));
+  return Boolean(tool && !isComputePayable(tool) && !tool.identityBound && !isIdentityBoundRoute(tool) && !paysThirdParty(tool) && !isLongConnectorCall(tool));
 }
 
 export function isPhoneReady(tool, { cardCredits = creditsConnectorOn() } = {}) {

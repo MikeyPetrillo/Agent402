@@ -126,6 +126,7 @@ import { mppMethodsSummary, mppOfferGateClauseIfOffered } from "./mpp-offers.js"
 import { decideUpgradeOffer } from "./tools/decide-kit.js";
 import { networkFloorUsd, ROBINHOOD_CAIP2 } from "./network-floors.js";
 import { needsAsyncOrWait } from "./slow-sync-window.js";
+import { MCP_REQ_DEADLINE_MS, PAID_LOOPBACK_TIMEOUT_MS, isLongConnectorCall } from "./mcp-paid-wait.js";
 import { PUSH_EXCEPTION } from "./tempo-push-debts.js";
 import { publicPremiumClause as premiumClause } from "./public-networks.js";
 import { paidPriceUsd } from "./paid-price.js";
@@ -263,15 +264,14 @@ const OFFER_CACHE_TTL_MS = 30_000;
 const OFFER_CACHE_MAX = 256;
 const reqLimitText = (path, retryAfterSeconds) => `Too many requests to ${path} from this address; the limit resets in ${waitInWords(retryAfterSeconds)}.`;
 const MCP_MAX_CONCURRENT = Number(process.env.AGENT402_MCP_MAX_CONCURRENT) || 64;
-const MCP_REQ_DEADLINE_MS = Number(process.env.AGENT402_MCP_REQ_DEADLINE_MS) || 30_000;
 // After the deadline fires (or the client disconnects) we abort + close the
 // transport, then wait up to this long for the underlying handler to actually
 // terminate before releasing its in-flight slot (audit F14). Bounds a wedged
 // handler so it can't hold a slot forever.
 const MCP_DRAIN_MS = Number(process.env.AGENT402_MCP_DRAIN_MS) || 5_000;
-// A blocking paid call's loopback ends this long before the request deadline,
-// so the tool result (not a transport error) is what the caller sees.
-const PAID_LOOPBACK_TIMEOUT_MS = Math.max(1_000, MCP_REQ_DEADLINE_MS - 2_500);
+// A blocking paid call's loopback ends PAID_LOOPBACK_TIMEOUT_MS after it
+// starts, before the request deadline MCP_REQ_DEADLINE_MS (src/mcp-paid-wait.js,
+// which /tools reads for Works on phone).
 // What a caller is told when a PAID call was cut off on this connector. When
 // the connector stops waiting it closes its loopback request, and a paid
 // request whose connection closes before the first response byte is not
@@ -639,7 +639,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   // blocking only, so a long call is paid in the call over MPP (as a task).
   /** True when this tool's run can outlast the blocking wait: the x402 wire
    *  refuses its signed retry (payOverX402), so no x402 offer is made for it. */
-  const isLongCall = (def) => needsAsyncOrWait(def?.asyncProfile, PAID_LOOPBACK_TIMEOUT_MS / 1000);
+  const isLongCall = isLongConnectorCall;
   // Whether the credits connector (/mcp/credits) would pay for this tool: the
   // credits gate refuses wallet-identity routes and routes that buy from an
   // outside seller (src/credits.js, on the same two readings server.js hands
