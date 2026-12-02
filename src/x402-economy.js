@@ -19,6 +19,7 @@
 // over time" section (id="economy") — /x402-economy now 301s there. This
 // module keeps only the history recorder and the snapshot builder; the JSON
 // endpoint (/api/x402-economy) is unchanged and still machine-readable.
+import { dataRoot } from "./data-root.js";
 import Database from "better-sqlite3";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { join, dirname, basename } from "node:path";
@@ -42,7 +43,7 @@ import { enableWal } from "./sqlite-wal.js";
 // With STATE_DATABASE_URL set (src/state-db.js) the history lives in the
 // state database instead: see "Postgres mode" below. The SQLite file is then
 // never opened for serving, only read once for the import.
-const HISTORY_DB = process.env.X402_ECONOMY_DB || join(existsSync("/data") ? "/data" : "/tmp", "agent402-economy.db");
+const HISTORY_DB = process.env.X402_ECONOMY_DB || join(dataRoot(), "agent402-economy.db");
 const PG = stateDbEnabled();
 let hdb = null;
 if (!PG) {

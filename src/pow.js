@@ -15,6 +15,7 @@
 // (for replay protection), so an attacker must burn CPU before costing us any
 // storage. Tunable difficulty makes spam uneconomic while staying trivial for a
 // one-off legitimate call.
+import { dataRoot } from "./data-root.js";
 import { FREE_TIER_SLUGS } from "./free-tier.js";
 import Database from "better-sqlite3";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -48,7 +49,7 @@ if (!HAS_DATA_DIR && !ALLOW_EPHEMERAL && !PG) {
   );
   process.exit(1);
 }
-const DATA_DIR = HAS_DATA_DIR ? "/data" : "/tmp";
+const DATA_DIR = dataRoot();
 // POW_DB_PATH names the local file (tests give each simulated container its own).
 const POW_DB_PATH = process.env.POW_DB_PATH || join(DATA_DIR, "agent402-pow.db");
 const db = new Database(POW_DB_PATH);

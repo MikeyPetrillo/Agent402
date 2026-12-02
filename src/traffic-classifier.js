@@ -18,6 +18,7 @@
 // database on imports the directory's files once (insert-if-absent) and
 // records the import under the directory's basename. Without a database
 // nothing here changes: the files are read and written as before.
+import { dataRoot } from "./data-root.js";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -85,7 +86,7 @@ export const DISCOVERY_PATHS = new Set([
 
 const HAS_DATA_DIR = existsSync("/data");
 export const DEFAULTS = Object.freeze({
-  dir: process.env.TRAFFIC_DIR || join(HAS_DATA_DIR ? "/data" : "/tmp", "traffic"),
+  dir: process.env.TRAFFIC_DIR || join(dataRoot(), "traffic"),
   crawlerDistinctPaths: Number(process.env.TRAFFIC_CRAWLER_PATHS || 25),   // distinct /api paths inside the window
   windowMs: Number(process.env.TRAFFIC_WINDOW_MS || 10 * 60 * 1000),
   persistMs: Number(process.env.TRAFFIC_PERSIST_MS || 60 * 1000),

@@ -18,6 +18,7 @@
 // fire-and-forget on both; with the database on, recordChargedFailure and
 // recordUpstreamSpend (the two money-adjacent rows) flush at once and resolve
 // when the row has landed, and statsFlush() awaits everything queued.
+import { dataRoot } from "./data-root.js";
 import Database from "better-sqlite3";
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -48,7 +49,7 @@ if (!HAS_DATA_DIR && !USE_PG && !ALLOW_EPHEMERAL) {
 }
 // STATS_DB_DIR (tests only) points the SQLite file somewhere else; unset, the
 // file is where it always was.
-const DATA_DIR = String(process.env.STATS_DB_DIR || "").trim() || (HAS_DATA_DIR ? "/data" : "/tmp");
+const DATA_DIR = String(process.env.STATS_DB_DIR || "").trim() || dataRoot();
 export const statsPersistent = HAS_DATA_DIR || USE_PG;
 const DB_FILE = join(DATA_DIR, "agent402-stats.db");
 /** The database's name for the import of the SQLite file (the file's basename). */

@@ -21,6 +21,7 @@
 // increments into the document with update() on a timer and at shutdown, so
 // no call waits on the store. A failed write keeps the increments for the
 // next flush.
+import { dataRoot } from "./data-root.js";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,7 +41,7 @@ const num = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? M
 const flushMs = () => Math.max(1_000, Number(process.env.UPSTREAM_CALL_DAYS_FLUSH_MS) || 60_000);
 
 let doc = null;
-const docOf = () => (doc ||= createJsonDocument({ name: UPSTREAM_CALL_DAYS_DOC, file: process.env.UPSTREAM_CALL_DAYS_FILE || join(existsSync("/data") ? "/data" : tmpdir(), "upstream-call-days.json"), log: () => {} }));
+const docOf = () => (doc ||= createJsonDocument({ name: UPSTREAM_CALL_DAYS_DOC, file: process.env.UPSTREAM_CALL_DAYS_FILE || join(dataRoot(), "upstream-call-days.json"), log: () => {} }));
 const bodyOf = (b) => (b && typeof b === "object" && b.days && typeof b.days === "object" ? b : { days: {} });
 
 let pending = {};   // day -> upstream -> { total, callers: { label: n } }

@@ -20,6 +20,7 @@
 //
 // A MISS IS NEVER A CLEARANCE - see src/tools/sanctions-core.js for why the
 // verdict vocabulary has no word in it that reads as permission.
+import { dataRoot } from "../data-root.js";
 import { sdnCryptoAddressSteps, sdnNameSteps, screenName, normalizeAddress, lookupAddress, SANCTIONS_VERDICTS } from "./sanctions-core.js";
 import { loadSdnList, onSdnList, runSliced, storedBodySteps } from "../ofac-sdn.js";
 import { join } from "node:path";
@@ -59,7 +60,7 @@ let payoutStoreError = null;
 
 function payoutStoreFile() {
   if (process.env.SANCTIONS_PAYOUT_FILE) return process.env.SANCTIONS_PAYOUT_FILE;
-  return join(existsSync("/data") ? "/data" : "/tmp", "sanctions-payout-addresses.json");
+  return join(dataRoot(), "sanctions-payout-addresses.json");
 }
 function getPayoutDoc() {
   if (!payoutDoc) payoutDoc = createJsonDocument({ name: "sanctions-payout-addresses.json", file: payoutStoreFile(), log: (m) => console.warn(m) });

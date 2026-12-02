@@ -17,6 +17,7 @@
 //   requests send (src/stripe-api-version.js), and the two move at
 //   different moments.
 // Rollout switch = STRIPE_SECRET_KEY (same key as the one-shot checkout).
+import { dataRoot } from "./data-root.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
@@ -131,7 +132,7 @@ export function subscriptionsEnabled() {
 // secret moves into STRIPE_WEBHOOK_SECRET and the extra variable is unset.
 const webhookSecrets = () => [process.env.STRIPE_WEBHOOK_SECRET, process.env.STRIPE_WEBHOOK_SECRET_NEXT].map((s) => (s || "").trim()).filter(Boolean);
 
-const STORE_PATH = () => join(existsSync("/data") ? "/data" : "/tmp", "stripe-subscriptions.json");
+const STORE_PATH = () => join(dataRoot(), "stripe-subscriptions.json");
 const MAX_STORE = 20000;
 
 // Every record carries its own id: the map key is the id, and a record

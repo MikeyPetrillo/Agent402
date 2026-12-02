@@ -18,6 +18,7 @@
 //     DNS) - no LLM, no paid upstream, ever.
 //   - The store keeps the address (it has to send), the target and timestamps.
 //     Operator surfaces report counts only.
+import { dataRoot } from "./data-root.js";
 import { monitorSalesEnabled } from "./wind-down.js";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -51,7 +52,7 @@ const esc = escapeHtml;
 const hdr = (s, n = 120) => headerText(s, n);
 
 export function defaultStorePath() {
-  return join(existsSync("/data") ? "/data" : "/tmp", "free-alerts.json");
+  return join(dataRoot(), "free-alerts.json");
 }
 
 /**

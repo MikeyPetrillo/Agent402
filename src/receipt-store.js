@@ -42,6 +42,7 @@
 // not take is kept in a bounded queue (RECEIPT_STORE_PENDING_MAX, default
 // 5000) and retried; past the bound the oldest pending receipt is dropped
 // and counted, never the serving path.
+import { dataRoot } from "./data-root.js";
 import Database from "better-sqlite3";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -75,7 +76,7 @@ const TEXT_MAX = 200;
 const USE_PG = stateDbEnabled();
 export const receiptStoreBackend = USE_PG ? "pg" : "file";
 const HAS_DATA_DIR = existsSync("/data");
-const DB_PATH = process.env.RECEIPT_STORE_DB || join(HAS_DATA_DIR ? "/data" : "/tmp", "agent402-receipts.db");
+const DB_PATH = process.env.RECEIPT_STORE_DB || join(dataRoot(), "agent402-receipts.db");
 
 let fileDb = null;
 function file() {

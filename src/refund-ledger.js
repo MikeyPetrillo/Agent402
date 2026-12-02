@@ -45,6 +45,7 @@
 // the file exists its rows are reconciled into the table per row
 // (reconcileFile: insert-if-absent by evidence, forward-only status). A debt
 // Postgres refuses is kept in a local dead-letter and replayed.
+import { dataRoot } from "./data-root.js";
 import Database from "better-sqlite3";
 import { randomUUID, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -57,7 +58,7 @@ import { enableWal } from "./sqlite-wal.js";
 import { dormancyStart, forgetUnclaimedReportWord } from "./refund-dormancy.js";
 
 const HAS_DATA_DIR = existsSync("/data");
-const DATA_DIR = process.env.REFUND_DB_DIR || (HAS_DATA_DIR ? "/data" : "/tmp");
+const DATA_DIR = process.env.REFUND_DB_DIR || dataRoot();
 const DB_FILE = join(DATA_DIR, "agent402-refunds.db");
 const IMPORT_NAME = "agent402-refunds.db";
 const USE_PG = stateDbEnabled();

@@ -25,6 +25,7 @@
 // Never written here: the credential, the signature, any private key, any
 // request header. Recorded: when, chain, destination, amount, what asked for
 // it, and how it ended.
+import { dataRoot } from "./data-root.js";
 import { appendFileSync, mkdirSync, existsSync } from "node:fs";
 import { dirname, basename, join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -50,7 +51,7 @@ if (stateDbEnabled() && !DISABLED) {
   trackStoreReady(load.ready().catch(() => { markStoreFailed(STORE_NAME); }), STORE_NAME);
   // Beside the file while its directory (the volume) exists, else in /tmp as
   // the other journals fall back: a journal never creates /data itself.
-  const journalFile = `${existsSync(dirname(FILE)) ? FILE : join("/tmp", basename(FILE))}.pending.ndjson`;
+  const journalFile = `${existsSync(dirname(FILE)) ? FILE : join(dataRoot(), basename(FILE))}.pending.ndjson`;
   journal = createDeadLetter({ file: journalFile, name: "outbound", journalKey: `${stateDbSchema()}:outbound` });
   load.ready().then(() => replayOutboundJournal()).catch(() => {});
   everyMs(() => (journal.size() ? replayOutboundJournal() : null), REPLAY_MS);

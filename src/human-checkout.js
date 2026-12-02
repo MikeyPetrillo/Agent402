@@ -51,6 +51,7 @@
 // database on imports the directory once. While the directory exists, every
 // row write is also written to its file (best effort, never the verdict), so
 // a rollback to the previous build reads current claims and reports.
+import { dataRoot } from "./data-root.js";
 import Stripe from "stripe";
 import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync, unlinkSync, readdirSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -286,7 +287,7 @@ const FAIL_WINDOW_MS = 24 * 60 * 60 * 1000;
 const MEM_CACHE_MAX = 500;
 const SESSION_RE = /^cs_[A-Za-z0-9_]+$/;
 
-const DATA_ROOT = () => (existsSync("/data") ? "/data" : "/tmp");
+const DATA_ROOT = () => dataRoot();
 // HUMAN_CHECKOUT_DIR points the record files elsewhere (a test server keeps its
 // own).
 const DEFAULT_DIR = () => String(process.env.HUMAN_CHECKOUT_DIR || "").trim() || join(DATA_ROOT(), "human-checkout");

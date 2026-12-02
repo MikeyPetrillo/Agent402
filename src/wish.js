@@ -10,6 +10,7 @@
 // SILENT — losing wish history on a restart is an acceptable tradeoff for a
 // demand-signal feature, unlike payment counters or PoW replay state, so
 // there's no production hard-stop here.
+import { dataRoot } from "./data-root.js";
 import {
   existsSync, statSync, readFileSync, appendFileSync,
   openSync, readSync, closeSync, writeFileSync, renameSync,
@@ -21,7 +22,7 @@ import { logLines, imports, stateDbEnabled, stateDbSchema, trackStoreReady, reco
 import { retryingLoad } from "./store-retry.js";
 
 const HAS_DATA_DIR = existsSync("/data");
-const DATA_DIR = HAS_DATA_DIR ? "/data" : "/tmp";
+const DATA_DIR = dataRoot();
 let WISH_FILE = process.env.WISH_FILE || join(DATA_DIR, "wishes.jsonl");
 // In the state database the log is the "wishes" stream of log_lines (one row
 // per line, imported from the file once); the file stays the record without one.

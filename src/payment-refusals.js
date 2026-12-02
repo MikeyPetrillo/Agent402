@@ -48,6 +48,7 @@
 // dropped first.
 //
 // READ privately on /__operator/refusals.json (operator token only).
+import { dataRoot } from "./data-root.js";
 import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
@@ -82,7 +83,7 @@ const counts = { recorded: 0, rows: 0, overflowed: 0, dropped: 0, flushFailures:
 
 export const utcDay = (now = Date.now()) => new Date(now).toISOString().slice(0, 10);
 const useDb = () => stateDbEnabled();
-const fileOf = (env = process.env) => env.PAYMENT_REFUSALS_FILE || join(existsSync("/data") ? "/data" : "/tmp", "agent402-payment-refusals.json");
+const fileOf = (env = process.env) => env.PAYMENT_REFUSALS_FILE || join(dataRoot(), "agent402-payment-refusals.json");
 
 /** A payer as stored: an EVM address lowercased, a base58, Stellar or Algorand
  *  address exactly as given (never case-folded), anything else null. */

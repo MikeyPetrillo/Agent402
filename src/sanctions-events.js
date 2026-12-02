@@ -78,6 +78,7 @@
 // RETENTION. pruneSanctionsEvents removes events older than ten years
 // (SANCTIONS_EVENTS_RETENTION_YEARS, never less than 10), dry run by default;
 // an unfiled reportable event is never removed.
+import { dataRoot } from "./data-root.js";
 import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync, appendFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomBytes, createHash } from "node:crypto";
@@ -112,7 +113,7 @@ const DEDUPE_KEYS_MAX = 10_000;
 const AGGREGATE_REASON_RE = /^[a-z][a-z0-9-]{0,39}$/;
 
 const useDb = () => stateDbEnabled();
-const fileOf = (env = process.env) => env.SANCTIONS_EVENTS_FILE || join(existsSync("/data") ? "/data" : "/tmp", "agent402-sanctions-events.jsonl");
+const fileOf = (env = process.env) => env.SANCTIONS_EVENTS_FILE || join(dataRoot(), "agent402-sanctions-events.jsonl");
 
 let fileRows = null; // file mode: every row, oldest first
 let dbCache = { at: 0, unfiled: null, error: null };

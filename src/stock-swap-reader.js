@@ -58,6 +58,7 @@
 // /api/gateway-status: off, ok, behind or stalled. A reader that is holding on
 // purpose (the day's reads are spent, or it yielded at the keyed ceiling, a
 // day the upstream-caps word covers) reads behind, never stalled.
+import { dataRoot } from "./data-root.js";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -359,7 +360,7 @@ let lastTickRef = null;
 function noteBody(body, at) { cachedBody = { at, body }; }
 
 export function stockSwapDoc(env = process.env) {
-  return (docRef ||= createJsonDocument({ name: STOCK_SWAP_DOC, file: env.STOCK_TOKEN_BARS_FILE || join(existsSync("/data") ? "/data" : tmpdir(), "stock-token-swap-bars.json"), log: () => {} }));
+  return (docRef ||= createJsonDocument({ name: STOCK_SWAP_DOC, file: env.STOCK_TOKEN_BARS_FILE || join(dataRoot(), "stock-token-swap-bars.json"), log: () => {} }));
 }
 
 /** The stored body (or null: nothing stored, or the store could not be read). Never throws. */
