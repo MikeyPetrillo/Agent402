@@ -135,7 +135,7 @@ if (sq) ok(sq.priceUsd === advertised(FINANCE_TOOLS, "stock-quote"), `stock-quot
 const tr = CANARY_LEGS.find((l) => l.kit === "transcribe");
 const STT_EXAMPLE_URL = STT_TOOLS.find((t) => t.slug === "transcribe")?.discovery?.input?.url;
 const trExample = STT_EXAMPLE_URL;
-ok(!!tr && tr.priceUsd === 0.03 && tr.body?.url === trExample, `transcribe leg exists at $0.03 and buys the tool's own documented example, a spoken clip (got ${tr ? `$${tr.priceUsd} ${tr.body?.url}` : "no leg"})`);
+ok(!!tr && tr.priceUsd === advertised(STT_TOOLS, "transcribe") && tr.body?.url === trExample, `transcribe leg exists at the kit's advertised price and buys the tool's own documented example, a spoken clip (got ${tr ? `$${tr.priceUsd} ${tr.body?.url}` : "no leg"})`);
 
 // The Ox Alpha preview route is retired (410, src/retired-tools.js): the canary
 // buys nothing there.

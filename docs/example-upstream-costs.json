@@ -33,6 +33,7 @@
     "decisions": { "luna": 1, "decisionOne": 1, "decisionOneSuccessor": 1,
       "gemini": 1, "jev": 1, "maxShare": 1 },
     "cdp": { "sqlQuery": 1 },
+    "search": { "webRequest": 1, "answersRequest": 1, "answersPerMTokens": 1 },
     "direct": { "minSaving": 0.5 }
   }
 }

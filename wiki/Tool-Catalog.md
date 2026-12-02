@@ -16,7 +16,7 @@ These exist because an agent mid-task cannot give itself a browser, a paid searc
 
 | Tool | Price | What it does |
 |---|---|---|
-| `search` | $0.01 | Live web search over a paid index, no signup: the wallet is the credential |
+| `search` | $0.009 | Live web search over a paid index, no signup: the wallet is the credential |
 | `search-lite` | $0.008 | A quick sample of the same web search: up to 5 results (title, URL, snippet), no freshness filter |
 | `answer` | $0.08 | Web answer with inline citations: a one-call "ask the web" the model couldn't reach otherwise |
 | `render` | $0.003 | Real headless Chromium, JavaScript executed, when the page needs it - reads SPAs that `extract` can't |

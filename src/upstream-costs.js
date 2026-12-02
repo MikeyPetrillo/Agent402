@@ -20,6 +20,8 @@
 //     vendor: { x: { postRead, userRead },
 //               decisions: { luna, decisionOne, decisionOneSuccessor, gemini, jev, maxShare }, luna, decisionOne, decisionOneSuccessor, gemini, jev: USD per 1M input tokens; maxShare: largest share of the price a call may cost
 //               cdp: { sqlQuery },                                    USD per query sent to the SQL query service
+//               search: { webRequest, answersRequest, answersPerMTokens },  USD per web search request, USD per answer
+//                                                                     request, USD per 1M answer tokens (input and output)
 //               direct: { minSaving? } } }                            optional: the price-guard margin, a fraction from 0
 //                                                                     to below 1, that the direct pricebook's per-call
 //                                                                     comparison applies (src/gateway-direct-pricebook.js;
@@ -83,6 +85,11 @@ const REQUIRED = [
   // SQL_QUERY_BUDGET per call), which the margin test prices against the
   // tool's list price.
   ["vendor", "cdp", "sqlQuery"],
+  // The web search plan (src/tools/search.js searchWorstCaseUsd): one web
+  // request per search, search-lite and search-news call; an answer is one
+  // answer request plus its tokens. The margin test prices each against its
+  // list price.
+  ["vendor", "search", "webRequest"], ["vendor", "search", "answersRequest"], ["vendor", "search", "answersPerMTokens"],
   // One successful facilitator settlement, USD: the fee a settle costs us past
   // any free allowance. The margin test adds it to the onchain-sql worst case.
   ["fees", "settlementPerCall"],

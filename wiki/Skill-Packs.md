@@ -36,7 +36,7 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | [**domain-intel**](https://agent402.tools/skills/domain-intel) | $0.008 | Full domain security + SEO intel: WHOIS, DNS, TLS, headers, tech stack, robots. |
 | [**ssl-audit**](https://agent402.tools/skills/ssl-audit) | $0.005 | TLS/SSL posture: live certificate inspection, HTTP security headers, and CAA DNS records. |
 | [**email-security**](https://agent402.tools/skills/email-security) | $0.006 | Full email auth posture: SPF, DMARC, DKIM, and a composite deliverability score. |
-| [**brand-protection**](https://agent402.tools/skills/brand-protection) | $0.014 | Is this domain legitimate? WHOIS age, DNS, scam/phishing search, and HTTP headers for a trust read. |
+| [**brand-protection**](https://agent402.tools/skills/brand-protection) | $0.013 | Is this domain legitimate? WHOIS age, DNS, scam/phishing search, and HTTP headers for a trust read. |
 | [**domain-age**](https://agent402.tools/skills/domain-age) | $0.003 | How old and legit is this domain? WHOIS registration, DNS resolution, and TLS certificate in one pass. |
 
 ## Web extraction & document intelligence (12)
@@ -71,9 +71,9 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 |---|---|---|
 | [**loan-comparison**](https://agent402.tools/skills/loan-comparison) | $0.006 | Compare loan offers with different rates and terms: payment, amortization, compound interest, NPV, IRR. |
 | [**financial-research**](https://agent402.tools/skills/financial-research) | $0.011 | SEC filings, XBRL company facts, insider filings and macro context for a single ticker. |
-| [**company-dossier**](https://agent402.tools/skills/company-dossier) | $0.029 | Raw company data in one call: financials, recent SEC filings, 90 days of insider trades and recent news results, each as its own answer (no written report). |
-| [**earnings-watch**](https://agent402.tools/skills/earnings-watch) | $0.012 | Has this company just reported? Newest SEC filings and recent coverage of analyst expectations. |
-| [**earnings-deep-dive**](https://agent402.tools/skills/earnings-deep-dive) | $0.026 | Everything before a company reports: latest financials, recent filings and fresh news in one pass. |
+| [**company-dossier**](https://agent402.tools/skills/company-dossier) | $0.028 | Raw company data in one call: financials, recent SEC filings, 90 days of insider trades and recent news results, each as its own answer (no written report). |
+| [**earnings-watch**](https://agent402.tools/skills/earnings-watch) | $0.011 | Has this company just reported? Newest SEC filings and recent coverage of analyst expectations. |
+| [**earnings-deep-dive**](https://agent402.tools/skills/earnings-deep-dive) | $0.025 | Everything before a company reports: latest financials, recent filings and fresh news in one pass. |
 | [**insider-alert**](https://agent402.tools/skills/insider-alert) | $0.007 | Insider buying/selling for a stock: Form 4 trades and recent SEC filings. |
 
 ## Macro & SEC (12)
@@ -84,7 +84,7 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | [**macro-context**](https://agent402.tools/skills/macro-context) | $0.028 | "Is the economic backdrop you're modeling against still current?" - refresh the macro snapshot. |
 | [**sec-filings-deep-dive**](https://agent402.tools/skills/sec-filings-deep-dive) | $0.024 | Full EDGAR picture of one company: filings, key financial time series, insider trades, full-text search. |
 | [**regulatory-watch**](https://agent402.tools/skills/regulatory-watch) | $0.019 | "Who just filed / bought / IPO'd?" - EDGAR full-text search, recent filings, Form 4s, a reference 13F holdings report, IPO calendar. |
-| [**ipo-watch**](https://agent402.tools/skills/ipo-watch) | $0.023 | What's going public? Recent S-1/IPO filings from EDGAR plus a web search for IPO news. |
+| [**ipo-watch**](https://agent402.tools/skills/ipo-watch) | $0.021 | What's going public? Recent S-1/IPO filings from EDGAR plus a web search for IPO news. |
 | [**yield-dashboard**](https://agent402.tools/skills/yield-dashboard) | $0.01 | Current yield-curve snapshot: full Treasury curve, key spreads, and average rates. |
 | [**fixed-income-desk**](https://agent402.tools/skills/fixed-income-desk) | $0.013 | Read the rate environment and price a bond in one workflow: live Treasury curve, the 2s10s and 3M-10Y spreads, inflation context, then bond price and yield at current rates. |
 | [**inflation-check**](https://agent402.tools/skills/inflation-check) | $0.018 | Four dated US series in one call: CPI, fed funds, unemployment and the Sahm Rule recession indicator. |
@@ -106,9 +106,9 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | Pack | Price | What it solves |
 |---|---|---|
 | [**market-brief**](https://agent402.tools/skills/market-brief) | $0.005 | Quick crypto snapshot: checked price for a coin, trending coins, and global market structure in one call. |
-| [**crypto-research**](https://agent402.tools/skills/crypto-research) | $0.031 | Live price, market structure, look-back return and risk statistics, trending status, global context, and news for a coin. |
-| [**crypto-dossier**](https://agent402.tools/skills/crypto-dossier) | $0.028 | Everything about a coin: live price, 90-day return and risk statistics, trending status, market context, news + top article. |
-| [**defi-protocol-scanner**](https://agent402.tools/skills/defi-protocol-scanner) | $0.02 | Due-diligence a DeFi protocol: live token price, market context, the token's supply and valuation profile, and recent news. |
+| [**crypto-research**](https://agent402.tools/skills/crypto-research) | $0.03 | Live price, market structure, look-back return and risk statistics, trending status, global context, and news for a coin. |
+| [**crypto-dossier**](https://agent402.tools/skills/crypto-dossier) | $0.027 | Everything about a coin: live price, 90-day return and risk statistics, trending status, market context, news + top article. |
+| [**defi-protocol-scanner**](https://agent402.tools/skills/defi-protocol-scanner) | $0.019 | Due-diligence a DeFi protocol: live token price, market context, the token's supply and valuation profile, and recent news. |
 | [**defi-dashboard**](https://agent402.tools/skills/defi-dashboard) | $0.009 | DeFi overview: DeFi's share of the market and its turnover, ETH price, Base gas, and global crypto structure. |
 | [**nft-portfolio**](https://agent402.tools/skills/nft-portfolio) | $0.005 | NFT + wallet snapshot: NFT holdings, native balance, and ETH price for an address. |
 | [**wallet-audit**](https://agent402.tools/skills/wallet-audit) | $0.004 | Full wallet review: balance, recent transactions, and metadata for a token the wallet holds. |
@@ -161,14 +161,14 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | Pack | Price | What it solves |
 |---|---|---|
 | [**media-pipeline**](https://agent402.tools/skills/media-pipeline) | $0.028 | "User uploaded a thing, normalize it before storing." Probe → decode → resize → thumbnail → convert. |
-| [**subtitle-pipeline**](https://agent402.tools/skills/subtitle-pipeline) | $0.03 | Audio URL to finished subtitles: transcribe the audio, emit SRT/WebVTT/JSON cues, and report length, reading time, and word count. |
+| [**subtitle-pipeline**](https://agent402.tools/skills/subtitle-pipeline) | $0.028 | Audio URL to finished subtitles: transcribe the audio, emit SRT/WebVTT/JSON cues, and report length, reading time, and word count. |
 
 ## Search & citations (3)
 
 | Pack | Price | What it solves |
 |---|---|---|
-| [**search-and-cite**](https://agent402.tools/skills/search-and-cite) | $0.093 | A cited answer to a question (model-backed) beside web and news results, then the top citation fetched and its entities extracted, so a claim can be traced to a page. |
-| [**article-digest**](https://agent402.tools/skills/article-digest) | $0.09 | Quick research brief on any topic - web search results plus an AI-generated answer. |
+| [**search-and-cite**](https://agent402.tools/skills/search-and-cite) | $0.091 | A cited answer to a question (model-backed) beside web and news results, then the top citation fetched and its entities extracted, so a claim can be traced to a page. |
+| [**article-digest**](https://agent402.tools/skills/article-digest) | $0.089 | Quick research brief on any topic - web search results plus an AI-generated answer. |
 | [**feed-watch**](https://agent402.tools/skills/feed-watch) | $0.005 | Monitor an RSS/Atom feed: parse it, read the top story in full, extract the keywords driving the cycle, and diff the item list against your last run to isolate what is new. |
 
 ---

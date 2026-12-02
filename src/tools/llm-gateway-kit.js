@@ -221,6 +221,9 @@ export const TIERS = {
     defaultModel: "openai/gpt-6-luna", // 2026-09-24: gpt-6-luna (live call at a 64-token budget, effort low, answered cleanly). Before that gpt-5.6-luna; gpt-4.1-nano retires 2026-10-23 (OpenAI deprecations, read 2026-08-28); luna is its named successor. served when the caller names no model (2026-08-28: 82 refusals in 30 days for a missing "model")
     route: "POST /v1/nano/chat/completions",
     price: 0.003,
+    // The settlement is a material share of this price: the clamp holds the
+    // worst case plus one settlement inside MARGIN x the price (marginBudgetUsd).
+    feeInMargin: true,
     priceSort: true, // cheapest provider under max_price (budget tier: price IS the product)
     reasoningDefault: "lowest", // see REASONING_MODELS: minimal/low effort unless the buyer asks
     maxInputChars: 12_000,
@@ -1411,6 +1414,20 @@ export function cacheControlPref(input) {
 }
 
 export const MARGIN = 0.7;   // worst-case upstream bound, as a fraction of the tier price
+/** The clamp's budget for one call on a flat tier: MARGIN x the price, less
+ *  one facilitator settlement on a tier that holds the settlement inside that
+ *  share (`feeInMargin`: the nano tier, whose price is small enough that a
+ *  settlement is a material part of it). Owner decision 2026-12-02: no call
+ *  may cost more than the price at today's rates, the settlement included.
+ *  The fee comes from the private table (fees.settlementPerCall); without it
+ *  the budget is MARGIN x the price. */
+export const FIT_SUBSTITUTION_REASON = "the input leaves the requested model no room for an answer at this tier's price; the tier's default model served instead (send model_fallback:false to get the error instead)";
+export function marginBudgetUsd(tier) {
+  const base = tier.price * MARGIN;
+  if (tier.feeInMargin !== true) return base;
+  const fee = feeOf("settlementPerCall");
+  return Number.isFinite(fee) && fee > 0 ? Math.max(0, base - fee) : base;
+}
 const MIN_OUT_TOKENS = 64;   // a clamp below this is useless - reject with guidance instead
 const IMAGE_TOKENS = 1600;   // per-image input estimate where no row below names the model's family
 // One image's input tokens by model family (longest prefix wins): the most a
@@ -1645,7 +1662,7 @@ export function stopServerToolsFor(body, tier) {
   if (!st.steps) return null;
   return [
     { type: "step_count_is", step_count: st.steps },
-    { type: "max_cost", max_cost_in_dollars: +(tier.price * MARGIN).toFixed(6) },
+    { type: "max_cost", max_cost_in_dollars: +marginBudgetUsd(tier).toFixed(6) },
   ];
 }
 
@@ -1978,7 +1995,7 @@ export function clampToMargin(body, tier, imageCount) {
   // per-call cap (maxQuoteUsd) is enforced in validateRequest instead.
   if (tier.metered) return;
   const { inUsd, fixedUsd, inTokens, cost, serverTools, outFactor } = worstCaseUpstreamCost(body, tier, imageCount);
-  const budgetUsd = tier.price * MARGIN;
+  const budgetUsd = marginBudgetUsd(tier);
   const n = body.n || 1;
   // A server-tool loop can produce a full output cap on every turn, so the
   // affordable output is divided by turns as well as by n. `turns` is 1 for
@@ -1997,20 +2014,20 @@ export function clampToMargin(body, tier, imageCount) {
   // a zero token rate - so that check is kept.
   if (!(cost.completion > 0)) {
     if (inUsd + fixedUsd > budgetUsd) {
-      throw bad(
+      throw Object.assign(bad(
         `Input is too large for "${body.model}" at this tier's price (est. ${inTokens} input tokens). ` +
         `Shrink the input, lower "n", or use a cheaper model${routeHint(" - GET /v1/models lists every model and its tier")}.`
-      );
+      ), { overBudget: true });
     }
     return inTokens;
   }
   const affordableOut = Math.floor(((budgetUsd - inUsd - fixedUsd) * 1e6) / cost.completion / n / turns / outFactor);
   if (affordableOut < MIN_OUT_TOKENS) {
-    throw bad(
+    throw Object.assign(bad(
       `Input is too large for "${body.model}" at this tier's price (est. ${inTokens} input tokens` +
       `${turns > 1 ? `, across up to ${turns} server-tool loop turns` : ""}). ` +
       `Shrink the input${turns > 1 ? ', drop the "tools" server-tool entries' : ""}, lower "n", or use a cheaper model${routeHint(" - GET /v1/models lists every model and its tier")}.`
-    );
+    ), { overBudget: true });
   }
   if (body.max_tokens > affordableOut) body.max_tokens = affordableOut;
   return inTokens;
@@ -2483,7 +2500,24 @@ export function validateRequest(input, tierSlug, { clamp = true } = {}) {
   const serviceTier = validateServiceTier(input, tier);
   if (serviceTier) body.service_tier = serviceTier;
   cacheControlPref(input); // shape-validate only (400 on a bad value); the preference is call-time, not in the normalized body
-  if (clamp) clampToMargin(body, tier, totalImages);
+  // A tier that holds the settlement in its margin (feeInMargin, nano) never
+  // refuses a named model whose input leaves no affordable answer at the
+  // price: the tier's default model, which fits the tier's full caps, serves
+  // instead, disclosed in agent402_model_substituted. model_fallback:false
+  // keeps the refusal (the buyer asked for that model or nothing).
+  let fitSubstituted = null;
+  if (clamp) {
+    try { clampToMargin(body, tier, totalImages); }
+    catch (e) {
+      const fit = tier.feeInMargin === true && !defaultedModel && tier.defaultModel ? defaultModelFor(tier, paramCtx) : null;
+      const swap = e?.overBudget === true && fit && body.model !== fit && modelFallbackPref(input) !== false;
+      if (!swap) throw e;
+      fitSubstituted = body.model;
+      body.model = fit;
+      if (body.max_tokens === undefined || body.max_tokens > tier.maxTokens) body.max_tokens = tier.maxTokens;
+      clampToMargin(body, tier, totalImages);
+    }
+  }
   // The budget follows the clamped cap (fitBudgetBelowCap): the check above
   // read the buyer's cap, and the clamp may have lowered it under the budget.
   if (clamp && body.reasoning !== undefined) body.reasoning = fitReasoningToCap(body.reasoning, body.max_tokens);
@@ -2498,6 +2532,10 @@ export function validateRequest(input, tierSlug, { clamp = true } = {}) {
   }
   if (defaultedModel) Object.defineProperty(body, "__defaultedModel", { value: defaultedModel, enumerable: false });
   if (substituted && body.model && !tier.lockedModel && !tier.router) Object.defineProperty(body, "__substitutedFrom", { value: substituted, enumerable: false });
+  if (fitSubstituted) {
+    Object.defineProperty(body, "__substitutedFrom", { value: fitSubstituted, enumerable: false, configurable: true });
+    Object.defineProperty(body, "__substitutedReason", { value: FIT_SUBSTITUTION_REASON, enumerable: false });
+  }
   return body;
 }
 
@@ -2946,7 +2984,7 @@ export function recoveryRunAffordable(probe, tier, imageCount, spentUsd, quotedU
     let quote;
     try { quote = meteredQuoteFromNormalized(probe, imageCount); } catch { return false; }
     budget = Number.isFinite(quotedUsd) && quotedUsd > 0 ? Math.min(quotedUsd, quote) : quote;
-  } else budget = tier.price * MARGIN;
+  } else budget = marginBudgetUsd(tier);
   const known = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
   const spent = (known(spentUsd) ? spentUsd : worst) + (known(priorSpentUsd) ? priorSpentUsd : worst);
   return spent + worst <= budget;
@@ -4956,7 +4994,7 @@ function makeHandler(routeTier) {
         // The buyer's reasoning setting was lowered to leave room for the
         // answer (before the call, or on the one recovery try): say so.
         if (reasoningAdjusted && data && typeof data === "object") data.agent402_reasoning_adjusted = reasoningAdjusted;
-        if (body.__substitutedFrom) data.agent402_model_substituted = { requested: body.__substitutedFrom, served: body.model, reason: "the requested model is retired upstream; its named successor served instead" };
+        if (body.__substitutedFrom) data.agent402_model_substituted = { requested: body.__substitutedFrom, served: body.model, reason: body.__substitutedReason || "the requested model is retired upstream; its named successor served instead" };
         else { const sub = availabilitySubstitution(body.model, model); if (sub) data.agent402_model_substituted = sub; }
         // Served under another flat tier's config at that tier's price: say
         // which, beside the standard `model` field (additive, non-stream).
