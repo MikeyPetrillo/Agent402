@@ -24,15 +24,15 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 
 // path: [limit, the count before the trim]
 export const PROSE_MAX = {
-  "/glossary": [1770, 1970],
+  "/glossary": [1490, 1970],
   "/101": [1430, 1724],
   "/what-is-x402": [1280, 1619],
-  "/how-to-pay": [1700, 1824],
+  "/how-to-pay": [1300, 1824],
   "/what-is-mpp": [930, 1038],
-  "/mpp-marketplace": [830, 872],
+  "/mpp-marketplace": [720, 872],
   "/guides": [690, 1202],
   "/guides/buying-at-volume": [1870, 1999],
-  "/guides/agent-hosts": [1770, 1936],
+  "/guides/agent-hosts": [1650, 1936],
   "/guides/content-pipeline": [960, 1033],
   "/guides/openclaw-model-provider": [720, 888],
   "/guides/x402-and-mpp": [760, 845],

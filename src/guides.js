@@ -2746,6 +2746,22 @@ a few dollars of USDC. Never your main wallet.**
 
 ${getWalletMarkdown()}
 
+## Where each host keeps its MCP config
+
+Each host below has two blocks: the hosted connector (free tier, no key) and
+the stdio server that pays from a wallet.
+
+| Host | MCP config |
+| --- | --- |
+| Claude Code | \`claude mcp add\`, or \`.mcp.json\` at the project root |
+| Cursor | \`.cursor/mcp.json\` in the project, or \`~/.cursor/mcp.json\` for every project |
+| VS Code | \`.vscode/mcp.json\` in the workspace, or the user profile (\`MCP: Open User Configuration\`; \`MCP: Add Server\` writes either). Copilot's agent mode reads it, and VS Code keeps the key in a prompted input, outside the file |
+| Windsurf | \`~/.codeium/windsurf/mcp_config.json\`. Cascade caps the tools it can see at 100 across servers (this connector lists a small fixed set), and \`\${env:VAR}\` reads the key from the environment |
+| Cline | MCP Servers icon, Configure tab, Configure MCP Servers (the CLI reads \`~/.cline/mcp.json\`) |
+| Roo Code | Settings icon, then Edit Global MCP (\`mcp_settings.json\`) or Edit Project MCP (\`.roo/mcp.json\`, which wins on a name clash) |
+| OpenAI Codex CLI | \`codex mcp add\`, or \`~/.codex/config.toml\` |
+| Gemini CLI | \`gemini mcp add\`, or \`~/.gemini/settings.json\` (\`httpUrl\` is the Streamable HTTP key; \`url\` means SSE) |
+
 ## Pay from a wallet (local proxy)
 
 The proxy runs on your machine, signs an x402 payment for each call from a
@@ -2827,8 +2843,7 @@ Or in \`.mcp.json\` at the project root:
 
 ## Cursor
 
-\`.cursor/mcp.json\` in the project (or \`~/.cursor/mcp.json\` for every
-project). Remote, no key:
+Remote, no key:
 
 \`\`\`json
 { "mcpServers": { "agent402": { "url": "https://agent402.tools/mcp" } } }
@@ -3044,16 +3059,13 @@ the plugin with \`network_preferences_config=["tempo:4217", "eip155:4217"]\`
 
 ## VS Code
 
-GitHub Copilot's agent mode reads \`.vscode/mcp.json\` in the workspace (or
-the user profile via the \`MCP: Open User Configuration\` command; \`MCP: Add
-Server\` in the palette writes either). Remote, free tier, no key:
+Remote, free tier, no key:
 
 \`\`\`json
 { "servers": { "agent402": { "type": "http", "url": "https://agent402.tools/mcp" } } }
 \`\`\`
 
-Paid tools from a wallet, through the stdio server with the key held in a
-prompted input (VS Code stores it, the file never carries it):
+Paid tools from a wallet, the key in a prompted input:
 
 \`\`\`json
 {
@@ -3071,17 +3083,13 @@ prompted input (VS Code stores it, the file never carries it):
 
 ## Windsurf
 
-Cascade reads \`~/.codeium/windsurf/mcp_config.json\` (Streamable HTTP, SSE
-and stdio are all supported; note Cascade caps the tools it can see at 100 in
-total across servers, and this connector lists a small fixed set, not the
-whole catalog). Remote, free tier:
+Remote, free tier:
 
 \`\`\`json
 { "mcpServers": { "agent402": { "serverUrl": "https://agent402.tools/mcp" } } }
 \`\`\`
 
-Paid tools from a wallet, with the key read from the environment (\`\${env:VAR}\`
-interpolation is Windsurf's own):
+Paid tools from a wallet, the key read from the environment:
 
 \`\`\`json
 {
@@ -3097,8 +3105,7 @@ interpolation is Windsurf's own):
 
 ## Cline
 
-MCP Servers icon in the top toolbar, Configure tab, then Configure MCP
-Servers (the CLI reads \`~/.cline/mcp.json\`). Remote, free tier:
+Remote, free tier:
 
 \`\`\`json
 {
@@ -3124,17 +3131,15 @@ Paid tools from a wallet:
 }
 \`\`\`
 
-Cline's own "OpenAI Compatible" provider also accepts a base URL, so the
-models door works too: base URL \`http://127.0.0.1:8412/v1\` (the local wallet
-proxy, above) with any placeholder API key, and a model id from
-\`/v1/models\`. A credits key you already hold works with base URL
-\`https://agent402.tools/v1/metered\` and the key as the API key.
+Cline's "OpenAI Compatible" provider takes the models door too: base URL
+\`http://127.0.0.1:8412/v1\` (the local wallet proxy) with any placeholder API
+key and a model id from \`/v1/models\`, or
+\`https://agent402.tools/v1/metered\` with a credits key you already hold as
+the API key.
 
 ## Roo Code
 
-Settings icon in the Roo pane, then Edit Global MCP (\`mcp_settings.json\`) or
-Edit Project MCP (\`.roo/mcp.json\`, which wins on a name clash). Remote,
-free tier:
+Remote, free tier:
 
 \`\`\`json
 {
@@ -3168,7 +3173,7 @@ One command for the free tier:
 codex mcp add agent402 --url https://agent402.tools/mcp
 \`\`\`
 
-Or in \`~/.codex/config.toml\`, paid tools from a wallet through the stdio server:
+Paid tools from a wallet, in \`~/.codex/config.toml\`:
 
 \`\`\`toml
 [mcp_servers.agent402]
@@ -3207,8 +3212,7 @@ One command for the free tier:
 gemini mcp add --transport http agent402 https://agent402.tools/mcp
 \`\`\`
 
-Or in \`~/.gemini/settings.json\` (\`httpUrl\` is the Streamable HTTP key;
-\`url\` means SSE), paid tools from a wallet through the stdio server:
+Paid tools from a wallet, in \`~/.gemini/settings.json\`:
 
 \`\`\`json
 {

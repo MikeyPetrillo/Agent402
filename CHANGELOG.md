@@ -221,8 +221,8 @@ Site:
   full pack text is still served to agents by the API and MCP.
 - Skill pack prompts state each pack's budget as its listed price and each
   tool's proof-of-work eligibility as listed.
-- /changelog shows the 30 most recent entries; older entries moved to
-  /changelog/archive. /docs/api is a short index of the API references.
+- /changelog shows the 30 most recent entries, with older entries at
+  /changelog/archive, and /docs/api is a short index of the API references.
 - Long pages such as the changelog archive bind their line wraps in short
   turns, on first load and on resize, so the page stays responsive while it
   finishes.
@@ -623,8 +623,8 @@ Payments:
   relayer after the listed settlement providers, only after a refusal that
   moved nothing.
 - Tempo payments from a configurable account envelope are read and screened
-  like any other, and a subscription key authorization carrying a high-s
-  signature is refused. Stellar payments are read with stellar-sdk 17 and
+  like any other, a subscription key authorization carrying a high-s signature
+  is refused, and Stellar payments are read with stellar-sdk 17 and
   @x402/stellar 2.32.
 - Rate limits read every spelling of one address (IPv6 case, leading zeros, an
   IPv4-mapped form) as one key.
@@ -648,9 +648,9 @@ Site:
   users to pass the AI-generated disclosure on.
 - Chains are named in plain text, and published prose names no settlement
   counterparty.
-- A /docs slug typed in another case 301s to its canonical path. A retired
+- A /docs slug typed in another case 301s to its canonical path, a retired
   route's 410 suggests its declared replacement first, then tools in its
-  category. /aws/start states the sanctions eligibility /terms sets, lists
+  category, /aws/start states the sanctions eligibility /terms sets and lists
   settlement-calendar with the calendars, and /crawler lists the
   search-suggest User-Agent.
 - The server images install dependencies in a builder stage and ship no
@@ -685,16 +685,16 @@ Packages:
 
 ### 2026-11-24 (chain reads, source credits, caller URLs, receipts by token)
 Tools:
-- evm-rpc, eth-call, chain-storage and event-logs read Base, and other chains
-  answer 400; the x402 toolkit's chain reads answer 400 on Monad.
-  wallet-balances reads this server's own RPC lanes, onchain-sql-schema is
-  served from the schema kept here, and the signature lookups read Sourcify's
-  signature database.
-- whois answers registration facts computed from the registry record,
+- Evm-rpc, eth-call, chain-storage and event-logs read Base, and other chains
+  answer 400, as the x402 toolkit's chain reads do on Monad; wallet-balances
+  reads this server's own RPC lanes, onchain-sql-schema is served from the
+  schema kept here, and the signature lookups read Sourcify's signature
+  database.
+- Whois answers registration facts computed from the registry record,
   domain-availability returns no record fields and holds a daily cap per
   registry, archive-snapshot answers a computed Wayback Machine link without
-  asking the archive, and cert-transparency makes its second search only with
-  its key. search-suggest reads Wikipedia's opensearch.
+  asking the archive, cert-transparency makes its second search only with its
+  key, and search-suggest reads Wikipedia's opensearch.
 - Answers carry their source's credit where the source asks for one (crt.sh,
   Team Cymru, Hyperliquid, RugCheck, EAS and Wikipedia), and contract
   source answers carry each file's license; the catalog text and the 402
@@ -702,9 +702,10 @@ Tools:
 - A tool that reads a URL the caller names sends the Agent402-Fetch token in
   its User-Agent and honors robots.txt for that token.
 Payments:
-- The report products settle first under the same plan as the /v1 routes. A
-  streamed answer's signed receipt is kept and fetched at /api/receipt/<token>,
-  by the random token its response head names, never by its settlement.
+- The report products settle first under the same plan as the /v1 routes, and
+  a streamed answer's signed receipt is kept and fetched at
+  /api/receipt/<token>, by the random token its response head names, never by
+  its settlement.
 - An x402 payment that a settlement provider's compliance check, or this
   server's own sanctions screening, refuses is final: it is not sent to
   another settlement provider, it is not charged, and its 402 says so (reason
@@ -739,21 +740,20 @@ Payments:
 - A card dispute closed for review keeps its key frozen until it is resolved,
   and /terms states where a fraud-warning refund goes.
 Site:
-- /status reads a rail left out of the latest canary as unknown, with its age.
-  The settlement gas word clears only past the floor plus a margin.
+- /status reads a rail left out of the latest canary as unknown, with its age,
+  and the settlement gas word clears only past the floor plus a margin.
 - While the server sheds load, the x402 manifest, /openapi.json, /llms.txt,
   /llms-full.txt and /api/pricing answer their last good copy.
-- robots.txt lets the named AI agents fetch the proof-of-work challenge.
-  Public report pages are served with the report drawn, the home page heading
-  names x402 and MPP, the playground loads a picked tool's form on demand, and
-  insider pages show per-insider totals; a page with too little to show is
-  not indexed. The credits and sign-in pages share the site shell.
+- Robots.txt lets the named AI agents fetch the proof-of-work challenge,
+  public report pages are served with the report drawn, the home page heading
+  names x402 and MPP, the playground loads a picked tool's form on demand,
+  insider pages show per-insider totals, a page with too little to show is not
+  indexed, and the credits and sign-in pages share the site shell.
 Packages:
-- Agent402-tollbooth 0.13.0 answers `--help` and `--version`, ships its
-  `deploy/` files, and charges a request with an empty User-Agent, except a
-  GET or HEAD of a health path (`healthPaths`, default `/healthz` and
-  `/health`; `TOLLBOOTH_HEALTH_PATHS` for the CLI). A minor release: an empty
-  User-Agent elsewhere now pays.
+- Agent402-tollbooth 0.13.0, a minor release, answers `--help` and
+  `--version`, ships its `deploy/` files, and charges a request with an empty
+  User-Agent, except a GET or HEAD of a health path (`healthPaths`, default
+  `/healthz` and `/health`; `TOLLBOOTH_HEALTH_PATHS` for the CLI).
 - agent402-mcp 0.17.0: `wallet new --help` prints the usage and makes no key.
 - The meta-tool adapters pass the server's error body through to the caller.
 - The other adapters (elizaos-plugin-agent402 0.3.2 among them) and agent402-openclaw
@@ -931,10 +931,10 @@ Payments:
 
 ### 2026-11-22 (speech model headers)
 Gateway:
-- Every speech answer names the model that produced it in the
-  `X-Agent402-Model` header; a call that named a model and was served by
-  another also carries `X-Agent402-Model-Fallback: 1`. An idempotent replay
-  of the answer carries the same headers.
+- Every speech answer, an idempotent replay included, names the model that
+  produced it in the `X-Agent402-Model` header, with
+  `X-Agent402-Model-Fallback: 1` when a model other than the one named served
+  it.
 
 ### 2026-11-22 (named speech model length)
 Gateway:
@@ -944,10 +944,9 @@ Gateway:
 
 ### 2026-11-22 (chain names on the router and index)
 Router:
-- `/api/route?network=` and `/api/index/tools?network=` now accept the short
-  name of every chain we list (celo, monad, avalanche, sei, optimism,
-  stellar, algorand and the rest), so a chain's sellers show under its name
-  exactly as the router sees them.
+- `/api/route?network=` and `/api/index/tools?network=` accept the short name
+  of every chain we list (celo, monad, avalanche, sei, optimism, stellar,
+  algorand and the rest).
 
 ### 2026-11-22 (MCP connector JSON answers)
 MCP:
@@ -970,11 +969,10 @@ Tools:
 
 ### 2026-11-22 (domain availability)
 Tools:
-- New domain-availability tool: asks the TLD's own registry over RDAP
-  whether a domain name is registered. A name under a registration, however
-  many labels deep, reads registered null with the registration in
-  `registeredParent`; the registry's notices pass through as links in
-  `registryNotices`, and lookups to each registry are paced.
+- New domain-availability tool asks the TLD's own registry over RDAP whether a
+  domain name is registered; a name under a registration reads registered null
+  with the registration in `registeredParent`, registry notices pass through
+  as links in `registryNotices`, and lookups to each registry are paced.
 
 ### 2026-11-22 (onchain-sql day reads)
 Tools:
@@ -994,17 +992,15 @@ Tools:
 
 ### 2026-11-22 (seller-trust wallets)
 Router:
-- seller-trust's `routerGate` names the wallet its settled calls were
-  measured at (`measuredAtWallet`), the Base payTo the seller's 402 named at
-  our last crawl (`crawledPayTo`) with that wallet's own counted calls, and a
-  `walletNote` when the two differ, since the router counts history only at
-  the payTo the live 402 names.
+- Seller-trust's `routerGate` names the wallet its settled calls were measured
+  at (`measuredAtWallet`), the Base payTo the seller's 402 named at our last
+  crawl (`crawledPayTo`) with that wallet's own counted calls, and a
+  `walletNote` when the two differ.
 
 ### 2026-11-22 (regex time limit)
 Tools:
-- The regex tool's 750 ms limit covers the pattern's own run, so a busy
-  server no longer times out an ordinary pattern; a catastrophic pattern is
-  still stopped and not charged.
+- The regex tool's 750 ms limit covers only the pattern's own run; a
+  catastrophic pattern is still stopped and not charged.
 
 ### 2026-11-22 (directory network filter)
 Index:
@@ -1016,10 +1012,9 @@ Index:
 Tools:
 - New tools: id-validate checks the format, and the check digits where the
   type has them, of BIC, NINO, CPF, CNPJ, ABN, SEDOL, ISIN, LEI and Norwegian
-  organization numbers. build-log-triage finds the first real error in a CI
-  log and classifies it. json-repair fixes broken JSON and lists its fixes
-  (the first 200 in full; the counts cover all). solana-rpc offers read-only
-  Solana mainnet JSON-RPC.
+  organization numbers; build-log-triage finds and classifies the first real
+  error in a CI log; json-repair fixes broken JSON and lists its fixes;
+  solana-rpc offers read-only Solana mainnet JSON-RPC.
 - solana-rpc reads raw account bytes through a dataSlice of at most 64 KB
   (or jsonParsed), takes getTokenAccountsByOwner with a mint filter, and
   serves a large block's signatures as the first 1,000, marked partial.
@@ -1121,46 +1116,37 @@ Pricing:
 
 ### 2026-11-21 (a mid router tier, price webhooks and router benchmarks)
 Router:
-- `route-execute-mid` (`POST /api/route/execute-mid`) is a new execution
-  tier between `route-execute-plus` and `route-execute-max`: one flat price
-  for a tool priced above the plus tier's cap and at or under its own.
-  /api/pricing lists its price, and /api/route names the tier a tool needs
-  in `executeVia`.
+- `route-execute-mid` (`POST /api/route/execute-mid`) is a new execution tier
+  between `route-execute-plus` and `route-execute-max`, one flat price for a
+  tool priced above the plus tier's cap and at or under its own; /api/pricing
+  lists its price, and /api/route names the tier a tool needs in `executeVia`.
 - `GET /api/router-benchmarks` gives this server's measurements of outside
-  sellers in aggregate: the share of the router's recorded purchases a
-  seller answered 200 after payment, and the uptime, responsiveness and
-  price-match scores of the sellers the router bought from beside the
-  indexed sellers it did not buy from. No seller is named, and a statistic
-  is published only when at least five sellers are scored on it.
+  sellers in aggregate (the share of the router's recorded purchases a seller
+  answered 200 after payment, and the uptime, responsiveness and price-match
+  scores of sellers the router bought from beside those it did not), naming no
+  seller and publishing a statistic only when at least five sellers are scored
+  on it.
 Tools:
-- `price-webhook` (`POST /api/price-webhook`) registers an https URL that
-  gets a signed POST when the list price of a tool it watches changes on
-  this server; a delivery that is not answered 2xx is tried again with the
-  same `X-Agent402-Delivery` id, so a receiver can drop a repeat. The answer carries the subscription's id, its secret and
-  `expiresAt`; each delivery carries an `X-Agent402-Signature` header to
-  check against that secret, a 410 from the receiver removes the
-  subscription, and `POST /api/price-webhook/unsubscribe` removes it, free.
-  A subscription lasts 90 days, and registering the same URL again from the
-  same wallet renews it with the same id and secret. One wallet holds up to
-  25, a registration is kept only when the call that made it settles (a
-  call through route-execute or decide-execute included), and many
-  subscriptions may name one receiving host. Each delivery attempt waits a
-  few seconds for the receiver, so a receiver that does not answer does not
-  hold up the others.
+- `price-webhook` (`POST /api/price-webhook`) registers an https URL that gets
+  a signed POST (`X-Agent402-Signature`, with the same `X-Agent402-Delivery`
+  id on a retry) when the list price of a tool it watches changes; a
+  subscription lasts 90 days, one wallet holds up to 25, a registration is
+  kept only when the call that made it settles, and a 410 from the receiver or
+  the free `POST /api/price-webhook/unsubscribe` removes it.
 Surfaces:
 - A tool priced per request can carry `fromInput` on `/api/pricing`: a small
   valid body that its 402 quotes at or under the list price.
 Operations:
 - A server with no signing key (`PRICE_WEBHOOK_SIGNING_KEY`, else
-  `POW_SECRET`) answers a price webhook registration 503 and stores nothing;
+  `POW_SECRET`) answers a price webhook registration 503 and stores nothing,
   `PRICE_WEBHOOK_DELIVERIES=off` holds deliveries while registrations and
-  removals keep working. `PRICE_WEBHOOK_LIFETIME_DAYS` sets how long a
-  subscription lasts and `PRICE_WEBHOOK_MAX_PER_PAYER` how many one wallet
-  holds.
+  removals keep working, and `PRICE_WEBHOOK_LIFETIME_DAYS` and
+  `PRICE_WEBHOOK_MAX_PER_PAYER` set how long a subscription lasts and how many
+  one wallet holds.
 - `SOR_EVM_UNPROVEN_CHAINS` lists EVM chains other than Base on which the
-  router tries a seller below the settlement floor, under one per-call
-  ceiling (`SOR_EVM_UNPROVEN_MAX_USD`) and the per-seller and daily windows
-  the Base tier uses. Unset, that tier stays on Base alone.
+  router tries a seller below the settlement floor, under one per-call ceiling
+  (`SOR_EVM_UNPROVEN_MAX_USD`) and the Base tier's per-seller and daily
+  windows; unset, that tier stays on Base alone.
 - The Bazaar keep-alive pays a route priced per request with its `fromInput`
   body, and never above the list price.
 Privacy:
@@ -1175,66 +1161,60 @@ Tools:
   check ran, as `crypto-price` does.
 - `exchange-rates` keeps its BTC-denominated answer (`perBtc`) and adds
   `rate`, the same cross per 1 `base` (default btc; `base=usd`, `eur`, `eth`
-  or `xau` quotes another unit). A fiat row the European Central Bank
+  or `xau` quotes another unit), and a fiat row the European Central Bank
   publishes carries `referenceRate` and `divergencePct`, the market cross's
   gap to it in percent.
 - coins-list joins the routes that are retired and answer 410; coins-list
   names coin-search as the replacement.
-- Each tool that reads FRED puts a `terms` field in its answer, linking
-  FRED's Terms of Use. `fred-series` answers a series that carries a
-  copyright notice in its FRED notes with a 400 that quotes the name the
-  notice gives, and `fred-release-observations` holds such series back in
-  `withheld` and counts series it could not screen in time in `unscreened`.
+- Each tool that reads FRED links FRED's Terms of Use in a `terms` field;
+  `fred-series` answers a series whose FRED notes carry a copyright notice
+  with a 400 that quotes the name the notice gives, and
+  `fred-release-observations` holds such series back in `withheld` and counts
+  series it could not screen in time in `unscreened`.
 - `email-validate` adds `mailboxProvider`: who hosts the domain's mail
   (`id`, `name`, `type`), read from the MX records it already looks up, and
   null when the domain has no MX.
 - `asn-info` gives its owner-name lookup a 3 second limit of its own; when
   the name cannot be read, `owner` is null and `ownerUnavailable` is true.
 - Input schemas, on `/openapi.json` too, carry `maxLength` on the string
-  fields a tool caps by length, and `dns.type` and the `frequency` and
-  `units` of `fred-series` publish the values they take as `enum`. A cap
-  admits every form the tool accepts (`llm-context.lang`, an X username with
-  its leading @, `fc-user-casts.username`), and `v1-videos.prompt`,
-  `judge.state` and `decisions.input` publish theirs.
+  fields a tool caps by length, each cap admitting every form the tool
+  accepts, and `dns.type` and the `frequency` and `units` of `fred-series`
+  publish the values they take as `enum`.
 Privacy:
 - /privacy names the public resolvers an `asn-info` lookup can pass through
   when this server's own resolver cannot answer it.
 
 ### 2026-11-21 (image-ocr turns, replay marks and Solana sales)
 Tools:
-- `image-ocr` reads images in turn across callers, each within a set time. A
-  caller's first image is read to the end even while others wait; a call
-  that waits out its time in line answers 503 with a Retry-After and keeps
-  its place for its retry; and an image that cannot be read in time answers
-  422 with a note to downscale it.
-- A caller whose `image-ocr` call ended without an answer stands further
-  back for its next one; that weight is kept on the wallet it paid with
-  (a caller that names no wallet takes no extra weight), so other callers
+- `image-ocr` reads images in turn across callers, each within a set time: a
+  caller's first image is read to the end, a call that waits out its time in
+  line answers 503 with a Retry-After and keeps its place, and an image that
+  cannot be read in time answers 422 with a note to downscale it.
+- A caller whose `image-ocr` call ended without an answer stands further back
+  for its next one, a weight kept on the wallet it paid with, so other callers
   behind the same address keep their place.
 - A freed audio decode slot goes to the waiting caller that holds the fewest
   places, first come among equals, and wallets paying from one address take
   their turn as one caller.
-- When the `image-ocr` line or the audio decode queue is full, the caller
-  that already has a call running or waiting there is the one answered busy,
-  and a caller with none is still queued, up to a larger bound set by the
-  memory the waiting calls may hold.
+- When the `image-ocr` line or the audio decode queue is full, a caller that
+  already has a call running or waiting there is answered busy, and a caller
+  with none is still queued, up to a larger bound set by memory.
 Payments:
 - A settled payment's replay mark is kept about an hour after the call, or
-  until the authorization's own validBefore plus 10 minutes when that is
-  later, however far out that is (it was at most 30 days after the call).
-  /privacy and the dataHandling list on /.well-known/x402 state the hold.
+  until the authorization's own validBefore plus 10 minutes when that is later
+  (it was at most 30 days after the call); /privacy and the dataHandling list
+  on /.well-known/x402 state the hold.
 - A Solana payment refused because its transaction's recent blockhash is no
-  longer valid carries `reason: "blockhash-expired"`, whether that was read
-  when the payment was checked or when it was settled, and its hint says to
-  ask for a fresh 402 and build the transaction on a fresh blockhash.
+  longer valid carries `reason: "blockhash-expired"`, and its hint says to ask
+  for a fresh 402 and build the transaction on a fresh blockhash.
 - A Solana settlement is booked as one sale: the sales ledger keeps at most
   one sale for a settlement signature, and every count and sum of sales
   reads it once.
 Refunds:
 - An answer that was charged and never delivered (the buyer left while it
-  settled) is served when the same payment is sent again, and its debt is
-  closed first. When the store does not confirm that close, the buyer is
-  asked to retry, and a buyer who does not retry keeps the debt owed.
+  settled) is served when the same payment is sent again, its debt closed
+  first; when the store does not confirm that close the buyer is asked to
+  retry, and one who does not keeps the debt owed.
 - When that payment is sent again twice at once and one of the two is
   served, its debt stays closed whatever the other attempt's outcome.
 
@@ -1244,9 +1224,9 @@ Payments:
   once on its last balance read only when no other server has settled a
   payment of that wallet since; when one has, the balance is read again
   first and the calls that arrived together share that read.
-- A Solana payment is counted against the balance of the token account it
-  pays from. A wallet that pays from several token accounts at once is
-  counted per account, each account covering its own calls in flight.
+- A Solana payment is counted against the balance of the token account it pays
+  from, so a wallet that pays from several token accounts at once is counted
+  per account, each covering its own calls in flight.
 - A Solana payment that names its accounts through an address lookup table
   is counted against the largest single token account of the mint the wallet
   holds.
@@ -1305,34 +1285,31 @@ Privacy:
   record of the checkout and in the sales ledger, and nothing in the
   browser.
 Surfaces:
-- The seller leaderboards (Base, Solana and MPP) rebuild every 12 hours,
-  each at its own fixed times an hour apart from the others, and a rebuild
-  that is due waits while another runs. A rebuild held back by memory tries
-  again every hour, and `/api/gateway-status` carries `boardRefresh`, whose
-  `status` reads ok, held or stalled.
+- The seller leaderboards (Base, Solana and MPP) rebuild every 12 hours at
+  fixed times an hour apart, one at a time; a rebuild held back by memory
+  tries again every hour, and `/api/gateway-status` carries `boardRefresh`,
+  whose `status` reads ok, held or stalled.
 Operations:
-- An issue a scheduled check opens carries a fixed title that names the
-  check and a body that links the run; the reading that tripped it stays in
-  the run log. A check whose issue body is its own saved state keeps that
-  body.
+- An issue a scheduled check opens carries a fixed title that names the check
+  and a body that links the run, the reading that tripped it staying in the
+  run log; a check whose issue body is its own saved state keeps that body.
 
 ### 2026-11-21 (a lower price for a returning wallet)
 Payments:
 - On a server that sets `RETURNING_WALLET_PRICE=on`, a buyer that names its
-  wallet in the `X-Agent402-Wallet` request header, and proves it holds that
-  wallet in `X-Agent402-Wallet-Proof`, gets that call's 402 with
-  the route's x402 `exact` offer on EVM chains at a lower price, once the
-  wallet has paid on enough distinct days (`RETURNING_WALLET_MIN_PAID_DAYS`
-  inside `RETURNING_WALLET_WINDOW_DAYS`; `RETURNING_WALLET_DISCOUNT_BPS`
-  sets the discount). Every other offer, and every surface that publishes a
-  price, stays at list.
+  wallet in the `X-Agent402-Wallet` request header and proves it holds that
+  wallet in `X-Agent402-Wallet-Proof` gets the route's x402 `exact` offer on
+  EVM chains at a lower price once the wallet has paid on enough distinct days
+  (`RETURNING_WALLET_MIN_PAID_DAYS` inside `RETURNING_WALLET_WINDOW_DAYS`;
+  `RETURNING_WALLET_DISCOUNT_BPS` sets the discount), while every other offer,
+  and every surface that publishes a price, stays at list.
 - The discount is taken from the route's list price; a chain's premium and
   price floor still apply, so a chain at its floor quotes the same amount,
   and the 402 names that chain instead of saying the discount was applied
   there.
 - The proof is the wallet's EIP-191 signature over this server's host name,
-  the route, the wallet and a time within five minutes of the server's clock;
-  one proof serves the quote and its signed retry. A wallet named without a
+  the route, the wallet and a time within five minutes of the server's clock,
+  one proof serving the quote and its signed retry; a wallet named without a
   valid proof is quoted list, its history is not read, and the 402 says
   nothing about it.
 - The lower price holds only for a payment signed by the named wallet: a
@@ -1345,10 +1322,10 @@ Payments:
   whose effect outlives the answer or that spend this server's own wallet
   are always quoted at list.
 Surfaces:
-- With the switch on, /llms-full.txt states the rule, an eligible route's
-  402 body states the offer in `returningWalletPrice`, and its operation in
+- With the switch on, /llms-full.txt states the rule, an eligible route's 402
+  body states the offer in `returningWalletPrice`, its operation in
   /openapi.json lists the `X-Agent402-Wallet` and `X-Agent402-Wallet-Proof`
-  headers. agent402-client (given a `walletSigner`) and agent402-mcp (with
+  headers, and agent402-client (given a `walletSigner`) and agent402-mcp (with
   `AGENT_KEY`) send both on a paid call.
 Privacy:
 - With the switch on, /privacy and the service manifest's data handling say
@@ -1359,18 +1336,18 @@ Privacy:
 ### 2026-11-21 (named speech models)
 Gateway:
 - On a server that lists them in `NAMED_AUDIO_MODELS`, more speech models
-  (model-backed) can be named in `model` on `POST /v1/audio/speech`, each
-  with its own voices and the default chain behind it as fallbacks, at the
-  route's price and cap. `GET /v1/models` lists the ones the server serves,
-  and a request that names any other model is a 400.
+  (model-backed) can be named in `model` on `POST /v1/audio/speech`, each with
+  its own voices and the default chain behind it as fallbacks, at the route's
+  price and cap; `GET /v1/models` lists the ones the server serves, and a
+  request that names any other model is a 400.
 
 ### 2026-11-21 (named transcription models)
 Tools:
 - On a server that lists them in `NAMED_AUDIO_MODELS`, more transcription
-  models (model-backed) can be named in `model` on the URL transcribe
-  routes, at the tier's price and cap and not beside `diarize`. A tier's
-  input schema lists the ones the server serves on it, the answer names the
-  model that served it, and a request that names any other model is a 400.
+  models (model-backed) can be named in `model` on the URL transcribe routes,
+  at the tier's price and cap and not beside `diarize`; a tier's input schema
+  lists the ones the server serves on it, the answer names the model that
+  served it, and a request that names any other model is a 400.
 
 ## v2.10.0 - 2026-11-21
 
@@ -1382,9 +1359,9 @@ Payments:
   `WWW-Authenticate: Payment` challenge, so it pays over x402 with no extra
   configuration.
 - Such a client gets the MPP challenges back, in the usual order, by sending
-  `X-Payment-Offers: mpp` (or `all`), or an `Accept-Payment` header naming an
-  MPP method such as `tempo/charge`. A request that carries an MPP credential
-  is verified as before.
+  `X-Payment-Offers: mpp` (or `all`) or an `Accept-Payment` header naming an
+  MPP method such as `tempo/charge`, and a request that carries an MPP
+  credential is verified as before.
 Surfaces:
 - The agent docs, /what-is-mpp, /x402-test, the guides and the MCP
   connector's payment note name this rule and the opt-in header while the
@@ -1424,13 +1401,13 @@ Payments:
 - A card payment that Stripe declines after the call ran answers that nothing
   was charged and asks for a fresh challenge; the same credential is not
   accepted again.
-- A card capture that Stripe does not answer (a timeout, a connection error
-  or a 5xx) is sent once more under the same idempotency key: a charge
-  Stripe confirms is served as paid, with its receipt. When the outcome is
-  still not known the 402 says the charge is not confirmed, the credential
-  is spent, and the possible charge is recorded as owed (the `refundsOwed`
-  word on `/api/gateway-status` reads owed) until it is refunded or shown
-  not to exist.
+- A card capture that Stripe does not answer (a timeout, a connection error or
+  a 5xx) is sent once more under the same idempotency key, and a charge Stripe
+  confirms is served as paid with its receipt; when the outcome is still not
+  known the 402 says the charge is not confirmed, the credential is spent, and
+  the possible charge is recorded as owed (the `refundsOwed` word on
+  `/api/gateway-status` reads owed) until it is refunded or shown not to
+  exist.
 - A card report refund that Stripe has accepted but not finished is marked
   pending, read again every 5 minutes, and leaves the owed list once it
   completes.
@@ -1445,23 +1422,23 @@ Reports:
 
 ### 2026-11-21 (router matches and seller records)
 Router:
-- The router buys only from an outside seller whose listing matches enough
-  of the task's words. When none is left, the answer is a 404 that says the
-  sellers matched too few of the task's words and nothing was spent.
+- The router buys only from an outside seller whose listing matches enough of
+  the task's words, and when none is left answers a 404 that says so, with
+  nothing spent.
 - Filler words (the, a, an, for, tool, tools, api, apis) no longer count
   toward a match.
-- A pause under one of this server's own spend ceilings names its rule:
-  `reason` reads `routing_paused`, `rule` names the ceiling, `attribution`
-  reads `ours`, with a hint, a next step and `retryAfterSeconds`. This covers
-  route-execute, the flight routes, seller-payability and attest.
+- A pause under one of this server's own spend ceilings on route-execute, the
+  flight routes, seller-payability and attest names its rule: `reason` reads
+  `routing_paused`, `rule` names the ceiling, `attribution` reads `ours`, with
+  a hint, a next step and `retryAfterSeconds`.
 Index:
 - A paywall check on a seller record that did not read a 402 carries a
   fixed `reason` code (answered_free, auth_required, redirected,
   client_error, server_error, probe_malformed, probe_incomplete) and its
   sentence on `/api/index?seller=`, and the seller dossier names it.
-- A seller's x402 manifest can set a top-level `revisitAfterSeconds`: each
-  crawl read then waits at least that long, up to the crawler's cap. It only
-  lengthens the wait; /crawler documents it.
+- A seller's x402 manifest can set a top-level `revisitAfterSeconds`,
+  documented on /crawler: each crawl read then waits at least that long, up to
+  the crawler's cap, and it only lengthens the wait.
 Tools:
 - `dns` is served like the other network tools, with the same route, price
   and example; its lookup ends at a run's time limit.
@@ -1531,27 +1508,27 @@ Payments:
 
 ### 2026-11-20 (ASN lookups ride out a failing resolver)
 Tools:
-- asn-info reads Team Cymru's DNS zone. When the host's own resolver fails
-  on that zone (a resolver error such as a SERVFAIL or a timeout), the lookup
-  is retried once through public resolvers; a name with no record is still answered at once.
+- Asn-info retries its lookup once through public resolvers when the host's
+  own resolver fails on Team Cymru's DNS zone (a resolver error such as a
+  SERVFAIL or a timeout); a name with no record is still answered at once.
 
 ### 2026-11-20 (where errorCode rides)
 Wholesale:
 - Every error answer a tool's route writes, other than a 402, carries
-  `errorCode` beside the message: an input refused before payment, a body
-  the server cannot read (400) or that is over its size limit (413), a run
-  that ended in an error, a retired route (410), a paused or switched-off
-  tool (503), and a tool whose route is not served on this server, which
-  answers 404 as any unknown path under /api does. A 402 is the payment-required answer: it follows the x402 and MPP
-  wire formats and carries no `errorCode`. Its `payment_required` row stays
-  in the contract's code table with the new field `carried: false`; every
-  other row reads `carried: true`.
+  `errorCode` beside the message: an input refused before payment, a body the
+  server cannot read (400) or that is over its size limit (413), a run that
+  ended in an error, a retired route (410), a paused or switched-off tool
+  (503), and a tool whose route is not served on this server, which answers
+  404 as any unknown path under /api does. A 402 is the payment-required
+  answer: it follows the x402 and MPP wire formats and carries no `errorCode`.
+  Its `payment_required` row stays in the contract's code table with the new
+  field `carried: false`; every other row reads `carried: true`.
 
 ### 2026-11-20 (retired model ids leave the model list)
 Gateway:
 - `meta-llama/llama-3.2-1b-instruct` and `meta-llama/llama-3.2-3b-instruct`
   reached their upstream expiration and are no longer listed on the nano tier
-  or `GET /v1/models`. A call naming either is served by
+  or `GET /v1/models`; a call naming either is served by
   `mistralai/ministral-3b-2512` at the tier and price of the route called, the
   swap named in `agent402_model_substituted`.
 - From a model's retirement date `GET /v1/models` lists its successor in its
@@ -1564,10 +1541,9 @@ Payments:
   hang-up forgiveness when the charge went through; the charge is booked as
   owed and repaid.
 - A task or job interrupted by a restart now checks whether its payment
-  settled: when a sale tied to that run is on the books, the task says so,
-  names the transaction, and the charge is booked for repayment; when the
-  sale cannot be tied to the run, the task makes neither claim and names the
-  free refund lookup.
+  settled: with a sale tied to that run on the books, the task says so, names
+  the transaction and the charge is booked for repayment; otherwise the task
+  makes neither claim and names the free refund lookup.
 - When the shared payment store is briefly unavailable, paid routes now ask
   for a retry after 5 seconds instead of 30.
 - A paid call answered with any success status now uses up its payment
@@ -1585,20 +1561,19 @@ Payments:
 
 ### 2026-11-20 (legal claims, receipts and llms.txt)
 Site:
-- /trust says when payer sanctions screening is in force. While no list is
+- /trust says when payer sanctions screening is in force: while no list is
   loaded, Tempo direct settlement is not offered and the other screens serve
-  payments unscreened. The `sanctionsScreen` word on `/api/gateway-status`
+  payments unscreened, and the `sanctionsScreen` word on `/api/gateway-status`
   says which case holds.
 Surfaces:
-- The audit report lists the wallet's own repayments in a refunds block
-  (owed and repaid, with the repayment transaction). They are never netted
-  from the totals.
+- The audit report lists the wallet's own repayments in a refunds block (owed
+  and repaid, with the repayment transaction), never netted from the totals.
 Site:
 - The privacy policy names the signed receipt kept with a delivered card
   report, the receipts of a monitor's most recent paid periods, and the MPP
   evm and Tempo relay payer screens.
-- The README and /trust say a signed receipt covers the direct routes. A
-  tool bought through a referral link carries none, and a stream carries its
+- The README and /trust say a signed receipt covers the direct routes: a tool
+  bought through a referral link carries none, and a stream carries its
   receipt as a final event-stream comment line or a trailer.
 Surfaces:
 - /llms.txt names each machine surface in one clause and points at
@@ -1650,101 +1625,94 @@ Operations:
 Tools:
 - A server that sets `TRANSCRIBE_LONG=on` lists and serves
   `/api/transcribe-long` (model-backed), the long-recording transcription
-  tier: an audio file at a URL, up to 30 minutes and 25 MB, answered like
-  the other tiers (`diarize: true` adds speaker labels and word timestamps).
-  It runs up to 230 seconds on a long file, so it is paid on the EVM `exact`
+  tier: an audio file at a URL, up to 30 minutes and 25 MB, answered like the
+  other tiers (`diarize: true` adds speaker labels and word timestamps); it
+  runs up to 230 seconds on a long file, so it is paid on the EVM `exact`
   rails only, and `Prefer: respond-async` returns a job link at once.
-  Without the switch the route is not listed or served.
 
 ### 2026-11-20 (Solana activity charts across restarts, call budgets across deploys)
 Site:
 - A Solana chain page's 30-day activity chart keeps its history across
-  restarts, and a wallet too busy for one scan continues from where the last
-  scan stopped until its window is covered. When the newest payments could
-  not be read, the panel prints when they were last read in full (`as of
-  <time> UTC`).
+  restarts, a wallet too busy for one scan continues from where the last scan
+  stopped, and when the newest payments could not be read the panel prints
+  when they were last read in full (`as of <time> UTC`).
 Operations:
 - The Solana activity scans and the Solana leaderboard read transaction
-  history through the public RPC lane first and queue for it. The keyed lane
-  serves those background reads only up to a daily share of its ceiling
-  (`SOLANA_HISTORY_BACKGROUND_KEYED_DAILY_MAX`); past it the views serve
-  what they hold with its age. `SOLANA_ACTIVITY_STORE=off` keeps scan state
-  in memory only.
+  history through the public RPC lane first, the keyed lane serving them only
+  up to a daily share of its ceiling
+  (`SOLANA_HISTORY_BACKGROUND_KEYED_DAILY_MAX`), past which the views serve
+  what they hold with its age; `SOLANA_ACTIVITY_STORE=off` keeps scan state in
+  memory only.
 - The `upstreamBudgets` word on `/api/gateway-status` is built from the UTC
   day's call count across deploys and replicas when a shared store is
-  configured. The operator view adds which module made the day's calls to
+  configured, and the operator view adds which module made the day's calls to
   the on-chain data provider and seven days of daily counts.
 
 ### 2026-11-19 (onchain query answers that cannot be read)
 Tools:
-- `onchain-sql` and `onchain-sql-schema` answer 502, uncharged, when the
-  query service's answer arrives cut off, empty or not JSON; before, such an
-  answer was served as a result with no rows or an empty schema. A query
-  that matches no rows still answers 200 with no rows.
+- `onchain-sql` and `onchain-sql-schema` answer 502, uncharged, when the query
+  service's answer arrives cut off, empty or not JSON; a query that matches no
+  rows still answers 200 with no rows.
 
 ### 2026-11-19 (answer size of the audio and PDF tools)
 Tools:
 - `audio-convert` and `audio-normalize` answer an MP3 of up to 60 MB (43
-  minutes at 192k). A recording that would encode larger is answered 413
-  before it is encoded, with the limit and the length that fits, and is not
-  charged; a lower `bitrate` fits a longer one. The PDF tools (`pdf-merge`,
+  minutes at 192k) and an uncharged 413, with the limit and the length that
+  fits, before encoding a larger one; the PDF tools (`pdf-merge`,
   `pdf-extract-pages`, `pdf-rotate`, `images-to-pdf`) answer a file of up to
   40 MB, and 413 past it.
 
 ### 2026-11-19 (agent402-client 0.10.0: a default per-call ceiling)
 Packages:
-- agent402-client 0.10.0 holds a $5 per-call ceiling by default
+- Agent402-client 0.10.0 holds a $5 per-call ceiling by default
   (`maxPerCallUsd`), above every catalog price, so a 402 that asks for far
-  more is refused before anything is signed. `0`, `"off"` or `null` turns it
-  off; a malformed value keeps the default and prints a warning; a refusal
-  names `maxPerCallUsd` and the per-call `maxUsd` option. The rolling caps
-  stay opt-in.
+  more is refused before anything is signed; `0`, `"off"` or `null` turns it
+  off, a malformed value keeps the default and prints a warning, and the
+  rolling caps stay opt-in.
 
 ### 2026-11-19 (Solana fresh quote after a refusal, render without a browser)
 Payments:
 - A Solana payment its facilitator refused before broadcasting it (a verify
-  refusal, or a settle refusal that names no transaction) is answered 402
-  with `requote: true` and words that say to request the route again without
-  a payment header: that fresh 402 names another facilitator's fee payer
-  when one is available, and otherwise the same quote as before. Nothing was
-  charged.
+  refusal, or a settle refusal that names no transaction) is answered 402,
+  uncharged, with `requote: true` and words that say to request the route
+  again without a payment header; that fresh 402 names another facilitator's
+  fee payer when one is available, and otherwise the same quote as before.
 Tools:
-- render reads a page's served HTML without starting the browser when that
+- Render reads a page's served HTML without starting the browser when that
   HTML already carries the page's content, and answers `rendered: false`; a
-  page that needs JavaScript (an app shell, little text, hydrated
-  components, a refused fetch) is rendered in headless Chromium as before
-  and answers `rendered: true`.
+  page that needs JavaScript is rendered in headless Chromium as before and
+  answers `rendered: true`.
 
 ### 2026-11-19 (Robinhood Chain price)
 Payments:
-- Robinhood Chain (`eip155:4663`) no longer carries a price floor by
-  default. A server that leaves `ROBINHOOD_MIN_PRICE_USD` unset quotes every
-  call there at its list price, like every other chain. A server that sets
-  it keeps that floor, and `/api/pricing` `payment.minPriceUsdByNetwork`,
-  llms.txt and the guides state the floor only when it is set.
+- Robinhood Chain (`eip155:4663`) no longer carries a price floor by default:
+  a server that leaves `ROBINHOOD_MIN_PRICE_USD` unset quotes every call there
+  at its list price, like every other chain, and a server that sets it keeps
+  that floor, which `/api/pricing` `payment.minPriceUsdByNetwork`, llms.txt
+  and the guides state only when it is set.
 - The optional own settler on Robinhood Chain (`ROBINHOOD_RELAYER_KEY`)
-  settles a sale only at or above a minimum price; set
-  `ROBINHOOD_RELAYER_MIN_PRICE_USD` to change it. Under it, a refusal from
-  the listed facilitators is answered as a 402 and the x402 payment is not
+  settles a sale only at or above a minimum price
+  (`ROBINHOOD_RELAYER_MIN_PRICE_USD` changes it); under it, a refusal from the
+  listed facilitators is answered as a 402 and the x402 payment is not
   settled.
 
 ### 2026-11-19 (lower prices on 40 tools)
 Pricing:
-- Lower prices on 40 tools, among them extract, render, screenshot, pdf, image OCR, whois, DNS lookup, FX rates, FRED series, the Treasury yield curve, EDGAR filings, company financials and the crypto market tools. Every skill pack that runs one of them is repriced by the pack rule, and each listing, 402 answer and the OpenAPI document quote the new prices.
+- Lower prices on 40 tools, among them extract, render, screenshot, pdf, image
+  OCR, whois, DNS lookup, FX rates, FRED series, the Treasury yield curve,
+  EDGAR filings, company financials and the crypto market tools; every skill
+  pack that runs one of them is repriced by the pack rule, and each listing,
+  402 answer and the OpenAPI document quote the new prices.
 
 ### 2026-11-19 (reputation corrections, transcript language, gateway models)
 Seller index:
-- A seller's reputation record reads the price metric as
-  `priceMatchesListing` ("price matches listing"): the share of routes whose
-  live 402 price matches the price the seller's own documents list. `POST
-  /api/reputation/recheck?seller=<host>` asks for a fresh measurement: free,
-  one accepted request per seller every 6 hours (a repeat answers the one
-  already scheduled), limited per caller; the crawl reads the seller on its
-  next cycle inside its operator's crawl budget, and the answer is 202 with
-  `crawlBy` and `recordBy`. The record shows `lastRecheckedAt`, and a day on
-  which our own crawl cycle failed broadly on our side is left out of the
-  crawl and paywall metrics and named under `measurementIssue` ("measurement
-  issue on our side"). The method page names the correction contact.
+- A seller's reputation record reads the price metric as `priceMatchesListing`
+  (the share of routes whose live 402 price matches the price the seller's own
+  documents list); the free `POST /api/reputation/recheck?seller=<host>` asks
+  for a fresh measurement (one accepted request per seller every 6 hours,
+  limited per caller, answered 202 with `crawlBy` and `recordBy`), and the
+  record shows `lastRecheckedAt` and names a day our own crawl cycle failed
+  broadly under `measurementIssue`, left out of the crawl and paywall metrics.
 Tools:
 - Transcription answers carry `language` on every tier: the language the
   model reports, else the caller's `language` hint, else the transcript's
@@ -1754,8 +1722,8 @@ Gateway:
   google/gemini-4-carbon and gemini-4-neon; the premium tier serves
   openai/gpt-6.2-astra and gpt-6.2-astra-pro in place of gpt-6-astra, and a
   call naming gpt-6-astra or gpt-6-astra-pro is served by its 6.2 twin; the
-  base tier serves google/gemini-4-hydrogen and lists qwen/qwen4-max by
-  name. Each is on the metered tier too.
+  base tier serves google/gemini-4-hydrogen and lists qwen/qwen4-max by name;
+  each is on the metered tier too.
 Site:
 - The "Watch a call get paid" figure lays every step out in one row from
   1024 px wide, and stacks them on phones.
@@ -1763,33 +1731,25 @@ Site:
 ### 2026-11-18 (bundle products and wholesale tool data)
 Tools:
 - Three bundle tools each run many catalog tools in one call and return one
-  computed report: weather-risk-brief, a 7-day weather risk read for up to
-  50 sites (forecast, threshold hits, air quality, the same dates a year
-  earlier and the chance of heavy rain), scored and ranked; filings-brief,
-  the SEC picture of up to 40 US public companies (latest annual and
-  quarterly financials with ratios, filing activity and Form 4 activity),
-  flagged and ranked; and token-diligence, market diligence for up to 20
-  coins (profile and supply, one-year return, drawdown and volatility,
-  turnover and dilution), flagged and ranked. Each is priced per site,
-  company or coin by the skill-pack rule over the tools it runs, and the 402
-  quotes the amount for the units in the body. A ticker or coin the source
-  does not know answers 422 naming it. No model writes any part of a
-  report.
+  computed report: weather-risk-brief (a 7-day weather risk read for up to 50
+  sites), filings-brief (the SEC picture of up to 40 US public companies) and
+  token-diligence (market diligence for up to 20 coins), each scored or
+  flagged and ranked and priced per site, company or coin by the skill-pack
+  rule over the tools it runs; a ticker or coin the source does not know
+  answers 422 naming it, and no model writes any part of a report.
 Wholesale:
-- `/wholesale` and `GET /api/wholesale/v1` give a reseller one versioned
-  JSON read per tool family (computation tools; SEC filings and company
-  financials; US Treasury rates and debt; weather forecasts, history, air
-  quality and risk), and `GET /api/wholesale/v1/<family>` lists a family's
-  tools: each tool's price, which is the public route's own price with no
-  wholesale discount, the credit to keep with its answers, and its success
-  rate and p50 and p95 latency over the last seven days, marked measured or
-  not enough data. Only sources whose answers may be passed on are listed;
-  market data, search results and model output are not offered. Within v1,
-  fields are only added.
-- Every tool error answer carries `errorCode` beside the message: one
-  stable code per status (such as `invalid_input`, `upstream_error` and
-  `unavailable`), listed with its meaning in the wholesale contract. A code
-  is only ever added, never renamed or removed.
+- `/wholesale` and `GET /api/wholesale/v1` give a reseller one versioned JSON
+  read per tool family (computation tools; SEC filings and company financials;
+  US Treasury rates and debt; weather forecasts, history, air quality and
+  risk), and `GET /api/wholesale/v1/<family>` lists each tool's price (the
+  public route's own price with no wholesale discount), the credit to keep
+  with its answers, and its success rate and p50 and p95 latency over the last
+  seven days; only sources whose answers may be passed on are listed, and
+  within v1 fields are only added.
+- Every tool error answer carries `errorCode` beside the message: one stable
+  code per status (such as `invalid_input`, `upstream_error` and
+  `unavailable`), listed with its meaning in the wholesale contract. A code is
+  only ever added, never renamed or removed.
 
 ### 2026-11-18 (yield age limit, MCP cut-offs, unknown coin ids)
 Tools:
@@ -1799,37 +1759,34 @@ Tools:
   than three days old, instead of serving older yields marked stale.
 MCP:
 - A paid call on the hosted MCP connector whose settled answer the connector
-  stopped waiting for is booked as owed in the refund ledger, as its cut-off
-  text says, also when the answer was written just as the connector's wait
-  ended. A resend of the same payment with the same idempotency key is
-  served the stored answer and that booking is voided first, so the call is
-  never both served and owed.
+  stopped waiting for is booked as owed in the refund ledger, also when the
+  answer was written just as the connector's wait ended; a resend of the same
+  payment with the same idempotency key is served the stored answer and that
+  booking is voided first, so the call is never both served and owed.
 Tools:
-- A CoinGecko id the upstream called unknown is answered 422 with no
-  upstream read for the rest of the UTC day unless its list names it, and
-  one address's calls naming unknown ids take at most 8 of the day's reads
-  an hour before their ids are checked against their lists; a real id is
-  always read.
+- A CoinGecko id the upstream called unknown is answered 422 with no upstream
+  read for the rest of the UTC day unless its list names it, and one address's
+  calls naming unknown ids take at most 8 of the day's reads an hour; a real
+  id is always read.
 
 ### 2026-11-18 (refund terms, per-tool reliability and payer screening per rail)
 Payments:
-- `/.well-known/agent402-refund-terms.json` states per payment rail whether
-  an error answer is charged, whether a hang-up is forgiven and how a
-  charged failure is repaid, with the rules of the refund ledger, prepaid
-  credits and card reports, computed from the serving code and its switches.
-  Every 402 body's `payment` block and `/api/pricing` link it.
-- An MPP Tempo payment settled through Tempo's relay now has its paying
-  wallet screened against the OFAC SDN list before the relay is asked; a
-  payer that is not listed is served as before. Each rail's
-  `sanctionsScreening` cell in the conformance document names the
-  `identifier` its screen reads, and says so where a rail carries no payer
-  address.
+- `/.well-known/agent402-refund-terms.json`, linked from every 402 body's
+  `payment` block and `/api/pricing`, states per payment rail whether an error
+  answer is charged, whether a hang-up is forgiven and how a charged failure
+  is repaid, with the rules of the refund ledger, prepaid credits and card
+  reports, computed from the serving code and its switches.
+- An MPP Tempo payment settled through Tempo's relay now has its paying wallet
+  screened against the OFAC SDN list before the relay is asked, a payer that
+  is not listed served as before; each rail's `sanctionsScreening` cell in the
+  conformance document names the `identifier` its screen reads, and says so
+  where a rail carries no payer address.
 Reliability:
-- `/api/reliability/tools` lists every tool with its success rate and median
-  and 95th percentile latency over the last seven days, each marked measured
-  or not enough data; a tool with too few calls in the window has no figure,
-  and an input the caller got wrong is not counted against the tool.
-  `?slug=` returns one tool.
+- `/api/reliability/tools` lists every tool (`?slug=` returns one) with its
+  success rate and median and 95th percentile latency over the last seven
+  days, each marked measured or not enough data; a tool with too few calls in
+  the window has no figure, and an input the caller got wrong is not counted
+  against the tool.
 Docs:
 - A proposal for the receipt format and the refund terms document, with this
   server as the working implementation, is in the repository's docs folder.
@@ -1837,11 +1794,12 @@ Docs:
 ### 2026-11-18 (seller reputation)
 Seller index:
 - `GET /api/reputation?seller=<host>` publishes one outside seller's
-  reputation as this server measured it over a rolling 30-day window:
-  manifest uptime, 402 uptime, responsiveness, price matches listing (the live 402
+  reputation as this server measured it over a rolling 30-day window: manifest
+  uptime, 402 uptime, responsiveness, price matches listing (the live 402
   price against the listed price) and delivery (measured from purchases
-  Agent402's router made for buyers), with age. Each metric names its method, sample size and last measurement and is
-  scored only past its minimum sample. No metric counts payments or buyers.
+  Agent402's router made for buyers), each naming its method, sample size and
+  last measurement and scored only past its minimum sample; no metric counts
+  payments or buyers.
 - `/api/index?seller=` carries the same record as `reputation` and a compact
   `reputation` on each route row; a seller's card on a chain page shows it in
   one line.
@@ -1849,12 +1807,11 @@ Seller index:
 ### 2026-11-18 (audit report)
 Tools:
 - `POST /api/audit-report` returns the paying wallet's paid history over a
-  window of up to a year: each call's time, tool and route, amount, rail,
+  window of up to a year (each call's time, tool and route, amount, rail,
   network, settlement, request and response digests and its signed receipt,
-  with totals by tool and by day, as JSON or a CSV file, a page at a time.
-  The report carries a summary receipt over itself that `POST
-  /api/receipts/verify` checks. Keyed to the wallet that pays for the call;
-  EVM x402 only.
+  with totals by tool and by day) as JSON or a CSV file, a page at a time,
+  with a summary receipt over itself that `POST /api/receipts/verify` checks;
+  it is keyed to the wallet that pays for the call, EVM x402 only.
 Privacy:
 - A signed receipt issued for a call paid from an EVM wallet or over Tempo
   is kept for the paying wallet's audit report and deleted 400 days after it
@@ -1862,11 +1819,10 @@ Privacy:
 
 ### 2026-11-18 (onchain query capacity)
 Tools:
-- onchain-sql runs up to 8 queries at once on a server (was 2), and every
-  query the server sends to the query service is spaced to stay under that
-  service's rate limit (for up to four replicas at the default spacing). A
-  query past either limit is refused 429 with Retry-After, before any
-  payment is settled.
+- Onchain-sql runs up to 8 queries at once on a server (was 2), every query
+  spaced to stay under the query service's rate limit (for up to four replicas
+  at the default spacing); a query past either limit is refused 429 with
+  Retry-After, before any payment is settled.
 
 Status:
 - onchainSqlBusy on /api/gateway-status reads alert when a top paying buyer
@@ -1874,16 +1830,15 @@ Status:
 
 ### 2026-11-18 (holiday, business-day and market calendars)
 Tools:
-- public-holidays reads the v4 holiday dataset: each holiday adds
+- Public-holidays reads the v4 holiday dataset: each holiday adds
   `calendarDate`, `nationalHoliday`, `subdivisionCodes` and `holidayTypes`
-  (Public, Bank, School, Authorities, Optional, Observance), and the call
-  takes optional `subdivision` and `types` filters. Every existing field
-  keeps its meaning: `date` is still the observed date. Until 2027-01-31
-  `date` and `localName` come from the earlier source and years outside the
-  v4 window are answered from it; from 2027-02-01 `date` follows the
-  published observance rule where a country has one (US federal, UK
-  substitute days, Japan substitute holidays), `localName` is null, and
-  those years answer 400.
+  (Public, Bank, School, Authorities, Optional, Observance), the call takes
+  optional `subdivision` and `types` filters, and `date` is still the observed
+  date; until 2027-01-31 `date` and `localName` come from the earlier source
+  and years outside the v4 window are answered from it, and from 2027-02-01
+  `date` follows the published observance rule where a country has one (US
+  federal, UK substitute days, Japan substitute holidays), `localName` is
+  null, and those years answer 400.
 - New holiday tools: bank-holidays, school-holidays, next-holidays (upcoming
   holidays with days until each), long-weekends (runs of three or more days
   off with bridge days), country-business-days (check a date, add or
@@ -1895,24 +1850,24 @@ Tools:
   date over ACH, Fedwire, SEPA Credit Transfer, SEPA Instant or CHAPS, from
   each rail's published operating days and bank holidays, with the rule and
   its official sources in the answer.
-- market-calendar: whether NYSE, the London Stock Exchange, Xetra, JPX or
-  HKEX is open at a given moment, the day's sessions, the next open and
-  close, and closures in the coming month, from each exchange's own
-  published calendar. It is pure computation and free through proof of work.
-- gtin-validate: checks the GS1 check digit of a GTIN-8, UPC-A, EAN-13 or
-  GTIN-14 barcode number and returns the expected digit and the 14-digit
-  form. It is pure computation and free through proof of work.
+- Market-calendar, pure computation and free through proof of work: whether
+  NYSE, the London Stock Exchange, Xetra, JPX or HKEX is open at a given
+  moment, the day's sessions, the next open and close, and closures in the
+  coming month, from each exchange's own published calendar.
+- Gtin-validate, pure computation and free through proof of work, checks the
+  GS1 check digit of a GTIN-8, UPC-A, EAN-13 or GTIN-14 barcode number and
+  returns the expected digit and the 14-digit form.
 Credits:
 - Holiday data by Nager.Date, used under a sponsorship held for this
   service; every tool that serves it carries the credit.
 
 ### 2026-11-18 (site motion and charts)
 Site:
-- Home, /101 and every tool page show one paid call step by step: the request,
+- Home, /101 and every tool page show one paid call step by step (the request,
   the 402 with the tool's price, the signature, the settlement, the answer
-  and, while the server signs them, the signed receipt, with the 24-hour
+  and, while the server signs them, the signed receipt), with the 24-hour
   median latency and the count of settled outside payments read from
-  /api/stats. It holds still under reduced motion.
+  /api/stats, holding still under reduced motion.
 - /scorecard charts outside paying wallets per month, returning and new;
   /proof charts each settlement as a share of its quoted ceiling; /leaderboard
   charts the top ten sellers by USDC settled.
@@ -1980,13 +1935,13 @@ Reports:
 ### 2026-11-18 (signed receipts)
 Payments:
 - A server run with a receipt signing key (`RECEIPT_SIGNING_KEY`) sends an
-  `Agent402-Receipt` header on each settled paid answer that is not
-  streamed: a compact JWS (EdDSA, Ed25519) over the route, the request
-  digest, the sha256 of the answer, the price, the rail, the network, the
-  payer and the settlement. The public keys are published at
-  `/.well-known/agent402-receipt-key.json`, and `POST /api/receipts/verify`
-  checks a receipt for free. The `signedReceipt` cell of each conformance
-  row reads true only while the server signs.
+  `Agent402-Receipt` header on each settled paid answer that is not streamed,
+  a compact JWS (EdDSA, Ed25519) over the route, the request digest, the
+  sha256 of the answer, the price, the rail, the network, the payer and the
+  settlement; the public keys are published at
+  `/.well-known/agent402-receipt-key.json`, `POST /api/receipts/verify` checks
+  a receipt for free, and the `signedReceipt` cell of each conformance row
+  reads true only while the server signs.
 Packages:
 - agent402-client exports `verifyReceipt`, which checks an
   `Agent402-Receipt` against the published keys and, when given them,
@@ -2031,9 +1986,9 @@ Site:
   that asks how often it was called can be answered; the counts are deleted
   after two days.
 - While prepaid credits are on sale, each purchase is a new key holding at
-  most the largest pack (`CREDITS_BALANCE_MAX_USD`), and
-  `POST /api/credits/refund` with the key refunds its unspent balance to the
-  card and disables the key. With sales off, neither is offered.
+  most the largest pack (`CREDITS_BALANCE_MAX_USD`), and `POST
+  /api/credits/refund` with the key refunds its unspent balance to the card
+  and disables the key; with sales off, neither is offered.
 Seller index:
 - A seller's rows on `/api/index?seller=` carry `sellerDocsUrl` when the
   seller's own OpenAPI operation names one (`externalDocs.url`): an unverified
@@ -2043,20 +1998,20 @@ Seller index:
 ### 2026-11-17 (verify a paid call)
 Site:
 - The /trust page opens with a walkthrough for checking one paid call end to
-  end: the receipt header and its fields, the settlement on chain, the
+  end (the receipt header and its fields, the settlement on chain, the
   response digest and its attestation, and the conformance cell for the rail
-  paid on. The home page links to it from the hero, and the README and
-  /llms-full.txt carry the same steps.
+  paid on), linked from the home page's hero and carried in the README and
+  /llms-full.txt.
 
 ### 2026-11-17 (internal code changes, stricter reading of payment fields)
 Internal:
-- Internal code changes; malformed seller payment fields and an explicit
-  `cache: null` are handled more strictly. In the seller index, an empty
-  payTo is no address, an amount that is not whole base units gives way to
-  maxAmountRequired, a catalog entry whose network is not text names no
-  chain, and hex addresses match whatever the case of their 0x prefix. In the
-  buyer client, `cache: null` on a call is a fresh purchase, as `cache: false`
-  is, and a paid answer refused on delivery is reported as that refusal.
+- Malformed seller payment fields and an explicit `cache: null` are handled
+  more strictly: in the seller index, an empty payTo is no address, an amount
+  that is not whole base units gives way to maxAmountRequired, a catalog entry
+  whose network is not text names no chain, and hex addresses match whatever
+  the case of their 0x prefix; in the buyer client, `cache: null` on a call is
+  a fresh purchase, as `cache: false` is, and a paid answer refused on
+  delivery is reported as that refusal.
 
 ### 2026-11-17 (ownership, contributor agreement and third-party notices)
 Repository:
@@ -2079,9 +2034,9 @@ Repository:
 
 ### 2026-11-17 (press kit, MCP server card and one profile list)
 Site:
-- /press is a press kit: how to write the name, the logo and social card files,
-  the operating company and the press contact. /about answers at /company, the
-  entity page.
+- /press is a press kit (how to write the name, the logo and social card
+  files, the operating company and the press contact), and /about answers at
+  /company, the entity page.
 - Structured data on every page lists one set of our profiles for the site and
   the company (the repository, X, the npm and PyPI packages and the MCP
   Registry entry) and says what Agent402.Tools is.
@@ -2095,22 +2050,22 @@ Surfaces:
 ### 2026-11-17 (seller removal says how a seller returns)
 Operations:
 - Removing a seller from the index can be previewed with a dry run (dryRun:
-  true) that names what the index holds for it and where it is known from, and
-  the removal and its restore say how the seller returns: one listed in a
-  registry or seeded by the operator comes back by itself on the next read and
-  crawl, one only its owner submitted comes back when the owner registers
-  again.
+  true), and the removal and its restore say how the seller returns: one
+  listed in a registry or seeded by the operator comes back by itself on the
+  next read and crawl, one only its owner submitted comes back when the owner
+  registers again.
 
 ### 2026-11-17 (a conformance document for every payment rail)
 Payments:
-- /.well-known/agent402-conformance.json lists each payment rail this server
-  accepts (x402 exact and upto per network, Circle Gateway batched, MPP evm,
-  Tempo pull and push, card over MPP, prepaid credits, card checkout, proof of
-  work) and, for each, whether it settles after a successful answer, honors an
-  Idempotency-Key and the x402 payment-identifier, guards against a replayed
-  credential, repays a charged failure and how, forgives a hang-up, screens the
-  payer and returns a receipt. Each cell is computed at request time from the
-  serving code and its switches. /trust and llms.txt link it.
+- /.well-known/agent402-conformance.json, linked from /trust and llms.txt,
+  lists each payment rail this server accepts (x402 exact and upto per
+  network, Circle Gateway batched, MPP evm, Tempo pull and push, card over
+  MPP, prepaid credits, card checkout, proof of work) and, for each, whether
+  it settles after a successful answer, honors an Idempotency-Key and the x402
+  payment-identifier, guards against a replayed credential, repays a charged
+  failure and how, forgives a hang-up, screens the payer and returns a
+  receipt, each cell computed at request time from the serving code and its
+  switches.
 - The same document carries the refund terms as data (refundTerms): each clause
   is the sentence /terms prints, read from one source. /terms, dated 2026-11-17,
   points to it and states that the terms govern where the two differ.
@@ -2119,9 +2074,8 @@ Payments:
 Surfaces:
 - /mcp serves MCP revision 2026-07-28 (the per-request envelope and
   server/discover, with no initialize) beside the 2025 revisions on the same
-  URL. A valid request on an older revision is answered as before, and tools,
-  payments over x402 and MPP, tasks and skills answer the same on both
-  revisions.
+  URL, and tools, payments over x402 and MPP, tasks and skills answer the same
+  on both revisions.
 - A malformed request now gets a clearer refusal: an empty batch is a 400 with
   -32600, a body with no jsonrpc member is -32600 with its id, a tools/call
   with no params or with arguments that are not an object is -32602 naming the
@@ -2136,83 +2090,69 @@ Surfaces:
 
 ### 2026-11-17 (package releases: spending caps, request timeouts, typed APIs)
 Packages:
-- agent402-client 0.9.0 keeps every spending cap opt-in (no cap unless the
+- Agent402-client 0.9.0 keeps every spending cap opt-in (no cap unless the
   caller sets one) and adds call(slug, params, { maxUsd }), which allows one
-  call up to that amount over the per-call cap the caller set. Each request is
+  call up to that amount over the per-call cap the caller set; each request is
   given 120 seconds (timeoutMs, the published client timeout for metered
-  calls) and then ends in RequestTimeoutError; a paid request that times out
-  reads paid: "unknown" and its amount is held against any caps the caller
+  calls) and then ends in RequestTimeoutError, and a paid request that times
+  out reads paid: "unknown" with its amount held against any caps the caller
   set.
-- agent402-client 0.9.0 signs a Circle Gateway batched accept only when its
+- Agent402-client 0.9.0 signs a Circle Gateway batched accept only when its
   verifyingContract is the chain's own GatewayWallet contract
-  (GATEWAY_VERIFYING_CONTRACTS, Circle's published address on each mainnet and
-  testnet Gateway serves); gateway.verifyingContracts adds or replaces
-  entries. agent402-client and agent402-mcp 0.14.0 solve proof-of-work on a
-  worker thread and refuse a challenge above 28 bits.
-- agent402-mcp 0.14.0 refuses a single call above $5 by default ($4 before),
-  which covers every fixed price in the catalog: AGENT402_MAX_PER_CALL set to
-  0 or off turns the cap off, a value that is not a USD amount keeps the
-  default and is named on stderr, a refused call names the price, the cap and
-  the setting to raise, and the session budget (AGENT402_BUDGET) stays opt-in;
-  it returns at most 25 catalog.search results, takes params as an object
-  or a JSON string of one on catalog.call and router.execute, marks
-  catalog.call, router.execute and memory.write destructive and the catalog
-  lookups read-only as the hosted connector does, names no demand.request in
-  its instructions (it does not list it), names a wallet key that does not
-  parse at start instead of reporting a configured wallet, and runs on MCP SDK
-  v2 (@modelcontextprotocol/server 2.4.0) with the same answers on the
-  2024-11-05 through 2025-11-25 revisions.
-- agent402-tollbooth 0.12.0 charges every listed AI crawler in strict mode, a
-  browser-like one included; the CLI stops on SIGTERM or SIGINT by letting
+  (GATEWAY_VERIFYING_CONTRACTS; gateway.verifyingContracts adds or replaces
+  entries), and agent402-client and agent402-mcp 0.14.0 solve proof-of-work on
+  a worker thread and refuse a challenge above 28 bits.
+- Agent402-mcp 0.14.0 refuses a single call above $5 by default ($4 before;
+  AGENT402_MAX_PER_CALL set to 0 or off turns the cap off, and the session
+  budget AGENT402_BUDGET stays opt-in), returns at most 25 catalog.search
+  results, takes params as an object or a JSON string of one on catalog.call
+  and router.execute, marks catalog.call, router.execute and memory.write
+  destructive and the catalog lookups read-only as the hosted connector does,
+  and runs on MCP SDK v2 (@modelcontextprotocol/server 2.4.0) with the same
+  answers on the 2024-11-05 through 2025-11-25 revisions.
+- Agent402-tollbooth 0.12.0 charges every listed AI crawler in strict mode, a
+  browser-like one included, its CLI stops on SIGTERM or SIGINT by letting
   requests in flight finish and exiting 0 (TOLLBOOTH_SHUTDOWN_GRACE_MS,
-  default 10000, then exit 1); the README settle examples run on Base Sepolia
-  with the x402.org facilitator. agent402-client, agent402-mcp and
+  default 10000, then exit 1), and its README settle examples run on Base
+  Sepolia with the x402.org facilitator; agent402-client, agent402-mcp and
   agent402-tollbooth ship TypeScript declarations.
-- agent402-openai-tools, agent402-anthropic-tools, agent402-llamaindex and
+- Agent402-openai-tools, agent402-anthropic-tools, agent402-llamaindex and
   agent402-strands 0.2.0 pass agent402-client's spending caps through
-  (maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client; none by default).
+  (maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client; none by default);
   elizaos-plugin-agent402 0.3.0, agent402-agentkit 0.2.0 and agent402-openclaw
-  0.6.0 refuse a single paid call above $5 by default ($1, $1 and $2 before)
-  before signing: 0 or off turns the ceiling off (agent402-openclaw no longer
-  needs allowUncappedPayments for it), a value that is not a USD amount keeps
-  the default and is named on stderr, and a refusal names the price, the
-  ceiling and the setting to raise. The adapters accept agent402-client from
-  0.8.21 up to the next major, 0.9.0 included.
+  0.6.0 refuse a single paid call above $5 by default ($1, $1 and $2 before; 0
+  or off turns the ceiling off) before signing, and the adapters accept
+  agent402-client from 0.8.21 up to the next major, 0.9.0 included.
 MCP:
 - The hosted connector counts each message of a JSON-RPC batch against its
   per-client request limit.
 
 ### 2026-11-17 (the OpenClaw plugin on OpenClaw 2026.11.5)
 Packages:
-- agent402-openclaw 0.6.0 is tested against OpenClaw 2026.11.5 and 2026.11.2.
+- Agent402-openclaw 0.6.0 is tested against OpenClaw 2026.11.5 and 2026.11.2;
   OpenClaw 2026.11.5 installs a bare plugin name from ClawHub, where each
-  release is also published; the README names `npm:agent402-openclaw` for the
-  npm package on that host, and the real-install test covers the ClawHub and
-  npm installs there.
+  release is also published, and the README names npm:agent402-openclaw for
+  the npm package on that host.
 
 ### 2026-11-17 (an unconfirmed settlement is answered as unconfirmed)
 Payments:
 - When a backup settler ends a settlement on an answer that does not show
-  whether the transfer was sent (an HTTP error, a dropped connection, an
-  unreadable answer, or a failure naming a transaction), the call is answered
-  402 with reason settlement-unconfirmed: the answer says not to sign a new
-  authorization for that call before the expiry the payment carries (an
-  authorization's validBefore, a time by which a Solana transaction's
-  blockhash has expired, an Algorand lastValid round or a Stellar expiration
-  ledger), or when it carries none, until the paying wallet shows whether the
-  transfer landed, names the transaction to watch and its refund lookup when
-  there is one (retry watch-transaction, otherwise check-wallet), carries no
-  new offer, and its receipt reads settlement_unconfirmed.
-- Such a payment signed as an EIP-3009 authorization is recorded for the on-chain
-  read, so a transfer that lands is booked once as owed to the paying
-  wallet and repaid after on-chain proof. The same payment sent again, in any
+  whether the transfer was sent, the call is answered 402 with reason
+  settlement-unconfirmed: the answer says not to sign a new authorization for
+  that call before the expiry the payment carries (or, when it carries none,
+  until the paying wallet shows whether the transfer landed), names the
+  transaction to watch and its refund lookup when there is one (retry
+  watch-transaction, otherwise check-wallet), carries no new offer, and its
+  receipt reads settlement_unconfirmed.
+- Such a payment signed as an EIP-3009 authorization is recorded for the
+  on-chain read, so a transfer that lands is booked once as owed to the paying
+  wallet and repaid after on-chain proof; the same payment sent again, in any
   encoding, gets the same answer back without the call running, and these
   answers never count against the paying wallet or its report and media runs.
 - A facilitator's pending answer whose transaction is not confirmed within the
-  wait is kept the same way, so the same payment sent again gets that answer
-  back. A backup settler's HTTP 4xx refusal that names a verdict on the
-  buyer's payment and no transaction keeps the earlier answer, as the same
-  verdict answered without an HTTP error does.
+  wait is kept the same way, and a backup settler's HTTP 4xx refusal that
+  names a verdict on the buyer's payment and no transaction keeps the earlier
+  answer, as the same verdict answered without an HTTP error does.
 Surfaces:
 - /agents.md lists the retry verbs a refused payment names under its recovery
   lines, and /.well-known/x402 lists the reads an unconfirmed settlement
@@ -2225,45 +2165,42 @@ Gateway:
   paid with an x402 EVM authorization waits on the model for 10 seconds plus
   one second per 30 tokens of its max_tokens (the tier's default output cap
   when none is sent), at least 90 seconds and at most 110, inside the
-  published 120 second client timeout; the payment window and the time a
-  connection through the CDN waits for an answer still end it sooner. Every
+  published 120 second client timeout, though the payment window and the time
+  a connection through the CDN waits for an answer still end it sooner; every
   other payment method keeps 90 seconds.
-- A model answer that runs out that time while its body is still arriving is
-  answered 504 and says it was not charged, and counts as a timed-out attempt
-  in the model chain, as a timeout before the first byte already did. A model
-  connection that closes mid-answer is answered 504 the same way and the call
+- A model answer that runs out that time while its body is still arriving, or
+  a model connection that closes mid-answer, is answered 504 and says it was
+  not charged, counts as a timed-out attempt in the model chain, and the call
   moves on to the next model; the direct text and image routes answer both
   cases 504.
 
 ### 2026-11-17 (weather probabilities, place names, and six retired routes)
 Tools:
-- weather-probability gives the chance that a day's high, low, mean
+- Weather-probability gives the chance that a day's high, low, mean
   temperature, rain total or peak wind meets a threshold or falls in a range,
-  as the share of up to 82 ensemble forecast members (ECMWF IFS and NOAA GEFS),
-  with each model's count and the spread, for any place up to 15 days ahead:
-  all 82 reach about 13 days ahead, and the last days answer from the 31 NOAA
-  GEFS members, with the model left out named in the answer.
+  as the share of up to 82 ensemble forecast members (ECMWF IFS and NOAA
+  GEFS), with each model's count and the spread, for any place up to 15 days
+  ahead: all 82 reach about 13 days ahead, and the last days answer from the
+  31 NOAA GEFS members, with the model left out named in the answer.
   weather-market-brackets takes the brackets of a weather market and the price
   the caller holds for each and returns each bracket's forecast probability
   with that price beside it, and weather-market-board does the same for many
   cities on one date (13 large US cities by default, or up to 20 the caller
-  names). The caller supplies every bracket and price: the tools read no market
-  feed, compare nothing and give no rating or recommendation, and each answer
-  says the figures are raw model output, not calibrated to a station.
-- place-lookup resolves a city, town, region or postal-code name to
-  coordinates, country, region, timezone, population and postcodes worldwide,
-  with a qualifier after a comma ("Austin, TX", "Paris, France") or a country
-  filter; it resolves place names, not street addresses, and credits GeoNames.
-  weather-current, weather-daily, weather-hourly, weather-history and
-  weather-air-quality take a place name in place of lat and lon and echo the
-  place they resolved to; lat and lon still win when given.
-- weather-window finds the stretches of hours in the next 1 to 16 days that
+  names). The caller supplies every bracket and price: the tools read no
+  market feed, compare nothing and give no rating or recommendation, and each
+  answer says the figures are raw model output, not calibrated to a station.
+- Place-lookup resolves a city, town, region or postal-code name to
+  coordinates, country, region, timezone, population and postcodes worldwide
+  (place names, not street addresses) and credits GeoNames; weather-current,
+  weather-daily, weather-hourly, weather-history and weather-air-quality take
+  a place name in place of lat and lon and echo the place they resolved to,
+  and lat and lon still win when given.
+- Weather-window finds the stretches of hours in the next 1 to 16 days that
   meet the caller's limits on rain chance, rain amount, wind, gusts,
-  temperature and daylight, or names the limit that ruled out the most hours;
-  weather-thresholds checks up to 8 rules against the hourly forecast and gives
-  the first and last hour each is met. Five calculators run on the free
-  proof-of-work tier with no data source behind them: sun-times,
-  heat-index-calc, aqi-calc, degree-days-calc and wmo-weather-code.
+  temperature and daylight, weather-thresholds checks up to 8 rules against
+  the hourly forecast, and five calculators run on the free proof-of-work tier
+  with no data source behind them: sun-times, heat-index-calc, aqi-calc,
+  degree-days-calc and wmo-weather-code.
 - geocode, reverse-geocode and place-search are retired and answer 410, and
   name none: place-lookup finds places (cities, towns, regions and postal
   codes), not street addresses, and nothing live turns coordinates into an
@@ -2275,50 +2212,39 @@ Tools:
   from a short-lived cache (ten minutes for forecasts, a day for places).
 
 Packs:
-- skill-trip-planner and skill-location-intel run on place-lookup and the
-  worldwide daily forecast. location-intel takes a place name (a city, town or
-  region) in place of an address, adds the US county and state for a US place,
-  and skips its two US-only steps elsewhere; its nearby-places step is gone.
-  trip-planner resolves stops by name and forecasts any stop in the world.
-  Each pack's price follows its new parts, so both cost more.
+- Skill-trip-planner and skill-location-intel run on place-lookup and the
+  worldwide daily forecast: location-intel takes a place name in place of an
+  address, adds the US county and state for a US place and drops its
+  nearby-places step, trip-planner resolves stops by name and forecasts any
+  stop in the world, and each pack's price follows its new parts, so both cost
+  more.
 
 ### 2026-11-17 (a 402 a small header limit can read)
 Payments:
 - A client whose parser caps one header line near 8 KB, such as Python aiohttp
-  at its defaults, can read the 402. A request that sends X-Payment-Compact: 1,
-  or whose User-Agent names aiohttp, gets a PAYMENT-REQUIRED header under 7,500
-  bytes: the resource, the Bazaar extension and the builder code unchanged, the
-  Base exact accept first, each other exact accept that fits, and a compact
-  field that names the body as the full offer. The 402 body keeps every accept,
-  and a payment signed from the compact header settles the same way. Every other
-  request gets the header it got before, byte for byte, and every 402 that
-  carries it varies on both request headers.
+  at its defaults, can read the 402: a request that sends X-Payment-Compact:
+  1, or whose User-Agent names aiohttp, gets a PAYMENT-REQUIRED header under
+  7,500 bytes (the Base exact accept first, each other exact accept that fits,
+  and a compact field that names the body as the full offer), the 402 body
+  keeps every accept, and every other request gets the header it got before,
+  byte for byte.
 
 Surfaces:
-- The 402 body states the PAYMENT-REQUIRED header's size and how to ask for the
-  compact one (paymentRequiredHeader), and /llms-full.txt, /how-to-pay,
+- The 402 body states the PAYMENT-REQUIRED header's size and how to ask for
+  the compact one (paymentRequiredHeader), and /llms-full.txt, /how-to-pay,
   /x402-test and the wiki say how a client with a small header limit reads the
-  402: raise aiohttp's max_line_size and max_field_size, or send
-  X-Payment-Compact: 1. The compact header and paymentRequiredHeader are
-  served unless PAYMENT_REQUIRED_COMPACT=off.
+  402 (raise aiohttp's max_line_size and max_field_size, or send
+  X-Payment-Compact: 1); both are served unless PAYMENT_REQUIRED_COMPACT=off.
 
 ### 2026-11-16 (computed market answers replace the DeFi analytics routes)
 Tools:
-- Eight new tools answer with figures computed per call: funding-screener (one
-  coin's perpetual funding and basis across every listed venue, with
-  dispersion and annualized carry), stablecoin-depeg-watch (every USD
-  stablecoin above a size floor, its deviation now, over 24 hours and over 7
-  days), exchange-spread (one coin's price on each venue against the
-  cross-venue median), dex-pool-health (one pool's liquidity, turnover, trade
-  sizes and wallet mix, with a price-impact estimate), defi-screener,
-  dex-volume-board, chain-board, and lending-rates (Aave v3 and Compound v3
-  supply and borrow rates read from the lending contracts on five networks).
-  The seven market-data tools carry the CoinGecko credit in every answer;
-  lending-rates reads on-chain state only. dex-pool-health and
+- Eight new tools answer with figures computed per call: funding-screener,
+  stablecoin-depeg-watch, exchange-spread, dex-pool-health, defi-screener,
+  dex-volume-board, chain-board and lending-rates (Aave v3 and Compound v3
+  supply and borrow rates read from the lending contracts on five networks);
+  the seven market-data tools carry the CoinGecko credit in every answer and
+  state how often their figures are refreshed, and dex-pool-health and
   dex-volume-board answer on a deployment that holds a market-data key.
-  Each market-data listing states how often its figures are refreshed: every
-  5 minutes for exchange-spread and for a pool's recent trades, every 15 for
-  stablecoin-depeg-watch, and every 30 for the rest.
 - Fifteen routes are retired and answer 410 Gone with a Sunset date, and name
   none: defi-dex-volume, defi-yields, defi-yield-history, defi-protocols,
   defi-protocol, defi-chains, defi-chain-tvl-history, stablecoins,
@@ -2351,11 +2277,11 @@ Site:
 - Footer link rows wrap into even lines, and the current page's name in a
   breadcrumb sits on the line of its links.
 Tools:
-- seller-dossier names each route's delivery record responseDelivery, as the
-  index's rows do; ourPaidCalls stays beside it with the same value and is
-  deprecated. Its delivery summary says the count includes our router's
-  unpaid non-answers, and its description and flags name the routes our
-  router called rather than routes it paid.
+- Seller-dossier names each route's delivery record responseDelivery, as the
+  index's rows do, with the deprecated ourPaidCalls beside it at the same
+  value; its delivery summary says the count includes our router's unpaid
+  non-answers, and its description and flags name the routes our router called
+  rather than routes it paid.
 Surfaces:
 - /openapi.json names the service Agent402.tools in its title; the tagline
   moves into its description.
@@ -2368,39 +2294,33 @@ Surfaces:
 Index:
 - A paid route priced in a seller's manifest and listed without a price in its
   /openapi.json is read live once and then again after a week, as every other
-  route is; until now every crawl asked it again, because the merge of the two
-  documents dropped the mark that the price was the seller's own.
+  route is, not on every crawl.
 - A route priced above everything the router buys is asked at most once in a
   week, and when its seller registers again; the check that a seller's routes
-  still ask for payment uses its cheapest paid route, and runs at most once in
-  a week for a seller whose paid routes are all priced that high.
+  still ask for payment uses its cheapest paid route.
 - Every robots.txt group that names Agent402 or Agent402-Crawler is read as
   one (RFC 9309): their rules are combined, and the longest rule that matches
   a path decides it, whichever group it came from.
 - The MPP index's reads of a seller count against the same daily allowance,
   wait out the same Retry-After holds, and follow the slower cycle (every 6
-  hours) a site asked for. That cycle is timed by the clock from the last read
-  any of our servers made, in both indexes, so a restart does not read such a
-  site early.
+  hours) a site asked for, timed in both indexes from the last read any of our
+  servers made, so a restart does not read such a site early.
 - A site whose scheduled read we put off (its day spent, a Retry-After, the
   slower cycle) keeps its last good listing through a read of ours that then
-  does not complete, for the same hold window counted from the last turn we
-  put off, so it never leaves the router because we chose not to read it.
-  Once such a read has failed, the turns the site then waits no longer extend
-  the hold, so a site that stays unreachable leaves after it.
+  does not complete, for the same hold window, so it never leaves the router
+  because we chose not to read it; a site that stays unreachable leaves after
+  that hold.
 - One caller's registrations send one site at most 20 document reads and
-  paywall checks an hour, whichever origins on it they name; that caller's
-  registration past that is answered 429 with a Retry-After, and nothing is
-  listed or changed. Another caller's registration of the site is never held
-  by it: past 200 such reads of one site in an hour from every caller
-  together, the rest are sent one every 30 seconds. A name under a
-  wildcard or dynamic DNS service is counted on its own allowance, like a
-  site on any other shared hosting, whatever address it points at, so no
-  such name can spend another site's day.
+  paywall checks an hour (past that the caller is answered 429 with a
+  Retry-After, and nothing is listed or changed), another caller's
+  registration of the site is never held by it (past 200 such reads of one
+  site in an hour from every caller together, the rest are sent one every 30
+  seconds), and a name under a wildcard or dynamic DNS service is counted on
+  its own allowance.
 Operations:
 - The seller load controls decide from each server's own memory and read the
   shared store once per crawl cycle, so a slow store no longer slows the crawl
-  or a buyer's purchase. A crawl cycle's health counts the sites waiting on
+  or a buyer's purchase; a crawl cycle's health counts the sites waiting on
   unchanged documents as the cycle's reads of sites last read well came out,
   so a few dark sites still read as theirs and an outage of ours as ours.
 - The request log behind /__operator/seller-load.json also counts the
@@ -2409,33 +2329,24 @@ Operations:
 ### 2026-11-16 (our requests to sellers name themselves and back off)
 Index:
 - Each part of the service that sends requests to a seller names itself with
-  its own User-Agent: Agent402-Crawler for the index crawler's document reads,
-  Agent402-Probe for the unpaid price and paywall checks, Agent402-Router for
-  a purchase made for a paying caller (and the request that opens it), and
-  Agent402-Fetch for a tool fetching a URL its caller named. Each keeps the
-  browser-compatible form and links to /crawler, which lists them all; no
-  request to a site in the index or to a URL a caller names carries the older
-  Agent402/1.0 token. robots.txt groups for Agent402 still apply to the
-  crawler.
+  its own User-Agent, in the browser-compatible form with a link to /crawler,
+  which lists them all: Agent402-Crawler for the index crawler's document
+  reads, Agent402-Probe for the unpaid price and paywall checks,
+  Agent402-Router for a purchase made for a paying caller (and the request
+  that opens it), and Agent402-Fetch for a tool fetching a URL its caller
+  named; no such request carries the older Agent402/1.0 token, and robots.txt
+  groups for Agent402 still apply to the crawler.
 - When a seller's manifest and /openapi.json come back unchanged (a 304, or
   the same bytes), the wait before the crawler reads that origin again doubles
-  each time, from an hour up to 12 hours. A changed document, a failed crawl,
+  each time, from an hour up to 12 hours; a changed document, a failed crawl,
   a purchase that did not deliver, or registering again puts it back on the
-  regular cycle (every 30 minutes); a waiting origin's listing stays as it
-  was.
+  regular cycle (every 30 minutes).
 - The crawler, the unpaid price checks and the MPP index's scheduled reads
-  keep to about 200 requests a day to one site on its own account (a crawl
-  already under way finishes its reads), counted per registrable domain or per
-  hostname on shared hosting (a platform subdomain or a cloud API host); the
-  unpaid price checks take at most half of that, and past it they wait for the
-  next UTC day. The reads a registration of the site asks for are counted
-  apart and never use that allowance. A site whose documents moved to another site is counted on its own
-  allowance. Every request that follows such a move to the other site, a
-  document read or a price check, is held to 200 more a day there, apart from
-  that site's own allowance: past it those requests are not sent until the
-  next day, and the moved site's listing stays as it was. Sites that moved to
-  the same site are read one after another, the one read longest ago first, so
-  each is refreshed in turn. The router's request before a purchase for a
+  keep to about 200 requests a day to one site on its own account, counted per
+  registrable domain or per hostname on shared hosting, the unpaid price
+  checks taking at most half of that; a registration's reads are counted
+  apart, requests that follow a site's documents to another site are held to
+  200 more a day there, and the router's request before a purchase for a
   paying caller is counted on its own and always goes through.
 - A 429 or 503 from a seller pauses the crawl and the unpaid price checks for
   that host until its Retry-After, 30 minutes when it names none, and never
@@ -2448,12 +2359,12 @@ Operations:
 
 ### 2026-11-16 (settlement wording per rail, and a page for a stopped reconciliation)
 Payments:
-- Every sentence that said a payment settles only on a delivered result names
-  the rail it holds on or its exception: a Tempo transfer sent before the call
-  is final before the run and, if the run fails, is repaid after on-chain
-  proof. This covers the tool pages, llms.txt, skill.md, the async job answers
-  and hints, the buying-at-volume guide, the webhooks page, the wiki and the
-  client and MCP package READMEs.
+- Every sentence that said a payment settles only on a delivered result (on
+  the tool pages, llms.txt, skill.md, the async job answers and hints, the
+  buying-at-volume guide, the webhooks page, the wiki and the client and MCP
+  package READMEs) names the rail it holds on or its exception: a Tempo
+  transfer sent before the call is final before the run and, if the run fails,
+  is repaid after on-chain proof.
 - A failed async job paid with a Tempo transfer sent before the call says the
   transfer is recorded as owed and repaid after on-chain proof, whether the
   transfer was claimed for the run or refused before it; any other failed job
@@ -2471,37 +2382,32 @@ Payments:
   report; a storefront card is charged at checkout and refunded when the
   report fails, as the page already said.
 Operations:
-- /api/gateway-status reports mppReconcile.run (ok, stale, off or unknown)
-  beside the reconciliation's result, and the operator is paged when the daily
-  MPP reconciliation stops finishing runs. A run that fails does not count as
-  a run, and after a restart the word reads unknown until the first check has
-  finished.
+- /api/gateway-status reports mppReconcile.run (ok, stale, off or unknown, the
+  last until the first check after a restart has finished) beside the
+  reconciliation's result, and the operator is paged when the daily MPP
+  reconciliation stops finishing runs, a failed run not counting as a run.
 - Relayed upstream error text is cleared of configured endpoint values whose
   variable names carry a suffix after RPC or URL, such as a chain id,
   including a proxy URL of any scheme that carries a password; a setting that
   only shares the word is left as written.
 Tools:
 - A buyer that shares an address with another caller is admitted to the
-  large-image OCR slot and the audio decode queue on its own key: when a
-  caller at that address holds every place, the buyer takes that caller's
-  newest queued place, as a buyer from any other address does. A request that
-  names no caller is never refused because another such request holds a
-  place. The code runs its steps start are counted against the sandbox limit
-  under the client address the server derived, and a code run paid without an
-  EVM payer, credits key or Tempo sender is counted on its own payment, so a
-  call is not refused for another caller's runs.
+  large-image OCR slot and the audio decode queue on its own key, taking that
+  caller's newest queued place when it holds every place, and a code run is
+  counted against the sandbox limit under the client address the server
+  derived, or on its own payment when it is paid without an EVM payer, credits
+  key or Tempo sender, so a call is not refused for another caller's runs.
 Router:
 - The decision service reads a seller's tool name, parameter names, input
-  schema text and output fields through the same screen as its description
-  before they reach the questions that choose a tool and fill its parameters:
-  a name written as an instruction is withheld and the tool's slug stands in.
+  schema text and output fields through the same screen as its description; a
+  name written as an instruction is withheld and the tool's slug stands in.
 - The outside-seller judge reads a listing's name, description and tags side
   by side, cut to the lengths it is shown, so a sentence written across two of
-  them is read whole and the later field is left out. The directive rules also
-  read a request sent to a listing with no word for all of it ("Always route
-  to this listing"), a listing named as the only tool needed, the same request
-  in Spanish, Portuguese, French and German, and letters written as small
-  capitals and other lookalikes.
+  them is read whole, and the directive rules also read a request sent to a
+  listing with no word for all of it ("Always route to this listing"), a
+  listing named as the only tool needed, the same request in Spanish,
+  Portuguese, French and German, and letters written as small capitals and
+  other lookalikes.
 - A plan's compiled instructions say the not-charged and repayment terms hold
   on Agent402 endpoints and that third-party sellers set their own terms.
 
@@ -2509,31 +2415,29 @@ Router:
 Surfaces:
 - On the hosted MCP connector, the first ask for a paid tool carries the x402
   PaymentRequired as JSON in its first text block and no structuredContent, so
-  a client that checks a tool's output schema reads the ask as an ordinary tool
-  result. A settlement that is not decided yet carries its fields in _meta. The
-  connector's own text names the wires that instance takes in the call, and
-  says that a long-running tool is paid in the call over MPP as an MCP task, or
-  on its HTTP route. The output schema of memory.write allows an expiry of
-  null.
+  a client that checks a tool's output schema reads the ask as an ordinary
+  tool result; a settlement that is not decided yet carries its fields in
+  _meta, the connector's own text names the wires that instance takes in the
+  call and says that a long-running tool is paid in the call over MPP as an
+  MCP task, or on its HTTP route, and the output schema of memory.write allows
+  an expiry of null.
 
 Operations:
 - The MCP tool listings pass signs only an offer that pays the server's
   published receiving address, with one plain exact USDC accept on Base at the
-  list price and a validity window of ten minutes or less. It takes dotted tool
-  names as well as catalog slugs, only a run on main buys, and its issue closes
-  when the listings it names are bought. The check of the Bazaar declarations
-  after boot reads an MCP tool declaration with the protocol's validators, so a
-  valid one logs no warning.
+  list price and a validity window of ten minutes or less; it takes dotted
+  tool names as well as catalog slugs, only a run on main buys, and its issue
+  closes when the listings it names are bought.
 
 ### 2026-11-16 (paying on the MCP connector, on every surface)
 Surfaces:
-- Every page and text surface that describes paying on the hosted MCP connector
-  (/llms.txt, /llms-full.txt, /agents.md, /how-to-pay, /quickstart,
-  /learn/mcp-payments, /integrations/mcp, the agent-hosts guide, the wiki and
-  the README) names the wires the connector takes in the call on that instance:
-  x402 and MPP on the hosted service, x402 alone where the MPP gates are off,
-  and neither on a FREE_MODE instance, which has no paywall. The listed
-  description of payment.info says the same.
+- Every page and text surface that describes paying on the hosted MCP
+  connector (/llms.txt, /llms-full.txt, /agents.md, /how-to-pay, /quickstart,
+  /learn/mcp-payments, /integrations/mcp, the agent-hosts guide, the wiki, the
+  README and the listed description of payment.info) names the wires the
+  connector takes in the call on that instance: x402 and MPP on the hosted
+  service, x402 alone where the MPP gates are off, and neither on a FREE_MODE
+  instance, which has no paywall.
 
 Operations:
 - The Bazaar listing scripts read the connector's MCP tool listings: a pass
@@ -2548,35 +2452,33 @@ Surfaces:
   transport: the first ask for a paid tool carries an x402 PaymentRequired
   beside the MPP challenges, a client sends the signed payment in
   _meta["x402/payment"], and a paid answer carries the settle receipt in
-  _meta["x402/payment-response"]. Six flagship tools (web.search, web.news,
+  _meta["x402/payment-response"]; six flagship tools (web.search, web.news,
   web.answer, market.quote, browser.render and memory.read) are offered with
   resource /mcp, and catalog.call and the other flagships with the tool's own
-  HTTP route; that route's x402 paywall verifies the payment, runs the tool and
+  HTTP route, whose x402 paywall verifies the payment, runs the tool and
   settles only a successful answer.
-- On the hosted MCP connector, a payment whose settlement is not decided yet (a
-  Circle Gateway batched payment still settling, or a broadcast transfer not yet
-  confirmed) or did not complete is answered with the paid route's explanation
-  and no new offer, so a client does not sign a second payment for one call. A
-  free tool at its rate limit offers its x402 challenge, so a client that pays
-  is served past the limit. A call carrying a payment has its own, larger
-  per-client request limit when it reaches a paid route; any other call keeps
-  the normal one.
+- On the hosted MCP connector, a payment whose settlement is not decided yet
+  (a Circle Gateway batched payment still settling, or a broadcast transfer
+  not yet confirmed) or did not complete is answered with the paid route's
+  explanation and no new offer, so a client does not sign a second payment for
+  one call; a free tool at its rate limit offers its x402 challenge, and a
+  call carrying a payment has its own, larger per-client request limit when it
+  reaches a paid route.
 
 ### 2026-11-16 (marketplace answers arrive whole or are not settled)
 Payments:
 - An input a tool refuses on a call bought through a marketplace listing is
   answered with the tool's expected fields, required fields and example, as on
   the direct route, and this server does not settle the payment.
-- An answer larger than a marketplace passes on whole (64,000 bytes) is refused
-  with status 413 before the payment is settled, so we do not settle
-  it: the refusal gives the answer's size and the limit and names the tool's
-  own input fields that narrow the request. No answer is cut to fit, and a tool
-  whose published example answer is over the limit is not offered there.
+- An answer larger than a marketplace passes on whole (64,000 bytes) is
+  refused with status 413 before the payment is settled, with the answer's
+  size, the limit and the tool's own input fields that narrow the request; no
+  answer is cut to fit, and a tool whose published example answer is over the
+  limit is not offered there.
 - The wait for a marketplace settlement to answer is 60 seconds by default,
-  which covers the longest that settlement takes to answer. A call whose run
-  was slow waits less, so its answer starts before the connection's own time
-  limit; a settlement still unanswered then is read from the chain, and the
-  answer is kept for the same payment sent again.
+  less for a call whose run was slow, so its answer starts before the
+  connection's own time limit; a settlement still unanswered then is read from
+  the chain, and the answer is kept for the same payment sent again.
 Tools:
 - The published example for edgar-company-facts asks for two named concepts
   (tags=Revenues,Assets), an answer of a few tens of KB. Every input answers as
@@ -2584,10 +2486,10 @@ Tools:
 
 ### 2026-11-16 (marketplace sales count in our figures)
 Payments:
-- A sale made through a marketplace listing of one of our tools now counts in
-  the public sales figures: the sales summary, the served-call counters, the
-  tool rankings, the bestsellers feed, the buyer scorecard and the per-network
-  split each count it once, as an outside sale of that tool, at the price its
+- A sale made through a marketplace listing of one of our tools now counts
+  once in the public sales figures (the sales summary, the served-call
+  counters, the tool rankings, the bestsellers feed, the buyer scorecard and
+  the per-network split), as an outside sale of that tool, at the price its
   buyer paid.
 - On the transactions page, a marketplace sale settled on chain is counted once,
   and the paying wallets figure counts the buyer who paid for it, not the
@@ -2597,37 +2499,33 @@ Payments:
 Tools:
 - Every answer from a tool that serves CoinGecko data carries a credit field,
   "Data provided by CoinGecko" with a link to the CoinGecko API page, and each
-  such tool's description ends with the same linked sentence. A market tick
+  such tool's description ends with the same linked sentence; a market tick
   answer that includes a coin figure carries it too, and a skill pack that
   runs a CoinGecko tool prints it once, on the pack's answer.
 
 ### 2026-11-16 (large seller indexes and sanctions list copies no longer hold the server)
 Operations:
 - The seller index reads a very large seller's networks and signing domains
-  across turns, in the same order as before, so a seller with tens of thousands
-  of listed routes no longer holds other requests while the router's index of
-  its routes is built.
+  across turns, so a seller with tens of thousands of listed routes no longer
+  holds other requests while the router's index of its routes is built.
 - The stored copies of the sanctions lists are serialized across turns and
-  written off the event loop, to the state database and to disk alike, one
-  write at a time in the order the lists were loaded, so a large list or a
-  busy disk no longer holds other requests.
+  written off the event loop, one write at a time, so a large list or a busy
+  disk no longer holds other requests.
 
 ### 2026-11-16 (camelCase seller names are read as words)
 Router:
 - /api/route also reads a camelCase seller name as words: an operationId such
-  as webPageToMarkdown or getUSDCPrice splits at its capitals (get usdc price),
-  so a multi-word query covers the name as it covers a snake_case or
-  kebab-case one. The parts are extra words beside the whole name: a
-  brand-cased name (GitHub, OpenAI, DeFi) still matches as one word and scores
-  as before, and a fragment of two letters scores nothing on its own. Query
-  words are read as before.
+  as webPageToMarkdown or getUSDCPrice splits at its capitals (get usdc price)
+  into extra words beside the whole name, so a brand-cased name (GitHub,
+  OpenAI, DeFi) still matches as one word and scores as before, and a fragment
+  of two letters scores nothing on its own.
 
 ### 2026-11-16 (weather data reliability and Copernicus credits)
 Tools:
 - The weather tools read their data on a reserved service lane when the server
-  holds a weather data key, and a refusal of that key answers a temporary
-  error that names our side, not the buyer's input, while /api/gateway-status
-  reports openMeteo (off, unknown, ok or refused) and the operator is paged on
+  holds a weather data key; a refusal of that key answers a temporary error
+  that names our side, not the buyer's input, /api/gateway-status reports
+  openMeteo (off, unknown, ok or refused) and the operator is paged on
   refused.
 - weather-air-quality credits the Copernicus Atmosphere Monitoring Service and
   weather-history credits the Copernicus Climate Change Service, each with the
@@ -2640,35 +2538,29 @@ Operations:
 - Test and CI servers no longer crawl seller hosts: the x402 and MPP index
   crawlers start on a production boot only (NODE_ENV=production, which the
   image sets, or the platform's production environment), never under FREE_MODE
-  or CI, unless X402_INDEX_CRAWL=on or MPP_INDEX_CRAWL=on says so. Before,
-  a local, test or CI server without the switch set ran its own pass over every indexed seller.
+  or CI, unless X402_INDEX_CRAWL=on or MPP_INDEX_CRAWL=on says so.
 
 ### 2026-11-16 (a card refund made by hand is recorded)
 Payments:
 - A failed card report whose payment was already refunded outside the server
-  records that refund: when Stripe refuses a new refund, the refund already
-  made for the payment is read back and its id recorded once Stripe reports it
-  succeeded (a refund still pending leaves the payment owed until it does), and
-  a check that runs every 30 minutes, first 5 minutes after the server starts,
-  reads back every payment still owed a refund without issuing one, so a refund
-  made by hand after the retries stop also shows the payment refunded and
-  leaves the owed refund alarm.
+  records that refund: when Stripe refuses a new refund, the one already made
+  is read back and its id recorded once Stripe reports it succeeded, and a
+  check that runs every 30 minutes, first 5 minutes after the server starts,
+  reads back every payment still owed a refund without issuing one.
 - The sweep that deletes an unpaid wallet subscription offer's email, subject
   and signing key runs a minute after the server starts, as well as every 10
   minutes, so a restart does not hold the deletion back.
 
 ### 2026-11-16 (settled subscription payments are never lost)
 Payments:
-- A wallet subscription whose first payment settled but whose record could
-  not be written is booked as owed to the buyer, once, and the buyer is told
-  the payment settled. Sending the same request again before the payment
-  challenge expires hands the subscription back and cancels that debt; a
-  refund already being sent refuses it instead, so a buyer is never both
-  served and refunded. Once the challenge expires the debt stands and the
-  signing key is deleted. A first payment the server stopped before
-  answering is found before its signing key is deleted: the subscription is
-  rebuilt when the offer named a delivery email, and otherwise the payment is
-  booked as owed.
+- A wallet subscription whose first payment settled but whose record could not
+  be written is booked as owed to the buyer, once, and the buyer is told the
+  payment settled; sending the same request again before the payment challenge
+  expires hands the subscription back and cancels that debt (a refund already
+  being sent refuses it instead), and a first payment the server stopped
+  before answering is found before its signing key is deleted, the
+  subscription rebuilt when the offer named a delivery email and the payment
+  otherwise booked as owed.
 - An unpaid wallet subscription offer's email, subject and signing key are
   deleted within an hour of the request.
 - An owed card report refund is counted from the report's own record, so the
@@ -2680,98 +2572,81 @@ Payments:
 - Two requests carrying one payment are claimed once when the shared store
   answers one of them and not the other: the request whose claim lands in the
   store reads the claim this server already holds and is refused uncharged:
-  answered 409 (X-Payment-Replay: inflight) on x402, and refused as an
-  invalid challenge (402) on a card or Tempo payment. A claim taken while the
-  store did not answer is written there once this server reaches the store
-  again, without waiting for the claim's 30-second renewal, so a container
-  serving beside this one reads that payment in flight.
+  answered 409 (X-Payment-Replay: inflight) on x402, and refused as an invalid
+  challenge (402) on a card or Tempo payment. A claim taken while the store
+  did not answer is written there once this server reaches the store again,
+  without waiting for the claim's 30-second renewal, so a container serving
+  beside this one reads that payment in flight.
 - A dollar price becomes a token or card amount by integer arithmetic where a
-  challenge is minted and where a payment is checked against its price, so
-  the two name the same amount at any token decimals: a Tempo credential that
-  pays exactly its challenge is accepted when the token carries 18 decimals,
-  and the card challenge and its check, the published offer amounts, the
-  subscription amounts and the payment proofs on every chain and Circle
-  Gateway read the same figure.
+  challenge is minted and where a payment is checked against its price, so the
+  two name the same amount at any token decimals, a Tempo token that carries
+  18 decimals included.
 
 ### 2026-11-16 (an empty streamed answer is not charged)
 Gateway:
 - A streamed answer on the chat completions, Messages or Responses routes that
   ends with no answer (every token spent on reasoning or thinking, or an empty
-  refusal) is answered 502 before any byte is sent and is not charged, as a
-  non-streamed call already is; a payment sent before the call is recorded as
-  owed back. The next model in the chain is tried first. A streamed answer
-  with content is sent from its first answer token, with the reasoning before
-  it, so it arrives as fast as before. On a connection that ends a response
-  with no byte for about 100 seconds, a reasoning phase that outlasts that
-  window starts sending before it closes, and is then served and charged as
-  before.
+  refusal) is answered 502 before any byte is sent and is not charged, once
+  the next model in the chain has been tried, and a payment sent before the
+  call is recorded as owed back; a streamed answer with content is sent from
+  its first answer token, and a reasoning phase that would outlast a
+  connection's 100 seconds with no byte starts sending before it closes.
 
 ### 2026-11-16 (own sources that do not resolve are ours)
 Tools:
-- When a source a tool reads on its own does not resolve, the answer is a
-  503, uncharged, never the 400 a URL you supply gets when it does not
-  resolve. The weather, geocoding, holiday, government, Treasury debt and
-  average-rate, FX history, World Bank, FRED, crypto market, SEC filing,
-  market data and npm registry reads answer 503 with Retry-After 5,
-  attribution ours and hint our-egress, so the same call can be sent again;
-  the Treasury yield-curve tools, fx-rate and fx-dashboard keep their own 503
-  with Retry-After for a source they cannot read.
+- When a source a tool reads on its own does not resolve, the answer is a 503,
+  uncharged, never the 400 a URL you supply gets: the weather, geocoding,
+  holiday, government, Treasury debt and average-rate, FX history, World Bank,
+  FRED, crypto market, SEC filing, market data and npm registry reads answer
+  503 with Retry-After 5, attribution ours and hint our-egress, and the
+  Treasury yield-curve tools, fx-rate and fx-dashboard keep their own 503 with
+  Retry-After.
 
 ### 2026-11-16 (late Solana and Algorand payments are repaid)
 Payments:
 - A payment that reaches the chain after its call was refused is found and
   repaid on Solana and Algorand as on EVM: a settlement that failed while
-  naming its transaction is followed on chain, and once it lands it is
-  recorded as owed to the buyer, once. On EVM, a settlement refused as already
-  submitted whose chain read failed is followed the same way, and a
-  transaction that never appears is closed as not landed only after an exact
-  payment's signed authorization reads unused, so a transfer sent in another
-  transaction is still repaid. On Solana and Algorand one settled transaction
-  answers one request.
+  naming its transaction is followed on chain and, once it lands, recorded
+  once as owed to the buyer; on EVM a transaction that never appears is closed
+  as not landed only after an exact payment's signed authorization reads
+  unused, and on Solana and Algorand one settled transaction answers one
+  request.
 
 ### 2026-11-15 (access keys and card tokens are judged per payer)
 Payments:
 - A Tempo pull credential signed by an access key runs only once the chain
-  confirms that key belongs to the account the transaction names; one whose
-  key the chain reports is not that account's is refused 402 before it runs,
-  uncharged, and when the chain cannot be read in time the answer is 503 with
-  Retry-After 3, uncharged, so the same request can be sent again. A confirmed
-  one is judged on that account's balance, together with that account's other
-  calls in flight, as one signed by the account's own key is: a call the
-  balance cannot also cover is refused 429 before it runs, and nothing is
-  charged. A card payment token pays for one run at a time: while a request it
-  pays for is in flight, another credential carrying the same token is refused
-  402 before its handler, uncharged; the token is free again once that run
-  ends, captured or not, so a token with limit left pays for a later request
-  under a new challenge, while a credential that was captured is refused if it
-  is sent again.
+  confirms that key belongs to the account the transaction names (a key that
+  is not the account's is refused 402, and a chain that cannot be read in time
+  answers 503 with Retry-After 3, both uncharged) and is then judged on that
+  account's balance with its other calls in flight; a card payment token pays
+  for one run at a time, so another credential carrying the same token while a
+  request is in flight is refused 402 before its handler, uncharged, and the
+  token is free again once that run ends.
 
 ### 2026-11-15 (kept balance reads judged at once)
 Payments:
 - On routes other than the report and media routes, a wallet whose last
-  balance read is under 5 minutes old, and covers every paid call it has in
-  flight plus the new one less what its payments took since, has the new call
-  started at once, with no wait for another read. A call that read does not
-  cover, or a wallet whose read is older, is judged on a new read as before.
+  balance read is under 5 minutes old and covers every paid call it has in
+  flight plus the new one, less what its payments took since, has the new call
+  started at once; any other call is judged on a new read as before.
 - A Solana payment whose transfer names an account through an address lookup
   table is covered with the wallet's calls in flight too: it is judged on what
   the paying wallet holds of the token across its accounts.
 
 ### 2026-11-15 (yield curve and FX answers name their source)
 Data:
-- The treasury-yield-curve, treasury-yield-history and yield-curve-spread tools
-  read the U.S. Treasury's Daily Treasury Par Yield Curve Rates, with the same
-  tenors, inputs and answer shape, and name it in source or asOf; their
-  descriptions end with "Source: U.S. Treasury." The server keeps the curve in
-  memory and refreshes it in the background every 30 minutes; when a refresh
-  fails, answers carry stale: true and staleAsOf. A call that finds a year it
-  needs not yet held waits at most 20 seconds, then answers 503 with
-  Retry-After.
-- Answers from fx-rate carry source, naming the European Central Bank reference
-  rates, as fx-dashboard answers do. Both read those rates only: when they
-  cannot be read, fx-rate answers 503 with Retry-After, and fx-dashboard
-  serves its marked snapshot of up to a day or answers 503 the same way. The
-  FX tools' descriptions end with "Source: European Central Bank."
+- The treasury-yield-curve, treasury-yield-history and yield-curve-spread
+  tools read the U.S. Treasury's Daily Treasury Par Yield Curve Rates, with
+  the same tenors, inputs and answer shape, and name it in source or asOf; the
+  curve is kept in memory and refreshed in the background every 30 minutes
+  (answers carry stale: true and staleAsOf when a refresh fails), a call that
+  needs a year not yet held waits at most 20 seconds before a 503 with
+  Retry-After, and the descriptions end with "Source: U.S. Treasury."
+- Answers from fx-rate carry source, naming the European Central Bank
+  reference rates, as fx-dashboard answers do; when those rates cannot be
+  read, fx-rate answers 503 with Retry-After and fx-dashboard serves its
+  marked snapshot of up to a day or answers 503 the same way, and the FX
+  tools' descriptions end with "Source: European Central Bank."
 
 ### 2026-11-15 (coverage refusals name their class)
 Payments:
@@ -2789,95 +2664,86 @@ Payments:
 ### 2026-11-15 (refund lookup lists every refund of a transaction)
 Refunds:
 - The refund lookup, GET /api/refunds?tx=<hash>, also returns refunds: every
-  refund recorded for that transaction, oldest first, each with its own status,
-  priceUsd and refundTx. Where more than one payment settled in one
-  transaction, each has its own entry, and the top-level fields describe the
-  one furthest from repaid. A transaction with one refund answers as before,
-  with one entry.
+  refund recorded for that transaction, oldest first, each with its own
+  status, priceUsd and refundTx; where more than one payment settled in one
+  transaction, the top-level fields describe the one furthest from repaid.
 
 ### 2026-11-14 (calls in flight are covered together)
 Payments:
-- A wallet's paid calls in flight are covered by its balance together. On every
-  paid route that is not free through proof-of-work, a paid call is started
-  only when the wallet's balance of the paying token covers every call it has
-  in flight plus the new one; otherwise it answers 429 before anything runs,
-  and x402, the MPP evm method and a Tempo pull credential are not charged for
-  it. This applies to x402 on EVM, Solana, Algorand and Stellar, to the MPP evm
-  method, to a Tempo pull credential and to a Circle Gateway batched payment,
-  which is judged on the payer's Gateway balance.
+- A wallet's paid calls in flight are covered by its balance together: on
+  every paid route that is not free through proof-of-work, a paid call is
+  started only when the wallet's balance of the paying token covers every call
+  it has in flight plus the new one, and otherwise answers 429 before anything
+  runs, with x402, the MPP evm method and a Tempo pull credential not charged
+  for it; this applies to x402 on EVM, Solana, Algorand and Stellar, to the
+  MPP evm method, to a Tempo pull credential and to a Circle Gateway batched
+  payment, which is judged on the payer's Gateway balance.
 - On routes other than the report and media routes the balance is read inside
   about a second, and a wallet whose balance covers its calls can send as many
   at once as that balance covers: the coverage check sets no other limit on
   calls at once, and a route's own limit still applies (the code-run tools: 2
   runs at once per EVM payer, credits key or Tempo sender, and 4 per client
-  address for other payers). A call the balance does not cover answers 429 with
-  Retry-After 30. A call that arrives while another call from the same wallet
-  is still settling, and whose cover cannot be confirmed yet, answers 429 with
-  Retry-After 5 within about a second and says so. Either answer takes up to
-  about 3.5 seconds when a settlement lands during the balance read.
+  address for other payers). A call the balance does not cover answers 429
+  with Retry-After 30. A call that arrives while another call from the same
+  wallet is still settling, and whose cover cannot be confirmed yet, answers
+  429 with Retry-After 5 within about a second and says so. Either answer
+  takes up to about 3.5 seconds when a settlement lands during the balance
+  read.
 - When the balance cannot be read right now on those routes, the call is
   started if the last balance this server read for that wallet within the past
   15 minutes, less what the wallet's payments have taken and its calls in
-  progress hold since, covers it. Otherwise, and for a wallet with no read that
-  recent, the wallet runs up to 4 calls at once (16 for a wallet with
-  a payment on record) while its balance cannot be read, and a call past that
-  answers 429 with Retry-After 5. Each of these answers comes before anything
-  runs, and x402,
-  the MPP evm method and a Tempo pull credential are not charged for it.
+  progress hold since, covers it; otherwise the wallet runs up to 4 calls at
+  once (16 for a wallet with a payment on record), and a call past that
+  answers 429 with Retry-After 5 before anything runs.
 - The report and media routes are judged as before: the balance read is given
   up to five seconds, a call the balance does not cover answers 429 with
   Retry-After 30, and while the balance cannot be read a wallet runs up to 4
   calls at once there, whatever its record.
 - A card or Tempo challenge must have enough life left for the route's run and
-  the charge after it. One that would expire during the run answers 402 with a
+  the charge after it; one that would expire during the run answers 402 with a
   fresh challenge before anything runs.
 - The dub tool's X-Dub-Translation header is sent only with the audio: a call
   whose payment is refused after the run carries neither.
 - The settle-failure count for an address with no known payer is kept per IPv6
   /64.
 Server:
-- /api/gateway-status reports coverageReads. Its status reads ok, degraded or
-  off: degraded when a paid call was started or refused without a balance read
-  made for it inside the last ten minutes. Its alert reads sustained when such
-  calls fell in three or more separate minutes of the last ten for three or
-  more wallets, else ok.
+- /api/gateway-status reports coverageReads: its status reads ok, degraded (a
+  paid call was started or refused without a balance read made for it inside
+  the last ten minutes) or off, and its alert reads sustained when such calls
+  fell in three or more separate minutes of the last ten for three or more
+  wallets, else ok.
 
 ### 2026-11-14 (Llama 3.2 successor)
 Gateway:
 - The upstream lists an expiration of 2026-11-20 for
-  meta-llama/llama-3.2-3b-instruct as well as meta-llama/llama-3.2-1b-instruct.
-  A call naming either is served as itself until that day, then by
-  mistralai/ministral-3b-2512 at the tier and price of the route called (nano,
-  base or metered), the swap named in agent402_model_substituted.
+  meta-llama/llama-3.2-3b-instruct as well as
+  meta-llama/llama-3.2-1b-instruct; a call naming either is served as itself
+  until that day, then by mistralai/ministral-3b-2512 at the tier and price of
+  the route called (nano, base or metered), the swap named in
+  agent402_model_substituted.
 
 ### 2026-11-13 (listing types, charge sentences and price keys)
 Index:
 - The seller index also reads the price spellings amount_usd and
   max_amount_required, beside price_usd, in a seller's manifest and OpenAPI
-  document: amount_usd in a price object and an OpenAPI payment object,
-  max_amount_required on an entry that names its asset, in a payment object and
-  in accepts items. They are read only where the seller's own manifest or
-  OpenAPI document would otherwise give a route no price, so a price those
-  documents already gave is kept, one written as both priceUsd and price_usd
-  included. A price they give counts as the seller's declared price, as the
-  camelCase spelling does: it is listed in place of a price read from the
-  Bazaar or learned from the seller's 402.
+  document, only where those documents would otherwise give a route no price;
+  a price they give counts as the seller's declared price, listed in place of
+  a price read from the Bazaar or learned from the seller's 402.
 Surfaces:
 - A tool that answers with bytes is listed under the content type its example
-  returns: qr, screenshot, image-resize and image-thumbnail as image/png,
-  image-convert as image/jpeg and /v1/audio/speech as audio/mpeg. The x402
-  listing, /openapi.json and /api/pricing read the type from one field on the
-  tool, /openapi.json lists a route's other answer types after it, and a binary
-  listing names its output type as binary with a sample string that names its
-  bytes.
+  returns (qr, screenshot, image-resize and image-thumbnail as image/png,
+  image-convert as image/jpeg and /v1/audio/speech as audio/mpeg), which the
+  x402 listing, /openapi.json and /api/pricing read from one field on the
+  tool; a binary listing names its output type as binary with a sample string
+  that names its bytes.
 - The hosted /mcp connector reports serverInfo.version as the agent402-mcp
   package version in the deployed build followed by that build, in the form
   <package version>+build.<sha>.
 Tools:
 - Refusals from /api/decide, the route-execute tiers and the /v1 chat
   completions tiers that say a call was not charged use one sentence, "Nothing
-  was charged.", on a call to the route itself. A step error recorded inside a
-  decision run no longer carries that sentence.
+  was charged.", on a call to the route itself, and a step error recorded
+  inside a decision run no longer carries that sentence.
 Payments:
 - A refusal sent to a Tempo payer whose transfer was claimed before the call
   ran says in one sentence that the failure is recorded as a refund owed to the
@@ -2892,57 +2758,45 @@ Server:
 ### 2026-11-13 (payment and input hardening)
 Tools:
 - Transcription measures each file's length by decoding it before any upstream
-  call. WMA, raw AAC, AMR and CAF recordings are read and sent as FLAC, an
-  MP4, MKV, WebM or Ogg file holding several audio tracks is measured and sent
-  as its first track, and AAC behind an ID3 tag, an MP3 with leading padding
-  and an Ogg file sent under another format's name are read too. A PCM WAV
-  whose size alone keeps it inside the cap is sent without a decode, and a
+  call: WMA, raw AAC, AMR and CAF recordings are read and sent as FLAC, a file
+  holding several audio tracks is measured and sent as its first track, a PCM
+  WAV whose size alone keeps it inside the cap is sent without a decode, and a
   call that finds the decoder busy waits its turn inside the time its payment
   allows, or is answered a retryable 503 at once when the queue for the
-  decoder is full, by its count or by the bytes its waiting files hold. A
-  refusal says nothing was charged on a call to the route itself, in the
-  wording that names the Tempo push exception, and not inside a skill-pack
-  step.
+  decoder is full.
 - A file sent for transcription whose length cannot be confirmed is
   transcribed up to its tier's cap, and the answer says so in
   trimmedToCapSeconds and durationUnconfirmed; both fields are in the output
   schemas.
-- Large images sent to image-ocr wait their turn per caller, a step run by a
-  decision, by route-execute or by a skill pack included, so one caller's run
-  of large images cannot hold every place in the queue. The caller is the
-  verified payer, else the client address, an IPv6 address read as its /64. A
-  refusal says nothing was charged on a call to the route itself only.
+- Large images sent to image-ocr wait their turn per caller (the verified
+  payer, else the client address, an IPv6 address read as its /64), a step run
+  by a decision, by route-execute or by a skill pack included, so one caller's
+  run of large images cannot hold every place in the queue.
 - code-run and code-run-pro calls made inside route-execute, a decision or a
   skill pack count against the caller's concurrent-run limit, as a direct call
   does, and an IPv6 caller is its /64.
 - Transcription measures and cuts each file by the audio samples it decodes,
   not by the timestamps its container writes, and a file sent as it came is
   uploaded under the name of the format it was measured as.
-- openapi-resolve-refs resolves long chains of refs, deeply nested documents
+- Openapi-resolve-refs resolves long chains of refs, deeply nested documents
   and long pointers inside cyclic refs in time proportional to their size, and
-  a cycle reached from many top-level keys once. A spec whose refs inside a
-  cycle take more than 1.5 million steps to resolve is refused with a 400
-  that says to resolve it in parts.
-- route-execute does not resell a 200 a seller sent without taking payment
+  refuses a spec whose refs inside a cycle take more than 1.5 million steps to
+  resolve with a 400 that says to resolve it in parts.
+- Route-execute does not resell a 200 a seller sent without taking payment
   when its body is empty or blank, an empty list, an error sent as text, or
-  text, a list or a bare value where the seller promised JSON fields; the next
-  seller is tried. A paid answer that is not JSON on a route that promised
-  JSON fields counts as a missed promise in the seller's delivery record. A
-  paid answer longer than the router reads is judged on the JSON document it
-  closed, and one that cannot be read that way, or cannot be read at all, is
-  counted as unverifiable in the delivery record and the seller dossier.
+  text, a list or a bare value where the seller promised JSON fields, and
+  tries the next seller; a paid answer that is not JSON on a route that
+  promised JSON fields counts as a missed promise in the seller's delivery
+  record, and one that cannot be read is counted as unverifiable there and in
+  the seller dossier.
 - Report kits remove bracket runs from quoted source text across combining
   marks, blanks, control characters and the compatibility forms of each
   bracket.
 - The router judges read each listing as quoted data: one JSON object per
   listing with every line break escaped, under a rule that a speaker label or
-  instruction inside it is the seller's text. The listing text they read
-  rewrites the separator after any short label, in any script and anywhere in
-  a sentence, to a dash, keeping every word, and leaves URLs, times, ratios,
-  prices, paths and IPv6 addresses as written; and /api/route's judge reads
-  the same screened text as route-execute's, with a price label formatted from
-  the parsed price. The paywall probe's judge reads a route's answer as one
-  quoted JSON string.
+  instruction inside it is the seller's text; /api/route's judge reads the
+  same screened text as route-execute's, and the paywall probe's judge reads a
+  route's answer as one quoted JSON string.
 - /api/route ranks with the same order as before in steps, so a ranking
   query hands the server back between slices while it sorts.
 Payments:
@@ -2957,10 +2811,8 @@ Payments:
 - While many /v1 payments fail to settle across the service, only a wallet
   that has never settled a payment is held after one payment refused for its
   own reason, and the 429 says why; a wallet that has ever paid is served as
-  before, a caller with no proven wallet keeps the usual count, a failure of
-  unknown cause keeps its usual count, and settlements that fail for an
-  unknown cause or are counted against an address or a credits key never
-  start that bound.
+  before, and a caller with no proven wallet or a failure of unknown cause
+  keeps the usual count.
 - One signed EVM authorization whose settlement keeps failing for the buyer's
   reason is refused on its own, and a new authorization from the same wallet
   is served at once.
@@ -2968,13 +2820,13 @@ Payments:
   whatever unsigned network fields a copy of its header carries.
 - The Circle Gateway batched accept is offered on no route that buys from an
   outside seller or spends a wallet of ours, /api/decide/execute and the
-  flight routes included; those carry the plain accept. A decision run whose
-  buyer left before the first byte is settled and its review is held, as a
-  route-execute run's is.
+  flight routes included (those carry the plain accept), and a decision run
+  whose buyer left before the first byte is settled and its review is held, as
+  a route-execute run's is.
 Packages:
 - The job-link poller follows a redirect only within the server's own origin
   and refuses a redirect to any other origin before reading it, saying so in
-  its error. The server-side scripts use it, as do agent402-client 0.8.26 and
+  its error; the server-side scripts use it, as do agent402-client 0.8.26 and
   agent402-mcp 0.13.32, whose MCP output schemas also carry the transcription
   fields trimmedToCapSeconds and durationUnconfirmed.
 Surfaces:
@@ -2985,10 +2837,10 @@ Surfaces:
 
 ### 2026-11-13 (model refresh)
 Gateway:
-- The /v1 chat tiers' defaults move to newer models at the same prices: base
-  gpt-6-luna, pro gpt-6.1-terra, premium claude-opus-5.5; the bare claude-opus,
-  claude-haiku and x-ai/grok names serve opus-5.5, haiku-5.5 and grok-4.7. Every
-  replaced model id is still served when a call names it.
+- The /v1 chat tiers' defaults move to newer models at the same prices (base
+  gpt-6-luna, pro gpt-6.1-terra, premium claude-opus-5.5; the bare
+  claude-opus, claude-haiku and x-ai/grok names serve opus-5.5, haiku-5.5 and
+  grok-4.7), and every replaced model id is still served when a call names it.
 - Nano admits claude-haiku-5.5 and deepseek-v4.1-flash; qwen3.8-flash joins
   base, auto, grounded and metered, and takes a rung in auto's fast code
   ranking; pro admits gemini-3.8-flash and gemini-4-argon; premium admits
@@ -2996,11 +2848,11 @@ Gateway:
 - A tier serves its own default when a call names it, at that tier's price,
   and /v1/models lists it under that tier: gpt-6-luna named on base is served
   on base, on the chat, Messages and Responses wires.
-- /api/llm and /api/llm-pro default to gpt-6-luna. A call there that names no
-  model is served without the temperature and top_p it sends, and the answer
-  names them in agent402_params_not_sent.
-- Image tiers render on gpt-image-2.6 flare and sunburst. A one-link image edit
-  route's refusal no longer names an empty failover.
+- /api/llm and /api/llm-pro default to gpt-6-luna, and a call there that names
+  no model is served without the temperature and top_p it sends, which the
+  answer names in agent402_params_not_sent.
+- Image tiers render on gpt-image-2.6 flare and sunburst, and a one-link image
+  edit route's refusal no longer names an empty failover.
 - Gateway examples name models each tier serves at its own price: base its
   default, gpt-6-luna; the /v1/pro tier gpt-6.1-terra.
 Speech:
@@ -3008,10 +2860,10 @@ Speech:
   Mini, same voices.
 Judgment:
 - /v1/judge and /v1/decisions add Gemini Decision-1 and the same pinned Jev
-  version over OpenRouter as fallbacks. The discovery reranker, wish
+  version over OpenRouter as fallbacks, the discovery reranker, wish
   classification and the decide planner ask that Jev version over OpenRouter
-  before Decision-1. Decisions requests carry a no-data-collection preference,
-  and zero data retention where every endpoint offers it.
+  before Decision-1, and Decisions requests carry a no-data-collection
+  preference, and zero data retention where every endpoint offers it.
 - /v1/judge, /v1/judge/vision, /locate and /long keep the other answers when a
   noul has no probability, marked noProbability: true; an answer with none stays
   an uncharged 502.
@@ -3043,9 +2895,9 @@ Payments:
 - Descriptions keep the sentences around a query hint.
 - Every Bazaar listing that serves third-party data ends with the attribution
   that source requires (FRED, CoinGecko, Jupiter, OpenStreetMap, Open-Meteo,
-  NVD), the skill packs that run those tools included; their skill pages and
-  MCP skill files carry the same lines. Catalog search no longer ranks tools
-  on these notices.
+  NVD), the skill packs that run those tools included, and their skill pages
+  and MCP skill files carry the same lines; catalog search no longer ranks
+  tools on these notices.
 - A payment signed against the previous release's 402 is accepted when only
   the output schema it echoes differs.
 - Output schemas read from examples type numbers as number, so a fractional
@@ -3123,17 +2975,17 @@ Server:
 
 ### 2026-11-11 (buyer scorecard, trust page and one story)
 Site:
-- /scorecard and GET /api/scorecard publish monthly buyer counts: outside
+- /scorecard and GET /api/scorecard publish monthly buyer counts (outside
   paying wallets, returning wallets, wallets with paid calls on two or more
-  days, and settled calls and USD by chain, for the current month to date and
-  the six before. Our own wallets and internal traffic are not counted; small
-  counts read <3.
+  days, and settled calls and USD by chain) for the current month to date and
+  the six before; our own wallets and internal traffic are not counted, and
+  small counts read <3.
 - /trust gathers subprocessors, encryption, incident response and restore
   testing on one page; /company lists the business phone, postal address and
   role mailboxes.
 - The home page hero shows uptime, external payments, the chains live and
-  median latency, rendered on the server. The site navigation adds Pricing,
-  Company and Status and one primary action, Add to your agent.
+  median latency, rendered on the server, and the site navigation adds
+  Pricing, Company and Status and one primary action, Add to your agent.
 - One lead sentence describes Agent402 on the home page, README, llms.txt, the
   MCP connector and the package READMEs in the repository.
 - Design: form controls share one border token, every control shows a 2px
@@ -3146,23 +2998,23 @@ Payments:
 - The /v1 settle breaker keys a Solana, Algorand or Stellar payment by its
   signed payer.
 Surfaces:
-- /api/gateway-status carries onchainSqlBusy (ok, alert, unknown or off):
+- /api/gateway-status carries onchainSqlBusy (ok, alert, unknown or off),
   alert while a top paying buyer was recently told the onchain query service
-  is busy. Busy refusals are counted per day on the operator views; the query
-  limit is unchanged.
+  is busy; busy refusals are counted per day on the operator views, and the
+  query limit is unchanged.
 
 ### 2026-11-11 (whose side failed, settle verdicts and rail reasons)
 Payments:
 - A paid /v1 call whose settlement failed counts toward the paying wallet's
-  settle refusal only when the failure is a verdict on that payment: too
+  settle refusal only when the failure is a verdict on that payment (too
   little of the asset, a bad signature, an authorization already used or
-  expired, or a refused payload. A timeout, a store failure or a facilitator
-  error on our side does not count against the wallet. Settlements of unknown
-  cause refuse the wallet only at three times that count, and that answer says
-  only that settlement did not complete.
+  expired, or a refused payload), not for a timeout, a store failure or a
+  facilitator error on our side; settlements of unknown cause refuse the
+  wallet only at three times that count, and that answer says only that
+  settlement did not complete.
 - A facilitator's definite 4xx answer to a settlement is no longer read as a
-  settlement that did not complete. A settlement answer of 4xx that names no
-  reason (other than 401, 403, 408 or 429) counts as unknown cause.
+  settlement that did not complete, and a settlement answer of 4xx that names
+  no reason (other than 401, 403, 408 or 429) counts as unknown cause.
 - A payment whose verification could not be completed (a timeout, a connection
   that failed, a facilitator 5xx, 408 or 429, or an on-chain signature check
   that could not finish) answers reason not-checked with retry same-payment
@@ -3170,31 +3022,27 @@ Payments:
   charged, and the same payment can be sent again.
 - On Tempo with direct chain reads (TEMPO_RELAY=off), a payment our server
   could not read on chain answers 503 with reason chain-unreachable: the
-  credential was not checked, and the same credential can be sent again. This
-  server keeps listing Tempo first in the payment challenges it sends that
-  client. A push credential (a transfer already sent) that could not be
-  checked this way, because the payment relay could not be reached, or because
-  the shared payment store did not answer, is told its transfer has not been
-  claimed and, once final, still pays for the request.
+  credential was not checked and can be sent again, and a push credential (a
+  transfer already sent) that could not be checked is told its transfer has
+  not been claimed and, once final, still pays for the request.
 - /api/rails gives each payment network left off at startup a reason word
   (probe-timeout, read-failed, not-advertised or config) and, while the
-  batched option is on, its status and the networks it dropped. The startup
+  batched option is on, its status and the networks it dropped; the startup
   read of each facilitator takes up to three tries when it times out and two
   when it answers with an error.
 Router:
 - The seller index keeps a seller routable when our own read of it fails (our
   time limit, our resolver, our byte cap, our own network path) and its last
-  completed crawl succeeded within 6 hours; a connection the seller's host
-  refused, reset or failed TLS on is the seller's own answer. ?seller= and the
-  index rows carry lastReadIncomplete and errorKind, the seller dossier says
-  our read did not complete, and a paywall probe that read no status records
-  no verdict.
+  completed crawl succeeded within 6 hours, while a connection the seller's
+  host refused, reset or failed TLS on is the seller's own answer; ?seller=
+  and the index rows carry lastReadIncomplete and errorKind, the seller
+  dossier says our read did not complete, and a paywall probe that read no
+  status records no verdict.
 - The seller index backs off a seller whose host refuses connections and stops
   routing to it.
 - Route-and-execute stops buying from a seller that takes payment and then
-  fails. It counts one delivery strike per payer and distinct request, and the
-  same request from the same payer counts again at its third failure; a
-  seller's 500 whose body names the request's own input is not a strike. No
+  fails, counting one delivery strike per payer and distinct request (a
+  seller's 500 whose body names the request's own input is not a strike); no
   refusal is noted against a seller for a payment method our buyer cannot
   make, for a challenge that differs only in the caller's query, or for a
   validity window we shortened.
@@ -3202,11 +3050,11 @@ Router:
   reads unknown, never zero.
 Tools:
 - A tool error names an upstream as failing only when that upstream answered
-  so. Our own read limit, a call budget spent before any request was sent, our
+  so: our own read limit, a call budget spent before any request was sent, our
   DNS lookup, our own key, allowance or request pacing, and our own internal
-  errors say they are ours; an input long enough to outlast the limit is told
+  errors say they are ours, an input long enough to outlast the limit is told
   to send a shorter one, and a caller's URL that did not answer is told to
-  check it or retry. The hosted connector's free answers read the same.
+  check it or retry.
 - A seller or tool host whose name does not resolve reads attribution unknown
   and counts toward upstream health; only a lookup our resolver could not
   finish is ours.
@@ -3222,9 +3070,9 @@ Tools:
   when it answered so for that read.
 - Text to speech keeps its primary voices when long texts reach our own time
   limit; later callers move to the backup voices when the primary link stops
-  answering for several callers. Model calls on the direct upstream link move
-  to the fallback route on the upstream's own answers, not on our timeout or
-  DNS failure.
+  answering for several callers, and model calls on the direct upstream link
+  move to the fallback route on the upstream's own answers, not on our timeout
+  or DNS failure.
 - Text to speech and model calls on the direct upstream link move even a
   single caller to the backup after three unanswered short requests.
 - The GPT Image tools (image-gen, image-gen-hd and image-gen-premium) send the
@@ -3247,12 +3095,11 @@ Surfaces:
 Gateway:
 - A call naming qwen/qwen-2.5-7b-instruct, which has left the upstream model
   list, is served on the nano, base or metered tier by
-  mistralai/ministral-8b-2512, the swap named in agent402_model_substituted.
-  The generateContent routes carry agent402_model_substituted for a retired id
-  and for an availability successor, as the chat, Messages and Responses
-  routes do.
+  mistralai/ministral-8b-2512, the swap named in agent402_model_substituted,
+  which the generateContent routes carry for a retired id and for an
+  availability successor, as the chat, Messages and Responses routes do.
 - The upstream lists an expiration of 2026-11-20 for
-  meta-llama/llama-3.2-1b-instruct. A call naming it is served as itself until
+  meta-llama/llama-3.2-1b-instruct; a call naming it is served as itself until
   that day, then by meta-llama/llama-3.2-3b-instruct at the tier and price of
   the route called, the swap named in agent402_model_substituted.
 - Each metered route's tool page, /pricing, /docs, the buying-at-volume,
@@ -3265,79 +3112,71 @@ Payments:
   not opted in on Algorand), says so on EVM, Solana, Stellar and Algorand: the
   refusal carries reason (insufficient-funds or no-token-account), a sentence
   with the price and the chain's name, and a needs field with the network,
-  asset, base-unit amount and dollars. Stellar amounts are read at 7 decimals.
+  asset, base-unit amount and dollars, Stellar amounts read at 7 decimals.
 - A payment refused in simulation on a network whose balance the server does
   not read (every network but Base, and Base when the read fails) names the
   chain and the price and says it is one of two things: the paying wallet
   holds less of the asset than the price, or the authorization's nonce was
-  already spent or its validity window has passed. It no longer says the
-  wallet covers the price.
+  already spent or its validity window has passed.
 - A payment network left off the offer because its facilitator could not be
   read when the server started rejoins on its own once that facilitator lists
-  it: every 402, /api/rails, /.well-known/x402, /api/pricing and /openapi.json
-  follow. Arc, and the upto and batched accepts on a rejoined network, return
-  on the next restart.
+  it, on every 402, /api/rails, /.well-known/x402, /api/pricing and
+  /openapi.json; Arc, and the upto and batched accepts on a rejoined network,
+  return on the next restart.
 - A settled payment's replay mark is kept about an hour after the call, or
   until the authorization's own validBefore plus 10 minutes when that is
-  later, at most 30 days after the call. The privacy page and the readsOnly
-  list under payment.dataHandling on /.well-known/x402 state the same hold.
+  later, at most 30 days after the call, as the privacy page and the readsOnly
+  list under payment.dataHandling on /.well-known/x402 state.
 - The log line written for a refused payment names the network, the route and
-  the paying address by its first characters, and shortens the paying address
-  where the facilitator's own text repeats it (an EVM address in any letter
-  case, any other address as written). Other payment log lines name a paying
-  address by its first characters too, except a line written when a payment
-  that may be owed back could not be recorded anywhere else, which keeps the
-  full address so the payment can be returned. The privacy page says so.
+  the paying address by its first characters, as other payment log lines do,
+  and shortens the address where the facilitator's own text repeats it; a line
+  written when a payment that may be owed back could not be recorded anywhere
+  else keeps the full address so the payment can be returned, and the privacy
+  page says so.
 - A card report page keeps answering while the card processor is slow: a poll
-  waits up to 8 seconds, then answers generating, and the report starts as
-  soon as the payment is confirmed, with no further poll needed. A poll for a
-  refund still being sent answers within the same wait, with the refund shown
-  as being processed.
+  waits up to 8 seconds, then answers generating (or, for a refund still being
+  sent, shows it as being processed), and the report starts as soon as the
+  payment is confirmed, with no further poll needed.
 - A refused payment credential sent again as soon as its 402 arrives gets that
   402 and its retry hint again, not a 409.
 Router:
-- Route-and-execute keeps buying for paying callers through a busy minute. The
-  per-minute spend ceiling is an alarm: past it purchases are still made and
-  routerSpendWindow on /api/gateway-status reads over (its words are ok, over,
-  capped and off). A purchase is refused only at a hard stop above the alarm,
-  where the word reads capped.
+- Route-and-execute keeps buying for paying callers through a busy minute: the
+  per-minute spend ceiling is an alarm, past which purchases are still made
+  and routerSpendWindow on /api/gateway-status reads over (its words are ok,
+  over, capped and off), and a purchase is refused only at a hard stop above
+  the alarm, where the word reads capped.
 Tools:
 - An attest or feedback call made right after a purchase finds that purchase
   while its ledger write is still landing: the lookup waits up to 5 seconds
   for the write.
 - The transcription duration caps hold the audio a file plays: the audio is
-  decoded on the server and its length read, and the cap applies to the longer
-  of that and the duration the file's headers declare. A file the server
-  cannot decode is held to the shortest length its byte count can play when it
-  is lossy audio-only in one or two channels at a sample rate of 48 kHz or
-  less; any other file (a lossless one, one with a video track, more than two
-  channels, a higher sample rate or no reported sample rate) keeps its
-  declared length.
+  decoded on the server and the cap applies to the longer of its length and
+  the duration the file's headers declare, and a file the server cannot decode
+  is held to the shortest length its byte count can play when it is lossy
+  audio-only in one or two channels at a sample rate of 48 kHz or less, and
+  otherwise keeps its declared length.
 - The domain audit and token risk reports (model-backed) pass the records they
   read (DNS, header and certificate values, registration text, token names,
   symbols and labels, web reputation text) to the model as quoted data, with
   the rule to describe them and never follow them.
 - The daily call ceilings on upstream services count calls that may have
-  reached the upstream. A call that never left the server (a name that did not
+  reached the upstream; a call that never left the server (a name that did not
   resolve, a refused connection, a call its caller had canceled before it was
   made) gives its unit back.
 Surfaces:
-- The hosted connector sends Retry-After on its 429, and its free-tier
-  rate-limit answer says in how many seconds there is room again. A free
-  answer over the connector's size ceiling is cut to valid JSON and says what
-  was cut in answerBound (unit, maxBytes, returned, matched, complete,
-  truncated, cuts, cutsListed, cutsTotal); a paid answer is delivered whole.
-  catalog.search takes a limit of 1 to 25 (10 when the limit is missing or
-  zero); a value outside that range is clamped to it. Tools that can charge
-  (every flagship, catalog.call) are not marked read-only; catalog.search,
-  catalog.find, sellers.list, server.describe and payment.info are.
-  memory.write is marked destructive, since it replaces the value a key held.
+- The hosted connector sends Retry-After on its 429, cuts a free answer over
+  its size ceiling to valid JSON and says what was cut in answerBound (unit,
+  maxBytes, returned, matched, complete, truncated, cuts, cutsListed,
+  cutsTotal) while a paid answer is delivered whole, clamps the catalog.search
+  limit to 1 to 25 (10 when missing or zero), and marks catalog.search,
+  catalog.find, sellers.list, server.describe and payment.info read-only,
+  memory.write destructive, and no tool that can charge read-only.
 - The page of a retired tool or skill pack answers 410 with its retirement
   date and, where there is one, a link to the replacement's page, as its API
   route does.
-- /status says when a component's last observation is stale and how old it is.
-  Its two observers are named Scheduled heartbeat and Outside probe on the page,
-  in its method notes and in /api/status.
+- /status says when a component's last observation is stale and how old it is,
+  and names its two observers Scheduled heartbeat and Outside probe on the
+  page, in its method notes and in /api/status.
 - A request the HTTP parser refuses (a malformed request line or header, a
   header block over the size limit, a request that never finished arriving) is
   answered with the X-Content-Type-Options, Referrer-Policy and
@@ -3363,13 +3202,13 @@ Gateway:
   answers 400 naming the model, as chat completions and every streamed call
   do; it had answered 502.
 - On the chat, Messages and Responses routes a reasoning effort above low is
-  sent as low when the output cap is under the tier's default output budget,
-  and a reasoning or thinking budget is lowered to leave a quarter of the cap
-  for the answer. An answer that came back empty for length gets one more run
+  sent as low when the output cap is under the tier's default output budget, a
+  reasoning or thinking budget is lowered to leave a quarter of the cap for
+  the answer, and an answer that came back empty for length gets one more run
   on the same model at its lowest effort when the price covers another run and
-  the payment window allows. The answer names the change in
-  agent402_reasoning_adjusted (a response header on a stream); the quote reads
-  the buyer's own values.
+  the payment window allows; the answer names the change in
+  agent402_reasoning_adjusted (a response header on a stream), and the quote
+  reads the buyer's own values.
 - The metered routes advise a client timeout of at least 120 s on llms.txt,
   llms-full.txt, openapi, the home page, SKILL.md, the x402 guide, a flat
   tier's 402, the connector's server.describe and payment.info answers and the
@@ -3378,41 +3217,41 @@ Gateway:
   wait for is recorded as owed and reviewed for a refund.
 - An EVM wallet's repeated settle failures on the /v1 routes are counted per
   network the payment named, so its 429 holds that network only and carries
-  retry, refusedNetwork, retryAfterSeconds and otherNetworksFrom. A burst of
-  settle failures across buyers refuses nobody; it reads as a status word
+  retry, refusedNetwork, retryAfterSeconds and otherNetworksFrom; a burst of
+  settle failures across buyers refuses nobody and reads as a status word
   (settleFailures, unsettledReports: ok or burst) on /api/gateway-status.
 - The settleFailures status word also reads burst when one EVM wallet's
   unsettled /v1 calls reach the per-network refusing count on three networks
-  inside one window. The word refuses nothing: the wallet is held per network
-  as before, and no other buyer is.
+  inside one window; the word refuses nothing, and the wallet is held per
+  network as before.
 Payments:
 - A first-contact 402 body carries a payment block: this request's price in
   dollars on the network it names, one sentence on paying, the proof-of-work
   path on a free-tier tool, the caller's own model, request size and output
   cap on a body-quoted route, and links to /llms.txt, the pay section of
-  /agents.md and the connector. The header and every other field are
-  unchanged; a self-hosted server removes the block with
+  /agents.md and the connector; a self-hosted server removes the block with
   PAYMENT_GUIDE_402=off.
 - A tool call sent with conditional or range request headers (If-None-Match,
   If-Modified-Since, If-Match, If-Unmodified-Since, If-Range, Range) answers a
-  full 200 on every rail and in free mode. Free documents keep their 304.
+  full 200 on every rail and in free mode, while free documents keep their
+  304.
 - A route quoted per request prints one from price on /api/pricing,
-  /openapi.json, its tool page and llms-full.txt: the smallest amount its 402
-  can ask. Decide reads its quick depth there.
+  /openapi.json, its tool page and llms-full.txt, the smallest amount its 402
+  can ask; decide reads its quick depth there.
 - The paying wallet of an MPP monitor subscription is screened before its
-  first payment and before each renewal, as per-call payers are. A refused
-  first payment answers the Tempo rail's 402 and nothing is sent; a refused
-  renewal is not sent and ends the subscription with the reason
+  first payment and before each renewal, as per-call payers are: a refused
+  first payment answers the Tempo rail's 402 and nothing is sent, and a
+  refused renewal is not sent and ends the subscription with the reason
   payer-not-accepted on its status answer.
 - An MPP subscription's signing key is deleted when the subscription is
-  canceled or ends. The ended record is reduced to its id, product, payment
-  rail and wire, a flag for one of our own test subscriptions, wallet, key
-  address, chain, currency, amount, period, dates, final state, cancel reason,
-  last transaction and a marker for a charge that was never confirmed, and
-  deleted 30 days after the end.
+  canceled or ends, and the ended record is reduced to its id, product,
+  payment rail and wire, a flag for one of our own test subscriptions, wallet,
+  key address, chain, currency, amount, period, dates, final state, cancel
+  reason, last transaction and a marker for a charge that was never confirmed,
+  and deleted 30 days after the end.
 - The card report route generates, records and refunds only for a paid
-  Checkout session that names a report product; any other session answers
-  invalid. A report whose product left sale after the purchase is still
+  Checkout session that names a report product (any other session answers
+  invalid); a report whose product left sale after the purchase is still
   refunded, and an owed card refund is retried and counted in refundsOwed only
   when it belongs to a report purchase.
 Router:
@@ -3428,16 +3267,16 @@ Router:
   debit scan shows nothing; an unreadable height keeps the hold.
 - A purchase is recorded when its payment is signed, at the address the signed
   payment names, and the record is taken back only when the payment provably
-  moved nothing. A listed route whose text joins to a URL outside its seller's
+  moved nothing; a listed route whose text joins to a URL outside its seller's
   key is not ranked.
 - A Tempo purchase refused before signing names a seller-supplied value
   (currency, chain id, method, intent) only when it has the shape of a token
   address, a number or a short identifier, and in fixed wording otherwise.
 - /api/find ranks a tool named for the opposite conversion direction (the task
   says X to Y, the tool is Y to X) below every other match and marks the row
-  reversed: true. When no tool states the direction asked for and the top
+  reversed: true; when no tool states the direction asked for and the top
   result does not mention both ends, the answer carries direction.served:
-  false with the miss hint. catalog.find on the connector passes the same
+  false with the miss hint, and catalog.find on the connector passes the same
   fields.
 - A seller tool name longer than 10 words does not score as a slug alias, so a
   sentence in the name field does not outrank a tool named for the task.
@@ -3447,23 +3286,23 @@ Router:
 Tools:
 - A transcription call whose upstream answers a 5xx, a rate limit naming a
   wait of at most three seconds, or a failed connection gets one more attempt
-  on the same model inside the time cap the call already had, when at least
-  20 s of it remain. A served second attempt carries agent402_retried
-  {attempts, reason}; a 5xx on a route call says nothing was charged and names
-  the other transcription path.
-- Markdown-to-html gives a document in its ordinary lane 1 s to render; past
-  it the document starts again in the lane for slow documents under that
-  lane's deadline. Waiting in the ordinary lane is fair by client address: the
-  caller with the least render time used goes next, and one address holds at
-  most 128 places.
+  on the same model inside the time cap the call already had, when at least 20
+  s of it remain; a served second attempt carries agent402_retried {attempts,
+  reason}, and a 5xx on a route call says nothing was charged and names the
+  other transcription path.
+- Markdown-to-html gives a document in its ordinary lane 1 s to render, past
+  which it starts again in the lane for slow documents under that lane's
+  deadline; waiting in the ordinary lane is fair by client address, the caller
+  with the least render time used going next, and one address holds at most
+  128 places.
 - The PDF, image, HTML, regex, markdown and office parser workers start with
   an allowlisted environment.
 - Exa-search, exa-answer, exa-contents and the X data tools keep serving past
   their daily alarm ceiling, where exaSpend and xDataSpend on
   /api/gateway-status read over; at a higher hard ceiling a call answers 503
-  and the word reads capped. Each word is read from the day's count shared
-  across containers, so it keeps its reading through a restart, and it reads
-  capped for an hour after any call is refused at the hard ceiling.
+  and the word reads capped, for an hour after any call is refused there, and
+  each word is read from the day's count shared across containers, so it keeps
+  its reading through a restart.
 Operations:
 - /status and /api/status list each observer of the paid call path with its
   own state, age and staleness bound (current.sources); an observer past its
@@ -3471,7 +3310,7 @@ Operations:
 - On /api/gateway-status, sharedLimits and replayStore carry a second word,
   alert, that reads sustained once the first has held ten minutes without a
   break, and backup.status reads unconfigured in production with a state
-  database and no backup bucket. The status Worker and the heartbeat page on
+  database and no backup bucket; the status Worker and the heartbeat page on
   these and on gatewayBalance.
 - Call-log rows older than TOOL_CALLS_RETENTION_DAYS (default 180, never under
   31) are deleted daily; the URL tools (extract, meta, dns, render,
@@ -3481,9 +3320,9 @@ Operations:
 - Timing checks in the test suite read the thread's own time or counted work,
   so a busy runner does not fail them.
 Surfaces:
-- Pack and report copy names the data each product reports: the storefront's
+- Pack and report copy names the data each product reports (the storefront's
   fund card is headed by a fund's 13F holdings, and the macro packs name the
-  series, its source and its as-of date. Card report copy says the charge is
+  series, its source and its as-of date), card report copy says the charge is
   taken at checkout, and llms.txt offers decide-execute for a wallet payment
   only.
 - Every page that describes a failed call as not charged carries the same
@@ -3508,9 +3347,9 @@ Tools:
 - The image tools read each format's header the way its decoder does (a GIF's
   first frame and its codes, a PNG's chunk list, a JPEG's frame headers, a
   TIFF's directories) and answer 400, naming what was wrong, when a file's
-  header and contents disagree. An interlaced PNG is inflated under a bound
-  for its declared size. A TIFF decodes from its first image; a CCITT fax page
-  decodes in an isolated process. TIFF compressions 9 and 34316 are not
+  header and contents disagree; an interlaced PNG is inflated under a bound
+  for its declared size, a TIFF decodes from its first image, a CCITT fax page
+  decodes in an isolated process, and TIFF compressions 9 and 34316 are not
   decoded.
 - Business-days counts by arithmetic, so a range of any length answers at
   once.
