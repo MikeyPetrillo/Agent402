@@ -885,6 +885,8 @@ try {
       const u = TOOLS.units;
       ok(gateMod.bareInputOf(u) === u.discovery.startingInput && gateMod.bareInputOf(TOOLS.chatx) === TOOLS.chatx.discovery.input && gateMod.bareInputOf(TOOLS.echo) === null, "a per-request priced tool's bare input is its declared starting input, else the published example, else none");
       ok(gateMod.bareInputOf({ ...TOOLS.exa, discovery: { ...TOOLS.exa.discovery, startingInput: { text: "x" } } }) === TOOLS.exa.discovery.input, "a flat-priced tool's bare input is always its published example");
+      { const from = { max_tokens: 1, messages: [{ role: "user", content: "hi" }] }; const withFrom = { ...TOOLS.chatx, fromInput: from };
+        ok(gateMod.bareInputOf(withFrom) === from && gateMod.bareInputIsStarting(withFrom) && gateMod.bareInputOf({ ...withFrom, discovery: { ...withFrom.discovery, startingInput: { max_tokens: 2 } } }).max_tokens === 2, "a quoted tool with no starting input runs its fromInput (the body quoted at its list price); a declared starting input still wins"); }
       ok(referralIneligibility(u, { compute: true }) === null, "a starting input quoted at the list price is eligible");
       const dear = { ...u, slug: "units-dear", discovery: { ...u.discovery, startingInput: { items: ["a", "b"] } } };
       const broken = { ...u, slug: "units-broken", quote: () => { throw new Error("no"); } };
@@ -5802,7 +5804,14 @@ try {
   const autoFlat = await parity("the auto tier", "/ref/v1-chat-auto", "/v1/auto/chat/completions", chatBody());
   const probe = await call(`${srv.url}/ref/v1-chat-metered`, { method: "GET", headers: xff() });
   const floor = await call(`${srv.url}/ref/v1-chat-metered`, { body: { nonsense: true }, headers: xff() });
-  ok(probe.status === 402 && floor.status === 402 && probe.json.accepts[0].amount === floor.json.accepts[0].amount && BigInt(probe.json.accepts[0].amount) > 0n, `a bare GET and an unpriceable body both answer 402 at the route's list price (${probe.json?.accepts?.[0]?.amount})`);
+  // A bare request runs the tool's smallest request (its fromInput, when the
+  // cost table quotes that at the list price) or else its published example,
+  // named in the 402: it is sold at what the direct route quotes that body.
+  // An unpriceable body is quoted at the list price.
+  const bareRuns = probe.json?.emptyRequest?.input;
+  const bareDirect = bareRuns ? baseAmountOf(await call(`${srv.url}/v1/metered/chat/completions`, { body: bareRuns, headers: xff() })) : null;
+  ok(probe.status === 402 && !!bareDirect && probe.json.accepts[0].amount === bareDirect.amount, `a bare GET is quoted what the direct route quotes the request it runs (${probe.json?.accepts?.[0]?.amount} vs ${bareDirect?.amount})`);
+  ok(floor.status === 402 && floor.json.accepts[0].amount === "1000", `an unpriceable body answers 402 at the route's list price (${floor.json?.accepts?.[0]?.amount})`);
 
   {
     // The metered quote limiter covers the metered copy: past 60 unpaid quotes a minute from one address, 429.
