@@ -2858,7 +2858,7 @@ const SKILLS_CSS = `
 ${sepRowCss(".sk-flagship-tools", 6)}
 .sk-flagship-cta { font-family:var(--font-mono); font-size:var(--fs-xs); color:var(--accent); }
 /* Equal columns on wide screens, so how many chips share a row does not hang on font metrics. */
-@media (min-width:641px){ .sk-rest-grid { display:grid !important; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); } .sk-rest-grid .sk-rest-chip { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } }
+@media (min-width:641px){ .sk-rest-grid { display:grid !important; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); grid-auto-flow:dense; } .sk-rest-grid .sk-rest-wide { grid-column:span 2; } .sk-rest-grid .sk-rest-chip { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } }
 .sk-rest-chip { display:inline-block; border:1px solid var(--hairline); padding:7px 11px; font-family:var(--font-mono); font-size:var(--fs-xs); color:var(--muted); text-decoration:none; }
 .sk-rest-chip:hover { border-color:var(--accent); color:var(--ink); }
 .sk-scroll { overflow-x:auto; }
@@ -2937,6 +2937,20 @@ const SKILLS_FAQS = [
   { q: "Which chains can I pay a pack on?", a: `The same rails as any other call: ${RAILS_SHORT}. Gas is sponsored on EVM chains, so you need only the stablecoin. ${freePackSentence()}` },
 ];
 
+// The "N more" chip grid (.sk-rest-grid) lays out 2, 3 or 4 columns from
+// 641px up (230px minimum columns inside the 1180px section). A count that
+// leaves one chip alone on the last row at any of those is evened out by
+// letting the fewest longest slugs (never one of the last four, so a wide
+// chip never ends the grid) span two cells, with dense placement filling any
+// gap: the cells then total a count no column choice leaves a lone chip in.
+export const REST_GRID_COLUMNS = [2, 3, 4];
+export function restWideSlugs(slugs) {
+  const fits = (n) => REST_GRID_COLUMNS.every((c) => n % c !== 1);
+  const pool = slugs.slice(0, Math.max(0, slugs.length - 4)).map((s, i) => [s, i]).sort((a, b) => b[0].length - a[0].length || a[1] - b[1]);
+  for (let k = 0; k <= pool.length; k++) if (fits(slugs.length + k)) return new Set(pool.slice(0, k).map(([s]) => s));
+  return new Set();
+}
+
 export function skillsIndex(baseUrl) {
   const e = ledgerEsc;
   const packCount = SKILL_PACKS.length;
@@ -2968,7 +2982,8 @@ export function skillsIndex(baseUrl) {
     `<a class="sk-flagship" href="/skills/${e(p.slug)}"><span class="sk-flagship-slug">${e(p.slug)}</span><span class="sk-flagship-body">${e(packPageCopy(p).lead)}</span><span class="sk-flagship-tools">${p.toolSlugs.map((t) => `<span>${e(t)}</span>`).join("")}</span><span class="sk-flagship-cta">${p.toolSlugs.length} tools · one payment →</span></a>`
   ).join("");
 
-  const restChipsHtml = rest.map((p) => `<a class="sk-rest-chip" href="/skills/${e(p.slug)}">${e(p.slug)}</a>`).join("");
+  const wideRest = restWideSlugs(rest.map((p) => p.slug));
+  const restChipsHtml = rest.map((p) => `<a class="sk-rest-chip${wideRest.has(p.slug) ? " sk-rest-wide" : ""}" href="/skills/${e(p.slug)}">${e(p.slug)}</a>`).join("");
 
   const faqHtml = SKILLS_FAQS.map((f) => `<article style="padding:22px 0;border-bottom:1px solid var(--hairline);"><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 10px;color:var(--ink);">${e(f.q)}</h3><p style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:0;">${e(f.a)}</p></article>`).join("");
 
