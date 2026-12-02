@@ -27,6 +27,7 @@ import { isSponsorshipRowEvidence, sponsorshipRowMonth, sponsorshipRowUpdatedAt 
 import { subcentAcceptVerdict } from "./avm-canary-classify.js";
 import { runCashcatLeg, cashcatFundingLow, CASHCAT_LEG_PATH } from "./canary-cashcat-leg.js";
 import { runLightningLeg, canaryLightningWallet, canaryRateUsd, LIGHTNING_LEG_PATH } from "./canary-lightning-leg.js";
+import { runSessionLeg, SESSION_LEG_PATH } from "./canary-session-leg.js";
 import { readFileSync, existsSync, appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createHmac } from "node:crypto";
@@ -1261,6 +1262,24 @@ async function main() {
     } catch (e) {
       noteRail("lightning", false, `errored: ${errText(e)}`);
       console.warn(`\nWARN  lightning leg errored: ${errText(e)}`);
+    }
+  })();
+
+  // MPP sessions (scripts/canary-session-leg.js): the canary's own Tempo
+  // session key (TEMPO_SESSION_CANARY_KEY) opens a channel, pays two calls
+  // with vouchers, reads the statement and closes, only while production's
+  // 402 offers a tempo/session challenge. A skip records nothing; money asked
+  // for wrongly, or an accepted voucher refused its call, pages.
+  await (async () => {
+    try {
+      const out = await runSessionLeg({ target: TARGET, fetchImpl: synthFetch });
+      if (out.kind === "skip") console.log(`\nSKIP  mpp-session  ${SESSION_LEG_PATH}  (skipped: ${out.detail})`);
+      else if (out.kind === "ok") { console.log(`\nOK    mpp-session  ${SESSION_LEG_PATH}  → ${out.detail}`); noteRail("mpp-session", true); }
+      else if (out.kind === "page") railFail("mpp-session", out.detail);
+      else { noteRail("mpp-session", false, out.detail); console.warn(`\nWARN  mpp-session leg: ${out.detail}`); }
+    } catch (e) {
+      noteRail("mpp-session", false, `errored: ${errText(e)}`);
+      console.warn(`\nWARN  mpp-session leg errored: ${errText(e)}`);
     }
   })();
 
