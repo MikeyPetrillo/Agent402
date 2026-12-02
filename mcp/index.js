@@ -314,7 +314,10 @@ const pendingUsd = (except = null) => { let t = 0; for (const e of pendingSpend)
  *  left of the session budget after every other call in flight. */
 function signAllowance() {
   const others = heldNow() + pendingUsd(signCtx.getStore() || null);
-  return Math.max(0, Math.min(MAX_PER_CALL, BUDGET - spentUsd - others, ledgerLeft() - others));
+  // Rounded to a billionth of a dollar, so float residue (0.03 - 0.02 reads
+  // 0.00999...) never refuses a payment the budget holds exactly.
+  const left = (v) => (Number.isFinite(v) ? Number(v.toFixed(9)) : v);
+  return Math.max(0, Math.min(MAX_PER_CALL, left(BUDGET - spentUsd - others), left(ledgerLeft() - others)));
 }
 
 const DEFAULT_CURATED = [
@@ -569,6 +572,14 @@ async function settledFirstFailure(res) {
     return !!body && typeof body === "object" && body.charged === true && body.retry === "same-payment";
   } catch { return false; }
 }
+/** True when a failed answer says in its body that nothing was charged
+ *  (charged: false). Read from a copy. */
+async function notChargedAnswer(res) {
+  try {
+    const body = typeof res?.clone === "function" ? await res.clone().json() : null;
+    return !!body && typeof body === "object" && body.charged === false;
+  } catch { return false; }
+}
 /** The payment header that carries `payload` as it was signed, or null. */
 async function paymentHeaderFor(payload) {
   if (!payload || typeof payload !== "object") return null;
@@ -656,18 +667,44 @@ async function callEndpoint(tool, args = {}, { onProgress = null } = {}) {
     if (price > MAX_PER_CALL) {
       return { content: [{ type: "text", text: `Refused: "${tool.slug}" is quoted $${price} for this request${price !== listUsd ? ` (list price ${tool.price})` : ""}, above the AGENT402_MAX_PER_CALL cap of $${MAX_PER_CALL}. Raise AGENT402_MAX_PER_CALL, or set it to 0 or off, on this MCP server to allow it.` }], isError: true };
     }
-    if (spentUsd + price > BUDGET) {
-      return { content: [{ type: "text", text: `Refused: session budget exhausted ($${spentUsd.toFixed(4)} of $${BUDGET} spent; "${tool.slug}" is quoted $${price} for this request). Raise AGENT402_BUDGET (or set it to off) on this MCP server to continue.` }], isError: true };
+    // Checked and reserved with no await in between, against what is spent,
+    // held and in flight, so concurrent calls cannot each pass against the
+    // same total; the reservation stays until the outcome is booked.
+    const inFlight = pendingUsd();
+    const heldUsd = heldNow();
+    if (spentUsd + heldUsd + inFlight + price > BUDGET) {
+      return { content: [{ type: "text", text: `Refused: session budget exhausted ($${spentUsd.toFixed(4)} of $${BUDGET} spent${heldUsd ? `, $${heldUsd.toFixed(4)} held for calls whose outcome is unknown` : ""}${inFlight ? `, $${inFlight.toFixed(4)} in flight` : ""}; "${tool.slug}" is quoted $${price} for this request). Raise AGENT402_BUDGET (or set it to off) on this MCP server to continue.` }], isError: true };
     }
-    const capRefusal = LEDGER.refusal(price, tool.slug);
+    const capRefusal = LEDGER.refusal(price, tool.slug, { otherUsd: heldUsd + inFlight });
     if (capRefusal) return { content: [{ type: "text", text: capRefusal }], isError: true };
+    const entry = { usd: price };
+    pendingSpend.add(entry);
+    // The gate debits a key only on a final 200, but once the request left
+    // this process an answer that never arrived (a dropped connection, a
+    // timeout, a redirect) or a 5xx that does not say charged: false may
+    // stand for a debit already made, so its amount is held.
+    const heldText = ` The request carried this credits key and its outcome is unknown, so $${price} stays held against AGENT402_BUDGET for this session.`;
     try {
-      const first = await ownFetch(url, { ...paidInit, headers: { ...init.headers, ...asyncHeaders, Authorization: `Bearer ${CREDITS_KEY}` } });
-      if (isRedirect(first)) return redirectRefusal(first);
-      res = await collect(first);
+      let first;
+      try { first = await ownFetch(url, { ...paidInit, headers: { ...init.headers, ...asyncHeaders, Authorization: `Bearer ${CREDITS_KEY}` } }); }
+      catch (e) { holdPayment(price); throw e; }
+      if (isRedirect(first)) {
+        holdPayment(price);
+        const out = redirectRefusal(first);
+        out.content[0].text += heldText;
+        return out;
+      }
+      try { res = await collect(first); }
+      catch (e) {
+        if (e instanceof AsyncJobPendingError) { addSpent(price); return pendingJobResult(tool, e); }
+        holdPayment(price);
+        throw e;
+      }
+      if (res.ok) addSpent(price);
+      else if (res.status >= 500 && !(await notChargedAnswer(res))) { holdPayment(price); heldNote = heldText; }
+    } finally {
+      pendingSpend.delete(entry);
     }
-    catch (e) { if (e instanceof AsyncJobPendingError) { addSpent(price); return pendingJobResult(tool, e); } throw e; }
-    if (res.ok) addSpent(price);
     if (res.status === 402) {
       let body = {}; try { body = await res.clone().json(); } catch { /* plain */ }
       // The refusal carries a topup link only while the service sells credits;
@@ -700,68 +737,71 @@ async function callEndpoint(tool, args = {}, { onProgress = null } = {}) {
     }
     const capRefusal = LEDGER.refusal(price, tool.slug, { otherUsd: heldUsd + inFlight });
     if (capRefusal) return { content: [{ type: "text", text: capRefusal }], isError: true };
-    const payFetch = await getPayFetch();
-    // Held until the call settles or fails; the guard replaces `usd` with the
-    // amount it lets the wallet sign.
+    // Held from the check, with no await in between, until the outcome is
+    // booked as spent or held (the finally below); the guard replaces `usd`
+    // with the amount it lets the wallet sign.
     const entry = { usd: price, signed: false, sent: false, refusal: null, payload: null };
     pendingSpend.add(entry);
-    let hintHeaders = {};
     try {
-      hintHeaders = await walletHintHeaders(tool);
-      const first = await signCtx.run(entry, () => payFetch(url, { ...paidInit, headers: { ...init.headers, ...asyncHeaders, ...hintHeaders } }));
-      if (isRedirect(first)) {
-        pendingSpend.delete(entry);
-        // A signature already sent leaves that payment's outcome unknown, so
-        // it is held against the session budget.
+      let hintHeaders = {};
+      try {
+        const payFetch = await getPayFetch();
+        hintHeaders = await walletHintHeaders(tool);
+        const first = await signCtx.run(entry, () => payFetch(url, { ...paidInit, headers: { ...init.headers, ...asyncHeaders, ...hintHeaders } }));
+        if (isRedirect(first)) {
+          // A signature already sent leaves that payment's outcome unknown, so
+          // it is held against the session budget.
+          if (entry.sent) holdPayment(entry.usd);
+          return redirectRefusal(first);
+        }
+        res = await collect(first);
+      }
+      catch (e) {
+        // Once a payment was sent, any failure (a job still running, a dropped
+        // connection) leaves its authorization redeemable, so it is held.
         if (entry.sent) holdPayment(entry.usd);
-        return redirectRefusal(first);
+        if (e instanceof AsyncJobPendingError) return pendingJobResult(tool, e);
+        if (entry.refusal && !entry.sent) return signingRefusal(tool, entry.refusal);
+        throw e;
       }
-      res = await collect(first);
-    }
-    catch (e) {
+      // A payment the seller settled BEFORE the call ran, whose run then
+      // failed (the body says charged: true and retry: "same-payment"): the
+      // same payment is sent once more, as it was signed, and the seller runs
+      // it at no further charge. Its amount counts once, as spent.
+      let takenFirst = false, resent = false;
+      if (entry.sent && res.status >= 400 && await settledFirstFailure(res)) {
+        takenFirst = true;
+        const header = await paymentHeaderFor(entry.payload);
+        if (header) {
+          resent = true;
+          try { res = await collect(await ownFetch(url, { ...paidInit, headers: { ...init.headers, ...asyncHeaders, ...hintHeaders, ...header } })); }
+          catch (e) { addSpent(entry.usd); if (e instanceof AsyncJobPendingError) return pendingJobResult(tool, e); throw e; }
+        }
+      }
+      // A sent payment is spent when the server confirms settlement (payment
+      // receipt header) or answers 2xx; any other answer leaves the signed
+      // authorization with the seller, so it is held, never released.
+      if (entry.sent && takenFirst) {
+        addSpent(entry.usd);
+        if (!res.ok) heldNote = ` The payment of $${entry.usd} was taken before the call ran, so it counts as spent against AGENT402_BUDGET and is owed back, refunded after on-chain proof${resent ? "; the same payment, sent once more, failed too" : "; sending the same payment again runs the call at no further charge"}.`;
+      } else if (entry.sent && firstCallGrant(res, url)) {
+        // The default host served it under the first-call allowance: verified
+        // and not settled, so it is not spent, but the signed authorization
+        // left this process and stays held until it expires unused.
+        freeGrant = true;
+        holdPayment(entry.usd, entry.until ?? Date.now() + OWN_HOST_BLIND_HOLD_MS);
+      } else if (entry.sent) {
+        if (res.headers.get("payment-response") || res.headers.get("x-payment-response") || res.ok) addSpent(entry.usd);
+        else if (res.status >= 400 && url.origin === DEFAULT_ORIGIN) {
+          // The default host did not settle it: held until it expires unused.
+          const until = entry.until ?? Date.now() + OWN_HOST_BLIND_HOLD_MS;
+          holdPayment(entry.usd, until);
+          heldNote = ` A payment of $${entry.usd} was sent with this request and ${new URL(DEFAULT_URL).host} does not settle a failed answer: it stays held against AGENT402_BUDGET until its authorization expires unused (${new Date(until).toISOString()}), then is released, never charged.`;
+        } else { holdPayment(entry.usd); heldNote = ` A payment of $${entry.usd} was sent with this request, so its outcome is unknown: it stays held against AGENT402_BUDGET for this session.`; }
+      }
+    } finally {
+      // Released only once its amount is booked as spent or held above.
       pendingSpend.delete(entry);
-      // Once a payment was sent, any failure (a job still running, a dropped
-      // connection) leaves its authorization redeemable, so it is held.
-      if (entry.sent) holdPayment(entry.usd);
-      if (e instanceof AsyncJobPendingError) return pendingJobResult(tool, e);
-      if (entry.refusal && !entry.sent) return signingRefusal(tool, entry.refusal);
-      throw e;
-    }
-    pendingSpend.delete(entry);
-    // A payment the seller settled BEFORE the call ran, whose run then
-    // failed (the body says charged: true and retry: "same-payment"): the
-    // same payment is sent once more, as it was signed, and the seller runs
-    // it at no further charge. Its amount counts once, as spent.
-    let takenFirst = false, resent = false;
-    if (entry.sent && res.status >= 400 && await settledFirstFailure(res)) {
-      takenFirst = true;
-      const header = await paymentHeaderFor(entry.payload);
-      if (header) {
-        resent = true;
-        try { res = await collect(await ownFetch(url, { ...paidInit, headers: { ...init.headers, ...asyncHeaders, ...hintHeaders, ...header } })); }
-        catch (e) { addSpent(entry.usd); if (e instanceof AsyncJobPendingError) return pendingJobResult(tool, e); throw e; }
-      }
-    }
-    // A sent payment is spent when the server confirms settlement (payment
-    // receipt header) or answers 2xx; any other answer leaves the signed
-    // authorization with the seller, so it is held, never released.
-    if (entry.sent && takenFirst) {
-      addSpent(entry.usd);
-      if (!res.ok) heldNote = ` The payment of $${entry.usd} was taken before the call ran, so it counts as spent against AGENT402_BUDGET and is owed back, refunded after on-chain proof${resent ? "; the same payment, sent once more, failed too" : "; sending the same payment again runs the call at no further charge"}.`;
-    } else if (entry.sent && firstCallGrant(res, url)) {
-      // The default host served it under the first-call allowance: verified
-      // and not settled, so it is not spent, but the signed authorization
-      // left this process and stays held until it expires unused.
-      freeGrant = true;
-      holdPayment(entry.usd, entry.until ?? Date.now() + OWN_HOST_BLIND_HOLD_MS);
-    } else if (entry.sent) {
-      if (res.headers.get("payment-response") || res.headers.get("x-payment-response") || res.ok) addSpent(entry.usd);
-      else if (res.status >= 400 && url.origin === DEFAULT_ORIGIN) {
-        // The default host did not settle it: held until it expires unused.
-        const until = entry.until ?? Date.now() + OWN_HOST_BLIND_HOLD_MS;
-        holdPayment(entry.usd, until);
-        heldNote = ` A payment of $${entry.usd} was sent with this request and ${new URL(DEFAULT_URL).host} does not settle a failed answer: it stays held against AGENT402_BUDGET until its authorization expires unused (${new Date(until).toISOString()}), then is released, never charged.`;
-      } else { holdPayment(entry.usd); heldNote = ` A payment of $${entry.usd} was sent with this request, so its outcome is unknown: it stays held against AGENT402_BUDGET for this session.`; }
     }
   } else if (tool.computePayable) {
     // No wallet: pay with compute up front, solving before the call skips the
