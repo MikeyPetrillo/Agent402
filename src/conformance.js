@@ -114,6 +114,8 @@ function liveState() {
     // over MPP on Tempo (src/server.js marks it when the engine is built).
     cardSubscriptions: subscriptionsEnabled(),
     mppSubscriptions: gateMounted("mppSubscriptions"),
+    // MPP session payments (tempo/session over the channel escrow).
+    mppSession: gateMounted("mppSession"),
     pow: gateMounted("pow"),
     // Signed receipts: the signer is in the chain and a key is loaded.
     receiptSigner: receiptsServed(),
@@ -241,6 +243,27 @@ function tempoRow(L, push) {
         : screenCell(true, `Settled through Tempo's relay (the default): the paying wallet the credential names is checked before the relay is asked, and the sender the relay settled on after it answers; a listed payer is refused before the route runs${push ? " (its transfer is not claimed for the request)" : ", and nothing is broadcast or charged"}. While no list is loaded the screen fails open (served unscreened).`, "mpp-tempo-relay"),
       receipt: cell(true, "Payment-Receipt, naming the Tempo transaction.", "src/mpp-receipt.js"),
       signedReceipt: signedCell(L, "mpp-tempo", "Payment-Receipt"),
+    },
+  };
+}
+
+// MPP session payments (src/mpp-sessions.js): a deposit in a channel, then a
+// signed voucher per call, held and kept on a final 200, collected in aggregate.
+function mppSessionRow(L) {
+  return {
+    id: "mpp:tempo:session", protocol: "mpp", scheme: "tempo", kind: "session", network: TEMPO_CAIP2, ...chainOf(TEMPO_CAIP2), offered: L.mppSession === true,
+    features: {
+      settleAfterAnswer: cell(true, "Each call's price is held on the channel when its voucher is accepted and kept only on a final 200; any other answer gives the hold back to the channel. Kept spend is collected on chain in aggregate.", "src/mpp-sessions.js"),
+      idempotencyKey: cell(true, "Idempotency-Key header, bound to the channel, route, query and body: a key already served, or still running, on that channel is refused (409) before anything is held, so a repeat holds nothing a second time. A call that did not end 200 frees its key.", "src/mpp-sessions.js"),
+      paymentIdentifier: NA("An x402 extension; an MPP credential carries none."),
+      replayGuard: cell(true, "A voucher must raise the channel's accepted total, so a credential sent twice buys once; the hold is one atomic store update per channel across replicas.", "src/mpp-session-store.js"),
+      refundOnChargedFailure: cell(true, "A failed call's hold is credited back to the channel (nothing moves on chain); a credit the channel can no longer take is recorded as owed and repaid on Tempo by the refund run.", "src/mpp-sessions.js"),
+      hangupForgiveness: hangupCell(L, "The hold is credited back to the channel."),
+      sanctionsScreening: L.screenList === "missing"
+        ? screenCell(false, "The session payer screen is in place but no sanctions list is loaded right now, so it fails open: payers are served unscreened until the list loads.", "mpp-session")
+        : screenCell(true, "The channel's payer and voucher signer are checked before the voucher is validated, and again after the hold (a listed payer's hold is credited back and refused). While no list is loaded the screen fails open (served unscreened).", "mpp-session"),
+      receipt: cell(true, "Payment-Receipt (MPP session receipt) on a 200, naming the channel and its accepted total.", "src/mpp-sessions.js"),
+      signedReceipt: signedCell(L, "mpp-session", "Payment-Receipt"),
     },
   };
 }
@@ -403,6 +426,7 @@ export function conformanceRails(L = liveState()) {
   }
   add(tempoRow(L, false));
   add(tempoRow(L, true));
+  add(mppSessionRow(L));
   add(stripeRow(L));
   if (L.lightning) add(lightningRow(L));
   if (L.lnbtc) add(lightningRow(L, { id: "x402:exact:lnbtc", protocol: "x402", scheme: "exact", network: "lnbtc:000000000019d6689c085ae165831e93", offered: true, receipt: "PAYMENT-RESPONSE, naming the payment hash and no payer (Lightning names none).", signedRail: "x402-lnbtc", receiptHeader: "PAYMENT-RESPONSE", requests: LNBTC_REQUESTS }));

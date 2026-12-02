@@ -61,6 +61,14 @@ const FEATURE_IDS = FEATURES.map((f) => f.id);
     await ok(r.offered === false, `${r.id}: offline nothing is mounted, so nothing is offered`);
   }
   for (const r of RAILS) await ok(rows.some((x) => x.id === `x402:exact:${r.caip2}`), `listed chain ${r.name} has an exact row`);
+  // The MPP session rail has its row, offered only while its gate is mounted.
+  {
+    const off = conformanceRails({ x402: false }).find((x) => x.id === "mpp:tempo:session");
+    const on = conformanceRails({ x402: false, mppSession: true, screenList: "fresh" }).find((x) => x.id === "mpp:tempo:session");
+    await ok(off && off.offered === false && on && on.offered === true && on.features.idempotencyKey.supported === true && on.features.settleAfterAnswer.supported === true && on.features.sanctionsScreening.identifier && /payer/.test(on.features.sanctionsScreening.identifier), "the MPP session row: offered only with its gate, keyed replays and settle-after-answer named, its payer screen identified");
+    const noList = conformanceRails({ x402: false, mppSession: true, screenList: "missing" }).find((x) => x.id === "mpp:tempo:session");
+    await ok(noList.features.sanctionsScreening.supported === false && /fails open/.test(noList.features.sanctionsScreening.detail), "with no sanctions list loaded the session screen cell says it fails open");
+  }
   // The lnbtc accept is offered on body-less GETs only, and its row says so.
   {
     const ln = conformanceRails({ lnbtc: true, lightning: true, x402: false });

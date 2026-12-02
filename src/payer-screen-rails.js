@@ -54,6 +54,7 @@ export const PAYER_SCREEN_RAILS = Object.freeze({
   credits: { identifier: null, source: null },
   "card-checkout": { identifier: null, source: null },
   "card-subscription": { identifier: null, source: null },
+  "mpp-session": { identifier: "the channel's payer and authorized voucher signer, and the credential's did:pkh source, before the voucher is validated and again after the hold", source: "src/mpp-sessions.js" },
   "mpp-subscription": { identifier: "the paying wallet the subscription authorization names, and its recent funders, before the first payment and before each renewal", source: "src/mpp-subscriptions.js" },
 });
 
