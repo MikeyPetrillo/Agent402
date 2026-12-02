@@ -4,7 +4,7 @@
 // /guides/agent-to-agent-payments (one agent paying another over x402).
 // Each answers 200 with its own title and canonical, keeps its lead and body
 // short, quotes only prices the catalog serves for the routes it names, and
-// is listed in the sitemap and /llms.txt. The Form 4 page carries the
+// is listed in the sitemap and /llms-full.txt. The Form 4 page carries the
 // source, non-affiliation and not-advice lines, and marks the report product
 // model-backed where it names it.
 //
@@ -45,7 +45,11 @@ try {
   const price = new Map(pricing.endpoints.map((e) => [e.slug, e.price]));
   const pathOf = new Map(pricing.endpoints.map((e) => [e.slug, `${e.method} ${e.path}`]));
   const sitemaps = (await Promise.all(["/sitemap.xml", "/sitemap-pages.xml", "/sitemap-guides.xml"].map(get))).map((r) => r.text).join("\n");
+  // The short index carries the guides index; every guide is in /llms-full.txt
+  // (scripts/test-front-door.js holds the short one to its byte budget).
   const llms = (await get("/llms.txt")).text;
+  const llmsFull = (await get("/llms-full.txt")).text;
+  ok(llms.includes(`${SITE}/guides)`) && llmsFull.includes(`${SITE}/guides)`), "/llms.txt and /llms-full.txt link the guides index");
   const inSitemap = (p) => sitemaps.includes(`<loc>${SITE}${p}</loc>`);
 
   // --- /insider-trades-api ------------------------------------------------
@@ -77,7 +81,7 @@ try {
     const quoted = [...prose.matchAll(/\$\d+(?:\.\d+)?/g)].map((m) => m[0]);
     ok(quoted.length >= 2 && quoted.every((q) => named.has(q)), `${path} quotes only catalog prices (${quoted.join(", ")})`);
     ok(inSitemap(path), `${path} is in the sitemap`);
-    ok(llms.includes(`${SITE}${path}`), `${path} is listed in /llms.txt`);
+    ok(llmsFull.includes(`${SITE}${path}`), `${path} is listed in /llms-full.txt`);
     const hub = await get("/reports/insider");
     ok(hub.text.includes(`href="${path}"`), `/reports/insider links ${path}`);
   }
@@ -102,7 +106,7 @@ try {
     ok(quoted.length >= 2 && quoted.every((q) => named.has(q)), `${path} quotes only catalog prices (${quoted.join(", ")})`);
     for (const href of ["/guides/sell-your-api-over-x402", "/.well-known/agent-card.json", "/.well-known/x402", "/tools/x402-verify", "/guides/smart-order-router"]) ok(html.includes(`href="${href}"`), `${path} links ${href}`);
     ok(inSitemap(path), `${path} is in the sitemap`);
-    ok(llms.includes(`${SITE}${path}`), `${path} is listed in /llms.txt`);
+    ok(llmsFull.includes(`${SITE}${path}`), `${path} is listed in /llms-full.txt`);
     ok((await get("/guides")).text.includes(`href="${path}"`), `/guides lists ${path}`);
     ok((await get("/guides/sell-your-api-over-x402")).text.includes(`href="${path}"`), `the selling guide links ${path}`);
     // The buying sample holds the per-call ceiling the next paragraph advises,
