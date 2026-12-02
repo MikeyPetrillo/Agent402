@@ -11146,6 +11146,13 @@ const asyncJobs = createAsyncJobs({
   // request's quote) on the chain the receipt names, or the meter's amount.
   quoteOf: quotedPriceUsd,
   paidOf: ({ basePriceUsd, receipt, meteredUsd, req }) => paidPriceUsd({ basePriceUsd, caip2: receipt?.network ?? null, meteredUsd, paymentHeader: paymentHeaderOf(req) }),
+  // A job-done email goes only to the email on the credits balance whose key
+  // pays the call (src/job-notify.js): read from the presented key, never
+  // from anything the caller types.
+  accountEmailOf: async (req) => {
+    const m = /^Bearer\s+(a402_[A-Za-z0-9_-]{32,64})\s*$/.exec(String(req.headers?.authorization || ""));
+    return m && _credits ? _credits.emailOfKey(m[1]) : null;
+  },
 });
 // A catalog tool call is always answered in full (src/full-answer.js): the
 // conditional and range request headers are removed here, before every gate,

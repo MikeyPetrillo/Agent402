@@ -2357,7 +2357,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         // shown a key, so the refusal names neither.
         if (grantOf?.(req)) {
           const told = a.reason === "insufficient" ? `The balance is too low for this call ($${item.priceUsd}). Add credits on your balance page.`
-            : a.reason === "daily_cap" ? `This connection's daily spending cap is reached: $${a.spentTodayUsd} of $${a.capUsd} spent today (UTC). Raise the cap on your balance page, or wait for the next day.`
+            : a.reason === "daily_cap" ? `This connection's daily spending cap is reached: $${a.spentTodayUsd} of $${a.capUsd} spent today. It resets at 00:00 UTC; raise the cap on your balance page to keep going now.`
             : a.reason === "frozen" ? "This credits balance is on hold while a payment that loaded it is reviewed, so it cannot pay for calls right now."
             : a.reason === "disabled" ? "This credits balance is disabled."
             : a.reason === "over_call_limit" ? `This call costs $${item.priceUsd}, above the $${a.limitUsd} per-call limit set on this balance. Change it from the balance page.`
@@ -2366,7 +2366,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
           return res.status(402).json({ error: told, reason: a.reason, priceUsd: item.priceUsd, ...(a.limitUsd != null ? { limitUsd: a.limitUsd } : {}), ...(a.reason === "daily_cap" ? { capUsd: a.capUsd, spentTodayUsd: a.spentTodayUsd } : {}), ...creditsTopupFields(baseUrl) });
         }
         const said = a.reason === "insufficient" ? `Insufficient credits: this call costs $${item.priceUsd} and the key holds $${a.balanceUsd}.`
-          : a.reason === "daily_cap" ? `This connection's daily spending cap is reached: $${a.spentTodayUsd} of $${a.capUsd} spent today (UTC). Raise the cap on your balance page, or wait for the next day.`
+          : a.reason === "daily_cap" ? `This connection's daily spending cap is reached: $${a.spentTodayUsd} of $${a.capUsd} spent today. It resets at 00:00 UTC; raise the cap on your balance page to keep going now.`
           : a.reason === "frozen" ? "This credits balance is on hold while a payment that loaded it is reviewed, so it cannot pay for calls right now."
           : a.reason === "unknown" ? "Unknown credits key." : a.reason === "disabled" ? "This credits key is disabled."
           : a.reason === "over_call_limit" ? `This call costs $${item.priceUsd}, above the $${a.limitUsd} per-call limit set on this balance. Change it from the balance page.`
@@ -2578,6 +2578,15 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     };
   }
 
+  /** A presented key -> the email its card checkout gave (where its receipts
+   *  go), or null for an unknown, disabled or refunding balance: presenting
+   *  the key is the proof. Internal; never on a public answer (a job-done
+   *  email goes only here, src/job-notify.js). */
+  async function emailOfKey(keyString) {
+    if (typeof keyString !== "string" || !KEY_RE.test(keyString)) return null;
+    const rec = await readRec(hashKey(keyString));
+    return rec && !rec.disabled && !rec.refundRequest && typeof rec.email === "string" && rec.email ? rec.email : null;
+  }
   /** A presented key -> its id (null for an unknown key): presenting the key is the proof. */
   function keyIdOf(keyString) {
     if (typeof keyString !== "string" || !KEY_RE.test(keyString)) return answer(null);
@@ -2880,5 +2889,5 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const pick = (xs) => { const hit = xs.find((x) => x.rec && x.rec.keyId === keyId); return hit ? microToUsd(hit.rec.balanceMicro) : null; };
     return usePg ? allKeys().then(pick) : pick(allKeys());
   }
-  return { authorizeGrant, grantSpentToday, sessionOwner, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
+  return { authorizeGrant, grantSpentToday, sessionOwner, emailOfKey, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
 }

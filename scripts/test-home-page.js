@@ -7,7 +7,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { stripTags } from "./lib/html-text.js";
 import { ledgerHomePage, cardPayClause, homeDescription, socialCardText } from "../src/ledger-home.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
-import { CATEGORY_LINE, SUPPORT_LINE, leadSentence } from "../src/positioning.js";
+import { CATEGORY_LINE, SUPPORT_LINE, leadSentence, FOR_YOU_LINE, FOR_YOU_SHORT, NEW_HERE_HREF } from "../src/positioning.js";
 import { homeProofFigures } from "../src/home-proof.js";
 import { serverSource } from "./lib/server-source.js";
 
@@ -161,10 +161,17 @@ const catalog = {
   const heroText = stripTags(html.slice(html.indexOf("<header"), html.indexOf("</header>")), "").replace(/\s+/g, " ");
   const lead = leadSentence({ receipts: false });
   ok(heroText.includes(CATEGORY_LINE) && heroText.includes(lead) && heroText.indexOf("An x402 payment settles after a successful answer") > heroText.indexOf(lead) && heroText.indexOf(SUPPORT_LINE.replace(/\.$/, "")) > heroText.indexOf(lead) && !/plus [\d,]+ utilities/.test(html), "the hero states the category, then the lead sentence (payment and trust), then how a call is paid, with the catalog's size as the supporting line");
+  // A newcomer reads what it does for them first, with no wire, coin, chain or
+  // protocol name, and a link to the New here path on /start.
+  const PAY_WORDS = /\b(x402|mpp|usdc|base|wallet|crypto|chain|on-?chain|stablecoins?|proof-of-work|mcp|tokens?)\b/i;
+  ok(heroText.trim().startsWith(FOR_YOU_SHORT) && heroText.indexOf(FOR_YOU_SHORT) < heroText.indexOf(CATEGORY_LINE), "the hero opens with what Agent402 does for you, before the category line");
+  ok([FOR_YOU_LINE, FOR_YOU_SHORT].every((l) => !PAY_WORDS.test(l) && !l.includes("\u2014")), `the for-you lines name no payment or protocol word (${((FOR_YOU_LINE + FOR_YOU_SHORT).match(PAY_WORDS) || ["none"])[0]})`);
+  ok(/aria-label="Open the live view full screen"[^>]*>↗<\/a>/.test(html), "the live panel's full-screen link keeps its name for a screen reader");
+  ok(new RegExp(`<a class="btn btn-secondary" id="hm-new-here" href="${NEW_HERE_HREF}">New here\\?</a>`).test(html) && !/class="hm-foryou"[^>]*>[^<]*<a\b/.test(html), "New here is the hero's secondary button to the /start path; the line above the headline holds no link");
   // Short answers first: one primary action in the hero, and a first call the
   // reader can copy in the agents card (the same origin the page is served from).
   const heroHtml = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
-  ok((heroHtml.match(/class="btn btn-[a-z]+"/g) || []).length === 1 && /class="btn btn-primary" href="\/start">Add to your agent</.test(heroHtml), "the hero carries one action, Add to your agent");
+  ok((heroHtml.match(/class="btn btn-[a-z]+"/g) || []).join() === 'class="btn btn-primary",class="btn btn-secondary"' && /class="btn btn-primary" href="\/start">Add to your agent</.test(heroHtml), "the hero carries its primary action, Add to your agent, and one secondary, New here");
   const agents = html.slice(html.indexOf('class="hm-obsidian hm-door hm-door-agents'), html.indexOf('class="hm-milled hm-door hm-door-people'));
   ok(/data-name="the first call"[\s\S]*?<pre>[\s\S]*?curl (?:"|&quot;)https:\/\/agent402\.tools\/api\/find\?q=whois\+lookup(?:"|&quot;)[\s\S]*?https:\/\/agent402\.tools\/mcp<\/pre>/.test(agents), "the agents card shows a first call: the free find request and the MCP address");
   const proof = homeProofFigures({ external: { value: { count: 40000 }, at: Date.UTC(2026, 10, 11) } });

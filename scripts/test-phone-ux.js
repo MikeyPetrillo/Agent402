@@ -533,7 +533,8 @@ document.addEventListener('DOMContentLoaded',function(){
       return events;
     };
     const look = async (p) => { await p.locator("#phone").scrollIntoViewIfNeeded(); await p.waitForTimeout(300); };
-    const copies = async (p) => { await p.locator("#phone .st-copy").click(); await p.locator('#phone .ml-code[data-name="the first prompt"] .ml-code-copy').click(); await p.waitForTimeout(300); };
+    // Add to Claude leaves the page, so the test stops its navigation and keeps the click.
+    const copies = async (p) => { await p.evaluate(() => document.querySelector("#phone [data-st-install]").addEventListener("click", (e) => e.preventDefault())); await p.locator("#phone [data-st-install]").click(); await p.locator("#phone .st-copy").click(); await p.locator('#phone .ml-code[data-name="the first prompt"] .ml-code-copy').click(); await p.waitForTimeout(300); };
     const grant = (p) => p.evaluate(() => window.__grant());
     const pending = await run(1440, [look, copies]);
     ok(pending.length === 0, `GA: with consent pending, no event goes out (${pending.length})`);
@@ -545,7 +546,7 @@ document.addEventListener('DOMContentLoaded',function(){
     ok(withdrawnAll.some((e) => e[0] === "withdrawn") && withdrawn.length === 0, `GA: after consent is withdrawn, no event goes out though the tag is loaded (${withdrawn.map((e) => e[1]).join(", ") || "none"})`);
     const later = await run(1440, [look, copies, grant, copies]);
     const names = later.map((e) => e[1]).sort();
-    ok(names.join() === "connector_qr_view,connector_url_copy,phone_path_view,test_prompt_copy", `GA: once granted, the views seen before go out and each copy goes out (${names.join(", ")})`);
+    ok(names.join() === "connector_add_click,connector_qr_view,connector_test_view,connector_url_copy,phone_path_view,test_prompt_copy", `GA: once granted, the views seen before go out and each copy goes out (${names.join(", ")})`);
     ok(later.every((e) => e[0] === "event" && JSON.stringify(e[2]) === '{"transport_type":"beacon"}'), "GA: every event carries its name only, no text, URL or parameter");
     const phone = await run(375, [grant, look, copies]);
     ok(!phone.some((e) => e[1] === "connector_qr_view") && phone.some((e) => e[1] === "phone_path_view"), `GA at 375 px: no QR view is sent where the QR is not shown (${phone.map((e) => e[1]).join(", ")})`);

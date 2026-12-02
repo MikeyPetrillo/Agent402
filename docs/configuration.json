@@ -535,7 +535,7 @@
     "INK_RELAYER_RECEIPT_MS": "Ink relayer receipt, in milliseconds.",
     "JEV_DAILY_MAX_TOKENS": "Jev daily maximum tokens.",
     "JEV_MODEL": "Jev model.",
-    "JOB_NOTIFY": "Job-done notices (on, exactly; off by default): an async job or MCP task may name an optional https URL for one signed POST, or one optional email address for one plain message, when it ends (src/job-notify.js); either is held in memory until sent or the job expires.",
+    "JOB_NOTIFY": "Job-done notices (on, exactly; off by default): an async job or MCP task may name an optional https URL for one signed POST, and a job paid with a prepaid credits key may ask for one plain message to the email on that balance (no other address), when it ends (src/job-notify.js); either is held in memory until sent or the job expires.",
     "JOB_NOTIFY_STOPS_DIR": "Directory for the job-done email stop list, one file per stopped address's keyed hash (never an address), when no state database is configured; memory when unset (src/job-notify-stops.js). With a state database each stop is one row in its records table.",
     "JUDGE_MAX_BODY_BYTES": "Judge maximum body bytes.",
     "JUDGE_MAX_QUESTIONS": "Judge maximum questions.",

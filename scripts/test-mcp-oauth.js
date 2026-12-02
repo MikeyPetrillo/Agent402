@@ -1003,7 +1003,7 @@ try {
   ok(!c.json?.result?.isError, "a second call fits under the $0.01 cap");
   c = await call(T.access_token, "sql-guard", { sql: "SELECT 3" });
   const capText = c.json?.result?.content?.[0]?.text || "";
-  ok(c.json?.result?.isError && /daily spending cap is reached/.test(capText) && /\/credits\/account/.test(capText) && /Nothing was charged/.test(capText), "past the cap: a clear tool error with the balance page link, nothing charged");
+  ok(c.json?.result?.isError && /daily spending cap is reached/.test(capText) && /It resets at 00:00 UTC; raise the cap on your balance page/.test(capText) && /\/credits\/account/.test(capText) && /Nothing was charged/.test(capText), "past the cap: a clear tool error that says when the cap resets, with the balance page link, nothing charged");
   c = await call(T.access_token, "memory-read", { key: "k" });
   ok(c.json?.result?.isError && /wallet-identity bound/.test(c.json.result.content[0].text) && /Nothing was charged/.test(c.json.result.content[0].text), "an identity-bound route is refused under a grant");
   c = await call(T.access_token, "seller-payability", { url: "https://seller.example/api" });

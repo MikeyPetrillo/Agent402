@@ -2,12 +2,14 @@
 // /mcp: the real connector (mountMcp) on a server listening on port 0, with
 // an injected paid loopback (as scripts/test-mcp-tasks.js does), so the task
 // path runs as it does in production without a wallet or an upstream.
-//   - _meta["org.agent402/notify-url"] and a notifyEmail tool argument on a
-//     task-eligible call: the CreateTaskResult's _meta hands back the secret
-//     and says a mail will be sent, never the address;
-//   - the tool's input never carries the address;
-//   - on completion: one signed POST and one email, naming the task and its status;
-//   - a private notify URL or a malformed address is refused before the run;
+//   - _meta["org.agent402/notify-url"] on a task-eligible call: the
+//     CreateTaskResult's _meta hands back the secret;
+//   - on completion: one signed POST naming the task and its status;
+//   - a notifyEmail argument (or _meta) is refused before the run: a task is
+//     paid from a wallet, so it has no proven address (an email goes only to
+//     the one on a card-credits balance paying the call, src/job-notify.js),
+//     and the refusal never echoes the address; no mail is ever sent;
+//   - a private notify URL is refused before the run;
 //   - a canceled task sends nothing.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 process.env.AGENT402_MCP_TASK_GATE_MS = "100";
@@ -98,22 +100,20 @@ async function untilDone(taskId) {
 try {
   await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } });
 
-  // 1. A task with both notices.
-  const { json, text } = await call({ [NOTIFY_META]: "https://hooks.receiver.test/tasks" }, { q: "hello", notifyEmail: ADDR });
+  // 1. A task with a notify URL.
+  const { json, text } = await call({ [NOTIFY_META]: "https://hooks.receiver.test/tasks" }, { q: "hello" });
   const handle = json.result;
   const told = handle?._meta?.[NOTIFY_RESULT_META];
   ok(handle?.resultType === "task" && typeof handle.taskId === "string", "the call runs as a task");
-  ok(typeof told?.secret === "string" && told.email === "will-send", "the CreateTaskResult hands back the secret and says a mail will be sent");
-  ok(!text.toLowerCase().includes("inbox.receiver.test"), "the address is not in the answer");
-  ok(seen.length === 1 && seen[0] === JSON.stringify({ q: "hello" }), `the tool's input never carries the address (${seen[0]})`);
+  ok(typeof told?.secret === "string" && !("email" in told), "the CreateTaskResult hands back the secret, and no mail is promised");
+  ok(seen.length === 1 && seen[0] === JSON.stringify({ q: "hello" }), `the tool's input is the call's own (${seen[0]})`);
   const done = await untilDone(handle.taskId);
-  ok(done?.json.result?.status === "completed" && !done.text.toLowerCase().includes("inbox.receiver.test"), "the task completes and tasks/get never shows the address");
-  await waitUntil(() => posts.length >= 1 && mails.length >= 1, { stepMs: 20 });
+  ok(done?.json.result?.status === "completed" && !text.toLowerCase().includes("inbox.receiver.test"), "the task completes");
+  await waitUntil(() => posts.length >= 1, { stepMs: 20 });
   const body = posts[0] ? JSON.parse(posts[0].body) : {};
   ok(posts.length === 1 && posts[0].url === "https://hooks.receiver.test/tasks" && body.id === handle.taskId && body.kind === "mcp-task" && body.status === "completed", "one POST names the task and its status");
   ok(posts[0] && verifySignature(told.secret, posts[0].headers[SIGNATURE_HEADER], posts[0].body), "the POST's signature verifies with the handed-back secret");
-  ok(mails.length === 1 && mails[0].to === ADDR && mails[0].text.includes(handle.taskId) && /tasks\/get/.test(mails[0].text), "one email names the task and how to fetch its result");
-  ok(!notices.has(handle.taskId) && !notices.hasEmail(handle.taskId), "the URL and the address are gone once sent");
+  ok(!notices.has(handle.taskId) && !notices.hasEmail(handle.taskId), "the URL is gone once sent");
 
   // 2. Refusals before the run.
   const before = seen.length;
@@ -121,39 +121,44 @@ try {
   ok(priv.json.result?.isError === true && /public https host/.test(priv.json.result.content?.[0]?.text || "") && seen.length === before, "a notify URL resolving to 10.x is refused before the run");
   const badMail = await call({}, { q: "x", notifyEmail: "a@x.test;b@y.test" });
   ok(badMail.json.result?.isError === true && /one email address/.test(badMail.json.result.content?.[0]?.text || "") && !badMail.text.includes("y.test") && seen.length === before, "two addresses are refused before the run, unechoed");
+  // A task is paid from a wallet: no proven address, so any email is refused before the run.
+  for (const [args, meta, how] of [[{ q: "m", notifyEmail: ADDR }, {}, "a typed address"], [{ q: "m", notifyEmail: true }, {}, "true"], [{ q: "m" }, { "org.agent402/notify-email": ADDR }, "the _meta address"]]) {
+    const r = await call({ [NOTIFY_META]: "https://hooks.receiver.test/mail", ...meta }, args);
+    const t = r.json.result?.content?.[0]?.text || "";
+    ok(r.json.result?.isError === true && /card-credits balance that pays this call/.test(t) && /Nothing was started/.test(t) && !r.text.includes("receiver.test/mail") && !r.text.toLowerCase().includes("inbox.receiver.test") && seen.length === before, `a task's email request is refused before the run, unechoed (${how})`);
+  }
 
   // 3. A canceled task sends nothing.
   delayMs = 2000;
-  const c = await call({ [NOTIFY_META]: "https://hooks.receiver.test/cancel" }, { q: "c", notifyEmail: ADDR });
+  const c = await call({ [NOTIFY_META]: "https://hooks.receiver.test/cancel" }, { q: "c" });
   await rpc("tasks/cancel", { taskId: c.json.result.taskId, _meta: CAPS });
   await sleep(300);
-  ok(posts.length === 1 && mails.length === 1 && !notices.has(c.json.result.taskId) && !notices.hasEmail(c.json.result.taskId), "a canceled task sends nothing and holds nothing");
+  ok(posts.length === 1 && mails.length === 0 && !notices.has(c.json.result.taskId) && !notices.hasEmail(c.json.result.taskId), "a canceled task sends nothing and holds nothing");
 
   // 4. A payment the gate refuses after the window (a slow verify of a forged
   // header): the task ends (failed, or completed carrying the 402 as an error) and nothing is sent, POST or mail.
   delayMs = 400; answerStatus = 402;
-  const forged = await call({ [NOTIFY_META]: "https://hooks.receiver.test/forged" }, { q: "f", notifyEmail: "victim@inbox.receiver.test" });
+  const forged = await call({ [NOTIFY_META]: "https://hooks.receiver.test/forged" }, { q: "f" });
   const fdone = forged.json.result?.taskId ? await untilDone(forged.json.result.taskId) : null;
   await sleep(100);
-  ok(["failed", "completed"].includes(fdone?.json.result?.status) && posts.length === 1 && mails.length === 1, `a task the gate refused sends no POST and no mail (${posts.length} posts, ${mails.length} mails)`);
+  ok(["failed", "completed"].includes(fdone?.json.result?.status) && posts.length === 1 && mails.length === 0, `a task the gate refused sends no POST and no mail (${posts.length} posts, ${mails.length} mails)`);
   // 5. The handler started inside the gate window (payment verified), then
   // the run failed after the task was made: its notice and mail are sent.
   answerStatus = "started-fail";
-  const p0 = posts.length, m0 = mails.length;
-  const sf = await call({ [NOTIFY_META]: "https://hooks.receiver.test/started" }, { q: "s", notifyEmail: "starter@inbox.receiver.test" });
+  const p0 = posts.length;
+  const sf = await call({ [NOTIFY_META]: "https://hooks.receiver.test/started" }, { q: "s" });
   const sdone = sf.json.result?.taskId ? await untilDone(sf.json.result.taskId) : null;
-  await waitUntil(() => posts.length !== p0 && mails.length !== m0, { stepMs: 20 });
-  ok(sf.json.result?.resultType === "task" && sdone && posts.length === p0 + 1 && mails.length === m0 + 1 && mails[mails.length - 1].to === "starter@inbox.receiver.test", `a task whose handler started inside the window and then failed sends its notice and its mail (${posts.length - p0} posts, ${mails.length - m0} mails)`);
+  await waitUntil(() => posts.length !== p0, { stepMs: 20 });
+  ok(sf.json.result?.resultType === "task" && sdone && posts.length === p0 + 1 && mails.length === 0, `a task whose handler started inside the window and then failed sends its notice (${posts.length - p0} posts)`);
   answerStatus = 200;
-  // 6. A run that ends just after the gate window, while the email's
-  // registration is still awaiting the mail path: its notice and its mail
-  // are still sent (they are held before the completion path is attached).
+  // 6. A run that ends just after the gate window: its notice is still sent
+  // (it is held before the completion path is attached).
   delayMs = 150; mailCheckMs = 400;
-  const p1 = posts.length, m1 = mails.length;
-  const fastRun = await call({ [NOTIFY_META]: "https://hooks.receiver.test/fast" }, { q: "fast", notifyEmail: "quick@inbox.receiver.test" });
+  const p1 = posts.length;
+  const fastRun = await call({ [NOTIFY_META]: "https://hooks.receiver.test/fast" }, { q: "fast" });
   const fdone2 = fastRun.json.result?.taskId ? await untilDone(fastRun.json.result.taskId) : null;
-  await waitUntil(() => posts.length !== p1 && mails.length !== m1, { stepMs: 20 });
-  ok(fastRun.json.result?.resultType === "task" && fdone2?.json.result?.status === "completed" && posts.length === p1 + 1 && mails.length === m1 + 1 && mails[mails.length - 1].to === "quick@inbox.receiver.test", `a run that ends while its email registers still sends its notice and its mail (${posts.length - p1} posts, ${mails.length - m1} mails)`);
+  await waitUntil(() => posts.length !== p1, { stepMs: 20 });
+  ok(fastRun.json.result?.resultType === "task" && fdone2?.json.result?.status === "completed" && posts.length === p1 + 1 && mails.length === 0, `a run that ends just after the window still sends its notice (${posts.length - p1} posts)`);
   ok(!notices.has(fastRun.json.result?.taskId) && !notices.hasEmail(fastRun.json.result?.taskId), "...and holds nothing after");
   delayMs = 400; mailCheckMs = 0;
   ok(logs.every((l) => !l.toLowerCase().includes("receiver.test")), "no notice log names the URL or the address");

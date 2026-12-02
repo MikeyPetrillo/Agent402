@@ -20,11 +20,17 @@
 // redirect followed: a 3xx is a failed attempt). One attempt per final state,
 // retried on RETRY_DELAYS_MS on anything but a 2xx or a 410; a 410 ends it.
 //
-// EMAIL: a caller may name one address instead of (or beside) a URL:
+// EMAIL: a caller may ask for one email instead of (or beside) a URL:
 // `notifyEmail` in the REST body or the connector's tool arguments (taken out
 // before the tool sees its input), the X-Agent402-Notify-Email header, or
-// _meta["org.agent402/notify-email"]. Syntax-checked, one address, never
-// echoed in an answer, a log or a listing. One plain message when the run
+// _meta["org.agent402/notify-email"]. ONLY TO A PROVEN ADDRESS: the mail goes
+// to the email on the card-credits balance whose key pays the call (the
+// address its card checkout gave, where its receipts already go; presenting
+// the key is the proof of holding that balance), and nowhere else. The caller
+// asks with `true` (or "account"), or names that same mailbox; any other
+// address, or a call not paid by such a key (a wallet, proof of work, an MCP
+// task), is refused before anything runs, and the refusal never says which
+// address is on file. Never echoed in an answer, a log or a listing. One plain message when the run
 // ends (the id, the final status, the result's link when there is one; never
 // the result), sent through the server's transactional mail path
 // (src/email.js), retried on MAIL_RETRY_DELAYS_MS. Sending is bounded per
@@ -99,6 +105,9 @@ export function asSentence(message) {
   const head = text[0].toUpperCase() + text.slice(1);
   return /[.!?]$/.test(head) ? head : `${head}.`;
 }
+
+/** The refusal for an address the caller has not proven: names no address. */
+export const PROVEN_ONLY = (field) => `"${field}" sends one email only to the address on the card-credits balance that pays this call: pay with that balance's key and send "${field}": true. Otherwise poll the job, or name an https notify URL`;
 
 function refuse(message, statusCode = 400) {
   return Object.assign(new Error(asSentence(message)), { statusCode });
@@ -211,13 +220,18 @@ export function createJobNotices({
     };
   }
 
-  /** Check an address before anything runs: the address, or a 400 when it
-   *  is not one address or notices are not offered. Never echoes it. */
-  function validateEmail(raw, field = "notifyEmail") {
+  /** Check an email request before anything runs: the proven address it
+   *  sends to (`accountEmail`, the email on the credits balance paying the
+   *  call), or a 400 when notices are not offered, the value is not one
+   *  address, or there is no proven address it matches. Never echoes either. */
+  function validateEmail(raw, field = "notifyEmail", { accountEmail = null } = {}) {
     if (!enabled) throw refuse(`"${field}" was sent, but job-done notices are not offered on this server; send the call without it and poll the job instead.`);
-    const to = checkedEmail(raw);
-    if (!to) throw refuse(`"${field}" must be one email address.`);
-    return to;
+    const asked = raw === true || (typeof raw === "string" && /^\s*(?:account|true)\s*$/i.test(raw));
+    const to = asked ? null : checkedEmail(raw);
+    if (!asked && !to) throw refuse(`"${field}" must be true, or one email address.`);
+    const proven = checkedEmail(accountEmail);
+    if (!proven || (to && mailboxKey(to) !== mailboxKey(proven))) throw refuse(PROVEN_ONLY(field));
+    return proven;
   }
 
   /** Hold an address for a job, inside the send bounds. Resolves what the
