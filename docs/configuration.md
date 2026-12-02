@@ -1757,7 +1757,7 @@ holds it.
 | `INDEXNOW_KEY` | Indexnow key (a credential, set on the host). |  | `src/server.js` |
 | `JEV_DAILY_MAX_TOKENS` | Jev daily maximum tokens. |  | `src/tool-judge.js` |
 | `JEV_MODEL` | Jev model. | `jev-1.14.0` | `src/discovery-rerank.js`, `src/tool-judge.js`, `src/tools/judge-kit.js` and 1 more |
-| `JOB_NOTIFY` | Job-done notices (on, exactly; off by default): an async job or MCP task may name an optional https URL for one signed POST, and a job paid with a card-credits key may ask for one plain message to the email on that balance (no other address), when it ends (src/job-notify.js); either is held in memory until sent or the job expires. |  | `src/job-notify.js` |
+| `JOB_NOTIFY` | Job-done notices (on, exactly; off by default): an async job or MCP task may name an optional https URL for one signed POST, and a job paid with a prepaid credits key may ask for one plain message to the email on that balance (no other address), when it ends (src/job-notify.js); either is held in memory until sent or the job expires. |  | `src/job-notify.js` |
 | `JOB_NOTIFY_STOPS_DIR` | Directory for the job-done email stop list, one file per stopped address's keyed hash (never an address), when no state database is configured; memory when unset (src/job-notify-stops.js). With a state database each stop is one row in its records table. |  | `src/job-notify-stops.js` |
 | `KALSHI_TOOLS` | on lists the prediction-market tools that read the Kalshi API; unset or any other value leaves them unlisted and their routes answer a free 503. |  | `src/kalshi-switch.js` |
 | `L402` | on offers L402 (an invoice and a macaroon in WWW-Authenticate) on the routes Lightning pays, over the same wallet and invoice table; anything else: off. |  | `src/lightning-config.js` |
