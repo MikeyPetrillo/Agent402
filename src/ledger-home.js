@@ -28,7 +28,7 @@ import { MAX_FULL_PER_SUB_30D } from "./monitor-scheduler.js";
 import { REPO_URL } from "./repo-link.js";
 import { powCostPhrase } from "./pow.js";
 import { METERED_WIRES, meteredQuoteSentence, flatTiersLine } from "./metered-lead.js";
-import { categoryLine, leadSentence, SUPPORT_LINE } from "./positioning.js";
+import { categoryLine, leadSentence, SUPPORT_LINE, FOR_YOU_LINE, NEW_HERE_HREF, NEW_HERE_LABEL } from "./positioning.js";
 import { receiptsServed } from "./receipt-signing.js";
 // PRICES IN COPY ARE DERIVED, NEVER TYPED.
 //
@@ -248,6 +248,9 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
 .hm-obsidian { border-radius: var(--radius); background: var(--obsidian-bg); color: var(--on-panel); border: 1px solid var(--obsidian-border); box-shadow: inset 0 1px 0 rgba(255,255,255,.10), 0 18px 40px rgba(0,0,0,.22); }
 .hm-kicker { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--accent); margin-bottom: 12px; }
 .hm-h2 { font-weight:700; font-size: var(--fs-3xl); line-height: 1.05; letter-spacing: -.03em; margin: 0; color: var(--ink); text-wrap: balance; }
+/* The newcomer's first line, above the category: what it does for them, and their path. */
+.hm-foryou { font-size: var(--fs-md); line-height: 1.55; color: var(--ink); text-wrap: pretty; }
+.hm-foryou a { display: inline-flex; align-items: center; min-height: 44px; color: var(--ink); font-weight: 600; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; white-space: nowrap; }
 .hm-lede { font-size: var(--fs-lg); line-height: 1.55; color: var(--muted); font-weight: 300; }
 .hm-claim { padding: 22px 24px; display: flex; flex-direction: column; gap: 8px; }
 .hm-claim h3 { font-weight: 600; font-size: var(--fs-lg); line-height: 1.3; letter-spacing: -.01em; margin: 0; color: var(--ink); text-wrap: balance; }
@@ -302,6 +305,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
   <div style="max-width:1180px;margin:0 auto;padding:84px 30px 56px;position:relative;">
     <div class="hm-hero">
       <div class="ml-stagger" style="display:flex;flex-direction:column;gap:26px;">
+        <p class="hm-foryou" style="margin:0;"><span>${esc(FOR_YOU_LINE)}</span> <a id="hm-new-here" href="${NEW_HERE_HREF}">${esc(NEW_HERE_LABEL)}</a></p>
         <h1 class="ml-hero-h1" style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-hero);line-height:.98;margin:0;color:var(--ink);text-wrap:balance;">${esc(categoryLine({ mpp }))}</h1>
         <p class="hm-lede" style="margin:0;text-wrap:pretty;">${leadHtml}</p>
         <p class="hm-support" style="margin:0;font-size:var(--fs-base);line-height:1.55;color:var(--muted);text-wrap:pretty;">An x402 payment settles after a successful answer. ${esc(SUPPORT_LINE)}</p>

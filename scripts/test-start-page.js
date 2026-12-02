@@ -61,6 +61,21 @@ const install = mcpInstallHints(ORIGIN);
 const range = cardReportPriceRange(HUMAN_PRODUCTS);
 
 const allOn = plain(startPage(ORIGIN, catalog, { credits: true, connector: true, storefront: true }));
+
+// ---- the newcomer's path: what it does, then three steps, before any card -----
+{
+  const { FOR_YOU_LINE } = await import("../src/positioning.js");
+  const { START_NEW_HERE_ID } = await import("../src/start-page.js");
+  for (const [label, opts] of [["sales off", { credits: false, connector: false, storefront: false }], ["credits on", { credits: true, connector: true, storefront: true }]]) {
+    const html = startPage(ORIGIN, catalog, opts);
+    const at = (needle) => html.indexOf(needle);
+    const sec = html.slice(at(`<section id="${START_NEW_HERE_ID}"`), at('<section id="apps"'));
+    ok(at(FOR_YOU_LINE) > at("<h1") && at(FOR_YOU_LINE) < at(`<section id="${START_NEW_HERE_ID}"`) && at(`<section id="${START_NEW_HERE_ID}"`) < at('<section id="apps"'), `${label}: the for-you line follows the h1, then New here, then the app cards`);
+    ok(/<h2[^>]*>New here\?<\/h2>/.test(sec) && sec.includes(`href="#${START_PHONE_ID}"`) && sec.includes('href="/recipes"') && sec.includes('href="/tools?phone=1#filter"') && sec.includes('href="/faq"'), `${label}: New here links the phone steps, things to try, phone tools and the answers`);
+    ok(!/\b(wallet|usdc|x402|mpp|crypto|stablecoins?|blockchain|on-?chain|tokens?|gas)\b/i.test(plain(sec)), `${label}: New here names no payment word (${(plain(sec).match(/\b(wallet|usdc|x402|mpp|crypto)\b/i) || ["none"])[0]})`);
+    ok(opts.credits ? /href="\/credits"[^>]*>card credits</.test(sec) && /sign in to the connector/.test(sec) : !/credit|card/i.test(plain(sec)) && sec.includes('href="#fund"'), `${label}: the pay step reads the credits switch`);
+  }
+}
 const allOff = plain(startPage(ORIGIN, catalog, { credits: false, connector: false, storefront: false }));
 const creditsOnly = plain(startPage(ORIGIN, catalog, { credits: true, connector: false, storefront: true }));
 const CONNECTOR_URL = `${ORIGIN}/mcp/credits`;

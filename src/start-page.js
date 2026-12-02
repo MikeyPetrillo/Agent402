@@ -30,6 +30,7 @@ import { CHAIN_PAGES } from "./market-page.js";
 import { qrSvg } from "./qr-svg.js";
 import { COMPANY_MAILBOXES } from "./company.js";
 import { createHash } from "node:crypto";
+import { FOR_YOU_LINE } from "./positioning.js";
 
 // The config files the app steps name (shown as code on the page).
 const CURSOR_CONFIG = "~/.cursor/mcp.json";
@@ -55,6 +56,7 @@ const block = (text, name, style = "margin:auto 0 0") => codeBlock(`<code>${esc(
 // scripts/test-start-page.js runs it through a local /mcp).
 export const START_FIRST_PROMPT = { slug: "hash", input: { text: "hello" }, text: "Use Agent402 to get the SHA-256 hash of the word hello." };
 export const START_PHONE_ID = "phone";
+export const START_NEW_HERE_ID = "new-here";
 // The phone walkthrough (assets/media/, made by scripts/build-phone-walkthrough.js at this size).
 export const START_VIDEO = { width: 390, height: 844, label: "Video of the phone steps on the Start here page" };
 // The menu path in the Claude desktop app and on claude.ai, as the app's own
@@ -252,12 +254,32 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
       <p class="ml-measure" ${P}>More on paying from a wallet: <a href="/how-to-pay" ${A}>how to pay</a>.</p>
     </section>`;
 
+  // The newcomer's path: everyday words until the step where a person pays,
+  // which names card credits while they are on sale and otherwise only links
+  // the wallet section (no payment word before the phone card's pay step:
+  // scripts/test-phone-ux.js).
+  const newHere = [
+    `Add Agent402 to the AI app you already use. On a phone, tap Add to Claude in the <a href="#${START_PHONE_ID}" ${A}>phone steps</a>.`,
+    "Ask the test prompt shown there. When the answer comes back, it works.",
+    `Try <a href="/recipes" ${A}>things you can do</a>, or <a href="/tools?phone=1#filter" ${A}>tools that work on a phone</a>. Free tools need nothing more.`,
+    credits ? `For paid tools, buy <a href="/credits" ${A}>card credits</a>${viaCredits ? " and sign in to the connector with the same email" : ""}.` : `Paid tools are paid per call: <a href="#fund" ${A}>how to pay</a>.`,
+    `Questions? Read the <a href="/faq" ${A}>answers</a>.`,
+  ];
+
   const pageLd = { "@context": "https://schema.org", "@type": "HowTo", name: title, description, url: canonical, author: siteOrgRef(baseUrl),
     step: [...apps, ...wallet.apps].map((a) => ({ "@type": "HowToStep", name: a.name, text: (a.prompt ? [a.step, a.manual, a.copy, a.after, a.then, a.promptLabel, a.prompt, a.success, a.pay, a.spend] : [a.step, a.copy]).filter(Boolean).join(" ") })) };
 
   const body = `
   <div style="max-width:1180px;margin:0 auto;padding:50px 30px 64px;">
-    <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1.02;margin:0 0 40px;text-wrap:balance;">${esc(START_TITLE)}</h1>
+    <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1.02;margin:0 0 16px;text-wrap:balance;">${esc(START_TITLE)}</h1>
+    <p class="ml-measure st-foryou" style="color:var(--ink);font-size:var(--fs-lg);line-height:1.55;margin:0 0 32px;text-wrap:pretty;">${esc(FOR_YOU_LINE)}</p>
+
+    <section id="${START_NEW_HERE_ID}" style="margin-bottom:56px;">
+      <h2 ${H2}>New here?</h2>
+      <ol class="ml-measure st-steps" style="padding-left:22px;margin:0 0 12px;color:var(--ink);font-size:var(--fs-base);line-height:1.6;">
+        ${newHere.map((li) => `<li style="margin:0 0 8px;">${li}</li>`).join("\n        ")}
+      </ol>
+    </section>
 
     <section id="apps" style="margin-bottom:56px;">
       <h2 ${H2}>${viaCredits ? "Add Agent402 and pay by card" : "Add Agent402 to your app"}</h2>

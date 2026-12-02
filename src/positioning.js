@@ -44,3 +44,14 @@ export const LEAD_SENTENCE = leadSentence();
 
 /** The catalog, as a supporting line: evergreen count, never an exact one. */
 export const SUPPORT_LINE = "500+ ready tools on the same rails.";
+
+/** What Agent402 does for a person, before any payment word: the first line
+ *  the home hero and /start show a newcomer (scripts/test-home-page.js and
+ *  scripts/test-start-page.js hold both to it). No wire, coin, chain or
+ *  protocol name: those appear where someone pays or picks a rail. The tasks
+ *  named are /recipes cards (src/recipes-page.js), so each is one a person
+ *  can try from there. */
+export const FOR_YOU_LINE = "Add Agent402 to your AI app, and it can research a topic, summarize a page, make an image and more for you. Many tools are free; the rest are paid per call.";
+/** Where a newcomer starts: the /start section that walks the first call. */
+export const NEW_HERE_HREF = "/start#new-here";
+export const NEW_HERE_LABEL = "New here? Start in three steps";
