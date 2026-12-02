@@ -134,10 +134,10 @@ await gatewayTool.handler({ model: "gpt-4o-mini", messages: msg1(), max_tokens: 
 const list = modelsList();
 ok(list.object === "list" && Array.isArray(list.data) && list.data.length > 10, "models list has OpenAI shape");
 ok(list.data.every((m) => m.object === "model" && m.x402?.priceUsd > 0 && m.x402?.endpoint?.startsWith("/v1")), "every model entry carries x402 tier metadata");
-ok(new Set(list.data.map((m) => m.x402.tier)).size === 10, "all five chat tiers + grounded + ox + embeddings + images + speech represented");
+ok(new Set(list.data.map((m) => m.x402.tier)).size === 9, "all five chat tiers + grounded + embeddings + images + speech represented");
 
 // Catalog invariants: wallet-only-priced routes at OpenAI wire paths.
-ok(LLM_GATEWAY_TOOLS.length === 12, "twelve gateway routes (five chat tiers + grounded + ox + metered, embeddings, rerank, images, speech)");
+ok(LLM_GATEWAY_TOOLS.length === 11, "eleven gateway routes (five chat tiers + grounded + metered, embeddings, rerank, images, speech)");
 
 // Nano tier — priced for loops; nano models keep working on the base tier
 // (drop-in callers can overpay) but tierFor leads with the cheapest home.
@@ -459,7 +459,7 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   ok(promptCacheGet(k3) === null, "different key misses");
 
   ok(GATEWAY_TIER_BY_PATH["/v1/nano/chat/completions"] === "v1-chat-nano", "path -> tier map covers nano");
-  ok(Object.keys(GATEWAY_TIER_BY_PATH).length === 8, "path -> tier map covers the five tiers + grounded + ox + metered");
+  ok(Object.keys(GATEWAY_TIER_BY_PATH).length === 7, "path -> tier map covers the five tiers + grounded + metered");
 
   // The handler writes the cache ONLY when the buyer opted in.
   process.env.OPENROUTER_API_KEY = "test-key";
@@ -1048,7 +1048,9 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
 // moved off google/gemini-2.5-flash-image, shut down upstream 2026-10-02).
 {
   const { validateImagesRequest, IMAGES_PATH, IMAGES_MODEL, LLM_GATEWAY_TOOLS: tools, FLEX_MODELS } = await import("../src/tools/llm-gateway-kit.js");
-  const { OPENROUTER_IMAGES_URL, _resetListingCacheForTest } = await import("../src/tools/llm-images-fast-kit.js");
+  const { OPENROUTER_IMAGES_URL, _resetListingCacheForTest, IMAGE_TIERS, tierLinks } = await import("../src/tools/llm-images-fast-kit.js");
+  // The walk is the chain plus each row-gated link the cost table holds a row for.
+  const imageLinks = tierLinks(IMAGE_TIERS["v1-images"]).length;
   ok(IMAGES_PATH === "/v1/images/generations", "images path constant");
   const imagesTool = tools.find((t) => t.slug === "v1-images");
   ok(imagesTool && imagesTool.route === "POST /v1/images/generations" && imagesTool.price === "$0.080", "images tool registered at the OpenAI wire path");
@@ -1099,7 +1101,7 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   seen = []; reply = () => ({ status: 200, json: { data: [] } });
   await imagesTool.handler({ prompt: "a fox" }).then(
     () => ok(false, "an imageless upstream response must not serve"),
-    (e) => ok(e.statusCode === 502 && /no image/i.test(e.message) && seen.length === 2, "imageless upstream on both links -> 502 (not charged)")
+    (e) => ok(e.statusCode === 502 && /no image/i.test(e.message) && seen.length === imageLinks, `imageless upstream on every link -> 502 (not charged; ${seen.length} of ${imageLinks} links asked)`)
   );
   _resetListingCacheForTest();
   globalThis.fetch = realFetch;
@@ -1507,6 +1509,8 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   const mid = meteredQuoteUsd({ model: "anthropic/claude-opus-5", messages: [{ role: "user", content: "write an essay" }], max_tokens: 2000 });
   const more = meteredQuoteUsd({ model: "anthropic/claude-opus-5", messages: [{ role: "user", content: "write an essay" }], max_tokens: 4000 });
   ok(mid.usd > M.price && more.usd > mid.usd, "the quote grows with max_tokens on a priced model");
+  { const streamed = meteredQuoteUsd({ model: "anthropic/claude-opus-5", messages: [{ role: "user", content: "write an essay" }], max_tokens: 2000, stream: true, stream_options: { include_usage: true } });
+    ok(streamed.usd === mid.usd, `a streamed request quotes what the same request unstreamed quotes (${streamed.usd} vs ${mid.usd})`); }
   {
     // Above the plateau the quote is the marked-up worst case plus the meter
     // floor (one settlement), rounded up to a micro-dollar; on it, the from price.

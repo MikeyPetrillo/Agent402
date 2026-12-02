@@ -1829,8 +1829,12 @@ function estimateInputTokens(body, imageCount) {
   // and billed per image at the model family's figure instead. Exact-BPE via gpt-tokenizer (o200k),
   // counted in bounded pieces (see countTokensBounded); deterministic, so the
   // prompt-cache key stays stable.
+  // The delivery switches (stream, stream_options) are no prompt text either:
+  // a streamed and an unstreamed request for the same answer quote the same.
   const probe = { ...body };
   delete probe.max_tokens;
+  delete probe.stream;
+  delete probe.stream_options;
   const text = JSON.stringify(probe, (k, v) => (k === "image_url" ? undefined : v));
   return Math.ceil(countQuoteTokens(text) * TOKEN_SAFETY) + imageTokensOfBody(body, imageCount);
 }
