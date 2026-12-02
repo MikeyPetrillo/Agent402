@@ -43,7 +43,7 @@ ok(!U.upstreamCostsGaps().includes(`models[${REPORT_SYNTH_MODEL}]`), "and the ga
 ok(EXAMPLE.models.some(([p]) => p === REPORT_SYNTH_MODEL), "docs/example-upstream-costs.json carries the newer model's row");
 
 // ---- every report kit takes the decision from the one module ----
-const KITS = ["research-deep-kit", "dossier-kit", "domain-audit-kit", "filing-watch-kit", "fund-report-kit", "insider-flow-kit", "token-risk-kit", "ticker-pack-kit", "recall-report-kit", "token-brief-kit", "linkedin-article-kit"];
+const KITS = ["research-deep-kit", "dossier-kit", "domain-audit-kit", "filing-watch-kit", "fund-report-kit", "insider-flow-kit", "token-risk-kit", "ticker-pack-kit", "recall-report-kit", "token-brief-kit", "linkedin-article-kit", "contractor-report-kit"];
 for (const kit of KITS) {
   const src = readFileSync(new URL(`../src/tools/${kit}.js`, import.meta.url), "utf8");
   const calls = (src.match(/reportSynthModel\(\)/g) || []).length;

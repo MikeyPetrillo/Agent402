@@ -22,11 +22,11 @@ import { ceilingPassed } from "../run-ceiling.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { notChargedHere } from "../not-charged.js";
 import { contractorReportEnabled, contractorReportNotOffered } from "../contractor-report-switch.js";
+import { reportSynthModel, REPORT_SYNTH_MODEL, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
 
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
-const SYNTH = "anthropic/claude-opus-5";
-export const CONTRACTOR_MODELS = [SYNTH];
+export const CONTRACTOR_MODELS = [...REPORT_SYNTH_MODELS];
 // Priced and capped as the recall report is: one synthesis call over a
 // records block of the same order (rows of public records, no web search).
 export const CONTRACTOR_TIERS = {
@@ -360,7 +360,7 @@ ${material}`;
 
     let spent = 0;
     steps.next("writing report");
-    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: SYNTH, messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: reportReasoning(SYNTH) }, SYNTH_TIMEOUT_MS, user), t.words);
+    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: reportReasoning(reportSynthModel()) }, SYNTH_TIMEOUT_MS, user), t.words);
     spent += synthCalls.reduce((a, c) => a + costOf(c), 0);
     // Links only to listed sources, no images or HTML (src/report-grounding.js).
     const prose = sanitizeReportProse(proseOf(sd, cutShort), numbered);
@@ -377,7 +377,7 @@ ${material}`;
       disclaimer: CONTRACTOR_DISCLAIMER, tier: tierSlug, query, queryType: pr.queryType, match: { mode: matchMode, kind: pr.match.kind, organization: pr.match.organization, ueis: pr.match.ueis, organizations: pr.match.organizations }, window: pr.window, currentFiscalYear: pr.currentFy,
       awards_shown: pr.awards.length, contract_awards_total: pr.counts ? pr.counts.contracts : null, award_counts: pr.counts, totals: pr.totals,
       recipient_names_shown: pr.recipientNames.length, exclusions_checked: false, reads: pr.status, search_filters: pr.filters,
-      attribution: NAME_ATTRIBUTION, citation, sources_cited: numbered.length, synthesis_model: SYNTH,
+      attribution: NAME_ATTRIBUTION, citation, sources_cited: numbered.length, synthesis_model: reportSynthModel(),
     };
     const out = { report, query, sources: numbered, tables, meta, grounding };
     recordCompositeUsage({ slug: tierSlug, upstreamUsd: spent, ok: true, priceUsd: priceUsdOf(CONTRACTOR_TIERS[tierSlug]) });
@@ -409,7 +409,7 @@ const OUT_EXAMPLE = {
   query: "Example Systems",
   sources: [{ n: 1, title: "Largest prime contract awards matching \"Example Systems\" - USAspending.gov award search (largest first)", url: "https://api.usaspending.gov/api/v2/search/spending_by_award/" }],
   tables: [{ name: "awards", label: "Largest prime contract awards", columns: ["Award ID", "Award amount (USD)", "Recipient", "UEI", "Awarding agency", "Sub agency", "Type", "Start", "End", "Description", "Record"], rows: [["EX0001234C0001", 250000, "EXAMPLE SYSTEMS INC", "ABC123DEF456", "Department of Example", "Office of Example", "DEFINITIVE CONTRACT", "2024-01-15", "2026-01-14", "Software maintenance services", "https://www.usaspending.gov/award/CONT_AWD_EX0001234C0001_0000_-NONE-_-NONE-"]] }],
-  meta: { disclaimer: CONTRACTOR_DISCLAIMER, tier: "contractor-report", query: "Example Systems", queryType: "name", awards_shown: 15, contract_awards_total: 42, exclusions_checked: false, sources_cited: 6, synthesis_model: SYNTH },
+  meta: { disclaimer: CONTRACTOR_DISCLAIMER, tier: "contractor-report", query: "Example Systems", queryType: "name", awards_shown: 15, contract_awards_total: 42, exclusions_checked: false, sources_cited: 6, synthesis_model: REPORT_SYNTH_MODEL },
   grounding: { verdict: "ok", checked: 31, unsupportedCount: 0 },
 };
 

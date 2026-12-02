@@ -183,7 +183,7 @@ try {
     ok(toolErrorFields(Object.assign(new Error("x"), { statusCode: 422, candidates: e.candidates })).candidates === undefined && toolErrorFields(Object.assign(new Error("x"), { statusCode: 422, hint: "ambiguous-recipient", candidates: [{ name: "A\u0000B", ueis: ["bad", "ZZZ999YYY888"], duns: "123456789" }] })).candidates[0].ueis.join() === "ZZZ999YYY888", "control: only that refusal carries candidates, each held to a name and well-formed UEIs");
     // The settle point belongs to the synthesis call: the refusal is thrown before the handler reaches it.
     const kitSrc = readFileSync(new URL("../src/tools/contractor-report-kit.js", import.meta.url), "utf8");
-    ok(kitSrc.indexOf("throw ambiguousRecipient(") > 0 && kitSrc.indexOf("throw ambiguousRecipient(") < kitSrc.indexOf("reportChat({ model: SYNTH"), "the refusal sits before the synthesis call, the run's settle point");
+    ok(kitSrc.indexOf("throw ambiguousRecipient(") > 0 && kitSrc.indexOf("throw ambiguousRecipient(") < kitSrc.indexOf("reportChat({ model: reportSynthModel()"), "the refusal sits before the synthesis call, the run's settle point");
     stub(several);
     prose = "## Snapshot\nContract obligations were $749,000.25 [2].";
     const any = await handler({ recipient: "Example Sys", match: "any" });
