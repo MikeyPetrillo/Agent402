@@ -225,32 +225,14 @@ Other hosts (Claude Code, Cursor, Continue, ElizaOS, AgentCore, any OpenAI SDK):
 
 ## LLM gateway (`/v1`) - chat, embeddings, rerank, images, speech & finished reports, pay per call
 
-**Call a model: the metered route is the default.** `POST /v1/metered/chat/completions`
-(and the Anthropic Messages and OpenAI Responses twins, `/v1/metered/messages` and
-`/v1/metered/responses`) serves third-party models with no API key, no signup and no
-account, paid per call in USDC over x402 or MPP (a prepaid credits key also works, see
-[For humans](https://github.com/MikeyPetrillo/Agent402/wiki/Reports-and-Monitors#for-humans-reports-and-monitors)). The 402 quotes this exact request from
-its own body (the input estimated from its tokens with headroom, plus your
-`max_tokens`, at the model's list price plus a fee). On x402, Tempo and credits,
-settlement never exceeds that quote: an `exact` payer pays the quote, and an `upto`
-payer (where the 402 offers it) or a credits key settles what the answer used; a card
-payment adds the processor fee. Set a client timeout of at least 120 s: the answer is
-generated and the payment settled before the response is sent, which takes a few seconds
-on most calls and longer for long answers, and a client that disconnects after the
-payment settles is charged without the answer (the charge is recorded as owed and
-reviewed for a refund).
-
-The gateway is an Agent402 service: it prices each call before it runs (a flat tier price, or a quote from the request on the metered routes), routes `auto` chat calls to a model chosen for the task, falls back to the next model on a chat tier when one fails, and signs a receipt for each settled paid answer.
-
-```bash
-curl -i -X POST https://agent402.tools/v1/metered/chat/completions -H 'content-type: application/json' \
-  -d '{"model":"anthropic/claude-haiku-4.5","messages":[{"role":"user","content":"Summarize x402 in one line"}],"max_tokens":200}'
-# unpaid: HTTP 402 quoting this body; an x402 or MPP client pays the quote and resends
-```
-
-The flat tiers below stay as the predictable-price option: point any OpenAI SDK at
-`base_url = https://agent402.tools/v1` (or `/v1/nano`, `/v1/pro`, `/v1/premium`) for one
-price per call whatever the length.
+Every `/v1` route on one table; the metered route is the default way to call a model
+([above](#call-a-model-metered-by-default)), and the flat tiers are the predictable-price
+option: point any OpenAI SDK at `base_url = https://agent402.tools/v1` (or `/v1/nano`,
+`/v1/pro`, `/v1/premium`) for one price per call whatever the length. Set a client timeout
+of at least 120 s: the answer is generated and the payment settled before the response is
+sent, which takes a few seconds on most calls and longer for long answers, and a client
+that disconnects after the payment settles is charged without the answer (the charge is
+recorded as owed and reviewed for a refund).
 
 | Endpoint | Price | Serves |
 |---|---|---|

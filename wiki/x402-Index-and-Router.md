@@ -327,7 +327,7 @@ words, so one seller's twenty narrow routes could out-rank a general tool that
 does the job. A judgment model now reads a shortlist - at most two rows per
 seller, plus the best matches from the local catalog - and moves the listing that
 actually does the task to the top; when several do it equally well, the cheapest
-wins. It never adds a seller the settlement gate did not admit, it can say "none
+wins. It chooses only among sellers the settlement gate admitted, it can say "none
 of these" (route-execute then refuses before anything is paid), and it fails open
 to the lexical order. The tools themselves still run no model; this is only how
 the router chooses.

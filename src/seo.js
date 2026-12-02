@@ -722,7 +722,7 @@ ${flatTiersLine()}
 - [/SKILL.md](${baseUrl}/SKILL.md): agent-onboarding skill sheet - setup (MCP server / SDK / plain HTTP), discover, pay (x402, MPP or proof-of-work), read the 402, common issues. Start here if you are setting Agent402 up for the first time
 - [/guides](${baseUrl}/guides): every guide by task - paying, verifying, selling, crawlers and the model gateway
 - [/guides/pay-for-an-api-without-signing-up](${baseUrl}/guides/pay-for-an-api-without-signing-up): how an agent pays for an API with no account or key - the 402 quote, the wallet signature, the receipt, and proof-of-work for the pure-CPU tools
-- [/guides/verify-signed-receipts](${baseUrl}/guides/verify-signed-receipts): checking a paid call - what a signed receipt names, where it arrives, and how to verify it offline or with one free call
+- [/guides/verify-signed-receipts](${baseUrl}/guides/verify-signed-receipts): checking a paid call - what a signed receipt names, where it arrives, and how to verify it offline or with one free call.
 - [/insider-trades-api](${baseUrl}/insider-trades-api): SEC Form 4 filings against a US ticker by API, and the model-backed insider flow report; public SEC data, information only, not investment advice
 - [/crypto-history-stats-api](${baseUrl}/crypto-history-stats-api): a coin's past year as computed statistics by API (one-year return, largest drawdown, annualized volatility) and a stablecoin's worst distance from its peg over 24 hours and 7 days; computed figures, not a price series; Powered by CoinGecko (https://www.coingecko.com/en/api); information only, not investment advice
 - [/api/search](${baseUrl}/api/search): live web search (title, URL, snippet). Start here to discover pages; follow with extract or answer

@@ -1954,7 +1954,7 @@ code, never in git. If you prefer managed custody, Coinbase's
 email-login wallets where you never handle keys at all; everything below
 works the same since only addresses are exchanged.
 
-## 2. Rehearse on testnet (free money)
+## 2. Rehearse on testnet (test money)
 
 Fund the new address with testnet USDC via the paid
 [\`testnet-fund\`](/tools/testnet-fund) tool - a tenth of a cent buys a

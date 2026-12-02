@@ -1231,7 +1231,7 @@
     "WISH_RETENTION_DAYS": "Wish retention, in days.",
     "WISH_STALE_DAYS": "Wish stale, in days.",
     "X402_BATCH_CLAIM_INTERVAL_SECONDS": "Interval between x402 payment channel claim passes, in seconds.",
-    "TEMPO_SESSION_OPERATOR_KEY": "Turns MPP session payments on: the key (0x-prefixed, 32 bytes, hex) of the operator every session channel names. It signs settlement and close transactions and pays their fees; settled money goes from the escrow to the Tempo receiving address, never to this key. It must not be the receiving address's key. Unset turns sessions off. Never printed.",
+    "TEMPO_SESSION_OPERATOR_KEY": "Turns MPP session payments on: the key (0x-prefixed, 32 bytes, hex) of the operator every session channel names. It signs settlement and close transactions and pays their fees; settled money goes from the escrow to the Tempo receiving address, not to this key. It must not be the receiving address's key. Unset turns sessions off. Never printed.",
     "MPP_SESSION_STORE": "Store for MPP session channel state when no state database and no Redis is configured; memory names the single-process store (lost on restart).",
     "MPP_SESSION_SLUGS": "Narrows MPP session payments to these tool slugs (comma list); unset offers them on every eligible tool.",
     "MPP_SESSION_CHANNEL_MAX_UNSETTLED_USD": "Most spend one MPP session channel may hold accepted and not yet settled, in USD (default 2); a call past it settles first, and when that cannot land its 402 leaves the session offer out.",
