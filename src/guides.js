@@ -1141,8 +1141,8 @@ A worked chain of paid stages is in [content pipelines](/guides/content-pipeline
     md: `
 A content pipeline turns a topic into a finished piece: find the facts, write
 the script, voice it, illustrate it, transcribe it, subtitle it, dub it and
-check the files. Here each stage is one paid call to the same service, paid
-from one wallet over x402 or MPP, with no API key and no account to open.
+check the files. Here each stage is one paid call to one service, paid
+from one wallet over x402 or MPP, with no API key and no account.
 
 Most stages are model-backed: a model answers, writes, speaks, draws, listens
 or translates. Subtitle conversion and the media checks are deterministic code.
@@ -1166,7 +1166,7 @@ or translates. Subtitle conversion and the media checks are deterministic code.
 | Audio track to MP3 | \`audio-convert\` | {{price:audio-convert}} | no | {{jobs:audio-convert}} |
 | Loudness | \`audio-normalize\` | {{price:audio-normalize}} | no | {{jobs:audio-normalize}} |
 
-Prices are read from [/api/pricing](https://agent402.tools/api/pricing) when
+Prices come from [/api/pricing](https://agent402.tools/api/pricing) when
 this page renders. Each example below is the tool's published example.
 
 ## Set up once
@@ -2783,7 +2783,7 @@ and logs that x402 payment is unavailable.
 
 Use model \`auto\` or any id from \`GET /v1/models\`. Run
 \`npx agent402-model-provider permit2-approve\` once to settle metered calls at actual
-usage plus the per-request fixed part the quote carries, instead of the quote. The proxy also answers the Anthropic wire
+usage plus the quote's fixed part, instead of the quote. The proxy also answers the Anthropic wire
 (\`POST /v1/messages\`), so Claude Code pays from the same wallet (next section).
 
 ## Claude Code
@@ -2811,7 +2811,7 @@ claude --model anthropic/claude-sonnet-5.5
 Verified 2026-08-27 with claude-cli 2.1.250: a full turn (110 KB system
 prompt + 22 tool schemas, adaptive thinking, streaming) and a tool-use round
 trip both complete; each turn is quoted from its own body (\`/v1/metered\`
-accepts bodies to 1 MB, with at least 200k input chars) and an upto payment settles actual usage plus the per-request fixed part the quote carries. Not carried on this wire:
+accepts bodies to 1 MB, with at least 200k input chars) and an upto payment settles actual usage plus the quote's fixed part. Not carried on this wire:
 \`output_config\`, \`context_management\` (dropped, the model default applies)
 and server-side tools (web search, computer use) - Claude Code's own tools are
 client tools and work as usual.
