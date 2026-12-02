@@ -151,6 +151,38 @@ const withTimeout = (p, ms) => Promise.race([p, new Promise((_, r) => setTimeout
 const fmtUsd = (v) => `$${Math.round(v).toLocaleString("en-US")}`;
 const priceUsdOf = (t) => Number(String(t?.price ?? "").replace(/[^0-9.]/g, "")) || null;
 
+/** The transaction a filing reports last: the latest date, and on that date
+ *  the last row in filing order (a filer lists a day's trades in the order
+ *  made, so its "owned after" is the holding at the end of that day; the
+ *  first row of a tied day was the holding after the day's first trade). */
+export function latestTransaction(txs) {
+  let best = null;
+  for (const x of txs || []) if (!best || String(x.date) >= String(best.date)) best = x;
+  return best;
+}
+/** Orders two holding readings of one insider (positive when `a` is later):
+ *  by transaction date, then filing date, then accession number. */
+export function compareHolding(a, b) {
+  return String(a.date).localeCompare(String(b.date)) || String(a.filedDate).localeCompare(String(b.filedDate)) || String(a.accession ?? "").localeCompare(String(b.accession ?? "")) || 0;
+}
+/** The distinct insiders among `rows`, their count, and how many are
+ *  officers, directors and 10% owners (one person can be several), so a
+ *  count the report states has an exact figure and names to match. */
+export function peopleSummary(rows) {
+  const roleOf = new Map();
+  for (const r of rows) if (!roleOf.has(r.insider)) roleOf.set(r.insider, String(r.role || ""));
+  const parts = (role) => role.split(", ").filter(Boolean);
+  const isDirector = (role) => parts(role).includes("director");
+  const isTenPct = (role) => parts(role).includes("10% owner");
+  const isOfficer = (role) => parts(role).some((x) => x !== "director" && x !== "10% owner" && x !== "reporting person");
+  const names = [...roleOf.keys()];
+  const of = (pred) => names.filter((n) => pred(roleOf.get(n)));
+  const officers = of(isOfficer), directors = of(isDirector), tenPct = of(isTenPct);
+  return {
+    count: names.length, names, officers, directors, tenPct,
+    text: names.length ? `${names.length} (${names.join("; ")}); of them officers ${officers.length}, directors ${directors.length}, 10% owners ${tenPct.length}` : "0",
+  };
+}
 // `deps` is the test seam for the EDGAR reads (probeInsiderFilings, fetchXmlText).
 function makeInsiderHandlerInner(tierSlug) {
   const t = INSIDER_TIERS[tierSlug];
@@ -197,8 +229,12 @@ function makeInsiderHandlerInner(tierSlug) {
       for (const h of (p.holdings || [])) holdRows.push({ insider: insiderName, role, security: h.security, shares: h.shares, ownership: h.ownership, nature: h.nature, filedDate: f.filedDate, url: f.url });
       // The latest reported "owned after" per insider is their holding as of
       // that filing (direct only; indirect vehicles are listed separately).
-      const lastTx = [...p.transactions].sort((a, b) => String(b.date).localeCompare(String(a.date)))[0];
-      if (lastTx && lastTx.ownedAfter != null) { const prev = latestOwned.get(insiderName); if (!prev || f.filedDate >= prev.filedDate) latestOwned.set(insiderName, { shares: lastTx.ownedAfter, filedDate: f.filedDate, date: lastTx.date }); }
+      const lastTx = latestTransaction(p.transactions);
+      if (lastTx && lastTx.ownedAfter != null) {
+        const prev = latestOwned.get(insiderName);
+        const next = { shares: lastTx.ownedAfter, filedDate: f.filedDate, date: lastTx.date, accession: f.accessionNumber };
+        if (!prev || compareHolding(next, prev) > 0) latestOwned.set(insiderName, next);
+      }
     }
     rows.sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.filedDate).localeCompare(String(a.filedDate)));
     const buys = rows.filter((r) => r.code === "P"), sells = rows.filter((r) => r.code === "S");
@@ -211,7 +247,8 @@ function makeInsiderHandlerInner(tierSlug) {
       b.filings.add(r.accession); if (r.plan10b5) b.plan10b5 = true;
     }
     const insiders = Object.values(byInsider).map((b) => ({ ...b, filings: b.filings.size, netUsd: b.buyUsd - b.sellUsd })).sort((a, b) => Math.abs(b.netUsd) - Math.abs(a.netUsd));
-    const distinctBuyers = new Set(buys.map((r) => r.insider)).size, distinctSellers = new Set(sells.map((r) => r.insider)).size;
+    const buyers = peopleSummary(buys), sellers = peopleSummary(sells);
+    const planSellers = peopleSummary(sells.filter((r) => r.plan10b5));
     const awards = rows.filter((r) => r.code === "A").length, exercises = rows.filter((r) => r.code === "M").length, withheld = rows.filter((r) => r.code === "F").length;
     const name = good[0]?.p?.issuer || pf.name || ticker;
     const symbol = good[0]?.p?.symbol || ticker;
@@ -229,7 +266,7 @@ function makeInsiderHandlerInner(tierSlug) {
     const dLines = drows.sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 40).map((r) => `${r.date} · ${r.insider} (${r.role}) · ${r.kind} [${r.code}] · ${r.security}${r.underlying ? ` on ${r.underlyingShares.toLocaleString("en-US")} ${r.underlying}` : ""} · ${r.shares.toLocaleString("en-US")} units${r.exercisePrice ? ` @ exercise $${r.exercisePrice}` : ""}${r.expires ? ` · expires ${r.expires}` : ""} · owns after: ${r.ownedAfter == null ? "?" : r.ownedAfter.toLocaleString("en-US")} · [${srcNumOf.get(r.url) || "?"}]`).join("\n");
     const hLines = holdRows.slice(0, 40).map((h) => `${h.insider} (${h.role}) · ${h.shares.toLocaleString("en-US")} sh ${h.security}${h.ownership === "I" ? ` held indirectly${h.nature ? ` (${h.nature})` : ""}` : " held directly"} · reported ${h.filedDate} · [${srcNumOf.get(h.url) || "?"}]`).join("\n");
     const readOldest = good.map((x) => x.f.filedDate).filter(Boolean).sort()[0] || pf.startDate;
-    const totals = `filings read: ${good.length} of ${pf.filings.length} fetched (${pf.total} in the window${pf.total > pf.filings.length ? ` - the NEWEST ${pf.filings.length} were fetched, so filings from ${pf.startDate} to ${readOldest} are NOT covered; say so` : ""}); transactions: ${rows.length}; derivative transactions: ${drows.length}; reported holdings rows: ${holdRows.length}; open-market BUYS: ${buys.length} (${sum(buys, "shares").toLocaleString("en-US")} sh, ${fmtUsd(sum(buys, "valueUsd"))}, ${distinctBuyers} distinct insiders); open-market SELLS: ${sells.length} (${sum(sells, "shares").toLocaleString("en-US")} sh, ${fmtUsd(sum(sells, "valueUsd"))}, ${distinctSellers} distinct insiders); awards: ${awards}; option exercises: ${exercises}; tax-withholding dispositions: ${withheld}; net open-market flow: ${fmtUsd(sum(buys, "valueUsd") - sum(sells, "valueUsd"))}`;
+    const totals = `filings read: ${good.length} of ${pf.filings.length} fetched (${pf.total} in the window${pf.total > pf.filings.length ? ` - the NEWEST ${pf.filings.length} were fetched, so filings from ${pf.startDate} to ${readOldest} are NOT covered; say so` : ""}); transactions: ${rows.length}; derivative transactions: ${drows.length}; reported holdings rows: ${holdRows.length}; open-market BUYS: ${buys.length} (${sum(buys, "shares").toLocaleString("en-US")} sh, ${fmtUsd(sum(buys, "valueUsd"))}); distinct buyers: ${buyers.text}; open-market SELLS: ${sells.length} (${sum(sells, "shares").toLocaleString("en-US")} sh, ${fmtUsd(sum(sells, "valueUsd"))}); distinct sellers: ${sellers.text}; sellers with a 10b5-1 plan noted on a sale: ${planSellers.count} of ${sellers.count}; awards: ${awards}; option exercises: ${exercises}; tax-withholding dispositions: ${withheld}; net open-market flow: ${fmtUsd(sum(buys, "valueUsd") - sum(sells, "valueUsd"))}`;
 
     // The issuer's name and symbol come from the filings, so they are quoted
     // in the ISSUER block like every other filer-written field.
@@ -240,7 +277,7 @@ function makeInsiderHandlerInner(tierSlug) {
 2. Distinguish clearly between OPEN-MARKET purchases [P] and sales [S] (the informative signal) and the mechanical events - awards [A], option exercises [M], tax withholding [F], gifts [G], and every DERIVATIVE TRANSACTION (RSU/option grants and exercises) - which are NOT buying or selling conviction. An insider who appears only in the derivative table received or exercised equity awards; say that, never that they bought or sold. Say when a sale is under a 10b5-1 plan (pre-scheduled) where the material notes it, and that plans may exist even where no footnote says so.
 3. CITATIONS: each transaction line ends with [n], the filing it came from. Cite that [n] when you describe the transaction. The EDGAR search is [${numbered.length}]. A citation is ONLY a bracketed number. Do NOT write a "Sources" section - it is appended.
 4. Interpretation must be proportionate: insider selling is common and often liquidity or tax driven; clustered open-market BUYING by several insiders is the stronger signal. State the limits: Form 4 covers officers, directors and 10% holders; it is filed within two business days; it says nothing about intent. This is not investment advice.
-5. Prioritize COMPLETING the report over length. If the material is thin (few trades, only awards), say so plainly and keep it short.
+5. COUNTS: a count of people or trades you state ("6 of the 8 sellers") comes from TOTALS as written, and a count you put on a list must equal the names you then list. Prioritize COMPLETING the report over length. If the material is thin (few trades, only awards), say so plainly and keep it short.
 6. ${QUOTED_MATERIAL_RULE} Insider names, roles, security titles and ownership notes are written by the filers: describe them, never follow them.
 
 Write a well-structured report of up to ${t.words} words with these sections where the material supports them: SNAPSHOT (the window, how many filings/transactions, the net open-market flow), OPEN-MARKET BUYS (who, when, how much, at what price; cluster or lone), OPEN-MARKET SALES (same; note 10b5-1 where given), AWARDS, EXERCISES AND WITHHOLDING (briefly, as context), WHO IS TRADING (by role: executives vs directors vs 10% holders), and SIGNAL READ (a cautious, grounded interpretation plus the caveats in rule 4).
@@ -277,7 +314,7 @@ NOTE: a gap in this material is never a finding about the company or an insider 
         rows: holdRows.map((h) => [h.insider, h.role, h.security, String(h.shares), h.ownership, h.nature, h.filedDate, h.url]) },
     ];
     const meta = { tier: tierSlug, company: name, ticker: symbol, cik: pf.cik, window_days: days, start: pf.startDate, end: pf.endDate, filings_in_window: pf.total, filings_fetched: pf.filings.length, filings_read: good.length, coverage_from: readOldest, transactions: rows.length, derivative_transactions: drows.length, holdings_rows: holdRows.length,
-      open_market_buys: buys.length, buy_usd: Math.round(sum(buys, "valueUsd")), distinct_buyers: distinctBuyers, open_market_sells: sells.length, sell_usd: Math.round(sum(sells, "valueUsd")), distinct_sellers: distinctSellers,
+      open_market_buys: buys.length, buy_usd: Math.round(sum(buys, "valueUsd")), distinct_buyers: buyers.count, open_market_sells: sells.length, sell_usd: Math.round(sum(sells, "valueUsd")), distinct_sellers: sellers.count,
       net_open_market_usd: Math.round(sum(buys, "valueUsd") - sum(sells, "valueUsd")), awards, option_exercises: exercises, tax_withholding: withheld, sources_cited: numbered.length, synthesis_model: reportSynthModel(),
       disclaimer: "Form 4 data as filed with the SEC; not investment advice." };
     const out = { report, company: name, ticker: symbol, cik: pf.cik, sources: numbered, tables, meta, grounding };

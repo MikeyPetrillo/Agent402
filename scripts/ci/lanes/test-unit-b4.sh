@@ -134,7 +134,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (155 scripts, one process each)
+# @step 3: Offline suites (156 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth init: one command writes a 0600 config (fresh secret and admin token, refusals for a payTo without a facilitator and a root listing) that boots with --config (bots 402, browsers proxied free, the environment wins); a listed gate serves /.well-known/x402, answers the index probe and router 402, and the index's manifest reader lists it (real CLI process vs stub facilitator)
@@ -377,6 +377,8 @@ t node scripts/test-ipo-dedupe.js
 t node scripts/test-13f-amendment-order.js
 # Insider reports keep only Form 4 filings whose issuer is the company (offline)
 t node scripts/test-insider-issuer-filter.js
+# Insider report holdings read the last trade of the latest day; totals name each buyer and seller with exact counts (offline)
+t node scripts/test-insider-report.js
 # EDGAR financials pick ~3- and ~12-month periods; fallback tags labeled as what they measure (offline)
 t node scripts/test-edgar-period-pick.js
 # 13G cover: an empty or absent tag falls through and reads as unknown, never 0 (offline)
