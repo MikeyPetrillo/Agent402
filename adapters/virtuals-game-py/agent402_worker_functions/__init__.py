@@ -34,13 +34,14 @@ from __future__ import annotations
 import hashlib
 import json as _json
 import re
+import threading
 import time
 from typing import Any, Callable, Optional
 from urllib.parse import urljoin, urlsplit
 
 import requests
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 DEFAULT_BASE = "https://agent402.tools"
 # The User-Agent product token that names this package on every request.
 _USER_AGENT = f"agent402-worker-functions-py/{__version__}"
@@ -215,6 +216,9 @@ class _Client:
         self.max_per_call = _per_call_ceiling(max_per_call_usd)
         self.daily = _optional_ceiling("daily_limit_usd", daily_limit_usd)
         self._paid: list = []  # (monotonic time, list price)
+        # One check-and-record at a time: tools may run on several threads,
+        # and two calls must never both pass against the same total.
+        self._spend_lock = threading.Lock()
         self._pricing: Optional[dict] = None
         self._pricing_at = 0.0
         self.free_calls = 0
@@ -235,13 +239,14 @@ class _Client:
         if self.max_per_call is not None and usd > self.max_per_call + 1e-9:
             raise SpendingLimitError(f'refusing to pay ${usd:g} for "{slug}": over max_per_call_usd ${self.max_per_call:g}. Nothing was paid; raise max_per_call_usd (0 or "off" turns it off) to allow it.',
                                      "max_per_call_usd", slug, usd, self.max_per_call)
-        now = time.monotonic()
-        self._paid = [p for p in self._paid if now - p[0] < _DAY_SECONDS]
-        spent = sum(p[1] for p in self._paid)
-        if self.daily is not None and spent + usd > self.daily + 1e-9:
-            raise SpendingLimitError(f'refusing to pay ${usd:g} for "{slug}": would bring 24h spend to ${spent + usd:.6f}, over daily_limit_usd ${self.daily:g}. Nothing was paid.',
-                                     "daily_limit_usd", slug, usd, self.daily)
-        self._paid.append((now, usd))
+        with self._spend_lock:
+            now = time.monotonic()
+            self._paid = [p for p in self._paid if now - p[0] < _DAY_SECONDS]
+            spent = sum(p[1] for p in self._paid)
+            if self.daily is not None and spent + usd > self.daily + 1e-9:
+                raise SpendingLimitError(f'refusing to pay ${usd:g} for "{slug}": would bring 24h spend to ${spent + usd:.6f}, over daily_limit_usd ${self.daily:g}. Nothing was paid.',
+                                         "daily_limit_usd", slug, usd, self.daily)
+            self._paid.append((now, usd))
 
     def get(self, path: str, params: Optional[dict] = None) -> Any:
         r = requests.get(f"{self.base}{path}", params=params, timeout=_TIMEOUT,

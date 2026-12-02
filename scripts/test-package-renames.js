@@ -68,7 +68,9 @@ for (const r of PACKAGE_RENAMES) {
   } else {
     const py = readFileSync(join(ROOT, r.dir, "pyproject.toml"), "utf8");
     const mod = r.name.replace(/-/g, "_");
-    ok(py.includes(`name = "${r.name}"`) && readFileSync(join(ROOT, r.dir, mod, "__init__.py"), "utf8").includes(`__version__ = "${r.version}"`), `${tag}: ${r.dir} builds ${r.name} ${r.version}`);
+    // As on npm, r.version is the name's FIRST version; the package moves on.
+    const built = (readFileSync(join(ROOT, r.dir, mod, "__init__.py"), "utf8").match(/^__version__ = "([^"]+)"/m) || [])[1];
+    ok(py.includes(`name = "${r.name}"`) && built && atOrPast(built, r.version), `${tag}: ${r.dir} builds ${r.name} ${built}, at or past its first version ${r.version}`);
     const s = readFileSync(join(ROOT, shimDir(r), "pyproject.toml"), "utf8");
     ok(s.includes(`name = "${r.old}"`) && s.includes(`version = "${r.shimVersion}"`) && s.includes(`"${r.name}>=${r.version},<`), `${tag}: the forwarding release ${r.old} ${r.shimVersion} depends on ${r.name}`);
     const init = readFileSync(join(ROOT, shimDir(r), r.old.replace(/-/g, "_"), "__init__.py"), "utf8");

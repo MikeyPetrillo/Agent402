@@ -207,5 +207,34 @@ finally:
     _seller.shutdown()
     _other.shutdown()
 
+
+# Tools may run on several threads at once: each check and its record are one
+# step, so a $0.03 day passes three of eight parallel $0.01 checks. A slow
+# module-level sum widens the window between the read and the record.
+import builtins as _builtins_r  # noqa: E402
+import time as _time_r  # noqa: E402
+import threading as _threading_r  # noqa: E402
+import agent402_structured_tools as _mod_r  # noqa: E402
+_race = _mod_r._Client(base_url="http://127.0.0.1:9", daily_limit_usd=0.03)
+def _slow_sum(it):
+    vals = list(it)
+    _time_r.sleep(0.02)
+    return _builtins_r.sum(vals)
+_mod_r.sum = _slow_sum
+_race_out = []
+def _race_try():
+    try:
+        _race._check_spend("cheap", "$0.01")
+        _race_out.append("ok")
+    except _mod_r.SpendingLimitError:
+        _race_out.append("refused")
+_race_threads = [_threading_r.Thread(target=_race_try) for _ in range(8)]
+for _t in _race_threads:
+    _t.start()
+for _t in _race_threads:
+    _t.join()
+del _mod_r.sum
+ok(_race_out.count("ok") == 3 and _race_out.count("refused") == 5, f"parallel spend checks on threads pass 3 of 8 under a $0.03 day ({_race_out.count('ok')} passed)")
+
 print(f"\n{'FAILED' if failed else 'OK'}: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
