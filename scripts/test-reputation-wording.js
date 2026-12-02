@@ -58,7 +58,9 @@ check("seller card line", stripTags(sellerReputationLineHtml({ origin: "https://
 
 // The pages that describe it.
 check("wiki/Seller-Reputation.md", read("wiki/Seller-Reputation.md"));
-const reputationLines = (text) => text.split("\n").filter((l) => /reputation/i.test(l)).join("\n");
+// A line's link (its text and target) is an address, read as one: a published
+// page slug (/guides/x402-seller-reliability) is not wording about a seller.
+const reputationLines = (text) => text.split("\n").filter((l) => /reputation/i.test(l)).map((l) => l.replace(/\[[^\]]*\]\([^)]*\)/g, "[link]")).join("\n");
 check("llms.txt and llms-full.txt lines (src/seo.js)", reputationLines(read("src/seo.js")));
 check("wiki/x402-Index-and-Router.md reputation row", reputationLines(read("wiki/x402-Index-and-Router.md")));
 {
