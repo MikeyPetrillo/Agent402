@@ -75,3 +75,33 @@ One formula for every seller, ours included: fit to the step, observed reliabili
 - [[x402 Index and Router|x402-Index-and-Router]]: the seller index Decide plans over.
 - [[MCP Connector]]: `decide.plan`, `decide.execute` and `decide.feedback` on the hosted connector.
 - [[Tool Catalog]]
+
+## Decide - describe the job, get the plan
+
+`POST /api/decide` turns a task description into a call-ready plan: which tools, from this
+catalog and from outside x402 sellers whose 402 was verified in the last week, in what order, with
+fallbacks, inputs that validate against each tool's schema, and cost and latency estimates.
+Priced by depth: quick (one best tool), plan (steps and fallbacks) and full (plus a compiled
+prompt), from $0.003 to $0.03 per decision over x402 or MPP.
+
+```bash
+curl -X POST https://agent402.tools/api/decide \
+  -H "Content-Type: application/json" \
+  -d '{"task":"Check whether wallet 0xd8dA...6045 is on a sanctions list, then list its recent token transfers on Base","depth":"plan"}'
+```
+
+Self-hosting: Decide runs as its own service (`npm run start:decide`, `services/decide`, with its own
+Postgres). The main server serves `/api/decide` only when `DECIDE_SERVICE_URL` (the service's address)
+and `DECIDE_INTERNAL_TOKEN` (a shared secret of 24 characters or more) are both set; without them the
+route answers 404. Every variable is in the [configuration reference](https://github.com/MikeyPetrillo/Agent402/blob/main/docs/configuration.md).
+
+- **Neutral ranking.** One formula scores every candidate (fit, observed reliability, price,
+  schema quality, freshness) with no term for who sells the tool, and every step says whether
+  the tool is ours (`firstParty`).
+- **The fee comes back.** A decision paid with a wallet returns its fee as a 24-hour credit toward
+  `POST /api/decide/execute`, which runs the plan: our tools directly, outside steps bought from the
+  seller and resold at the seller's price plus a disclosed 5% markup. Spend stops at the budget,
+  fallbacks are tried in order, and a run where no step succeeds is not charged on x402. Because it can
+  buy from outside sellers, execute is paid from a wallet (x402, or MPP on a chain).
+- **On MCP** the same pair is `decide.plan` and `decide.execute`; `decide.feedback` (free) records
+  whether a step worked. Page: [agent402.tools/decide](https://agent402.tools/decide).

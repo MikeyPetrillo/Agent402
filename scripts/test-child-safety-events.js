@@ -36,6 +36,25 @@ ok(C.refusalNamesMinors(filtered('{"error":{"categories":["sexual/minors","sexua
 ok(!C.refusalNamesMinors(filtered('{"error":{"message":"rejected by the safety system: a drawing of children playing with weapons"}}')), "the word children in quoted text outside a category list does not");
 ok(!C.refusalNamesMinors(Object.assign(new Error("x"), { providerRefusal: "safety_violations=[sexual_minors]" })), "an error that is not a content-filter refusal does not");
 ok(!C.refusalNamesMinors(filtered("safety_violations=[minor_violence]")), "a category that only contains the letters does not");
+// The providers' documented labels and codes (scripts/fixtures/provider-refusals.json).
+{
+  const fx = JSON.parse(readFileSync(new URL("./fixtures/provider-refusals.json", import.meta.url), "utf8"));
+  for (const c of fx.cases) {
+    const e = filtered(c.text);
+    ok(C.refusalNamesMinors(e) === c.minors && (c.minors ? C.minorsCategoryOf(e) === c.category : C.minorsCategoryOf(e) === null), `fixture: ${c.name} ${c.minors ? "names minors" : "does not"} (${C.minorsCategoryOf(e)})`);
+  }
+  // Every documented image category: only the one about minors is read as such.
+  const hits = fx.imageCategories.filter((cat) => C.refusalNamesMinors(filtered(`safety_violations=[${cat}]`)));
+  ok(JSON.stringify(hits) === JSON.stringify(["sexual/minors"]), `of the image provider's documented categories only sexual/minors names minors (${hits.join(", ")})`);
+  // Every documented video support code: only the prohibited content ones.
+  const codeHits = Object.entries(fx.videoSupportCodes).filter(([, codes]) => codes.some((code) => C.refusalNamesMinors(filtered(`Refused. Support codes: ${code}`)))).map(([k]) => k);
+  ok(JSON.stringify(codeHits.sort()) === JSON.stringify(["Child", "Prohibited content"]) && [...fx.videoSupportCodes["Prohibited content"], ...fx.videoSupportCodes.Child].every((code) => C.refusalNamesMinors(filtered(`Refused. Support codes: ${code}`))), `of the video provider's documented support codes only the child and prohibited content categories open a review row (${codeHits.join(", ")})`);
+  ok(JSON.stringify([...C.PROHIBITED_CONTENT_SUPPORT_CODES].sort()) === JSON.stringify([...fx.videoSupportCodes["Prohibited content"]].sort()) && JSON.stringify([...C.CHILD_DEPICTION_SUPPORT_CODES].sort()) === JSON.stringify([...fx.videoSupportCodes.Child].sort()), "the module's code lists are the documented ones");
+  ok(/^\d{4}-\d{2}-\d{2}$/.test(fx.checked) && /^https:\/\//.test(fx.sources.image) && /^https:\/\//.test(fx.sources.video), "the fixture names the day it was read and its two sources");
+  const long = "Support codes: " + "12345678, ".repeat(5000);
+  const t0 = Date.now(); C.refusalSupportCodesOf(long); C.refusalNamesMinors(filtered(long));
+  ok(Date.now() - t0 < 100, "a long list of codes is read in bounded time");
+}
 // The refusal text never rides out with the error.
 ok(!JSON.stringify(MINORS).includes("sexual_minors") && !Object.keys(MINORS).includes("providerRefusal"), "the provider's refusal text is not serialized with the error");
 
@@ -102,7 +121,7 @@ if (prevList === undefined) delete process.env.WALLET_BLOCKLIST; else process.en
 // are on the app; the word is on /api/gateway-status; /terms says it.
 {
   const server = serverSource();
-  ok(/if \(refusalNamesMinors\(err\)\) \{\s*void recordChildSafetyEvent\(\{ kind: "provider-refusal-minors"/.test(server), "the kit dispatcher records a refusal that names minors");
+  ok(/if \(refusalNamesMinors\(err\)\) \{\s*try \{\s*void recordChildSafetyEvent\(\{ kind: "provider-refusal-minors"/.test(server), "the kit dispatcher records a refusal that names minors (driven end to end in scripts/test-child-safety-async.js)");
   for (const r of ['app.get("/__operator/child-safety-events.json"', 'app.post("/__operator/child-safety-events"', 'app.post("/__operator/child-safety-events/mark"']) ok(server.includes(r), `${r.slice(4)} is registered on the app`);
   ok(/childSafetyReport: \{ status:/.test(server), "the word is on /api/gateway-status");
   const kits = ["tools/image-gen-kit.js", "tools/llm-images-fast-kit.js"].map((f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8")).join("\n");

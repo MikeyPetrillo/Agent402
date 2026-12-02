@@ -11,7 +11,9 @@ With a wallet (an EVM key holding USDC on Base), the agent lists Apple's latest 
 ```bash
 cd examples/agentcore
 npm install
-AGENT_KEY=0x... node run.js
+# read -rs takes the key at a hidden prompt, so it is not kept in shell history
+read -rs AGENT_KEY && export AGENT_KEY
+node run.js
 ```
 
 ```

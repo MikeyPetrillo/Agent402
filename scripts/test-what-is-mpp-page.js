@@ -32,6 +32,12 @@ ok(!/<th[^>]*>x402<\/th>/.test(html), "this page carries no second x402 vs MPP t
   }
 }
 
+// The MPP receipt header is a serialized record naming the settlement
+// (receiptFromPaymentResponse, src/mpp-shim.js), not a signature: the signed
+// receipt is the separate Agent402-Receipt (src/receipt-signing.js), so this
+// page never calls the Payment-Receipt signed.
+ok(!/signed (?:Payment-)?[Rr]eceipt/.test(html) && /Payment-Receipt header naming the settlement/.test(html), "the page calls the Payment-Receipt a header naming the settlement, never a signed receipt");
+
 // --- cross-links to the sibling explainer page --------------------------------
 ok(html.includes('href="/what-is-x402"'), "links to /what-is-x402 (the broader explainer, not duplicated content)");
 ok((html.match(/href="\/what-is-x402(#compare)?"/g) || []).length >= 2, "the cross-link to /what-is-x402 appears in the hero and at #compare");

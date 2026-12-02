@@ -461,3 +461,11 @@ export function docsApi(baseUrl, catalog, categories = {}) {
 }
 
 export const docsSlugs = () => Object.keys(WIKI);
+/** What /search reads of each docs page that is its own canonical
+ *  (src/search-page.js): its path, title, description and headings. */
+export const docsSearchEntries = () => Object.keys(WIKI)
+  .filter((slug) => slug !== "Home" && !Object.hasOwn(DOCS_SITE_ROUTES, slug))
+  .map((slug) => {
+    const title = DOC_TITLES[slug] || slug.replace(/-/g, " ");
+    return { path: `/docs/${slug}`, title, description: docDescription(WIKI[slug], title, slug), headings: (String(WIKI[slug]).match(/^#{1,3} .+$/gm) || []).join(" ") };
+  });

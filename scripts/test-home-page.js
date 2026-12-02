@@ -135,6 +135,12 @@ const catalog = {
   ok(faqVisibleCount === 4, `visible FAQ prose carries exactly 4 questions, matching the schema 1:1 (got ${faqVisibleCount})`);
   ok(/What is agentic finance\?/.test(html) && /href="\/agentic-finance"/.test(html), "agentic finance is defined lower down and linked, not in the hero");
   ok(/How does an agent call a model\?[\s\S]{0,600}settlement never exceeds that quote/.test(html.replace(/<[^>]+>/g, " ")), "the model FAQ leads with the metered route and its quote");
+  // The free tier is an allowlist (src/free-tier.js), not every pure-CPU tool:
+  // the wallet answer names the tools /api/pricing marks, and promises no more.
+  {
+    const seenFaq = html.replace(/<[^>]+>/g, " ");
+    ok(/Do I need a wallet to try it\?[\s\S]{0,200}tools on the free tier, marked computePayable on \/api\/pricing, are payable in compute[\s\S]{0,260}Every other tool is paid per call/.test(seenFaq) && !/The pure-CPU tools are payable in compute|only matters for tools that cost real money|Every other tool needs a wallet/.test(html), "the wallet FAQ scopes the free tier to the tools marked computePayable and names no single way to pay the rest");
+  }
 }
 
 // --- copy hygiene --------------------------------------------------------------

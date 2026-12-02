@@ -79,6 +79,29 @@ export const FIND_SYNONYMS = Object.freeze([
   { when: ["whale", "transfers"], add: ["asset-transfers"] },
   { when: ["cited", "answer"], add: ["answer"] },
   { when: ["utm"], add: ["url-parse"] },
+  // Demand-board rows the rules above left missed (2026-12-01 review).
+  // A seller's integrity, or whether it can be trusted, is its trust evidence.
+  { when: ["seller", "integrity"], add: ["seller-trust"] },
+  { when: ["seller", "trustworthy"], add: ["seller-trust"] },
+  // Asked as an audit of that integrity: the audit is the same evidence read.
+  { when: ["seller", "integrity", "audit"], add: ["seller-trust"] },
+  // A statement that mutates data is what sql-guard reviews before it runs
+  // ("mutating" beside "sql": a mutating webhook or API call is another job).
+  { when: ["mutating", "sql"], add: ["sql-guard"] },
+  // Asked as a gate before the statement executes: the guard is that gate.
+  { when: ["mutating", "sql", "execute"], add: ["sql-guard"] },
+  // The 402 challenge a URL answers is what x402-quote decodes, without paying.
+  { when: ["x402", "challenge"], add: ["x402-quote"] },
+  // Inspecting it before paying is the same read: the quote does not pay.
+  { when: ["x402", "challenge", "paying"], add: ["x402-quote"] },
+  // Validating a purchase BEFORE paying is the audit of the seller's 402
+  // (after paying, it is x402-verify: "paying" keeps the two apart).
+  { when: ["validate", "x402", "paying"], add: ["x402-audit"] },
+  // A holiday calendar is a list of public holidays unless the query names
+  // another calendar: the one word added lifts public-holidays over its
+  // siblings on these two words alone and leaves a query that names the
+  // exchange, bank, school or settlement calendar with that tool.
+  { when: ["holiday", "calendar"], add: ["public"] },
 ].map((r) => Object.freeze({ when: Object.freeze(r.when), add: Object.freeze(r.add) })));
 
 /**

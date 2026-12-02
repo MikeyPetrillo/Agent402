@@ -80,6 +80,7 @@ export const PAGE_SOURCES = {
   "/company": ["src/company.js"],
   "/refunds": ["src/help-pages.js", "src/refund-terms.js"],
   "/support": ["src/help-pages.js"],
+  "/search": ["src/search-page.js"],
   "/press": ["src/press-page.js"],
   "/proof": ["src/proof.js"],
   "/scorecard": ["src/scorecard.js"],

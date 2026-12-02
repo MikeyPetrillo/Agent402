@@ -9,6 +9,7 @@
 // leave with one curl, not a catalog.
 import { ledgerShell, ledgerFooterCompact, esc, codeBlock } from "./ledger-chrome.js";
 import { failedCallFootnote } from "./settlement-footnote.js";
+import { toolLine } from "./pages.js";
 import { META_TTL_MS as SIGNALS_META_TTL_MS } from "./tools/crypto-signals-kit.js";
 import { META_TTL_MS as DERIV_META_TTL_MS } from "./tools/derivatives-kit.js";
 import { SCREENS_MAX_TTL_MS } from "./tools/crypto-screens-kit.js";
@@ -20,11 +21,11 @@ const MAX_CACHE_MIN = Math.round(Math.max(SIGNALS_META_TTL_MS, DERIV_META_TTL_MS
 /** Group definitions: slug order is the display order. Copy is what the tool
  *  RETURNS, not the upstream it reads - a buyer picks by answer, not by source. */
 const GROUPS = [
-  { id: "pulse", h: "Market pulse and signals", p: "Breadth and indicators for the whole market in one call each.",
+  { id: "pulse", h: "Market pulse and signals",
     slugs: ["crypto-market-pulse", "crypto-indicators"] },
-  { id: "perps", h: "Perpetual futures", p: "Funding, open interest, basis, books and candles across every listed perp.",
+  { id: "perps", h: "Perpetual futures",
     slugs: ["perp-markets", "perp-funding", "perp-funding-screener", "funding-screener", "perp-open-interest", "perp-basis", "perp-orderbook", "perp-klines"] },
-  { id: "defi", h: "DeFi and stablecoins", p: "Lending rates read on chain, token and DEX screens, pool health, venue spreads and stablecoin peg watch, computed per call.",
+  { id: "defi", h: "DeFi and stablecoins",
     slugs: ["lending-rates", "defi-screener", "dex-volume-board", "dex-pool-health", "chain-board", "stablecoin-depeg-watch", "exchange-spread"] },
 ];
 export const MARKETS_HERO_SLUG = "crypto-market-pulse";
@@ -79,25 +80,16 @@ export function marketsPage(baseUrl, catalog) {
 @media (max-width:900px){.mk-hero{grid-template-columns:minmax(0,1fr)}}
 `;
 
-  // A card shows the description's first sentence; a long one is cut at a
-  // word boundary and marked with an ellipsis, never mid-word.
-  const cardBlurb = (d) => {
-    const first = String(d || "").split(/(?<=\.)\s/)[0];
-    if (first.length <= 180) return first;
-    const cut = first.slice(0, 179);
-    return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), 120)).replace(/[\s,;:(-]+$/, "")}…`;
-  };
+  // A card shows the tool's one line (toolLine, src/pages.js): a whole
+  // sentence, never a cut.
   const cardsHtml = (g) => g.slugs.map((s) => bySlug.get(s)).filter(Boolean).map((t) => `
       <a class="mk-card" href="/tools/${esc(t.slug)}">
         <div class="mk-name"><span>${esc(t.slug)}</span><span class="mk-price">${esc(t.price)}</span></div>
-        <p>${esc(cardBlurb(t.description))}</p>
+        <p>${esc(toolLine(t))}</p>
       </a>`).join("");
   const groupsHtml = GROUPS.map((g) => `
 <section id="${g.id}" style="max-width:1180px;margin:0 auto;padding:40px 30px 0;">
-  <div style="display:flex;align-items:baseline;justify-content:space-between;gap:20px;flex-wrap:wrap;margin-bottom:14px;">
-    <h2 style="font-weight:700;font-size:var(--fs-2xl);line-height:1.1;letter-spacing:-.02em;margin:0;color:var(--ink);">${esc(g.h)}</h2>
-    <p style="font-size:var(--fs-base);color:var(--muted);margin:0;">${esc(g.p)}</p>
-  </div>
+  <h2 style="font-weight:700;font-size:var(--fs-2xl);line-height:1.1;letter-spacing:-.02em;margin:0 0 14px;color:var(--ink);">${esc(g.h)}</h2>
   <div class="mk-grid${g.slugs.filter((x) => bySlug.has(x)).length % 3 === 1 ? " mk-4" : ""}">${cardsHtml(g)}</div>
 </section>`).join("");
 
@@ -111,15 +103,14 @@ export function marketsPage(baseUrl, catalog) {
       <div>
         <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:.98;margin:0 0 18px;color:var(--ink);">Crypto market data</h1>
         <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 18px;">${esc(hero?.name || "Market pulse")} returns breadth, volume, open interest, funding extremes, the day's gainers and losers and BTC and ETH at a glance, in one request at ${esc(hero?.price || "")}. ${tools.length - 1} more calls below cover perps, indicators, DeFi and stablecoins at ${esc(fmtUsd(lo))} to ${esc(fmtUsd(hi))} each.</p>
-        <p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:0 0 22px;">Pay per request in USDC over <a href="/what-is-x402" style="color:var(--ink);">x402</a> or <a href="/what-is-mpp" style="color:var(--ink);">MPP</a> from any wallet. The first call answers 402 with the price; the paid retry returns the data. ${esc(failedCallFootnote())}</p>
+        <p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:0 0 22px;">Pay per request in USDC over <a href="/what-is-x402" style="color:var(--ink);">x402</a> or <a href="/what-is-mpp" style="color:var(--ink);">MPP</a> from any wallet. ${esc(failedCallFootnote())}</p>
         <div style="display:flex;gap:11px;flex-wrap:wrap;">
           <a class="btn btn-secondary" href="/tools/${esc(MARKETS_HERO_SLUG)}">Docs + sample output</a>
         </div>
       </div>
       <div>
-        <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin-bottom:8px;">the call</div>
         ${codeBlock(curl, { name: "the call", style: "margin:0" })}
-        <p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin:10px 0 0;line-height:1.6;">Sources are public venue and aggregator feeds; a reading can come from a shared cache up to ${MAX_CACHE_MIN} minutes old. Every tool on this page answers its own documented example in CI before it can ship.</p>
+        <p style="font-size:var(--fs-sm);color:var(--faint);margin:10px 0 0;line-height:1.6;">Sources are public venue and aggregator feeds; a reading can come from a shared cache up to ${MAX_CACHE_MIN} minutes old.</p>
       </div>
     </div>
   </div>
@@ -128,7 +119,7 @@ ${groupsHtml}
 <section style="max-width:1180px;margin:0 auto;padding:48px 30px 56px;">
   <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:40px 40px;">
     <h2 style="font-weight:700;font-size:var(--fs-2xl);line-height:1.05;letter-spacing:-.025em;margin:0 0 12px;color:var(--on-panel);">Wire it into an agent.</h2>
-    <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 22px;max-width:640px;">Add the hosted MCP connector and these calls appear as tools, or call the routes directly with the x402 client of your choice. Every route here is also discoverable at /api/find by task ("funding rates", "stablecoin supply").</p>
+    <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 22px;max-width:640px;">Add the hosted MCP connector and these calls appear as tools, or call the routes directly with an x402 client.</p>
     <div style="display:flex;gap:11px;flex-wrap:wrap;">
       <a class="btn btn-primary" href="/start">Add to your agent →</a>
       <a href="/tools/category/crypto" style="background:transparent;border:1.5px solid var(--panel-rule-2);color:var(--on-panel);font-family:var(--font-mono);font-weight:700;font-size:var(--fs-md);text-decoration:none;padding:13px 24px;">EVERY CRYPTO TOOL</a>

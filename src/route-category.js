@@ -756,11 +756,15 @@ export function routeExcludedCategory(row) {
 // People-adjacent: a listing the rule passed whose own words touch people or
 // a person's data (a person, an owner, a resident, an email, a phone, a
 // contact, a profile, an identity, a background, a plate, a VIN, a court, a
-// voter, a registrant). The router's buy path asks the people-data judge
+// voter, a registrant), or the words a lead list sold as company data uses
+// (enrichment, firmographics, executives, officers, founders, a headcount).
+// Common words a lead list shares with ordinary listings (team, org) are
+// left out so the judge stays rarely asked; the delivery check reads every
+// bought answer whatever the listing says. The router's buy path asks the people-data judge
 // (src/tool-judge.js judgePeopleData) about such a listing only, so the model
 // is asked rarely; every other listing is decided by the rule alone. Read on
 // the route path, slug, name, tags and the description's lead, as plain words.
-const PEOPLE_ADJACENT = / (?:person|persons|people|peoples|individual|individuals|someone|somebody|anyone|owner|owners|ownership|resident|residents|occupant|occupants|email|emails|phone|phones|contact|contacts|profile|profiles|identity|identities|identify|background|employee|employees|staff|tenant|tenants|applicant|applicants|candidate|candidates|directory|linkedin|social|plate|plates|vin|vins|driver|drivers|voter|voters|court|courts|criminal|arrest|arrests|relatives|genealogy|obituary|obituaries|birth|ssn|registrant|registrants|username|usernames|caller|subscriber|subscribers|debtor|debtors|lead|leads|prospect|prospects|patient|patients|student|students) /;
+const PEOPLE_ADJACENT = / (?:person|persons|people|peoples|individual|individuals|someone|somebody|anyone|owner|owners|ownership|resident|residents|occupant|occupants|email|emails|phone|phones|contact|contacts|profile|profiles|identity|identities|identify|background|employee|employees|staff|tenant|tenants|applicant|applicants|candidate|candidates|directory|linkedin|social|plate|plates|vin|vins|driver|drivers|voter|voters|court|courts|criminal|arrest|arrests|relatives|genealogy|obituary|obituaries|birth|ssn|registrant|registrants|username|usernames|caller|subscriber|subscribers|debtor|debtors|lead|leads|prospect|prospects|patient|patients|student|students|enrich|enrichment|firmographic|firmographics|executive|executives|officer|officers|founder|founders|headcount|kyb) /;
 /** Whether the listing's own words touch people (see above). */
 export function peopleAdjacent(row) {
   if (!row || typeof row !== "object") return false;

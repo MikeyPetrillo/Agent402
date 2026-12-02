@@ -8,7 +8,9 @@
 //   - from TEXT_PARITY_FROM on, each item says the same thing in both files:
 //     the markdown item under its "Category:" line, read as "Category: item",
 //     equals the page's item once wrapping, backquotes and the case of the
-//     item's first letter are set aside.
+//     item's first letter are set aside;
+//   - from 2026-11-09 to 2026-11-30 an item is one sentence, but for a counted
+//     few (pinned records, retirements, legal items), under a word ceiling.
 // Groups dated before PARITY_FROM predate this check and are not compared.
 //
 //   node scripts/test-changelog-parity.js [CHANGELOG.md] [src/changelog.js]
@@ -106,6 +108,25 @@ for (const date of [...new Set([...mdBy.keys(), ...jsBy.keys()])].sort().reverse
     });
   }
   ok(compared > 0 && diffs.length === 0, `items dated ${TEXT_PARITY_FROM} or later read the same in both files (${compared} compared)${diffs.length ? `:\n    ${diffs.join("\n    ")}` : ""}`);
+}
+
+// 4. One sentence an item. From ONE_SENTENCE_FROM to ONE_SENTENCE_TO the page's
+// items were rewritten to one sentence each. The items left whole are the ones
+// another suite pins or that are a record in their own right: a retirement or
+// removed-field list, a dated legal item, a disclaimer sentence, the lead
+// line, a sentence read from another module. Their count and the range's word
+// count are held here: an item that grows a second sentence, or text added
+// back, fails. A new exception lowers nothing; it replaces one on the list.
+{
+  const ONE_SENTENCE_FROM = "2026-11-09", ONE_SENTENCE_TO = "2026-11-30";
+  const WHOLE_MAX = 41, WORDS_MAX = 28400; // 220 items and 30,358 words before the rewrite
+  const sentences = (s) => String(s).split(/(?<=[a-z0-9`)"']\.|[?!])\s+(?=\S)/).length;
+  ok(sentences("Tools: a.b reads v2.1 of the U.S. list; it answers 200.") === 1 && sentences("Tools: one ends `here`. Two starts.") === 2 && sentences("Site: /a moved. /b answers.") === 2, "control: a sentence ends at a period after a word or a code span, never inside a version, a path or an initialism");
+  const inRange = js.filter((e) => e.date >= ONE_SENTENCE_FROM && e.date <= ONE_SENTENCE_TO).flatMap((e) => (e.items || []).map((i) => ({ date: e.date, text: String(i) })));
+  const whole = inRange.filter((i) => sentences(i.text) > 1);
+  const words = inRange.reduce((n, i) => n + i.text.trim().split(/\s+/).length, 0);
+  ok(inRange.length > 500 && whole.length <= WHOLE_MAX, `items dated ${ONE_SENTENCE_FROM} to ${ONE_SENTENCE_TO} are one sentence each: ${whole.length} of ${inRange.length} hold more (at most ${WHOLE_MAX})${whole.length > WHOLE_MAX ? `:\n    ${whole.slice(0, 12).map((i) => `${i.date} "${i.text.slice(0, 70)}"`).join("\n    ")}` : ""}`);
+  ok(words <= WORDS_MAX, `items dated ${ONE_SENTENCE_FROM} to ${ONE_SENTENCE_TO} hold ${words} words (at most ${WORDS_MAX})`);
 }
 
 // A release heading ("## vX.Y.Z - date") sits above the groups it shipped:

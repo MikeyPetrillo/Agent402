@@ -109,6 +109,15 @@ export const BLS_SOURCE_SENTENCE = "Source: U.S. Bureau of Labor Statistics.";
 export const NYFED_SOURCE_SENTENCE = "Source: Federal Reserve Bank of New York. Agent402 is not affiliated with the New York Fed.";
 export const CAMS_ATTRIBUTION = "Contains modified Copernicus Atmosphere Monitoring Service information (CAMS ENSEMBLE data provider).";
 export const C3S_ATTRIBUTION = "Contains modified Copernicus Climate Change Service information.";
+// CMIP6 climate model output behind Open-Meteo's Climate API (CC BY 4.0;
+// open-meteo.com/en/docs/climate-api asks for "a clear attribution to the
+// CMIP6 program as well as a reference to Open-Meteo", and the CMIP6 terms of
+// use, pcmdi.llnl.gov/CMIP6/TermsOfUse, for an acknowledgement of the World
+// Climate Research Programme and the modeling groups, who give no warranty).
+// The answer's credit says the values are aggregates made here (CC BY: changes
+// indicated); each answer names the models and their institutions beside it.
+export const CMIP6_ATTRIBUTION = "Climate model data from the CMIP6 program (CC BY 4.0).";
+export const CMIP6_CREDIT = "Climate model data from the CMIP6 program of the World Climate Research Programme (HighResMIP runs by the modeling groups named in this answer, CC BY 4.0), downscaled by Open-Meteo and aggregated by year for this answer. The modeling groups and data providers make no warranty, express or implied.";
 // GeoNames (CC BY 4.0, geonames.org: "give credit to GeoNames"), the place
 // data behind Open-Meteo's geocoding API (open-meteo.com/en/docs/geocoding-api).
 export const GEONAMES_ATTRIBUTION = "Place data from GeoNames (CC BY 4.0).";
@@ -199,6 +208,7 @@ export const ATTRIBUTIONS = Object.freeze({
   nyfed: NYFED_SOURCE_SENTENCE,
   "open-meteo-cams": `${OPEN_METEO_ATTRIBUTION} ${CAMS_CREDIT}`,
   "open-meteo-c3s": `${OPEN_METEO_ATTRIBUTION} ${C3S_CREDIT}`,
+  "open-meteo-cmip6": `${OPEN_METEO_ATTRIBUTION} ${CMIP6_ATTRIBUTION}`,
   "open-meteo-copernicus-geonames": `${OPEN_METEO_ATTRIBUTION} ${GEONAMES_ATTRIBUTION} ${CAMS_C3S_ATTRIBUTION} ${COPERNICUS_DISCLAIMER}`,
   geonames: GEONAMES_ATTRIBUTION,
   nager: NAGER_ATTRIBUTION,
@@ -262,6 +272,17 @@ export function withAttributions(text, sentences) {
   const tail = attributionTailOf(s) || "";
   const missing = (sentences || []).filter((x) => !tail.includes(x));
   return missing.length ? `${s} ${missing.join(" ")}` : s;
+}
+
+/** `text` with `sentence` added before the run of attribution sentences it
+ *  ends with, or at the end when it ends with none: a sentence the server adds
+ *  to a description (a slow route's run-time note) leaves a source's credit
+ *  the last thing in it, where the listing cut keeps it whole. */
+export function beforeAttributions(text, sentence) {
+  const s = String(text ?? "").trim();
+  const tail = attributionTailOf(s);
+  if (!tail) return `${s} ${sentence}`;
+  return `${s.slice(0, s.length - tail.length).trimEnd()} ${sentence} ${tail}`;
 }
 
 /** `text` with every attribution sentence taken out: the text the catalog

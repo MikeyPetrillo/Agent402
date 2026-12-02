@@ -66,7 +66,7 @@ import { manageTokenFrom, MANAGE_RESPONSE_HEADERS } from "./manage-token.js";
 import express from "express";
 import compression from "compression";
 import { readFileSync } from "node:fs";
-import { COUNTRIES_DATABASE_PATH, COUNTRIES_LICENSE_PATH } from "./data-attribution.js";
+import { COUNTRIES_DATABASE_PATH, COUNTRIES_LICENSE_PATH, beforeAttributions } from "./data-attribution.js";
 import { llmsLinkMiddleware } from "./llms-link.js";
 import { extractArticle, fetchPageMeta } from "./tools/extract.js";
 import { dnsLookup } from "./tools/dns.js";
@@ -171,6 +171,18 @@ function quotedPriceUsd(def, req) {
     return flat;
   } catch { return flat; }
 }
+// What a quoted tool's quote read from this request's body, in the tool's own
+// words (`quoteBasis(input)`, sanitized by quoteInputs), or null.
+function quoteBasisOf(def, req) {
+  if (typeof def?.quoteBasis !== "function") return null;
+  try { return def.quoteBasis(handlerInputOf(req, def)); } catch { return null; }
+}
+// A route quoted from its body, asked by a caller that sent one: its 402
+// speaks of that request, not of the published example (src/how-to-call.js).
+function quotedOwnRequest(def, req) {
+  if (typeof def?.quote !== "function") return false;
+  try { return Object.keys(handlerInputOf(req, def) || {}).length > 0; } catch { return false; }
+}
 // The `payment` block of a first-contact 402 (src/payment-guide.js): this
 // request's dollar price on the server's primary network (or, for a route that
 // does not offer it, the first network it does offer), priced through the same
@@ -192,7 +204,7 @@ function paymentGuideFor(def, req, res) {
       price: priceForNetwork(list, caip2),
       network,
       baseUrl: BASE_URL,
-      quote: typeof def.quote === "function" ? quoteInputs(handlerInputOf(req, def), req.headers["content-length"]) : null,
+      quote: typeof def.quote === "function" ? quoteInputs(handlerInputOf(req, def), req.headers["content-length"], quoteBasisOf(def, req)) : null,
       powEligible: POW_SLUGS.has(def.slug),
     });
   } catch { return null; }
@@ -629,6 +641,7 @@ import { toolReliabilityDocument, toolOutcomesCached, toolReliabilityEnabled, TO
 import { crawlerPage } from "./crawler-page.js";
 import { companyPage, COMPANY_MAILBOXES } from "./company.js";
 import { refundsPage, supportPage, REFUNDS_PATH, SUPPORT_PATH } from "./help-pages.js";
+import { searchPage, searchQueryOf, SEARCH_PATH } from "./search-page.js";
 import { pressPage } from "./press-page.js";
 import { sampleJson, sampleMeta, midSentence } from "./sample-reports.js";
 import { createFreeAlerts, alertFormHtml, ALERT_KIND_FOR_REPORT_KIND, hostnameShapedToken } from "./free-alerts.js";
@@ -954,6 +967,7 @@ import { guidesIndex, guidePage, guideTitles, guidesNaming, BUYING_AT_VOLUME_PAT
 // Tool pages link the guides whose text names their route.
 setToolGuidesProvider(guidesNaming);
 import { skillsIndex, skillPackPage, skillPacksJson, SKILL_PACKS, STOCK_CORE_PACK_SLUGS, packServedInFull, buildPromptMessages, skillPackOfToolSlug } from "./skills.js";
+import { withTierCanonical } from "./tier-canonical.js";
 import { docsPage, docsApi, DOCS_SITE_ROUTES, docsSlugs } from "./docs.js";
 import { changelogPage, changelogArchivePage, changelogRss } from "./changelog.js";
 import { playgroundPage, playgroundToolEntry, PLAYGROUND_TOOL_PATH } from "./playground.js";
@@ -976,15 +990,15 @@ import { ledgerPricingPage } from "./ledger-pricing.js";
 import { revenueSnapshot, revenueLiveStatus, revenueWarmupEnabled, withFreshRecent, revenueApiHandlers, revenuePage, railThroughput, stellarRail, stellarActivity, algorandRail, algorandActivity, evmActivity, solanaActivity, solanaActivityView, solanaActivityStatus, robinhoodActivity, baseActivityViaSql, evmActivityStatus, recentWindowStatus, EVM as EVM_CHAINS, rpcCall, getJsonAcross, ALGORAND_INDEXER_BASES, OUR_EVM_WALLETS, OUR_SOLANA_WALLETS, OUR_STELLAR_WALLETS, OUR_ALGORAND_WALLETS } from "./revenue-live.js";
 import { stellarPage, stellarSellers } from "./stellar-page.js";
 import { algorandPage, algorandSellers } from "./algorand-page.js";
-import { CHAIN_PAGES, marketSellers, marketOperatorCount, marketPage, marketPageAsync, marketPanelHtml, catalogPayableOn } from "./market-page.js";
+import { CHAIN_PAGES, marketSellers, marketOperatorCount, marketPage, marketPageAsync, marketPanelHtml, catalogPayableOn, setChainPageFactsReader } from "./market-page.js";
 import { sellPage } from "./sell.js";
 import { recordSellerVerification, sellerVerificationStatus } from "./seller-verification.js";
 import { setPayerDustFloorUsd, externalPaymentEventsForAsync, startRevenueLedger, ledgerRecent, ledgerNewestOwn, ledgerSummary, ledgerSummaryAsync, ledgerBuyerRepeat7, ledgerDailyAsync, ledgerBuyersDaily, ledgerBuyersWeekly, ledgerBuyersMonthly, ledgerBuyerConcentration, ledgerBuyerConcentrationIn, buyerDayCounts, ledgerBuyerRetention, ledgerSyncState } from "./revenue-ledger.js";
 import { parseRevenueRange, hasRangeQuery, inWindow, revenueSeriesFirstDay, rangedRevenueDaily, revenueWindowTotals, revenuePageRange, carryPartial } from "./revenue-range.js";
 import { upstreamCostsLoaded, upstreamCostsSummary, upstreamCostsGaps, upstreamCostsStatus } from "./upstream-costs.js";
 import { creditsGuardsWord } from "./credits-guards.js";
-import { x402EconomySnapshot, economySnapshotCached, chainJoinMerchants, warmEconomySnapshot, economyHistoryFlush } from "./x402-economy.js";
-import { provenByChain, unattributedMerchants, advertisedPayToEvidence, payToFromLive402, provenPayToMatches, meetsRouterGate, sharedPayToClaims } from "./settlement-proof.js";
+import { x402EconomySnapshot, economySnapshotCached, chainJoinMerchants, chainJoinMerchantLimit, TOP_MERCHANTS_PUBLISHED, warmEconomySnapshot, economyHistoryFlush } from "./x402-economy.js";
+import { provenByChain, chainJoinEffect, unattributedMerchants, advertisedPayToEvidence, payToFromLive402, provenPayToMatches, meetsRouterGate, sharedPayToClaims } from "./settlement-proof.js";
 import { buildEvidenceBinding, baseLiveGate } from "./evidence-binding.js";
 import { routerPurchasesSnapshot, routerPurchaseStore } from "./router-purchases.js";
 import { createSharedPayToStore, parseSharedPayTosEnv } from "./shared-paytos.js";
@@ -2881,7 +2895,8 @@ for (const def of Object.values(CATALOG)) {
   const runS = EVM_RUN_SECONDS[def.slug];
   if (runS && !def.runSeconds) {
     def.runSeconds = runS;
-    def.description = `${String(def.description || "").trim()} ${runTimeNote(runS, { settlesFirst: def.settlesFirst === true })}`;
+    // Before a source's attribution, which stays the last sentence (the listing cut keeps a trailing credit whole).
+    def.description = beforeAttributions(def.description, runTimeNote(runS, { settlesFirst: def.settlesFirst === true }));
   }
   // The route's async profile (src/slow-routes.js): which routes run as a job
   // on "Prefer: respond-async", which are advertised as slow, and the numbers
@@ -3969,6 +3984,18 @@ app.get("/digest/confirm", digestEnded);
 app.get("/digest/unsubscribe", digestEnded);
 // One-click unsubscribe (RFC 8058) from an old email: nothing is subscribed.
 app.post("/digest/unsubscribe", (_req, res) => res.set("Cache-Control", "no-store").json({ ok: true }));
+// What the longer chain-join read adds over the published twelve, in counts
+// (src/settlement-proof.js chainJoinEffect), from the cached snapshot: no
+// query is made here. `?fixture=1` answers the two inputs instead, to save
+// and measure offline with scripts/chain-join-measure.js.
+app.get("/__operator/chain-join.json", (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  const merchants = chainJoinMerchants(economySnapshotCached());
+  const sellers = routableSellerSummaries().map((s) => ({ origin: s.origin, payToByNetwork: s.payToByNetwork || null }));
+  res.set("Cache-Control", "private, no-store");
+  if (req.query.fixture === "1") return res.json({ merchants, sellers });
+  res.json({ limit: chainJoinMerchantLimit(), ...chainJoinEffect({ sellers, merchants, published: TOP_MERCHANTS_PUBLISHED }) });
+});
 // Which buyer contact points are held, by product: counts only, never an
 // address (src/buyer-contacts.js). Every record of these stores is written
 // with the email its buyer gave; a monitor or credits record is counted as
@@ -6161,7 +6188,7 @@ const _premiumHandlers = Object.fromEntries([...RESEARCH_DEEP_TOOLS, ...DOSSIER_
 const _humanGenerate = async (kind, slug, input, ctx = {}) => {
     const h = _premiumHandlers[slug];
     if (!h) throw new Error("no handler for " + slug);
-    const argOf = { dossier: (v) => ({ ticker: v }), fund: (v) => ({ manager: v }), domain: (v) => ({ domain: v }), research: (v) => ({ query: v }), recall: (v) => ({ query: v }), contractor: (v) => ({ recipient: v }), ipo: (v) => ({ days: 7, keyword: v }), insider: (v) => ({ ticker: v, days: 90 }), ticker: (v) => ({ ticker: v, days: 90 }), filing: (v) => ({ ticker: v, days: 30 }), token: (v) => ({ mint: v }), linkedin: (v) => ({ topic: v }) };
+    const argOf = { dossier: (v) => ({ ticker: v }), fund: (v) => ({ manager: v }), domain: (v) => ({ domain: v }), research: (v) => ({ query: v }), recall: (v) => ({ query: v }), contractor: (v) => ({ recipient: v, match: "any" }), ipo: (v) => ({ days: 7, keyword: v }), insider: (v) => ({ ticker: v, days: 90 }), ticker: (v) => ({ ticker: v, days: 90 }), filing: (v) => ({ ticker: v, days: 30 }), token: (v) => ({ mint: v }), linkedin: (v) => ({ topic: v }) };
     const arg = (input && typeof input === "object") ? input : (argOf[kind] || argOf.research)(input);
     // A minimal request-shaped context so upstreamUserId() scopes OpenRouter's
     // per-user provider policy to THIS buyer (session / subscription), instead
@@ -6850,6 +6877,8 @@ app.get("/docs/webhooks", (_req, res) => htmlCache(res, 300, 900).send(webhooksP
 // One page per framework adapter: /integrations/<slug>. The old docs path moves there.
 app.get("/docs/adapters/:slug", (req, res) => { const to = adapterRedirectTarget(req.params.slug); if (!to) return notFoundPage(res, { what: "Adapter", href: "/docs/adapters", label: "All adapters" }); res.redirect(301, to); });
 app.get("/changelog.xml", (_req, res) => { res.setHeader("Cache-Control", "public, max-age=600"); res.type("application/rss+xml").send(changelogRss(BASE_URL)); });
+// The sitemap leaves a thin chain page out by the facts its route renders from.
+setChainPageFactsReader((chainKey) => ({ snapshot: getIndexSnapshot(), host: hostEntryFigures(chainKey) }));
 // The kept thin entity pages are read at boot, so the first sitemap after a deploy leaves them out.
 void programmaticThinReady();
 app.get("/sitemapindex.xml", async (_req, res) => { await programmaticThinReady(); res.setHeader("Cache-Control", "public, max-age=3600"); res.type("application/xml").send(sitemapIndex(BASE_URL, CATALOG)); });
@@ -8165,6 +8194,33 @@ app.get("/api/find", (req, res) => {
   // default and told `count: 5`. Same defect as the index listing taking only
   // `limit` while a consumer guessed `perPage` (2026-09-22).
   return serveFindQuery(req, res, { q: readableAsText(req.query.q ?? req.query.task ?? req.query.query), k: req.query.k ?? req.query.top });
+});
+// /search (src/search-page.js): the same catalog ranking as /api/find, in
+// process, beside a term match over the guides and docs, rendered as a page.
+// The bare page is a cached static render. A query is an uncached search, so
+// it spends the same per-client search allowance and the same shared compute
+// budget as /api/find (a refusal is the page with a retry line and
+// Retry-After), and what it computes is charged to both. It records no query:
+// no wish, no miss, no tool-call row.
+app.get(SEARCH_PATH, (req, res) => {
+  const q = searchQueryOf(req.query.q);
+  if (!q) return htmlCache(res, 300, 900).send(searchPage(BASE_URL));
+  res.set("X-Robots-Tag", "noindex, follow");
+  const outside = !isSyntheticRequest(req) && !isDiscoveryLoopback(req);
+  const refuse = (status, retryAfter, notice) => {
+    res.set("Retry-After", String(retryAfter)).set("Cache-Control", "no-store");
+    return res.status(status).type("html").send(searchPage(BASE_URL, { q, notice }));
+  };
+  if (outside && discoveryComputeLimiter.check(clientIp(req)).limited) return refuse(429, 60, "Too many searches from this address in a short time. Try again in a minute.");
+  const clientBudget = outside ? discoveryClientBudget(clientIp(req)) : null;
+  if (clientBudget?.over()) return refuse(429, 10, "Too many searches from this address at once. Try again in a few seconds.");
+  if (outside && discoveryCpuBudget.over()) { noteShed("discovery-budget"); return refuse(503, 2, "Search is busy right now. Try again in a few seconds."); }
+  const started = Date.now();
+  const html = searchPage(BASE_URL, { q, catalog: CATALOG, powSlugs: POW_SLUGS, weakScore: FIND_WEAK_SCORE });
+  const ms = Date.now() - started;
+  discoveryCpuBudget.record(ms);
+  clientBudget?.record(ms);
+  return htmlCache(res, 60, 300).send(html);
 });
 app.post("/api/find", (req, res) => serveFindQuery(req, res, { q: readableAsText(req.body?.q ?? req.body?.task ?? req.body?.query), k: req.body?.k ?? req.body?.top }));
 // The site search endpoint (src/well-known-search.js): GET ?q= or QUERY with
@@ -10509,7 +10565,8 @@ app.get("/tools/:slug", (req, res) => {
   // The method alias (POST on a GET-only path, GET/HEAD on a POST-only path)
   // runs only when the catalog has no route of the other method at this path.
   const otherMethodRouted = !!CATALOG[`${tool.method === "GET" ? "POST" : "GET"} ${tool.path}`];
-  htmlCache(res, 300, 900).send(skillPackCanonical(tool.slug, toolPage(BASE_URL, tool, related, { computePayable: POW_SLUGS.has(tool.slug), powDifficulty: POW_DIFFICULTY, cacheTtl: cachePolicy?.ttl ?? null, otherMethodRouted, mpp: mppOffered() })));
+  // A tier variant's page names its base tier's page as canonical (src/tier-canonical.js).
+  htmlCache(res, 300, 900).send(withTierCanonical(skillPackCanonical(tool.slug, toolPage(BASE_URL, tool, related, { computePayable: POW_SLUGS.has(tool.slug), powDifficulty: POW_DIFFICULTY, cacheTtl: cachePolicy?.ttl ?? null, otherMethodRouted, mpp: mppOffered() })), BASE_URL, tool.slug, (s) => tools.some((t) => t.slug === s)));
 });
 // A skill pack's catalog page points its canonical at the pack page (/skills/<pack>).
 function skillPackCanonical(toolSlug, html) {
@@ -12351,7 +12408,7 @@ if (FREE_MODE) {
         const origJson = res.json.bind(res);
         res.json = (body) => {
           if (res.statusCode === 402 && body && typeof body === "object" && !Array.isArray(body) && !body.howToCall) {
-            const call = howToCall402Field(def);
+            const call = howToCall402Field(def, { sameRequest: quotedOwnRequest(def, req) });
             if (call.howToCall) body = { ...body, ...call };
           }
           return origJson(body);
@@ -14254,8 +14311,13 @@ for (const tool of ALL_KIT) {
       // A provider refusal that names a category about minors is a
       // child-safety event (src/child-safety-events.js): recorded for review,
       // never answered differently.
+      // The input is read here from the request (the try block's own copy is
+      // out of scope in this catch), and nothing in the record can fail the
+      // answer: the refusal is answered as it would be without it.
       if (refusalNamesMinors(err)) {
-        void recordChildSafetyEvent({ kind: "provider-refusal-minors", route: `${req.method} ${req.path}`, slug: tool.slug, payer: payerFromRequest(req) || req.creditsKeyId || null, clientIp: clientIp(req), input, category: minorsCategoryOf(err) });
+        try {
+          void recordChildSafetyEvent({ kind: "provider-refusal-minors", route: `${req.method} ${req.path}`, slug: tool.slug, payer: payerFromRequest(req) || req.creditsKeyId || null, clientIp: clientIp(req), input: handlerInputOf(req, tool), category: minorsCategoryOf(err) }).catch(() => {});
+        } catch { /* the answer below does not depend on the record */ }
       }
       const provenance = toolErrorFields(err);
       // The stable code a caller branches on (src/stable-error-code.js).

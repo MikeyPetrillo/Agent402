@@ -55,9 +55,9 @@ const SECTIONS = [
   {
     h: "Our User-Agents",
     p: [
-      `Each part of our service that sends requests to your host names itself with its own User-Agent, so you can tell them apart in your logs and rate-limit or block one without the others:`,
+      `Each part of our service that sends requests to your host names itself with its own User-Agent, so you can rate-limit or block one without the others:`,
       `<code>${esc(CRAWLER_UA)}</code>: the index crawler, reading the discovery documents listed above.`,
-      `<code>${esc(PROBE_UA)}</code>: the unpaid request to a paid route that reads its price and payment networks from the 402 challenge, and checks that the route still asks for payment.`,
+      `<code>${esc(PROBE_UA)}</code>: the unpaid request that reads a paid route's price and payment networks from its 402 challenge, and checks that the route still asks for payment.`,
       `<code>${esc(ROUTER_UA)}</code>: our router buying from you for a paying caller, including the one unpaid request that opens each purchase. It also carries <code>X-Agent402-Via: router</code>.`,
       `<code>${esc(FETCH_UA)}</code>: a tool in our catalog fetching a URL its caller named, one request for one caller.`,
       `<code>${esc(BROWSER_FETCH_UA)}</code>: the same, for a tool that loads the page in a headless browser (render, screenshot, page speed): a browser's own string with the ${esc(FETCH_TOKEN)} token added, so the page renders as it does for a visitor (the page-speed tool's mobile measurement sends the mobile browser string with the same token).`,
@@ -69,28 +69,35 @@ const SECTIONS = [
   },
   {
     h: "How it behaves",
-    p: [
-      `The crawler identifies itself on every document read as <code>${esc(CRAWLER_UA)}</code> and on every unpaid price check as <code>${esc(PROBE_UA)}</code>, so it can be recognized, rate-limited or blocked by name. robots.txt rules are matched on the product token <code>${esc(ROBOTS_TOKEN)}</code>, and a group written for <code>${esc(ROBOTS_LEGACY_TOKEN)}</code> applies too: the rules of every group that names either are combined, and the longest rule that matches a path decides it (RFC 9309), so a longer <code>Allow</code> in one group admits a path a shorter <code>Disallow</code> in another covers.`,
-      `It honors <code>robots.txt</code>, with these exceptions. The x402 manifest at <code>/.well-known/x402</code> is read whatever robots.txt says: it is a protocol endpoint published to be fetched by payment clients. Once an origin publishes that manifest, <code>/openapi.json</code> is read under a rule written for every crawler (<code>User-agent: *</code>); a rule that names ${esc(ROBOTS_TOKEN)} still stops it. The unpaid request to a paid route, and the MPP index's two reads, are not robots-gated: they read the price a route quotes to every caller. <code>/agents.json</code> and <code>/llms.txt</code> always follow robots.txt, and a robots.txt we cannot fetch or parse does not block the crawl.`,
-      `It re-reads an origin ${esc(crawlIntervalLabel())}, backs off on errors, sends conditional requests so an unchanged document costs a single 304, and caps what it will read from any one response.`,
-      REVISIT_CAP_MS > 0
+    p: [],
+    // One row per rule: [label, what the crawler does].
+    rows: [
+      ["robots.txt token", `robots.txt rules are matched on the product token <code>${esc(ROBOTS_TOKEN)}</code>, and a group written for <code>${esc(ROBOTS_LEGACY_TOKEN)}</code> applies too: the rules of every group that names either are combined, and the longest rule that matches a path decides it (RFC 9309).`],
+      ["robots.txt", `It honors <code>robots.txt</code>, with these exceptions. The x402 manifest at <code>/.well-known/x402</code> is read whatever robots.txt says: it is a protocol endpoint published to be fetched by payment clients. Once an origin publishes that manifest, <code>/openapi.json</code> is read under a rule written for every crawler (<code>User-agent: *</code>); a rule that names ${esc(ROBOTS_TOKEN)} still stops it. The unpaid request to a paid route, and the MPP index's two reads, are not robots-gated: they read the price a route quotes to every caller. <code>/agents.json</code> and <code>/llms.txt</code> always follow robots.txt, and a robots.txt we cannot fetch or parse does not block the crawl.`],
+      ["Cadence", `It re-reads an origin ${esc(crawlIntervalLabel())}, backs off on errors, sends conditional requests so an unchanged document costs a single 304, and caps what it will read from any one response.`],
+      ["Unchanged documents", REVISIT_CAP_MS > 0
         ? `When your manifest and <code>/openapi.json</code> come back unchanged (a 304, or the same bytes as last time), the wait before the next read doubles each time, up to ${esc(span(REVISIT_CAP_MS))}. A changed document, a purchase from you that did not deliver, or registering again at <a href="/sell">/sell</a> puts the origin back on the regular cycle.`
-        : `Every origin is read on the regular cycle.`,
+        : `Every origin is read on the regular cycle.`],
       ...(REVISIT_CAP_MS > 0
-        ? [`To set your own pace, add a top-level <code>"${esc(REVISIT_HINT_FIELD)}"</code> to your manifest at <code>/.well-known/x402</code>: a number of seconds to wait between reads, for example <code>"${esc(REVISIT_HINT_FIELD)}": ${HINT_EXAMPLE_SECONDS}</code> for ${esc(span(HINT_EXAMPLE_SECONDS * 1000))}. Each read then waits at least that long, up to ${esc(span(REVISIT_CAP_MS))}. It only ever lengthens our wait: a value shorter than our current wait changes nothing. A purchase from you that did not deliver, or registering again at <a href="/sell">/sell</a>, still brings the next read forward.`]
+        ? [["Your own pace", `To set your own pace, add a top-level <code>"${esc(REVISIT_HINT_FIELD)}"</code> to your manifest at <code>/.well-known/x402</code>: a number of seconds to wait between reads, for example <code>"${esc(REVISIT_HINT_FIELD)}": ${HINT_EXAMPLE_SECONDS}</code> for ${esc(span(HINT_EXAMPLE_SECONDS * 1000))}. Each read then waits at least that long, up to ${esc(span(REVISIT_CAP_MS))}. It only ever lengthens our wait: a value shorter than our current wait changes nothing.`]]
         : []),
-      DAILY_BUDGET > 0
-        ? `The crawler, the unpaid price checks and the MPP index's scheduled reads together keep to about ${esc(DAILY_BUDGET.toLocaleString("en-US"))} requests a day to one site on its own account (a crawl already under way finishes its reads), counted per registrable domain, or per hostname on shared hosting such as a platform subdomain or a cloud API host. The unpaid price checks take at most ${esc(probeShareLabel())} of that, so the document reads always have the rest. Past it, they wait for the next day (UTC). The reads a registration of the site asks for are counted apart and never use that allowance, so a registration someone else makes never holds back the site's own crawl${REGISTRATION_HOURLY_MAX > 0 ? `, and one caller's registrations send one site at most ${esc(String(REGISTRATION_HOURLY_MAX))} document reads and paywall checks an hour, however many of them name it` : ""}${REGISTRATION_HOST_HOURLY_MAX > 0 ? `. Past ${esc(String(REGISTRATION_HOST_HOURLY_MAX))} such reads of one site in an hour from every caller together, the rest are sent one every ${esc(String(REGISTRATION_PACE_MS / 1000))} seconds` : ""}. A name under a wildcard or dynamic DNS service is counted on its own allowance, like a site on any other shared hosting, whatever address it points at. A site whose documents moved to another site is counted on its own allowance. Every request that follows such a move to the other site, a document read or a price check, is held to ${esc(DAILY_BUDGET.toLocaleString("en-US"))} more a day there, apart from that site's own allowance: past it those requests are not sent until the next day, and the moved site's listing stays as it was. The router's request before a purchase for a paying caller is counted on its own, so buyers never use up that allowance, and purchases always go through.`
-        : `This deployment sets no daily request budget per site.`,
-      `A <code>429</code> or <code>503</code> answer pauses the crawl, the unpaid price checks and the MPP index's reads for that host until its <code>Retry-After</code>, or for ${esc(span(THROTTLE_DEFAULT_MS))} when it names no time, and never longer than ${esc(span(THROTTLE_MAX_MS))}. Your listing stays as it was while we wait.`,
-      `To be read less often, email us the origin and we will move it to a slower cycle (${esc(slowOriginIntervalLabel())}) in both indexes; your listing and purchases for paying callers continue as before. If our crawler is causing you a problem, email us and we will stop it. A <code>Disallow</code> for ${esc(ROBOTS_TOKEN)} stops every read above except the manifest and the unpaid price check, and needs no message from us.`,
+      ...(DAILY_BUDGET > 0
+        ? [
+          ["Daily budget", `The crawler, the unpaid price checks and the MPP index's scheduled reads together keep to about ${esc(DAILY_BUDGET.toLocaleString("en-US"))} requests a day to one site on its own account (a crawl already under way finishes its reads), counted per registrable domain, or per hostname on shared hosting such as a platform subdomain or a cloud API host. The unpaid price checks take at most ${esc(probeShareLabel())} of that, so the document reads always have the rest. Past it, they wait for the next day (UTC). A name under a wildcard or dynamic DNS service is counted on its own allowance, whatever address it points at.`],
+          ["Registration reads", `The reads a registration of the site asks for are counted apart and never use that allowance, so a registration someone else makes never holds back the site's own crawl${REGISTRATION_HOURLY_MAX > 0 ? `, and one caller's registrations send one site at most ${esc(String(REGISTRATION_HOURLY_MAX))} document reads and paywall checks an hour, however many of them name it` : ""}${REGISTRATION_HOST_HOURLY_MAX > 0 ? `. Past ${esc(String(REGISTRATION_HOST_HOURLY_MAX))} such reads of one site in an hour from every caller together, the rest are sent one every ${esc(String(REGISTRATION_PACE_MS / 1000))} seconds` : ""}.`],
+          ["Moved sites", `A site whose documents moved to another site is counted on its own allowance. Every request that follows such a move to the other site, a document read or a price check, is held to ${esc(DAILY_BUDGET.toLocaleString("en-US"))} more a day there, apart from that site's own allowance: past it those requests are not sent until the next day, and the moved site's listing stays as it was.`],
+          ["Purchases", `The router's request before a purchase for a paying caller is counted on its own, so buyers never use up that allowance, and purchases always go through.`],
+        ]
+        : [["Daily budget", `This deployment sets no daily request budget per site.`]]),
+      ["429 or 503", `A <code>429</code> or <code>503</code> answer pauses the crawl, the unpaid price checks and the MPP index's reads for that host until its <code>Retry-After</code>, or for ${esc(span(THROTTLE_DEFAULT_MS))} when it names no time, and never longer than ${esc(span(THROTTLE_MAX_MS))}. Your listing stays as it was while we wait.`],
+      ["Slower or stopped", `To be read less often, email us the origin and we will move it to a slower cycle (${esc(slowOriginIntervalLabel())}) in both indexes; your listing and purchases for paying callers continue as before. If our crawler is causing you a problem, email us and we will stop it. A <code>Disallow</code> for ${esc(ROBOTS_TOKEN)} stops every read above except the manifest and the unpaid price check, and needs no message from us.`],
     ],
     links: [["/robots.txt", "Our own robots.txt"], ["mailto:help@agent402.tools", "help@agent402.tools"]],
   },
   {
     h: "Tool fetches for callers",
     p: [
-      `Some tools in our catalog fetch a URL that a caller names: reading an article, a PDF, an image, an audio file or a feed, or checking a page's headers or metadata. Those requests send <code>${esc(FETCH_UA)}</code>, and the tools that load the page in a headless browser send <code>${esc(BROWSER_FETCH_UA)}</code>. Each is one request made for one caller, not a crawl.`,
+      `Some tools in our catalog fetch a URL that a caller names, under the two fetch User-Agents above. Each is one request made for one caller, not a crawl.`,
       `Apart from the reads named next, a tool that returns a page's content, or something read from it (its text, markup, a screenshot, a PDF, image, audio file or feed, a page-speed measurement), first reads that site's <code>/robots.txt</code> and follows the rules for the token <code>${esc(FETCH_TOKEN)}</code>. A group written for <code>${esc(ROBOTS_BRAND_TOKEN)}</code> applies too; with no group for either, the rules for every crawler (<code>User-agent: *</code>) apply. A group is matched on its exact name, so a group for a product whose name is only part of ours does not apply. A path those rules disallow is not fetched: the call answers <code>403</code> with the rule that decided it. The rules read from a site are kept for ${esc(span(ROBOTS_CACHE_MS))}, and a robots.txt we cannot fetch or parse does not block the read (that outcome is kept for ${esc(span(ROBOTS_UNREADABLE_CACHE_MS))}).`,
       `The tools that read only a status or metadata are not robots-gated: ${esc(ROBOTS_UNGATED_READS)}.`,
       `The site-crawl and site-map tools send <code>${esc(SITE_CRAWL_UA)}</code> and follow the rules for the token <code>${esc(SITE_CRAWL_TOKEN)}</code>, which a rule naming ${esc(ROBOTS_LEGACY_TOKEN)} also matches: site-crawl on every page it reads, site-map on the start page it reads before the site's sitemaps.`,
@@ -100,16 +107,16 @@ const SECTIONS = [
   {
     h: "Router purchases",
     p: [
-      `A crawl and a purchase are different acts and this page is linked from both, so it should say so. When our router buys from a service to resell the result to a caller it sends a real HTTP 402 payment, which is not a crawl: it is a customer.`,
-      `Those requests identify themselves as <code>${esc(ROUTER_UA)}</code> and carry <code>X-Agent402-Via: router</code>. Either one separates a purchase from a probe in your logs.`,
+      `When our router buys from a service to resell the result to a caller it sends a real HTTP 402 payment, which is not a crawl: it is a customer.`,
+      `Its User-Agent or its <code>X-Agent402-Via: router</code> header separates a purchase from a probe in your logs.`,
       `<code>robots.txt</code> does not govern these. A purchase is a request for a service you advertised a price for, and declining one is a matter for your own endpoint, not for a crawl directive. If you would rather we did not buy from you at all, say so and we will stop.`,
     ],
   },
   {
     h: "Getting removed",
     p: [
-      `Email <a href="mailto:help@agent402.tools">help@agent402.tools</a> from an address at the domain, or open an issue, and we will remove the origin from the index and stop crawling it. We do not require a reason and we do not argue about it.`,
-      `A robots.txt rule limits what the crawler reads from the next cycle on, but it does not remove a listing: the row stays with what we last read. To be removed, email us.`,
+      `Email <a href="mailto:help@agent402.tools">help@agent402.tools</a> from an address at the domain, or open an issue, and we will remove the origin from the index and stop crawling it. We do not require a reason.`,
+      `A robots.txt rule limits what the crawler reads from the next cycle on, but it does not remove a listing: the row stays with what we last read.`,
     ],
   },
   {
@@ -124,7 +131,7 @@ const SECTIONS = [
   {
     h: "Corrections",
     p: [
-      `If a row about your service is wrong, tell us and we will fix it. Several improvements to how prices are read came from operators who checked their own row and found it stale - that feedback loop is the main reason the index is accurate, and it is why the index is free to read.`,
+      `If a row about your service is wrong, tell us and we will fix it.`,
     ],
   },
 ];
@@ -172,12 +179,22 @@ ${sections.map((s) => `
     <h2 style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);font-weight:700;margin:4px 0 0;">${esc(s.h)}</h2>
     <div>
       ${s.p.map((p) => `<p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 14px;">${p}</p>`).join("")}
+      ${(s.rows || []).length ? `<div style="overflow-x:auto;margin:0 0 14px;max-width:900px;"><table class="cr-rules">
+        <thead><tr><th scope="col">Rule</th><th scope="col">What the crawler does</th></tr></thead>
+        <tbody>${s.rows.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td>${v}</td></tr>`).join("")}</tbody>
+      </table></div>` : ""}
       ${(s.links || []).length ? `<div style="display:flex;gap:18px;flex-wrap:wrap;">${s.links.map(([href, label]) => `<a href="${esc(href)}" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);padding-bottom:1px;">${esc(label)} \u2192</a>`).join("")}</div>` : ""}
     </div>
   </div>
 </section>`).join("")}
 ${ledgerFooterCompact()}`;
-  const extraCss = `@media (max-width:900px){.sec-2col{grid-template-columns:minmax(0,1fr)!important}}`;
+  // The rules table: label and rule side by side, the label over its rule on a phone.
+  const extraCss = `@media (max-width:900px){.sec-2col{grid-template-columns:minmax(0,1fr)!important}}
+.cr-rules{width:100%;border-collapse:collapse;font-size:var(--fs-md);line-height:1.55;color:var(--muted)}
+.cr-rules th,.cr-rules td{text-align:left;vertical-align:top;padding:10px 12px 10px 0;border-bottom:1px solid var(--hairline)}
+.cr-rules thead th{font-family:var(--font-mono);font-size:var(--fs-2xs);font-weight:500;text-transform:uppercase;letter-spacing:.08em;color:var(--faint);white-space:nowrap}
+.cr-rules tbody th{color:var(--ink);font-weight:600;width:170px}
+@media (max-width:700px){.cr-rules thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.cr-rules tbody th,.cr-rules tbody td{display:block;width:auto;padding-right:0}.cr-rules tbody th{border-bottom:0;padding-bottom:0}.cr-rules tbody td{padding-top:4px}}`;
   const jsonLd = [
     { "@type": "BreadcrumbList", itemListElement: [{ "@type": "ListItem", position: 1, name: "Agent402", item: `${baseUrl}/` }, { "@type": "ListItem", position: 2, name: "Crawler", item: canonical }] },
     { "@type": "WebPage", "@id": canonical, name: title, description, publisher: siteOrgRef(baseUrl) },

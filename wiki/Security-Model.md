@@ -54,3 +54,26 @@ When the server settles Tempo payments itself (`TEMPO_RELAY=off`), every party t
 
 - `npm audit` is kept at zero known vulnerabilities - dependencies with unfixable advisories get removed along with their tools (this happened to the earlier Excel-reading tools: SheetJS prototype-pollution/ReDoS on untrusted input, no patched build installable - tools deleted rather than shipped vulnerable). The current `xlsx-create` only writes workbooks from validated rows, in a worker thread, and does not use SheetJS.
 - ffmpeg and all child processes run via `execFile` (no shell interpolation), with size and time limits.
+
+## Why it's solid
+
+- **Everything is tested** - CI calls every tool that needs no third-party key
+  with its own documented example and blocks the release on any failure; the
+  key-gated and model-backed tools are covered by input probes and a daily paid
+  canary instead, because CI holds no third-party keys. Two independent probes outside
+  production watch the live instance (one every 5 minutes, on separate infra from
+  the other), and what they observe is public at
+  [`/status`](https://agent402.tools/status) - where a day with no observation
+  reads "no data", never uptime, because an outage is exactly when a probe
+  cannot report.
+- **Hardened** - connect-time SSRF guard on every URL tool (DNS-rebind safe),
+  proof-of-work that's signed/single-use/slug-scoped, per-IP rate limits, and
+  security headers. See [wiki: Security Model](https://github.com/MikeyPetrillo/Agent402/wiki/Security-Model).
+- **Deterministic utilities** - no model in the serving path of the utility tools: a pure-computation tool returns the same output for the same input, and a live-data tool returns its source's current reading, with full OpenAPI schemas.
+- **Auditable, on-chain revenue** - paid calls on Base settle in USDC to
+  [`agent402.base.eth`](https://basescan.org/address/0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0#tokentxns)
+  (a Base name resolving to the public receiving wallet); every other chain's
+  receiving address is in the live 402 and at [`/.well-known/x402`](https://agent402.tools/.well-known/x402),
+  so anyone can verify on chain; live counts at [`/api/stats`](https://agent402.tools/api/stats).
+- **AGPL-3.0 licensed, self-host-friendly** - clone it, strip what you don't need, add
+  what you do.

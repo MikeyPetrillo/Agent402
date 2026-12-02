@@ -18,6 +18,7 @@ import { toolList, CATEGORIES } from "./pages.js";
 import { isComputePayable, POW_DIFFICULTY } from "./pow.js";
 import { guideSlugs } from "./guides.js";
 import { skillSlugs, SKILL_PACKS, PACK_PRICES, PACK_PRICE_RANGE, skillPackOfToolSlug } from "./skills.js";
+import { tierBaseOf } from "./tier-canonical.js";
 import { BLOG_POSTS } from "./blog.js";
 import { integrationSlugs } from "./integration-pages.js";
 import { listedPlatformIntegrations } from "./platform-integrations.js";
@@ -28,7 +29,7 @@ import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { batchOfferPublic } from "./batch-settlement.js";
 import { mppSessionOfferPublic } from "./mpp-sessions.js";
 import { offersServed, OFFER_HEADER, OFFER_JWKS_PATH, OFFER_DID_PATH, OFFER_VERIFY_PATH } from "./offer-signing.js";
-import { CHAIN_PAGES } from "./market-page.js";
+import { CHAIN_PAGES, thinChainKeys } from "./market-page.js";
 import { robinhoodAssetText } from "./cashcat-accept.js";
 import { EXEC_TIERS } from "./tools/route-execute.js";
 import { stripeEnabled } from "./mpp-stripe.js";
@@ -246,7 +247,9 @@ export function robotsTxt(baseUrl) {
   // with a preselected tool (/playground?slug=<tool>) is the whole playground,
   // catalog included, once per tool: hundreds of copies of one large page
   // whose canonical is /playground. The bare /playground stays open.
-  const traps = ["Disallow: /playground?"];
+  // A search result (/search?q=<anything>) is an open URL space, each one an
+  // uncached search and noindex. The bare /search stays open.
+  const traps = ["Disallow: /playground?", "Disallow: /search?"];
   const priced = ["Disallow: /api/"];
   // Only the search engines and the unnamed crawler get the /api close: a
   // search index has no use for a 402 body, and that is where the crawl
@@ -314,7 +317,13 @@ const skillUrls = (baseUrl) => [{ loc: `${baseUrl}/skills`, priority: "0.8" }, .
 // A skill pack's /tools/skill-<pack> page is canonical to /skills/<pack>
 // (listed with the skills), so it takes no sitemap slot of its own: a sitemap
 // lists only URLs whose canonical is themselves.
-const toolUrls = (baseUrl, catalog) => toolList(catalog).filter((t) => !skillPackOfToolSlug(t.slug)).map((t) => ({ loc: `${baseUrl}/tools/${t.slug}`, priority: "0.8" }));
+// A tier variant's page is canonical to its base tier's page
+// (src/tier-canonical.js) and takes no slot either.
+const toolUrls = (baseUrl, catalog) => {
+  const tools = toolList(catalog);
+  const live = new Set(tools.map((t) => t.slug));
+  return tools.filter((t) => !skillPackOfToolSlug(t.slug) && !tierBaseOf(t.slug, live)).map((t) => ({ loc: `${baseUrl}/tools/${t.slug}`, priority: "0.8" }));
+};
 /** The index dates each child sitemap by the newest entry inside it (the
  *  same lists the children serve), and leaves it undated when none is. */
 export function sitemapIndex(baseUrl, catalog = {}) {
@@ -331,6 +340,7 @@ export function sitemapIndex(baseUrl, catalog = {}) {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${entries}\n</sitemapindex>`;
 }
 function pageUrls(baseUrl, catalog) {
+  const thinChains = new Set(thinChainKeys());
   return [
     { loc: `${baseUrl}/`, priority: "1.0" },
     { loc: `${baseUrl}/tools`, priority: "0.9" },
@@ -357,6 +367,8 @@ function pageUrls(baseUrl, catalog) {
     { loc: `${baseUrl}/company`, priority: "0.7" },
     { loc: `${baseUrl}/refunds`, priority: "0.5" },
     { loc: `${baseUrl}/support`, priority: "0.5" },
+    // The bare search page only: a result URL (?q=) is noindex and never listed.
+    { loc: `${baseUrl}/search`, priority: "0.5" },
     { loc: `${baseUrl}/press`, priority: "0.5" },
     { loc: `${baseUrl}/scorecard`, priority: "0.7" },
     { loc: `${baseUrl}/glossary`, priority: "0.8" },
@@ -374,8 +386,9 @@ function pageUrls(baseUrl, catalog) {
     { loc: `${baseUrl}/sell`, priority: "0.8" },
     { loc: `${baseUrl}/leaderboard`, priority: "0.8" },
     { loc: `${baseUrl}/docs`, priority: "0.8" },
-    // Every x402 marketplace page (one per CHAIN_PAGES entry).
-    ...Object.keys(CHAIN_PAGES).map((key) => ({ loc: `${baseUrl}/${key}`, priority: "0.8" })),
+    // Every x402 marketplace page (one per CHAIN_PAGES entry) that is its own
+    // canonical: a thin chain page names /marketplace and takes no slot.
+    ...Object.keys(CHAIN_PAGES).filter((key) => !thinChains.has(key)).map((key) => ({ loc: `${baseUrl}/${key}`, priority: "0.8" })),
     { loc: `${baseUrl}/revenue`, priority: "0.6" },
     { loc: `${baseUrl}/changelog`, priority: "0.7" },
     { loc: `${baseUrl}/changelog/archive`, priority: "0.4" },

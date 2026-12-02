@@ -126,7 +126,9 @@ node demo.js
 <span style="color:var(--on-panel-faint);"># or settle USDC on Base with a funded EVM key (four packages, same file)
 </span>npm i @x402/core @x402/evm @x402/fetch viem
 <span style="color:var(--on-panel-faint);"># Use a new wallet holding only a few dollars of USDC. Never your main wallet.
-</span>AGENT_KEY=0xYOUR_FUNDED_KEY node demo.js`, { label: "terminal", name: "the terminal commands", html: true, wrap: true, style: "margin-bottom:14px" })}</div>
+# read -rs takes the key at a hidden prompt, so it is not kept in shell history
+</span>read -rs AGENT_KEY && export AGENT_KEY
+node demo.js`, { label: "terminal", name: "the terminal commands", html: true, wrap: true, style: "margin-bottom:14px" })}</div>
       ${P(`To pay on Solana, Stellar or Algorand, see ${DOC_LINK("/docs/Paying-with-x402", "Paying with x402")}.`, 44)}
       </section>
 
@@ -152,7 +154,9 @@ node demo.js
 
 <span style="color:var(--on-panel-faint);"># Claude Code - npm server with a funded EVM key (paid tools settle via x402)
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
-</span>claude mcp add agent402 -s user -e AGENT_KEY=0xYOUR_FUNDED_KEY -- npx -y agent402-mcp@0.19.0
+# setup asks for the key once (hidden) and stores it in the OS keychain
+</span>npx -y agent402-mcp@0.19.0 setup
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.19.0
 
 <span style="color:var(--on-panel-faint);"># Cursor - ~/.cursor/mcp.json
 </span>{

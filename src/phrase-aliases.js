@@ -40,6 +40,15 @@ export const PHRASE_ALIASES = Object.freeze({
   // names only as the string's source ("scanned from a qr code") by a sliver
   // that any new tool writing "base64" closed.
   "base64": Object.freeze(["decode-base64-encoded-string"]),
+  // Join codes, written in the plural: the generator's own alias is the
+  // singular "join-code". The two words apart are other jobs (a SQL join on
+  // a code column).
+  "password": Object.freeze(["join-codes"]),
+  // An exchange's holiday calendar is the trading calendar, by the venue's
+  // name or as "market", "exchange" or "trading": a plain "holiday calendar"
+  // reads as a country's public holidays (src/find-synonyms.js), and these
+  // keep the venue's own.
+  "market-calendar": Object.freeze(["market-holiday-calendar", "exchange-holiday-calendar", "trading-holiday-calendar", "nyse-holiday-calendar", "lse-holiday-calendar", "xetra-holiday-calendar", "jpx-holiday-calendar", "hkex-holiday-calendar"]),
 });
 
 // Function words a phrase is read across. Nothing that names a thing or

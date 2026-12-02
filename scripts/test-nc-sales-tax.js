@@ -65,6 +65,56 @@ ok(!lookups.includes("0xdeadbeef") && lookups.includes("pi_nc"), "wallet payment
   ok(asked.includes("a1b2c3d4e5f6") && asked.includes("0f0f0f0f0f0f"), "the key is looked up from creditsKey");
   ok(pr.cardFundedSalesWithoutAddress === 1 && pr.walletSalesWithoutRegion === 0, "a credits row with no key counts as card-funded without an address, never as a wallet sale");
 }
+// Credits sales booked before the ledger kept the key: given a key only where
+// the keys' own charge records prove which one made the sale; the rest are
+// listed as sales without a key, by month, never dropped.
+{
+  const { keyCreditsRowsFromHistory, KEY_MATCH_WINDOW_MS } = await import("../src/nc-sales-tax.js");
+  const row = (ts, slug, priceUsd, extra = {}) => ({ ts, slug, priceUsd, payer: null, tx: null, rail: "credits", creditsKey: null, ...extra });
+  const old = [
+    row(nov, "tts", 0.05),                 // one key charged tts 0.05 two seconds later: proven
+    row(nov + 60_000, "dub", 0.2),         // two keys charged dub 0.2 inside the window: proves neither
+    row(nov + 120_000, "tts", 0.05),       // the only charge that fits is outside the window: unproven
+    row(nov + 300_000, "tts-hd", 0.012),   // no key charged this amount: unproven
+    row(nov + 400_000, "tts", 0.05),       // two charges on the SAME key fit: proven (one key)
+    row(nov + 401_000, "tts", 0.05),       // ...and the second row takes the other charge
+    row(nov + 402_000, "tts", 0.05),       // ...a third finds no charge left: unproven
+    row(nov + 500_000, "tts", 0.05, { creditsKey: "kkkkkkkkkkkk" }), // already keyed: untouched
+    { ts: nov, slug: "tts", priceUsd: 0.05, payer: "0xabc", tx: "0xw", rail: "usdc" }, // a wallet sale: untouched
+  ];
+  const charges = [
+    { keyId: "ncncncncncnc", t: nov + 2_000, slug: "tts", usd: 0.05 },
+    { keyId: "ncncncncncnc", t: nov + 61_000, slug: "dub", usd: 0.2 },
+    { keyId: "vavavavavava", t: nov + 59_000, slug: "dub", usd: 0.2 },
+    { keyId: "ncncncncncnc", t: nov + 120_000 + KEY_MATCH_WINDOW_MS + 1, slug: "tts", usd: 0.05 },
+    { keyId: "vavavavavava", t: nov + 300_000, slug: "tts-hd", usd: 0.013 },
+    { keyId: "vavavavavava", t: nov + 300_000, slug: "tts", usd: 0.012 },
+    { keyId: "ncncncncncnc", t: nov + 400_500, slug: "tts", usd: 0.05 },
+    { keyId: "ncncncncncnc", t: nov + 401_500, slug: "tts", usd: 0.05 },
+    { keyId: "", t: nov, slug: "tts", usd: 0.05 }, { keyId: "x", t: "soon", slug: "tts", usd: 0.05 }, null,
+  ];
+  const j = keyCreditsRowsFromHistory(old, charges);
+  ok(j.keyed === 3 && j.unproven === 4, `three rows are proven and four are not (${j.keyed} keyed, ${j.unproven} unproven)`);
+  ok(j.rows[0].creditsKey === "ncncncncncnc" && j.rows[0].creditsKeyFrom === "key-history" && old[0].creditsKey === null, "a row one key's charge fits is given that key, marked as joined, without changing the input");
+  ok(j.rows[1].creditsKey === null, "charges on two keys that both fit prove neither");
+  ok(j.rows[2].creditsKey === null && j.rows[3].creditsKey === null, "a charge outside the window, or of another amount or tool, proves nothing");
+  ok(j.rows[4].creditsKey === "ncncncncncnc" && j.rows[5].creditsKey === "ncncncncncnc" && j.rows[6].creditsKey === null, "each charge backs one row at most");
+  ok(j.rows[7].creditsKey === "kkkkkkkkkkkk" && j.rows[7].creditsKeyFrom === undefined && j.rows[8] === old[8], "a keyed row and a wallet row are left as they are");
+  ok(keyCreditsRowsFromHistory(old, []).keyed === 0 && keyCreditsRowsFromHistory(null, charges).rows.length === 0, "no charge records: nothing is keyed; no rows: nothing to do");
+  const keyed = new Map([["ncncncncncnc", { country: "US", state: "NC", postal: "27701" }], ["kkkkkkkkkkkk", { country: "US", state: "TX", postal: "73301" }]]);
+  const before = await ncTaxReport(old, { billingForKey: (id) => keyed.get(id) || null, billingForPayment: async () => null });
+  const after = await ncTaxReport(j.rows, { billingForKey: (id) => keyed.get(id) || null, billingForPayment: async () => null });
+  ok(before.months["2026-11"] === undefined && before.creditsSalesWithoutKey["2026-11"]?.calls === 7 && before.cardFundedSalesWithoutAddress === 7 && before.creditsSalesKeyedFromHistory === 0, `without the join the keyless sales are listed by month and none reaches the NC lines (${JSON.stringify(before.creditsSalesWithoutKey)})`);
+  ok(after.months["2026-11"]?.bySource.credits === 3 && Math.abs(after.months["2026-11"].grossReceiptsUsd - 0.15) < 1e-9 && after.months["2026-11"].byZip["27701"]?.calls === 3 && after.creditsSalesKeyedFromHistory === 3, `joined, the proven sales are sourced to their key's NC address (${JSON.stringify(after.months)})`);
+  ok(after.creditsSalesWithoutKey["2026-11"]?.calls === 4 && Math.abs(after.creditsSalesWithoutKey["2026-11"].grossReceiptsUsd - 0.312) < 1e-9, `the unproven ones stay listed as sales without a key, with their gross (${JSON.stringify(after.creditsSalesWithoutKey)})`);
+  // The credits store lists charges only, and the operator route joins before it builds.
+  const src = (await import("node:fs")).readFileSync(new URL("../src/credits.js", import.meta.url), "utf8");
+  const fn = src.slice(src.indexOf("async function chargesBetween("), src.indexOf("async function billingByKeyId("));
+  ok(/h\?\.k !== "charge"/.test(fn) && /t >= sinceMs/.test(fn) && /t < untilMs/.test(fn) && /usd: Number\(h\.m\) \/ 1e6/.test(fn) && !/email|billing|hash/.test(fn), "the store lists charges only (key id, time, tool, amount) inside the window, and nothing else of the key");
+  const op = (await import("node:fs")).readFileSync(new URL("../src/server/operator-money.js", import.meta.url), "utf8");
+  const route = op.slice(op.indexOf('app.get("/__operator/nc-sales-tax.json"'), op.indexOf('app.get("/__operator/nc-sales-tax.json"') + 6000);
+  ok(/rows\.some\(\(r\) => r\.rail === "credits" && !r\.creditsKey\)/.test(route) && /keyCreditsRowsFromHistory\(rows, charges\)\.rows/.test(route) && /creditsSalesWithoutKey: report\.creditsSalesWithoutKey/.test(route), "the operator report joins keyless credits rows before it is built, and answers the no-key list");
+}
 // Wallet sales: sourced to NC only on a proven US-NC region (the ledger's
 // buyer_region, src/buyer-location.js); one from elsewhere is not, and one with
 // no proven region is counted as unsourced.

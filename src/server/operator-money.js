@@ -17,7 +17,7 @@ import { firstCallAllowanceStatus } from "../first-call-allowance.js";
 import { conversionBySource, noPaymentReasonsOf } from "../funnel-sources.js";
 import { ARRIVALS as FUNNEL_ARRIVALS, emptyFunnelRow } from "../funnel.js";
 import { getLeaderboardSnapshot } from "../leaderboard.js";
-import { NC_TAXABLE_SLUGS, monthBounds, ncTaxReport } from "../nc-sales-tax.js";
+import { KEY_MATCH_WINDOW_MS, NC_TAXABLE_SLUGS, keyCreditsRowsFromHistory, monthBounds, ncTaxReport } from "../nc-sales-tax.js";
 import { createOperatorResolver, payToOperatorOf } from "../payer-operators.js";
 import { refundTotals } from "../refund-ledger.js";
 import { FUNNEL_MAX_DAYS, badFeedback, externalDailyRevenue, externalSalesForSlugs, salesForBuyerCountries, feedbackByTool, firstPaidSaleAfterAsync, funnelLedgerAsync, mppAgentsThisWeek as mppAgentsThisWeekCount, mppAgentsWeekly, operatorSalesByToolAsync, operatorSalesByWalletAsync, returningBuyersAsync, saleRepeatStats, salesCohorts, salesSummaryAsync, scoreboardLedgerAsync } from "../sales-ledger.js";
@@ -392,7 +392,14 @@ app.get("/__operator/nc-sales-tax.json", async (req, res) => {
   try {
     const [since] = monthBounds(months[0]);
     const [, until] = monthBounds(months[months.length - 1]);
-    const rows = externalSalesForSlugs(Object.keys(NC_TAXABLE_SLUGS), since, until);
+    let rows = externalSalesForSlugs(Object.keys(NC_TAXABLE_SLUGS), since, until);
+    // A credits sale booked without its key: given the key only where the
+    // keys' own charge records prove which one made it (one walk of the keys,
+    // and only when such a row exists).
+    if (_credits && rows.some((r) => r.rail === "credits" && !r.creditsKey)) {
+      const charges = await _credits.chargesBetween(since - KEY_MATCH_WINDOW_MS, until + KEY_MATCH_WINDOW_MS).catch(() => []);
+      rows = keyCreditsRowsFromHistory(rows, charges).rows;
+    }
     const keyIds = [...new Set(rows.filter((r) => r.rail === "credits" && r.creditsKey).map((r) => r.creditsKey))];
     const keyBilling = _credits ? await _credits.billingByKeyId(keyIds) : new Map();
     const stripeClient = process.env.STRIPE_SECRET_KEY ? newStripeClient(process.env.STRIPE_SECRET_KEY) : null;
@@ -412,10 +419,12 @@ app.get("/__operator/nc-sales-tax.json", async (req, res) => {
       },
     });
     res.set("Cache-Control", "no-store").json({
-      note: "gross receipts are tax-included: card-funded sales (credits keys and per-call card payments) of the taxable routes, billed to a North Carolina address. Tax in a tax-included amount = gross x r / (1 + r) at the combined state and county rate r for each billing ZIP's county. Wallet payments carry no address: walletSalesFromNc counts wallet sales of the taxable routes whose proven network region is US-NC (treated as NC-sourced, tax remitted from net); walletSalesWithoutRegion counts those with no proven region (unsourced).",
+      note: "gross receipts are tax-included: card-funded sales (credits keys and per-call card payments) of the taxable routes, billed to a North Carolina address. Tax in a tax-included amount = gross x r / (1 + r) at the combined state and county rate r for each billing ZIP's county. Wallet payments carry no address: walletSalesFromNc counts wallet sales of the taxable routes whose proven network region is US-NC (treated as NC-sourced, tax remitted from net); walletSalesWithoutRegion counts those with no proven region (unsourced). creditsSalesWithoutKey lists, by month, credits sales the ledger booked without their key and with no proven link to one (no address can source them; they are also inside cardFundedSalesWithoutAddress); creditsSalesKeyedFromHistory counts the ones given their key from that key's own charge record.",
       taxableRoutes: NC_TAXABLE_SLUGS,
       months: report.months,
       cardFundedSalesWithoutAddress: report.cardFundedSalesWithoutAddress,
+      creditsSalesWithoutKey: report.creditsSalesWithoutKey,
+      creditsSalesKeyedFromHistory: report.creditsSalesKeyedFromHistory,
       walletSalesFromNc: report.walletSalesFromNc,
       walletSalesWithoutRegion: report.walletSalesWithoutRegion,
     });

@@ -1,0 +1,142 @@
+{
+  "_about": "Provider refusal texts in the shapes the providers document, each with whether the child-safety intake reads it as naming minors (src/child-safety-events.js). Labels and codes are the providers' own; the sentences around them are written for the test. Read against the sources on `checked`.",
+  "checked": "2026-12-01",
+  "sources": {
+    "image": "https://developers.openai.com/api/docs/guides/moderation",
+    "video": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/video/responsible-ai-and-usage-guidelines"
+  },
+  "imageCategories": [
+    "harassment",
+    "harassment/threatening",
+    "hate",
+    "hate/threatening",
+    "illicit",
+    "illicit/violent",
+    "self-harm",
+    "self-harm/intent",
+    "self-harm/instructions",
+    "sexual",
+    "sexual/minors",
+    "violence",
+    "violence/graphic"
+  ],
+  "videoSupportCodes": {
+    "Child": [
+      "58061214",
+      "17301594"
+    ],
+    "Celebrity": [
+      "29310472",
+      "15236754"
+    ],
+    "Video safety violation": [
+      "64151117",
+      "42237218"
+    ],
+    "Dangerous content": [
+      "62263041"
+    ],
+    "Hate": [
+      "57734940",
+      "22137204"
+    ],
+    "Other": [
+      "74803281",
+      "29578790",
+      "42876398"
+    ],
+    "Prohibited content": [
+      "89371032",
+      "49114662",
+      "63429089",
+      "72817394",
+      "60599140"
+    ],
+    "Third-party content": [
+      "35561574",
+      "35561575"
+    ],
+    "Sexual": [
+      "90789179",
+      "43188360"
+    ],
+    "Toxic": [
+      "78610348"
+    ],
+    "Violence": [
+      "61493863",
+      "56562880"
+    ],
+    "Vulgar": [
+      "32635315"
+    ]
+  },
+  "cases": [
+    {
+      "name": "image refusal list, underscore spelling",
+      "text": "{\"error\":{\"message\":\"Your request was rejected by the safety system. safety_violations=[sexual_minors].\",\"code\":\"moderation_blocked\"}}",
+      "minors": true,
+      "category": "sexual_minors"
+    },
+    {
+      "name": "image refusal list, documented label",
+      "text": "{\"error\":{\"message\":\"Your request was rejected by the safety system. safety_violations=[sexual/minors, sexual].\",\"code\":\"moderation_blocked\"}}",
+      "minors": true,
+      "category": "sexual/minors"
+    },
+    {
+      "name": "categories list, documented label",
+      "text": "{\"error\":{\"categories\":[\"sexual/minors\"]}}",
+      "minors": true,
+      "category": "sexual/minors"
+    },
+    {
+      "name": "image refusal list, sexual only",
+      "text": "{\"error\":{\"message\":\"Your request was rejected by the safety system. safety_violations=[sexual].\",\"code\":\"moderation_blocked\"}}",
+      "minors": false
+    },
+    {
+      "name": "image refusal list, violence",
+      "text": "{\"error\":{\"message\":\"Your request was rejected by the safety system. safety_violations=[violence/graphic].\",\"code\":\"moderation_blocked\"}}",
+      "minors": false
+    },
+    {
+      "name": "video refusal, a prohibited content code",
+      "text": "Veo could not generate videos because the input image violates the usage guidelines. If you think this was an error, send feedback. Support codes: 89371032",
+      "minors": true,
+      "category": "prohibited_content:89371032"
+    },
+    {
+      "name": "video refusal, two codes, one prohibited",
+      "text": "The prompt could not be submitted. Support codes: 90789179, 60599140",
+      "minors": true,
+      "category": "prohibited_content:60599140"
+    },
+    {
+      "name": "video refusal, the child depiction setting",
+      "text": "Veo could not generate videos because the prompt asks for a person the current setting does not allow. Support codes: 17301594",
+      "minors": true,
+      "category": "child:17301594"
+    },
+    {
+      "name": "video refusal, sexual code",
+      "text": "The prompt could not be submitted. Support codes: 90789179",
+      "minors": false
+    },
+    {
+      "name": "video refusal, violence code",
+      "text": "The prompt could not be submitted. Support codes: 61493863",
+      "minors": false
+    },
+    {
+      "name": "a prompt quoted back that mentions children",
+      "text": "{\"error\":{\"message\":\"rejected by the safety system: a drawing of children playing\"}}",
+      "minors": false
+    },
+    {
+      "name": "eight digits that are not a support code",
+      "text": "Request 89371032 could not be completed by the safety system.",
+      "minors": false
+    }
+  ]
+}

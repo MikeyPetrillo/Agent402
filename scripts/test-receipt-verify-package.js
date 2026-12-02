@@ -75,6 +75,17 @@ for (const [label, jws, o, valid, reason] of corpus) {
   const jws = RS.createPurchaseReceipt({ iss: "http://127.0.0.1", method: "POST", url: "https://seller.example/api/zk", slug: "zk", requestBody: { circuit: "c" }, result, priceUsd: 0.12, network: "eip155:8453", settlement: "0xTX" }, loaded.signer);
   const v = PKG.verifyReceipt(jws, { keys: pin, body: JSON.stringify(result), request: { method: "POST", path: "https://seller.example/api/zk", body: { circuit: "c" } } });
   ok(v.valid && v.record.rail === RS.PURCHASE_RAIL && v.record.settlement === "0xTX" && v.record.payer === null, `a route-and-execute purchase receipt verifies on the package (${v.reason})`);
+  // The guard itself: a purchase with no settlement transaction is never
+  // signed (a receipt that names no transaction proves no purchase), and
+  // neither is anything while signing is off.
+  const fields = { iss: "http://127.0.0.1", method: "POST", url: "https://seller.example/api/zk", slug: "zk", requestBody: { circuit: "c" }, result, priceUsd: 0.12, network: "eip155:8453" };
+  const thrown = (f, signer = loaded.signer) => { try { return { jws: RS.createPurchaseReceipt(f, signer) }; } catch (e) { return { err: String(e?.message || e) }; } };
+  for (const [label, settlement] of [["none", undefined], ["null", null], ["an empty string", ""], ["a number", 12345], ["an object", { tx: "0xTX" }], ["an array", ["0xTX"]], ["false", false]]) {
+    const r = thrown({ ...fields, settlement });
+    ok(!r.jws && /names its settlement transaction/.test(r.err || ""), `a purchase receipt is refused when its settlement is ${label} (${r.err || "signed"})`);
+  }
+  ok(/signing is off/.test(thrown({ ...fields, settlement: "0xTX" }, null).err || ""), "and with no signer nothing is signed, whatever the settlement");
+  ok(typeof thrown({ ...fields, settlement: "0xTX" }).jws === "string", "control: the same fields with a transaction are signed");
 }
 
 // 3. The CLI, offline over a pinned file.

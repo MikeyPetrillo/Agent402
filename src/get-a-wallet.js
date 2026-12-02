@@ -9,6 +9,12 @@ import { esc } from "./ledger-chrome.js";
 
 export const GET_A_WALLET_HREF = "/start#fund";
 export const WALLET_NEW_COMMAND = `npx -y agent402-mcp@${AGENT402_MCP_VERSION} wallet new`;
+// A wallet the reader already holds: `setup` asks for its key once (the input
+// is hidden) and stores it in the OS keychain (mcp/setup.js), and the install
+// line beside it carries no key, so no page puts a key on a command line
+// (scripts/test-no-key-on-command-line.js).
+export const WALLET_SETUP_COMMAND = `npx -y agent402-mcp@${AGENT402_MCP_VERSION} setup`;
+export const CLAUDE_CODE_ADD_COMMAND = `claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}`;
 
 /** The step as one HTML sentence. `link(href, label)` and `code(text)` are the
  *  page's own helpers (each returns HTML; `code` escapes its text). */

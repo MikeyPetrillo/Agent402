@@ -29,7 +29,7 @@ wallet you hold and forwards to the gateway:
 
 ```bash
 npm i agent402-model-provider @x402/fetch @x402/evm viem   # in one folder
-export AGENT402_WALLET_KEY=0x...   # an EVM key holding USDC on Base
+npx agent402-model-provider setup   # makes a wallet key file (0600) and prints the address to fund with USDC on Base
 npx agent402-model-provider proxy        # run from that folder; serves http://127.0.0.1:8412/v1
 ```
 
@@ -193,6 +193,10 @@ Keys are computed over the *normalized* body (model aliases and field order coll
 
 The paid canary buys from the gateway every day with real USDC: a nano completion (exercising the failover chain), a model-less auto completion (asserting the router disclosure), a live SSE stream, an embeddings vector, and both cache behaviors (paid once → the same wallet's identical repeat served free). If any of it breaks, an alarm issue opens on the repo.
 
+## Image inputs
+
+A chat or Responses request may carry images (`image_url` parts, or `input_image` on the Responses wire). On the GPT-5.6 and GPT-6 model families an image part that names no `detail` is sent at `high`; name `auto` to have the image read at its own size, or `low` for the smallest read. The quote counts each image from the level sent and, when the picture is inline, from its real width and height.
+
 ## Upstream service tiers
 
 Where the upstream offers it (the Gemini 3.x flash families, gpt-5.6-* and gpt-6 luna/sol, and gpt-5-nano while it is served as itself, which ends on 2026-12-11), the gateway asks for the upstream's **flex** service tier first (higher latency, lower availability) and retries the same model on the default tier if flex has no capacity, before moving to the next failover link. Buyers see the same price either way; the response's `service_tier` field says which tier served.
@@ -218,3 +222,109 @@ The same five tiers also speak the OpenAI Responses wire: `POST /v1/nano/respons
 `POST /v1/grounded/chat/completions` ($0.03) is the auto router plus a live web search on every call (up to 5 results): the model answers from the results and the reply carries `url_citation` annotations. Omit `model` (or send `auto`) and the gateway picks the model by task type; the response adds `agent402_router`. `:online` model variants are refused on the other tiers (pro and premium accept the bounded `agent402:web_search` server tool instead), and here search is part of the flat price. Never cached.
 
 Other hosts (Claude Code, Cursor, Continue, ElizaOS, AgentCore, any OpenAI SDK): https://agent402.tools/guides/agent-hosts
+
+## LLM gateway (`/v1`) - chat, embeddings, rerank, images, speech & finished reports, pay per call
+
+**Call a model: the metered route is the default.** `POST /v1/metered/chat/completions`
+(and the Anthropic Messages and OpenAI Responses twins, `/v1/metered/messages` and
+`/v1/metered/responses`) serves third-party models with no API key, no signup and no
+account, paid per call in USDC over x402 or MPP (a prepaid credits key also works, see
+[For humans](https://github.com/MikeyPetrillo/Agent402/wiki/Reports-and-Monitors#for-humans-reports-and-monitors)). The 402 quotes this exact request from
+its own body (the input estimated from its tokens with headroom, plus your
+`max_tokens`, at the model's list price plus a fee). On x402, Tempo and credits,
+settlement never exceeds that quote: an `exact` payer pays the quote, and an `upto`
+payer (where the 402 offers it) or a credits key settles what the answer used; a card
+payment adds the processor fee. Set a client timeout of at least 120 s: the answer is
+generated and the payment settled before the response is sent, which takes a few seconds
+on most calls and longer for long answers, and a client that disconnects after the
+payment settles is charged without the answer (the charge is recorded as owed and
+reviewed for a refund).
+
+The gateway is an Agent402 service: it prices each call before it runs (a flat tier price, or a quote from the request on the metered routes), routes `auto` chat calls to a model chosen for the task, falls back to the next model on a chat tier when one fails, and signs a receipt for each settled paid answer.
+
+```bash
+curl -i -X POST https://agent402.tools/v1/metered/chat/completions -H 'content-type: application/json' \
+  -d '{"model":"anthropic/claude-haiku-4.5","messages":[{"role":"user","content":"Summarize x402 in one line"}],"max_tokens":200}'
+# unpaid: HTTP 402 quoting this body; an x402 or MPP client pays the quote and resends
+```
+
+The flat tiers below stay as the predictable-price option: point any OpenAI SDK at
+`base_url = https://agent402.tools/v1` (or `/v1/nano`, `/v1/pro`, `/v1/premium`) for one
+price per call whatever the length.
+
+| Endpoint | Price | Serves |
+|---|---|---|
+| `POST /v1/metered/chat/completions` | from $0.001 | **the default** - every explicit model the flat chat tiers serve, quoted per request from the body (200k chars in on every model and more on a larger context window, 8,192 tokens out) |
+| `POST /v1/nano/chat/completions` | $0.003 | nano models - priced for high-frequency agent loops |
+| `POST /v1/auto/chat/completions` | $0.01 | **no model needed** - deterministic eval-ranked routing (code / reasoning / long / general), optional `quality: fast \| balanced \| best` at the same price, decision disclosed via `agent402_router` |
+| `POST /v1/chat/completions` | $0.02 | budget/mid models (gpt-6-luna by default, claude haiku, gemini flash, deepseek, llama…) |
+| `POST /v1/pro/chat/completions` | $0.10 | mid-frontier (gpt-6.1 terra by default, gpt-6 sol and 6.2 sol, claude sonnet, gemini pro and 4 argon, carbon and neon, grok) |
+| `POST /v1/premium/chat/completions` | $0.50 | frontier (claude opus 5.5 by default, gpt-5.6 sol and terra, gpt-6.2 astra, claude fable 5.1 and 5.2, gemini 4 argon) |
+| `POST /v1/grounded/chat/completions` | $0.03 | the auto router plus a live web search on every call - answers carry OpenAI-wire `url_citation` annotations; never cached |
+| `POST /v1/{nano,auto,pro,premium}/messages`, `POST /v1/messages` | tier price | the **Anthropic Messages wire** on every tier (same allowlist, caps and failover as the chat route); `effort` (low to max) is the depth control on Claude 4.7+, older Claude takes `thinking.budget_tokens` |
+| `POST /v1/{nano,auto,pro,premium}/responses`, `POST /v1/responses` | tier price | the **OpenAI Responses wire** on every tier (function tools only, no server state) |
+| `POST /v1/{nano,auto,pro,premium,metered}/gemini`, `POST /v1/gemini` | tier price | the **Gemini generateContent wire** on every tier (contents, systemInstruction, generationConfig, function declarations); also answers `/v1beta/models/<model>:generateContent` |
+| `POST /v1/embeddings` | $0.002 | OpenAI embeddings, batch up to 64 inputs - an identical repeat from the payer that paid for it is **free** (deterministic output, cache default-on; scope below) |
+| `POST /v1/rerank` | $0.002 | Cohere-compatible rerank (`{query, documents[], top_n}`), up to 50 documents, cache default-on (scope below) |
+| `POST /v1/images/generations` | $0.08 | image generation (FLUX.2 Pro, 1024x1024 PNG) - OpenAI images wire, inline base64 out |
+| `POST /v1/images/fast` | $0.02 | budget text-to-image, same OpenAI images wire, about two seconds a picture |
+| `POST /v1/images/pro` | $0.05 | higher-fidelity text-to-image, one picture a call |
+| `POST /v1/images/edits` | $0.02 | edit an image with a prompt, OpenAI `images.edit` wire: one to four PNG or JPEG references in, one JPEG out |
+| `POST /v1/videos/generations` | $0.25 | text-to-video: one silent 4-second 720p clip, MP4 inline base64, 16:9 or 9:16 |
+| `POST /v1/audio/transcriptions` | $0.03 | speech-to-text, OpenAI transcription wire: multipart `file` in, transcript out, recordings up to four minutes |
+| `POST /v1/pro/audio/transcriptions` | $0.10 | the same model for recordings up to ten minutes |
+| `POST /v1/audio/speech` | $0.06 | text-to-speech, OpenAI `audio.speech.create()` wire - up to 2,000 chars in, raw mp3 (default) or pcm bytes out, five-model failover chain |
+
+Streaming (`stream: true`), full tools/function-calling passthrough, an opt-in
+prompt cache on the chat tiers (`cache: true` → a byte-identical repeat within
+10 minutes is free to the payer that paid for it, on a fresh payment of its own: an
+x402 v2 `exact` payment signed by the paying wallet's own key, a verified Tempo sender,
+or the same credits key; the repeat's payment is not charged, except a Tempo transfer
+sent before the call, which is final when sent; other payers and payment methods,
+including Solana, Stellar, Algorand, Permit2/`upto`, x402 v1 and contract wallets, are
+charged on each call; the same rule covers the embeddings and rerank caches), upstream failover chains that end in a canary-proven model, and a
+free [`GET /v1/models`](https://agent402.tools/v1/models) listing every model with
+its tier and caps. A real-money canary buys the core surfaces daily (the chat
+tiers, the messages and responses wires, embeddings, rerank, image generation
+and speech) - streaming, routing disclosure, and both cache behaviors included.
+
+**Finished report products** live on the same `/v1` prefix: one paid call returns
+a complete, cited report (JSON, with a sources appendix) rather than a raw model
+turn. Every report is grounded in primary data the server fetches itself (EDGAR
+filings, openFDA, DNS/TLS probes, on-chain reads, a live web search) before
+synthesis; `ipo-report` is fully deterministic (no model at all):
+
+| Endpoint | Price | Report |
+|---|---|---|
+| `POST /v1/research` · `/v1/research/pro` · `/v1/research/max` | $0.60 · $0.85 · $1.10 | deep research report (`{query}`) - grounded multi-search, rerank, cited synthesis |
+| `POST /v1/research/market-brief` | $0.85 | market / competitor brief (`{query}`) |
+| `POST /v1/dossier` · `/v1/dossier/max` | $0.85 · $1.10 | company due-diligence dossier (`{ticker}`) - filings, insider flow, web |
+| `POST /v1/fund` · `/v1/fund/max` | $0.60 · $0.85 | fund portfolio report from the latest 13F (`{manager}`) - bought/sold last quarter |
+| `POST /v1/domain-audit` · `/v1/domain-audit/pro` | $0.60 · $0.85 | graded domain security + deliverability audit (`{domain}`) |
+| `POST /v1/recall-report` | $0.60 | FDA recall report, drug/food/device (`{query}`) |
+| `POST /v1/insider-report` | $0.60 | insider flow report from parsed Form 4 filings (`{ticker}`) |
+| `POST /v1/filing-report` | $0.85 | latest SEC filing read and summarized with the facts that moved (`{ticker}`) |
+| `POST /v1/token-brief` | $0.60 | Solana token on-chain facts from on-chain and market data (`{mint}`), never a verdict, available while its data source answers |
+| `POST /v1/ticker-pack` | $2.00 | one ticker in one report: dossier, insider flow and holders |
+| `POST /v1/linkedin-article` | $1.10 | a publish-ready professional article package from a topic, formatted for posting on LinkedIn (not affiliated with LinkedIn), (`{topic}`): cited research, headline options, the body, a companion post and images at the platform's sizes |
+| `POST /v1/token-risk` · `/v1/token-risk/pro` | $0.60 · $0.85 | token and contract risk report from on-chain evidence (`{address, chain}`) |
+| `POST /v1/ipo-report` | $0.05 | IPO pipeline digest, S-1 + 424B4 from EDGAR full-text search (`{days, keyword}`), deterministic |
+
+Reports are wallet-only (x402 / MPP / prepaid credits, never proof-of-work) and
+take a few minutes to generate. The same reports are sold to people by card at
+[agent402.tools/reports](https://agent402.tools/reports) for $2 to $5 depending
+on depth. The card price includes payment processing; an agent paying per
+call over x402 or MPP pays the lower tool price for the same report.
+
+Two companion tools close the loop: `POST /api/route/execute` ($0.01, with
+`execute-plus` $0.05, `execute-mid` $0.12, `execute-max` $0.55 and `execute-pro` $3.30 tiers for pricier tools) resolves a task description to the
+best tool and runs it in one paid call, including, with `include:"external"`,
+tools sold by **other x402 sellers** (it routes on proven on-chain settled
+volume, with one exception - a Base or Solana seller with no history yet is
+tried only after every proven candidate, under a small per-call ceiling (on Base,
+also a daily cap per seller), and flagged unproven on the receipt - buys the result from them **on the chain you paid
+on** - Base, Solana, Algorand or Tempo - and sells it to you; see the
+[Smart Order Router guide](https://agent402.tools/guides/smart-order-router)), and
+`POST /api/my-usage` ($0.005) returns the **paying wallet's own** purchase
+history - no wallet parameter; the x402 payment is the identity, so nobody can
+read another wallet's profile.

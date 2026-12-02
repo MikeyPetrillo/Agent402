@@ -1153,6 +1153,7 @@ export function buildDecideTools({ getCatalog, ledger = openDecideLedger(), now 
       category: "agent",
       price: `$${priceForDepth("plan").toFixed(3)}`,
       quote: (body) => decideQuoteUsd(body),
+      quoteBasis: (body) => { const d = String(body?.depth ?? "plan").toLowerCase(); return { depth: DEPTHS.includes(d) ? d : "plan" }; },
       // Quoted by depth: the listed price is the default depth (plan), the
       // floor is the cheapest depth and the ceiling is full.
       quoteMinUsd: Math.min(...DEPTHS.map((d) => priceForDepth(d))),

@@ -249,6 +249,12 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
       payExternal: async () => ({ result: { proof: "0xfree" } }), signPurchase: (f) => RS.createPurchaseReceipt(f, signer) });
     const ur = await unpaid.handler({ task: "summarize a twitter thread", include: "external", params: {} }, {});
     ok(ur.receipt.sellerPaid === false && !("purchaseReceipt" in ur.receipt), "a seller that answered unpaid was not bought from: no purchase receipt");
+    // A seller paid with no settlement transaction on record: the signer is never asked.
+    let asked = 0;
+    const noTx = buildRouteExecuteTool({ getCatalog: () => CATALOG, tier: { slug: "route-execute-max", execPriceUsd: 0.55, underlyingMaxUsd: 0.5 }, resolveExternal, externalEnabled: () => true,
+      payExternal: async (...a) => { const p = await payExternal(...a); return { ...p, receipt: { ...p.receipt, transaction: "" } }; }, signPurchase: (f) => { asked++; return RS.createPurchaseReceipt(f, signer); } });
+    const nr = await noTx.handler({ task: "summarize a twitter thread", include: "external", params: {} }, {});
+    ok(nr.result?.proof === "0xabc" && asked === 0 && !("purchaseReceipt" in nr.receipt), "a purchase with no settlement transaction on record gets no purchase receipt, and the signer is not asked");
     const broken = buildRouteExecuteTool({ getCatalog: () => CATALOG, tier: { slug: "route-execute-max", execPriceUsd: 0.55, underlyingMaxUsd: 0.5 }, resolveExternal, payExternal, externalEnabled: () => true, signPurchase: () => { throw new Error("signer down"); } });
     const br = await broken.handler({ task: "summarize a twitter thread", include: "external", params: {} }, {});
     ok(br.result?.proof === "0xabc" && !("purchaseReceipt" in br.receipt), "a signer that throws: the answer stands without the purchase receipt");

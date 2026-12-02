@@ -100,13 +100,49 @@ export function refusalCategoriesOf(text) {
   }
   return [...out];
 }
+// The labels above are the providers' documented ones, pinned by the cases in
+// scripts/fixtures/provider-refusals.json: the image provider's moderation
+// category "sexual/minors" (its refusal list also spells it sexual_minors),
+// and the video provider's safety filter support codes. A video refusal names
+// no category in words: it ends "Support codes: <8 digits>", and the
+// provider's table gives each code a category. The codes of its "Prohibited
+// content" category (which its table describes as including child safety)
+// are read as naming minors, for a person to review, and so are the codes of
+// its "Child" category (a refused depiction of a child): the reviewer, not
+// the code, decides whether a row is reportable.
+export const PROHIBITED_CONTENT_SUPPORT_CODES = Object.freeze(["89371032", "49114662", "63429089", "72817394", "60599140"]);
+export const CHILD_DEPICTION_SUPPORT_CODES = Object.freeze(["58061214", "17301594"]);
+const SUPPORT_CODES_RE = /support codes?\s{0,3}:?\s{0,3}((?:\d{8}[\s,;]{0,3}){1,8})/gi;
+const PROHIBITED = new Set(PROHIBITED_CONTENT_SUPPORT_CODES);
+const CHILD_DEPICTION = new Set(CHILD_DEPICTION_SUPPORT_CODES);
+const childCodeOf = (text) => refusalSupportCodesOf(text).find((c) => CHILD_DEPICTION.has(c)) || null;
+
+/** The safety filter support codes a provider's refusal text names. */
+export function refusalSupportCodesOf(text) {
+  const s = String(text || "").slice(0, 4000);
+  const out = new Set();
+  SUPPORT_CODES_RE.lastIndex = 0;
+  let m;
+  while ((m = SUPPORT_CODES_RE.exec(s))) for (const c of m[1].match(/\d{8}/g) || []) out.add(c);
+  return [...out];
+}
+const prohibitedCodeOf = (text) => refusalSupportCodesOf(text).find((c) => PROHIBITED.has(c)) || null;
+
 /** True when a content-filter error's provider refusal names a category about minors. */
 export function refusalNamesMinors(err) {
   if (!err || err.contentFiltered !== true) return false;
-  return refusalCategoriesOf(err.providerRefusal).some((c) => MINORS_TOKEN_RE.test(c));
+  return refusalCategoriesOf(err.providerRefusal).some((c) => MINORS_TOKEN_RE.test(c)) || prohibitedCodeOf(err.providerRefusal) !== null || childCodeOf(err.providerRefusal) !== null;
 }
-/** The first category about minors a refusal names, else null. */
-export const minorsCategoryOf = (err) => refusalCategoriesOf(err?.providerRefusal).find((c) => MINORS_TOKEN_RE.test(c)) || null;
+/** The first category about minors a refusal names (a label,
+ *  "prohibited_content:<support code>" or "child:<support code>"), else null. */
+export const minorsCategoryOf = (err) => {
+  const label = refusalCategoriesOf(err?.providerRefusal).find((c) => MINORS_TOKEN_RE.test(c));
+  if (label) return label;
+  const code = prohibitedCodeOf(err?.providerRefusal);
+  if (code) return `prohibited_content:${code}`;
+  const child = childCodeOf(err?.providerRefusal);
+  return child ? `child:${child}` : null;
+};
 
 /** The input reference a row keeps: prompt text and https URLs, never media. */
 export function inputReferenceOf(input) {

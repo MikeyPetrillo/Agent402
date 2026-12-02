@@ -334,7 +334,10 @@ so every claim below is verifiable in code.</p>
   via OpenRouter, our account keeps its optional prompt and completion logging off, routes only to
   endpoints that do not train on or publish request data, and does not let OpenRouter use inputs or
   outputs to improve its product. Request metadata such as the model, token counts and cost is still
-  recorded for billing and monitoring, without the prompt or completion text.${directUpstream}</li>
+  recorded for billing and monitoring, without the prompt or completion text. Each request sent
+  via OpenRouter also carries a one-way keyed digest that stands for the buyer: it holds no wallet address, client
+  address or other identity and cannot be turned back into one, and it lets abuse limits apply to one buyer and
+  repeated prompts be served from the provider's cache.${directUpstream}</li>
   <li><b>On-chain payments.</b> A per-call x402 or MPP payment carries no card number, name or email.
   A monitor subscription paid over MPP is different: its record holds the paying wallet together with the
   subject you asked us to watch, the email you give for delivery (optional), and a signing key our server
@@ -382,7 +385,7 @@ so every claim below is verifiable in code.</p>
   finished report and the signed receipt we issued for it at delivery (SHA-256 digests of the request and of
   the report, the price and Stripe's payment id), not the email. When the link that brought you here names the site it came from
   (a <code>utm_source</code> tag), a card checkout you start carries that name: Stripe's record of the checkout and our sales ledger keep it with
-  the sale, so we can count card sales by source. It is the name of a site we list, never anything about you, and nothing is kept in your browser
+  the sale, so we can count card sales by source (a credits sign-in started from such a link holds the name with the sign-in until it ends, so a purchase made after the emailed link is counted the same way). It is the name of a site we list, never anything about you, and nothing is kept in your browser
   for it: the page's links to the report, monitor and credits storefronts carry the tag in their address. The email is kept in the follow-up and monitor records described here,
   and a failed report is counted against a SHA-256 hash of the address (never the address) for 24 hours so
   repeated failures for one buyer stop further charges. Prepaid credits ${creditsSalesEnabled() ? "are sold by card at /credits" : "are not currently sold"}; for each key

@@ -1,0 +1,182 @@
+// /search: one box over the tools, the guides and the docs.
+//
+// The results are rendered on the server from a GET form, so the page works
+// with no script. The tool half is the catalog ranking /api/find serves
+// (findTools, in process); the guide and docs half is a term match over each
+// page's title, description and headings, read once into a small index.
+// Work per request is bounded: the query is cut to SEARCH_QUERY_MAX
+// characters and SEARCH_TERMS_MAX terms, the index holds one entry per guide,
+// explainer and docs page, and each group shows at most SEARCH_GROUP_MAX rows.
+//
+// The page records nothing about a query: no wish, no miss, no log line (the
+// /api/find miss record is for agents asking for a tool; a reader's search
+// here is not demand for one). The browser counters receive the path only,
+// since their loaders drop every query parameter that is not a campaign tag.
+//
+// The bare /search is indexable and in the sitemap. A result URL is noindex,
+// names the bare page as its canonical and is never in the sitemap.
+import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
+import { findTools } from "./find.js";
+import { guideSearchEntries } from "./guides.js";
+import { docsSearchEntries } from "./docs.js";
+import { LEARN } from "./learn.js";
+import { sentenceFit } from "./seo-meta.js";
+import { siteOrgRef } from "./site-org.js";
+
+export const SEARCH_PATH = "/search";
+export const SEARCH_QUERY_MAX = 120;
+export const SEARCH_TERMS_MAX = 12;
+export const SEARCH_GROUP_MAX = 8;
+// Example searches on the empty page: one that lands on tools, one on a
+// guide, one on the docs.
+export const SEARCH_EXAMPLES = ["pdf to markdown", "charge ai crawlers", "self hosting"];
+
+/** The query a request carries: a string only (a repeated or nested `q` is
+ *  no query), control characters dropped, spaces collapsed, cut to the cap. */
+export function searchQueryOf(raw) {
+  if (typeof raw !== "string") return "";
+  // eslint-disable-next-line no-control-regex
+  return raw.slice(0, SEARCH_QUERY_MAX * 4).replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, SEARCH_QUERY_MAX).trim();
+}
+
+const STOP = new Set(["the", "a", "an", "and", "or", "of", "to", "for", "in", "on", "with", "is", "are", "how", "do", "does", "what", "my", "i", "it", "this", "that", "by", "from", "at", "as", "be", "can"]);
+// One spelling per word: lower case, a plural's "s" dropped.
+const fold = (w) => (w.length > 3 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w);
+const wordsOf = (text) => (String(text).toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).map(fold);
+/** The terms a query is matched by (bounded). */
+export function searchTerms(q) {
+  const out = [];
+  for (const w of wordsOf(q)) {
+    if (w.length < 2 || STOP.has(w) || out.includes(w)) continue;
+    out.push(w);
+    if (out.length >= SEARCH_TERMS_MAX) break;
+  }
+  return out;
+}
+
+// The page index: built on first use, one entry per page.
+let pageIndex = null;
+function pagesIndexed() {
+  if (pageIndex) return pageIndex;
+  const entry = (group, href, title, description, more = "") => ({ group, href, title, description, titleWords: new Set(wordsOf(title)), textWords: new Set(wordsOf(`${description} ${more}`)) });
+  pageIndex = [
+    ...guideSearchEntries().map((g) => entry("guides", `/guides/${g.slug}`, g.title, g.description, g.headings)),
+    ...LEARN.map((l) => entry("guides", `/learn/${l.slug}`, l.title, l.description, `${l.term || ""} ${(l.alt || []).join(" ")}`)),
+    ...docsSearchEntries().map((d) => entry("docs", d.path, d.title, d.description, d.headings)),
+  ];
+  return pageIndex;
+}
+/** Guide and docs pages matching the terms, best first, at most `max` per group. */
+export function searchPages(terms, { max = SEARCH_GROUP_MAX } = {}) {
+  const out = { guides: [], docs: [] };
+  if (!terms.length) return out;
+  // Most of the query's words must be on the page: one of one, two of three.
+  const need = Math.max(1, Math.ceil(terms.length * 0.6));
+  const scored = [];
+  pagesIndexed().forEach((e, order) => {
+    let hits = 0, score = 0;
+    for (const t of terms) {
+      const inTitle = e.titleWords.has(t);
+      if (!inTitle && !e.textWords.has(t)) continue;
+      hits++;
+      score += inTitle ? 3 : 1;
+    }
+    if (hits >= need) scored.push({ e, score, order });
+  });
+  scored.sort((a, b) => b.score - a.score || a.order - b.order);
+  for (const { e } of scored) if (out[e.group].length < max) out[e.group].push({ href: e.href, title: e.title, description: e.description });
+  return out;
+}
+
+/** Catalog tools for the query, from the ranking /api/find serves. A weak
+ *  answer (nothing scored, or the top row misses the word that defines the
+ *  task) is no result here. */
+export function searchTools(q, { catalog, powSlugs, weakScore = 3, max = SEARCH_GROUP_MAX } = {}) {
+  if (!catalog) return [];
+  let r;
+  try { r = findTools(catalog, q, { k: max, baseUrl: "", powSlugs }); } catch { return []; }
+  const rows = Array.isArray(r?.results) ? r.results : [];
+  if (!rows.length || !(rows[0].score >= weakScore) || r.rarestTermCovered === false) return [];
+  return rows.slice(0, max).map((t) => ({ href: `/tools/${t.slug}`, title: t.name, description: sentenceFit(t.description, 200) || "", price: t.price || "" }));
+}
+
+const SEARCH_CSS = `
+.sp-wrap{max-width:1180px;margin:0 auto;padding:52px 30px 56px;}
+.sp-crumb{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-bottom:22px;}
+.sp-crumb a{color:var(--muted);text-decoration:none;}
+.sp-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl);line-height:1.02;margin:0 0 22px;color:var(--ink);text-wrap:balance;overflow-wrap:break-word;}
+.sp-form{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;max-width:820px;margin:0;}
+.sp-form label{flex:1 0 100%;font-size:var(--fs-sm);font-weight:500;color:var(--ink);}
+.sp-form input{flex:1 1 280px;min-width:0;font-family:var(--font-body);font-size:var(--fs-md);padding:11px 12px;border:1px solid var(--control);border-radius:var(--radius);background:var(--card);color:var(--ink);}
+.sp-group{margin:44px 0 0;max-width:900px;}
+.sp-group h2{font-size:var(--fs-xl);font-weight:700;margin:0 0 6px;padding-bottom:8px;border-bottom:1px solid var(--hairline);color:var(--ink);}
+.sp-list{list-style:none;margin:0;padding:0;}
+.sp-list li{padding:16px 0;border-bottom:1px solid var(--hairline);}
+.sp-list h3{font-size:var(--fs-lg);font-weight:600;margin:0 0 4px;overflow-wrap:break-word;}
+.sp-list h3 a{color:var(--ink);text-decoration:underline;text-decoration-color:var(--control);text-underline-offset:3px;}
+.sp-list h3 a:hover{text-decoration-color:var(--accent);}
+.sp-list p{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0;max-width:76ch;}
+.sp-price{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);white-space:nowrap;margin:0 0 4px;display:block;}
+.sp-none{font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:36px 0 0;max-width:76ch;overflow-wrap:break-word;}
+.sp-try{margin:36px 0 0;}
+.sp-try h2{font-size:var(--fs-xl);font-weight:700;margin:0 0 6px;color:var(--ink);}
+.sp-try ul{list-style:none;margin:0;padding:0;}
+.sp-try li{padding:5px 0;}
+.sp-try a{font-size:var(--fs-base);color:var(--ink);text-decoration:underline;text-decoration-color:var(--control);text-underline-offset:3px;}
+@media (max-width:640px){.sp-wrap{padding:36px 16px 44px;}.sp-form .btn{flex:1 0 100%;}}
+`;
+
+const GROUPS = [["tools", "Tools"], ["guides", "Guides"], ["docs", "Docs"]];
+const row = (r) => `<li><h3><a href="${esc(r.href)}">${esc(r.title)}</a></h3>${r.price ? `<span class="sp-price">${esc(r.price)} a call</span>` : ""}${r.description ? `<p>${esc(r.description)}</p>` : ""}</li>`;
+const exampleLinks = () => `<div class="sp-try"><h2>Try a search</h2><ul>${SEARCH_EXAMPLES.map((x) => `<li><a href="${SEARCH_PATH}?q=${encodeURIComponent(x)}" rel="nofollow">${esc(x)}</a></li>`).join("")}</ul></div>`;
+
+/**
+ * The search page. With no query: the box and example searches. With one: the
+ * matching tools, guides and docs, or a line saying nothing matched.
+ *
+ * @param {string} baseUrl
+ * @param {object} [o]
+ * @param {string} [o.q]          the query, already read by searchQueryOf
+ * @param {object} [o.catalog]    the live catalog (route -> tool)
+ * @param {Set<string>} [o.powSlugs]
+ * @param {number} [o.weakScore]  the find score under which a tool answer is a miss
+ * @param {string} [o.notice]     shown in place of results (a search refused for load)
+ */
+export function searchPage(baseUrl, { q = "", catalog = null, powSlugs, weakScore, notice = "" } = {}) {
+  const query = searchQueryOf(q);
+  const canonical = `${baseUrl}${SEARCH_PATH}`;
+  const title = query ? `Search: ${query}` : "Search Agent402";
+  const description = "Search Agent402: the tool catalog, the guides and the docs from one box.";
+  let results = "";
+  if (query && notice) {
+    results = `<p class="sp-none" role="status">${esc(notice)}</p>`;
+  } else if (query) {
+    const pages = searchPages(searchTerms(query));
+    const found = { tools: searchTools(query, { catalog, powSlugs, weakScore }), guides: pages.guides, docs: pages.docs };
+    const groups = GROUPS.filter(([key]) => found[key].length)
+      .map(([key, label]) => `<section class="sp-group" aria-label="${label}"><h2>${label}</h2><ul class="sp-list">${found[key].map(row).join("")}</ul></section>`).join("");
+    results = groups || `<p class="sp-none" role="status">Nothing matched ${esc(query)}.</p>${exampleLinks()}`;
+  } else {
+    results = exampleLinks();
+  }
+  const body = `<div class="sp-wrap">
+  <nav aria-label="Breadcrumb" class="sp-crumb"><a href="/">agent402</a> / <span>search</span></nav>
+  <h1 class="sp-h1">${query ? `Search: ${esc(query)}` : "Search"}</h1>
+  <form class="sp-form" method="get" action="${SEARCH_PATH}" role="search">
+    <label for="sp-q">Search tools, guides and docs</label>
+    <input id="sp-q" name="q" type="search" value="${esc(query)}" maxlength="${SEARCH_QUERY_MAX}" placeholder="e.g. pdf to markdown" autocomplete="off" required>
+    <button class="btn btn-secondary" type="submit">Search</button>
+  </form>
+  ${results}
+</div>
+${ledgerFooterCompact()}`;
+  const jsonLd = [
+    { "@type": "BreadcrumbList", itemListElement: [{ "@type": "ListItem", position: 1, name: "Agent402", item: `${baseUrl}/` }, { "@type": "ListItem", position: 2, name: "Search", item: canonical }] },
+    { "@type": "SearchResultsPage", "@id": canonical, name: "Search Agent402", description, publisher: siteOrgRef(baseUrl) },
+  ];
+  return ledgerShell({
+    title, description, canonical, baseUrl, activePath: "__none__", extraCss: SEARCH_CSS, jsonLd, body,
+    // A result page is one of an open set of URLs: never indexed.
+    ...(query ? { robots: "noindex, follow" } : {}),
+  });
+}

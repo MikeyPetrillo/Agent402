@@ -20,7 +20,13 @@
 //   direct_contact_field  a field named for a person's own line or inbox with
 //                    a value that is one (direct_phone, mobile, cell,
 //                    personal_email, work_email);
-//   linkedin_profile  a linkedin.com/in/ profile URL.
+//   linkedin_profile  a linkedin.com/in/ profile URL;
+//   person_role_record  one record holding a person-shaped name (two to four
+//                    capitalized words) beside that person's job (job_title,
+//                    position, role, seniority, designation or title whose
+//                    value is a job: "VP Engineering", "Founder & CEO"). This
+//                    is the shape of a lead list worded as company data
+//                    ("team", "decision makers", "org chart").
 // A business's general inbox (info@, sales@, support@ ...), a main phone, a
 // contact page or a company name passes.
 //
@@ -82,11 +88,43 @@ export function answerText(body, max = SCAN_MAX) {
   return parts.join("");
 }
 
+// A record's name key and its job key, and the values that make the pair a
+// person with a job. A company, product, place or page has a name and may
+// have a title, role or position; none of those values is a job.
+const ROLE_NAME_KEY_RE = /^(?:name|full[ _-]?name|person|contact|employee|member|executive|officer)$/i;
+const ROLE_JOB_KEY_RE = /^(?:job[ _-]?title|title|position|role|seniority|designation|job)$/i;
+const PERSON_NAME_RE = /^[A-Z][a-z'-]{1,24}(?: [A-Z]\.)?(?: [A-Z][a-z'-]{1,24}){1,2}$/;
+const JOB_VALUE_RE = /(?:^|[^a-z])(?:ceo|cfo|cto|coo|cmo|cio|ciso|cro|chief|founder|cofounder|co-founder|president|vp|svp|evp|vice president|director|head of|manager|engineer|officer|partner|principal|recruiter|analyst|consultant|architect|developer|designer|scientist|counsel|attorney|secretary|treasurer|chairman|chairwoman|chairperson|executive|specialist|coordinator|administrator|supervisor|c-level|c-suite)(?:$|[^a-z])/i;
+export const ROLE_RECORD_NODES_MAX = 200_000;
+
+/** Whether an answer holds a record naming a person beside that person's job
+ *  (see person_role_record above). Iterative and bounded by nodes visited. */
+export function holdsPersonRoleRecord(body) {
+  if (!body || typeof body !== "object") return false;
+  const stack = [body];
+  let seen = 0;
+  while (stack.length && seen++ < ROLE_RECORD_NODES_MAX) {
+    const v = stack.pop();
+    if (Array.isArray(v)) { for (let i = Math.min(v.length, ROLE_RECORD_NODES_MAX) - 1; i >= 0; i--) if (v[i] && typeof v[i] === "object") stack.push(v[i]); continue; }
+    let named = false, job = false;
+    for (const k of Object.keys(v)) {
+      const x = v[k];
+      if (x && typeof x === "object") { stack.push(x); continue; }
+      if (typeof x !== "string" || x.length > 80) continue;
+      if (!named && ROLE_NAME_KEY_RE.test(k) && PERSON_NAME_RE.test(x.trim())) named = true;
+      else if (!job && ROLE_JOB_KEY_RE.test(k) && JOB_VALUE_RE.test(x)) job = true;
+    }
+    if (named && job) return true;
+  }
+  return false;
+}
+
 /** The first person-shaped pattern an answer holds, or null. Never throws. */
 export function scanPersonData(body) {
   let text;
   try { text = answerText(body); } catch { return null; }
   if (!text) return null;
+  try { if (holdsPersonRoleRecord(body)) return { pattern: "person_role_record" }; } catch { /* the text patterns below still read it */ }
   if (LINKEDIN_RE.test(text)) return { pattern: "linkedin_profile" };
   NAME_FIELD_RE.lastIndex = 0;
   if (NAME_FIELD_RE.test(text)) return { pattern: "person_name_field" };

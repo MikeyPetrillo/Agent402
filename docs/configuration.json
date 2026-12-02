@@ -75,7 +75,11 @@
     "X402_FACILITATOR_URL": "named in a code sample a page shows (the reader's own program)",
     "XDG_CACHE_HOME": "passed through to a child process",
     "XDG_CONFIG_HOME": "passed through to a child process",
-    "XDG_RUNTIME_DIR": "passed through to a child process"
+    "XDG_RUNTIME_DIR": "passed through to a child process",
+    "CMCC_CM2_VHR4": "a climate model identifier (climate-projection)",
+    "MPI_ESM1_2_XR": "a climate model identifier (climate-projection)",
+    "MRI_AGCM3_2_S": "a climate model identifier (climate-projection)",
+    "NICAM16_8S": "a climate model identifier (climate-projection)"
   },
   "patterns": {
     "EVM_RPC_<X>": "EVM RPC endpoint.",

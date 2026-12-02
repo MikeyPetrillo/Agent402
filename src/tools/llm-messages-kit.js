@@ -32,6 +32,7 @@
 // supported (classifyPrompt reads text blocks). Buyer-settable OpenRouter
 // knobs are the same as the chat wire: zdr, cache_control (top-level, the
 // Anthropic-native per-block cache_control passes through untouched).
+import { imageProbeFields } from "./image-input-tokens.js";
 import { createHash } from "node:crypto";
 import {
   substitutedFrom, TIERS, AUTO_RANKINGS, classifyPrompt, canonicalModel, tierAllows, tierFor,
@@ -106,7 +107,7 @@ export function noForcedToolChoice(model) {
 
 /** Walk Anthropic content blocks: validate, count chars, count images, and
  *  build a token-estimate probe copy with image payloads replaced by a marker
- *  (a base64 image is not prompt text - it is billed flat per image). */
+ *  (a base64 image is not prompt text - it is billed per image at the model family's figure). */
 function probeContent(content, where, acc) {
   if (typeof content === "string") { acc.chars += content.length; return content; }
   if (!Array.isArray(content)) throw bad(`${where}.content must be a string or an array of content blocks`);
@@ -133,7 +134,8 @@ function probeContent(content, where, acc) {
           throw bad(`${where}.content[${i}].source.type must be "base64" or "url"`);
         }
         acc.images++;
-        return { type: "image" }; // probe marker: tokens billed flat
+        // Probe marker: the inline picture's size for the estimate, never the picture. This wire names no level.
+        return { type: "image", ...(src.type === "base64" ? imageProbeFields(`data:${src.media_type};base64,${src.data}`) : {}) };
       }
       case "tool_use":
         if (typeof b.id !== "string" || typeof b.name !== "string") throw bad(`${where}.content[${i}] tool_use needs id + name`);

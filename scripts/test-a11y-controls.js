@@ -30,7 +30,7 @@ const list = (xs, n = 6) => xs.slice(0, n).join(" | ") + (xs.length > n ? ` | ..
 
 const TOOL = "/tools/json-validate";
 const GUIDE = "/guides/x402-in-5-minutes";
-const PAGES = ["/", TOOL, "/docs", "/docs/Architecture", GUIDE, "/how-to-pay", "/start", "/reports", "/monitors", "/pricing"];
+const PAGES = ["/", TOOL, "/docs", "/docs/Architecture", GUIDE, "/how-to-pay", "/start", "/reports", "/monitors", "/pricing", "/search", "/search?q=hash"];
 const CODE_PAGES = [TOOL, "/docs", "/docs/Architecture", GUIDE, "/how-to-pay", "/", "/what-is-x402", "/quickstart", "/start", "/integrations/openai", "/learn/mpp"];
 const PROSE_PAGES = [[GUIDE, ".gp-body p"], ["/docs/Architecture", ".ml-docs-main p"]];
 const FORM_PAGES = ["/reports", "/monitors"];

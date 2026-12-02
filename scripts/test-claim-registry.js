@@ -159,7 +159,7 @@ for (const f of tracked) {
 if (LIST) for (const [f, l] of Object.entries(found)) for (const s of l) console.log(`  ${f}: ${s}`);
 // What each file says today. Lower a count when a sentence is scoped; never raise one.
 const BASELINE = {
-  "README.md": 4,
+  // README.md: 0 since its reference sections moved to the wiki pages below.
   "adapters/eliza/README.md": 1,
   "client/README.md": 9,
   "docs/base-mcp-plugin.md": 1,
@@ -170,8 +170,8 @@ const BASELINE = {
   "openclaw/README.md": 2,
   "src/crawler-page.js": 1,
   "src/docs.js": 1,
-  "src/glossary.js": 2,
-  "src/guides.js": 10,
+  "src/glossary.js": 0,
+  "src/guides.js": 9,
   "src/how-to-pay.js": 3,
   "src/pages.js": 4,
   "src/privacy.js": 7,

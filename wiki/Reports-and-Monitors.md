@@ -39,6 +39,8 @@ Each report is a `POST` with a JSON body; the price is the whole outcome, not a 
 
 Every report route is wallet-only (no proof-of-work tier) and is listed in [`/api/pricing`](https://agent402.tools/api/pricing), `/openapi.json` and on its own `/tools/{slug}` page with a sample output. They are not cached: each call is a fresh run.
 
+One more report sits behind a server switch: with `CONTRACTOR_REPORT=on` a server also lists the model-backed federal contractor report (slug `contractor-report`, input `{ recipient, match? }`: a company name or its 12-character UEI, written from USAspending.gov award records). A name that fits several organizations and none exactly is answered with the candidates and their UEIs before any report is written; `"match": "any"` reports on every match. Without the switch the report is not listed or sold and its route answers a free 503; `/api/pricing` on the server you call shows whether it is offered and at what price.
+
 ```bash
 # Unpaid, this answers the 402 quote; any x402 or MPP client pays it the same
 # way it pays a $0.001 tool, then retries the same request.
@@ -103,3 +105,17 @@ curl -H 'Authorization: Bearer a402_…' 'https://agent402.tools/api/whois?domai
 | Serving path | mostly deterministic code; the model-backed ones (LLM tiers, media, embeddings, `answer`) carry `modelBacked: true` in the `/api/pricing` listing | deterministic evidence + grounded synthesis (IPO digest: deterministic only) | the same report kits on a schedule |
 
 Related: [[Tool Catalog]] · [[Paying with x402]] · [[Paying with MPP]] · [[MCP Connector]] · [[Self-Hosting]] (the env that enables the card paths).
+
+## For humans: reports and monitors
+
+The same catalog has a card-paying front door (Stripe Checkout; the operator
+enables it with `STRIPE_SECRET_KEY`, otherwise these pages simply do not mount):
+
+| Page | What you get |
+|---|---|
+| [agent402.tools/reports](https://agent402.tools/reports) | Buy any finished report from the table above by card (`POST /api/buy`) for $2 to $5 (the deepest tiers and the ticker pack sit at the top of that range; current prices on the page), delivered at `/r/<session>` - no wallet, no account. The card price includes payment processing; an agent paying per call pays the lower tool price for the same report. A report is generated only against a Stripe-verified paid session, once; a failed generation is refunded automatically. |
+| [agent402.tools/monitors](https://agent402.tools/monitors) | $5/month subscriptions that re-run a report when something changes and email you (up to 4 full reports in any 30 days; a change past that arrives as an alert email): **domain security monitor** (free daily re-probe, full paid re-run on a security change, a certificate inside 14 days of expiry, or every 30 days), **SEC filing watch** (new filing), **Solana token facts watch** (changed on-chain facts, available while its data source answers), **fund 13F watch** (new filing), **FDA recall watch** (new recall number), **insider flow watch** (new Form 4), **research question watch** (your question researched again about once a week), **IPO pipeline watch** (a weekly email). Reports land at `/m/<id>`; manage or cancel through the Stripe Customer Portal at `/monitors/manage`. |
+| [agent402.tools/credits](https://agent402.tools/credits) | Prepaid credits: a prepayment for Agent402's own services, for business and developer use (the page says whether packs are on sale). Send a key (`a402_…`) as `Authorization: Bearer a402_…` on a priced route and the call is paid from the key - **debited only on a successful response**, integer micro-dollars so sub-cent prices are exact; credits never expire and carry no fees, and are not transferable or redeemable for cash. A balance with no activity for three years is paid to North Carolina's unclaimed property program, where the owner can claim it. `GET /api/credits/balance` (same header) reads the balance; a 402 with `{reason, balanceUsd, topup}` means insufficient. Identity-bound tools (`/api/memory*`, `my-usage`) refuse credits because the payment is the identity there; pay those over an x402 rail. Routes that buy from an outside seller with our wallet (the route-execute tiers, `seller-payability`, `/api/decide/execute` and the flight routes) take a wallet payment only (x402, or MPP on a chain). |
+
+A credits key is understood by the SDKs: `agent402-mcp` reads
+`AGENT402_CREDITS_KEY` and `agent402-client` takes `{ creditsKey }`.

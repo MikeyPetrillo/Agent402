@@ -198,8 +198,9 @@ for (const page of pages) {
       }
     }
     // agent402Tools calls
-    for (const c of code.matchAll(/(?:const|let)\s+(\{[^}]*\}|[A-Za-z_$][\w$]*)\s*=\s*await\s+agent402Tools\s*\(/g)) {
-      const pkg = bound.get("agent402Tools") || null;
+    for (const c of code.matchAll(/(?:const|let)\s+(\{[^}]*\}|[A-Za-z_$][\w$]*)\s*=\s*await\s+(?:agent402Tools|agent402Toolkit)\s*\(/g)) {
+      // agent402Toolkit is agent402-function-calling's second name for the same function.
+      const pkg = bound.get("agent402Tools") || bound.get("agent402Toolkit") || null;
       const info = pkg && OURS.get(pkg);
       if (!info?.options) { ok(false, `${page}: agent402Tools is called without an import from one of our adapter packages in the same block`); continue; }
       toolCalls++;
@@ -230,9 +231,9 @@ for (const page of pages) {
     }
     // bare option examples: agent402Tools({ key: ... }) anywhere in the block
     {
-      const pkg = bound.get("agent402Tools");
+      const pkg = bound.get("agent402Tools") || bound.get("agent402Toolkit");
       const info = pkg && OURS.get(pkg);
-      if (info?.options) for (const c of code.matchAll(/agent402Tools\s*\(\s*\{([^}]*)\}/g)) {
+      if (info?.options) for (const c of code.matchAll(/(?:agent402Tools|agent402Toolkit)\s*\(\s*\{([^}]*)\}/g)) {
         for (const k of c[1].split(",").map((x) => x.trim().split(":")[0].trim()).filter((x) => /^[A-Za-z_$][\w$]*$/.test(x))) {
           ok(info.options.includes(k), `${page}: ${pkg} agent402Tools() has option "${k}" (it reads ${info.options.join(", ")})`);
         }

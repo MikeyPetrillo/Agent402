@@ -4,7 +4,8 @@
 // the x402 settlement transaction that bought it. The same wallet pays for the
 // data (USDC, gasless for the buyer) and pays gas for the deployment (ETH).
 //
-//   AGENT_WALLET_KEY=0x... node agent.js
+//   read -rs AGENT_WALLET_KEY && export AGENT_WALLET_KEY   (a hidden prompt: the key stays out of shell history)
+//   node agent.js
 //
 // What it proves, in one run against production: an AgentKit ViemWalletProvider
 // pays a wallet-only Agent402 tool through agent402_call, the settled
