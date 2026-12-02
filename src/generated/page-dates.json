@@ -15,19 +15,19 @@
     "src/credits-page.js": "2026-12-01",
     "src/decide-page.js": "2026-12-01",
     "src/glossary.js": "2026-12-01",
-    "src/guides.js": "2026-12-01",
-    "src/help-pages.js": "2026-12-01",
+    "src/guides.js": "2026-12-02",
+    "src/help-pages.js": "2026-12-02",
     "src/how-to-pay.js": "2026-12-01",
     "src/human-reports-page.js": "2026-12-01",
     "src/index-tools-page.js": "2026-11-30",
-    "src/integration-pages.js": "2026-12-01",
-    "src/learn.js": "2026-12-01",
+    "src/integration-pages.js": "2026-12-02",
+    "src/learn.js": "2026-12-02",
     "src/ledger-catalog.js": "2026-11-30",
     "src/ledger-docs.js": "2026-12-01",
     "src/ledger-home.js": "2026-12-01",
     "src/ledger-integrations.js": "2026-12-01",
     "src/ledger-leaderboard.js": "2026-12-01",
-    "src/ledger-pricing.js": "2026-12-01",
+    "src/ledger-pricing.js": "2026-12-02",
     "src/managed-agents-page.js": "2026-11-24",
     "src/market-page.js": "2026-12-01",
     "src/markets.js": "2026-12-01",
@@ -38,7 +38,7 @@
     "src/press-page.js": "2026-11-18",
     "src/programmatic-pages.js": "2026-12-01",
     "src/programmatic-seeds.js": "2026-08-22",
-    "src/proof.js": "2026-11-18",
+    "src/proof.js": "2026-12-02",
     "src/quickstart.js": "2026-12-01",
     "src/recipes-page.js": "2026-11-28",
     "src/refund-terms.js": "2026-12-01",
@@ -49,8 +49,8 @@
     "src/search-page.js": "2026-12-01",
     "src/security-page.js": "2026-11-30",
     "src/sell.js": "2026-12-01",
-    "src/seo.js": "2026-12-01",
-    "src/server.js": "2026-12-01",
+    "src/seo.js": "2026-12-02",
+    "src/server.js": "2026-12-02",
     "src/skill-md.js": "2026-12-01",
     "src/skill-page-copy.js": "2026-12-01",
     "src/skills.js": "2026-12-01",
@@ -59,7 +59,7 @@
     "src/start-page.js": "2026-11-29",
     "src/status.js": "2026-12-01",
     "src/tollbooth-landing.js": "2026-11-17",
-    "src/tools/a2a-card.js": "2026-11-30",
+    "src/tools/a2a-card.js": "2026-12-02",
     "src/tools/action-gate-kit.js": "2026-08-11",
     "src/tools/agent-kit.js": "2026-12-01",
     "src/tools/alchemy-data-kit.js": "2026-11-27",
@@ -90,7 +90,7 @@
     "src/tools/convert-gen.js": "2026-09-25",
     "src/tools/crawl-kit.js": "2026-11-27",
     "src/tools/crypto-hash-kit.js": "2026-10-29",
-    "src/tools/crypto-kit.js": "2026-12-01",
+    "src/tools/crypto-kit.js": "2026-12-02",
     "src/tools/crypto-markets-kit.js": "2026-12-01",
     "src/tools/crypto-screens-kit.js": "2026-11-28",
     "src/tools/crypto-signals-kit.js": "2026-11-23",
@@ -158,12 +158,12 @@
     "src/tools/lending-rates-kit.js": "2026-11-27",
     "src/tools/linkedin-article-kit.js": "2026-12-01",
     "src/tools/llm-context-kit.js": "2026-11-21",
-    "src/tools/llm-gateway-kit.js": "2026-12-01",
+    "src/tools/llm-gateway-kit.js": "2026-12-02",
     "src/tools/llm-gemini-kit.js": "2026-11-24",
     "src/tools/llm-images-fast-kit.js": "2026-12-01",
     "src/tools/llm-kit.js": "2026-11-26",
-    "src/tools/llm-messages-kit.js": "2026-12-01",
-    "src/tools/llm-responses-kit.js": "2026-12-01",
+    "src/tools/llm-messages-kit.js": "2026-12-02",
+    "src/tools/llm-responses-kit.js": "2026-12-02",
     "src/tools/lookback-stats.js": "2026-11-27",
     "src/tools/loop-gate-kit.js": "2026-11-27",
     "src/tools/macro-kit.js": "2026-12-01",
@@ -213,7 +213,7 @@
     "src/tools/render.js": "2026-12-01",
     "src/tools/research-deep-kit.js": "2026-12-01",
     "src/tools/robots-gate.js": "2026-11-29",
-    "src/tools/route-execute.js": "2026-12-01",
+    "src/tools/route-execute.js": "2026-12-02",
     "src/tools/safe-regex.js": "2026-10-21",
     "src/tools/sanctions-core.js": "2026-11-12",
     "src/tools/sanctions-kit.js": "2026-12-01",
@@ -233,7 +233,7 @@
     "src/tools/stats-kit.js": "2026-11-27",
     "src/tools/stock-provider.js": "2026-11-26",
     "src/tools/stock-token-kit.js": "2026-11-30",
-    "src/tools/stt-kit.js": "2026-12-01",
+    "src/tools/stt-kit.js": "2026-12-02",
     "src/tools/summarize-kit.js": "2026-12-01",
     "src/tools/text-analysis-kit.js": "2026-11-09",
     "src/tools/ticker-pack-kit.js": "2026-12-01",
@@ -300,11 +300,11 @@
     "wiki/Home.md": "2026-11-24",
     "wiki/Image-Gen.md": "2026-11-12",
     "wiki/Ink.md": "2026-11-06",
-    "wiki/LLM-Gateway.md": "2026-12-01",
+    "wiki/LLM-Gateway.md": "2026-12-02",
     "wiki/LLM-Proxy.md": "2026-11-26",
     "wiki/MCP-Connector.md": "2026-12-01",
     "wiki/Memory-and-Coordination.md": "2026-10-11",
-    "wiki/Model-Provider.md": "2026-12-01",
+    "wiki/Model-Provider.md": "2026-12-02",
     "wiki/Operations.md": "2026-11-24",
     "wiki/Pay-per-crawl-Walkthrough.md": "2026-12-01",
     "wiki/Pay-per-crawl.md": "2026-11-24",
@@ -312,13 +312,13 @@
     "wiki/Paying-with-MPP.md": "2026-11-24",
     "wiki/Paying-with-x402.md": "2026-11-30",
     "wiki/Payments-and-x402.md": "2026-12-01",
-    "wiki/Reports-and-Monitors.md": "2026-12-01",
+    "wiki/Reports-and-Monitors.md": "2026-12-02",
     "wiki/Robinhood-Chain.md": "2026-11-28",
     "wiki/STT.md": "2026-12-01",
     "wiki/Security-Model.md": "2026-12-01",
     "wiki/Self-Hosting.md": "2026-12-01",
     "wiki/Seller-Reputation.md": "2026-12-01",
-    "wiki/Sessions-and-Channels.md": "2026-11-22",
+    "wiki/Sessions-and-Channels.md": "2026-12-02",
     "wiki/Skill-Packs.md": "2026-12-01",
     "wiki/Solana.md": "2026-11-23",
     "wiki/Stellar-Facilitator.md": "2026-12-01",
@@ -329,9 +329,9 @@
     "wiki/Tool-Catalog.md": "2026-12-01",
     "wiki/Troubleshooting.md": "2026-11-23",
     "wiki/Upgrading.md": "2026-11-23",
-    "wiki/Why-Pay-Here.md": "2026-11-24",
+    "wiki/Why-Pay-Here.md": "2026-12-02",
     "wiki/agent402-client.md": "2026-11-23",
-    "wiki/x402-Index-and-Router.md": "2026-12-01",
+    "wiki/x402-Index-and-Router.md": "2026-12-02",
     "wiki/x402-Leaderboard.md": "2026-11-21"
   },
   "filesFirst": {
@@ -375,7 +375,7 @@
     },
     "/guides/agent-hosts": {
       "published": "2026-08-27",
-      "modified": "2026-12-01"
+      "modified": "2026-12-02"
     },
     "/guides/agent-to-agent-payments": {
       "published": "2026-11-27",
@@ -383,7 +383,7 @@
     },
     "/guides/buying-at-volume": {
       "published": "2026-11-07",
-      "modified": "2026-12-01"
+      "modified": "2026-12-02"
     },
     "/guides/charge-ai-crawlers": {
       "published": "2026-12-01",
@@ -399,7 +399,7 @@
     },
     "/guides/create-agent-wallet": {
       "published": "2026-07-03",
-      "modified": "2026-11-23"
+      "modified": "2026-12-02"
     },
     "/guides/durable-memory-for-agents": {
       "published": "2026-06-13",
@@ -439,7 +439,7 @@
     },
     "/guides/verify-signed-receipts": {
       "published": "2026-12-01",
-      "modified": "2026-12-01"
+      "modified": "2026-12-02"
     },
     "/guides/why-many-chains": {
       "published": "2026-11-23",
@@ -519,7 +519,7 @@
     },
     "/integrations/openclaw": {
       "published": "2026-09-24",
-      "modified": "2026-12-01"
+      "modified": "2026-12-02"
     },
     "/integrations/strands": {
       "published": "2026-09-24",
@@ -555,7 +555,7 @@
     },
     "/learn/pay-per-call-api": {
       "published": "2026-09-24",
-      "modified": "2026-11-22"
+      "modified": "2026-12-02"
     },
     "/learn/x402": {
       "published": "2026-09-24",
