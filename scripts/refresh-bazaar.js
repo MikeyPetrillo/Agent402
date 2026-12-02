@@ -531,9 +531,10 @@ export async function runMissingMode({ sweep = false } = {}) {
   // the route's planned list price, so a 402 asking more (a deploy that raised
   // the price mid-pass) is refused rather than paid.
   // The in-pass budget is sized from this batch's own planned total with a
-  // margin (batchSignCapMicros): a retry's signature can no longer starve the
-  // batch's last route. The estimate above is held to MAX_SPEND_USD.
-  const budget = signedSpendBudget(batchSignCapMicros(missing.map((t) => ({ micros: usdMicros(t.priceUsd) }))) / 1e6);
+  // margin (batchSignCapMicros), so a retry's signature does not starve the
+  // batch's last route, and it never passes MAX_SPEND_USD, the hard cap. The
+  // scheduled pass's cap (bazaar-keepalive.yml) leaves room for that margin.
+  const budget = signedSpendBudget(Math.min(usdMicros(MAX_SPEND_USD), batchSignCapMicros(missing.map((t) => ({ micros: usdMicros(t.priceUsd) })))) / 1e6);
   const payFetch = await buildPayFetch(budget);
   console.log(`Buying ${missing.length} routes …`);
 

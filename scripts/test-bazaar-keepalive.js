@@ -142,9 +142,11 @@ ok(/SLUGS:\s*\$\{\{\s*inputs\.slugs\s*\}\}/.test(wf), "a dispatch can name exact
   const tight = pass(planned - usdMicros(0.02));
   ok(tight.starved.length >= 1 && tight.starved.at(-1) === "/c", `fixture: a cap of the planned total less one route starves a route, and it is the freshest (${JSON.stringify(tight)})`);
   const sized = pass(batchSignCapMicros(routes.map((r) => ({ micros: usdMicros(r.priceUsd) }))));
+  // The scheduled cap leaves room for the margin, so the sized budget is what binds.
+  ok(batchCap * 1e6 >= batchSignCapMicros(routes.map((r) => ({ micros: usdMicros(r.priceUsd) }))), "the scheduled per-batch cap leaves room for the fixture's margin");
   ok(sized.starved.length === 0 && sized.bought.length === 4, `the batch's own budget (planned total plus margin) buys every route after a retry (${JSON.stringify(sized)})`);
   ok(batchSignCapMicros([{ micros: 2_000_000 }, { micros: 1_000 }]) === 2_001_000 + 2_000_000 && batchSignCapMicros([]) === 0, "the margin is the larger of the dearest route and a quarter of the total; an empty batch gets nothing");
-  ok(/signedSpendBudget\(batchSignCapMicros\(missing\.map/.test(src) && /stalestFirst\(missing, \(t\) => freshness\.get\(t\.path\)\)/.test(src) && /if \(estCost > MAX_SPEND_USD\)/.test(src), "the sweep signs under its batch's sized budget, buys stalest first, and still refuses an estimate over MAX_SPEND_USD");
+  ok(/signedSpendBudget\(Math\.min\(usdMicros\(MAX_SPEND_USD\), batchSignCapMicros\(missing\.map/.test(src) && /stalestFirst\(missing, \(t\) => freshness\.get\(t\.path\)\)/.test(src) && /if \(estCost > MAX_SPEND_USD\)/.test(src), "the sweep signs under its batch's sized budget, never past MAX_SPEND_USD, buys stalest first, and still refuses an estimate over MAX_SPEND_USD");
 }
 ok(/BATCH_COUNT/.test(wf) && /BATCH_INDEX/.test(wf), "batches the pass so one run cannot time out mid-catalog");
 ok(/max-parallel:\s*1/.test(wf), "batches run sequentially - one burner address, concurrent buys race their own nonces");
