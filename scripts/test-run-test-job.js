@@ -13,7 +13,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { load } from "js-yaml";
 import { expandedDeployWorkflow, rawDeployWorkflow } from "./lib/ci-workflow.js";
-import { evalIf, fillExpressions, rewritePort, testCalls, runBash, serverStepEnv, laneJobs, jobShards, rewriteServices, parseGithubEnv, isServerStep, startServices, selectedRuns, localNodeBin, planJob } from "./ci/run-test-job.js";
+import { evalIf, fillExpressions, rewritePort, testCalls, runBash, serverStepEnv, laneJobs, jobShards, rewriteServices, parseGithubEnv, isServerStep, startServices, selectedRuns, localNodeBin, planJob, SKIP_RULES, CI_HOST } from "./ci/run-test-job.js";
 import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -114,7 +114,12 @@ try {
   }
   ok(!bad.length, `in every lane and shard, every test-calling step is planned to run with the workflow's scripts${bad.length ? `: ${bad.slice(0, 6).join("; ")}` : ""}`);
   const skipIds = new Set(all.runs.flatMap((p) => p.steps.filter((x) => x.action === "skip").map((x) => x.rule)));
-  ok([...skipIds].every((id) => ["action", "install", "system-packages", "live-purchase"].includes(id)), `the lanes skip only actions, installs, system packages and the burner's live purchase (${[...skipIds].join(", ")})`);
+  // linux-pinned-wheels applies off Linux only (CI_HOST): the hash-pinned wheels are the runner's platform's.
+  ok([...skipIds].every((id) => ["action", "install", "system-packages", "live-purchase", ...(CI_HOST ? [] : ["linux-pinned-wheels"])].includes(id)), `the lanes skip only actions, installs, system packages, the burner's live purchase and, off Linux, the Linux-pinned wheels (${[...skipIds].join(", ")})`);
+  { const rule = SKIP_RULES.find((r) => r.id === "linux-pinned-wheels");
+    const pinned = { run: 'python3 -m venv v\n"v/bin/python" -m pip install --quiet --no-deps --only-binary=:all: --require-hashes -r /dev/stdin' };
+    ok(!!rule && rule.match(pinned) === !CI_HOST && rule.match({ run: "python3 -m pip install --quiet requests" }) === false, "the Linux-pinned wheel step is skipped off Linux only, and an unpinned pip install never");
+  }
   ok(!/job\.services\.[\w-]+\.id/.test(rawDeployWorkflow()), "no lane step needs a service container id (a local run has none): Redis is reached through REDIS_URL");
   ok(JSON.stringify(selectedRuns({ allLanes: false, job: "test-unit-a2", shard: null })) === JSON.stringify([1, 2, 3].map((shard) => ({ job: "test-unit-a2", shard }))) && selectedRuns({ allLanes: false, job: "test-unit-a2", shard: "2" }).length === 1, "--job runs every shard of a matrix job; --shard narrows it to one");
   ok(JSON.stringify(jobShards("test")) === "[null]", "a job with no matrix is one run");

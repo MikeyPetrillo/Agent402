@@ -85,6 +85,17 @@ export const SKIP_RULES = [
     match: (s) => Object.hasOwn(s.env || {}, "BURNER_KEY"),
   },
   {
+    // The pins name Linux x86_64 wheels by sha256 (the runner's own platform),
+    // so on another OS pip finds no wheel the hashes allow. The pins stay as
+    // they are: the step runs on a Linux host, and elsewhere the suites that
+    // read REAL_CLIENT_PYTHON use the host's python3 and name each client it
+    // lacks (scripts/test-402-real-clients.js fails on a missing one only
+    // under CI, which a Linux host sets).
+    id: "linux-pinned-wheels",
+    reason: "a pip install of wheels pinned by sha256 for Linux x86_64 (--require-hashes, --only-binary): run on a Linux host only; on another OS no pinned wheel matches the platform, and the host's python3 stands in",
+    match: (s) => !CI_HOST && typeof s.run === "string" && /\bpip install\b[^\n]*--only-binary=:all:[^\n]*--require-hashes\b/.test(s.run),
+  },
+  {
     id: "system-packages",
     reason: "the runner image's system packages (scripts/ci-apt-install.sh: ffmpeg, Playwright Chromium): the host's own ffmpeg and Playwright browser stand in",
     match: (s) => typeof s.run === "string" && /^\s*bash scripts\/ci-apt-install\.sh\b/.test(s.run.trim()),
