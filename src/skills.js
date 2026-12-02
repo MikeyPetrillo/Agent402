@@ -56,7 +56,7 @@ export const PACK_PRICE_TABLE = {
   "trip-planner": 0.007, // 6 tools, parts $0.007
   "macro-context": 0.028, // 7 tools, parts $0.031
   "regulatory-watch": 0.019, // 5 tools, parts $0.021
-  "search-and-cite": 0.058, // 5 tools, parts $0.064
+  "search-and-cite": 0.091, // 5 tools, parts $0.101
   "media-pipeline": 0.028, // 6 tools, parts $0.031
   "schema-evolution": 0.008, // 6 tools, parts $0.008
   "link-preview": 0.006, // 5 tools, parts $0.006
@@ -87,7 +87,7 @@ export const PACK_PRICE_TABLE = {
   "brand-protection": 0.013, // 4 tools, parts $0.014
   "competitor-scan": 0.006, // 4 tools, parts $0.006
   "page-audit": 0.007, // 5 tools, parts $0.007
-  "article-digest": 0.055, // 3 tools, parts $0.061
+  "article-digest": 0.089, // 3 tools, parts $0.098
   "pdf-pipeline": 0.007, // 3 tools, parts $0.007
   "url-inspector": 0.003, // 3 tools, parts $0.003
   "content-grade": 0.004, // 3 tools, parts $0.004

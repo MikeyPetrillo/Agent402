@@ -519,14 +519,22 @@ console.log("\n# X data tools: worst-case reads, expansions included, vs price")
 //     cut fails here so the price follows it down. Figures stay in the
 //     process: only the route and PASS/FAIL print.
 //
-//     FEE_SHARE_OPEN names the routes whose single read cannot be capped and
-//     whose worst case plus a settlement sits past MARGIN x the price, though
-//     under the price itself: held there until the owner decides their price.
-//     The set never grows; a route leaves it by meeting the share.
-const FEE_SHARE_OPEN = new Set(["x-user", "x-tweet"]);
+//     FEE_SHARE_OPEN names the routes the owner keeps under their floor
+//     (2026-12-02: a cheap front door beats a thin margin, never a loss):
+//     each one's worst case plus a settlement sits past MARGIN x the price
+//     and stays under the price itself. The set is frozen; a route leaves it
+//     by meeting the share.
+//
+//     answer is held at its price, not derived: the upstream bills the search
+//     context it adds as input tokens, with no documented maximum and no
+//     request option that caps it in single-search mode. The terms we bound
+//     (the request, our input, the output cap) plus a settlement must fit the
+//     share; the price may not move until the context term is bounded.
+const FEE_SHARE_OPEN = new Set(["x-user", "x-tweet", "search-lite"]);
+const ANSWER_HELD_PRICE = 0.08;
 console.log("\n# cost floor rule: worst case plus a settlement, within the margin share");
 {
-  ok(FEE_SHARE_OPEN.size <= 2 && [...FEE_SHARE_OPEN].every((s) => ["x-user", "x-tweet"].includes(s)), "cost floor: the open set never grows past x-user and x-tweet");
+  ok(FEE_SHARE_OPEN.size <= 3 && [...FEE_SHARE_OPEN].every((s) => ["x-user", "x-tweet", "search-lite"].includes(s)), "cost floor: the frozen exception set never grows past x-user, x-tweet and search-lite");
   const fee = upstreamCosts().fees.settlementPerCall;
   ok(Number.isFinite(fee) && fee > 0, "cost floor: the private table holds the settlement fee");
   const priceOf = (t) => Number(String(t?.price ?? "").replace(/[^0-9.]/g, ""));
@@ -565,11 +573,16 @@ console.log("\n# cost floor rule: worst case plus a settlement, within the margi
   // Web search and answer: the search plan's rows (vendor.search).
   {
     const { SEARCH_TOOLS, searchWorstCaseUsd } = await import("../src/tools/search.js");
-    for (const slug of ["search", "search-lite", "search-news", "answer"]) {
+    for (const slug of ["search", "search-news"]) {
       const worst = searchWorstCaseUsd(slug);
       ok(Number.isFinite(worst) && worst > 0, `${slug}: the table prices its upstream call`);
       pinned(slug, priceOf(SEARCH_TOOLS.find((t) => t.slug === slug)), worst);
     }
+    fits("search-lite", searchWorstCaseUsd("search-lite"), priceOf(SEARCH_TOOLS.find((t) => t.slug === "search-lite")));
+    const answerPrice = priceOf(SEARCH_TOOLS.find((t) => t.slug === "answer"));
+    ok(same(answerPrice, ANSWER_HELD_PRICE), "answer: held at its price while the upstream's search context has no bound");
+    const bounded = searchWorstCaseUsd("answer") + fee <= MARGIN * answerPrice + 1e-12;
+    ok(bounded, `answer: the bounded terms (request, input, output cap) plus a settlement within the margin share: ${verdict(bounded)}`);
   }
 
   // Transcription, four-minute tier, and its OpenAI-wire twin: the cap at the

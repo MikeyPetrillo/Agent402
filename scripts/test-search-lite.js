@@ -34,14 +34,15 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 const tool = SEARCH_TOOLS.find((t) => t.slug === "search-lite");
 ok(!!tool, "search-lite is in SEARCH_TOOLS");
 ok(tool?.route === "GET /api/search-lite", `route is GET /api/search-lite (got ${tool?.route})`);
-ok(tool?.price === "$0.009", `price is $0.009 (got ${tool?.price})`);
+ok(tool?.price === "$0.008", `price is $0.008 (got ${tool?.price})`);
 ok(tool?.category === "web", "category is web");
 ok(/untrusted/i.test(tool?.description || ""), "description documents the untrusted-content policy");
 ok(tool?.discovery?.output?.example?.untrustedContent === true, "output example carries untrustedContent");
 ok(JSON.stringify(tool?.discovery?.inputSchema?.required) === '["q"]', "only q is required");
 
-// The price is the cost floor rule's on the web plan's per-request row
-// (searchWorstCaseUsd): scripts/test-pricing-margin.js pins it there.
+// The price is held under the web plan row's cost floor (owner decision
+// 2026-12-02); scripts/test-pricing-margin.js holds it profitable after a
+// settlement.
 
 // Every call spends the Brave subscription, so it must never be reachable on
 // the free proof-of-work tier. Pinned for the whole kit, not just this tool.
@@ -87,7 +88,7 @@ ok(/search-lite/.test(search.description), "search's description points at searc
 }
 
 // --- ranking: the generic intent stays on the full tool ----------------------
-// search-lite (once cheaper, now one price with search) carries the same "serp" tag, so on a one-word
+// search-lite is cheaper and carries the same "serp" tag, so on a one-word
 // generic query the two tie on score and the price tie-break would hand the
 // intent to the 5-result sample. `search` carries a curated "serp" alias for
 // exactly that, and an alias scores like a slug. Pinned on both resolvers,
@@ -104,8 +105,7 @@ ok(/search-lite/.test(search.description), "search's description points at searc
   }
   // The sample is still findable - this is an ordering rule, not a hidden tool.
   ok(route("serp").includes("search-lite") && find("serp").includes("search-lite"), "search-lite is still returned for the same query");
-  // At one price with search, the sample ranks beside it for a query naming it.
-  ok(route("quick web sample").slice(0, 2).includes("search-lite"), `a query naming the sample returns it in the top two (got ${route("quick web sample").slice(0, 3).join(", ")})`);
+  ok(route("quick web sample")[0] === "search-lite", `a query naming the sample resolves to it (got ${route("quick web sample").slice(0, 3).join(", ")})`);
 }
 
 // --- stubbed upstream --------------------------------------------------------

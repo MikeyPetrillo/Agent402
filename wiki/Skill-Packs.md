@@ -167,8 +167,8 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 
 | Pack | Price | What it solves |
 |---|---|---|
-| [**search-and-cite**](https://agent402.tools/skills/search-and-cite) | $0.058 | A cited answer to a question (model-backed) beside web and news results, then the top citation fetched and its entities extracted, so a claim can be traced to a page. |
-| [**article-digest**](https://agent402.tools/skills/article-digest) | $0.055 | Quick research brief on any topic - web search results plus an AI-generated answer. |
+| [**search-and-cite**](https://agent402.tools/skills/search-and-cite) | $0.091 | A cited answer to a question (model-backed) beside web and news results, then the top citation fetched and its entities extracted, so a claim can be traced to a page. |
+| [**article-digest**](https://agent402.tools/skills/article-digest) | $0.089 | Quick research brief on any topic - web search results plus an AI-generated answer. |
 | [**feed-watch**](https://agent402.tools/skills/feed-watch) | $0.005 | Monitor an RSS/Atom feed: parse it, read the top story in full, extract the keywords driving the cycle, and diff the item list against your last run to isolate what is new. |
 
 ---

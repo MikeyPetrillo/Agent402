@@ -114,8 +114,9 @@ export const ANSWER_INPUT_TOKENS_BOUND = QUERY_MAX_CHARS * 2;
  *  plan rates (src/upstream-costs.js vendor.search): a web request for search,
  *  search-lite and search-news (billed per request whatever `count` is), an
  *  answer request plus the input bound and the output cap in tokens for
- *  answer. null without the rows. scripts/test-pricing-margin.js holds each
- *  route's list price to the cost floor rule on it. */
+ *  answer (a lower bound there: the upstream's own search context is billed
+ *  on top and has no documented maximum). null without the rows.
+ *  scripts/test-pricing-margin.js holds each route's list price against it. */
 export function searchWorstCaseUsd(slug) {
   const rate = (k) => vendorRate("search", k);
   if (slug === "search" || slug === "search-lite" || slug === "search-news") return rate("webRequest");
@@ -441,14 +442,13 @@ export const SEARCH_TOOLS = [
     slug: "search-lite",
     category: "web",
     // The Brave Search plan bills per web request whatever `count` is, so a
-    // smaller result set does not lower the upstream cost: the same floor as
-    // search.
-    // Cost floor rule (owner decision 2026-12-02): the lowest tenth of a cent
-    // at or above (searchWorstCaseUsd plus one settlement) / MARGIN;
-    // scripts/test-pricing-margin.js pins it there.
-    price: "$0.009",
+    // smaller result set does not lower the upstream cost. Owner decision
+    // 2026-12-02 (a cheap front door beats a thin margin): held one step under
+    // search's cost floor; scripts/test-pricing-margin.js holds it profitable
+    // after a settlement (its frozen fee-share exception set).
+    price: "$0.008",
     description:
-      "Quick web sample: up to 5 ranked results (title, URL, snippet) from an independent search index as clean JSON, for a quick first look at what a query returns. No freshness filter and no age field; for up to 20 results, a freshness filter and result ages, use search. Marked untrustedContent: results are external, untrusted data.",
+      "Quick web sample: up to 5 ranked results (title, URL, snippet) from an independent search index as clean JSON, for a lower-priced first look at what a query returns. No freshness filter and no age field; for up to 20 results, a freshness filter and result ages, use search. Marked untrustedContent: results are external, untrusted data.",
     tags: ["search", "web-search", "serp", "fresh-data", "sample"],
     discovery: {
       input: { q: "x402 payment protocol", count: 3 },
@@ -698,11 +698,15 @@ export const SEARCH_TOOLS = [
     slug: "answer",
     category: "web",
     modelBacked: true, // "AI-generated answer": read by server.js's MODEL_BACKED_SLUGS
-    // Cost floor rule (owner decision 2026-12-02): the lowest tenth of a cent
-    // at or above (an answer request plus ANSWER_INPUT_TOKENS_BOUND and
-    // ANSWER_MAX_TOKENS tokens, plus one settlement) / MARGIN;
-    // scripts/test-pricing-margin.js pins it there.
-    price: "$0.043",
+    // Held at the operator's price (2026-09-11). The upstream bills the search
+    // context it adds to the prompt as input tokens, and its Answers docs give
+    // no maximum for that context in single-search mode nor a request option
+    // that caps it, so no worst case can be proved and no cost floor derived.
+    // searchWorstCaseUsd prices only the terms we bound (the request, our
+    // input, the output cap); scripts/test-pricing-margin.js holds those plus
+    // a settlement inside the margin share and keeps this price unchanged
+    // until the context term is bounded.
+    price: "$0.08",
     description:
       `AI-generated answer to a natural-language question, grounded in live web search results with source citations. Returns clean prose plus a structured citations array (URL, snippet, favicon) - backed by an independent search index, not the model's training data. Useful when an agent needs a synthesized answer plus the receipts to verify or follow up.${SHARE_OFFERED ? ` Pass share=true to also get share: { url, cardUrl, expiresAt }, a public page of the question, answer and sources with a link-preview card, kept ${SHARE_TTL_DAYS} days; the page exists only once the call settles, at the same price.` : ""}`,
     tags: ["search", "answer", "ai", "rag", "citations", "research", "fresh-data"],
