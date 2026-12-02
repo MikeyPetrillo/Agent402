@@ -36,7 +36,7 @@ export { Agent402Error, ERROR_CODES } from "./errors.js";
 Object.setPrototypeOf(AsyncJobPendingError, Agent402Error);
 Object.setPrototypeOf(AsyncJobPendingError.prototype, Agent402Error.prototype);
 Object.defineProperty(AsyncJobPendingError.prototype, "code", { value: ERROR_CODES.AsyncJobPendingError, writable: true, configurable: true, enumerable: false });
-export { verifyReceipt, verifyStreamedReceipt, splitStreamedReceipt, receiptRequestDigest, RECEIPT_HEADER, RECEIPT_KEYS_PATH, RECEIPT_SSE_COMMENT } from "./receipt.js";
+export { verifyReceipt, verifyStreamedReceipt, splitStreamedReceipt, receiptRequestDigest, RECEIPT_HEADER, RECEIPT_KEYS_PATH, RECEIPT_SSE_COMMENT, verifyOffer, offerAcceptDigest, OFFER_HEADER, OFFER_KEYS_PATH } from "./receipt.js";
 import { solvePowSync, solvePowAsync, checkPowChallenge } from "./pow-solver.js";
 // An EVM private key read with or without its 0x prefix, surrounding
 // whitespace or quotes: privateKeyToAccount(normalizeEvmKey(process.env.AGENT_KEY)).

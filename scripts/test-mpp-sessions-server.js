@@ -11,7 +11,7 @@ import { waitUntil } from "./lib/wait-until.js";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { Challenge } from "mppx";
+import { Challenge, Credential } from "mppx";
 import { bootPaidWires } from "./lib/paid-wires-rig.js";
 import { createFakeTempo } from "./lib/fake-tempo-escrow.js";
 import { makeBuyer } from "./lib/mpp-session-rig.js";
@@ -83,6 +83,60 @@ try {
     assert.ok(llms.includes("**MPP sessions, one deposit for many calls") && llms.includes("/api/mpp/session/{channelId}"));
     assert.equal(((await (await fetch(`${on.url}/api/pricing`)).json()).payment || {}).mppSessions?.intent, "session");
     assert.equal(on.log().includes(operatorKey.slice(2, 40)), false, "the operator key is never logged");
+  });
+
+  // The buyer's guide, with the sitemap, the guides index and /llms-full.txt,
+  // only while the switch is on.
+  await test("the guide: absent with the switch off; served, listed and linked with it on", async () => {
+    assert.equal((await fetch(`${off.url}/guides/mpp-sessions`)).status, 404);
+    assert.equal((await (await fetch(`${off.url}/guides`)).text()).includes("/guides/mpp-sessions"), false);
+    assert.equal((await (await fetch(`${off.url}/sitemap-guides.xml`)).text()).includes("/guides/mpp-sessions"), false);
+    assert.equal((await (await fetch(`${off.url}/llms-full.txt`)).text()).includes("/guides/mpp-sessions"), false);
+    const g = await fetch(`${on.url}/guides/mpp-sessions`);
+    assert.equal(g.status, 200);
+    const html = await g.text();
+    assert.ok(html.includes("MPP sessions: one deposit, many calls"));
+    for (const words of ["Open, pay, top up, close", "When a call is counted", "/api/mpp/session/{channelId}"]) assert.ok(html.includes(words), words);
+    assert.match(html, /cover the x402\s+accepts of a 402 only/, "signed offers cover the x402 accepts only");
+    assert.ok((await (await fetch(`${on.url}/guides`)).text()).includes("/guides/mpp-sessions"));
+    assert.ok((await (await fetch(`${on.url}/sitemap-guides.xml`)).text()).includes("/guides/mpp-sessions"));
+    assert.ok((await (await fetch(`${on.url}/llms-full.txt`)).text()).includes("/guides/mpp-sessions"));
+  });
+
+  // The per-route /openapi.json offers and the tool page, only while the
+  // switch is on, on exactly the routes whose 402 carries the offer.
+  const sessionOffersIn = (op) => (op?.["x-payment-info"]?.offers || []).filter((o) => o.intent === "session");
+  await test("/openapi.json and the tool pages: no session offer with the switch off; with it on, exactly where the 402 carries one", async () => {
+    assert.equal(JSON.stringify(await (await fetch(`${off.url}/openapi.json`)).json()).includes('"intent":"session"'), false);
+    assert.equal((await (await fetch(`${off.url}/tools/hash`)).text()).includes("MPP session:"), false);
+    const doc = await (await fetch(`${on.url}/openapi.json`)).json();
+    const hash = doc.paths["/api/hash"].post;
+    const offers = sessionOffersIn(hash);
+    assert.equal(offers.length, 1);
+    assert.equal(offers[0].method, "tempo");
+    assert.equal(offers[0].chainId, 4217);
+    const live = offersOf(await fetch(`${on.url}/api/hash`, HASH)).find((c) => c.intent === "session");
+    assert.equal(offers[0].amount, live.request.amount, "the document's amount is the 402's");
+    assert.equal(offers[0].currency.toLowerCase(), live.request.currency.toLowerCase());
+    assert.ok(hash["x-payment-info"].protocols.some((p) => p.mpp?.intent === "session"));
+    // Every operation the document marks is one whose 402 carries the offer,
+    // and the ones it does not mark carry none (a sample of each).
+    const marked = [], unmarked = [];
+    for (const [path, ops] of Object.entries(doc.paths)) for (const [m, op] of Object.entries(ops)) {
+      if (!op?.["x-payment-info"]) continue;
+      (sessionOffersIn(op).length ? marked : unmarked).push({ m: m.toUpperCase(), path, op });
+    }
+    assert.ok(marked.length > 0 && unmarked.length > 0);
+    const offAt = async ({ m, path }) => {
+      const r = await fetch(`${on.url}${path.replace(/\{[^}]+\}/g, "x")}`, { method: m, ...(m === "POST" ? { headers: { "Content-Type": "application/json" }, body: "{}" } : {}) });
+      return r.status === 402 ? offersOf(r).some((c) => c.intent === "session") : null;
+    };
+    const seen = [0, 0];
+    for (const row of marked.slice(0, 6)) { const v = await offAt(row); if (v !== null) { seen[0]++; assert.equal(v, true, `${row.m} ${row.path} is marked and its 402 offers a session`); } }
+    for (const row of unmarked.filter((r) => /memory|attest|route-execute|v1\//.test(r.path)).slice(0, 6)) { const v = await offAt(row); if (v !== null) { seen[1]++; assert.equal(v, false, `${row.m} ${row.path} is unmarked and its 402 offers none`); } }
+    assert.ok(seen[0] > 0 && seen[1] > 0, `both kinds were read live (${seen})`);
+    assert.ok((await (await fetch(`${on.url}/tools/hash`)).text()).includes("MPP session:"));
+    assert.equal((await (await fetch(`${on.url}/tools/memory-set`)).text()).includes("MPP session:"), false);
   });
 
   const buyer = makeBuyer(chain);
@@ -178,6 +232,54 @@ try {
       const paid = await fetch(`${on.url}${path}`, { method: m, headers: { Authorization: credential, "Content-Type": "application/json" }, ...(m === "POST" ? { body: "{}" } : {}) });
       assert.notEqual(paid.status, 200, `${slug} is not served on a session credential`);
     }
+  });
+
+  // The hosted connector's payment path (src/mcp-mpp.js): the session
+  // credential rides in _meta, the connector replays the call over its own
+  // loopback, and the session gate decides as it does for any request.
+  await test("the hosted connector: a session-paid call through /mcp runs once with its receipt; the same credential buys nothing more", async () => {
+    const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+    const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+    const client = new Client({ name: "test-mpp-sessions-mcp", version: "0.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${on.url}/mcp`)));
+    try {
+      const mcpBuyer = makeBuyer(chain);
+      // A wallet-only tool (a free-tier one runs free on the connector) that
+      // reaches no network: its link is built here.
+      const args = { name: "catalog.call", arguments: { slug: "archive-snapshot", params: { url: "https://example.com" } } };
+      const askFor = async () => {
+        const ask = await client.callTool(args);
+        assert.equal(ask.isError, true, "an unpaid call is asked to pay");
+        const ch = (ask._meta?.["org.paymentauth/payment-required"]?.challenges || []).find((c) => c.method === "tempo" && c.intent === "session");
+        assert.ok(ch, "the connector's ask carries the session challenge");
+        return ch;
+      };
+      const pay = async (credential) => client.callTool({ ...args, _meta: { "org.paymentauth/credential": Credential.deserialize(credential) } });
+      const salesBefore = (await salesOf(on)).length;
+      const first = await mcpBuyer.method.createCredential({ challenge: await askFor(), context: {} });
+      const paid = await pay(first);
+      assert.notEqual(paid.isError, true, JSON.stringify(paid.content).slice(0, 300));
+      assert.equal(paid.structuredContent?.slug, "archive-snapshot");
+      assert.ok(paid._meta?.["org.paymentauth/receipt"], "the receipt rides in _meta");
+      const id = Credential.deserialize(first).payload.channelId.toLowerCase();
+      const price = Number((await askFor()).request.amount) / 1e6;
+      const st1 = await (await fetch(`${on.url}/api/mpp/session/${id}`)).json();
+      assert.equal(Number(st1.spent), price, "one call counted against the channel");
+      // The same credential again: no second charge, no second run.
+      const replay = await pay(first).catch((e) => ({ isError: true, error: e }));
+      assert.equal(replay.isError, true, "a credential already spent pays for nothing more");
+      assert.equal(Number((await (await fetch(`${on.url}/api/mpp/session/${id}`)).json()).spent), price);
+      // The next voucher on the same channel pays the next call.
+      const second = await mcpBuyer.method.createCredential({ challenge: await askFor(), context: {} });
+      assert.equal(Credential.deserialize(second).payload.action, "voucher", "the second call is a voucher, not a new channel");
+      const paid2 = await pay(second);
+      assert.notEqual(paid2.isError, true);
+      assert.equal(Number((await (await fetch(`${on.url}/api/mpp/session/${id}`)).json()).spent), price * 2);
+      await new Promise((r) => setTimeout(r, 400));
+      const sales = (await salesOf(on)).slice(0, (await salesOf(on)).length - salesBefore);
+      assert.equal((await salesOf(on)).length - salesBefore, 2, "two paid calls through the connector, two sales");
+      assert.ok(sales.every((x) => x.slug === "archive-snapshot" && x.tx === null));
+    } finally { await client.close().catch(() => {}); }
   });
 
   await test("the statement and the sweep: spend settles to the payTo and the totals agree", async () => {

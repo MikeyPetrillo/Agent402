@@ -13,6 +13,9 @@
 // refresh (refreshPin) adds new key ids and keeps every pinned one; a key id
 // whose key bytes changed is refused, so a replaced key can never stand in
 // for a pinned one. Zero dependencies: node:crypto only.
+//
+// It checks a signed offer (verifyOffer, the `check-offer` command) the same
+// way: against the offer key document, pinned in a file of its own.
 import { createHash, createPublicKey, verify as edVerify } from "node:crypto";
 import { readFileSync, writeFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -140,12 +143,110 @@ export function verifyReceipt(receipt, { keys, body, bodySha256, request } = {})
   return out(true, null, { kid: head.kid, record, checks });
 }
 
+// ---------------------------------------------------------------- offers
+// A signed offer is the 402's own quote, signed: the `Agent402-Offer` header
+// on a 402 that carries PAYMENT-REQUIRED. A compact JWS (alg EdDSA, typ
+// agent402-offer+jws, kid) over { v, id, iss, iat, exp, method, resource,
+// accepts }, where `accepts` holds one digest per accept the 402 carries
+// (acceptDigest). The offer keys are their own key set, published at
+// /.well-known/agent402-offer-jwks.json: pin that document (fetchAndPin with
+// DEFAULT_OFFER_KEYS_URL) in a file of its own, under the same rules as the
+// receipt keys (a refresh keeps every pinned key id and refuses changed
+// bytes), and check offers against it offline.
+export const OFFER_HEADER = "Agent402-Offer";
+export const OFFER_KEYS_PATH = "/.well-known/agent402-offer-jwks.json";
+export const DEFAULT_OFFER_KEYS_URL = `https://agent402.tools${OFFER_KEYS_PATH}`;
+export const OFFER_TYP = "agent402-offer+jws";
+export const OFFER_VERSION = 1;
+const MAX_OFFER_CHARS = 4096;
+const OFFER_ACCEPTS_MAX = 64;
+
+/** One sentence per offer verdict reason. */
+export const OFFER_REASONS = Object.freeze({
+  not_an_offer: "The value is not an offer string of a usable length.",
+  not_a_compact_jws: "The value is not a compact JWS: three base64url parts joined by dots.",
+  unreadable: "The header or the record does not decode as JSON.",
+  unexpected_header: "The protected header is not an Agent402 offer header (alg EdDSA, typ agent402-offer+jws, a kid).",
+  unexpected_record: "The record is not an Agent402 offer of this version.",
+  unknown_kid: "The offer names a key id the pinned keys do not hold.",
+  bad_signature: "The signature does not verify under the pinned key the offer names: the offer was changed, or that server did not sign it.",
+  key_not_valid_at_issue: "The key was not valid at the time the offer says it was issued.",
+  expired: "The offer's validity has ended; request the resource again for a current one.",
+  not_yet_valid: "The offer is dated in the future.",
+  method_mismatch: "The offer was signed for another HTTP method.",
+  resource_mismatch: "The offer was signed for another resource.",
+  accept_not_in_offer: "An accept is not one this offer covers: its scheme, network, asset, payTo or amount differs from every accept the server signed.",
+});
+
+const offerStr = (v) => (typeof v === "string" ? v : v == null ? "" : String(v));
+/** The digest of one accept: 16 bytes (base64url) of sha256 over
+ *  scheme "\n" network "\n" asset "\n" payTo "\n" amount, as the accept states them. */
+export function acceptDigest(accept) {
+  const a = accept && typeof accept === "object" ? accept : {};
+  const canonical = [offerStr(a.scheme), offerStr(a.network), offerStr(a.asset), offerStr(a.payTo), offerStr(a.amount ?? a.maxAmountRequired)].join("\n");
+  return createHash("sha256").update(canonical, "utf8").digest().subarray(0, 16).toString("base64url");
+}
+
+/**
+ * Check a signed offer against pinned offer keys, offline.
+ * @param {string} offer  the Agent402-Offer header value
+ * @param {object} opts
+ * @param {object|Array} opts.keys  a pin (pinKeys of the offer key document), the document, or its keys array
+ * @param {string} [opts.method]    checked against the record's method
+ * @param {string} [opts.resource]  checked against the record's resource
+ * @param {object} [opts.accept]    the accept about to be paid: its digest must be listed
+ * @param {object} [opts.paymentRequired]  the decoded PAYMENT-REQUIRED: its resource must match and every accept be listed
+ * @param {number} [opts.now]  ms; [opts.clockSkewSeconds] default 30
+ * @returns {{valid:boolean, reason:string|null, detail:string|null, kid?:string, record?:object, checks?:object}}
+ */
+export function verifyOffer(offer, { keys, method, resource, accept, paymentRequired, now = Date.now(), clockSkewSeconds = 30 } = {}) {
+  const out = (valid, reason, extra = {}) => ({ valid, reason, detail: reason ? OFFER_REASONS[reason] : null, ...extra });
+  const list = (Array.isArray(keys) ? keys : Array.isArray(keys?.keys) ? keys.keys : []).map(cleanKey).filter(Boolean);
+  if (typeof offer !== "string" || !offer || offer.length > MAX_OFFER_CHARS) return out(false, "not_an_offer");
+  const parts = offer.trim().split(".");
+  if (parts.length !== 3 || parts.some((p) => !/^[A-Za-z0-9_-]+$/.test(p))) return out(false, "not_a_compact_jws");
+  let head, record;
+  try { head = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8")); record = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")); } catch { return out(false, "unreadable"); }
+  if (!head || head.alg !== "EdDSA" || head.typ !== OFFER_TYP || typeof head.kid !== "string") return out(false, "unexpected_header");
+  if (!record || typeof record !== "object" || Array.isArray(record) || record.v !== OFFER_VERSION || !Array.isArray(record.accepts) || !Number.isInteger(record.iat) || !Number.isInteger(record.exp)) return out(false, "unexpected_record", { kid: head.kid });
+  const key = list.find((k) => k.kid === head.kid);
+  if (!key) return out(false, "unknown_kid", { kid: head.kid, record });
+  let sigOk = false;
+  try { sigOk = edVerify(null, Buffer.from(`${parts[0]}.${parts[1]}`), createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: key.x }, format: "jwk" }), Buffer.from(parts[2], "base64url")); } catch { sigOk = false; }
+  if (!sigOk) return out(false, "bad_signature", { kid: head.kid, record });
+  const issued = record.iat * 1000;
+  const inWindow = (!key.validFrom || issued >= Date.parse(key.validFrom)) && (!key.validUntil || issued < Date.parse(key.validUntil));
+  const checks = { signature: true, keyValidAtIssue: inWindow };
+  const fail = (reason) => out(false, reason, { kid: head.kid, record, checks });
+  if (!inWindow) return fail("key_not_valid_at_issue");
+  const skew = Math.max(0, Number(clockSkewSeconds) || 0) * 1000;
+  checks.notExpired = now <= record.exp * 1000 + skew;
+  if (!checks.notExpired) return fail("expired");
+  checks.issued = now >= issued - skew;
+  if (!checks.issued) return fail("not_yet_valid");
+  if (method != null) { checks.method = offerStr(method).toUpperCase() === record.method; if (!checks.method) return fail("method_mismatch"); }
+  const pr = paymentRequired && typeof paymentRequired === "object" ? paymentRequired : null;
+  const wantResource = resource != null ? resource : pr ? (typeof pr.resource === "string" ? pr.resource : pr.resource?.url) : null;
+  if (wantResource != null) { checks.resource = wantResource === record.resource; if (!checks.resource) return fail("resource_mismatch"); }
+  const listed = new Set(record.accepts);
+  if (accept != null) { checks.accept = listed.has(acceptDigest(accept)); if (!checks.accept) return fail("accept_not_in_offer"); }
+  if (pr) {
+    const all = Array.isArray(pr.accepts) ? pr.accepts : [];
+    checks.accepts = all.length > 0 && all.length <= OFFER_ACCEPTS_MAX && all.every((a) => listed.has(acceptDigest(a)));
+    if (!checks.accepts) return fail("accept_not_in_offer");
+  }
+  return out(true, null, { kid: head.kid, record, checks });
+}
+
 // ---------------------------------------------------------------- CLI
 const USAGE = `Usage:
   agent402-receipt-verify pin [--keys-url <url>] [--out <file>]
       Fetch the published key document once and pin it (default file: agent402-receipt-keys.json).
   agent402-receipt-verify check <receipt> [--keys <file>] [--body <file>] [--body-sha256 <hex>]
       Check a receipt offline against the pinned keys. Exit 0 valid, 1 invalid, 2 usage.
+  agent402-receipt-verify pin --keys-url ${DEFAULT_OFFER_KEYS_URL} --out agent402-offer-keys.json
+  agent402-receipt-verify check-offer <offer> [--keys <file>] [--method <METHOD>] [--resource <url>]
+      Check a signed offer (Agent402-Offer) offline against pinned offer keys (default file: agent402-offer-keys.json).
   agent402-receipt-verify --help | --version`;
 
 function argOf(argv, name) { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; }
@@ -168,6 +269,14 @@ export async function cli(argv = process.argv.slice(2), { stdout = process.stdou
     const pin = loadPin(argOf(rest, "--keys") || "agent402-receipt-keys.json");
     const bodyFile = argOf(rest, "--body");
     const v = verifyReceipt(receipt, { keys: pin, ...(bodyFile ? { body: readFileSync(bodyFile) } : {}), ...(argOf(rest, "--body-sha256") ? { bodySha256: argOf(rest, "--body-sha256") } : {}) });
+    stdout.write(`${JSON.stringify({ valid: v.valid, reason: v.reason, detail: v.detail, kid: v.kid ?? null, record: v.record ?? null }, null, 2)}\n`);
+    return v.valid ? 0 : 1;
+  }
+  if (cmd === "check-offer") {
+    const offer = rest.find((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--")));
+    if (!offer) { stderr.write(`${USAGE}\n`); return 2; }
+    const pin = loadPin(argOf(rest, "--keys") || "agent402-offer-keys.json");
+    const v = verifyOffer(offer, { keys: pin, ...(argOf(rest, "--method") ? { method: argOf(rest, "--method") } : {}), ...(argOf(rest, "--resource") ? { resource: argOf(rest, "--resource") } : {}) });
     stdout.write(`${JSON.stringify({ valid: v.valid, reason: v.reason, detail: v.detail, kid: v.kid ?? null, record: v.record ?? null }, null, 2)}\n`);
     return v.valid ? 0 : 1;
   }

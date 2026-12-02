@@ -4,7 +4,7 @@
 // inside its window, an unknown key id is refused, the answer and request
 // digests are checked, and a refresh that changes a pinned key is refused.
 import { generateKeyPairSync, sign } from "node:crypto";
-import { pinKeys, refreshPin, verifyReceipt, requestDigest, responseDigest, cli, fetchAndPin } from "./index.js";
+import { pinKeys, refreshPin, verifyReceipt, requestDigest, responseDigest, cli, fetchAndPin, verifyOffer, acceptDigest, DEFAULT_OFFER_KEYS_URL } from "./index.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -48,5 +48,44 @@ ok(pinned.keys.length === 2 && pinned.source === "https://keys.example/k.json", 
 const lines = [];
 const code = await cli(["--help"], { stdout: { write: (t) => lines.push(t) }, stderr: { write: () => {} } });
 ok(code === 0 && /check <receipt>/.test(lines.join("")), "--help prints the usage");
+// Signed offers: signed the way src/offer-signing.js signs them, checked
+// against a pin of the offer key document under the receipt keys' rules.
+{
+  const mintOffer = (kp, kid, rec, typ = "agent402-offer+jws") => {
+    const input = `${b64u(JSON.stringify({ alg: "EdDSA", kid, typ }))}.${b64u(JSON.stringify(rec))}`;
+    return `${input}.${b64u(sign(null, Buffer.from(input), kp.privateKey))}`;
+  };
+  const acc = { scheme: "exact", network: "eip155:8453", asset: "0xA0b8", payTo: "0xabc", amount: "1000" };
+  const pr = { resource: { url: "https://seller.example/api/hash" }, accepts: [acc] };
+  const iat = Math.floor(Date.parse("2026-11-20T00:00:00.000Z") / 1000);
+  const orec = (o = {}) => ({ v: 1, id: "o1", iss: "did:web:seller.example", iat, exp: iat + 300, method: "POST", resource: "https://seller.example/api/hash", accepts: [acceptDigest(acc)], ...o });
+  const now = (iat + 60) * 1000;
+  const opin = pinKeys(doc, { source: DEFAULT_OFFER_KEYS_URL });
+  const offer = mintOffer(CUR, "cur", orec());
+  const v1 = verifyOffer(offer, { keys: opin, now, method: "post", paymentRequired: pr, accept: acc });
+  ok(v1.valid && v1.checks.accepts && v1.checks.accept && v1.checks.method && v1.kid === "cur", "a signed offer verifies against the pinned offer keys, method, accept and PAYMENT-REQUIRED");
+  const [oh, , os] = offer.split(".");
+  ok(verifyOffer(`${oh}.${b64u(JSON.stringify(orec({ resource: "https://seller.example/api/other" })))}.${os}`, { keys: opin, now }).reason === "bad_signature", "a tampered offer field is bad_signature");
+  ok(verifyOffer(offer, { keys: opin, now, accept: { ...acc, amount: "1" } }).reason === "accept_not_in_offer", "an accept with another amount is not in the offer");
+  ok(verifyOffer(offer, { keys: opin, now, paymentRequired: { ...pr, accepts: [acc, { ...acc, payTo: "0xdef" }] } }).reason === "accept_not_in_offer", "a PAYMENT-REQUIRED holding an unsigned accept is refused");
+  ok(verifyOffer(offer, { keys: opin, now, resource: "https://seller.example/api/x" }).reason === "resource_mismatch" && verifyOffer(offer, { keys: opin, now, method: "GET" }).reason === "method_mismatch", "another resource or method is refused");
+  ok(verifyOffer(mintOffer(OTHER, "zzz", orec()), { keys: opin, now }).reason === "unknown_kid", "an offer under an unpinned key id is unknown_kid");
+  ok(verifyOffer(mintOffer(OTHER, "cur", orec()), { keys: opin, now }).reason === "bad_signature", "another key signing under a pinned offer kid is bad_signature");
+  ok(verifyOffer(offer, { keys: opin, now: (iat + 300 + 31) * 1000 }).reason === "expired" && verifyOffer(offer, { keys: opin, now: (iat + 300 + 29) * 1000 }).valid, "an offer past exp, beyond the skew, is expired");
+  ok(verifyOffer(offer, { keys: opin, now: (iat - 31) * 1000 }).reason === "not_yet_valid", "an offer dated in the future is refused");
+  ok(verifyOffer(mintOffer(OLD, "old", orec()), { keys: opin, now }).reason === "key_not_valid_at_issue", "an offer under a retired key dated after its window is refused");
+  ok(verifyOffer(mintOffer(CUR, "cur", orec(), "agent402-receipt+jws"), { keys: opin, now }).reason === "unexpected_header", "a receipt header is not an offer");
+  ok(verifyOffer(good, { keys: opin, now }).valid === false && verifyOffer(offer, { keys: [], now }).reason === "unknown_kid", "a receipt is not an offer, and no pinned key verifies nothing");
+  const olines = [];
+  const { writeFileSync: wf, mkdtempSync, rmSync } = await import("node:fs");
+  const dir = mkdtempSync((await import("node:os")).tmpdir() + "/rv-offer-");
+  wf(`${dir}/k.json`, JSON.stringify(opin));
+  const realNow = Date.now;
+  Date.now = () => now;
+  const ocode = await cli(["check-offer", offer, "--keys", `${dir}/k.json`, "--method", "POST"], { stdout: { write: (t) => olines.push(t) }, stderr: { write: () => {} } });
+  Date.now = realNow;
+  rmSync(dir, { recursive: true, force: true });
+  ok(ocode === 0 && JSON.parse(olines.join("")).valid === true, "check-offer verifies an offer against a pinned offer key file");
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

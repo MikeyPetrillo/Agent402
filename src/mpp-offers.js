@@ -27,6 +27,7 @@ import { stripeDiscoveryInfo } from "./mpp-stripe.js";
 import { mppOfferGateClause, mppOfferGateSentence } from "./mpp-offer-gate.js";
 import { mppLightningEnabled, lightningMinPriceUsd, lightningNetwork } from "./lightning-config.js";
 import { hasLastingEffect } from "./lasting-effect-slugs.js";
+import { mppSessionRouteOffers } from "./mpp-sessions.js";
 
 /** The Lightning method's discovery metadata, or null unless it is switched on
  *  (src/lightning-config.js, the same switch src/server.js mounts it on). */
@@ -76,6 +77,9 @@ export function mppOffersFor(item = {}) {
   if (lightningOfferedFor(item)) {
     out.push({ method: "lightning", intent: "charge", currency: "sat", decimals: 0, rail: "Lightning", description: "Sats over Lightning, paid before the tool runs" });
   }
+  // MPP sessions (src/mpp-sessions.js), last as in the 402, where the caller
+  // passes the catalog definition (`def`) the route's eligibility is read from.
+  if (item.def) out.push(...mppSessionRouteOffers(item.def, item.priceUsd));
   return out;
 }
 

@@ -39,6 +39,7 @@ import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { cashcatGuidanceSentence } from "./cashcat-accept.js";
 import { defHasLastingEffect } from "./hangup-forgiveness.js";
 import { mppOffersFor, mppRailsPhrase, mppOfferShortProse, mppOfferGateClauseIfOffered, mppOfferGateSentenceIfOffered } from "./mpp-offers.js";
+import { mppSessionRouteOffers, MPP_SESSIONS_GUIDE_SLUG } from "./mpp-sessions.js";
 import { tempoOfferedFor, tempoDiscoveryInfo } from "./mpp-tempo.js";
 import { WALLET_ONLY_POLICY_REASON, powCostPhrase } from "./pow.js";
 import { creditsSalesEnabled, creditsConnectorOn, noSignupSentence } from "./credits-sales.js";
@@ -683,6 +684,8 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
     const lrMpp = mpp ? mppRailsPhrase(mppOffersFor({ priceUsd: priceUsdOf(tool), identityBound: false, longRunning: true })) : "";
     facts.push(`Long-running: x402 is offered on EVM chains only${lrMpp ? ` and MPP on ${e(lrMpp)}` : ""}; Tempo is not offered.`);
   }
+  // MPP sessions (src/mpp-sessions.js), where this route's 402 carries one.
+  if (mpp && mppSessionRouteOffers(tool, priceUsdOf(tool)).length) facts.push(`MPP session: pay this tool from one deposit in a payment channel on Tempo, with a signed voucher per call and no transaction per call (<a href="/guides/${MPP_SESSIONS_GUIDE_SLUG}">how sessions work</a>). A call is counted against the channel only when it answers 200.`);
   if (tool.judgedChoice && toolJudgeEnabled()) facts.push(`A judgment model picks among the shortlisted tools; the chosen tool runs unchanged, so the answer is the tool's own.`);
   if (tool.quoteRange && tool.quoteFormula) facts.push(`The quote is ${e(tool.quoteFormula)}.`);
   if (isMeteredChatSlug(tool.slug)) facts.push(e(meteredTimeoutSentence()));
@@ -1231,7 +1234,7 @@ export function openapiSpec(baseUrl, catalog) {
     // also accepted; stripe only at or above the card minimum; nothing when a
     // method is switched off). The prose clause and x-payment-info both read it.
     const toolPriceUsd = Number(String(tool.price ?? "").replace(/[^0-9.]/g, "")) || 0;
-    const mppOffers = mppOffersFor({ priceUsd: toolPriceUsd, identityBound: tool.identityBound, longRunning: tool.longRunning, slug: tool.slug, paysThirdParty: paysThirdParty(tool), metered: tool.quoteRange != null || typeof tool.quote === "function" });
+    const mppOffers = mppOffersFor({ priceUsd: toolPriceUsd, identityBound: tool.identityBound, longRunning: tool.longRunning, slug: tool.slug, paysThirdParty: paysThirdParty(tool), metered: tool.quoteRange != null || typeof tool.quote === "function", def: tool });
     const mppRails = mppRailsPhrase(mppOffers);
     const op = {
       operationId: `${tool.slug}${method === "GET" ? "Get" : ""}`,
@@ -1292,7 +1295,7 @@ export function openapiSpec(baseUrl, catalog) {
         const premium = premiumUsdByNetworkName();
         // The route's MPP offers, computed once above from the 402's own predicates.
         const mpp = mppOffers;
-        const firstOf = (m) => mpp.find((o) => o.method === m);
+        const firstOf = (m) => mpp.find((o) => o.method === m && o.intent === "charge");
         return {
           // STRUCTURED protocol objects, not bare strings: @agentcash/discovery
           // (MPPScan's crawler, whose L3 output x402scan consumes) parses
@@ -1304,6 +1307,8 @@ export function openapiSpec(baseUrl, catalog) {
           protocols: [
             { x402: {} },
             ...["tempo", "evm", "stripe"].filter(firstOf).map((m) => ({ mpp: { method: m, intent: "charge", currency: firstOf(m).currency } })),
+            // The session intent (src/mpp-sessions.js), where this route takes it.
+            ...(() => { const s = mpp.find((o) => o.intent === "session"); return s ? [{ mpp: { method: s.method, intent: "session", currency: s.currency } }] : []; })(),
           ],
           price: range
             ? { mode: "dynamic", currency: "USD", min: fmtUsd(range.minUsd), max: fmtUsd(range.maxUsd) }

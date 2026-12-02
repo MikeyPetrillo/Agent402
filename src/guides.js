@@ -22,6 +22,7 @@ import { TIERS, METERED_MAX_QUOTE_USD, EMBEDDINGS_PRICE, METERED_MAX_INPUT_CHARS
 import { routingProofSentence, routerRankingSentence } from "./routing-proof.js";
 import { mppEvmDiscoveryRails } from "./mpp-shim.js";
 import { mppOfferGateSentenceIfOffered } from "./mpp-offers.js";
+import { mppSessionsConfigured, mppSessionConfig, MPP_SESSIONS_GUIDE_SLUG } from "./mpp-sessions.js";
 import { FLAGSHIP_SLUGS, FLAGSHIP_MCP_NAMES } from "./mcp-flagship.js";
 import { creditsSalesEnabled, creditsPrepaymentPhrase } from "./credits-sales.js";
 import { TYPICAL_PRICE_RANGE } from "./typical-price-range.js";
@@ -767,6 +768,102 @@ ${flatTiersLine()}
 - [Check a paid call with its receipt](/guides/verify-signed-receipts).
 - [Every agent host, with config blocks](/guides/agent-hosts).
 `,
+  },
+  {
+    slug: MPP_SESSIONS_GUIDE_SLUG,
+    // Listed, linked and served only while this server takes session
+    // payments (TEMPO_SESSION_OPERATOR_KEY and what it needs: src/mpp-sessions.js).
+    shown: () => mppSessionsConfigured(),
+    metaDescription: "MPP sessions on Tempo: one deposit, then a signed voucher per call. How to open, pay, top up and close, the limits, and when a call is counted.",
+    title: "MPP sessions: one deposit, many calls",
+    description:
+      "Pay many calls from one deposit: open a payment channel on Tempo, send a signed voucher per call, top up or close when you choose. How each step works, the limits, and when a call is counted.",
+    md: () => {
+      const cfg = mppSessionConfig();
+      const usd = (n) => `$${Number(n).toFixed(2)}`;
+      return `
+An MPP session is the \`session\` intent of the Machine Payments Protocol on
+Tempo (method \`tempo\`, intent \`session\`). Instead of one payment per call,
+your client locks a deposit in a payment channel whose payee is this server,
+then pays each call with a signed voucher: a cumulative total, never a
+transaction. This server checks the voucher, counts the call's price against
+it, and collects what was spent on chain in aggregate. A stock MPP session
+client (\`mppx\`) pays it as is.
+
+## Where it is offered
+
+On the tools that take it, a 402 carries a \`tempo\` \`session\` challenge,
+last in \`WWW-Authenticate\`, after every other offer. It is not offered on
+wallet-identity routes, routes whose effect outlives the answer, routes that
+buy from an outside seller, and metered, model-backed or long-running
+routes. Where a session cannot carry a call, the 402 still lists every other
+way to pay. \`/api/pricing\` and \`/.well-known/x402\` describe the session
+offer (\`mppSessions\`) while it is served, and \`/openapi.json\` lists it on
+each operation that takes it.
+
+## Open, pay, top up, close
+
+1. **Open.** Request the tool, read the session challenge in the 402, and
+   answer it with an \`open\` credential: the channel's opening transaction
+   with your deposit (the challenge suggests one) and the first voucher. That
+   first request is also the first call.
+2. **Pay each call.** Every later call carries a \`voucher\` credential: a
+   signature over a cumulative amount above the last one you sent. No
+   transaction, no wait for a block.
+3. **Top up.** A \`topUp\` credential adds to the deposit of an open
+   channel. A top-up, an open with no request body, and a close run no
+   tool: they are answered \`204\`.
+4. **Close.** A \`close\` credential settles the final amount and returns the
+   rest of the deposit. If you request a close on chain yourself instead,
+   this server answers it with its own close inside the channel's grace
+   period.
+
+## When a call is counted
+
+- When this server accepts your voucher it holds the call's price against
+  the channel, and it writes the acceptance down before the tool runs.
+- The hold is kept only when the call answers \`200\`. Any other answer gives
+  the amount back to the channel, once.
+- If the acceptance happened but its acknowledgement was lost, the answer is
+  \`503\`, no tool runs, and the amount goes back to the channel; a call left
+  undecided by a restart goes back on the next sweep.
+- If your client disconnects before the first byte of the answer, the same
+  rule as every other rail decides it.
+- A voucher sent twice buys once, and an \`Idempotency-Key\` already served
+  on the channel for the same route and body is answered \`409\` before
+  anything is held.
+
+Nothing moves on chain per call: settlement submits the largest accepted
+voucher at or below what was spent, on a schedule and whenever a channel
+holds half its limit unsettled.
+
+## Limits
+
+| limit | value |
+|---|---|
+| unsettled spend per channel | ${usd(cfg.channelMaxUsd)} |
+| unsettled spend per wallet | ${usd(cfg.payerMaxUsd)} |
+| open channels per wallet | ${cfg.payerMaxChannels} |
+| suggested deposit | ${usd(cfg.suggestedDepositUsd)} or ten calls, whichever is more |
+
+A route priced above the per-channel limit does not take sessions. When a
+limit is reached, the session challenge is left out of that 402 (with the
+reason and a \`Retry-After\`) and every other offer stays, so that call is
+paid another way or retried after a settlement lands.
+
+## Your statement
+
+\`GET /api/mpp/session/{channelId}\` answers a channel's totals as this
+server holds them: deposit, authorized, spent, settled on chain, unsettled
+and the call count. Totals only: no call list and no payer.
+
+## Signed offers
+
+Signed offers (\`/.well-known/agent402-offer-jwks.json\`) cover the x402
+accepts of a 402 only. An MPP challenge, the session challenge included, is
+bound by its own HMAC id per challenge and is not part of the signed offer.
+`;
+    },
   },
   {
     slug: "x402-vs-mpp",
@@ -3419,6 +3516,10 @@ const GUIDE_PAGE_CSS = `
 .gp-back:hover{text-decoration:underline;}
 `;
 
+// A guide with `shown` (a switch read at call time) is listed, linked and
+// served only while it answers true.
+const visibleGuides = () => GUIDES.filter((g) => typeof g.shown !== "function" || g.shown());
+
 export function guidesIndex(baseUrl) {
   const title = "Guides: x402 payments, MPP, and memory for AI agents";
   const description = "Practical guides to the machine-to-machine economy: paying APIs with x402 or proof-of-work, and durable wallet-keyed memory for autonomous agents.";
@@ -3433,7 +3534,7 @@ export function guidesIndex(baseUrl) {
     isPartOf: { "@type": "WebSite", url: baseUrl },
   };
 
-  const items = GUIDES.map(
+  const items = visibleGuides().map(
     (g) => `<a href="/guides/${esc(g.slug)}" class="gi-card">
         <h2>${esc(resolveRailCountTokens(g.title))}</h2>
         <p>${esc(GUIDE_LINES[g.slug] || g.description)}</p>
@@ -3457,7 +3558,7 @@ ${ledgerFooterCompact()}`;
 }
 
 export function guidePage(baseUrl, slug, catalog = null) {
-  const found = GUIDES.find((x) => x.slug === slug);
+  const found = visibleGuides().find((x) => x.slug === slug);
   if (!found) return null;
   // A guide whose text reads a runtime switch (receipts, MPP) gives md as a
   // function, read at render, when the gates are mounted.
@@ -3493,7 +3594,7 @@ ${ledgerFooterCompact()}`;
   return ledgerShell({ title, description: firstFit([g.metaDescription, g.description]) || g.description, canonical, baseUrl, activePath: "__none__", jsonLd: [jsonLd, crumbs.ld], extraCss: GUIDE_PAGE_CSS, body, article: articleDates(`/guides/${g.slug}`) });
 }
 
-export const guideSlugs = () => GUIDES.map((g) => g.slug);
+export const guideSlugs = () => visibleGuides().map((g) => g.slug);
 
 /** The guides whose text names a tool by its page (`/tools/<slug>`) or its
  *  route path as a whole path segment, as { slug, title }, in guide order. A
@@ -3506,7 +3607,7 @@ const pathSegmentRe = (path) => new RegExp(`${path.replace(/[.*+?^${}()|[\]\\]/g
 export function guidesNaming(tool) {
   const slug = String(tool?.slug || "");
   if (!/^[a-z0-9][a-z0-9-]*$/.test(slug)) return [];
-  if (guidesNamingMemo.has(slug)) return guidesNamingMemo.get(slug);
+  if (guidesNamingMemo.has(slug)) return guidesNamingMemo.get(slug).filter((g) => typeof g.shown !== "function" || g.shown()).map(({ slug: s, title }) => ({ slug: s, title }));
   const route = String(tool.route || "");
   const method = (route.split(" ")[0] || tool.method || "GET").toUpperCase();
   const path = route.includes(" ") ? route.split(" ")[1] : (tool.path || `/api/${slug}`);
@@ -3525,15 +3626,15 @@ export function guidesNaming(tool) {
     }
     return false;
   };
-  const out = GUIDES.filter((g) => names(String(g.md || ""))).map((g) => ({ slug: g.slug, title: resolveRailCountTokens(g.title) }));
+  const out = GUIDES.filter((g) => names(String(g.md || ""))).map((g) => ({ slug: g.slug, title: resolveRailCountTokens(g.title), shown: g.shown }));
   guidesNamingMemo.set(slug, out);
-  return out;
+  return out.filter((g) => typeof g.shown !== "function" || g.shown()).map(({ slug: s, title }) => ({ slug: s, title }));
 }
 
-export const guideTitles = () => Object.fromEntries(GUIDES.map((g) => [g.slug, resolveRailCountTokens(g.title)]));
+export const guideTitles = () => Object.fromEntries(visibleGuides().map((g) => [g.slug, resolveRailCountTokens(g.title)]));
 /** What /search reads of each guide (src/search-page.js): its title, its
  *  description and its section headings. */
-export const guideSearchEntries = () => GUIDES.map((g) => ({
+export const guideSearchEntries = () => visibleGuides().map((g) => ({
   slug: g.slug,
   title: resolveRailCountTokens(g.title),
   description: resolveRailCountTokens(g.description),

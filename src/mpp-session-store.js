@@ -28,6 +28,8 @@ import { boundedRedisClient } from "./bounded-redis.js";
 export const SESSION_RECORDS = "mpp-session";
 export const SESSION_OPEN_RECORDS = "mpp-session-open";
 export const SESSION_HOLD_RECORDS = "mpp-session-hold";
+export const SESSION_ACCEPT_RECORDS = "mpp-session-accept";
+export const SESSION_SETTLEMENT_RECORDS = "mpp-session-settlement";
 export const SESSION_REDIS_PREFIX = "a402-mpps:";
 const KEY_MAX = 200;
 const CAS_ATTEMPTS = 32;
@@ -42,11 +44,21 @@ elseif cur ~= ARGV[2] then
 end
 if ARGV[3] == 'set' then
   redis.call('SET', KEYS[1], ARGV[4])
+  if ARGV[5] ~= '' then redis.call('HSETNX', KEYS[2], ARGV[5], ARGV[6]) end
 else
   redis.call('DEL', KEYS[1])
 end
 return 1
 `;
+
+// The acceptance record an update may write beside the value it sets, in the
+// same atomic step (src/mpp-sessions.js): `record(previous, next)` answers
+// `{ id, meta }` or null, and is asked only for a "set".
+function recordOf(opts, previous, change) {
+  if (!opts || typeof opts.record !== "function" || change?.op !== "set") return null;
+  const r = opts.record(previous, change.value);
+  return r && typeof r.id === "string" && r.id ? { id: checkKey(r.id), meta: r.meta || {} } : null;
+}
 
 /** Which backend holds session state: "pg", "redis", "memory" or null. */
 export function sessionStoreMode(env = process.env) {
@@ -96,6 +108,10 @@ function pgList(collection) {
     async remove(id) {
       await stateQuery(`DELETE FROM ${T()} WHERE collection = $1 AND id = $2`, [collection, checkKey(id)]);
     },
+    async get(id) {
+      const r = await stateQuery(`SELECT id, body FROM ${T()} WHERE collection = $1 AND id = $2`, [collection, checkKey(id)]);
+      return r.rows[0] ? { ...(r.rows[0].body || {}), channelId: r.rows[0].id, id: r.rows[0].id } : null;
+    },
     async list({ limit = 5000 } = {}) {
       const r = await stateQuery(`SELECT id, body FROM ${T()} WHERE collection = $1 ORDER BY id LIMIT $2`, [collection, limit]);
       return r.rows.map((x) => ({ ...(x.body || {}), channelId: x.id, id: x.id }));
@@ -106,7 +122,7 @@ function pgList(collection) {
 function pgStore() {
   const T = () => `${stateDbSchema()}.records`;
   const read = (row) => (row ? Json.parse(row.body.j) : null);
-  async function update(key, fn) {
+  async function update(key, fn, opts) {
     const id = checkKey(key);
     // A refusal the update function throws (a voucher that adds nothing, a
     // closed channel) is not a database failure: the transaction ends clean
@@ -114,14 +130,21 @@ function pgStore() {
     const out = await withStateTx(async (c) => {
       await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`${SESSION_RECORDS}:${id}`]);
       const r = await c.query(`SELECT body FROM ${T()} WHERE collection = $1 AND id = $2`, [SESSION_RECORDS, id]);
-      let change;
-      try { change = fn(read(r.rows[0])); } catch (e) { return { threw: e }; }
+      let change, record;
+      const previous = read(r.rows[0]);
+      try { change = fn(previous); record = recordOf(opts, previous, change); } catch (e) { return { threw: e }; }
       if (change.op === "set") {
         await c.query(
           `INSERT INTO ${T()} (collection, id, body) VALUES ($1, $2, $3::jsonb)
            ON CONFLICT (collection, id) DO UPDATE SET body = EXCLUDED.body, updated_at = now()`,
           [SESSION_RECORDS, id, JSON.stringify({ j: Json.stringify(change.value) })],
         );
+        if (record) {
+          await c.query(
+            `INSERT INTO ${T()} (collection, id, body) VALUES ($1, $2, $3::jsonb) ON CONFLICT (collection, id) DO NOTHING`,
+            [SESSION_ACCEPT_RECORDS, record.id, JSON.stringify(record.meta)],
+          );
+        }
       } else if (change.op === "delete") {
         await c.query(`DELETE FROM ${T()} WHERE collection = $1 AND id = $2`, [SESSION_RECORDS, id]);
       }
@@ -150,6 +173,8 @@ function pgStore() {
     ...claims(update),
     open: pgList(SESSION_OPEN_RECORDS),
     holds: pgList(SESSION_HOLD_RECORDS),
+    accepts: pgList(SESSION_ACCEPT_RECORDS),
+    settlements: pgList(SESSION_SETTLEMENT_RECORDS),
   };
 }
 
@@ -158,6 +183,13 @@ function redisStore({ getClient = getSharedRedisClient, prefix = SESSION_REDIS_P
   const redisList = (name) => ({
     async add(id, meta) { await (await redis()).hSetNX(name, checkKey(id), JSON.stringify(meta || {})); },
     async remove(id) { await (await redis()).hDel(name, checkKey(id)); },
+    async get(id) {
+      const raw = await (await redis()).hGet(name, checkKey(id));
+      if (raw == null) return null;
+      let meta = {};
+      try { meta = JSON.parse(raw) || {}; } catch { meta = {}; }
+      return { ...meta, channelId: id, id };
+    },
     async list({ limit = 5000 } = {}) {
       const all = await (await redis()).hGetAll(name);
       return Object.entries(all || {}).slice(0, limit).map(([id, raw]) => {
@@ -172,15 +204,17 @@ function redisStore({ getClient = getSharedRedisClient, prefix = SESSION_REDIS_P
     if (!c) throw new Error("mpp session store: redis is not reachable");
     return c;
   }
-  async function update(key, fn) {
+  async function update(key, fn, opts) {
     const c = await redis();
     for (let attempt = 0; attempt < CAS_ATTEMPTS; attempt++) {
       const raw = await c.get(k(key));
-      const change = fn(raw == null ? null : Json.parse(raw));
+      const previous = raw == null ? null : Json.parse(raw);
+      const change = fn(previous);
       if (change.op === "noop") return change.result;
+      const record = recordOf(opts, previous, change);
       const applied = await c.eval(CAS_SCRIPT, {
-        keys: [k(key)],
-        arguments: [raw == null ? "1" : "0", raw == null ? "" : raw, change.op === "set" ? "set" : "delete", change.op === "set" ? Json.stringify(change.value) : ""],
+        keys: [k(key), `${prefix}accepts`],
+        arguments: [raw == null ? "1" : "0", raw == null ? "" : raw, change.op === "set" ? "set" : "delete", change.op === "set" ? Json.stringify(change.value) : "", record ? record.id : "", record ? JSON.stringify(record.meta) : ""],
       });
       if (Number(applied) === 1) return change.result;
       await casPause(attempt);
@@ -196,6 +230,8 @@ function redisStore({ getClient = getSharedRedisClient, prefix = SESSION_REDIS_P
     ...claims(update),
     open: redisList(`${prefix}open`),
     holds: redisList(`${prefix}holds`),
+    accepts: redisList(`${prefix}accepts`),
+    settlements: redisList(`${prefix}settlements`),
   };
 }
 
@@ -206,18 +242,32 @@ function memoryStore() {
     return {
       async add(id, meta) { if (!m.has(checkKey(id))) m.set(id, { ...(meta || {}) }); },
       async remove(id) { m.delete(id); },
+      async get(id) { return m.has(id) ? { ...m.get(id), channelId: id, id } : null; },
       async list({ limit = 5000 } = {}) { return [...m].slice(0, limit).map(([id, meta]) => ({ ...meta, channelId: id, id })); },
     };
   };
+  const accepts = memoryList();
   return {
     mode: "memory",
     get: async (key) => inner.get(checkKey(key)),
     put: async (key, value) => inner.put(checkKey(key), value),
     delete: async (key) => inner.delete(checkKey(key)),
-    update: async (key, fn) => inner.update(checkKey(key), fn),
+    // One process: the record is written in the same turn the value is set.
+    update: async (key, fn, opts) => {
+      let record = null;
+      const out = await inner.update(checkKey(key), (previous) => {
+        const change = fn(previous);
+        record = recordOf(opts, previous, change);
+        return change;
+      });
+      if (record) await accepts.add(record.id, record.meta);
+      return out;
+    },
     ...claims(async (key, fn) => inner.update(checkKey(key), fn)),
     open: memoryList(),
     holds: memoryList(),
+    accepts,
+    settlements: memoryList(),
   };
 }
 
@@ -228,7 +278,13 @@ function memoryStore() {
  * still supervises (`add` before a channel's first charge, `remove` once it
  * closed), and `holds`, the calls whose price is held and whose answer has
  * not ended (`add` at the hold, `remove` once the call is kept, given back or
- * booked; one a restart left behind is given back by the sweep).
+ * booked; one a restart left behind is given back by the sweep). A third,
+ * `accepts`, is written only by `update(key, fn, { record })`, in the same
+ * atomic step as the value it sets: the per-voucher acceptance record of
+ * src/mpp-sessions.js, so a voucher accepted whose acknowledgement never
+ * reached the gate is still on the books. A fourth, `settlements`, keeps
+ * each settlement transaction this server made or saw land for a channel
+ * (keyed by its hash): the daily MPP reconcile reads it against the chain.
  */
 export function createSessionStore({ mode = sessionStoreMode(), getClient, prefix } = {}) {
   if (mode === "pg") return pgStore();

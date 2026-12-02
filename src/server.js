@@ -750,7 +750,7 @@ import { createTempoChallengeAppender, createTempoGate, verifyTempoOriginalKey, 
 import { tempoGasSponsorshipReport } from "./tempo-charge-sponsor.js";
 import { createLateWatchLedger, startLateWatchSweep } from "./tempo-late-watches.js";
 import { offerKeys, offerJwks, offerDidDocument, offerSignerMiddleware, checkOfferSubmission, didWebOf, OFFER_JWKS_PATH, OFFER_DID_PATH, OFFER_VERIFY_PATH } from "./offer-signing.js";
-import { createMppSessionChallengeAppender, createMppSessionGate, mppSessionCallOf, mppSessionCallKept, mppSessionHungUp, releaseMppSessionCall, mppSessionStatus, mppSessionOfferPublic, mppSessionStatement, mppSessionsRefusal, startMppSessionSweep, CHANNEL_ID_RE as MPP_SESSION_CHANNEL_ID_RE, MPP_SESSION_WIRE } from "./mpp-sessions.js";
+import { createMppSessionChallengeAppender, createMppSessionGate, setMppSessionRouteEligibility, mppSessionCallOf, mppSessionCallKept, mppSessionHungUp, releaseMppSessionCall, mppSessionStatus, mppSessionOfferPublic, mppSessionStatement, mppSessionsRefusal, startMppSessionSweep, CHANNEL_ID_RE as MPP_SESSION_CHANNEL_ID_RE, MPP_SESSION_WIRE } from "./mpp-sessions.js";
 import { createStripeChallengeAppender, createStripeGate, stripeTxFromReceiptHeader, unconfirmedCaptureDebt } from "./mpp-stripe.js";
 import { createLightningRail } from "./lightning-rail.js";
 import { createMppLightningSurface, createMppLightningGate } from "./mpp-lightning.js";
@@ -11678,6 +11678,8 @@ if (!FREE_MODE) {
   // route, or a model-backed one.
   const mppSessionEligible = (def) => !isIdentityBoundRoute(def) && !defHasLastingEffect(def) && !paysThirdParty(def) && !spendsBeforeSettlement(def)
     && !SETTLE_FIRST_SLUGS.has(def.slug) && !isLongRunningSlug(def.slug) && !priceFnOf(def) && !MODEL_BACKED_SLUGS.has(def.slug) && !x402EvmOnly(def);
+  // The documents (/openapi.json, the tool pages) read the same predicate.
+  setMppSessionRouteEligibility(mppSessionEligible);
   const mppSessionAppender = createMppSessionChallengeAppender({ realm: new URL(BASE_URL).host, secretKey: process.env.MPP_SECRET_KEY || "", priceFor: mppSessionPriceFor });
   if (mppSessionAppender) app.use(mppSessionAppender);
 

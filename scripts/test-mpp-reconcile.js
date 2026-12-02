@@ -123,6 +123,33 @@ const noStripe = reconcileRecords({ start: START, end: END, ledgerRows: [row(11,
 }
 ok(noStripe.sources.stripe.checked === false && /not checked/.test(noStripe.sources.stripe.reason) && noStripe.counts.stripe_mismatch.total === 0, "no Stripe key: 'not checked', never a failure");
 
+// --- the MPP session wire (src/mpp-sessions.js) -----------------------------
+{
+  const ESCROW = "0x4d50500000000000000000000000000000000000";
+  const sess = (id, o) => row(id, { wire: "mpp-session", tx: null, ...o });
+  const settle = (id, usd, o) => ({ tx: h(id), channel: h(900 + id), deltaAtomic: atomic(usd), decimals: 6, trigger: "settle", at: at(11), ...o });
+  const fromEscrow = (id, usd, o) => xfer(id, { amountAtomic: atomic(usd), sender: ESCROW, ts: at(11), ...o });
+  // Five calls sold on sessions, collected by one settlement of their sum.
+  const good = reconcileRecords({ start: START, end: END, ledgerRows: [1, 2, 3, 4, 5].map((i) => sess(500 + i)), transfers: { complete: true, source: "rpc", rows: [fromEscrow(60, 0.005)] }, currencies: [USDCE], sessionSettlements: [settle(60, 0.005)], sessionEscrow: ESCROW });
+  ok(good.mismatchTotal === 0 && statusWordFor({ ...good, tempoConfigured: true }) === "ok", `session sales with no transaction of their own and one matched settlement read ok (${JSON.stringify(good.mismatches.map((m) => m.category))})`);
+  ok(good.counts.missing_tx.total === 0 && good.counts.duplicate_tx.total === 0, "a session sale is never missing_tx or duplicate_tx");
+  ok(good.sources.sessions && good.sources.sessions.ledgerRows === 5 && good.sources.sessions.soldUsd === 0.005 && good.sources.sessions.settlementsMatched === 1 && good.sources.sessions.settledUsd === 0.005, `the day's session totals are in the summary (${JSON.stringify(good.sources.sessions)})`);
+  // The chain paid less than the record says; a recorded settlement never landed; an escrow transfer nobody recorded.
+  const bad = reconcileRecords({ start: START, end: END, ledgerRows: [sess(510)], transfers: { complete: true, source: "rpc", rows: [fromEscrow(61, 0.004), fromEscrow(63, 0.002)] }, currencies: [USDCE], sessionSettlements: [settle(61, 0.005), settle(62, 0.003)], sessionEscrow: ESCROW });
+  const cat = (tx) => bad.mismatches.filter((m) => m.tx === h(tx)).map((m) => m.category);
+  ok(cat(61).includes("amount_mismatch"), "a settlement whose chain amount differs from the record is amount_mismatch");
+  ok(cat(62).includes("served_unpaid"), "a recorded settlement the chain does not show is served_unpaid");
+  ok(cat(63).includes("paid_unrecorded") && /session channel escrow/.test(bad.mismatches.find((m) => m.tx === h(63)).explanation), "an escrow transfer with no settlement record is paid_unrecorded, named as such");
+  ok(bad.mismatches.filter((m) => [61, 62, 63].map(h).includes(m.tx)).every((m) => m.wire === "mpp-session"), "each session item names the session wire");
+  // A partial chain read asserts no served_unpaid on a recorded settlement.
+  const partialS = reconcileRecords({ start: START, end: END, ledgerRows: [], transfers: { complete: false, source: "feed", rows: [] }, sessionSettlements: [settle(64, 0.001)], sessionEscrow: ESCROW });
+  ok(partialS.counts.served_unpaid.total === 0, "a partial read never asserts a recorded settlement unpaid");
+  // Off: no session source, the summary has no session leg and reads as before.
+  const offS = reconcileRecords({ start: START, end: END, ledgerRows: [row(1)], transfers: { complete: true, source: "rpc", rows: [xfer(1)] }, currencies: [USDCE] });
+  ok(!("sessions" in offS.sources) && JSON.stringify(offS) === JSON.stringify(clean), "with sessions off the summary is byte for byte the one before");
+  ok(!JSON.stringify(good).toLowerCase().includes(PAYER.slice(2)) && !JSON.stringify(bad).toLowerCase().includes(PAYER.slice(2)), "no payer address in a session summary");
+}
+
 // --- the reconciler: idempotence, persistence, status views -----------------
 const dir = mkdtempSync(join(tmpdir(), "mpp-rec-"));
 const file = join(dir, "state.json");
@@ -414,6 +441,7 @@ delete process.env.MPP_RECONCILE;
     "server.js records a refund debt (wire mpp-tempo / mpp-stripe) when a Tempo/Stripe settle is followed by a >= 400");
   ok(/function x402WireOf\(req\) \{[\s\S]{0,160}return req\.mppCredential \? "mpp" : "x402";/.test(src) && (src.match(/wire: x402WireOf\(req\)/g) || []).length >= 2, "server.js tags x402-path debts with the wire (x402WireOf), so MPP evm charged-failures are countable");
   ok(/mppReconcile: await mppReconciler\.status\(\{ full \}\)/.test(src), "gateway-status passes the operator flag (public view is words only)");
+  ok(/createMppReconciler\(\{[\s\S]{0,2000}sessionSettlements: \(since, until\) => mppSessionSettlements\(since, until\),\s*sessionEscrow: SESSION_ESCROW,/.test(src), "the reconciler is handed the session wire's settlement record and the channel escrow");
 }
 
 // --- booted server: operator auth + the public view -------------------------

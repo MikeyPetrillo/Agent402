@@ -37,6 +37,16 @@
 //     and removed when the call is kept, given back or booked. A hold whose
 //     process stopped mid-call is found there by the sweep and given back, so
 //     a restart never leaves a buyer charged for an answer that was not sent.
+//   - The acceptance itself leaves a record: the store update that accepts a
+//     content voucher and raises `spent` writes, in the same atomic step, an
+//     `accepts` row naming the call, its channel and the amount `spent` rose
+//     by. So a voucher accepted whose acknowledgement never came back (the
+//     write landed, the answer to it was lost, or the process stopped before
+//     the hold was listed) is still on the books: the gate answers 503 and
+//     gives it back at once where it can read the record, and the sweep gives
+//     back any record older than a call can run that no hold and no kept
+//     call accounts for. A kept call removes its record, so only a voucher
+//     accepted and never charged for is ever given back.
 //
 // OUR EXPOSURE is spend accepted and not yet settled: the escrow guarantees
 // it only while this server settles before a payer's close request matures
@@ -51,7 +61,8 @@
 // metered and long-running routes (the caller's `sessionEligible`). Streams
 // (SSE, WebSocket), fee-sponsored opens, configurable-account vouchers,
 // reusable challenges and the HEAD bootstrap are not offered.
-import { randomUUID, createHash } from "node:crypto";
+import { randomUUID, createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createMemoryLimits } from "./shared-limits.js";
 import { privateKeyToAccount } from "viem/accounts";
 import { Challenge, Credential, Errors, Method, Receipt } from "mppx";
@@ -68,6 +79,8 @@ import { clientGoneBeforeFirstByte } from "./hangup-settlement.js";
 import { NOT_CHARGED } from "./not-charged.js";
 
 export const MPP_SESSION_WIRE = "mpp-session";
+/** The guide page for buyers (src/guides.js), served while sessions are configured. */
+export const MPP_SESSIONS_GUIDE_SLUG = "mpp-sessions";
 export const MPP_SESSION_RAIL = "mpp-session";
 export const TEMPO_CHAIN_ID = 4217;
 export const SESSION_ESCROW = Session.Precompile.Constants.tip20ChannelEscrow;
@@ -185,11 +198,42 @@ function getEngine() {
     chainId: TEMPO_CHAIN_ID,
     unitType: "request",
     chargeOnAcceptance: true,
-    store,
+    store: recordingStore(store),
     getClient,
+    onSessionSettlement: recordSessionSettlement,
   });
   engine = { account, store, getClient, methods: Array.isArray(methods) ? methods : [methods] };
   return engine;
+}
+
+// The acceptance record. The gate runs a content voucher's broadcast inside
+// `acceptance` naming the call; the store mppx writes through adds the record
+// to the one update on that call's channel that raises `spent`, atomically
+// with it (src/mpp-session-store.js `update(key, fn, { record })`). Nothing
+// outside this process can write one: the id is the gate's own, and the
+// amount is what `spent` rose by, never a figure the buyer sent. Each record
+// carries a MAC under MPP_SECRET_KEY over its fields, so a row put in the
+// store by anything other than this code (a store reachable without the
+// secret) is never credited from.
+const acceptance = new AsyncLocalStorage();
+const spentOf = (v) => (v && typeof v.spent === "bigint" ? v.spent : 0n);
+const acceptanceMac = (id, channel, amount, at) => createHmac("sha256", String(process.env.MPP_SECRET_KEY || "")).update(`a402-mpp-session-accept\n${id}\n${channel}\n${amount}\n${at}`).digest("hex");
+function recordingStore(store) {
+  return {
+    ...store,
+    update(key, fn) {
+      const ctx = acceptance.getStore();
+      if (!ctx || lower(key) !== ctx.channelId) return store.update(key, fn);
+      return store.update(key, fn, {
+        record: (previous, next) => {
+          const rose = spentOf(next) - spentOf(previous);
+          if (rose <= 0n) return null;
+          const at = Date.now();
+          return { id: ctx.callId, meta: { channel: ctx.channelId, amount: rose.toString(), at, mac: acceptanceMac(ctx.callId, ctx.channelId, rose.toString(), at) } };
+        },
+      });
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -290,6 +334,29 @@ export function mppSessionOfferedFor(item, cfg = mppSessionConfig()) {
   if (!(price > 0) || price > cfg.channelMaxUsd) return false;
   if (cfg.slugs.length && !cfg.slugs.includes(item.slug)) return false;
   return true;
+}
+
+// Which catalog routes take sessions: the server's own predicate
+// (server.js mppSessionEligible), registered where the gate is mounted, so
+// the documents (/openapi.json, a tool page) name exactly the routes whose
+// 402 carries the offer.
+let routeEligible = null;
+/** Register the predicate `(def) => boolean` that decides a route's session
+ *  eligibility (null clears it). */
+export function setMppSessionRouteEligibility(fn) { routeEligible = typeof fn === "function" ? fn : null; }
+/** The session offers a catalog route's 402 carries (one per currency, in
+ *  mppOffersFor's shape), or [] while sessions are off or the route takes
+ *  none. Reads configuration, not the moment's caps: a document describes
+ *  the route, and the live 402 stays authoritative. */
+export function mppSessionRouteOffers(def, priceUsd) {
+  if (!def || !routeEligible || !mppSessionsConfigured()) return [];
+  let eligible = false;
+  try { eligible = routeEligible(def) === true; } catch { eligible = false; }
+  if (!mppSessionOfferedFor({ priceUsd, slug: def.slug, sessionEligible: eligible })) return [];
+  return currenciesOf().map((currency) => ({
+    method: "tempo", intent: "session", currency, decimals: DECIMALS, chainId: TEMPO_CHAIN_ID, rail: "Tempo",
+    description: `${tempoTokenLabel(currency) || currency} on Tempo, from a session deposit (one signed voucher per call)`,
+  }));
 }
 
 /** The request a session challenge carries, in the form mppx's own request
@@ -467,6 +534,37 @@ async function dropPayerChannel(store, payer, channelId) {
 }
 
 // ---------------------------------------------------------------------------
+// The settlement record: every settlement transaction that moved spend from a
+// channel to the payTo (a scheduled or early settle, the buyer's close, a
+// close this server made inside the grace), by its hash, with the amount it
+// paid. The daily MPP reconcile (src/mpp-reconcile.js) reads it against the
+// transfers the chain shows into the payTo: a session sale names no
+// transaction of its own, so these are the session wire's settlements.
+// ---------------------------------------------------------------------------
+const SETTLEMENT_KEEP_MS = 35 * 86_400_000;
+const TX_HASH_RE = /^0x[0-9a-fA-F]{64}$/;
+async function recordSessionSettlement(ctx) {
+  const e = getEngine();
+  if (!e || !TX_HASH_RE.test(String(ctx?.txHash || ""))) return;
+  let delta;
+  try { delta = BigInt(ctx.delta); } catch { return; }
+  if (delta <= 0n) return;
+  try { await e.store.settlements.add(lower(ctx.txHash), { channel: lower(ctx.channelId), delta: delta.toString(), trigger: String(ctx.trigger || "settle").slice(0, 20), at: Date.now() }); }
+  catch { noteStoreFault(); }
+}
+/** The session settlements recorded in [sinceMs, untilMs), as
+ *  `{ tx, channel, deltaAtomic, decimals, trigger, at }`, or null while
+ *  sessions are off (the reconcile then has no session leg). */
+export async function mppSessionSettlements(sinceMs = 0, untilMs = Infinity) {
+  const e = getEngine();
+  if (!e) return null;
+  const rows = await e.store.settlements.list();
+  return rows
+    .filter((r) => Number(r.at) >= sinceMs && Number(r.at) < untilMs && /^\d+$/.test(String(r.delta || "")))
+    .map((r) => ({ tx: r.id, channel: r.channel, deltaAtomic: String(r.delta), decimals: DECIMALS, trigger: r.trigger || null, at: Number(r.at) }));
+}
+
+// ---------------------------------------------------------------------------
 // Settlement of one channel, one holder at a time across replicas.
 // ---------------------------------------------------------------------------
 const NOTHING_TO_SETTLE = /nothing to settle|no voucher to settle/i;
@@ -483,7 +581,7 @@ export async function settleMppSessionChannel(channelId, { log = console.warn } 
     held = await e.store.tryClaim(lockKey, Date.now() + 120_000, owner);
     if (!held) return "busy";
     const client = await e.getClient();
-    await Session.Server.settle(e.store, client, channelId, { account: e.account });
+    await Session.Server.settle(e.store, client, channelId, { account: e.account, onSessionSettlement: recordSessionSettlement });
     health.settleFailures = 0;
     return "settled";
   } catch (err) {
@@ -533,12 +631,53 @@ export function releaseMppSessionCall(req, httpStatus = 499) {
   const call = mppSessionCallOf(req);
   return call && typeof call.giveBack === "function" ? call.giveBack(httpStatus) : false;
 }
+// The call is decided (kept, given back or booked): its acceptance record and
+// its hold leave the books together. Either one left behind by a failed write
+// is given back by the sweep: the buyer's side of the error, never ours.
 async function dropHold(call) {
   const e = getEngine();
   if (!e) return;
   for (let attempt = 0; attempt < 3; attempt++) {
-    try { await e.store.holds.remove(call.callId); return; } catch { noteStoreFault(); await new Promise((r) => setTimeout(r, 200 * (attempt + 1))); }
+    try { await Promise.all([e.store.accepts.remove(call.callId), e.store.holds.remove(call.callId)]); return; } catch { noteStoreFault(); await new Promise((r) => setTimeout(r, 200 * (attempt + 1))); }
   }
+}
+
+/** Whether an acceptance record is one this server wrote for a call: its MAC
+ *  verifies, a channel id, a positive integer amount no dearer than a session
+ *  carries, a time. Anything else is never credited from. */
+function acceptanceShapeOk(rec, cfg = mppSessionConfig()) {
+  if (!rec || !CHANNEL_ID_RE.test(String(rec.channel || ""))) return false;
+  if (!/^\d{1,30}$/.test(String(rec.amount || "")) || !Number.isSafeInteger(rec.at)) return false;
+  const want = Buffer.from(acceptanceMac(rec.id, rec.channel, rec.amount, rec.at), "hex");
+  const got = Buffer.from(/^[0-9a-f]{64}$/.test(String(rec.mac || "")) ? rec.mac : "", "hex");
+  if (got.length !== want.length || !timingSafeEqual(got, want)) return false;
+  const amount = BigInt(rec.amount);
+  return amount > 0n && amount <= usdToBaseUnits(cfg.channelMaxUsd, DECIMALS);
+}
+
+/** Give back the call an acceptance record names (a voucher accepted whose
+ *  call never ran or was never decided), under the call's own credit key, so
+ *  a credit already made for it is not made again. Resolves "credited",
+ *  "declined" (booked through `onCreditRefused`), "malformed", "missing" (no
+ *  record: nothing was accepted, or it is already decided), "unknown" or
+ *  "failed". Never throws. */
+export async function reconcileMppSessionAcceptance(callId, { onCreditRefused = () => {}, log = console.warn } = {}) {
+  const e = getEngine();
+  if (!e) return "failed";
+  let rec;
+  try { rec = await e.store.accepts.get(String(callId)); } catch { noteStoreFault(); return "unknown"; }
+  if (!rec) return "missing";
+  if (!acceptanceShapeOk(rec)) {
+    try { log(`[mpp-session] an acceptance record of an unknown shape was not credited from and was dropped (${String(callId).slice(0, 12)})`); } catch { /* logging only */ }
+    try { await e.store.accepts.remove(String(callId)); } catch { noteStoreFault(); }
+    return "malformed";
+  }
+  const call = { channelId: lower(rec.channel), callId: String(callId), amountAtomic: BigInt(rec.amount) };
+  const how = await creditMppSessionCall(call);
+  if (how === "unknown" || how === "failed") return how;
+  if (how !== "credited") { try { onCreditRefused({ tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer: null, priceUsd: usdOf(call.amountAtomic) }, how); } catch { /* booking only */ } }
+  await dropHold(call);
+  return how;
 }
 
 /** Give a call's hold back to its channel, once. Resolves "credited",
@@ -790,13 +929,19 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
     }
     const unreserve = () => { if (reserved) { reserved = false; void tallyAdd(-challengeAmount); } };
     // The terminal step: open or top up on chain, accept the voucher and hold
-    // this call's price, or close. One store update holds the price.
+    // this call's price, or close. One store update holds the price, and for
+    // a content call writes the acceptance record with it.
+    const callId = randomUUID();
     let receipt;
     try {
-      receipt = await method.broadcast({ credential: parsed, request, envelope: { capturedRequest: captured } });
+      const broadcast = () => method.broadcast({ credential: parsed, request, envelope: { capturedRequest: captured } });
+      receipt = content ? await acceptance.run({ channelId, callId }, broadcast) : await broadcast();
     } catch (err) {
       unreserve();
       freeIdem();
+      // A voucher accepted whose acknowledgement was lost: given back now
+      // where the record reads, else by the sweep. Nothing runs either way.
+      if (content) await withTimeout(reconcileMppSessionAcceptance(callId, { log, onCreditRefused: (row, how) => onCreditRefused(req, { ...row, payer }, how) }), 5_000);
       const doc = problemOf(err);
       if (doc) return sendProblemDoc(res, doc);
       noteStoreFault();
@@ -814,11 +959,12 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
       if (cached) cached.byChannel.set(channelId, unsettledOf(after));
       if (late && content) {
         // Listed after the hold: give it back and refuse.
-        const call = { channelId, callId: randomUUID(), amountAtomic: challengeAmount };
+        const call = { channelId, callId, amountAtomic: challengeAmount };
         unreserve();
         freeIdem();
         const how = await creditMppSessionCall(call);
         if (how !== "credited") { try { onCreditRefused(req, { tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer, priceUsd: usdOf(challengeAmount) }, how); } catch { /* booking only */ } }
+        if (how !== "unknown" && how !== "failed") await dropHold(call);
         return sendMppProblem(res, mppProblem("verification-failed", `This payment cannot be accepted.${how === "credited" ? ` ${NOT_CHARGED}` : ""}`, { status: 403 }));
       }
     }
@@ -835,7 +981,7 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
       return res.status(204).end();
     }
     const call = {
-      channelId, callId: randomUUID(), amountAtomic: challengeAmount, priceUsd: usdOf(challengeAmount), payer,
+      channelId, callId, amountAtomic: challengeAmount, priceUsd: usdOf(challengeAmount), payer,
       challengeId: credential.challenge.id, spent: String(receipt?.spent ?? ""), units: Number(receipt?.units) || 0, state: "held",
     };
     // The hold is on the books of the channel; write it down before the route
@@ -848,6 +994,7 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
       freeIdem();
       const how = await creditMppSessionCall(call);
       if (how !== "credited") { try { onCreditRefused(req, { tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer, priceUsd: call.priceUsd }, how); } catch { /* booking only */ } }
+      if (how !== "unknown" && how !== "failed") await dropHold(call);
       res.setHeader("Retry-After", "5");
       return sendMppProblem(res, mppProblem("internal-payment-error", `The session could not be recorded just now, so no run was started.${how === "credited" ? ` ${NOT_CHARGED}` : ""} Retry with a fresh voucher.`, { status: 503 }));
     }
@@ -937,7 +1084,7 @@ export async function runMppSessionSweep({ log = console.warn, onUnrecovered = (
   if (!e) return { ran: false, reason: "off" };
   if (signingHalted()) return { ran: false, reason: "signing-halted" };
   const cfg = mppSessionConfig();
-  let holdsReturned = 0;
+  let holdsReturned = 0, acceptsReturned = 0;
   try {
     // Holds no answer ever decided (a process that stopped mid-call): given
     // back under the call's own key, so one a live request decides first is
@@ -948,9 +1095,22 @@ export async function runMppSessionSweep({ log = console.warn, onUnrecovered = (
       const how = await creditMppSessionCall(call);
       if (how === "unknown" || how === "failed") continue;
       if (how !== "credited") { try { onCreditRefused({ tx: `mpp-session-credit:${h.id}`, wire: MPP_SESSION_WIRE, network: "tempo", payer: null, priceUsd: usdOf(call.amountAtomic) }, how); } catch { /* booking only */ } }
-      await e.store.holds.remove(h.id);
+      await dropHold(call);
       holdsReturned++;
       try { log(`[mpp-session] a hold with no recorded outcome was ${how === "credited" ? "given back to its channel" : `not taken back by its channel (${how}); booked as owed`}`); } catch { /* logging only */ }
+    }
+    // Acceptance records no hold and no kept call accounts for: a voucher
+    // accepted whose acknowledgement was lost, or whose process stopped
+    // before the hold was listed. A record with a hold is the hold's to
+    // decide (above); a young one may belong to a call still starting.
+    const holding = new Set((await e.store.holds.list()).map((h) => h.id));
+    for (const a of await e.store.accepts.list()) {
+      if (holding.has(a.id) || !(now - Number(a.at) > cfg.holdStaleSeconds * 1000)) continue;
+      const how = await reconcileMppSessionAcceptance(a.id, { onCreditRefused, log });
+      if (how === "credited" || how === "declined") {
+        acceptsReturned++;
+        try { log(`[mpp-session] an accepted voucher whose call was never recorded was ${how === "credited" ? "given back to its channel" : "not taken back by its channel; booked as owed"}`); } catch { /* logging only */ }
+      }
     }
     const open = await e.store.open.list();
     const client = await e.getClient();
@@ -959,7 +1119,7 @@ export async function runMppSessionSweep({ log = console.warn, onUnrecovered = (
     let supervision = { channels: [], complete: true, block: undefined };
     if (ids.length) {
       supervision = await Session.Server.superviseCloses({
-        account: e.account, client, store: e.store, channelIds: ids,
+        account: e.account, client, store: e.store, channelIds: ids, onSessionSettlement: recordSessionSettlement,
         ...(meta.block !== undefined ? { previousBlock: BigInt(meta.block) } : {}),
         settlementSchedule: Session.Server.resolveSettlementSchedule({ amount: usdToTokenDecimalString(cfg.settleMinUsd, DECIMALS), intervalMs: cfg.settleIntervalSeconds * 1000 }, DECIMALS),
       });
@@ -985,6 +1145,8 @@ export async function runMppSessionSweep({ log = console.warn, onUnrecovered = (
       unsettled += unsettledOf(ch);
     }
     if (supervision.complete && supervision.block !== undefined) await e.store.put("sweep", { block: supervision.block.toString(), at: now });
+    // Settlement records past what any reconcile window reads.
+    try { for (const r of await e.store.settlements.list()) if (now - Number(r.at) > SETTLEMENT_KEEP_MS) await e.store.settlements.remove(r.id); } catch { noteStoreFault(); }
     agg = { at: now, unsettled, open: stillOpen };
     // The shared total follows what the channels say (holds in flight on other
     // replicas are counted again as they end, so it never reads low for long).
@@ -1001,7 +1163,7 @@ export async function runMppSessionSweep({ log = console.warn, onUnrecovered = (
     } catch { /* an unread balance changes nothing */ }
     if (failed) health.sweepFailures++; else health.sweepFailures = 0;
     if (supervision.complete && !failed) health.lastSweepOk = now;
-    return { ran: true, supervised: ids.length, open: stillOpen, closed, failed, unrecovered, holdsReturned, unsettledUsd: usdOf(unsettled) };
+    return { ran: true, supervised: ids.length, open: stillOpen, closed, failed, unrecovered, holdsReturned, acceptsReturned, unsettledUsd: usdOf(unsettled) };
   } catch (err) {
     health.sweepFailures++;
     try { log(`[mpp-session] sweep failed: ${String(err?.shortMessage || err?.message || err).slice(0, 160)}`); } catch { /* logging only */ }

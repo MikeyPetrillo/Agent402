@@ -81,11 +81,43 @@ keeps every pinned one. A pinned key id whose key bytes differ in the newer
 document is refused with an error, so a replaced key never stands in for a
 pinned one.
 
+## Check a signed offer
+
+When the server signs offers, a 402 that carries `PAYMENT-REQUIRED` also
+carries an `Agent402-Offer` header: a compact JWS (EdDSA, Ed25519, typ
+`agent402-offer+jws`) over the resource, the method, `iat` and `exp`, and one
+digest per x402 accept (`acceptDigest`: scheme, network, asset, payTo,
+amount). The offer keys are their own key set, published at
+`/.well-known/agent402-offer-jwks.json`: pin them in a file of their own, under
+the same rules as the receipt keys (`refreshPin` keeps every pinned key id and
+refuses changed key bytes).
+
+```sh
+npx agent402-receipt-verify pin --keys-url https://agent402.tools/.well-known/agent402-offer-jwks.json --out agent402-offer-keys.json
+npx agent402-receipt-verify check-offer "<offer>" --keys agent402-offer-keys.json --method POST
+```
+
+```js
+import { fetchAndPin, verifyOffer, DEFAULT_OFFER_KEYS_URL } from "agent402-receipt-verify";
+
+const offerPin = await fetchAndPin(DEFAULT_OFFER_KEYS_URL);
+const v = verifyOffer(offer, { keys: offerPin, method: "POST", paymentRequired, accept });
+// { valid, reason, detail, kid, record, checks: { signature, keyValidAtIssue, notExpired, issued, method, resource, accept, accepts } }
+```
+
+Beyond the receipt reasons, an offer is refused as `expired` or
+`not_yet_valid` (30 seconds of clock skew either side, `clockSkewSeconds`),
+`method_mismatch`, `resource_mismatch`, or `accept_not_in_offer` (an accept
+whose scheme, network, asset, payTo or amount differs from every one the
+server signed). `OFFER_REASONS` words each one.
+
 ## Without the package
 
 `POST https://agent402.tools/api/receipts/verify` with `{ "receipt": "..." }`
 (optionally `body` or `bodySha256`, and `request`) answers the same verdict,
-free.
+free. `POST https://agent402.tools/api/offers/verify` with `{ "offer": "..." }`
+(optionally `method`, `resource`, `accept`, `paymentRequired`) does the same
+for an offer.
 
 ## License
 

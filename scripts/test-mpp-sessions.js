@@ -8,7 +8,10 @@
 // 200; a credential sent twice buys once; two calls at once on one channel;
 // forged and altered vouchers and challenges; caps that drop only the session
 // offer; a payer's own close answered before the grace ends, and one that was
-// not; a restart in the middle of a session; the statement; the switch.
+// not; a restart in the middle of a session; a voucher accepted whose
+// acknowledgement was lost (the acceptance record and its sweep, across a
+// restart and two replicas, against forged and replayed records); the
+// statement; the switch.
 //
 // The store is the per-process one unless MPP_SESSION_SUITE_STORE names
 // "pg" or "redis" (scripts/test-mpp-sessions-pg.js and -redis.js run it so).
@@ -487,6 +490,12 @@ await test("the sweep settles on its schedule and collects exactly what was spen
   assert.equal(pass.unsettledUsd, 0);
   assert.equal(s.chain.sent().filter((t) => t.fn === "settle").every((t) => t.from === operator.address.toLowerCase()), true, "the operator settles, never the treasury");
   assert.equal(sessions.mppSessionStatus().status, "ok");
+  // The settlement is on the record the daily reconcile reads, with what it paid.
+  const recorded = (await sessions.mppSessionSettlements(0)).filter((r) => r.channel === id.toLowerCase());
+  assert.equal(recorded.length, 1);
+  assert.match(recorded[0].tx, /^0x[0-9a-f]{64}$/);
+  assert.equal(BigInt(recorded[0].deltaAtomic), U(0.02));
+  assert.equal(recorded[0].decimals, 6);
   await s.app.close();
 });
 
@@ -548,6 +557,9 @@ await test("the buyer's close credential settles the final amount and returns th
   assert.equal(s.chain.channel(id).deposit, 0n);
   assert.deepEqual(await s.store.open.list(), []);
   assert.equal(s.app.served.length, 2, "a close runs no route");
+  const recorded = (await sessions.mppSessionSettlements(0)).filter((r) => r.channel === id.toLowerCase());
+  assert.equal(recorded.length, 1, "the buyer's close is on the settlement record too");
+  assert.equal(BigInt(recorded[0].deltaAtomic), U(0.02));
   await s.app.close();
 });
 
@@ -666,9 +678,179 @@ await test("a hold the channel cannot take back is handed on to be booked as owe
   const id2 = o.payload.channelId;
   const call = { channelId: id2.toLowerCase(), callId: "late", amountAtomic: U(0.01) };
   assert.equal(await sessions.settleMppSessionChannel(id2), "settled");
+  const recorded = (await sessions.mppSessionSettlements(0)).filter((r) => r.channel === id2.toLowerCase());
+  assert.equal(recorded.length, 1, "an in-line settlement is on the settlement record");
+  assert.equal(BigInt(recorded[0].deltaAtomic), U(0.01));
   assert.equal(await sessions.creditMppSessionCall(call), "declined", "spend already settled cannot be credited");
   assert.equal((await channelOf(s2, id2)).spent, U(0.01));
   await s2.app.close();
+});
+
+// The lost acknowledgement. A store that lands an update and then loses the
+// answer to it (a connection reset after the commit), a store that cannot be
+// read at the moment of the refusal, and a process that stops between the
+// acceptance and the hold. `faults` arms each once.
+function faultyStore(st) {
+  const faults = { loseAck: false, failAcceptRead: false, hangHold: false };
+  const store = {
+    ...st,
+    async update(key, fn, opts) {
+      const out = await st.update(key, fn, opts);
+      if (opts && faults.loseAck) { faults.loseAck = false; throw new Error("connection reset after commit"); }
+      return out;
+    },
+    accepts: { ...st.accepts, async get(id) { if (faults.failAcceptRead) { faults.failAcceptRead = false; throw new Error("store unreachable"); } return st.accepts.get(id); } },
+    holds: { ...st.holds, async add(id, meta) { if (faults.hangHold) { faults.hangHold = false; return new Promise(() => {}); } return st.holds.add(id, meta); } },
+  };
+  return { store, faults };
+}
+const freshStore = (prefix = `a402-mpps-suite-${process.pid}-${++seq}:`) => createSessionStore(SUITE_STORE === "redis" ? { mode: "redis", prefix } : SUITE_STORE === "pg" ? { mode: "pg" } : { mode: "memory" });
+const acceptsOf = async (st, id) => (await st.accepts.list()).filter((a) => a.channel === String(id).toLowerCase());
+
+await test("a voucher accepted whose acknowledgement was lost: 503, nothing runs, given back at once", async () => {
+  const f = faultyStore(freshStore());
+  const s = await scene({ store: f.store });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId;
+  assert.equal(a.res.status, 200);
+  assert.deepEqual(await acceptsOf(f.store, id), [], "a kept call leaves no acceptance record");
+  f.faults.loseAck = true;
+  const lost = await s.buyer.pay(`${s.app.base}/api/ok`);
+  assert.equal(lost.res.status, 503);
+  assert.equal(s.app.served.length, 1, "nothing ran on the lost acknowledgement");
+  assert.equal((await channelOf(s, id)).spent, U(0.01), "the accepted voucher's price went back to the channel");
+  assert.deepEqual(await acceptsOf(f.store, id), [], "and its record is off the books");
+  assert.deepEqual(s.refused, []);
+  // The buyer's next voucher (cumulative above the lost one) pays and runs,
+  // once the offer is back (a store fault withholds it for a short while).
+  assert.equal(s.buyer.sessionChallengeOf(await fetch(`${s.app.base}/api/ok`)), null, "the offer is withheld right after a store fault");
+  sessions.__resetMppSessionsForTests();
+  const next = await s.buyer.pay(`${s.app.base}/api/ok`);
+  assert.equal(next.res.status, 200);
+  assert.equal((await channelOf(s, id)).spent, U(0.02));
+  assert.equal(s.charged.length, 2);
+  await s.app.close();
+});
+
+await test("a lost acknowledgement the gate cannot read back is given back by the sweep, once", async () => {
+  const f = faultyStore(freshStore());
+  const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId;
+  f.faults.loseAck = true;
+  f.faults.failAcceptRead = true;
+  const lost = await s.buyer.pay(`${s.app.base}/api/ok`);
+  assert.equal(lost.res.status, 503);
+  assert.equal((await channelOf(s, id)).spent, U(0.02), "held while the record could not be read");
+  const recs = await acceptsOf(f.store, id);
+  assert.equal(recs.length, 1);
+  assert.equal(recs[0].amount, "10000", "the record holds what spent rose by");
+  assert.deepEqual(await f.store.holds.list().then((l) => l.filter((h) => h.channel === id.toLowerCase())), [], "no hold was ever listed");
+  let pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.acceptsReturned, 0, "a young record is left alone");
+  await new Promise((r) => setTimeout(r, 1100));
+  pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.acceptsReturned, 1);
+  assert.equal((await channelOf(s, id)).spent, U(0.01));
+  pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.acceptsReturned, 0);
+  assert.equal((await channelOf(s, id)).spent, U(0.01), "given back once");
+  await s.app.close();
+});
+
+await test("a restart between the acceptance and the hold: the sweep of the next process gives it back", async () => {
+  const f = faultyStore(freshStore());
+  const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" }, app: { hangup: () => null } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId;
+  f.faults.hangHold = true; // the process stops here, as far as the call knows
+  const c = await s.buyer.credentialFor(`${s.app.base}/api/ok`);
+  await s.buyer.send(`${s.app.base}/api/ok`, c.credential, { signal: AbortSignal.timeout(400) }).catch(() => null);
+  assert.equal((await channelOf(s, id)).spent, U(0.02));
+  assert.equal((await acceptsOf(f.store, id)).length, 1);
+  await new Promise((r) => setTimeout(r, 1100));
+  sessions.__resetMppSessionsForTests(); // the next process: no memory of the call
+  const pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.acceptsReturned, 1);
+  assert.equal((await channelOf(s, id)).spent, U(0.01));
+  assert.equal(s.app.served.length, 1, "nothing ran for the call that stopped");
+  await s.app.close();
+});
+
+await test("two replicas: both sweeps reach one stale record, the channel takes it back once; a running call is not touched", async () => {
+  const replica = await import("../src/mpp-sessions.js?replica=b");
+  const prefix = `a402-mpps-suite-${process.pid}-${++seq}:`;
+  const f = faultyStore(freshStore(prefix));
+  const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" }, app: { slowMs: 1200 } });
+  replica.__resetMppSessionsForTests();
+  replica.__setMppSessionClientForTests(clientOn(s.chain));
+  // The other replica's own connection to the same backend (one process's map in memory).
+  replica.__setMppSessionStoreForTests(SUITE_STORE === "memory" ? f.store : freshStore(prefix));
+  try {
+    const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+    const id = a.payload.channelId;
+    f.faults.loseAck = true;
+    f.faults.failAcceptRead = true;
+    assert.equal((await s.buyer.pay(`${s.app.base}/api/ok`)).res.status, 503);
+    sessions.__resetMppSessionsForTests(); // past the store fault's hold on the offer
+    await new Promise((r) => setTimeout(r, 1100));
+    // A call in flight on this replica: its record has a young hold.
+    const slow = s.buyer.pay(`${s.app.base}/api/slow`);
+    await new Promise((r) => setTimeout(r, 300));
+    const [p1, p2] = await Promise.all([sessions.runMppSessionSweep({ log: () => {} }), replica.runMppSessionSweep({ log: () => {} })]);
+    assert.equal(p1.acceptsReturned + p2.acceptsReturned >= 1, true);
+    assert.equal((await slow).res.status, 200, "the running call ends 200");
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal((await channelOf(s, id)).spent, U(0.02), "the lost one given back once, the running one kept");
+    assert.deepEqual(await acceptsOf(f.store, id), []);
+  } finally { replica.__resetMppSessionsForTests(); replica.__setMppSessionStoreForTests(null); }
+  await s.app.close();
+});
+
+await test("red team: forged, altered and replayed acceptance records, and concurrent askers, credit nothing more", async () => {
+  const f = faultyStore(freshStore());
+  const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId.toLowerCase();
+  assert.equal((await channelOf(s, id)).spent, U(0.02));
+  const old = Date.now() - 5_000;
+  // Forged: rows written straight into the store, with no MAC, a MAC under
+  // another secret, an altered amount, and a dearer amount than a session carries.
+  await f.store.accepts.add("forged-nomac", { channel: id, amount: "10000", at: old });
+  const { createHmac } = await import("node:crypto");
+  const macUnder = (secret, rid, amount) => createHmac("sha256", secret).update(`a402-mpp-session-accept\n${rid}\n${id}\n${amount}\n${old}`).digest("hex");
+  await f.store.accepts.add("forged-othersecret", { channel: id, amount: "10000", at: old, mac: macUnder("not-the-secret", "forged-othersecret", "10000") });
+  await f.store.accepts.add("forged-altered", { channel: id, amount: "20000", at: old, mac: macUnder(SECRET, "forged-altered", "10000") });
+  let pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.acceptsReturned, 0);
+  assert.equal((await channelOf(s, id)).spent, U(0.02), "no forged record was credited");
+  assert.deepEqual(await acceptsOf(f.store, id), [], "and each was dropped");
+  // Replayed: a credential sent again after a lost acknowledgement is refused
+  // by the channel (it adds nothing), so no second record is written.
+  f.faults.loseAck = true;
+  f.faults.failAcceptRead = true;
+  const c = await s.buyer.credentialFor(`${s.app.base}/api/ok`);
+  assert.equal((await s.buyer.send(`${s.app.base}/api/ok`, c.credential)).status, 503);
+  const replay = await s.buyer.send(`${s.app.base}/api/ok`, c.credential);
+  assert.notEqual(replay.status, 200, "the accepted voucher does not buy again");
+  const recs = await acceptsOf(f.store, id);
+  assert.equal(recs.length, 1, "one record for one acceptance");
+  // Concurrent: the gate's own ask, two sweeps and three direct asks at once.
+  await new Promise((r) => setTimeout(r, 1100));
+  const outs = await Promise.all([
+    sessions.reconcileMppSessionAcceptance(recs[0].id), sessions.reconcileMppSessionAcceptance(recs[0].id), sessions.reconcileMppSessionAcceptance(recs[0].id),
+    sessions.runMppSessionSweep({ log: () => {} }), sessions.runMppSessionSweep({ log: () => {} }),
+  ]);
+  assert.ok(outs.slice(0, 3).every((o) => ["credited", "missing"].includes(o)), JSON.stringify(outs.slice(0, 3)));
+  assert.equal((await channelOf(s, id)).spent, U(0.02), "six askers, one credit");
+  // The same record put back (a replayed row): its credit key is spent, so nothing moves.
+  await f.store.accepts.add(recs[0].id, { channel: recs[0].channel, amount: recs[0].amount, at: recs[0].at, mac: recs[0].mac });
+  pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal((await channelOf(s, id)).spent, U(0.02), "a replayed record credits nothing more");
+  assert.deepEqual(await acceptsOf(f.store, id), []);
+  assert.equal(s.app.served.length, 2);
+  await s.app.close();
 });
 
 await test("the statement gives totals only", async () => {
