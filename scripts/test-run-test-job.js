@@ -13,7 +13,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { load } from "js-yaml";
 import { expandedDeployWorkflow, rawDeployWorkflow } from "./lib/ci-workflow.js";
-import { evalIf, fillExpressions, rewritePort, testCalls, runBash, serverStepEnv, laneJobs, jobShards, rewriteServices, parseGithubEnv, isServerStep, startServices, selectedRuns } from "./ci/run-test-job.js";
+import { evalIf, fillExpressions, rewritePort, testCalls, runBash, serverStepEnv, laneJobs, jobShards, rewriteServices, parseGithubEnv, isServerStep, startServices, selectedRuns, localNodeBin, planJob } from "./ci/run-test-job.js";
 import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -157,6 +157,20 @@ ok(isServerStep("node src/server.js &\nsleep 1") && isServerStep("PORT=3000 node
     svc.stop();
     ok(calls.some((c) => /^pg_ctl .* stop$/.test(c)), "stop() stops Postgres");
   } finally { for (const s of listeners) s.close(); rmSync(dir, { recursive: true, force: true }); }
+}
+
+// A setup-node step's version is carried, and the later steps run on a local
+// Node of that major (the package floor step checks `node --version`).
+{
+  const floors = planJob("test-unit-a").steps.filter((x) => x.nodeVersion);
+  const rawUa = (load(rawDeployWorkflow()) || {}).jobs["test-unit-a"].steps;
+  const want = rawUa.map((x, i) => [i, x]).filter(([, x]) => /^actions\/setup-node@/.test(String(x.uses || "")) && x.with?.["node-version"] !== undefined).map(([i, x]) => `${i}:${x.with["node-version"]}`);
+  ok(JSON.stringify(floors.map((x) => `${x.index}:${x.nodeVersion}`)) === JSON.stringify(want) && want.some((w) => w.endsWith(":22")), `every setup-node step's version is in the plan (${want.join(" ")})`);
+  const list = () => ["v22.1.0", "v22.10.2", "v22.9.9", "v20.0.0", "junk"];
+  ok(localNodeBin("22", { nvmDir: "/n", current: "v24.0.0", execPath: "/x/bin/node", list }) === "/n/v22.10.2/bin", "the newest local patch of the asked major is chosen");
+  ok(localNodeBin(24, { nvmDir: "/n", current: "v24.1.0", execPath: "/x/bin/node", list }) === "/x/bin", "the running Node's own major is the running Node");
+  ok(localNodeBin("18", { nvmDir: "/n", current: "v24.0.0", execPath: "/x/bin/node", list }) === null && localNodeBin("lts/*", { list }) === null, "a major with no local install, or no number, is null (the step then fails, naming it)");
+  ok(/no local Node \$\{s\.nodeVersion\}/.test(readFileSync(RUNNER, "utf8")), "the runner fails the setup-node step it cannot mirror rather than run the floor step on another Node");
 }
 
 // Unit checks of the pieces the runner applies to each step.

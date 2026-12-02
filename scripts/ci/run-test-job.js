@@ -52,7 +52,7 @@
 //     --list. A step no rule covers and the runner cannot evaluate stops the plan.
 // scripts/test-run-test-job.js holds --list to the workflow for EVERY lane job and
 // shard: every run step that calls a test is planned to run, never skipped.
-import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, openSync, closeSync, rmSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync, mkdtempSync, mkdirSync, openSync, closeSync, rmSync, existsSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer, connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -245,7 +245,10 @@ export function planJob(jobName = "test", workflowText = rawDeployWorkflow(), ro
     const name = s.name || s.uses || String(s.run || "").split("\n")[0];
     const base = { index, name, if: s.if, tests: testCalls(s.run) };
     const rule = SKIP_RULES.find((r) => r.match(s));
-    if (rule) return { ...base, action: "skip", rule: rule.id, reason: rule.reason };
+    // A setup-node step names the Node major the later steps run on (a lane
+    // that tests the published packages on their floor switches to it and back).
+    const nodeVersion = rule && /^actions\/setup-node@/.test(String(s.uses || "")) && s.with?.["node-version"] !== undefined ? String(s.with["node-version"]) : null;
+    if (rule) return { ...base, action: "skip", rule: rule.id, reason: rule.reason, ...(nodeVersion ? { nodeVersion } : {}) };
     if (s.uses) throw new Error(`step ${index} (${name}) uses ${s.uses}, which no skip rule covers: add a rule with its reason to SKIP_RULES`);
     if (typeof s.run !== "string") throw new Error(`step ${index} (${name}) has neither run nor uses`);
     if (s.shell || s["working-directory"]) throw new Error(`step ${index} (${name}) sets shell or working-directory, which this runner does not mirror yet`);
@@ -380,6 +383,23 @@ async function waitHealthy(port, ms) {
   return false;
 }
 
+/**
+ * The bin directory of a local Node whose major is `version` (a setup-node
+ * step's node-version), from nvm's install tree or the running Node itself;
+ * null when this machine has none. The newest patch of that major wins.
+ */
+export function localNodeBin(version, { nvmDir = join(process.env.HOME || "", ".nvm", "versions", "node"), current = process.version, execPath = process.execPath, list = readdirSync } = {}) {
+  const major = String(version).trim().replace(/^v/, "").split(".")[0];
+  if (!/^\d+$/.test(major)) return null;
+  if (current.replace(/^v/, "").split(".")[0] === major) return dirname(execPath);
+  let names = [];
+  try { names = list(nvmDir).filter((n) => new RegExp(`^v${major}\\.\\d+\\.\\d+$`).test(n)); } catch { names = []; }
+  if (!names.length) return null;
+  const key = (n) => n.slice(1).split(".").map(Number);
+  names.sort((a, b) => { const x = key(a), y = key(b); return x[1] - y[1] || x[2] - y[2]; });
+  return join(nvmDir, names.at(-1), "bin");
+}
+
 /** True once something answers a TCP connect on 127.0.0.1:port. */
 async function tcpUp(port, ms) {
   const until = Date.now() + ms;
@@ -467,7 +487,16 @@ async function runJob(plan, o) {
   console.log(`\n######## run-test-job: job ${label}, server port ${port}, RUNNER_TEMP ${tmp}${services.redisPort ? `, redis :${services.redisPort}` : ""}${services.postgresPort ? `, postgres :${services.postgresPort}` : ""}${o.withSecrets ? ", secrets from this shell" : ", secrets blank (the fork-PR run)"}${CI_HOST ? ", CI=true" : `, CI unset on ${process.platform} (CI_HOST)`}`);
   try {
     for (const s of plan.steps) {
-      if (s.action === "skip") { results.push({ s, status: "skipped", why: s.rule }); continue; }
+      if (s.action === "skip") {
+        if (s.nodeVersion) {
+          // setup-node: later steps run on this major, from a local install.
+          const bin = localNodeBin(s.nodeVersion);
+          if (!bin) { results.push({ s, status: "failed", code: 1, secs: 0 }); failed = true; console.log(`\n==> [${label} ${s.index}] no local Node ${s.nodeVersion} (install it with nvm): the steps after it would not run on the version CI uses`); continue; }
+          base = { ...base, PATH: `${bin}:${String(base.PATH || "").split(":").filter((d) => !/\/\.nvm\/versions\/node\//.test(d) && d !== dirname(process.execPath)).join(":")}` };
+        }
+        results.push({ s, status: "skipped", why: s.nodeVersion ? `${s.rule}, Node ${s.nodeVersion}` : s.rule });
+        continue;
+      }
       if (!selected(s)) { results.push({ s, status: "skipped", why: "--only" }); continue; }
       // --keep-going runs a step as if nothing had failed, and a failure() step once something has.
       const ctx = { shard: plan.shard };
