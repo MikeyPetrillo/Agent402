@@ -79,6 +79,8 @@ import { clientGoneBeforeFirstByte } from "./hangup-settlement.js";
 import { NOT_CHARGED } from "./not-charged.js";
 
 export const MPP_SESSION_WIRE = "mpp-session";
+/** The guide page for buyers (src/guides.js), served while sessions are configured. */
+export const MPP_SESSIONS_GUIDE_SLUG = "mpp-sessions";
 export const MPP_SESSION_RAIL = "mpp-session";
 export const TEMPO_CHAIN_ID = 4217;
 export const SESSION_ESCROW = Session.Precompile.Constants.tip20ChannelEscrow;

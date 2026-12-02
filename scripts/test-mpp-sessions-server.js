@@ -85,6 +85,24 @@ try {
     assert.equal(on.log().includes(operatorKey.slice(2, 40)), false, "the operator key is never logged");
   });
 
+  // The buyer's guide, with the sitemap, the guides index and /llms-full.txt,
+  // only while the switch is on.
+  await test("the guide: absent with the switch off; served, listed and linked with it on", async () => {
+    assert.equal((await fetch(`${off.url}/guides/mpp-sessions`)).status, 404);
+    assert.equal((await (await fetch(`${off.url}/guides`)).text()).includes("/guides/mpp-sessions"), false);
+    assert.equal((await (await fetch(`${off.url}/sitemap-guides.xml`)).text()).includes("/guides/mpp-sessions"), false);
+    assert.equal((await (await fetch(`${off.url}/llms-full.txt`)).text()).includes("/guides/mpp-sessions"), false);
+    const g = await fetch(`${on.url}/guides/mpp-sessions`);
+    assert.equal(g.status, 200);
+    const html = await g.text();
+    assert.ok(html.includes("MPP sessions: one deposit, many calls"));
+    for (const words of ["Open, pay, top up, close", "When a call is counted", "/api/mpp/session/{channelId}"]) assert.ok(html.includes(words), words);
+    assert.match(html, /cover the x402\s+accepts of a 402 only/, "signed offers cover the x402 accepts only");
+    assert.ok((await (await fetch(`${on.url}/guides`)).text()).includes("/guides/mpp-sessions"));
+    assert.ok((await (await fetch(`${on.url}/sitemap-guides.xml`)).text()).includes("/guides/mpp-sessions"));
+    assert.ok((await (await fetch(`${on.url}/llms-full.txt`)).text()).includes("/guides/mpp-sessions"));
+  });
+
   const buyer = makeBuyer(chain);
   let channelId = null;
   await test("a session call is served, booked once at list price under the session wire, and carries a signed receipt", async () => {

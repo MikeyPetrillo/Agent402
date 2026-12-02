@@ -26,7 +26,7 @@ import { RAILS, RAILS_OR, countWord } from "./rails.js";
 import { IDEM_MAX_BODY_LABEL } from "./idempotency-limits.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { batchOfferPublic } from "./batch-settlement.js";
-import { mppSessionOfferPublic } from "./mpp-sessions.js";
+import { mppSessionOfferPublic, mppSessionsConfigured, MPP_SESSIONS_GUIDE_SLUG } from "./mpp-sessions.js";
 import { offersServed, OFFER_HEADER, OFFER_JWKS_PATH, OFFER_DID_PATH, OFFER_VERIFY_PATH } from "./offer-signing.js";
 import { CHAIN_PAGES } from "./market-page.js";
 import { robinhoodAssetText } from "./cashcat-accept.js";
@@ -744,7 +744,7 @@ ${flatTiersLine()}
 - [/guides/charge-ai-crawlers](${baseUrl}/guides/charge-ai-crawlers): pay-per-crawl for site owners with agent402-tollbooth - people browse free, AI crawlers pay per request in USDC or with proof-of-work
 - [/guides/usdc-model-gateway](${baseUrl}/guides/usdc-model-gateway): the model gateway on the OpenAI-compatible wire format, paid per call in USDC from a wallet; model-backed
 - [/guides/x402-vs-mpp](${baseUrl}/guides/x402-vs-mpp): x402 vs MPP - use both; one 402 carries both offers and the client pays whichever it speaks
-- [/sec-filings-and-crypto-stats-for-claude](${baseUrl}/sec-filings-and-crypto-stats-for-claude): SEC filings, company financials and computed crypto statistics in Claude through one connector, each call priced in the 402; information only, not investment advice
+${mppSessionsConfigured() ? `- [/guides/${MPP_SESSIONS_GUIDE_SLUG}](${baseUrl}/guides/${MPP_SESSIONS_GUIDE_SLUG}): MPP sessions on Tempo - one deposit in a payment channel, a signed voucher per call, open, top up and close, the limits and when a call is counted\n` : ""}- [/sec-filings-and-crypto-stats-for-claude](${baseUrl}/sec-filings-and-crypto-stats-for-claude): SEC filings, company financials and computed crypto statistics in Claude through one connector, each call priced in the 402; information only, not investment advice
 
 ## Connect via MCP
 - [Start here](${baseUrl}/start): connect Claude (computer or phone), Claude Code, Codex, Cursor or OpenCode
