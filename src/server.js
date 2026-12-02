@@ -11746,7 +11746,8 @@ if (!FREE_MODE) {
     markGateMounted("mppSession");
     startMppSessionSweep({ withLease, onCreditRefused: (row, how) => {
       console.warn(`[mpp-session] a stale hold could not be given back to its channel (${how}); booked as owed`);
-      try { recordRefundOwed({ slug: null, ...row, httpStatus: 500, synthetic: false }); } catch { /* logged above */ }
+      // No request: the row's own tx (mpp-session-credit:<call id>) is its unique key.
+      try { recordRefundOwed({ slug: null, ...row, httpStatus: 500, synthetic: false, requestId: null }); } catch { /* logged above */ }
     }, onUnrecovered: (channelId, usd) => console.error(`[mpp-session] UNRECOVERED spend on channel ${String(channelId).slice(0, 12)}: ${usd} USD left the escrow before it was captured`) });
     console.log("MPP session payments enabled (tempo/session over the TIP-1034 channel escrow)");
   } else if (mppSessionsRefusal() !== "off") {
