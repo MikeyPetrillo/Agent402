@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { bootServer } from "./lib/boot-server.js";
 import { fileURLToPath } from "node:url";
+import { childJson } from "./lib/child-json.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -29,7 +30,7 @@ const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
   try { await W.setWindDown(true, { note: "hygiene" }); out.set = "stored"; } catch (e) { out.set = e.statusCode || "threw"; }
   W.__resetWindDownForTests(); await W.loadWindDown(); out.after = W.windDownOn(); out.source = W.windDownState().source;
   console.log(JSON.stringify(out));`], { env, encoding: "utf8", cwd: ROOT });
-let r = null; try { r = JSON.parse(child.stdout.trim().split("\n").pop()); } catch { /* reported below */ }
+let r = null; try { r = childJson(child.stdout); } catch { /* reported below */ }
 ok(r && r.first === false, `with no store and no env the switch reads off (${child.stdout.trim()} ${child.stderr.slice(0, 200)})`);
 ok(r && r.set === 503 && r.after === false, "with no durable store a set is refused and nothing is kept for the next process");
 const after = strays().filter((p) => !before.has(p));
