@@ -264,9 +264,11 @@ function stripeRow(L) {
 
 // Lightning (MPP lightning; x402 lnbtc and L402 ride the same invoice and
 // claim): listed only while its gate is mounted (src/lightning-rail.js).
-function lightningRow(L, { id = "mpp:lightning", protocol = "mpp", scheme = "lightning", network = "lightning", offered = L.lightning, receipt = "Payment-Receipt (MPP), naming the payment hash.", signedRail = "mpp-lightning", receiptHeader = "Payment-Receipt" } = {}) {
+function lightningRow(L, { id = "mpp:lightning", protocol = "mpp", scheme = "lightning", network = "lightning", offered = L.lightning, receipt = "Payment-Receipt (MPP), naming the payment hash.", signedRail = "mpp-lightning", receiptHeader = "Payment-Receipt", requests = null } = {}) {
   return {
     id, protocol, scheme, kind: "lightning", network, chain: "Lightning", asset: "BTC", offered,
+    // Which requests the row's 402 offers it on, where that is narrower than every priced call.
+    ...(requests ? { requests } : {}),
     features: {
       settleAfterAnswer: cell(false, "A Lightning payment is final before the tool runs (the preimage is the proof of payment); a run that then answers 400 or more, or a buyer who left before the first byte, is recorded as owed and repaid in sats on the buyer's claim.", "src/lightning-rail.js"),
       idempotencyKey: cell(false, "An Idempotency-Key is not bound to a Lightning proof; a repeat is answered by the invoice claim instead.", "src/lightning-invoices.js"),
@@ -383,6 +385,8 @@ function powRow(L) {
 }
 
 /** Every rail row, from the live offer and mounts. */
+/** The requests the x402 lnbtc accept is offered on (src/x402-lnbtc.js). */
+export const LNBTC_REQUESTS = "GET requests with no body only. The scheme's http:1 profile binds the request's method, URL and body hash into the invoice, and this server offers lnbtc only where it binds no body; a POST's 402 offers the other methods, among them MPP lightning.";
 export function conformanceRails(L = liveState()) {
   const accepts = L.x402 && L.rails ? acceptsForItem(PROBE_ROUTE, L.rails) : [];
   const offered = accepts.map((a) => ({ scheme: a.scheme, network: a.network, batched: isGatewayBatchedPayment(a) }));
@@ -401,7 +405,7 @@ export function conformanceRails(L = liveState()) {
   add(tempoRow(L, true));
   add(stripeRow(L));
   if (L.lightning) add(lightningRow(L));
-  if (L.lnbtc) add(lightningRow(L, { id: "x402:exact:lnbtc", protocol: "x402", scheme: "exact", network: "lnbtc:000000000019d6689c085ae165831e93", offered: true, receipt: "PAYMENT-RESPONSE, naming the payment hash and no payer (Lightning names none).", signedRail: "x402-lnbtc", receiptHeader: "PAYMENT-RESPONSE" }));
+  if (L.lnbtc) add(lightningRow(L, { id: "x402:exact:lnbtc", protocol: "x402", scheme: "exact", network: "lnbtc:000000000019d6689c085ae165831e93", offered: true, receipt: "PAYMENT-RESPONSE, naming the payment hash and no payer (Lightning names none).", signedRail: "x402-lnbtc", receiptHeader: "PAYMENT-RESPONSE", requests: LNBTC_REQUESTS }));
   if (L.l402) add(lightningRow(L, { id: "l402", protocol: "l402", scheme: "l402", offered: true, receipt: "None beyond the macaroon and preimage the buyer holds.", signedRail: "l402", receiptHeader: "the payment hash" }));
   add(creditsRow(L));
   add(checkoutRow(L));

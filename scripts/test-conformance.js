@@ -61,6 +61,12 @@ const FEATURE_IDS = FEATURES.map((f) => f.id);
     await ok(r.offered === false, `${r.id}: offline nothing is mounted, so nothing is offered`);
   }
   for (const r of RAILS) await ok(rows.some((x) => x.id === `x402:exact:${r.caip2}`), `listed chain ${r.name} has an exact row`);
+  // The lnbtc accept is offered on body-less GETs only, and its row says so.
+  {
+    const ln = conformanceRails({ lnbtc: true, lightning: true, x402: false });
+    const lb = ln.find((x) => x.id === "x402:exact:lnbtc"), mpp = ln.find((x) => x.id === "mpp:lightning");
+    await ok(lb && /^GET requests with no body only\b/.test(lb.requests || "") && /POST/.test(lb.requests) && mpp && mpp.requests === undefined, `the lnbtc row names the requests it is offered on; the MPP lightning row is not narrowed (${lb?.requests})`);
+  }
   // The repayment family a row names is the one the refund run sends on.
   for (const n of [...RAILS.map((r) => r.caip2), "eip155:4217", "stripe", "card"]) {
     const mine = repaymentFamilyOf(n), theirs = familyOf(n);
