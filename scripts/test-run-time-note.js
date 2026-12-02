@@ -19,7 +19,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 ok(runTimeNote(180).startsWith("Takes up to 3 minutes") && runTimeNote(75).startsWith("Takes up to 75 seconds") && runTimeNote(240).includes("at least 270 seconds"), "the note states the run budget and a timeout above it");
 
 ok(beforeAttributions("What it does. ", "Takes a while.") === "What it does. Takes a while.", "a note is added at the end of a text with no source credit");
-ok(beforeAttributions(`What it does. ${ATTRIBUTIONS.jupiter}`, "Takes a while.") === `What it does. Takes a while. ${ATTRIBUTIONS.jupiter}`, "a note is added before a source credit, which stays last");
+ok(beforeAttributions(`What it does. ${ATTRIBUTIONS.coingecko}`, "Takes a while.") === `What it does. Takes a while. ${ATTRIBUTIONS.coingecko}`, "a note is added before a source credit, which stays last");
 ok(beforeAttributions(`What it does. ${ATTRIBUTIONS.nvd} ${ATTRIBUTIONS.coingecko}`, "Takes a while.") === `What it does. Takes a while. ${ATTRIBUTIONS.nvd} ${ATTRIBUTIONS.coingecko}`, "a run of two credits stays whole after the note");
 
 const PORT = 3074;
@@ -51,7 +51,10 @@ try {
     if (settlesFirst) { sfChecked++; ok(d.endsWith(SETTLE_FIRST_SENTENCE), `${slug}: settles first, so its run-time note ends with the settle-first sentence`); }
     ok(d.split("keep the connection open").length === 2, `${slug}: the note appears once`);
   }
-  ok(credited >= 1 && attributionTailOf(String(bySlug.get("token-brief")?.description || "")) === ATTRIBUTIONS.jupiter, `a slow route that credits a source is checked (${credited}): the token brief ends with its credit`);
+  // No slow route credits a source today (the token brief reads the chain since
+  // its source changed); each one that does is checked above, and the ordering
+  // rule itself is held by the beforeAttributions checks at the top.
+  ok(credited === [...bySlug.values()].filter((e) => Object.hasOwn(EVM_RUN_SECONDS, e.slug) && attributionTailOf(String(e.description || ""))).length, `every slow route that credits a source is checked (${credited})`);
   ok(checked >= 15, `the slow routes are in the catalog (${checked} checked)`);
   ok(sfChecked >= 1, `a slow route that settles first is checked (${sfChecked})`);
   const fast = bySlug.get("uuid");
