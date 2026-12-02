@@ -214,14 +214,18 @@ function isDefaultOrigin(url) { try { return new URL(url).origin === DEFAULT_ORI
  *  (the seller holds a signed authorization it may still redeem) and
  *  `heldUsd`, the amount held against the caps for it. An Agent402 refusal
  *  also says so in its message. */
-function markOutcomeUnknown(e, slug, heldUsd, { seen = true } = {}) {
+function markOutcomeUnknown(e, slug, heldUsd, { seen = true, credits = false } = {}) {
   if (!e || typeof e !== "object") return e;
   try {
     const own = e.paid === false && e.slug === slug;
     e.paid = "unknown";
     e.heldUsd = heldUsd;
     if (own && typeof e.message === "string" && !/spending caps/.test(e.message)) {
-      e.message += seen
+      // A message that already ends its sentence is not given a second stop.
+      if (e.message.endsWith(".")) e.message = e.message.slice(0, -1);
+      e.message += credits
+        ? `. The request carried the credits key, so its outcome is unknown: its amount stays held against this client's spending caps (spendingSummary().heldUsd).`
+        : seen
         ? `. A payment was sent, so its outcome is unknown: its signed amount stays held against this client's spending caps (spendingSummary().heldUsd).`
         : `. This client cannot see whether its payment fetch sent a payment (pass x402Client to let it see), so the amount stays held against its spending caps (spendingSummary().heldUsd).`;
     }
@@ -896,20 +900,32 @@ export class Agent402 {
         const usd = await this._quotedUsd(paidSend, listUsd, { slug, mode: "credits", limits });
         const reservation = this._spendReserve(host, usd, slug, listUsd, { limits });
         let settled = false;
+        // The gate debits a key only on a final 200, but once the key left
+        // this process an answer that never arrived (a dropped connection, a
+        // timeout, a redirect), a job still running, or a 5xx that does not
+        // say charged: false may stand for a debit, so its amount is held.
+        // Only a definite answer (a 4xx, or a 5xx with charged: false) gives
+        // the reservation back.
+        let answered = false;
         try {
           const r = await collect(await paidSend({ Authorization: `Bearer ${this.creditsKey}`, ...asyncHeaders }));
           if (r.status === 402) {
+            answered = true;
             const body = await r.json().catch(() => ({}));
             throw this._fail(slug, r, `call "${slug}" refused by credits: ${body.error || "payment required"}${body.balanceUsd != null ? ` (balance $${body.balanceUsd})` : ""} ${body.topup ? ` - top up at ${body.topup}` : body.topupNote ? ` - ${body.topupNote}` : ""}`);
           }
-          if (!r.ok) throw this._fail(slug, r, await this._failureDetail(slug, r));
+          if (!r.ok) {
+            answered = r.status < 500 || (await notChargedOf(r));
+            throw this._fail(slug, r, await this._failureDetail(slug, r));
+          }
           this._spendSettle(reservation);
           settled = true;
           return await this._deliverResponse(slug, r, cacheKey, caching, validator, { maxResponseBytes, paid: true });
         } catch (e) {
-          // A job still running may yet be debited, so its amount is held.
-          if (e instanceof AsyncJobPendingError) markOutcomeUnknown(e, slug, this._spendHold(reservation));
-          else if (!settled) this._spendRelease(reservation);
+          if (!settled) {
+            if (answered && !(e instanceof AsyncJobPendingError)) this._spendRelease(reservation);
+            else markOutcomeUnknown(e, slug, this._spendHold(reservation), { credits: true });
+          }
           throw e;
         }
       }
@@ -1395,6 +1411,16 @@ const NO_GATEWAY_ACCEPT = Symbol("no-gateway-accept");
 /** The body of a failed paid answer when it says the payment was settled
  *  before the call ran (charged: true, retry: "same-payment"), or null. Read
  *  from a copy, so the answer's own body is still there for its message. */
+/** True when a failed answer says in its body that nothing was charged
+ *  (charged: false). Read from a copy. */
+async function notChargedOf(r) {
+  try {
+    const copy = typeof r?.clone === "function" ? r.clone() : null;
+    if (!copy) return false;
+    const body = await copy.json();
+    return !!body && typeof body === "object" && body.charged === false;
+  } catch { return false; }
+}
 async function settledFirstFailureOf(r) {
   try {
     const copy = typeof r?.clone === "function" ? r.clone() : null;
