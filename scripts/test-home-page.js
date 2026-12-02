@@ -167,11 +167,11 @@ const catalog = {
   ok(heroText.trim().startsWith(FOR_YOU_SHORT) && heroText.indexOf(FOR_YOU_SHORT) < heroText.indexOf(CATEGORY_LINE), "the hero opens with what Agent402 does for you, before the category line");
   ok([FOR_YOU_LINE, FOR_YOU_SHORT].every((l) => !PAY_WORDS.test(l) && !l.includes("\u2014")), `the for-you lines name no payment or protocol word (${((FOR_YOU_LINE + FOR_YOU_SHORT).match(PAY_WORDS) || ["none"])[0]})`);
   ok(/aria-label="Open the live view full screen"[^>]*>↗<\/a>/.test(html), "the live panel's full-screen link keeps its name for a screen reader");
-  ok(new RegExp(`<a id="hm-new-here" href="${NEW_HERE_HREF}">New here\\?`).test(html), "the hero links New here to the /start path");
+  ok(new RegExp(`<a class="btn btn-secondary" id="hm-new-here" href="${NEW_HERE_HREF}">New here\\?</a>`).test(html) && !/class="hm-foryou"[^>]*>[^<]*<a\b/.test(html), "New here is the hero's secondary button to the /start path; the line above the headline holds no link");
   // Short answers first: one primary action in the hero, and a first call the
   // reader can copy in the agents card (the same origin the page is served from).
   const heroHtml = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
-  ok((heroHtml.match(/class="btn btn-[a-z]+"/g) || []).length === 1 && /class="btn btn-primary" href="\/start">Add to your agent</.test(heroHtml), "the hero carries one action, Add to your agent");
+  ok((heroHtml.match(/class="btn btn-[a-z]+"/g) || []).join() === 'class="btn btn-primary",class="btn btn-secondary"' && /class="btn btn-primary" href="\/start">Add to your agent</.test(heroHtml), "the hero carries its primary action, Add to your agent, and one secondary, New here");
   const agents = html.slice(html.indexOf('class="hm-obsidian hm-door hm-door-agents'), html.indexOf('class="hm-milled hm-door hm-door-people'));
   ok(/data-name="the first call"[\s\S]*?<pre>[\s\S]*?curl (?:"|&quot;)https:\/\/agent402\.tools\/api\/find\?q=whois\+lookup(?:"|&quot;)[\s\S]*?https:\/\/agent402\.tools\/mcp<\/pre>/.test(agents), "the agents card shows a first call: the free find request and the MCP address");
   const proof = homeProofFigures({ external: { value: { count: 40000 }, at: Date.UTC(2026, 10, 11) } });

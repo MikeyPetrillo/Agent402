@@ -415,7 +415,7 @@ try {
   // The hero is the agent story: no report button, no card, one primary pill.
   const hero = (home.match(/<header[\s\S]*?<\/header>/) || [""])[0];
   ok(hero.includes('href="/start"') && /btn-primary" href="\/start">Add to your agent</.test(hero), "hero primary is Add to your agent, to /start");
-  ok((hero.match(/class="btn btn-[a-z]+"/g) || []).length === 1, "the hero carries one action (the nav links /tools)");
+  ok((hero.match(/class="btn btn-[a-z]+"/g) || []).join() === 'class="btn btn-primary",class="btn btn-secondary"' && /btn-secondary" id="hm-new-here" href="\/start#new-here">New here\?</.test(hero), "the hero carries one primary action and one secondary, New here (the nav links /tools)");
   // "Add to your agent" lands on /docs#add, which leads with the no-terminal
   // path (a custom connector in the Claude app), then the terminal lines.
   {

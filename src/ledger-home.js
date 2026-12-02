@@ -250,7 +250,8 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
 .hm-h2 { font-weight:700; font-size: var(--fs-3xl); line-height: 1.05; letter-spacing: -.03em; margin: 0; color: var(--ink); text-wrap: balance; }
 /* The newcomer's first line, above the category: what it does for them, and their path. */
 .hm-foryou { font-size: var(--fs-md); line-height: 1.55; color: var(--ink); text-wrap: pretty; }
-.hm-foryou a { display: inline-flex; align-items: center; min-height: 44px; color: var(--ink); font-weight: 600; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; white-space: nowrap; }
+/* The hero's two actions are one size: the same height and, beside each other, the same width. */
+.ml-hero-ctas .btn { min-height: 48px; min-width: 176px; justify-content: center; }
 .hm-lede { font-size: var(--fs-lg); line-height: 1.55; color: var(--muted); font-weight: 300; }
 .hm-claim { padding: 22px 24px; display: flex; flex-direction: column; gap: 8px; }
 .hm-claim h3 { font-weight: 600; font-size: var(--fs-lg); line-height: 1.3; letter-spacing: -.01em; margin: 0; color: var(--ink); text-wrap: balance; }
@@ -305,12 +306,13 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
   <div style="max-width:1180px;margin:0 auto;padding:84px 30px 56px;position:relative;">
     <div class="hm-hero">
       <div class="ml-stagger" style="display:flex;flex-direction:column;gap:26px;">
-        <p class="hm-foryou" style="margin:0;"><span>${esc(FOR_YOU_SHORT)}</span> <a id="hm-new-here" href="${NEW_HERE_HREF}">${esc(NEW_HERE_LABEL)}</a></p>
+        <p class="hm-foryou" style="margin:0;">${esc(FOR_YOU_SHORT)}</p>
         <h1 class="ml-hero-h1" style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-hero);line-height:.98;margin:0;color:var(--ink);text-wrap:balance;">${esc(categoryLine({ mpp }))}</h1>
         <p class="hm-lede" style="margin:0;text-wrap:pretty;">${leadHtml}</p>
         <p class="hm-support" style="margin:0;font-size:var(--fs-base);line-height:1.55;color:var(--muted);text-wrap:pretty;">An x402 payment settles after a successful answer. ${esc(SUPPORT_LINE)}</p>
         <div class="ml-hero-ctas" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
           <a class="btn btn-primary" href="/start">Add to your agent</a>
+          <a class="btn btn-secondary" id="hm-new-here" href="${NEW_HERE_HREF}">${esc(NEW_HERE_LABEL)}</a>
           ${credits ? `<a id="hm-card-path" href="/credits" style="font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);">${esc(HOME_CARD_PATH)}</a>` : ""}
         </div>
         <div class="ml-items" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);gap:8px 18px;align-items:center;">
