@@ -7002,7 +7002,9 @@ function readCookie(req, name) {
 //
 // STATUS_PROBE_TOKEN is read only here, through the statusProbeAuthed check, which two
 // routes call: POST /api/status/probe (writes the probe record) and GET
-// /api/selfcheck (may ask for a fresh run, still rate-bounded). It reaches no
+// /api/selfcheck (may ask for a fresh run, still rate-bounded); the proof-of-work
+// challenge (statusProbeChallengeAuthed) and GET /api/gateway-status's
+// operator-only status words (gatewayProbeRead) read it too. It opens no
 // operator surface. Unset, behaviour is byte-identical to before (the
 // operator token still works), which is what lets the two be rotated
 // independently without an observer going dark mid-rotation.

@@ -222,7 +222,8 @@ const sha = (t) => createHash("sha256").update(t).digest("hex");
 
   // 11. Source guards: the grant is wired in one place and read in one file.
   const src = serverSource();
-  ok([...src.matchAll(/statusProbeTokenOk\(/g)].length === 2, "statusProbeTokenOk is called from exactly two places (the probe route's gate and the challenge's)");
+  ok([...src.matchAll(/statusProbeTokenOk\(/g)].length === 3, "statusProbeTokenOk is called from exactly three places (the probe route's gate, the challenge's and the gateway-status probe read)");
+  ok([...src.matchAll(/gatewayProbeRead\(/g)].length === 2 && /app\.get\("\/api\/gateway-status"[\s\S]{0,4000}?gatewayProbeRead\(req\)/.test(src), "gatewayProbeRead is declared once and called once, from GET /api/gateway-status");
   ok([...src.matchAll(/statusProbeChallengeAuthed\(/g)].length === 2, "statusProbeChallengeAuthed is declared once and called once");
   ok(/app\.get\("\/api\/pow\/challenge"[\s\S]{0,1600}?statusProbeChallengeAuthed\(req\)/.test(src), "and its one caller is GET /api/pow/challenge");
   ok([...src.matchAll(/statusProbePow = true/g)].length === 1 && /result\.probe === true\) req\.statusProbePow = true/.test(src), "statusProbePow is set in exactly one place, from a verified probe solution");
