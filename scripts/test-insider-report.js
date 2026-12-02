@@ -63,6 +63,7 @@ try {
   ok(totals.includes("distinct buyers: 0;"), "no buyers reads 0");
   ok(totals.includes("sellers with a 10b5-1 plan noted on a sale: 1 of 3"), "the sellers with a 10b5-1 plan noted are counted against the sellers");
   ok(/count you put on a list must equal the names you then list/.test(synthPrompt), "the prompt holds a stated count to the names listed");
+  ok(/never name the blocks of this prompt \(TOTALS/.test(synthPrompt), "the prompt keeps its block names out of the report (a live report wrote \"Per TOTALS\")");
   ok(out.meta.distinct_sellers === 3 && out.meta.distinct_buyers === 0, "the meta counts match");
   const ps = peopleSummary([{ insider: "A", role: "director, 10% owner" }, { insider: "B", role: "reporting person" }, { insider: "A", role: "director, 10% owner" }]);
   ok(ps.count === 2 && ps.directors.length === 1 && ps.tenPct.length === 1 && ps.officers.length === 0, "a person is counted once, in every role they hold, and a bare reporting person in none");
