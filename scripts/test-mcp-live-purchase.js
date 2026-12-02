@@ -30,7 +30,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 // ---- the workflow
 const wf = load(expandedDeployWorkflow());
 const holders = [];
-for (const [name, job] of Object.entries(wf.jobs || {})) (job.steps || []).forEach((s, i) => { if (/mcp-live-purchase\.js/.test(String(s.run || ""))) holders.push({ name, job, s, i }); });
+for (const [name, job] of Object.entries(wf.jobs || {})) (job.steps || []).forEach((s, i) => { if (/(^|\s)node scripts\/mcp-live-purchase\.js\b/m.test(String(s.run || ""))) holders.push({ name, job, s, i }); });
 ok(holders.length === 1, `exactly one step runs the live purchase (${holders.map((h) => h.name).join(", ")})`);
 const { name: jobName, job, s: step, i: at } = holders[0] || { job: { steps: [] }, s: {} };
 const installAt = job.steps.findIndex((s) => /npm install --no-save[^\n]*@x402\/mcp@/.test(String(s.run || "")));

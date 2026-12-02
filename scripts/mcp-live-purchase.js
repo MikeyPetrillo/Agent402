@@ -156,11 +156,14 @@ export async function livePurchase({
 
 /** The official client over Streamable HTTP, paying with the burner on Base only. */
 async function connectOfficial({ target, account, headers, approve, beforeSign }) {
-  const [{ x402MCPClient }, { x402Client }, { registerExactEvmScheme }, { Client }, { StreamableHTTPClientTransport }] = await Promise.all([
+  const [{ x402MCPClient }, { x402Client }, { registerExactEvmScheme }, { Client }, { StreamableHTTPClientTransport }, { disableVendorSpendControls }] = await Promise.all([
     import("@x402/mcp"), import("@x402/core/client"), import("@x402/evm/exact/client"),
     import("@modelcontextprotocol/sdk/client/index.js"), import("@modelcontextprotocol/sdk/client/streamableHttp.js"),
+    import("../src/x402-spend-controls.js"),
   ]);
-  const payments = new x402Client();
+  // The run's own caps bound what is signed (beforeSign, the hard cap); the
+  // vendor's default filter is off as on every client we build.
+  const payments = disableVendorSpendControls(new x402Client());
   registerExactEvmScheme(payments, { signer: account, networks: [MCP_LISTING_NETWORK] });
   payments.onBeforePaymentCreation(async (ctx) => beforeSign(ctx));
   const raw = new Client({ name: "agent402-ci-live-purchase", version: "1.0.0" });
