@@ -2378,7 +2378,7 @@ answer tools) need an upstream key of your own and stay off until you set one.
 ## 1. Boot it free
 
 You need Node.js and git. Clone
-[the repository](https://github.com/MikeyPetrillo/Agent402), then:
+[the repository](${REPO_URL}), then:
 
 \`\`\`bash
 cd Agent402
