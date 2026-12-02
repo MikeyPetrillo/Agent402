@@ -539,6 +539,15 @@ for (const [kit, f] of Object.entries(KITS)) {
   ok(s.startsWith("Acme [1]. Beta [1][2]. Claim refund") && s.includes("[3]") && s.includes("a < b and 5 > 3."), "citations, link labels and ordinary comparisons are kept");
   const plain = "## Snapshot\nThe 3 most recent of 139 drug records [1]. **Bold** and - a list\n- item";
   ok(sanitizeReportProse(plain, srcs) === plain, "prose with no markup is unchanged");
+  // Code spans and fenced blocks render "<" as text: a placeholder there is
+  // the record the reader copies (a live audit printed `v=spf1 include: -all`).
+  const spf = "Publish `v=spf1 include:<provider> -all` and `<selector>._domainkey`.";
+  ok(sanitizeReportProse(spf, srcs) === spf, `a placeholder inside a code span is kept as written (${JSON.stringify(sanitizeReportProse(spf, srcs))})`);
+  const fenced = "```\nv=spf1 include:<provider> ~all\n```";
+  ok(sanitizeReportProse(fenced, srcs) === fenced, "and inside a fenced block");
+  const risky = sanitizeReportProse("Run `<script>x</script>` and `<b onclick=y>z</b>` and `<!-- c -->` and ``a ` <img src=x> b``.", srcs);
+  ok(!/<(?:script|b |img|!--)/i.test(risky) && risky.includes("< script>x< /script>") && risky.includes("< b onclick=y>") && risky.includes("< img src=x>"), `inside code a tag a browser runs, one with attributes and a comment are escaped with a space, never dropped (${JSON.stringify(risky)})`);
+  ok(sanitizeReportProse("outside <provider> and an unclosed `tick <b>bold</b>", srcs) === "outside  and an unclosed `tick bold", "control: outside a closed code span tags are still removed");
 }
 
 // ------------------------------------------------------------ 10. research end to end
