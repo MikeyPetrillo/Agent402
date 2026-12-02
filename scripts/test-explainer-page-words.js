@@ -32,7 +32,7 @@ export const PROSE_MAX = {
   "/mpp-marketplace": [720, 872],
   "/guides": [690, 1202],
   "/guides/buying-at-volume": [1870, 1999],
-  "/guides/agent-hosts": [1770, 1936],
+  "/guides/agent-hosts": [1650, 1936],
   "/guides/content-pipeline": [960, 1033],
   "/guides/openclaw-model-provider": [720, 888],
   "/guides/x402-and-mpp": [760, 845],
