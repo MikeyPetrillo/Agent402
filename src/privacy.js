@@ -219,9 +219,10 @@ so every claim below is verifiable in code.</p>
     made inside that time copies it (see Backups below);</li>
     <li>a job or task you start with a job-done notice keeps what the notice needs in the server's memory only,
     never in the job record, the state database or a backup: a notify URL (the <code>X-Agent402-Notify-Url</code>
-    header, or the connector's <code>org.agent402/notify-url</code>), or one email address
-    (<code>notifyEmail</code>, the <code>X-Agent402-Notify-Email</code> header, or the connector's
-    <code>org.agent402/notify-email</code>). Both are optional and used only to send that one notice. Each is
+    header, or the connector's <code>org.agent402/notify-url</code>), or, for a job paid with a card-credits key
+    that asks for one (<code>notifyEmail</code> or the <code>X-Agent402-Notify-Email</code> header), the email
+    address that balance's card purchase gave us, where its receipts already go; a notice is never sent to any other
+    address, so no new address is collected for it. Both are optional and used only to send that one notice. Each is
     deleted once its notice is sent or given up, the job is canceled, or the job's record expires (${jobs.keptFor}
     after it was created), whichever comes first. The notice names the job's id and final status (and, for an email,
     the link to a completed result), never the result itself or who asked. An email notice is sent through the same

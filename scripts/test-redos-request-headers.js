@@ -179,6 +179,8 @@ const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer",
     "upstream-key arrivedInClear (x-forwarded-proto, forwarded, cf-visitor, x-forwarded-for)": (v) => upstreamKey.arrivedInClear({ headers: { "x-forwarded-proto": v, forwarded: v, "cf-visitor": v, "x-forwarded-for": v }, socket: { remoteAddress: "127.0.0.1" }, ip: "127.0.0.1" }, { hops: 1 }),
     "mcp-http lenientMcpAccept (accept)": (v) => mcpHttp.lenientMcpAccept(v),
     "job-notify checkedEmail (x-agent402-notify-email)": (v) => jobNotify.checkedEmail(v),
+    // The whole check an email request meets: true/"account", then the address against the proven one.
+    "job-notify validateEmail (x-agent402-notify-email)": (v) => { try { return jobNotify.createJobNotices({ env: { JOB_NOTIFY: "on" }, signingKey: "k" }).validateEmail(v, "h", { accountEmail: "a@b.test" }); } catch (e) { if (e?.statusCode === 400) return null; throw e; } },
     "job-notify URL rules (x-agent402-notify-url)": (v) => { try { return priceWebhooks.parseTarget(v); } catch (e) { if (e?.statusCode === 400) return null; throw e; } },
     "consent-region consentRegionRoute (cf-ipcountry)": (v) => consentRegion.consentRegionRoute({ get: () => v }, { set() { return this; }, json() { return this; } }),
     // Read only on the trusted CDN path (CDN_PROXY on), which the boots below run without.

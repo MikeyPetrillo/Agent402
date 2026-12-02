@@ -250,7 +250,10 @@ ok(cr.disableByPaymentIntent("pi_nope") === null, "an unknown PaymentIntent disa
 
 // disabled keys; operator status without key material; persistence across reload
 ok(cr.setDisabled(m1.keyId, true) && cr.authorize(KEY, 0.001).reason === "disabled", "operator can disable a key; it then refuses");
+// The proven address a job-done email may go to: the presented key's checkout email.
+ok(await cr.emailOfKey(KEY) === null, "a disabled balance names no address for a job-done email");
 cr.setDisabled(m1.keyId, false);
+ok(await cr.emailOfKey(KEY) === "c@x.com" && await cr.emailOfKey(`a402_ck_${"z".repeat(43)}`) === null && await cr.emailOfKey("c@x.com") === null && await cr.emailOfKey(null) === null, "emailOfKey: a presented key's checkout email; an unknown or malformed key names none");
 const st = cr.status();
 ok(st.keys === 1 && st.loadedUsd === 20 && st.outstandingUsd === 19.994 && st.rows[0].keyId === m1.keyId && !JSON.stringify(st).includes(KEY) && !JSON.stringify(st).includes(a.hash), "operator status has totals + key ids and never the key or its hash");
 cr = mk();
