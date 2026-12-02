@@ -1402,7 +1402,7 @@ const SKILL_PACKS_ALL = [
     slug: "marine-weather",
     title: "Marine weather",
     tagline:
-      "Marine weather for a point at sea in one call: wave and swell height, the Douglas sea state, sea temperature, wind at sea and the stretches of hours inside your limits, with the land forecast and today's daylight.",
+      "Marine weather for a point at sea in one call: the Douglas sea state, swell, sea temperature, wind at sea and the stretches of hours inside your limits, with the land forecast and today's daylight.",
     useCase:
       "An agent planning time on the water needs a yes or no with hours attached, not a wave chart: whether the sea and the wind stay inside the crew's limits, and when. Common triggers: a sailing or charter agent picking a departure, a dive or fishing trip planner, a marine works scheduler, or a coastal event checking the sea. The three tools run independently on the same coordinates and come back in one envelope. For planning, not navigation.",
     toolSlugs: [
