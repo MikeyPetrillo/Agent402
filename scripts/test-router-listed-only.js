@@ -222,7 +222,12 @@ const PASSING = { routable: true, networks: ["eip155:8453", "solana:5eykt4UsFv8P
   PUBLIC_TEXT.push(["the legend", DISPATCH_REASONS.listed_only]);
   ok(DISPATCH_REASONS.listed_only === "the router lists this seller and does not buy from it; a buyer can pay it directly", "the legend is the neutral sentence");
   ok(PUBLIC_TEXT.length >= 11 && PUBLIC_TEXT.every(([, t]) => typeof t === "string" && t.length > 20), `every public text was collected (${PUBLIC_TEXT.length})`);
-  for (const [where, text] of PUBLIC_TEXT) {
+  // Field names that are a price breakdown, not a reason: the route-execute
+  // quote's resale margin (src/tools/route-execute.js resaleMarginFields) on any
+  // seller the router could buy from once eligible.
+  const PRICE_FIELDS = /"resaleMarginUsd":/g;
+  for (const [where, raw] of PUBLIC_TEXT) {
+    const text = raw.replace(PRICE_FIELDS, '"":');
     const hit = text.match(REASON_WORDS);
     ok(!hit && !text.includes(OLD_CODE), `${where} gives no reason for the listing-only status${hit ? ` (found ${JSON.stringify(hit[0])})` : ""}`);
   }
