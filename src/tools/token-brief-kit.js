@@ -156,6 +156,12 @@ export function authorityBucket(mintDisabled, freezeDisabled) {
  *  that want the named flags. Buckets, never raw figures: liquidity and
  *  holdings drift all day, and only a bucket crossing is worth a paid re-run. */
 export const TOKEN_SIGNAL_KEYS = Object.freeze(["mintAuthority", "freezeAuthority", "lpLocked", "topHolders"]);
+// What the topHolders bucket measures. A baseline stored under another
+// measure (or none: every baseline before the on-chain read) is not compared
+// on concentration: the first probe under this one re-bases it quietly, so a
+// change of measure is never mailed as a change in the token. Change this name
+// whenever the measure changes.
+export const TOP_HOLDERS_MEASURE = "largest-10-accounts-onchain";
 
 export async function probeTokenBrief(mintInput) {
   const mint = normMint(mintInput);
@@ -172,6 +178,7 @@ export async function probeTokenBrief(mintInput) {
     freezeAuthority: auth.freeze,
     lpLocked: lpLockedBucket(safety?.lpLockedPct),
     topHolders: concentrationBucket(safety?.holders?.topHoldersPct),
+    topHoldersMeasure: TOP_HOLDERS_MEASURE,
   };
   return {
     mint,
@@ -191,6 +198,8 @@ export function describeTokenChanges(prev, next) {
   if (!prev || !next) return out;
   const label = { mintAuthority: "Mint authority", freezeAuthority: "Freeze authority", lpLocked: "LP locked", topHolders: "Top-10 holder concentration" };
   for (const k of TOKEN_SIGNAL_KEYS) {
+    // Two concentration buckets of different measures say nothing about the token.
+    if (k === "topHolders" && prev.topHoldersMeasure !== next.topHoldersMeasure) continue;
     if (prev[k] !== next[k]) out.push(`${label[k]}: ${prev[k]} -> ${next[k]}`);
   }
   return out;

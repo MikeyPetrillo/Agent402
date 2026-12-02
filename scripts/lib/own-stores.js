@@ -28,6 +28,8 @@ export function ownStoreEnv(label = "server") {
     ...storeEnv(dir),
     STATE_DATABASE_URL: "", LEDGER_JOURNAL_REDIS: "",
     TRAFFIC_DIR: join(dir, "traffic"),
+    // Every store that falls back to the data root (src/data-root.js).
+    AGENT402_DATA_DIR: dir,
     HANGUP_FORGIVE_FILE: join(dir, "hangup-forgiveness.json"),
     LATE_SETTLE_FILE: join(dir, "late-settlements.json"),
     // The per-call count documents (src/sql-query-stats.js, src/x-search-stats.js).

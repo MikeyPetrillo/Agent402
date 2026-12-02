@@ -99,6 +99,7 @@
 // MPP_SUBSCRIPTIONS=off to disarm it while the rest of the MPP stack stays up.
 // Deliberately NOT gated on TEMPO_API_KEY: that key is the relay credential for
 // tempo/charge, and no subscription call ever touches the relay.
+import { dataRoot } from "./data-root.js";
 import { readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
 import { shortPayer } from "./verify-failure-log.js";
 import { assertSigningAllowed } from "./signing-halt.js";
@@ -665,7 +666,7 @@ export function periodMs(periodCount = PERIOD_COUNT, periodUnit = PERIOD_UNIT) {
 // first load, and the file is kept current by write-through. Prod runs one
 // replica, so this is single-writer in practice; it is written to survive two.
 // ---------------------------------------------------------------------------
-const STORE_PATH = () => join(existsSync("/data") ? "/data" : "/tmp", "mpp-subscriptions.json");
+const STORE_PATH = () => join(dataRoot(), "mpp-subscriptions.json");
 
 function readFile(path) {
   try { const v = JSON.parse(readFileSync(path, "utf8")); return v && typeof v === "object" ? v : {}; } catch { return {}; }

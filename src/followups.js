@@ -20,6 +20,7 @@
 // kept: a reply reaches our mailbox with its own address, so the stored copy
 // is needed only to send. Finished records (no address) are deleted
 // RECORD_KEEP_MS after the purchase.
+import { dataRoot } from "./data-root.js";
 import { monitorSalesEnabled } from "./wind-down.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -61,7 +62,7 @@ const esc = escapeHtml;
 const hdr = (s, n = 120) => headerText(s, n);
 
 export function defaultStorePath() {
-  return join(existsSync("/data") ? "/data" : "/tmp", "followups.json");
+  return join(dataRoot(), "followups.json");
 }
 
 /**

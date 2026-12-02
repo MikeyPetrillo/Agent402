@@ -108,10 +108,12 @@ export function meteredQuoteRawUsd(markedUpUsd) {
  * @param {object} p
  * @param {number} p.upstreamUsd  what the call actually cost us upstream
  * @param {number} p.ceilingUsd   the tier price the buyer authorized
+ * @param {boolean} [p.settles]  true for an on-chain upto settle: the amount
+ *                               carries one settlement's fixed part
  * @returns {number|null} USD to settle, or null when it cannot be metered
  *                        (unknown cost, or nothing to bill against)
  */
-export function meteredUsd({ upstreamUsd, ceilingUsd }) {
+export function meteredUsd({ upstreamUsd, ceilingUsd, settles = false }) {
   const ceiling = Number(ceilingUsd);
   if (!Number.isFinite(ceiling) || ceiling <= 0) return null;
   // An unreported cost must NEVER silently become a cheap settle: without a
@@ -127,7 +129,17 @@ export function meteredUsd({ upstreamUsd, ceilingUsd }) {
   if (markup == null) return null;
   // Our floor (what a request is worth) and the rail's floor (what it will
   // accept) are different things and both apply.
-  const metered = Math.max(METER_FLOOR_USD, METER_MIN_SETTLE_USD, up * markup);
+  //
+  // An on-chain `upto` settle (`settles`) is itself one settlement, so it
+  // carries the fixed part the quote carries, by the quote's own rule
+  // (meteredQuoteRawUsd): usage marked up plus the floor, or the smallest
+  // settle on the plateau. Usage never exceeds the worst case the quote was
+  // built from, so this stays at or under the quote the buyer signed (the cap
+  // below holds it there whatever happens). A credits debit or a channel
+  // voucher is no settlement of its own and bills usage alone.
+  const metered = settles
+    ? meteredQuoteRawUsd(up * markup)
+    : Math.max(METER_FLOOR_USD, METER_MIN_SETTLE_USD, up * markup);
   // Never above what the buyer authorized. The margin clamp already bounds
   // upstream well under the tier price, so this cap should never bind - it is here because "should never" is not
   // an argument to skip the check on something that moves money.
@@ -286,7 +298,10 @@ export function applyMeteredSettlement({ result, req, tool, res, enabled, setOve
     // catalog floor. Flat tiers keep the tier price.
     const quoted = Number(req?.__meteredQuoteUsd);
     const ceilingUsd = Number.isFinite(quoted) && quoted > 0 ? quoted : Number(String(tool?.price ?? "").replace(/[^0-9.]/g, ""));
-    const amount = meteredUsd({ upstreamUsd: upstream, ceilingUsd });
+    // Only an x402 `upto` payment is settled on chain per call; a credits hold
+    // or a channel voucher is not, so neither carries a settlement's fixed part.
+    const settles = req?.creditsSettled !== true && paymentSchemeOf(req) === "upto";
+    const amount = meteredUsd({ upstreamUsd: upstream, ceilingUsd, settles });
     if (amount == null || res?.headersSent) return null;
     // Credits: no x402 middleware is settling this response, so no settlement
     // override; the credits gate reads X-Metered-Usd on finish and debits it.

@@ -70,8 +70,8 @@ on:
         description: "Only slugs starting with this (e.g. 'skill-' for the skill packs)."
         default: ""
       max_spend_usd:
-        description: "PER-BATCH spend cap."
-        default: "2"
+        description: "PER-BATCH spend cap (hard). A batch signs at most its planned total plus a margin for retries, and never past this."
+        default: "5"
 
 permissions:
   contents: read
@@ -119,7 +119,7 @@ jobs:
           SLUGS: ${{ inputs.slugs }}
           # PER BATCH, not per pass: the estimate is checked inside each batch,
           # so a 4-batch tail pass needs roughly a quarter of its total here.
-          MAX_SPEND_USD: ${{ inputs.max_spend_usd || '2' }}
+          MAX_SPEND_USD: ${{ inputs.max_spend_usd || '5' }}
           BATCH_COUNT: ${{ inputs.batches || '4' }}
           BATCH_INDEX: ${{ matrix.batch }}
           # The matrix above has this many jobs; more batches would leave routes unbought.

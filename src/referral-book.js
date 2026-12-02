@@ -52,6 +52,7 @@
 // A SEND IN FLIGHT. The delivered mark carries `sendingUntil`: while that
 // time has not passed the answer may still be going out, and the sweep does
 // not close the entry (the send's own end closes it, or takes the mark back).
+import { dataRoot } from "./data-root.js";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -102,7 +103,7 @@ export const EXPIRY_SLACK_MS = 120_000;
 // REFERRAL_BOOK_FILE, else under /data when that volume exists, else under the
 // system temp directory (as the other file stores do), so the book survives a
 // restart in every mode.
-export const referralBookFile = () => (process.env.REFERRAL_BOOK_FILE || join(existsSync("/data") ? "/data" : tmpdir(), "agent402-referral-settlements.json"));
+export const referralBookFile = () => (process.env.REFERRAL_BOOK_FILE || join(dataRoot(), "agent402-referral-settlements.json"));
 const defaultFile = referralBookFile;
 
 export function createReferralBook({ doc = null, file = defaultFile(), now = Date.now, log = console, maxEntries = MAX_ENTRIES, maxPerPayer = PER_PAYER_MAX, maxDropped = DROPPED_MAX } = {}) {

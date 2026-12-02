@@ -18,6 +18,7 @@
 // compacted and written in a turn of its own. A write that does not
 // land keeps the key waiting for the next tick. Nothing here throws to a
 // caller: a store that cannot be read is a cold key, as before.
+import { dataRoot } from "./data-root.js";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -39,7 +40,7 @@ export function createScanStateStore({ name, collection, env, keyOk, compact, ex
   const enabled = (e = process.env) => String(e[env.enabled] || "").trim().toLowerCase() !== "off";
 
   let fileDoc = null;
-  const fileOf = () => process.env[env.file] || join(existsSync("/data") ? "/data" : tmpdir(), `${name}.json`);
+  const fileOf = () => process.env[env.file] || join(dataRoot(), `${name}.json`);
   const docOf = () => (fileDoc ||= createJsonDocument({ name, file: fileOf(), log: () => {} }));
   const fileBody = (b) => (b && typeof b === "object" && b.wallets && typeof b.wallets === "object" ? b : { v: 1, wallets: {} });
   function pruneWallets(wallets, now = Date.now()) {

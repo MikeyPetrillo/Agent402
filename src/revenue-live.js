@@ -8,6 +8,7 @@
 // instant and public RPCs see at most one scan a minute; a flaky chain shows
 // "unavailable" for that rail instead of breaking the page. Balances and
 // transfers are public on-chain data — this page just saves the tab-cycling.
+import { dataRoot } from "./data-root.js";
 import { tempoSelfRecipient, tempoDiscoveryInfo } from "./mpp-tempo.js";
 import { tempoTokenLabel } from "./tempo-currencies.js";
 import { existsSync } from "node:fs";
@@ -694,7 +695,7 @@ const loggedChunkFailure = new Set();
 // needs it and written after each refresh that changed it. A store that
 // cannot be read, or a body this build does not read, is no state: every
 // rail reads its whole window, as before (logged once).
-const WINDOW_SCAN_FILE = process.env.REVENUE_WINDOW_SCAN_FILE || join(existsSync("/data") ? "/data" : tmpdir(), "revenue-window-scan.json");
+const WINDOW_SCAN_FILE = process.env.REVENUE_WINDOW_SCAN_FILE || join(dataRoot(), "revenue-window-scan.json");
 const windowScanDoc = createJsonDocument({ name: "revenue-window-scan", file: WINDOW_SCAN_FILE, log: () => {}, importFromFile: false, writeThroughFiles: false });
 let windowScans = null;
 let windowScansLoad = null;
@@ -1977,7 +1978,7 @@ let refreshing = null;
 // failure just falls back to the old in-memory behavior. Carried-forward
 // balances keep their original balanceAsOf, so the card honestly shows
 // "live · cached" rather than a fake-fresh reading.
-const LASTGOOD_PATH = join(existsSync("/data") ? "/data" : "/tmp", "revenue-lastgood.json");
+const LASTGOOD_PATH = join(dataRoot(), "revenue-lastgood.json");
 const lastGoodDoc = createJsonDocument({ file: LASTGOOD_PATH, log: () => {} });
 let diskLastGood = lastGoodDoc.loadSync(null); // first boot or unreadable: in-memory behavior
 // onLoad also runs when a failed load's background re-read lands.

@@ -22,7 +22,7 @@ Add `"diarize": true` for speaker labels and word times (model-backed), at the s
 
 ## Subtitles (SRT)
 
-Add `"format": "srt"` and the answer also carries `srt`: the transcript as a SubRip (`.srt`) document, cut from the word times. The call is served by the same model as `"diarize": true`, at the same price and cap, and `words` and `speakers` come with it. The answer stays JSON; write the `srt` string to a file.
+Add `"format": "srt"` and the answer also carries `srt`: the transcript as a SubRip (`.srt`) document, cut from the word times. The call is served by the same model as `"diarize": true`, at the same price and cap, and `words` and `speakers` come with it. It cannot be combined with `model`: the subtitle times come from that model's word timestamps, so a call that names another model with `"format": "srt"` is refused with a 400. The answer stays JSON; write the `srt` string to a file.
 
 ```json
 { "url": "https://agent402.tools/fixtures/sample-speech.wav", "format": "srt" }

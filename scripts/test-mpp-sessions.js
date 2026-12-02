@@ -394,6 +394,82 @@ await test("per-payer and total caps drop only the session offer; a route above 
   await g.app.close();
 });
 
+await test("an Idempotency-Key replayed on a session call is refused before any hold: one charge, whatever arrives", async () => {
+  const s = await scene();
+  const H = { headers: { "Idempotency-Key": "k-session-1" } };
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`, H);
+  assert.equal(a.res.status, 200);
+  const id = a.payload.channelId;
+  const spent1 = (await channelOf(s, id)).spent;
+  const again = await s.buyer.pay(`${s.app.base}/api/ok`, H);
+  assert.equal(again.res.status, 409, "the replay is refused");
+  assert.match(JSON.stringify(await again.res.json()), /already served/);
+  assert.equal((await channelOf(s, id)).spent, spent1, "nothing more was held");
+  assert.equal(s.charged.length, 1, "one charge");
+  // Another key, or the same key with another body or route, is a new call.
+  assert.equal((await s.buyer.pay(`${s.app.base}/api/ok`, { headers: { "Idempotency-Key": "k-session-2" } })).res.status, 200);
+  assert.equal(s.charged.length, 2);
+  // Two at once under one key: one runs and is charged, the other is refused.
+  const both = await Promise.all([0, 1].map(() => s.buyer.pay(`${s.app.base}/api/slow`, { headers: { "Idempotency-Key": "k-race" } })));
+  assert.deepEqual(both.map((x) => x.res.status).sort(), [200, 409]);
+  assert.equal(s.charged.length, 3, "the race charged once");
+  // A call that did not end 200 frees its key: the retry runs.
+  const f = await s.buyer.pay(`${s.app.base}/api/fail`, { headers: { "Idempotency-Key": "k-fail" } });
+  assert.equal(f.res.status, 500);
+  await new Promise((r) => setTimeout(r, 50));
+  const f2 = await s.buyer.pay(`${s.app.base}/api/fail`, { headers: { "Idempotency-Key": "k-fail" } });
+  assert.equal(f2.res.status, 500, "a failed call's key is free for the retry, and the retry is not charged either");
+  assert.equal(s.charged.length, 3);
+  await s.app.close();
+});
+
+await test("the total cap is the service's: another replica's holds in the shared tally withhold this one's", async () => {
+  const { createMemoryLimits } = await import("../src/shared-limits.js");
+  const shared = createMemoryLimits();
+  const s = await scene({ envOver: { MPP_SESSION_GLOBAL_MAX_UNSETTLED_USD: "0.03", MPP_SESSION_SETTLE_MIN_USD: "5" }, app: { shared } });
+  assert.equal((await s.buyer.pay(`${s.app.base}/api/ok`)).res.status, 200);
+  assert.equal((await shared.counterGet("mpp-session", "unsettled")).value, Number(U(0.01)), "a kept hold is in the shared tally");
+  // Another replica holds 0.02 more: this process's own figure is still 0.01.
+  await shared.counterAdd("mpp-session", "unsettled", Number(U(0.02)), 60_000);
+  const over = await s.buyer.pay(`${s.app.base}/api/ok`);
+  assert.equal(over.res.status, 402, "over the shared total, the session credential is set aside");
+  assert.equal((await shared.counterGet("mpp-session", "unsettled")).value, Number(U(0.03)), "a refused reservation is taken back");
+  // A failed call gives its reservation back.
+  await shared.counterAdd("mpp-session", "unsettled", -Number(U(0.02)), 60_000);
+  const f = await s.buyer.pay(`${s.app.base}/api/fail`);
+  assert.equal(f.res.status, 500);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal((await shared.counterGet("mpp-session", "unsettled")).value, Number(U(0.01)), "the failed call's reservation is back");
+  // The sweep sets the tally to what the channels say.
+  await shared.counterAdd("mpp-session", "unsettled", 999, 60_000);
+  await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal((await shared.counterGet("mpp-session", "unsettled")).value, Number(U(0.01)), "the sweep's reading replaces the tally");
+  await s.app.close();
+});
+
+await test("the books' guard: only a call whose hold is kept is a sale (mppSessionCallKept, read where the server books a sale)", async () => {
+  const verdicts = [];
+  // Read the guard after the gate's own finish listener, as the server's sale
+  // booking does (it runs on the answer's finish, after the route).
+  const probe = (req, res) => res.once("finish", () => setImmediate(() => verdicts.push({ path: req.path, session: !!sessions.mppSessionCallOf(req), kept: sessions.mppSessionCallKept(req, res), status: res.statusCode })));
+  const s = await scene({ app: { probe } });
+  assert.equal((await s.buyer.pay(`${s.app.base}/api/ok`)).res.status, 200);
+  assert.equal((await s.buyer.pay(`${s.app.base}/api/fail`)).res.status, 500);
+  assert.equal((await s.buyer.pay(`${s.app.base}/api/stored`)).res.status, 200);
+  await new Promise((r) => setTimeout(r, 50));
+  const paid = verdicts.filter((v) => v.session);
+  const by = (p) => paid.find((v) => v.path === p);
+  assert.equal(by("/api/ok")?.kept, true, "a 200 served to the buyer is kept: one sale");
+  assert.equal(by("/api/fail")?.kept, false, "a 500 is not kept: no sale");
+  assert.equal(by("/api/stored")?.kept, false, "an answer served again from the idempotency store is not kept: no second sale");
+  const unpaid = verdicts.filter((v) => !v.session);
+  assert.ok(unpaid.length >= 3 && unpaid.every((v) => v.kept === false), "a request with no session call is never read as a kept session call");
+  const { serverSource } = await import("./lib/server-source.js");
+  const server = serverSource();
+  assert.match(server, /if \(mppSessionCallOf\(req\) && !mppSessionCallKept\(req, res\)\) return;/, "the server's sale booking returns for an unkept session call");
+  await s.app.close();
+});
+
 await test("the sweep settles on its schedule and collects exactly what was spent", async () => {
   const s = await scene({ envOver: { MPP_SESSION_SETTLE_MIN_USD: "0.02" } });
   const a = await s.buyer.pay(`${s.app.base}/api/ok`);

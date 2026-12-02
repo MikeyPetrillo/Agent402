@@ -69,7 +69,7 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
   // any other pair answers the empty record. st.keyReadDelayMs delays it
   // (st.keyReadDelayFor(pair), when set, per pair).
   const chainKeys = new Set();
-  const st = { keyReadDelayMs: 0, keyReadDelayFor: null, keyReads: 0, codeReads: 0, tempoCodes: new Map(), verifyDelayMs: 0, settleDelayMs: 250, readDelayMs: 0, readDelayFor: null, llmDelayMs: 0, llmStatus: 0, images: 0, captures: 0, expired: 0, stripeCapture: "decline", verifies: 0, settleAttempts: 0, settled: 0, refused: 0, completions: 0, reads: 0, byAccount: new Map() };
+  const st = { keyReadDelayMs: 0, keyReadDelayFor: null, keyReads: 0, codeReads: 0, tempoCodes: new Map(), verifyDelayMs: 0, settleDelayMs: 250, readDelayMs: 0, readDelayFor: null, llmDelayMs: 0, llmStatus: 0, llmInFlight: 0, llmPeak: 0, images: 0, captures: 0, expired: 0, stripeCapture: "decline", verifies: 0, settleAttempts: 0, settled: 0, refused: 0, completions: 0, reads: 0, byAccount: new Map() };
   // What reached the stubs, in order: { t: "settle", id } when a settle call
   // arrives and { t: "upstream", path } when a model call does, so a test
   // can read which came first. st.settleAnswer (when set) answers a settle
@@ -207,7 +207,11 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
       }
       if (req.method === "POST" && /chat\/completions/.test(path)) {
         st.completions++;
-        await sleep(st.llmDelayMs);
+        // The most chat calls the stub held at once (st.llmPeak, reset by the
+        // suite): a burst that reached the upstream together reads its size here.
+        st.llmInFlight++;
+        st.llmPeak = Math.max(st.llmPeak, st.llmInFlight);
+        try { await sleep(st.llmDelayMs); } finally { st.llmInFlight--; }
         if (st.llmStatus >= 400) return reply(st.llmStatus, { error: { message: "stub upstream error", code: st.llmStatus } });
         // A streamed call: st.llmStreamFrames(j) gives the SSE frames (strings).
         if (j.stream === true && typeof st.llmStreamFrames === "function") {

@@ -39,6 +39,7 @@
 // its key), and an entry is removed once Postgres holds its effect. A credit
 // token is never journaled, only its hash.
 
+import { dataRoot } from "../data-root.js";
 import Database from "better-sqlite3";
 import { existsSync, statSync } from "node:fs";
 import { join, basename } from "node:path";
@@ -172,7 +173,7 @@ function prepareSqlite(db) {
   };
 }
 
-const defaultPath = () => process.env.DECIDE_LEDGER_DB || join(existsSync("/data") ? "/data" : "/tmp", "agent402-decide.db");
+const defaultPath = () => process.env.DECIDE_LEDGER_DB || join(dataRoot(), "agent402-decide.db");
 
 /**
  * Open the ledger. Without a state database every method is synchronous;

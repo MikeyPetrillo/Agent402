@@ -55,7 +55,14 @@ const SEED = randomBytes(6).toString("hex");
 const RATE = String(20_000 + Math.floor(Math.random() * 180_000));
 // A signing key of the suite's own, so a Lightning sale's signed receipt is read too.
 const RECEIPT_KEY = Buffer.from(generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" })).toString("base64");
-const srv = await bootPaidServer({ label: "ln-on", env: { ...common, RECEIPT_SIGNING_KEY: RECEIPT_KEY, RECEIPT_SIGNING_KEY_ID: "test-ln", MPP_LIGHTNING: "on", LIGHTNING_NETWORK: "regtest", LIGHTNING_WALLET_MNEMONIC: `test-fake:${SEED}`, LIGHTNING_MEMORY_STORE: "on", LIGHTNING_TEST_RATE_USD: RATE } });
+// The sales ledger of this boot, read for the sale row's buyer location, and a
+// CDN in front of it (the origin secret proves a request came through it).
+const { mkdtempSync } = await import("node:fs");
+const { tmpdir } = await import("node:os");
+const { join } = await import("node:path");
+const SALES_DB = join(mkdtempSync(join(tmpdir(), "ln-sales-")), "sales.db");
+const ORIGIN_SECRET = randomBytes(16).toString("hex");
+const srv = await bootPaidServer({ label: "ln-on", env: { ...common, SALES_LEDGER_DB: SALES_DB, CDN_PROXY: "cloudflare", CDN_ORIGIN_SECRET: ORIGIN_SECRET, TRUST_PROXY_HOPS: "1", RECEIPT_SIGNING_KEY: RECEIPT_KEY, RECEIPT_SIGNING_KEY_ID: "test-ln", MPP_LIGHTNING: "on", LIGHTNING_NETWORK: "regtest", LIGHTNING_WALLET_MNEMONIC: `test-fake:${SEED}`, LIGHTNING_MEMORY_STORE: "on", LIGHTNING_TEST_RATE_USD: RATE } });
 const preimageFor = (hash) => { for (let n = 1; n < 500; n++) { const p = fakePreimageFor(SEED, n); if (createHash("sha256").update(Buffer.from(p, "hex")).digest("hex") === hash) return p; } return null; };
 const pay = (ch) => Credential.serialize(Credential.from({ challenge: ch, payload: { preimage: preimageFor(ch.request.methodDetails.paymentHash) } }));
 try {
@@ -89,6 +96,23 @@ try {
   ok(claims && JSON.stringify(claims).includes(ch.request.methodDetails.paymentHash) && /mpp-lightning/.test(JSON.stringify(claims)), "on: the signed receipt names the rail and the payment hash");
   const again = await fetch(`${srv.url}${OWN_TOOL}`, { headers: { Authorization: pay(ch) } });
   ok(again.status === 402, "on: the spent proof is refused the second time");
+
+  // A Lightning sale's ledger row carries the buyer's country and region, read
+  // from the CDN's headers on a request proven to come through it, the same as
+  // every other rail's sale.
+  {
+    const { ORIGIN_AUTH_HEADER } = await import("../src/cdn-client-ip.js");
+    const viaCdn = { "x-forwarded-for": "104.16.0.9", "cf-connecting-ip": "203.0.113.7", "cf-ipcountry": "DE", "cf-region-code": "DE-BY", [ORIGIN_AUTH_HEADER]: ORIGIN_SECRET };
+    const r2 = await fetch(`${srv.url}${OWN_TOOL}`, { headers: viaCdn });
+    const ch2 = lightningChallenge(r2.headers.get("www-authenticate"));
+    const p2 = await fetch(`${srv.url}${OWN_TOOL}`, { headers: { ...viaCdn, Authorization: pay(ch2) } });
+    await p2.text();
+    const { default: Database } = await import("better-sqlite3");
+    const h2 = ch2.request.methodDetails.paymentHash;
+    let row = null;
+    await waitUntil(() => { try { const d = new Database(SALES_DB, { readonly: true }); row = d.prepare("SELECT rail, network, tx, buyer_country, buyer_region FROM sales WHERE tx = ?").get(h2) || null; d.close(); } catch { row = null; } return !!row; }, { stepMs: 100 });
+    ok(p2.status === 200 && row && row.buyer_country === "DE" && row.buyer_region === "DE-BY", `on: the Lightning sale's ledger row carries the buyer's country and region (${JSON.stringify(row)})`);
+  }
 
   // A run that fails after the payment is owed.
   const fr = await fetch(`${srv.url}/api/x402-audit`);

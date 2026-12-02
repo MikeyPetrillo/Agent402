@@ -33,6 +33,7 @@
 // source's host. The renderer below escapes everything and turns into a link
 // only an http(s) URL on a cited host, so a hostile answer, snippet or
 // question renders as text.
+import { dataRoot } from "./data-root.js";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
@@ -104,7 +105,7 @@ export function shareRecord({ id, query, answer, citations, now = Date.now() }) 
 
 const fileDir = () => {
   const own = String(process.env.ANSWER_SHARE_DIR || "").trim();
-  return own || join(existsSync("/data") ? "/data" : "/tmp", COLLECTION);
+  return own || join(dataRoot(), COLLECTION);
 };
 
 function createFileStore(dir) {

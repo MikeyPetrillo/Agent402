@@ -61,6 +61,7 @@
 // new one booted). In that mode create/get/complete/fail/cancel/settle/sweep
 // return promises (documented at each); atCapacity and activeCount stay
 // synchronous and count this process's own live runs.
+import { dataRoot } from "./data-root.js";
 import { PUSH_EXCEPTION } from "./tempo-push-debts.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { randomBytes } from "node:crypto";
@@ -105,7 +106,7 @@ const BOOT_ID = randomBytes(8).toString("hex");
 const DATA_ROOT = () => {
   const own = String(process.env.AGENT402_TASK_DATA_DIR || "").trim();
   if (own) return own;
-  return existsSync("/data") ? "/data" : "/tmp";
+  return dataRoot();
 };
 const DEFAULT_DIR = () => join(DATA_ROOT(), "mcp-tasks");
 /** A sibling store directory on the same volume (the HTTP async jobs use "async-jobs"). */

@@ -30,8 +30,9 @@ const wf = load(WF_TEXT);
 
 // Scripts a step runs on every shard because the others need what they leave
 // (OCR data, apt packages), and scripts that split their own work by the
-// shard rule. Neither may carry a shard `if:`.
-const SETUP = new Set(["fetch-tessdata.js"]);
+// shard rule. Neither may carry a shard `if:`. ci/redis-appendonly.js turns
+// Redis persistence on before the journal suites of every shard.
+const SETUP = new Set(["fetch-tessdata.js", "ci/redis-appendonly.js"]);
 const SELF_SHARDED = new Set(["test-redos-free-tier.js"]);
 
 const live = (run) => String(run || "").split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
@@ -84,7 +85,7 @@ function analyze(w) {
     const note = (s, k) => { if (!ran.has(s)) ran.set(s, []); ran.get(s).push(k); };
     for (const step of job.steps || []) {
       const refs = scriptRefs(step.run);
-      if (definesT(step.run)) expected.push(...refs);
+      if (definesT(step.run)) expected.push(...refs.filter((r) => !SETUP.has(r)));
       else for (const r of refs) {
         if (SETUP.has(r) || SELF_SHARDED.has(r)) {
           if (step.if !== undefined) problems.push(`${key}: ${r} carries if: ${step.if}, but it runs in every shard`);
@@ -113,7 +114,7 @@ function analyze(w) {
         if (!runsHere) continue;
         for (const s of scriptRefs(step.run)) if (!SETUP.has(s) && !SELF_SHARDED.has(s)) note(s, k);
       }
-      for (const s of readFileSync(rec, "utf8").split("\n").filter(Boolean)) note(s, k);
+      for (const s of readFileSync(rec, "utf8").split("\n").filter(Boolean)) if (!SETUP.has(s)) note(s, k);
     }
     const counts = new Map();
     for (const s of expected) counts.set(s, (counts.get(s) || 0) + 1);

@@ -55,3 +55,10 @@ if (!String(process.env.STATS_DB_DIR || "").trim()) {
 if (!String(process.env.SANCTIONS_EVENTS_FILE || "").trim()) {
   process.env.SANCTIONS_EVENTS_FILE = join(process.env.STATS_DB_DIR, "sanctions-events.jsonl");
 }
+// The stores that fall back to the data root (src/data-root.js: followups,
+// alerts, monitors, subscriptions, tasks, memory, PoW and the rest) share the
+// temp directory the same way: a suite gets its own data root beside its
+// stats store unless the caller named one.
+if (!String(process.env.AGENT402_DATA_DIR || "").trim()) {
+  process.env.AGENT402_DATA_DIR = process.env.STATS_DB_DIR;
+}

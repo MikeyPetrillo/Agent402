@@ -23,6 +23,8 @@
 // keep their synchronous signatures by answering from an in-memory mirror of
 // the rows the page reads, the writers queue their inserts in order, and the
 // SQLite file is imported once at the first boot with the database on.
+import { dataRoot } from "./data-root.js";
+import { join } from "node:path";
 import Database from "better-sqlite3";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { basename } from "node:path";
@@ -35,7 +37,7 @@ const HAS_DATA_DIR = existsSync("/data");
 // STATUS_DB_PATH lets the offline tests point at a scratch file. Production
 // uses the persistent volume; without it we fall back to /tmp, which loses
 // history on restart but never blocks a boot.
-const DB_PATH = process.env.STATUS_DB_PATH || `${HAS_DATA_DIR ? "/data" : "/tmp"}/status.db`;
+const DB_PATH = process.env.STATUS_DB_PATH || join(dataRoot(), "status.db");
 // Decided once at load, like every store on this branch: the switch is a
 // variable the operator sets, never a merge.
 const PG = stateDbEnabled();

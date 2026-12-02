@@ -13,7 +13,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { load } from "js-yaml";
 import { expandedDeployWorkflow, rawDeployWorkflow } from "./lib/ci-workflow.js";
-import { evalIf, fillExpressions, rewritePort, testCalls, runBash, serverStepEnv } from "./ci/run-test-job.js";
+import { evalIf, fillExpressions, rewritePort, testCalls, runBash, serverStepEnv, laneJobs, jobShards, rewriteServices, parseGithubEnv, isServerStep, startServices, selectedRuns, localNodeBin, planJob } from "./ci/run-test-job.js";
 import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -81,6 +81,105 @@ try {
   rmSync(tmp, { recursive: true, force: true });
 }
 
+
+// EVERY lane, every shard: --all-lanes --list plans each job publish-gate waits on
+// (read here from the workflow itself), once per matrix shard, and in each one every
+// run step that calls a test is planned to run with the workflow's own scripts.
+{
+  const wf = load(expandedDeployWorkflow()) || {};
+  const rawWf = load(rawDeployWorkflow()) || {};
+  const wantJobs = [].concat(rawWf.jobs["publish-gate"].needs).filter((n) => !["markers", "tree-gate"].includes(n));
+  ok(wantJobs.length >= 15 && JSON.stringify(laneJobs()) === JSON.stringify(wantJobs), `the lanes are publish-gate's test jobs (${wantJobs.length})`);
+  const r = spawnSync(process.execPath, [RUNNER, "--all-lanes", "--list", "--json"], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 << 20 });
+  ok(r.status === 0, `--all-lanes --list --json exits 0${r.status ? `: ${r.stderr.slice(0, 300)}` : ""}`);
+  let all = { runs: [] };
+  try { all = JSON.parse(r.stdout); } catch { ok(false, "--all-lanes --list --json prints JSON"); }
+  const want = wantJobs.flatMap((j) => (rawWf.jobs[j].strategy?.matrix?.shard || [null]).map((shard) => `${j}#${shard}`));
+  const got = all.runs.map((p) => `${p.job}#${p.shard}`);
+  ok(JSON.stringify(got) === JSON.stringify(want), `every lane job is planned once per shard (${got.length} runs)`);
+  const bad = [];
+  for (const p of all.runs) {
+    const job = wf.jobs[p.job];
+    if (p.steps.length !== job.steps.length) bad.push(`${p.job}#${p.shard}: ${p.steps.length} of ${job.steps.length} steps`);
+    const wantSvc = Object.values(job.services || {}).map((x) => String(x.image).split(":")[0]).sort().join(",");
+    if ([...p.services].sort().join(",") !== wantSvc) bad.push(`${p.job}#${p.shard}: services ${p.services} vs ${wantSvc}`);
+    job.steps.forEach((ws, i) => {
+      const tests = testCalls(ws.run);
+      if (!tests.length) return;
+      const ps = p.steps.find((x) => x.index === i);
+      if (!ps || ps.action === "skip") bad.push(`${p.job}#${p.shard} [${i}] ${ws.name} is not planned to run`);
+      else if ([...tests].sort().join() !== [...ps.tests].sort().join()) bad.push(`${p.job}#${p.shard} [${i}] names other scripts`);
+    });
+    if (p.steps.filter((x) => x.action === "server").length > 1) bad.push(`${p.job}#${p.shard}: more than one server step`);
+  }
+  ok(!bad.length, `in every lane and shard, every test-calling step is planned to run with the workflow's scripts${bad.length ? `: ${bad.slice(0, 6).join("; ")}` : ""}`);
+  const skipIds = new Set(all.runs.flatMap((p) => p.steps.filter((x) => x.action === "skip").map((x) => x.rule)));
+  ok([...skipIds].every((id) => ["action", "install", "system-packages", "live-purchase"].includes(id)), `the lanes skip only actions, installs, system packages and the burner's live purchase (${[...skipIds].join(", ")})`);
+  ok(!/job\.services\.[\w-]+\.id/.test(rawDeployWorkflow()), "no lane step needs a service container id (a local run has none): Redis is reached through REDIS_URL");
+  ok(JSON.stringify(selectedRuns({ allLanes: false, job: "test-unit-a2", shard: null })) === JSON.stringify([1, 2, 3].map((shard) => ({ job: "test-unit-a2", shard }))) && selectedRuns({ allLanes: false, job: "test-unit-a2", shard: "2" }).length === 1, "--job runs every shard of a matrix job; --shard narrows it to one");
+  ok(JSON.stringify(jobShards("test")) === "[null]", "a job with no matrix is one run");
+}
+
+// The pieces each lane run applies: shard conditions, service addresses, GITHUB_ENV, the server step.
+ok(evalIf("matrix.shard == 1", false, { shard: 1 }) === true && evalIf("matrix.shard == 1", false, { shard: 2 }) === false && evalIf("matrix.shard == 1", true, { shard: 1 }) === false && evalIf("matrix.shard == 1", false) === null, "matrix.shard == N reads the shard being run (and nothing failed); with no shard it is unknown");
+ok(fillExpressions("${{ matrix.shard }}", { shard: 3 }) === "3" && fillExpressions("${{ matrix.shard }}") === "", "${{ matrix.shard }} fills with the shard");
+ok(rewriteServices("redis://127.0.0.1:6379 postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable localhost:63790", { redisPort: 21001, postgresPort: 21002 }) === "redis://127.0.0.1:21001 postgres://postgres:postgres@127.0.0.1:21002/postgres?sslmode=disable localhost:63790", "service addresses point at the run's own, and only those ports");
+ok(rewriteServices("redis://127.0.0.1:6379", {}) === "redis://127.0.0.1:6379", "with no services nothing is rewritten");
+{
+  const e = parseGithubEnv("A=1\nB=x=y\nMULTI<<EOF\nl1\nl2\nEOF\n# not a var\nC=");
+  ok(e.A === "1" && e.B === "x=y" && e.MULTI === "l1\nl2" && e.C === "" && Object.keys(e).length === 4, "GITHUB_ENV lines (KEY=value and KEY<<DELIM) are read as a runner reads them");
+}
+ok(isServerStep("node src/server.js &\nsleep 1") && isServerStep("PORT=3000 node --import ./a.js --import ./b.js src/server.js > log 2>&1 &\nfor i in 1; do :; done") && !isServerStep("PORT=3001 node src/server.js &\ncurl x") && !isServerStep("PORT=3000 node src/server.js > l 2>&1 &\nPID=$!\nnode t.js; kill $PID") && !isServerStep("node scripts/x.js src/server.js"), "the server step is a background boot on the CI port left running; a boot on its own port, or one the step kills, is an ordinary step");
+{
+  const tmp = mkdtempSync(join(tmpdir(), "rtj-svc-plant-"));
+  try {
+    const raw = rawDeployWorkflow();
+    const p = join(tmp, "svc.yml");
+    writeFileSync(p, raw.replace("image: redis:7-alpine", "image: mysql:8"));
+    const x = spawnSync(process.execPath, [RUNNER, "--all-lanes", "--list", "--json", "--workflow", p], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 << 20 });
+    ok(raw.includes("image: redis:7-alpine") && x.status !== 0 && /cannot stand in for/.test(x.stderr), "control: a service the runner cannot stand in for stops the plan");
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+}
+// startServices with the binaries stubbed: Redis with appendonly on, Postgres with
+// trust auth on loopback and a socket directory of its own, both stopped by stop().
+{
+  const { createServer } = await import("node:net");
+  const dir = mkdtempSync(join(tmpdir(), "rtj-svc-"));
+  const listeners = [], calls = [];
+  const listen = (port) => new Promise((res) => { const s = createServer(() => {}); s.listen(port, "127.0.0.1", res); listeners.push(s); });
+  try {
+    const spawnFn = (cmd, args) => { calls.push([cmd, ...args].join(" ")); listen(Number(args[args.indexOf("--port") + 1])); return { pid: 2 ** 22 + 1, kill() {} }; };
+    const run = (cmd, args) => { calls.push([cmd, ...args].join(" ")); return { status: 0, stderr: "" }; };
+    const svc = await startServices(["redis", "postgres"], dir, { spawnFn, run });
+    ok(svc.redisPort > 0 && svc.redisPort < 32768 && svc.postgresPort > 0 && svc.postgresPort < 32768, `both services on ports below 32768 (${svc.redisPort}, ${svc.postgresPort})`);
+    ok(calls.some((c) => /^redis-server .*--appendonly yes/.test(c) && /--bind 127\.0\.0\.1/.test(c)), "Redis starts on loopback with appendonly on");
+    ok(calls.some((c) => /^initdb .*-U postgres --auth=trust/.test(c)) && calls.some((c) => /^pg_ctl .*-c listen_addresses=127\.0\.0\.1/.test(c) && / -k \S+/.test(c)), "Postgres is a fresh cluster with user postgres, trust auth, loopback and its own socket directory");
+    svc.stop();
+    ok(calls.some((c) => /^pg_ctl .* stop$/.test(c)), "stop() stops Postgres");
+    calls.length = 0;
+    const svc2 = await startServices(["postgres"], dir, { spawnFn, run, serviceEnv: { postgres: { POSTGRES_USER: "decide", POSTGRES_DB: "decide_test" } } });
+    ok(calls.some((c) => /^initdb .*-U decide --auth=trust/.test(c)) && calls.some((c) => /^createdb -h 127\.0\.0\.1 -p \d+ -U decide decide_test$/.test(c)), "the image's POSTGRES_USER and POSTGRES_DB are made as the job names them");
+    svc2.stop();
+    const b4 = planJob("test-unit-b4", undefined, undefined, { shard: 1 });
+    ok(b4.serviceEnv?.postgres?.POSTGRES_USER === "decide" && b4.serviceEnv.postgres.POSTGRES_DB === "decide_test", "the plan carries a job's service settings");
+  } finally { for (const s of listeners) s.close(); rmSync(dir, { recursive: true, force: true }); }
+}
+
+// A setup-node step's version is carried, and the later steps run on a local
+// Node of that major (the package floor step checks `node --version`).
+{
+  const floors = planJob("test-unit-a").steps.filter((x) => x.nodeVersion);
+  const rawUa = (load(rawDeployWorkflow()) || {}).jobs["test-unit-a"].steps;
+  const want = rawUa.map((x, i) => [i, x]).filter(([, x]) => /^actions\/setup-node@/.test(String(x.uses || "")) && x.with?.["node-version"] !== undefined).map(([i, x]) => `${i}:${x.with["node-version"]}`);
+  ok(JSON.stringify(floors.map((x) => `${x.index}:${x.nodeVersion}`)) === JSON.stringify(want) && want.some((w) => w.endsWith(":22")), `every setup-node step's version is in the plan (${want.join(" ")})`);
+  const list = () => ["v22.1.0", "v22.10.2", "v22.9.9", "v20.0.0", "junk"];
+  ok(localNodeBin("22", { nvmDir: "/n", current: "v24.0.0", execPath: "/x/bin/node", list }) === "/n/v22.10.2/bin", "the newest local patch of the asked major is chosen");
+  ok(localNodeBin(24, { nvmDir: "/n", current: "v24.1.0", execPath: "/x/bin/node", list }) === "/x/bin", "the running Node's own major is the running Node");
+  ok(localNodeBin("18", { nvmDir: "/n", current: "v24.0.0", execPath: "/x/bin/node", list }) === null && localNodeBin("lts/*", { list }) === null, "a major with no local install, or no number, is null (the step then fails, naming it)");
+  ok(/no local Node \$\{s\.nodeVersion\}/.test(readFileSync(RUNNER, "utf8")), "the runner fails the setup-node step it cannot mirror rather than run the floor step on another Node");
+}
+
+ok(/const before = untracked\(\);/.test(readFileSync(RUNNER, "utf8")) && /filter\(\(f\) => !before\.has\(f\)\)/.test(readFileSync(RUNNER, "utf8")), "a run removes only the untracked files its steps wrote, never one that was there before");
 // Unit checks of the pieces the runner applies to each step.
 ok(evalIf(undefined, false) === true && evalIf(undefined, true) === false, "a step with no if: runs only while nothing has failed");
 ok(evalIf("failure()", true) === true && evalIf("failure()", false) === false && evalIf("${{ always() }}", true) === true, "failure() and always() read the job state");

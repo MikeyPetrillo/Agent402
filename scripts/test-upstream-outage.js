@@ -16,7 +16,7 @@ import {
   directReadFails, directReadStatus, upstreamOutageVerdict, accessRefusalStatus,
   bundleLegAnswer, bundleOutageVerdict, declaresUpstreamHosts, legRefusalStatus,
   hollowAnswerVerdict, HOLLOW_READS, declaredSourceVerdict, RUNNER_SOURCE_READS, packOutageVerdict, packUpstreamHosts,
-  directReadWithin, timeoutDeadlineMs, upstreamDnsForSlug, declaresUpstreamDns, runnerDnsRead, RUNNER_PUBLIC_RESOLVERS,
+  directReadWithin, timeoutDeadlineMs, upstreamDnsForSlug, declaresUpstreamDns, runnerDnsRead, RUNNER_PUBLIC_RESOLVERS, serverLogStepVerdict,
 } from "./lib/upstream-outage.js";
 import { certLogTimeoutMessage, CERT_LOG_WINDOW_MS } from "../src/tools/network-kit2.js";
 import { createPackGrader } from "./lib/pack-sweep-grade.js";
@@ -673,6 +673,23 @@ try {
     asked = [];
     r = await grade(dnsFails, [{ slug: "zone-tool", ok: false, error: "lookup failed: ESERVFAIL" }]);
     ok(r.failed && asked.length === 0 && r.logged.some((l) => /names no query/.test(l)), `(dns) a resolver failure naming no query FAILS without a read: it cannot be tied to the declared source (${asked.join(",") || "nothing asked"})`);
+    // The server's failure log has no DNS case: its rows are HTTP reads, so a
+    // DNS-sourced step is never excused by one, even a failed read of a host its
+    // kit names inside the call's window. A resolver failure naming no query is
+    // refused there with that reason, never read against any zone or host.
+    {
+      const dnsLog = join(work, "dns-log.jsonl");
+      writeFileSync(dnsLog, `${JSON.stringify({ t: 1000, host: "kit-wide.example", method: "GET", keyed: false, status: 502, url: "https://kit-wide.example/" })}\n`);
+      const win = { t0: 900, t1: 1100, logPath: dnsLog, root: dnsRoot };
+      const bare = serverLogStepVerdict({ slug: "zone-tool", statusCode: 504, error: "Could not connect to source URL: ESERVFAIL", ...win });
+      ok(bare?.verdict === "fail" && /names no query/.test(bare.reason), `(dns log) a DNS-sourced step whose resolver failure names no query is refused by the server log rule, not excused by a kit host's row (${bare?.verdict}: ${bare?.reason || bare?.evidence})`);
+      const named = serverLogStepVerdict({ slug: "zone-tool", statusCode: 504, error: "Could not connect to source URL: queryTxt ETIMEOUT 4.3.2.1.origin.zone.example", ...win });
+      ok(named?.verdict === "fail" && /runner's read of that query/.test(named.reason), `(dns log) a named DNS failure is left to the runner's read of the query (${named?.reason})`);
+      const ctl = serverLogStepVerdict({ slug: "plain-dns", statusCode: 504, error: "Could not connect to source URL: ESERVFAIL", ...win });
+      ok(ctl?.verdict === "upstream", `(dns log, control) the same row excuses a tool with no DNS source that reads that host (${ctl?.verdict}: ${ctl?.reason || ctl?.evidence})`);
+      let rr = await grade(dnsFails, [{ slug: "zone-tool", ok: false, statusCode: 504, error: "Could not connect to source URL: ESERVFAIL" }]);
+      ok(rr.failed, `(dns log) the pack grade fails it too (${rr.lines.join(" | ")})`);
+    }
     const noStep = { error: `No step in the "dns-pack" pack succeeded, so there is nothing to return. zone-tool: ${TIMEOUT}; calc-tool: nothing to read` };
     r = await grade(dnsFails, [], { status: 502, json: noStep });
     ok(!r.failed && /^report - dns-pack: blocked by upstream, not ours \(no step ran; zone-tool: /.test(r.lines[0] || ""), `(dns) a no-step answer whose first step is so excused is reported blocked by upstream (${r.lines.join(" | ")})`);

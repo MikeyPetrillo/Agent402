@@ -11594,6 +11594,8 @@ if (!FREE_MODE) {
       recordChargedFailure,
       isSynthetic: (req) => { try { return isSyntheticRequest(req); } catch { return false; } },
       refundClaimUrl: `${BASE_URL}/api/lightning/refund-claim`,
+      // The mint budget is the service's, shared like the other money guards.
+      shared: sharedLimits,
     });
     if (!lightningTestRate()) rate.start();
     // Start the wallet now, so the first 402 does not wait on its load.
@@ -11728,6 +11730,8 @@ if (!FREE_MODE) {
     realm: new URL(BASE_URL).host,
     baseUrl: BASE_URL,
     priceFor: mppSessionPriceFor,
+    // The total cap and the Idempotency-Key claims are the service's (Redis where configured).
+    shared: sharedLimits,
     preValidate: (req) => upstreamKeyOtherRailRefusal(req, CATALOG[`${req.method} ${req.path}`]) || preValidateInput(CATALOG[`${req.method} ${req.path}`], req),
     // A hold the channel could not take back (it settled past it, or closed):
     // owed, under evidence unique to the call.
@@ -11742,7 +11746,8 @@ if (!FREE_MODE) {
     markGateMounted("mppSession");
     startMppSessionSweep({ withLease, onCreditRefused: (row, how) => {
       console.warn(`[mpp-session] a stale hold could not be given back to its channel (${how}); booked as owed`);
-      try { recordRefundOwed({ slug: null, ...row, httpStatus: 500, synthetic: false }); } catch { /* logged above */ }
+      // No request: the row's own tx (mpp-session-credit:<call id>) is its unique key.
+      try { recordRefundOwed({ slug: null, ...row, httpStatus: 500, synthetic: false, requestId: null }); } catch { /* logged above */ }
     }, onUnrecovered: (channelId, usd) => console.error(`[mpp-session] UNRECOVERED spend on channel ${String(channelId).slice(0, 12)}: ${usd} USD left the escrow before it was captured`) });
     console.log("MPP session payments enabled (tempo/session over the TIP-1034 channel escrow)");
   } else if (mppSessionsRefusal() !== "off") {

@@ -27,6 +27,7 @@
 // Nothing here charges the subscriber: billing is Stripe's recurring invoice;
 // this is fulfillment only. Rollout: mounts only when subscriptions are enabled;
 // MONITOR_SCHEDULER=off disables the timer (manual runs still work).
+import { dataRoot } from "./data-root.js";
 import { existsSync } from "node:fs";
 import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
 import { trackStoreReady, withLease } from "./state-db.js";
@@ -75,7 +76,7 @@ export function keepRuns(runs, nowMs) {
   return alerts <= MAX_ALERT_RUNS_KEPT ? out : out.filter((r) => !(r.alertOnly && alerts-- > MAX_ALERT_RUNS_KEPT));
 }
 
-const STORE_PATH = () => join(existsSync("/data") ? "/data" : "/tmp", "monitor-runs.json");
+const STORE_PATH = () => join(dataRoot(), "monitor-runs.json");
 
 const shapeStore = (j) => (j && typeof j === "object"
   ? { lock: j.lock || null, subs: j.subs || {}, reports: j.reports || {}, lastTickAt: j.lastTickAt || null, lastTick: j.lastTick || null }

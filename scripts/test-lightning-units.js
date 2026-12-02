@@ -295,6 +295,25 @@ const L = await import("../src/lightning-rail.js");
   const r2 = await rail.reconcileOnce();
   ok(r2.read === 0 && owed.length === 1, "and only once");
 }
+// The read-back is bounded per pass: a backlog of expired invoices is read a
+// page at a time, a few wallet calls at once, and never past its wall-time budget.
+{
+  const store = S.createLightningInvoiceStore({ memory: true });
+  let t = 1_800_000_000_000;
+  let inFlight = 0, peak = 0, calls = 0, delay = 0;
+  const wallet = { invoiceStatus: async () => { calls++; inFlight++; peak = Math.max(peak, inFlight); await new Promise((r) => setTimeout(r, delay)); inFlight--; return "expired"; } };
+  for (let i = 0; i < 120; i++) await store.record({ paymentHash: createHash("sha256").update(`bk${i}`).digest("hex"), network: "regtest", invoice: "lnbcrt1", sats: 10, usdQuote: 0.005, rateUsd: 50000, rateAt: t, slug: "s", walletId: `w${i}`, createdAt: t, expiresAt: t + 600_000 });
+  t += 600_000 + 11 * 60_000;
+  const rail = L.createLightningRail({ priceFor: () => null, store, walletOf: async () => wallet, rate: null, network: "regtest", surfaces: [], recordOwed: () => true, now: () => t, log: () => {} });
+  delay = 5;
+  const p1 = await rail.reconcileOnce();
+  ok(p1.read === 50 && calls === 50 && p1.closed === 50 && peak <= 4 && peak > 1, `one pass reads one page of 50, at most four wallet calls at once (${JSON.stringify(p1)}, peak ${peak})`);
+  const p2 = await rail.reconcileOnce();
+  ok(p2.read === 50 && calls === 100, "the next pass takes the next page");
+  delay = 40; calls = 0;
+  const p3 = await rail.reconcileOnce({ deadlineMs: 100 });
+  ok(p3.read < 20 && p3.read === calls && p3.deferred === 20 - p3.read && p3.read > 0, `a pass past its wall-time budget starts no more reads; the rest wait (${JSON.stringify(p3)})`);
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

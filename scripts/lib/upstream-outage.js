@@ -650,6 +650,17 @@ export async function dnsSourceVerdict({ slug, error = null, resolve = runnerDns
  *  { verdict: "upstream", hosts, evidence } or { verdict: "fail", reason }. */
 export function serverLogStepVerdict({ slug, statusCode, error, packHosts = null, t0, t1, logPath = upstreamFailureLogPath(), root = ROOT }) {
   if (!Number.isFinite(t0) || !Number.isFinite(t1)) return null;
+  // The DNS case. The log's rows are HTTP reads, and a DNS-sourced tool's source
+  // is a zone it queries: no row speaks for it, whatever host its kit names. Its
+  // failure is judged by the runner's read of the query its error names
+  // (dnsSourceVerdict); an error that names no query is refused here, never
+  // read against the zone's top name or a host row.
+  if (declaresUpstreamDns(slug, root)) {
+    const q = DNS_QUERY_ERROR.exec(String(error || ""));
+    return { verdict: "fail", reason: q
+      ? `server log not read: ${slug} declares a DNS source, so its ${q[2]} on ${q[3]} is judged by the runner's read of that query (dnsSourceVerdict)`
+      : `${slug} declares a DNS source and its error names no query: refused, never read against the zone's top name or a host the server log holds` };
+  }
   const body = { error: String(error || "") };
   const status = Number(statusCode);
   const shaped = isUpstreamErrorShape(status, body);

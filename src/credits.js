@@ -41,6 +41,7 @@
 // directory once. While the directory exists, every row write is also written
 // to the key's file (best effort, never the verdict), so a rollback to the
 // previous build reads current balances.
+import { dataRoot } from "./data-root.js";
 import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { join, basename } from "node:path";
 import { createHash, createHmac, randomBytes, createCipheriv, createDecipheriv, timingSafeEqual } from "node:crypto";
@@ -165,7 +166,7 @@ const MICRO = 1_000_000;
 // that used the files alone (a rollback); write-through lands within milliseconds.
 export const ROLL_FORWARD_GRACE_MS = 60_000;
 
-const DATA_ROOT = () => (existsSync("/data") ? "/data" : "/tmp");
+const DATA_ROOT = () => dataRoot();
 // CREDITS_DIR points the key files elsewhere (a test server keeps its own).
 const DEFAULT_DIR = () => String(process.env.CREDITS_DIR || "").trim() || join(DATA_ROOT(), "credits");
 const readJson = (p) => { try { return JSON.parse(readFileSync(p, "utf8")); } catch { return null; } };

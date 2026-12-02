@@ -42,6 +42,7 @@
 // written into it (write-through), so a rollback reads a current ledger; a
 // file written after that build ran alone is rolled forward into the tables
 // at the next boot (rollForwardIfFileNewer, the file winning per row).
+import { dataRoot } from "./data-root.js";
 import Database from "better-sqlite3";
 import { GATEWAY_WIRE, settlementKindOf } from "./gateway-wire.js";
 import { existsSync } from "node:fs";
@@ -65,7 +66,7 @@ import { buildSourceBreakdown, PACK_RAIL, MPP_WIRES } from "./revenue-sources.js
 import { NON_DOLLAR_ASSET_META } from "./non-dollar-assets.js";
 
 const HAS_DATA_DIR = existsSync("/data");
-const DB_PATH = process.env.SALES_LEDGER_DB || join(HAS_DATA_DIR ? "/data" : "/tmp", "agent402-sales.db");
+const DB_PATH = process.env.SALES_LEDGER_DB || join(dataRoot(), "agent402-sales.db");
 const USE_PG = stateDbEnabled();
 /** "pg" when the ledger lives in the state database, "file" when it is the SQLite file. */
 export const salesLedgerBackend = USE_PG ? "pg" : "file";
