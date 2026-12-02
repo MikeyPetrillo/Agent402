@@ -280,6 +280,7 @@ export const TOOL_LINES = Object.freeze({
   "air-quality-forecast": "Five-day air quality and pollen forecast with the worst hour.",
   "elevation-profile": "Terrain elevation for points, with path climb, descent and grade.",
   "forecast-accuracy": "How accurate the day-ahead forecast has been at any place.",
+  "climate-risk-report": "Site climate risk report: past year, flood outlook and 2050 projection.",
   "forecast-skill": "How the forecast for one date moved across the last seven daily runs.",
   "seasonal-outlook": "Seasonal outlook for any place, weekly or monthly, with anomalies.",
   "solar-forecast": "Solar PV forecast for any place: irradiation and expected energy for your system.",

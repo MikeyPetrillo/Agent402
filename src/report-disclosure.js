@@ -8,9 +8,10 @@ import { houseStyleText } from "./house-style.js";
 export const REPORT_MODEL_NOTE = "Written by a language model from live data and public sources. Information only, not investment, medical or legal advice.";
 
 // Report kinds whose text is assembled by code from the data itself (the IPO
-// pipeline digest is built from the EDGAR filing index). Every other report
+// pipeline digest is built from the EDGAR filing index; the site climate-risk
+// report and the weather watch from Open-Meteo data, src/tools/weather-report-kit.js). Every other report
 // kind is synthesized by a model and carries REPORT_MODEL_NOTE.
-export const CODE_WRITTEN_REPORT_KINDS = Object.freeze(["ipo"]);
+export const CODE_WRITTEN_REPORT_KINDS = Object.freeze(["ipo", "climate", "weather"]);
 
 /** True when a report of this kind is written by a model. An unknown or
  *  missing kind counts as model-written, so a new kind is labeled by default. */

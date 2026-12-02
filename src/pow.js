@@ -398,6 +398,8 @@ export const WALLET_ONLY_SLUGS = new Set([
   "climate-projection",
   // Weather hazard and site kit (src/tools/weather-hazard-kit.js): every one reads Open-Meteo.
   "marine-forecast", "flood-outlook", "air-quality-forecast", "elevation-profile", "forecast-accuracy",
+  // Weather report kit (src/tools/weather-report-kit.js): reads the archive, flood and climate hosts.
+  "climate-risk-report",
   // OCR-kit: image-ocr conditionally fetches external URLs (url param).
   "image-ocr",
   // Skill packs (bundled execution endpoints) — premium + standard tiers

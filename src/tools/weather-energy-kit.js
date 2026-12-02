@@ -139,7 +139,7 @@ export function normalsFrom(times, temps, precips) {
   }
   return { temp, precip };
 }
-async function normalsFor(cell) {
+export async function normalsFor(cell) {
   const key = `${cell.lat},${cell.lon}`;
   const kept = normalsCache.get(key);
   if (kept) { normalsCache.delete(key); normalsCache.set(key, kept); return kept; }

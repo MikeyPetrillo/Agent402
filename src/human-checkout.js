@@ -85,6 +85,7 @@ import { priceUsdFor as agentPriceUsdFor } from "./report-tiers.js";
 import { randomBytes } from "node:crypto";
 import { rugcheckEnabled } from "./rugcheck-switch.js";
 import { contractorReportEnabled } from "./contractor-report-switch.js";
+import { weatherCardProductsEnabled } from "./weather-card-switch.js";
 import { cleanSaleSource } from "./sale-source.js";
 import { createWithConsent, REPORT_REFUND_LINE, FOLLOWUPS_FIELD, START_NOW_FIELD, followupsOptedOut, startNowAgreed, consentRecordOf } from "./checkout-consent.js";
 import { REPORT_MODEL_NOTE, reportIsModelWritten } from "./report-disclosure.js";
@@ -191,6 +192,7 @@ export const HUMAN_PRODUCTS = {
   "market-brief": { label: "Market / competitor brief", price: 200, kind: "research", slug: "market-brief", inputField: "query", inputLabel: "a market, category or company" },
   "ticker-pack": { label: "Ticker pack: dossier, insider flow and holders", price: 400, kind: "ticker", slug: "ticker-pack", inputField: "ticker", inputLabel: "a US stock ticker" },
   "linkedin-article": { label: "Professional article, ready to publish", price: 400, kind: "linkedin", slug: "linkedin-article", inputField: "topic", inputLabel: "the topic of your article" },
+  "climate-risk": { label: "Site climate risk report", price: 200, kind: "climate", slug: "climate-risk-report", inputField: "place", inputLabel: "a city, town or region, e.g. Cologne" },
 };
 
 // Applied at module load: each product's card price comes from its agent tier,
@@ -218,6 +220,9 @@ if (!rugcheckEnabled()) delete HUMAN_PRODUCTS["token-brief"];
 // The federal contractor report is sold only with CONTRACTOR_REPORT=on
 // (src/contractor-report-switch.js); off, a session for it finds no product.
 if (!contractorReportEnabled()) delete HUMAN_PRODUCTS["contractor-report"];
+// The site climate-risk report is sold by card only with WEATHER_CARD_PRODUCTS=on
+// (src/weather-card-switch.js); off, a session for it finds no product.
+if (!weatherCardProductsEnabled()) delete HUMAN_PRODUCTS["climate-risk"];
 
 // Stripe metadata: <= 50 keys, value <= 500 chars. Inputs are capped at 2000
 // chars (createSession), so four 500-char chunks always suffice.

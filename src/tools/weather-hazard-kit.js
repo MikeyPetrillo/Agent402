@@ -313,7 +313,7 @@ export const WEATHER_HAZARD_TOOLS = [
     price: "$0.004",
     description:
       `Marine forecast for any sea point for the next 1-7 days: each day's highest wave and swell, wave period, the Douglas sea state, sea surface temperature and wind at sea in knots, plus every stretch of hours whose waves, wind and gusts stay inside your limits (safe-to-sail windows), longest first. For planning, not navigation. ${cacheNote("marine")} ?lat=43.65&lon=7.3&days=5&maxWaveM=2&maxWindKt=18. ${ATTRIBUTIONS["open-meteo-marine"]}`,
-    tags: ["weather", "marine", "marine-forecast", "waves", "swell", "sailing", "sea-temperature", "boating"],
+    tags: ["weather", "marine", "marine-forecast", "waves", "wave-height", "swell", "sailing", "sea-temperature", "boating"],
     discovery: {
       input: { lat: 43.65, lon: 7.3, days: 5, maxWaveM: 2.5, maxWindKt: 20 },
       inputSchema: {
@@ -364,7 +364,7 @@ export const WEATHER_HAZARD_TOOLS = [
       if (!Array.isArray(w?.time)) throw bad("Open-Meteo returned no wind data", 502);
       // A point on land, or too far inland, has no sea cell: every wave value is empty.
       if (!h.wave_height?.some((v) => num(v) !== null)) {
-        throw bad("No sea data at this point: give a point at sea or on the open coast (the marine grid has no cell here). Not charged.", 422);
+        throw bad("No sea data at this point: give a point at sea or on the open coast (the marine grid has no cell here).", 422);
       }
       const windAt = new Map(w.time.map((t, k) => [String(t), k]));
       const rows = h.time.map((t, k) => {
@@ -461,7 +461,7 @@ export const WEATHER_HAZARD_TOOLS = [
       const center = cells[Math.floor(cells.length / 2)] ?? cells[0];
       let best = null, bestMean = null;
       for (const c of [center, ...cells]) { const m = meanOf(c); if (m !== null && (bestMean === null || m > bestMean)) { best = c; bestMean = m; } }
-      if (!best) throw bad("No river discharge at this point: GloFAS has no river cell within reach (open sea, a desert or the poles). Not charged.", 422);
+      if (!best) throw bad("No river discharge at this point: GloFAS has no river cell within reach (open sea, a desert or the poles).", 422);
       const cell = { lat: round(num(best.latitude), 3), lon: round(num(best.longitude), 3) };
       const history = await returnLevelsFor(cell.lat, cell.lon);
       const fit = history.fit;
