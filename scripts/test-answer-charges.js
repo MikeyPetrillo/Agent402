@@ -203,6 +203,7 @@ const COMPOSERS = {
   "src/tools/domain-audit-kit.js": { n: 1, dataLegs: ["src/tools/kit.js", "src/tools/network-kit.js", "src/tools/network-kit2.js"] },
   "src/tools/ipo-report-kit.js": { n: 1, dataLegs: ["src/tools/edgar-kit.js"] },
   "src/tools/recall-report-kit.js": { n: 1, dataLegs: ["src/tools/gov-kit.js"] },
+  "src/tools/weather-report-kit.js": { n: 1, dataLegs: ["src/tools/weather-energy-kit.js", "src/tools/weather-hazard-kit.js"] },
   "src/tools/token-brief-kit.js": { n: 1, dataLegs: ["src/tools/solana-intel-kit.js"] },
   "src/tools/token-risk-kit.js": { n: 1, dataLegs: ["src/tools/contract-kit.js"] },
   "src/tools/decide-kit.js": { n: 2, ownsCharge: /return setActualCharge\(answer, chargedUsd, req\)/ },   // settles the run's own spend
