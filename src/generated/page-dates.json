@@ -259,7 +259,8 @@
     "src/tools/wallet-positions.js": "2026-11-29",
     "src/tools/weather-calc-kit.js": "2026-11-21",
     "src/tools/weather-energy-kit.js": "2026-12-01",
-    "src/tools/weather-kit.js": "2026-12-01",
+    "src/tools/weather-hazard-kit.js": "2026-12-02",
+    "src/tools/weather-kit.js": "2026-12-02",
     "src/tools/weather-plan-kit.js": "2026-11-23",
     "src/tools/weather-probability-kit.js": "2026-11-23",
     "src/tools/web-kit.js": "2026-12-01",
@@ -395,7 +396,7 @@
     },
     "/guides/content-pipeline": {
       "published": "2026-11-07",
-      "modified": "2026-12-01"
+      "modified": "2026-12-02"
     },
     "/guides/create-agent-wallet": {
       "published": "2026-07-03",
@@ -419,7 +420,7 @@
     },
     "/guides/self-host-x402-server": {
       "published": "2026-12-01",
-      "modified": "2026-12-01"
+      "modified": "2026-12-02"
     },
     "/guides/sell-your-api-over-x402": {
       "published": "2026-06-13",
@@ -909,6 +910,7 @@
     "add-time": "src/tools/kit2.js",
     "address-label": "src/tools/contract-kit.js",
     "age": "src/tools/kit2.js",
+    "air-quality-forecast": "src/tools/weather-hazard-kit.js",
     "amortization": "src/tools/finance-math-kit.js",
     "annuity": "src/tools/finance-math-kit.js",
     "answer": "src/tools/search.js",
@@ -1056,6 +1058,7 @@
     "edgar-search": "src/tools/edgar-kit.js",
     "edgar-xbrl-frame": "src/tools/edgar-kit.js",
     "effective-annual-rate": "src/tools/finance-math-kit.js",
+    "elevation-profile": "src/tools/weather-hazard-kit.js",
     "email-deliverability": "src/tools/network-kit.js",
     "email-guard": "src/tools/email-guard-kit.js",
     "email-validate": "src/tools/kit.js",
@@ -1089,7 +1092,9 @@
     "finance": "src/tools/kit2.js",
     "flight-search": "src/tools/flights-kit.js",
     "flight-status": "src/tools/flights-kit.js",
+    "flood-outlook": "src/tools/weather-hazard-kit.js",
     "food-recalls": "src/tools/gov-kit.js",
+    "forecast-accuracy": "src/tools/weather-hazard-kit.js",
     "forecast-eval": "src/tools/forecast-kit.js",
     "forecast-holt": "src/tools/forecast-kit.js",
     "forecast-holt-winters": "src/tools/forecast-kit.js",
@@ -1193,6 +1198,7 @@
     "long-weekends": "src/tools/holidays-kit.js",
     "loop-gate": "src/tools/loop-gate-kit.js",
     "lorem": "src/tools/kit.js",
+    "marine-forecast": "src/tools/weather-hazard-kit.js",
     "markdown-to-html": "src/tools/kit.js",
     "market-brief": "src/tools/research-deep-kit.js",
     "market-calendar": "src/tools/holidays-kit.js",

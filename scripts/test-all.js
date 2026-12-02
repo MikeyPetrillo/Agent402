@@ -147,6 +147,7 @@ const NETWORK = new Set([
   "/api/degree-days", "/api/weather-anomaly", "/api/forecast-skill", "/api/seasonal-outlook",
   "/api/solar-forecast", "/api/solar-history", "/api/wind-power-forecast",
   "/api/climate-projection",
+  "/api/marine-forecast", "/api/flood-outlook", "/api/air-quality-forecast", "/api/elevation-profile", "/api/forecast-accuracy",
   // bundle-kit: the weather risk brief runs five Open-Meteo tools per site.
   "/api/weather-risk-brief",
   // B20 log scans: chunked eth_getLogs against public Base RPCs — flappy in CI.
