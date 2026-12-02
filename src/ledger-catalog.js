@@ -9,8 +9,8 @@ import { ledgerShell, ledgerFooterCompact, esc, fmtNum, codeBlock } from "./ledg
 import { toolList, CATEGORIES } from "./pages.js";
 import { isComputePayable, powCostPhrase } from "./pow.js";
 import { RAILS_OR } from "./rails.js";
-import { noSignupSentence } from "./credits-sales.js";
-import { isPhoneReady, PHONE_READY_DEFINITION } from "./phone-ready.js";
+import { isPhoneReady, phoneReadyDefinition } from "./phone-ready.js";
+import { noSignupSentence, creditsConnectorOn } from "./credits-sales.js";
 
 /**
  * The tool filters a /tools query asks for, read strictly: `pay` is free or
@@ -23,10 +23,12 @@ export function parseToolFilter(query = {}) {
   return { pay, phone };
 }
 
-/** The sets the filters select, from the same predicates the page shows. */
-export function toolFilterSets(tools) {
+/** The sets the filters select, from the same predicates the page shows.
+ *  `cardCredits`: the connector signs in to card credits (creditsConnectorOn),
+ *  so a paid tool the credits gate pays works on a phone too. */
+export function toolFilterSets(tools, { cardCredits = creditsConnectorOn() } = {}) {
   const free = tools.filter(isComputePayable);
-  return { all: tools, free, paid: tools.filter((t) => !isComputePayable(t)), phone: tools.filter(isPhoneReady) };
+  return { all: tools, free, paid: tools.filter((t) => !isComputePayable(t)), phone: tools.filter((t) => isPhoneReady(t, { cardCredits })) };
 }
 
 
@@ -38,7 +40,7 @@ const TABS = [
   ["Integrations", "/integrations"],
 ];
 
-export function ledgerCatalogPage(baseUrl, catalog, skillPacks, query = {}) {
+export function ledgerCatalogPage(baseUrl, catalog, skillPacks, query = {}, { cardCredits = creditsConnectorOn() } = {}) {
   const tools = toolList(catalog);
   const filter = parseToolFilter(query);
   const count = tools.length;
@@ -75,7 +77,7 @@ export function ledgerCatalogPage(baseUrl, catalog, skillPacks, query = {}) {
   // ---- filters: free or paid, and works on phone (server-rendered from the
   // query, so they work with no script; catalog-search.js applies them in
   // place). The list shows once a filter is chosen.
-  const sets = toolFilterSets(tools);
+  const sets = toolFilterSets(tools, { cardCredits });
   const phoneSlugs = new Set(sets.phone.map((t) => t.slug));
   const matches = (t) => (filter.pay === "all" || (filter.pay === "free") === isComputePayable(t)) && (!filter.phone || phoneSlugs.has(t.slug));
   const active = filter.pay !== "all" || filter.phone;
@@ -93,7 +95,7 @@ export function ledgerCatalogPage(baseUrl, catalog, skillPacks, query = {}) {
     ${chip("checkbox", "phone", "1", "Works on phone", sets.phone.length, filter.phone)}
     <button type="submit" class="btn btn-secondary" data-tl-submit>Show tools</button>
   </form>
-  <p class="tl-def">${esc(PHONE_READY_DEFINITION)}</p>
+  <p class="tl-def">${esc(phoneReadyDefinition({ cardCredits }))}</p>
   <div id="tl-results"${active ? "" : " hidden"}>
     <p id="tl-count" role="status" aria-live="polite">${esc(countText(shown))}</p>
     <ul class="tl-list">${rowsHtml}</ul>

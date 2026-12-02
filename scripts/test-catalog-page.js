@@ -135,13 +135,24 @@ ok(!html.includes("—"), "no em dashes anywhere in the page copy");
     "POST /d": { slug: free[3], category: "text", price: "$0.001", name: "Optional bytes", discovery: { inputSchema: { properties: { input: { type: "string" }, inputFormat: { type: "string", description: "base64 or hex" } }, required: ["input"] } } },
     "POST /e": { slug: PAID_SLUG, category: "web", price: "$0.01", name: "Paid tool", discovery: { inputSchema: { properties: { q: { type: "string" } }, required: ["q"] } } },
   };
-  const page = (q) => ledgerCatalogPage("https://agent402.tools", fx, skillPacks, q);
+  const page = (q) => ledgerCatalogPage("https://agent402.tools", fx, skillPacks, q, { cardCredits: false });
   const tools = Object.values(fx);
   ok(isPhoneReady(fx["POST /a"]) && isPhoneReady(fx["POST /d"]), "works on phone: a free tool with text in and text out (an optional base64 field does not count)");
   ok(takesFileBytes(fx["POST /b"]) && !isPhoneReady(fx["POST /b"]), "works on phone: a free tool whose required input is base64 file bytes is not");
   ok(!isPhoneReady(fx["POST /c"]), "works on phone: a free tool that answers raw bytes is not");
-  ok(!isPhoneReady(fx["POST /e"]), "works on phone: a paid tool is not (the hosted connector runs it only with a wallet)");
-  const sets = toolFilterSets(tools.map((t) => ({ ...t })));
+  ok(!isPhoneReady(fx["POST /e"], { cardCredits: false }), "works on phone, no card path: a paid tool is not (the hosted connector runs it only with a wallet)");
+  // While the connector signs in to card credits, a paid tool the credits
+  // gate pays works on a phone; the two classes it refuses do not.
+  const { creditsPayOnConnector, phoneReadyDefinition, PHONE_READY_CARD_DEFINITION } = await import("../src/phone-ready.js");
+  ok(isPhoneReady(fx["POST /e"], { cardCredits: true }) && creditsPayOnConnector(fx["POST /e"]), "works on phone, card path on: a paid text tool the credits gate pays is");
+  ok(!isPhoneReady({ ...fx["POST /e"], slug: "memory-write", category: "memory" }, { cardCredits: true }), "works on phone, card path on: a wallet-identity-bound tool is not (credits are refused there)");
+  ok(!isPhoneReady({ ...fx["POST /e"], slug: "x-seller", paysThirdPartySeller: true }, { cardCredits: true }), "works on phone, card path on: a tool that buys from an outside seller is not (credits are refused there)");
+  ok(!isPhoneReady({ ...fx["POST /b"], slug: PAID_SLUG }, { cardCredits: true }) && !isPhoneReady({ ...fx["POST /c"], slug: PAID_SLUG }, { cardCredits: true }), "works on phone, card path on: a paid tool that takes or answers file bytes still is not");
+  ok(phoneReadyDefinition({ cardCredits: false }) === PHONE_READY_DEFINITION && phoneReadyDefinition({ cardCredits: true }) === PHONE_READY_CARD_DEFINITION && /card credits/.test(PHONE_READY_CARD_DEFINITION) && !/card/.test(PHONE_READY_DEFINITION), "the definition the page prints follows the card path");
+  const cardPage = ledgerCatalogPage("https://agent402.tools", fx, skillPacks, { pay: "paid", phone: "1" }, { cardCredits: true });
+  const cardShown = [...cardPage.matchAll(/<li class="tl-row"([^>]*)>/g)].filter((m) => !/ hidden/.test(m[1]));
+  ok(cardShown.length === 1 && /data-pay="paid" data-phone="1"/.test(cardShown[0][1]) && cardPage.includes(PHONE_READY_CARD_DEFINITION) && cardPage.includes(">1 tool<"), "?pay=paid&phone=1 with the card path on: the server renders the paid phone tool and the card definition");
+  const sets = toolFilterSets(tools.map((t) => ({ ...t })), { cardCredits: false });
   ok(sets.free.length === 4 && sets.paid.length === 1 && sets.phone.length === 2, `filter sets: ${sets.free.length} free, ${sets.paid.length} paid, ${sets.phone.length} phone`);
   const all = page({});
   const n = (h, v) => Number((h.match(new RegExp(`value="${v}"[^>]*><span>[^<]+</span><span class="tl-n">([0-9,]+)<`)) || [])[1]);
