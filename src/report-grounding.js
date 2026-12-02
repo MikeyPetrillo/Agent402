@@ -462,10 +462,32 @@ export const QUOTED_MATERIAL_RULE = `${QUOTED_DATA_RULE} Cite only the numbered 
 // Any other "<" before a letter, "!", "/" or "?" is written with a space after
 // it, so what remains can never open a tag or a comment, however the removed
 // pieces sat ("<scr<b>ipt>", "<!<!---->--").
+// Inside a code span or a fenced block (a backtick run to the next run of
+// the same length) markdown renders "<" as text, so the model's placeholders
+// stay readable there (an SPF line `v=spf1 include:<provider> -all` lost its
+// "<provider>"): a bare tag with no attributes is kept as written unless its
+// name is one a browser runs or loads from (CODE_RISKY_TAGS), and every other
+// "<" before a letter, "!", "/" or "?" gets the same space as outside, so even
+// a renderer that read the span as prose would meet no tag with attributes.
+const CODE_RISKY_TAGS = new Set(["script", "style", "iframe", "frame", "frameset", "object", "embed", "applet", "svg", "math", "template", "textarea", "title", "xmp", "noscript", "noembed", "noframes", "plaintext", "base", "meta", "link", "form", "input", "button", "select", "option", "img", "image", "video", "audio", "source", "track", "picture", "portal", "a", "area", "map", "body", "head", "html", "dialog", "details", "marquee"]);
+function codeText(code) {
+  return code.replace(/<(\/?)([A-Za-z][A-Za-z0-9-]*)>|<(?=[a-zA-Z!/?])/g, (m, slash, name) => (name && !CODE_RISKY_TAGS.has(name.toLowerCase()) ? m : `< ${m.slice(1)}`));
+}
 function stripMarkup(text) {
   let out = "";
   for (let i = 0; i < text.length; ) {
     const c = text[i];
+    if (c === "`") {
+      let n = 1;
+      while (text[i + n] === "`") n++;
+      const fence = "`".repeat(n);
+      let close = text.indexOf(fence, i + n);
+      while (close >= 0 && (text[close + n] === "`" || text[close - 1] === "`")) close = text.indexOf(fence, close + 1);
+      if (close < 0) { out += fence; i += n; continue; }
+      out += fence + codeText(text.slice(i + n, close)) + fence;
+      i = close + n;
+      continue;
+    }
     if (c !== "<") { out += c; i++; continue; }
     if (text.startsWith("<!--", i)) {
       const end = text.indexOf("-->", i + 4);

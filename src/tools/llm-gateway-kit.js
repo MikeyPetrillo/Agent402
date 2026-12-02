@@ -795,7 +795,7 @@ export const RETIRING_MODELS = Object.freeze({
   // id is still served as itself (flexEligible, reasoningProfile).
   "openai/gpt-5": { until: "2026-12-11", use: "openai/gpt-6.1-sol", asItselfUntil: true, keepOn: ["v1-chat-premium", "v1-chat-metered"] },
   "openai/gpt-5-mini": { until: "2026-12-11", use: "openai/gpt-6.1-terra", asItselfUntil: true },
-  "openai/gpt-5-nano": { until: "2026-12-11", use: "openai/gpt-6-luna", asItselfUntil: true, keepOn: ["v1-chat-nano", "v1-chat", "v1-chat-premium", "v1-chat-metered"], asItself: { flex: true, efforts: ["minimal", "low", "medium", "high"] } },
+  "openai/gpt-5-nano": { until: "2026-12-11", use: "openai/gpt-6-luna", asItselfUntil: true, keepOn: ["v1-chat-nano", "v1-chat", "v1-chat-premium", "v1-chat-metered"], asItself: { flex: true, efforts: ["minimal", "low", "medium", "high"], mandatory: true } },
   "openai/gpt-5-pro": { until: "2026-12-11", use: "openai/gpt-6.1-sol-pro", asItselfUntil: true },
   "openai/o3": { until: "2026-12-11", use: "openai/gpt-6.1-sol", asItselfUntil: true, keepOn: ["v1-chat-premium", "v1-chat-metered"] },
   "openai/o3-pro": { until: "2026-12-11", use: "openai/gpt-6.1-sol-pro", asItselfUntil: true },
@@ -2670,28 +2670,33 @@ export const REASONING_MODELS = [
   // silently pulled in google/gemini-3.1-flash-lite-IMAGE, a different model
   // with a different effort set (caught by the live guard on first run).
   // gpt-5-nano's row is its RETIRING_MODELS asItself entry until 2026-12-11.
+  // `mandatory: true` marks a model the live catalog lists with reasoning
+  // mandatory: upstream refuses `reasoning: { enabled: false }` (and effort
+  // "none") with a 400, so a caller that wants the least reasoning sends the
+  // lowest listed effort instead (reasoningOffFor). The live guard holds the
+  // flag to the catalog's `mandatory` both ways.
   { prefix: "openai/gpt-5.6-", efforts: ["none", "low", "medium", "high", "xhigh", "max"] },
   { id: "google/gemini-3.1-flash-lite", efforts: ["minimal", "low", "medium", "high"] },
-  { id: "google/gemini-3.5-flash-lite", efforts: ["minimal", "low", "medium", "high"] },
-  { id: "google/gemini-3.5-flash", efforts: ["minimal", "low", "medium", "high"] },
-  { id: "google/gemini-3.6-flash", efforts: ["minimal", "low", "medium", "high"] },
+  { id: "google/gemini-3.5-flash-lite", efforts: ["minimal", "low", "medium", "high"], mandatory: true },
+  { id: "google/gemini-3.5-flash", efforts: ["minimal", "low", "medium", "high"], mandatory: true },
+  { id: "google/gemini-3.6-flash", efforts: ["minimal", "low", "medium", "high"], mandatory: true },
   // Gemini 3.8 Flash and Gemini 4 Argon: reasoning MANDATORY, default effort
   // medium, no "minimal" (live catalog 2026-11-12).
-  { id: "google/gemini-3.8-flash", efforts: ["low", "medium", "high"] },
-  { id: "google/gemini-4-argon", efforts: ["low", "medium", "high"] },
+  { id: "google/gemini-3.8-flash", efforts: ["low", "medium", "high"], mandatory: true },
+  { id: "google/gemini-4-argon", efforts: ["low", "medium", "high"], mandatory: true },
   // Gemini 4 Carbon (low..high) and Hydrogen and Neon (low..xhigh): reasoning
   // MANDATORY, default effort medium (live catalog 2026-11-18).
-  { id: "google/gemini-4-carbon", efforts: ["low", "medium", "high"] },
-  { id: "google/gemini-4-hydrogen", efforts: ["low", "medium", "high", "xhigh"] },
-  { id: "google/gemini-4-neon", efforts: ["low", "medium", "high", "xhigh"] },
+  { id: "google/gemini-4-carbon", efforts: ["low", "medium", "high"], mandatory: true },
+  { id: "google/gemini-4-hydrogen", efforts: ["low", "medium", "high", "xhigh"], mandatory: true },
+  { id: "google/gemini-4-neon", efforts: ["low", "medium", "high", "xhigh"], mandatory: true },
   // Gemini 3.1 Pro: reasoning MANDATORY, default effort medium, no "minimal"
   // (live catalog 2026-10-21). Pro injects "low"; premium leaves the model
   // default unless the call's budget is small (smallBudgetEffort).
-  { id: "google/gemini-3.1-pro-preview", efforts: ["low", "medium", "high"] },
+  { id: "google/gemini-3.1-pro-preview", efforts: ["low", "medium", "high"], mandatory: true },
   { id: "anthropic/claude-sonnet-5", efforts: ["low", "medium", "high", "xhigh", "max"] },
   // Claude Sonnet 5.5 (pro, via the claude-sonnet prefix): reasoning MANDATORY,
   // default effort high (live catalog 2026-09-29); pro injects "low".
-  { id: "anthropic/claude-sonnet-5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "anthropic/claude-sonnet-5.5", efforts: ["low", "medium", "high", "xhigh", "max"], mandatory: true },
   // Claude Haiku 5.5 (base via the claude-haiku prefix, by its explicit id):
   // adaptive thinking, default effort medium, no "none" (live catalog
   // 2026-10-14, which lists default_effort but neither mandatory nor
@@ -2702,19 +2707,19 @@ export const REASONING_MODELS = [
   // Claude Opus 5.5: reasoning MANDATORY, default effort high (live catalog
   // 2026-09-24). Same treatment as opus-5: premium leaves the model default,
   // metered injects "low". Priced on the newer tokenizer (tokenizerFactor).
-  { id: "anthropic/claude-opus-5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "anthropic/claude-opus-5.5", efforts: ["low", "medium", "high", "xhigh", "max"], mandatory: true },
   // GPT-6 Luna and Sol: reasoning default-on at medium, "none" supported
   // (live catalog 2026-09-24). Prefix rows cover the -pro twins.
   { prefix: "openai/gpt-6-luna", efforts: ["none", "low", "medium", "high", "xhigh", "max"] },
   { prefix: "openai/gpt-6-sol", efforts: ["none", "low", "medium", "high", "xhigh", "max"] },
   // gpt-6.1-sol and -pro: reasoning mandatory, no "none" (live catalog 2026-10-06).
-  { prefix: "openai/gpt-6.1-sol", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { prefix: "openai/gpt-6.1-sol", efforts: ["low", "medium", "high", "xhigh", "max"], mandatory: true },
   // gpt-6.2-sol and -pro: reasoning mandatory, no "none" (live catalog 2026-11-18).
-  { prefix: "openai/gpt-6.2-sol", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { prefix: "openai/gpt-6.2-sol", efforts: ["low", "medium", "high", "xhigh", "max"], mandatory: true },
   // gpt-6.1-terra: reasoning default-on at medium, "none" supported; its -pro
   // twin is mandatory with no "none" (live catalog 2026-11-01), so exact rows.
   { id: "openai/gpt-6.1-terra", efforts: ["none", "low", "medium", "high", "xhigh", "max"] },
-  { id: "openai/gpt-6.1-terra-pro", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "openai/gpt-6.1-terra-pro", efforts: ["low", "medium", "high", "xhigh", "max"], mandatory: true },
   // Kimi K3.1 Pro: reasoning default-on at "max", efforts none/low/high/max
   // (live catalog 2026-11-01). Without this row a small budget is spent
   // reasoning at "max" and comes back empty; pro injects "low".
@@ -2726,11 +2731,11 @@ export const REASONING_MODELS = [
   // max_tokens and bills the reasoning before it on top, as completion tokens
   // (metered usage 2026-10-11 to 10-12 reported up to 1.8x max_tokens), so
   // the worst case prices more than the cap (worstCaseUpstreamCost).
-  { id: "x-ai/grok-4.5", efforts: ["low", "medium", "high"], reasoningOutsideMaxTokens: true },
-  { id: "x-ai/grok-4.6", efforts: ["low", "medium", "high", "xhigh"], reasoningOutsideMaxTokens: true },
-  { id: "x-ai/grok-4.7", efforts: ["low", "medium", "high", "xhigh"], reasoningOutsideMaxTokens: true },
+  { id: "x-ai/grok-4.5", efforts: ["low", "medium", "high"], mandatory: true, reasoningOutsideMaxTokens: true },
+  { id: "x-ai/grok-4.6", efforts: ["low", "medium", "high", "xhigh"], mandatory: true, reasoningOutsideMaxTokens: true },
+  { id: "x-ai/grok-4.7", efforts: ["low", "medium", "high", "xhigh"], mandatory: true, reasoningOutsideMaxTokens: true },
   // qwen3.8-max-prime: reasoning MANDATORY, default effort xhigh (live 2026-09-24).
-  { id: "qwen/qwen3.8-max-prime", efforts: ["minimal", "low", "medium", "high", "xhigh"] },
+  { id: "qwen/qwen3.8-max-prime", efforts: ["minimal", "low", "medium", "high", "xhigh"], mandatory: true },
   // qwen4-max: reasoning default-on at "high", efforts none/low/high/xhigh
   // (live catalog 2026-11-18); base and metered inject "low".
   { id: "qwen/qwen4-max", efforts: ["none", "low", "high", "xhigh"] },
@@ -2745,10 +2750,10 @@ export const REASONING_MODELS = [
   // its RETIRING_MODELS entry). Claude Fable 5.1: adaptive thinking mandatory,
   // default effort high (live-read 2026-09-18). On the premium tier the policy
   // is "model", so nothing is injected; on metered ("lowest") they get "low".
-  { prefix: "openai/gpt-6.2-astra", efforts: ["low", "medium", "high", "xhigh", "max"] },
-  { id: "anthropic/claude-fable-5.1", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { prefix: "openai/gpt-6.2-astra", efforts: ["low", "medium", "high", "xhigh", "max"], mandatory: true },
+  { id: "anthropic/claude-fable-5.1", efforts: ["low", "medium", "high", "xhigh", "max"], mandatory: true },
   // Claude Fable 5.2: the same mandatory reasoning and efforts (live catalog 2026-11-12).
-  { id: "anthropic/claude-fable-5.2", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "anthropic/claude-fable-5.2", efforts: ["low", "medium", "high", "xhigh", "max"], mandatory: true },
   // DeepSeek V4.1 Flash: reasoning default-on at "high", efforts
   // none/low/high/max (live catalog 2026-11-12). The budget tiers inject "low",
   // which the direct upstream takes as is (DIRECT_REASONING).
@@ -2756,17 +2761,17 @@ export const REASONING_MODELS = [
   // Muse Glimmer 30B: reasoning.mandatory true, default_effort medium, efforts
   // low/medium/high/xhigh (live catalog 2026-09-23). Without this row a small
   // budget is spent reasoning at "medium" and comes back empty.
-  { prefix: "meta/muse-glimmer", efforts: ["low", "medium", "high", "xhigh"] },
+  { prefix: "meta/muse-glimmer", efforts: ["low", "medium", "high", "xhigh"], mandatory: true },
   // Muse Spark: reasoning mandatory ("cannot be disabled" on effort none), no
   // reasoning block in the catalog, efforts minimal..xhigh accepted live
   // 2026-09-23. At 120 max_tokens "low" spent every token reasoning and came
   // back empty; "minimal" answered with 57 reasoning tokens.
-  { prefix: "meta/muse-spark", efforts: ["minimal", "low", "medium", "high", "xhigh"] },
+  { prefix: "meta/muse-spark", efforts: ["minimal", "low", "medium", "high", "xhigh"], mandatory: true },
   // Muse Spark Open: a separate listing under the same prefix; reasoning
   // mandatory, default effort medium, efforts low/medium/high/xhigh with no
   // "minimal" (live catalog 2026-10-15). The longer id wins over the prefix
   // row, so "lowest" resolves to "low" instead of an effort upstream refuses.
-  { id: "meta/muse-spark-open", efforts: ["low", "medium", "high", "xhigh"] },
+  { id: "meta/muse-spark-open", efforts: ["low", "medium", "high", "xhigh"], mandatory: true },
 ];
 export function reasoningRowMatches(row, id) {
   const m = String(id || "").toLowerCase();
@@ -2776,7 +2781,7 @@ export function reasoningRowMatches(row, id) {
 /** REASONING_MODELS plus an exact row for each retiring id still served as
  *  itself whose RETIRING_MODELS `asItself.efforts` is set. */
 export function reasoningRows() {
-  const pending = pendingAsItself().filter(([, e]) => Array.isArray(e.asItself.efforts)).map(([id, e]) => ({ id, efforts: e.asItself.efforts }));
+  const pending = pendingAsItself().filter(([, e]) => Array.isArray(e.asItself.efforts)).map(([id, e]) => ({ id, efforts: e.asItself.efforts, ...(e.asItself.mandatory === true ? { mandatory: true } : {}) }));
   return pending.length ? [...REASONING_MODELS, ...pending] : REASONING_MODELS;
 }
 export function reasoningProfile(model) {
@@ -2788,6 +2793,16 @@ export function reasoningProfile(model) {
     if (!best || len > best.len) best = { ...row, len };
   }
   return best;
+}
+/** The `reasoning` field that asks a model for the least reasoning it
+ *  allows: `{ enabled: false }` where reasoning can be switched off (no
+ *  table row, or a row not flagged `mandatory`), else the lowest effort the
+ *  row lists (Claude Opus 5.5 refuses `enabled: false` with a 400: "Reasoning
+ *  is mandatory for this endpoint and cannot be disabled"). */
+export function reasoningOffFor(model) {
+  const prof = reasoningProfile(model);
+  if (!prof?.mandatory) return { enabled: false };
+  return { effort: lowestEffortFor(model) };
 }
 /** The effort a "model"-policy tier (premium) asks for when a call's output
  *  budget is below the room the tier itself gives a reasoning model

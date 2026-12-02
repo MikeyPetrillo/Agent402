@@ -6,7 +6,7 @@
 // shaped like data.sec.gov companyfacts / companyconcept unit rows.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { financialMetrics, pickLatestPeriods } from "../src/tools/edgar-kit.js";
-import { pickDossierPeriods } from "../src/tools/dossier-kit.js";
+import { pickDossierPeriods, pullFinancials, conceptForLabel } from "../src/tools/dossier-kit.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -59,6 +59,24 @@ const d2 = pickDossierPeriods([rev[3], rev[2], rev[0]]);
 ok(d2.latest?.val === 95_000, `dossier most recent is the quarter whichever row comes last (got ${d2.latest?.val})`);
 const inst = pickDossierPeriods([{ end: "2025-09-27", val: 5, form: "10-K", fp: "FY" }, { end: "2026-06-27", val: 6, form: "10-Q", fp: "Q3" }]);
 ok(inst.annual?.val === 5 && inst.latest?.val === 6, "instant facts (balance sheet) still pick by end date");
+
+// Dossier: two revenue concepts share the label "Total revenue". A company that
+// stopped filing the first (its last row FY2018) and reports the second since
+// is read from the second: a live dossier printed FY2018 revenue as current.
+{
+  const old = [{ start: "2017-01-01", end: "2017-12-31", val: 111_000, fy: 2017, fp: "FY", form: "10-K", filed: "2018-02-20" }, { start: "2018-01-01", end: "2018-12-31", val: 120_000, fy: 2018, fp: "FY", form: "10-K", filed: "2019-02-20" }];
+  const facts = { Revenues: old, RevenueFromContractWithCustomerExcludingAssessedTax: rev };
+  const concept = async ({ tag }) => (facts[tag] ? { units: { USD: facts[tag] } } : { units: {} });
+  const fin = await pullFinancials("EXMP", concept);
+  const revLine = fin.lines.find((l) => l.startsWith("- Total revenue:"));
+  ok(fin.lines.filter((l) => l.startsWith("- Total revenue:")).length === 1 && /latest annual \$400,000 \(FY 2025/.test(revLine) && !/120,000|2018/.test(revLine), `the label reads the concept with the most recent period (${revLine})`);
+  ok(fin.rows.find((r) => r.metric === "Total revenue").latestAnnual === "$400,000", "and the data appendix row matches");
+  const pick = conceptForLabel([{ tag: "A", label: "L", r: { ok: true, data: { units: { USD: rev } } } }, { tag: "B", label: "L", r: { ok: true, data: { units: { USD: rev } } } }, { tag: "C", label: "M", r: { ok: false } }]);
+  ok(pick.get("L") === "A" && !pick.has("M"), "control: on a tie the first concept listed wins, and a label with no rows is left out");
+  const facts2 = { Revenues: rev, RevenueFromContractWithCustomerExcludingAssessedTax: old };
+  const fin2 = await pullFinancials("EXMP", async ({ tag }) => (facts2[tag] ? { units: { USD: facts2[tag] } } : { units: {} }));
+  ok(/latest annual \$400,000/.test(fin2.lines.find((l) => l.startsWith("- Total revenue:"))), "control: the current concept wins in either order");
+}
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

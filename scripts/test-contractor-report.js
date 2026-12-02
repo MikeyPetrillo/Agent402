@@ -106,6 +106,24 @@ try {
   ok(pr.subawards[0].primeUrl === "https://www.usaspending.gov/award/CONT_AWD_PRIME0001_0000_-NONE-_-NONE-" && pr.subawards[0].primeRecipient === "PRIME EXAMPLE CORP", "a sub-award names its prime recipient and links the prime award");
   ok(pr.sources.length === 6 && pr.sources.every((s) => new URL(s.url).hostname === "api.usaspending.gov"), "six sources, each the search it was read from");
   stub(); ok((await probeContractor("ABC123DEF456", { now: NOW })).queryType === "uei", "a UEI search says so");
+  // One sub-award record comes back once per prime award line it was reported
+  // under (a live read filled all ten rows with one record): the list holds
+  // distinct records, read deep enough to fill it, each naming every prime award.
+  {
+    const sub = (id, amount, prime, who = "EXAMPLE SYSTEMS INC") => ({ "Sub-Award ID": id, "Sub-Awardee Name": who, "Sub-Award Date": "2025-03-01", "Sub-Award Amount": amount, "Awarding Agency": "Department of Example", "Prime Award ID": prime, "Prime Recipient Name": "PRIME EXAMPLE CORP", "Sub-Award Description": "MAJOR COMPONENTS", prime_award_generated_internal_id: `CONT_AWD_${prime}_0000_-NONE-_-NONE-` });
+    const rows = [...Array(10)].map((_, i) => sub("S-1", 9000, ["P1", "P2", "P3"][Math.min(2, i >> 2)]));
+    rows.push(sub("S-2", 8000, "P4"), sub("S-2", 8000, "P4"), sub("S-3", 7000, "P5", "OTHER SUB LLC"), sub("S-1", 6000, "P6"));
+    stub({ ...FIXTURE, subawards: { results: rows } });
+    const pr = await probeContractor("Example Systems", { now: NOW });
+    const asked = sent.find((s) => s.leg === "subawards").body.limit;
+    ok(asked === K.subAwardReadLimit(K.CONTRACTOR_TIERS["contractor-report"].subAwards) && asked > K.CONTRACTOR_TIERS["contractor-report"].subAwards && asked <= 100, `the sub-award read asks for more rows than the list shows, inside the search's page limit (${asked})`);
+    ok(pr.subawards.length === 4 && new Set(pr.subawards.map((s) => `${s.subAwardId}|${s.amountUsd}`)).size === 4, `the repeated record is listed once and the distinct records fill the list (${pr.subawards.map((s) => `${s.subAwardId}/${s.amountUsd}`).join(", ")})`);
+    ok(pr.subawards[0].primeAwardIds.join() === "P1,P2,P3" && pr.subawards[0].primeAwardId === "P1; P2; P3", `the record names every prime award it was reported under (${pr.subawards[0].primeAwardId})`);
+    ok(pr.subawards[3].subAwardId === "S-1" && pr.subawards[3].amountUsd === 6000, "control: the same sub-award id at another amount is another record");
+    ok(K.distinctSubAwards(pr.subawards.concat(pr.subawards), 2).length === 2, "the list stops at its length");
+    const { material } = K.contractorGrounding(pr);
+    ok(/Distinct recipient names among them: 2 \(EXAMPLE SYSTEMS INC; EXAMPLE SYSTEMS FEDERAL LLC\)\./.test(material) && /the 4 largest distinct records; distinct sub-awardee names among them: 2\./.test(material), "the totals list the distinct recipient names with their count, and the distinct sub-award count, so a count in the prose has a figure to match");
+  }
 
   // ---------------------------------------------------------- 3. the report
   const handler = makeContractorHandler("contractor-report");
@@ -183,7 +201,7 @@ try {
     ok(toolErrorFields(Object.assign(new Error("x"), { statusCode: 422, candidates: e.candidates })).candidates === undefined && toolErrorFields(Object.assign(new Error("x"), { statusCode: 422, hint: "ambiguous-recipient", candidates: [{ name: "A\u0000B", ueis: ["bad", "ZZZ999YYY888"], duns: "123456789" }] })).candidates[0].ueis.join() === "ZZZ999YYY888", "control: only that refusal carries candidates, each held to a name and well-formed UEIs");
     // The settle point belongs to the synthesis call: the refusal is thrown before the handler reaches it.
     const kitSrc = readFileSync(new URL("../src/tools/contractor-report-kit.js", import.meta.url), "utf8");
-    ok(kitSrc.indexOf("throw ambiguousRecipient(") > 0 && kitSrc.indexOf("throw ambiguousRecipient(") < kitSrc.indexOf("reportChat({ model: SYNTH"), "the refusal sits before the synthesis call, the run's settle point");
+    ok(kitSrc.indexOf("throw ambiguousRecipient(") > 0 && kitSrc.indexOf("throw ambiguousRecipient(") < kitSrc.indexOf("reportChat({ model: reportSynthModel()"), "the refusal sits before the synthesis call, the run's settle point");
     stub(several);
     prose = "## Snapshot\nContract obligations were $749,000.25 [2].";
     const any = await handler({ recipient: "Example Sys", match: "any" });

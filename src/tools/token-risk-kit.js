@@ -24,7 +24,7 @@
 // failure), WALLET_ONLY, not cached. Synthesis gated on OPENROUTER_API_KEY.
 import { stepProgress } from "../job-progress.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
-import { reportChat, costOf, textOf, settleWithin } from "../report-synthesis.js";
+import { reportChat, costOf, textOf, settleWithin, reportReasoning } from "../report-synthesis.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { checkReportGrounding, sanitizeReportProse, cleanSourceTitle, quotedMaterial, neutralizeQuoteMarkers, QUOTED_DATA_RULE } from "../report-grounding.js";
 import { CONTRACT_TOOLS } from "./contract-kit.js";
@@ -237,7 +237,7 @@ Write a clear, structured report of up to ${t.words} words: SNAPSHOT (what the t
     // a draft that judges it is written once more with the violation named,
     // and a second one that still does is withheld (502, not charged).
     const draft = async (note) => {
-      const sd = await ask({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user);
+      const sd = await ask({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: reportReasoning(reportSynthModel()) }, SYNTH_TIMEOUT_MS, user);
       spent += costOf(sd);
       // Links only to listed sources, no images or HTML (src/report-grounding.js).
       const prose = sanitizeReportProse(textOf(sd), web?.sources || []);

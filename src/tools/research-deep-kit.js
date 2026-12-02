@@ -10,7 +10,7 @@
 // deterministic (LLM + live web) → WALLET_ONLY, lenient
 // NETWORK test set, never cached (the web moves). Gated on OPENROUTER_API_KEY
 // (503 without it), independent of Stripe keys.
-import { completeSynthesis, proseOf, reportChat, costOf, textOf } from "../report-synthesis.js";
+import { completeSynthesis, proseOf, reportChat, costOf, textOf, reportReasoning } from "../report-synthesis.js";
 import { checkReportGrounding, sanitizeReportProse, quotedMaterial, QUOTED_MATERIAL_RULE, stripInlineCites, webSourcesFrom } from "../report-grounding.js";
 import { fetchOpenRouter, throwUpstreamError, RERANK_MODEL, bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { extractArticle } from "./extract.js";
@@ -115,7 +115,8 @@ export function auditCitations(prose, sources, subAnswersText = "") {
   const pool = norm(subAnswersText);
   for (const sent of out.split(/(?<=[.!?])\s+/)) {
     const tags = [...sent.matchAll(/\[(\d{1,3})\]/g)].map((m) => Number(m[1]));
-    const nums = [...sent.matchAll(/\$?\d[\d,]*(?:\.\d+)?%?/g)].map((m) => m[0]).filter((x) => x.replace(/\D/g, "").length >= 2);
+    // A citation marker is not a claim: [12] would read as the number 12.
+    const nums = [...sent.replace(/\[\d{1,3}\]/g, " ").matchAll(/\$?\d[\d,]*(?:\.\d+)?%?/g)].map((m) => m[0]).filter((x) => x.replace(/\D/g, "").length >= 2);
     if (!tags.length || !nums.length) continue;
     const hay = tags.map((n) => norm(`${sources[n - 1]?.body || ""} ${sources[n - 1]?.snippet || ""} ${sources[n - 1]?.title || ""}`)).join(" ") + " " + pool;
     const missing = nums.filter((x) => !hay.includes(norm(x).replace(/^\$/, "").replace(/%$/, "")));
@@ -154,7 +155,7 @@ function makeResearchHandlerInner(tierSlug) {
     const planPrompt = `${t.planFrame || "You are a research planner."} Break this question into ${t.subQ} focused, non-overlapping web-search sub-questions that together fully answer it. Return ONLY a JSON object: {"sub_questions": ["…"], "outline": ["section titles for the final report"]}.\n\nQuestion: ${query}${focus.length ? `\nEmphasize: ${focus.join(", ")}` : ""}${recency !== "any" ? `\nPrefer sources from the last ${recency}.` : ""}`;
     let plan, planError = null;
     try {
-      const pd = await reportChat({ model: M.plan, messages: [{ role: "user", content: planPrompt }], max_tokens: 600, response_format: { type: "json_object" }, reasoning: { enabled: false } }, 45_000, user);
+      const pd = await reportChat({ model: M.plan, messages: [{ role: "user", content: planPrompt }], max_tokens: 600, response_format: { type: "json_object" }, reasoning: reportReasoning(M.plan) }, 45_000, user);
       spent += costOf(pd);
       plan = JSON.parse(textOf(pd) || "{}");
     } catch (e) {
@@ -262,7 +263,7 @@ ${t.synthFrame ? `${t.synthFrame}\n\n` : ""}Write a thorough, well-structured, w
     // default, and reasoning tokens would eat the max_tokens budget before the
     // report is written (smoke test 2026-08-20: a 76-char "I'll write the
     // report now…" stub that still 200'd). We want every token on the report.
-    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: synthModel, messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user), t.words);
+    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: synthModel, messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: reportReasoning(synthModel) }, SYNTH_TIMEOUT_MS, user), t.words);
     spent += synthCalls.reduce((a, c) => a + costOf(c), 0);
     const prose0 = proseOf(sd, cutShort);
     if (!prose0) throw bad(`Synthesis produced no report.${notChargedHere()}`, 502);

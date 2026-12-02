@@ -140,6 +140,11 @@ const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - 
   ok(r.cited.join(",") === "1,2" && r.stripped === 1 && !/\[7\]/.test(r.prose) && /\[1\]\[2\]/.test(r.prose), "citations outside the source range are stripped, ranges expand, and cited = the set actually used");
   ok(r.unverified.length === 1 && r.unverified[0].numbers.includes("5,000,000") && !r.unverified.some((u) => u.numbers.includes("41%")), "a number absent from the cited source's text is flagged; one present in its FULL TEXT is not");
   ok(auditCitations("Revenue grew 23% [1].", src, "sub-answer says 23% growth").unverified.length === 0, "a number supported by the sub-answers passes");
+  // A citation marker is not a numeric claim: [12] read as the number 12.
+  const many = Array.from({ length: 14 }, (_, i) => ({ n: i + 1, title: "Source", url: "https://s.example", snippet: "Revenue grew 23% in 2025." }));
+  const cites = auditCitations("Revenue grew 23% in 2025 [12][13].", many, "");
+  ok(cites.unverified.length === 0 && cites.cited.join() === "12,13", `two-digit citation markers are not counted as unverified numbers (${JSON.stringify(cites.unverified)})`);
+  ok(auditCitations("Revenue reached 99% [12].", many, "").unverified[0]?.numbers.join() === "99%", "control: a real number beside a two-digit marker is still checked, and only it");
 }
 // ---- token-risk on computed token facts (src/tools/token-facts.js) ----------
 // Every token fact comes from the token-facts probe: chain reads for name,

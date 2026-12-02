@@ -13,7 +13,7 @@
 // charged), cost read for the internal accumulator and never returned,
 // WALLET_ONLY, not cached. Gated on OPENROUTER_API_KEY (503 without it).
 import { stepProgress } from "../job-progress.js";
-import { completeSynthesis, proseOf, reportChat, costOf, textOf, settleWithin } from "../report-synthesis.js";
+import { completeSynthesis, proseOf, reportChat, costOf, textOf, settleWithin, reportReasoning } from "../report-synthesis.js";
 import { checkReportGrounding, sanitizeReportProse, quotedMaterial, QUOTED_MATERIAL_RULE, stripInlineCites, webSourcesFrom } from "../report-grounding.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
@@ -215,20 +215,42 @@ export function pickDossierPeriods(arr) {
   return { annual, latest };
 }
 
-async function pullFinancials(ticker, edgarConcept) {
+/** The rows of one concept's facts in the unit the dossier prints (USD, else
+ *  the first unit the filing used); [] when the read failed or is empty. */
+const conceptRows = (r) => {
+  const units = r?.ok ? (r.data?.units || {}) : {};
+  const unitKey = units.USD ? "USD" : Object.keys(units)[0];
+  const arr = unitKey ? units[unitKey] : [];
+  return { unitKey, arr: Array.isArray(arr) ? arr : [] };
+};
+/** Two concepts can share a label (a company moves from Revenues to
+ *  RevenueFromContractWithCustomer... and stops filing the first): the label
+ *  is read from the concept whose latest period ends last, so a series that
+ *  stopped years ago is never shown as current (a live dossier printed FY2018
+ *  revenue as the latest). On a tie the earlier concept in FIN_CONCEPTS wins.
+ *  Returns label -> tag. Pure; exported for tests. */
+export function conceptForLabel(results) {
+  const best = new Map();
+  for (const { tag, label, r } of results) {
+    const end = conceptRows(r).arr.reduce((m, x) => (x?.end && String(x.end) > m ? String(x.end) : m), "");
+    if (!end) continue;
+    const had = best.get(label);
+    if (!had || end > had.end) best.set(label, { tag, end });
+  }
+  return new Map([...best].map(([label, v]) => [label, v.tag]));
+}
+
+export async function pullFinancials(ticker, edgarConcept) {
   const results = await Promise.all(FIN_CONCEPTS.map(([tag, label]) =>
     settle(edgarConcept, { ticker, taxonomy: "us-gaap", tag }, DATA_TIMEOUT_MS).then((r) => ({ tag, label, r }))));
   const facts = {};
   for (const { tag, r } of results) { const u = r.ok ? r.data?.units?.USD : null; if (Array.isArray(u)) facts[tag] = u; }
   const bridge = incomeBridge(facts);
-  const seen = new Set(); const lines = []; const rows = [];
+  const pick = conceptForLabel(results);
+  const lines = []; const rows = [];
   for (const { tag, label, r } of results) {
-    if (seen.has(label)) continue;
-    const units = r.ok ? (r.data?.units || {}) : {};
-    const unitKey = units.USD ? "USD" : Object.keys(units)[0];
-    const arr = unitKey ? units[unitKey] : [];
-    if (!Array.isArray(arr) || !arr.length) continue;
-    seen.add(label);
+    if (pick.get(label) !== tag) continue;
+    const { unitKey, arr } = conceptRows(r);
     const isShares = /shares/i.test(unitKey || "");
     const { annual, latest } = pickDossierPeriods(arr);
     const val = (x) => isShares ? String(x.val) : fmtUsd(x.val);
@@ -412,7 +434,7 @@ ${QUOTE_ON ? `=== LIVE QUOTE ===\n${quoteBlock}\n` : ""}=== SEC XBRL FINANCIALS 
 === WEB SOURCES (numbered, with snippet content) ===\n${webSourceLines}`;
 
     steps.next("writing report");
-    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user), t.words);
+    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: reportReasoning(reportSynthModel()) }, SYNTH_TIMEOUT_MS, user), t.words);
     spent += synthCalls.reduce((a, c) => a + costOf(c), 0);
     // Links only to listed sources, no images or HTML (src/report-grounding.js).
     const prose = sanitizeReportProse(proseOf(sd, cutShort), numbered);
