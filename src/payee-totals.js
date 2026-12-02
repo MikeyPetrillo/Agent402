@@ -31,6 +31,10 @@
 // address with no host there is listed with none.
 
 import { existsSync } from "node:fs";
+// The Tempo chain read only, by name (scripts/test-buyer-callers.js: no module
+// outside server.js reaches the paying functions, so the buyer module is never
+// imported whole).
+import { tempoRpc } from "./tempo-buyer.js";
 
 export const PAYEE_TOTALS_DOC = "payee-totals";
 export const PAYEE_TOTALS_MAX_CALLS = 200;
@@ -374,7 +378,6 @@ export async function payeeTotalsReaders(wallets, env = process.env) {
   for (const w of wallets) {
     if (readers[w.chain]) continue;
     if (w.chain === "tempo") {
-      const { tempoRpc } = await import("./tempo-buyer.js");
       readers.tempo = { rpc: (m, p) => tempoRpc(m, p), logs: (f) => tempoRpc("eth_getLogs", [f]) };
     } else if (w.family === "evm") {
       const { evmBuyerRpc } = await import("./evm-buyer-chains.js");
