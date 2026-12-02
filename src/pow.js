@@ -441,7 +441,8 @@ export const WALLET_ONLY_SLUGS = new Set([
   "skill-trip-planner",       // calls place-lookup and weather-daily (wallet-only)
   "skill-user-onboarding",   // calls email-validate (wallet-only)
   "skill-weather-brief",     // calls weather-current/daily/air-quality (all wallet-only)
-  "skill-energy-weather",    // calls degree-days, seasonal-outlook, solar-forecast (all wallet-only)
+  "skill-energy-weather",    // calls degree-days, seasonal-outlook, solar-forecast, wind-power-forecast (all wallet-only)
+  "skill-marine-weather",    // calls marine-forecast, weather-daily (wallet-only) and sun-times
   "skill-price-monitor",     // calls stock-quote/history + crypto-price/history (all wallet-only — the exact tools buyers pay for)
   // Standard-tier batch 2 packs that call wallet-only tools in-process:
   "skill-article-digest",    // calls search + answer (both wallet-only)

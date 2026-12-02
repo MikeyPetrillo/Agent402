@@ -63,7 +63,8 @@ export const PACK_PRICE_TABLE = {
   "any-to-markdown": 0.012, // 6 tools, parts $0.013
   "status-snapshot": 0.007, // 5 tools, parts $0.007
   "weather-brief": 0.006, // 3 tools, parts $0.006
-  "energy-weather": 0.012, // 3 tools, parts $0.013
+  "energy-weather": 0.016, // 4 tools, parts $0.017
+  "marine-weather": 0.007, // 3 tools, parts $0.007
   "price-monitor": 0.021, // 5 tools, parts $0.023
   "wallet-readiness": 0.003, // 3 tools, parts $0.003
   "onchain-analyst": 0.03, // 3 tools, parts $0.033
@@ -1364,21 +1365,23 @@ const SKILL_PACKS_ALL = [
     slug: "energy-weather",
     title: "Energy weather",
     tagline:
-      "Energy weather for a location in one call: heating, cooling and growing degree days for the last two weeks and the week ahead, the seasonal outlook, and a 7-day solar PV forecast.",
+      "Energy weather for a location in one call: heating, cooling and growing degree days for the last two weeks and the week ahead, the seasonal outlook, and 7-day solar PV and wind power forecasts.",
     useCase:
-      "An agent pricing energy demand or supply for a place needs the weather in energy terms, not a forecast to read: degree days drive heating and cooling load, the seasonal anomaly says whether the coming weeks run warm or cold, and plane-of-array irradiation says what a solar array will make. Common triggers: a utility or retail energy desk sizing next week's load, a solar operator planning output, or an agriculture agent tracking growing degree days. The three tools run independently on the same coordinates and come back in one envelope.",
+      "An agent pricing energy demand or supply for a place needs the weather in energy terms, not a forecast to read: degree days drive heating and cooling load, the seasonal anomaly says whether the coming weeks run warm or cold, plane-of-array irradiation says what a solar array will make, and hub-height wind says what a turbine will. Common triggers: a utility or retail energy desk sizing next week's load, a solar or wind operator planning output, or an agriculture agent tracking growing degree days. The four tools run independently on the same coordinates and come back in one envelope.",
     toolSlugs: [
       "degree-days",
       "seasonal-outlook",
       "solar-forecast",
+      "wind-power-forecast",
     ],
     workflow: [
       "Call degree-days with lat and lon from 14 days ago to 7 days ahead: each day's high, low, mean and heating (HDD), cooling (CDD) and growing (GDD) degree days, labeled past or forecast, with totals. Compare the past and forecast halves: a forecast HDD total per day well above the past one means rising heating load.",
       "Call seasonal-outlook with the same lat and lon (period weekly) for about 6 weeks of mean temperature and precipitation, each with its anomaly against the model's own climate. Count the weeks with a positive temperature anomaly to call the outlook warm, cold or near normal.",
-      "Call solar-forecast with the same lat and lon (days 7, a 1 kW system at 30 degrees tilt facing south unless the caller gives its own) for daily plane-of-array irradiation, expected energy and the peak hour. Final payload: { location: {lat, lon}, degreeDays: {totals, days}, outlook: [{start, tempMean, tempAnomaly, precipitation, precipitationAnomaly}], solar: {totals, days}, warnings: [<string flags>] }.",
+      "Call solar-forecast with the same lat and lon (days 7, a 1 kW system at 30 degrees tilt facing south unless the caller gives its own) for daily plane-of-array irradiation, expected energy and the peak hour.",
+      "Call wind-power-forecast with the same lat and lon (days 7, 120 m hub height and the generic power curve unless the caller gives its own) for daily energy, capacity factor and the hours above cut-out. Final payload: { location: {lat, lon}, degreeDays: {totals, days}, outlook: [{start, tempMean, tempAnomaly, precipitation, precipitationAnomaly}], solar: {totals, days}, wind: {totals, days}, warnings: [<string flags>] }.",
     ],
     claudePrompt:
-      "Build an energy weather view for coordinates lat=41.8781, lon=-87.6298 using Agent402. Initialize warnings = [].\n\n(1) degree-days with lat=41.8781, lon=-87.6298, start=<14 days ago, YYYY-MM-DD>, end=<7 days ahead> - returns {totals: {hdd, cdd, gdd, pastDays, forecastDays}, days: [{date, kind, tMean, hdd, cdd, gdd}]}. Average HDD per day over the past days and over the forecast days; if the forecast average is more than 25% above the past one, push 'Heating load rising'. Do the same for CDD and push 'Cooling load rising'.\n\n(2) seasonal-outlook with lat=41.8781, lon=-87.6298, period=weekly - returns {periods: [{start, tempMean, tempAnomaly, precipitation, precipitationAnomaly}]}. If 4 or more weeks have tempAnomaly > 1, push 'Warm weeks ahead'; if 4 or more have tempAnomaly < -1, push 'Cold weeks ahead'.\n\n(3) solar-forecast with lat=41.8781, lon=-87.6298, days=7 - returns {system, totals: {irradiationKwhM2, energyKwh, days}, days: [{date, irradiationKwhM2, energyKwh, peakWm2, peakHour}]}. If any day's energyKwh is under half the 7-day mean, push 'Low solar on {date}'.\n\nFinal return: {location: {lat: 41.8781, lon: -87.6298}, degreeDays: <step 1 totals and days>, outlook: <step 2 periods>, solar: <step 3 totals and days>, warnings}. Budget: $" + fmtPackUsd(PACK_PRICES["energy-weather"]) + " for the one pack call (the price /api/pricing lists); all 3 tools are wallet-only (external weather API calls).",
+      "Build an energy weather view for coordinates lat=41.8781, lon=-87.6298 using Agent402. Initialize warnings = [].\n\n(1) degree-days with lat=41.8781, lon=-87.6298, start=<14 days ago, YYYY-MM-DD>, end=<7 days ahead> - returns {totals: {hdd, cdd, gdd, pastDays, forecastDays}, days: [{date, kind, tMean, hdd, cdd, gdd}]}. Average HDD per day over the past days and over the forecast days; if the forecast average is more than 25% above the past one, push 'Heating load rising'. Do the same for CDD and push 'Cooling load rising'.\n\n(2) seasonal-outlook with lat=41.8781, lon=-87.6298, period=weekly - returns {periods: [{start, tempMean, tempAnomaly, precipitation, precipitationAnomaly}]}. If 4 or more weeks have tempAnomaly > 1, push 'Warm weeks ahead'; if 4 or more have tempAnomaly < -1, push 'Cold weeks ahead'.\n\n(3) solar-forecast with lat=41.8781, lon=-87.6298, days=7 - returns {system, totals: {irradiationKwhM2, energyKwh, days}, days: [{date, irradiationKwhM2, energyKwh, peakWm2, peakHour}]}. If any day's energyKwh is under half the 7-day mean, push 'Low solar on {date}'.\n\n(4) wind-power-forecast with lat=41.8781, lon=-87.6298, days=7 - returns {turbine, totals: {energyKwh, capacityFactor, hours, hoursAboveCutOut}, days: [{date, energyKwh, capacityFactor, meanWindMs}]}. If totals.capacityFactor < 0.15, push 'Low wind week'; if totals.hoursAboveCutOut > 0, push 'Wind above cut-out'.\n\nFinal return: {location: {lat: 41.8781, lon: -87.6298}, degreeDays: <step 1 totals and days>, outlook: <step 2 periods>, solar: <step 3 totals and days>, wind: <step 4 totals and days>, warnings}. Budget: $" + fmtPackUsd(PACK_PRICES["energy-weather"]) + " for the one pack call (the price /api/pricing lists); all 4 tools are wallet-only (external weather API calls).",
     promptArgs: [
       {
         name: "lat",
@@ -1391,6 +1394,41 @@ const SKILL_PACKS_ALL = [
         description: "Longitude of the location (e.g. -87.6298 for Chicago)",
         required: true,
         substitute: "-87.6298",
+      },
+    ],
+  },
+
+  {
+    slug: "marine-weather",
+    title: "Marine weather",
+    tagline:
+      "Marine weather for a point at sea in one call: wave and swell height, the Douglas sea state, sea temperature, wind at sea and the stretches of hours inside your limits, with the land forecast and today's daylight.",
+    useCase:
+      "An agent planning time on the water needs a yes or no with hours attached, not a wave chart: whether the sea and the wind stay inside the crew's limits, and when. Common triggers: a sailing or charter agent picking a departure, a dive or fishing trip planner, a marine works scheduler, or a coastal event checking the sea. The three tools run independently on the same coordinates and come back in one envelope. For planning, not navigation.",
+    toolSlugs: [
+      "marine-forecast",
+      "weather-daily",
+      "sun-times",
+    ],
+    workflow: [
+      "Call marine-forecast with lat and lon of a point at sea (days 5, limits 1.5 m waves and 18 kn wind unless the caller gives its own) for each day's highest wave and swell, sea state, sea temperature and wind, and every window inside the limits, longest first.",
+      "Call weather-daily with the same lat and lon (days 5) for each day's high, low, rain chance and gusts ashore.",
+      "Call sun-times with the same lat and lon for today's sunrise, sunset and twilight. Final payload: { location: {lat, lon}, sea: {daily, windows}, land: [<days>], daylight: {sunrise, sunset}, warnings: [<string flags>] }.",
+    ],
+    claudePrompt:
+      "Build a marine weather view for the point lat=43.65, lon=7.3 using Agent402. Initialize warnings = [].\n\n(1) marine-forecast with lat=43.65, lon=7.3, days=5 - returns {daily: [{date, waveMaxM, swellMaxM, seaState, seaStateLabel, seaTemperatureC, windMaxKt, gustMaxKt, hoursInsideLimits}], windows: [{start, end, hours, waveMaxM, windMaxKt}], found}. If found is false, push 'No sea window in 5 days'. For each day with seaState >= 5, push 'Rough sea on {date} ({waveMaxM} m)'.\n\n(2) weather-daily with lat=43.65, lon=7.3, days=5 - returns {days: [{date, high, low, precipProbability, maxGust, condition}]}. For each day with precipProbability > 70, push 'Rain likely on {date}'.\n\n(3) sun-times with lat=43.65, lon=7.3, date=<today> - returns {sunrise, sunset, dayLength}.\n\nFinal return: {location: {lat: 43.65, lon: 7.3}, sea: <step 1 daily and windows>, land: <step 2 days>, daylight: <step 3>, warnings}. Budget: $" + fmtPackUsd(PACK_PRICES["marine-weather"]) + " for the one pack call (the price /api/pricing lists); marine-forecast and weather-daily are wallet-only (external weather API calls). For planning, not navigation.",
+    promptArgs: [
+      {
+        name: "lat",
+        description: "Latitude of a point at sea or on the open coast (e.g. 43.65 off Nice)",
+        required: true,
+        substitute: "43.65",
+      },
+      {
+        name: "lon",
+        description: "Longitude of the point (e.g. 7.3 off Nice)",
+        required: true,
+        substitute: "7.3",
       },
     ],
   },

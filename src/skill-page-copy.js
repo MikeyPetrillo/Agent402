@@ -406,12 +406,22 @@ export const PACK_PAGE_COPY = {
     ],
   },
   "energy-weather": {
-    lead: "Weather in energy terms for one location: degree days for two weeks back and one ahead, the weekly seasonal outlook and a 7-day solar PV forecast, in one call.",
-    use: "Sizing heating or cooling load, planning solar output or tracking growing degree days for a place, with past and forecast days labeled.",
+    lead: "Weather in energy terms for one location: degree days for two weeks back and one ahead, the weekly seasonal outlook and 7-day solar PV and wind power forecasts, in one call.",
+    use: "Sizing heating or cooling load, planning solar and wind output or tracking growing degree days for a place, with past and forecast days labeled.",
     steps: [
       "Read heating, cooling and growing degree days per day, past and forecast, with degree-days.",
       "Read about 6 weeks of temperature and precipitation anomalies with seasonal-outlook.",
       "Read 7 days of solar irradiation, expected energy and peak hour with solar-forecast.",
+      "Read 7 days of hub-height wind, energy and capacity factor with wind-power-forecast.",
+    ],
+  },
+  "marine-weather": {
+    lead: "Marine weather for one point at sea in one call: the sea state, sea temperature and the windows inside your wave and wind limits, the land forecast beside it, and today's daylight.",
+    use: "Planning a sail, a crossing, a dive or coastal work: when the sea and the wind allow it, what the day looks like ashore, and how much light there is.",
+    steps: [
+      "Read 5 days of waves, sea state, sea temperature, wind at sea and the windows inside your limits with marine-forecast.",
+      "Read 5 days of highs, lows, rain and gusts at the same point with weather-daily.",
+      "Read sunrise, sunset and twilight for today with sun-times.",
     ],
   },
   "cheapest-rail": {

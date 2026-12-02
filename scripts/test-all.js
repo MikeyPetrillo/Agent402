@@ -307,7 +307,7 @@ const NETWORK = new Set([
   // set, but only these 6 reach the network. The other 17 are pure-CPU chains
   // with no upstream that could ever be slow, so they stay STRICT rather than
   // losing real coverage to a hedge they cannot need.
-  "/api/skill/price-monitor", "/api/skill/weather-brief", "/api/skill/energy-weather", "/api/skill/seo-audit",
+  "/api/skill/price-monitor", "/api/skill/weather-brief", "/api/skill/energy-weather", "/api/skill/marine-weather", "/api/skill/seo-audit",
   "/api/skill/wallet-readiness", "/api/skill/onchain-analyst", "/api/skill/cheapest-rail",
   // LLM proxy kit: every call hits OpenAI upstream. Returns 503 without
   // OPENAI_API_KEY — the 502/503/504 tolerance below covers that.

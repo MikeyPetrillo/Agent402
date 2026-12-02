@@ -145,7 +145,7 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | [**contact-verify**](https://agent402.tools/skills/contact-verify) | $0.003 | Verify an email is deliverable - syntax validation plus MX record check on the domain. |
 | [**entity-enrich**](https://agent402.tools/skills/entity-enrich) | $0.01 | A company name to its public records: Wikidata facts, the LEI legal-entity record and the SEC filer record, plus, when a domain is given, its registration, tech stack and favicon. |
 
-## Location & time (6)
+## Location & time (7)
 
 | Pack | Price | What it solves |
 |---|---|---|
@@ -153,7 +153,8 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | [**location-intel**](https://agent402.tools/skills/location-intel) | $0.009 | Name a place and assemble the brief - coords, US county and state, weather, NWS alerts, seismic. |
 | [**trip-planner**](https://agent402.tools/skills/trip-planner) | $0.007 | Plan a multi-stop journey - resolve each stop, sum pairwise distances, add travel time, pull weather. |
 | [**weather-brief**](https://agent402.tools/skills/weather-brief) | $0.006 | Full weather briefing for a location: current conditions, 7-day forecast, and air quality. |
-| [**energy-weather**](https://agent402.tools/skills/energy-weather) | $0.012 | Weather in energy terms for a location: degree days, the seasonal outlook and a 7-day solar PV forecast. |
+| [**energy-weather**](https://agent402.tools/skills/energy-weather) | $0.016 | Weather in energy terms for a location: degree days, the seasonal outlook and 7-day solar PV and wind power forecasts. |
+| [**marine-weather**](https://agent402.tools/skills/marine-weather) | $0.007 | Marine weather for a point at sea: sea state, sea temperature and sea windows, the land forecast and today's daylight. |
 | [**locale-brief**](https://agent402.tools/skills/locale-brief) | $0.004 | "Can I reach this counterparty this week?" Country facts, this year's public holidays, working days left this week, and the local time right now. |
 
 ## Media & accessibility (2)
