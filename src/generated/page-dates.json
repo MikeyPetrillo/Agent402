@@ -395,7 +395,7 @@
     },
     "/guides/content-pipeline": {
       "published": "2026-11-07",
-      "modified": "2026-12-01"
+      "modified": "2026-12-02"
     },
     "/guides/create-agent-wallet": {
       "published": "2026-07-03",
@@ -419,7 +419,7 @@
     },
     "/guides/self-host-x402-server": {
       "published": "2026-12-01",
-      "modified": "2026-12-01"
+      "modified": "2026-12-02"
     },
     "/guides/sell-your-api-over-x402": {
       "published": "2026-06-13",
