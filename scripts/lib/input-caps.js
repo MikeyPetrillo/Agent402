@@ -51,7 +51,7 @@ const PLACEHOLDER_KEYS = ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "BRAVE_API_KEY
 // Switches that put a tool on, and the day's spend alarms set out of reach:
 // the measurement's own calls book estimates in this process, and a day
 // ceiling met halfway through would answer the rest before their checks.
-const SWITCHES_ON = { KALSHI_TOOLS: "on", X_DATA_DAILY_MAX_USD: "1000000" };
+const SWITCHES_ON = { KALSHI_TOOLS: "on", CONTRACTOR_REPORT: "on", X_DATA_DAILY_MAX_USD: "1000000" };
 
 /**
  * One configuration for the measurement, whatever the caller's shell or the

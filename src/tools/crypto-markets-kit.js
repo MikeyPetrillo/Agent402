@@ -1520,7 +1520,7 @@ const RWA_TOOLS = [
           currency: { type: "string", maxLength: 8, description: "vs currency (default usd)." },
           type: { type: "string", description: "stock | etf | commodity (default: all)." },
           ids: { type: "string", description: "Comma-separated asset ids to fetch instead of a ranked page (max 50), e.g. gold,nvidia." },
-          q: { type: "string", description: "Find assets by name or symbol (nvidia, gold, spy); up to 50 matches." },
+          q: { type: "string", maxLength: 60, description: "Find assets by name or symbol (nvidia, gold, spy); up to 50 matches." },
           order: { type: "string", description: "market_cap_desc (default) | market_cap_asc | volume_desc | volume_asc." },
           perPage: { type: "integer", description: "Rows per page (1-100, default 25)." },
           page: { type: "integer", description: "Page number (default 1)." },
@@ -1539,7 +1539,8 @@ const RWA_TOOLS = [
       const currency = takeCurrency(i.currency);
       const type = takeRwaType(i.type);
       let ids = i.ids == null || i.ids === "" ? null : takeIdList(i.ids, "ids", 50);
-      const q = i.q == null || i.q === "" ? null : String(i.q).trim().toLowerCase().slice(0, 60);
+      const q = i.q == null || i.q === "" ? null : String(i.q).trim().toLowerCase();
+      if (q && q.length > 60) throw bad(`"q" is ${q.length} characters; at most 60`);
       const order = i.order == null || i.order === "" ? "market_cap_desc" : String(i.order).trim().toLowerCase();
       if (!RWA_ORDERS.has(order)) throw bad('"order" must be one of market_cap_desc, market_cap_asc, volume_desc, volume_asc');
       const perPage = takeInt(i.perPage ?? i.per_page, "perPage", { min: 1, max: 100, dflt: 25 });
@@ -1649,7 +1650,8 @@ const RWA_TOOLS = [
       let id = takeId(i.id, "id", { required: false });
       if (!id) {
         if (typeof i.name !== "string" || !i.name.trim()) throw bad('"id" is required (an issuer id such as "coinbase-ecosystem"), or pass "name"');
-        const want = i.name.trim().toLowerCase().slice(0, 100);
+        const want = i.name.trim().toLowerCase();
+        if (want.length > 100) throw bad(`"name" is ${want.length} characters; at most 100`);
         // The issuer list resolves a name to its id; the list is not answered.
         const { data: list } = await cgGet("/rwas/issuers/list", {}, TTL.list);
         const rows = (Array.isArray(list) ? list : []).filter((x) => typeof x?.id === "string");
