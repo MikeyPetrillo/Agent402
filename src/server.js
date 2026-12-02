@@ -12362,7 +12362,8 @@ if (FREE_MODE) {
             body = {
               altPayment: {
                 protocol: "proof-of-work",
-                summary: "No wallet? This tool is also payable with a few ms of CPU: solve a sha256 puzzle instead - no money, no tokens.",
+                // Short: the 402 body's own fields are held to a byte bound (scripts/test-bazaar-contracts.js).
+                summary: "No wallet? Pay with a few ms of CPU instead: solve a sha256 puzzle, no money spent.",
                 challengeUrl: `${BASE_URL}/api/pow/challenge?slug=${encodeURIComponent(def.slug)}`,
                 info: `${BASE_URL}/api/pow`,
               },
