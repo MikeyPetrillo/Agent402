@@ -315,7 +315,7 @@ Then call `complete_x402_request` with the returned `requestId` to get the resul
 1. Discover: `GET https://agent402.tools/api/find?q=web%20search%20news`
 2. Top result is `search-news` (GET /api/search-news, $0.009/call)
 3. Call `initiate_x402_request` with url `https://agent402.tools/api/search-news?q=Base%20blockchain`, method GET, maxPayment `"0.03"`
-4. User approves the ~$0.01 USDC payment
+4. User approves the ~$0.009 USDC payment
 5. Call `complete_x402_request` to get the search results
 
 ## Notes
