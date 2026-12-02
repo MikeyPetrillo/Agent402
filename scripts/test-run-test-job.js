@@ -114,7 +114,7 @@ try {
   }
   ok(!bad.length, `in every lane and shard, every test-calling step is planned to run with the workflow's scripts${bad.length ? `: ${bad.slice(0, 6).join("; ")}` : ""}`);
   const skipIds = new Set(all.runs.flatMap((p) => p.steps.filter((x) => x.action === "skip").map((x) => x.rule)));
-  ok([...skipIds].every((id) => ["action", "install", "system-packages"].includes(id)), `the lanes skip only actions, installs and system packages (${[...skipIds].join(", ")})`);
+  ok([...skipIds].every((id) => ["action", "install", "system-packages", "live-purchase"].includes(id)), `the lanes skip only actions, installs, system packages and the burner's live purchase (${[...skipIds].join(", ")})`);
   ok(!/job\.services\.[\w-]+\.id/.test(rawDeployWorkflow()), "no lane step needs a service container id (a local run has none): Redis is reached through REDIS_URL");
   ok(JSON.stringify(selectedRuns({ allLanes: false, job: "test-unit-a2", shard: null })) === JSON.stringify([1, 2, 3].map((shard) => ({ job: "test-unit-a2", shard }))) && selectedRuns({ allLanes: false, job: "test-unit-a2", shard: "2" }).length === 1, "--job runs every shard of a matrix job; --shard narrows it to one");
   ok(JSON.stringify(jobShards("test")) === "[null]", "a job with no matrix is one run");

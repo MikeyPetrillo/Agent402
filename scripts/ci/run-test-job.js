@@ -80,6 +80,11 @@ export const SKIP_RULES = [
     match: (s) => typeof s.run === "string" && s.run.trim().split("\n").every((l) => /^\s*(#.*)?$/.test(l) || /^\s*(sudo\s+)?(npm\s+(ci|install)|apt-get\s+(update|install))\b/.test(l)),
   },
   {
+    id: "live-purchase",
+    reason: "a live purchase from the CI burner wallet (BURNER_KEY in its env): it runs on CI push runs only and never on a workstation",
+    match: (s) => Object.hasOwn(s.env || {}, "BURNER_KEY"),
+  },
+  {
     id: "system-packages",
     reason: "the runner image's system packages (scripts/ci-apt-install.sh: ffmpeg, Playwright Chromium): the host's own ffmpeg and Playwright browser stand in",
     match: (s) => typeof s.run === "string" && /^\s*bash scripts\/ci-apt-install\.sh\b/.test(s.run.trim()),

@@ -1224,6 +1224,30 @@ jobs:
           FRED_API_KEY_V2: ""
           COINGECKO_API_KEY: ""
         run: npm install --no-save --ignore-scripts --no-audit --no-fund @x402/mcp@2.32.0
+      # Owner decision (D15): one tiny live purchase per run through the hosted
+      # connector's x402 MCP wire, made by the official client installed above
+      # from the burner wallet (scripts/mcp-live-purchase.js): one listing, one
+      # signature, a hard per-run cap, never under the burner's low-water mark.
+      # Push runs of main or the dev branch in this repository only: never a
+      # pull_request run, never a fork. BURNER_KEY is in this step's env alone
+      # (scripts/test-mcp-live-purchase.js pins all of it).
+      - name: Connector live purchase (one buy from the burner, push runs only)
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/sweet-brown-i99jl3') && github.event.repository.fork == false
+        timeout-minutes: 5
+        env:
+          BURNER_KEY: ${{ secrets.BURNER_KEY }}
+          POW_SECRET: ${{ secrets.POW_SECRET }}
+          REPO_IS_FORK: ${{ github.event.repository.fork }}
+          TARGET_URL: https://agent402.tools
+          LIVE_PURCHASE_MAX_USD: "0.01"
+          UPSTREAM_COSTS_JSON: ""
+          BRAVE_API_KEY: ""
+          FRED_API_KEY: ""
+          FRED_API_KEY_V2: ""
+        run: |
+          [ -n "$BURNER_KEY" ] && echo "::add-mask::$BURNER_KEY"
+          [ -n "$POW_SECRET" ] && echo "::add-mask::$POW_SECRET"
+          node scripts/mcp-live-purchase.js
       # NO Playwright in this lane on purpose: it runs no browser-driven
       # script. All eight (csp-violations, css-tokens-resolve, focus-visible,
       # the reveal suite, burger-aria-label, compare-scroll,
@@ -1238,7 +1262,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (24 scripts, one process each)
+      - name: Offline suites (25 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 1
 
       - name: Offline suites (45 scripts, one process each)
