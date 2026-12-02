@@ -11517,7 +11517,7 @@ let LIGHTNING_RAIL = null;
 // (regtest or signet), so a booted suite never reads a market.
 function lightningTestRate() {
   if (!fakeWalletAllowed() || !(fakeWalletConfigured() || ["regtest", "signet"].includes(lightningNetwork()))) return null;
-  const usd = Number(process.env.LIGHTNING_TEST_RATE_USD);
+  const usd = Number(testSeam("LIGHTNING_TEST_RATE_USD"));
   if (!(usd > 0)) return null;
   const holder = createBtcUsdRate({ sources: [{ name: "test", read: async () => ({ usd, at: Date.now() }) }] });
   void holder.refresh();
