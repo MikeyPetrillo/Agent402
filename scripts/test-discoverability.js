@@ -36,7 +36,7 @@
 // answer is waited out as it asks (scripts/lib/shed-answer.js, bounded); a
 // read still shed at the bound fails with that named, and any other non-200
 // fails as before.
-import "./lib/own-stats.js"; // a stats store of its own: it imports a src/ module (see the file)
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports, and a stats store of its own (see the file)
 import { fetchHonoringShed } from "./lib/shed-answer.js";
 import { tierBaseOf } from "../src/tier-canonical.js";
 
