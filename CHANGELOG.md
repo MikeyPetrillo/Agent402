@@ -222,9 +222,9 @@ Payments:
 ### 2026-11-29 (Job-done notices)
 API:
 - On a server that sets `JOB_NOTIFY=on`, an async job or a connector task can
-  name an https URL for one signed POST, or one email address for one plain
-  message, sent when it ends; the notice names the job and its final status,
-  never the result.
+  name an https URL for one signed POST, and an async job paid with a
+  card-credits key can ask for one plain message to that balance's email, sent
+  when it ends; the notice names the job and its final status, never the result.
 
 ### 2026-11-29 (Credits spend view)
 Site:
