@@ -1547,10 +1547,10 @@ for the full API.
   {
     slug: "weather-for-agents",
     metaDescription: "Weather an agent can act on, paid per call over x402 or MPP: ensemble probabilities, degree days, solar and wind output, marine windows, flood outlooks and climate risk.",
-    title: "Weather for AI agents: forecasts, probabilities, energy, marine and climate risk",
+    title: "Weather for AI agents",
     seoTitle: "Weather for AI agents, paid per call",
     description:
-      "Weather an agent can act on, one call per question and paid per call over x402 or MPP: the chance of frost or a temperature bracket from ensemble forecasts, degree days, solar and wind output, safe-to-sail windows, river flood outlooks and site climate risk.",
+      "Frost odds, degree days, sea windows, flood and climate risk.",
     md: `
 A weather API answers "what is the temperature". An agent usually needs
 something narrower: will it frost on Tuesday, how much heating load is coming,
