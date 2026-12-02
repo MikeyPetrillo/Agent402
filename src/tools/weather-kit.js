@@ -39,6 +39,12 @@ const OPEN_METEO_APIS = Object.freeze({
   seasonal: { host: "seasonal-api.open-meteo.com", keyed: true },
   satellite: { host: "satellite-api.open-meteo.com", keyed: true },
   climate: { host: "climate-api.open-meteo.com", keyed: true },
+  marine: { host: "marine-api.open-meteo.com", keyed: true },
+  flood: { host: "flood-api.open-meteo.com", keyed: true },
+  // Elevation is served by the forecast host under /v1/elevation; it has its
+  // own entry so its reads keep their own (long) cache life.
+  elevation: { host: "api.open-meteo.com", keyed: true },
+  historicalForecast: { host: "historical-forecast-api.open-meteo.com", keyed: true },
 });
 
 function openMeteoKey(env = process.env) {
@@ -190,7 +196,11 @@ export function scheduleOpenMeteoBootRead({ freeMode = false, env = process.env,
 //   archive  60 minutes: the archive gains a day at a time
 //   previousRuns 15 minutes, seasonal and satellite 60 minutes: each gains a
 //             run or a day at a time
-export const OPEN_METEO_CACHE_TTL_MS = Object.freeze({ forecast: 5 * 60_000, ensemble: 15 * 60_000, archive: 60 * 60_000, previousRuns: 15 * 60_000, seasonal: 60 * 60_000, satellite: 60 * 60_000 });
+//   marine   15 minutes: the wave models refresh every few hours
+//   flood    60 minutes: GloFAS runs once a day
+//   historicalForecast 60 minutes: gains a day at a time
+//   elevation 24 hours: the terrain model does not change
+export const OPEN_METEO_CACHE_TTL_MS = Object.freeze({ forecast: 5 * 60_000, ensemble: 15 * 60_000, archive: 60 * 60_000, previousRuns: 15 * 60_000, seasonal: 60 * 60_000, satellite: 60 * 60_000, marine: 15 * 60_000, flood: 60 * 60_000, historicalForecast: 60 * 60_000, elevation: 24 * 60 * 60_000 });
 export const OPEN_METEO_CACHE_MAX = 2000;
 export const OPEN_METEO_CACHE_MAX_BYTES = 32 * 1024 * 1024;
 const readCache = new Map(); // key -> { at, ttl, html }

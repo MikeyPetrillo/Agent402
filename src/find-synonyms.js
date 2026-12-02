@@ -12,6 +12,14 @@
 // catalog, so a renamed tool or tag fails there instead of going quiet here.
 
 export const FIND_SYNONYMS = Object.freeze([
+  // Weather questions the catalog answers under another name: a frost (or
+  // heat) forecast is a threshold check on the forecast, wave height and surf
+  // are the marine forecast, and a pollen forecast is the air quality one.
+  { when: ["frost"], add: ["weather-thresholds"] },
+  { when: ["wave", "height"], add: ["marine-forecast"] },
+  { when: ["waves"], add: ["marine-forecast"] },
+  { when: ["surf"], add: ["marine-forecast"] },
+  { when: ["pollen"], add: ["air-quality-forecast"] },
   // base64 and friends decode to "plain text"; the catalog says decode.
   { when: ["plaintext"], add: ["decode"] },
   // A calculator is the calc tool; its operations name it too.

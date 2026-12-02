@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1228 variables in 120 groups.
+1229 variables in 120 groups.
 
 ## Contents
 
@@ -1841,6 +1841,7 @@ holds it.
 | `VIDEOS_POLL_MS` | Videos poll, in milliseconds. | `5000` | `src/tools/llm-images-fast-kit.js` |
 | `VIDEO_PARK_MS` | Video park, in milliseconds. | `1800000` | `src/tools/llm-images-fast-kit.js` |
 | `WARMING_GRACE_MS` | How long after listen a readiness 503 (a store still warming, with Retry-After) is kept out of the 5xx counts on serving health, in milliseconds (default 600000). Past it such a 503 is still counted under warming and counts as 5xx again, so a store that never warms pages. |  | `src/request-timing.js` |
+| `WEATHER_CARD_PRODUCTS` | on sells the site climate-risk report on /reports and the weather watch monitor on /monitors by card; unset or any other value leaves both off the storefronts (the climate-risk-report agent tool is listed either way). |  | `src/weather-card-switch.js` |
 | `WEB_BOT_AUTH` | Web Bot Auth signature verification on requests (on). |  | `src/web-bot-auth.js` |
 | `WIND_DOWN_BOOK_FILE` | Where the wind-down refund run records each monitor period it handled, without a state database (else the /data volume, else memory). |  | `src/wind-down.js` |
 | `WIND_DOWN_FILE` | Where the stored wind-down switch lives without a state database (else the /data volume; with neither the switch is SERVICE_WIND_DOWN only). |  | `src/wind-down.js` |

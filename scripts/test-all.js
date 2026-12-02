@@ -147,6 +147,8 @@ const NETWORK = new Set([
   "/api/degree-days", "/api/weather-anomaly", "/api/forecast-skill", "/api/seasonal-outlook",
   "/api/solar-forecast", "/api/solar-history", "/api/wind-power-forecast",
   "/api/climate-projection",
+  "/api/marine-forecast", "/api/flood-outlook", "/api/air-quality-forecast", "/api/elevation-profile", "/api/forecast-accuracy",
+  "/api/climate-risk-report",
   // bundle-kit: the weather risk brief runs five Open-Meteo tools per site.
   "/api/weather-risk-brief",
   // B20 log scans: chunked eth_getLogs against public Base RPCs — flappy in CI.
@@ -306,7 +308,7 @@ const NETWORK = new Set([
   // set, but only these 6 reach the network. The other 17 are pure-CPU chains
   // with no upstream that could ever be slow, so they stay STRICT rather than
   // losing real coverage to a hedge they cannot need.
-  "/api/skill/price-monitor", "/api/skill/weather-brief", "/api/skill/energy-weather", "/api/skill/seo-audit",
+  "/api/skill/price-monitor", "/api/skill/weather-brief", "/api/skill/energy-weather", "/api/skill/marine-weather", "/api/skill/seo-audit",
   "/api/skill/wallet-readiness", "/api/skill/onchain-analyst", "/api/skill/cheapest-rail",
   // LLM proxy kit: every call hits OpenAI upstream. Returns 503 without
   // OPENAI_API_KEY — the 502/503/504 tolerance below covers that.

@@ -63,7 +63,11 @@ for (const [slug, t] of Object.entries(REPORT_TIERS)) {
 // t.synthMaxTokens or a literal on a grounded-search or planning call (a
 // non-synthesis model named in the kit).
 const SRC = new URL("../src/", import.meta.url);
-const registryKits = [...readFileSync(new URL("report-tiers.js", SRC), "utf8").matchAll(/from "\.\/tools\/([a-z0-9-]+)\.js"/g)].map((m) => m[1]);
+// A kit whose tiers are spread into CODE_REPORT_TIERS writes its report by
+// code (no model, no synthesis call) and is not read here.
+const tiersSrc = readFileSync(new URL("report-tiers.js", SRC), "utf8");
+const codeTierNames = (/CODE_REPORT_TIERS = \{([^}]*)\}/.exec(tiersSrc)?.[1] ?? "").match(/[A-Z_]+_TIERS/g) ?? [];
+const registryKits = [...tiersSrc.matchAll(/import \{ ([^}]+) \} from "\.\/tools\/([a-z0-9-]+)\.js"/g)].filter((m) => !m[1].split(",").map((x) => x.trim()).every((n) => codeTierNames.includes(n))).map((m) => m[2]);
 const helperKits = readdirSync(new URL("tools/", SRC)).filter((f) => f.endsWith(".js") && /report-synthesis\.js|synthMaxTokens/.test(readFileSync(new URL(`tools/${f}`, SRC), "utf8"))).map((f) => f.replace(/\.js$/, ""));
 ok(registryKits.length >= 11 && helperKits.every((k) => registryKits.includes(k)), `every kit with a synthesis cap is in the report-tier registry (${helperKits.filter((k) => !registryKits.includes(k)).join(", ") || "all"})`);
 const NON_SYNTH = new Set(["GROUND", "M.ground", "M.plan"]);

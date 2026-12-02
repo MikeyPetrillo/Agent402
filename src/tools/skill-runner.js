@@ -1702,14 +1702,27 @@ export const PACK_STEPS = {
   },
 
   // Energy weather: degree days (two weeks back, one ahead), the weekly
-  // seasonal outlook and a 7-day solar PV forecast for one location.
+  // seasonal outlook, and 7-day solar PV and wind power forecasts for one location.
   "energy-weather": {
     mode: "fanout",
     upstreamHosts: ["api.open-meteo.com", "archive-api.open-meteo.com", "seasonal-api.open-meteo.com"],
     steps: [
-      { slug: "degree-days",      mapInput: (a) => ({ lat: Number(a.lat), lon: Number(a.lon), start: utcDayFromNow(-14), end: utcDayFromNow(7) }) },
-      { slug: "seasonal-outlook", mapInput: (a) => ({ lat: Number(a.lat), lon: Number(a.lon), period: "weekly" }) },
-      { slug: "solar-forecast",   mapInput: (a) => ({ lat: Number(a.lat), lon: Number(a.lon), days: 7 }) },
+      { slug: "degree-days",         mapInput: (a) => ({ lat: Number(a.lat), lon: Number(a.lon), start: utcDayFromNow(-14), end: utcDayFromNow(7) }) },
+      { slug: "seasonal-outlook",    mapInput: (a) => ({ lat: Number(a.lat), lon: Number(a.lon), period: "weekly" }) },
+      { slug: "solar-forecast",      mapInput: (a) => ({ lat: Number(a.lat), lon: Number(a.lon), days: 7 }) },
+      { slug: "wind-power-forecast", mapInput: (a) => ({ lat: Number(a.lat), lon: Number(a.lon), days: 7 }) },
+    ],
+  },
+
+  // Marine weather: the sea state and sea windows offshore, the daily land
+  // forecast at the same point and today's daylight, for one location.
+  "marine-weather": {
+    mode: "fanout",
+    upstreamHosts: ["marine-api.open-meteo.com", "api.open-meteo.com"],
+    steps: [
+      { slug: "marine-forecast", mapInput: (a) => ({ lat: Number(a.lat), lon: Number(a.lon), days: 5 }) },
+      { slug: "weather-daily",   mapInput: (a) => ({ lat: Number(a.lat), lon: Number(a.lon), days: 5 }) },
+      { slug: "sun-times",       mapInput: (a) => ({ lat: Number(a.lat), lon: Number(a.lon), date: utcDayFromNow(0) }) },
     ],
   },
 

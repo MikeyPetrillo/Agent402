@@ -22,12 +22,19 @@ import { contractorReportEnabled } from "./contractor-report-switch.js";
 import { FILING_TIERS } from "./tools/filing-watch-kit.js";
 import { TICKER_PACK_TIERS } from "./tools/ticker-pack-kit.js";
 import { LINKEDIN_TIERS } from "./tools/linkedin-article-kit.js";
+import { CLIMATE_RISK_TIERS } from "./tools/weather-report-kit.js";
 
 export const REPORT_TIERS = {
   ...RESEARCH_TIERS, ...DOSSIER_TIERS, ...FUND_TIERS, ...DOMAIN_AUDIT_TIERS,
   ...RECALL_TIERS, ...CONTRACTOR_TIERS, ...INSIDER_TIERS, ...TOKEN_RISK_TIERS, ...TOKEN_BRIEF_TIERS,
   ...FILING_TIERS, ...TICKER_PACK_TIERS, ...LINKEDIN_TIERS,
 };
+// Reports written by code from data, with no model and no metered upstream
+// (src/report-disclosure.js CODE_WRITTEN_REPORT_KINDS): priced here so a card
+// product's price derives from its agent tier like every other report's, but
+// kept out of REPORT_TIERS, whose readers (the spend caps, the house style,
+// the model-backed price range) are about model-written reports.
+export const CODE_REPORT_TIERS = { ...CLIMATE_RISK_TIERS };
 
 /** The declared upstream ceiling for a slug, or null when it is not a report. */
 export function capUsdFor(slug) {
@@ -38,7 +45,8 @@ export function capUsdFor(slug) {
 
 /** List price for a slug, or null. */
 export function priceUsdFor(slug) {
-  const t = REPORT_TIERS[String(slug ?? "")];
+  const k = String(slug ?? "");
+  const t = Object.hasOwn(REPORT_TIERS, k) ? REPORT_TIERS[k] : Object.hasOwn(CODE_REPORT_TIERS, k) ? CODE_REPORT_TIERS[k] : null;
   if (!t) return null;
   const n = Number(String(t.price).replace(/[^0-9.]/g, ""));
   return Number.isFinite(n) && n > 0 ? n : null;

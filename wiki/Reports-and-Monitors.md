@@ -41,6 +41,8 @@ Every report route is wallet-only (no proof-of-work tier) and is listed in [`/ap
 
 One more report sits behind a server switch: with `CONTRACTOR_REPORT=on` a server also lists the model-backed federal contractor report (slug `contractor-report`, input `{ recipient, match? }`: a company name or its 12-character UEI, written from USAspending.gov award records). A name that fits several organizations and none exactly is answered with the candidates and their UEIs before any report is written; `"match": "any"` reports on every match. Without the switch the report is not listed or sold and its route answers a free 503; `/api/pricing` on the server you call shows whether it is offered and at what price.
 
+Two weather products are written by code from Open-Meteo data, with no language model: the site climate-risk report (agent tool `climate-risk-report`, input a place name or `lat`/`lon`: the past 12 months against the 1991-2020 normal with degree days, the river flood outlook and the 2041-2050 climate model projection) and the weather watch monitor (a place and a rule such as `Chicago, IL; frost`, checked against the forecast each day, with a report when a day ahead meets it). The agent tool is always listed; with `WEATHER_CARD_PRODUCTS=on` a server also sells the report on `/reports` and the watch on `/monitors` by card.
+
 ```bash
 # Unpaid, this answers the 402 quote; any x402 or MPP client pays it the same
 # way it pays a $0.001 tool, then retries the same request.

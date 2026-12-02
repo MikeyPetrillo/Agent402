@@ -118,6 +118,23 @@ export const C3S_ATTRIBUTION = "Contains modified Copernicus Climate Change Serv
 // indicated); each answer names the models and their institutions beside it.
 export const CMIP6_ATTRIBUTION = "Climate model data from the CMIP6 program (CC BY 4.0).";
 export const CMIP6_CREDIT = "Climate model data from the CMIP6 program of the World Climate Research Programme (HighResMIP runs by the modeling groups named in this answer, CC BY 4.0), downscaled by Open-Meteo and aggregated by year for this answer. The modeling groups and data providers make no warranty, express or implied.";
+// Open-Meteo's flood API serves GloFAS river discharge, a product of the
+// Copernicus Emergency Management Service (open-meteo.com/en/docs/flood-api).
+// Copernicus data is free and open, commercial reuse included, with the
+// credit "Contains modified Copernicus ... information" where it is processed
+// and the clause 5.1.3 disclaimer (COPERNICUS_DISCLAIMER below).
+export const CEMS_ATTRIBUTION = "Contains modified Copernicus Emergency Management Service information (GloFAS).";
+// The marine API docs (open-meteo.com/en/docs/marine-weather-api) ask every
+// user to credit the providers of the models they use: Meteo-France's MFWAM,
+// SMOC and sea temperature ("generated using E.U. Copernicus Marine Service
+// Information"), ECMWF WAM, NOAA NCEP GFS Wave and DWD EWAM/GWAM.
+export const MARINE_ATTRIBUTION = "Wave data from Meteo-France (E.U. Copernicus Marine Service Information), ECMWF, NOAA NCEP and DWD.";
+// Open-Meteo's elevation API reads the Copernicus DEM GLO-90, whose licence
+// allows commercial use with this attribution.
+// The description carries the short sentence; every answer carries the full
+// attribution the licence words (DEM_CREDIT).
+export const DEM_ATTRIBUTION = "Elevation from the Copernicus DEM GLO-90 (European Union and ESA).";
+const DEM_LICENCE_LINE = "Produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights reserved.";
 // GeoNames (CC BY 4.0, geonames.org: "give credit to GeoNames"), the place
 // data behind Open-Meteo's geocoding API (open-meteo.com/en/docs/geocoding-api).
 export const GEONAMES_ATTRIBUTION = "Place data from GeoNames (CC BY 4.0).";
@@ -141,6 +158,9 @@ export const COPERNICUS_DISCLAIMER = "Neither the European Commission nor ECMWF 
 /** The Copernicus credit an answer carries: its sentence, then the disclaimer. */
 export const CAMS_CREDIT = `${CAMS_ATTRIBUTION} ${COPERNICUS_DISCLAIMER}`;
 export const C3S_CREDIT = `${C3S_ATTRIBUTION} ${COPERNICUS_DISCLAIMER}`;
+export const CEMS_CREDIT = `${CEMS_ATTRIBUTION} ${COPERNICUS_DISCLAIMER}`;
+export const MARINE_CREDIT = "Wave data from Meteo-France MFWAM, SMOC and sea surface temperature (generated using E.U. Copernicus Marine Service Information), ECMWF WAM, NOAA NCEP GFS Wave and DWD EWAM and GWAM. " + COPERNICUS_DISCLAIMER;
+export const DEM_CREDIT = `${DEM_LICENCE_LINE} ${COPERNICUS_DISCLAIMER}`;
 /** Both Copernicus services in one sentence, for a description whose tool serves both. */
 export const CAMS_C3S_ATTRIBUTION = "Contains modified Copernicus CAMS and C3S information.";
 
@@ -209,6 +229,9 @@ export const ATTRIBUTIONS = Object.freeze({
   "open-meteo-cams": `${OPEN_METEO_ATTRIBUTION} ${CAMS_CREDIT}`,
   "open-meteo-c3s": `${OPEN_METEO_ATTRIBUTION} ${C3S_CREDIT}`,
   "open-meteo-cmip6": `${OPEN_METEO_ATTRIBUTION} ${CMIP6_ATTRIBUTION}`,
+  "open-meteo-cems": `${OPEN_METEO_ATTRIBUTION} ${CEMS_CREDIT}`,
+  "open-meteo-marine": `${OPEN_METEO_ATTRIBUTION} ${MARINE_ATTRIBUTION} ${COPERNICUS_DISCLAIMER}`,
+  "open-meteo-dem": `${OPEN_METEO_ATTRIBUTION} ${DEM_ATTRIBUTION}`,
   "open-meteo-copernicus-geonames": `${OPEN_METEO_ATTRIBUTION} ${GEONAMES_ATTRIBUTION} ${CAMS_C3S_ATTRIBUTION} ${COPERNICUS_DISCLAIMER}`,
   geonames: GEONAMES_ATTRIBUTION,
   nager: NAGER_ATTRIBUTION,

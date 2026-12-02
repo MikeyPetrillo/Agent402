@@ -396,6 +396,10 @@ export const WALLET_ONLY_SLUGS = new Set([
   // Weather energy and climate kit (src/tools/weather-energy-kit.js): every one reads Open-Meteo.
   "degree-days", "weather-anomaly", "forecast-skill", "seasonal-outlook", "solar-forecast", "solar-history", "wind-power-forecast",
   "climate-projection",
+  // Weather hazard and site kit (src/tools/weather-hazard-kit.js): every one reads Open-Meteo.
+  "marine-forecast", "flood-outlook", "air-quality-forecast", "elevation-profile", "forecast-accuracy",
+  // Weather report kit (src/tools/weather-report-kit.js): reads the archive, flood and climate hosts.
+  "climate-risk-report",
   // OCR-kit: image-ocr conditionally fetches external URLs (url param).
   "image-ocr",
   // Skill packs (bundled execution endpoints) — premium + standard tiers
@@ -439,7 +443,8 @@ export const WALLET_ONLY_SLUGS = new Set([
   "skill-trip-planner",       // calls place-lookup and weather-daily (wallet-only)
   "skill-user-onboarding",   // calls email-validate (wallet-only)
   "skill-weather-brief",     // calls weather-current/daily/air-quality (all wallet-only)
-  "skill-energy-weather",    // calls degree-days, seasonal-outlook, solar-forecast (all wallet-only)
+  "skill-energy-weather",    // calls degree-days, seasonal-outlook, solar-forecast, wind-power-forecast (all wallet-only)
+  "skill-marine-weather",    // calls marine-forecast, weather-daily (wallet-only) and sun-times
   "skill-price-monitor",     // calls stock-quote/history + crypto-price/history (all wallet-only — the exact tools buyers pay for)
   // Standard-tier batch 2 packs that call wallet-only tools in-process:
   "skill-article-digest",    // calls search + answer (both wallet-only)
