@@ -41,7 +41,7 @@
 import { stepProgress } from "../job-progress.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
-import { stoppedForLength, trimToCompleteBlock, reportChat, costOf, textOf } from "../report-synthesis.js";
+import { stoppedForLength, trimToCompleteBlock, reportChat, costOf, textOf, reportReasoning } from "../report-synthesis.js";
 import { checkReportGrounding, combineGrounding, sanitizeReportProse } from "../report-grounding.js";
 import { resolveCompany, eftsSearch, edgarGetJson, parse13fInformationTable, fetchXmlText, edgarUserAgent } from "./edgar-kit.js";
 import { secPaced } from "./sec-rate.js";
@@ -765,7 +765,7 @@ ${factLines.join("\n")}`;
     steps.next("writing the pack summary");
     const packSynth = overBudget
       ? { ok: false, error: `skipped: the pack was already ${Math.round((d.now() - started) / 1000)}s in and the payment window bounds the run` }
-      : await settle(() => d.synthesize({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt }], max_tokens: t.synthMaxTokens, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user), SYNTH_TIMEOUT_MS + 5_000, "pack synthesis");
+      : await settle(() => d.synthesize({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt }], max_tokens: t.synthMaxTokens, reasoning: reportReasoning(reportSynthModel()) }, SYNTH_TIMEOUT_MS, user), SYNTH_TIMEOUT_MS + 5_000, "pack synthesis");
     if (packSynth.ok) {
       spent += costOf(packSynth.data);
       // Links only to the pack's merged sources, no images or HTML (src/report-grounding.js).

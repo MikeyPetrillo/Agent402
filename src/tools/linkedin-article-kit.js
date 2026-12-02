@@ -22,7 +22,7 @@
 // the package to paste, never posts.
 import { stepProgress } from "../job-progress.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
-import { reportChat, costOf, textOf } from "../report-synthesis.js";
+import { reportChat, costOf, textOf, reportReasoning } from "../report-synthesis.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { checkReportGrounding, sanitizeReportProse, quotedMaterial, QUOTED_MATERIAL_RULE } from "../report-grounding.js";
 import { makeResearchHandler } from "./research-deep-kit.js";
@@ -183,7 +183,7 @@ ${p.topic}
 ${quotedMaterial("RESEARCH REPORT", research.report)}
 === SOURCES ===
 ${quotedMaterial("SOURCES", sourceBlock)}`;
-    const sd = await d.synthesize({ model: reportSynthModel(), messages: [{ role: "user", content: prompt }], max_tokens: t.synthMaxTokens, response_format: { type: "json_object" }, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user);
+    const sd = await d.synthesize({ model: reportSynthModel(), messages: [{ role: "user", content: prompt }], max_tokens: t.synthMaxTokens, response_format: { type: "json_object" }, reasoning: reportReasoning(reportSynthModel()) }, SYNTH_TIMEOUT_MS, user);
     spent += costOf(sd);
     const art = parseArticleJson(textOf(sd));
     // Every model-written field links only to the research's sources and

@@ -4,18 +4,38 @@
 // budget; a second long stop is trimmed to its last complete block and says
 // so, rather than ending on a half sentence.
 
-import { fetchOpenRouter, throwUpstreamError } from "./tools/llm-gateway-kit.js";
+import { fetchOpenRouter, throwUpstreamError, reasoningOffFor } from "./tools/llm-gateway-kit.js";
 import { ATTRIBUTION, KIND, secondsOf } from "./upstream-deadline.js";
 
 export const stoppedForLength = (d) => String(d?.choices?.[0]?.finish_reason || "").toLowerCase() === "length";
 export const textOf = (d) => (d?.choices?.[0]?.message?.content || "").trim();
 export const costOf = (d) => Number(d?.usage?.cost) || 0;
 
+/** The `reasoning` field of a report call that wants the least reasoning
+ *  the model allows (synthesis, planning): `{ enabled: false }` where the
+ *  model can switch reasoning off, else its lowest listed effort (Claude Opus
+ *  5.5, the report model, has reasoning mandatory and answers `enabled:
+ *  false` with a 400). Low is the cheapest setting that model accepts;
+ *  omitting the field runs it at its default (high), several times the
+ *  reasoning tokens. Reasoning tokens count inside max_tokens there (no
+ *  reasoningOutsideMaxTokens flag), so each tier's cap still bounds the
+ *  run's worst case; the cap leaves room for the answer at low effort. */
+export function reportReasoning(model) {
+  return reasoningOffFor(model);
+}
+
+/** A body's `reasoning: { enabled: false }` made acceptable to its model
+ *  (reportReasoning), so a call site that still writes the old field cannot
+ *  send a mandatory-reasoning model a request it refuses. */
+export function fitReportReasoning(body) {
+  return body?.reasoning?.enabled === false ? { ...body, reasoning: reportReasoning(body.model) } : body;
+}
+
 /** One chat call for a report kit. usage.include returns `usage.cost`, which
  *  meters the run and never reaches the buyer; `user` scopes upstream abuse
  *  controls to the payer. A non-2xx answer throws the gateway's error. */
 export async function reportChat(body, timeoutMs, user) {
-  const res = await fetchOpenRouter({ ...body, ...(user ? { user } : {}), usage: { include: true } }, { timeoutMs });
+  const res = await fetchOpenRouter({ ...fitReportReasoning(body), ...(user ? { user } : {}), usage: { include: true } }, { timeoutMs });
   if (!res.ok) await throwUpstreamError(res);
   return res.json();
 }

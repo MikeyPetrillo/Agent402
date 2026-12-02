@@ -13,7 +13,7 @@
 // WALLET_ONLY, not cached. Pure SEC data for the core (no extra upstream wallet);
 // gated on OPENROUTER_API_KEY for the synthesis (503 without it).
 import { stepProgress } from "../job-progress.js";
-import { completeSynthesis, proseOf, reportChat, costOf, textOf, settleWithin } from "../report-synthesis.js";
+import { completeSynthesis, proseOf, reportChat, costOf, textOf, settleWithin, reportReasoning } from "../report-synthesis.js";
 import { checkReportGrounding, sanitizeReportProse, quotedMaterial, QUOTED_MATERIAL_RULE, stripInlineCites, webSourcesFrom } from "../report-grounding.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
@@ -209,7 +209,7 @@ Write a thorough, well-structured report of up to ${t.words} words with these se
 === WEB SOURCES (numbered, with snippet content) ===\n${webSourceLines}`;
 
     steps.next("writing report");
-    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user), t.words);
+    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: reportReasoning(reportSynthModel()) }, SYNTH_TIMEOUT_MS, user), t.words);
     spent += synthCalls.reduce((a, c) => a + costOf(c), 0);
     // Links only to listed sources, no images or HTML (src/report-grounding.js).
     const prose = sanitizeReportProse(proseOf(sd, cutShort), numbered);

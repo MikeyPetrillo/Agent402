@@ -66,20 +66,23 @@ ok(REPORT_SYNTH_MODELS.every((id) => LINKEDIN_MODELS.includes(id)), "control: a 
   };
   const run = async () => {
     const sent = [];
+    const reasoning = [];
     const deps = {
       research: async () => ({ report: "Agents pay per call [1].", sources: [1, 2, 3].map((n) => ({ n, title: `Source ${n}`, url: `https://example.com/${n}`, snippet: "Agents pay per call.", fullText: true })), meta: { searches_run: 1, sources_cited: 3 } }),
-      synthesize: async (b) => { sent.push(b.model); return { choices: [{ message: { content: JSON.stringify(SYNTH_JSON) } }], usage: { cost: 0 } }; },
+      synthesize: async (b) => { sent.push(b.model); reasoning.push(JSON.stringify(b.reasoning)); return { choices: [{ message: { content: JSON.stringify(SYNTH_JSON) } }], usage: { cost: 0 } }; },
       generateImage: async () => ({ model: "stub/image", data: [{ b64_json: img.toString("base64"), media_type: "image/jpeg" }], usage: { cost: 0 } }),
       resize: (buffer, params) => runImageOp({ op: "cover", buffer, params }),
     };
     const out = await makeLinkedInHandler("linkedin-article")({ topic: "Why agents pay per call", images: { inline: 0 } }, { headers: {} }, deps);
-    return { sent, meta: out.meta.synthesis_model };
+    return { sent, reasoning, meta: out.meta.synthesis_model };
   };
   U.setUpstreamCostsForTest(WITH_ROW);
   const a = await run();
   ok(a.sent.length === 1 && a.sent[0] === REPORT_SYNTH_MODEL && a.meta === REPORT_SYNTH_MODEL, `with the row, the kit's one synthesis goes to the newer model and the answer names it (${a.sent.join(",")}; ${a.meta})`);
+  ok(a.reasoning[0] === JSON.stringify({ effort: "low" }), `the newer model (reasoning mandatory) is asked for its lowest effort, never enabled:false (${a.reasoning[0]})`);
   U.setUpstreamCostsForTest(PRIOR_ROW_ONLY);
   const b = await run();
+  ok(b.reasoning[0] === JSON.stringify({ enabled: false }), `the prior model (reasoning can be switched off) keeps enabled:false (${b.reasoning[0]})`);
   ok(b.sent.length === 1 && b.sent[0] === REPORT_SYNTH_PRIOR_MODEL && b.meta === REPORT_SYNTH_PRIOR_MODEL, `without it, the same kit keeps serving on the prior model (${b.sent.join(",")}; ${b.meta})`);
 }
 

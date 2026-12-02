@@ -670,6 +670,10 @@ for (const row of reasoningRows()) {
     // `adaptive` rows (Claude Haiku 5.5): the catalog lists a default effort
     // but neither flag; thinking is adaptive, on by default.
     ok(r.mandatory === true || r.default_enabled === true || (row.adaptive === true && typeof r.default_effort === "string"), `reasoning: ${m.id} still reasons by default (mandatory=${r.mandatory}, default_enabled=${r.default_enabled}) - else drop it from the table`);
+    // The `mandatory` flag picks what reasoningOffFor sends (the report kits'
+    // least-reasoning request): `enabled: false` on a mandatory model is a 400
+    // per call, the lowest effort on one that can switch off spends tokens.
+    ok((row.mandatory === true) === (r.mandatory === true), `reasoning: ${label} mandatory flag matches the live catalog for ${m.id} (row ${row.mandatory === true}, live ${r.mandatory === true})`);
   }
 }
 // Availability successors (AVAILABILITY_SUCCESSORS) stand in for a requested
