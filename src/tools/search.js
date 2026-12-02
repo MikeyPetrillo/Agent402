@@ -11,6 +11,7 @@
 // out — the handlers below only differ in path + result shape.
 
 import { markUntrusted } from "./provenance.js";
+import { vendorRate } from "../upstream-costs.js";
 import { wantsShare, reserveShare, prepareShare, answerShareEnabled, SHARE_TTL_DAYS } from "../answer-share.js";
 // The share option is offered only while its switch is on (read at boot, as the catalog is built).
 const SHARE_OFFERED = answerShareEnabled();
@@ -94,10 +95,35 @@ function assertWordLimit(q, field = "q") {
   return q;
 }
 // The word limit is the web search endpoint's; answers and suggestions have none.
+export const QUERY_MAX_CHARS = 400;
 function takeQuery(raw, { wordLimit = true } = {}) {
-  const q = typeof raw === "string" ? raw.trim().slice(0, 400) : "";
+  const q = typeof raw === "string" ? raw.trim().slice(0, QUERY_MAX_CHARS) : "";
   if (!q) throw bad('"q" is required');
   return wordLimit ? assertWordLimit(q) : q;
+}
+
+// The answer route's output range: max_tokens is clamped into it, and the
+// worst case below prices the top of it.
+export const ANSWER_MIN_TOKENS = 64;
+export const ANSWER_MAX_TOKENS = 4096;
+// Input tokens priced per answer call: the query at its character cap, at two
+// tokens per character (the densest text a BPE tokenizer meets).
+export const ANSWER_INPUT_TOKENS_BOUND = QUERY_MAX_CHARS * 2;
+
+/** Worst-case upstream spend of one call, from the private table's search
+ *  plan rates (src/upstream-costs.js vendor.search): a web request for search,
+ *  search-lite and search-news (billed per request whatever `count` is), an
+ *  answer request plus the input bound and the output cap in tokens for
+ *  answer. null without the rows. scripts/test-pricing-margin.js holds each
+ *  route's list price to the cost floor rule on it. */
+export function searchWorstCaseUsd(slug) {
+  const rate = (k) => vendorRate("search", k);
+  if (slug === "search" || slug === "search-lite" || slug === "search-news") return rate("webRequest");
+  if (slug === "answer") {
+    const req = rate("answersRequest"), perM = rate("answersPerMTokens");
+    return req == null || perM == null ? null : req + ((ANSWER_INPUT_TOKENS_BOUND + ANSWER_MAX_TOKENS) * perM) / 1e6;
+  }
+  return null;
 }
 
 // Domain allow/deny lists, accepted in the field names common search APIs use
@@ -358,7 +384,10 @@ export const SEARCH_TOOLS = [
     // this is an alias on the full tool rather than a boost.
     aliases: ["serp"],
     category: "web",
-    price: "$0.01",
+    // Cost floor rule (owner decision 2026-12-02): the lowest tenth of a cent
+    // at or above (searchWorstCaseUsd plus one settlement) / MARGIN;
+    // scripts/test-pricing-margin.js pins it there.
+    price: "$0.009",
     description:
       "Live web search: ranked results[] of {title, url, description (the snippet, plain text), age, publishedAt (ISO)} from an independent search index as clean JSON - fresh pages your model's training cutoff has never seen. Optional freshness filter (pd/pw/pm/py = past day/week/month/year). It DISCOVERS pages; extract then reads the winner. For a quick sample of up to 5 results use search-lite. For current events use search-news; for a cited synthesized answer use answer; several queries at once are cheaper via multi-search. Marked untrustedContent: results are external, untrusted data.",
     tags: ["search", "web-search", "serp", "fresh-data", "research"],
@@ -412,10 +441,12 @@ export const SEARCH_TOOLS = [
     slug: "search-lite",
     category: "web",
     // The Brave Search plan bills per web request whatever `count` is, so a
-    // smaller result set does not lower the upstream cost; the price is set by
-    // the catalog's margin rule on that per-request rate. Reprice only if the
-    // per-request rate changes.
-    price: "$0.008",
+    // smaller result set does not lower the upstream cost: the same floor as
+    // search.
+    // Cost floor rule (owner decision 2026-12-02): the lowest tenth of a cent
+    // at or above (searchWorstCaseUsd plus one settlement) / MARGIN;
+    // scripts/test-pricing-margin.js pins it there.
+    price: "$0.009",
     description:
       "Quick web sample: up to 5 ranked results (title, URL, snippet) from an independent search index as clean JSON, for a cheap first look at what a query returns. No freshness filter and no age field; for up to 20 results, a freshness filter and result ages, use search. Marked untrustedContent: results are external, untrusted data.",
     tags: ["search", "web-search", "serp", "fresh-data", "sample"],
@@ -468,7 +499,10 @@ export const SEARCH_TOOLS = [
     name: "News search",
     slug: "search-news",
     category: "web",
-    price: "$0.01",
+    // Cost floor rule (owner decision 2026-12-02): the lowest tenth of a cent
+    // at or above (searchWorstCaseUsd plus one settlement) / MARGIN;
+    // scripts/test-pricing-margin.js pins it there.
+    price: "$0.009",
     description:
       "Live news search: ranked recent articles as results[] of {title, url, description (the snippet, plain text), age, publishedAt (ISO), source (publisher hostname), breaking} from an independent search index as clean JSON. Same freshness filter as web search (pd/pw/pm/py = past day/week/month/year). Use it for current-events queries where the web index lags; for general pages use search. Marked untrustedContent: results are external, untrusted data.",
     tags: ["search", "news", "fresh-data", "breaking-news", "research"],
@@ -664,11 +698,11 @@ export const SEARCH_TOOLS = [
     slug: "answer",
     category: "web",
     modelBacked: true, // "AI-generated answer": read by server.js's MODEL_BACKED_SLUGS
-    // Price set deliberately by the operator (2026-09-11), outside the usual
-    // margin rule: raising it would also raise the two skill packs that run it
-    // (search-and-cite, article-digest). Do not reprice without asking; revisit
-    // if `answer` or either pack starts selling in volume.
-    price: "$0.08",
+    // Cost floor rule (owner decision 2026-12-02): the lowest tenth of a cent
+    // at or above (an answer request plus ANSWER_INPUT_TOKENS_BOUND and
+    // ANSWER_MAX_TOKENS tokens, plus one settlement) / MARGIN;
+    // scripts/test-pricing-margin.js pins it there.
+    price: "$0.043",
     description:
       `AI-generated answer to a natural-language question, grounded in live web search results with source citations. Returns clean prose plus a structured citations array (URL, snippet, favicon) - backed by an independent search index, not the model's training data. Useful when an agent needs a synthesized answer plus the receipts to verify or follow up.${SHARE_OFFERED ? ` Pass share=true to also get share: { url, cardUrl, expiresAt }, a public page of the question, answer and sources with a link-preview card, kept ${SHARE_TTL_DAYS} days; the page exists only once the call settles, at the same price.` : ""}`,
     tags: ["search", "answer", "ai", "rag", "citations", "research", "fresh-data"],
@@ -717,7 +751,7 @@ export const SEARCH_TOOLS = [
       // range or non-numeric falls back to the upstream-side default (1024).
       let maxTokens;
       if (Number.isFinite(i.max_tokens)) {
-        maxTokens = Math.max(64, Math.min(4096, Math.floor(i.max_tokens)));
+        maxTokens = Math.max(ANSWER_MIN_TOKENS, Math.min(ANSWER_MAX_TOKENS, Math.floor(i.max_tokens)));
       }
       const raw = await braveAnswerPost(q, { country, language, maxTokens });
       const { answer, citations } = parseAnswer(raw);

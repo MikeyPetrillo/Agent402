@@ -45,10 +45,6 @@ const USER_AGENT = "Agent402/1.0 (+https://agent402.tools)";
 
 const TWEET_FIELDS = "created_at,public_metrics,author_id,lang,conversation_id,possibly_sensitive";
 const USER_FIELDS = "created_at,description,public_metrics,verified,verified_type,location,url,protected,profile_image_url";
-// The author expansion: each tweet row carries the author's username, name and
-// verification, and its status URL is built from the username. Billed per
-// expanded user (see EXPANSION_INCLUDES below).
-const AUTHOR_EXPANSION = Object.freeze({ expansions: "author_id", "user.fields": "username,name,verified" });
 
 const USERNAME_RE = /^[A-Za-z0-9_]{1,15}$/;
 const ID_RE = /^\d{1,20}$/;
@@ -189,23 +185,15 @@ export function actualXReadUsd(path, data) {
  * Worst-case X spend of one call to a tool, for each body shape that changes
  * what the handler reads: every read it sends, at the largest page it accepts,
  * priced by estimateXReadUsd from the same params it puts on the wire.
- * `usdWithoutExpansions` is the same reads with expanded objects unbilled (the
- * card before X's 2026-11-05 notice). scripts/test-pricing-margin.js holds
- * each case under the margin bound of the tool's fixed price, expansions
- * billed; x-search-recent, whose author expansion stays at the listed price
- * (owner exception, 2026-11-12), is held there on `usdWithoutExpansions`.
+ * scripts/test-pricing-margin.js holds each case, expanded objects billed,
+ * plus one settlement inside the margin share of the tool's fixed price.
  */
 export function xToolWorstCases(slug) {
-  const page = Math.max(10, X_MAX_POSTS_PER_CALL());
   const timeline = { max_results: X_MAX_POSTS_PER_CALL(), "tweet.fields": TWEET_FIELDS };
   const userRead = () => estimateXReadUsd("/users/by/username/u", { "user.fields": USER_FIELDS });
-  const searchParams = { max_results: page, "tweet.fields": TWEET_FIELDS };
+  const searchParams = { max_results: X_SEARCH_MAX_RESULTS, "tweet.fields": TWEET_FIELDS };
   switch (slug) {
-    case "x-search-recent": return [{
-      body: { query: "q" },
-      usd: estimateXReadUsd("/tweets/search/recent", { ...searchParams, ...AUTHOR_EXPANSION }),
-      usdWithoutExpansions: estimateXReadUsd("/tweets/search/recent", searchParams),
-    }];
+    case "x-search-recent": return [{ body: { query: "q" }, usd: estimateXReadUsd("/tweets/search/recent", searchParams) }];
     case "x-user": return [{ body: { username: "u" }, usd: userRead() }];
     case "x-user-tweets": return [
       { body: { id: "1" }, usd: estimateXReadUsd("/users/1/tweets", timeline) },
@@ -347,12 +335,6 @@ function shapeUser(u) {
   };
 }
 
-function authorIndex(includes) {
-  const map = new Map();
-  for (const u of includes?.users || []) if (u?.id) map.set(u.id, u);
-  return map;
-}
-
 function shapeTweet(t, authors) {
   if (!t || typeof t !== "object") return null;
   const a = authors?.get(t.author_id);
@@ -373,10 +355,15 @@ function shapeTweet(t, authors) {
 }
 
 const nowIso = () => new Date().toISOString();
+/** Posts per x-search-recent call: X's least page, and the most its price covers. */
+export const X_SEARCH_MAX_RESULTS = 10;
 
 // x-tweet and a timeline looked up by id read no author: X bills each object
 // an expansion returns, so they carry authorId, null author fields and an
-// /i/web/status link. Search keeps its author expansion.
+// /i/web/status link. Search reads no author either (owner decision
+// 2026-12-02): its worst case plus a settlement must fit the margin share of
+// its price, and X bills every expanded author on top of each post. Its page
+// is held at X_SEARCH_MAX_RESULTS whatever X_MAX_POSTS_PER_CALL says.
 // x-user-tweets and x-users-lookup are priced at the cost floor rule: the
 // lowest tenth of a cent at or above (the tool's worst-case reads from
 // xToolWorstCases plus one facilitator settlement) / MARGIN.
@@ -437,7 +424,7 @@ export const X_DATA_TOOLS = [
     category: "web",
     price: "$0.08",
     description:
-      "Search public tweets from the last 7 days on X (Twitter) by query, using X API v2 search operators (keywords, from:, #hashtag, lang:, -is:retweet). Returns up to 10 tweets per call with text, created time, language, engagement metrics (likes, retweets, replies, quotes, impressions) and the author's username flattened onto each row, plus a next_token for paging.",
+      "Search public tweets from the last 7 days on X (Twitter) by query, using X API v2 search operators (keywords, from:, #hashtag, lang:, -is:retweet). Returns up to 10 tweets per call with text, created time, language, engagement metrics (likes, retweets, replies, quotes, impressions) and the author's id (authorId; author fields null, link by status id: x-users-lookup resolves the ids' accounts), plus a next_token for paging.",
     tags: [...SHARED_TAGS, "search", "recent"],
     discovery: {
       bodyType: "json",
@@ -445,7 +432,7 @@ export const X_DATA_TOOLS = [
       inputSchema: {
         properties: {
           query: { type: "string", maxLength: 512, description: "X search query (max 512 chars). Supports X operators: from:user, #tag, lang:en, -is:retweet, has:links." },
-          max_results: { type: "number", description: "Tweets per page, up to 10 (default 10)." },
+          max_results: { type: "number", minimum: 10, maximum: X_SEARCH_MAX_RESULTS, description: "Tweets per page: 10 (the only page size; X's least, and the most this price covers)." },
           sort_order: { type: "string", description: "recency (default) or relevancy." },
           next_token: { type: "string", maxLength: 200, description: "Pagination token from a previous response." },
         },
@@ -457,7 +444,7 @@ export const X_DATA_TOOLS = [
           fetchedAt: "2026-08-20T14:10:00.000Z",
           query: "x402 -is:retweet",
           count: 1,
-          tweets: [TWEET_EXAMPLE],
+          tweets: [TWEET_NO_AUTHOR_EXAMPLE],
           nextToken: "b26v89c19zqg8o3fpzbl7xxxxx",
         },
       },
@@ -466,7 +453,7 @@ export const X_DATA_TOOLS = [
       const query = typeof i.query === "string" ? i.query.trim() : "";
       if (!query) throw bad('"query" is required - an X search query, e.g. "x402 -is:retweet"');
       if (query.length > 512) throw bad(`"query" is too long (${query.length} chars, max 512)`);
-      const maxResults = takeMaxResults(i.max_results, { min: 10, max: Math.max(10, X_MAX_POSTS_PER_CALL()), dflt: 10 });
+      const maxResults = takeMaxResults(i.max_results, { min: 10, max: X_SEARCH_MAX_RESULTS, dflt: X_SEARCH_MAX_RESULTS });
       const sort = i.sort_order === undefined || i.sort_order === null || i.sort_order === "" ? "recency" : String(i.sort_order);
       if (sort !== "recency" && sort !== "relevancy") throw bad('"sort_order" must be "recency" or "relevancy"');
       const nextToken = takeToken(i.next_token, "next_token");
@@ -477,7 +464,6 @@ export const X_DATA_TOOLS = [
         sort_order: sort,
         next_token: nextToken,
         "tweet.fields": TWEET_FIELDS,
-        ...AUTHOR_EXPANSION,
       });
       // Counted in src/x-search-stats.js (counts only). The distinct authors
       // X returned are author reads on X's bill, as the spend meter in xGet
@@ -493,8 +479,7 @@ export const X_DATA_TOOLS = [
         });
         if (!hooked) noteXSearchAuthorReads({ authors: seen.authors });
       } catch { /* bookkeeping only */ }
-      const authors = authorIndex(data.includes);
-      const tweets = (Array.isArray(data.data) ? data.data : []).map((t) => shapeTweet(t, authors)).filter(Boolean);
+      const tweets = (Array.isArray(data.data) ? data.data : []).map((t) => shapeTweet(t, null)).filter(Boolean);
       return {
         source: "x-api-v2",
         fetchedAt: nowIso(),
