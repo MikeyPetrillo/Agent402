@@ -24,6 +24,7 @@ import { spawnSync } from "node:child_process";
 import { bootServer } from "./lib/boot-server.js";
 import * as RS from "../src/receipt-signing.js";
 import * as PKG from "../receipt-verify/index.js";
+import { fileURLToPath } from "node:url";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -94,7 +95,7 @@ for (const [label, jws, o, valid, reason] of corpus) {
   const file = join(dir, "keys.json");
   PKG.savePin(file, pin);
   writeFileSync(join(dir, "answer.json"), body);
-  const run = (...args) => spawnSync(process.execPath, [new URL("../receipt-verify/index.js", import.meta.url).pathname, ...args], { encoding: "utf8" });
+  const run = (...args) => spawnSync(process.execPath, [fileURLToPath(new URL("../receipt-verify/index.js", import.meta.url)), ...args], { encoding: "utf8" });
   const a = run("check", retiredIn, "--keys", file);
   const b = run("check", tamperedPayload, "--keys", file);
   const c = run("check", current, "--keys", file, "--body", join(dir, "answer.json"));

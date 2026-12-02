@@ -12,10 +12,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { bootServer } from "./lib/boot-server.js";
+import { fileURLToPath } from "node:url";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
-const ROOT = new URL("..", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const strays = () => [...new Set(["/tmp", tmpdir()])].flatMap((d) => { try { return readdirSync(d).filter((n) => /^wind-down/.test(n)).map((n) => join(d, n)); } catch { return []; } });
 const before = new Set(strays());
 

@@ -26,6 +26,7 @@ import "./lib/contractor-report-on.js"; // the product under test is behind a sw
 import { serverSource } from "./lib/server-source.js";
 import { urlMatches } from "./lib/url-host.js";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 process.env.OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || "test-key-not-real";
 let pass = 0, fail = 0;
@@ -235,7 +236,7 @@ try {
   // it only on a line that names the switch, and never types its price.
   {
     const { execFileSync } = await import("node:child_process");
-    const root = new URL("..", import.meta.url).pathname;
+    const root = fileURLToPath(new URL("..", import.meta.url));
     const files = execFileSync("git", ["ls-files", "README.md", "llms-install.md", "wiki", "docs", "examples", "mcp/README.md", "client/README.md", "tollbooth/README.md", "adapters", "openclaw"], { cwd: root, encoding: "utf8" }).split("\n").filter((f) => f.endsWith(".md"));
     const NAMES = /contractor-report|federal contractor/i, SWITCH = /CONTRACTOR_REPORT/;
     const scanLines = (text) => String(text).split("\n").filter((l) => NAMES.test(l) && !SWITCH.test(l));

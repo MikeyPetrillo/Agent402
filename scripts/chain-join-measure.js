@@ -12,13 +12,14 @@
 // (src/settlement-proof.js chainJoinEffect).
 import { readFileSync } from "node:fs";
 import { chainJoinEffect } from "../src/settlement-proof.js";
+import { pathToFileURL } from "node:url";
 
 export function measureFixture(fixture, steps) {
   if (!fixture || !Array.isArray(fixture.merchants) || !Array.isArray(fixture.sellers)) throw new Error("the fixture needs a merchants array and a sellers array");
   return chainJoinEffect({ sellers: fixture.sellers, merchants: fixture.merchants, ...(steps ? { steps } : {}) });
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const file = process.argv[2];
   if (!file || file.startsWith("--")) { console.error("usage: node scripts/chain-join-measure.js <fixture.json> [--steps 12,50,100]"); process.exit(2); }
   const at = process.argv.indexOf("--steps");

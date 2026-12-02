@@ -13,6 +13,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { pageText } from "./lib/html-text.js";
+import { fileURLToPath } from "node:url";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -442,7 +443,7 @@ ok(/\?trial=1/.test(terms) && /\?trial=1/.test(privacy), "/terms and /privacy bo
   const { readdirSync, statSync } = await import("node:fs");
   const { join } = await import("node:path");
   const { termsAcceptanceMessage } = await import("../src/checkout-consent.js");
-  const ROOT = new URL("..", import.meta.url).pathname;
+  const ROOT = fileURLToPath(new URL("..", import.meta.url));
   const WORDS = /\barbitration\b|\barbitrator|\bjury (?:trial|waiver)|\bclass arbitration/i;
   const walk = (d, out = []) => { for (const n of readdirSync(join(ROOT, d))) { if (n === "node_modules" || n === "generated") continue; const p = join(d, n); if (statSync(join(ROOT, p)).isDirectory()) walk(p, out); else if (/\.(js|mjs|md|json|txt|php|ya?ml)$/.test(n) && n !== "package-lock.json") out.push(p); } return out; };
   const files = [...["src", "wiki", "docs", "mcp", "client", "tollbooth", "adapters", "openclaw", "plugins", "skills", "facilitator", "services"].flatMap((d) => { try { return walk(d); } catch { return []; } }), "README.md", "llms-install.md"];
