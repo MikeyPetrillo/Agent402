@@ -7,7 +7,7 @@
 
 ## Call a model: metered by default
 
-`POST /v1/metered/chat/completions` is the default way to call a model (the Anthropic Messages and OpenAI Responses wires have twins: `/v1/metered/messages` and `/v1/metered/responses`). No API key and no account; model-backed (third-party models answer). The 402 quotes this exact request from its own body (the input estimated from its tokens with headroom, plus your `max_tokens`, at the model's list price plus a fee). On x402, Tempo and credits, settlement never exceeds that quote: an `exact` payer pays the quote, and an `upto` payer (where the 402 offers it) or a credits key settles what the answer used; a card payment adds the processor fee.
+`POST /v1/metered/chat/completions` is the default way to call a model (the Anthropic Messages and OpenAI Responses wires have twins: `/v1/metered/messages` and `/v1/metered/responses`). No API key and no account; model-backed (third-party models answer). The 402 quotes this exact request from its own body (the input estimated from its tokens with headroom, plus your `max_tokens`, at the model's list price plus a fee). On x402, Tempo and credits, settlement never exceeds that quote: an `exact` payer pays the quote, an `upto` payer (where the 402 offers it) pays what the answer used plus the quote's fixed part, a credits key what it used; a card payment adds the processor fee.
 
 The gateway is an Agent402 service: it prices each call before it runs (a flat tier price, or a quote from the request on the metered routes), routes `auto` chat calls to a model chosen for the task, falls back to the next model on a chat tier when one fails, and signs a receipt for each settled paid answer.
 
@@ -114,7 +114,7 @@ The answer says what changed:
 Two ways to pay it:
 
 - **Exact clients** (most stock x402 clients) pay the quote. A short call costs a fraction of a cent; a long one pays for what it asks.
-- **`upto` clients** (an x402 client with the `upto` scheme registered, which on Base needs a one-time USDC approval to Permit2) authorize the quote as a ceiling and settle **actual usage** under it. Prepaid-credits buyers get the same treatment automatically: the quote is held, and only actual usage is debited on a `200`.
+- **`upto` clients** (an x402 client with the `upto` scheme registered, which on Base needs a one-time USDC approval to Permit2) authorize the quote as a ceiling and settle **actual usage plus the per-request fixed part the quote carries**, under it. Prepaid-credits buyers get the same treatment automatically: the quote is held, and only actual usage is debited on a `200`.
 
 The catalog lists the tier at its $0.001 floor ("from"), and every chat model on `GET /v1/models` carries `meteredFromUsd`. Use the flat tiers when you want a known price per call regardless of length; use the metered tier when calls vary a lot in size and you want to pay for the size you send.
 
@@ -127,7 +127,7 @@ Set a client timeout of at least 120 s: the answer is generated and the payment 
   "endpoint": "/v1/metered/chat/completions",
   "wouldHaveCostUsd": 0.001,
   "youPaidUsd": 0.02,
-  "note": "The same request on the metered route is quoted from its own body and settles actual usage. Point your SDK's base URL at /v1/metered to use it."
+  "note": "The same request on the metered route is quoted from its own body: an x402 exact payer pays that quote, an upto payer settles actual usage plus the per-request fixed part the quote carries, a credits key is debited actual usage, and a card payment adds the processor fee. Point your SDK's base URL at /v1/metered to use it."
 }
 ```
 
@@ -135,7 +135,7 @@ The field is absent when metered would not be materially cheaper, on the metered
 
 ## OpenClaw provider plugin (`agent402-model-provider`)
 
-[OpenClaw](https://openclaw.ai) talks to any OpenAI-compatible provider through one block in `openclaw.json`, and the [`agent402-model-provider`](https://www.npmjs.com/package/agent402-model-provider) npm plugin writes that block for this gateway: `AGENT402_CREDITS_KEY=a402_... npx agent402-model-provider setup --write` stores a prepaid credits key ([`/credits`](https://agent402.tools/credits) says whether packs are on sale) and starts a loopback proxy that carries it, so OpenClaw itself never holds a payment credential. `auto` (routed per prompt, flat $0.01 per call) is offered beside every id on `GET /v1/models`; explicit models ride the metered route by default (`--flat` keeps them on their flat tiers), and `setup` picks the cheapest preferred metered model whose input cap holds OpenClaw's own system prompt as the primary. A wallet can pay instead of a credits key (`AGENT402_WALLET_KEY`, an EVM key holding USDC on Base): exact by default, or `upto` after a one-time `agent402-model-provider permit2-approve`, so the wallet settles actual usage; `agent402-model-provider doctor` reports which mode it is in. Full guide: [agent402.tools/guides/openclaw-model-provider](https://agent402.tools/guides/openclaw-model-provider).
+[OpenClaw](https://openclaw.ai) talks to any OpenAI-compatible provider through one block in `openclaw.json`, and the [`agent402-model-provider`](https://www.npmjs.com/package/agent402-model-provider) npm plugin writes that block for this gateway: `AGENT402_CREDITS_KEY=a402_... npx agent402-model-provider setup --write` stores a prepaid credits key ([`/credits`](https://agent402.tools/credits) says whether packs are on sale) and starts a loopback proxy that carries it, so OpenClaw itself never holds a payment credential. `auto` (routed per prompt, flat $0.01 per call) is offered beside every id on `GET /v1/models`; explicit models ride the metered route by default (`--flat` keeps them on their flat tiers), and `setup` picks the cheapest preferred metered model whose input cap holds OpenClaw's own system prompt as the primary. A wallet can pay instead of a credits key (`AGENT402_WALLET_KEY`, an EVM key holding USDC on Base): exact by default, or `upto` after a one-time `agent402-model-provider permit2-approve`, so the wallet settles actual usage plus the per-request fixed part the quote carries; `agent402-model-provider doctor` reports which mode it is in. Full guide: [agent402.tools/guides/openclaw-model-provider](https://agent402.tools/guides/openclaw-model-provider).
 
 ## Image generation
 
@@ -226,7 +226,8 @@ Other hosts (Claude Code, Cursor, Continue, ElizaOS, AgentCore, any OpenAI SDK):
 ## LLM gateway (`/v1`) - chat, embeddings, rerank, images, speech & finished reports, pay per call
 
 Every `/v1` route on one table; the metered route is the default way to call a model
-([above](#call-a-model-metered-by-default)), and the flat tiers are the predictable-price
+([above](#call-a-model-metered-by-default); its Anthropic Messages and OpenAI Responses
+twins are `/v1/metered/messages` and `/v1/metered/responses`), and the flat tiers are the predictable-price
 option: point any OpenAI SDK at `base_url = https://agent402.tools/v1` (or `/v1/nano`,
 `/v1/pro`, `/v1/premium`) for one price per call whatever the length. Set a client timeout
 of at least 120 s: the answer is generated and the payment settled before the response is

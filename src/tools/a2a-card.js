@@ -159,7 +159,7 @@ export function buildOurAgentCard({ baseUrl, version, toolCount } = {}) {
       {
         id: "llm-gateway",
         name: "Model calls priced per request",
-        description: "OpenAI, Anthropic Messages and Responses wires over one endpoint, quoted per request and settled at actual usage.",
+        description: "OpenAI, Anthropic Messages and Responses wires over one endpoint, quoted per request; an upto payment settles actual usage plus the per-request fixed part the quote carries.",
         tags: ["llm", "inference", "gateway", "metered"],
       },
       {

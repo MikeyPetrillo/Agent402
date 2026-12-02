@@ -10298,7 +10298,7 @@ const gatewayIndex = (_req, res) => res.set("Cache-Control", "public, max-age=60
   ok: true,
   service: "Agent402 model gateway",
   models: `${BASE_URL}/v1/models`,
-  metered: { chat: `${BASE_URL}/v1/metered/chat/completions`, messages: `${BASE_URL}/v1/metered/messages`, responses: `${BASE_URL}/v1/metered/responses`, pricing: "quoted per request from the body, settled at actual usage for credits and upto buyers" },
+  metered: { chat: `${BASE_URL}/v1/metered/chat/completions`, messages: `${BASE_URL}/v1/metered/messages`, responses: `${BASE_URL}/v1/metered/responses`, pricing: "quoted per request from the body: a credits key is debited actual usage, and an upto buyer settles actual usage plus the per-request fixed part the quote carries" },
   flat: Object.values(TIERS).filter((t) => t.route && !t.metered).map((t) => ({ route: t.route, priceUsd: t.price })),
   pay: { x402: "PAYMENT-SIGNATURE (USDC)", mpp: "Authorization: Payment", credits: creditsSalesEnabled() ? "Authorization: Bearer a402_... (buy at /credits)" : "Authorization: Bearer a402_... (a key already issued; new keys are not on sale)" },
   docs: `${BASE_URL}/guides/agent-hosts`,
@@ -10949,7 +10949,7 @@ app.get("/api/pricing", (_req, res) => {
       // below) are quoted per request from the body and settle actual usage
       // under the quote, from $0.001. This string said "never token-metered"
       // for three weeks after the metered tier shipped (outside review, 2026-09-18).
-      pricing: "flat per call on the named tiers; the /v1/metered/* routes are quoted per request from the body (quoted: true below, from $0.001) and settle actual usage under the quote",
+      pricing: "flat per call on the named tiers; the /v1/metered/* routes are quoted per request from the body (quoted: true below, from $0.001); an upto payment settles actual usage plus the per-request fixed part the quote carries",
       // Third pricing shape, and the reason a flat row's number is not a
       // ceiling: a flat chat route asked for a model another flat tier serves
       // quotes and serves that tier. Rows that can do it carry

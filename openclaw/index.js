@@ -154,8 +154,8 @@ export async function resolvePayFetch(pluginConfig = {}, log = () => {}) {
       registerExactEvmScheme(client, { signer });
       if (upto) client.register(BASE_CAIP2, new UptoEvmScheme(signer));
       log(upto
-        ? `[agent402-model-provider] x402 wallet ${account.address}: paying actual usage (upto, Permit2 allowance present) on Base; exact elsewhere`
-        : `[agent402-model-provider] x402 wallet ${account.address}: paying the per-request quote (exact). To pay actual usage instead, run \`agent402-model-provider permit2-approve\` once (one USDC approval transaction on Base; needs a little ETH for gas)`);
+        ? `[agent402-model-provider] x402 wallet ${account.address}: paying actual usage plus the per-request fixed part (upto, Permit2 allowance present) on Base; exact elsewhere`
+        : `[agent402-model-provider] x402 wallet ${account.address}: paying the per-request quote (exact). To pay actual usage plus the per-request fixed part instead, run \`agent402-model-provider permit2-approve\` once (one USDC approval transaction on Base; needs a little ETH for gas)`);
       return wrapFetchWithPayment(fetch, client);
     } catch (e) {
       // The allowance read or the upto scheme failed: exact still works.

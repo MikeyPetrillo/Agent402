@@ -30,7 +30,7 @@ export function meteredDefaultModel() {
 
 /** What the quote is, and the rails on which settlement never exceeds it. */
 export function meteredQuoteSentence() {
-  return `The 402 quotes this exact request from its own body (the input estimated from its tokens with headroom, plus your \`max_tokens\`, at the model's list price plus a fee). On x402, Tempo and credits, settlement never exceeds that quote: an \`exact\` payer pays the quote, and an \`upto\` payer (where the 402 offers it) or a credits key settles what the answer used; a card payment adds the processor fee. ${meteredTimeoutSentence()}`;
+  return `The 402 quotes this exact request from its own body (the input estimated from its tokens with headroom, plus your \`max_tokens\`, at the model's list price plus a fee). On x402, Tempo and credits, settlement never exceeds that quote: an \`exact\` payer pays the quote, an \`upto\` payer (where the 402 offers it) pays what the answer used plus the quote's fixed part, a credits key what it used; a card payment adds the processor fee. ${meteredTimeoutSentence()}`;
 }
 
 /** Seconds a metered caller's client should wait: one upstream attempt's own

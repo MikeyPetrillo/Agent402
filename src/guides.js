@@ -1040,7 +1040,7 @@ answer is booked as a refund owed and repaid after on-chain proof.
   [/.well-known/x402](https://agent402.tools/.well-known/x402) lists them.
 - On the metered routes, a 402 carrying an \`upto\` accept lets a wallet with a
   one-time Permit2 approval for USDC sign the quote as a ceiling and settle
-  actual usage under it.
+  actual usage plus the per-request fixed part the quote carries, under it.
 
 ## Metered chat at volume
 
@@ -2783,7 +2783,7 @@ and logs that x402 payment is unavailable.
 
 Use model \`auto\` or any id from \`GET /v1/models\`. Run
 \`npx agent402-model-provider permit2-approve\` once to settle metered calls at actual
-usage instead of the quote. The proxy also answers the Anthropic wire
+usage plus the per-request fixed part the quote carries, instead of the quote. The proxy also answers the Anthropic wire
 (\`POST /v1/messages\`), so Claude Code pays from the same wallet (next section).
 
 ## Claude Code
@@ -2811,7 +2811,7 @@ claude --model anthropic/claude-sonnet-5.5
 Verified 2026-08-27 with claude-cli 2.1.250: a full turn (110 KB system
 prompt + 22 tool schemas, adaptive thinking, streaming) and a tool-use round
 trip both complete; each turn is quoted from its own body (\`/v1/metered\`
-accepts bodies to 1 MB, with at least 200k input chars) and settles at actual usage. Not carried on this wire:
+accepts bodies to 1 MB, with at least 200k input chars) and an upto payment settles actual usage plus the per-request fixed part the quote carries. Not carried on this wire:
 \`output_config\`, \`context_management\` (dropped, the model default applies)
 and server-side tools (web search, computer use) - Claude Code's own tools are
 client tools and work as usual.

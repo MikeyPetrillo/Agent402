@@ -95,7 +95,7 @@ while the switch names a network.
 ## Charge up to: the work meter
 
 `upto` lets the buyer authorize a ceiling (the route's price or per-request
-quote) and the server settle what the call used, never above the ceiling. The
+quote) and the server settle what the call used plus the per-request fixed part the quote carries, never above the ceiling. The
 `/v1` chat, Messages and Responses routes meter today when
 `GATEWAY_METERED_BILLING=on`. With `METERED_MEDIA=on` as well, speech
 (`tts`, `tts-hd`, `tts-lite`), transcription and embeddings report what the

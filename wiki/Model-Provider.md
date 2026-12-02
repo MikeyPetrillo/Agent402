@@ -30,7 +30,7 @@ An explicit model rides the metered route by default: each request is quoted fro
 - `agent402-model-provider proxy`: run the proxy alone; point any OpenAI client at `http://127.0.0.1:8412/v1`.
 - `agent402-model-provider doctor`: report the configuration; a key is reported as present or none, never printed.
 - `agent402-model-provider wallet`: the paying wallet's address and USDC balance.
-- `agent402-model-provider permit2-approve`: a one-time USDC approval so the wallet pays actual usage on metered calls.
+- `agent402-model-provider permit2-approve`: a one-time USDC approval so the wallet pays actual usage plus the per-request fixed part the quote carries on metered calls.
 
 The proxy answers native clients on loopback only: a request carrying a browser `Origin` header or a host that is not loopback is refused.
 

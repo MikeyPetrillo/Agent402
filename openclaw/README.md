@@ -123,7 +123,7 @@ Two ways the wallet can pay a metered call:
 
 - **exact** (default): the 402 quotes the call from its body (input + your
   `max_tokens`) and the wallet pays that quote.
-- **upto, actual usage**: run `agent402-model-provider permit2-approve` once (one USDC
+- **upto, actual usage plus the per-request fixed part the quote carries**: run `agent402-model-provider permit2-approve` once (one USDC
   approval transaction on Base; the wallet needs a little ETH for gas). From
   then on the proxy authorizes the quote as a CEILING and the gateway settles
   what the call actually used, so a short answer costs a fraction of the
@@ -163,7 +163,7 @@ error is logged and answered (the 502 body) with the key cut out as
 - `agent402-model-provider proxy [--port N] [--upstream URL]`
 - `agent402-model-provider doctor`
 - `agent402-model-provider wallet [--rpc URL]` (address + USDC balance of the wallet the proxy pays from)
-- `agent402-model-provider permit2-approve [--rpc URL]` (one-time USDC approval so the wallet pays actual usage over upto)
+- `agent402-model-provider permit2-approve [--rpc URL]` (one-time USDC approval so the wallet pays actual usage plus the per-request fixed part the quote carries over upto)
 
 ## What else the same key buys
 

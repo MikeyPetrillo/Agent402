@@ -1630,7 +1630,7 @@ jobs:
           SOCKET_API_TOKEN: ${{ secrets.SOCKET_API_TOKEN }}
         run: node scripts/socket-check.js
 
-      - name: Offline suites (48 scripts, one process each)
+      - name: Offline suites (49 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 4
 
   test-unit-b:

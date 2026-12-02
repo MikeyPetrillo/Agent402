@@ -125,8 +125,8 @@ Messages wire, on the same payment rails:
   `/v1/chat/completions`, `/v1/pro/...`, `/v1/premium/...`, each a flat price
   per call.
 - Metered: `POST /v1/metered/chat/completions` (and `/v1/metered/messages`)
-  quotes a price from the request body in the 402 and settles actual usage
-  under that quote.
+  quotes a price from the request body in the 402; an upto payment settles
+  actual usage plus the per-request fixed part the quote carries, under that quote.
 - `POST /v1/embeddings`, `POST /v1/images/generations`, `POST /v1/audio/speech`.
 
 `GET /v1/models` lists the models each tier serves; `GET /api/pricing` lists

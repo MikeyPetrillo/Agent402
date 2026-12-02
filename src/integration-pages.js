@@ -785,7 +785,7 @@ npx agent402-model-provider proxy   # http://127.0.0.1:8412/v1, model "auto"`,
     ],
     payment: [
       `${CREDITS_ON ? "A prepaid credits key" : "A credits key bought earlier"}: metered calls debited at actual usage.`,
-      "A wallet: USDC on Base over x402, exact by default; after a one-time `permit2-approve`, the quote becomes a ceiling and the call settles at actual usage.",
+      "A wallet: USDC on Base over x402, exact by default; after a one-time `permit2-approve`, the quote becomes a ceiling and the call settles actual usage plus the per-request fixed part the quote carries.",
       "The proxy answers loopback only and refuses browser-originated requests, so a web page cannot spend the key.",
     ],
     tools: ["v1-chat-metered", "v1-chat", "v1-embeddings", "search", "answer"],
