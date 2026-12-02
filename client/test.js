@@ -595,6 +595,45 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
       ok(counters.paid === 50, `credits: a $0.05 budget pays fifty $0.001 calls, not ten (${counters.paid})`);
     }
     {
+      // A parallel burst on credits: each call is checked and reserved with no
+      // await in between, so a $0.003 day pays three of eight $0.001 calls.
+      const { c, counters } = mkFloored({ creditsKey: credits, dailyLimitUsd: 0.0030001, fetch: undefined });
+      const out = await Promise.allSettled(Array.from({ length: 8 }, () => c.call("cheap", {})));
+      const refused = out.filter((o) => o.status === "rejected" && o.reason?.limit === "dailyLimitUsd").length;
+      ok(counters.paid === 3 && refused === 5, `credits: a parallel burst of 8 pays 3 under a $0.003 day and refuses 5 (paid ${counters.paid}, refused ${refused})`);
+    }
+    {
+      // An answer that never arrived after the key was sent, a redirect, or a
+      // 5xx that does not say charged: false may stand for a debit: held. A
+      // 4xx, or a 5xx with charged: false, gives the reservation back.
+      const mkCredits = (answer) => {
+        const counters = { sent: 0 };
+        const c = new Agent402({
+          baseUrl: "https://seller.example", cache: false, creditsKey: credits, dailyLimitUsd: 1,
+          fetchImpl: async (_url, init = {}) => {
+            if (init.headers?.Authorization) { counters.sent++; return answer(); }
+            return { ok: false, status: 402, headers: new Headers({ "payment-required": flooredHeader }), json: async () => ({}) };
+          },
+        });
+        c._catalog = new Map([["cheap", { method: "POST", path: "/api/cheap", computePayable: false, price: "$0.001" }]]);
+        return { c, counters };
+      };
+      const jsonResp = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+      const cases = [
+        ["a dropped connection", () => { throw new TypeError("fetch failed"); }, 0.001],
+        ["a redirect", () => new Response(null, { status: 307, headers: { location: "https://elsewhere.example/" } }), 0.001],
+        ["a 502", () => jsonResp(502, { error: "upstream failed" }), 0.001],
+        ["a 502 saying charged: false", () => jsonResp(502, { error: "upstream failed", charged: false }), 0],
+        ["a 400", () => jsonResp(400, { error: "bad input" }), 0],
+      ];
+      for (const [label, answer, heldUsd] of cases) {
+        const { c, counters } = mkCredits(answer);
+        let e = null; try { await c.call("cheap", {}); } catch (err) { e = err; }
+        const sum = c.spendingSummary();
+        ok(e && counters.sent === 1 && sum.heldUsd === heldUsd && (heldUsd ? e.paid === "unknown" : e.paid === false), `credits: ${label} after the key was sent ${heldUsd ? "is held against the caps" : "gives the reservation back"} (held ${sum.heldUsd}, paid ${e?.paid}: ${e?.message})`);
+      }
+    }
+    {
       const { c, counters } = mkFloored({ maxPerCallUsd: 0.004, payNetworks: ["base"] });
       let e = null; try { await c.call("cheap", {}); } catch (err) { e = err; }
       ok(!e && counters.paid === 1, `a pre-wrapped fetch paying on Base counts the Base accept ($0.001), not the Robinhood floor (${e?.message || "served"})`);
