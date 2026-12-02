@@ -31,6 +31,7 @@ import { spawnSync } from "node:child_process";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { mcpOfferProblems, publishedPayTo, selectMcpListings, mcpListingSlugOf, MCP_LISTING_NETWORK, MCP_LISTING_ASSET } from "./lib/mcp-listings.js";
 import { usdMicros } from "./lib/keepalive-plan.js";
+import { assertOwnPaidTarget } from "./lib/buyer-guard.js";
 
 /** No run may spend more than this, whatever the variable says. */
 export const HARD_CAP_USD = 0.01;
@@ -99,9 +100,12 @@ export async function livePurchase({
 } = {}) {
   const refused = runRefusal(env);
   if (refused) { err(`mcp-live-purchase: refused (${refused}). Nothing read, nothing signed.`); return 2; }
+  // Our own service only, checked before any key is read (scripts/lib/buyer-guard.js).
+  const target = String(env.TARGET_URL || "https://agent402.tools").replace(/\/+$/, "");
+  try { assertOwnPaidTarget(target, "mcp-live-purchase", { env, throwOnRefuse: true }); }
+  catch (e) { err(String(e?.message || e)); return 2; }
   const key = String(env.BURNER_KEY || "").trim();
   if (!/^0x[0-9a-fA-F]{64}$/.test(key)) { err("::error::mcp-live-purchase: BURNER_KEY is not set on this push run: the connector's live purchase cannot run."); return 1; }
-  const target = String(env.TARGET_URL || "https://agent402.tools").replace(/\/+$/, "");
   const capMicros = runCapMicros(env);
   const toolName = String(env.LIVE_PURCHASE_TOOL || DEFAULT_TOOL);
   const slug = mcpListingSlugOf(toolName);

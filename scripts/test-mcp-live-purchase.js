@@ -97,6 +97,8 @@ let r = await run();
 ok(r.code === 0 && r.calls.call === 1 && r.calls.signed === 1, `a clean push run buys once, one signature (${JSON.stringify(r.calls)})`);
 r = await run({ env: { GITHUB_EVENT_NAME: "pull_request" } });
 ok(r.code === 2 && r.calls.connect === 0, "a pull_request run reads nothing and connects to nothing");
+r = await run({ env: { TARGET_URL: "https://elsewhere.example" } });
+ok(r.code === 2 && r.calls.connect === 0 && /not our service/.test(r.errs.join(" ")), "a target that is not our service is refused before any key is read");
 r = await run({ env: { BURNER_KEY: "" } });
 ok(r.code === 1 && /BURNER_KEY/.test(r.errs.join(" ")) && r.calls.connect === 0, "a push run with no key fails, naming it");
 r = await run({ bal: 19_000_000, mark: 20 });
