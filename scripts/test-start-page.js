@@ -71,6 +71,7 @@ const allOn = plain(startPage(ORIGIN, catalog, { credits: true, connector: true,
     const at = (needle) => html.indexOf(needle);
     const sec = html.slice(at(`<section id="${START_NEW_HERE_ID}"`), at('<section id="apps"'));
     ok(at(FOR_YOU_LINE) > at("<h1") && at(FOR_YOU_LINE) < at(`<section id="${START_NEW_HERE_ID}"`) && at(`<section id="${START_NEW_HERE_ID}"`) < at('<section id="apps"'), `${label}: the for-you line follows the h1, then New here, then the app cards`);
+    ok((sec.match(/<li\b/g) || []).length === 3, `${label}: New here is the three steps the home page's link promises`);
     ok(/<h2[^>]*>New here\?<\/h2>/.test(sec) && sec.includes(`href="#${START_PHONE_ID}"`) && sec.includes('href="/recipes"') && sec.includes('href="/tools?phone=1#filter"') && sec.includes('href="/faq"'), `${label}: New here links the phone steps, things to try, phone tools and the answers`);
     ok(!/\b(wallet|usdc|x402|mpp|crypto|stablecoins?|blockchain|on-?chain|tokens?|gas)\b/i.test(plain(sec)), `${label}: New here names no payment word (${(plain(sec).match(/\b(wallet|usdc|x402|mpp|crypto)\b/i) || ["none"])[0]})`);
     ok(opts.credits ? /href="\/credits"[^>]*>card credits</.test(sec) && /sign in to the connector/.test(sec) : !/credit|card/i.test(plain(sec)) && sec.includes('href="#fund"'), `${label}: the pay step reads the credits switch`);

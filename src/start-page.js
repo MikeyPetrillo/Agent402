@@ -258,13 +258,17 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
   // which names card credits while they are on sale and otherwise only links
   // the wallet section (no payment word before the phone card's pay step:
   // scripts/test-phone-ux.js).
-  const newHere = [
-    `Add Agent402 to the AI app you already use. On a phone, tap Add to Claude in the <a href="#${START_PHONE_ID}" ${A}>phone steps</a>.`,
-    "Ask the test prompt shown there. When the answer comes back, it works.",
-    `Try <a href="/recipes" ${A}>things you can do</a>, or <a href="/tools?phone=1#filter" ${A}>tools that work on a phone</a>. Free tools need nothing more.`,
-    credits ? `For paid tools, buy <a href="/credits" ${A}>card credits</a>${viaCredits ? " and sign in to the connector with the same email" : ""}.` : `Paid tools are paid per call: <a href="#fund" ${A}>how to pay</a>.`,
-    `Questions? Read the <a href="/faq" ${A}>answers</a>.`,
-  ];
+  const newHere = {
+    steps: [
+      `Add Agent402 to the AI app you already use. On a phone, tap Add to Claude in the <a href="#${START_PHONE_ID}" ${A}>phone steps</a>.`,
+      "Ask the test prompt shown there. When the answer comes back, it works.",
+      `Try <a href="/recipes" ${A}>things you can do</a>, or <a href="/tools?phone=1#filter" ${A}>tools that work on a phone</a>. Free tools need nothing more.`,
+    ],
+    after: [
+      credits ? `For paid tools, buy <a href="/credits" ${A}>card credits</a>${viaCredits ? " and sign in to the connector with the same email" : ""}.` : `Paid tools are paid per call: <a href="#fund" ${A}>how to pay</a>.`,
+      `Questions? Read the <a href="/faq" ${A}>answers</a>.`,
+    ],
+  };
 
   const pageLd = { "@context": "https://schema.org", "@type": "HowTo", name: title, description, url: canonical, author: siteOrgRef(baseUrl),
     step: [...apps, ...wallet.apps].map((a) => ({ "@type": "HowToStep", name: a.name, text: (a.prompt ? [a.step, a.manual, a.copy, a.after, a.then, a.promptLabel, a.prompt, a.success, a.pay, a.spend] : [a.step, a.copy]).filter(Boolean).join(" ") })) };
@@ -277,8 +281,9 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
     <section id="${START_NEW_HERE_ID}" style="margin-bottom:56px;">
       <h2 ${H2}>New here?</h2>
       <ol class="ml-measure st-steps" style="padding-left:22px;margin:0 0 12px;color:var(--ink);font-size:var(--fs-base);line-height:1.6;">
-        ${newHere.map((li) => `<li style="margin:0 0 8px;">${li}</li>`).join("\n        ")}
+        ${newHere.steps.map((li) => `<li style="margin:0 0 8px;">${li}</li>`).join("\n        ")}
       </ol>
+      ${newHere.after.map((t) => `<p class="ml-measure" ${P}>${t}</p>`).join("\n      ")}
     </section>
 
     <section id="apps" style="margin-bottom:56px;">
