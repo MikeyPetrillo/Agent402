@@ -261,8 +261,8 @@
     "src/tools/weather-energy-kit.js": "2026-12-02",
     "src/tools/weather-hazard-kit.js": "2026-12-02",
     "src/tools/weather-kit.js": "2026-12-02",
-    "src/tools/weather-plan-kit.js": "2026-11-23",
-    "src/tools/weather-probability-kit.js": "2026-11-23",
+    "src/tools/weather-plan-kit.js": "2026-12-02",
+    "src/tools/weather-probability-kit.js": "2026-12-02",
     "src/tools/weather-report-kit.js": "2026-12-02",
     "src/tools/web-kit.js": "2026-12-01",
     "src/tools/wikipedia-suggest.js": "2026-11-24",
@@ -318,7 +318,7 @@
     "wiki/Robinhood-Chain.md": "2026-11-28",
     "wiki/STT.md": "2026-12-01",
     "wiki/Security-Model.md": "2026-12-01",
-    "wiki/Self-Hosting.md": "2026-12-01",
+    "wiki/Self-Hosting.md": "2026-12-02",
     "wiki/Seller-Reputation.md": "2026-12-01",
     "wiki/Sessions-and-Channels.md": "2026-12-02",
     "wiki/Skill-Packs.md": "2026-12-02",
@@ -441,6 +441,10 @@
     },
     "/guides/verify-signed-receipts": {
       "published": "2026-12-01",
+      "modified": "2026-12-02"
+    },
+    "/guides/weather-for-agents": {
+      "published": "2026-12-02",
       "modified": "2026-12-02"
     },
     "/guides/why-many-chains": {

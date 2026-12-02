@@ -111,5 +111,20 @@ ok(Object.isFrozen(FIND_OPERATION_WORDS) && FIND_OPERATION_WORDS.has("sum"), "th
   ok(g.rarestTermCovered === false, `"clean up a log file" stays a miss on a tool that only removes duplicates (covered ${g.rarestTermCovered})`);
 }
 
+// The thin weather queries buyers send land on the tool that answers them,
+// against the whole kit catalog.
+{
+  const want = {
+    "weather probability": "weather-probability", "ensemble forecast": "weather-probability", "degree days": "degree-days",
+    "solar forecast": "solar-forecast", "climate risk": "climate-risk-report", "frost forecast": "weather-thresholds",
+    "marine forecast": "marine-forecast", "wave height forecast": "marine-forecast", "flood forecast": "flood-outlook",
+    "pollen forecast": "air-quality-forecast", "river flood outlook": "flood-outlook",
+  };
+  for (const [q, slug] of Object.entries(want)) {
+    const r = findTools(C, q, {});
+    ok(r.results[0]?.slug === slug, `"${q}" leads with ${slug} (got ${r.results.slice(0, 3).map((x) => x.slug).join(", ")})`);
+  }
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

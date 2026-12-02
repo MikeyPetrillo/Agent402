@@ -751,6 +751,7 @@ ${flatTiersLine()}
 
 ## More guides and task pages
 - [/guides/buying-at-volume](${baseUrl}/guides/buying-at-volume): buying in bursts - the per-address limits and their \`Retry-After\`, retries that never pay twice, async jobs, spend caps and the errors to handle
+- [/guides/weather-for-agents](${baseUrl}/guides/weather-for-agents): weather an agent can act on, one call per question - ensemble probabilities, degree days, solar and wind output, marine windows, river flood outlooks and site climate risk
 - [/guides/content-pipeline](${baseUrl}/guides/content-pipeline): a content pipeline from paid calls - research, script, voiceover, images, transcription, subtitles, dubbing and media checks from one wallet, with the stages that run as jobs and the rail to pay on
 - [/guides/agent-to-agent-payments](${baseUrl}/guides/agent-to-agent-payments): one agent paying another agent's HTTP endpoint over x402 - the 402 quote, the signed payment header, settlement, the receipt and how to verify it
 - [/guides/x402-seller-reliability](${baseUrl}/guides/x402-seller-reliability): judging an x402 seller before paying - the reputation record measured from crawls and paid calls, and the router's verdict

@@ -1545,6 +1545,70 @@ for the full API.
 `,
   },
   {
+    slug: "weather-for-agents",
+    metaDescription: "Weather an agent can act on, paid per call over x402 or MPP: ensemble probabilities, degree days, solar and wind output, marine windows, flood outlooks and climate risk.",
+    title: "Weather for AI agents: forecasts, probabilities, energy, marine and climate risk",
+    seoTitle: "Weather for AI agents, paid per call",
+    description:
+      "Weather an agent can act on, one call per question and paid per call over x402 or MPP: the chance of frost or a temperature bracket from ensemble forecasts, degree days, solar and wind output, safe-to-sail windows, river flood outlooks and site climate risk.",
+    md: `
+A weather API answers "what is the temperature". An agent usually needs
+something narrower: will it frost on Tuesday, how much heating load is coming,
+is there a four-hour window to sail, is the river near the warehouse rising.
+Each tool below answers one of those questions in one call, from Open-Meteo's
+models, paid per call in USDC over x402 or MPP. Every tool takes coordinates
+or a place name, and every answer names its source and credits it.
+
+## Forecasts and the windows inside them
+
+- \`weather-daily\` ({{price:weather-daily}}) and \`weather-hourly\` ({{price:weather-hourly}}): the forecast itself, anywhere on Earth.
+- \`weather-window\` ({{price:weather-window}}): the stretches of hours that meet your limits for rain, wind and temperature, longest first.
+- \`weather-thresholds\` ({{price:weather-thresholds}}): frost, heat, wind and rain rules checked against the hourly forecast, with the first and last hour each is met.
+- \`forecast-accuracy\` ({{price:forecast-accuracy}}): how close the day-ahead forecast has come at that place, so an agent knows how far to trust it.
+
+## Probabilities, not single numbers
+
+\`weather-probability\` ({{price:weather-probability}}) counts up to 82 ensemble
+members and returns the share past your threshold or inside your bracket: the
+chance of frost, of 20 mm of rain, of a high above a market's strike.
+\`forecast-skill\` ({{price:forecast-skill}}) shows how the forecast for one date
+moved across the last seven runs, which says how settled it is.
+
+## Energy
+
+- \`degree-days\` ({{price:degree-days}}): heating, cooling and growing degree days, past and forecast, each day labeled.
+- \`seasonal-outlook\` ({{price:seasonal-outlook}}): weekly or monthly anomalies for about six weeks or six months.
+- \`solar-forecast\` ({{price:solar-forecast}}) and \`wind-power-forecast\` ({{price:wind-power-forecast}}): expected energy for your system, by day.
+- \`solar-history\` ({{price:solar-history}}): satellite-measured yield by month, for siting.
+- The \`skill-energy-weather\` pack ({{price:skill-energy-weather}}) runs degree days, the outlook and both power forecasts in one call.
+
+## Marine and air
+
+- \`marine-forecast\` ({{price:marine-forecast}}): each day's waves, swell, Douglas sea state, sea temperature and wind in knots, plus every window inside your wave and wind limits. For planning, not navigation.
+- The \`skill-marine-weather\` pack ({{price:skill-marine-weather}}) adds the land forecast and daylight at the same point.
+- \`air-quality-forecast\` ({{price:air-quality-forecast}}): five days of US and European AQI with the worst hour, and pollen in Europe.
+
+## Flood and climate risk
+
+- \`flood-outlook\` ({{price:flood-outlook}}): GloFAS river discharge for the next 30 days at the main river near a point, rated against that river's own 2 to 50-year return levels, with one outlook word. It is model output, not an official warning.
+- \`weather-anomaly\` ({{price:weather-anomaly}}): how a past stretch compared with the 1991-2020 normal.
+- \`climate-projection\` ({{price:climate-projection}}): seven CMIP6 models' median and range for a measure, to 2050.
+- \`climate-risk-report\` ({{price:climate-risk-report}}): the past year against the normal with degree days, the flood outlook and the 2041-2050 projection, as one report written by code from the data.
+- \`elevation-profile\` ({{price:elevation-profile}}): terrain height for up to 100 points, with climb, descent and the steepest leg.
+
+## Calling one
+
+\`\`\`bash
+curl -i "https://agent402.tools/api/weather-probability?place=Chicago&variable=temperature_min&op=lte&value=0"
+\`\`\`
+
+The first answer is a 402 naming the price; any x402 or MPP client pays it and
+retries. On the hosted MCP connector, \`catalog.find\` with "frost forecast" or
+"flood forecast" returns the tool with its input schema, and \`catalog.call\`
+runs it. Weather data by Open-Meteo.com (CC BY 4.0).
+`,
+  },
+  {
     slug: "sell-your-api-over-x402",
     metaDescription: "Put a per-call USDC paywall in front of any HTTP endpoint with x402: quote over HTTP 402, settle through a facilitator and get found by agents.",
     title: "Sell your API to AI agents over x402 - no billing system required",
