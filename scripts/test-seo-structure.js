@@ -144,8 +144,11 @@ function pageProblems(base, path, html, { selfCanonical = true } = {}) {
     ["fund", fundPage({ slug: M, data: null, baseUrl: B, degraded: true }), `/reports/fund/${M}`],
     ["dossier", dossierPage({ ticker: T, data: null, baseUrl: B, degraded: true }), `/reports/dossier/${T}`],
   ]) {
-    const p = pageProblems(B, path, html);
+    // Rendered with no data, each page is thin, so it names its parent report
+    // page as canonical (src/programmatic-pages.js entityThin); the trail is read the same.
+    const p = pageProblems(B, path, html, { selfCanonical: false });
     ok(/aria-label="Breadcrumb"/.test(html) && p.length === 0, `${name} entity page: visible trail matches its BreadcrumbList, one site entity${p.length ? ` - ${p.join("; ")}` : ""}`);
+    ok(html.includes(`<link rel="canonical" href="${B}/reports/${name}">`), `${name} entity page with no data is canonical to /reports/${name}`);
   }
 }
 
