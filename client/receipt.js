@@ -89,3 +89,80 @@ export async function verifyStreamedReceipt(streamed, opts = {}) {
   if (!receipt) return { valid: false, reason: "no_stream_receipt" };
   return verifyReceipt(receipt, { ...opts, body });
 }
+
+// verifyOffer(): check an Agent402-Offer header (a signed 402 quote: a compact
+// JWS, EdDSA over Ed25519, typ agent402-offer+jws) against the server's
+// published OFFER keys, a key set of their own, offline once the keys are in
+// hand. Same key rules as verifyReceipt. Optional: the client never calls it
+// on its own.
+export const OFFER_HEADER = "Agent402-Offer";
+export const OFFER_KEYS_PATH = "/.well-known/agent402-offer-jwks.json";
+const OFFER_TYP = "agent402-offer+jws";
+const OFFER_MAX_CHARS = 4096;
+const OFFER_ACCEPTS_MAX = 64;
+const str = (v) => (typeof v === "string" ? v : v == null ? "" : String(v));
+
+/** The digest an offer lists for one accept: 16 bytes (base64url) of sha256
+ *  over scheme "\n" network "\n" asset "\n" payTo "\n" amount. */
+export function offerAcceptDigest(accept) {
+  const a = accept && typeof accept === "object" ? accept : {};
+  const canonical = [str(a.scheme), str(a.network), str(a.asset), str(a.payTo), str(a.amount ?? a.maxAmountRequired)].join("\n");
+  return createHash("sha256").update(canonical, "utf8").digest().subarray(0, 16).toString("base64url");
+}
+
+/**
+ * @param {string} offer  the Agent402-Offer header value
+ * @param {object} [opts]
+ * @param {Array}  [opts.keys]      the `keys` of the published offer key set
+ * @param {string} [opts.baseUrl]   fetch the key set from here when `keys` is absent
+ * @param {Function} [opts.fetchImpl]
+ * @param {string} [opts.method]    checked against the signed method
+ * @param {string} [opts.resource]  checked against the signed resource
+ * @param {object} [opts.accept]    the accept about to be paid: it must be one the offer lists
+ * @param {object} [opts.paymentRequired]  the decoded PAYMENT-REQUIRED: its resource and every accept must match
+ * @param {number} [opts.now]  ms; [opts.clockSkewSeconds] default 30
+ * @returns {Promise<{valid:boolean, reason:string|null, kid?:string, record?:object, checks?:object}>}
+ */
+export async function verifyOffer(offer, { keys = null, baseUrl = "https://agent402.tools", fetchImpl = globalThis.fetch, method, resource, accept, paymentRequired, now = Date.now(), clockSkewSeconds = 30 } = {}) {
+  const no = (reason, extra = {}) => ({ valid: false, reason, ...extra });
+  if (typeof offer !== "string" || !offer || offer.length > OFFER_MAX_CHARS) return no("not_an_offer");
+  const parts = offer.trim().split(".");
+  if (parts.length !== 3 || parts.some((p) => !/^[A-Za-z0-9_-]+$/.test(p))) return no("not_a_compact_jws");
+  let head, record;
+  try { head = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8")); record = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")); } catch { return no("unreadable"); }
+  if (!head || head.alg !== "EdDSA" || head.typ !== OFFER_TYP || typeof head.kid !== "string") return no("unexpected_header");
+  if (!record || typeof record !== "object" || Array.isArray(record) || record.v !== 1 || !Array.isArray(record.accepts) || !Number.isInteger(record.iat) || !Number.isInteger(record.exp)) return no("unexpected_record", { kid: head.kid });
+  if (!keys) {
+    let base = String(baseUrl);
+    while (base.endsWith("/")) base = base.slice(0, -1);
+    const r = await fetchImpl(`${base}${OFFER_KEYS_PATH}`);
+    if (!r.ok) return no("keys_unavailable", { kid: head.kid, record });
+    keys = (await r.json())?.keys || [];
+  }
+  const key = (Array.isArray(keys) ? keys : []).find((k) => k && k.kid === head.kid && (k.crv == null || k.crv === "Ed25519") && typeof k.x === "string");
+  if (!key) return no("unknown_kid", { kid: head.kid, record });
+  let ok = false;
+  try { ok = edVerify(null, Buffer.from(`${parts[0]}.${parts[1]}`), createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: key.x }, format: "jwk" }), Buffer.from(parts[2], "base64url")); } catch { ok = false; }
+  if (!ok) return no("bad_signature", { kid: head.kid, record });
+  const issued = record.iat * 1000;
+  const checks = { signature: true, keyValidAtIssue: (!key.validFrom || issued >= Date.parse(key.validFrom)) && (!key.validUntil || issued < Date.parse(key.validUntil)) };
+  const fail = (reason) => no(reason, { kid: head.kid, record, checks });
+  if (!checks.keyValidAtIssue) return fail("key_not_valid_at_issue");
+  const skew = Math.max(0, Number(clockSkewSeconds) || 0) * 1000;
+  checks.notExpired = now <= record.exp * 1000 + skew;
+  if (!checks.notExpired) return fail("expired");
+  checks.issued = now >= issued - skew;
+  if (!checks.issued) return fail("not_yet_valid");
+  if (method != null) { checks.method = str(method).toUpperCase() === record.method; if (!checks.method) return fail("method_mismatch"); }
+  const pr = paymentRequired && typeof paymentRequired === "object" ? paymentRequired : null;
+  const wantResource = resource != null ? resource : pr ? (typeof pr.resource === "string" ? pr.resource : pr.resource?.url) : null;
+  if (wantResource != null) { checks.resource = wantResource === record.resource; if (!checks.resource) return fail("resource_mismatch"); }
+  const listed = new Set(record.accepts);
+  if (accept != null) { checks.accept = listed.has(offerAcceptDigest(accept)); if (!checks.accept) return fail("accept_not_in_offer"); }
+  if (pr) {
+    const all = Array.isArray(pr.accepts) ? pr.accepts : [];
+    checks.accepts = all.length > 0 && all.length <= OFFER_ACCEPTS_MAX && all.every((a) => listed.has(offerAcceptDigest(a)));
+    if (!checks.accepts) return fail("accept_not_in_offer");
+  }
+  return { valid: true, reason: null, kid: head.kid, record, checks };
+}

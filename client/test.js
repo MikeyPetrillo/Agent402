@@ -320,6 +320,43 @@ const advisoryWarnings = [];
   ok(pkg.files.includes("receipt.js") && !/verifyReceipt\(/.test(src), "receipt.js ships, and the client never verifies on its own (no default behavior change)");
 }
 
+// Offline: verifyOffer checks an offer signed the way the server signs it
+// (src/offer-signing.js) against the published offer key set, never the
+// receipt keys, and the client never calls it on its own.
+{
+  const { verifyOffer, offerAcceptDigest, OFFER_KEYS_PATH } = await import("./index.js");
+  const srv = await import("../src/offer-signing.js");
+  const { generateKeyPairSync } = await import("node:crypto");
+  const pem = (kp) => Buffer.from(kp.privateKey.export({ format: "pem", type: "pkcs8" })).toString("base64");
+  const kp = generateKeyPairSync("ed25519"), other = generateKeyPairSync("ed25519");
+  const { signer, keys } = srv.loadOfferKeys({ OFFER_SIGNING_KEY: pem(kp), OFFER_SIGNING_KEY_ID: "o1" });
+  const { signer: otherSigner } = srv.loadOfferKeys({ OFFER_SIGNING_KEY: pem(other), OFFER_SIGNING_KEY_ID: "o1" });
+  const { signer: strangerSigner } = srv.loadOfferKeys({ OFFER_SIGNING_KEY: pem(other), OFFER_SIGNING_KEY_ID: "o9" });
+  const acc = { scheme: "exact", network: "eip155:8453", asset: "0xA0b8", payTo: "0xabc", amount: "1000" };
+  const pr = { resource: { url: "https://x.test/api/hash" }, accepts: [acc, { ...acc, network: "eip155:137" }] };
+  const now = Date.parse("2026-11-20T00:00:00.000Z");
+  const rec = srv.buildOfferRecord({ iss: "did:web:x.test", method: "POST", paymentRequired: pr, now, ttlSeconds: 300 });
+  const jws = srv.signOffer(rec, signer);
+  const doc = { keys: keys.map((k) => ({ kty: "OKP", crv: "Ed25519", alg: "EdDSA", use: "sig", kid: k.kid, x: k.x, status: k.status, validFrom: k.validFrom, validUntil: k.validUntil })) };
+  let fetchedUrl = null;
+  const fetchImpl = async (u) => { fetchedUrl = String(u); return { ok: String(u).endsWith(OFFER_KEYS_PATH), json: async () => doc }; };
+  const good = await verifyOffer(jws, { fetchImpl, baseUrl: "https://x.test/", now: now + 60_000, method: "POST", paymentRequired: pr, accept: acc });
+  ok(good.valid && good.checks.accepts && good.checks.accept && fetchedUrl === "https://x.test/.well-known/agent402-offer-jwks.json", "verifyOffer: a server-signed offer verifies against the fetched offer key set, method, accept and PAYMENT-REQUIRED");
+  ok(offerAcceptDigest(acc) === srv.acceptDigest(acc) && offerAcceptDigest({ ...acc, amount: undefined, maxAmountRequired: "7" }) === srv.acceptDigest({ ...acc, amount: undefined, maxAmountRequired: "7" }), "verifyOffer: the accept digest is the server's");
+  const [h, , s] = jws.split(".");
+  const tampered = `${h}.${Buffer.from(JSON.stringify({ ...rec, resource: "https://x.test/api/other" })).toString("base64url")}.${s}`;
+  ok((await verifyOffer(tampered, { keys: doc.keys, now: now + 60_000 })).reason === "bad_signature", "verifyOffer: a tampered field is bad_signature");
+  ok((await verifyOffer(srv.signOffer(rec, otherSigner), { keys: doc.keys, now: now + 60_000 })).reason === "bad_signature", "verifyOffer: another key under the published kid is bad_signature");
+  ok((await verifyOffer(srv.signOffer(rec, strangerSigner), { keys: doc.keys, now: now + 60_000 })).reason === "unknown_kid", "verifyOffer: an unpublished kid is unknown_kid");
+  ok((await verifyOffer(jws, { keys: doc.keys, now: now + 331_000 })).reason === "expired", "verifyOffer: an expired offer is refused");
+  ok((await verifyOffer(jws, { keys: doc.keys, now: now + 60_000, accept: { ...acc, payTo: "0xdef" } })).reason === "accept_not_in_offer", "verifyOffer: an accept the server never signed is refused");
+  ok((await verifyOffer(jws, { keys: doc.keys.map((k) => ({ ...k, validFrom: "2026-12-01T00:00:00.000Z" })), now: now + 60_000 })).reason === "key_not_valid_at_issue", "verifyOffer: a key not valid at issue is refused");
+  let fetched = 0;
+  ok((await verifyOffer(jws, { fetchImpl: async () => { fetched++; return { ok: false }; }, now: now + 60_000 })).reason === "keys_unavailable" && fetched === 1, "verifyOffer: an unreadable key set is keys_unavailable");
+  const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "index.js"), "utf8");
+  ok(!/verifyOffer\(/.test(src), "the client never verifies an offer on its own (no default behavior change)");
+}
+
 // Offline: every request is given DEFAULT_REQUEST_TIMEOUT_MS, the published
 // client timeout for metered calls (src: meteredClientTimeoutMs), so the SDK
 // never hangs up before the server's own deadline and never waits forever.

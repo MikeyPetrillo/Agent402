@@ -676,6 +676,31 @@ The keys come from `/.well-known/agent402-receipt-key.json` (pass `keys` to
 check offline). A retired key still verifies receipts dated inside its
 `validFrom`/`validUntil` window.
 
+## Checking a signed offer (`verifyOffer`)
+
+When the server signs offers, a 402 that carries `PAYMENT-REQUIRED` also
+carries an `Agent402-Offer` header: a compact JWS (EdDSA, Ed25519, typ
+`agent402-offer+jws`) over the resource, the method, the issue and expiry
+times, and one digest per accept (scheme, network, asset, payTo, amount). It
+covers the x402 accepts only. The client never checks it on its own; call
+`verifyOffer` before you pay when you want proof that the server quoted that
+price, to that payTo, for that resource:
+
+```js
+import { verifyOffer } from "agent402-client";
+
+const offer = res402.headers.get("agent402-offer");
+const paymentRequired = JSON.parse(atob(res402.headers.get("payment-required")));
+const v = await verifyOffer(offer, { method: "POST", paymentRequired, accept: paymentRequired.accepts[0] });
+// v.valid, v.reason ("expired", "accept_not_in_offer", "bad_signature", ...), v.record.exp
+```
+
+The offer keys are their own key set, published at
+`/.well-known/agent402-offer-jwks.json` (pass `keys` to check offline), under
+the same rules as the receipt keys: a key verifies only offers issued inside
+its `validFrom`/`validUntil` window. An offer is valid from `iat` to `exp`,
+30 seconds of clock skew either side (`clockSkewSeconds`).
+
 ## Legal
 
 Use of the hosted instance at agent402.tools is subject to its [Terms of Service](https://agent402.tools/terms) (acceptable-use policy included) and [Privacy Policy](https://agent402.tools/privacy). This package is MIT-licensed; the hosted server is AGPL-3.0. Both are provided as-is without warranty, and self-hosted deployments are their operator's responsibility.
