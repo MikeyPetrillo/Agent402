@@ -87,7 +87,7 @@ const LIMITERS = {
   "large-body-unpaid": { identity: "network", driven: "here" }, "metered-quote": { identity: "network", driven: "here" },
   "metered-quote-refused-credential": { identity: "network", driven: "here" }, "metered-quote-paid-client": { identity: "network", driven: "test-unpaid-quote-budget.js" },
   "metered-quote-paid-egress": { identity: "network", driven: "test-unpaid-quote-budget.js" }, "revenue-read": { identity: "network", driven: "here" },
-  "receipt-verify": { identity: "network", driven: "here" }, "receipt-fetch": { identity: "network", driven: "here" }, "refund-lookup": { identity: "network", driven: "here" },
+  "receipt-verify": { identity: "network", driven: "here" }, "offer-verify": { identity: "network", driven: "here" }, "receipt-fetch": { identity: "network", driven: "here" }, "refund-lookup": { identity: "network", driven: "here" },
   "programmatic-pages": { identity: "network", driven: "here" }, "manage-link": { identity: "network", driven: "here" }, "manage-link-email": { identity: "caller-text", driven: "test-monitor-manage-link.js" },
   "manage-fresh": { identity: "network", driven: "here" }, "manage-fresh-sub": { identity: "caller-text", driven: "test-monitor-manage-link.js" },
   "operator-attempt": { identity: "network", driven: "here" }, "operator-login": { identity: "network", driven: "here" }, "wish-intent": { identity: "network", driven: "here" },
