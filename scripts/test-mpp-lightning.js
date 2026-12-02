@@ -224,7 +224,27 @@ try {
 
   // ---- never limit buyers: the budget and the rate only drop Lightning.
   const bud = createMintBudget({ perIpPerMin: 2, perMin: 100, now });
-  ok(bud.take("a") && bud.take("a") && !bud.take("a") && bud.take("b"), "the mint budget is per address");
+  ok(await bud.take("a") && await bud.take("a") && !(await bud.take("a")) && await bud.take("b"), "the mint budget is per address");
+  // Shared across replicas: two processes' budgets on one store count together
+  // (the memory backend stands in for Redis, the same interface), and a store
+  // that does not answer leaves each process its own windows.
+  {
+    const { createMemoryLimits } = await import("../src/shared-limits.js");
+    const store = createMemoryLimits();
+    const r1 = createMintBudget({ perIpPerMin: 3, perMin: 4, now, shared: store });
+    const r2 = createMintBudget({ perIpPerMin: 3, perMin: 4, now, shared: store });
+    const ipRun = [await r1.take("x"), await r2.take("x"), await r1.take("x"), await r2.take("x")];
+    ok(JSON.stringify(ipRun) === "[true,true,true,false]", `one address's invoices are counted across both replicas (${ipRun})`);
+    const glob = [await r2.take("y"), await r1.take("z")];
+    ok(JSON.stringify(glob) === "[true,false]", `the global budget is the service's, not each replica's (${glob})`);
+    const conc = createMintBudget({ perIpPerMin: 5, perMin: 5, now, shared: createMemoryLimits() });
+    const conc2 = createMintBudget({ perIpPerMin: 5, perMin: 5, now, shared: undefined });
+    const many = await Promise.all(Array.from({ length: 8 }, (_, i) => conc.take(`c${i}`)));
+    ok(many.filter(Boolean).length === 5, `eight mints at once on one shared budget of five grant five (${many.filter(Boolean).length})`);
+    const down = { windowAdd: async () => { throw new Error("down"); }, windowRemove: async () => ({ ok: true }) };
+    const d = createMintBudget({ perIpPerMin: 1, perMin: 10, now, shared: down });
+    ok(await d.take("q") && !(await d.take("q")) && d.counts().sharedUnread === 1 && (await conc2.take("q")), "a store that does not answer leaves the process's own windows deciding");
+  }
   const noRate = createBtcUsdRate({ sources: [{ name: "down", read: async () => { throw new Error("down"); } }], now });
   await noRate.refresh();
   const t2 = build({ rate: noRate });

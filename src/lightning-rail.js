@@ -28,7 +28,7 @@
 //
 // The preimage is a bearer secret: it is never logged, stored or echoed. Rows
 // and logs carry the payment hash only.
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { decodeBolt11, paymentHashOfPreimage } from "./bolt11.js";
 import { usdToSats } from "./btc-usd-rate.js";
 import { lightningMinPriceUsd, lightningInvoiceExpirySeconds, lightningMintBudget, lightningSweepHighUsd } from "./lightning-config.js";
@@ -76,23 +76,54 @@ export function lightningOfferRefusal(item, { minUsd = lightningMinPriceUsd(), p
   return null;
 }
 
-/** Per-address and global invoices per minute (sliding one-minute windows). */
-export function createMintBudget({ perIpPerMin, perMin, now = () => Date.now(), maxKeys = 50_000 } = {}) {
+/**
+ * Per-address and global invoices per minute (sliding one-minute windows).
+ * With `shared` (src/shared-limits.js: the Redis-backed windows the other
+ * money guards use), the counts are the service's, across replicas and
+ * restarts: an invoice is added to both windows and taken back when either is
+ * over. A store that does not answer leaves the decision to this process's
+ * own windows. take() resolves true when an invoice may be minted. Past the
+ * budget a 402 just goes out without the Lightning offer: buyers are never
+ * limited, only the mint.
+ */
+export function createMintBudget({ perIpPerMin, perMin, now = () => Date.now(), maxKeys = 50_000, shared = null } = {}) {
   const per = new Map();
   const all = [];
   const prune = (arr, t) => { while (arr.length && t - arr[0] >= 60_000) arr.shift(); };
-  const counts = { granted: 0, refusedIp: 0, refusedGlobal: 0 };
+  const counts = { granted: 0, refusedIp: 0, refusedGlobal: 0, sharedUnread: 0 };
+  const local = (ip, t) => {
+    prune(all, t);
+    if (all.length >= perMin) { counts.refusedGlobal++; return false; }
+    const k = String(ip || "-");
+    let arr = per.get(k);
+    if (!arr) { if (per.size >= maxKeys) per.delete(per.keys().next().value); arr = []; per.set(k, arr); }
+    prune(arr, t);
+    if (arr.length >= perIpPerMin) { counts.refusedIp++; return false; }
+    arr.push(t); all.push(t);
+    return true;
+  };
+  const sharedOk = shared && typeof shared.windowAdd === "function" && typeof shared.windowRemove === "function";
   return {
-    take(ip) {
+    async take(ip) {
       const t = now();
-      prune(all, t);
-      if (all.length >= perMin) { counts.refusedGlobal++; return false; }
-      const k = String(ip || "-");
-      let arr = per.get(k);
-      if (!arr) { if (per.size >= maxKeys) per.delete(per.keys().next().value); arr = []; per.set(k, arr); }
-      prune(arr, t);
-      if (arr.length >= perIpPerMin) { counts.refusedIp++; return false; }
-      arr.push(t); all.push(t); counts.granted++;
+      if (!local(ip, t)) return false;
+      if (sharedOk) {
+        const member = randomUUID();
+        const opts = { windowMs: 60_000, member, now: t };
+        const key = String(ip || "-");
+        try {
+          const [g, a] = await Promise.all([shared.windowAdd("ln-mint", "all", opts), shared.windowAdd("ln-mint-ip", key, opts)]);
+          if (g?.ok && a?.ok) {
+            const overGlobal = g.count > perMin, overIp = a.count > perIpPerMin;
+            if (overGlobal || overIp) {
+              await Promise.all([shared.windowRemove("ln-mint", "all", { member }), shared.windowRemove("ln-mint-ip", key, { member })]).catch(() => {});
+              if (overGlobal) counts.refusedGlobal++; else counts.refusedIp++;
+              return false;
+            }
+          } else counts.sharedUnread++;
+        } catch { counts.sharedUnread++; }
+      }
+      counts.granted++;
       return true;
     },
     counts: () => ({ ...counts }),
@@ -148,8 +179,8 @@ const hasPaymentAttempt = (req) => !!(req.headers.authorization || PAYMENT_HEADE
  *   recordOwed(row) and recordChargedFailure(slug, status) (the refund ledger);
  *   isSynthetic(req); refundClaimUrl.
  */
-export function createLightningRail({ priceFor, store, walletOf, rate, network, surfaces = [], isCrawler = () => false, clientIpOf = (req) => req.ip, countryOf = () => null, recordOwed = () => {}, recordChargedFailure = () => {}, isSynthetic = () => false, refundClaimUrl = "/api/lightning/refund-claim", mintWaitMs = LIGHTNING_MINT_WAIT_MS, now = () => Date.now(), log = (l) => console.warn(l) } = {}) {
-  const budget = createMintBudget({ ...lightningMintBudget(), now });
+export function createLightningRail({ priceFor, store, walletOf, rate, network, surfaces = [], isCrawler = () => false, clientIpOf = (req) => req.ip, countryOf = () => null, recordOwed = () => {}, recordChargedFailure = () => {}, isSynthetic = () => false, refundClaimUrl = "/api/lightning/refund-claim", mintWaitMs = LIGHTNING_MINT_WAIT_MS, now = () => Date.now(), log = (l) => console.warn(l), shared = null } = {}) {
+  const budget = createMintBudget({ ...lightningMintBudget(), now, shared });
   const counts = { held: 0, minted: 0, mintSkipped: 0, mintFailed: 0, mintSlow: 0, claimed: 0, refusedBeforeClaim: 0, replayed: 0, expiredOwed: 0, owed: 0, served: 0, storeUnavailable: 0 };
   const lastMintFailure = { at: 0, why: null };
   let lastMintOkAt = 0;
@@ -165,7 +196,7 @@ export function createLightningRail({ priceFor, store, walletOf, rate, network, 
         if (!item || lightningOfferRefusal(item, { path: req.path })) return next();
         const wallet = await walletOf();
         if (!wallet) return next();
-        if (!budget.take(clientIpOf(req))) { counts.mintSkipped++; return next(); }
+        if (!(await budget.take(clientIpOf(req)))) { counts.mintSkipped++; return next(); }
         // One invoice serves every surface on this 402; a surface that binds
         // the request (lnbtc) names the description hash it must commit to.
         let descriptionHash = null;
@@ -326,13 +357,19 @@ export function createLightningRail({ priceFor, store, walletOf, rate, network, 
    * Invoices minted, never spent and long expired: read back from the wallet.
    * One that was paid (a buyer paid and never presented the proof, or was
    * refused before the claim) is booked owed; the rest are closed.
+   * Bounded per pass: at most `limit` rows (oldest first), `concurrency` wallet
+   * reads at a time, and no read started past `deadlineMs` of wall time; the
+   * rest wait for the next pass (`deferred`), so a backlog never turns one
+   * pass into thousands of wallet calls or outlasts its lease.
    */
-  async function reconcileOnce({ graceMs = 10 * 60_000, limit = 200 } = {}) {
+  async function reconcileOnce({ graceMs = 10 * 60_000, limit = 50, concurrency = 4, deadlineMs = 60_000, clock = () => Date.now() } = {}) {
     const wallet = await walletOf();
-    if (!wallet) return { read: 0, owed: 0, closed: 0, unknown: 0 };
-    const rows = await store.unconsumedExpired(now() - graceMs, limit);
-    const out = { read: rows.length, owed: 0, closed: 0, unknown: 0 };
-    for (const row of rows) {
+    if (!wallet) return { read: 0, owed: 0, closed: 0, unknown: 0, deferred: 0 };
+    const rows = await store.unconsumedExpired(now() - graceMs, Math.max(1, Math.min(limit, 500)));
+    const out = { read: 0, owed: 0, closed: 0, unknown: 0, deferred: 0 };
+    const until = clock() + deadlineMs;
+    let next = 0;
+    const one = async (row) => {
       let st = "unknown";
       try { st = row.walletId ? await wallet.invoiceStatus(row.walletId) : "unknown"; } catch { st = "unknown"; }
       if (st === "paid") {
@@ -344,7 +381,16 @@ export function createLightningRail({ priceFor, store, walletOf, rate, network, 
         // pending past expiry plus the grace cannot settle any more.
         if (await store.markReconciled(row.paymentHash, "expired")) out.closed++;
       } else out.unknown++;
-    }
+    };
+    const worker = async () => {
+      while (next < rows.length && clock() < until) {
+        const row = rows[next++];
+        out.read++;
+        await one(row);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, rows.length || 1)) }, worker));
+    out.deferred = rows.length - out.read;
     return out;
   }
 

@@ -11594,6 +11594,8 @@ if (!FREE_MODE) {
       recordChargedFailure,
       isSynthetic: (req) => { try { return isSyntheticRequest(req); } catch { return false; } },
       refundClaimUrl: `${BASE_URL}/api/lightning/refund-claim`,
+      // The mint budget is the service's, shared like the other money guards.
+      shared: sharedLimits,
     });
     if (!lightningTestRate()) rate.start();
     // Start the wallet now, so the first 402 does not wait on its load.
