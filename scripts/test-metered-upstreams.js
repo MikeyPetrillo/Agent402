@@ -56,6 +56,7 @@ const ALLOWED = {
   "decision-one.js": { why: "typed-judgment backend for the paid judge routes and the internal judges", bound: /DECISION_ONE_DAILY_MAX_BYTES/ },
   "solana-history-rpc.js": { why: "Solana history reads for the leaderboard and ledger, called per new payment by those bounded loops; public nodes first, the keyed provider as fallback, answers cached by signature", bound: /SOLANA_HISTORY_CACHE/ },
   "upstream-hard-caps.js": { why: "names the hosts whose calls it refuses past a ceiling; makes no outbound call itself", bound: /HARDCAP_/ },
+  "speech-live-voices.js": { why: "the public speech model list (no key sent), read once an hour in the background, unref'd, with a timeout", bound: /SPEECH_LIST_REFRESH_MS/ },
   "model-catalog.js": { why: "the public model list (no key sent), read every 10 minutes and on a miss at most once a minute, in production only", bound: /REFRESH_MS/ },
   "gateway-direct-pricebook.js": { why: "the direct chat upstream's cost guard: OpenRouter's keyless endpoint list per mapped model and the direct upstream's own keyless model listing, read in the background once per refresh interval (default one hour, a short capped backoff after a failed read), never on a request", bound: /DIRECT_UPSTREAM_PRICE_REFRESH_MS/ },
   "payer-operators.js": { why: "primary-name reads of the week's paying wallets for the operator scoreboard, only on an operator read; hits cached a week, misses a day, a few at a time", bound: /OPERATOR_CACHE_TTL_MS/ },
