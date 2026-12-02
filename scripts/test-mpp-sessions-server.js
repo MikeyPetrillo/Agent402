@@ -11,7 +11,7 @@ import { waitUntil } from "./lib/wait-until.js";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { Challenge } from "mppx";
+import { Challenge, Credential } from "mppx";
 import { bootPaidWires } from "./lib/paid-wires-rig.js";
 import { createFakeTempo } from "./lib/fake-tempo-escrow.js";
 import { makeBuyer } from "./lib/mpp-session-rig.js";
@@ -232,6 +232,54 @@ try {
       const paid = await fetch(`${on.url}${path}`, { method: m, headers: { Authorization: credential, "Content-Type": "application/json" }, ...(m === "POST" ? { body: "{}" } : {}) });
       assert.notEqual(paid.status, 200, `${slug} is not served on a session credential`);
     }
+  });
+
+  // The hosted connector's payment path (src/mcp-mpp.js): the session
+  // credential rides in _meta, the connector replays the call over its own
+  // loopback, and the session gate decides as it does for any request.
+  await test("the hosted connector: a session-paid call through /mcp runs once with its receipt; the same credential buys nothing more", async () => {
+    const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+    const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+    const client = new Client({ name: "test-mpp-sessions-mcp", version: "0.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${on.url}/mcp`)));
+    try {
+      const mcpBuyer = makeBuyer(chain);
+      // A wallet-only tool (a free-tier one runs free on the connector) that
+      // reaches no network: its link is built here.
+      const args = { name: "catalog.call", arguments: { slug: "archive-snapshot", params: { url: "https://example.com" } } };
+      const askFor = async () => {
+        const ask = await client.callTool(args);
+        assert.equal(ask.isError, true, "an unpaid call is asked to pay");
+        const ch = (ask._meta?.["org.paymentauth/payment-required"]?.challenges || []).find((c) => c.method === "tempo" && c.intent === "session");
+        assert.ok(ch, "the connector's ask carries the session challenge");
+        return ch;
+      };
+      const pay = async (credential) => client.callTool({ ...args, _meta: { "org.paymentauth/credential": Credential.deserialize(credential) } });
+      const salesBefore = (await salesOf(on)).length;
+      const first = await mcpBuyer.method.createCredential({ challenge: await askFor(), context: {} });
+      const paid = await pay(first);
+      assert.notEqual(paid.isError, true, JSON.stringify(paid.content).slice(0, 300));
+      assert.equal(paid.structuredContent?.slug, "archive-snapshot");
+      assert.ok(paid._meta?.["org.paymentauth/receipt"], "the receipt rides in _meta");
+      const id = Credential.deserialize(first).payload.channelId.toLowerCase();
+      const price = Number((await askFor()).request.amount) / 1e6;
+      const st1 = await (await fetch(`${on.url}/api/mpp/session/${id}`)).json();
+      assert.equal(Number(st1.spent), price, "one call counted against the channel");
+      // The same credential again: no second charge, no second run.
+      const replay = await pay(first).catch((e) => ({ isError: true, error: e }));
+      assert.equal(replay.isError, true, "a credential already spent pays for nothing more");
+      assert.equal(Number((await (await fetch(`${on.url}/api/mpp/session/${id}`)).json()).spent), price);
+      // The next voucher on the same channel pays the next call.
+      const second = await mcpBuyer.method.createCredential({ challenge: await askFor(), context: {} });
+      assert.equal(Credential.deserialize(second).payload.action, "voucher", "the second call is a voucher, not a new channel");
+      const paid2 = await pay(second);
+      assert.notEqual(paid2.isError, true);
+      assert.equal(Number((await (await fetch(`${on.url}/api/mpp/session/${id}`)).json()).spent), price * 2);
+      await new Promise((r) => setTimeout(r, 400));
+      const sales = (await salesOf(on)).slice(0, (await salesOf(on)).length - salesBefore);
+      assert.equal((await salesOf(on)).length - salesBefore, 2, "two paid calls through the connector, two sales");
+      assert.ok(sales.every((x) => x.slug === "archive-snapshot" && x.tx === null));
+    } finally { await client.close().catch(() => {}); }
   });
 
   await test("the statement and the sweep: spend settles to the payTo and the totals agree", async () => {
