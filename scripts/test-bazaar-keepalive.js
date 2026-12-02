@@ -11,6 +11,7 @@
 // is unchanged and tested elsewhere - but about the things that would silently
 // undo this again: no schedule, too slow a cadence, a missing key treated as a
 // skip, or a failure nobody hears about.
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { strict as assert } from "node:assert";
 import { readFile } from "node:fs/promises";
 
