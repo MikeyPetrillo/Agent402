@@ -751,7 +751,7 @@ ${flatTiersLine()}
     // Listed, linked and served only while this server takes session
     // payments (TEMPO_SESSION_OPERATOR_KEY and what it needs: src/mpp-sessions.js).
     shown: () => mppSessionsConfigured(),
-    metaDescription: "MPP sessions on Tempo: one deposit in a payment channel, then a signed voucher per call. How to open, pay, top up and close, the limits, and what a call is counted for.",
+    metaDescription: "MPP sessions on Tempo: one deposit, then a signed voucher per call. How to open, pay, top up and close, the limits, and when a call is counted.",
     title: "MPP sessions: one deposit, many calls",
     description:
       "Pay many calls from one deposit: open a payment channel on Tempo, send a signed voucher per call, top up or close when you choose. How each step works, the limits, and when a call is counted.",
