@@ -490,6 +490,12 @@ await test("the sweep settles on its schedule and collects exactly what was spen
   assert.equal(pass.unsettledUsd, 0);
   assert.equal(s.chain.sent().filter((t) => t.fn === "settle").every((t) => t.from === operator.address.toLowerCase()), true, "the operator settles, never the treasury");
   assert.equal(sessions.mppSessionStatus().status, "ok");
+  // The settlement is on the record the daily reconcile reads, with what it paid.
+  const recorded = (await sessions.mppSessionSettlements(0)).filter((r) => r.channel === id.toLowerCase());
+  assert.equal(recorded.length, 1);
+  assert.match(recorded[0].tx, /^0x[0-9a-f]{64}$/);
+  assert.equal(BigInt(recorded[0].deltaAtomic), U(0.02));
+  assert.equal(recorded[0].decimals, 6);
   await s.app.close();
 });
 
@@ -551,6 +557,9 @@ await test("the buyer's close credential settles the final amount and returns th
   assert.equal(s.chain.channel(id).deposit, 0n);
   assert.deepEqual(await s.store.open.list(), []);
   assert.equal(s.app.served.length, 2, "a close runs no route");
+  const recorded = (await sessions.mppSessionSettlements(0)).filter((r) => r.channel === id.toLowerCase());
+  assert.equal(recorded.length, 1, "the buyer's close is on the settlement record too");
+  assert.equal(BigInt(recorded[0].deltaAtomic), U(0.02));
   await s.app.close();
 });
 
@@ -669,6 +678,9 @@ await test("a hold the channel cannot take back is handed on to be booked as owe
   const id2 = o.payload.channelId;
   const call = { channelId: id2.toLowerCase(), callId: "late", amountAtomic: U(0.01) };
   assert.equal(await sessions.settleMppSessionChannel(id2), "settled");
+  const recorded = (await sessions.mppSessionSettlements(0)).filter((r) => r.channel === id2.toLowerCase());
+  assert.equal(recorded.length, 1, "an in-line settlement is on the settlement record");
+  assert.equal(BigInt(recorded[0].deltaAtomic), U(0.01));
   assert.equal(await sessions.creditMppSessionCall(call), "declined", "spend already settled cannot be credited");
   assert.equal((await channelOf(s2, id2)).spent, U(0.01));
   await s2.app.close();

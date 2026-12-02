@@ -200,6 +200,7 @@ function getEngine() {
     chargeOnAcceptance: true,
     store: recordingStore(store),
     getClient,
+    onSessionSettlement: recordSessionSettlement,
   });
   engine = { account, store, getClient, methods: Array.isArray(methods) ? methods : [methods] };
   return engine;
@@ -533,6 +534,37 @@ async function dropPayerChannel(store, payer, channelId) {
 }
 
 // ---------------------------------------------------------------------------
+// The settlement record: every settlement transaction that moved spend from a
+// channel to the payTo (a scheduled or early settle, the buyer's close, a
+// close this server made inside the grace), by its hash, with the amount it
+// paid. The daily MPP reconcile (src/mpp-reconcile.js) reads it against the
+// transfers the chain shows into the payTo: a session sale names no
+// transaction of its own, so these are the session wire's settlements.
+// ---------------------------------------------------------------------------
+const SETTLEMENT_KEEP_MS = 35 * 86_400_000;
+const TX_HASH_RE = /^0x[0-9a-fA-F]{64}$/;
+async function recordSessionSettlement(ctx) {
+  const e = getEngine();
+  if (!e || !TX_HASH_RE.test(String(ctx?.txHash || ""))) return;
+  let delta;
+  try { delta = BigInt(ctx.delta); } catch { return; }
+  if (delta <= 0n) return;
+  try { await e.store.settlements.add(lower(ctx.txHash), { channel: lower(ctx.channelId), delta: delta.toString(), trigger: String(ctx.trigger || "settle").slice(0, 20), at: Date.now() }); }
+  catch { noteStoreFault(); }
+}
+/** The session settlements recorded in [sinceMs, untilMs), as
+ *  `{ tx, channel, deltaAtomic, decimals, trigger, at }`, or null while
+ *  sessions are off (the reconcile then has no session leg). */
+export async function mppSessionSettlements(sinceMs = 0, untilMs = Infinity) {
+  const e = getEngine();
+  if (!e) return null;
+  const rows = await e.store.settlements.list();
+  return rows
+    .filter((r) => Number(r.at) >= sinceMs && Number(r.at) < untilMs && /^\d+$/.test(String(r.delta || "")))
+    .map((r) => ({ tx: r.id, channel: r.channel, deltaAtomic: String(r.delta), decimals: DECIMALS, trigger: r.trigger || null, at: Number(r.at) }));
+}
+
+// ---------------------------------------------------------------------------
 // Settlement of one channel, one holder at a time across replicas.
 // ---------------------------------------------------------------------------
 const NOTHING_TO_SETTLE = /nothing to settle|no voucher to settle/i;
@@ -549,7 +581,7 @@ export async function settleMppSessionChannel(channelId, { log = console.warn } 
     held = await e.store.tryClaim(lockKey, Date.now() + 120_000, owner);
     if (!held) return "busy";
     const client = await e.getClient();
-    await Session.Server.settle(e.store, client, channelId, { account: e.account });
+    await Session.Server.settle(e.store, client, channelId, { account: e.account, onSessionSettlement: recordSessionSettlement });
     health.settleFailures = 0;
     return "settled";
   } catch (err) {
@@ -1087,7 +1119,7 @@ export async function runMppSessionSweep({ log = console.warn, onUnrecovered = (
     let supervision = { channels: [], complete: true, block: undefined };
     if (ids.length) {
       supervision = await Session.Server.superviseCloses({
-        account: e.account, client, store: e.store, channelIds: ids,
+        account: e.account, client, store: e.store, channelIds: ids, onSessionSettlement: recordSessionSettlement,
         ...(meta.block !== undefined ? { previousBlock: BigInt(meta.block) } : {}),
         settlementSchedule: Session.Server.resolveSettlementSchedule({ amount: usdToTokenDecimalString(cfg.settleMinUsd, DECIMALS), intervalMs: cfg.settleIntervalSeconds * 1000 }, DECIMALS),
       });
@@ -1113,6 +1145,8 @@ export async function runMppSessionSweep({ log = console.warn, onUnrecovered = (
       unsettled += unsettledOf(ch);
     }
     if (supervision.complete && supervision.block !== undefined) await e.store.put("sweep", { block: supervision.block.toString(), at: now });
+    // Settlement records past what any reconcile window reads.
+    try { for (const r of await e.store.settlements.list()) if (now - Number(r.at) > SETTLEMENT_KEEP_MS) await e.store.settlements.remove(r.id); } catch { noteStoreFault(); }
     agg = { at: now, unsettled, open: stillOpen };
     // The shared total follows what the channels say (holds in flight on other
     // replicas are counted again as they end, so it never reads low for long).

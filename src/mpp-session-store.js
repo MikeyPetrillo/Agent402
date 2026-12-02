@@ -29,6 +29,7 @@ export const SESSION_RECORDS = "mpp-session";
 export const SESSION_OPEN_RECORDS = "mpp-session-open";
 export const SESSION_HOLD_RECORDS = "mpp-session-hold";
 export const SESSION_ACCEPT_RECORDS = "mpp-session-accept";
+export const SESSION_SETTLEMENT_RECORDS = "mpp-session-settlement";
 export const SESSION_REDIS_PREFIX = "a402-mpps:";
 const KEY_MAX = 200;
 const CAS_ATTEMPTS = 32;
@@ -173,6 +174,7 @@ function pgStore() {
     open: pgList(SESSION_OPEN_RECORDS),
     holds: pgList(SESSION_HOLD_RECORDS),
     accepts: pgList(SESSION_ACCEPT_RECORDS),
+    settlements: pgList(SESSION_SETTLEMENT_RECORDS),
   };
 }
 
@@ -229,6 +231,7 @@ function redisStore({ getClient = getSharedRedisClient, prefix = SESSION_REDIS_P
     open: redisList(`${prefix}open`),
     holds: redisList(`${prefix}holds`),
     accepts: redisList(`${prefix}accepts`),
+    settlements: redisList(`${prefix}settlements`),
   };
 }
 
@@ -264,6 +267,7 @@ function memoryStore() {
     open: memoryList(),
     holds: memoryList(),
     accepts,
+    settlements: memoryList(),
   };
 }
 
@@ -278,7 +282,9 @@ function memoryStore() {
  * `accepts`, is written only by `update(key, fn, { record })`, in the same
  * atomic step as the value it sets: the per-voucher acceptance record of
  * src/mpp-sessions.js, so a voucher accepted whose acknowledgement never
- * reached the gate is still on the books.
+ * reached the gate is still on the books. A fourth, `settlements`, keeps
+ * each settlement transaction this server made or saw land for a channel
+ * (keyed by its hash): the daily MPP reconcile reads it against the chain.
  */
 export function createSessionStore({ mode = sessionStoreMode(), getClient, prefix } = {}) {
   if (mode === "pg") return pgStore();

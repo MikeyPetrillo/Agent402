@@ -26,6 +26,18 @@
 //   stripe_mismatch     an SPT row whose PaymentIntent is not succeeded or
 //                       charged less than the booked price
 //
+// MPP sessions (wire "mpp-session", src/mpp-sessions.js) are reconciled on
+// their own terms. A session sale moves nothing on chain by itself (its row
+// names no transaction, so it is never `missing_tx`); spend reaches the payTo
+// in aggregate, by settlement transactions the server records as it makes or
+// sees them (the `sessionSettlements` source). A transfer into the payTo
+// whose hash is a recorded session settlement is matched to it: the amounts
+// must agree (`amount_mismatch` otherwise), and a recorded settlement the
+// chain does not show, on a complete read, is `served_unpaid`. A transfer
+// from the channel escrow that the server has no record of is
+// `paid_unrecorded`, worded as such. The summary carries the day's session
+// totals (sales booked, settlements matched) in `sources.sessions`.
+//
 // Informational, never a mismatch: `non_payment_transfer`, an unmatched
 // inbound transfer above MPP_RECONCILE_NON_PAYMENT_USD (default $10) - larger
 // than anything we sell per call over MPP, so a treasury movement rather than
@@ -79,6 +91,7 @@ const EPS_USD = 0.000001;                    // one base unit of a 6-decimal sta
 const TEMPO_WIRES = new Set(["mpp-tempo", "mpp-tempo-subscription"]);
 const TEMPO_NETWORKS = new Set(["tempo", "eip155:4217"]);
 const MPP_WIRES = new Set(["mpp", "mpp-tempo", "mpp-stripe", "mpp-tempo-subscription"]);
+const SESSION_WIRE = "mpp-session";
 const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 const RPC_CHUNK_BLOCKS = 99_000;             // rpc.tempo.xyz caps eth_getLogs at 100k blocks
 
@@ -128,11 +141,13 @@ function emptyCounts() {
  * refunds:     refund-ledger rows in [start - margin, end + margin)
  * evmChecks:   Map normTx -> { verified, reason, checked }
  * stripeChecks: { configured, results: Map tx -> { status, amountCents } | { error } }
+ * sessionSettlements: [{ tx, channel, deltaAtomic, decimals, at }] | null (null: sessions off)
+ * sessionEscrow: the channel escrow's address (a transfer from it is a session settlement)
  */
 export function reconcileRecords({
   start, end, ledgerRows = [], transfers = null, refunds = [], evmChecks = new Map(), stripeChecks = { configured: false, results: new Map() },
   currencies = [], premiumUsd = 0, nonPaymentUsd = 10, minSaleUsd = 0.001, isOwnWallet = () => false,
-  explained = new Map(),
+  explained = new Map(), sessionSettlements = null, sessionEscrow = null,
 } = {}) {
   const counts = emptyCounts();
   const mismatches = [];
@@ -167,6 +182,8 @@ export function reconcileRecords({
   // --- ledger-internal checks (no chain needed) --------------------------
   const byTx = new Map();
   for (const r of ledgerRows) {
+    // A session sale names no transaction of its own (see the header).
+    if (r.wire === SESSION_WIRE) continue;
     if (!r.tx) {
       if (inDay(r.ts)) add("missing_tx", { tx: null, slug: r.slug, amountUsd: round6(r.priceUsd), wire: r.wire, at: new Date(r.ts).toISOString(), explanation: "MPP sale booked with no settlement reference" }, r.internal);
       continue;
@@ -182,6 +199,18 @@ export function reconcileRecords({
   }
 
   // --- Tempo leg: ledger vs chain -----------------------------------------
+  // Session settlements this server recorded, by hash.
+  const sessByTx = new Map();
+  for (const s of Array.isArray(sessionSettlements) ? sessionSettlements : []) {
+    if (!s?.tx) continue;
+    let usd = 0;
+    try { usd = Number(BigInt(String(s.deltaAtomic ?? "0"))) / 10 ** (Number.isInteger(s.decimals) ? s.decimals : 6); } catch { usd = 0; }
+    const k = normTx(s.tx);
+    const prev = sessByTx.get(k);
+    sessByTx.set(k, { tx: k, usd: (prev?.usd || 0) + usd, at: Math.min(prev?.at ?? Infinity, Number(s.at) || 0) });
+  }
+  const escrow = String(sessionEscrow || "").toLowerCase();
+  let sessionMatched = 0, sessionSettledUsd = 0;
   let tempoChecked = false;
   if (transfers && Array.isArray(transfers.rows)) {
     tempoChecked = !!transfers.complete;
@@ -208,10 +237,24 @@ export function reconcileRecords({
         if (chainByTx.has(k) || !inDay(r.ts)) continue;
         add("served_unpaid", { tx: r.tx, slug: r.slug, amountUsd: round6(r.priceUsd), wire: r.wire, at: new Date(r.ts).toISOString(), explanation: "booked as settled over Tempo, but no transfer in that transaction reached our recipient" }, r.internal);
       }
+      for (const [k, s] of sessByTx) {
+        if (chainByTx.has(k) || !inDay(s.at)) continue;
+        add("served_unpaid", { tx: s.tx, slug: null, amountUsd: round6(s.usd), wire: SESSION_WIRE, at: new Date(s.at).toISOString(), explanation: "a session settlement this server recorded, but no transfer in that transaction reached our recipient" }, null);
+      }
     }
     for (const [k, e] of chainByTx) {
       const rows = byTx.get(k);
       const row = rows?.find(isTempoRow);
+      const sess = sessByTx.get(k);
+      if (!row && sess) {
+        // A session settlement: spend of many calls, collected at once.
+        if (!inDay(e.ts)) continue;
+        sessionMatched++; sessionSettledUsd += e.usd;
+        if (Math.abs(e.usd - sess.usd) > EPS_USD) add("amount_mismatch", { tx: e.tx, slug: null, amountUsd: round6(e.usd), bookedUsd: round6(sess.usd), wire: SESSION_WIRE, at: new Date(e.ts).toISOString(), explanation: `a session settlement paid $${round6(e.usd)} on chain against the $${round6(sess.usd)} this server recorded` }, null);
+        const offCurrency = currencySet.size && [...e.tokens].some((t) => !currencySet.has(t));
+        if (offCurrency) add("wrong_currency", { tx: e.tx, slug: null, amountUsd: round6(e.usd), wire: SESSION_WIRE, at: new Date(e.ts).toISOString(), explanation: `a session settlement in a token this server does not offer (${[...e.tokens].join(",")})` }, null);
+        continue;
+      }
       if (!row) {
         if (ledgerTempoTx.has(k) || !inDay(e.ts)) continue;
         const own = [...e.senders].some((s) => { try { return isOwnWallet(s); } catch { return false; } });
@@ -221,6 +264,7 @@ export function reconcileRecords({
         if (e.usd > nonPaymentUsd) { add("non_payment_transfer", { ...item, explanation: `inbound transfer above $${nonPaymentUsd} with no ledger row - likely a treasury movement, not a sale` }, internal); continue; }
         if (e.usd + EPS_USD < minSaleUsd) { add("non_payment_transfer", { ...item, explanation: `inbound transfer below $${minSaleUsd}, the smallest price any route charges - no purchase paid this (a dust or test transfer)` }, internal); continue; }
         const offCurrency = currencySet.size && [...e.tokens].some((t) => !currencySet.has(t));
+        if (escrow && e.senders.has(escrow)) { add("paid_unrecorded", { ...item, wire: SESSION_WIRE, explanation: `a transfer from the session channel escrow that this server has no settlement record of${offCurrency ? "; also in a token we do not offer" : ""}` }, internal); continue; }
         add("paid_unrecorded", { ...item, explanation: `transfer to our recipient with no sales-ledger row (paid, then not served or not booked)${offCurrency ? "; also in a token we do not offer" : ""}` }, internal);
         continue;
       }
@@ -274,6 +318,14 @@ export function reconcileRecords({
       ledgerRows: ledgerRows.filter((r) => inDay(r.ts)).length,
       evm: { checked: evmChecked, unchecked: evmUnchecked },
       stripe,
+      // The session leg, only while sessions are on (a null source).
+      ...(Array.isArray(sessionSettlements) ? { sessions: {
+        ledgerRows: ledgerRows.filter((r) => r.wire === SESSION_WIRE && inDay(r.ts)).length,
+        soldUsd: round6(ledgerRows.filter((r) => r.wire === SESSION_WIRE && inDay(r.ts)).reduce((a, r) => a + (Number(r.priceUsd) || 0), 0)),
+        settlementsRecorded: [...sessByTx.values()].filter((s) => inDay(s.at)).length,
+        settlementsMatched: sessionMatched,
+        settledUsd: round6(sessionSettledUsd),
+      } } : {}),
     },
   };
 }
@@ -402,7 +454,8 @@ const RUN_LEASE_MS = 1_200_000;
 export function createMppReconciler({
   ledgerRows = () => [], refunds = () => [], recipients = () => [], currencies = () => [],
   fetchTransfers = async () => null, verifyEvm = null, stripeLookup = null, premiumUsd = () => 0,
-  isOwnWallet = () => false, file = process.env.MPP_RECONCILE_FILE || "/data/mpp-reconcile.json",
+  isOwnWallet = () => false, sessionSettlements = async () => null, sessionEscrow = null,
+  file = process.env.MPP_RECONCILE_FILE || "/data/mpp-reconcile.json",
   explainedFile = process.env.MPP_RECONCILE_EXPLAINED_FILE || "/data/mpp-reconcile-explained.json",
   maxExplained = EXPLAIN_MAX_ENTRIES,
   nonPaymentUsd = Number(process.env.MPP_RECONCILE_NON_PAYMENT_USD) > 0 ? Number(process.env.MPP_RECONCILE_NON_PAYMENT_USD) : 10,
@@ -483,9 +536,14 @@ export function createMppReconciler({
     const rows = await ledgerRows(lo, hi);
     const inRange = rows.filter((r) => r.ts >= start && r.ts < end);
     const [evmChecks, stripeChecks] = await Promise.all([evmChecksFor(inRange), stripeChecksFor(inRange)]);
+    // The session leg's own record (null while sessions are off). An
+    // unreadable record is a source that could not be read: the run fails
+    // and the day reads stale, never ok.
+    const sessions = await sessionSettlements(lo, hi);
     const summary = reconcileRecords({
       start, end, ledgerRows: rows, transfers, refunds: await refunds(lo, hi), evmChecks, stripeChecks,
       currencies: currencies() || [], premiumUsd: Number(premiumUsd()) || 0, nonPaymentUsd, isOwnWallet, explained,
+      sessionSettlements: sessions, sessionEscrow: typeof sessionEscrow === "function" ? sessionEscrow() : sessionEscrow,
     });
     return summary;
   }

@@ -22,6 +22,7 @@ import { brokenListingsSummary, indexMemoryFigures, listSuccessions, quoteProbeS
 import { containedTurnsSummary } from "../contained-turn.js";
 import { correctServerLedger, summaryOf as saleRepeatsSummary, SALES_LOCK_BUSY } from "../sale-repeats-correction.js";
 import { createMppReconciler, fetchTransfersFromFeed, fetchTransfersFromRpc } from "../mpp-reconcile.js";
+import { mppSessionSettlements, SESSION_ESCROW } from "../mpp-sessions.js";
 import { createSearchData } from "../search-data.js";
 import { datasetRecorded, datasetStatus, runDatasetSnapshot } from "../dataset-snapshot.js";
 import { decideIndexExportHandler } from "../decide/index-export.js";
@@ -307,6 +308,9 @@ const mppReconciler = createMppReconciler({
   currencies: () => tempoDiscoveryInfo()?.currencies || [],
   premiumUsd: () => (parseNetworkPremiums().get("eip155:4217") || 0) / 1e6,
   isOwnWallet,
+  // The MPP session wire's settlements (src/mpp-sessions.js; null while off).
+  sessionSettlements: (since, until) => mppSessionSettlements(since, until),
+  sessionEscrow: SESSION_ESCROW,
   fetchTransfers: async ({ recipients, fromMs, toMs }) => {
     const rpcRead = () => fetchTransfersFromRpc({ rpcFn: (m, p) => tempoRpc(m, p, { timeoutMs: 20_000 }), recipients, fromMs, toMs });
     if (!tempoDataKey() || String(process.env.MPP_LB_SOURCE || "").toLowerCase() === "rpc") return rpcRead();
