@@ -469,7 +469,7 @@ straight away; the paid ones {{connectorPaidAnswer}}.
     title: "How an agent checks it got what it paid for: signed receipts",
     seoTitle: "Check a paid call with a signed receipt",
     description:
-      "A receipt signed over the request, a digest of the exact answer, the price, the rail and the settlement: what it says, where it arrives, and how to verify it offline or with one free call.",
+      "A signed receipt over the request, the answer's digest, the price, the rail and the settlement: what it says, where it arrives and how to verify it.",
     md: () => `
 ${receiptsServed()
   ? `Every settled paid answer this server sends carries a receipt it signs: a

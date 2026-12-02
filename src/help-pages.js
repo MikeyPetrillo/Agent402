@@ -64,7 +64,7 @@ export function clausesBySection(doc) {
 export function refundsPage(baseUrl, doc) {
   const canonical = `${baseUrl}${REFUNDS_PATH}`;
   const title = "Refunds on Agent402";
-  const description = "When a call is charged, when it is not, and how an amount owed back is repaid: the refund clauses of the terms of service, with a lookup for one transaction.";
+  const description = "When a call is charged, when it is not, and how an amount owed back is repaid under the terms, with a lookup for one transaction.";
   const groups = clausesBySection(doc);
   const lookup = section("Check a payment", `
       <p style="${P}">Enter the settlement transaction of a payment to see whether an amount is recorded as owed back for it and whether it was repaid. The answer is JSON.</p>
