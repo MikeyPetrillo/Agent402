@@ -31,12 +31,19 @@
     "./edge-mpp": "./edge-mpp.js",
     "./edge-mpp.js": "./edge-mpp.js",
     "./mpp-codec.js": "./mpp-codec.js",
-    "./init": "./init.js",
-    "./init.js": "./init.js"
+    "./init": {
+      "types": "./init.d.ts",
+      "default": "./init.js"
+    },
+    "./init.js": {
+      "types": "./init.d.ts",
+      "default": "./init.js"
+    }
   },
   "files": [
     "index.js",
     "init.js",
+    "init.d.ts",
     "edge.js",
     "index.d.ts",
     "edge.d.ts",
