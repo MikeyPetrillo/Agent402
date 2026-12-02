@@ -464,8 +464,8 @@ await test("the books' guard: only a call whose hold is kept is a sale (mppSessi
   assert.equal(by("/api/stored")?.kept, false, "an answer served again from the idempotency store is not kept: no second sale");
   const unpaid = verdicts.filter((v) => !v.session);
   assert.ok(unpaid.length >= 3 && unpaid.every((v) => v.kept === false), "a request with no session call is never read as a kept session call");
-  const { readFileSync } = await import("node:fs");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const { serverSource } = await import("./lib/server-source.js");
+  const server = serverSource();
   assert.match(server, /if \(mppSessionCallOf\(req\) && !mppSessionCallKept\(req, res\)\) return;/, "the server's sale booking returns for an unkept session call");
   await s.app.close();
 });
