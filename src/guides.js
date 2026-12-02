@@ -2756,7 +2756,7 @@ the stdio server that pays from a wallet.
 | Claude Code | \`claude mcp add\`, or \`.mcp.json\` at the project root |
 | Cursor | \`.cursor/mcp.json\` in the project, or \`~/.cursor/mcp.json\` for every project |
 | VS Code | \`.vscode/mcp.json\` in the workspace, or the user profile (\`MCP: Open User Configuration\`; \`MCP: Add Server\` writes either). Copilot's agent mode reads it, and VS Code keeps the key in a prompted input, outside the file |
-| Windsurf | \`~/.codeium/windsurf/mcp_config.json\`. Cascade sees at most 100 tools across servers (this connector lists a small fixed set), and \`\${env:VAR}\` reads the key from the environment |
+| Windsurf | \`~/.codeium/windsurf/mcp_config.json\`. Cascade caps the tools it can see at 100 across servers (this connector lists a small fixed set), and \`\${env:VAR}\` reads the key from the environment |
 | Cline | MCP Servers icon, Configure tab, Configure MCP Servers (the CLI reads \`~/.cline/mcp.json\`) |
 | Roo Code | Settings icon, then Edit Global MCP (\`mcp_settings.json\`) or Edit Project MCP (\`.roo/mcp.json\`, which wins on a name clash) |
 | OpenAI Codex CLI | \`codex mcp add\`, or \`~/.codex/config.toml\` |
