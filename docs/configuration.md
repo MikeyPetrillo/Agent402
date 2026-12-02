@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1227 variables in 120 groups.
+1228 variables in 120 groups.
 
 ## Contents
 
@@ -24,6 +24,7 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `AGENT402_BASE_RPC` | Agent402 base RPC endpoint. | `https://mainnet.base.org` | `src/evm-authorization-state.js`, `src/evm-buyer-chains.js`, `src/inflight-cover.js` and 4 more |
+| `AGENT402_DATA_DIR` | Directory a file store falls back to when no variable of its own names a file (else /data, else the temp directory); each test suite sets its own. |  | `src/data-root.js` |
 | `AGENT402_MCP_DRAIN_MS` | Agent402 MCP drain, in milliseconds. |  | `src/mcp-http.js` |
 | `AGENT402_MCP_MAX_ANSWER_BYTES` | Agent402 MCP maximum answer bytes. |  | `src/mcp-answer-bound.js` |
 | `AGENT402_MCP_MAX_CONCURRENT` | Agent402 MCP maximum concurrent. |  | `src/mcp-http.js` |

@@ -1334,6 +1334,7 @@
     "LIGHTNING_WALLET_SECRET": "The shared secret (32 characters or more; secret) that signs every request to the Lightning wallet service and every answer from it; the same value is set on that service. Unset keeps Lightning off.",
     "LIGHTNING_WALLET_URL": "The Lightning wallet service's address on the private network (http or https, no credentials); the service holds the wallet's seed and SDK. Unset keeps Lightning off.",
     "MPP_LIGHTNING": "on offers the MPP lightning charge method once the wallet, network, MPP secret and state database are set; anything else: off.",
-    "X402_LNBTC": "on offers the x402 exact scheme on lnbtc (mainnet only) once the wallet, network, MPP secret and state database are set; anything else: off."
+    "X402_LNBTC": "on offers the x402 exact scheme on lnbtc (mainnet only) once the wallet, network, MPP secret and state database are set; anything else: off.",
+    "AGENT402_DATA_DIR": "Directory a file store falls back to when no variable of its own names a file (else /data, else the temp directory); each test suite sets its own."
   }
 }

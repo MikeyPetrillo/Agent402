@@ -174,8 +174,8 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   one word. `src/upstream-call-days.js` keeps, for the on-chain data provider, each day's calls by
   caller (the label a module set with `egressCaller`, else the first file of ours on the stack)
   in the `upstream-call-days` state document (without a state database the file
-  `UPSTREAM_CALL_DAYS_FILE`, default `/data/upstream-call-days.json`, or the temp directory without
-  a volume), eight days, folded every `UPSTREAM_CALL_DAYS_FLUSH_MS` (default 60000) and at the drain; the
+  `UPSTREAM_CALL_DAYS_FILE`, default `/data/upstream-call-days.json`, or the data root without
+  a volume: `src/data-root.js`, `AGENT402_DATA_DIR` else the temp directory), eight days, folded every `UPSTREAM_CALL_DAYS_FLUSH_MS` (default 60000) and at the drain; the
   operator view carries `callersToday` and `history` on that budget's row
   (`scripts/test-upstream-budgets-shared-redis.js`, `scripts/test-upstream-call-days.js`).
 - **Store deadlines:** `src/loop-deadline.js` (`withLoopTimeout`, `withLoopDeadline`, `loopDeadline`)
