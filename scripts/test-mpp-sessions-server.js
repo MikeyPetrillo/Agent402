@@ -103,6 +103,42 @@ try {
     assert.ok((await (await fetch(`${on.url}/llms-full.txt`)).text()).includes("/guides/mpp-sessions"));
   });
 
+  // The per-route /openapi.json offers and the tool page, only while the
+  // switch is on, on exactly the routes whose 402 carries the offer.
+  const sessionOffersIn = (op) => (op?.["x-payment-info"]?.offers || []).filter((o) => o.intent === "session");
+  await test("/openapi.json and the tool pages: no session offer with the switch off; with it on, exactly where the 402 carries one", async () => {
+    assert.equal(JSON.stringify(await (await fetch(`${off.url}/openapi.json`)).json()).includes('"intent":"session"'), false);
+    assert.equal((await (await fetch(`${off.url}/tools/hash`)).text()).includes("MPP session:"), false);
+    const doc = await (await fetch(`${on.url}/openapi.json`)).json();
+    const hash = doc.paths["/api/hash"].post;
+    const offers = sessionOffersIn(hash);
+    assert.equal(offers.length, 1);
+    assert.equal(offers[0].method, "tempo");
+    assert.equal(offers[0].chainId, 4217);
+    const live = offersOf(await fetch(`${on.url}/api/hash`, HASH)).find((c) => c.intent === "session");
+    assert.equal(offers[0].amount, live.request.amount, "the document's amount is the 402's");
+    assert.equal(offers[0].currency.toLowerCase(), live.request.currency.toLowerCase());
+    assert.ok(hash["x-payment-info"].protocols.some((p) => p.mpp?.intent === "session"));
+    // Every operation the document marks is one whose 402 carries the offer,
+    // and the ones it does not mark carry none (a sample of each).
+    const marked = [], unmarked = [];
+    for (const [path, ops] of Object.entries(doc.paths)) for (const [m, op] of Object.entries(ops)) {
+      if (!op?.["x-payment-info"]) continue;
+      (sessionOffersIn(op).length ? marked : unmarked).push({ m: m.toUpperCase(), path, op });
+    }
+    assert.ok(marked.length > 0 && unmarked.length > 0);
+    const offAt = async ({ m, path }) => {
+      const r = await fetch(`${on.url}${path.replace(/\{[^}]+\}/g, "x")}`, { method: m, ...(m === "POST" ? { headers: { "Content-Type": "application/json" }, body: "{}" } : {}) });
+      return r.status === 402 ? offersOf(r).some((c) => c.intent === "session") : null;
+    };
+    const seen = [0, 0];
+    for (const row of marked.slice(0, 6)) { const v = await offAt(row); if (v !== null) { seen[0]++; assert.equal(v, true, `${row.m} ${row.path} is marked and its 402 offers a session`); } }
+    for (const row of unmarked.filter((r) => /memory|attest|route-execute|v1\//.test(r.path)).slice(0, 6)) { const v = await offAt(row); if (v !== null) { seen[1]++; assert.equal(v, false, `${row.m} ${row.path} is unmarked and its 402 offers none`); } }
+    assert.ok(seen[0] > 0 && seen[1] > 0, `both kinds were read live (${seen})`);
+    assert.ok((await (await fetch(`${on.url}/tools/hash`)).text()).includes("MPP session:"));
+    assert.equal((await (await fetch(`${on.url}/tools/memory-set`)).text()).includes("MPP session:"), false);
+  });
+
   const buyer = makeBuyer(chain);
   let channelId = null;
   await test("a session call is served, booked once at list price under the session wire, and carries a signed receipt", async () => {

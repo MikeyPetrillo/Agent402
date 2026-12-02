@@ -335,6 +335,29 @@ export function mppSessionOfferedFor(item, cfg = mppSessionConfig()) {
   return true;
 }
 
+// Which catalog routes take sessions: the server's own predicate
+// (server.js mppSessionEligible), registered where the gate is mounted, so
+// the documents (/openapi.json, a tool page) name exactly the routes whose
+// 402 carries the offer.
+let routeEligible = null;
+/** Register the predicate `(def) => boolean` that decides a route's session
+ *  eligibility (null clears it). */
+export function setMppSessionRouteEligibility(fn) { routeEligible = typeof fn === "function" ? fn : null; }
+/** The session offers a catalog route's 402 carries (one per currency, in
+ *  mppOffersFor's shape), or [] while sessions are off or the route takes
+ *  none. Reads configuration, not the moment's caps: a document describes
+ *  the route, and the live 402 stays authoritative. */
+export function mppSessionRouteOffers(def, priceUsd) {
+  if (!def || !routeEligible || !mppSessionsConfigured()) return [];
+  let eligible = false;
+  try { eligible = routeEligible(def) === true; } catch { eligible = false; }
+  if (!mppSessionOfferedFor({ priceUsd, slug: def.slug, sessionEligible: eligible })) return [];
+  return currenciesOf().map((currency) => ({
+    method: "tempo", intent: "session", currency, decimals: DECIMALS, chainId: TEMPO_CHAIN_ID, rail: "Tempo",
+    description: `${tempoTokenLabel(currency) || currency} on Tempo, from a session deposit (one signed voucher per call)`,
+  }));
+}
+
 /** The request a session challenge carries, in the form mppx's own request
  *  hook resolves it to (scripts/test-mpp-sessions.js holds the two equal). */
 export function sessionChallengeRequest({ priceUsd, currency, description = null }, env = process.env) {
