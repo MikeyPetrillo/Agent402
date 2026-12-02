@@ -186,6 +186,7 @@ const reset = () => { _resetFloodCache(); _resetNormalsCache(); _resetClimateCac
   ok(!reportIsModelWritten("climate") && !reportIsModelWritten("weather") && reportIsModelWritten("research"), "both reports are labeled code-written, not model-written");
   ok(WALLET_ONLY_SLUGS.has("climate-risk-report") && !isComputePayable(tool) && tool.endsAtCeiling === true && !tool.modelBacked, "the agent tool is wallet-only, ends at a run's ceiling and is not model-backed");
   ok(tool.upstreamHosts.includes("climate-api.open-meteo.com") && tool.upstreamHosts.includes("flood-api.open-meteo.com") && /Weather data by Open-Meteo\.com/.test(tool.description), "it declares its hosts and carries the Open-Meteo credit");
+  ok(tool.description.length <= 500, `the description fits a listing whole (${tool.description.length} characters)`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

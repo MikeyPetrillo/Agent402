@@ -176,7 +176,7 @@ export const WEATHER_REPORT_TOOLS = [
     category: "data",
     price: CLIMATE_RISK_TIERS["climate-risk-report"].price,
     description:
-      `Climate risk report for any site in one call, written by code from data: the last 12 months against the 1991-2020 normal with heating and cooling degree days, the 30-day river flood outlook against the river's own return levels, and the 2041-2050 climate model projection against 2001-2010 (daily highs, hot days, rainfall, heavy-rain days), as a markdown report plus the figures. Information only. ?place=Cologne. ${ATTRIBUTIONS["open-meteo-c3s"]}`,
+      `Site climate risk report, written by code: the past 12 months against the 1991-2020 normal with degree days, the 30-day river flood outlook against return levels, and the 2041-2050 climate projection. ?place=Cologne. ${ATTRIBUTIONS["open-meteo-c3s"]}`,
     tags: ["climate-risk", "climate", "flood", "projection", "degree-days", "anomaly", "report", "weather"],
     discovery: {
       input: { lat: 50.94, lon: 6.96 },

@@ -19,7 +19,7 @@
 import { markEndsAtCeiling } from "../run-ceiling.js";
 import { ATTRIBUTIONS, OPEN_METEO_ATTRIBUTION, CAMS_CREDIT, C3S_CREDIT, CEMS_CREDIT, MARINE_CREDIT, DEM_CREDIT, openMeteoLicensed } from "../data-attribution.js";
 import { partialFields } from "../partial-answer.js";
-import { bad, openMeteoJson, resolveLocation, locationFields, tempUnitOf, LOCATION_PROPERTIES, cacheNote } from "./weather-kit.js";
+import { bad, openMeteoJson, resolveLocation, locationFields, tempUnitOf, LOCATION_PROPERTIES } from "./weather-kit.js";
 
 const DAY_MS = 86_400_000;
 const PLACE_HOST = "geocoding-api.open-meteo.com";
@@ -312,7 +312,7 @@ export const WEATHER_HAZARD_TOOLS = [
     category: "data",
     price: "$0.004",
     description:
-      `Marine forecast for any sea point for the next 1-7 days: each day's highest wave and swell, wave period, the Douglas sea state, sea surface temperature and wind at sea in knots, plus every stretch of hours whose waves, wind and gusts stay inside your limits (safe-to-sail windows), longest first. For planning, not navigation. ${cacheNote("marine")} ?lat=43.65&lon=7.3&days=5&maxWaveM=2&maxWindKt=18. ${ATTRIBUTIONS["open-meteo-marine"]}`,
+      `Marine forecast, 1-7 days: daily wave and swell height, Douglas sea state, sea temperature and wind in knots, plus safe-to-sail windows inside your wave and wind limits. Not for navigation. ?lat=43.65&lon=7.3. ${ATTRIBUTIONS["open-meteo-marine"]}`,
     tags: ["weather", "marine", "marine-forecast", "waves", "wave-height", "swell", "sailing", "sea-temperature", "boating"],
     discovery: {
       input: { lat: 43.65, lon: 7.3, days: 5, maxWaveM: 2.5, maxWindKt: 20 },
@@ -416,7 +416,7 @@ export const WEATHER_HAZARD_TOOLS = [
     category: "data",
     price: "$0.005",
     description:
-      `River flood forecast for any place for the next 1-30 days: GloFAS ensemble river discharge at the main river cell near the point, rated against that cell's own 2, 5, 10, 20 and 50-year return levels, with the forecast peak's return period and one outlook word (normal, elevated, high or severe). Not an official warning. ${cacheNote("flood")} ?place=Cologne&days=30. ${ATTRIBUTIONS["open-meteo-cems"]}`,
+      `River flood forecast, 1-30 days: GloFAS discharge at the main river near a point, rated against its own 2 to 50-year return levels, with the peak's return period and an outlook word. Not an official warning. ?place=Cologne. ${ATTRIBUTIONS["open-meteo-cems"]}`,
     tags: ["weather", "flood", "flood-forecast", "river", "discharge", "glofas", "return-period", "climate-risk"],
     discovery: {
       input: { lat: 50.94, lon: 6.96, days: 30 },
@@ -498,7 +498,7 @@ export const WEATHER_HAZARD_TOOLS = [
     category: "data",
     price: "$0.003",
     description:
-      `Air quality forecast for the next 1-5 days at any place: each day's worst US AQI and European AQI with their categories and the hour they peak, PM2.5, ozone and UV maxima, and pollen levels for alder, birch, grass, mugwort, olive and ragweed (Europe only), plus the worst hour overall. By coordinates or place name. ?place=Delhi&days=5. ${ATTRIBUTIONS["open-meteo-cams"]}`,
+      `Air quality and pollen forecast, 1-5 days: each day's worst US and European AQI with its peak hour, PM2.5, ozone and UV, pollen levels (Europe), and the worst hour. ?place=Delhi. ${ATTRIBUTIONS["open-meteo-cams"]}`,
     tags: ["weather", "air-quality", "aqi", "pollen", "forecast", "uv", "health"],
     discovery: {
       input: { lat: 28.6139, lon: 77.209, days: 5 },
@@ -618,7 +618,7 @@ export const WEATHER_HAZARD_TOOLS = [
     category: "data",
     price: "$0.004",
     description:
-      `How accurate the weather forecast has been at any place: for a past range of up to ${ACCURACY_MAX_DAYS} days, the day-ahead forecast's daily high, low and rain set against the reanalysis, with the bias and mean error of the high and low, the share within 2 degrees, and the rain-day hit rate and false alarms. By coordinates or place name. ${cacheNote("historicalForecast")} ?place=Chicago&start=2025-06-01&end=2025-08-31. ${ATTRIBUTIONS["open-meteo-c3s"]}`,
+      `How accurate the weather forecast is at a place: over up to ${ACCURACY_MAX_DAYS} past days, the day-ahead high, low and rain against the reanalysis, with bias, mean error, share within 2 degrees and rain hit rate. ?place=Chicago. ${ATTRIBUTIONS["open-meteo-c3s"]}`,
     tags: ["weather", "forecast", "accuracy", "verification", "bias", "historical-forecast"],
     discovery: {
       input: { lat: 41.8781, lon: -87.6298, start: "2025-06-01", end: "2025-06-30" },

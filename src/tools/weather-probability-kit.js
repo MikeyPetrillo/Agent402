@@ -318,7 +318,7 @@ export const WEATHER_PROBABILITY_TOOLS = [
     category: "data",
     price: "$0.01",
     description:
-      `Weather probability from the ensemble forecast: the chance a day's high, low (frost), rain total or wind is past a threshold or in a range, from up to 82 ensemble members (ECMWF IFS and NOAA GEFS). Returns the member share, per-model counts, spread. Any place by coordinates or name, up to ${FORECAST_DAYS_AHEAD} days ahead (all 82 to about 13 days, then NOAA's 31). Raw model output, not station-calibrated. ${cacheNote("ensemble")} ?place=Chicago&variable=temperature_max&units=fahrenheit&op=gte&value=40. ${OPEN_METEO_ATTRIBUTION}`,
+      `Ensemble weather probability: the chance a day's high, low (frost), rain or wind is past a threshold or in a range, from up to 82 members (ECMWF IFS and NOAA GEFS), with per-model counts and spread. Any place by coordinates or name, up to ${FORECAST_DAYS_AHEAD} days ahead (all 82 to about 13 days, then NOAA's 31). Raw model output, not station-calibrated. ${cacheNote("ensemble")} ?place=Chicago&variable=temperature_max&units=fahrenheit&op=gte&value=40. ${OPEN_METEO_ATTRIBUTION}`,
     tags: ["weather", "probability", "ensemble", "ensemble-forecast", "forecast", "temperature", "frost", "prediction-market"],
     discovery: {
       input: { lat: 41.8781, lon: -87.6298, variable: "temperature_max", units: "fahrenheit", op: ">=", value: 40 },
