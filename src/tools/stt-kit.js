@@ -916,6 +916,9 @@ export function makeMultipartHandler(tierSlug) {
   };
 }
 
+// Listed after RETRY_NOTE on the upload wires: a 402 listing cut to its budget ends on a whole
+// sentence, and the retry sentence is the older contract of the two.
+const WIRE_SRT_NOTE = " A `format` field of \"srt\" adds SubRip subtitles (`srt`) to the JSON answer.";
 const RETRY_NOTE = " A transient upstream failure gets one more attempt inside the same time limit, and an answer served that way says so in agent402_retried.";
 const TRIM_NOTE = " A file whose length cannot be confirmed is transcribed up to the cap, and the answer says so (trimmedToCapSeconds, durationUnconfirmed).";
 /** Fields an answer carries only when its file was cut at the cap. */
@@ -1012,7 +1015,7 @@ export const STT_TOOLS_BASE = [
     category: "ai",
     price: "$0.030",
     description:
-      "OpenAI's own transcription wire: POST multipart/form-data with a `file` part and get the transcript back. Point any Whisper-shaped SDK at this gateway and pay per call with USDC, no account and no API key. Same model and same four-minute cap as /api/transcribe, which takes a URL instead of an upload; /v1/pro/audio/transcriptions takes it to ten minutes. A `format` field of \"srt\" adds SubRip subtitles (`srt`) to the JSON answer." + RETRY_NOTE,
+      "OpenAI's own transcription wire: POST multipart/form-data with a `file` part and get the transcript back. Point any Whisper-shaped SDK at this gateway and pay per call with USDC, no account and no API key. Same model and same four-minute cap as /api/transcribe, which takes a URL instead of an upload; /v1/pro/audio/transcriptions takes it to ten minutes." + RETRY_NOTE + WIRE_SRT_NOTE,
     tags: [...SHARED_TAGS],
     discovery: {
       bodyType: "form-data",
@@ -1029,7 +1032,7 @@ export const STT_TOOLS_BASE = [
     category: "ai",
     price: "$0.100",
     description:
-      "OpenAI's transcription wire on the ten-minute tier: POST multipart/form-data with a `file` part. Same model as /v1/audio/transcriptions with a longer cap, for a recording a four-minute route refuses. A `format` field of \"srt\" adds SubRip subtitles (`srt`) to the JSON answer." + RETRY_NOTE,
+      "OpenAI's transcription wire on the ten-minute tier: POST multipart/form-data with a `file` part. Same model as /v1/audio/transcriptions with a longer cap, for a recording a four-minute route refuses." + RETRY_NOTE + WIRE_SRT_NOTE,
     tags: [...SHARED_TAGS],
     discovery: {
       bodyType: "form-data",

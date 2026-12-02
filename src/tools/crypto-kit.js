@@ -835,7 +835,7 @@ export const CRYPTO_TOOLS = [
     category: "crypto",
     price: "$0.003",
     description:
-      `Live $1-peg deviation for the top USD stablecoins (USDT, USDC, USDS, DAI, USDe, PYUSD, USDD, TUSD, FDUSD by default, or pass your own list): deviation in bps now and worst over 24h, share of the listed market cap, and an on-peg / stressed / depegged status (within ${PEG_ON_BPS} bps, within ${PEG_STRESSED_BPS} bps, beyond); \`method\` states each formula.`,
+      `$1-peg deviation for top USD stablecoins (USDT, USDC, USDS, DAI, USDe, PYUSD, USDD, TUSD, FDUSD by default, or your own list): deviation in bps now and worst over 24h, share of listed market cap, and an on-peg/stressed/depegged status (within ${PEG_ON_BPS} bps, within ${PEG_STRESSED_BPS} bps, beyond); \`method\` states each formula.`,
     tags: ["crypto", "stablecoin", "peg", "usdt", "usdc", "risk", "monitoring"],
     discovery: {
       input: {},
