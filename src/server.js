@@ -11730,6 +11730,8 @@ if (!FREE_MODE) {
     realm: new URL(BASE_URL).host,
     baseUrl: BASE_URL,
     priceFor: mppSessionPriceFor,
+    // The total cap and the Idempotency-Key claims are the service's (Redis where configured).
+    shared: sharedLimits,
     preValidate: (req) => upstreamKeyOtherRailRefusal(req, CATALOG[`${req.method} ${req.path}`]) || preValidateInput(CATALOG[`${req.method} ${req.path}`], req),
     // A hold the channel could not take back (it settled past it, or closed):
     // owed, under evidence unique to the call.

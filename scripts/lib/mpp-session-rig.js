@@ -69,7 +69,7 @@ export function makeBuyer(chain, { maxDeposit = "1" } = {}) {
  * with a stand-in challenge for another rail, so a suite can see which offers
  * a 402 carries.
  */
-export async function makeApp(sessions, { slowMs = 150, onCharged = () => {}, onCreditRefused = () => {}, preValidate = null, hangup = null } = {}) {
+export async function makeApp(sessions, { slowMs = 150, onCharged = () => {}, onCreditRefused = () => {}, preValidate = null, hangup = null, shared = null, probe = null } = {}) {
   const app = express();
   app.use(express.json());
   const realm = "localhost";
@@ -81,8 +81,11 @@ export async function makeApp(sessions, { slowMs = 150, onCharged = () => {}, on
   if (appender) app.use(appender);
   const served = [];
   let base = "";
-  const gate = sessions.createMppSessionGate({ realm, secretKey: SECRET, baseUrl: "http://localhost", priceFor, preValidate, onCharged, onCreditRefused, log: () => {} });
+  const gate = sessions.createMppSessionGate({ realm, secretKey: SECRET, baseUrl: "http://localhost", priceFor, preValidate, onCharged, onCreditRefused, log: () => {}, shared });
   if (gate) app.use(gate);
+  // `probe(req, res)` runs after the gate on every request (a suite reads the
+  // gate's own verdicts there, e.g. mppSessionCallKept at the answer's end).
+  if (typeof probe === "function") app.use((req, res, next) => { probe(req, res); next(); });
   // The server's hang-up recorder, in small: a session call whose buyer left
   // before the first byte is decided with what `hangup()` answers (a
   // forgiveness ticket's verdict); null leaves it undecided, as a process

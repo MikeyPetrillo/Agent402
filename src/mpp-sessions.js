@@ -51,7 +51,8 @@
 // metered and long-running routes (the caller's `sessionEligible`). Streams
 // (SSE, WebSocket), fee-sponsored opens, configurable-account vouchers,
 // reusable challenges and the HEAD bootstrap are not offered.
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
+import { createMemoryLimits } from "./shared-limits.js";
 import { privateKeyToAccount } from "viem/accounts";
 import { Challenge, Credential, Errors, Method, Receipt } from "mppx";
 import { tempo } from "mppx/server";
@@ -153,7 +154,7 @@ export function __setMppSessionStoreForTests(store) { storeOverride = store; eng
 export function __mppSessionStoreForTests() { return getEngine()?.store || null; }
 /** Tests: forget the engine and every cached read. */
 export function __resetMppSessionsForTests() {
-  engine = null; operatorFor = null; mintCache.clear(); payerCache.clear(); agg = { at: 0, unsettled: 0n, open: 0 };
+  engine = null; operatorFor = null; mintCache.clear(); payerCache.clear(); agg = { at: 0, unsettled: 0n, open: 0 }; sharedTally = null;
   Object.assign(health, { lastSweepAt: 0, lastSweepOk: 0, sweepFailures: 0, settleFailures: 0, storeFailedAt: 0, operatorLow: false, unrecovered: 0, unrecoveredAt: 0, startedAt: Date.now() });
 }
 
@@ -196,6 +197,29 @@ function getEngine() {
 // ---------------------------------------------------------------------------
 const health = { lastSweepAt: 0, lastSweepOk: 0, sweepFailures: 0, settleFailures: 0, storeFailedAt: 0, operatorLow: false, unrecovered: 0, unrecoveredAt: 0, startedAt: Date.now() };
 let agg = { at: 0, unsettled: 0n, open: 0 };
+// The service-wide unsettled total, across replicas: a counter in the shared
+// store (src/shared-limits.js, Redis where configured) in base units. A hold
+// adds its amount in one atomic step and is taken back when that step puts
+// the total over the cap; a hold given back subtracts it; the sweep sets it
+// to the total it read from the channels. Unreadable, this process's own
+// figure (`agg`) decides, as before.
+let sharedTally = null;
+const TALLY = ["mpp-session", "unsettled"];
+const TALLY_TTL_MS = 7 * 86_400_000;
+async function tallyAdd(atomic) {
+  if (!sharedTally) return null;
+  try { const r = await sharedTally.counterAdd(TALLY[0], TALLY[1], Number(atomic), TALLY_TTL_MS); return r?.ok ? BigInt(r.value) : null; } catch { return null; }
+}
+async function tallySet(atomic) {
+  if (!sharedTally) return;
+  try {
+    const cur = await sharedTally.counterGet(TALLY[0], TALLY[1]);
+    if (cur?.ok) await sharedTally.counterAdd(TALLY[0], TALLY[1], Number(atomic) - Number(cur.value || 0), TALLY_TTL_MS);
+  } catch { /* the next sweep sets it again */ }
+}
+/** The shared store the gate and the sweep keep the total and the
+ *  Idempotency-Key claims in (null: this process alone). */
+export function useMppSessionSharedStore(store) { sharedTally = store && typeof store.counterAdd === "function" ? store : null; }
 const STORE_FAULT_HOLD_MS = 30_000;
 const noteStoreFault = () => { health.storeFailedAt = Date.now(); };
 
@@ -619,8 +643,26 @@ function capturedRequestOf(req, baseUrl) {
  * @param {(req, row, how) => void} [o.onCreditRefused] book a hold the channel could not take back
  * @param {(req, call) => void} [o.onCharged] a call kept on a final 200
  */
-export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preValidate = null, onCreditRefused = () => {}, onCharged = () => {}, log = console.warn } = {}) {
+export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preValidate = null, onCreditRefused = () => {}, onCharged = () => {}, log = console.warn, shared = null } = {}) {
   if (!mppSessionsConfigured() || !secretKey) return null;
+  if (shared) useMppSessionSharedStore(shared);
+  // Idempotency-Key on a session call. A voucher is a new credential on every
+  // call (it must raise the channel's total), so the key cannot bind to it as
+  // it does to an x402 payment: it binds to the channel, the route, the query
+  // and the body. A key already served on that channel, or one whose first
+  // call is still running, is refused BEFORE anything is held, so a replay
+  // never charges twice; a call that did not end 200 frees its key for a retry.
+  const idem = shared || createMemoryLimits();
+  const IDEM_SERVED_MS = 24 * 3_600_000, IDEM_RUNNING_MS = 10 * 60_000;
+  const idemKeyOf = (req, channelId) => {
+    const k = req.headers?.["idempotency-key"];
+    if (typeof k !== "string" || !k || k.length > 256) return null;
+    const url = String(req.originalUrl || req.url || "");
+    const qs = url.includes("?") ? url.slice(url.indexOf("?")) : "";
+    let body = "-";
+    try { body = req.body && typeof req.body === "object" && Object.keys(req.body).length ? createHash("sha256").update(JSON.stringify(req.body)).digest("hex") : "-"; } catch { body = "-"; }
+    return createHash("sha256").update(`${channelId}\n${req.method} ${req.path}${qs}\n${body}\n${k}`).digest("hex");
+  };
   // Two refusals. A credential that is wrong is answered here. A session that
   // cannot be used for THIS call (a cap, an ineligible route, sessions paused)
   // is not a refusal of the buyer: the credential is set aside and the request
@@ -719,12 +761,42 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
       res.setHeader("Retry-After", "5");
       return sendMppProblem(res, mppProblem("internal-payment-error", `The session could not be checked just now, so no run was started. ${NOT_CHARGED} Retry the same request.`, { status: 503 }));
     }
+    // An Idempotency-Key already served on this channel, or still running:
+    // refused before anything is held (above, at the gate's top).
+    const idemKey = content ? idemKeyOf(req, channelId) : null;
+    let idemClaimed = false;
+    const freeIdem = () => { if (idemClaimed) { idemClaimed = false; void idem.counterClear("mpp-session-idem", idemKey).catch(() => {}); } };
+    if (idemKey) {
+      try {
+        const served = await idem.flagGet("mpp-session-idem-served", idemKey);
+        if (served?.ok && served.until > Date.now()) return res.status(409).json({ error: `This Idempotency-Key was already served on this session, with this route and body. Nothing was held for this voucher, and it was not accepted. ${NOT_CHARGED}`, code: "idempotency_key_served" });
+        const c = await idem.counterAdd("mpp-session-idem", idemKey, 1, IDEM_RUNNING_MS);
+        if (c?.ok && c.value > 1) return res.status(409).json({ error: `A call with this Idempotency-Key is still running on this session. Nothing was held for this voucher, and it was not accepted. ${NOT_CHARGED} Retry once it ends.`, code: "idempotency_key_in_flight" });
+        idemClaimed = Boolean(c?.ok);
+      } catch { /* an unread store keeps the gate's other protections */ }
+    }
+    // The service-wide total, reserved across replicas before the hold.
+    let reserved = false;
+    if (content) {
+      const total = await tallyAdd(challengeAmount);
+      if (total !== null) {
+        reserved = true;
+        if (total > usdToBaseUnits(cfg.globalMaxUsd, DECIMALS)) {
+          await tallyAdd(-challengeAmount);
+          freeIdem();
+          return refuse402(req, res, `Session payments are paused while settlements catch up. ${NOT_CHARGED} Pay this call with another offer in this answer.`, { kind: "payment-required", drop: true, retryAfter: 60, next });
+        }
+      }
+    }
+    const unreserve = () => { if (reserved) { reserved = false; void tallyAdd(-challengeAmount); } };
     // The terminal step: open or top up on chain, accept the voucher and hold
     // this call's price, or close. One store update holds the price.
     let receipt;
     try {
       receipt = await method.broadcast({ credential: parsed, request, envelope: { capturedRequest: captured } });
     } catch (err) {
+      unreserve();
+      freeIdem();
       const doc = problemOf(err);
       if (doc) return sendProblemDoc(res, doc);
       noteStoreFault();
@@ -743,6 +815,8 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
       if (late && content) {
         // Listed after the hold: give it back and refuse.
         const call = { channelId, callId: randomUUID(), amountAtomic: challengeAmount };
+        unreserve();
+        freeIdem();
         const how = await creditMppSessionCall(call);
         if (how !== "credited") { try { onCreditRefused(req, { tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer, priceUsd: usdOf(challengeAmount) }, how); } catch { /* booking only */ } }
         return sendMppProblem(res, mppProblem("verification-failed", `This payment cannot be accepted.${how === "credited" ? ` ${NOT_CHARGED}` : ""}`, { status: 403 }));
@@ -753,6 +827,8 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
       try { await e.store.open.remove(channelId); await dropPayerChannel(e.store, payer, channelId); } catch { noteStoreFault(); }
     }
     if (!content) {
+      unreserve();
+      freeIdem();
       // Management (open with no content, top up, close): no route runs.
       if (receiptHeader) res.setHeader("Payment-Receipt", receiptHeader);
       res.setHeader("Cache-Control", "no-store");
@@ -768,6 +844,8 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
     try { await e.store.holds.add(call.callId, { channel: channelId, amount: challengeAmount.toString(), at: Date.now() }); }
     catch {
       noteStoreFault();
+      unreserve();
+      freeIdem();
       const how = await creditMppSessionCall(call);
       if (how !== "credited") { try { onCreditRefused(req, { tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer, priceUsd: call.priceUsd }, how); } catch { /* booking only */ } }
       res.setHeader("Retry-After", "5");
@@ -779,6 +857,8 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
       if (call.state !== "held") return false;
       call.state = "credited";
       agg = { ...agg, unsettled: agg.unsettled > challengeAmount ? agg.unsettled - challengeAmount : 0n };
+      unreserve();
+      freeIdem();
       void creditMppSessionCall(call).then(async (how) => {
         // "unknown": the write may not have landed; the hold stays listed and
         // the sweep asks again under the same key.
@@ -815,6 +895,8 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
       if (res.statusCode === 200 && !isStoredAnswer(res)) {
         call.state = "charged";
         void dropHold(call);
+        // The key is served: a replay of it is refused before any hold.
+        if (idemKey && idemClaimed) { idemClaimed = false; void idem.flagSet("mpp-session-idem-served", idemKey, Date.now() + IDEM_SERVED_MS).then(() => idem.counterClear("mpp-session-idem", idemKey)).catch(() => {}); }
         try { onCharged(req, call); } catch { /* bookkeeping only */ }
         // Collect early once a channel holds half its cap unsettled.
         const held = unsettledOf(after);
@@ -904,6 +986,9 @@ export async function runMppSessionSweep({ log = console.warn, onUnrecovered = (
     }
     if (supervision.complete && supervision.block !== undefined) await e.store.put("sweep", { block: supervision.block.toString(), at: now });
     agg = { at: now, unsettled, open: stillOpen };
+    // The shared total follows what the channels say (holds in flight on other
+    // replicas are counted again as they end, so it never reads low for long).
+    await tallySet(unsettled);
     // The operator's fee funds, in the first currency it could pay fees in.
     try {
       const { readContract } = await import("viem/actions");
