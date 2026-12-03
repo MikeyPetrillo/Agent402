@@ -27,6 +27,9 @@ LLC: credit the entity, never a personal name.
 - `src/mcp-mpp.js`, `src/mcp-tasks.js`, `src/mcp-skills.js`, `src/mcp-x402.js`, `src/mcp-x402-routes.js`:
   connector payments, long calls as tasks, skill packs, the x402 MCP codec and the internal x402 twins of
   flagships (both wired to `/mcp` through `x402Loopback`, off in FREE_MODE; see `.claude/rules/mcp.md`).
+- `src/lightning-*.js`, `src/l402.js`, `src/x402-lnbtc.js`, `src/mpp-lightning.js`: the Lightning rail and
+  its wires (MPP `lightning`, L402, x402 `lnbtc`), off unless every switch in `src/lightning-config.js`
+  is set (`.claude/rules/payments.md`).
 - `src/mpp-shim.js`, `src/mpp-tempo.js`, `src/mpp-stripe.js`, `src/mpp-subscriptions.js`: MPP
   wire support. x402 keeps sole settlement authority on the evm path; the shim only translates.
 - `src/offer-signing.js`: signed offers (an `Agent402-Offer` JWS on every 402 that carries
