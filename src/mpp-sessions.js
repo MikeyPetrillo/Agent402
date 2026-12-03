@@ -168,7 +168,7 @@ export function __mppSessionStoreForTests() { return getEngine()?.store || null;
 /** Tests: forget the engine and every cached read. */
 export function __resetMppSessionsForTests() {
   engine = null; operatorFor = null; mintCache.clear(); payerCache.clear(); agg = { at: 0, unsettled: 0n, open: 0 }; sharedTally = null;
-  Object.assign(health, { lastSweepAt: 0, lastSweepOk: 0, sweepFailures: 0, settleFailures: 0, storeFailedAt: 0, operatorLow: false, unrecovered: 0, unrecoveredAt: 0, startedAt: Date.now() });
+  Object.assign(health, { lastSweepAt: 0, lastSweepOk: 0, sweepFailures: 0, settleFailures: 0, settleFailedAt: 0, storeFailedAt: 0, operatorLow: false, unrecovered: 0, unrecoveredAt: 0, startedAt: Date.now() });
 }
 
 async function defaultClient(account) {
@@ -239,7 +239,7 @@ function recordingStore(store) {
 // ---------------------------------------------------------------------------
 // Health, read by the offer and by /api/gateway-status.
 // ---------------------------------------------------------------------------
-const health = { lastSweepAt: 0, lastSweepOk: 0, sweepFailures: 0, settleFailures: 0, storeFailedAt: 0, operatorLow: false, unrecovered: 0, unrecoveredAt: 0, startedAt: Date.now() };
+const health = { lastSweepAt: 0, lastSweepOk: 0, sweepFailures: 0, settleFailures: 0, settleFailedAt: 0, storeFailedAt: 0, operatorLow: false, unrecovered: 0, unrecoveredAt: 0, startedAt: Date.now() };
 let agg = { at: 0, unsettled: 0n, open: 0 };
 // The service-wide unsettled total, across replicas: a counter in the shared
 // store (src/shared-limits.js, Redis where configured) in base units. A hold
@@ -265,6 +265,7 @@ async function tallySet(atomic) {
  *  Idempotency-Key claims in (null: this process alone). */
 export function useMppSessionSharedStore(store) { sharedTally = store && typeof store.counterAdd === "function" ? store : null; }
 const STORE_FAULT_HOLD_MS = 30_000;
+const SETTLE_FAILING_HOLD_MS = 3600_000;
 const noteStoreFault = () => { health.storeFailedAt = Date.now(); };
 
 /** Whether an unpaid 402 may carry the session offer right now: configured,
@@ -294,7 +295,9 @@ export function mppSessionStatus({ full = false, now = Date.now() } = {}) {
     const since = health.lastSweepOk || health.startedAt;
     if (now - since > overdueMs) reasons.push("sweep-overdue");
     if (health.sweepFailures >= 3) reasons.push("sweep-failing");
-    if (health.settleFailures >= 3) reasons.push("settle-failing");
+    // Three settle failures in a row, the last within the hour: a sweep pass
+    // that ends with no failed channel, or a settlement that lands, clears it.
+    if (health.settleFailures >= 3 && now - health.settleFailedAt < SETTLE_FAILING_HOLD_MS) reasons.push("settle-failing");
     if (health.operatorLow) reasons.push("operator-low");
     if (health.unrecoveredAt && now - health.unrecoveredAt < 24 * 3600_000) reasons.push("unrecovered");
     if (signingHalted()) reasons.push("signing-halted");
@@ -588,6 +591,7 @@ export async function settleMppSessionChannel(channelId, { log = console.warn } 
     if (err?.name === "SettlementCheckpointError") { health.settleFailures = 0; return "settled"; }
     if (NOTHING_TO_SETTLE.test(String(err?.message || ""))) return "nothing";
     health.settleFailures++;
+    health.settleFailedAt = Date.now();
     try { log(`[mpp-session] settle failed for channel ${String(channelId).slice(0, 12)}: ${String(err?.shortMessage || err?.message || err).slice(0, 160)}`); } catch { /* logging only */ }
     return "failed";
   } finally {
@@ -1162,7 +1166,7 @@ export async function runMppSessionSweep({ log = console.warn, onUnrecovered = (
       health.operatorLow = best < usdToBaseUnits(cfg.operatorLowUsd, DECIMALS);
     } catch { /* an unread balance changes nothing */ }
     if (failed) health.sweepFailures++; else health.sweepFailures = 0;
-    if (supervision.complete && !failed) health.lastSweepOk = now;
+    if (supervision.complete && !failed) { health.lastSweepOk = now; health.settleFailures = 0; }
     return { ran: true, supervised: ids.length, open: stillOpen, closed, failed, unrecovered, holdsReturned, acceptsReturned, unsettledUsd: usdOf(unsettled) };
   } catch (err) {
     health.sweepFailures++;

@@ -802,3 +802,21 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   so a run that holds no key can still read them.
 - **Child safety events** (`src/child-safety-events.js`): the records table, else `CHILD_SAFETY_EVENTS_FILE`
   (default `/data/agent402-child-safety-events.json` when a /data volume exists, else this process only).
+
+## Rolling back past batch 14
+A build from before batch 14 does not read several records batch 14 writes. Before rolling back:
+- **Child-safety wallet blocks:** a wallet blocked from a reported child-safety event lives only in
+  memory (`src/wallet-blocklist-extra.js`, refilled at boot from the `child-safety-events` store,
+  listed on `/__operator/child-safety-events.json`). An older build never reads that store, so copy
+  every such wallet into the `WALLET_BLOCKLIST` variable first, or those wallets can pay again.
+- **Router people-delivery bars:** a seller barred for delivering person-shaped data
+  (`src/router-people-delivery.js`, read by `src/dispatch-eligibility.js`) is ignored by batch 13,
+  which may buy from it again. Fix forward instead, or accept that exposure for the rollback.
+- **Lightning and sessions:** with the Lightning rail or MPP sessions on, settle and close every
+  open session channel (`settleMppSessionChannel`, then the close sweep) and reconcile every
+  unconsumed Lightning invoice (`/__operator/lightning/held.json`) before the rollback; an older
+  build has no sweep for either, so spend left on a channel or a paid unconsumed invoice is
+  stranded.
+- **Wind-down refunds settled `returned`:** a wind-down refund the operator returned to the credits
+  balance reads as still owed on batch 13, so `refundsOwed` pages. That page is expected after the
+  rollback: do not refund those rows again (the money is already on the balance).

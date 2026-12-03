@@ -299,14 +299,21 @@ try {
     `/__operator/perf.json carries the reputation pass's state (${JSON.stringify(rep)?.slice(0, 160)})`);
   ok(perfBody && Object.hasOwn(perfBody, "solanaFacilitatorSplit") && (perfBody.solanaFacilitatorSplit === null || Array.isArray(perfBody.solanaFacilitatorSplit.entries)),
     `/__operator/perf.json carries the Solana facilitator split's health (${JSON.stringify(perfBody?.solanaFacilitatorSplit)})`);
+  const os = perfBody?.offerSigning;
+  ok(os && ["hits", "signed", "skipped", "failed", "withheld", "cached"].every((k) => Number.isInteger(os[k])) && Object.keys(os).length === 6,
+    `/__operator/perf.json carries the offer signer's counts, counts only (${JSON.stringify(os)})`);
   const anon = await fetch(`${base}/__operator/perf.json`);
   const anonText = await anon.clone().text();
-  ok(!/receiptStore|solanaFacilitatorSplit|lastPass/.test(anonText), "none of them is answered without the token");
+  ok(!/receiptStore|solanaFacilitatorSplit|lastPass|offerSigning|withheld/.test(anonText), "none of them is answered without the token");
   ok(anon.status === 404, `the operator surface stays operator-only (${anon.status} without the token)`);
   const status = await fetch(`${base}/api/gateway-status`);
   const statusText = await status.text();
   ok(status.status === 200 && !/\d{3,}/.test(statusText.replace(/"[a-zA-Z]+":\s*"[^"]*"/g, "")), "/api/gateway-status still carries words only");
-  ok(!/receiptStore|solanaFacilitatorSplit|lastPass/.test(statusText), "the public status body carries none of the operator figures");
+  ok(!/receiptStore|solanaFacilitatorSplit|lastPass|offerSigning|withheld/.test(statusText), "the public status body carries none of the operator figures");
+  for (const path of ["/health", "/api/stats", "/api/status"]) {
+    const pub = await fetch(`${base}${path}`).then((r) => r.text()).catch(() => "");
+    ok(pub.length > 0 && !/offerSigning|"withheld"/.test(pub), `${path} carries none of the offer signer's counts`);
+  }
 
   // A code bug that breaks every listing: statics forced to throw for every
   // row, then fresh sellers planted. External routing empties and the public

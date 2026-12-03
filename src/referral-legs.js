@@ -25,11 +25,24 @@
 // each payment is one `records` row (collection `referral-legs`, id the
 // payment's replay key, so a second write of the same payment replaces it);
 // without one the last MEMORY_MAX are kept in this process.
+//
+// RETENTION. A row is a money record beside the sale it splits, so it is kept
+// as long as the sales ledger keeps that sale (`src/ledger-retention.js`:
+// LEDGER_RETENTION_SALES_YEARS, never under 7), long enough for every
+// per-year total, refund and audit read. Past that, the rescreen no longer
+// reads it, and removes it only while LEDGER_RETENTION=apply (otherwise it is
+// counted, as the ledger's own dry run counts). A row with a listed finding,
+// or one never screened, is kept and read at any age. The rescreen reads the
+// store a page at a time and yields to the event loop every YIELD_EVERY rows.
 import { stateDbEnabled, records } from "./state-db.js";
+import { retentionSettings, yearsBefore } from "./ledger-retention.js";
 
 export const LEGS_COLLECTION = "referral-legs";
 const MEMORY_MAX = 2000;
 const RECENT = 20;
+const PAGE = 1000;
+export const YIELD_EVERY = 1000;
+const yieldTurn = () => new Promise((resolve) => setImmediate(resolve));
 const ADDR = /^0x[0-9a-f]{40}$/;
 const UNITS = /^\d{1,78}$/;
 
@@ -80,7 +93,7 @@ export function screenRecipients(row, screen) {
   return { result: listed.length ? "listed" : unread ? "unscreened" : "clear", listed };
 }
 
-export function createReferralLegs({ db = stateDbEnabled(), store = records, log = console, screen = null, onListed = null, now = Date.now } = {}) {
+export function createReferralLegs({ db = stateDbEnabled(), store = records, log = console, screen = null, onListed = null, now = Date.now, env = process.env } = {}) {
   const memory = [];
   let recorded = 0, failures = 0;
   const screenCounts = { listed: 0, unscreened: 0, lastRescreenAt: 0, reported: 0 };
@@ -118,19 +131,24 @@ export function createReferralLegs({ db = stateDbEnabled(), store = records, log
     }
   }
 
-  /** Every stored row (the database's when there is one, else this process's). */
-  async function allRows() {
-    if (!db) return memory.slice();
-    const out = [];
+  /** Each stored page of rows in turn (the database's when there is one, else this process's). */
+  async function* pages() {
+    if (!db) { yield memory.slice(); return; }
     let after = "";
     for (let i = 0; i < 1000; i++) {
-      const page = await store.list(LEGS_COLLECTION, { limit: 1000, after });
-      for (const p of page) out.push(p.body);
-      if (page.length < 1000) break;
+      const page = await store.list(LEGS_COLLECTION, { limit: PAGE, after });
+      yield page.map((p) => p.body);
+      if (page.length < PAGE) break;
       after = page[page.length - 1].id;
     }
+  }
+  /** Every stored row (the database's when there is one, else this process's). */
+  async function allRows() {
+    const out = [];
+    for await (const page of pages()) for (const row of page) out.push(row);
     return out;
   }
+  const readingOf = (row) => `${row.screened?.result || ""}|${(row.screened?.listed || []).join(",")}`;
 
   /**
    * Read every stored payment's recipients against the list as it is now.
@@ -138,21 +156,35 @@ export function createReferralLegs({ db = stateDbEnabled(), store = records, log
    * `{ rows, listed, unscreened, newlyListed }`; never throws.
    */
   async function rescreen() {
-    const out = { rows: 0, listed: 0, unscreened: 0, newlyListed: 0, read: typeof screen === "function" };
+    const out = { rows: 0, listed: 0, unscreened: 0, newlyListed: 0, pastRetention: 0, removed: 0, read: typeof screen === "function" };
     if (!out.read) return out;
-    let rows;
-    try { rows = await allRows(); } catch { return { ...out, read: false }; }
-    for (const row of rows) {
-      if (!row || !Array.isArray(row.recipients)) continue;
-      out.rows++;
-      const was = JSON.stringify([row.screened?.result || null, row.screened?.listed || []]);
-      out.newlyListed += screenRow(row).length;
-      if (row.screened.result === "listed") out.listed++;
-      else if (row.screened.result === "unscreened") out.unscreened++;
-      if (db && JSON.stringify([row.screened.result, row.screened.listed]) !== was) {
-        try { await store.put(LEGS_COLLECTION, row.key, row); } catch { failures++; }
+    const keep = retentionSettings(env);
+    const cutoff = yearsBefore(now(), keep.salesYears);
+    let seen = 0;
+    try {
+      for await (const page of pages()) {
+        for (const row of page) {
+          if (++seen % YIELD_EVERY === 0) await yieldTurn();
+          if (!row || !Array.isArray(row.recipients)) continue;
+          const result = row.screened?.result;
+          if (Number(row.at) < cutoff && result !== "listed" && result !== "unscreened" && result !== undefined) {
+            out.pastRetention++;
+            if (db && keep.apply && !keep.off && typeof store.del === "function") {
+              try { if (await store.del(LEGS_COLLECTION, row.key)) out.removed++; } catch { failures++; }
+            }
+            continue;
+          }
+          out.rows++;
+          const was = readingOf(row);
+          out.newlyListed += screenRow(row).length;
+          if (row.screened.result === "listed") out.listed++;
+          else if (row.screened.result === "unscreened") out.unscreened++;
+          if (db && readingOf(row) !== was) {
+            try { await store.put(LEGS_COLLECTION, row.key, row); } catch { failures++; }
+          }
+        }
       }
-    }
+    } catch { return { ...out, read: false }; }
     screenCounts.listed = out.listed;
     screenCounts.unscreened = out.unscreened;
     screenCounts.lastRescreenAt = now();

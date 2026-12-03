@@ -884,6 +884,36 @@ await test("a chain that cannot be read charges nothing and says so", async () =
   await s.app.close();
 });
 
+await test("settle-failing fires on three failed settlements and clears: a clean sweep pass, or an hour with no new failure", async () => {
+  const s = await scene({ envOver: { MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId;
+  const reasons = (now) => sessions.mppSessionStatus({ full: true, ...(now ? { now } : {}) }).reasons;
+  const failThrice = async () => {
+    s.chain.failReads(true);
+    for (let i = 0; i < 3; i++) assert.equal(await sessions.settleMppSessionChannel(id, { log: () => {} }), "failed");
+    s.chain.failReads(false);
+  };
+  await failThrice();
+  assert.ok(reasons().includes("settle-failing"), "three failures in a row read attention");
+  assert.ok(reasons(Date.now() + 30 * 60_000).includes("settle-failing"), "still held inside the hour");
+  assert.ok(!reasons(Date.now() + 3600_000 + 1000).includes("settle-failing"), "lapses an hour after the last failure");
+  // A sweep pass that ends with no failed channel clears it (the sweep settles
+  // and closes without going through settleMppSessionChannel).
+  const pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.ran, true);
+  assert.equal(pass.failed, 0);
+  assert.ok(!reasons().includes("settle-failing"), "a clean sweep pass clears it");
+  assert.equal(sessions.mppSessionStatus({ full: true }).settleFailures, 0);
+  // A pass with a failed channel does not.
+  await failThrice();
+  s.chain.failReads(true);
+  await sessions.runMppSessionSweep({ log: () => {} });
+  s.chain.failReads(false);
+  assert.ok(reasons().includes("settle-failing"), "a pass that could not read the chain leaves it");
+  await s.app.close();
+});
+
 for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];
 if (SUITE_STORE === "pg") { const sdb = await import("../src/state-db.js"); await sdb.__dropStateSchema().catch(() => {}); await sdb.closeStateDb().catch(() => {}); }
 if (SUITE_STORE === "redis") { const { closeSharedRedis } = await import("../src/shared-limit.js"); await closeSharedRedis().catch(() => {}); }
