@@ -499,7 +499,7 @@ eq(out.meta.legs_produced, 3, "all three content legs produced on the happy path
   const st = stubs({ probeCompanyFilings: async () => filings, runInsider: async () => ({ report: "## Snapshot\nOne Form 4 [1].", company: "Apple Inc.", ticker: "AAPL", cik: CIK, sources: [legSrc], tables: [], meta: {} }) });
   const o = await st.handler({ ticker: "AAPL" });
   const row = o.report.split("\n").find((l) => l.startsWith("| 10-Q |")) || "";
-  ok(row.includes("[Quarterly \\*\\*bold\\*\\* \\[x\\](https://e.x/x) \\| cell](") && row.split(/(?<!\\)\|/).length === 6, `the filings table writes a filer's description as one escaped link label in its own cell (${row.slice(0, 160)})`);
+  ok(row.includes("[Quarterly \\*\\*bold\\*\\* x e.x \\| cell](") && row.split(/(?<!\\)\|/).length === 6, `the filings table writes a filer's description as one link label with its brackets dropped and its other markup escaped, in its own cell (${row.slice(0, 160)})`);
   const srcLine = (o.report.split("\n## Sources\n")[1] || "").split("\n").find((l) => l.includes("EVIL")) || "";
   ok(srcLine.includes("by \\*\\*EVIL\\*\\* \\`tick\\` \\| cell - SEC EDGAR - https://www.sec.gov/i1/%5Bx%5D(y)"), `a Sources title is escaped and its URL cannot open a link (${srcLine})`);
 }

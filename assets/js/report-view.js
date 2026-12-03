@@ -49,11 +49,14 @@
     l = l.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
     // [label](https://…) before the bare-URL autolink, or the bare rule would
     // eat the URL out of the parentheses and leave the label stranded.
-    // A backslash-escaped "[" is literal text the escaping layer wrote
-    // (src/report-grounding.js markdownText): it never opens a link, and the
-    // unescape below writes it back as itself.
-    l = l.replace(/(\\?)\[([^\]<>]+)\]\((https?:\/\/[^\s)<>"']+)\)/g, function (m, bs, label, url) {
+    // A backslash-escaped "[" or "]" is literal text the escaping layer wrote
+    // (src/report-grounding.js markdownText): it never opens a link nor closes
+    // a label, and the unescape below writes it back as itself.
+    l = l.replace(/(\\?)\[((?:\\.|[^\]\\<>])+)\]\((https?:\/\/[^\s)<>"']+)\)/g, function (m, bs, label, url) {
       if (bs) return m;
+      // An address written inside a label is the label's text: the colon as
+      // an entity keeps the bare-URL rule below from nesting a link in it.
+      label = label.replace(/:\/\//g, "&#58;//");
       return linkOk(url) ? '<a href="' + url + '" target="_blank" rel="noopener">' + label + '</a>' : label + ' (' + url + ')';
     });
     l = l.replace(/(^|[\s(])(https?:\/\/[^\s)<>"']+)/g, function (m, pre, url) { return linkOk(url) ? pre + '<a href="' + url + '" target="_blank" rel="noopener">' + url + '</a>' : pre + url; });
@@ -67,9 +70,20 @@
   // A markdown pipe table: a header row, a |---|---| separator, then body rows.
   // Everything here is already entity-escaped by the caller.
   function isTableSep(l) { return /^\s*\|?[\s:-]*-[\s|:-]*\|[\s|:-]*$/.test(l) && l.indexOf("|") >= 0; }
+  // A backslash-escaped "|" (third-party text, markdownText) is part of its
+  // cell, never a cell break; the inline unescape writes it back as itself.
   function tableCells(l) {
-    var t = l.trim().replace(/^\|/, "").replace(/\|$/, "");
-    return t.split("|").map(function (c) { return c.trim(); });
+    var cells = [], cur = "", t = l.trim();
+    for (var k = 0; k < t.length; k++) {
+      var ch = t.charAt(k);
+      if (ch === "\\" && k + 1 < t.length) { cur += ch + t.charAt(k + 1); k++; continue; }
+      if (ch === "|") { cells.push(cur); cur = ""; continue; }
+      cur += ch;
+    }
+    cells.push(cur);
+    if (cells.length > 1 && cells[0].trim() === "" && t.charAt(0) === "|") cells.shift();
+    if (cells.length > 1 && cells[cells.length - 1].trim() === "" && /(^|[^\\])(\\\\)*\|$/.test(t)) cells.pop();
+    return cells.map(function (c) { return c.trim(); });
   }
 
   function mdToHtml(md) {

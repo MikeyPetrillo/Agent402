@@ -691,7 +691,7 @@ function makeTickerPackHandlerInner(tierSlug, depsIn) {
           "| Form | Filed | Period | Document |",
           "| --- | --- | --- | --- |",
           // A document description is the filer's own text: escaped as a link label.
-          ...filingsRows.map((r) => `| ${r[0]} | ${r[1]} | ${r[2] || ""} | ${r[3] && r[4] ? sourceLink(markdownText(r[3]), r[4]) : (r[4] ? sourceLink("filing", r[4]) : (r[3] ? markdownText(r[3]) : ""))} |`),
+          ...filingsRows.map((r) => `| ${r[0]} | ${r[1]} | ${r[2] || ""} | ${r[3] && r[4] ? sourceLink(markdownText(cleanSourceTitle(r[3], NAME_MAX_CHARS)), r[4]) : (r[4] ? sourceLink("filing", r[4]) : (r[3] ? markdownText(r[3]) : ""))} |`),
         ].join("\n")
       : `Recent EDGAR filing history is unavailable for this run${filingsP.ok ? "" : ` (${filingsP.error})`}.`;
 

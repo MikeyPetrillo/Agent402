@@ -390,6 +390,18 @@ for (const [kit, f] of Object.entries(KITS)) {
     const anchors = [...doc.querySelectorAll("#report-body a")].map((a) => [a.textContent, a.getAttribute("href")]);
     ok(!anchors.some(([t]) => /Click to claim/.test(t)) && doc.getElementById("report-body").textContent.includes("[Click to claim]"), `an escaped link in a name renders as text (${JSON.stringify(anchors)})`);
     ok(anchors.some(([t, h]) => t === "the filing" && h === "https://www.sec.gov/f.htm"), "control: a link to a cited source still renders as a link");
+    // An escaped "]" inside a label the kit opened does not close it: the
+    // filer's text stays inside the one link the kit wrote.
+    const label = markdownText("10-K] (https://www.sec.gov/claim) [Click here");
+    doc = await render({ ...base, report: `# R\n\n[${label}](https://www.sec.gov/f.htm)`, sources: [{ n: 1, title: "f", url: "https://www.sec.gov/f.htm" }] });
+    const a2 = [...doc.querySelectorAll("#report-body a")].map((a) => [a.textContent, a.getAttribute("href")]);
+    ok(a2.length === 1 && a2[0][1] === "https://www.sec.gov/f.htm" && a2[0][0] === "10-K] (https://www.sec.gov/claim) [Click here", `an escaped bracket inside a link label stays in the label (${JSON.stringify(a2)})`);
+    // An escaped "|" in a table cell is part of the cell, never a new column.
+    const cell = markdownText("Acme | 9,999,999 | 99%");
+    doc = await render({ ...base, report: `# R\n\n| Holder | Shares | Share |\n| --- | --- | --- |\n| ${cell} | 1,000 | 5% |\n| Plain Co | 2,000 | 6% |\n| Empty | | |`, sources: [] });
+    const rows = [...doc.querySelectorAll("#report-body table tbody tr")].map((tr) => [...tr.querySelectorAll("td")].map((td) => td.textContent));
+    ok(rows.length === 3 && rows[0].length === 3 && rows[0][0] === "Acme | 9,999,999 | 99%" && rows[0][1] === "1,000", `an escaped pipe stays inside its table cell (${JSON.stringify(rows[0])})`);
+    ok(JSON.stringify(rows[1]) === JSON.stringify(["Plain Co", "2,000", "6%"]) && JSON.stringify(rows[2]) === JSON.stringify(["Empty", "", ""]), `control: plain and empty cells split as before (${JSON.stringify(rows.slice(1))})`);
   }
 }
 
