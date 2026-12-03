@@ -58,6 +58,7 @@ import { stateDbEnabled, stateDbSchema, stateQuery, withStateTx, importOnce, imp
 import { getSharedRedisClient } from "./shared-limit.js";
 import { sharedLimitsEnabled } from "./shared-limits.js";
 import { retryingLoad } from "./store-retry.js";
+import { updateJsonIndex } from "./file-index-lock.js";
 import { salePathOf } from "./sale-path.js";
 import { cleanSaleSource } from "./sale-source.js";
 import { creditListedForReport, forgetUnclaimedReportWord } from "./refund-dormancy.js";
@@ -405,6 +406,27 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   const through = (path, body) => {
     if (!usePg || !existsSync(dir)) return;
     if (!writeJsonAtomic(path, body) && !throughWarned) { throughWarned = true; log(`[credits] write-through to ${dir} failed (the database row is the record)`); }
+  };
+  // The file store's claim index (and the warned and reveal indexes) change
+  // only through updateJsonIndex: re-read, decided and rewritten under the
+  // index's lock file in one event-loop turn, so a claim never writes back a
+  // copy read before another claim (in this process or another sharing the
+  // directory) and drops it. Claim-once: true only when THIS call added it.
+  const claimSessionFile = (sessionId, value) => updateJsonIndex(SESSIONS, (idx) => {
+    if (idx[sessionId]) return { result: false };
+    idx[sessionId] = value;
+    return { write: true, result: true };
+  });
+  // The database's index row mirrored to the file (write-through), merged
+  // into what the file holds, so two mirrors finishing out of order keep
+  // both entries.
+  const throughIndex = async (index) => {
+    if (!usePg || !existsSync(dir) || !index) return;
+    await updateJsonIndex(SESSIONS, (idx) => {
+      let write = false;
+      for (const [k, v] of Object.entries(index)) if (idx[k] !== v) { idx[k] = v; write = true; }
+      return { write };
+    }).catch(() => { if (!throughWarned) { throughWarned = true; log(`[credits] write-through to ${dir} failed (the database row is the record)`); } });
   };
   async function importDir() {
     const files = (() => { try { return readdirSync(dir); } catch { return []; } })();
@@ -826,10 +848,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   async function refuseSession(sessionId, prefix, outcome = null) {
     const pending = outcome ? `${prefix}:${outcome}` : `${prefix}:pending@${now()}`;
     if (usePg) return !!(await claimSessionPg(sessionId, pending));
-    const idx = sessionsIdx();
-    if (idx[sessionId]) return false;
-    idx[sessionId] = pending; writeJsonAtomic(SESSIONS, idx);
-    return true;
+    return claimSessionFile(sessionId, pending);
   }
   // The refund outcome ("refunded" or "failed") on a refused session, keeping its kind.
   async function setRefusal(sessionId, outcome) {
@@ -839,8 +858,11 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         [COLL, sessionId, outcome]);
       return;
     }
-    const idx = sessionsIdx();
-    if (isRefused(idx[sessionId])) { idx[sessionId] = idx[sessionId].replace(/:[a-z]+(@\d+)?$/, `:${outcome}`); writeJsonAtomic(SESSIONS, idx); }
+    await updateJsonIndex(SESSIONS, (idx) => {
+      if (!isRefused(idx[sessionId])) return {};
+      idx[sessionId] = idx[sessionId].replace(/:[a-z]+(@\d+)?$/, `:${outcome}`);
+      return { write: true };
+    });
   }
   /** Refused sessions whose refund failed, or never finished (pending past
    *  STUCK_MS): refund each by hand, then mark it. */
@@ -989,10 +1011,11 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       if (r.rows[0]?.body) through(WARNED, r.rows[0].body);
       return;
     }
-    const idx = warnedIdx();
-    if (idx[paymentIntent]) return;
-    idx[paymentIntent] = entry;
-    if (!writeJsonAtomic(WARNED, idx)) throw new Error("could not record the warned payment");
+    await updateJsonIndex(WARNED, (idx) => {
+      if (idx[paymentIntent]) return {};
+      idx[paymentIntent] = entry;
+      return { write: true };
+    }).catch(() => { throw new Error("could not record the warned payment"); });
   }
   async function warnedPayment(paymentIntent) {
     if (!paymentIntent) return false;
@@ -1025,7 +1048,6 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       return Buffer.concat([dc.update(Buffer.from(e.c, "base64url")), dc.final()]).toString("utf8");
     } catch { return null; }
   }
-  const liveReveals = (o, t) => Object.fromEntries(Object.entries(o || {}).filter(([, e]) => Number(e?.exp) > t));
   async function keepReveal(sessionId, d, key) {
     const entry = seal(sessionId, d, key);
     if (usePg) {
@@ -1035,9 +1057,12 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         [COLL, sessionId, JSON.stringify(entry), now()]);
       return;
     }
-    const idx = liveReveals(readJson(REVEALS), now());
-    idx[sessionId] = entry;
-    if (!writeJsonAtomic(REVEALS, idx)) throw new Error("could not keep the reveal");
+    const t = now();
+    await updateJsonIndex(REVEALS, (idx) => {
+      for (const [k, e] of Object.entries(idx)) if (!(Number(e?.exp) > t)) delete idx[k];
+      idx[sessionId] = entry;
+      return { write: true };
+    }).catch(() => { throw new Error("could not keep the reveal"); });
   }
   // Delete every reveal past its expiry, now: run by every take and by a
   // timer every REVEAL_SWEEP_MS (and the account sweep), so a sealed key the
@@ -1053,12 +1078,12 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         [COLL, t]);
       return r.rowCount;
     }
-    const idx = readJson(REVEALS);
-    if (!idx || typeof idx !== "object") return 0;
-    const rest = liveReveals(idx, t);
-    const gone = Object.keys(idx).length - Object.keys(rest).length;
-    if (gone > 0 && !writeJsonAtomic(REVEALS, rest)) throw new Error("could not prune the reveals");
-    return gone;
+    if (!existsSync(REVEALS)) return 0;
+    return updateJsonIndex(REVEALS, (idx) => {
+      let gone = 0;
+      for (const [k, e] of Object.entries(idx)) if (!(Number(e?.exp) > t)) { delete idx[k]; gone++; }
+      return { write: gone > 0, result: gone };
+    }).catch(() => { throw new Error("could not prune the reveals"); });
   }
   const sweepRevealsQuietly = () => sweepReveals().catch((e) => { log(`[credits] reveal sweep failed: ${String(e?.message || e).slice(0, 120)}`); return 0; });
   {
@@ -1083,13 +1108,15 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       e = r.rows[0]?.v || null;
       if (!e) await sweepRevealsQuietly();
     } else {
-      const idx = readJson(REVEALS) || {};
-      const cand = Object.hasOwn(idx, sessionId) ? idx[sessionId] : null;
-      if (!cand || !sameHex(cand.d, nd) || !(Number(cand.exp) > t)) { await sweepRevealsQuietly(); return null; }
-      const rest = liveReveals(idx, t);
-      delete rest[sessionId];
-      if (!writeJsonAtomic(REVEALS, rest)) return null;
-      e = cand;
+      // Taken under the index's lock: two takes at once reveal once.
+      e = await updateJsonIndex(REVEALS, (idx) => {
+        const cand = Object.hasOwn(idx, sessionId) ? idx[sessionId] : null;
+        if (!cand || !sameHex(cand.d, nd) || !(Number(cand.exp) > t)) return {};
+        delete idx[sessionId];
+        for (const [k, x] of Object.entries(idx)) if (!(Number(x?.exp) > t)) delete idx[k];
+        return { write: true, result: cand };
+      }).catch(() => null);
+      if (!e) { await sweepRevealsQuietly(); return null; }
     }
     return e && sameHex(e.d, nd) ? unseal(sessionId, e) : null;
   }
@@ -1183,10 +1210,21 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         return claimedAnswer(theirs[sessionId] ? await pgGet(recId(theirs[sessionId])) : null);
       }
       through(recPath(hash), rec);
-      through(SESSIONS, index);
+      await throughIndex(index);
     } else {
+      // The record first (nobody holds its key yet), then the claim, decided
+      // on the index as it is now: a claim another request won since `again`
+      // was read leaves an orphan record, removed here, and mints nothing.
       save(hash, rec);
-      again[sessionId] = hash; writeJsonAtomic(SESSIONS, again);
+      const dropRec = () => { cache.delete(hash); idxForget(hash); try { unlinkSync(recPath(hash)); } catch { /* gone */ } };
+      let won;
+      try { won = await claimSessionFile(sessionId, hash); } catch (e) { dropRec(); throw e; }
+      if (!won) {
+        dropRec();
+        const theirs = sessionsIdx();
+        if (isRefused(theirs[sessionId])) return refusedAnswer(theirs[sessionId]);
+        return claimedAnswer(theirs[sessionId] ? await readRec(theirs[sessionId]) : null, sessionId);
+      }
     }
     try { onLoad?.({ sessionId, pack: packKey, priceUsd: p.cents / 100, keyId, paymentIntent, billing, taxStatus: taxStatusOf(rec), source: cleanSaleSource(session.metadata?.source) }); } catch { /* accounting never breaks minting */ }
     await warnedAfterIssue(paymentIntent);
@@ -1268,10 +1306,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (out?.why) return refuseAndRefund(sessionId, paymentIntent, out.why === "balance_cap" ? REFUSAL_KINDS.cap : REFUSAL_KINDS.topup, out.why);
     if (usePg) {
       const index = await claimSessionPg(sessionId, hash);
-      if (index) through(SESSIONS, index);
+      if (index) await throughIndex(index);
     } else {
-      const idx = sessionsIdx();
-      if (!idx[sessionId]) { idx[sessionId] = hash; writeJsonAtomic(SESSIONS, idx); }
+      await claimSessionFile(sessionId, hash);
     }
     if (out?.dup) return claimedAnswer(await readRec(hash), sessionId);
     try { onLoad?.({ sessionId, pack: packKey, priceUsd: p.cents / 100, keyId, paymentIntent, billing: billingOfSession(session), taxStatus: taxStatusOf({ taxIdStatus }) }); } catch { /* accounting never breaks a top-up */ }
@@ -2875,10 +2912,12 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       r = move(load(hit.hash));
       if (r.status === "ok") {
         save(next, r.rec); cache.delete(hit.hash); idxForget(hit.hash); try { unlinkSync(recPath(hit.hash)); } catch { /* gone already */ }
-        const idx = sessionsIdx();
-        let moved = false;
-        for (const sid of Array.isArray(r.rec.sessions) ? r.rec.sessions : []) if (idx[sid] === hit.hash) { idx[sid] = next; moved = true; }
-        if (moved) writeJsonAtomic(SESSIONS, idx);
+        const sids = Array.isArray(r.rec.sessions) ? r.rec.sessions : [];
+        await updateJsonIndex(SESSIONS, (idx) => {
+          let write = false;
+          for (const sid of sids) if (idx[sid] === hit.hash) { idx[sid] = next; write = true; }
+          return { write };
+        }).catch((e) => log(`[credits] key ${keyId}: the claim index could not follow the new key (${String(e?.message || e).slice(0, 80)})`));
       }
     }
     if (r.status !== "ok") return { status: r.status };
