@@ -72,6 +72,9 @@ const ENTRIES = [
     date: "2026-12-02",
     title: "Signed purchase receipts and clearer quotes",
     items: [
+      "Payments: A route-and-execute answer whose person-data check cannot read it to the end is withheld and answered 502, so it is not charged.",
+      "Payments: A wallet this server blocked is refused on MPP sessions, Tempo and subscriptions as on x402; a blocked wallet's Tempo push that landed and was never served is booked as owed and repaid after on-chain proof.",
+      "Payments: Report products read names, titles and links taken from filings and fetched pages as quoted data, never as evidence for their figures, and the Sources list escapes them.",
       "Payments: While this server signs receipts, the receipt on a route-and-execute call that bought from an outside seller also carries `purchaseReceipt`, a signed record of that purchase (seller URL, price, chain, settlement transaction, request and result digests, and no payer) that `POST /api/receipts/verify` checks.",
       "Payments: A metered /v1 quote is the request's worst-case usage at the route's metered price plus a fixed part for its one settlement; a request with almost no model work is quoted at the route's listed starting price.",
       "Payments: An `upto` payment settles the usage plus that same fixed part, never more than the quote the buyer signed.",

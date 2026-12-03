@@ -8,6 +8,14 @@ carries its own version on npm.
 
 ### 2026-12-02 (Signed purchase receipts and clearer quotes)
 Payments:
+- A route-and-execute answer whose person-data check cannot read it to the
+  end is withheld and answered 502, so it is not charged.
+- A wallet this server blocked is refused on MPP sessions, Tempo and
+  subscriptions as on x402; a blocked wallet's Tempo push that landed and was
+  never served is booked as owed and repaid after on-chain proof.
+- Report products read names, titles and links taken from filings and
+  fetched pages as quoted data, never as evidence for their figures, and the
+  Sources list escapes them.
 - While this server signs receipts, the receipt on a route-and-execute call
   that bought from an outside seller also carries `purchaseReceipt`, a signed
   record of that purchase (seller URL, price, chain, settlement transaction,
