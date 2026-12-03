@@ -248,14 +248,22 @@ try {
 
   // ---- FIFO (in a child under a deadline: a blocking open fails there instead of hanging here) ----
   {
-    // A path that climbs out of its directory, or carries a NUL, is refused
-    // before any open; CONTROL: the same name inside the directory is read.
+    // A path carrying a NUL, or whose own name is `.` or `..`, is refused
+    // before any open; a directory named with `..` (an operator's relative
+    // data directory) is resolved and used like any other.
     {
       const pf = await import("../src/private-file.js");
       const inside = join(dir, "inside.json");
       pf.privateWriteAtomic(inside, "{}");
       const code = (fn) => { try { fn(); return "ok"; } catch (e) { return e.code; } };
-      ok(code(() => pf.privateReadText(`${dir}/sub/../inside.json`)) === "EPRIVATEFILE" && code(() => pf.privateAppend(`${dir}/../x.json`, "x")) === "EPRIVATEFILE" && code(() => pf.privateReadText(`${inside}\u0000x`)) === "EPRIVATEFILE", "a climbing or NUL path is refused before any open");
+      ok(code(() => pf.privateReadText(`${inside}\u0000x`)) === "EPRIVATEFILE" && code(() => pf.privateAppend(`${dir}/sub/..`, "x")) === "EPRIVATEFILE" && code(() => pf.privateWriteAtomic(`${dir}/.`, "x")) === "EPRIVATEFILE", "a NUL path, or a name of `..` or `.`, is refused before any open");
+      mkdirSync(join(dir, "sub"), { recursive: true });
+      ok(pf.privateReadText(`${dir}/sub/../inside.json`) === "{}", "a directory named with `..` is resolved: the file inside it is read");
+      const rel = relative(process.cwd(), join(dir, "rel-data"));
+      ok(rel.split(/[\\/]/).includes(".."), `the relative directory climbs (${rel})`);
+      pf.privateAppend(join(rel, "rows.ndjson"), "a\n", { mkdir: true });
+      pf.privateWriteAtomic(join(rel, "doc.json"), "{}");
+      ok(readFileSync(join(dir, "rel-data", "rows.ndjson"), "utf8") === "a\n" && mode(join(dir, "rel-data", "doc.json")) === 0o600, "a relative data directory with `..` is written through, files private");
       ok(pf.privateReadText(inside) === "{}", "CONTROL: the same file by its own path is read");
     }
     const fifo = join(dir, "fifo");
@@ -452,6 +460,79 @@ try {
       console.log(JSON.stringify({ db: md(f), wal: md(f + "-wal"), shm: md(f + "-shm"), dir: md(${JSON.stringify(dirname(sf))}) }));`,
     { SALES_LEDGER_DB: sf });
     ok(out?.db === 0o600 && out?.wal === 0o600 && out?.shm === 0o600 && out?.dir === 0o700, `the sales ledger, its -wal and -shm are 0600 in a 0700 directory (${JSON.stringify(out)})`);
+  }
+  // ---- the cross-process lock ----
+  {
+    const { privateLockSync, privateLockHost } = await import("../src/private-file.js");
+    const lock = join(dir, "ledger.lock");
+    // held(): true while the lock is this take's, false once another took it over.
+    const release = privateLockSync(lock, { waitMs: 50 });
+    ok(typeof release === "function" && release.held?.() === true, "a taken lock reads held");
+    const mine = JSON.parse(readFileSync(lock, "utf8"));
+    ok(mine.host === privateLockHost() && mine.pid === process.pid && /^[0-9a-f]{32}$/.test(mine.token), "the lock names its token, pid and host");
+    privateWriteAtomic(lock, JSON.stringify({ token: "thief", pid: process.pid, host: privateLockHost(), at: Date.now() }));
+    ok(release.held() === false, "a lock taken over since reads not held (the holder abandons its write)");
+    release();
+    ok(JSON.parse(readFileSync(lock, "utf8")).token === "thief", "releasing a lost lock leaves the new holder's lock");
+    rmSync(lock);
+    // A pid is judged only on the host that wrote it.
+    const dead = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" });
+    const deadPid = Number(dead.stdout);
+    let alive = true; try { process.kill(deadPid, 0); } catch { alive = false; }
+    ok(Number.isInteger(deadPid) && !alive, `the planted holder's pid is gone (${deadPid})`);
+    privateWriteAtomic(lock, JSON.stringify({ token: "far", pid: deadPid, host: "another-container|pid:[1]|boot", at: Date.now() }));
+    ok(privateLockSync(lock, { waitMs: 30, staleMs: 60_000 }) === null, "a fresh lock from another host is not taken over by its pid (another pid namespace)");
+    privateWriteAtomic(lock, JSON.stringify({ token: "far", pid: deadPid, host: "another-container|pid:[1]|boot", at: Date.now() - 120_000 }));
+    const r2 = privateLockSync(lock, { waitMs: 30, staleMs: 60_000 });
+    ok(typeof r2 === "function" && r2.held(), "a lock from another host older than the stale age is taken over");
+    r2();
+    privateWriteAtomic(lock, JSON.stringify({ token: "near", pid: deadPid, host: privateLockHost(), at: Date.now() }));
+    const r3 = privateLockSync(lock, { waitMs: 30, staleMs: 60_000 });
+    ok(typeof r3 === "function" && r3.held(), "CONTROL: a fresh lock this host's dead pid left is taken over at once");
+    r3();
+    privateWriteAtomic(lock, JSON.stringify({ token: "old", pid: deadPid, at: Date.now() }));
+    ok(privateLockSync(lock, { waitMs: 30, staleMs: 60_000 }) === null, "a fresh lock with no host is judged by its age, not its pid");
+    rmSync(lock);
+  }
+
+  // ---- the database file is the one checked ----
+  {
+    const { default: Database } = await import("better-sqlite3");
+    const { openPrivateDatabase } = await import("../src/private-file.js");
+    const f = join(dir, "swap", "victim.db");
+    const other = join(dir, "swap-other.db");
+    writeFileSync(other, ""); chmodSync(other, 0o600);
+    // A constructor that swaps a link in at the path before it opens (the
+    // window between the check and the driver's open by name).
+    let closed = false;
+    const Swapping = function (file, options) {
+      rmSync(file); symlinkSync(other, file);
+      const db = new Database(file, options);
+      return { close: () => { closed = true; db.close(); } };
+    };
+    let threw = null; try { openPrivateDatabase(Swapping, f); } catch (e) { threw = e; }
+    ok(isPrivateFileRefusal(threw) && closed, `a database path swapped for a link during the open is refused and closed (${threw?.message})`);
+    const g = join(dir, "swap", "kept.db");
+    const db = openPrivateDatabase(Database, g);
+    db.exec("CREATE TABLE t (x INTEGER)");
+    ok(mode(g) === 0o600, "CONTROL: an open with no swap answers the database");
+    db.close();
+  }
+
+  // ---- a server booted on a relative data directory that climbs ----
+  {
+    const { bootServer } = await import("./lib/boot-server.js");
+    const data = join(dir, "srvdata-rel");
+    mkdirSync(data, { recursive: true });
+    const rel = relative(ROOT, data); // bootServer runs the server from the repo root
+    ok(rel.startsWith(".."), `the server's data directory is relative and climbs (${rel})`);
+    let srv = null, health = null, err = null;
+    try {
+      srv = await bootServer({ env: { FREE_MODE: "true", AGENT402_DATA_DIR: rel, POW_DB_PATH: "" }, timeoutMs: 90_000 });
+      health = (await fetch(`${srv.url}/health`)).status;
+    } catch (e) { err = e; } finally { if (srv) await srv.stop(); }
+    ok(health === 200, `a FREE_MODE server with AGENT402_DATA_DIR=${rel} boots and answers /health (${health ?? String(err?.message).slice(0, 300)})`);
+    ok(existsSync(join(data, "agent402-pow.db")) && mode(join(data, "agent402-pow.db")) === 0o600, "its proof-of-work database is in that directory, 0600");
   }
 } finally {
   console.error = realError;
