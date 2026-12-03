@@ -9,7 +9,8 @@
 // wants the image read at its own size says "auto" or "original" and is
 // quoted for that), and the estimate is the provider's own arithmetic on the
 // level sent: from the picture's real width and height when it rides in the
-// request (a data: URL), and the level's most when it is a link.
+// request (a data: URL), and the level's most when it is a link. A size a
+// caller writes on a part never lowers either figure (partTokens).
 // Token counts, not prices. Pure, bounded, never throws.
 import { imageSize } from "./image-size.js";
 
@@ -110,10 +111,21 @@ export function imagePartsOf(body) {
   return out;
 }
 /** Tokens for one image part on a patch family, at the level the part names;
- *  a part that names none is read at the provider's own size. */
+ *  a part that names none is read at the provider's own size.
+ *  The size priced is never one a caller chose below the picture: a part that
+ *  carries its picture (a data: URL) is priced at the size its header reads,
+ *  and a w/h on it may only raise that; a part that carries a link is priced
+ *  at the level's most, whatever w/h it holds. Only a server-built probe
+ *  holds no url at all, and only there is w/h the size (imageProbeFields). */
 export function partTokens(family, part) {
-  const url = typeof part?.image_url === "string" ? part.image_url : part?.image_url?.url;
+  const raw = typeof part?.image_url === "string" ? part.image_url : part?.image_url?.url;
   const detail = part?.image_url?.detail ?? part?.detail;
-  const size = part?.w > 0 && part?.h > 0 ? { width: part.w, height: part.h } : inlineImageSize(url);
-  return patchImageTokens(family, typeof detail === "string" ? levelOf(detail) : "original", size);
+  const level = typeof detail === "string" ? levelOf(detail) : "original";
+  const w = Number(part?.w), h = Number(part?.h);
+  const hint = w > 0 && h > 0 && Number.isFinite(w) && Number.isFinite(h) ? { width: w, height: h } : null;
+  if (raw === undefined || raw === null) return patchImageTokens(family, level, hint);
+  const real = inlineImageSize(raw);
+  if (!real) return patchImageTokens(family, level, null);
+  const atReal = patchImageTokens(family, level, real);
+  return hint ? Math.max(atReal, patchImageTokens(family, level, hint)) : atReal;
 }

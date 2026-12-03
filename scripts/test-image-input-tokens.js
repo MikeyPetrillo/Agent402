@@ -102,6 +102,14 @@ ok(imageTokenRows().every((r) => typeof r.prefix === "string" && r.prefix.includ
   ok(tok(msgs(part(png(6000, 4000), "auto"))) === Math.ceil(188 * 125 * 1.2) && tok(msgs(part("https://example.com/big.jpg", "auto"))) === 36000 && tok(msgs(part(png(6000, 4000), "low"))) === Math.ceil(176 * 1.2), "a caller who asks for the image's own size is quoted for it; low is low");
   ok(tok(msgs(part("https://example.com/big.jpg"))) === 36000, "a part that reaches the estimate with no level named is priced at the provider's own size, never under");
   ok(imageTokensOfBody({ model: M, messages: [] }, 2) === 72000 && imageTokensOfBody({ model: "anthropic/claude-opus-5.5", messages: msgs(part(png(64, 64))) }, 1) === 4784 && imageTokensOfBody({ model: M }, 0) === 0, "an image the body does not hold is the family's most; another family keeps its figure");
+  // A size a caller writes on a part never lowers the estimate: the picture's
+  // own header is read when it rides in the request, and a link is the level's most.
+  const sized = (url, detail, w, h) => ({ type: "image_url", image_url: { url, ...(detail ? { detail } : {}) }, w, h });
+  const big = png(4096, 4096);
+  ok(tok(msgs(sized(big, "high", 1, 1))) === tok(msgs(part(big, "high"))) && tok(msgs(sized(big, "auto", 1, 1))) === Math.ceil(128 * 128 * 1.2) && tok(msgs(sized(big, "low", 1, 1))) === Math.ceil(256 * 1.2), `a large inline picture labelled 1x1 is priced at its real size (${tok(msgs(sized(big, "auto", 1, 1)))} tokens at auto)`);
+  ok(tok(msgs(sized(png(640, 480), "auto", 6000, 4000))) === Math.ceil(188 * 125 * 1.2) && tok(msgs(sized(png(640, 480), "auto", 320, 240))) === Math.ceil(300 * 1.2), "a declared size above the picture's raises the estimate; one below it changes nothing");
+  ok(tok(msgs(sized("https://example.com/big.jpg", "high", 1, 1))) === 3000 && tok(msgs(sized("https://example.com/big.jpg", "auto", 1, 1))) === 36000 && tok(msgs(sized("data:image/png;base64,AAAA", "auto", 1, 1))) === 36000, "a link, or a picture whose header cannot be read, labelled 1x1 is priced at the level's most");
+  ok(tok(msgs({ type: "input_image", detail: "high", w: 640, h: 480 })) === Math.ceil(300 * 1.2) && tok(msgs({ type: "image", w: 640, h: 480 })) === Math.ceil(300 * 1.2) && tok(msgs({ type: "image" })) === 36000, "a server-built probe, which holds no url, is priced at the size it carries");
   // The chat wire's own validation is where the default is written.
   try {
     const { validateRequest } = await import("../src/tools/llm-gateway-kit.js");
@@ -109,6 +117,8 @@ ok(imageTokenRows().every((r) => typeof r.prefix === "string" && r.prefix.includ
     const v = validateRequest({ model: M, messages: caller, max_tokens: 64 }, "v1-chat-metered", { clamp: false });
     const levels = v.messages[0].content.slice(1).map((b) => b.image_url.detail);
     ok(JSON.stringify(levels) === JSON.stringify(["high", "low"]) && caller[0].content[1].image_url.detail === undefined && imageTokensOfBody(v, 2) === 3000 + Math.ceil(16 * 12 * 1.2), `a validated chat body on a patch family goes out at high where no level was named (${JSON.stringify(levels)})`);
+    const forged = validateRequest({ model: M, messages: msgs(sized(big, undefined, 1, 1), sized("https://example.com/big.jpg", "auto", 1, 1)), max_tokens: 64 }, "v1-chat-metered", { clamp: false });
+    ok(imageTokensOfBody(forged, 2) === tok(msgs(part(big, "high"))) + 36000, `a validated chat body's caller-written w/h does not lower its quote (${imageTokensOfBody(forged, 2)})`);
     const other = validateRequest({ model: "anthropic/claude-haiku-5.5", messages: msgs(part("https://example.com/a.png")), max_tokens: 64 }, "v1-chat-metered", { clamp: false });
     ok(other.messages[0].content[1].image_url.detail === undefined, "a validated chat body on another family names no level");
   } catch (e) { ok(false, `the chat wire validated (${e.message})`); }
