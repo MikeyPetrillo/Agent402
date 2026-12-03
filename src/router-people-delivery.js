@@ -422,7 +422,7 @@ const CELL_SPLIT = new Set([9, 44, 59, 124]);
 // A line break in a value's cells: the cells after it are a group of their own.
 const LINE = Symbol("line");
 // The cells of a value: split on line breaks, tabs, commas, semicolons,
-// pipes and a spaced dash, by one pass.
+// pipes, a spaced dash, a sentence's end and a colon, by one pass.
 function cellsOf(s, budget) {
   budget.spend(s.length + 1);
   const out = [];
@@ -432,10 +432,30 @@ function cellsOf(s, budget) {
     if (c === 10 || c === 13) { if (i > start) out.push(s.slice(start, i)); out.push(LINE); start = i + 1; continue; }
     let cut = CELL_SPLIT.has(c) ? 1 : 0;
     if (!cut && c === 32 && i + 2 < s.length && s.charCodeAt(i + 2) === 32) { const d = s.charCodeAt(i + 1); if (d === 45 || d === 8211 || d === 8212) cut = 3; }
+    // A sentence's end (". " after a lowercase letter, so an initial such as
+    // "Q. Doe" stays whole) and a colon before a space part cells too.
+    if (!cut && (c === 46 || c === 58) && i + 1 < s.length && s.charCodeAt(i + 1) === 32 && (c === 58 || (i > 0 && s.charCodeAt(i - 1) >= 97 && s.charCodeAt(i - 1) <= 122))) cut = 2;
     if (cut) { if (i > start) out.push(s.slice(start, i)); start = i + cut; i += cut - 1; }
   }
   if (start < s.length) out.push(s.slice(start));
   return out;
+}
+
+// Whether a value's text is a table rather than prose: tab-separated, or at
+// least two lines that each split into the same number (three or more) of
+// cells. One sentence with commas in it is prose.
+function tabular(v, cells) {
+  if (v.indexOf("\t") >= 0) return true;
+  let lineCells = 0, first = -1, rows = 0;
+  for (const c of cells) {
+    if (c === LINE) {
+      if (lineCells >= 3) { if (first < 0) first = lineCells; if (lineCells === first) rows++; }
+      lineCells = 0; continue;
+    }
+    lineCells++;
+  }
+  if (lineCells >= 3) { if (first < 0) first = lineCells; if (lineCells === first) rows++; }
+  return rows >= 2;
 }
 
 /** What an answer holds of a person read through its structure: `row` when
@@ -449,13 +469,16 @@ export function personStructure(body, echoed = () => false, { onOverflow = null,
   // Atoms of one container (a record's keys and values, an array's values,
   // one line of delimited text) are one group: pieces in the same group are
   // near however far apart, so padding a row does not part them.
-  let at = -1, group = 0, groups = 0;
+  let at = -1, group = 0, groups = 0, src = 0, srcs = 0;
   let name = null, job = null, contact = null, word = null;
   const near = (x) => x && (at - x.at <= LEAD_WINDOW || x.group === group);
+  // A match whose pieces all came from one piece of running text (a value
+  // that is prose, not a table) is weak: withheld, never a reason to bar.
+  const prose = (...xs) => xs.every((x) => x.src && x.src === xs[0].src);
   const check = () => {
     if (!near(name)) return;
-    if (near(contact) && contact.kind === "email" && localNamesPerson(contact.local, name.words) && !(name.sent && contact.sent)) { out.row = true; out.pattern = "person_contact"; return; }
-    if (near(job) && near(contact) && !(name.sent && job.sent)) { out.row = true; out.pattern = "person_role_row"; }
+    if (near(contact) && contact.kind === "email" && localNamesPerson(contact.local, name.words) && !(name.sent && contact.sent)) { out.row = true; out.pattern = "person_contact"; out.prose = prose(name, contact); return; }
+    if (near(job) && near(contact) && !(name.sent && job.sent)) { out.row = true; out.pattern = "person_role_row"; out.prose = prose(name, job, contact); }
   };
   // A cell's letters core (padding and format characters dropped) read as
   // a name; `sent` reads whether the router sent it.
@@ -463,12 +486,12 @@ export function personStructure(body, echoed = () => false, { onOverflow = null,
     if (core.length > 80 || core.length < 2) return false;
     const c0 = core.charCodeAt(0);
     if (c0 < 65 || c0 > 90) return false;
-    if (PERSON_NAME_RE.test(core) && !COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) { name = { at, group, words: core.replace(/ [A-Z]\./, "").split(" "), sent: sent() }; return true; }
-    if (LAST_FIRST_RE.test(core)) { const [l, f] = core.split(", "); if (!COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) { name = { at, group, words: [f, l], sent: sent() }; return true; } }
+    if (PERSON_NAME_RE.test(core) && !COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) { name = { at, group, src, words: core.replace(/ [A-Z]\./, "").split(" "), sent: sent() }; return true; }
+    if (LAST_FIRST_RE.test(core)) { const [l, f] = core.split(", "); if (!COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) { name = { at, group, src, words: [f, l], sent: sent() }; return true; } }
     if (NAME_WORD_RE.test(core) && !COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) {
-      const w = { at, w: core, sent: sent() };
+      const w = { at, w: core, src, sent: sent() };
       const joined = word && at - word.at <= 2;
-      if (joined) name = { at, group, words: [word.w, core], sent: word.sent && w.sent };
+      if (joined) name = { at, group, src: word.src === src ? src : 0, words: [word.w, core], sent: word.sent && w.sent };
       word = w;
       return joined;
     }
@@ -482,10 +505,10 @@ export function personStructure(body, echoed = () => false, { onOverflow = null,
     const core = lettersCore(normValue(s));
     const sentOf = () => echoed(core) || echoed(s);
     if (nameAtom(core, sentOf)) { check(); return out.row; }
-    if (core.length <= 80 && JOB_VALUE_RE.test(core)) { job = { at, group, sent: sentOf() }; check(); return out.row; }
+    if (core.length <= 80 && JOB_VALUE_RE.test(core)) { job = { at, group, src, sent: sentOf() }; check(); return out.row; }
     if (!businessKey) {
       const c = contactIn(s);
-      if (c) { contact = { at, group, kind: c.kind, local: c.local || null, sent: c.address ? echoed(c.address) : sentOf() }; check(); }
+      if (c) { contact = { at, group, src, kind: c.kind, local: c.local || null, sent: c.address ? echoed(c.address) : sentOf() }; check(); }
     }
     return out.row;
   };
@@ -502,11 +525,14 @@ export function personStructure(body, echoed = () => false, { onOverflow = null,
       budget.spend(v.length + 1);
       const cells = cellsOf(v, budget);
       const outer = group;
+      // Running text, not a table: its pieces share one source id.
+      src = cells.length > 1 && !tabular(v, cells) ? ++srcs : 0;
       for (const c of cells) {
         if (c === LINE) { group = ++groups; continue; }
         if (valueAtom(c, businessKey)) return true;
       }
       group = outer;
+      src = 0;
       if (!cells.length) at++;
       return false;
     }
@@ -586,7 +612,9 @@ export function scanPersonData(body, { sent = null, workMax = SCAN_WORK_MAX, onW
   let structure;
   try { structure = personStructure(body, echoed, { onOverflow, budget }); } catch (e) { return done(e instanceof ScanBudgetSpent ? { ...unscanned, budget: true } : unscanned); }
   if (!complete) return done(unscanned);
-  if (structure.row) return done({ pattern: structure.pattern || "person_role_row" });
+  // A lead record found inside running text (an article's sentence) is
+  // withheld but weak: it excludes the payer and never bars the seller.
+  if (structure.row) return done({ pattern: structure.pattern || "person_role_row", ...(structure.prose ? { weak: true, prose: true } : {}) });
   try {
     // Four linear passes over the text, each charged its length up front
     // and its matches as they come.

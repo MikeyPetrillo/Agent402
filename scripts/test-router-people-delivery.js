@@ -536,6 +536,27 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   }
 }
 
+// --- a lead record inside running text is withheld but weak (never bars);
+// a structured lead list is strong.
+{
+  const article = { headline: "Bakery expands downtown", body: "The shop opens Monday. John Smith, manager of Blue Ridge Bakery, said orders can be placed by phone, call 828-555-0100, starting this week.\nThe owners plan a second site next year." };
+  const hit = scanPersonData(article);
+  ok(hit?.pattern === "person_role_row" && hit?.weak === true, `a lead sentence inside an article is withheld as a weak hit (${JSON.stringify(hit)})`);
+  const A = listing(60);
+  for (let i = 0; i < 6; i++) {
+    let threw = null;
+    try { await build([A], { [A.url]: article }).tool.handler({ task: "zk proof", include: "external" }, { ip: `198.51.100.${120 + i}` }); } catch (e) { threw = e; }
+    ok(threw?.statusCode === 502, `the article answer is withheld for payer ${i + 1}`);
+  }
+  ok(await waitUntil(() => people.peopleDataExcluded?.(A.seller, "ip:198.51.100.125") === true, { deadlineMs: 5000 }) && !peopleDataBarred(A.seller), "six payers' article hits exclude each payer and never bar the content seller");
+  const csv = "name,title,phone\nJane Doe,Owner,+1 919 555 0142\nJohn Roe,Broker,+1 919 555 0143\nAnn Lee,Accountant,+1 919 555 0144\n";
+  const c = scanPersonData({ raw: csv });
+  ok(c?.pattern === "person_role_row" && !c?.weak, `a three-row CSV lead list is a strong hit (${JSON.stringify(c)})`);
+  const B = listing(61);
+  for (const ip of ["198.51.100.130", "198.51.100.131"]) { try { await build([B], { [B.url]: { raw: csv } }).tool.handler({ task: "zk proof", include: "external" }, { ip }); } catch { /* the 502 */ } }
+  ok(await waitUntil(() => peopleDataBarred(B.seller), { deadlineMs: 5000 }), "a three-row CSV lead list from two payers bars the seller");
+}
+
 // --- the operator route, on a booted server: token-authed (404 without),
 // 400 without a seller, 200 with the lift in the operator view.
 {
