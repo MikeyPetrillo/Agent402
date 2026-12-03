@@ -120,6 +120,34 @@ await test("a changed price, payTo, network, asset or scheme is refused; a short
   assert.equal(verifyOffer(jws, { ...at(0), method: "GET" }).reason, "method_mismatch");
 });
 
+await test("an accept carrying both amount and maxAmountRequired: agreeing verifies, disagreeing is refused and never signed", async () => {
+  const both = { ...PR.accepts[0], maxAmountRequired: PR.accepts[0].amount };
+  assert.equal(verifyOffer(jws, { ...at(0), accept: both }).valid, true, "agreeing fields verify");
+  assert.equal(verifyOffer(jws, { ...at(0), paymentRequired: { ...PR, accepts: [both, PR.accepts[1]] } }).valid, true, "agreeing fields in a list verify");
+  const split = { ...PR.accepts[0], maxAmountRequired: "999999" };
+  assert.equal(acceptDigest(split), acceptDigest(PR.accepts[0]), "the canonical digest form is unchanged");
+  const one = verifyOffer(jws, { ...at(0), accept: split });
+  assert.deepEqual([one.valid, one.reason], [false, "amount_fields_disagree"]);
+  const list = verifyOffer(jws, { ...at(0), paymentRequired: { ...PR, accepts: [split, PR.accepts[1]] } });
+  assert.deepEqual([list.valid, list.reason], [false, "amount_fields_disagree"]);
+  assert.equal(checkOfferSubmission({ offer: jws, accept: split }, { keys, now: T0 }).detail, OFFER_REASON_TEXT.amount_fields_disagree);
+  assert.equal(buildOfferRecord({ method: "GET", paymentRequired: { ...PR, accepts: [split, PR.accepts[1]] }, now: T0 }), null, "the signer never signs a split accept");
+  assert.notEqual(buildOfferRecord({ method: "GET", paymentRequired: { ...PR, accepts: [both, PR.accepts[1]] }, now: T0 }), null, "agreeing fields are signed");
+});
+
+await test("a PAYMENT-REQUIRED that names no resource is refused; the intact one verifies", async () => {
+  assert.equal(verifyOffer(jws, { ...at(0), paymentRequired: PR, method: "POST" }).valid, true, "control: the intact object verifies");
+  for (const stripped of [{ accepts: PR.accepts }, { ...PR, resource: undefined }, { ...PR, resource: {} }, { ...PR, resource: "" }, { ...PR, resource: { url: 7 } }]) {
+    const v = verifyOffer(jws, { ...at(0), paymentRequired: stripped, method: "POST" });
+    assert.deepEqual([v.valid, v.reason], [false, "resource_missing"], JSON.stringify(stripped.resource ?? null));
+    // A caller-named resource does not stand in for the missing one.
+    assert.equal(verifyOffer(jws, { ...at(0), paymentRequired: stripped, resource: record.resource }).reason, "resource_missing");
+  }
+  // Both named: each must equal the record's.
+  assert.equal(verifyOffer(jws, { ...at(0), paymentRequired: { ...PR, resource: { url: "https://example.test/api/other" } }, resource: record.resource }).reason, "resource_mismatch");
+  assert.equal(checkOfferSubmission({ offer: jws, paymentRequired: { accepts: PR.accepts } }, { keys, now: T0 }).detail, OFFER_REASON_TEXT.resource_missing);
+});
+
 await test("a forged or altered offer is refused: every record field, the signature, the header, another key, another protocol's token", async () => {
   const [h, p, s] = jws.split(".");
   const reRecord = (change) => `${h}.${Buffer.from(JSON.stringify({ ...record, ...change })).toString("base64url")}.${s}`;
@@ -231,7 +259,7 @@ await test("the free check reads a submission: the header value or the object, a
   assert.equal(checkOfferSubmission({ offer, accept: PR.accepts[2] }).valid, true);
   const bad = checkOfferSubmission({ offer, accept: { ...PR.accepts[0], amount: "1" } });
   assert.deepEqual([bad.valid, bad.reason, bad.detail], [false, "accept_not_in_offer", OFFER_REASON_TEXT.accept_not_in_offer]);
-  assert.equal(checkOfferSubmission({ offer, paymentRequired: "%%%" }).reason, "accept_not_in_offer");
+  assert.equal(checkOfferSubmission({ offer, paymentRequired: "%%%" }).reason, "resource_missing");
   assert.equal(checkOfferSubmission({}).reason, "not_an_offer");
   assert.equal(checkOfferSubmission({ offer, method: "GET" }).reason, "method_mismatch");
 });

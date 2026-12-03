@@ -109,6 +109,13 @@ export function offerAcceptDigest(accept) {
   const canonical = [str(a.scheme), str(a.network), str(a.asset), str(a.payTo), str(a.amount ?? a.maxAmountRequired)].join("\n");
   return createHash("sha256").update(canonical, "utf8").digest().subarray(0, 16).toString("base64url");
 }
+// An accept whose amount and v1 maxAmountRequired are both present and differ:
+// the digest reads amount, a v1 payer pays maxAmountRequired, so it never verifies.
+const offerAmountsDisagree = (accept) => {
+  const a = accept && typeof accept === "object" ? accept : {};
+  return a.amount != null && a.maxAmountRequired != null && str(a.amount) !== str(a.maxAmountRequired);
+};
+const offerResourceOf = (pr) => (typeof pr?.resource === "string" ? pr.resource : typeof pr?.resource?.url === "string" ? pr.resource.url : null);
 
 /**
  * @param {string} offer  the Agent402-Offer header value
@@ -119,7 +126,8 @@ export function offerAcceptDigest(accept) {
  * @param {string} [opts.method]    checked against the signed method
  * @param {string} [opts.resource]  checked against the signed resource
  * @param {object} [opts.accept]    the accept about to be paid: it must be one the offer lists
- * @param {object} [opts.paymentRequired]  the decoded PAYMENT-REQUIRED: its resource and every accept must match
+ * @param {object} [opts.paymentRequired]  the decoded PAYMENT-REQUIRED: it must name a resource, and that resource and every accept must match
+ * An accept whose amount and maxAmountRequired both appear and differ is refused (amount_fields_disagree).
  * @param {number} [opts.now]  ms; [opts.clockSkewSeconds] default 30
  * @returns {Promise<{valid:boolean, reason:string|null, kid?:string, record?:object, checks?:object}>}
  */
@@ -155,12 +163,20 @@ export async function verifyOffer(offer, { keys = null, baseUrl = "https://agent
   if (!checks.issued) return fail("not_yet_valid");
   if (method != null) { checks.method = str(method).toUpperCase() === record.method; if (!checks.method) return fail("method_mismatch"); }
   const pr = paymentRequired && typeof paymentRequired === "object" ? paymentRequired : null;
-  const wantResource = resource != null ? resource : pr ? (typeof pr.resource === "string" ? pr.resource : pr.resource?.url) : null;
-  if (wantResource != null) { checks.resource = wantResource === record.resource; if (!checks.resource) return fail("resource_mismatch"); }
+  const prResource = pr ? offerResourceOf(pr) : null;
+  if (pr && !prResource) { checks.resource = false; return fail("resource_missing"); }
+  if (resource != null || prResource != null) {
+    checks.resource = (resource == null || resource === record.resource) && (prResource == null || prResource === record.resource);
+    if (!checks.resource) return fail("resource_mismatch");
+  }
   const listed = new Set(record.accepts);
-  if (accept != null) { checks.accept = listed.has(offerAcceptDigest(accept)); if (!checks.accept) return fail("accept_not_in_offer"); }
+  if (accept != null) {
+    if (offerAmountsDisagree(accept)) { checks.accept = false; return fail("amount_fields_disagree"); }
+    checks.accept = listed.has(offerAcceptDigest(accept)); if (!checks.accept) return fail("accept_not_in_offer");
+  }
   if (pr) {
     const all = Array.isArray(pr.accepts) ? pr.accepts : [];
+    if (all.some(offerAmountsDisagree)) { checks.accepts = false; return fail("amount_fields_disagree"); }
     checks.accepts = all.length > 0 && all.length <= OFFER_ACCEPTS_MAX && all.every((a) => listed.has(offerAcceptDigest(a)));
     if (!checks.accepts) return fail("accept_not_in_offer");
   }

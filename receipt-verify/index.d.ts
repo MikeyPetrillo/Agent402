@@ -181,7 +181,9 @@ export type OfferReason =
   | "not_yet_valid"
   | "method_mismatch"
   | "resource_mismatch"
-  | "accept_not_in_offer";
+  | "resource_missing"
+  | "accept_not_in_offer"
+  | "amount_fields_disagree";
 
 /** One sentence per offer verdict reason. */
 export const OFFER_REASONS: Readonly<Record<OfferReason, string>>;
@@ -193,7 +195,7 @@ export interface OfferAccept {
   asset?: string;
   payTo?: string;
   amount?: string | number;
-  /** Read when `amount` is absent. */
+  /** Read when `amount` is absent; when both are present and differ, the accept is refused (`amount_fields_disagree`). */
   maxAmountRequired?: string | number;
   [field: string]: unknown;
 }
@@ -228,7 +230,7 @@ export interface OfferChecks {
   accepts?: boolean;
 }
 
-/** A decoded PAYMENT-REQUIRED: its resource must match and every accept be listed. */
+/** A decoded PAYMENT-REQUIRED: it must name a resource that matches, and every accept must be listed. */
 export interface PaymentRequiredInput {
   resource?: string | { url?: string; [field: string]: unknown };
   accepts?: OfferAccept[];

@@ -125,13 +125,22 @@ export function acceptDigest(accept) {
   const canonical = [str(a.scheme), str(a.network), str(a.asset), str(a.payTo), str(amount)].join("\n");
   return createHash("sha256").update(canonical, "utf8").digest().subarray(0, 16).toString("base64url");
 }
+/** True when an accept carries both `amount` and the v1 `maxAmountRequired`
+ *  and they name different prices: the digest reads `amount`, a v1 payer pays
+ *  `maxAmountRequired`, so such an accept is never signed and never verifies. */
+export function acceptAmountsDisagree(accept) {
+  const a = accept && typeof accept === "object" ? accept : {};
+  return a.amount != null && a.maxAmountRequired != null && str(a.amount) !== str(a.maxAmountRequired);
+}
+const resourceOf = (pr) => (typeof pr?.resource === "string" ? pr.resource : typeof pr?.resource?.url === "string" ? pr.resource.url : null);
 
 /** The record for a PaymentRequired object, or null when it names no accept. */
 export function buildOfferRecord({ iss, method, paymentRequired, now = Date.now(), ttlSeconds = offerTtlSeconds(), id = b64u(randomBytes(12)) } = {}) {
   const pr = paymentRequired && typeof paymentRequired === "object" ? paymentRequired : null;
   const accepts = Array.isArray(pr?.accepts) ? pr.accepts : [];
-  const resource = typeof pr?.resource === "string" ? pr.resource : pr?.resource?.url;
+  const resource = resourceOf(pr);
   if (!accepts.length || accepts.length > ACCEPTS_MAX || typeof resource !== "string" || !resource) return null;
+  if (accepts.some(acceptAmountsDisagree)) return null;
   const iat = Math.floor(now / 1000);
   return {
     v: OFFER_VERSION, id, iss: iss == null ? null : str(iss).slice(0, FIELD_MAX), iat, exp: iat + ttlSeconds,
@@ -166,9 +175,12 @@ function publicKeyOf(x) {
  * (`clockSkewSeconds`, default 30, either side). Then, each only when given:
  *   - `method` and `resource`: equal to the record's;
  *   - `accept`: this accept's digest is one the offer lists;
- *   - `paymentRequired`: its resource equals the record's and EVERY accept in
- *     it is one the offer lists (a shortened list passes; an accept the server
- *     never signed does not).
+ *   - `paymentRequired`: it names a resource, that resource equals the
+ *     record's, and EVERY accept in it is one the offer lists (a shortened
+ *     list passes; an accept the server never signed does not; one that names
+ *     no resource is refused, so a stripped resource cannot pass).
+ * An accept whose `amount` and `maxAmountRequired` are both present and differ
+ * is refused (`amount_fields_disagree`) wherever it is checked.
  */
 export function verifyOffer(jws, { keys = offerKeys().keys, method, resource, accept, paymentRequired, now = Date.now(), clockSkewSeconds = 30 } = {}) {
   const out = (valid, reason, extra = {}) => ({ valid, reason, ...extra });
@@ -196,12 +208,20 @@ export function verifyOffer(jws, { keys = offerKeys().keys, method, resource, ac
   const fail = (reason) => out(false, reason, { kid: head.kid, record, checks });
   if (method != null) { checks.method = str(method).toUpperCase() === record.method; if (!checks.method) return fail("method_mismatch"); }
   const pr = paymentRequired && typeof paymentRequired === "object" ? paymentRequired : null;
-  const wantResource = resource != null ? resource : pr ? (typeof pr.resource === "string" ? pr.resource : pr.resource?.url) : null;
-  if (wantResource != null) { checks.resource = wantResource === record.resource; if (!checks.resource) return fail("resource_mismatch"); }
+  const prResource = pr ? resourceOf(pr) : null;
+  if (pr && !prResource) { checks.resource = false; return fail("resource_missing"); }
+  if (resource != null || prResource != null) {
+    checks.resource = (resource == null || resource === record.resource) && (prResource == null || prResource === record.resource);
+    if (!checks.resource) return fail("resource_mismatch");
+  }
   const listed = new Set(record.accepts);
-  if (accept != null) { checks.accept = listed.has(acceptDigest(accept)); if (!checks.accept) return fail("accept_not_in_offer"); }
+  if (accept != null) {
+    if (acceptAmountsDisagree(accept)) { checks.accept = false; return fail("amount_fields_disagree"); }
+    checks.accept = listed.has(acceptDigest(accept)); if (!checks.accept) return fail("accept_not_in_offer");
+  }
   if (pr) {
     const list = Array.isArray(pr.accepts) ? pr.accepts : [];
+    if (list.some(acceptAmountsDisagree)) { checks.accepts = false; return fail("amount_fields_disagree"); }
     checks.accepts = list.length > 0 && list.length <= ACCEPTS_MAX && list.every((a) => listed.has(acceptDigest(a)));
     if (!checks.accepts) return fail("accept_not_in_offer");
   }
@@ -222,7 +242,9 @@ export const OFFER_REASON_TEXT = Object.freeze({
   not_yet_valid: "The offer is dated in the future.",
   method_mismatch: "The offer was signed for another HTTP method.",
   resource_mismatch: "The offer was signed for another resource.",
+  resource_missing: "The PAYMENT-REQUIRED object names no resource, so it cannot be matched to the resource the offer was signed for.",
   accept_not_in_offer: "An accept is not one this offer covers: its scheme, network, asset, payTo or amount differs from every accept the server signed.",
+  amount_fields_disagree: "An accept carries both amount and maxAmountRequired with different values, so the price it asks for is not the one an offer signs.",
 });
 
 /**

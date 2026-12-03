@@ -175,7 +175,9 @@ export const OFFER_REASONS = Object.freeze({
   not_yet_valid: "The offer is dated in the future.",
   method_mismatch: "The offer was signed for another HTTP method.",
   resource_mismatch: "The offer was signed for another resource.",
+  resource_missing: "The PAYMENT-REQUIRED object names no resource, so it cannot be matched to the resource the offer was signed for.",
   accept_not_in_offer: "An accept is not one this offer covers: its scheme, network, asset, payTo or amount differs from every accept the server signed.",
+  amount_fields_disagree: "An accept carries both amount and maxAmountRequired with different values, so the price it asks for is not the one an offer signs.",
 });
 
 const offerStr = (v) => (typeof v === "string" ? v : v == null ? "" : String(v));
@@ -186,6 +188,13 @@ export function acceptDigest(accept) {
   const canonical = [offerStr(a.scheme), offerStr(a.network), offerStr(a.asset), offerStr(a.payTo), offerStr(a.amount ?? a.maxAmountRequired)].join("\n");
   return createHash("sha256").update(canonical, "utf8").digest().subarray(0, 16).toString("base64url");
 }
+// An accept whose amount and v1 maxAmountRequired are both present and differ:
+// the digest reads amount, a v1 payer pays maxAmountRequired, so it never verifies.
+const offerAmountsDisagree = (accept) => {
+  const a = accept && typeof accept === "object" ? accept : {};
+  return a.amount != null && a.maxAmountRequired != null && offerStr(a.amount) !== offerStr(a.maxAmountRequired);
+};
+const offerResourceOf = (pr) => (typeof pr?.resource === "string" ? pr.resource : typeof pr?.resource?.url === "string" ? pr.resource.url : null);
 
 /**
  * Check a signed offer against pinned offer keys, offline.
@@ -195,7 +204,8 @@ export function acceptDigest(accept) {
  * @param {string} [opts.method]    checked against the record's method
  * @param {string} [opts.resource]  checked against the record's resource
  * @param {object} [opts.accept]    the accept about to be paid: its digest must be listed
- * @param {object} [opts.paymentRequired]  the decoded PAYMENT-REQUIRED: its resource must match and every accept be listed
+ * @param {object} [opts.paymentRequired]  the decoded PAYMENT-REQUIRED: it must name a resource that matches, and every accept must be listed
+ * An accept whose amount and maxAmountRequired both appear and differ is refused (amount_fields_disagree).
  * @param {number} [opts.now]  ms; [opts.clockSkewSeconds] default 30
  * @returns {{valid:boolean, reason:string|null, detail:string|null, kid?:string, record?:object, checks?:object}}
  */
@@ -226,12 +236,20 @@ export function verifyOffer(offer, { keys, method, resource, accept, paymentRequ
   if (!checks.issued) return fail("not_yet_valid");
   if (method != null) { checks.method = offerStr(method).toUpperCase() === record.method; if (!checks.method) return fail("method_mismatch"); }
   const pr = paymentRequired && typeof paymentRequired === "object" ? paymentRequired : null;
-  const wantResource = resource != null ? resource : pr ? (typeof pr.resource === "string" ? pr.resource : pr.resource?.url) : null;
-  if (wantResource != null) { checks.resource = wantResource === record.resource; if (!checks.resource) return fail("resource_mismatch"); }
+  const prResource = pr ? offerResourceOf(pr) : null;
+  if (pr && !prResource) { checks.resource = false; return fail("resource_missing"); }
+  if (resource != null || prResource != null) {
+    checks.resource = (resource == null || resource === record.resource) && (prResource == null || prResource === record.resource);
+    if (!checks.resource) return fail("resource_mismatch");
+  }
   const listed = new Set(record.accepts);
-  if (accept != null) { checks.accept = listed.has(acceptDigest(accept)); if (!checks.accept) return fail("accept_not_in_offer"); }
+  if (accept != null) {
+    if (offerAmountsDisagree(accept)) { checks.accept = false; return fail("amount_fields_disagree"); }
+    checks.accept = listed.has(acceptDigest(accept)); if (!checks.accept) return fail("accept_not_in_offer");
+  }
   if (pr) {
     const all = Array.isArray(pr.accepts) ? pr.accepts : [];
+    if (all.some(offerAmountsDisagree)) { checks.accepts = false; return fail("amount_fields_disagree"); }
     checks.accepts = all.length > 0 && all.length <= OFFER_ACCEPTS_MAX && all.every((a) => listed.has(acceptDigest(a)));
     if (!checks.accepts) return fail("accept_not_in_offer");
   }

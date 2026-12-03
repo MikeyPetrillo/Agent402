@@ -107,9 +107,11 @@ const v = verifyOffer(offer, { keys: offerPin, method: "POST", paymentRequired, 
 
 Beyond the receipt reasons, an offer is refused as `expired` or
 `not_yet_valid` (30 seconds of clock skew either side, `clockSkewSeconds`),
-`method_mismatch`, `resource_mismatch`, or `accept_not_in_offer` (an accept
+`method_mismatch`, `resource_mismatch`, `resource_missing` (a
+`paymentRequired` that names no resource), `accept_not_in_offer` (an accept
 whose scheme, network, asset, payTo or amount differs from every one the
-server signed). `OFFER_REASONS` words each one.
+server signed), or `amount_fields_disagree` (an accept whose `amount` and
+`maxAmountRequired` both appear and differ). `OFFER_REASONS` words each one.
 
 ## Without the package
 

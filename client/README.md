@@ -695,6 +695,10 @@ const v = await verifyOffer(offer, { method: "POST", paymentRequired, accept: pa
 // v.valid, v.reason ("expired", "accept_not_in_offer", "bad_signature", ...), v.record.exp
 ```
 
+A `paymentRequired` that names no resource is refused (`resource_missing`), and
+so is an accept whose `amount` and `maxAmountRequired` both appear and differ
+(`amount_fields_disagree`).
+
 The offer keys are their own key set, published at
 `/.well-known/agent402-offer-jwks.json` (pass `keys` to check offline), under
 the same rules as the receipt keys: a key verifies only offers issued inside

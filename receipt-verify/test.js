@@ -4,7 +4,7 @@
 // inside its window, an unknown key id is refused, the answer and request
 // digests are checked, and a refresh that changes a pinned key is refused.
 import { generateKeyPairSync, sign } from "node:crypto";
-import { pinKeys, refreshPin, verifyReceipt, requestDigest, responseDigest, cli, fetchAndPin, verifyOffer, acceptDigest, DEFAULT_OFFER_KEYS_URL } from "./index.js";
+import { pinKeys, refreshPin, verifyReceipt, requestDigest, responseDigest, cli, fetchAndPin, verifyOffer, acceptDigest, DEFAULT_OFFER_KEYS_URL, OFFER_REASONS } from "./index.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -68,6 +68,10 @@ ok(code === 0 && /check <receipt>/.test(lines.join("")), "--help prints the usag
   ok(verifyOffer(`${oh}.${b64u(JSON.stringify(orec({ resource: "https://seller.example/api/other" })))}.${os}`, { keys: opin, now }).reason === "bad_signature", "a tampered offer field is bad_signature");
   ok(verifyOffer(offer, { keys: opin, now, accept: { ...acc, amount: "1" } }).reason === "accept_not_in_offer", "an accept with another amount is not in the offer");
   ok(verifyOffer(offer, { keys: opin, now, paymentRequired: { ...pr, accepts: [acc, { ...acc, payTo: "0xdef" }] } }).reason === "accept_not_in_offer", "a PAYMENT-REQUIRED holding an unsigned accept is refused");
+  ok(verifyOffer(offer, { keys: opin, now, accept: { ...acc, maxAmountRequired: "1000" } }).valid && verifyOffer(offer, { keys: opin, now, paymentRequired: { ...pr, accepts: [{ ...acc, maxAmountRequired: 1000 }] } }).valid, "an accept whose amount and maxAmountRequired agree verifies");
+  ok(verifyOffer(offer, { keys: opin, now, accept: { ...acc, maxAmountRequired: "999999" } }).reason === "amount_fields_disagree" && verifyOffer(offer, { keys: opin, now, paymentRequired: { ...pr, accepts: [{ ...acc, maxAmountRequired: "999999" }] } }).reason === "amount_fields_disagree" && acceptDigest({ ...acc, maxAmountRequired: "999999" }) === acceptDigest(acc), "an accept whose amount and maxAmountRequired disagree is refused (digest form unchanged)");
+  ok(verifyOffer(offer, { keys: opin, now, paymentRequired: pr }).valid && verifyOffer(offer, { keys: opin, now, paymentRequired: { accepts: pr.accepts } }).reason === "resource_missing" && verifyOffer(offer, { keys: opin, now, resource: "https://seller.example/api/hash", paymentRequired: { ...pr, resource: {} } }).reason === "resource_missing", "a PAYMENT-REQUIRED with its resource stripped is refused; the intact one verifies");
+  ok(OFFER_REASONS.resource_missing && OFFER_REASONS.amount_fields_disagree, "every new offer reason is worded");
   ok(verifyOffer(offer, { keys: opin, now, resource: "https://seller.example/api/x" }).reason === "resource_mismatch" && verifyOffer(offer, { keys: opin, now, method: "GET" }).reason === "method_mismatch", "another resource or method is refused");
   ok(verifyOffer(mintOffer(OTHER, "zzz", orec()), { keys: opin, now }).reason === "unknown_kid", "an offer under an unpinned key id is unknown_kid");
   ok(verifyOffer(mintOffer(OTHER, "cur", orec()), { keys: opin, now }).reason === "bad_signature", "another key signing under a pinned offer kid is bad_signature");
