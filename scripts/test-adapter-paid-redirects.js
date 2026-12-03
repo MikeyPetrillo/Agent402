@@ -41,8 +41,11 @@ const seller = await listen((req, res) => {
 const SELLER = `http://127.0.0.1:${seller.address().port}`;
 
 try {
-  for (const [name, specsOf] of [["langchain", langchainSpecs], ["ai-sdk", aiSdkSpecs], ["google-adk", googleAdkSpecs], ["openai-agents", openaiAgentsSpecs]]) {
-    const call = specsOf({ baseUrl: SELLER, fetch: (url, init) => fetch(url, init) }).find((s) => s.name === "agent402_call");
+  // Caps on (the default: the unpaid read sees the redirect) and caps off
+  // (the payment fetch itself is sent and sees it).
+  for (const [adapter, specsOf] of [["langchain", langchainSpecs], ["ai-sdk", aiSdkSpecs], ["google-adk", googleAdkSpecs], ["openai-agents", openaiAgentsSpecs]]) for (const caps of ["default", "off"]) {
+    const name = `${adapter} (caps ${caps})`;
+    const call = specsOf({ baseUrl: SELLER, fetch: (url, init) => fetch(url, init), ...(caps === "off" ? { maxPerCallUsd: "off" } : {}) }).find((s) => s.name === "agent402_call");
     const here = await call.execute({ slug: "here", params: { q: 1 } });
     ok(here?.from === "seller", `${name}: control, a paid route that does not redirect answers`);
     const before = elsewhereSeen.requests;

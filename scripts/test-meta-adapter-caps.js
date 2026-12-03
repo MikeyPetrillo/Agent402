@@ -2,10 +2,12 @@
 // The four meta-tool adapters (agent402-structured-tools, agent402-stream-tools,
 // agent402-runner-tools, agent402-dev-kit-tools) pay through the caller's
 // payment fetch without agent402-client, so each holds its own caps:
-//   - a per-call ceiling on by default at agent402-client's default, checked
-//     against the amount the route's own 402 asks (read unpaid, never the
-//     catalog's list price) before the payment fetch runs; 0 or "off" turns
-//     it off; dailyLimitUsd is an opt-in rolling 24-hour total;
+//   - a per-call ceiling on by default at agent402-client's default, held on
+//     the amount signed through the x402Client the payment fetch wraps (never
+//     the catalog's list price); 0 or "off" turns it off; dailyLimitUsd is an
+//     opt-in rolling 24-hour total;
+//   - with a cap set and no x402Client, a paid call is refused before the
+//     payment fetch runs (fail closed);
 //   - a proof-of-work challenge above MAX_POW_DIFFICULTY bits is refused
 //     before any search, and the search yields to the event loop.
 // Offline: one loopback stub serves the catalog, the routes and a challenge.
@@ -65,20 +67,55 @@ try {
     ok(mod.DEFAULT_MAX_PER_CALL_USD === CLIENT_DEFAULT, `${name}: the default per-call ceiling is agent402-client's ($${mod.DEFAULT_MAX_PER_CALL_USD})`);
     ok(mod.MAX_POW_DIFFICULTY === CLIENT_POW, `${name}: the proof-of-work bound is agent402-client's (${mod.MAX_POW_DIFFICULTY})`);
     const sent = [];
-    // Stands in for an x402-wrapped fetch: it sends the request as paid.
-    const payFetch = (url, init) => { sent.push(String(url)); return fetch(url, { ...init, headers: { ...init.headers, "x-payment": "1" } }); };
-    const callOf = (opts) => mod.agent402ToolSpecs({ baseUrl: BASE, fetch: payFetch, ...opts }).find((s) => s.name === "agent402_call").execute;
+    // Stands in for @x402/core's x402Client: policies, then before-creation
+    // hooks (an abort stops it), then after-creation hooks.
+    const makeClient = () => {
+      const c = { policies: [], before: [], after: [] };
+      c.registerPolicy = (fn) => { c.policies.push(fn); return c; };
+      c.onBeforePaymentCreation = (fn) => { c.before.push(fn); return c; };
+      c.onAfterPaymentCreation = (fn) => { c.after.push(fn); return c; };
+      c.createPaymentPayload = async (paymentRequired) => {
+        let accepts = paymentRequired.accepts;
+        for (const pol of c.policies) accepts = pol(paymentRequired.x402Version, accepts);
+        const selectedRequirements = accepts[0];
+        for (const h of c.before) { const r = await h({ paymentRequired, selectedRequirements }); if (r?.abort) throw new Error(`Payment creation aborted: ${r.reason}`); }
+        const paymentPayload = { x402Version: 2, accepted: selectedRequirements, payload: { authorization: { value: selectedRequirements.amount, validBefore: String(Math.floor(Date.now() / 1000) + 300) } } };
+        for (const h of c.after) await h({ paymentRequired, selectedRequirements, paymentPayload });
+        return paymentPayload;
+      };
+      return c;
+    };
+    // Stands in for an x402-wrapped fetch: it reads the 402, signs through
+    // its client (when it has one) and sends the request as paid.
+    const payFetchOf = (client) => async (url, init) => {
+      if (client) {
+        const first = await fetch(url, init);
+        if (first.status === 402) await client.createPaymentPayload(await first.json());
+      }
+      sent.push(String(url));
+      return fetch(url, { ...init, headers: { ...init.headers, "x-payment": "1" } });
+    };
+    const callOf = (opts) => {
+      const client = Object.prototype.hasOwnProperty.call(opts, "x402Client") ? opts.x402Client : makeClient();
+      return mod.agent402ToolSpecs({ baseUrl: BASE, fetch: payFetchOf(client), ...opts, x402Client: client }).find((s) => s.name === "agent402_call").execute;
+    };
     const refusal = async (p) => { try { await p; return null; } catch (e) { return e; } };
 
-    // Default ceiling: a tool listed above it is refused before the payment fetch runs.
+    // Fail closed: the default ceiling with no x402Client refuses a paid call
+    // before the payment fetch runs, naming the fix.
+    let e = await refusal(callOf({ x402Client: undefined })({ slug: "cheap", params: {} }));
+    ok(e?.code === "SPENDING_LIMIT" && e.limit === "maxPerCallUsd" && sent.length === 0 && /x402Client/.test(e.message) && /"off"/.test(e.message),
+      `${name}: with the default ceiling and no x402Client, a paid call is refused unpaid (${e?.message})`);
+
+    // Default ceiling: a tool whose 402 asks above it is refused before the payment fetch runs.
     const call = callOf({});
-    let e = await refusal(call({ slug: "dear", params: {} }));
+    e = await refusal(call({ slug: "dear", params: {} }));
     ok(e && e.code === "SPENDING_LIMIT" && e.limit === "maxPerCallUsd" && e.priceUsd === CLIENT_DEFAULT + 1 && sent.length === 0 && /maxPerCallUsd/.test(e.message),
       `${name}: a tool whose 402 asks $${CLIENT_DEFAULT + 1} is refused by the default ceiling, unpaid (${e?.message})`);
     ok((await call({ slug: "cheap", params: {} }))?.paid === true && sent.length === 1, `${name}: control: a $1 tool is paid through the payment fetch`);
     for (const off of [0, "0", "off", null]) {
       const before = sent.length;
-      ok((await callOf({ maxPerCallUsd: off })({ slug: "dear", params: {} }))?.paid === true && sent.length === before + 1, `${name}: maxPerCallUsd ${JSON.stringify(off)} turns the ceiling off`);
+      ok((await callOf({ maxPerCallUsd: off, x402Client: undefined })({ slug: "dear", params: {} }))?.paid === true && sent.length === before + 1, `${name}: maxPerCallUsd ${JSON.stringify(off)} turns the ceiling off (no x402Client needed)`);
     }
     e = await refusal(callOf({ maxPerCallUsd: 0.5 })({ slug: "cheap", params: {} }));
     ok(e?.limit === "maxPerCallUsd", `${name}: a ceiling the caller sets refuses a $1 tool`);

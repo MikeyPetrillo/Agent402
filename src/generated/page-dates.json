@@ -481,7 +481,7 @@
     },
     "/integrations/ai-sdk": {
       "published": "2026-09-24",
-      "modified": "2026-11-24"
+      "modified": "2026-12-03"
     },
     "/integrations/anthropic": {
       "published": "2026-09-24",
@@ -497,11 +497,11 @@
     },
     "/integrations/google-adk": {
       "published": "2026-09-24",
-      "modified": "2026-11-24"
+      "modified": "2026-12-03"
     },
     "/integrations/langchain": {
       "published": "2026-09-24",
-      "modified": "2026-11-24"
+      "modified": "2026-12-03"
     },
     "/integrations/langchain-python": {
       "published": "2026-09-24",
@@ -521,7 +521,7 @@
     },
     "/integrations/openai-agents": {
       "published": "2026-09-24",
-      "modified": "2026-11-24"
+      "modified": "2026-12-03"
     },
     "/integrations/openclaw": {
       "published": "2026-09-24",
