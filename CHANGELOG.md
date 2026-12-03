@@ -123,8 +123,8 @@ Tools:
   the measurements behind that summary over a rolling 30-day window: each
   metric's score, sample and method, paywall latency buckets, each route's
   price comparison and router outcome, and the day-by-day history, where
-  delivery is one word per day; no field counts payments, buyers or
-  settlements.
+  delivery is a word only on a day with enough calls to score; no field
+  counts payments, buyers or settlements.
 Router:
 - Route-and-execute screens outside listings and answers for a person's data:
   a listing whose outputs hold people data is refused, and an answer carrying

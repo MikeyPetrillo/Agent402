@@ -142,7 +142,7 @@ const ENTRIES = [
     title: "Seller reputation detail, people-data checks",
     items: [
       "Router: /api/reputation, /api/index?seller= and the seller card give a verdict and one word per metric (high, medium, low or not-enough-data), with no score, sample size or count.",
-      "Tools: New: seller-reputation (`GET /api/seller-reputation`, wallet-only) answers the measurements behind that summary over a rolling 30-day window: each metric's score, sample and method, paywall latency buckets, each route's price comparison and router outcome, and the day-by-day history, where delivery is one word per day; no field counts payments, buyers or settlements.",
+      "Tools: New: seller-reputation (`GET /api/seller-reputation`, wallet-only) answers the measurements behind that summary over a rolling 30-day window: each metric's score, sample and method, paywall latency buckets, each route's price comparison and router outcome, and the day-by-day history, where delivery is a word only on a day with enough calls to score; no field counts payments, buyers or settlements.",
       "Router: Route-and-execute screens outside listings and answers for a person's data: a listing whose outputs hold people data is refused, and an answer carrying contact details the request did not supply is withheld and the call answered 502.",
       "Router: /api/find puts the web answer first when the listed tools only touch a question in passing, and maps more task words to the tools that answer them.",
     ],

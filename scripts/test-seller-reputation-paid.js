@@ -92,15 +92,19 @@ for (const [name, sh] of Object.entries(shapes)) {
   ok(d.listed === true && d.seller === SELLER && d.reputation?.metrics?.manifestUptime?.sampleSize === 20 && d.reputation.metrics.delivery.score === 1, "the detail carries each metric's score and sample size");
   ok(d.summary?.verdict === "high" && numbers(d.summary).filter((p) => p !== "windowDays").length === 0, "and the same summary the free route serves");
   ok(d.latency?.samples === 5 && d.latency.medianMs === 300 && Array.isArray(d.latency.buckets) && d.latency.buckets.reduce((a, b) => a + b.samples, 0) === 5 && d.latency.buckets.at(-1).overMs > 0, `latency in buckets with the median (${JSON.stringify(d.latency?.buckets)})`);
-  ok(Array.isArray(d.history?.days) && d.history.days.length === 20 && d.history.days.at(-1).manifest.n === 1 && d.history.days.at(-1).delivery?.status === "not-enough-data", `the day-by-day history (${d.history?.days?.length} days)`);
+  ok(Array.isArray(d.history?.days) && d.history.days.length === 20 && d.history.days.at(-1).manifest.n === 1 && !("delivery" in d.history.days.at(-1)), `the day-by-day history (${d.history?.days?.length} days)`);
   {
-    // Delivery in the history is a word per day, never a count: no number
+    // Delivery in the history is a word on a scored day, never a count: no number
     // under any day's delivery, in the served answer or the published example.
     const dayNums = (days) => (days || []).flatMap((x) => (x.delivery ? numbers(x.delivery) : []));
-    ok(d.history.days.some((x) => x.delivery) && dayNums(d.history.days).length === 0, `the served history's delivery carries no number (${JSON.stringify(d.history.days.at(-1).delivery)})`);
+    ok(!d.history.days.some((x) => "delivery" in x), "a day under the delivery minimum carries no delivery entry at all");
+    const scoredDays = R.historyOf({ rec: state.rec, delivery: { d: [today - 1, 4, 5, today, 1, 1, today - 40, 9, 9] }, now: NOW });
+    ok(scoredDays.find((x) => x.day === new Date((today - 1) * DAY).toISOString().slice(0, 10))?.delivery?.level === "medium" && !("delivery" in scoredDays.at(-1)) && dayNums(scoredDays).length === 0, `only a scored day carries a delivery word, and no number (${JSON.stringify(scoredDays.slice(-2))})`);
+    const onlyRouter = R.historyOf({ delivery: { d: [today, 1, 1, today - 1, 1, 2] }, now: NOW });
+    ok(onlyRouter.length === 0, "a day with only unscored router calls adds no row, so the history never shows the router bought that day");
     ok(dayNums(tool.discovery.output.example.history.days).length === 0 && tool.discovery.output.example.history.days.some((x) => x.delivery?.level), "the published example's delivery days carry a word, no number");
     const w = R.deliveryDayWord;
-    ok(JSON.stringify(w(5, 5)) === '{"status":"scored","level":"high"}' && w(3, 5).level === "medium" && w(1, 5).level === "low" && w(1, 1).status === "not-enough-data" && w(1, 1).level === null && numbers(w(9, 9)).length === 0, "a day's delivery word: the metric's bands, not-enough-data under its minimum sample");
+    ok(JSON.stringify(w(5, 5)) === '{"status":"scored","level":"high"}' && w(3, 5).level === "medium" && w(1, 5).level === "low" && w(1, 1) === null && w(4, 4) === null && numbers(w(9, 9)).length === 0, "a day's delivery word: the metric's bands, no word under its minimum sample");
   }
   ok(d.routes?.rows?.[0]?.reputation?.delivery?.sampleSize === 5 && d.routes.rows[0].reputation.price.status === "matches" && d.routes.complete === true, "each route's outcome with its sample");
   const leaked = keys(d).filter((k) => /payer|buyer|settle|callsSettled|uniqueBuyers/i.test(k));

@@ -434,17 +434,19 @@ export function latencyBucketsOf(l, now = Date.now(), skip = null) {
   buckets.push({ overMs: LATENCY_BUCKETS_MS[LATENCY_BUCKETS_MS.length - 1], samples: sorted.filter((x) => x > LATENCY_BUCKETS_MS[LATENCY_BUCKETS_MS.length - 1]).length });
   return { samples: sorted.length, medianMs: pick(0.5), p90Ms: pick(0.9), buckets, method: METHODS.responsiveness };
 }
-/** Day-by-day outcomes over the window, oldest first: one row per day with
- *  any sample. The crawl and paywall rows are { ok, n }. The router's
- *  delivery row is a word only, { status, level }, from the same bands and
- *  minimum sample as the delivery metric: no per-day purchase count. */
-/** One day's delivery as a word: scored with its level when the day's
- *  sample reaches the delivery metric's minimum, else not-enough-data. */
+/** One day's delivery as a word, { status: "scored", level }, when the
+ *  day's sample reaches the delivery metric's minimum; else null, and the day
+ *  carries no delivery entry at all, so the history never shows whether the
+ *  router bought from the seller on a day it could not score. */
 export function deliveryDayWord(ok, n) {
   const okN = Number(ok) || 0, total = Number(n) || 0;
-  if (!(total >= MIN_SAMPLES.delivery)) return { status: "not-enough-data", level: null };
+  if (!(total >= MIN_SAMPLES.delivery)) return null;
   return { status: "scored", level: levelOf(Math.min(1, okN / total)) };
 }
+/** Day-by-day outcomes over the window, oldest first: one row per day with
+ *  a crawl or paywall sample or a scored delivery day. The crawl and paywall
+ *  rows are { ok, n }. The router's delivery row is a word only, present only
+ *  on a scored day (deliveryDayWord): no per-day purchase count. */
 export function historyOf({ rec = null, delivery = null, now = Date.now(), ourSideDays = [] } = {}) {
   const from = dayOf(now) - WINDOW_DAYS + 1;
   const skip = new Set(ourSideDaysIn(ourSideDays, now));
@@ -456,7 +458,9 @@ export function historyOf({ rec = null, delivery = null, now = Date.now(), ourSi
       if (!(d >= from) || d > dayOf(now)) continue;
       const row = days.get(d) || { day: iso(d * DAY_MS).slice(0, 10) };
       const okN = Number(series[i + 1]) || 0, n = Number(series[i + 2]) || 0;
-      row[key] = key === "delivery" ? deliveryDayWord(okN, n) : { ok: okN, n };
+      const word = key === "delivery" ? deliveryDayWord(okN, n) : null;
+      if (key === "delivery" && !word) continue;
+      row[key] = key === "delivery" ? word : { ok: okN, n };
       if (skip.has(d) && key !== "delivery") row.measurementIssue = OUR_SIDE_ISSUE;
       days.set(d, row);
     }
