@@ -32,7 +32,7 @@ import { upstreamCosts, upstreamCostsLoaded, rowRateAt, REQUIRED_MODEL_ROWS } fr
 export { OPENROUTER_ATTRIBUTION };
 import { meterMarkup, METER_MIN_SETTLE_USD, meteredQuoteRawUsd, setMeterSentinel, recordStreamedUsage } from "../gateway-meter.js";
 import { flattenNamespaceForChat } from "./tool-namespaces.js";
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 // Static import (not agent-kit's lazy pattern): validateRequest must stay
 // synchronous because promptCacheKey — called from the pre-paywall cache
 // middleware — normalizes through it.
@@ -3094,7 +3094,7 @@ export function setReasoningAdjustedHeader(res, note) {
 /** Per-buyer identity for OpenRouter's `user` field. OpenRouter scopes provider
  *  abuse/policy blocks to this id; without it every request rides the
  *  ACCOUNT identity, so one abusive buyer could get the whole gateway
- *  provider-blocked. Derived, never raw: sha256 of the x402 payer (the signed
+ *  provider-blocked. Derived, never raw: a keyed HMAC of the x402 payer (the signed
  *  EIP-3009 `from`, same source as src/payer.js) or, when no payer is readable
  *  (SVM/Stellar payloads, MPP `Authorization: Payment` credentials), of the
  *  gate credential itself. Null for non-HTTP callers. Injected at call time
@@ -3123,10 +3123,17 @@ export function upstreamUserId(req) {
   // way to recover which wallet each request belongs to. Keyed, it still groups
   // a buyer's calls for provider policy while carrying no recoverable identity.
   // Call-time only and never part of a cache key, so changing it is inert.
-  const idSecret = process.env.TELEMETRY_ID_SECRET || process.env.POW_SECRET || process.env.MPP_SECRET_KEY || "";
-  return idSecret
-    ? `a402:${createHmac("sha256", idSecret).update(basis).digest("hex").slice(0, 32)}`
-    : `a402:${createHash("sha256").update(basis).digest("hex").slice(0, 32)}`;
+  // Never an unkeyed hash: with no id secret set, the key is a random one this
+  // process makes once, so the id still groups a buyer's calls but changes on
+  // every restart (and differs between replicas) and maps back to nothing.
+  return `a402:${createHmac("sha256", upstreamIdSecret()).update(basis).digest("hex").slice(0, 32)}`;
+}
+let processIdSecret = null;
+function upstreamIdSecret() {
+  const configured = process.env.TELEMETRY_ID_SECRET || process.env.POW_SECRET || process.env.MPP_SECRET_KEY || "";
+  if (configured) return configured;
+  if (!processIdSecret) processIdSecret = randomBytes(32);
+  return processIdSecret;
 }
 
 /** The upstream usage fields that are a bill (cost, its breakdown, BYOK

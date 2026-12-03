@@ -43,6 +43,30 @@ const reqOf = ({ pay = null, auth = null, ip = null } = {}) => ({ ip, headers: {
   ok(upstreamUserId(null) === null && upstreamUserId(reqOf()) === null, "no request, or one with nothing to derive from, gives none");
 }
 
+// 2b. No id secret set: never an unkeyed hash of a wallet or an address (one
+// anybody could recompute from a public wallet or by walking IPv4), and still
+// one stable id per buyer in this process. CONTROL: with a secret, the id is
+// the HMAC under that secret, the same on every call.
+{
+  const { createHash, createHmac } = await import("node:crypto");
+  const unkeyed = (basis) => `a402:${createHash("sha256").update(basis).digest("hex").slice(0, 32)}`;
+  const keyed = (secret, basis) => `a402:${createHmac("sha256", secret).update(basis).digest("hex").slice(0, 32)}`;
+  const saved = Object.fromEntries(["TELEMETRY_ID_SECRET", "POW_SECRET", "MPP_SECRET_KEY"].map((k) => [k, process.env[k]]));
+  for (const k of Object.keys(saved)) delete process.env[k];
+  try {
+    const w = upstreamUserId(reqOf({ pay: payment }));
+    const ip = upstreamUserId(reqOf({ ip: "203.0.113.77" }));
+    const reversible = new Set([unkeyed(`payer:${WALLET}`), unkeyed(`payer:${WALLET.toLowerCase()}`), unkeyed("trial:203.0.113.77")]);
+    ok(/^a402:[0-9a-f]{32}$/.test(w || "") && !reversible.has(w) && !reversible.has(ip), `with no id secret the id is not an unkeyed hash of the wallet or the address (${w})`);
+    ok(w === upstreamUserId(reqOf({ pay: payment })) && w !== ip, "with no id secret one buyer still has one id in this process, another buyer another");
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+  const secret = process.env.POW_SECRET;
+  const w = upstreamUserId(reqOf({ pay: payment }));
+  ok(w === upstreamUserId(reqOf({ pay: payment })) && (w === keyed(secret, `payer:${WALLET}`) || w === keyed(secret, `payer:${WALLET.toLowerCase()}`)), "CONTROL: with an id secret the id is the stable HMAC under it");
+}
+
 // 1. A buyer's own identity fields are not forwarded.
 {
   const tool = LLM_GATEWAY_TOOLS.find((t) => t.slug === "v1-chat-nano") || LLM_GATEWAY_TOOLS.find((t) => /^v1-chat/.test(t.slug));
