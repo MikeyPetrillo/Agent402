@@ -156,7 +156,19 @@ const NAME_FIELD_RE = /["']([A-Za-z0-9 _-]*?)((?:first|last|full|given|family|co
 const DIRECT_FIELD_RE = /["']([A-Za-z0-9 _-]*?)(direct[ _-]?(?:phone|dial|line|email)|mobile(?:[ _-]?(?:phone|number))?|cell(?:[ _-]?(?:phone|number))?|personal[ _-]?(?:email|phone)|work[ _-]?email)[ _-]*["']\s{0,8}:\s{0,8}"([^"\\]{3,})"/gi;
 // A key's leading word that names a business thing, not a person: such a
 // key's name or line is the business's (company_contact_name, office_mobile).
-const BUSINESS_KEY_RE = /(?:company|business|org|organization|organisation|firm|brand|product|vendor|supplier|partner|account|store|shop|venue|office|dept|department|team|site|domain|app|file|project|event|place|city|street|school|bank|fund|model|plan|item|tool|service|host|server|repo|package|player|club|agency|group|hq|main|general|support|reception|frontdesk)/i;
+// Matched as whole words of the key (snake, kebab, spaced or camelCase), never
+// inside a word: "whatsapp" names a person's own channel, not an app's.
+const BUSINESS_WORDS = new Set(("company business org organization organisation firm brand product vendor supplier partner account store shop venue "
+  + "office dept department team site domain app file project event place city street school bank fund model plan item tool service host server "
+  + "repo package player club agency group hq main general support reception frontdesk switchboard corporate corp headquarters").split(" "));
+// The key's words: its first 200 characters, split at separators and at a
+// lowercase-to-capital step, lowercased (two linear replaces and a split).
+function keyWords(k) {
+  return normKey(k).slice(0, 200).replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/);
+}
+// One lowercase word or number (most keys): looked up as it is, no split.
+const ONE_WORD_KEY_RE = /^[a-z0-9]{1,40}$/;
+const businessKey = (k) => (ONE_WORD_KEY_RE.test(k) ? BUSINESS_WORDS.has(k) : keyWords(k).some((w) => BUSINESS_WORDS.has(w)));
 const LINKEDIN_RE = /linkedin\.com\/in\/[A-Za-z0-9_%-]{2,100}/i;
 const LINKEDIN_ALL_RE = /linkedin\.com\/in\/[A-Za-z0-9_%-]{2,100}/gi;
 
@@ -295,13 +307,15 @@ function atWordStart(lead, word) {
 function roleKey(re, k) {
   const core = keyCore(k);
   const m = re.exec(core);
-  return !!m && !BUSINESS_KEY_RE.test(m[1]) && atWordStart(m[1], core.slice(m[1].length));
+  return !!m && !businessKey(m[1]) && atWordStart(m[1], core.slice(m[1].length));
 }
-const PERSON_NAME_RE = /^[A-Z][a-z'-]{1,24}(?: [A-Z]\.)?(?: [A-Z][a-z'-]{1,24}){1,2}$/;
+// Names in any script's letters, two to four words (an initial allowed), read
+// in title case (a name written in capitals is read as its title case).
+const PERSON_NAME_RE = /^\p{Lu}[\p{Ll}'\u2019-]{1,24}(?: \p{Lu}\.)?(?: \p{Lu}[\p{Ll}'\u2019-]{1,24}){1,3}$/u;
 // "Doe, Jane": a name written last name first in one cell.
-const LAST_FIRST_RE = /^[A-Z][a-z'-]{1,24}, [A-Z][a-z'-]{1,24}$/;
+const LAST_FIRST_RE = /^\p{Lu}[\p{Ll}'\u2019-]{1,24}, \p{Lu}[\p{Ll}'\u2019-]{1,24}$/u;
 // One capitalized word: a first or last name in a column of its own.
-const NAME_WORD_RE = /^[A-Z][a-z'-]{1,24}$/;
+const NAME_WORD_RE = /^\p{Lu}[\p{Ll}'\u2019-]{1,24}$/u;
 // The words a person's job is named by: executive and management titles,
 // the professions, trades and back-office and small-business roles a lead
 // list carries. Every alternative is a plain word or phrase, so the test is
@@ -330,8 +344,9 @@ function workBudget(max = SCAN_WORK_MAX) {
 const normValue = (x) => String(x).replace(/\p{Cf}/gu, "").replace(/\s+/g, " ").trim();
 // The value cut to its first and last letter (a loop, not a regex, so a long
 // run of padding costs its length once).
+const LETTER_RE = /\p{L}/u;
 function lettersCore(x) {
-  const isL = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+  const isL = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 0xc0 && LETTER_RE.test(String.fromCharCode(c)));
   let i = 0, j = x.length - 1;
   while (i <= j && !isL(x.charCodeAt(i))) i++;
   while (j >= i && !isL(x.charCodeAt(j))) j--;
@@ -342,8 +357,26 @@ function lettersCore(x) {
  *  job word in it. */
 export function personNameValue(x) {
   if (typeof x !== "string") return false;
-  const core = lettersCore(normValue(x));
+  const core = titleCased(lettersCore(normValue(x)));
   return core.length <= 80 && PERSON_NAME_RE.test(core) && !COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core);
+}
+// A value written in capitals (no lowercase letter) read in title case; any
+// other value as it is. Values of at most 80 characters only.
+const LOWER_RE = /\p{Ll}/u;
+function titleCased(core) {
+  if (core.length > 80 || core.length < 2 || LOWER_RE.test(core)) return core;
+  return core.toLowerCase().replace(/(^|[ '\u2019-])(\p{Ll})/gu, (_, a, b) => a + b.toUpperCase());
+}
+// HTML entities a value may hide a name behind, decoded (bounded patterns).
+const ENTITY_RE = /&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z]{2,8});/g;
+const NAMED_ENTITIES = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", ensp: " ", emsp: " ", thinsp: " ", ndash: "\u2013", mdash: "\u2014", rsquo: "\u2019", lsquo: "\u2018" };
+function decodeEntities(s) {
+  if (s.indexOf("&") < 0) return s;
+  return s.replace(ENTITY_RE, (m, e) => {
+    if (e[0] !== "#") return NAMED_ENTITIES[e.toLowerCase()] ?? m;
+    const n = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+    return Number.isFinite(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
+  });
 }
 // A record's job value: a job word in a value of at most 80 characters once
 // padding is dropped (a page or product title longer than that is not a job).
@@ -419,35 +452,55 @@ const ATOM_UNITS = 48;
 // The fixed work units one node of the walk costs.
 const NODE_UNITS = 24;
 const CELL_SPLIT = new Set([9, 44, 59, 124]);
-// A line break in a value's cells: the cells after it are a group of their own.
+// A line break in a value's cells: the cells after it are a group of their
+// own. A sentence's end: the line holding it reads as prose.
 const LINE = Symbol("line");
-// The cells of a value: split on line breaks, tabs, commas, semicolons,
-// pipes, a spaced dash, a sentence's end and a colon, by one pass.
+const SENTENCE = Symbol("sentence");
+const isAsciiL = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+// The cells of a value, by one pass: split on line breaks, tabs, commas,
+// semicolons, pipes, a spaced dash or slash, a bracket after a word ("Jane
+// Doe (Owner)"), a closing bracket, an HTML tag (skipped whole), a sentence's
+// end and a colon. Every character is read once.
 function cellsOf(s, budget) {
   budget.spend(s.length + 1);
   const out = [];
   let start = 0;
+  const end = (i) => { if (i > start) out.push(s.slice(start, i)); };
+  let noClose = false;
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i);
-    if (c === 10 || c === 13) { if (i > start) out.push(s.slice(start, i)); out.push(LINE); start = i + 1; continue; }
-    let cut = CELL_SPLIT.has(c) ? 1 : 0;
-    if (!cut && c === 32 && i + 2 < s.length && s.charCodeAt(i + 2) === 32) { const d = s.charCodeAt(i + 1); if (d === 45 || d === 8211 || d === 8212) cut = 3; }
+    if (c === 10 || c === 13) { end(i); out.push(LINE); start = i + 1; continue; }
+    // An HTML tag: a "<" before a letter, "/" or "!" up to its ">".
+    // Once no ">" follows, none is looked for again (each search reads the
+    // rest of the text at most once).
+    if (c === 60 && !noClose && i + 1 < s.length) {
+      const d = s.charCodeAt(i + 1);
+      if (isAsciiL(d) || d === 47 || d === 33) {
+        const close = s.indexOf(">", i + 2);
+        if (close > 0) { end(i); start = close + 1; i = close; continue; }
+        noClose = true;
+      }
+    }
+    let cut = CELL_SPLIT.has(c) || c === 41 ? 1 : 0;
+    if (!cut && c === 40 && i >= 2 && s.charCodeAt(i - 1) === 32 && isAsciiL(s.charCodeAt(i - 2))) cut = 1;
+    if (!cut && c === 32 && i + 2 < s.length && s.charCodeAt(i + 2) === 32) { const d = s.charCodeAt(i + 1); if (d === 45 || d === 8211 || d === 8212 || d === 47) cut = 3; }
     // A sentence's end (". " after a lowercase letter, so an initial such as
     // "Q. Doe" stays whole) and a colon before a space part cells too.
-    if (!cut && (c === 46 || c === 58) && i + 1 < s.length && s.charCodeAt(i + 1) === 32 && (c === 58 || (i > 0 && s.charCodeAt(i - 1) >= 97 && s.charCodeAt(i - 1) <= 122))) cut = 2;
-    if (cut) { if (i > start) out.push(s.slice(start, i)); start = i + cut; i += cut - 1; }
+    if (!cut && c === 46 && i + 1 < s.length && s.charCodeAt(i + 1) === 32 && i > 0 && s.charCodeAt(i - 1) >= 97 && s.charCodeAt(i - 1) <= 122) { end(i); out.push(SENTENCE); start = i + 2; i += 1; continue; }
+    if (!cut && c === 58 && i + 1 < s.length && s.charCodeAt(i + 1) === 32) cut = 2;
+    if (cut) { end(i); start = i + cut; i += cut - 1; }
   }
-  if (start < s.length) out.push(s.slice(start));
+  end(s.length);
   return out;
 }
 
-// Whether a value's text is a table rather than prose: tab-separated, or at
-// least two lines that each split into the same number (three or more) of
-// cells. One sentence with commas in it is prose.
+// Whether a value's text is a table: tab-separated, or at least two lines
+// that each split into the same number (three or more) of cells.
 function tabular(v, cells) {
   if (v.indexOf("\t") >= 0) return true;
   let lineCells = 0, first = -1, rows = 0;
   for (const c of cells) {
+    if (c === SENTENCE) continue;
     if (c === LINE) {
       if (lineCells >= 3) { if (first < 0) first = lineCells; if (lineCells === first) rows++; }
       lineCells = 0; continue;
@@ -456,6 +509,21 @@ function tabular(v, cells) {
   }
   if (lineCells >= 3) { if (first < 0) first = lineCells; if (lineCells === first) rows++; }
   return rows >= 2;
+}
+// Whether one line's cells are a row by their own shape: three or more
+// cells, no sentence's end, and every cell short (at most 60 characters and
+// five words), as a lead line is; a sentence with commas has a long clause.
+function rowShaped(cells, from, to) {
+  if (to - from < 3) return false;
+  for (let i = from; i < to; i++) {
+    const c = cells[i];
+    if (c === SENTENCE) return false;
+    if (c.length > 60) return false;
+    let words = 1;
+    for (let j = 0; j < c.length; j++) if (c.charCodeAt(j) === 32 && j > 0 && c.charCodeAt(j - 1) !== 32) words++;
+    if (words > 6) return false;
+  }
+  return true;
 }
 
 /** What an answer holds of a person read through its structure: `row` when
@@ -482,17 +550,19 @@ export function personStructure(body, echoed = () => false, { onOverflow = null,
   };
   // A cell's letters core (padding and format characters dropped) read as
   // a name; `sent` reads whether the router sent it.
-  const nameAtom = (core, sent) => {
-    if (core.length > 80 || core.length < 2) return false;
-    const c0 = core.charCodeAt(0);
-    if (c0 < 65 || c0 > 90) return false;
-    if (PERSON_NAME_RE.test(core) && !COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) { name = { at, group, src, words: core.replace(/ [A-Z]\./, "").split(" "), sent: sent() }; return true; }
+  const nameAtom = (raw, sent, { words: singleWords = true } = {}) => {
+    if (raw.length > 80 || raw.length < 2) return false;
+    const core = titleCased(raw);
+    if (PERSON_NAME_RE.test(core) && !COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) { name = { at, group, src, words: core.split(" ").filter((w) => !w.endsWith(".")), sent: sent() }; return true; }
     if (LAST_FIRST_RE.test(core)) { const [l, f] = core.split(", "); if (!COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) { name = { at, group, src, words: [f, l], sent: sent() }; return true; } }
-    if (NAME_WORD_RE.test(core) && !COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) {
-      const w = { at, w: core, src, sent: sent() };
-      const joined = word && at - word.at <= 2;
+    // A first and a last name in columns of their own: joined when they are
+    // at most two atoms apart or in one container (a middle-name column or
+    // blank cells between them), the first of the container's words kept.
+    if (singleWords && NAME_WORD_RE.test(core) && !COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) {
+      const w = { at, group, w: core, src, sent: sent() };
+      const joined = word && (at - word.at <= 2 || word.group === group);
       if (joined) name = { at, group, src: word.src === src ? src : 0, words: [word.w, core], sent: word.sent && w.sent };
-      word = w;
+      if (!word || word.group !== group || !joined) word = w;
       return joined;
     }
     return false;
@@ -517,18 +587,34 @@ export function personStructure(body, echoed = () => false, { onOverflow = null,
     budget.spend(ATOM_UNITS + String(k).length * 2);
     if (String(k).length > 400) return out.row;
     const core = lettersCore(normValue(normKey(k)));
-    if (nameAtom(core, () => echoed(core))) check();
+    // A key is read only as a whole name (a list keyed by the person), never
+    // as one name word (a record's "Name" and "Phone" keys are not a name).
+    if (nameAtom(core, () => echoed(core), { words: false })) check();
     return out.row;
   };
   const scalar = (v, businessKey) => {
     if (typeof v === "string") {
-      budget.spend(v.length + 1);
+      budget.spend(v.length * 2 + 1);
+      v = decodeEntities(v);
       const cells = cellsOf(v, budget);
       const outer = group;
-      // Running text, not a table: its pieces share one source id.
-      src = cells.length > 1 && !tabular(v, cells) ? ++srcs : 0;
-      for (const c of cells) {
-        if (c === LINE) { group = ++groups; continue; }
+      // Each line is a row (a table, or a line shaped as one) or running
+      // text; the pieces of running text share one source id, so a match
+      // inside it is weak.
+      const table = tabular(v, cells);
+      let from = 0;
+      const lineSrc = (to) => (!table && to - from > 1 && !rowShaped(cells, from, to) ? ++srcs : 0);
+      let to = cells.indexOf(LINE); if (to < 0) to = cells.length;
+      src = lineSrc(to);
+      for (let i = 0; i < cells.length; i++) {
+        const c = cells[i];
+        if (c === SENTENCE) continue;
+        if (c === LINE) {
+          group = ++groups;
+          from = i + 1; to = cells.indexOf(LINE, from); if (to < 0) to = cells.length;
+          src = lineSrc(to);
+          continue;
+        }
         if (valueAtom(c, businessKey)) return true;
       }
       group = outer;
@@ -579,7 +665,7 @@ export function personStructure(body, echoed = () => false, { onOverflow = null,
     for (let i = keys.length - 1; i >= 0; i--) {
       const k = keys[i];
       budget.spend(k.length + 1);
-      stack.push([k, v[k], BUSINESS_KEY_RE.test(keyCore(k).slice(0, 200)), own]);
+      stack.push([k, v[k], businessKey(k), own]);
     }
   }
   if (stack.length && onOverflow) onOverflow();
@@ -629,7 +715,7 @@ export function scanPersonData(body, { sent = null, workMax = SCAN_WORK_MAX, onW
       // word first (company_contact_name), only a person's name counts.
       const [, lead, key, v] = m;
       if (/^(?:full|contact|person)/i.test(key) && COMPANY_WORD_RE.test(v)) continue;
-      if (BUSINESS_KEY_RE.test(lead) && !personNameValue(v)) continue;
+      if (businessKey(lead) && !personNameValue(v)) continue;
       if (!echoed(normValue(v)) && !echoed(v)) return done({ pattern: "person_name_field" });
     }
     DIRECT_FIELD_RE.lastIndex = 0;
@@ -637,7 +723,7 @@ export function scanPersonData(body, { sent = null, workMax = SCAN_WORK_MAX, onW
       budget.spend(m[0].length * 4 + 8);
       // A business's line (office_mobile, company_direct_phone) is not a
       // person's.
-      if (BUSINESS_KEY_RE.test(m[1])) continue;
+      if (businessKey(m[1])) continue;
       if (/^(?:mobile|cell)/i.test(m[2]) && !atWordStart(m[1], m[2])) continue;
       const key = m[2].toLowerCase();
       const v = m[3];
