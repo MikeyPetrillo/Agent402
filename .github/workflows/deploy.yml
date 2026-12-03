@@ -4085,7 +4085,7 @@ jobs:
               echo "--- npm exchange verdict, every publishable package ---"
               UNMATCHED_PENDING=""
               # Every directory a publish step below enters (scripts/test-deploy-release-order.js holds the two lists equal).
-              for DIR in mcp tollbooth client openclaw adapters/*/ renamed/*/; do
+              for DIR in mcp tollbooth client openclaw receipt-verify adapters/*/ renamed/*/; do
                 [ -f "$DIR/package.json" ] || continue
                 PKG=$(node -p "const p=require('./$DIR/package.json'); p.private ? '' : (p.name || '')" 2>/dev/null || echo "")
                 [ -n "$PKG" ] || continue
@@ -4180,6 +4180,20 @@ jobs:
           else
             npm publish --provenance --access public
             echo "published agent402-client@$VERSION → https://www.npmjs.com/package/agent402-client"
+          fi
+
+      - name: Publish agent402-receipt-verify to npm
+        run: |
+          cd receipt-verify
+          VERSION=$(node -p "require('./package.json').version")
+          # Idempotent: a re-run after a successful publish is a no-op. The
+          # first version was published by hand to create the name; trusted
+          # publishing covers every later one.
+          if npm view "agent402-receipt-verify@$VERSION" version >/dev/null 2>&1; then
+            echo "agent402-receipt-verify@$VERSION is already on npm, nothing to do"
+          else
+            npm publish --provenance --access public
+            echo "published agent402-receipt-verify@$VERSION → https://www.npmjs.com/package/agent402-receipt-verify"
           fi
 
       - name: Publish agent402-model-provider to npm

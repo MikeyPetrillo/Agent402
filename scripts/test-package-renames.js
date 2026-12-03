@@ -175,7 +175,7 @@ for (const r of PACKAGE_RENAMES) {
   const run = String(steps[fwd]?.run || "");
   ok(/for DIR in renamed\/\*\/;/.test(run) && /npm publish --provenance --access public/.test(run) && /npm view "\$TARGET" version/.test(run), "that step publishes each renamed/ package with provenance, only once its target is on npm");
   const probe = String(steps.find((s) => /OIDC preflight/.test(String(s.name || "")))?.run || "");
-  ok(/for DIR in mcp tollbooth client openclaw adapters\/\*\/ renamed\/\*\/;/.test(probe), "the trusted-publisher probe reads renamed/ too");
+  ok(/for DIR in mcp tollbooth client openclaw receipt-verify adapters\/\*\/ renamed\/\*\/;/.test(probe), "the trusted-publisher probe reads renamed/ too");
   const py = load(readFileSync(join(ROOT, ".github/workflows/publish-langchain-py.yml"), "utf8"));
   const build = JSON.stringify(py.jobs?.build?.steps || []);
   ok(build.includes("adapters/langchain-py") && build.includes("renamed/agent402-langchain-py") && JSON.stringify(py.jobs?.publish?.steps || []).includes("skip-existing"), "the PyPI workflow builds both projects and skips a file PyPI already holds");
