@@ -484,8 +484,8 @@ Packages:
   this server's search, find and call functions and one function per flagship
   tool. The JavaScript package pays through agent402-client under its spend
   caps; the Python package pays through the caller's own x402 fetch, with its
-  ceilings checked against listed prices. Proof-of-work tools run free in
-  both.
+  ceilings checked against the amount each request is quoted. Proof-of-work
+  tools run free in both.
 Site:
 - The stop link in a job-done or follow-up email and the unsubscribe link in a
   free alert email open a confirm page; a mail app's one-click unsubscribe

@@ -140,15 +140,15 @@ ok(distinct.length === 1, `every adapter README's OpenAI example names one model
 
 // 6. The GAME packages' release line says how each one pays: the JavaScript
 // package through agent402-client's spend caps, the Python one through the
-// caller's own x402 fetch with ceilings checked against listed prices (its
-// README and code: it cannot see what the fetch signs).
+// caller's own x402 fetch with ceilings checked against the amount its own
+// unpaid 402 quotes for each request (README and code).
 {
   const py = read("adapters/virtuals-game-py/README.md"), pyCode = read("adapters/virtuals-game-py/agent402_worker_functions/__init__.py");
-  ok(/checked\s+against the tool.s listed price/.test(py) && /_listed_usd/.test(pyCode), "the Python package checks its ceilings against listed prices (README and code)");
+  ok(/quotes for this request|quoted above this/.test(py) && /_quoted_usd/.test(pyCode) && !/checked\s+against the tool.s listed price/.test(py), "the Python package checks its ceilings against the quoted amount (README and code)");
   for (const f of ["CHANGELOG.md", "src/changelog.js"]) {
     const t = read(f).replace(/\s+/g, " ");
     const line = (t.match(/agent402-worker-functions for JavaScript and Python[^"]{0,600}/) || [""])[0];
-    ok(/JavaScript package pays through agent402-client under its spend caps/.test(line) && /Python package pays through the caller's own x402 fetch, with its ceilings checked against listed prices/.test(line), `${f}: the GAME line says how each package pays (${line.slice(0, 80)}...)`);
+    ok(/JavaScript package pays through agent402-client under its spend caps/.test(line) && /Python package pays through the caller's own x402 fetch, with its ceilings checked against the amount each request is quoted/.test(line), `${f}: the GAME line says how each package pays (${line.slice(0, 80)}...)`);
   }
 }
 
