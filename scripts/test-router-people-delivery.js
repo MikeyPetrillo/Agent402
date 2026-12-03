@@ -405,8 +405,9 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   const P2 = listing(38);
   const okd = await build([P2], { [P2.url]: partners }).tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.72" }).catch(() => null);
   ok(okd?.result?.partners?.length === 2 && !peopleDataBarred(P2.seller) && !people.peopleDataExcluded?.(P2.seller, "ip:198.51.100.72"), "control: a partner directory's answer is delivered and bars nothing");
-  for (let i = 0; i < (people.BAR_MIN_WEAK_HITS || 10); i++) await barSellerForPeopleData({ seller: "https://weak-many.example", route: "/x", pattern: "person_role_record", payer: `w${i}`, weak: true });
-  ok(peopleDataBarred("https://weak-many.example"), `${people.BAR_MIN_WEAK_HITS} weak hits bar the seller`);
+  for (let i = 0; i < 25; i++) await barSellerForPeopleData({ seller: "https://weak-many.example", route: "/x", pattern: "person_role_record", payer: `w${i}`, weak: true });
+  ok(!peopleDataBarred("https://weak-many.example") && people.peopleDataExcluded?.("https://weak-many.example", "w3") === true, "weak hits from 25 payers never bar the seller; each payer's pair is still excluded");
+  ok(people.BAR_MIN_WEAK_HITS === undefined, "no weak-hit bar threshold is left");
 }
 
 // --- an excluded pair or a held seller is a candidate filter: the buyer is
@@ -445,6 +446,40 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   const n = buildLimited([ex[0]], {});
   const rn = await n.tool.handler({ task: "zk proof", include: "external" }, { ip }).catch((e) => e);
   ok(n.paid.length === 0 && rn?.statusCode === 409 && !rn?.committed && /No external seller is eligible/.test(rn?.message) && !/personal|this payer/i.test(rn?.message), `with no other seller the refusal is the uncharged no-eligible-seller answer (${rn?.statusCode}: ${String(rn?.message).slice(0, 80)})`);
+}
+
+// --- rows of any width, numbers as cells, keys with a leading word, and
+// keys read whole.
+{
+  const filler = Array.from({ length: 80 }, (_, i) => `note ${i}`);
+  ok(scanPersonData({ rows: [["Jane Doe", ...filler, "VP Sales", "+1 415 555 0199"]] })?.pattern === "person_role_row", `a row padded past 64 cells is read as a row (${scanPersonData({ rows: [["Jane Doe", ...filler, "VP Sales", "+1 415 555 0199"]] })?.pattern})`);
+  const wide = { a: "Jane Doe" }; for (let i = 0; i < 70; i++) wide[`k${i}`] = `v${i}`; wide.b = "Director of Ops"; wide.c = "919-555-0142";
+  ok(scanPersonData({ r: [wide] })?.pattern === "person_role_row", "a record with 70 keys that say nothing is read by its values");
+  ok(scanPersonData({ rows: [["Jane Doe", "Director of Ops", 9195550142]] })?.pattern === "person_role_row", "a phone sent as a JSON number is a row cell");
+  ok(scanPersonData({ r: [{ a: "Jane Doe", b: "Chief Financial Officer", c: 14155550199 }] })?.pattern === "person_role_row", "a record's number phone is a row cell");
+  ok(scanPersonData({ rows: [["Widget", "blue", 9195550142]] }) === null, "control: a row of a product, a color and a number passes");
+  ok(scanPersonData({ lead: { contact_first_name: "Jane" } })?.pattern === "person_name_field", "a name field with a leading word is read");
+  ok(scanPersonData({ lead: { xxxxxfirst_name: "Jane" } })?.pattern === "person_name_field", "a glued name field is read");
+  ok(scanPersonData({ lead: { "  first_name  ": "Jane" } })?.pattern === "person_name_field", "a padded name key is read");
+  ok(scanPersonData({ lead: { lead_mobile: "+1 415 555 0199" } })?.pattern === "direct_contact_field", "a line field with a leading word is read");
+  ok(scanPersonData({ lead: { leadMobile: "+1 415 555 0199" } })?.pattern === "direct_contact_field", "a camelCase line field is read");
+  ok(scanPersonData({ lead: { [`${"​".repeat(90)}mobile`]: "+1 415 555 0199" } })?.pattern === "direct_contact_field", "a key padded with invisible characters past 80 is read whole");
+  ok(scanPersonData({ lead: { [`${"x".repeat(100)}_first_name`]: "Jane" } })?.pattern === "person_name_field", "a key longer than 80 characters is read whole, not clipped");
+  ok(scanPersonData({ team: [{ lead_name: "Jane Doe", lead_title: "Chief Executive Officer" }] })?.pattern === "person_role_record", "a person and job under prefixed keys is a record");
+  // Controls: business keys and words.
+  ok(scanPersonData({ office_mobile: "+1 919 555 0100", company: "Acme" }) === null, "control: an office line is a business's");
+  ok(scanPersonData({ vehicle: { automobile: "VIN 1234567890" } }) === null, "control: a key holding the word inside another word is not a line field");
+  ok(scanPersonData({ company_name: "Blue Ridge", company_title: "Managing Partner" }) === null, "control: a company name and title under business keys pass");
+  ok(scanPersonData({ items: [{ product_name: "Model Seven", subtitle: "Senior Engineer kit" }] }) === null, "control: a product name and subtitle pass");
+  ok(scanPersonData({ directory: [{ name: "Acme Holdings", role: "Partner", phone: 19195550100 }, { name: "Blue Ridge Group", role: "Principal Partner", phone: "+1 828 555 0100" }] }) === null, "control: a partner directory with number phones passes");
+  // Bounded: a hostile wide answer at the delivered cap.
+  const tW = process.hrtime.bigint();
+  const big = Array.from({ length: Math.floor(DELIVERED_BODY_MAX / 12) }, (_, i) => (i % 3 === 0 ? "Aa Bb" : i % 3 === 1 ? "manager" : 1234567));
+  scanPersonData(big);
+  const keys = {}; for (let i = 0; i < 20000; i++) keys[`${"a_".repeat(10)}${i}cell`] = "x";
+  scanPersonData(keys);
+  const msW = Number(process.hrtime.bigint() - tW) / 1e6;
+  ok(msW < 400, `wide rows and long keys at the delivered cap scan in bounded time (${msW.toFixed(1)} ms)`);
 }
 
 // --- the operator route, on a booted server: token-authed (404 without),

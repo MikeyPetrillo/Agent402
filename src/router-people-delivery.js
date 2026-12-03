@@ -14,7 +14,8 @@
 // once BAR_MIN_HITS hits inside the same window came from any payers at all
 // (calls in flight together, one payer's included). A weak hit (a name beside
 // a job, person_role_record, the one pattern an ordinary record can trip)
-// counts toward the bar only at BAR_MIN_WEAK_HITS hits of any kind.
+// never counts toward the bar: it withholds the answer and excludes the pair
+// only, so the bar rests on unambiguous person evidence alone.
 //
 // The payer and the seller, as a pair: after a payer's first hit at a seller,
 // that payer is never routed to that seller again for PAIR_EXCLUDE_MS
@@ -102,10 +103,6 @@ const DAY_MS = 24 * 3600 * 1000;
 // many hits from any payers inside it.
 export const BAR_MIN_PAYERS = 2;
 export const BAR_MIN_HITS = 3;
-// A weak hit (person_role_record: a name beside a job and nothing a company
-// record cannot carry) withholds the answer and excludes the pair, and bars
-// the seller only once this many hits of any kind stand inside the window.
-export const BAR_MIN_WEAK_HITS = 10;
 export const BAR_WINDOW_MS = 30 * DAY_MS;
 // A payer whose answer at a seller held a hit is not routed to that seller
 // again for this long.
@@ -144,8 +141,15 @@ const GENERIC = new Set(("info sales support contact contacts hello hi hey admin
 const EMAIL_RE = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,8}/g;
 // The value is read whole (no length cap), so padding a value past a cap
 // cannot leave the pattern with nothing to match.
-const NAME_FIELD_RE = /["']((?:first|last|full|given|family|contact|person|sur)[ _-]?name)["']\s{0,8}:\s{0,8}"([^"\\]{2,})"/gi;
-const DIRECT_FIELD_RE = /["'](direct[ _-]?(?:phone|dial|line|email)|mobile(?:[ _-]?(?:phone|number))?|cell(?:[ _-]?(?:phone|number))?|personal[ _-]?(?:email|phone)|work[ _-]?email)["']\s{0,8}:\s{0,8}"([^"\\]{3,})"/gi;
+// A key may carry a leading word, glued or spaced (contact_first_name,
+// leadMobile, "  mobile  "): the person words are read at the key's end, and
+// a key naming a business thing first (company_contact_name) is passed over
+// in the loop below.
+const NAME_FIELD_RE = /["']([A-Za-z0-9 _-]*?)((?:first|last|full|given|family|contact|person|sur)[ _-]?name)[ _-]*["']\s{0,8}:\s{0,8}"([^"\\]{2,})"/gi;
+const DIRECT_FIELD_RE = /["']([A-Za-z0-9 _-]*?)(direct[ _-]?(?:phone|dial|line|email)|mobile(?:[ _-]?(?:phone|number))?|cell(?:[ _-]?(?:phone|number))?|personal[ _-]?(?:email|phone)|work[ _-]?email)[ _-]*["']\s{0,8}:\s{0,8}"([^"\\]{3,})"/gi;
+// A key's leading word that names a business thing, not a person: such a
+// key's name or line is the business's (company_contact_name, office_mobile).
+const BUSINESS_KEY_RE = /(?:company|business|org|organization|organisation|firm|brand|product|vendor|supplier|partner|account|store|shop|venue|office|dept|department|team|site|domain|app|file|project|event|place|city|street|school|bank|fund|model|plan|item|tool|service|host|server|repo|package|player|club|agency|group|hq|main|general|support|reception|frontdesk)/i;
 const LINKEDIN_RE = /linkedin\.com\/in\/[A-Za-z0-9_%-]{2,100}/i;
 const LINKEDIN_ALL_RE = /linkedin\.com\/in\/[A-Za-z0-9_%-]{2,100}/gi;
 
@@ -203,7 +207,18 @@ export function echoCheck(sent) {
 // key), the shape of a search result. A list item that does is a person
 // record, and its profile URL is read like any other.
 const LIST_URL_KEY_RE = /^(?:url|link|href|uri|source|source[ _-]?url|page[ _-]?url|display[ _-]?url|canonical[ _-]?url)$/i;
-const PERSON_KEY_RE = /^(?:(?:first|last|full|given|family|contact|person|sur)[ _-]?name|name|person|contact|employee|member|executive|officer|job[ _-]?title|position|role|seniority|designation|job|department|direct[ _-]?(?:phone|dial|line|email)|mobile|cell|phone|email|personal[ _-]?(?:email|phone)|work[ _-]?email)$/i;
+// A key with its format characters dropped (linear), and its core: the
+// separators at either end cut by a loop (no backtracking on a long run).
+const normKey = (k) => String(k).replace(/\p{Cf}/gu, "");
+function keyCore(k) {
+  const x = normKey(k);
+  const sep = (c) => c === 32 || c === 95 || c === 45 || c === 9 || c === 10 || c === 13;
+  let i = 0, j = x.length - 1;
+  while (i <= j && sep(x.charCodeAt(i))) i++;
+  while (j >= i && sep(x.charCodeAt(j))) j--;
+  return x.slice(i, j + 1);
+}
+const PERSON_KEY_RE = /(?:(?:first|last|full|given|family|contact|person|sur)[ _-]?name|name|person|contact|employee|member|executive|officer|job[ _-]?title|position|role|seniority|designation|job|department|direct[ _-]?(?:phone|dial|line|email)|mobile|cell|phone|email|personal[ _-]?(?:email|phone)|work[ _-]?email)$/i;
 
 // The answer as bounded text: a string as is, anything else walked key by
 // key ("key":"value" pairs, the shape the field patterns read) until SCAN_MAX
@@ -229,13 +244,15 @@ export function answerText(body, max = SCAN_MAX, { weak = null, onOverflow = nul
   while (stack.length && size < max && seen < nodesMax) {
     seen++;
     const [key, v, isItem, inItem] = stack.pop();
-    const k = key == null ? "" : `"${String(key).slice(0, 80)}":`;
+    // The whole key, never clipped (its length counts in the text budget),
+    // with format characters dropped and quotes blanked like a value's.
+    const k = key == null ? "" : `"${normKey(key).replace(/["\\]/g, " ")}":`;
     if (v && typeof v === "object") {
       if (k) push(`${k} `);
       if (Array.isArray(v)) for (let i = v.length - 1; i >= 0; i--) stack.push([null, v[i], true, false]);
       else {
         const entries = Object.entries(v);
-        const resultItem = isItem && !entries.some(([ek]) => PERSON_KEY_RE.test(ek));
+        const resultItem = isItem && !entries.some(([ek]) => PERSON_KEY_RE.test(keyCore(ek)));
         for (let i = entries.length - 1; i >= 0; i--) stack.push([entries[i][0], entries[i][1], false, resultItem]);
       }
     } else if (typeof v === "string") {
@@ -253,14 +270,35 @@ export function answerText(body, max = SCAN_MAX, { weak = null, onOverflow = nul
 // have a title, role or position; none of those values is a job, and a name
 // holding a company or department word (Acme Corp, Sales Team) is not a
 // person's.
-const ROLE_NAME_KEY_RE = /^(?:name|full[ _-]?name|person|contact|employee|member|executive|officer)$/i;
-const ROLE_JOB_KEY_RE = /^(?:job[ _-]?title|title|position|role|seniority|designation|job)$/i;
+// Read at the key's end, so a leading word may come first (lead_name,
+// contactPerson, "  title  "); a leading word naming a business thing
+// (company_name, product_title) leaves the key a business's.
+const ROLE_NAME_KEY_RE = /^([\s\S]*?)(?:name|full[ _-]?name|person|contact|employee|member|executive|officer)$/i;
+const ROLE_JOB_KEY_RE = /^([\s\S]*?)(?:job[ _-]?title|title|position|role|seniority|designation|job)$/i;
+// A one-word key read after a leading word only at a word boundary: a
+// separator, or a capital starting the word (leadName, lead_name), never
+// inside a word (subtitle, automobile).
+function atWordStart(lead, word) {
+  if (!lead) return true;
+  const c = lead.charCodeAt(lead.length - 1);
+  if (c === 32 || c === 95 || c === 45) return true;
+  const w = word.charCodeAt(0);
+  return w >= 65 && w <= 90;
+}
+function roleKey(re, k) {
+  const core = keyCore(k);
+  const m = re.exec(core);
+  return !!m && !BUSINESS_KEY_RE.test(m[1]) && atWordStart(m[1], core.slice(m[1].length));
+}
 const PERSON_NAME_RE = /^[A-Z][a-z'-]{1,24}(?: [A-Z]\.)?(?: [A-Z][a-z'-]{1,24}){1,2}$/;
 const JOB_VALUE_RE = /(?:^|[^a-z])(?:ceo|cfo|cto|coo|cmo|cio|ciso|cro|chief|founder|cofounder|co-founder|president|vp|svp|evp|vice president|director|head of|manager|engineer|officer|partner|principal|recruiter|analyst|consultant|architect|developer|designer|scientist|counsel|attorney|secretary|treasurer|chairman|chairwoman|chairperson|executive|specialist|coordinator|administrator|supervisor|c-level|c-suite)(?:$|[^a-z])/i;
 const COMPANY_WORD_RE = /(?:^|[^a-z])(?:inc|corp|corporation|llc|ltd|limited|plc|gmbh|company|group|holding|holdings|partners|ventures?|labs?|systems|solutions|technologies|technology|industries|services|consulting|associates|agency|studios?|foundation|institute|university|bank|capital|media|networks?|software|enterprises|international|global|department|dept|team|office|desk|sales|support)(?:$|[^a-z])/i;
 // A row's contact cell: a phone number (seven digits or more) or an address.
 const ROW_PHONE_RE = /\+?\d[\d ().\/-]{5,24}\d/;
 const ROW_EMAIL_RE = /[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,8}/;
+// A finite number's full digit text (an integer past 1e21 too, which
+// String() would write in exponent form); at most 309 digits.
+const numberCell = (x) => (Number.isInteger(x) ? BigInt(x).toString() : String(x));
 // A row's cells: split on tab, comma, semicolon, pipe, or a spaced dash.
 const ROW_SPLIT_RE = /\t|,|;|\||\s[-–—]\s/;
 export const ROLE_RECORD_NODES_MAX = SCAN_NODES_MAX;
@@ -349,10 +387,16 @@ export function personStructure(body, echoed = () => false, { onOverflow = null 
     if (vals.length > ROLE_RECORD_NODES_MAX) { if (onOverflow) onOverflow(); }
     const n = Math.min(vals.length, ROLE_RECORD_NODES_MAX);
     // The node's own values as one row's cells (an array of values, or a
-    // record whose keys say nothing).
-    if (n <= 64) {
+    // record whose keys say nothing), every one of them read: a string as
+    // it is, a finite number as its full digit text (a phone sent as a
+    // number). The walk's node budget bounds the values read.
+    {
       const cells = [];
-      for (let i = 0; i < n; i++) if (typeof vals[i] === "string") cells.push(vals[i]);
+      for (let i = 0; i < n; i++) {
+        const x = vals[i];
+        if (typeof x === "string") cells.push(x);
+        else if (typeof x === "number" && Number.isFinite(x)) cells.push(numberCell(x));
+      }
       if (cells.length >= 3 && personRow(cells, echoed)) { out.row = true; return out; }
     }
     for (let i = n - 1; i >= 0; i--) {
@@ -367,8 +411,8 @@ export function personStructure(body, echoed = () => false, { onOverflow = null 
     for (const k of Object.keys(v)) {
       const x = v[k];
       if (typeof x !== "string") continue;
-      if (ROLE_NAME_KEY_RE.test(k) && personNameValue(x)) { named = true; if (!nameSent && echoed(normValue(x))) nameSent = true; }
-      else if (ROLE_JOB_KEY_RE.test(k) && jobValue(x)) { job = true; if (!jobSent && echoed(normValue(x))) jobSent = true; }
+      if (roleKey(ROLE_NAME_KEY_RE, k) && personNameValue(x)) { named = true; if (!nameSent && echoed(normValue(x))) nameSent = true; }
+      else if (roleKey(ROLE_JOB_KEY_RE, k) && jobValue(x)) { job = true; if (!jobSent && echoed(normValue(x))) jobSent = true; }
     }
     if (named && job && !(nameSent && jobSent)) out.record = true;
   }
@@ -403,13 +447,21 @@ export function scanPersonData(body, { sent = null } = {}) {
   for (let m = NAME_FIELD_RE.exec(text); m; m = NAME_FIELD_RE.exec(text)) {
     // A contact, person or full name field holding a company or department
     // ("Sales Team", "Acme Corp") is not a person's name.
-    if (/^(?:full|contact|person)/i.test(m[1]) && COMPANY_WORD_RE.test(m[2])) continue;
-    if (!echoed(normValue(m[2])) && !echoed(m[2])) return { pattern: "person_name_field" };
+    // Under a business word first (company_contact_name), only a value that
+    // is a person's name counts.
+    const [, lead, key, v] = m;
+    if (/^(?:full|contact|person)/i.test(key) && COMPANY_WORD_RE.test(v)) continue;
+    if (BUSINESS_KEY_RE.test(lead) && !personNameValue(v)) continue;
+    if (!echoed(normValue(v)) && !echoed(v)) return { pattern: "person_name_field" };
   }
   DIRECT_FIELD_RE.lastIndex = 0;
   for (let m = DIRECT_FIELD_RE.exec(text); m; m = DIRECT_FIELD_RE.exec(text)) {
-    const key = m[1].toLowerCase();
-    const v = m[2];
+    // A business's line (office_mobile, company_direct_phone) is not a
+    // person's.
+    if (BUSINESS_KEY_RE.test(m[1])) continue;
+    if (/^(?:mobile|cell)/i.test(m[2]) && !atWordStart(m[1], m[2])) continue;
+    const key = m[2].toLowerCase();
+    const v = m[3];
     if (echoed(v)) continue;
     if (/email/.test(key) ? /@/.test(v) && !GENERIC.has(v.split("@")[0].toLowerCase().split(/[._+-]/)[0]) : (v.match(/[0-9]/g) || []).length >= 7) return { pattern: "direct_contact_field" };
   }
@@ -418,8 +470,7 @@ export function scanPersonData(body, { sent = null } = {}) {
     if (personalLocalPart(m[0].split("@")[0]) && !echoed(m[0])) return { pattern: "personal_email" };
   }
   // A name beside a job and nothing else a company record cannot carry: the
-  // answer is withheld, and the hit is weak (it bars a seller only at
-  // BAR_MIN_WEAK_HITS).
+  // answer is withheld, and the hit is weak (it never bars a seller).
   if (structure.record) return { pattern: "person_role_record", weak: true };
   return null;
 }
@@ -468,7 +519,7 @@ function mergeHits(a, b, now) {
 }
 function barReached(hits) {
   const strong = hits.filter((h) => !h.w);
-  return new Set(strong.map((h) => h.p)).size >= BAR_MIN_PAYERS || strong.length >= BAR_MIN_HITS || hits.length >= BAR_MIN_WEAK_HITS;
+  return new Set(strong.map((h) => h.p)).size >= BAR_MIN_PAYERS || strong.length >= BAR_MIN_HITS;
 }
 // The newest PENDING_HOSTS_MAX hosts kept (Map or plain object).
 function trimPending(m) {
