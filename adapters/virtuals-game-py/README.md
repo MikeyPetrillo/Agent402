@@ -97,27 +97,30 @@ worker = agent402_worker_config(x402_fetch=my_signed_fetch, x402_client=my_x402_
 |---|---|---|
 | `base_url` | `https://agent402.tools` | self-hosters point this at their own instance |
 | `x402_fetch` | | your signing fetch; pays wallet-only tools over x402 |
-| `x402_client` | | the x402 SDK client `x402_fetch` signs with; given, the ceilings bound the amount it signs |
-| `max_per_call_usd` | `5` | the most one payment may be: the amount signed with `x402_client`, else the amount the unpaid 402 quotes for this request; `0` or `off` turns it off |
+| `x402_client` | | the x402 SDK client `x402_fetch` signs with; the ceilings are enforced on the amount it signs, and without it a capped paid call is refused |
+| `max_per_call_usd` | `5` | the most one call may sign, summed over its payments; `0` or `off` turns it off |
 | `daily_limit_usd` | | the most the worker's rolling 24-hour total may reach, counted the same way |
 | `slugs` | the flagship tools | catalog tools to expose as their own functions; `[]` for none |
 
-What the ceilings bound depends on `x402_client`:
+The ceilings are enforced on the amount signed, and that needs
+`x402_client`, the x402 SDK client your `x402_fetch` signs with:
 
 - **With `x402_client`, the ceilings bound the amount signed.** The worker
   registers a policy on that client that drops every payment option it cannot
-  price or that asks more than the ceilings leave, and a hook, run before each
-  payment is created, that refuses the selected option on the same terms and
-  otherwise counts the signed amount against the daily total. Every payment
-  that client signs counts, made through the worker or not.
-- **Without `x402_client`, the ceilings bound the amount the unpaid 402 quotes
-  for this request.** The worker reads that 402 first (the dearest payment
-  option it offers, or the listed price when that is higher) and refuses the
-  call before `x402_fetch` is used when the amount is above a ceiling or the
-  402 offers an option this package cannot price. `x402_fetch` then reads and
-  signs its own 402, which the worker never sees, so pass `x402_client` to
-  bound what is signed. Every call sent through `x402_fetch` counts the quoted
-  amount against the daily total whatever its outcome.
+  price, that asks more than the ceilings leave, or that asks to stay valid for
+  more than a day (`MAX_VALIDITY_SECONDS`); a hook, run before each payment is
+  created, that refuses the selected option on the same terms and otherwise
+  counts the signed amount against the daily total; and, when the client
+  offers one, a hook run after the payment is created that refuses a payload
+  whose signed expiry is more than a day away. A call that signs more than
+  once (a seller answering the paid retry with another 402) is held to
+  `max_per_call_usd` by its total and counts once in the daily total. Every
+  payment that client signs counts, made through the worker or not.
+- **Without `x402_client`, a capped paid call is refused.** It fails with
+  `spend_limit` before `x402_fetch` is used, and nothing is paid. Pass
+  `x402_client`, or turn the ceilings off (`max_per_call_usd=0` or `"off"`, and
+  `daily_limit_usd` unset); with the ceilings off, `x402_fetch` pays what its own
+  402 asks.
 
 A paid request never follows a redirect. On Agent402's x402 routes a payment settles only on a
 delivered answer. Some calls are paid before they run; a failed one can be retried free with the same payment, or is refunded.
@@ -128,8 +131,8 @@ delivered answer. Some calls are paid before they run; a failed one can be retri
 `AGENT402_BASE_URL` names) and drives the functions through the SDK's own
 `Function.execute` with `game-sdk==0.1.5`: find, call by proof-of-work, a
 per-slug function, a malformed argument, about, and the `WorkerConfig`. A
-loopback stub serves wallet-only routes, so the no-wallet refusal and both
-ceilings are checked with nothing sent anywhere else. Under CI a missing
+loopback stub serves wallet-only routes, so the no-wallet refusal, the
+refusal without `x402_client` and both ceilings are checked with nothing sent anywhere else. Under CI a missing
 `game-sdk` fails the test.
 
 ## License

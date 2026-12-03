@@ -260,7 +260,9 @@ toolkit = Agent402Toolkit(base_url="https://agent402.tools")
 tools = toolkit.get_tools()   # four meta-tools your agent can call`,
     walletExample: `# x402_fetch: a callable with the requests-style signature
 # (method, url, **kwargs) -> requests.Response that signs the USDC payment
-toolkit = Agent402Toolkit(base_url="https://agent402.tools", x402_fetch=my_signed_fetch)`,
+# x402_client: the x402 client x402_fetch signs with; the caps hold what it signs
+toolkit = Agent402Toolkit(base_url="https://agent402.tools", x402_fetch=my_signed_fetch,
+                          x402_client=my_x402_client, max_per_call_usd=0.05)`,
     exposes: [
       "`agent402_find`: resolve a task description to the best tool (slug, price, schema, example).",
       "`agent402_route`: the cross-seller x402 router across the indexed ecosystem.",
@@ -271,6 +273,7 @@ toolkit = Agent402Toolkit(base_url="https://agent402.tools", x402_fetch=my_signe
     payment: [
       "Pure-CPU tools (hashing, encoding, QR, markdown, JSON) settle with proof-of-work: no wallet, no API key.",
       "Wallet-only tools need `x402_fetch`; without it, calling one raises an error naming what is missing, and the free tier keeps working.",
+      "`max_per_call_usd` (default 5) and the opt-in `daily_limit_usd` are enforced on the amount signed and need `x402_client` (the x402 client `x402_fetch` signs with); without it a capped paid call is refused and nothing is paid. `max_per_call_usd=0` with no `daily_limit_usd` turns the caps off.",
     ],
     tools: ["hash", "search", "stock-quote", "extract", "uuid"],
     guides: ["x402-in-5-minutes", "smart-order-router"],
@@ -590,7 +593,9 @@ agent.step()`,
     walletExample: `# x402_fetch: a callable with the requests-style signature
 # (method, url, **kwargs) -> requests.Response that signs the USDC payment
 # from a fresh spending key holding a small balance
-worker = agent402_worker_config(x402_fetch=my_signed_fetch, max_per_call_usd=0.05, daily_limit_usd=1)`,
+# x402_client: the x402 client x402_fetch signs with; the ceilings hold what it signs
+worker = agent402_worker_config(x402_fetch=my_signed_fetch, x402_client=my_x402_client,
+                                max_per_call_usd=0.05, daily_limit_usd=1)`,
     exposes: [
       "`agent402_search`, `agent402_find` and `agent402_about` (free), and `agent402_call` (pays per tool).",
       "One function per flagship tool the server lists, its input fields as arguments.",
@@ -599,7 +604,7 @@ worker = agent402_worker_config(x402_fetch=my_signed_fetch, max_per_call_usd=0.0
     payment: [
       "Pure-CPU tools settle with proof-of-work: no wallet, no API key.",
       "Wallet-only tools need `x402_fetch`; without it a call to one fails with `payment_required` before any payment is made, and the free tier keeps working.",
-      "`max_per_call_usd` (default 5) and the opt-in `daily_limit_usd` bound the amount signed when `x402_client` (the x402 client `x402_fetch` signs with) is passed; without it, they bound the amount the unpaid 402 quotes for the same request, checked before `x402_fetch` is used.",
+      "`max_per_call_usd` (default 5) and the opt-in `daily_limit_usd` are enforced on the amount signed and need `x402_client` (the x402 client `x402_fetch` signs with); without it a capped paid call is refused and nothing is paid. `max_per_call_usd=0` with no `daily_limit_usd` turns the ceilings off.",
     ],
     tools: ["weather-current", "render", "hash", "uuid", "dns-lookup"],
     guides: ["agent-hosts", "x402-and-mpp"],
