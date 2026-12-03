@@ -34,7 +34,7 @@ const ALLOW = [
   { file: "src/server.js", arg: "() => { try { resetShedCounters(); }", reason: "resets our own shed counters inside its own try" },
   { file: "src/server.js", arg: "() => { regLimiter.sweep(); }", reason: "sweeps our own registration limiter map" },
   { file: "src/server.js", arg: "() => { mppRegLimiter.sweep(); }", reason: "sweeps our own MPP registration limiter map" },
-  { file: "src/server.js", arg: "() => { const cutoff = Date.now() - 60000; for (const [ip, ts] of powChallengeHits)", reason: "sweeps our own proof-of-work challenge counters" },
+  { file: "src/server.js", arg: "() => powChallengeLimit.sweep()", reason: "sweeps our own proof-of-work challenge counters" },
   { file: "src/server.js", arg: "() => { warmLazyDeps()", reason: "loads our own packages ahead of their first caller; async, rejection caught" },
   { file: "src/server.js", arg: "() => { const now = performance.now(), drift = now - last - 100;", reason: "boot loop-lag sampler over its own numbers" },
   { file: "src/server.js", arg: "() => { clearInterval(lag);", reason: "boot loop-lag report over its own numbers" },
