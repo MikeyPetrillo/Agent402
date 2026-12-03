@@ -1529,15 +1529,20 @@ jobs:
               ;;
           esac
 
-      # Child-safety events (src/child-safety-events.js): one word on
-      # /api/gateway-status. pending (a new event under a day old) and due (a
-      # new event older than a day) page; clear closes; unknown does neither.
+      # Child-safety events (src/child-safety-events.js): one operator-only
+      # word on /api/gateway-status, read with the operator token (absent from
+      # the public answer, so no token reads unknown). pending (a new event
+      # under a day old) and due (a new event older than a day) page; clear
+      # closes; unknown does neither.
       # The status Worker runs the same check under the same title.
       - name: Child-safety report check (alarm while an event awaits review)
         if: always()
         continue-on-error: true
+        env:
+          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
-          WORD=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.childSafetyReport.status // "unknown"' 2>/dev/null || echo unknown)
+          WORD=$(curl -s --max-time 15 -H "X-Operator-Token: $OP_TOKEN" "$PROD/api/gateway-status" | jq -r '.childSafetyReport.status // "unknown"' 2>/dev/null || echo unknown)
+          case "$WORD" in clear|pending|due|unknown) ;; *) WORD=unknown ;; esac
           echo "child-safety report: $WORD"
           TITLE="Scheduled check needs review: child-safety-report"
           OPEN=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty' 2>/dev/null || echo "")

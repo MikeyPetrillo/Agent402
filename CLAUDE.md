@@ -27,6 +27,9 @@ LLC: credit the entity, never a personal name.
 - `src/mcp-mpp.js`, `src/mcp-tasks.js`, `src/mcp-skills.js`, `src/mcp-x402.js`, `src/mcp-x402-routes.js`:
   connector payments, long calls as tasks, skill packs, the x402 MCP codec and the internal x402 twins of
   flagships (both wired to `/mcp` through `x402Loopback`, off in FREE_MODE; see `.claude/rules/mcp.md`).
+- `src/lightning-*.js`, `src/l402.js`, `src/x402-lnbtc.js`, `src/mpp-lightning.js`: the Lightning rail and
+  its wires (MPP `lightning`, L402, x402 `lnbtc`), off unless every switch in `src/lightning-config.js`
+  is set (`.claude/rules/payments.md`).
 - `src/mpp-shim.js`, `src/mpp-tempo.js`, `src/mpp-stripe.js`, `src/mpp-subscriptions.js`: MPP
   wire support. x402 keeps sole settlement authority on the evm path; the shim only translates.
 - `src/offer-signing.js`: signed offers (an `Agent402-Offer` JWS on every 402 that carries
@@ -57,8 +60,8 @@ LLC: credit the entity, never a personal name.
   `REFERRAL_SETUP_URL`, `REFERRAL_COMMISSION_BPS`, `REFERRAL_MERCHANT_ID` and
   `REFERRAL_PAYOUT_ADDRESS`; `.claude/rules/payments.md`).
 - `src/child-safety-events.js` (`/__operator/child-safety-events.json`): private events from provider
-  refusals that name minors and from abuse reports, kept a year, never media; `childSafetyReport` reads
-  pending or due until the operator marks each one, and reported blocks the wallet
+  refusals that name minors and from abuse reports, kept a year, never media; `childSafetyReport` (operator-only on
+  `/api/gateway-status`, like `unclaimedReport`) reads pending or due until the operator marks each one, and reported blocks the wallet
   (`src/wallet-blocklist-extra.js`, read beside `WALLET_BLOCKLIST`).
 - `src/refund-ledger.js` + `scripts/refund-run.js`: charged-but-failed is recorded as a debt and
   repaid only after on-chain proof (`src/payment-verify.js`).

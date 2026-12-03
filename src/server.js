@@ -5180,7 +5180,11 @@ app.get("/api/gateway-status", async (req, res) => {
     // attention: the regional block is on and cannot fire (no CDN provenance; sanctionsReportWord).
     // Child-safety events (src/child-safety-events.js): pending while a new
     // event is under a day old, due once one is older, clear when none is new.
-    childSafetyReport: { status: (() => { try { return childSafetyReportStatus(); } catch { return "unknown"; } })() },
+    // OPERATOR-ONLY, like unclaimedReport: present for the operator token and
+    // for the status Worker's probe token (gatewayProbeRead), absent from the
+    // public answer, so nobody outside learns that such an event exists. The
+    // status Worker and the heartbeat read it with their tokens.
+    ...(full || probeRead ? { childSafetyReport: { status: (() => { try { return childSafetyReportStatus(); } catch { return "unknown"; } })() } } : {}),
     // Our EU and UK data protection representatives (src/privacy-representatives.js):
     // operator view only; attention while either setting is unset.
     ...(full ? { privacyRepresentatives: privacyRepresentativesStatus() } : {}),
@@ -7081,7 +7085,7 @@ function statusProbeChallengeAuthed(req) {
 // X-Operator-Token: true only for that exact token (timing-safe), never
 // counted as a wrong operator credential, and refused while the client's
 // operator budget is spent. It opens the operator-only status words there
-// (unclaimedReport) and nothing else.
+// (unclaimedReport, childSafetyReport) and nothing else.
 function gatewayProbeRead(req) {
   const presented = req.headers["x-operator-token"];
   if (typeof presented !== "string" || !presented || !STATUS_PROBE_TOKEN) return false;

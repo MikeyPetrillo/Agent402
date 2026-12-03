@@ -76,7 +76,8 @@ const srv = await bootServer({
     CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", MPP_SECRET_KEY: "", TEMPO_API_KEY: "", STRIPE_SECRET_KEY: "", POSTHOG_API_KEY: "",
     OPENAI_API_KEY: "sk-test-never-used", OPENROUTER_API_KEY: "", CHILD_SAFETY_EVENTS_FILE: EVENTS,
     X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off",
-    AGENT402_TASK_DATA_DIR: join(TMP, "tasks"), REFUND_DB_DIR: TMP, SALES_LEDGER_DB: join(TMP, "sales.db"), HANGUP_FORGIVE_FILE: join(TMP, "hangup.json") },
+    AGENT402_TASK_DATA_DIR: join(TMP, "tasks"), REFUND_DB_DIR: TMP, SALES_LEDGER_DB: join(TMP, "sales.db"), HANGUP_FORGIVE_FILE: join(TMP, "hangup.json"),
+    AGENT402_OPERATOR_TOKEN: "op_" + "c".repeat(40) },
 }).catch((e) => { console.error(`FAIL - server did not boot: ${e.message}`); facilitator.close(); upstream.close(); process.exit(1); });
 proc = srv.child;
 const B = srv.url;
@@ -132,7 +133,9 @@ try {
   ok(fac.settle === 0 && up.calls >= 4, `nothing was settled for any refused call (${fac.settle} settles, ${up.calls} upstream calls)`);
   // Nothing public says a row exists beyond the one word.
   const gs = await (await fetch(`${B}/api/gateway-status`)).json();
-  ok(typeof gs.childSafetyReport?.status === "string" && !JSON.stringify(gs).includes(wallet(1).slice(2, 12)), "the public status carries the word only");
+  ok(!("childSafetyReport" in gs) && !JSON.stringify(gs).includes(wallet(1).slice(2, 12)), "the public status carries neither the word nor the row");
+  const og = await (await fetch(`${B}/api/gateway-status`, { headers: { "X-Operator-Token": "op_" + "c".repeat(40) } })).json();
+  ok(["pending", "due"].includes(og.childSafetyReport?.status), `the operator token reads the word (${JSON.stringify(og.childSafetyReport)})`);
 } catch (e) { fail++; console.error("FAIL - crashed:", e?.stack || e); for (const l of serverLog.slice(-20)) console.error("  server:", l); }
 finally { await srv.stop().catch(() => {}); facilitator.close(); upstream.close(); try { rmSync(TMP, { recursive: true, force: true }); } catch { /* cleanup */ } }
 console.log(`\n${pass} passed, ${fail} failed`);

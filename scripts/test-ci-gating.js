@@ -771,6 +771,20 @@ ok(!(jobs.publish?.steps || []).some((x) => /mcp-publisher/.test(String(x.run ||
   ok(limitS <= 20 * 60, `the tree-gate job's limit stays a bound, not a wait (${limitS} s)`);
 }
 
+// A gating lane never fails on production's wallet or upstreams: a step in a
+// test* lane that holds the real burner key buys against production, so a
+// burner under its low-water mark, an unread RPC or an upstream error there
+// would hold back the deploy of any fix. Such a step is continue-on-error.
+{
+  const holders = [];
+  for (const [n, j] of Object.entries(jobs)) {
+    if (!/^test(-|$)/.test(n)) continue;
+    for (const s of j.steps || []) if (/secrets\.BURNER_KEY/.test(String(s.env?.BURNER_KEY || ""))) holders.push({ n, s });
+  }
+  ok(holders.some(({ s }) => /mcp-live-purchase\.js/.test(String(s.run || ""))), "the connector live purchase is found among the test lanes' burner steps");
+  for (const { n, s } of holders) ok(s["continue-on-error"] === true, `job "${n}" step "${s.name}" buys from production with the burner and must be continue-on-error so it never gates deploy`);
+}
+
 console.log(`${pass} passed, ${fail} failed`);
 
 

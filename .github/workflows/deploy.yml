@@ -1087,13 +1087,14 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - name: Published packages on their Node floor (tollbooth, MCP setup, OpenClaw plugin, TLS distrust; offline)
+      - name: Published packages on their Node floor (tollbooth, MCP setup, OpenClaw plugin, receipt verifier, TLS distrust; offline)
         run: |
           node --version | grep -q '^v22\.'
           node tollbooth/test.js && node tollbooth/edge.test.js && node tollbooth/features.test.js && node tollbooth/tempo.test.js
           node mcp/test-init.js
           node mcp/test-first-run.js
           node openclaw/test.js
+          node receipt-verify/test.js
           node scripts/test-tls-distrust.js
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -1233,6 +1234,9 @@ jobs:
       # (scripts/test-mcp-live-purchase.js pins all of it).
       - name: Connector live purchase (one buy from the burner, push runs only)
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/sweet-brown-i99jl3') && github.event.repository.fork == false
+        # A production probe, so it reports and never gates: a burner under its
+        # low-water mark or an unread reading must not hold back a fix's deploy.
+        continue-on-error: true
         timeout-minutes: 5
         env:
           BURNER_KEY: ${{ secrets.BURNER_KEY }}
@@ -1605,7 +1609,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (31 scripts, one process each)
+      - name: Offline suites (32 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 1
 
       - name: x402 Bazaar discovery shape (POST→bodyType, GET→queryParams, example types match schema)
