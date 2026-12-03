@@ -12,6 +12,10 @@ for (const k of Object.keys(process.env)) if (/^(RETURNING_WALLET_|REFERRAL_SLUG
 // One chain with a price floor above the test route's list price (read once, when payments loads).
 const FLOORED = "eip155:4663";
 process.env.NETWORK_PRICE_FLOORS = `${FLOORED}=0.004`;
+// The suite's route is listed at $0.001, the default minimum price; the
+// mechanism is driven with the minimum lifted, and the minimum itself below.
+process.env.RETURNING_WALLET_MIN_PRICE_USD = "0";
+const NOFLOOR = { RETURNING_WALLET_MIN_PRICE_USD: "0" };
 const R = await import("../src/returning-wallet.js");
 
 let pass = 0, fail = 0;
@@ -39,12 +43,28 @@ ok(R.discountedPrice("$0.000005", 1000) === "$0.000005" && R.discountedPrice("$0
 ok(R.discountedPrice("$0.001", 0) === "$0.001" && R.discountedPrice("$0.001", 9000) === "$0.001" && R.discountedPrice("free", 1000) === "free" && R.discountedPrice("$0.001", 12.5) === "$0.001", "an unreadable price or an out-of-range discount changes nothing");
 
 // --- routes never discounted ----------------------------------------------------------
-ok(R.returningWalletRouteRefusal(DEF, {}) === null, "CONTROL a flat deterministic route can be discounted");
+ok(R.returningWalletRouteRefusal(DEF, NOFLOOR) === null, "CONTROL a flat deterministic route can be discounted");
 ok(R.returningWalletRouteRefusal({ slug: "x", price: "$0.01", quote: () => 1 }, {}) === "priced per request" && R.returningWalletRouteRefusal({ slug: "x", price: "$0.01", tierQuote: () => 1 }, {}) === "priced per request", "a route priced per request is not");
 ok(R.returningWalletRouteRefusal({ slug: "search", price: "$0.01" }, {}) === "an upstream is paid per call" && R.returningWalletRouteRefusal({ slug: "x", price: "$0.01", modelBacked: true }, {}) === "an upstream is paid per call", "a metered or model-backed route is not");
 ok(R.returningWalletRouteRefusal({ slug: "route-execute-mid", price: "$0.12" }, {}) !== null && R.returningWalletRouteRefusal({ slug: "memory-write", price: "$0.001" }, {}) !== null && R.returningWalletRouteRefusal({ slug: "x", price: "$0.01", spendsOwnWallet: true }, {}) === "lasting effect", "a route with a lasting effect or that spends our wallet is not");
-ok(R.returningWalletRouteRefusal(DEF, { REFERRAL_SLUGS: " base64 , hash " }) === "sold on the referral routes" && R.returningWalletRouteRefusal(DEF, { REFERRAL_SLUGS: "base64" }) === null, "a route sold on the referral routes is not (the raw setting decides, whatever the referral gate's state)");
+ok(R.returningWalletRouteRefusal(DEF, { REFERRAL_SLUGS: " base64 , hash " }) === "sold on the referral routes" && R.returningWalletRouteRefusal(DEF, { ...NOFLOOR, REFERRAL_SLUGS: "base64" }) === null, "a route sold on the referral routes is not (the raw setting decides, whatever the referral gate's state)");
 ok(R.returningWalletRouteRefusal({ slug: "x", price: "free" }, {}) === "no price" && R.returningWalletRouteRefusal(null, {}) === "no route", "a route with no readable price is not");
+
+// --- the minimum discounted price ------------------------------------------------------
+{
+  ok(R.returningWalletConfig({}).minPriceUsd === 0.001 && R.returningWalletConfig({ RETURNING_WALLET_MIN_PRICE_USD: "-1" }).minPriceUsd === 0.001 && R.returningWalletConfig({ RETURNING_WALLET_MIN_PRICE_USD: "abc" }).minPriceUsd === 0.001 && R.returningWalletConfig({ RETURNING_WALLET_MIN_PRICE_USD: "0" }).minPriceUsd === 0 && R.returningWalletConfig({ RETURNING_WALLET_MIN_PRICE_USD: "0.002" }).minPriceUsd === 0.002, "the minimum price defaults to $0.001; a malformed value reads as the default, 0 lifts it");
+  ok(R.returningWalletRouteRefusal(DEF, {}) === "at the minimum price" && R.returningWalletRouteRefusal({ ...DEF, price: "$0.0005" }, {}) === "at the minimum price", "by default a route listed at $0.001 or less is never discounted");
+  ok(R.returningWalletRouteRefusal({ ...DEF, price: "$0.002" }, {}) === null, "CONTROL a route listed above the minimum can be");
+  ok(R.discountedPrice("$0.0011", 1000, 0.001) === "$0.001" && R.discountedPrice("$0.002", 1000, 0.001) === "$0.0018" && R.discountedPrice("$0.001", 1000, 0.001) === "$0.001" && R.discountedPrice("$0.001", 1000) === "$0.0009", "a discount never takes a quote under the minimum (CONTROL: with none, $0.001 goes to $0.0009)");
+  const saved = process.env.RETURNING_WALLET_MIN_PRICE_USD;
+  delete process.env.RETURNING_WALLET_MIN_PRICE_USD;
+  process.env.RETURNING_WALLET_PRICE = "on";
+  const q = R.returningWalletQuote(reqOfFloor(), DEF);
+  ok(q.applied === false && q.why === "at the minimum price", `with the default minimum, a $0.001 route's quote stays list (${JSON.stringify(q)})`);
+  delete process.env.RETURNING_WALLET_PRICE;
+  process.env.RETURNING_WALLET_MIN_PRICE_USD = saved;
+}
+function reqOfFloor() { return { headers: { "x-agent402-wallet": "0x" + "11".repeat(20) }, header(n) { return this.headers[String(n).toLowerCase()]; } }; }
 
 // --- the hint ------------------------------------------------------------------------
 const reqOf = (hint, payment = null, ip = undefined, proof = null) => ({ ip, headers: { ...(hint != null ? { "x-agent402-wallet": hint } : {}), ...(payment ? { "payment-signature": payment } : {}), ...(proof != null ? { "x-agent402-wallet-proof": proof } : {}) }, header(n) { return this.headers[String(n).toLowerCase()]; } });

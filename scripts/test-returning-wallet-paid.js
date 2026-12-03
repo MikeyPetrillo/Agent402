@@ -155,7 +155,7 @@ try {
 
   // ---------------- switch on: one paid day qualifies ----------------
   // A day counts at $0.0015 spent: two $0.001 calls reach it, one does not.
-  on = await boot("returning-wallet-on", { RETURNING_WALLET_PRICE: "on", RETURNING_WALLET_MIN_PAID_DAYS: "1", RETURNING_WALLET_MIN_DAY_SPEND_USD: "0.0015", REFERRAL_SLUGS: "base64" });
+  on = await boot("returning-wallet-on", { RETURNING_WALLET_PRICE: "on", RETURNING_WALLET_MIN_PRICE_USD: "0", RETURNING_WALLET_MIN_PAID_DAYS: "1", RETURNING_WALLET_MIN_DAY_SPEND_USD: "0.0015", REFERRAL_SLUGS: "base64" });
   const B = on.url;
   {
     const fresh = await quote(B, "hash", await proven(0xa1));
@@ -312,7 +312,7 @@ try {
   await on.stop(); on = null;
 
   // ---------------- a chain at its price floor ----------------
-  floor = await boot("returning-wallet-floor", { RETURNING_WALLET_PRICE: "on", RETURNING_WALLET_MIN_PAID_DAYS: "1", RETURNING_WALLET_MIN_DAY_SPEND_USD: "0", NETWORK_PRICE_FLOORS: "eip155:8453=0.001" });
+  floor = await boot("returning-wallet-floor", { RETURNING_WALLET_PRICE: "on", RETURNING_WALLET_MIN_PRICE_USD: "0", RETURNING_WALLET_MIN_PAID_DAYS: "1", RETURNING_WALLET_MIN_DAY_SPEND_USD: "0", NETWORK_PRICE_FLOORS: "eip155:8453=0.001" });
   {
     const F = floor.url;
     const before = (await operator(F)).returnRate?.payers ?? 0;
