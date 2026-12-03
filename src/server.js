@@ -12670,7 +12670,8 @@ if (FREE_MODE) {
       // tool is ever wrongly marked compute-payable, that is already a free-tier
       // leak (scripts/test-free-tier-egress.js) - this adds no new exposure.
       if (String(req.query.trial ?? "") === "1") {
-        const tip = req.ip || "unknown";
+        // The limiter's client key: an IPv6 /64 is one caller, as on every other limit.
+        const tip = limiterKey(req.ip || "unknown");
         const perTool = `${tip}|${slug}`;
         // SHARED counters when Redis is available. The in-memory limiter cannot
         // express a cap of 1 across replicas: it holds one bucket per process,

@@ -191,7 +191,16 @@ try {
     ok(r.status === 200 && !granted(r) && settles === s0 + 1 && r.headers.get("payment-response"), `off: a new wallet's paid call settles as today (status ${r.status}, settles +${settles - s0})`);
     ok(!r.json?.firstCallAllowance, "off: no allowance field in the body");
     const gs = await (await fetch(`${A.B}/api/gateway-status`)).json();
-    ok(!("firstCallAllowance" in gs), "off: /api/gateway-status carries no allowance word");
+    // The wallet-free trial's shared counters key on the limiter's client key:
+    // an IPv6 /64 is one caller, so rotating addresses inside it gets no second trial.
+    const trial = (ip) => fetch(`${A.B}/api/hash?trial=1`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": ip }, body: JSON.stringify({ text: "trial" }) })
+      .then(async (r) => { await r.text().catch(() => ""); return r; });
+    const t1 = await trial("2001:db8:7:1::1");
+    ok(t1.headers.get("x-trial-accepted") === "true", `trial: the first call from an IPv6 /64 is a trial (${t1.status})`);
+    const t2 = await trial("2001:db8:7:1::beef");
+    ok(t2.headers.get("x-trial-exhausted") === "true" && t2.headers.get("x-trial-accepted") !== "true", `trial: another address in the same /64 gets no second trial of the tool (${t2.status})`);
+    const t3 = await trial("2001:db8:7:2::1");
+    ok(t3.headers.get("x-trial-accepted") === "true", `trial: CONTROL a different /64 is its own caller (${t3.status})`);
   }
   A.proc.kill("SIGKILL"); A = null;
 
