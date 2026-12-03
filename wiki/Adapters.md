@@ -53,14 +53,19 @@ With the default `freeOnly: true`, a wallet-only slug in `slugs` (such as `extra
 agent402Tools(opts?: {
   baseUrl?: string;       // default "https://agent402.tools"
   fetch?: typeof fetch;   // an @x402/fetch-wrapped fetch; only needed for wallet-only tools
+  x402Client?: x402Client; // the @x402/core client that fetch wraps; the spending caps are checked on what it signs
+  maxPerCallUsd?: number | "off"; // ceiling on one paid call (default 5; 0 or "off" turns it off)
+  dailyLimitUsd?: number; // opt-in rolling 24-hour total for paid calls
 }): Promise<<framework-shape>>   // the tools themselves: an object keyed by name (AI SDK) or an array
 ```
+
+The meta-tool adapters enforce their spending caps on the amount signed, so a paid call needs `x402Client` beside `fetch` while a cap is set (and `maxPerCallUsd` is set by default). Without it, a paid call is refused with `code: "SPENDING_LIMIT"` before the payment fetch runs; pass `x402Client`, or turn the caps off with `maxPerCallUsd: "off"` (or `0`) and no `dailyLimitUsd`, for example with a fetch that has no x402Client, such as an `mppx` fetch.
 
 `agent402ToolSpecs(opts)` returns the same four entries as framework-agnostic specs (plain JSON Schema plus an `execute`).
 
 ## Pay with a wallet
 
-Every example below runs a web search (`search`) and then a cited answer (`answer`), two wallet-only tools paid per call in USDC. Wrap `fetch` once with `@x402/fetch` and pass it in as `fetch` (the meta-tool adapters take the same option):
+Every example below runs a web search (`search`) and then a cited answer (`answer`), two wallet-only tools paid per call in USDC. Wrap `fetch` once with `@x402/fetch` and pass it in as `fetch` (the meta-tool adapters take the same option, plus the `client` it wraps as `x402Client`):
 
 ```js
 import { wrapFetchWithPayment } from "@x402/fetch";
@@ -132,7 +137,7 @@ import { generateText, stepCountIs } from "ai";
 import { openai } from "@ai-sdk/openai";
 import { agent402Tools } from "agent402-stream-tools";
 
-const tools = await agent402Tools({ fetch: payFetch });   // agent402Tools() alone: the proof-of-work free tier
+const tools = await agent402Tools({ fetch: payFetch, x402Client: client });   // agent402Tools() alone: the proof-of-work free tier
 const { text } = await generateText({
   model: openai("gpt-6-luna"),
   tools,
@@ -148,7 +153,7 @@ import { createReactAgent } from "@langchain/langgraph/prebuilt";
 import { ChatOpenAI } from "@langchain/openai";
 import { agent402Tools } from "agent402-structured-tools";
 
-const tools = await agent402Tools({ fetch: payFetch });   // agent402Tools() alone: the proof-of-work free tier
+const tools = await agent402Tools({ fetch: payFetch, x402Client: client });   // agent402Tools() alone: the proof-of-work free tier
 const agent = createReactAgent({
   llm: new ChatOpenAI({ model: "gpt-6-luna" }),
   tools,
@@ -223,7 +228,7 @@ On the catalog-tools adapters, `freeOnly: true` (the default) restricts to compu
 const { tools, execute } = await agent402Tools({ slugs: ["hash", "uuid", "json-to-csv"] });
 ```
 
-On the meta-tool adapters, `agent402Tools()` with no `fetch` gives the same four tools; `agent402_call` then pays the pure-CPU tools with proof-of-work. The rest of the wallet-only catalog (browser, network, memory) is reached the same way as the examples above: `freeOnly: false` plus a paying `fetch`.
+On the meta-tool adapters, `agent402Tools()` with no `fetch` gives the same four tools; `agent402_call` then pays the pure-CPU tools with proof-of-work. The rest of the wallet-only catalog (browser, network, memory) is reached the same way as the examples above: `freeOnly: false` plus a paying `fetch` on the catalog-tool adapters, and a paying `fetch` plus its `x402Client` on the meta-tool adapters.
 
 ## Self-hosted catalog
 

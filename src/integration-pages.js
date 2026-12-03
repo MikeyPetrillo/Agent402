@@ -61,13 +61,15 @@ const META_EXPOSES = [
 ];
 const META_PAYMENT = [
   "Pure-CPU tools: `agent402_call` fetches a proof-of-work challenge and solves it in-process, so no wallet is needed.",
-  "Wallet-only tools: pass `fetch`, a payment-wrapped fetch. `@x402/fetch` pays in USDC over x402 on whichever chain your wallet is funded for; a stock `mppx` fetch pays over MPP.",
-  "Unpaid lookups (find, route, about) use `fetchImpl` and never spend anything.",
+  "Wallet-only tools: pass `fetch`, a payment-wrapped fetch, and `x402Client`, the @x402/core client it wraps. `@x402/fetch` pays in USDC over x402 on whichever chain your wallet is funded for.",
+  "Spending caps: `maxPerCallUsd` (default 5) and the opt-in `dailyLimitUsd` are enforced on the amount signed through `x402Client`, counting every payment one call signs. While a cap is set, a paid call without `x402Client` is refused before anything is paid. `maxPerCallUsd: \"off\"` (or 0) with no `dailyLimitUsd` turns the caps off, for example to pay over MPP with a stock `mppx` fetch.",
+  "Unpaid lookups (find, route, about) use `fetchImpl` and pay nothing.",
 ];
 
 // The adapters' own parameter lists, by shape: per-slug adapters destructure
 // { baseUrl, slugs, freeOnly, fetch } and return { tools, execute, client };
-// meta-tool adapters destructure { baseUrl, fetch, fetchImpl } and return the
+// meta-tool adapters destructure { baseUrl, fetch, fetchImpl, maxPerCallUsd,
+// dailyLimitUsd, x402Client } and return the
 // four meta tools. Rendered as the Configuration section of each adapter's
 // /integrations page (the one page per framework; /docs/adapters/<slug>
 // redirects there), and scripts/test-doc-snippets.js checks the examples
@@ -87,7 +89,10 @@ export const ADAPTER_CONFIG = {
     { option: "baseUrl", type: "string", desc: "Point to a self-hosted Agent402 instance.", example: `agent402Worker({ baseUrl: "https://my-agent402.example.com" })` },
   ],
   meta: [
-    { option: "fetch", type: "typeof fetch", desc: "A payment-wrapped fetch (@x402/fetch for x402, mppx for MPP) that agent402_call uses for wallet-only tools.", example: `agent402Tools({ fetch: payFetch })` },
+    { option: "fetch", type: "typeof fetch", desc: "A payment-wrapped fetch (@x402/fetch for x402, mppx for MPP) that agent402_call uses for wallet-only tools.", example: `agent402Tools({ fetch: payFetch, x402Client: payClient })` },
+    { option: "x402Client", type: "x402Client", desc: "The @x402/core client the payment fetch wraps. The spending caps are enforced on what it signs; while a cap is set, a paid call without it is refused before anything is paid.", example: `agent402Tools({ fetch: payFetch, x402Client: payClient })` },
+    { option: "maxPerCallUsd", type: "number | \"off\"", desc: "Refuse a paid call once the payments it signs would pass this, checked on the amount signed (default 5; 0 or \"off\" turns it off).", example: `agent402Tools({ fetch: payFetch, x402Client: payClient, maxPerCallUsd: 0.05 })` },
+    { option: "dailyLimitUsd", type: "number", desc: "Refuse once the rolling 24-hour signed total would pass this (opt-in).", example: `agent402Tools({ fetch: payFetch, x402Client: payClient, dailyLimitUsd: 1 })` },
     { option: "fetchImpl", type: "typeof fetch", desc: "The plain fetch used for the unpaid lookups (find, route, about) and proof-of-work calls. Defaults to the global fetch.", example: `agent402Tools({ fetchImpl: globalThis.fetch })` },
     { option: "baseUrl", type: "string", desc: "Point to a self-hosted Agent402 instance.", example: `agent402Tools({ baseUrl: "https://my-agent402.example.com" })` },
   ],
@@ -193,7 +198,7 @@ import { openai } from "@ai-sdk/openai";
 ${X402_FETCH}
 
 // an object keyed by tool name; agent402_call pays each paid tool through this fetch
-const tools = await agent402Tools({ fetch: payFetch });
+const tools = await agent402Tools({ fetch: payFetch, x402Client: payClient });
 
 const { text } = await generateText({
   model: openai("gpt-6.1-terra"),
@@ -229,7 +234,7 @@ import { createAgent } from "langchain";
 ${X402_FETCH}
 
 // an array of four tools; agent402_call pays each paid tool through this fetch
-const tools = await agent402Tools({ fetch: payFetch });
+const tools = await agent402Tools({ fetch: payFetch, x402Client: payClient });
 const agent = createAgent({ model: new ChatOpenAI({ model: "gpt-6-luna" }), tools });
 
 const result = await agent.invoke({
@@ -336,7 +341,7 @@ const agent = new LlmAgent({
     walletExample: `${X402_FETCH}
 
 // agent402_call pays wallet-only tools through this fetch
-const tools = await agent402Tools({ fetch: payFetch });`,
+const tools = await agent402Tools({ fetch: payFetch, x402Client: payClient });`,
     exposes: META_EXPOSES,
     payment: META_PAYMENT,
     tools: ["search", "answer", "hash", "crypto-market-pulse", "route-execute"],
@@ -361,7 +366,7 @@ import { Agent, run } from "@openai/agents";
 ${X402_FETCH}
 
 // agent402_call pays each paid tool through this fetch
-const tools = await agent402Tools({ fetch: payFetch });
+const tools = await agent402Tools({ fetch: payFetch, x402Client: payClient });
 
 const agent = new Agent({
   name: "x402-agent",
