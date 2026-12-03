@@ -26,7 +26,8 @@ __resetTimingForTest();
   const a = callerKeyOf({ ip: "203.0.113.5" }), b = callerKeyOf({ ip: "203.0.113.6" });
   ok(/^[0-9a-f]{12}$/.test(a) && a === callerKeyOf({ ip: "203.0.113.5" }) && a !== b, `one address, one key; two addresses, two keys (${a}, ${b})`);
   const { createHash } = await import("node:crypto");
-  ok(!a.includes("203") && createHash("sha256").update("203.0.113.5").digest("hex").slice(0, 12) !== a, "the key is not the address and not its plain hash");
+  // A hex key may hold any digit run, so the check is for the address itself.
+  ok(!a.includes("203.0.113") && createHash("sha256").update("203.0.113.5").digest("hex").slice(0, 12) !== a, "the key is not the address and not its plain hash");
   ok(callerKeyOf({}) === null && currentCallerKey() === null, "no address, no key; outside a request, null");
   // Two processes (two replicas) with the service's shared secret give one
   // caller one key, so a count merged across replicas counts callers; a
