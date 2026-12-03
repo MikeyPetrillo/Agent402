@@ -183,7 +183,9 @@ export type OfferReason =
   | "resource_mismatch"
   | "resource_missing"
   | "accept_not_in_offer"
-  | "amount_fields_disagree";
+  | "amount_fields_disagree"
+  | "binding_unreadable"
+  | "timeout_too_long";
 
 /** One sentence per offer verdict reason. */
 export const OFFER_REASONS: Readonly<Record<OfferReason, string>>;
@@ -216,6 +218,8 @@ export interface OfferRecord {
   resource?: string;
   /** One acceptDigest per accept the 402 carries. */
   accepts: string[];
+  /** Optional: each accept's signed payment window in seconds (index-aligned with accepts; null for none). An accept is held to it when present. */
+  maxTimeoutSeconds?: (number | null)[];
   [field: string]: unknown;
 }
 

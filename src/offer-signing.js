@@ -132,6 +132,32 @@ export function acceptAmountsDisagree(accept) {
   const a = accept && typeof accept === "object" ? accept : {};
   return a.amount != null && a.maxAmountRequired != null && str(a.amount) !== str(a.maxAmountRequired);
 }
+// The longest payment window (maxTimeoutSeconds) an offer check admits: a
+// day, the ceiling the buyer client signs under (MAX_VALIDITY_SECONDS), or a
+// week and an hour for a Circle Gateway batched accept (GatewayWalletBatched).
+// The digest does not cover the window, so an offer that also signs it per
+// accept (the record's optional maxTimeoutSeconds list, index-aligned with
+// accepts) holds each accept to the window it was quoted with.
+const OFFER_MAX_TIMEOUT_SECONDS = 24 * 3600;
+const OFFER_GATEWAY_MAX_TIMEOUT_SECONDS = 7 * 24 * 3600 + 3600;
+const signedTimeoutsReadable = (r) => r.maxTimeoutSeconds === undefined
+  || (Array.isArray(r.maxTimeoutSeconds) && r.maxTimeoutSeconds.length === r.accepts.length && r.maxTimeoutSeconds.every((t) => t === null || (Number.isInteger(t) && t >= 0)));
+function offerTimeoutProblem(a, record) {
+  const raw = a?.maxTimeoutSeconds;
+  if (raw == null) return null;
+  const n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN;
+  if (!Number.isFinite(n) || n < 0) return "binding_unreadable";
+  const gateway = a.extra && typeof a.extra === "object" && a.extra.name === "GatewayWalletBatched";
+  if (n > (gateway ? OFFER_GATEWAY_MAX_TIMEOUT_SECONDS : OFFER_MAX_TIMEOUT_SECONDS)) return "timeout_too_long";
+  if (Array.isArray(record.maxTimeoutSeconds)) {
+    const d = acceptDigest(a);
+    let bound = null;
+    record.accepts.forEach((x, i) => { if (x === d && Number.isInteger(record.maxTimeoutSeconds[i])) bound = Math.max(bound ?? 0, record.maxTimeoutSeconds[i]); });
+    if (bound != null && n > bound) return "timeout_too_long";
+  }
+  return null;
+}
+const isPlainObject = (v) => v != null && typeof v === "object" && !Array.isArray(v);
 const resourceOf = (pr) => (typeof pr?.resource === "string" ? pr.resource : typeof pr?.resource?.url === "string" ? pr.resource.url : null);
 
 /** The record for a PaymentRequired object, or null when it names no accept. */
@@ -146,6 +172,7 @@ export function buildOfferRecord({ iss, method, paymentRequired, now = Date.now(
     v: OFFER_VERSION, id, iss: iss == null ? null : str(iss).slice(0, FIELD_MAX), iat, exp: iat + ttlSeconds,
     method: str(method).toUpperCase().slice(0, 16), resource: resource.slice(0, 2048),
     accepts: accepts.map(acceptDigest),
+    maxTimeoutSeconds: accepts.map((a) => (Number.isInteger(a?.maxTimeoutSeconds) && a.maxTimeoutSeconds >= 0 ? a.maxTimeoutSeconds : null)),
   };
 }
 
@@ -180,7 +207,11 @@ function publicKeyOf(x) {
  *     list passes; an accept the server never signed does not; one that names
  *     no resource is refused, so a stripped resource cannot pass).
  * An accept whose `amount` and `maxAmountRequired` are both present and differ
- * is refused (`amount_fields_disagree`) wherever it is checked.
+ * is refused (`amount_fields_disagree`) wherever it is checked, and so is one
+ * whose `maxTimeoutSeconds` is past the ceiling or the window the offer signed
+ * for it (`timeout_too_long`). A `method`, `resource`, `accept` or
+ * `paymentRequired` that is supplied but is not of its type is refused
+ * (`binding_unreadable`), never skipped.
  */
 export function verifyOffer(jws, { keys = offerKeys().keys, method, resource, accept, paymentRequired, now = Date.now(), clockSkewSeconds = 30 } = {}) {
   const out = (valid, reason, extra = {}) => ({ valid, reason, ...extra });
@@ -190,7 +221,7 @@ export function verifyOffer(jws, { keys = offerKeys().keys, method, resource, ac
   let head, record;
   try { head = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8")); record = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")); } catch { return out(false, "unreadable"); }
   if (!head || typeof head !== "object" || head.alg !== "EdDSA" || head.typ !== OFFER_TYP || typeof head.kid !== "string") return out(false, "unexpected_header");
-  if (!record || typeof record !== "object" || Array.isArray(record) || record.v !== OFFER_VERSION || !Array.isArray(record.accepts) || !Number.isInteger(record.iat) || !Number.isInteger(record.exp)) return out(false, "unexpected_record", { kid: head.kid });
+  if (!record || typeof record !== "object" || Array.isArray(record) || record.v !== OFFER_VERSION || !Array.isArray(record.accepts) || !Number.isInteger(record.iat) || !Number.isInteger(record.exp) || !signedTimeoutsReadable(record)) return out(false, "unexpected_record", { kid: head.kid });
   const key = (Array.isArray(keys) ? keys : []).find((k) => k && k.kid === head.kid);
   if (!key || typeof key.x !== "string") return out(false, "unknown_kid", { kid: head.kid, record });
   let sigOk = false;
@@ -206,8 +237,9 @@ export function verifyOffer(jws, { keys = offerKeys().keys, method, resource, ac
   checks.issued = now >= issued - skew;
   if (!checks.issued) return out(false, "not_yet_valid", { kid: head.kid, record, checks });
   const fail = (reason) => out(false, reason, { kid: head.kid, record, checks });
-  if (method != null) { checks.method = str(method).toUpperCase() === record.method; if (!checks.method) return fail("method_mismatch"); }
-  const pr = paymentRequired && typeof paymentRequired === "object" ? paymentRequired : null;
+  if ((method != null && typeof method !== "string") || (resource != null && typeof resource !== "string") || (accept != null && !isPlainObject(accept)) || (paymentRequired != null && !isPlainObject(paymentRequired))) return fail("binding_unreadable");
+  if (method != null) { checks.method = method.toUpperCase() === record.method; if (!checks.method) return fail("method_mismatch"); }
+  const pr = paymentRequired != null ? paymentRequired : null;
   const prResource = pr ? resourceOf(pr) : null;
   if (pr && !prResource) { checks.resource = false; return fail("resource_missing"); }
   if (resource != null || prResource != null) {
@@ -218,12 +250,16 @@ export function verifyOffer(jws, { keys = offerKeys().keys, method, resource, ac
   if (accept != null) {
     if (acceptAmountsDisagree(accept)) { checks.accept = false; return fail("amount_fields_disagree"); }
     checks.accept = listed.has(acceptDigest(accept)); if (!checks.accept) return fail("accept_not_in_offer");
+    const late = offerTimeoutProblem(accept, record);
+    if (late) { checks.accept = false; return fail(late); }
   }
   if (pr) {
     const list = Array.isArray(pr.accepts) ? pr.accepts : [];
     if (list.some(acceptAmountsDisagree)) { checks.accepts = false; return fail("amount_fields_disagree"); }
     checks.accepts = list.length > 0 && list.length <= ACCEPTS_MAX && list.every((a) => listed.has(acceptDigest(a)));
     if (!checks.accepts) return fail("accept_not_in_offer");
+    const late = list.map((a) => offerTimeoutProblem(a, record)).find(Boolean);
+    if (late) { checks.accepts = false; return fail(late); }
   }
   return out(true, null, { kid: head.kid, record, checks });
 }
@@ -245,6 +281,8 @@ export const OFFER_REASON_TEXT = Object.freeze({
   resource_missing: "The PAYMENT-REQUIRED object names no resource, so it cannot be matched to the resource the offer was signed for.",
   accept_not_in_offer: "An accept is not one this offer covers: its scheme, network, asset, payTo or amount differs from every accept the server signed.",
   amount_fields_disagree: "An accept carries both amount and maxAmountRequired with different values, so the price it asks for is not the one an offer signs.",
+  binding_unreadable: "A value to check the offer against (method, resource, accept, paymentRequired or an accept's maxTimeoutSeconds) was supplied but cannot be read, so the offer is not matched against it.",
+  timeout_too_long: "An accept asks for a payment window (maxTimeoutSeconds) longer than the check admits: past a day (a week and an hour for a Circle Gateway batched accept), or past the window the offer signed for that accept.",
 });
 
 /**
@@ -253,16 +291,17 @@ export const OFFER_REASON_TEXT = Object.freeze({
  * header's base64 value). Answers the verdict with the reason in words.
  */
 export function checkOfferSubmission(b, { keys = offerKeys().keys, now = Date.now() } = {}) {
+  // Every value supplied reaches the check as it came: one that cannot be read
+  // (a header value that does not decode, or is over 64 KiB; an array; a
+  // number) is refused there as binding_unreadable, never dropped as if absent.
   let paymentRequired = b?.paymentRequired;
   if (typeof paymentRequired === "string" && paymentRequired.length <= 64 * 1024) {
-    try { paymentRequired = JSON.parse(Buffer.from(paymentRequired, "base64").toString("utf8")); } catch { paymentRequired = { accepts: [] }; }
+    try { paymentRequired = JSON.parse(Buffer.from(paymentRequired, "base64").toString("utf8")) ?? paymentRequired; } catch { /* left as the string: refused */ }
   }
+  const given = (k, v) => (v != null ? { [k]: v } : {});
   const v = verifyOffer(b?.offer, {
     keys, now,
-    ...(typeof b?.method === "string" ? { method: b.method } : {}),
-    ...(typeof b?.resource === "string" ? { resource: b.resource } : {}),
-    ...(b?.accept && typeof b.accept === "object" && !Array.isArray(b.accept) ? { accept: b.accept } : {}),
-    ...(paymentRequired && typeof paymentRequired === "object" && !Array.isArray(paymentRequired) ? { paymentRequired } : {}),
+    ...given("method", b?.method), ...given("resource", b?.resource), ...given("accept", b?.accept), ...given("paymentRequired", paymentRequired),
   });
   return { valid: v.valid, reason: v.reason, ...(v.reason ? { detail: OFFER_REASON_TEXT[v.reason] || null } : {}), kid: v.kid ?? null, record: v.record ?? null, checks: v.checks ?? null };
 }

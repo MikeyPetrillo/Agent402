@@ -357,7 +357,7 @@ export function receiptRequestDigest(method: string, pathWithQuery: string, body
 /** Check an Agent402-Receipt against the published keys (fetched from baseUrl when `keys` is absent). */
 export function verifyReceipt(receipt: string, opts?: { keys?: ReceiptKey[]; baseUrl?: string; fetchImpl?: FetchLike; body?: string | Uint8Array; request?: { method: string; path: string; body?: unknown } }): Promise<{ valid: boolean; reason: string | null; kid?: string; record?: ReceiptRecord }>;
 /** The record a signed Agent402-Offer carries: the 402's quote, one digest per accept. */
-export interface OfferRecord { v: 1; id: string; iss: string | null; iat: number; exp: number; method: string; resource: string; accepts: string[] }
+export interface OfferRecord { v: 1; id: string; iss: string | null; iat: number; exp: number; method: string; resource: string; accepts: string[]; /** Each accept's signed payment window in seconds, index-aligned with accepts (absent on older offers). */ maxTimeoutSeconds?: (number | null)[] }
 export const OFFER_HEADER: "Agent402-Offer";
 export const OFFER_KEYS_PATH: string;
 /** The digest an offer lists for one accept (scheme, network, asset, payTo, amount). */

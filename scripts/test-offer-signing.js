@@ -81,7 +81,8 @@ const jws = signOffer(record, signer);
 const at = (ms) => ({ keys, now: T0 + ms });
 
 await test("an offer verifies; the record carries what was quoted and one digest per accept", async () => {
-  assert.deepEqual(Object.keys(record), ["v", "id", "iss", "iat", "exp", "method", "resource", "accepts"]);
+  assert.deepEqual(Object.keys(record), ["v", "id", "iss", "iat", "exp", "method", "resource", "accepts", "maxTimeoutSeconds"]);
+  assert.deepEqual(record.maxTimeoutSeconds, [300, 300, 300], "each accept's payment window is signed beside its digest");
   assert.equal(record.method, "POST");
   assert.equal(record.resource, "https://example.test/api/hash");
   assert.equal(record.exp - record.iat, 300);
@@ -148,10 +149,64 @@ await test("a PAYMENT-REQUIRED that names no resource is refused; the intact one
   assert.equal(checkOfferSubmission({ offer: jws, paymentRequired: { accepts: PR.accepts } }, { keys, now: T0 }).detail, OFFER_REASON_TEXT.resource_missing);
 });
 
+await test("binding material that is supplied but cannot be read is refused, never dropped; the readable forms verify", async () => {
+  const cheap = { ...PR, resource: { url: "https://example.test/api/cheap" } };
+  const offer = signOffer(buildOfferRecord({ iss: "i", method: "POST", paymentRequired: cheap, now: T0 }), signer);
+  const dear = { ...PR, accepts: [{ ...PR.accepts[0], amount: "999999999", payTo: "0x000000000000000000000000000000000000bEEF" }] };
+  const sub = (extra) => checkOfferSubmission({ offer, ...extra }, { keys, now: T0 });
+  // Controls: the matching quote as the header value and as the object, and each binding value in its own type.
+  assert.equal(sub({ paymentRequired: headerOf(cheap) }).valid, true);
+  assert.equal(sub({ paymentRequired: cheap, method: "POST", resource: cheap.resource.url, accept: cheap.accepts[0] }).valid, true);
+  assert.equal(sub({ paymentRequired: headerOf(dear) }).reason, "resource_mismatch", "control: a readable other quote is refused");
+  const huge = { ...dear, pad: "x".repeat(70 * 1024) };
+  for (const [label, extra] of [
+    ["an oversized header value", { paymentRequired: headerOf(huge) }],
+    ["an array", { paymentRequired: [dear] }],
+    ["a number", { paymentRequired: 5 }],
+    ["base64 of null", { paymentRequired: Buffer.from("null").toString("base64") }],
+    ["base64 of an array", { paymentRequired: Buffer.from(JSON.stringify([dear])).toString("base64") }],
+    ["a non-string method", { method: ["POST"] }],
+    ["a non-string resource", { resource: { url: "https://example.test/api/cheap" } }],
+    ["an array accept", { accept: [dear.accepts[0]] }],
+    ["a string accept", { accept: "exact" }],
+  ]) {
+    const v = sub(extra);
+    assert.deepEqual([v.valid, v.reason, v.detail], [false, "binding_unreadable", OFFER_REASON_TEXT.binding_unreadable], label);
+  }
+  assert.equal(verifyOffer(offer, { keys, now: T0, paymentRequired: [cheap] }).reason, "binding_unreadable");
+  assert.equal(verifyOffer(offer, { keys, now: T0, paymentRequired: headerOf(cheap) }).reason, "binding_unreadable", "verifyOffer takes the decoded object");
+});
+
+await test("an accept's payment window: the signed window holds, the ceiling holds on offers that sign none, a gateway accept keeps its week", async () => {
+  const stretched = { ...PR.accepts[0], maxTimeoutSeconds: 301 };
+  assert.equal(verifyOffer(jws, { ...at(0), accept: PR.accepts[0] }).valid, true, "control: the quoted window");
+  assert.equal(verifyOffer(jws, { ...at(0), accept: { ...PR.accepts[0], maxTimeoutSeconds: 60 } }).valid, true, "a shorter window is fine");
+  assert.equal(verifyOffer(jws, { ...at(0), accept: stretched }).reason, "timeout_too_long");
+  assert.equal(verifyOffer(jws, { ...at(0), paymentRequired: { ...PR, accepts: [stretched, PR.accepts[1]] } }).reason, "timeout_too_long");
+  assert.equal(verifyOffer(jws, { ...at(0), accept: { ...PR.accepts[0], maxTimeoutSeconds: "soon" } }).reason, "binding_unreadable");
+  assert.equal(checkOfferSubmission({ offer: jws, accept: stretched }, { keys, now: T0 }).detail, OFFER_REASON_TEXT.timeout_too_long);
+  // An offer signed before the window was (no maxTimeoutSeconds list) still verifies, under the ceiling.
+  const { maxTimeoutSeconds: _w, ...oldRecord } = record;
+  const old = signOffer(oldRecord, signer);
+  assert.equal(verifyOffer(old, { ...at(0), paymentRequired: PR }).valid, true, "control: an older offer verifies");
+  assert.equal(verifyOffer(old, { ...at(0), accept: { ...PR.accepts[0], maxTimeoutSeconds: 86400 } }).valid, true);
+  assert.equal(verifyOffer(old, { ...at(0), accept: { ...PR.accepts[0], maxTimeoutSeconds: 86401 } }).reason, "timeout_too_long");
+  assert.equal(verifyOffer(old, { ...at(0), paymentRequired: { ...PR, accepts: [{ ...PR.accepts[0], maxTimeoutSeconds: 30 * 86400 }] } }).reason, "timeout_too_long");
+  const gw = { ...PR.accepts[0], maxTimeoutSeconds: 604900, extra: { name: "GatewayWalletBatched", version: "1", verifyingContract: "0x0000000000000000000000000000000000000001" } };
+  assert.equal(verifyOffer(old, { ...at(0), accept: gw }).valid, true, "a gateway accept's week");
+  assert.equal(verifyOffer(old, { ...at(0), accept: { ...gw, maxTimeoutSeconds: 7 * 86400 + 3601 } }).reason, "timeout_too_long");
+  const gwPr = { ...PR, accepts: [PR.accepts[0], gw] };
+  const gwOffer = signOffer(buildOfferRecord({ iss: "i", method: "POST", paymentRequired: gwPr, now: T0 }), signer);
+  assert.equal(verifyOffer(gwOffer, { ...at(0), paymentRequired: gwPr, method: "POST" }).valid, true, "control: the server's own gateway accept verifies");
+  // A signed list that does not line up with the accepts is not a record this server makes.
+  assert.equal(verifyOffer(signOffer({ ...record, maxTimeoutSeconds: [300] }, signer), at(0)).reason, "unexpected_record");
+  assert.equal(verifyOffer(signOffer({ ...record, maxTimeoutSeconds: [300, "300", 300] }, signer), at(0)).reason, "unexpected_record");
+});
+
 await test("a forged or altered offer is refused: every record field, the signature, the header, another key, another protocol's token", async () => {
   const [h, p, s] = jws.split(".");
   const reRecord = (change) => `${h}.${Buffer.from(JSON.stringify({ ...record, ...change })).toString("base64url")}.${s}`;
-  for (const change of [{ exp: record.exp + 86400 }, { iat: record.iat - 10 }, { resource: "https://example.test/api/dear" }, { method: "GET" }, { iss: "did:web:evil.test" }, { id: "other" }, { accepts: [...record.accepts, acceptDigest({ ...PR.accepts[0], payTo: "0x000000000000000000000000000000000000bEEF" })] }, { accepts: record.accepts.slice(0, 1) }]) {
+  for (const change of [{ exp: record.exp + 86400 }, { iat: record.iat - 10 }, { resource: "https://example.test/api/dear" }, { method: "GET" }, { iss: "did:web:evil.test" }, { id: "other" }, { accepts: [...record.accepts, acceptDigest({ ...PR.accepts[0], payTo: "0x000000000000000000000000000000000000bEEF" })], maxTimeoutSeconds: [...record.maxTimeoutSeconds, 300] }, { accepts: record.accepts.slice(0, 1), maxTimeoutSeconds: record.maxTimeoutSeconds.slice(0, 1) }, { maxTimeoutSeconds: [86400, 86400, 86400] }]) {
     assert.equal(verifyOffer(reRecord(change), at(0)).reason, "bad_signature", JSON.stringify(Object.keys(change)));
   }
   const sig = Buffer.from(s, "base64url"); sig[7] ^= 1;
@@ -259,7 +314,7 @@ await test("the free check reads a submission: the header value or the object, a
   assert.equal(checkOfferSubmission({ offer, accept: PR.accepts[2] }).valid, true);
   const bad = checkOfferSubmission({ offer, accept: { ...PR.accepts[0], amount: "1" } });
   assert.deepEqual([bad.valid, bad.reason, bad.detail], [false, "accept_not_in_offer", OFFER_REASON_TEXT.accept_not_in_offer]);
-  assert.equal(checkOfferSubmission({ offer, paymentRequired: "%%%" }).reason, "resource_missing");
+  assert.equal(checkOfferSubmission({ offer, paymentRequired: "%%%" }).reason, "binding_unreadable");
   assert.equal(checkOfferSubmission({}).reason, "not_an_offer");
   assert.equal(checkOfferSubmission({ offer, method: "GET" }).reason, "method_mismatch");
 });

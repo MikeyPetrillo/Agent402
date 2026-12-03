@@ -345,6 +345,14 @@ const advisoryWarnings = [];
   ok((await verifyOffer(jws, { keys: doc.keys, now: now + 60_000, accept: { ...acc, maxAmountRequired: "1000" }, paymentRequired: { ...pr, accepts: [{ ...acc, maxAmountRequired: "1000" }] } })).valid, "verifyOffer: an accept whose amount and maxAmountRequired agree verifies");
   ok((await verifyOffer(jws, { keys: doc.keys, now: now + 60_000, accept: { ...acc, maxAmountRequired: "999999" } })).reason === "amount_fields_disagree" && (await verifyOffer(jws, { keys: doc.keys, now: now + 60_000, paymentRequired: { ...pr, accepts: [{ ...acc, maxAmountRequired: "999999" }] } })).reason === "amount_fields_disagree" && offerAcceptDigest({ ...acc, maxAmountRequired: "999999" }) === offerAcceptDigest(acc), "verifyOffer: an accept whose amount and maxAmountRequired disagree is refused (digest form unchanged)");
   ok((await verifyOffer(jws, { keys: doc.keys, now: now + 60_000, paymentRequired: pr })).valid && (await verifyOffer(jws, { keys: doc.keys, now: now + 60_000, paymentRequired: { accepts: pr.accepts } })).reason === "resource_missing", "verifyOffer: a PAYMENT-REQUIRED with its resource stripped is refused; the intact one verifies");
+  ok((await verifyOffer(jws, { keys: doc.keys, now: now + 60_000, method: "POST", paymentRequired: pr, accept: acc })).valid
+    && (await Promise.all([{ paymentRequired: [pr] }, { paymentRequired: 5 }, { method: ["POST"] }, { resource: {} }, { accept: [acc] }].map((o) => verifyOffer(jws, { keys: doc.keys, now: now + 60_000, ...o })))).every((v) => v.reason === "binding_unreadable"), "verifyOffer: binding material of the wrong type is refused; the readable forms verify");
+  const timedPr = { ...pr, accepts: pr.accepts.map((a) => ({ ...a, maxTimeoutSeconds: 300 })) };
+  const timedJws = srv.signOffer(srv.buildOfferRecord({ iss: "did:web:x.test", method: "POST", paymentRequired: timedPr, now, ttlSeconds: 300 }), signer);
+  ok((await verifyOffer(timedJws, { keys: doc.keys, now: now + 60_000, paymentRequired: timedPr })).valid
+    && (await verifyOffer(timedJws, { keys: doc.keys, now: now + 60_000, accept: { ...timedPr.accepts[0], maxTimeoutSeconds: 301 } })).reason === "timeout_too_long"
+    && (await verifyOffer(jws, { keys: doc.keys, now: now + 60_000, accept: { ...acc, maxTimeoutSeconds: 86400 } })).valid
+    && (await verifyOffer(jws, { keys: doc.keys, now: now + 60_000, accept: { ...acc, maxTimeoutSeconds: 86401 } })).reason === "timeout_too_long", "verifyOffer: the signed window holds, and past MAX_VALIDITY_SECONDS is refused");
   ok(offerAcceptDigest(acc) === srv.acceptDigest(acc) && offerAcceptDigest({ ...acc, amount: undefined, maxAmountRequired: "7" }) === srv.acceptDigest({ ...acc, amount: undefined, maxAmountRequired: "7" }), "verifyOffer: the accept digest is the server's");
   const [h, , s] = jws.split(".");
   const tampered = `${h}.${Buffer.from(JSON.stringify({ ...rec, resource: "https://x.test/api/other" })).toString("base64url")}.${s}`;

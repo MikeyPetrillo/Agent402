@@ -681,7 +681,8 @@ check offline). A retired key still verifies receipts dated inside its
 When the server signs offers, a 402 that carries `PAYMENT-REQUIRED` also
 carries an `Agent402-Offer` header: a compact JWS (EdDSA, Ed25519, typ
 `agent402-offer+jws`) over the resource, the method, the issue and expiry
-times, and one digest per accept (scheme, network, asset, payTo, amount). It
+times, one digest per accept (scheme, network, asset, payTo, amount) and
+each accept's payment window (`maxTimeoutSeconds`). It
 covers the x402 accepts only. The client never checks it on its own; call
 `verifyOffer` before you pay when you want proof that the server quoted that
 price, to that payTo, for that resource:
@@ -697,7 +698,12 @@ const v = await verifyOffer(offer, { method: "POST", paymentRequired, accept: pa
 
 A `paymentRequired` that names no resource is refused (`resource_missing`), and
 so is an accept whose `amount` and `maxAmountRequired` both appear and differ
-(`amount_fields_disagree`).
+(`amount_fields_disagree`). A `method`, `resource`, `accept` or
+`paymentRequired` that is supplied but is not of its type is refused
+(`binding_unreadable`). The accept digest does not cover `maxTimeoutSeconds`:
+an accept that asks for a longer payment window than `MAX_VALIDITY_SECONDS`
+(a week and an hour for a Circle Gateway batched accept), or than the window
+the offer signed for it, is refused (`timeout_too_long`).
 
 The offer keys are their own key set, published at
 `/.well-known/agent402-offer-jwks.json` (pass `keys` to check offline), under
