@@ -25,21 +25,22 @@ JS adapter's `payFetch` exactly.
 
 Spending caps: `max_per_call_usd` (5 by default, the same default as
 agent402-client; 0 or "off" turns it off) and `daily_limit_usd` (opt-in, over
-a rolling 24 hours). What they bound depends on `x402_client`:
+a rolling 24 hours) are enforced on the amount signed, and that needs
+`x402_client=<the x402 SDK client x402_fetch signs with>`. A policy registered
+on it drops every payment option it cannot price, that asks more than the caps
+leave, or that asks to stay valid past MAX_VALIDITY_SECONDS (a day); a hook run
+before each payment is created refuses the selected option on the same terms,
+else counts the signed amount against the daily total; and, when the client
+offers one, a hook run after creation refuses a payload whose signed expiry is
+past that ceiling. A call that signs more than once (a seller answering the
+paid retry with another 402) is held to max_per_call_usd by its total and keeps
+one entry in the daily total. Every payment that client signs counts, made
+through this package or not.
 
-- With `x402_client=<the x402 SDK client x402_fetch signs with>`, the caps
-  bound the amount that client signs. A policy registered on it drops every
-  payment option it cannot price or that asks more than the caps leave, and a
-  hook run before each payment is created refuses the selected option on the
-  same terms, else counts the signed amount against the daily total. Every
-  payment that client signs counts, made through this package or not.
-- Without it, the caps bound the amount the unpaid 402 quotes for the same
-  request, read first: the call is refused before `x402_fetch` is used when
-  that amount (the dearest payment option it offers, or the listed price when
-  that is higher) is above a cap, and so is a 402 offering an option this
-  package cannot price. `x402_fetch` then reads and signs its own 402, which
-  this package never sees. Every call sent through `x402_fetch` counts the
-  quoted amount against the daily total, whatever its outcome.
+Without `x402_client`, a capped call that would pay through `x402_fetch` is
+refused with SpendingLimitError and nothing is paid. Pass `x402_client`, or
+turn the caps off (max_per_call_usd=0 or "off", and daily_limit_usd unset);
+with the caps off, `x402_fetch` pays what its own 402 asks.
 
 A proof-of-work challenge above MAX_POW_DIFFICULTY bits is refused rather than
 solved.
@@ -50,7 +51,6 @@ rather not depend on langchain-core.
 """
 from __future__ import annotations
 
-import base64
 import hashlib
 import inspect
 import re
@@ -119,10 +119,6 @@ def _daily_limit(value: Any) -> Optional[float]:
 def _usd(n: float) -> str:
     return f"${n:g}"
 
-
-def _listed_usd(price: Any) -> Optional[float]:
-    m = re.fullmatch(r"\$(\d+(?:\.\d+)?)", str(price if price is not None else "").strip())
-    return float(m.group(1)) if m else None
 
 
 # --- the amount a 402 quotes ------------------------------------------------
@@ -193,33 +189,6 @@ def _accept_usd(accept: Any, version: Any = None) -> Optional[float]:
     return int(str(raw)) / 10 ** entry["decimals"]
 
 
-def _challenge_accepts(r: Any) -> Optional[list]:
-    """The accepts of a 402: from the PAYMENT-REQUIRED header first (x402 v2),
-    then the body (v1). None when neither carries any."""
-    def accepts_of(obj: Any) -> Optional[list]:
-        if not isinstance(obj, dict):
-            return None
-        if isinstance(obj.get("accepts"), list) and obj["accepts"]:
-            return obj["accepts"]
-        for k in ("payment", "x402", "paymentRequired", "payment_required"):
-            n = obj.get(k)
-            if isinstance(n, dict) and isinstance(n.get("accepts"), list) and n["accepts"]:
-                return n["accepts"]
-        return None
-    header = r.headers.get("PAYMENT-REQUIRED") if r.headers is not None else None
-    if header:
-        try:
-            obj = _json.loads(base64.b64decode(header.strip()).decode("utf-8"))
-            if accepts_of(obj):
-                return accepts_of(obj)
-        except (ValueError, TypeError, UnicodeDecodeError):
-            pass
-    try:
-        obj = r.json()
-    except ValueError:
-        return None
-    return accepts_of(obj)
-
 
 # --- the amount an x402 SDK client is about to sign --------------------------
 def _field(obj: Any, *names: str) -> Any:
@@ -248,7 +217,8 @@ def _requirement_fields(req: Any) -> Optional[dict]:
     dumped = dumped if isinstance(dumped, dict) else {}
     fields = {}
     for key, names in (("amount", ("amount",)), ("maxAmountRequired", ("maxAmountRequired", "max_amount_required")),
-                       ("network", ("network",)), ("asset", ("asset",)), ("extra", ("extra",))):
+                       ("network", ("network",)), ("asset", ("asset",)), ("extra", ("extra",)),
+                       ("maxTimeoutSeconds", ("maxTimeoutSeconds", "max_timeout_seconds"))):
         v = _field(dumped, *names)
         if v is None:
             v = _field(req, *names)
@@ -262,6 +232,71 @@ def _requirement_usd(req: Any, version: Any = None) -> Optional[float]:
     it cannot be priced."""
     fields = _requirement_fields(req)
     return _accept_usd(fields, version) if fields is not None else None
+
+
+# --- how long a signed payment stays redeemable --------------------------------
+# An EVM "exact" signer sets validBefore (EIP-3009) or deadline (Permit2) to the
+# moment of signing plus the requirement's maxTimeoutSeconds, and the signed
+# payload can be redeemed until then; a seller that asks for years would hold
+# an authorization it could redeem for years. Honest requirements ask for
+# minutes; a day admits every one of them. The same ceiling as known-assets.js
+# in agent402-client (MAX_VALIDITY_SECONDS and its clock slack).
+MAX_VALIDITY_SECONDS = 24 * 60 * 60
+# Signing reads the clock a moment before the check after it does.
+_VALIDITY_CLOCK_SLACK_SECONDS = 60
+
+
+def _validity_too_long(req: Any) -> bool:
+    """True when a payment requirement asks to stay valid past
+    MAX_VALIDITY_SECONDS, or its maxTimeoutSeconds is missing or does not read
+    as a whole number of seconds."""
+    fields = _requirement_fields(req) or {}
+    raw = fields.get("maxTimeoutSeconds")
+    if isinstance(raw, bool) or raw is None or not re.fullmatch(r"\d{1,15}", str(raw).strip()):
+        return True
+    return int(str(raw).strip()) > MAX_VALIDITY_SECONDS
+
+
+def _signed_expiry(payment_payload: Any) -> Optional[float]:
+    """The expiry a signed payload carries, in unix seconds: an EIP-3009
+    `authorization.validBefore` or a Permit2 `deadline`. None when the payload
+    names none (a Solana transaction, an unknown scheme); NaN when it names one
+    that is not a whole number of seconds."""
+    inner = _field(payment_payload, "payload")
+    v = _field(_field(inner, "authorization"), "validBefore", "valid_before")
+    if v is None:
+        v = _field(_field(inner, "permit2Authorization", "permit2_authorization"), "deadline")
+    if v is None:
+        return None
+    s = str(v).strip()
+    return float(int(s)) if not isinstance(v, bool) and re.fullmatch(r"\d{1,15}", s) else float("nan")
+
+
+def _signed_validity_problem(payment_payload: Any, now: Optional[float] = None) -> Optional[str]:
+    """Why a created payment payload stays redeemable for too long, or None."""
+    exp = _signed_expiry(payment_payload)
+    if exp is None:
+        return None
+    if exp != exp:
+        return "the signed authorization's expiry cannot be read"
+    left = int(exp - int(time.time() if now is None else now))
+    if left > MAX_VALIDITY_SECONDS + _VALIDITY_CLOCK_SLACK_SECONDS:
+        return f"the signed authorization stays valid for {left} seconds, past the {MAX_VALIDITY_SECONDS}-second ceiling"
+    return None
+
+
+def _void_signature(payment_payload: Any) -> None:
+    """Blank the signature of a payload the guard refused, so a client that
+    reports a hook's raise without stopping sends nothing redeemable."""
+    inner = _field(payment_payload, "payload")
+    try:
+        if isinstance(inner, dict):
+            if "signature" in inner:
+                inner["signature"] = ""
+        elif inner is not None and getattr(inner, "signature", None) is not None:
+            setattr(inner, "signature", "")
+    except Exception:  # noqa: BLE001 - the raise that follows still refuses it
+        pass
 
 
 # --- proof-of-work (free tier) ------------------------------------------------
@@ -315,108 +350,153 @@ class _Client:
     def _capped(self) -> bool:
         return self.max_per_call is not None or self.daily is not None
 
-    def _quoted_usd(self, slug: str, price: Any, pre: Any) -> float:
-        """The amount this request will be asked to pay, read from its own
-        unpaid 402: the dearest option it offers (x402_fetch may sign any of
-        them), or the listed price when that is higher. A cap checked against
-        the catalog's list price is not a cap: a route may quote per request
-        from the body, up to its ceiling."""
-        listed = _listed_usd(price)
-        quoted = None
-        accepts = _challenge_accepts(pre)
-        if accepts:
-            usds = [_accept_usd(a) for a in accepts]
-            unknown = sum(1 for u in usds if u is None)
-            if unknown:
-                raise SpendingLimitError(f'refusing to pay for "{slug}": {unknown} of its {len(usds)} payment options cannot be priced (an asset this package does not know, or an amount it cannot read), and x402_fetch may sign any of them while a spending cap is set. Nothing was paid.',
-                                         "knownAsset", slug)
-            quoted = max(usds)
-        if listed is None and quoted is None:
-            raise SpendingLimitError(f'refusing to pay for "{slug}": its listed price {price!r} does not read as a USD amount, its 402 quotes none, and a spending cap is set',
-                                     "max_per_call_usd" if self.max_per_call is not None else "daily_limit_usd", slug)
-        return max(x for x in (listed, quoted) if x is not None)
+    def _unguarded_refusal(self, slug: str) -> SpendingLimitError:
+        """The refusal of a paid call a cap covers when no x402_client can hold
+        it to the cap: x402_fetch reads and signs its own 402, so the amount
+        it would sign is never seen here."""
+        set_ = [x for x in (f"max_per_call_usd {_usd(self.max_per_call)}" if self.max_per_call is not None else "",
+                            f"daily_limit_usd {_usd(self.daily)}" if self.daily is not None else "") if x]
+        return SpendingLimitError(
+            f'refusing to pay for "{slug}": {" and ".join(set_)} {"are" if len(set_) > 1 else "is"} set and no x402_client was passed, '
+            "so the amount x402_fetch would sign cannot be checked. Nothing was paid. Pass x402_client=<the x402 SDK client "
+            "x402_fetch signs with> to enforce the caps on the signed amount, or turn the caps off "
+            '(max_per_call_usd=0 or "off", and daily_limit_usd unset).',
+            "x402_client", slug, None, self.max_per_call if self.max_per_call is not None else self.daily)
+
+    def _call_entry(self) -> Optional[list]:
+        """The rolling-24-hour entry of the paid call running on this thread,
+        once it has signed a payment; None outside a paid call."""
+        return getattr(self._signing, "entry", None) if getattr(self._signing, "slug", None) is not None else None
 
     def _check_spend(self, slug: str, usd: float) -> None:
-        """Refuse a paid call the caps do not allow, before x402_fetch is used;
-        otherwise count its amount against the rolling 24 hours."""
+        """Refuse a payment the caps do not allow; otherwise count it against
+        the rolling 24 hours. Inside a paid call, every payment the call signed
+        before counts too: max_per_call_usd holds their sum, and the call keeps
+        one entry, raised by each payment it signs."""
         if not self._capped():
             return
-        if self.max_per_call is not None and usd > self.max_per_call + 1e-9:
-            raise SpendingLimitError(f'refusing to pay {_usd(usd)} for "{slug}": over max_per_call_usd {_usd(self.max_per_call)}. Nothing was paid; raise max_per_call_usd (0 or "off" turns it off) to allow it.',
-                                     "max_per_call_usd", slug, usd, self.max_per_call)
+        in_call = getattr(self._signing, "slug", None) is not None
+        entry = self._call_entry()
+        prior = entry[1] if entry is not None else 0.0
+        total = prior + usd
+        so_far = f" (this call already signed {_usd(prior)})" if prior else ""
+        if self.max_per_call is not None and total > self.max_per_call + 1e-9:
+            raise SpendingLimitError(f'refusing to pay {_usd(usd)} for "{slug}"{so_far}: over max_per_call_usd {_usd(self.max_per_call)}. Nothing more was paid; raise max_per_call_usd (0 or "off" turns it off) to allow it.',
+                                     "max_per_call_usd", slug, total, self.max_per_call)
         with self._spend_lock:
             now = time.monotonic()
             self._paid = [p for p in self._paid if now - p[0] < _DAY_SECONDS]
             spent = sum(p[1] for p in self._paid)
             if self.daily is not None and spent + usd > self.daily + 1e-9:
-                raise SpendingLimitError(f'refusing to pay {_usd(usd)} for "{slug}": would bring 24h spend to ${spent + usd:.6f}, over daily_limit_usd {_usd(self.daily)}. Nothing was paid.',
+                raise SpendingLimitError(f'refusing to pay {_usd(usd)} for "{slug}"{so_far}: would bring 24h spend to ${spent + usd:.6f}, over daily_limit_usd {_usd(self.daily)}. Nothing more was paid.',
                                          "daily_limit_usd", slug, usd, self.daily)
-            self._paid.append((now, usd))
+            if entry is not None and any(p is entry for p in self._paid):
+                entry[1] = total
+            else:
+                entry = [now, total]
+                self._paid.append(entry)
+            if in_call:
+                self._signing.entry = entry
 
     def _allowance(self) -> Optional[float]:
-        """What the caps leave for one payment now: max_per_call_usd, or the
-        daily limit less the rolling 24-hour total, whichever is lower."""
+        """What the caps leave for one payment now: max_per_call_usd less what
+        this call already signed, or the daily limit less the rolling 24-hour
+        total, whichever is lower."""
+        entry = self._call_entry()
+        prior = entry[1] if entry is not None else 0.0
         with self._spend_lock:
             now = time.monotonic()
             self._paid = [p for p in self._paid if now - p[0] < _DAY_SECONDS]
-            left = [x for x in (self.max_per_call, None if self.daily is None else self.daily - sum(p[1] for p in self._paid)) if x is not None]
+            left = [x for x in (None if self.max_per_call is None else self.max_per_call - prior,
+                                None if self.daily is None else self.daily - sum(p[1] for p in self._paid)) if x is not None]
         return min(left) if left else None
 
     def _guard_signing(self, client: Any) -> None:
         """Hold every payment `client` (the x402 SDK client x402_fetch signs
-        with) creates to the caps: a policy drops the payment options that
-        cannot be priced or ask more than the caps leave, and a hook run before
-        each payment is created refuses the selected option on the same terms,
-        else counts the amount it signs against the rolling 24 hours."""
+        with) creates to the caps and to MAX_VALIDITY_SECONDS: a policy drops
+        the payment options that cannot be priced, ask more than the caps
+        leave or ask to stay valid too long; a hook run before each payment is
+        created refuses the selected option on the same terms, else counts the
+        amount it signs; and a hook run after it is created (when the client
+        has one) refuses a payload whose signed expiry is past the ceiling."""
         register_policy = getattr(client, "register_policy", None)
         on_before = getattr(client, "on_before_payment_creation", None)
+        on_after = getattr(client, "on_after_payment_creation", None)
         if not callable(register_policy) or not callable(on_before):
             raise TypeError("x402_client must be the x402 SDK client that x402_fetch signs with (it needs register_policy and on_before_payment_creation)")
+
+        def refuse(e: SpendingLimitError) -> SpendingLimitError:
+            self._signing.refusal = e
+            return e
 
         def policy(version: Any, requirements: Any) -> list:
             reqs = list(requirements or [])
             left = self._allowance()
             usds = [_requirement_usd(r, version) for r in reqs]
-            kept = [r for r, u in zip(reqs, usds) if u is not None and (left is None or u <= left + 1e-9)]
-            if reqs and not kept:
+            fresh = [not _validity_too_long(r) for r in reqs]
+            kept = [r for r, u, f in zip(reqs, usds, fresh) if u is not None and f and (left is None or u <= left + 1e-9)]
+            if not kept:
                 slug = getattr(self._signing, "slug", None) or "x402_client"
+                entry = self._call_entry()
+                prior = entry[1] if entry is not None else 0.0
                 priced = [u for u in usds if u is not None]
+                timely = [u for u, f in zip(usds, fresh) if u is not None and f]
+                if not reqs:
+                    refuse(SpendingLimitError(f'refusing to sign a payment for "{slug}": its 402 names no payment option, so there is no amount to hold to the caps. Nothing was signed.', "paymentOption", slug))
+                    return kept
                 if not priced:
-                    limit, usd, cap = "knownAsset", None, None
-                elif self.max_per_call is not None and min(priced) > self.max_per_call + 1e-9:
-                    limit, usd, cap = "max_per_call_usd", min(priced), self.max_per_call
+                    limit, usd, cap, why = "knownAsset", None, None, "can be priced (an asset this package does not know, or an amount it cannot read)"
+                elif not timely:
+                    limit, usd, cap, why = "validity", min(priced), None, f"asks to stay valid for at most {MAX_VALIDITY_SECONDS} seconds"
+                elif self.max_per_call is not None and min(timely) > self.max_per_call - prior + 1e-9:
+                    limit, usd, cap, why = "max_per_call_usd", min(timely), self.max_per_call, "fits within the spending caps"
                 else:
-                    limit, usd, cap = "daily_limit_usd", min(priced), self.daily
-                self._signing.refusal = SpendingLimitError(
-                    f'refusing to sign a payment for "{slug}": none of the {len(reqs)} payment options offered can be priced within the spending caps'
-                    f'{" (" + f"${left:g}" + " left)" if left is not None else ""}. Nothing was signed.', limit, slug, usd, cap)
+                    limit, usd, cap, why = "daily_limit_usd", min(timely), self.daily, "fits within the spending caps"
+                refuse(SpendingLimitError(
+                    f'refusing to sign a payment for "{slug}": none of the {len(reqs)} payment options offered {why}'
+                    f'{" (" + _usd(max(left, 0)) + " left)" if left is not None and why.startswith("fits") else ""}. Nothing was signed.', limit, slug, usd, cap))
             return kept
 
         def before(ctx: Any) -> None:
             slug = getattr(self._signing, "slug", None) or "x402_client"
             version = _field(_field(ctx, "payment_required", "paymentRequired"), "x402_version", "x402Version")
-            usd = _requirement_usd(_field(ctx, "selected_requirements", "selectedRequirements"), version)
+            selected = _field(ctx, "selected_requirements", "selectedRequirements")
+            usd = _requirement_usd(selected, version)
             try:
                 if usd is None:
                     raise SpendingLimitError(f'refusing to sign a payment for "{slug}": the payment option selected cannot be priced (an asset this package does not know, or an amount it cannot read) while a spending cap is set. Nothing was signed.',
                                              "knownAsset", slug)
+                if _validity_too_long(selected):
+                    raise SpendingLimitError(f'refusing to sign a payment for "{slug}": the payment option selected does not ask to stay valid for {MAX_VALIDITY_SECONDS} seconds or less. Nothing was signed.',
+                                             "validity", slug, usd)
                 self._check_spend(slug, usd)  # refuses, or counts the signed amount
             except SpendingLimitError as e:
-                self._signing.refusal = e
-                raise
+                raise refuse(e)
+
+        def after(ctx: Any) -> None:
+            slug = getattr(self._signing, "slug", None) or "x402_client"
+            payload = _field(ctx, "payment_payload", "paymentPayload")
+            problem = _signed_validity_problem(payload)
+            if problem is None:
+                return
+            _void_signature(payload)
+            raise refuse(SpendingLimitError(f'refusing to send the payment signed for "{slug}": {problem}. The payment was not sent.', "validity", slug))
 
         register_policy(policy)
-        if inspect.iscoroutinefunction(getattr(client, "create_payment_payload", None)):
-            async def before_async(ctx: Any) -> None:
-                before(ctx)
-            on_before(before_async)
-        else:
-            on_before(before)
+        hooks = [(on_before, before)] + ([(on_after, after)] if callable(on_after) else [])
+        is_async = inspect.iscoroutinefunction(getattr(client, "create_payment_payload", None))
+        for register, hook in hooks:
+            if is_async:
+                async def hook_async(ctx: Any, _hook: Callable = hook) -> None:
+                    _hook(ctx)
+                register(hook_async)
+            else:
+                register(hook)
 
     def _signed_send(self, slug: str, go: Callable) -> Any:
         """Run a paid send under the signing guard; a refusal it made comes
         back as the SpendingLimitError, whatever the SDK wrapped it in."""
-        self._signing.slug, self._signing.refusal = slug, None
+        self._signing.slug, self._signing.refusal, self._signing.entry = slug, None, None
         try:
             return go()
         except SpendingLimitError:
@@ -427,7 +507,7 @@ class _Client:
                 raise refusal from e
             raise
         finally:
-            self._signing.slug = self._signing.refusal = None
+            self._signing.slug = self._signing.refusal = self._signing.entry = None
 
     def _get(self, path: str, params: Optional[dict] = None) -> Any:
         r = requests.get(f"{self.base}{path}", params=params, timeout=_TIMEOUT,
@@ -513,14 +593,13 @@ class _Client:
                 # signs to the caps, and count it; no quote is read first.
                 r = self._signed_send(slug, lambda: send(fetch=self.x402_fetch))
             else:
-                # Read what THIS request will be asked to pay before anything is
-                # signed, and hold that amount (not the list price) to the caps.
-                pre = send(preflight=True)
-                if pre.status_code == 402:
-                    self._check_spend(slug, self._quoted_usd(slug, entry.get("price"), pre))
-                    r = send(fetch=self.x402_fetch)
-                else:
-                    r = pre  # answered without payment: nothing to pay
+                # A cap is set and nothing can hold what x402_fetch signs to it:
+                # refused. The unpaid read carries no payment header, so it can
+                # only draw a 402 (refused here, nothing paid) or run, on a
+                # free-mode server.
+                r = send(preflight=True)
+                if r.status_code == 402:
+                    raise self._unguarded_refusal(slug)
             if not r.ok:
                 raise RuntimeError(
                     f'tool "{slug}" is wallet-only (live data) and the call was not accepted '
@@ -641,4 +720,4 @@ class Agent402Toolkit:
         ]
 
 
-__all__ = ["Agent402Toolkit", "agent402_tool_specs", "SpendingLimitError", "DEFAULT_MAX_PER_CALL_USD", "MAX_POW_DIFFICULTY", "__version__", "DEFAULT_BASE"]
+__all__ = ["Agent402Toolkit", "agent402_tool_specs", "SpendingLimitError", "DEFAULT_MAX_PER_CALL_USD", "MAX_POW_DIFFICULTY", "MAX_VALIDITY_SECONDS", "__version__", "DEFAULT_BASE"]
