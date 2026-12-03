@@ -303,8 +303,8 @@ const L = await import("../src/lightning-rail.js");
   const sy = await callRec({ "cf-ipcountry": "SY", authorization: `Payment ${Buffer.from(JSON.stringify({ challenge: { method: "lightning" }, payload: { preimage: pre3 } })).toString("base64url")}` });
   await new Promise((r) => setTimeout(r, 50));
   ok(sy.status === 451 && sy.body.held === true && recorded.length === before, "a held invoice from a country blocked by choice is held and counted only, never a reportable row");
-  const { readFileSync } = await import("node:fs");
-  const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const { serverSource } = await import("./lib/server-source.js");
+  const srv = serverSource();
   ok(/if \(aggregate\) return recordSanctionsAggregate\(\{ kind, reason, rail: lightning \? "lightning"/.test(srv), "server.js records the region block's aggregate under rail lightning for a Lightning proof");
 }
 
