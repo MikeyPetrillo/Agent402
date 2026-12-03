@@ -197,6 +197,21 @@ const dir = mkdtempSync(join(tmpdir(), "a402-tb-init-"));
     ok(human.status === 200, `a browser still passes free (${human.status})`);
     const rows = normaliseManifestTools(dj, "https://site.example");
     ok(rows.length === 2 && rows[0].route === "/articles" && rows[0].price === "$0.002" && rows[0].payToByNetwork?.["eip155:8453"] === PAYTO, `the index's manifest reader lists it: a priced row at the gate's payTo (${JSON.stringify(rows[0] || null).slice(0, 200)})`);
+    // The published origin is the configured one whatever Host a caller sends,
+    // and only that document is shared-cacheable.
+    const forged = await fetch(`http://127.0.0.1:${g.port}${DISCOVERY_PATH}`, { headers: { "user-agent": "GPTBot/1.0", host: "attacker.example" } });
+    const fj = await forged.json().catch(() => null);
+    ok(forged.status === 200 && fj?.resources?.every((x) => x.resource.startsWith("https://site.example/")) && !JSON.stringify(fj).includes("attacker.example") && /public/.test(forged.headers.get("cache-control") || ""), `a forged Host header does not change the published origin (${forged.headers.get("cache-control")})`);
+    // Without a configured public address the document names the host the
+    // request reached, so it is never kept by a shared cache.
+    const bare = join(dir, "listed-bare.env");
+    writeFileSync(bare, readFileSync(file, "utf8").split("\n").filter((l) => !/^TOLLBOOTH_RESOURCE_BASE=/.test(l)).join("\n"));
+    let h = null;
+    try {
+      h = await start(["--config", bare]);
+      const d2 = await fetch(`http://127.0.0.1:${h.port}${DISCOVERY_PATH}`, { headers: { "user-agent": "GPTBot/1.0" } });
+      ok(d2.status === 200 && d2.headers.get("cache-control") === "no-store" && /host/i.test(d2.headers.get("vary") || ""), `without a configured public address the document is no-store (${d2.headers.get("cache-control")}, vary ${d2.headers.get("vary")})`);
+    } finally { await stop(h); }
   } catch (e) { ok(false, `the listed config boots (${String(e?.message || e).slice(0, 300)})`); } finally { await stop(g); fac.close(); }
   // Without settlement the document is not served.
   const pf = join(dir, "pow.env");

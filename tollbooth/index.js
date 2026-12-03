@@ -938,8 +938,14 @@ async function startCli() {
   const gate = createTollbooth({ resourceBaseUrl: process.env.TOLLBOOTH_RESOURCE_BASE || upstream || "", replayStore, ...(x402mw ? { x402: x402mw } : {}), ...(listed ? { botUserAgents: [...AI_BOTS, ...LISTING_AGENT_TOKENS] } : {}) });
   if (listed) {
     app.get(DISCOVERY_PATH, (req, res) => {
-      const base = process.env.TOLLBOOTH_RESOURCE_BASE || `${req.protocol}://${String(req.headers.host || "").toLowerCase()}`;
-      res.set("Cache-Control", "public, max-age=300").json(discoveryDocument({ base, paths: listPaths, price: process.env.TOLLBOOTH_PRICE || "$0.001", network: process.env.TOLLBOOTH_NETWORK || "base", payTo: process.env.TOLLBOOTH_PAYTO, asset: (process.env.TOLLBOOTH_ASSET || "USDC").toUpperCase() }));
+      // The published origin is the operator's configured base. Without one,
+      // the document names the host this request reached; that copy is the
+      // caller's own view, so a shared cache never keeps it (no-store).
+      const configured = String(process.env.TOLLBOOTH_RESOURCE_BASE || "").trim();
+      const base = configured || `${req.protocol}://${String(req.headers.host || "").toLowerCase()}`;
+      res.set("Cache-Control", configured ? "public, max-age=300" : "no-store");
+      if (!configured) res.set("Vary", "Host");
+      res.json(discoveryDocument({ base, paths: listPaths, price: process.env.TOLLBOOTH_PRICE || "$0.001", network: process.env.TOLLBOOTH_NETWORK || "base", payTo: process.env.TOLLBOOTH_PAYTO, asset: (process.env.TOLLBOOTH_ASSET || "USDC").toUpperCase() }));
     });
   }
   // Operator analytics, aggregate counts only (no per-request data), mounted
