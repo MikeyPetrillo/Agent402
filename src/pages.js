@@ -165,8 +165,14 @@ export function priceWords(tool) {
   return { short: p, long: `${p} per call` };
 }
 
-/** Name for a title: parentheticals dropped first, then cut at a word. */
-function titleName(name, room) {
+// A cut name never ends on a word that leads into what was cut: a
+// preposition, article or conjunction ("against the"), or a number or range
+// ("1991-2020"), which only reads with the word after it.
+const TITLE_DANGLING_WORD = /^(?:a|an|the|and|or|nor|but|of|to|for|in|on|at|by|from|with|without|into|onto|over|under|per|via|vs|versus|against|than|as|about|across|after|before|between|through|within|its|their|your|each|every|any|no)$/i;
+const TITLE_NUMBER_WORD = /^[$]?\d[\d.,:/%\u2013-]*$/;
+/** Name for a title: parentheticals dropped first, then cut at a word, then
+ *  backed off past any dangling word the cut left at its end. */
+export function titleName(name, room) {
   let n = String(name).trim();
   if (n.length <= room) return n;
   const noParen = n.replace(/\s*\([^)]*\)\s*/g, " ").replace(/\s+/g, " ").trim();
@@ -174,7 +180,16 @@ function titleName(name, room) {
   n = noParen || n;
   const cut = n.slice(0, room + 1);
   const ws = cut.lastIndexOf(" ");
-  return (ws > room * 0.5 ? cut.slice(0, ws) : n.slice(0, room)).replace(/[\s,;:+&\-]+$/g, "");
+  const trim = (t) => t.replace(/[\s,;:+&\-]+$/g, "");
+  let out = trim(ws > room * 0.5 ? cut.slice(0, ws) : n.slice(0, room));
+  for (let words = out.split(" "); words.length > 1; ) {
+    const last = words[words.length - 1];
+    if (!TITLE_DANGLING_WORD.test(last) && !TITLE_NUMBER_WORD.test(last)) break;
+    words.pop();
+    out = trim(words.join(" "));
+    words = out.split(" ");
+  }
+  return out;
 }
 
 /** Page title, at most 60 characters: "<Name> API - $0.001/call | Agent402",

@@ -382,7 +382,7 @@ export const WEATHER_ENERGY_TOOLS = [
   },
   {
     route: "GET /api/weather-anomaly",
-    name: "Weather anomaly against the 1991-2020 normal",
+    name: "Weather anomaly vs the 1991-2020 normal",
     slug: "weather-anomaly",
     upstreamHosts: ["archive-api.open-meteo.com", PLACE_HOST],
     attribution: "open-meteo-c3s",
@@ -763,7 +763,7 @@ export const WEATHER_ENERGY_TOOLS = [
   },
   {
     route: "GET /api/climate-projection",
-    name: "Climate model projection by year, 1950-2050",
+    name: "Climate projection by year, 1950-2050",
     slug: "climate-projection",
     upstreamHosts: ["climate-api.open-meteo.com"],
     attribution: "open-meteo-cmip6",
