@@ -65,9 +65,12 @@ Loaded when a media, document or worker-pool tool file is read.
   ffmpeg and ffprobe pass an audio-only `-codec_whitelist` before `-i`, so no video decoder
   opens. The transcription tools' header probe (`src/tools/audio-probe.js`) counts a WAV, AIFF, FLAC
   or MP4 file's chunk, block and box headers first (`CONTAINER_HEADERS_MAX`, 65,536) and never parses
-  one past it; the parse runs in a worker of its own (`audio-probe-worker.js`), two at once, under a
-  5 s deadline; a probe that is refused, times out or finds the line full answers null and the file
-  is measured by decoding. Suite: `scripts/test-audio-probe-bound.js`. html-frames runs in its own jitless browser; a payer's failed documents are bounded to
+  one past it; the parse runs in a pool of two long-lived workers (`audio-probe-worker.js`, started on
+  first use, retired after 60 s idle, the restricted thread env and a heap limit), the bytes copied in
+  2 MB slices between turns and transferred, under a 5 s deadline from the call: a probe waits for a
+  worker inside it, and one still parsing at it answers null and its worker is terminated (the next
+  probe starts a fresh one). A refused or timed-out probe answers null and the file is measured by
+  decoding. Suite: `scripts/test-audio-probe-bound.js`. html-frames runs in its own jitless browser; a payer's failed documents are bounded to
   `HTML_FRAMES_FAIL_MAX` (default 5, per replica) per `HTML_FRAMES_FAIL_WINDOW_MS` (10 minutes),
   then a 429 with Retry-After. ffmpeg, ffprobe and Chromium start with `childEnv()`
   (`src/tools/child-env.js`), an allowlist of environment variables, so no key reaches a child
