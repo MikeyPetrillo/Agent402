@@ -1995,7 +1995,7 @@ function setRefusalHeaders(res, headers) {
  *  free handler executions before Tempo's relay rejects the (N-1) duplicate
  *  broadcasts at settlement time — the same "Five Attacks on x402" Attack II
  *  class replay-guard.js documents, just unguarded on this second path. */
-export function createTempoGate({ validate = validateTempoCredential, broadcast = broadcastTempoCredential, confirmSettlement = null, earlyConfirm = null, replayGuard, secretKey, realm, priceFor, preValidate = null, verifyKeychainSender = verifyTempoKeychainSender, verifyOriginalKey = null, pushSender = tempoPushSender, onPushNotClaimed = null, onPushInputRefused = null, pushClaimAllowed = null, pushRowOf = null, syntheticOf = () => false } = {}) {
+export function createTempoGate({ validate = validateTempoCredential, broadcast = broadcastTempoCredential, confirmSettlement = null, earlyConfirm = null, replayGuard, secretKey, realm, priceFor, preValidate = null, verifyKeychainSender = verifyTempoKeychainSender, verifyOriginalKey = null, pushSender = tempoPushSender, onPushNotClaimed = null, onPushInputRefused = null, pushClaimAllowed = null, pushRowOf = null, pushSaleOf = null, syntheticOf = () => false } = {}) {
   if (!tempoConfigured()) return null;
   // Fail CLOSED on the binding inputs: a gate that cannot verify "we minted
   // this challenge for this price" must not exist, because its existence is
@@ -2017,17 +2017,49 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
   // money is not held as blocked property (screen-rejected is never booked)
   // but returned, so a transfer the chain shows paying our recipient is booked
   // as owed to its sender, keyed on the hash like every unclaimed push.
-  // Resolves whether a debt stands for it. Never throws.
-  async function bookBlockedPush(req, auth, v, amountAtomic) {
+  // Only a transfer this server has not claimed: one that already paid a
+  // request (a ledger row that is not owed, a sale booked on the hash, or the
+  // credential consumed or in flight in the replay store) books nothing, so a
+  // credential served before its wallet was blocked is never also refunded.
+  // `claim` (the paid path, which has not claimed the credential yet): take
+  // the replay claim first, consume it once a debt stands, release it
+  // otherwise. Resolves whether a debt stands for it. Never throws.
+  async function bookBlockedPush(req, auth, v, amountAtomic, { claim = null } = {}) {
     const hash = pushHashOf(auth);
     if (!hash || typeof onPushNotClaimed !== "function") return false;
+    const replayKey = claim && replayGuard ? tempoReplayKey(auth) : null;
+    let claimed = false;
+    let owed = false;
     try {
+      let row = null;
+      if (typeof pushRowOf === "function") { try { row = (await pushRowOf(hash)) || null; } catch { return false; } }
+      // Claimed and served (void), being refunded or refunded: nothing to book.
+      if (row && row.status !== "owed") return false;
+      if (typeof pushSaleOf === "function") {
+        let sale = null;
+        // Unreadable: not known to be unclaimed, so nothing is booked.
+        try { sale = await pushSaleOf(hash); } catch { return false; }
+        if (sale) return false;
+      }
+      if (replayKey) {
+        const verdict = await replayGuard.begin(replayKey, undefined, { requireShared: claim.requireShared === true });
+        // Consumed or in flight: the credential paid (or is paying) a request.
+        // Unavailable: not checked, so nothing is booked now; the same
+        // credential sent again once the store answers is booked then.
+        if (verdict !== "ok") return row?.status === "owed";
+        claimed = true;
+      }
       const payer = lcAddress(v?.pushSender) || await readPushSenderBounded(pushSender, auth);
       // No transfer the chain shows: nothing landed to return.
       if (!payer) return false;
       const amountUsd = /^\d+$/.test(String(amountAtomic)) ? Number(amountAtomic) / 10 ** envDecimals() : NaN;
-      return (await onPushNotClaimed(req, { hash, payer, amountAtomic: String(amountAtomic), amountUsd, cls: "wallet-blocked" })) === true;
-    } catch { return false; }
+      owed = (await onPushNotClaimed(req, { hash, payer, amountAtomic: String(amountAtomic), amountUsd, cls: "wallet-blocked" })) === true;
+      return owed;
+    } catch { return false; } finally {
+      // Booked: the credential is consumed, so the transfer is repaid and
+      // never also served. Not booked: released, nothing was claimed.
+      if (claimed) (owed ? replayGuard.settle(replayKey) : replayGuard.release(replayKey)).catch(() => {});
+    }
   }
   const blockedPushProblem = (owed) => mppProblem(TEMPO_REFUSAL_CLASSES["wallet-blocked"].kind, `${WALLET_BLOCKED_DETAIL} The transfer this credential names was not claimed${owed ? " and is recorded as owed to the sender, repaid after on-chain proof." : "."}`, { status: TEMPO_REFUSAL_CLASSES["wallet-blocked"].status, hint: TEMPO_REFUSAL_CLASSES["wallet-blocked"].hint, details: { reason: "wallet-blocked", transferClaimed: false, ...(owed ? { refundOwed: true } : {}) } });
   /** One pass of the durable late-landing sweep (src/tempo-late-watches.js). */
@@ -2293,7 +2325,7 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
         // A blocked wallet's push transfer: never "not charged"; booked as
         // owed when the chain shows it landed (bookBlockedPush).
         if (binding.payloadType === "hash" && cls === "wallet-blocked") {
-          const owed = await bookBlockedPush(req, auth, v, binding.amountAtomic);
+          const owed = await bookBlockedPush(req, auth, v, binding.amountAtomic, { claim: { requireShared: sharedClaimRequired({ longRunning: binding.longRunning === true, draining: drainSignal().aborted }) } });
           console.warn(`[mpp-tempo] push transfer not claimed: the wallet is blocked (${req.method} ${req.path} tx=${pushHashOf(auth) || "?"}) - ${owed ? "recorded as owed in the refund ledger" : "no transfer read, NOT recorded"}`);
           markMppProblem(req, res, blockedPushProblem(owed));
           return next();

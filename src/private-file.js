@@ -23,7 +23,7 @@
 // files, /proc).
 import {
   openSync, closeSync, fstatSync, fchmodSync, writeSync, fsyncSync, readFileSync,
-  renameSync, unlinkSync, mkdirSync, createWriteStream, constants as C,
+  renameSync, unlinkSync, linkSync, mkdirSync, createWriteStream, constants as C,
 } from "node:fs";
 import { open as openAsync, rename as renameAsync, unlink as unlinkAsync, mkdir as mkdirAsync } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -261,6 +261,82 @@ export async function privateWriteAtomicAsync(file, data, { mkdir = false } = {}
 export function privateWriteStream(file) {
   clearTemp(file);
   return createWriteStream(null, { fd: createExclusive(file) });
+}
+
+// ---- a cross-process lock file -------------------------------------------
+// Serializes a short read-decide-write on a shared private file across the
+// processes on one data directory. The lock is a private file created with
+// O_CREAT|O_EXCL (exactly one creator wins) holding a token, the holder's pid
+// and the time. A lock whose holder's pid is gone, or older than `staleMs`,
+// is taken over by an atomic rename that one contender wins (the moved file
+// is read back: a lock replaced in between is put back and left alone).
+// Waits synchronously, at most `waitMs`, so hold it only around file calls.
+const LOCK_SLEEP = new Int32Array(new SharedArrayBuffer(4));
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return null; // unknown: judged by age alone
+  if (pid === process.pid) return true;
+  try { process.kill(pid, 0); return true; } catch (e) { return e?.code === "EPERM"; }
+}
+function lockText(lockPath) {
+  try { return privateReadText(lockPath); } catch (e) { if (isPrivateFileRefusal(e)) throw e; return null; }
+}
+function lockStale(lockPath, text, staleMs) {
+  let held = null;
+  try { held = JSON.parse(text); } catch { held = null; }
+  if (held && pidAlive(Number(held.pid)) === false) return true;
+  let at = Number(held?.at);
+  if (!Number.isFinite(at)) { try { at = fstatAt(lockPath); } catch { return false; } }
+  return Date.now() - at >= staleMs;
+}
+function fstatAt(file) {
+  const fd = privateOpen(file);
+  try { return fstatSync(fd).mtimeMs; } finally { closeSync(fd); }
+}
+function createLock(lockPath, token) {
+  let fd;
+  try { fd = createExclusive(lockPath); } catch (e) { if (e?.code === "EEXIST") return false; throw e; }
+  try { writeAll(fd, JSON.stringify({ token, pid: process.pid, at: Date.now() })); } finally { closeSync(fd); }
+  return true;
+}
+function tryLock(lockPath, token, staleMs) {
+  if (createLock(lockPath, token)) return true;
+  const text = lockText(lockPath);
+  if (text == null) return createLock(lockPath, token); // released in between
+  if (!lockStale(lockPath, text, staleMs)) return false;
+  const moved = `${lockPath}.${token}.stale`;
+  try { renameSync(ownPath(lockPath), ownPath(moved)); } catch { return false; } // another contender moved it first
+  let movedText = null;
+  try { movedText = privateReadText(moved); } catch { movedText = null; }
+  if (movedText !== text) {
+    // Replaced between the read and the rename: a live lock was moved. Put it
+    // back (the link fails when yet another lock is there) and step aside.
+    try { linkSync(moved, lockPath); } catch { /* the path is held again */ }
+    try { unlinkSync(moved); } catch { /* gone */ }
+    return false;
+  }
+  try { unlinkSync(moved); } catch { /* gone */ }
+  return createLock(lockPath, token);
+}
+/**
+ * Take the lock at `lockPath`: a release function, or null when it is still
+ * held by a live holder after `waitMs`. Throws when the lock file cannot be
+ * made (ENOENT for a missing directory, EPRIVATEFILE for a refused path).
+ */
+export function privateLockSync(lockPath, { waitMs = 2000, staleMs = 10_000, stepMs = 2 } = {}) {
+  const token = randomBytes(8).toString("hex");
+  const deadline = Date.now() + Math.max(0, Number(waitMs) || 0);
+  for (;;) {
+    if (tryLock(lockPath, token, staleMs)) {
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        try { if (JSON.parse(lockText(lockPath) || "null")?.token === token) unlinkSync(lockPath); } catch { /* gone or not ours */ }
+      };
+    }
+    if (Date.now() >= deadline) return null;
+    Atomics.wait(LOCK_SLEEP, 0, 0, Math.max(1, stepMs));
+  }
 }
 
 // A SQLite database file is created by the driver, not by this module, and the

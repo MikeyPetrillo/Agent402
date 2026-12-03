@@ -11892,6 +11892,10 @@ if (!FREE_MODE) {
     // The row a push transfer already holds, read before a route refusal
     // books one (createTempoGate refuseConfirmedPush).
     pushRowOf: (hash) => refundByEvidence(hash) || null,
+    // The sale a push transfer already paid for (sales are booked on the
+    // hash), read before a blocked wallet's push is booked as owed: a
+    // transfer that was served is never also refunded.
+    pushSaleOf: async (hash) => (await import("./sales-ledger.js")).saleByTxFresh(hash),
     syntheticOf: isSyntheticRequest,
   });
   if (tempoGate) void startLateWatchSweep({ sweepOnce: () => tempoGate.sweepLateWatches() });
