@@ -50,19 +50,32 @@ at the address that serves the routes directly.
 Without it, calling a wallet-only tool raises a clear error naming what's needed;
 the free proof-of-work tier keeps working regardless.
 
-**Spending caps.** A paid call is checked before `x402_fetch` runs, against
-the amount its own unpaid 402 quotes for this request (the dearest payment
-option it offers, or the listed price when that is higher), so a route priced
-from the request body is held to what it actually asks. A call quoted above
-`max_per_call_usd` (default 5, the same default as the JS client; `0` or
-`"off"` turns it off) is refused, and so is a call that would bring the rolling
-24-hour total above `daily_limit_usd` (opt-in), or a 402 offering an option
-this package cannot price. Every call sent through `x402_fetch` counts that
-amount against the total, whatever its outcome. A refusal raises
-`SpendingLimitError` (its `limit` names the cap) and nothing is paid:
+**Spending caps.** `max_per_call_usd` (default 5, the same default as the JS
+client; `0` or `"off"` turns it off) and `daily_limit_usd` (opt-in, over a
+rolling 24 hours) hold paid calls. What they bound depends on whether you also
+pass `x402_client`, the x402 SDK client your `x402_fetch` signs with:
+
+- **With `x402_client`, the caps bound the amount signed.** The toolkit
+  registers a policy on that client that drops every payment option it cannot
+  price or that asks more than the caps leave, and a hook, run before each
+  payment is created, that refuses the selected option on the same terms and
+  otherwise counts the signed amount against the daily total. Every payment
+  that client signs counts, made through the toolkit or not.
+- **Without `x402_client`, the caps bound the amount the unpaid 402 quotes for
+  this request.** The toolkit reads that 402 first (the dearest payment option
+  it offers, or the listed price when that is higher) and refuses the call
+  before `x402_fetch` runs when the amount is above a cap or the 402 offers an
+  option this package cannot price. `x402_fetch` then reads and signs its own
+  402, which the toolkit never sees, so pass `x402_client` to bound what is
+  signed. Every call sent through `x402_fetch` counts the quoted amount against
+  the daily total, whatever its outcome.
+
+A refusal raises `SpendingLimitError` (its `limit` names the cap) and nothing
+is signed:
 
 ```python
-toolkit = Agent402Toolkit(x402_fetch=my_signed_fetch, max_per_call_usd=0.05, daily_limit_usd=2)
+toolkit = Agent402Toolkit(x402_fetch=my_signed_fetch, x402_client=my_x402_client,
+                          max_per_call_usd=0.05, daily_limit_usd=2)
 ```
 
 A proof-of-work challenge above 28 bits (`MAX_POW_DIFFICULTY`) is refused
