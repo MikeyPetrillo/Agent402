@@ -73,7 +73,7 @@ const ENTRIES = [
     title: "Spend caps across both wires, and private links",
     items: [
       "Payments: A request that sends `X-Payment-Offers: x402` gets a 402 with no MPP challenges.",
-      "Payments: agent402-structured-tools, agent402-stream-tools, agent402-dev-kit-tools and agent402-runner-tools, and the Python agent402-structured-tools and agent402-worker-functions, check every MPP charge a 402 offers against the spend caps before paying; when one is over the cap and an x402 payment fits, they ask this server for x402 only.",
+      "Payments: agent402-structured-tools 0.4.1, agent402-stream-tools 0.4.1, agent402-dev-kit-tools 0.3.1 and agent402-runner-tools 0.3.1, and for Python agent402-structured-tools 0.2.1 and agent402-worker-functions 0.1.1, check every MPP charge a 402 offers against the spend caps before paying; when one is over the cap and an x402 payment fits, they ask this server for x402 only.",
       "Privacy: Report and answer links send no referrer, and analytics drop their paths.",
       "Packages: agent402-mcp 0.19.1 cleans, caps and screens seller names in `sellers.list` as the hosted connector does.",
     ],
