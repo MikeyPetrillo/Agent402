@@ -44,10 +44,21 @@ export const PROJECTION_BASELINE = Object.freeze({ startYear: 2001, endYear: 201
 export const PROJECTION_FUTURE = Object.freeze({ startYear: 2041, endYear: 2050 });
 export const CLIMATE_REPORT_DISCLAIMER = "Computed by code from Open-Meteo data: reanalysis, GloFAS flood forecasts and CMIP6 climate model output on a high-emissions pathway. Information only, not an engineering, insurance or investment assessment.";
 
+// The reanalysis archive runs about five days behind, so the last day it can
+// be read for is six days back.
+export const ARCHIVE_LAG_DAYS = 6;
+/** The 12 complete calendar months ending on or before the archive's last readable day. */
+export function pastYearSpan(nowMs = Date.now()) {
+  const avail = new Date(nowMs - ARCHIVE_LAG_DAYS * DAY_MS);
+  const y = avail.getUTCFullYear();
+  let m = avail.getUTCMonth();
+  if (new Date(avail.getTime() + DAY_MS).getUTCMonth() === m) m -= 1; // that month is not complete yet
+  return { start: utcDay(Date.UTC(y, m - 11, 1)), end: utcDay(Date.UTC(y, m + 1, 0)) };
+}
+
 /** The last 12 complete months at a point, against the 1991-2020 normal, with degree days. */
 async function pastYear(loc) {
-  const end = utcDay(Date.now() - 6 * DAY_MS);
-  const start = utcDay(Date.parse(`${end}T00:00:00Z`) - 364 * DAY_MS);
+  const { start, end } = pastYearSpan();
   const params = new URLSearchParams({ latitude: loc.lat, longitude: loc.lon, start_date: start, end_date: end, daily: "temperature_2m_max,temperature_2m_min,precipitation_sum", timezone: "GMT" });
   const data = await openMeteoJson("archive", "/v1/archive", params);
   const d = data?.daily;
@@ -102,7 +113,7 @@ export function climateRiskMarkdown(r) {
   L.push(`Point ${r.lat}, ${r.lon}. Computed ${r.asOf} from reanalysis, GloFAS river forecasts and CMIP6 climate model output.`, "");
   L.push("## At a glance", "");
   const p = r.pastYear.summary;
-  L.push(`- **Past 12 months:** ${signed(p.anomalyC, " °C")} against the 1991-2020 normal (${p.warmerMonths} warmer and ${p.colderMonths} colder months); precipitation ${fmt(p.precipitationPercentOfNormal, "%")} of normal.`);
+  L.push(`- **Past 12 months (${r.pastYear.start.slice(0, 7)} to ${r.pastYear.end.slice(0, 7)}):** ${signed(p.anomalyC, " °C")} against the 1991-2020 normal (${p.warmerMonths} warmer and ${p.colderMonths} colder months); precipitation ${fmt(p.precipitationPercentOfNormal, "%")} of normal.`);
   L.push(`- **Degree days (base ${DD_BASE_C} °C):** ${fmt(p.hdd)} heating and ${fmt(p.cdd)} cooling over the 12 months.`);
   if (r.flood.value) L.push(`- **River flood outlook (next 30 days):** ${r.flood.value.outlook}${r.flood.value.peak ? `, peak median ${fmt(r.flood.value.peak.median, " m³/s")} on ${r.flood.value.peak.date}` : ""}.`);
   else L.push(`- **River flood outlook:** not available here (${r.flood.missing}).`);
@@ -187,12 +198,12 @@ export const WEATHER_REPORT_TOOLS = [
       output: {
         example: {
           lat: 50.94, lon: 6.96,
-          report: "# Site climate risk: 50.94, 6.96\n\n## At a glance\n\n- **Past 12 months:** +1.1 °C against the 1991-2020 normal ...",
-          pastYear: { start: "2025-11-27", end: "2026-11-26", months: [{ month: "2026-01", days: 31, meanTempC: 2.9, normalTempC: 2.4, anomalyC: 0.5, precipitationMm: 61.2, normalPrecipitationMm: 66.1, precipitationPercentOfNormal: 93, hdd: 468, cdd: 0 }], summary: { anomalyC: 1.1, warmerMonths: 9, colderMonths: 3, precipitationMm: 742, precipitationPercentOfNormal: 94, hdd: 2710, cdd: 120 } },
-          flood: { outlook: "normal", river: { cell: { lat: 50.975, lon: 6.925 }, distanceKm: 4.6, snapped: true, dischargeNow: 1184.8, unit: "m³/s" }, returnLevels: { "2": 6006, "5": 7683, "10": 8792, "20": 9857, "50": 11235, years: 25, firstYear: 1997, lastYear: 2021 }, peak: { date: "2026-12-29", median: 1357.3, max: 3889.5, returnPeriodYears: 1, returnPeriodYearsHighestMember: 1.1 } },
-          projection: { meanHighC: { baseline: 14.2, future: 15.6, change: 1.4, futureRange: [15.1, 16.4] }, hotDays: { baseline: 6.1, future: 13.4, change: 7.3, futureRange: [8.2, 21] }, precipitationMm: { baseline: 801, future: 812, change: 11, futureRange: [720, 905] }, heavyRainDays: { baseline: 2.1, future: 2.6, change: 0.5, futureRange: [1.8, 3.4] }, baseline: "2001-2010", future: "2041-2050" },
-          tables: [{ name: "past-12-months", label: "The past 12 months against the 1991-2020 normal", columns: ["Month", "Mean °C", "Normal °C", "Anomaly °C", "Precipitation mm", "% of normal", "HDD", "CDD"], rows: [["2026-01", 2.9, 2.4, 0.5, 61.2, 93, 468, 0]] }],
-          sources: [{ title: "Open-Meteo flood API (GloFAS)", url: "https://open-meteo.com/en/docs/flood-api" }],
+          report: "# Site climate risk: 50.94, 6.96\n\nPoint 50.94, 6.96. Computed 2026-12-03 from reanalysis, GloFAS river forecasts and CMIP6 climate model output.\n\n## At a glance\n\n- **Past 12 months (2025-11 to 2026-10):** +1.9 °C against the 1991-2020 normal (11 warmer and 1 colder months); precipitation 83% of normal.\n- **Degree days (base 18 °C):** 2367 heating and 425 cooling over the 12 months.\n- **River flood outlook (next 30 days):** normal, peak median 1357.3 m³/s on 2026-12-29.\n- **2041-2050 against 2001-2010 (model median):** daily high +1.1 °C, hot days a year 5.4 to 13.3, heavy-rain days a year 2.8 to 3.4.\n\n## The past 12 months against the normal ...",
+          pastYear: { start: "2025-11-01", end: "2026-10-31", months: [{ month: "2025-11", days: 30, meanTempC: 7.7, normalTempC: 6.8, anomalyC: 0.9, precipitationMm: 52.9, normalPrecipitationMm: 84.6, precipitationPercentOfNormal: 63, hdd: 310, cdd: 0 }, { month: "2026-10", days: 31, meanTempC: 12.4, normalTempC: 11.2, anomalyC: 1.2, precipitationMm: 106.7, normalPrecipitationMm: 79.5, precipitationPercentOfNormal: 134, hdd: 173, cdd: 0 }], summary: { anomalyC: 1.9, warmerMonths: 11, colderMonths: 1, precipitationMm: 761, precipitationPercentOfNormal: 83, hdd: 2367, cdd: 425 } },
+          flood: { outlook: "normal", river: { cell: { lat: 50.975, lon: 6.925 }, distanceKm: 4.6, snapped: true, dischargeNow: 1090.4, unit: "m³/s" }, returnLevels: { "2": 6006, "5": 7683, "10": 8792, "20": 9857, "50": 11235, years: 25, firstYear: 1997, lastYear: 2021 }, peak: { date: "2026-12-29", median: 1357.3, max: 4101, returnPeriodYears: 1, returnPeriodYearsHighestMember: 1.1 } },
+          projection: { meanHighC: { baseline: 14.4, future: 15.5, change: 1.1, futureRange: [15, 16.2] }, hotDays: { baseline: 5.4, future: 13.3, change: 7.9, futureRange: [9.1, 22.6] }, precipitationMm: { baseline: 902, future: 916.4, change: 14.4, futureRange: [830.4, 1072.1] }, heavyRainDays: { baseline: 2.8, future: 3.4, change: 0.6, futureRange: [2.3, 6.7] }, baseline: "2001-2010", future: "2041-2050" },
+          tables: [{ name: "past-12-months", label: "The past 12 months against the 1991-2020 normal", columns: ["Month", "Mean °C", "Normal °C", "Anomaly °C", "Precipitation mm", "% of normal", "HDD", "CDD"], rows: [["2025-11", 7.7, 6.8, 0.9, 52.9, 63, 310, 0], ["2026-10", 12.4, 11.2, 1.2, 106.7, 134, 173, 0]] }],
+          sources: [{ title: "Open-Meteo historical weather (ERA5 reanalysis)", url: "https://open-meteo.com/en/docs/historical-weather-api" }, { title: "Open-Meteo flood API (GloFAS)", url: "https://open-meteo.com/en/docs/flood-api" }, { title: "Open-Meteo climate change API (CMIP6)", url: "https://open-meteo.com/en/docs/climate-api" }],
           meta: { disclaimer: CLIMATE_REPORT_DISCLAIMER, writtenBy: "code" },
           source: "computed from Open-Meteo archive, flood and climate data (CC BY 4.0)",
           credit: `${C3S_CREDIT} ${CEMS_CREDIT} ${CMIP6_CREDIT}`,
