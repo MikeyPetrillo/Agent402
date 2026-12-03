@@ -96,13 +96,16 @@ worker = agent402_worker_config(x402_fetch=my_signed_fetch, max_per_call_usd=0.0
 |---|---|---|
 | `base_url` | `https://agent402.tools` | self-hosters point this at their own instance |
 | `x402_fetch` | | your signing fetch; pays wallet-only tools over x402 |
-| `max_per_call_usd` | `5` | refuse a call whose listed price is above this (default $5), before `x402_fetch` is used; `0` or `off` turns it off |
-| `daily_limit_usd` | | refuse once the worker's rolling 24-hour total of listed prices would pass this |
+| `max_per_call_usd` | `5` | refuse a call quoted above this (default $5), before `x402_fetch` is used; `0` or `off` turns it off |
+| `daily_limit_usd` | | refuse once the worker's rolling 24-hour total of quoted amounts would pass this |
 | `slugs` | the flagship tools | catalog tools to expose as their own functions; `[]` for none |
 
-This package cannot see what `x402_fetch` signs, so its ceilings are checked
-against the tool's listed price, and every call sent through `x402_fetch` counts
-its listed price against the daily total whatever its outcome. A paid request
+While a ceiling is set, a paid call first reads the unpaid 402 for the same
+request: the amount checked and counted is the dearest payment option it
+offers (or the listed price when that is higher), so a route priced from the
+request body is held to what it actually asks, and a 402 offering an option
+this package cannot price is refused. Every call sent through `x402_fetch`
+counts that amount against the daily total whatever its outcome. A paid request
 never follows a redirect. On Agent402's x402 routes a payment settles only on a
 delivered answer. Some calls are paid before they run; a failed one can be retried free with the same payment, or is refunded.
 
