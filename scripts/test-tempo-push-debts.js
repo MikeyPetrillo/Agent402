@@ -132,6 +132,8 @@ app.use(createTempoGate({
     return allowed;
   },
   pushRowOf: (hash) => ledger.refundByEvidence(hash) || null,
+  // server.js reads the sales ledger (sales are booked on the push hash).
+  pushSaleOf: (hash) => (sales.includes(hash) ? { tx: hash } : null),
 }));
 // server.js's claim hold, mounted right after the gate.
 app.use(async (req, res, next) => {
@@ -286,6 +288,32 @@ const rowsFor = (hash) => ledger.listRefunds({ status: "all", limit: 1000 }).fil
   validateNext = { ok: false, cls: "wallet-blocked", error: "blocked", reason: "wallet_blocked", pushSender: SENDER };
   const r4 = await postTo("/long", c4, { text: "x" });
   ok(r4.body.details?.reason === "wallet-blocked" && r4.body.details?.refundOwed === true && rowsFor(h4).length === 1 && rowsFor(h4)[0].note === PUSH_WALLET_BLOCKED_NOTE, `route refusal, blocked push: booked as owed (${JSON.stringify(r4.body.details)})`);
+  // A transfer this server already claimed and served is never booked when
+  // its wallet is blocked later: the same credential replayed (its replay
+  // claim is consumed) and the same hash under another challenge (a sale is
+  // booked on it) both book nothing. CONTROL: an unclaimed landed transfer
+  // from the same blocked wallet is still booked (h above, h4).
+  const h5 = hashFor(145);
+  const c5 = pushCred(h5);
+  const s5 = await post(c5, { text: "x" });
+  ok(s5.status === 200 && sales.includes(h5) && rowsFor(h5).length === 0, `served push before the block: a sale, no debt (${s5.status})`);
+  validateNext = { ok: false, cls: "wallet-blocked", error: "blocked", reason: "wallet_blocked", pushSender: SENDER };
+  const r5 = await post(c5, { text: "x" });
+  ok(r5.body.details?.reason === "wallet-blocked" && r5.body.details?.refundOwed === undefined && rowsFor(h5).length === 0, `served credential replayed after its wallet is blocked: nothing booked, never served and refunded (${JSON.stringify(r5.body.details)}, rows ${rowsFor(h5).length})`);
+  validateNext = { ok: false, cls: "wallet-blocked", error: "blocked", reason: "wallet_blocked", pushSender: SENDER };
+  const r6 = await post(pushCred(h5), { text: "x" });
+  ok(r6.body.details?.reason === "wallet-blocked" && r6.body.details?.refundOwed === undefined && rowsFor(h5).length === 0, `served hash under a fresh challenge after the block: nothing booked (${JSON.stringify(r6.body.details)}, rows ${rowsFor(h5).length})`);
+  validateNext = { ok: false, cls: "wallet-blocked", error: "blocked", reason: "wallet_blocked", pushSender: SENDER };
+  const r7 = await postTo("/long", pushCred(h5), { text: "x" });
+  ok(r7.body.details?.reason === "wallet-blocked" && r7.body.details?.refundOwed === undefined && rowsFor(h5).length === 0, `served hash refused by the route after the block: nothing booked (${JSON.stringify(r7.body.details)})`);
+  // A blocked push booked owed consumes its credential: the same one sent
+  // again is not served (the debt stands, the answer says so).
+  const h6 = hashFor(146);
+  const c6 = pushCred(h6);
+  validateNext = { ok: false, cls: "wallet-blocked", error: "blocked", reason: "wallet_blocked", pushSender: SENDER };
+  await post(c6, { text: "x" });
+  const again6 = await post(c6, { text: "x" });
+  ok(rowsFor(h6).length === 1 && rowsFor(h6)[0].status === "owed" && again6.status === 402 && !sales.includes(h6), `a blocked push booked owed is consumed: the same credential is not served after (${again6.status})`);
   // The validate seam receives the gate's chain reader for a push.
   const seen = [];
   const { createTempoGate: mk } = await import("../src/mpp-tempo.js");
