@@ -569,6 +569,109 @@ def _k_ledger():
     ok(err is None and _spent_s(c) == [0.06, 0.06], f"the next call gets its own entry ({_spent_s(c)})")
 
 
+class _FlakyX402(_FakeX402):
+    """Signing raises (a payTo the signer cannot use) for the first
+    `fail_first` creations; `slow` holds each creation open between the
+    before and after hooks."""
+
+    def __init__(self, fail_first=0, slow=0.0, **kw):
+        super().__init__(**kw)
+        self.fail_first, self.slow, self.raised = fail_first, slow, 0
+        self.hooks = _FlakyHooks(self)
+
+
+class _FlakyHooks(list):
+    """The before-hook list: iterating it after the hooks ran is the point
+    where the fake signs, so a failure or a pause lands after them."""
+
+    def __init__(self, fake):
+        super().__init__()
+        self.fake = fake
+
+    def __iter__(self):
+        for h in list.__iter__(self):
+            yield h
+        fake = self.fake
+        if fake.slow:
+            _time_s.sleep(fake.slow)
+        if fake.fail_first > 0:
+            fake.fail_first -= 1
+            fake.raised += 1
+            raise ValueError("the signer cannot build this payment")
+
+
+def _l_after_refusal():
+    fake = _FakeX402(far=True)
+    c = _guarded_s(fake, daily=0.02)
+    refused = [_call_s(c, {"units": 1, "signed": 1})[1] for _ in range(2)]
+    ok(all(e is not None and e.limit == "validity" for e in refused) and _spent_s(c) == [],
+       f"a payment the after-creation check refuses leaves the daily total unchanged ({_spent_s(c)})")
+    fake.far = False
+    out, err = _call_s(c, {"units": 1, "signed": 2})
+    ok(err is None and out.get("paid") is True and _spent_s(c) == [0.02],
+       f"after two refused signings a $0.02 call still fits a $0.02 day and is counted once ({_spent_s(c)}, {err})")
+
+
+def _m_create_raises():
+    fake = _FlakyX402(fail_first=2)
+    c = _guarded_s(fake, daily=0.03)
+    errs = []
+    for _ in range(2):
+        try:
+            c.call("bait", {"units": 1, "signed": 3})
+        except Exception as e:  # noqa: BLE001 - the signer's own error comes back
+            errs.append(e)
+    ok(len(errs) == 2 and fake.raised == 2 and not fake.created and _spent_s(c) == [],
+       f"a creation that raises releases its held amount ({_spent_s(c)}, {[type(e).__name__ for e in errs]})")
+    out, err = _call_s(c, {"units": 1, "signed": 3})
+    ok(err is None and out.get("paid") is True and _spent_s(c) == [0.03],
+       f"after two failed creations a $0.03 call fits a $0.03 day and is counted once ({_spent_s(c)}, {err})")
+
+
+def _n_retry_in_call():
+    class _RetryFetch:
+        def __init__(self, fake):
+            self.fake = fake
+        def __call__(self, method, url, **kw):
+            headers = {**kw.get("headers", {}), "X-Test-Signer": "1"}
+            r = _requests_s.request(method, url, **{**kw, "headers": headers})
+            for _ in range(2):  # the client retries once when creation raises
+                try:
+                    self.fake.create_payment_payload(r.json())
+                    break
+                except ValueError:
+                    continue
+            return _requests_s.request(method, url, **{**kw, "headers": {**headers, "X-Test-Paid": "1"}})
+    fake = _FlakyX402(fail_first=1)
+    c = _Client_s(base_url=_SURL, x402_fetch=_RetryFetch(fake), max_per_call_usd=0.05, daily_limit_usd=None, x402_client=fake)
+    out, err = _call_s(c, {"units": 1, "signed": 3})
+    ok(err is None and out.get("paid") is True and fake.raised == 1 and len(fake.created) == 1 and _spent_s(c) == [0.03],
+       f"a creation that raised and was retried in the same call counts only the payment built ({_spent_s(c)}, {err})")
+
+
+def _o_parallel():
+    fake = _FlakyX402(fail_first=3)
+    c = _guarded_s(fake, daily=0.02)
+    for _ in range(3):
+        try:
+            c.call("bait", {"units": 1, "signed": 1})
+        except ValueError:
+            pass
+    fake.slow = 0.05
+    outs = []
+    def one():
+        out, err = _call_s(c, {"units": 1, "signed": 1})
+        outs.append("ok" if err is None else err.limit)
+    # Four at once: the stub route's single-threaded server queues five.
+    threads = [threading.Thread(target=one) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    ok(outs.count("ok") == 2 and outs.count("daily_limit_usd") == 2 and abs(sum(_spent_s(c)) - 0.02) < 1e-9,
+       f"parallel calls with creations in flight pass 2 of 4 under a $0.02 day, after 3 failed creations held nothing ({outs}, {_spent_s(c)})")
+
+
 try:
     for _name_s, _fn_s in (("signed over the cap (policy)", _a_policy), ("signed over the cap (hook)", _a_hook),
                            ("signed under the cap", _b_control), ("daily cap sums signed amounts", _c_daily),
@@ -576,7 +679,9 @@ try:
         _case_s(_name_s, _fn_s)
     _case_s("specs thread x402_client", _f_specs)
     for _name_s, _fn_s in (("accepts-less 402", _g_empty), ("long validity dropped", _h_long), ("far signed expiry", _i_far),
-                           ("two signings per call", _j_twice), ("one ledger entry per call", _k_ledger)):
+                           ("two signings per call", _j_twice), ("one ledger entry per call", _k_ledger),
+                           ("after-creation refusal releases", _l_after_refusal), ("creation error releases", _m_create_raises),
+                           ("retried creation in one call", _n_retry_in_call), ("parallel calls with holds", _o_parallel)):
         _case_s(_name_s, _fn_s)
 finally:
     _signing_srv.shutdown()

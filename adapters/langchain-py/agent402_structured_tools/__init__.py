@@ -372,7 +372,9 @@ class _Client:
         """Refuse a payment the caps do not allow; otherwise count it against
         the rolling 24 hours. Inside a paid call, every payment the call signed
         before counts too: max_per_call_usd holds their sum, and the call keeps
-        one entry, raised by each payment it signs."""
+        one entry, raised by each payment it signs. Inside a guarded call the
+        amount is held, not final, until the after-creation hook sees the
+        payload built (`_hold_signed`, `_confirm_held`, `_release_held`)."""
         if not self._capped():
             return
         in_call = getattr(self._signing, "slug", None) is not None
@@ -398,6 +400,34 @@ class _Client:
             if in_call:
                 self._signing.entry = entry
 
+    def _hold_signed(self, usd: float) -> None:
+        """Mark the amount `_check_spend` just counted for this call as held:
+        it is given back unless the after-creation hook confirms a payload."""
+        self._signing.pending = (getattr(self._signing, "pending", 0.0) or 0.0) + usd
+        self._signing.held = usd
+
+    def _confirm_held(self) -> None:
+        """The payload for the last held amount was built and passed the
+        after-creation checks: that amount is spent."""
+        held = getattr(self._signing, "held", 0.0) or 0.0
+        self._signing.pending = max(0.0, (getattr(self._signing, "pending", 0.0) or 0.0) - held)
+        self._signing.held = 0.0
+
+    def _release_held(self) -> None:
+        """Give back every amount this call held for a payment no payload was
+        confirmed for (creation raised, a hook aborted, the after-creation
+        check refused it): nothing was signed and sent, so nothing was spent."""
+        pending = getattr(self._signing, "pending", 0.0) or 0.0
+        self._signing.pending = self._signing.held = 0.0
+        entry = self._call_entry()
+        if entry is None or pending <= 0:
+            return
+        with self._spend_lock:
+            entry[1] = max(0.0, round(entry[1] - pending, 12))
+            if entry[1] <= 1e-12:
+                self._paid = [p for p in self._paid if p is not entry]
+                self._signing.entry = None
+
     def _allowance(self) -> Optional[float]:
         """What the caps leave for one payment now: max_per_call_usd less what
         this call already signed, or the daily limit less the rolling 24-hour
@@ -418,10 +448,14 @@ class _Client:
         leave or ask to stay valid too long; a hook run before each payment is
         created refuses the selected option on the same terms, else counts the
         amount it signs; and a hook run after it is created (when the client
-        has one) refuses a payload whose signed expiry is past the ceiling."""
+        has one) refuses a payload whose signed expiry is past the ceiling.
+        With that hook, an amount counted before creation is held and stays
+        spent only once the hook confirms the payload; without it, the client
+        gives no sign a payload was built, so the count stands."""
         register_policy = getattr(client, "register_policy", None)
         on_before = getattr(client, "on_before_payment_creation", None)
         on_after = getattr(client, "on_after_payment_creation", None)
+        confirms = callable(on_after)
         if not callable(register_policy) or not callable(on_before):
             raise TypeError("x402_client must be the x402 SDK client that x402_fetch signs with (it needs register_policy and on_before_payment_creation)")
 
@@ -430,6 +464,8 @@ class _Client:
             return e
 
         def policy(version: Any, requirements: Any) -> list:
+            if confirms and getattr(self._signing, "slug", None) is not None:
+                self._release_held()  # an earlier creation in this call never confirmed
             reqs = list(requirements or [])
             left = self._allowance()
             usds = [_requirement_usd(r, version) for r in reqs]
@@ -462,6 +498,9 @@ class _Client:
             version = _field(_field(ctx, "payment_required", "paymentRequired"), "x402_version", "x402Version")
             selected = _field(ctx, "selected_requirements", "selectedRequirements")
             usd = _requirement_usd(selected, version)
+            in_call = getattr(self._signing, "slug", None) is not None
+            if confirms and in_call:
+                self._release_held()  # an earlier creation in this call never confirmed
             try:
                 if usd is None:
                     raise SpendingLimitError(f'refusing to sign a payment for "{slug}": the payment option selected cannot be priced (an asset this package does not know, or an amount it cannot read) while a spending cap is set. Nothing was signed.',
@@ -472,12 +511,16 @@ class _Client:
                 self._check_spend(slug, usd)  # refuses, or counts the signed amount
             except SpendingLimitError as e:
                 raise refuse(e)
+            if confirms and in_call:
+                self._hold_signed(usd)
 
         def after(ctx: Any) -> None:
             slug = getattr(self._signing, "slug", None) or "x402_client"
             payload = _field(ctx, "payment_payload", "paymentPayload")
             problem = _signed_validity_problem(payload)
             if problem is None:
+                if payload is not None:
+                    self._confirm_held()
                 return
             _void_signature(payload)
             raise refuse(SpendingLimitError(f'refusing to send the payment signed for "{slug}": {problem}. The payment was not sent.', "validity", slug))
@@ -495,8 +538,11 @@ class _Client:
 
     def _signed_send(self, slug: str, go: Callable) -> Any:
         """Run a paid send under the signing guard; a refusal it made comes
-        back as the SpendingLimitError, whatever the SDK wrapped it in."""
+        back as the SpendingLimitError, whatever the SDK wrapped it in. An
+        amount held for a payment no payload was confirmed for is given back
+        when the send ends, however it ends."""
         self._signing.slug, self._signing.refusal, self._signing.entry = slug, None, None
+        self._signing.pending = self._signing.held = 0.0
         try:
             return go()
         except SpendingLimitError:
@@ -507,6 +553,7 @@ class _Client:
                 raise refusal from e
             raise
         finally:
+            self._release_held()
             self._signing.slug = self._signing.refusal = self._signing.entry = None
 
     def _get(self, path: str, params: Optional[dict] = None) -> Any:
