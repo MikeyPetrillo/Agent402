@@ -10,7 +10,21 @@
 // matched, never the answer. The seller is never bought from again for people
 // data (persisted, a verdict word on /api/index?seller= and the operator view)
 // once answers from BAR_MIN_PAYERS distinct payers held a hit inside
-// BAR_WINDOW_MS, so one buyer cannot bar a seller by itself.
+// BAR_WINDOW_MS, so one buyer cannot bar a seller by itself on one hit, or
+// once BAR_MIN_HITS hits inside the same window came from any payers at all
+// (calls in flight together, one payer's included). A weak hit (a name beside
+// a job, person_role_record, the one pattern an ordinary record can trip)
+// counts toward the bar only at BAR_MIN_WEAK_HITS hits of any kind.
+//
+// The payer and the seller, as a pair: after a payer's first hit at a seller,
+// that payer is never routed to that seller again for PAIR_EXCLUDE_MS
+// (peopleDataExcluded, read before anything is spent). So a seller working
+// with one buyer is paid once, not on every call the buyer makes, and that
+// buyer still cannot bar the seller for everyone else.
+//
+// The pairs, the hits, the bars and the unscanned refusals below live in one
+// state document (the shared state store), so every replica reads them; a
+// replica's memory takes the stored body at boot and at each write of its own.
 //
 // Only the seller's own content counts. A match that echoes what the router
 // sent (the buyer's params, the query string) is never a hit: a seller that
@@ -36,14 +50,22 @@
 //                    a value that is one (direct_phone, mobile, cell,
 //                    personal_email, work_email);
 //   linkedin_profile  a linkedin.com/in/ profile URL;
-//   person_role_record  one record holding a person-shaped name (two to four
+//   person_role_row  a row (a CSV, TSV or delimited line of text, an array
+//                    of values, or a record's values whatever its keys)
+//                    holding a person's name, a job and a phone number or a
+//                    non-role address in three different cells;
+//   person_role_record  (weak) one record holding a person-shaped name (two to four
 //                    capitalized words) beside that person's job (job_title,
 //                    position, role, seniority, designation or title whose
 //                    value is a job: "VP Engineering", "Founder & CEO"). This
 //                    is the shape of a lead list worded as company data
 //                    ("team", "decision makers", "org chart").
-// A business's general inbox (info@, sales@, support@ ...), a main phone, a
-// contact page or a company name passes.
+// A name is a person's only with no company, department or job word in it
+// (Acme Corp, Sales Team, Senior Engineer are not), read once padding and
+// invisible characters are dropped; every value is read whole, never cut at a
+// length. A business's general inbox (info@, sales@, support@ ...), a main
+// phone, a contact page or a company name passes, and so does a company
+// record beside a role ({ name: "Acme Corp", role: "Partner" }).
 //
 // Bounded: the answer is read as text of at most SCAN_MAX characters (an
 // object is walked key by key into that budget, never serialized whole), and
@@ -53,7 +75,14 @@
 // is read in full. An answer the scan could not read to its end (past the
 // text budget or the node budget) is never delivered: it is refused like a
 // hit (unscanned_answer), so filler first cannot hide what follows. That
-// refusal does not count toward barring the seller.
+// refusal does not count toward barring the seller for people data, but one
+// the router paid for is counted against the seller: after UNSCANNED_MAX paid
+// unscanned refusals inside UNSCANNED_WINDOW_MS the seller is not dispatched
+// (unscannedHeld) until fewer than that many stand inside the window. A
+// number is read as at most NUMBER_TEXT_MAX characters (a JSON number such as
+// 1e20 would otherwise expand to 21 when rendered back), so the text never
+// outgrows the body by more than the budget allows and every answer within
+// DELIVERED_BODY_MAX is read in full.
 import { createHash } from "node:crypto";
 import { createJsonDocument } from "./json-document.js";
 import { hostOf } from "./router-listed-only.js";
@@ -68,11 +97,29 @@ export const SCAN_NODES_MAX = SCAN_MAX / 2;
 // The pattern an answer that could not be read in full is refused under.
 export const UNSCANNED = "unscanned_answer";
 const EVENTS_MAX = 500;
-// The bar: hits from this many distinct payers inside the window.
+const DAY_MS = 24 * 3600 * 1000;
+// The bar: hits from this many distinct payers inside the window, or this
+// many hits from any payers inside it.
 export const BAR_MIN_PAYERS = 2;
-export const BAR_WINDOW_MS = 30 * 24 * 3600 * 1000;
+export const BAR_MIN_HITS = 3;
+// A weak hit (person_role_record: a name beside a job and nothing a company
+// record cannot carry) withholds the answer and excludes the pair, and bars
+// the seller only once this many hits of any kind stand inside the window.
+export const BAR_MIN_WEAK_HITS = 10;
+export const BAR_WINDOW_MS = 30 * DAY_MS;
+// A payer whose answer at a seller held a hit is not routed to that seller
+// again for this long.
+export const PAIR_EXCLUDE_MS = 30 * DAY_MS;
+const PAIRS_MAX = 5000;
+// Paid unscanned refusals that hold a seller out of dispatch, and the window.
+export const UNSCANNED_MAX = 3;
+export const UNSCANNED_WINDOW_MS = 7 * DAY_MS;
+const UNSCANNED_PER_HOST_MAX = 8;
 const PENDING_HOSTS_MAX = 500;
-const PENDING_PAYERS_MAX = 8;
+const PENDING_HITS_MAX = 16;
+// A number's rendered text is clipped to this many characters (no pattern
+// reads a bare number; this bounds the text a short JSON number becomes).
+export const NUMBER_TEXT_MAX = 4;
 // The request's strings removed from an answer: at most this many, each of
 // at least SENT_MIN characters (shorter ones are too common to remove).
 const SENT_MAX = 32;
@@ -95,8 +142,10 @@ const GENERIC = new Set(("info sales support contact contacts hello hi hey admin
   + "wholesale export import purchasing procurement licensing affiliates affiliate sponsor sponsors social team support").split(" "));
 
 const EMAIL_RE = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,8}/g;
-const NAME_FIELD_RE = /["'](?:first|last|full|given|family|contact|person|sur)[ _-]?name["']\s{0,8}:\s{0,8}"([^"\\]{2,80})"/gi;
-const DIRECT_FIELD_RE = /["'](direct[ _-]?(?:phone|dial|line|email)|mobile(?:[ _-]?(?:phone|number))?|cell(?:[ _-]?(?:phone|number))?|personal[ _-]?(?:email|phone)|work[ _-]?email)["']\s{0,8}:\s{0,8}"([^"\\]{3,80})"/gi;
+// The value is read whole (no length cap), so padding a value past a cap
+// cannot leave the pattern with nothing to match.
+const NAME_FIELD_RE = /["']((?:first|last|full|given|family|contact|person|sur)[ _-]?name)["']\s{0,8}:\s{0,8}"([^"\\]{2,})"/gi;
+const DIRECT_FIELD_RE = /["'](direct[ _-]?(?:phone|dial|line|email)|mobile(?:[ _-]?(?:phone|number))?|cell(?:[ _-]?(?:phone|number))?|personal[ _-]?(?:email|phone)|work[ _-]?email)["']\s{0,8}:\s{0,8}"([^"\\]{3,})"/gi;
 const LINKEDIN_RE = /linkedin\.com\/in\/[A-Za-z0-9_%-]{2,100}/i;
 const LINKEDIN_ALL_RE = /linkedin\.com\/in\/[A-Za-z0-9_%-]{2,100}/gi;
 
@@ -193,7 +242,7 @@ export function answerText(body, max = SCAN_MAX, { weak = null, onOverflow = nul
       const t = v.length > max ? v.slice(0, max) : v;
       if (weak && inItem && key != null && LIST_URL_KEY_RE.test(String(key)) && LINKEDIN_RE.test(t)) { if (weak.length < 50) weak.push(t.slice(0, 200)); continue; }
       push(`${k}"${t.replace(/["\\]/g, " ")}" `);
-    } else push(`${k}${String(v)} `);
+    } else push(`${k}${typeof v === "number" ? String(v).slice(0, NUMBER_TEXT_MAX) : String(v)} `);
   }
   if (stack.length) over();
   return parts.join("");
@@ -201,42 +250,134 @@ export function answerText(body, max = SCAN_MAX, { weak = null, onOverflow = nul
 
 // A record's name key and its job key, and the values that make the pair a
 // person with a job. A company, product, place or page has a name and may
-// have a title, role or position; none of those values is a job.
+// have a title, role or position; none of those values is a job, and a name
+// holding a company or department word (Acme Corp, Sales Team) is not a
+// person's.
 const ROLE_NAME_KEY_RE = /^(?:name|full[ _-]?name|person|contact|employee|member|executive|officer)$/i;
 const ROLE_JOB_KEY_RE = /^(?:job[ _-]?title|title|position|role|seniority|designation|job)$/i;
 const PERSON_NAME_RE = /^[A-Z][a-z'-]{1,24}(?: [A-Z]\.)?(?: [A-Z][a-z'-]{1,24}){1,2}$/;
 const JOB_VALUE_RE = /(?:^|[^a-z])(?:ceo|cfo|cto|coo|cmo|cio|ciso|cro|chief|founder|cofounder|co-founder|president|vp|svp|evp|vice president|director|head of|manager|engineer|officer|partner|principal|recruiter|analyst|consultant|architect|developer|designer|scientist|counsel|attorney|secretary|treasurer|chairman|chairwoman|chairperson|executive|specialist|coordinator|administrator|supervisor|c-level|c-suite)(?:$|[^a-z])/i;
+const COMPANY_WORD_RE = /(?:^|[^a-z])(?:inc|corp|corporation|llc|ltd|limited|plc|gmbh|company|group|holding|holdings|partners|ventures?|labs?|systems|solutions|technologies|technology|industries|services|consulting|associates|agency|studios?|foundation|institute|university|bank|capital|media|networks?|software|enterprises|international|global|department|dept|team|office|desk|sales|support)(?:$|[^a-z])/i;
+// A row's contact cell: a phone number (seven digits or more) or an address.
+const ROW_PHONE_RE = /\+?\d[\d ().\/-]{5,24}\d/;
+const ROW_EMAIL_RE = /[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,8}/;
+// A row's cells: split on tab, comma, semicolon, pipe, or a spaced dash.
+const ROW_SPLIT_RE = /\t|,|;|\||\s[-–—]\s/;
 export const ROLE_RECORD_NODES_MAX = SCAN_NODES_MAX;
 
-/** Whether an answer holds a record naming a person beside that person's job
- *  (see person_role_record above). Iterative and bounded by nodes visited;
- *  `onOverflow` is called when the bound leaves records unread. */
-export function holdsPersonRoleRecord(body, echoed = () => false, { onOverflow = null } = {}) {
-  if (!body || typeof body !== "object") return false;
+// A value with its invisible format characters dropped and its whitespace
+// collapsed (linear: two global replaces and a trim).
+const normValue = (x) => String(x).replace(/\p{Cf}/gu, "").replace(/\s+/g, " ").trim();
+// The value cut to its first and last letter (a loop, not a regex, so a long
+// run of padding costs its length once).
+function lettersCore(x) {
+  const isL = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+  let i = 0, j = x.length - 1;
+  while (i <= j && !isL(x.charCodeAt(i))) i++;
+  while (j >= i && !isL(x.charCodeAt(j))) j--;
+  return x.slice(i, j + 1);
+}
+/** Whether a value is a person's name: two or three capitalized words (an
+ *  initial allowed) once padding is dropped, with no company, department or
+ *  job word in it. */
+export function personNameValue(x) {
+  if (typeof x !== "string") return false;
+  const core = lettersCore(normValue(x));
+  return core.length <= 80 && PERSON_NAME_RE.test(core) && !COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core);
+}
+// A record's job value: a job word in a value of at most 80 characters once
+// padding is dropped (a page or product title longer than that is not a job).
+const jobValue = (x) => { const core = lettersCore(normValue(x)); return core.length <= 80 && JOB_VALUE_RE.test(core); };
+const contactCell = (c) => {
+  const p = c.match(ROW_PHONE_RE);
+  if (p && (p[0].match(/\d/g) || []).length >= 7) return true;
+  // An address is read around each "@" (a window of one address's length),
+  // so a long cell costs its length, not its length times the pattern's.
+  for (let at = c.indexOf("@"), n = 0; at >= 0 && n < 64; at = c.indexOf("@", at + 1), n++) {
+    const e = c.slice(Math.max(0, at - 64), at + 400).match(ROW_EMAIL_RE);
+    if (e && !GENERIC.has(e[0].split("@")[0].toLowerCase().split(/[._+-]/)[0])) return true;
+  }
+  return false;
+};
+// A row of cells holding a person's name, a job and a contact line or
+// address, three different cells: a lead list's row whatever its shape. An
+// echo only when the router sent both its name and its job.
+function personRow(cells, echoed) {
+  let name = -1, job = -1, contact = -1, nameSent = false, jobSent = false;
+  for (let i = 0; i < cells.length; i++) {
+    const c = cells[i];
+    if (typeof c !== "string" || !c) continue;
+    if (name < 0 && personNameValue(c)) { name = i; nameSent = echoed(normValue(c)); continue; }
+    if (job < 0 && JOB_VALUE_RE.test(c)) { job = i; jobSent = echoed(normValue(c)); continue; }
+    if (contact < 0 && contactCell(c)) contact = i;
+  }
+  return name >= 0 && job >= 0 && contact >= 0 && !(nameSent && jobSent);
+}
+// A text's lines read as rows (CSV, TSV, "name - job - phone" lines).
+function textHoldsPersonRow(text, echoed) {
+  if (text.length < 10 || !/\d|@/.test(text)) return false;
+  let at = 0;
+  while (at < text.length) {
+    let nl = text.indexOf("\n", at);
+    if (nl < 0) nl = text.length;
+    const line = text.slice(at, nl);
+    at = nl + 1;
+    if (line.length < 10) continue;
+    const cells = line.split(ROW_SPLIT_RE);
+    if (cells.length >= 3 && personRow(cells, echoed)) return true;
+  }
+  return false;
+}
+
+/** What an answer holds of a person read through its structure: `row` when
+ *  a row (a delimited line of text, an array of values, or a record's
+ *  values) holds a person's name, a job and a contact line or address;
+ *  `record` when a record names a person beside that person's job (see
+ *  person_role_record above). Iterative and bounded by nodes visited;
+ *  `onOverflow` is called when the bound leaves records unread. Every
+ *  string value is read whole. */
+export function personStructure(body, echoed = () => false, { onOverflow = null } = {}) {
+  const out = { row: false, record: false };
+  if (typeof body === "string") { out.row = textHoldsPersonRow(body, echoed); return out; }
+  if (!body || typeof body !== "object") return out;
   const stack = [body];
   let seen = 0;
   while (stack.length && seen < ROLE_RECORD_NODES_MAX) {
     seen++;
     const v = stack.pop();
-    if (Array.isArray(v)) {
-      if (v.length > ROLE_RECORD_NODES_MAX && onOverflow) onOverflow();
-      for (let i = Math.min(v.length, ROLE_RECORD_NODES_MAX) - 1; i >= 0; i--) if (v[i] && typeof v[i] === "object") stack.push(v[i]);
-      continue;
+    const vals = Array.isArray(v) ? v : Object.values(v);
+    if (vals.length > ROLE_RECORD_NODES_MAX) { if (onOverflow) onOverflow(); }
+    const n = Math.min(vals.length, ROLE_RECORD_NODES_MAX);
+    // The node's own values as one row's cells (an array of values, or a
+    // record whose keys say nothing).
+    if (n <= 64) {
+      const cells = [];
+      for (let i = 0; i < n; i++) if (typeof vals[i] === "string") cells.push(vals[i]);
+      if (cells.length >= 3 && personRow(cells, echoed)) { out.row = true; return out; }
     }
+    for (let i = n - 1; i >= 0; i--) {
+      const x = vals[i];
+      if (x && typeof x === "object") stack.push(x);
+      else if (typeof x === "string" && textHoldsPersonRow(x, echoed)) { out.row = true; return out; }
+    }
+    if (Array.isArray(v) || out.record) continue;
     // The record's person names and jobs: it is an echo only when the
     // router sent one of its names AND one of its jobs.
     let named = false, job = false, nameSent = false, jobSent = false;
     for (const k of Object.keys(v)) {
       const x = v[k];
-      if (x && typeof x === "object") { stack.push(x); continue; }
-      if (typeof x !== "string" || x.length > 80) continue;
-      if (ROLE_NAME_KEY_RE.test(k) && PERSON_NAME_RE.test(x.trim())) { named = true; if (!nameSent && echoed(x)) nameSent = true; }
-      else if (ROLE_JOB_KEY_RE.test(k) && JOB_VALUE_RE.test(x)) { job = true; if (!jobSent && echoed(x)) jobSent = true; }
+      if (typeof x !== "string") continue;
+      if (ROLE_NAME_KEY_RE.test(k) && personNameValue(x)) { named = true; if (!nameSent && echoed(normValue(x))) nameSent = true; }
+      else if (ROLE_JOB_KEY_RE.test(k) && jobValue(x)) { job = true; if (!jobSent && echoed(normValue(x))) jobSent = true; }
     }
-    if (named && job && !(nameSent && jobSent)) return true;
+    if (named && job && !(nameSent && jobSent)) out.record = true;
   }
   if (stack.length && onOverflow) onOverflow();
-  return false;
+  return out;
+}
+/** Whether an answer holds a record naming a person beside that person's job. */
+export function holdsPersonRoleRecord(body, echoed = () => false, opts = {}) {
+  return personStructure(body, echoed, opts).record;
 }
 
 /** The first person-shaped pattern an answer holds, or null. Never throws.
@@ -252,12 +393,19 @@ export function scanPersonData(body, { sent = null } = {}) {
   try { echoed = echoCheck(sent == null ? null : sentStrings(sent)); text = answerText(body, SCAN_MAX, { weak, onOverflow }); } catch { return unscanned; }
   if (!complete) return unscanned;
   if (!text) return null;
-  try { if (holdsPersonRoleRecord(body, echoed, { onOverflow })) return { pattern: "person_role_record" }; } catch { return unscanned; }
+  let structure;
+  try { structure = personStructure(body, echoed, { onOverflow }); } catch { return unscanned; }
   if (!complete) return unscanned;
+  if (structure.row) return { pattern: "person_role_row" };
   LINKEDIN_ALL_RE.lastIndex = 0;
   for (let m = LINKEDIN_ALL_RE.exec(text); m; m = LINKEDIN_ALL_RE.exec(text)) if (!echoed(m[0])) return { pattern: "linkedin_profile" };
   NAME_FIELD_RE.lastIndex = 0;
-  for (let m = NAME_FIELD_RE.exec(text); m; m = NAME_FIELD_RE.exec(text)) if (!echoed(m[1])) return { pattern: "person_name_field" };
+  for (let m = NAME_FIELD_RE.exec(text); m; m = NAME_FIELD_RE.exec(text)) {
+    // A contact, person or full name field holding a company or department
+    // ("Sales Team", "Acme Corp") is not a person's name.
+    if (/^(?:full|contact|person)/i.test(m[1]) && COMPANY_WORD_RE.test(m[2])) continue;
+    if (!echoed(normValue(m[2])) && !echoed(m[2])) return { pattern: "person_name_field" };
+  }
   DIRECT_FIELD_RE.lastIndex = 0;
   for (let m = DIRECT_FIELD_RE.exec(text); m; m = DIRECT_FIELD_RE.exec(text)) {
     const key = m[1].toLowerCase();
@@ -269,6 +417,10 @@ export function scanPersonData(body, { sent = null } = {}) {
   for (let m = EMAIL_RE.exec(text); m; m = EMAIL_RE.exec(text)) {
     if (personalLocalPart(m[0].split("@")[0]) && !echoed(m[0])) return { pattern: "personal_email" };
   }
+  // A name beside a job and nothing else a company record cannot carry: the
+  // answer is withheld, and the hit is weak (it bars a seller only at
+  // BAR_MIN_WEAK_HITS).
+  if (structure.record) return { pattern: "person_role_record", weak: true };
   return null;
 }
 
@@ -276,9 +428,14 @@ export function scanPersonData(body, { sent = null } = {}) {
 // The sellers never bought from again, and the events, in one state document.
 const doc = createJsonDocument({ name: "router-people-delivery", log: () => {}, importFromFile: false, writeThroughFiles: false });
 const barred = new Map(); // host -> { at, pattern }
-// host -> [{ p, at }]: the payers (hashed) whose answers from the host held a
-// hit, inside the window; the host is barred at BAR_MIN_PAYERS distinct ones.
+// host -> [{ p, at }]: one entry per hit (p the payer's hash), inside the
+// window; the host is barred at BAR_MIN_PAYERS distinct payers or
+// BAR_MIN_HITS entries.
 const pending = new Map();
+// `${payer hash}|${host}` -> ISO time of the payer's latest hit there.
+const pairs = new Map();
+// host -> [ISO time]: the paid unscanned refusals inside the window.
+const unscanned = new Map();
 let events = [];
 let loaded = false;
 
@@ -289,18 +446,29 @@ let lifts = [];
 function payerHash(payer) {
   return createHash("sha256").update(`people-bar\n${String(payer || "anonymous")}`).digest("hex").slice(0, 16);
 }
-// Two hit lists merged: one entry per payer (its latest), inside the window,
-// the newest PENDING_PAYERS_MAX kept.
+const pairKey = (payer, host) => `${payerHash(payer)}|${host}`;
+// The time of the latest lift of a host's bar, or 0.
+function liftedAt(host) {
+  let t = 0;
+  for (const l of lifts) if (l && l.seller === host) { const x = Date.parse(l.at); if (Number.isFinite(x) && x > t) t = x; }
+  return t;
+}
+// Two hit lists merged: one entry per hit (a payer and a time), inside the
+// window, the newest PENDING_HITS_MAX kept.
 function mergeHits(a, b, now) {
   const by = new Map();
   for (const h of [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])]) {
     if (!h || typeof h.p !== "string") continue;
     const t = Date.parse(h.at);
     if (!Number.isFinite(t) || now - t > BAR_WINDOW_MS) continue;
-    const prev = by.get(h.p);
-    if (!prev || Date.parse(prev.at) < t) by.set(h.p, { p: h.p.slice(0, 32), at: String(h.at) });
+    const e = { p: h.p.slice(0, 32), at: String(h.at), ...(h.w ? { w: 1 } : {}) };
+    by.set(`${e.p}|${e.at}`, e);
   }
-  return [...by.values()].sort((x, y) => String(x.at).localeCompare(String(y.at))).slice(-PENDING_PAYERS_MAX);
+  return [...by.values()].sort((x, y) => String(x.at).localeCompare(String(y.at))).slice(-PENDING_HITS_MAX);
+}
+function barReached(hits) {
+  const strong = hits.filter((h) => !h.w);
+  return new Set(strong.map((h) => h.p)).size >= BAR_MIN_PAYERS || strong.length >= BAR_MIN_HITS || hits.length >= BAR_MIN_WEAK_HITS;
 }
 // The newest PENDING_HOSTS_MAX hosts kept (Map or plain object).
 function trimPending(m) {
@@ -311,17 +479,61 @@ function trimPending(m) {
   const keep = keys.sort((x, y) => newest(x).localeCompare(newest(y))).slice(-PENDING_HOSTS_MAX);
   return Object.fromEntries(keep.map((k) => [k, m[k]]));
 }
+// Pairs merged (latest time per pair), inside PAIR_EXCLUDE_MS, the newest
+// PAIRS_MAX kept, as a plain object.
+function mergePairs(a, b, now) {
+  const by = new Map();
+  for (const src of [a, b]) {
+    if (!src || typeof src !== "object") continue;
+    for (const [k, at] of (src instanceof Map ? src.entries() : Object.entries(src))) {
+      const t = Date.parse(at);
+      if (typeof k !== "string" || k.length > 300 || !Number.isFinite(t) || now - t > PAIR_EXCLUDE_MS) continue;
+      const prev = by.get(k);
+      if (!prev || Date.parse(prev) < t) by.set(k, String(at));
+    }
+  }
+  return Object.fromEntries([...by.entries()].sort((x, y) => x[1].localeCompare(y[1])).slice(-PAIRS_MAX));
+}
+// Unscanned refusal times merged per host, inside the window, bounded.
+function mergeTimes(a, b, now) {
+  const set = new Set();
+  for (const at of [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])]) {
+    const t = Date.parse(at);
+    if (Number.isFinite(t) && now - t <= UNSCANNED_WINDOW_MS) set.add(String(at));
+  }
+  return [...set].sort().slice(-UNSCANNED_PER_HOST_MAX);
+}
+function trimHosts(obj) {
+  const keys = Object.keys(obj);
+  if (keys.length <= PENDING_HOSTS_MAX) return obj;
+  const keep = keys.sort((x, y) => String(obj[x].at(-1) || "").localeCompare(String(obj[y].at(-1) || ""))).slice(-PENDING_HOSTS_MAX);
+  return Object.fromEntries(keep.map((k) => [k, obj[k]]));
+}
+function setPairs(obj) { pairs.clear(); for (const [k, v] of Object.entries(obj)) pairs.set(k, v); }
 
 function absorb(body) {
   if (!body || typeof body !== "object") return;
+  const now = Date.now();
+  if (Array.isArray(body.lifts)) lifts = body.lifts.slice(-EVENTS_MAX);
   for (const [host, v] of Object.entries(body.sellers || {})) if (!barred.has(host) && v && typeof v === "object") barred.set(host, { at: String(v.at || ""), pattern: String(v.pattern || "") });
   // A bar the stored document no longer holds was lifted by the operator.
   if (body.sellers && typeof body.sellers === "object") for (const host of [...barred.keys()]) if (!Object.prototype.hasOwnProperty.call(body.sellers, host)) barred.delete(host);
   if (body.pending && typeof body.pending === "object") {
-    for (const [host, list] of Object.entries(body.pending)) if (Array.isArray(list)) pending.set(host, mergeHits(pending.get(host), list, Date.now()));
+    for (const [host, list] of Object.entries(body.pending)) if (Array.isArray(list)) pending.set(host, mergeHits(pending.get(host), list, now));
     trimPending(pending);
   }
-  if (Array.isArray(body.lifts)) lifts = body.lifts.slice(-EVENTS_MAX);
+  // Pairs and unscanned refusals: merged, and any older than a lift of their
+  // host's bar dropped (a lift clears them on every replica).
+  const merged = mergePairs(pairs, body.pairs, now);
+  for (const k of Object.keys(merged)) { const host = k.slice(k.indexOf("|") + 1); if (Date.parse(merged[k]) <= liftedAt(host)) delete merged[k]; }
+  setPairs(merged);
+  if (body.unscanned && typeof body.unscanned === "object") for (const [host, list] of Object.entries(body.unscanned)) unscanned.set(host, mergeTimes(unscanned.get(host), list, now));
+  for (const [host, list] of [...unscanned.entries()]) {
+    const lift = liftedAt(host);
+    const kept = list.filter((at) => Date.parse(at) > lift);
+    if (kept.length) unscanned.set(host, kept); else unscanned.delete(host);
+  }
+  while (unscanned.size > PENDING_HOSTS_MAX) unscanned.delete(unscanned.keys().next().value);
   if (Array.isArray(body.events)) {
     const have = new Set(events.map((e) => `${e.at}|${e.seller}|${e.route}`));
     for (const e of body.events) if (e && !have.has(`${e.at}|${e.seller}|${e.route}`)) events.push(e);
@@ -340,23 +552,67 @@ export function peopleDataBarred(ref) {
   return !!host && barred.has(host);
 }
 
+/** True when this payer's answer at this seller held a hit inside
+ *  PAIR_EXCLUDE_MS: the router does not route that payer there again. */
+export function peopleDataExcluded(ref, payer, now = Date.now()) {
+  const host = hostOf(ref);
+  if (!host) return false;
+  const at = pairs.get(pairKey(payer, host));
+  if (!at) return false;
+  const t = Date.parse(at);
+  return Number.isFinite(t) && now - t <= PAIR_EXCLUDE_MS;
+}
+
+/** How many sellers this payer is excluded from right now (a count, so the
+ *  router can resolve that many more candidates and still offer as many). */
+export function excludedSellerCount(payer, now = Date.now()) {
+  if (!pairs.size) return 0;
+  const prefix = `${payerHash(payer)}|`;
+  let n = 0;
+  for (const [k, at] of pairs) if (k.startsWith(prefix) && now - Date.parse(at) <= PAIR_EXCLUDE_MS) n++;
+  return n;
+}
+/** How many sellers are held out of dispatch for unscanned answers now. */
+export function unscannedHeldCount(now = Date.now()) {
+  let n = 0;
+  for (const host of unscanned.keys()) if (unscannedHeld(host, now)) n++;
+  return n;
+}
+
+/** True while UNSCANNED_MAX or more paid unscanned refusals at the seller
+ *  stand inside UNSCANNED_WINDOW_MS: the router does not dispatch to it. */
+export function unscannedHeld(ref, now = Date.now()) {
+  const host = hostOf(ref);
+  if (!host) return false;
+  const list = unscanned.get(host);
+  if (!list) return false;
+  return list.filter((at) => now - Date.parse(at) <= UNSCANNED_WINDOW_MS).length >= UNSCANNED_MAX;
+}
+
 /** Record a hit: the event (host, route path, chain, pattern; never the
- *  answer) and the payer whose answer held it. The seller is barred once
- *  BAR_MIN_PAYERS distinct payers' answers held a hit inside BAR_WINDOW_MS.
- *  Resolves { ok, barred }, or false with no seller host. */
-export async function barSellerForPeopleData({ seller, route, pattern, chain = null, payer = null, now = Date.now() } = {}) {
+ *  answer), the payer-seller pair (that payer is not routed there again) and
+ *  the hit toward the bar. The seller is barred once BAR_MIN_PAYERS distinct
+ *  payers' answers, or BAR_MIN_HITS answers from any payers, held a hit
+ *  inside BAR_WINDOW_MS. Memory changes before the first await, so the next
+ *  request on this replica reads it. Resolves { ok, barred }, or false with
+ *  no seller host. */
+export async function barSellerForPeopleData({ seller, route, pattern, chain = null, payer = null, weak = false, now = Date.now() } = {}) {
   const host = hostOf(seller);
   if (!host) return false;
   const at = new Date(now).toISOString();
   let path = String(route || "");
   try { path = new URL(path).pathname; } catch { /* a route path already */ }
-  const hit = { p: payerHash(payer), at };
+  const hit = { p: payerHash(payer), at, ...(weak ? { w: 1 } : {}) };
+  const pk = pairKey(payer, host);
   const event = { at, seller: host, route: path.replace(/^(?:GET|POST|PUT|PATCH|DELETE)\s+/i, "").slice(0, 200), pattern: String(pattern || "").slice(0, 40), ...(chain ? { chain: String(chain).slice(0, 40) } : {}) };
   const hits = mergeHits(pending.get(host), [hit], now);
   pending.delete(host);
   pending.set(host, hits);
   trimPending(pending);
-  if (!barred.has(host) && hits.length >= BAR_MIN_PAYERS) barred.set(host, { at, pattern: event.pattern });
+  pairs.delete(pk);
+  pairs.set(pk, at);
+  while (pairs.size > PAIRS_MAX) pairs.delete(pairs.keys().next().value);
+  if (!barred.has(host) && barReached(hits)) barred.set(host, { at, pattern: event.pattern });
   events = [...events, event].slice(-EVENTS_MAX);
   try {
     const r = await doc.update((body) => {
@@ -365,9 +621,9 @@ export async function barSellerForPeopleData({ seller, route, pattern, chain = n
       const stored = { ...(b.pending && typeof b.pending === "object" ? b.pending : {}) };
       const merged = mergeHits(stored[host], [hit], now);
       delete stored[host];
-      if (!sellers[host] && merged.length >= BAR_MIN_PAYERS) sellers[host] = { at, pattern: event.pattern };
+      if (!sellers[host] && barReached(merged)) sellers[host] = { at, pattern: event.pattern };
       if (!sellers[host]) stored[host] = merged;
-      return { ...b, v: 1, sellers, pending: trimPending(stored), events: [...(Array.isArray(b.events) ? b.events : []), event].slice(-EVENTS_MAX) };
+      return { ...b, v: 1, sellers, pending: trimPending(stored), pairs: mergePairs(b.pairs, { [pk]: at }, now), events: [...(Array.isArray(b.events) ? b.events : []), event].slice(-EVENTS_MAX) };
     });
     if (r?.ok !== false && r?.body) absorb(r.body);
     return { ok: r?.ok !== false, barred: barred.has(host) };
@@ -377,14 +633,46 @@ export async function barSellerForPeopleData({ seller, route, pattern, chain = n
   }
 }
 
-/** The operator lifts a bar: the seller is bought from again, and the lift
- *  is recorded with who lifted it, when and the operator's note. Returns
- *  { ok, lifted } (lifted false when the seller was not barred). */
+/** Count a paid unscanned refusal at a seller (an answer the router paid
+ *  for and could not read in full). Memory changes before the first await.
+ *  Resolves { ok, held }, or false with no seller host. */
+export async function noteUnscannedAnswer({ seller, now = Date.now() } = {}) {
+  const host = hostOf(seller);
+  if (!host) return false;
+  const at = new Date(now).toISOString();
+  const list = mergeTimes(unscanned.get(host), [at], now);
+  unscanned.delete(host);
+  unscanned.set(host, list);
+  while (unscanned.size > PENDING_HOSTS_MAX) unscanned.delete(unscanned.keys().next().value);
+  try {
+    const r = await doc.update((body) => {
+      const b = body && typeof body === "object" ? body : {};
+      const stored = { ...(b.unscanned && typeof b.unscanned === "object" ? b.unscanned : {}) };
+      const merged = mergeTimes(stored[host], [at], now);
+      delete stored[host];
+      stored[host] = merged;
+      return { ...b, v: 1, unscanned: trimHosts(stored) };
+    });
+    if (r?.ok !== false && r?.body) absorb(r.body);
+    return { ok: r?.ok !== false, held: unscannedHeld(host, now) };
+  } catch (e) {
+    console.warn(`[sor] people-delivery store write failed: ${String(e?.message || e).slice(0, 160)}`);
+    return { ok: false, held: unscannedHeld(host, now) };
+  }
+}
+
+/** The operator lifts a bar: the seller is bought from again (its pairs and
+ *  unscanned refusals are cleared with it), and the lift is recorded with
+ *  who lifted it, when and the operator's note. Returns { ok, lifted }
+ *  (lifted false when the seller was not barred). */
 export async function unbarSellerForPeopleData({ seller, note = "", by = "operator", now = Date.now() } = {}) {
   const host = hostOf(seller);
   if (!host) return { ok: false, lifted: false, error: "seller must be an origin, URL or host" };
   const was = barred.has(host);
   pending.delete(host);
+  unscanned.delete(host);
+  const suffix = `|${host}`;
+  for (const k of [...pairs.keys()]) if (k.endsWith(suffix)) pairs.delete(k);
   const lift = { at: new Date(now).toISOString(), seller: host, by: String(by).slice(0, 40), note: String(note ?? "").slice(0, 300), wasBarred: was };
   barred.delete(host);
   lifts = [...lifts, lift].slice(-EVENTS_MAX);
@@ -395,7 +683,11 @@ export async function unbarSellerForPeopleData({ seller, note = "", by = "operat
       delete sellers[host];
       const stored = { ...(b.pending && typeof b.pending === "object" ? b.pending : {}) };
       delete stored[host];
-      return { ...b, v: 1, sellers, pending: stored, lifts: [...(Array.isArray(b.lifts) ? b.lifts : []), lift].slice(-EVENTS_MAX) };
+      const un = { ...(b.unscanned && typeof b.unscanned === "object" ? b.unscanned : {}) };
+      delete un[host];
+      const pr = { ...(b.pairs && typeof b.pairs === "object" ? b.pairs : {}) };
+      for (const k of Object.keys(pr)) if (k.endsWith(suffix)) delete pr[k];
+      return { ...b, v: 1, sellers, pending: stored, unscanned: un, pairs: pr, lifts: [...(Array.isArray(b.lifts) ? b.lifts : []), lift].slice(-EVENTS_MAX) };
     });
     return { ok: r?.ok !== false, lifted: was, lift };
   } catch (e) {
@@ -405,15 +697,21 @@ export async function unbarSellerForPeopleData({ seller, note = "", by = "operat
 
 /** The operator view: every barred seller, the recent events and the lifts. */
 export function peopleDeliveryReport() {
+  const now = Date.now();
   return {
     loaded,
     lifts: [...lifts].reverse(),
     sellers: [...barred.entries()].map(([host, v]) => ({ seller: host, at: v.at, pattern: v.pattern })).sort((a, b) => a.at.localeCompare(b.at)),
-    // Hosts with a hit not yet barred: the distinct payers so far, never who.
-    pending: [...pending.entries()].filter(([host, h]) => !barred.has(host) && h.length).map(([host, h]) => ({ seller: host, payers: h.length, last: h.at(-1).at })),
+    // Hosts with a hit not yet barred: the distinct payers and hits so far, never who.
+    pending: [...pending.entries()].filter(([host, h]) => !barred.has(host) && h.length).map(([host, h]) => ({ seller: host, payers: new Set(h.map((x) => x.p)).size, hits: h.length, last: h.at(-1).at })),
+    // Hosts with paid unscanned refusals inside the window, and whether they
+    // are held out of dispatch.
+    unscanned: [...unscanned.entries()].map(([host, list]) => ({ seller: host, refusals: list.filter((at) => now - Date.parse(at) <= UNSCANNED_WINDOW_MS).length, held: unscannedHeld(host, now), last: list.at(-1) })).filter((u) => u.refusals),
+    // Payer-seller pairs not routed again: a count, never who.
+    excludedPairs: pairs.size,
     events: [...events].reverse(),
   };
 }
 
 /** Tests only: forget the in-memory state. */
-export function __resetPeopleDeliveryForTests() { barred.clear(); pending.clear(); events = []; lifts = []; }
+export function __resetPeopleDeliveryForTests() { barred.clear(); pending.clear(); pairs.clear(); unscanned.clear(); events = []; lifts = []; }

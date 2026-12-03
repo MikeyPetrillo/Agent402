@@ -140,6 +140,9 @@ const RULES = [
   [/\bare listed but not bought by the router\b/i, "category_excluded"],
   [/\bno external (x402|MPP|x402 or MPP) seller (matched|is eligible)\b.*\ball of them are below\b/i, "no_seller_eligible"],
   [/\bbelow (our|the) settlement (gate|floor)\b/i, "no_seller_eligible"],
+  // Every matching seller was filtered out for this payer (route-execute's
+  // candidate filter): no eligible seller for this call, nothing spent.
+  [/\bNo external seller is eligible for this task on \S+ right now\. Nothing was spent\b/i, "no_seller_eligible"],
   // Judgment-step refusals (src/tool-judge.js).
   [/\bno tool under this endpoint'?s .{0,24}cap does that task\b/i, "underlying_over_cap"],
   [/\bdoes that task \((?:judged|matched too few)/i, "judged_no_match"],
