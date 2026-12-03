@@ -3343,7 +3343,14 @@ export function skillPacksJson() {
 // stripped of hidden characters, cut to PROMPT_ARG_MAX_CHARS and written as a
 // quoted string (quotedCallerText), and the message says the quoted values are
 // data: an instruction inside one reads as part of a name, not as the prompt.
+// Only the first PROMPT_ARG_SCAN_CHARS of a value are read (sliced BEFORE the
+// hidden-character scan, so the scan's cost is bounded whatever the caller
+// sent): room for the shown characters with hidden ones among them. A value
+// longer than PROMPT_ARG_REFUSE_CHARS is refused by the connector (prompts/get,
+// src/mcp-http.js) before this runs.
 export const PROMPT_ARG_MAX_CHARS = 2000;
+export const PROMPT_ARG_SCAN_CHARS = 8 * PROMPT_ARG_MAX_CHARS;
+export const PROMPT_ARG_REFUSE_CHARS = 100 * 1024;
 export function buildPromptMessages(pack, args = {}, { freeSlugs } = {}) {
   let body = pack.claudePrompt;
   let useCase = pack.useCase;
@@ -3355,10 +3362,14 @@ export function buildPromptMessages(pack, args = {}, { freeSlugs } = {}) {
   (pack.promptArgs || []).forEach((a, i) => {
     const v = args && args[a.name];
     if (!v || !a.substitute) return;
-    const clean = stripHiddenCharacters(String(v));
-    const cut = clean.length > PROMPT_ARG_MAX_CHARS;
+    const raw = typeof v === "string" ? v : String(v);
+    const long = raw.length > PROMPT_ARG_SCAN_CHARS;
+    const clean = stripHiddenCharacters(long ? raw.slice(0, PROMPT_ARG_SCAN_CHARS) : raw);
+    // Past the scanned prefix the count is the value's own length.
+    const total = long ? raw.length : clean.length;
+    const cut = total > PROMPT_ARG_MAX_CHARS;
     const token = `\u0000${i}\u0000`;
-    shownByToken.set(token, quotedCallerText(clean, PROMPT_ARG_MAX_CHARS) + (cut ? ` (the first ${PROMPT_ARG_MAX_CHARS} characters of ${clean.length})` : ""));
+    shownByToken.set(token, quotedCallerText(clean, PROMPT_ARG_MAX_CHARS) + (cut ? ` (the first ${PROMPT_ARG_MAX_CHARS} characters of ${total})` : ""));
     body = body.split(a.substitute).join(token);
     useCase = useCase.split(a.substitute).join(token);
   });

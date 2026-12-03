@@ -657,7 +657,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
       if (input.slug != null) {
         resolvedBy = "slug";
         def = bySlug.get(String(input.slug)) || null;
-        if (!def) throw bad(`Unknown slug ${JSON.stringify(stripHiddenCharacters(String(input.slug)).slice(0, 80))} - resolve one with /api/find?q=<task>`, 404);
+        if (!def) throw bad(`Unknown slug ${JSON.stringify(stripHiddenCharacters(String(input.slug).slice(0, 640)).slice(0, 80))} - resolve one with /api/find?q=<task>`, 404);
         const d = dispatchable(def);
         if (!d.ok) throw bad(`Tool "${def.slug}" is not dispatchable here: ${d.why}`, 409);
         if (toUsd(def.price) > cap) {

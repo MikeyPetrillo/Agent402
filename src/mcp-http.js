@@ -75,7 +75,7 @@ import { recordWish } from "./wish.js";
 import { capturePostHogDiscovery, capturePostHogToolGone, toolGoneSourceOf } from "./posthog.js";
 import { retiredEntryForSlug } from "./retired-tools.js";
 import { rankBy as rankLeaderboard } from "./leaderboard.js";
-import { SKILL_PACKS, PACK_PRICE_RANGE, buildPromptMessages, rankSkillPacks } from "./skills.js";
+import { SKILL_PACKS, PACK_PRICE_RANGE, buildPromptMessages, rankSkillPacks, PROMPT_ARG_MAX_CHARS, PROMPT_ARG_REFUSE_CHARS } from "./skills.js";
 import { withoutAttributions } from "./data-attribution.js";
 import { TYPICAL_PRICE_RANGE } from "./typical-price-range.js";
 import { meteredFromPrice, meteredQuoteSentence, flatTiersLine } from "./metered-lead.js";
@@ -915,6 +915,14 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       // A name the caller got wrong is the caller's error (-32602), not a
       // server fault (-32603): a client retries one and corrects the other.
       if (!pack) throw new McpError(ErrorCode.InvalidParams, `Unknown prompt ${quotedEcho(name)}. List available with prompts/list.`);
+      // A prompt shows the first PROMPT_ARG_MAX_CHARS of an argument; one far
+      // past that is refused before any of it is read (src/skills.js).
+      for (const a of pack.promptArgs || []) {
+        const v = args && typeof args === "object" ? args[a.name] : undefined;
+        if (typeof v === "string" && v.length > PROMPT_ARG_REFUSE_CHARS) {
+          throw new McpError(ErrorCode.InvalidParams, `Prompt argument ${quotedEcho(a.name)} is ${v.length} characters; a prompt shows the first ${PROMPT_ARG_MAX_CHARS} of an argument and takes up to ${PROMPT_ARG_REFUSE_CHARS}.`);
+        }
+      }
       return buildPromptMessages(pack, args, { freeSlugs });
     });
 
