@@ -16,7 +16,7 @@ const flat = (f) => read(f).replace(/\s+/g, " ");
 const text = pageText;
 
 const GENERAL = "All other product and company names are trademarks of their respective owners.";
-const { AWS_MARK_NOTICE, EDGAR_MARK_NOTICE, CLAUDE_MARK_NOTICE } = await import("../src/mark-notices.js");
+const { AWS_MARK_NOTICE, EDGAR_MARK_NOTICE, CLAUDE_MARK_NOTICE, CLAUDE_NAME_NOTICE } = await import("../src/mark-notices.js");
 
 // /terms: the section, the owners' notices it carries, and the footer link to it.
 {
@@ -45,6 +45,14 @@ ok(/^# Using Agent402 with Cloudflare Agents$/m.test(read("docs/cloudflare-agent
   const src = read("src/aws-start-page.js");
   ok(src.includes("${esc(AWS_MARK_NOTICE)}") && !/aw-eyebrow/.test(src), "/aws/start prints the AWS notice and no AWS eyebrow above our title");
   ok(read("src/managed-agents-page.js").includes("${esc(CLAUDE_MARK_NOTICE)}"), "the Claude Managed Agents page prints the Anthropic notice");
+{
+  // A page with Claude in its address and title carries Anthropic's notice.
+  const { claudeFilingsPage } = await import("../src/search-landings.js");
+  const def = (slug, route) => ({ slug, route, price: "$0.01", description: slug, discovery: { input: {} } });
+  const catalog = Object.fromEntries([["edgar-filings", "GET /api/edgar-filings"], ["token-diligence", "POST /api/token-diligence"]].map(([s, r]) => [r, def(s, r)]));
+  const t = text(claudeFilingsPage("https://agent402.tools", catalog));
+  ok(t.includes(CLAUDE_NAME_NOTICE), "/sec-filings-and-crypto-stats-for-claude prints the Anthropic notice");
+}
 }
 
 // Chain pages: our name leads, and the line under the H1 says the network is its owner's.
