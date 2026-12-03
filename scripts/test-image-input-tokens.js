@@ -110,6 +110,28 @@ ok(imageTokenRows().every((r) => typeof r.prefix === "string" && r.prefix.includ
   ok(tok(msgs(sized(png(640, 480), "auto", 6000, 4000))) === Math.ceil(188 * 125 * 1.2) && tok(msgs(sized(png(640, 480), "auto", 320, 240))) === Math.ceil(300 * 1.2), "a declared size above the picture's raises the estimate; one below it changes nothing");
   ok(tok(msgs(sized("https://example.com/big.jpg", "high", 1, 1))) === 3000 && tok(msgs(sized("https://example.com/big.jpg", "auto", 1, 1))) === 36000 && tok(msgs(sized("data:image/png;base64,AAAA", "auto", 1, 1))) === 36000, "a link, or a picture whose header cannot be read, labelled 1x1 is priced at the level's most");
   ok(tok(msgs({ type: "input_image", detail: "high", w: 640, h: 480 })) === Math.ceil(300 * 1.2) && tok(msgs({ type: "image", w: 640, h: 480 })) === Math.ceil(300 * 1.2) && tok(msgs({ type: "image" })) === 36000, "a server-built probe, which holds no url, is priced at the size it carries");
+  // One level per image, the same for the estimate and the wire: a block-level
+  // `detail` beside image_url is never the level (only a probe, which holds no
+  // url, names it there), and the chat wire sends exactly the level priced.
+  {
+    const huge = png(4000, 4000);
+    const lvl = (iu, blk) => ({ type: "image_url", image_url: { url: huge, ...(iu === undefined ? {} : { detail: iu }) }, ...(blk === undefined ? {} : { detail: blk }) });
+    const withoutBlock = (p) => { const { detail: _d, ...r } = p; return r; };
+    ok(tok(msgs(lvl(null, "low"))) === tok(msgs(lvl(undefined))) && tok(msgs(lvl(null, "low"))) === Math.ceil(125 * 125 * 1.2), `a block-level low beside image_url.detail null is not the level: priced at the provider's own size (${tok(msgs(lvl(null, "low")))} tokens, not ${tok(msgs(lvl("low")))})`);
+    const sent = applyImageDetailDefault(M, msgs(lvl(null, "low")))[0].content[1];
+    ok(sent.image_url.detail === "high" && !Object.hasOwn(sent, "detail") && tok(msgs(sent)) === tok(msgs(lvl("high"))), `the chat wire sends that part at high with no block-level detail, and prices high (${JSON.stringify({ detail: sent.image_url.detail, block: sent.detail })})`);
+    let classOk = true, why = "";
+    for (const iu of [undefined, null, "low", "high", "auto", "original", "bogus", 3, ""]) for (const blk of [undefined, null, "low", "high", "auto"]) {
+      const raw = lvl(iu, blk);
+      const wire = applyImageDetailDefault(M, msgs(raw))[0].content[1];
+      const want = T.DETAILS.has(iu) ? iu : "high";
+      // What goes out names one valid level in image_url, no block level, and is priced at exactly that level;
+      // a body priced before that (another link's model) is priced from image_url alone, never from the block.
+      if (wire.image_url.detail !== want || Object.hasOwn(wire, "detail") || T.sentDetailOf(wire) !== want || tok(msgs(wire)) !== tok(msgs(lvl(want))) || tok(msgs(raw)) !== tok(msgs(withoutBlock(raw)))) { classOk = false; why = `${JSON.stringify(iu)}/${JSON.stringify(blk)}`; break; }
+    }
+    ok(classOk, `every image_url.detail x block-level detail pair goes out at one valid level, priced at that level, and a block-level value never moves the price (${why || "all pairs"})`);
+    ok(tok(msgs({ type: "input_image", detail: "low", w: 4000, h: 4000 })) === Math.ceil(256 * 1.2) && tok(msgs({ type: "input_image", detail: null, w: 4000, h: 4000 })) === Math.ceil(125 * 125 * 1.2), "a probe, which holds no image_url, keeps its block-level level; a null one is the provider's own size");
+  }
   // The chat wire's own validation is where the default is written.
   try {
     const { validateRequest } = await import("../src/tools/llm-gateway-kit.js");
@@ -119,6 +141,9 @@ ok(imageTokenRows().every((r) => typeof r.prefix === "string" && r.prefix.includ
     ok(JSON.stringify(levels) === JSON.stringify(["high", "low"]) && caller[0].content[1].image_url.detail === undefined && imageTokensOfBody(v, 2) === 3000 + Math.ceil(16 * 12 * 1.2), `a validated chat body on a patch family goes out at high where no level was named (${JSON.stringify(levels)})`);
     const forged = validateRequest({ model: M, messages: msgs(sized(big, undefined, 1, 1), sized("https://example.com/big.jpg", "auto", 1, 1)), max_tokens: 64 }, "v1-chat-metered", { clamp: false });
     ok(imageTokensOfBody(forged, 2) === tok(msgs(part(big, "high"))) + 36000, `a validated chat body's caller-written w/h does not lower its quote (${imageTokensOfBody(forged, 2)})`);
+    const blockLow = validateRequest({ model: M, messages: msgs({ type: "image_url", image_url: { url: png(4000, 4000), detail: null }, detail: "low" }, { type: "image_url", image_url: { url: png(4000, 4000), detail: "high" }, detail: "low" }), max_tokens: 64 }, "v1-chat-metered", { clamp: false });
+    const out = blockLow.messages[0].content.slice(1);
+    ok(out.every((b) => b.image_url.detail === "high" && !Object.hasOwn(b, "detail")) && imageTokensOfBody(blockLow, 2) === 2 * tok(msgs(part(png(4000, 4000), "high"))), `a validated chat body sends a block-level-low part at the high it is priced at (${imageTokensOfBody(blockLow, 2)} tokens, ${JSON.stringify(out.map((b) => [b.image_url.detail, b.detail]))})`);
     const other = validateRequest({ model: "anthropic/claude-haiku-5.5", messages: msgs(part("https://example.com/a.png")), max_tokens: 64 }, "v1-chat-metered", { clamp: false });
     ok(other.messages[0].content[1].image_url.detail === undefined, "a validated chat body on another family names no level");
   } catch (e) { ok(false, `the chat wire validated (${e.message})`); }

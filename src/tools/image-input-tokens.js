@@ -97,6 +97,21 @@ export function imageProbeFields(url, detail) {
   return { ...(typeof detail === "string" ? { detail } : {}), ...(s ? { w: s.width, h: s.height } : {}) };
 }
 
+/** The levels a part may name; any other value is no level at all. */
+export const DETAILS = Object.freeze(new Set(["low", "high", "auto", "original"]));
+/** The one level a part is read at, the same field for the estimate and the
+ *  wire: a part that carries its picture in `image_url` names its level there
+ *  and only there (a block-level `detail` beside it is never sent as the
+ *  level, so it never prices one); only a server-built probe, which holds no
+ *  `image_url`, names it at block level. A value outside DETAILS (null, a
+ *  number, an unknown word) is no level: priced at the provider's own size,
+ *  and replaced by the default on the chat wire (applyImageDetailDefault). */
+export function sentDetailOf(part) {
+  const iu = part?.image_url;
+  const d = iu !== undefined && iu !== null ? (typeof iu === "object" ? iu.detail : undefined) : part?.detail;
+  return typeof d === "string" && DETAILS.has(d) ? d : undefined;
+}
+
 const IMAGE_TYPES = new Set(["image_url", "input_image", "image"]);
 /** The image parts of a body's messages (or input items), in order; bounded. */
 export function imagePartsOf(body) {
@@ -119,8 +134,8 @@ export function imagePartsOf(body) {
  *  holds no url at all, and only there is w/h the size (imageProbeFields). */
 export function partTokens(family, part) {
   const raw = typeof part?.image_url === "string" ? part.image_url : part?.image_url?.url;
-  const detail = part?.image_url?.detail ?? part?.detail;
-  const level = typeof detail === "string" ? levelOf(detail) : "original";
+  const detail = sentDetailOf(part);
+  const level = detail ? levelOf(detail) : "original";
   const w = Number(part?.w), h = Number(part?.h);
   const hint = w > 0 && h > 0 && Number.isFinite(w) && Number.isFinite(h) ? { width: w, height: h } : null;
   if (raw === undefined || raw === null) return patchImageTokens(family, level, hint);
