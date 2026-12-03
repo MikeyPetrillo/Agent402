@@ -10,7 +10,8 @@
 //   - a hostile query is echoed escaped in the title, the heading and the
 //     field, and cut to the cap; a repeated or nested q is no query;
 //   - a result page is noindex (meta and header), canonical to the bare page;
-//   - the sitemap holds /search once and no ?q= URL; robots.txt closes /search?;
+//   - the sitemap holds no /search URL; robots.txt leaves /search? open, so a
+//     crawler reads the result page's noindex;
 //   - a search writes no wish (the demand board's count does not move), and a
 //     client past the uncached-search allowance gets the page with a retry
 //     line and Retry-After, never a result.
@@ -114,10 +115,11 @@ try {
   // Sitemap and robots.
   for (const sm of ["/sitemap.xml", "/sitemap-pages.xml"]) {
     const locs = [...(await page(sm)).html.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
-    eq(locs.filter((l) => l === `${BASE}/search`).length, 1, `${sm} holds /search exactly once`);
+    ok(locs.length > 0, `${sm} lists pages`);
+    eq(locs.filter((l) => l === `${BASE}/search`).length, 0, `${sm} leaves the bare search page out`);
     eq(locs.filter((l) => l.startsWith(`${BASE}/search?`) || l.startsWith(`${BASE}/search/`)).length, 0, `${sm} holds no search result URL`);
   }
-  ok(/^Disallow: \/search\?$/m.test((await page("/robots.txt")).html), "robots.txt closes the result URLs and leaves the bare page open");
+  ok(!/^Disallow: \/search/m.test((await page("/robots.txt")).html), "robots.txt leaves the result URLs open, so their noindex is read");
   ok(/href="\/search"/.test((await page("/")).html), "the site footer links the page");
 
   // Nothing recorded: the misses above (and a query no tool answers) left the demand board as it was.
