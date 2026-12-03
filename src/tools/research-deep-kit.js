@@ -11,7 +11,7 @@
 // NETWORK test set, never cached (the web moves). Gated on OPENROUTER_API_KEY
 // (503 without it), independent of Stripe keys.
 import { completeSynthesis, proseOf, reportChat, costOf, textOf, reportReasoning } from "../report-synthesis.js";
-import { checkReportGrounding, sanitizeReportProse, quotedMaterial, quotedSource, sourceLine, QUOTED_MATERIAL_RULE, SOURCE_METADATA_RULE, stripInlineCites, webSourcesFrom } from "../report-grounding.js";
+import { checkReportGrounding, sanitizeReportProse, quotedMaterial, quotedSource, sourceLine, nameWithholder, QUOTED_MATERIAL_RULE, SOURCE_METADATA_RULE, stripInlineCites, webSourcesFrom } from "../report-grounding.js";
 import { fetchOpenRouter, throwUpstreamError, RERANK_MODEL, bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { extractArticle } from "./extract.js";
 import { stepProgress } from "../job-progress.js";
@@ -276,7 +276,8 @@ ${t.synthFrame ? `${t.synthFrame}\n\n` : ""}Write a thorough, well-structured, w
     // Links only to listed sources, no images or HTML (src/report-grounding.js).
     const prose = sanitizeReportProse(audit.prose, sources);
     // Every number the model wrote, traced to the material it was given (src/report-grounding.js).
-    const grounding = checkReportGrounding(prose, promptOf(sourceBlockOf(true)));
+    const wh = nameWithholder();
+    const grounding = checkReportGrounding(prose, promptOf(sourceBlockOf(wh)), { withheldNames: wh.names });
     // Append the complete, deterministic source list from the structured array
     // (the model was told not to write one). Always complete and correct, never
     // truncated by the token budget.

@@ -26,7 +26,7 @@ import { stepProgress } from "../job-progress.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { reportChat, costOf, textOf, settleWithin, reportReasoning } from "../report-synthesis.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
-import { checkReportGrounding, sanitizeReportProse, cleanSourceTitle, quotedMaterial, neutralizeQuoteMarkers, NAME_WITHHELD, QUOTED_DATA_RULE } from "../report-grounding.js";
+import { checkReportGrounding, sanitizeReportProse, cleanSourceTitle, quotedMaterial, neutralizeQuoteMarkers, nameWithholder, QUOTED_DATA_RULE } from "../report-grounding.js";
 import { CONTRACT_TOOLS } from "./contract-kit.js";
 import { testSeamOn } from "../test-seams.js";
 import { notChargedHere } from "../not-charged.js";
@@ -252,7 +252,8 @@ Write a clear, structured report of up to ${t.words} words: SNAPSHOT (what the t
     };
     const { prose, rewrites } = await checkedTokenProse(draft, { names: [tokenName, tokenSymbol], label: "token risk report" });
     // Every number the model wrote, traced to the material it was given (src/report-grounding.js).
-    const grounding = checkReportGrounding(prose, promptOf(() => NAME_WITHHELD));
+    const wh = nameWithholder();
+    const grounding = checkReportGrounding(prose, promptOf(wh), { withheldNames: wh.names });
     const report = prose;
 
     // 5) DATA APPENDIX.

@@ -49,7 +49,13 @@
     l = l.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
     // [label](https://…) before the bare-URL autolink, or the bare rule would
     // eat the URL out of the parentheses and leave the label stranded.
-    l = l.replace(/\[([^\]<>]+)\]\((https?:\/\/[^\s)<>"']+)\)/g, function (m, label, url) { return linkOk(url) ? '<a href="' + url + '" target="_blank" rel="noopener">' + label + '</a>' : label + ' (' + url + ')'; });
+    // A backslash-escaped "[" is literal text the escaping layer wrote
+    // (src/report-grounding.js markdownText): it never opens a link, and the
+    // unescape below writes it back as itself.
+    l = l.replace(/(\\?)\[([^\]<>]+)\]\((https?:\/\/[^\s)<>"']+)\)/g, function (m, bs, label, url) {
+      if (bs) return m;
+      return linkOk(url) ? '<a href="' + url + '" target="_blank" rel="noopener">' + label + '</a>' : label + ' (' + url + ')';
+    });
     l = l.replace(/(^|[\s(])(https?:\/\/[^\s)<>"']+)/g, function (m, pre, url) { return linkOk(url) ? pre + '<a href="' + url + '" target="_blank" rel="noopener">' + url + '</a>' : pre + url; });
     // A backslash-escaped character (third-party text made inert, as
     // src/token-claims.js markdownText writes it) reads as itself, after the

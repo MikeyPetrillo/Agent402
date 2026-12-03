@@ -15,7 +15,7 @@
 // does not read; the report says so and never states an exclusion status.
 import { stepProgress } from "../job-progress.js";
 import { completeSynthesis, proseOf, reportChat, costOf, settleWithin, reportReasoning, stripLeadingTitle } from "../report-synthesis.js";
-import { checkReportGrounding, sanitizeReportProse, quotedMaterial, neutralizeQuoteMarkers, flatName, NAME_WITHHELD, QUOTED_MATERIAL_RULE, sourceLine } from "../report-grounding.js";
+import { checkReportGrounding, sanitizeReportProse, quotedMaterial, neutralizeQuoteMarkers, flatName, nameWithholder, QUOTED_MATERIAL_RULE, sourceLine } from "../report-grounding.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { safeFetch } from "./fetch-guard.js";
 import { ceilingPassed } from "../run-ceiling.js";
@@ -297,12 +297,13 @@ export function contractorHasRecords(pr) {
  *  written into a name never supports a figure in the report. */
 export function contractorGrounding(pr, t = CONTRACTOR_TIERS["contractor-report"]) {
   const material = contractorMaterial(pr, (s) => flatName(s));
-  const groundingMaterial = contractorMaterial(pr, () => NAME_WITHHELD);
+  const withheld = nameWithholder();
+  const groundingMaterial = contractorMaterial(pr, withheld);
   const numbered = pr.sources.map((s, i) => ({ n: i + 1, title: s.title, url: s.url }));
   const cite = Object.fromEntries(pr.sources.map((s, i) => [s.key, i + 1]));
   const c = pr.counts;
   const header = `# Federal Contractor Report: ${neutralizeQuoteMarkers(pr.query)}\n\n**${pr.queryType === "uei" ? "UEI search" : "Name search"}** · ${pr.totals && pr.totals.firstFy != null ? `contract obligations ${fmtUsd(pr.totals.contractObligationsUsd)}, FY${pr.totals.firstFy} to FY${pr.totals.lastFy}` : "fiscal-year totals not read"} · ${c ? `${c.contracts.toLocaleString("en-US")} contract award${c.contracts === 1 ? "" : "s"} on record` : "award counts not read"} · the ${pr.awards.length} largest listed\n`;
-  return { numbered, cite, material, groundingMaterial, header };
+  return { numbered, cite, material, groundingMaterial, withheldNames: withheld.names, header };
 }
 
 /** The material, with each third-party name written through `nm`. */
@@ -377,7 +378,7 @@ function makeContractorHandlerInner(tierSlug) {
     if (matchMode === "exact" && pr.match.kind === "several") throw ambiguousRecipient(query, pr.match);
 
     // 2) GROUNDING BLOCK.
-    const { numbered, material, groundingMaterial, header } = contractorGrounding(pr, t);
+    const { numbered, material, groundingMaterial, withheldNames, header } = contractorGrounding(pr, t);
 
     // 3) SYNTHESIZE - grounding-strict.
     const synthPrompt = `You are a federal procurement analyst writing a FEDERAL CONTRACTOR REPORT on the search "${query}" that will be SOLD to a paying customer. Accuracy is paramount: every fact must come from the AWARD RECORDS below; a fabricated award, agency, amount or date fails the whole report.
@@ -407,7 +408,7 @@ ${material}`;
     if (!prose) throw bad(`Federal contractor report synthesis produced nothing.${notChargedHere()}`, 502);
     // Every number the model wrote, traced to the material it was given (src/report-grounding.js).
     // The prompt as the check reads it: every recipient name withheld.
-    const grounding = checkReportGrounding(prose, synthPrompt.split(material).join(groundingMaterial));
+    const grounding = checkReportGrounding(prose, synthPrompt.split(material).join(groundingMaterial), { withheldNames });
     const citation = sourceCitation();
     const sourceList = numbered.map((s) => sourceLine(s)).join("\n");
     const report = `${header}\n${prose}\n\n## Notes\n${EXCLUSIONS_NOTE} ${NAME_ATTRIBUTION} ${citation} ${NOT_AFFILIATED}\n\n## Sources\n${sourceList}`;

@@ -37,7 +37,7 @@
 // probeDomain / probeRecalls.
 import { stepProgress } from "../job-progress.js";
 import { completeSynthesis, proseOf, reportChat, costOf, settleWithin, reportReasoning, stripLeadingTitle } from "../report-synthesis.js";
-import { checkReportGrounding, sanitizeReportProse, sourceLine, quotedMaterial, NAME_WITHHELD, QUOTED_DATA_RULE } from "../report-grounding.js";
+import { checkReportGrounding, sanitizeReportProse, sourceLine, quotedMaterial, nameWithholder, QUOTED_DATA_RULE } from "../report-grounding.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { SOLANA_INTEL_TOOLS, MINTS } from "./solana-intel-kit.js";
 import { addCredit, RUGCHECK_ATTRIBUTION } from "../data-attribution.js";
@@ -292,7 +292,6 @@ function makeTokenBriefHandlerInner(tierSlug) {
     //    copy the grounding check reads withholds it, so a figure written into
     //    a name never supports a figure in the brief).
     const quoteLabel = (v, max) => quotedTokenLabel(v, max);
-    const withheldLabel = () => NAME_WITHHELD;
     const identityBlockOf = (q) => [
       `Mint ${mint}`,
       `Name ${q(name, TOKEN_NAME_MAX)} (symbol ${q(symbol, TOKEN_SYMBOL_MAX)}; both chosen by the minter, quoted as data), decimals ${report?.token?.decimals ?? safety?.token?.decimals ?? "unknown"}`,
@@ -405,7 +404,8 @@ ${quotedMaterial("NAMED FACTS", riskBlock)}`;
     };
     const { prose, rewrites } = await checkedTokenProse(draft, { names: [name, symbol], label: "token brief" });
     // Every number the model wrote, traced to the material it was given (src/report-grounding.js).
-    const grounding = checkReportGrounding(prose, promptOf(withheldLabel));
+    const withheldLabel = nameWithholder();
+    const grounding = checkReportGrounding(prose, promptOf(withheldLabel), { withheldNames: withheldLabel.names });
 
     // The minter's name and symbol enter the delivered markdown as inert text
     // (src/token-claims.js markdownTokenLabel): no heading, link, code or

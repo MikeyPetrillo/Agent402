@@ -14,7 +14,7 @@
 // gated on OPENROUTER_API_KEY for the synthesis (503 without it).
 import { stepProgress } from "../job-progress.js";
 import { completeSynthesis, proseOf, reportChat, costOf, textOf, settleWithin, reportReasoning } from "../report-synthesis.js";
-import { checkReportGrounding, sanitizeReportProse, quotedMaterial, quotedSource, sourceLine, flatName, NAME_WITHHELD, QUOTED_MATERIAL_RULE, SOURCE_METADATA_RULE, stripInlineCites, webSourcesFrom } from "../report-grounding.js";
+import { checkReportGrounding, sanitizeReportProse, quotedMaterial, quotedSource, sourceLine, flatName, nameWithholder, QUOTED_MATERIAL_RULE, SOURCE_METADATA_RULE, stripInlineCites, webSourcesFrom } from "../report-grounding.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { get13fHoldings, resolveManager } from "./edgar-kit.js";
@@ -194,7 +194,7 @@ function makeFundHandlerInner(tierSlug) {
     const webBlockOf = (nm) => (webGood.length ? quotedMaterial("WEB RESEARCH", webGood.map((r, i) => `WEB ANGLE ${i + 1}: ${r.angle(nm(managerName))}\n${stripInlineCites(r.answer)}`).join("\n\n")) : "(web research unavailable)");
     // A page's title and URL sit inside its quoted block (quotedSource); the
     // grounding check's copy withholds them with the names.
-    const webSourceLinesOf = (nm) => numbered.filter((s) => s.kind !== "sec").map((s) => quotedSource(s, (s.snippet || "").slice(0, 300), { withheld: nm !== flatName })).join("\n") || "(none)";
+    const webSourceLinesOf = (nm) => numbered.filter((s) => s.kind !== "sec").map((s) => quotedSource(s, (s.snippet || "").slice(0, 300), { withheld: nm === flatName ? false : nm })).join("\n") || "(none)";
 
     // 5) SYNTHESIZE - grounding-strict fund report.
     const promptOf = (nm) => `You are an investment analyst writing a FUND PORTFOLIO REPORT on the manager named under MANAGER (SEC CIK ${resolved.cik}) that will be SOLD to a paying customer. Accuracy is paramount; a fabricated figure fails the whole report.
@@ -224,7 +224,8 @@ Write a thorough, well-structured report of up to ${t.words} words with these se
     const prose = sanitizeReportProse(proseOf(sd, cutShort), numbered);
     if (!prose) throw bad(`Fund report synthesis produced nothing.${notChargedHere()}`, 502);
     // Every number the model wrote, traced to the material it was given (src/report-grounding.js).
-    const grounding = checkReportGrounding(prose, promptOf(() => NAME_WITHHELD));
+    const wh = nameWithholder();
+    const grounding = checkReportGrounding(prose, promptOf(wh), { withheldNames: wh.names });
 
     const sourceList = numbered.map((s) => sourceLine(s)).join("\n");
     const report = sourceList ? `${prose}\n\n## Sources\n${sourceList}` : prose;

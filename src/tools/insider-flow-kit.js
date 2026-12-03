@@ -15,7 +15,7 @@
 // the set of Form 4 accession numbers - a new one = paid re-run + email.
 import { stepProgress } from "../job-progress.js";
 import { completeSynthesis, proseOf, reportChat, costOf, reportReasoning, stripLeadingTitle } from "../report-synthesis.js";
-import { checkReportGrounding, sanitizeReportProse, quotedMaterial, flatName, markdownText, cleanSourceTitle, sourceLine, NAME_MAX_CHARS, NAME_WITHHELD, QUOTED_MATERIAL_RULE } from "../report-grounding.js";
+import { checkReportGrounding, sanitizeReportProse, quotedMaterial, flatName, markdownText, cleanSourceTitle, sourceLine, NAME_MAX_CHARS, nameWithholder, QUOTED_MATERIAL_RULE } from "../report-grounding.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { resolveCompany, eftsSearch, fetchXmlText, issuerHits } from "./edgar-kit.js";
 import { mapLimit } from "./map-limit.js";
@@ -311,8 +311,9 @@ NOTE: a gap in this material is never a finding about the company or an insider 
     const prose = sanitizeReportProse(stripLeadingTitle(proseOf(sd, cutShort)), numbered);
     if (!prose) throw bad(`Insider report synthesis produced nothing.${notChargedHere()}`, 502);
     // Every number the model wrote, traced to the material it was given (src/report-grounding.js).
-    const grounding = checkReportGrounding(prose, promptOf(() => NAME_WITHHELD));
-    const header = `# Insider Flow Report: ${markdownText(name)} (${markdownText(symbol)})\n\n**${pf.total > pf.filings.length ? `${readOldest} to ${pf.endDate} (the newest ${good.length} of ${pf.total} filings in the ${days}-day window)` : `${pf.startDate} to ${pf.endDate}`}** · ${good.length} Form 4 filing${good.length === 1 ? "" : "s"} read · ${buys.length} open-market buy${buys.length === 1 ? "" : "s"} (${fmtUsd(sum(buys, "valueUsd"))}) · ${sells.length} open-market sale${sells.length === 1 ? "" : "s"} (${fmtUsd(sum(sells, "valueUsd"))})\n`;
+    const wh = nameWithholder();
+    const grounding = checkReportGrounding(prose, promptOf(wh), { withheldNames: wh.names });
+    const header = `# Insider Flow Report: ${markdownText(cleanSourceTitle(name, NAME_MAX_CHARS))} (${markdownText(cleanSourceTitle(symbol, NAME_MAX_CHARS))})\n\n**${pf.total > pf.filings.length ? `${readOldest} to ${pf.endDate} (the newest ${good.length} of ${pf.total} filings in the ${days}-day window)` : `${pf.startDate} to ${pf.endDate}`}** · ${good.length} Form 4 filing${good.length === 1 ? "" : "s"} read · ${buys.length} open-market buy${buys.length === 1 ? "" : "s"} (${fmtUsd(sum(buys, "valueUsd"))}) · ${sells.length} open-market sale${sells.length === 1 ? "" : "s"} (${fmtUsd(sum(sells, "valueUsd"))})\n`;
     const sourceList = numbered.map((s) => sourceLine(s)).join("\n");
     const report = `${header}\n${prose}\n\n## Sources\n${sourceList}`;
 

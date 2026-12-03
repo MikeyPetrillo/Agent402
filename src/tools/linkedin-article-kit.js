@@ -24,7 +24,7 @@ import { stepProgress } from "../job-progress.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { reportChat, costOf, textOf, reportReasoning, stripLeadingTitle } from "../report-synthesis.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
-import { checkReportGrounding, sanitizeReportProse, quotedMaterial, flatName, sourceTitleText, sourceUrlText, withoutSourcesList, NAME_WITHHELD, SOURCE_TITLE_MAX, QUOTED_MATERIAL_RULE, SOURCE_METADATA_RULE } from "../report-grounding.js";
+import { checkReportGrounding, sanitizeReportProse, quotedMaterial, flatName, sourceTitleText, sourceLink, withoutSourcesList, nameWithholder, SOURCE_TITLE_MAX, QUOTED_MATERIAL_RULE, SOURCE_METADATA_RULE } from "../report-grounding.js";
 import { makeResearchHandler } from "./research-deep-kit.js";
 import { imageTierHandler } from "./llm-images-fast-kit.js";
 import { runImageOffThread } from "./image-pool.js";
@@ -155,7 +155,7 @@ function makeLinkedInHandlerInner(tierSlug) {
     // SOURCES block, one line each, and withheld from the copy the grounding
     // check reads, with the research report's own source list, so a figure in
     // a title or an address never supports a figure in the article.
-    const sourceBlockOf = (withheld) => sources.map((s) => `[${s.n}] ${withheld ? NAME_WITHHELD : flatName(s.title, SOURCE_TITLE_MAX)}${s.fullText ? " (full text read)" : " (excerpt)"} - ${withheld ? NAME_WITHHELD : flatName(s.url, SOURCE_TITLE_MAX)}`).join("\n");
+    const sourceBlockOf = (withheld) => sources.map((s) => `[${s.n}] ${(withheld || flatName)(s.title, SOURCE_TITLE_MAX)}${s.fullText ? " (full text read)" : " (excerpt)"} - ${(withheld || flatName)(s.url, SOURCE_TITLE_MAX)}`).join("\n");
     const researchOf = (withheld) => (withheld ? withoutSourcesList(research.report) : research.report);
 
     // 2) SYNTHESIS in LinkedIn's shape, as JSON.
@@ -198,7 +198,8 @@ ${quotedMaterial("SOURCES", sourceBlockOf(withheld))}`;
     Object.assign(art, { headlines: art.headlines.map(clean), subtitle: clean(art.subtitle), body: clean(stripLeadingTitle(art.body)), takeaways: art.takeaways.map(clean), post: clean(art.post) });
     // Every number the model wrote (headlines, subtitle, article, takeaways,
     // companion post), traced to the material it was given (src/report-grounding.js).
-    const grounding = checkReportGrounding([art.headlines.join("\n"), art.subtitle, art.body, art.takeaways.join("\n"), art.post].join("\n\n"), promptOf(true));
+    const wh = nameWithholder();
+    const grounding = checkReportGrounding([art.headlines.join("\n"), art.subtitle, art.body, art.takeaways.join("\n"), art.post].join("\n\n"), promptOf(wh), { withheldNames: wh.names });
 
     // 3) IMAGES: one generation per brief, then every LinkedIn size for the slot.
     const wanted = art.briefs.filter((b) => (b.slot === "cover" ? p.cover : p.inlineN > 0)).slice(0, t.maxImages);
@@ -224,7 +225,7 @@ ${quotedMaterial("SOURCES", sourceBlockOf(withheld))}`;
 
     // 4) ASSEMBLE the deliverable.
     const wordCount = art.body.split(/\s+/).filter(Boolean).length;
-    const sourceList = sources.map((s) => `${s.n}. [${sourceTitleText(s.title)}](${sourceUrlText(s.url, { inLink: true })})`).join("\n");
+    const sourceList = sources.map((s) => `${s.n}. ${sourceLink(sourceTitleText(s.title), s.url)}`).join("\n");
     // Blocks are separated by a blank line: without one a heading ran on
     // from the paragraph above it ("...call?\n## Key takeaways") and the
     // "---" rule under the last source turned that line into a heading.

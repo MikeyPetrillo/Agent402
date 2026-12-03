@@ -14,7 +14,7 @@
 // WALLET_ONLY, not cached. Gated on OPENROUTER_API_KEY (503 without it).
 import { stepProgress } from "../job-progress.js";
 import { completeSynthesis, proseOf, reportChat, costOf, textOf, settleWithin, reportReasoning } from "../report-synthesis.js";
-import { checkReportGrounding, sanitizeReportProse, quotedMaterial, quotedSource, sourceLine, flatName, NAME_WITHHELD, QUOTED_MATERIAL_RULE, SOURCE_METADATA_RULE, stripInlineCites, webSourcesFrom } from "../report-grounding.js";
+import { checkReportGrounding, sanitizeReportProse, quotedMaterial, quotedSource, sourceLine, flatName, nameWithholder, QUOTED_MATERIAL_RULE, SOURCE_METADATA_RULE, stripInlineCites, webSourcesFrom } from "../report-grounding.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { EDGAR_TOOLS, fetchXmlText, isAnnualPeriod, isQuarterPeriod, periodMonths } from "./edgar-kit.js";
@@ -423,7 +423,7 @@ function makeDossierHandlerInner(tierSlug) {
     // 5) SYNTHESIZE - grounding-strict cited dossier.
     // `withheld` builds the copy of the prompt the grounding check reads.
     const promptOf = (withheld) => {
-      const nm = withheld ? () => NAME_WITHHELD : flatName;
+      const nm = withheld || flatName;
       return `You are a diligence analyst writing a COMPANY DUE-DILIGENCE DOSSIER on ticker ${ticker} (the company named under REGISTRANT NAME) that will be SOLD to a paying customer. Accuracy is paramount; a fabricated fact fails the whole report.
 
 === ABSOLUTE GROUNDING RULES ===
@@ -454,7 +454,8 @@ ${QUOTE_ON ? `=== LIVE QUOTE ===\n${quoteBlock}\n` : ""}=== SEC XBRL FINANCIALS 
     const prose = sanitizeReportProse(proseOf(sd, cutShort), numbered);
     if (!prose) throw bad(`Dossier synthesis produced nothing.${notChargedHere()}`, 502);
     // Every number the model wrote, traced to the material it was given (src/report-grounding.js).
-    const grounding = checkReportGrounding(prose, promptOf(true));
+    const wh = nameWithholder();
+    const grounding = checkReportGrounding(prose, promptOf(wh), { withheldNames: wh.names });
 
     const sourceList = numbered.map((s) => sourceLine(s)).join("\n");
     const dossier = sourceList ? `${prose}\n\n## Sources\n${sourceList}` : prose;
