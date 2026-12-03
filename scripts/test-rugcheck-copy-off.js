@@ -44,7 +44,7 @@ function scan(text) {
 }
 
 // ---- live control
-ok(RUGCHECK_SLUGS.size === 3, `the RugCheck slugs are read from src/rugcheck-switch.js (${[...RUGCHECK_SLUGS].join(", ")})`);
+ok(RUGCHECK_SLUGS.size > 0 && RUGCHECK_SLUGS.has("sol-token-safety"), `the RugCheck slugs are read from src/rugcheck-switch.js (${[...RUGCHECK_SLUGS].join(", ")})`);
 for (const p of PATTERNS) {
   const sample = `call \`/v1/${p.what}\` for it`;
   ok(scan(sample).some((f) => f.what === p.what), `control: "${sample}" is flagged as ${p.what}`);

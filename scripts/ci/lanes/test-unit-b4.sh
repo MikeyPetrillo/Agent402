@@ -111,7 +111,7 @@ t node scripts/test-base-unit-parity.js
 # a payment header decoding to non-object JSON answers 4xx (real resource server + two paid boots)
 t node scripts/test-x402-hook-throws.js
 
-# @step 2: Offline suites (12 scripts, one process each)
+# @step 2: Offline suites (13 scripts, one process each)
 # "x402-audit grader (deterministic scoring: TLS, cache hygiene, terms, info-leak → letter grade)"
 t node scripts/test-x402-audit.js
 # Finance-kit tests (Yahoo chart quote+history, Nasdaq earnings calendar — keyless live APIs)

@@ -39,7 +39,7 @@ const { createWindDownRun, memoryWindDownBook, windDownBook } = await import("..
 const W = await import("../src/wind-down.js");
 const S = await import("../src/credits-sales.js");
 const { windDownMain, planLines } = await import("./credits-winddown-refund.js");
-const serverSourceText = () => readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+const serverSourceText = async () => (await import("./lib/server-source.js")).serverSource();
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -199,7 +199,7 @@ ok(Object.keys(made).length === nAfter && (await run.plan()).credits.refund.coun
   let third = null;
   try { third = await slow.run({ limit: 5 }); } catch (e) { third = e; }
   ok(third && third.credits, "after it ends, a new pass runs");
-  ok(/res\.status\(e\?\.statusCode === 409 \? 409 : 503\)/.test(serverSourceText()), "the operator route answers the refusal 409");
+  ok(/res\.status\(e\?\.statusCode === 409 \? 409 : 503\)/.test(await serverSourceText()), "the operator route answers the refusal 409");
 
   const book4 = memoryWindDownBook();
   const store4 = new Map();
