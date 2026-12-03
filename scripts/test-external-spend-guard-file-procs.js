@@ -13,11 +13,11 @@
 //   node scripts/test-external-spend-guard-file-procs.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { privateReadText, privateWriteAtomic } from "../src/private-file.js";
+import { privateReadText, privateWriteAtomic, privateLockHost } from "../src/private-file.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -60,6 +60,27 @@ for await (const line of createInterface({ input: process.stdin })) {
   console.log(JSON.stringify({ out }));
 }`;
 
+// A child that, on "steal", has the lock taken over by another holder in the
+// middle of its next decision (after the lock is taken, before the booking)
+// and then books one spend; "spend" books one as CHILD does.
+const pf = JSON.stringify(new URL("../src/private-file.js", import.meta.url).href);
+const STEAL_CHILD = `await import(${offline});
+const g = await import(${guard});
+const { privateWriteAtomic } = await import(${pf});
+const { createInterface } = await import("node:readline");
+let n = 0;
+console.log(JSON.stringify({ ready: true }));
+for await (const line of createInterface({ input: process.stdin })) {
+  const cmd = line.trim();
+  if (cmd !== "spend" && cmd !== "steal") continue;
+  n++;
+  let stole = false;
+  if (cmd === "steal") g.__onFileLockCheck((lock) => { stole = true; privateWriteAtomic(lock, JSON.stringify({ token: "thief", pid: process.pid, at: Date.now() })); });
+  const payer = "0x" + String(process.pid).padStart(8, "0") + String(n).padStart(32, "0");
+  const d = await g.reserveSpend(payer, ${SPEND}, { chain: "base" });
+  console.log(JSON.stringify({ ok: d.ok === true, code: d.code || null, stole }));
+}`;
+
 function startChild(env, source = CHILD) {
   const child = spawn(process.execPath, ["--input-type=module", "-e", source], { env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "inherit"] });
   const queue = [];
@@ -76,6 +97,7 @@ function startChild(env, source = CHILD) {
   return {
     ready: next,
     spend: async () => { child.stdin.write("spend\n"); return next(); },
+    steal: async () => { child.stdin.write("steal\n"); return next(); },
     burst: async (count, usd) => { child.stdin.write(`burst ${count} ${usd}\n`); return next(); },
     pid: child.pid,
     stop: () => new Promise((res) => { child.once("exit", res); child.stdin.end(); }),
@@ -151,22 +173,69 @@ try {
     await new Promise((r) => dead.once("exit", r));
     let alive = true; try { process.kill(deadPid, 0); } catch { alive = false; }
     ok(!alive, `the planted lock's holder is gone (pid ${deadPid})`);
-    privateWriteAtomic(lock, JSON.stringify({ token: "dead", pid: deadPid, at: Date.now() }));
+    // Written by another host (a container sharing the volume: its own pid
+    // numbers): the pid says nothing here, so a fresh lock is waited on and
+    // the spend refused, never taken over by the pid.
+    privateWriteAtomic(lock, JSON.stringify({ token: "far", pid: deadPid, host: "another-container|pid:[1]|boot", at: Date.now() }));
     const c = startChild({ ...envFor(file), WALLET_DAILY_LEDGER_LOCK_WAIT_MS: "300" });
     await c.ready();
+    const far = await c.spend();
+    ok(far.ok === false && far.code === "spend_ledger_unreadable", `a fresh lock from another host is not taken over by its pid (${JSON.stringify(far)})`);
+    // Written on this host by a process that is gone: taken over at once.
+    privateWriteAtomic(lock, JSON.stringify({ token: "dead", pid: deadPid, host: privateLockHost(), at: Date.now() }));
     const t0 = Date.now();
     const r = await c.spend();
     ok(r.ok === true, `a lock left by a dead process is recovered and the spend passes (${JSON.stringify(r)}, ${Date.now() - t0} ms)`);
     ok(privateReadText(lock) == null, "the recovered lock is released after the booking");
     ok((JSON.parse(privateReadText(file) || "{}")?.chains?.base || []).length === 1, "the booking is in the file");
     // A live holder (this test process, a fresh time): refused after the wait.
-    privateWriteAtomic(lock, JSON.stringify({ token: "live", pid: process.pid, at: Date.now() }));
+    privateWriteAtomic(lock, JSON.stringify({ token: "live", pid: process.pid, host: privateLockHost(), at: Date.now() }));
     const held = await c.spend();
     ok(held.ok === false && held.code === "spend_ledger_unreadable", `a lock a live process holds past the wait refuses the spend (${JSON.stringify(held)})`);
     ok((JSON.parse(privateReadText(file) || "{}")?.chains?.base || []).length === 1, "the refused spend booked nothing");
     rmSync(lock, { force: true });
     const after = await c.spend();
     ok(after.ok === true, `CONTROL: the same spend passes once the lock is released (${JSON.stringify(after)})`);
+    await c.stop();
+  }
+
+  // A lock lost to another holder between its take and the booking (a
+  // stale-takeover race): the spend is refused and nothing is written over
+  // the new holder's file; CONTROL: the next spend, lock kept, passes.
+  {
+    const file = join(dir, "lost.json");
+    const lock = `${file}.lock`;
+    const c = startChild(envFor(file), STEAL_CHILD);
+    await c.ready();
+    const lost = await c.steal();
+    ok(lost.stole === true && lost.ok === false && lost.code === "spend_ledger_unreadable", `a spend whose lock was taken over mid-decision is refused (${JSON.stringify(lost)})`);
+    ok(privateReadText(file) == null, "nothing was written to the ledger under a lost lock");
+    ok(JSON.parse(privateReadText(lock) || "{}").token === "thief", "the new holder's lock is left in place");
+    rmSync(lock, { force: true });
+    const kept = await c.spend();
+    ok(kept.ok === true && (JSON.parse(privateReadText(file) || "{}")?.chains?.base || []).length === 1, `CONTROL: with the lock kept the spend passes and is booked (${JSON.stringify(kept)})`);
+    await c.stop();
+  }
+
+  // A ledger file that is there but cannot be read (a link at its path, or a
+  // body that is not a ledger) refuses the chain spend, as the lock does;
+  // CONTROL: once the path is a readable ledger again the spend passes.
+  {
+    const file = join(dir, "unreadable.json");
+    const target = join(dir, "elsewhere.json");
+    writeFileSync(target, JSON.stringify({ chains: {} }));
+    symlinkSync(target, file);
+    const c = startChild(envFor(file));
+    await c.ready();
+    const viaLink = await c.spend();
+    ok(viaLink.ok === false && viaLink.code === "spend_ledger_unreadable", `a link at the ledger's path refuses the chain spend (${JSON.stringify(viaLink)})`);
+    rmSync(file);
+    writeFileSync(file, "{not json");
+    const garbled = await c.spend();
+    ok(garbled.ok === false && garbled.code === "spend_ledger_unreadable", `a ledger that does not parse refuses the chain spend (${JSON.stringify(garbled)})`);
+    rmSync(file);
+    const after = await c.spend();
+    ok(after.ok === true, `CONTROL: with no file in the way the same spend passes (${JSON.stringify(after)})`);
     await c.stop();
   }
 } finally {
