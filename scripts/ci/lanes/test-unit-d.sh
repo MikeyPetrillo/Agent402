@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (263 scripts, one process each)
+# @step 1: Offline suites (264 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -249,6 +249,8 @@ t node scripts/test-refund-dormancy.js
 t node scripts/test-ledger-retention.js
 # Every local money journal file is private: created 0600, an existing one made 0600, a link or FIFO at the path refused (target untouched), the compaction temp 0600; rows unchanged (offline)
 t node scripts/test-journal-file-mode.js
+# Every local state file is private: src/ writes a ledger, store, journal or book only through src/private-file.js (a raw fs write outside it and its exact list fails); the helper creates 0600, refuses a link, FIFO or another user's file, rewrites through a private temp; the outbound, MPP and sanctions stores through their modules (offline)
+t node scripts/test-private-file-writes.js
 # Outbound new-destination watch (first sighting per chain+recipient, ok/new/burst words, window expiry, file-mode persistence across a restart, word-only public field - offline +
 t node scripts/test-outbound-destinations.js
 # Refund lookup (exact tx only, unknown == no refund, no payer leak, own rows on my-usage, rate limited - boots its own server)
