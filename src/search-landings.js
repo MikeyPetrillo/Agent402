@@ -239,7 +239,7 @@ ${reportBlock}
 <p>Form 4 filings are public records published by the U.S. Securities and Exchange Commission on EDGAR; each row of a live answer links the filing itself, so every figure can be checked at the source. Agent402 reads them with a declared User-Agent, as SEC's access rules ask. Agent402 is not affiliated with or endorsed by the SEC.</p>
 <p>Information only, not investment advice. A Form 4 reports a trade after it happened, and says nothing about why it was made.</p>
 <h2>More</h2>
-${links([[`/tools/${list.slug}`, "Insider trades tool"], ...(report ? [[`/tools/${report.slug}`, "Insider flow report"]] : []), ...(byCard ? [["/reports", "Reports by card"]] : []), [CRYPTO_HISTORY_STATS_PATH, "Crypto history statistics"], ["/start", "First call"], ["/how-to-pay", "How to pay"]])}`;
+${links([[`/tools/${list.slug}`, "Insider trades tool"], ...(report ? [[`/tools/${report.slug}`, "Insider flow report"]] : []), ...(byCard ? [["/reports", "Reports by card"]] : []), [CRYPTO_HISTORY_STATS_PATH, "Crypto history statistics"], [CLAUDE_FILINGS_PATH, "SEC filings in Claude"], ["/start", "First call"], ["/how-to-pay", "How to pay"]])}`;
   return page(baseUrl, {
     path: INSIDER_TRADES_PATH,
     title: "Insider trades API: SEC Form 4 data for agents | Agent402",
@@ -323,7 +323,7 @@ ${pegBlock}${lookbackBlock}
 <p>The figures are computed from market data. Powered by <a href="${esc(COINGECKO_API_URL)}" rel="noopener">CoinGecko</a>; every answer carries the same credit. Agent402 is not affiliated with or endorsed by CoinGecko.</p>
 <p>Information only, not investment advice. A past return, drawdown or volatility describes what happened, and says nothing about what happens next.</p>
 <h2>More</h2>
-${links([[`/tools/${year.slug}`, "Token diligence tool"], ...(peg ? [[`/tools/${peg.slug}`, "Stablecoin depeg watch"]] : []), [INSIDER_TRADES_PATH, "Insider trades by API"], ["/start", "First call"], ["/how-to-pay", "How to pay"]])}`;
+${links([[`/tools/${year.slug}`, "Token diligence tool"], ...(peg ? [[`/tools/${peg.slug}`, "Stablecoin depeg watch"]] : []), [INSIDER_TRADES_PATH, "Insider trades by API"], [CLAUDE_FILINGS_PATH, "Crypto stats in Claude"], ["/start", "First call"], ["/how-to-pay", "How to pay"]])}`;
   return page(baseUrl, {
     path: CRYPTO_HISTORY_STATS_PATH,
     title: "Crypto history stats API: return and drawdown | Agent402",
