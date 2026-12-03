@@ -50,7 +50,7 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
     <div class="pcard" style="max-width:720px;margin:0 auto;">
       <div class="k">Not on sale right now</div>
       <p style="margin:8px 0 0;">We are not selling prepaid balances at the moment. Keys already issued keep working and
-      spend down exactly as before - nothing is stranded and nothing expires. ${CREDITS_INACTIVE_SENTENCE}</p>
+      spend down exactly as before, so nothing is stranded.</p>
       <p style="margin:12px 0 0;">Two ways to pay are open: <a href="/pricing">pay per call from a wallet</a> over x402 or
       MPP, with no account and no balance to top up, or <a href="/reports">buy a finished report by card</a>.</p>
     </div>`;

@@ -247,9 +247,9 @@ export function robotsTxt(baseUrl) {
   // with a preselected tool (/playground?slug=<tool>) is the whole playground,
   // catalog included, once per tool: hundreds of copies of one large page
   // whose canonical is /playground. The bare /playground stays open.
-  // A search result (/search?q=<anything>) is an open URL space, each one an
-  // uncached search and noindex. The bare /search stays open.
-  const traps = ["Disallow: /playground?", "Disallow: /search?"];
+  // A search result (/search?q=<anything>) is not closed here: it answers
+  // noindex (meta and header), and a crawler has to fetch it to read that.
+  const traps = ["Disallow: /playground?"];
   const priced = ["Disallow: /api/"];
   // Only the search engines and the unnamed crawler get the /api close: a
   // search index has no use for a 402 body, and that is where the crawl
@@ -367,8 +367,8 @@ function pageUrls(baseUrl, catalog) {
     { loc: `${baseUrl}/company`, priority: "0.7" },
     { loc: `${baseUrl}/refunds`, priority: "0.5" },
     { loc: `${baseUrl}/support`, priority: "0.5" },
-    // The bare search page only: a result URL (?q=) is noindex and never listed.
-    { loc: `${baseUrl}/search`, priority: "0.5" },
+    // Not /search: an internal search box adds nothing to an index, and a
+    // result URL (?q=) is noindex.
     { loc: `${baseUrl}/press`, priority: "0.5" },
     { loc: `${baseUrl}/scorecard`, priority: "0.7" },
     { loc: `${baseUrl}/glossary`, priority: "0.8" },

@@ -23,7 +23,7 @@
 //                        0.25 degree cell (coordinates only)
 // Every other tool takes lat/lon or a place name (src/tools/weather-kit.js).
 import { markEndsAtCeiling } from "../run-ceiling.js";
-import { ATTRIBUTIONS, OPEN_METEO_ATTRIBUTION, C3S_CREDIT, CMIP6_CREDIT, openMeteoLicensed } from "../data-attribution.js";
+import { ATTRIBUTIONS, OPEN_METEO_ATTRIBUTION, C3S_CREDIT, CMIP6_CREDIT, ECMWF_CREDIT, openMeteoLicensed } from "../data-attribution.js";
 import { partialFields } from "../partial-answer.js";
 import { bad, openMeteoJson, resolveLocation, requireCoords, locationFields, tempUnitOf, LOCATION_PROPERTIES, cacheNote } from "./weather-kit.js";
 
@@ -382,7 +382,7 @@ export const WEATHER_ENERGY_TOOLS = [
   },
   {
     route: "GET /api/weather-anomaly",
-    name: "Weather anomaly against the 1991-2020 normal",
+    name: "Weather anomaly vs the 1991-2020 normal",
     slug: "weather-anomaly",
     upstreamHosts: ["archive-api.open-meteo.com", PLACE_HOST],
     attribution: "open-meteo-c3s",
@@ -528,11 +528,11 @@ export const WEATHER_ENERGY_TOOLS = [
     name: "Seasonal outlook (weekly and monthly)",
     slug: "seasonal-outlook",
     upstreamHosts: ["seasonal-api.open-meteo.com", PLACE_HOST],
-    attribution: "open-meteo",
+    attribution: "open-meteo-ecmwf",
     category: "data",
     price: "$0.005",
     description:
-      `Seasonal outlook for any place: weekly for about 6 weeks or monthly for about 6 months, each period's mean temperature and precipitation and their anomaly against the model's own climate for that time of year, from the ECMWF extended-range and seasonal ensembles. By coordinates or place name. ${cacheNote("seasonal")} ?place=Des Moines&period=monthly. ${OPEN_METEO_ATTRIBUTION}`,
+      `Seasonal outlook for any place: weekly for about 6 weeks or monthly for about 6 months, each period's mean temperature and precipitation and their anomaly against the model's own climate for that time of year, from the ECMWF extended-range and seasonal ensembles. By coordinates or place name. ${cacheNote("seasonal")} ?place=Des Moines&period=monthly. ${ATTRIBUTIONS["open-meteo-ecmwf"]}`,
     tags: ["weather", "seasonal", "outlook", "long-range", "anomaly", "agriculture", "energy"],
     discovery: {
       input: { lat: 41.5868, lon: -93.625, period: "monthly" },
@@ -550,6 +550,7 @@ export const WEATHER_ENERGY_TOOLS = [
           periods: [{ start: "2026-12-01", tempMean: -3.9, tempAnomaly: 1.2, precipitation: 31.4, precipitationAnomaly: 4.1 }],
           method: "Each anomaly is the ensemble mean against the model's own climate for the same weeks or months of the year. Raw model output at the grid point.",
           source: "seasonal-api.open-meteo.com (ECMWF, CC BY 4.0)",
+          credit: ECMWF_CREDIT,
         },
       },
     },
@@ -572,6 +573,7 @@ export const WEATHER_ENERGY_TOOLS = [
         ...locationFields(loc), period, units: tempLabel(unit), periods,
         method: "Each anomaly is the ensemble mean against the model's own climate for the same weeks or months of the year. Raw model output at the grid point.",
         source: "seasonal-api.open-meteo.com (ECMWF, CC BY 4.0)",
+        credit: ECMWF_CREDIT,
       };
     },
   },
@@ -761,7 +763,7 @@ export const WEATHER_ENERGY_TOOLS = [
   },
   {
     route: "GET /api/climate-projection",
-    name: "Climate model projection by year, 1950-2050",
+    name: "Climate projection by year, 1950-2050",
     slug: "climate-projection",
     upstreamHosts: ["climate-api.open-meteo.com"],
     attribution: "open-meteo-cmip6",

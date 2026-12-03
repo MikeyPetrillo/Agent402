@@ -72,13 +72,15 @@ import { STT_TIERS, MAX_AUDIO_BYTES as STT_MAX_AUDIO_BYTES, sttLongEnabled } fro
 import { articleDates } from "./page-dates.js";
 import { receiptsServed, RECEIPT_HEADER, RECEIPT_KEYS_PATH, RECEIPT_VERIFY_PATH, RECEIPT_TYP, RECEIPT_SSE_COMMENT, RECEIPT_URL_HEADER, RECEIPT_FETCH_PATH } from "./receipt-signing.js";
 // The reliability guide quotes the reputation record's window, thresholds and paths from the module that computes it.
-import { WINDOW_DAYS as REPUTATION_WINDOW_DAYS, MIN_SAMPLES as REPUTATION_MIN_SAMPLES, RESPONSIVE_MS as REPUTATION_RESPONSIVE_MS, PRICE_MATCH_TOLERANCE, RECHECK_PATH as REPUTATION_RECHECK_PATH } from "./seller-reputation.js";
+import { LEVEL_BANDS as REPUTATION_LEVEL_BANDS, WINDOW_DAYS as REPUTATION_WINDOW_DAYS, MIN_SAMPLES as REPUTATION_MIN_SAMPLES, RESPONSIVE_MS as REPUTATION_RESPONSIVE_MS, PRICE_MATCH_TOLERANCE, RECHECK_PATH as REPUTATION_RECHECK_PATH } from "./seller-reputation.js";
 import { gatewayProductSentence } from "./gateway-product-copy.js";
 import { mppOffered } from "./site-org.js";
 import { isComputePayable } from "./pow.js";
 const REPUTATION_PRICE_TOLERANCE_PCT = PRICE_MATCH_TOLERANCE * 100;
 const REPUTATION_MIN_PAYWALL = REPUTATION_MIN_SAMPLES.paywallUptime;
 const REPUTATION_MIN_DELIVERY = REPUTATION_MIN_SAMPLES.delivery;
+const REPUTATION_HIGH_AT = REPUTATION_LEVEL_BANDS.high;
+const REPUTATION_MEDIUM_AT = REPUTATION_LEVEL_BANDS.medium;
 /** Where the buying-at-volume guide lives (the metered quote limiter's 429 links it). */
 export const BUYING_AT_VOLUME_PATH = "/guides/buying-at-volume";
 
@@ -200,7 +202,7 @@ const GUIDE_LINES = {
   "x402-in-5-minutes": "A working x402 example: read a 402 quote, pay it from your own wallet, get the result.",
   "pay-for-an-api-without-signing-up": "Pay per request from the agent's own wallet, with no account and no API key.",
   "verify-signed-receipts": "What a signed receipt says, where it arrives, and how to verify it offline or with one free call.",
-  "x402-seller-reliability": "Read a seller's reputation record before paying: what each metric means and how the router uses it.",
+  "x402-seller-reliability": "Read a seller's reputation words before paying: what each metric means and how the router uses it.",
   "charge-ai-crawlers": "Put agent402-tollbooth in front of a site: people browse free, AI crawlers pay per request or solve a proof-of-work.",
   "usdc-model-gateway": "Call third-party models on the OpenAI-compatible wire format and pay each call in USDC, with no API key.",
   "x402-vs-mpp": "What each protocol is, where they differ on the wire, and when the choice matters.",
@@ -604,24 +606,27 @@ Two sources, both this server's own observations of the seller:
 | \`priceMatchesListing\` | the share of routes whose live 402 asks the price the documents list (within ${REPUTATION_PRICE_TOLERANCE_PCT}%) |
 | \`delivery\` | the share of the router's paid calls that answered 200 after taking the payment |
 
-A metric is scored from 0 to 1 only once its sample is large enough
-(\`minSampleSize\`, for example ${REPUTATION_MIN_PAYWALL} probes for
+Each metric reads one word. It is \`high\` at a score of
+${REPUTATION_HIGH_AT} or more, \`medium\` at ${REPUTATION_MEDIUM_AT} or more and
+\`low\` under that, and \`not-enough-data\` until its sample reaches the
+metric's minimum (for example ${REPUTATION_MIN_PAYWALL} probes for
 \`paywallUptime\` and ${REPUTATION_MIN_DELIVERY} paid calls for
-\`delivery\`); below that it reads \`not-enough-data\`. Each metric carries
-its method, window, sample size and when it was last measured, and the record
-has an overall score only when both uptime metrics are scored. A day on which
-this server's own crawl failed broadly is left out and named under
-\`measurementIssue\`. The answer also scores each route, so a seller with one
-broken endpoint is not judged only as a whole.
+\`delivery\`). The record's \`verdict\` is the same word for the overall
+measure, and each metric names when it was last measured. A day on which this
+server's own crawl failed broadly is left out and named under
+\`measurementIssue\`. The free answer carries no score, sample size or
+count. The paid [\`seller-reputation\`](/tools/seller-reputation) tool
+(\`GET /api/seller-reputation\`) returns the scores, sample sizes, methods,
+per-route outcomes and day-by-day history behind each word.
 
 ## Read it before paying
 
 - **\`not-enough-data\`** means unmeasured, not unreliable. Pay small first, or
   let the router decide.
-- **A low \`delivery\` score** is the strongest signal: that seller has taken
+- **A \`low\` delivery word** is the strongest signal: that seller has taken
   payments and failed to answer.
-- **A price mismatch** means the 402 asks something other than the listing:
-  read the 402 before signing, and keep a per-call cap in your client.
+- **A \`low\` price word** means the 402 asks something other than the
+  listing: read the 402 before signing, and keep a per-call cap in your client.
 
 A seller sends \`POST ${REPUTATION_RECHECK_PATH}?seller=<host>\`
 to ask for a fresh measurement of its own record.
@@ -1643,7 +1648,7 @@ for the full API.
   },
   {
     slug: "weather-for-agents",
-    metaDescription: "Weather an agent can act on, paid per call over x402 or MPP: ensemble probabilities, degree days, solar and wind output, marine windows, flood outlooks and climate risk.",
+    metaDescription: "Weather an agent can act on, paid per call: frost and rain odds, degree days, solar and wind output, marine windows, flood outlooks and climate risk.",
     title: "Weather for AI agents",
     seoTitle: "Weather for AI agents, paid per call",
     description:
@@ -1658,40 +1663,40 @@ or a place name, and every answer names its source and credits it.
 
 ## Forecasts and the windows inside them
 
-- \`weather-daily\` ({{price:weather-daily}}) and \`weather-hourly\` ({{price:weather-hourly}}): the forecast itself, anywhere on Earth.
-- \`weather-window\` ({{price:weather-window}}): the stretches of hours that meet your limits for rain, wind and temperature, longest first.
-- \`weather-thresholds\` ({{price:weather-thresholds}}): frost, heat, wind and rain rules checked against the hourly forecast, with the first and last hour each is met.
-- \`forecast-accuracy\` ({{price:forecast-accuracy}}): how close the day-ahead forecast has come at that place, so an agent knows how far to trust it.
+- [\`weather-daily\`](/tools/weather-daily) ({{price:weather-daily}}) and [\`weather-hourly\`](/tools/weather-hourly) ({{price:weather-hourly}}): the forecast itself, anywhere on Earth.
+- [\`weather-window\`](/tools/weather-window) ({{price:weather-window}}): the stretches of hours that meet your limits for rain, wind and temperature, longest first.
+- [\`weather-thresholds\`](/tools/weather-thresholds) ({{price:weather-thresholds}}): frost, heat, wind and rain rules checked against the hourly forecast, with the first and last hour each is met.
+- [\`forecast-accuracy\`](/tools/forecast-accuracy) ({{price:forecast-accuracy}}): how close the day-ahead forecast has come at that place, so an agent knows how far to trust it.
 
 ## Probabilities, not single numbers
 
-\`weather-probability\` ({{price:weather-probability}}) counts up to 82 ensemble
+[\`weather-probability\`](/tools/weather-probability) ({{price:weather-probability}}) counts up to 82 ensemble
 members and returns the share past your threshold or inside your bracket: the
 chance of frost, of 20 mm of rain, of a high above a market's strike.
-\`forecast-skill\` ({{price:forecast-skill}}) shows how the forecast for one date
+[\`forecast-skill\`](/tools/forecast-skill) ({{price:forecast-skill}}) shows how the forecast for one date
 moved across the last seven runs, which says how settled it is.
 
 ## Energy
 
-- \`degree-days\` ({{price:degree-days}}): heating, cooling and growing degree days, past and forecast, each day labeled.
-- \`seasonal-outlook\` ({{price:seasonal-outlook}}): weekly or monthly anomalies for about six weeks or six months.
-- \`solar-forecast\` ({{price:solar-forecast}}) and \`wind-power-forecast\` ({{price:wind-power-forecast}}): expected energy for your system, by day.
-- \`solar-history\` ({{price:solar-history}}): satellite-measured yield by month, for siting.
-- The \`skill-energy-weather\` pack ({{price:skill-energy-weather}}) runs degree days, the outlook and both power forecasts in one call.
+- [\`degree-days\`](/tools/degree-days) ({{price:degree-days}}): heating, cooling and growing degree days, past and forecast, each day labeled.
+- [\`seasonal-outlook\`](/tools/seasonal-outlook) ({{price:seasonal-outlook}}): weekly or monthly anomalies for about six weeks or six months.
+- [\`solar-forecast\`](/tools/solar-forecast) ({{price:solar-forecast}}) and [\`wind-power-forecast\`](/tools/wind-power-forecast) ({{price:wind-power-forecast}}): expected energy for your system, by day.
+- [\`solar-history\`](/tools/solar-history) ({{price:solar-history}}): satellite-measured yield by month, for siting.
+- The [\`skill-energy-weather\`](/skills/energy-weather) pack ({{price:skill-energy-weather}}) runs degree days, the outlook and both power forecasts in one call.
 
 ## Marine and air
 
-- \`marine-forecast\` ({{price:marine-forecast}}): each day's waves, swell, Douglas sea state, sea temperature and wind in knots, plus every window inside your wave and wind limits. For planning, not navigation.
-- The \`skill-marine-weather\` pack ({{price:skill-marine-weather}}) adds the land forecast and daylight at the same point.
-- \`air-quality-forecast\` ({{price:air-quality-forecast}}): five days of US and European AQI with the worst hour, and pollen in Europe.
+- [\`marine-forecast\`](/tools/marine-forecast) ({{price:marine-forecast}}): each day's waves, swell, Douglas sea state, sea temperature and wind in knots, plus every window inside your wave and wind limits. For planning, not navigation.
+- The [\`skill-marine-weather\`](/skills/marine-weather) pack ({{price:skill-marine-weather}}) adds the land forecast and daylight at the same point.
+- [\`air-quality-forecast\`](/tools/air-quality-forecast) ({{price:air-quality-forecast}}): five days of US and European AQI with the worst hour, and pollen in Europe.
 
 ## Flood and climate risk
 
-- \`flood-outlook\` ({{price:flood-outlook}}): GloFAS river discharge for the next 30 days at the main river near a point, rated against that river's own 2 to 50-year return levels, with one outlook word. It is model output, not an official warning.
-- \`weather-anomaly\` ({{price:weather-anomaly}}): how a past stretch compared with the 1991-2020 normal.
-- \`climate-projection\` ({{price:climate-projection}}): seven CMIP6 models' median and range for a measure, to 2050.
-- \`climate-risk-report\` ({{price:climate-risk-report}}): the past year against the normal with degree days, the flood outlook and the 2041-2050 projection, as one report written by code from the data.
-- \`elevation-profile\` ({{price:elevation-profile}}): terrain height for up to 100 points, with climb, descent and the steepest leg.
+- [\`flood-outlook\`](/tools/flood-outlook) ({{price:flood-outlook}}): GloFAS river discharge for the next 30 days at the main river near a point, rated against that river's own 2 to 50-year return levels, with one outlook word. It is model output, not an official warning.
+- [\`weather-anomaly\`](/tools/weather-anomaly) ({{price:weather-anomaly}}): how a past stretch compared with the 1991-2020 normal.
+- [\`climate-projection\`](/tools/climate-projection) ({{price:climate-projection}}): seven CMIP6 models' median and range for a measure, to 2050.
+- [\`climate-risk-report\`](/tools/climate-risk-report) ({{price:climate-risk-report}}): the past year against the normal with degree days, the flood outlook and the 2041-2050 projection, as one report written by code from the data. Information only, not an engineering, insurance or investment assessment.
+- [\`elevation-profile\`](/tools/elevation-profile) ({{price:elevation-profile}}): terrain height for up to 100 points, with climb, descent and the steepest leg.
 
 ## Calling one
 

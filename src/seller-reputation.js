@@ -435,7 +435,16 @@ export function latencyBucketsOf(l, now = Date.now(), skip = null) {
   return { samples: sorted.length, medianMs: pick(0.5), p90Ms: pick(0.9), buckets, method: METHODS.responsiveness };
 }
 /** Day-by-day outcomes over the window, oldest first: one row per day with
- *  any sample, each metric { ok, n } (crawl, paywall, router delivery). */
+ *  any sample. The crawl and paywall rows are { ok, n }. The router's
+ *  delivery row is a word only, { status, level }, from the same bands and
+ *  minimum sample as the delivery metric: no per-day purchase count. */
+/** One day's delivery as a word: scored with its level when the day's
+ *  sample reaches the delivery metric's minimum, else not-enough-data. */
+export function deliveryDayWord(ok, n) {
+  const okN = Number(ok) || 0, total = Number(n) || 0;
+  if (!(total >= MIN_SAMPLES.delivery)) return { status: "not-enough-data", level: null };
+  return { status: "scored", level: levelOf(Math.min(1, okN / total)) };
+}
 export function historyOf({ rec = null, delivery = null, now = Date.now(), ourSideDays = [] } = {}) {
   const from = dayOf(now) - WINDOW_DAYS + 1;
   const skip = new Set(ourSideDaysIn(ourSideDays, now));
@@ -446,7 +455,8 @@ export function historyOf({ rec = null, delivery = null, now = Date.now(), ourSi
       const d = series[i];
       if (!(d >= from) || d > dayOf(now)) continue;
       const row = days.get(d) || { day: iso(d * DAY_MS).slice(0, 10) };
-      row[key] = { ok: Number(series[i + 1]) || 0, n: Number(series[i + 2]) || 0 };
+      const okN = Number(series[i + 1]) || 0, n = Number(series[i + 2]) || 0;
+      row[key] = key === "delivery" ? deliveryDayWord(okN, n) : { ok: okN, n };
       if (skip.has(d) && key !== "delivery") row.measurementIssue = OUR_SIDE_ISSUE;
       days.set(d, row);
     }

@@ -170,6 +170,8 @@ const { tools, execute } = await agent402Tools({ slugs: ["hash", "markdown-to-ht
     payment: PER_SLUG_PAYMENT,
     tools: ["extract", "hash", "render", "screenshot", "whois", "search"],
     guides: ["agent-hosts", "x402-in-5-minutes"],
+    // Site pages for the same readers, listed under Links (path, label).
+    pages: [["/sec-filings-and-crypto-stats-for-claude", "SEC filings and crypto statistics in Claude"]],
   },
   {
     slug: "ai-sdk",
@@ -953,6 +955,7 @@ ${toolCards}
         <li ${LI}><a href="${esc(registryUrl(i))}" rel="noopener" ${A}>${esc(i.pkg)} on ${esc(registryLabel(i))}</a></li>
         <li ${LI}><a href="${esc(github)}" rel="noopener" ${A}>source on GitHub</a></li>
         ${(i.guides || []).map((g) => `<li ${LI}>Guide: <a href="/guides/${esc(g)}" ${A}>${esc(guideTitles[g] || guideTitle(g))}</a></li>`).join("")}
+        ${(i.pages || []).map(([href, label]) => `<li ${LI}><a href="${esc(href)}" ${A}>${esc(label)}</a></li>`).join("")}
         <li ${LI}><a href="/integrations" ${A}>All integrations</a></li>
       </ul>
     </section>

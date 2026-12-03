@@ -10,7 +10,7 @@ read of each route's 402, and the router's own paid calls to the seller.
 | Surface | What it returns |
 |---|---|
 | `GET /api/reputation?seller=<host>` | The free summary: a `verdict` and one word per metric (`high`, `medium`, `low` or `not-enough-data`), and one row per route with its price comparison and delivery word (up to 200, with `returned`, `matched`, `complete` and `truncated`). No score, sample size or count. Cached for five minutes. |
-| `GET /api/seller-reputation?seller=<host>` | The paid detail behind those words: each metric's score, sample size, minimum and method, the paywall latency in buckets with the median and 90th percentile, each route's prices read and delivery sample, and the day-by-day history over the window. Priced in `/api/pricing`; wallet-only. |
+| `GET /api/seller-reputation?seller=<host>` | The paid detail behind those words: each metric's score, sample size, minimum and method, the paywall latency in buckets with the median and 90th percentile, each route's prices read and delivery sample, and the day-by-day history over the window (crawl and 402 outcomes per day; delivery as one word per day, never a count). Priced in `/api/pricing`; wallet-only. |
 | `POST /api/reputation/recheck?seller=<host>` | Asks for a fresh measurement of the seller. Free; answers `202` with `crawlBy` and `recordBy` (see [Corrections](#corrections)). |
 | `GET /api/index?seller=<host>` | The same summary as `reputation`, and the summary on each route row (`toolReputationLegend` states the method once). |
 | The seller card on a chain page (`/base?seller=<host>`) | One line: each metric as its word, or "not enough data". |

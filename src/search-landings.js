@@ -36,6 +36,7 @@ import { asyncProfileOf } from "./slow-routes.js";
 import { needsAsyncOrWait } from "./slow-sync-window.js";
 import { HUMAN_PRODUCTS, humanCheckoutEnabled } from "./human-checkout.js";
 import { COINGECKO_API_URL } from "./data-attribution.js";
+import { CLAUDE_NAME_NOTICE } from "./mark-notices.js";
 
 export const INSIDER_TRADES_PATH = "/insider-trades-api";
 export const CRYPTO_HISTORY_STATS_PATH = "/crypto-history-stats-api";
@@ -239,7 +240,7 @@ ${reportBlock}
 <p>Form 4 filings are public records published by the U.S. Securities and Exchange Commission on EDGAR; each row of a live answer links the filing itself, so every figure can be checked at the source. Agent402 reads them with a declared User-Agent, as SEC's access rules ask. Agent402 is not affiliated with or endorsed by the SEC.</p>
 <p>Information only, not investment advice. A Form 4 reports a trade after it happened, and says nothing about why it was made.</p>
 <h2>More</h2>
-${links([[`/tools/${list.slug}`, "Insider trades tool"], ...(report ? [[`/tools/${report.slug}`, "Insider flow report"]] : []), ...(byCard ? [["/reports", "Reports by card"]] : []), [CRYPTO_HISTORY_STATS_PATH, "Crypto history statistics"], ["/start", "First call"], ["/how-to-pay", "How to pay"]])}`;
+${links([[`/tools/${list.slug}`, "Insider trades tool"], ...(report ? [[`/tools/${report.slug}`, "Insider flow report"]] : []), ...(byCard ? [["/reports", "Reports by card"]] : []), [CRYPTO_HISTORY_STATS_PATH, "Crypto history statistics"], [CLAUDE_FILINGS_PATH, "SEC filings in Claude"], ["/start", "First call"], ["/how-to-pay", "How to pay"]])}`;
   return page(baseUrl, {
     path: INSIDER_TRADES_PATH,
     title: "Insider trades API: SEC Form 4 data for agents | Agent402",
@@ -323,7 +324,7 @@ ${pegBlock}${lookbackBlock}
 <p>The figures are computed from market data. Powered by <a href="${esc(COINGECKO_API_URL)}" rel="noopener">CoinGecko</a>; every answer carries the same credit. Agent402 is not affiliated with or endorsed by CoinGecko.</p>
 <p>Information only, not investment advice. A past return, drawdown or volatility describes what happened, and says nothing about what happens next.</p>
 <h2>More</h2>
-${links([[`/tools/${year.slug}`, "Token diligence tool"], ...(peg ? [[`/tools/${peg.slug}`, "Stablecoin depeg watch"]] : []), [INSIDER_TRADES_PATH, "Insider trades by API"], ["/start", "First call"], ["/how-to-pay", "How to pay"]])}`;
+${links([[`/tools/${year.slug}`, "Token diligence tool"], ...(peg ? [[`/tools/${peg.slug}`, "Stablecoin depeg watch"]] : []), [INSIDER_TRADES_PATH, "Insider trades by API"], [CLAUDE_FILINGS_PATH, "Crypto stats in Claude"], ["/start", "First call"], ["/how-to-pay", "How to pay"]])}`;
   return page(baseUrl, {
     path: CRYPTO_HISTORY_STATS_PATH,
     title: "Crypto history stats API: return and drawdown | Agent402",
@@ -378,7 +379,7 @@ ${credit}
 ${cryptoRows.length ? table(cryptoRows) : ""}
 <p>These routes answer figures computed here from market data: returns, drawdowns, volatility and deviations. They do not return a live price or a price series. The method behind each figure is on <a href="${CRYPTO_HISTORY_STATS_PATH}">crypto history statistics</a>.</p>
 <h2>Source and use</h2>
-<p>Filings are public records published by the U.S. Securities and Exchange Commission on EDGAR, read with a declared User-Agent as SEC's access rules ask; each filing row links its document on sec.gov. Agent402 is not affiliated with or endorsed by the SEC. The crypto figures are computed from market data powered by <a href="${esc(COINGECKO_API_URL)}" rel="noopener">CoinGecko</a>; Agent402 is not affiliated with or endorsed by CoinGecko.</p>
+<p>Filings are public records published by the U.S. Securities and Exchange Commission on EDGAR, read with a declared User-Agent as SEC's access rules ask; each filing row links its document on sec.gov. Agent402 is not affiliated with or endorsed by the SEC. The crypto figures are computed from market data powered by <a href="${esc(COINGECKO_API_URL)}" rel="noopener">CoinGecko</a>; Agent402 is not affiliated with or endorsed by CoinGecko. ${esc(CLAUDE_NAME_NOTICE)}</p>
 <p>Information only, not investment advice.</p>
 <h2>More</h2>
 ${links([["/paid-mcp-tools", "Paid MCP tools"], [INSIDER_TRADES_PATH, "Insider trades by API"], [CRYPTO_HISTORY_STATS_PATH, "Crypto history statistics"], ["/guides/pay-for-an-api-without-signing-up", "Pay without signing up"], ["/how-to-pay", "How to pay"]])}`;
