@@ -13,7 +13,7 @@
 // for the subscriber's query is what triggers a paid re-run + alert.
 import { stepProgress } from "../job-progress.js";
 import { completeSynthesis, proseOf, reportChat, costOf, settleWithin, reportReasoning, stripLeadingTitle } from "../report-synthesis.js";
-import { checkReportGrounding, sanitizeReportProse, quotedMaterial, QUOTED_MATERIAL_RULE } from "../report-grounding.js";
+import { checkReportGrounding, sanitizeReportProse, quotedMaterial, QUOTED_MATERIAL_RULE, sourceLine } from "../report-grounding.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { GOV_TOOLS } from "./gov-kit.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
@@ -180,7 +180,7 @@ Write a clear, well-structured report of up to ${t.words} words with these secti
     // Every number the model wrote, traced to the material it was given (src/report-grounding.js).
     const grounding = checkReportGrounding(prose, synthPrompt);
     const header = `# FDA Recall Report: ${query}\n\n**${pr.items.length} most recent of ${pr.totalAll} record${pr.totalAll === 1 ? "" : "s"}** (${pr.events} recall event${pr.events === 1 ? "" : "s"} among those shown) across ${Object.keys(pr.status).length} FDA enforcement feed${Object.keys(pr.status).length === 1 ? "" : "s"} · ${ongoing} of the shown records ongoing\n`;
-    const sourceList = numbered.map((s) => `[${s.n}] ${s.title} - ${s.url}`).join("\n");
+    const sourceList = numbered.map((s) => sourceLine(s)).join("\n");
     const report = `${header}\n${prose}\n\n## Sources\n${sourceList}`;
 
     // 4) DATA APPENDIX.

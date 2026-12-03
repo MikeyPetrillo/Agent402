@@ -486,5 +486,23 @@ eq(out.meta.legs_produced, 3, "all three content legs produced on the happy path
   ok(o.sources.every((x) => !/\n/.test(x.title)), "no source title carries a line break from a name");
 }
 
+// ---------------------------------------------------------------------------
+// 15. A filing's document description is the filer's text, and a leg's source
+//     title can carry a filer's name: the filings table writes the description
+//     as an escaped link label, and the Sources list writes every title
+//     escaped and every URL with its markup characters encoded
+// ---------------------------------------------------------------------------
+{
+  const DESC = "Quarterly **bold** [x](https://e.x/x) | cell";
+  const filings = { ...FILINGS, filings: FILINGS.filings.map((f, i) => (i ? f : { ...f, description: DESC })) };
+  const legSrc = { n: 1, title: "Form 4 filed 2026-08-05 by **EVIL** `tick` | cell - SEC EDGAR", url: "https://www.sec.gov/i1/[x](y)" };
+  const st = stubs({ probeCompanyFilings: async () => filings, runInsider: async () => ({ report: "## Snapshot\nOne Form 4 [1].", company: "Apple Inc.", ticker: "AAPL", cik: CIK, sources: [legSrc], tables: [], meta: {} }) });
+  const o = await st.handler({ ticker: "AAPL" });
+  const row = o.report.split("\n").find((l) => l.startsWith("| 10-Q |")) || "";
+  ok(row.includes("[Quarterly \\*\\*bold\\*\\* \\[x\\](https://e.x/x) \\| cell](") && row.split(/(?<!\\)\|/).length === 6, `the filings table writes a filer's description as one escaped link label in its own cell (${row.slice(0, 160)})`);
+  const srcLine = (o.report.split("\n## Sources\n")[1] || "").split("\n").find((l) => l.includes("EVIL")) || "";
+  ok(srcLine.includes("by \\*\\*EVIL\\*\\* \\`tick\\` \\| cell - SEC EDGAR - https://www.sec.gov/i1/%5Bx%5D(y)"), `a Sources title is escaped and its URL cannot open a link (${srcLine})`);
+}
+
 console.log(`\n[ticker-pack] ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

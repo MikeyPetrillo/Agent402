@@ -114,7 +114,7 @@ for (const f of ["src/tools/token-brief-kit.js", "src/tools/token-risk-kit.js"])
   // The class: the code-built markdown of the token brief (its header and
   // source lines) reads the name, symbol and source titles through the helper.
   const src = readFileSync(new URL("../src/tools/token-brief-kit.js", import.meta.url), "utf8");
-  ok(/markdownTokenLabel\(name, TOKEN_NAME_MAX\)/.test(src) && /markdownTokenLabel\(symbol, TOKEN_SYMBOL_MAX\)/.test(src) && /Brief: \$\{mdName \|\| mint\}\$\{mdSymbol \?/.test(src) && /\$\{markdownText\(s\.title\)\}/.test(src), "the token brief header and source lines escape the minter's text");
+  ok(/markdownTokenLabel\(name, TOKEN_NAME_MAX\)/.test(src) && /markdownTokenLabel\(symbol, TOKEN_SYMBOL_MAX\)/.test(src) && /Brief: \$\{mdName \|\| mint\}\$\{mdSymbol \?/.test(src) && /numbered\.map\(\(s\) => sourceLine\(s\)\)/.test(src) && /export function sourceLine\(s, note = ""\) \{\n  return `\[\$\{s\.n\}\] \$\{sourceTitleText\(s\.title\)\}/.test(readFileSync(new URL("../src/report-grounding.js", import.meta.url), "utf8")), "the token brief header and source lines escape the minter's text");
   for (const f of ["src/tools/token-brief-kit.js", "src/tools/token-risk-kit.js", "src/tools/token-safety-kit.js"]) {
     const code = readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
     ok(!/`#{1,3} [^`\n]*\$\{(?:name|symbol|tokenName|tokenSymbol)\b/.test(code), `${f} builds no markdown heading from a raw name or symbol`);
