@@ -162,6 +162,15 @@ const dates = (start, n) => Array.from({ length: n }, (_, k) => day(Date.parse(`
   ok(w.period === "weekly" && new URL(fetched.at(-1)).searchParams.has("weekly"), "seasonal: weekly is the default");
   const e = await errOf(() => tool("seasonal-outlook").handler({ lat: 1, lon: 1, period: "daily" }));
   ok(e?.statusCode === 400 && /"period"/.test(e.message), "seasonal: another period is a 400");
+  {
+    // ECMWF's statement and liability disclaimer ride the answer, its example
+    // and the catalog text (Open-Meteo's seasonal API docs ask for it).
+    const { ECMWF_CREDIT, ECMWF_ATTRIBUTION, ATTRIBUTIONS, attributionTailOf } = await import("../src/data-attribution.js");
+    const t = tool("seasonal-outlook");
+    ok(/European Centre for Medium-Range Weather Forecasts \(ECMWF\)\. Source www\.ecmwf\.int\. ECMWF does not accept any liability/.test(ECMWF_CREDIT), "seasonal: the ECMWF credit carries its source and disclaimer");
+    ok(m.credit === ECMWF_CREDIT && w.credit === ECMWF_CREDIT && t.discovery.output.example.credit === ECMWF_CREDIT, "seasonal: the answer and its published example carry the ECMWF credit");
+    ok(t.attribution === "open-meteo-ecmwf" && attributionTailOf(t.description) === ATTRIBUTIONS["open-meteo-ecmwf"] && t.description.endsWith(ECMWF_ATTRIBUTION), "seasonal: the catalog text ends with the Open-Meteo and ECMWF sentences");
+  }
 }
 
 // ---------------------------------------------------------------------------
