@@ -104,8 +104,8 @@ const daySpendEnv = (env) => {
   return Math.round(n * 1e6) / 1e6;
 };
 // RETURNING_WALLET_MIN_PRICE_USD: no discounted quote goes under this price,
-// and a route listed at or under it is never discounted (one settlement costs
-// about that much, so a lower price would sell under it). 0 lifts the floor.
+// and a route listed at or under it is never discounted (the least price a
+// discounted quote may name). 0 lifts the floor.
 // A malformed, negative or larger value reads as the default.
 const minPriceEnv = (env) => {
   const raw = String(env.RETURNING_WALLET_MIN_PRICE_USD ?? "").trim();
