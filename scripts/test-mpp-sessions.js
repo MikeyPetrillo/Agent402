@@ -715,6 +715,9 @@ await test("a wallet this server blocked cannot open or use a session; nothing i
     assert.equal(b.res.status, 403, "a voucher from a blocked wallet is refused");
     assert.equal(s.charged.length, 1, "and is not charged");
     assert.equal((await channelOf(s, id)).spent, U(0.01), "nothing more is held on the channel");
+    // The control call's keep lands just after its 200 (an atomic store step):
+    // wait for it, then no hold is left.
+    await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 5_000 });
     assert.deepEqual(await s.store.holds.list(), []);
   } finally { blockedWallets.__resetRuntimeBlockedWallets(); }
   await s.app.close();
