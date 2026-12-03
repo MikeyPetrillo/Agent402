@@ -18,6 +18,7 @@ import { completeSynthesis, proseOf, reportChat, costOf, reportReasoning, stripL
 import { checkReportGrounding, sanitizeReportProse, quotedMaterial, flatName, markdownText, cleanSourceTitle, sourceLine, NAME_MAX_CHARS, nameWithholder, QUOTED_MATERIAL_RULE } from "../report-grounding.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { resolveCompany, eftsSearch, fetchXmlText, issuerHits } from "./edgar-kit.js";
+import { exactElementText, exactElements } from "./edgar-xml.js";
 import { mapLimit } from "./map-limit.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { notChargedHere } from "../not-charged.js";
@@ -55,13 +56,16 @@ const TICKER_RE = /^[A-Z][A-Z0-9.\-]{0,9}$/;
 
 // --- Form 4 XML parsing (regex over a small, fixed vocabulary; the ownership
 // schema is stable and our needs are a handful of leaf values) ---------------
-const tag = (xml, name) => { const m = xml.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`)); return m ? m[1].trim() : ""; };
+// Found by one forward search per tag (edgar-xml.js), not a lazy regular
+// expression: the filer writes this document, and a lazy pattern restarts at
+// every unclosed opening tag.
+const tag = (xml, name) => exactElementText(xml, name).trim();
 // Nested tags inside a value (a <footnoteId/> in expirationDate) are dropped by
 // stripXmlTags - the split-on-"<" walk, not a regex (CodeQL js/incomplete-
 // multi-character-sanitization); it is a function declaration, so hoisted.
 const val = (xml, name) => { const inner = tag(xml, name); const v = inner ? (tag(inner, "value") || inner) : ""; return stripXmlTags(v).replace(/\s+/g, " ").trim(); };
 // Opening tag may carry attributes (Form 4 footnotes are `<footnote id="F1">`).
-const blocks = (xml, name) => [...xml.matchAll(new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`, "g"))].map((m) => m[1]);
+const blocks = (xml, name) => exactElements(xml, name);
 
 /** Text content of an XML fragment: drops every tag by splitting on "<" and
  *  keeping what follows each tag's closing ">" (no regex, so there is nothing a

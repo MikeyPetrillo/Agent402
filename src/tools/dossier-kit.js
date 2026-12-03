@@ -18,6 +18,9 @@ import { checkReportGrounding, sanitizeReportProse, quotedMaterial, quotedSource
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { EDGAR_TOOLS, fetchXmlText, isAnnualPeriod, isQuarterPeriod, periodMonths } from "./edgar-kit.js";
+import { filingText } from "./edgar-doc-text.js";
+import { filingTextOffThread } from "./edgar-offthread.js";
+export { filingText };
 import { FINANCE_TOOLS } from "./finance-kit.js";
 import { stockQuoteEnabled } from "./stock-provider.js";
 import { testSeamOn } from "../test-seams.js";
@@ -153,21 +156,6 @@ export const EXCERPT_TERMS = [
 ];
 const EXCERPT_WINDOW = 520;
 
-/** Strip a filing's HTML/iXBRL to readable text. Pure. */
-export function filingText(html) {
-  return String(html || "")
-    // Inline XBRL keeps its context/unit definitions in a hidden <ix:header>;
-    // as text it is member ids and CIKs, not prose.
-    .replace(/<ix:header[^>]*>[\s\S]*?<\/ix:header>/gi, " ")
-    .replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, " ")
-    .replace(/<\/(p|div|tr|li|h\d|table|br)>/gi, " \n")
-    .replace(/<[^>]+>/g, " ")
-    // Entities: `&amp;` is decoded LAST so an encoded "&amp;lt;" cannot be
-    // double-unescaped into a "<" (CodeQL js/double-escaping).
-    .replace(/&nbsp;|&#160;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#8217;|&rsquo;/g, "'").replace(/&#8220;|&#8221;|&ldquo;|&rdquo;/g, '"').replace(/&#\d+;|&(?!amp;)[a-z]+;/gi, " ").replace(/&amp;/g, "&")
-    .replace(/[ \t\r\f\v]+/g, " ").replace(/\s*\n\s*/g, "\n").replace(/\n{2,}/g, "\n").trim();
-}
-
 /** Verbatim windows around EXCERPT_TERMS from a filing's text, deduped by
  *  overlap, bounded by `maxChars`. Terms earlier in the list win the budget.
  *  `extraTerms` (e.g. the bridge's own line names) go first. Pure. */
@@ -284,9 +272,13 @@ async function pullFilingExcerpts(filings, { bridge = null, maxChars = 6_000, ma
   const pick = filings.find((f) => f?.form === "10-Q" && f.url) || filings.find((f) => f?.form === "10-K" && f.url);
   if (!pick) return { filing: null, excerpts: [], note: "no 10-Q/10-K document URL" };
   try {
-    const html = await fetchText(pick.url);
+    // At most three UTF-8 bytes per UTF-16 unit: a read of 3 x maxDocBytes
+    // (and one character more) holds the first maxDocBytes units of any
+    // document, and nothing past them is read. The text is taken in the EDGAR parse worker, never on the serving
+    // thread: the filer wrote the bytes.
+    const html = await fetchText(pick.url, { maxBytes: maxDocBytes * 3 + 4, truncate: true });
     if (typeof html !== "string") return { filing: pick, excerpts: [], note: "unreadable" };
-    const text = filingText(html.length > maxDocBytes ? html.slice(0, maxDocBytes) : html);
+    const text = await filingTextOffThread(html.length > maxDocBytes ? html.slice(0, maxDocBytes) : html);
     const extraTerms = bridge && !bridge.explained ? [] : (bridge ? ["interest and other", "non-operating", "nonoperating"] : []);
     return { filing: pick, excerpts: extractFilingExcerpts(text, { maxChars, extraTerms }), note: null, textChars: text.length };
   } catch (e) {

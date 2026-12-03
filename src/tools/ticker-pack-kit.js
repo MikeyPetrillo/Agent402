@@ -43,7 +43,8 @@ import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { stoppedForLength, trimToCompleteBlock, reportChat, costOf, textOf, reportReasoning, stripLeadingTitle } from "../report-synthesis.js";
 import { checkReportGrounding, combineGrounding, sanitizeReportProse, cleanSourceTitle, quotedMaterial, flatName, markdownText, sourceLine, sourceLink, nameWithholder, NAME_MAX_CHARS, QUOTED_DATA_RULE } from "../report-grounding.js";
-import { resolveCompany, eftsSearch, edgarGetJson, parse13fInformationTable, fetchXmlText, edgarUserAgent } from "./edgar-kit.js";
+import { resolveCompany, eftsSearch, edgarGetJson, fetchXmlText, edgarUserAgent } from "./edgar-kit.js";
+import { parse13fInformationTable, nextInfoTableBlock, prefixedElement } from "./edgar-xml.js";
 import { secPaced } from "./sec-rate.js";
 import { mapLimit } from "./map-limit.js";
 import { makeDossierHandler, DOSSIER_TIERS } from "./dossier-kit.js";
@@ -190,9 +191,6 @@ export function normIssuerName(s) {
     .trim();
 }
 
-const XML_NAME_RE = /<(?:[A-Za-z0-9_]+:)?nameOfIssuer>([\s\S]*?)<\/(?:[A-Za-z0-9_]+:)?nameOfIssuer>/i;
-const XML_CUSIP_RE = /<(?:[A-Za-z0-9_]+:)?cusip>([\s\S]*?)<\/(?:[A-Za-z0-9_]+:)?cusip>/i;
-const XML_BLOCK_RE = /<(?:[A-Za-z0-9_]+:)?infoTable>([\s\S]*?)<\/(?:[A-Za-z0-9_]+:)?infoTable>/i;
 
 /** Only ever an EDGAR archive path we assembled ourselves. The accession and
  *  the attachment filename come from the full-text index, so they are checked
@@ -224,23 +222,29 @@ export async function scanInfoTableForIssuer(url, state, opts = {}) {
   if (!res || !res.ok) throw new Error(`EDGAR XML HTTP ${res ? res.status : "no-response"}`);
   const dec = new TextDecoder("utf-8");
   let buf = "", bytes = 0, totalRows = 0, truncated = false;
-  const kept = [];
+  const rows = [];
+  // Each pass reads the buffer once (edgar-xml.js finds a block, and a field
+  // inside it, without restarting at every unclosed opening tag), and a kept
+  // block is parsed as it is found, so one turn never holds more than the
+  // buffer's own length of work.
   const drain = () => {
+    let at = 0;
     for (;;) {
-      const m = buf.match(XML_BLOCK_RE);
+      const m = nextInfoTableBlock(buf, at);
       if (!m) break;
       totalRows++;
-      const block = m[1];
-      const name = (block.match(XML_NAME_RE)?.[1] || "").trim();
-      const cusip = (block.match(XML_CUSIP_RE)?.[1] || "").trim().toUpperCase();
+      const block = m.inner;
+      const name = prefixedElement(block, "nameOfIssuer") || "";
+      const cusip = (prefixedElement(block, "cusip") || "").toUpperCase();
       const nameHit = normIssuerName(name) === state.want && state.want.length > 0;
       const cusipHit = state.cusip6 ? cusip.slice(0, 6) === state.cusip6 : false;
       if (nameHit || cusipHit) {
         if (nameHit && !state.cusip6 && cusip.length >= 6) state.cusip6 = cusip.slice(0, 6);
-        kept.push(m[0]);
+        for (const r of parse13fInformationTable(buf.slice(m.at, m.end), reportDate)) rows.push(r);
       }
-      buf = buf.slice(m.index + m[0].length);
+      at = m.end;
     }
+    if (at > 0) buf = buf.slice(at);
     // Nothing matched in a long stretch: keep only a tail large enough that no
     // single block can be split across the trim.
     if (buf.length > 400_000) buf = buf.slice(-100_000);
@@ -262,7 +266,7 @@ export async function scanInfoTableForIssuer(url, state, opts = {}) {
   }
   buf += dec.decode();
   drain();
-  return { rows: kept.length ? parse13fInformationTable(kept.join("\n"), reportDate) : [], totalRows, bytes, truncated };
+  return { rows, totalRows, bytes, truncated };
 }
 
 /** Fold one manager's rows for this issuer into a position summary.

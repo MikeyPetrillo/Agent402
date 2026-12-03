@@ -13,6 +13,9 @@ paths:
   - "src/tools/image-*.js"
   - "src/inline-image.js"
   - "src/tools/markdown-*.js"
+  - "src/tools/edgar-offthread.js"
+  - "src/tools/edgar-parse-worker.js"
+  - "src/tools/edgar-xml.js"
   - "scripts/fetch-tessdata.js"
   - "Dockerfile"
 ---
@@ -77,7 +80,14 @@ Loaded when a media, document or worker-pool tool file is read.
   2 MB slices between turns and transferred, under a 5 s deadline from the call: a probe waits for a
   worker inside it, and one still parsing at it answers null and its worker is terminated (the next
   probe starts a fresh one). A refused or timed-out probe answers null and the file is measured by
-  decoding. Suite: `scripts/test-audio-probe-bound.js`. html-frames runs in its own jitless browser; a payer's failed documents are bounded to
+  decoding. Suite: `scripts/test-audio-probe-bound.js`. Filer-written EDGAR documents: a 13F information table
+  is refused past `EDGAR_13F_MAX_BYTES` (64 MB; from index.json's size, Content-Length, then the
+  count) and parsed in a two-worker pool (`edgar-offthread.js`, `edgar-parse-worker.js`; the
+  restricted thread env, a heap limit, 200,000 rows at most, rows back 2,000 per message) under
+  `EDGAR_PARSE_DEADLINE_MS` (8 s) from the call; the dossier's and filing watch's document text
+  run there too. Every other form read is capped at `EDGAR_XML_MAX_BYTES` (4 MB) and read with the
+  linear readers in `edgar-xml.js`, never a lazy `[\s\S]*?` expression. Suite:
+  `scripts/test-edgar-xml-bounds.js`. html-frames runs in its own jitless browser; a payer's failed documents are bounded to
   `HTML_FRAMES_FAIL_MAX` (default 5, per replica) per `HTML_FRAMES_FAIL_WINDOW_MS` (10 minutes),
   then a 429 with Retry-After. ffmpeg, ffprobe and Chromium start with `childEnv()`
   (`src/tools/child-env.js`), an allowlist of environment variables, so no key reaches a child
