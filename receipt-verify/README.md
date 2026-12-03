@@ -6,7 +6,7 @@ rail and chain, and the settlement transaction. You check it against the
 server's published public keys, fetched once and pinned, with no further
 network access and nothing to trust but the signature.
 
-Zero dependencies (Node 18 or later, `node:crypto`).
+Zero dependencies (Node.js 22 or later, `node:crypto`).
 
 ## What a receipt is
 

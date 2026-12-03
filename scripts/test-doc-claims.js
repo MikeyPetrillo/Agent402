@@ -34,8 +34,15 @@ const PACKAGE_NODE_FLOOR = ">=22";
 
 // --- every published package declares a runtime it supports ----------------
 {
-  const dirs = ["mcp", "client", "tollbooth", "openclaw", ...readdirSync(join(root, "adapters"), { withFileTypes: true })
+  // Derived, never a hand list: every top-level folder with its own
+  // package.json (a new package is held to the floor the day it lands) and
+  // every adapter. Private ones (the facilitator) are skipped below.
+  const topLevel = readdirSync(root, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && d.name !== "node_modules" && !d.name.startsWith(".") && read(`${d.name}/package.json`))
+    .map((d) => d.name);
+  const dirs = [...topLevel, ...readdirSync(join(root, "adapters"), { withFileTypes: true })
     .filter((d) => d.isDirectory()).map((d) => `adapters/${d.name}`)];
+  ok(["mcp", "client", "tollbooth", "openclaw", "receipt-verify"].every((d) => dirs.includes(d)), `the package list is derived and holds every known package (${topLevel.join(", ")})`);
   const missing = [];
   for (const d of dirs) {
     const pkg = read(`${d}/package.json`);
@@ -105,7 +112,7 @@ const PACKAGE_NODE_FLOOR = ">=22";
     ok(nodeOf(h.after) !== null && nodeOf(h.after) === nodeOf(h.first), `the step after it restores the lane's own Node (${nodeOf(h.after)} vs ${nodeOf(h.first)})`);
     const run = String(h.st.run || "");
     ok(run.includes(`grep -q '^v${floorMajor}\\.'`), "the step fails unless the running Node is on the floor line");
-    for (const t of ["tollbooth/test.js", "tollbooth/edge.test.js", "tollbooth/features.test.js", "tollbooth/tempo.test.js", "mcp/test-init.js", "mcp/test-first-run.js", "openclaw/test.js", "scripts/test-tls-distrust.js"]) {
+    for (const t of ["tollbooth/test.js", "tollbooth/edge.test.js", "tollbooth/features.test.js", "tollbooth/tempo.test.js", "mcp/test-init.js", "mcp/test-first-run.js", "openclaw/test.js", "receipt-verify/test.js", "scripts/test-tls-distrust.js"]) {
       ok(run.includes(`node ${t}`), `the floor step runs ${t}`);
     }
     ok(!/npm (ci|i|install)\b|npx /.test(run) && !h.st.env, "the floor step installs nothing and takes no credential");

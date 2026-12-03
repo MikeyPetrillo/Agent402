@@ -1087,13 +1087,14 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - name: Published packages on their Node floor (tollbooth, MCP setup, OpenClaw plugin, TLS distrust; offline)
+      - name: Published packages on their Node floor (tollbooth, MCP setup, OpenClaw plugin, receipt verifier, TLS distrust; offline)
         run: |
           node --version | grep -q '^v22\.'
           node tollbooth/test.js && node tollbooth/edge.test.js && node tollbooth/features.test.js && node tollbooth/tempo.test.js
           node mcp/test-init.js
           node mcp/test-first-run.js
           node openclaw/test.js
+          node receipt-verify/test.js
           node scripts/test-tls-distrust.js
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
