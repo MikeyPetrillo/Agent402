@@ -47,6 +47,7 @@ import { priceUsdOf } from "../price-usd.js";
 import { publicNetworks } from "../public-networks.js";
 import { quoteWarmerStatus } from "../tools/databento.js";
 import { receiptStoreCounts } from "../receipt-store.js";
+import { offerSigningCounts } from "../offer-signing.js";
 import { recentSlowPaidCalls, slowPaidMsFromEnv, slowPaidVerdict } from "../slow-paid-calls.js";
 import { redactSecrets } from "../tools/redact.js";
 import { reputationStatus } from "../seller-reputation.js";
@@ -154,8 +155,10 @@ app.get("/__operator/perf.json", (req, res) => {
   res.set("Cache-Control", "no-store").json({ stateQueries: stateQueryStats(), loop: loopLagStatus(), recentStalls: recentStalls(), activeJobs: activeJobs(), inFlight: inFlightCount(), shed: shedStatus(), chainSellerViews: chainSellerViewMemo.stats(), routerPool: routerPoolStatus(), discoveryCpuSpentMs: discoveryCpuBudget.spent(), discovery: discoveryGateStatus(), discoverySnapshots: DISCOVERY_SNAPSHOTS.status(), paidPhases: paidPhaseSummary(), slowPaid: { verdict: slowPaidVerdict(3600_000, Date.now(), SERVING.slowPaidMs), recent: recentSlowPaidCalls() }, stockQuoteWarmer: quoteWarmerStatus(), containedTurns: containedTurnsSummary(), brokenListings: brokenListingsSummary(),
     // Counts and labels only: the signed-receipt store's backend and its
     // stored, skipped, failed and dropped counts; the reputation pass's state;
-    // the Solana facilitator split's health (null when it is not configured).
-    receiptStore: receiptStoreCounts(), reputation: reputationStatus(), solanaFacilitatorSplit: svmSplitStatus(),
+    // the Solana facilitator split's health (null when it is not configured);
+    // the offer signer's cache hits, signatures, skips, failures, withheld
+    // headers and cache size (counts only, never a key).
+    receiptStore: receiptStoreCounts(), reputation: reputationStatus(), solanaFacilitatorSplit: svmSplitStatus(), offerSigning: offerSigningCounts(),
     routes: routeTimings({ top: Math.min(200, parseInt(req.query.top, 10) || 40), minSamples: Math.max(1, parseInt(req.query.min, 10) || 5) }) });
 });
 // One short CPU-profile window on demand (stall attribution without the
