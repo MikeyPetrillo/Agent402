@@ -1100,6 +1100,41 @@ await test("a 200 whose keep never took its hold off the list (marked kept) is n
   await s.app.close();
 });
 
+await test("a hang-up whose kept mark reports failure on every try is counted unrecovered and named; the status word reads attention", async () => {
+  const st = freshStore();
+  const faults = { loseMarkAck: false };
+  // The mark lands, then its answer is lost: the worst case, nothing refunds it.
+  const store = { ...st, accepts: { ...st.accepts, async update(id, fn) { const out = await st.accepts.update(id, fn); if (faults.loseMarkAck) throw new Error("connection reset after commit"); return out; } } };
+  const logs = [];
+  const s = await scene({ store, app: { slowMs: 400, hangupAt: "end", hangup: () => ({ ...OWED_VERDICT, log: (m) => logs.push(m) }) } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId.toLowerCase();
+  await waitUntil(async () => (await store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  // CONTROL: a normal owed hang-up counts nothing.
+  await hangUpOn(s);
+  await waitUntil(() => s.app.hangups.length === 1, { deadlineMs: 15_000 });
+  assert.ok((await s.app.hangups[0].decision.decided).row);
+  assert.equal(sessions.mppSessionStatus({ full: true }).unrecovered, 0);
+  assert.ok(!sessions.mppSessionStatus({ full: true }).reasons.includes("unrecovered"));
+  sessions.__setMppSessionKeepRoundsForTests({ rounds: 2, pauseMs: 50 });
+  faults.loseMarkAck = true;
+  try {
+    await hangUpOn(s);
+    await waitUntil(() => s.app.hangups.length === 2, { deadlineMs: 15_000 });
+    const d = await s.app.hangups[1].decision.decided;
+    assert.equal(d.row, undefined, "not booked blindly");
+    const w = sessions.mppSessionStatus({ full: true });
+    assert.equal(w.unrecovered, 1, "counted unrecovered");
+    assert.ok(w.reasons.includes("unrecovered"));
+    assert.equal(sessions.mppSessionStatus().status, "attention", "the status word pages");
+    const callId = s.app.hangups[1].req && sessions.mppSessionCallOf(s.app.hangups[1].req).callId;
+    const line = logs.find((m) => m.includes("UNRECOVERED"));
+    assert.ok(line && line.includes(callId) && line.includes(id), "the log names the call and its channel");
+    assert.ok(!line.toLowerCase().includes(String(s.buyer.account.address).toLowerCase()), "and no payer address");
+  } finally { faults.loseMarkAck = false; sessions.__setMppSessionKeepRoundsForTests(null); }
+  await s.app.close();
+});
+
 await test("a voucher accepted whose acknowledgement was lost: 503, nothing runs, given back at once", async () => {
   const f = faultyStore(freshStore());
   const s = await scene({ store: f.store });

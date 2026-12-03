@@ -759,6 +759,10 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 // A call whose buyer left before the first byte keeps its lease while its
 // route runs, at most this long (a route that never ends its answer).
 const HANGUP_LEASE_CAP_MS = 30 * 60_000;
+// How often a hung-up call's owed branch asks a store that does not answer.
+let keepRounds = { rounds: 10, pauseMs: 2_000 };
+/** Tests: the owed branch's rounds and pause (null restores the defaults). */
+export function __setMppSessionKeepRoundsForTests(v) { keepRounds = v ? { ...keepRounds, ...v } : { rounds: 10, pauseMs: 2_000 }; }
 /** Renew a running call's lease on its hold. Resolves "renewed", "taken"
  *  (the sweep reclaimed it, or it is off the list) or "unknown". */
 async function renewHold(call, leaseMs) {
@@ -930,7 +934,7 @@ const hungUpDecided = new WeakMap();
  * `onCreditRefused(row, how)`. One decision per request: exactly one of
  * credit, owed or keep.
  */
-export function mppSessionHungUp(req, { forgiven = false, spent = false, lastingEffect = false, reason = null, row = {}, onCredited = () => {}, onCreditRefused = () => {} } = {}) {
+export function mppSessionHungUp(req, { forgiven = false, spent = false, lastingEffect = false, reason = null, row = {}, onCredited = () => {}, onCreditRefused = () => {}, log = console.warn } = {}) {
   const call = mppSessionCallOf(req);
   if (!call) return null;
   const prior = hungUpDecided.get(req);
@@ -967,9 +971,9 @@ export function mppSessionHungUp(req, { forgiven = false, spent = false, lasting
     call.state = "hung-up-charged";
     const decided = (async () => {
       let how = "unmarked";
-      for (let round = 0; round < 10 && (how === "unknown" || how === "unmarked"); round++) {
+      for (let round = 0; round < keepRounds.rounds && (how === "unknown" || how === "unmarked"); round++) {
         how = await keepHold(call);
-        if (how === "unknown" || how === "unmarked") await pause(2_000);
+        if (how === "unknown" || how === "unmarked") await pause(keepRounds.pauseMs);
       }
       return how;
     })().then((how) => {
@@ -982,8 +986,15 @@ export function mppSessionHungUp(req, { forgiven = false, spent = false, lasting
         // The sweep's credit, asked again under the same key: applied once.
         final = { credited: true, outcome: creditMppSessionCall(call).then(async (c) => { if (c !== "unknown" && c !== "failed") await dropHold(call); return c; }) };
       } else {
-        // The kept mark never landed: the hold stays listed with its lease
-        // stopped, so the sweep gives it back. That credit is the outcome.
+        // The kept mark reported failure on every try: the hold stays listed
+        // with its lease stopped. If the mark truly did not land, the sweep
+        // gives it back; if it landed unacknowledged, the sweep reads it kept
+        // and nothing is owed or given back. Neither is booked blindly: the
+        // call is counted unrecovered (the status word reads attention) and
+        // named for the operator to reconcile by hand.
+        health.unrecovered++;
+        health.unrecoveredAt = Date.now();
+        try { log(`[mpp-session] UNRECOVERED: a hang-up's hold could not be decided (store did not answer); reconcile call ${call.callId} on channel ${call.channelId} by hand`); } catch { /* logging only */ }
         final = { credited: true, outcome: Promise.resolve("left-to-sweep") };
       }
       hungUpDecided.set(req, final);
