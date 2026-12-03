@@ -86,7 +86,8 @@ for (const [i, a] of CONTROLS.entries()) ok(scanPersonData(a) === null, `control
 }
 
 // 4. On the buy path: the answer is withheld, uncharged, and the seller is not
-// bought from again once two distinct payers' answers held a hit.
+// bought from again once two distinct payers' answers held a hit (a weak hit,
+// a name beside a job alone, withholds and does not bar).
 {
   const tier = { slug: "route-execute-max", execPriceUsd: 0.55, underlyingMaxUsd: 0.5 };
   for (const c of CASES) {
@@ -103,8 +104,12 @@ for (const [i, a] of CONTROLS.entries()) ok(scanPersonData(a) === null, `control
       try { out = await tool.handler({ task: "company enrichment for acme.example", include: "external" }, req); } catch (e) { threw = e; }
       ok(out === null && threw?.statusCode === 502 && !/Jane|Doe|jdoe|Roe/.test(String(threw?.message)), `${c.listing.name}: with no judgment at all, the bought answer is withheld with a 502 (never settled) that carries none of it (${threw?.statusCode ?? "delivered"})`);
       await new Promise((r) => setTimeout(r, 5));
-      const second = ip.endsWith(".2");
-      ok(req.__routerRun?.peopleDataRefused === "delivery" && peopleDataBarred(c.listing.seller) === second, `${c.listing.name}: the run records the refusal; the seller is ${second ? "not bought from again after a second payer's hit" : "not barred on one payer's hit"}`);
+      // A name beside a job alone is a weak hit: withheld, and it bars the
+      // seller only at BAR_MIN_WEAK_HITS; every other pattern bars it at a
+      // second payer's hit.
+      const weak = scanPersonData(c.answer)?.weak === true;
+      const second = ip.endsWith(".2") && !weak;
+      ok(req.__routerRun?.peopleDataRefused === "delivery" && peopleDataBarred(c.listing.seller) === second, `${c.listing.name}: the run records the refusal; the seller is ${second ? "not bought from again after a second payer's hit" : weak ? "withheld but not barred on a weak hit" : "not barred on one payer's hit"}`);
     }
   }
   // Control: a company answer is delivered.

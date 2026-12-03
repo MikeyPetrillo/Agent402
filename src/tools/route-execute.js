@@ -22,7 +22,7 @@
 // price instead.
 import { isOwnPayoutAddress } from "../own-wallets.js";
 import { sellerListedOnly } from "../router-listed-only.js";
-import { scanPersonData, peopleDataBarred, barSellerForPeopleData } from "../router-people-delivery.js";
+import { scanPersonData, peopleDataBarred, barSellerForPeopleData, peopleDataExcluded, unscannedHeld, noteUnscannedAnswer } from "../router-people-delivery.js";
 import { createHash } from "node:crypto";
 import { paymentHeaderOf, payerFromRequest } from "../payer.js";
 import { decodePaymentHeader } from "../payment-header.js";
@@ -937,6 +937,13 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             lastErr = bad(`The router lists that outside seller and does not buy from it: an answer it bought there held personal data about an individual. A buyer can pay it directly. Nothing was spent.${notChargedOn(req)}`, 409);
             if (hasNext) continue; throw lastErr;
           }
+          // Nor, for now, a seller whose paid answers the scan could not read
+          // in full UNSCANNED_MAX times inside the window.
+          if (unscannedHeld(ext.url) || unscannedHeld(ext.seller)) {
+            traceStep(req, "skip", { origin: ext.seller, reason: "unscanned_answers" });
+            lastErr = bad(`The router is not buying from that outside seller for now: its recent answers were too large to check in full for personal data about an individual. A buyer can pay it directly. Nothing was spent.${notChargedOn(req)}`, 409);
+            if (hasNext) continue; throw lastErr;
+          }
           // Never a listing that sells personal data about a person
           // (peopleDataVerdict: the rule, then the people-data judge for a
           // people-adjacent listing the rule passed), read here at buy time
@@ -1042,10 +1049,21 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // its verified payload names (src/non-evm-payer.js), so a buyer on
           // those rails keeps one ceiling across IPs. The global ceiling in
           // external-spend-guard.js bounds every payer key together.
+          // A credits caller is keyed on its credits key id (one buyer across
+          // IPs, never two buyers behind one IP).
           const spendPayer = payerFromRequest(req)
             || (req?.mppTempoSender ? `tempo:${req.mppTempoSender}` : null)
             || (req ? await nonEvmPayerFromRequest(req) : null)
+            || (req?.creditsSettled === true && typeof req.creditsKeyId === "string" && req.creditsKeyId ? `credits:${req.creditsKeyId}` : null)
             || (req?.ip ? `ip:${req.ip}` : null);
+          // A payer whose answer at this seller held a person's data is not
+          // routed to it again (src/router-people-delivery.js), before
+          // anything is reserved or spent.
+          if (peopleDataExcluded(ext.url, spendPayer) || peopleDataExcluded(ext.seller, spendPayer)) {
+            traceStep(req, "skip", { origin: ext.seller, reason: "people_data_delivered" });
+            lastErr = bad(`The router does not buy from that outside seller for this payer: an answer it bought there for this payer held personal data about an individual. Nothing was spent.${notChargedOn(req)}`, 409);
+            if (hasNext) continue; throw lastErr;
+          }
           // Book the WORST CASE this call could cost, not the seller's declared
           // price. `cap` is what payExternal will refuse to exceed, so it is the
           // real exposure; the declared price is one seller-controlled document
@@ -1265,7 +1283,10 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // seller's own content is read: what the router sent it (the
           // params, the URL's query) is an echo, never a hit. The seller is
           // never bought from again for people data once answers to two
-          // distinct payers held a hit, so one buyer cannot bar it. Money
+          // distinct payers held a hit (or three hits from any payers), so
+          // one buyer cannot bar it on one hit, and the payer is not routed
+          // to that seller again after its first hit. An unscanned answer the
+          // router paid for is counted against the seller. Money
           // that left for it stays booked as spent; no other seller is tried
           // after a paid one, and an unpaid one is passed over like a failed
           // one.
@@ -1276,9 +1297,12 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
               const spentUsd = unpaidHit ? 0 : (paid.quote ? paid.quote.usd : extUsd);
               const sellerRef = ext.seller || ext.url;
               // An answer too large to read in full is withheld, never a
-              // reason to bar the seller (it may hold nothing personal).
-              if (hit.unscanned) console.warn(`[sor] ${chain} seller ${ext.seller} answer could not be read in full for personal data: not delivered`);
-              else void barSellerForPeopleData({ seller: sellerRef, route: ext.route || ext.url, pattern: hit.pattern, chain: chainCaip2, payer: spendPayer })
+              // reason to bar the seller for people data (it may hold nothing
+              // personal); a paid one counts toward holding the seller out.
+              if (hit.unscanned) {
+                console.warn(`[sor] ${chain} seller ${ext.seller} answer could not be read in full for personal data: not delivered`);
+                if (!unpaidHit) void noteUnscannedAnswer({ seller: sellerRef }).catch(() => {});
+              } else void barSellerForPeopleData({ seller: sellerRef, route: ext.route || ext.url, pattern: hit.pattern, chain: chainCaip2, payer: spendPayer, weak: hit.weak === true })
                 .then((r) => console.warn(`[sor] ${chain} seller ${ext.seller} delivered personal data (${hit.pattern}): not delivered${r?.barred ? ", seller barred" : ""}`))
                 .catch(() => {});
               traceStep(req, "outcome", { origin: ext.seller, ok: false, peopleData: hit.pattern, servedUnpaid: unpaidHit });
