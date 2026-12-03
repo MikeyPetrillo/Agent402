@@ -557,6 +557,42 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   ok(await waitUntil(() => peopleDataBarred(B.seller), { deadlineMs: 5000 }), "a three-row CSV lead list from two payers bars the seller");
 }
 
+// --- lead records in more shapes: personal channel keys, one-line rows,
+// name and job in one cell, HTML, any case or script, middle columns.
+{
+  const strong = (r) => ["person_role_row", "person_contact"].includes(r?.pattern) && !r?.weak;
+  const P = "+1 919 555 0142";
+  // (1) A business word only as a whole key word.
+  ok(strong(scanPersonData({ rows: [{ name: "Jane Doe", title: "Owner", whatsapp: P }] })), "a whatsapp number is a person's channel, not an app's line");
+  ok(strong(scanPersonData({ rows: [{ name: "Jane Doe", title: "Owner", personalPhone: P }] })), "a camelCase personal line is a person's channel");
+  ok(scanPersonData({ office_mobile: P, company: "Acme" }) === null && scanPersonData({ name: "Jane Doe", title: "Owner", mainPhone: P }) !== null, "control: office and main lines stay a business's (the record is still a weak name-and-job hit)");
+  // (2) One line wide is a row by its shape.
+  ok(strong(scanPersonData({ lead: "Jane Doe, Owner, +1 919 555 0142" })), "a single lead line is a strong row, not prose");
+  ok(strong(scanPersonData({ leads: ["Jane Doe, Owner, +1 919 555 0142", "John Roe, Broker, +1 919 555 0143"] })), "one lead line per array element is a strong row");
+  ok(scanPersonData({ body: "John Smith, manager of Blue Ridge Bakery, said orders can be placed by phone, call 828-555-0100, starting this week." })?.weak === true, "control: a lone sentence stays prose (weak)");
+  // (3) A name and a job in one cell.
+  ok(strong(scanPersonData({ rows: [["Jane Doe (Owner)", P]] })), "a name with its job in brackets is read as both");
+  ok(strong(scanPersonData({ rows: [["Jane Doe / Owner", P]] })), "a name and job parted by a spaced slash are read as both");
+  ok(strong(scanPersonData({ rows: [["Jane Doe - Owner", P]] })), "a name and job parted by a spaced dash are read as both");
+  ok(scanPersonData({ rows: [["Widget", "(415) 555-0199"]] }) === null, "control: a bracketed area code is still part of a phone, and a product is no name");
+  // (4) HTML.
+  ok(strong(scanPersonData({ html: "<table><tr><td>Jane Doe</td><td>Owner</td><td>+1 919 555 0142</td></tr></table>" })), "an HTML lead table is read through its tags");
+  ok(strong(scanPersonData({ rows: [["Jane&nbsp;Doe", "Owner", P]] })), "an entity-joined name is decoded");
+  ok(strong(scanPersonData({ rows: [["Jane&#160;Doe", "Owner", P]] })), "a numeric entity is decoded");
+  // (5) Case, script and length of a name.
+  ok(strong(scanPersonData({ rows: [["JANE DOE", "OWNER", P]] })), "a name in capitals is read");
+  ok(strong(scanPersonData({ rows: [["José García", "Director", P]] })), "an accented name is read");
+  ok(strong(scanPersonData({ rows: [["Zoë Brontë", "Nurse", P]] })), "a name ending in an accented letter is read");
+  ok(strong(scanPersonData({ rows: [["Mary Ann Van Dyke", "Broker", P]] })), "a four-word name is read");
+  // (6) A middle column between first and last.
+  ok(strong(scanPersonData({ rows: [["Jane", "", "Q", "Doe", "Owner", P]] })), "a first and last name with columns between them are joined");
+  ok(strong(scanPersonData({ rows: [{ first: "Jane", middle: "Q.", suffix: "", last: "Doe", role: "Owner", tel: P }] })), "first and last fields with a middle field between are joined");
+  // CONTROLS: TitleCase keys are not a name; directories and products deliver.
+  ok(scanPersonData({ Name: "Acme Holdings", Phone: "+1 919 555 0100", Title: "Supplier listing", Website: "https://acme.example" }) === null, "control: a record's TitleCase keys are not a person's name");
+  ok(scanPersonData({ items: [["Widget", "Large", "Blue", 9195550142]] }) === null, "control: a product row of single words and a number passes");
+  ok(scanPersonData({ partners: ["Acme Holdings, Partner, +1 919 555 0100", "Blue Ridge Group, Reseller, +1 828 555 0100"] }) === null, "control: a one-line-per-partner list delivers");
+}
+
 // --- the operator route, on a booted server: token-authed (404 without),
 // 400 without a seller, 200 with the lift in the operator view.
 {
