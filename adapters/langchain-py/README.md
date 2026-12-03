@@ -53,8 +53,9 @@ the free proof-of-work tier keeps working regardless.
 
 **Spending caps.** `max_per_call_usd` (default 5, the same default as the JS
 client; `0` or `"off"` turns it off) and `daily_limit_usd` (opt-in, over a
-rolling 24 hours) hold paid calls. The caps are enforced on the amount signed, and that needs
-`x402_client`, the x402 SDK client your `x402_fetch` signs with:
+rolling 24 hours) hold paid calls, with or without `x402_client`, the x402 SDK
+client your `x402_fetch` signs with. Passing it (recommended) holds the caps to
+the amount signed; without it they hold to the amount the call's 402 quotes:
 
 - **With `x402_client`, the caps bound the amount signed.** The toolkit
   registers a policy on that client that drops every payment option it cannot
@@ -69,17 +70,22 @@ rolling 24 hours) hold paid calls. The caps are enforced on the amount signed, a
   `on_after_payment_creation` (the x402 SDK has all three from 2.0.0); one
   without them raises `TypeError` when the toolkit is built. When the client
   takes failure hooks (`on_payment_creation_failure`), the toolkit registers one
-  that runs before the others and re-raises every creation error, so no
-  failure hook on that client can recover a payment that did not pass the
-  after-creation check. A call that signs more than
+  that re-raises every creation error and, where the SDK keeps those hooks in
+  a list, moves it ahead of the others, so a payment that did not pass the
+  after-creation check is not recovered. A call that signs more than
   once (a seller answering the paid retry with another 402) is held to
   `max_per_call_usd` by its total and counts once in the daily total. Every
   payment that client signs counts, made through the toolkit or not.
-- **Without `x402_client`, a capped paid call is refused.** It raises
-  `SpendingLimitError` before `x402_fetch` is used, and nothing is paid. Pass
-  `x402_client`, or turn the caps off (`max_per_call_usd=0` or `"off"`, and
-  `daily_limit_usd` unset); with the caps off, `x402_fetch` pays what its own
-  402 asks.
+- **Without `x402_client`, the caps hold to the amount the call's 402
+  quotes.** A capped paid call first reads its 402 unpaid and is held to the
+  dearest payment option it names, x402 accepts and MPP challenges alike
+  (priced from a table of known assets; a Tempo challenge from Tempo's dollar
+  tokens). A 402 with an option that cannot be priced, or a quote over what
+  the caps leave, is refused before `x402_fetch` is used; a quote that fits
+  counts against the caps, and an unpaid 2xx answer is used with nothing
+  paid. A notice recommending `x402_client` is printed once per process. With
+  the caps off (`max_per_call_usd=0` or `"off"`, and `daily_limit_usd`
+  unset), `x402_fetch` pays what its own 402 asks.
 
 A refusal raises `SpendingLimitError` (its `limit` names the cap) and nothing
 is paid:

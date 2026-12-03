@@ -3,11 +3,12 @@
 // agent402-runner-tools, agent402-dev-kit-tools) pay through the caller's
 // payment fetch without agent402-client, so each holds its own caps:
 //   - a per-call ceiling on by default at agent402-client's default, held on
-//     the amount signed through the x402Client the payment fetch wraps (never
+//     the amount signed through the x402Client the payment fetch wraps (not
 //     the catalog's list price); 0 or "off" turns it off; dailyLimitUsd is an
 //     opt-in rolling 24-hour total;
-//   - with a cap set and no x402Client, a paid call is refused before the
-//     payment fetch runs (fail closed);
+//   - with a cap set and no x402Client, the caps hold to the amount the
+//     call's own 402 quotes, checked before the payment fetch runs: a quote
+//     over them is refused unpaid, one under them is paid and counted;
 //   - a proof-of-work challenge above MAX_POW_DIFFICULTY bits is refused
 //     before any search, and the search yields to the event loop.
 // Offline: one loopback stub serves the catalog, the routes and a challenge.
@@ -101,11 +102,14 @@ try {
     };
     const refusal = async (p) => { try { await p; return null; } catch (e) { return e; } };
 
-    // Fail closed: the default ceiling with no x402Client refuses a paid call
-    // before the payment fetch runs, naming the fix.
-    let e = await refusal(callOf({ x402Client: undefined })({ slug: "cheap", params: {} }));
-    ok(e?.code === "SPENDING_LIMIT" && e.limit === "maxPerCallUsd" && sent.length === 0 && /x402Client/.test(e.message) && /"off"/.test(e.message),
-      `${name}: with the default ceiling and no x402Client, a paid call is refused unpaid (${e?.message})`);
+    // No x402Client: the default ceiling holds to the 402's quote. A $1 quote
+    // is paid and counted; a $6 quote is refused before the payment fetch runs.
+    const quoted = callOf({ x402Client: undefined });
+    ok((await quoted({ slug: "cheap", params: {} }))?.paid === true && sent.length === 1, `${name}: with the default ceiling and no x402Client, a $1 quote is paid, not refused`);
+    let e = await refusal(quoted({ slug: "dear", params: {} }));
+    ok(e?.code === "SPENDING_LIMIT" && e.limit === "maxPerCallUsd" && e.priceUsd === CLIENT_DEFAULT + 1 && sent.length === 1,
+      `${name}: with the default ceiling and no x402Client, a $${CLIENT_DEFAULT + 1} quote is refused unpaid (${e?.message})`);
+    sent.length = 0;
 
     // Default ceiling: a tool whose 402 asks above it is refused before the payment fetch runs.
     const call = callOf({});

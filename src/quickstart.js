@@ -220,8 +220,10 @@ const { tools, execute } = await agent402Tools({ slugs: ["search", "answer"], fr
 // for each tool_call it returns, run:
 const result = await execute(call.function.name, JSON.parse(call.function.arguments));
 
-// agent402-stream-tools returns four meta tools instead, keyed by name:
-// const tools = await agent402Tools({ fetch: payFetch }); await generateText({ model, tools, prompt });</code></pre></div>
+// agent402-stream-tools returns four meta tools instead, keyed by name. Passing the
+// x402Client payFetch wraps (client, in the Pay with USDC tab) is recommended: the
+// spending caps then hold to the amount signed; without it, to the amount each 402 quotes.
+// const tools = await agent402Tools({ fetch: payFetch, x402Client: client }); await generateText({ model, tools, prompt });</code></pre></div>
 
 <p class="qs-alt"><strong>No wallet yet?</strong> The pure-CPU tools (hash, uuid, base64, markdown-to-html, json-to-csv and more) run free with proof-of-work and no wallet:</p>
 <div class="ml-code" style="margin:0 0 20px"><pre><code>// free tier: every compute-payable tool, paid with proof-of-work

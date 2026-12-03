@@ -61,8 +61,8 @@ const META_EXPOSES = [
 ];
 const META_PAYMENT = [
   "Pure-CPU tools: `agent402_call` fetches a proof-of-work challenge and solves it in-process, so no wallet is needed.",
-  "Wallet-only tools: pass `fetch`, a payment-wrapped fetch, and `x402Client`, the @x402/core client it wraps. `@x402/fetch` pays in USDC over x402 on whichever chain your wallet is funded for.",
-  "Spending caps: `maxPerCallUsd` (default 5) and the opt-in `dailyLimitUsd` are enforced on the amount signed through `x402Client`, counting every payment one call signs. While a cap is set, a paid call without `x402Client` is refused before anything is paid. `maxPerCallUsd: \"off\"` (or 0) with no `dailyLimitUsd` turns the caps off, for example to pay over MPP with a stock `mppx` fetch.",
+  "Wallet-only tools: pass `fetch`, a payment-wrapped fetch, and (recommended) `x402Client`, the @x402/core client it wraps. `@x402/fetch` pays in USDC over x402 on whichever chain your wallet is funded for; an `mppx` fetch pays over MPP.",
+  "Spending caps: `maxPerCallUsd` (default 5) and the opt-in `dailyLimitUsd` apply to every paid call. Passing `x402Client` holds them to the amount signed, counting every payment one call signs; without it they hold to the amount the call's 402 quotes, checked before the payment fetch runs. `maxPerCallUsd: \"off\"` (or 0) with no `dailyLimitUsd` turns the caps off.",
   "Unpaid lookups (find, route, about) use `fetchImpl` and pay nothing.",
 ];
 
@@ -90,9 +90,9 @@ export const ADAPTER_CONFIG = {
   ],
   meta: [
     { option: "fetch", type: "typeof fetch", desc: "A payment-wrapped fetch (@x402/fetch for x402, mppx for MPP) that agent402_call uses for wallet-only tools.", example: `agent402Tools({ fetch: payFetch, x402Client: payClient })` },
-    { option: "x402Client", type: "x402Client", desc: "The @x402/core client the payment fetch wraps. The spending caps are enforced on what it signs; while a cap is set, a paid call without it is refused before anything is paid.", example: `agent402Tools({ fetch: payFetch, x402Client: payClient })` },
-    { option: "maxPerCallUsd", type: "number | \"off\"", desc: "Refuse a paid call once the payments it signs would pass this, checked on the amount signed (default 5; 0 or \"off\" turns it off).", example: `agent402Tools({ fetch: payFetch, x402Client: payClient, maxPerCallUsd: 0.05 })` },
-    { option: "dailyLimitUsd", type: "number", desc: "Refuse once the rolling 24-hour signed total would pass this (opt-in).", example: `agent402Tools({ fetch: payFetch, x402Client: payClient, dailyLimitUsd: 1 })` },
+    { option: "x402Client", type: "x402Client", desc: "Recommended: the @x402/core client the payment fetch wraps, so the spending caps hold to what it signs. Without it they hold to the amount each call's 402 quotes.", example: `agent402Tools({ fetch: payFetch, x402Client: payClient })` },
+    { option: "maxPerCallUsd", type: "number | \"off\"", desc: "Refuse a paid call once what it pays would pass this, checked on the amount signed with x402Client, else on the 402's quote (default 5; 0 or \"off\" turns it off).", example: `agent402Tools({ fetch: payFetch, x402Client: payClient, maxPerCallUsd: 0.05 })` },
+    { option: "dailyLimitUsd", type: "number", desc: "Refuse once the rolling 24-hour paid total would pass this (opt-in).", example: `agent402Tools({ fetch: payFetch, x402Client: payClient, dailyLimitUsd: 1 })` },
     { option: "fetchImpl", type: "typeof fetch", desc: "The plain fetch used for the unpaid lookups (find, route, about) and proof-of-work calls. Defaults to the global fetch.", example: `agent402Tools({ fetchImpl: globalThis.fetch })` },
     { option: "baseUrl", type: "string", desc: "Point to a self-hosted Agent402 instance.", example: `agent402Tools({ baseUrl: "https://my-agent402.example.com" })` },
   ],
@@ -265,7 +265,8 @@ toolkit = Agent402Toolkit(base_url="https://agent402.tools")
 tools = toolkit.get_tools()   # four meta-tools your agent can call`,
     walletExample: `# x402_fetch: a callable with the requests-style signature
 # (method, url, **kwargs) -> requests.Response that signs the USDC payment
-# x402_client: the x402 client x402_fetch signs with; the caps hold what it signs
+# x402_client (recommended): the x402 client x402_fetch signs with, so the caps
+# hold to what it signs; without it they hold to what each call's 402 quotes
 toolkit = Agent402Toolkit(base_url="https://agent402.tools", x402_fetch=my_signed_fetch,
                           x402_client=my_x402_client, max_per_call_usd=0.05)`,
     exposes: [
@@ -278,7 +279,7 @@ toolkit = Agent402Toolkit(base_url="https://agent402.tools", x402_fetch=my_signe
     payment: [
       "Pure-CPU tools (hashing, encoding, QR, markdown, JSON) settle with proof-of-work: no wallet, no API key.",
       "Wallet-only tools need `x402_fetch`; without it, calling one raises an error naming what is missing, and the free tier keeps working.",
-      "`max_per_call_usd` (default 5) and the opt-in `daily_limit_usd` are enforced on the amount signed and need `x402_client` (the x402 client `x402_fetch` signs with); without it a capped paid call is refused and nothing is paid. `max_per_call_usd=0` with no `daily_limit_usd` turns the caps off.",
+      "`max_per_call_usd` (default 5) and the opt-in `daily_limit_usd` apply to every paid call. Passing `x402_client` (the x402 client `x402_fetch` signs with) holds them to the amount signed; without it they hold to the amount the call's 402 quotes, checked before `x402_fetch` runs. `max_per_call_usd=0` with no `daily_limit_usd` turns the caps off.",
     ],
     tools: ["hash", "search", "stock-quote", "extract", "uuid"],
     guides: ["x402-in-5-minutes", "smart-order-router"],
@@ -598,7 +599,8 @@ agent.step()`,
     walletExample: `# x402_fetch: a callable with the requests-style signature
 # (method, url, **kwargs) -> requests.Response that signs the USDC payment
 # from a fresh spending key holding a small balance
-# x402_client: the x402 client x402_fetch signs with; the ceilings hold what it signs
+# x402_client (recommended): the x402 client x402_fetch signs with, so the
+# ceilings hold to what it signs; without it they hold to what each 402 quotes
 worker = agent402_worker_config(x402_fetch=my_signed_fetch, x402_client=my_x402_client,
                                 max_per_call_usd=0.05, daily_limit_usd=1)`,
     exposes: [
@@ -609,7 +611,7 @@ worker = agent402_worker_config(x402_fetch=my_signed_fetch, x402_client=my_x402_
     payment: [
       "Pure-CPU tools settle with proof-of-work: no wallet, no API key.",
       "Wallet-only tools need `x402_fetch`; without it a call to one fails with `payment_required` before any payment is made, and the free tier keeps working.",
-      "`max_per_call_usd` (default 5) and the opt-in `daily_limit_usd` are enforced on the amount signed and need `x402_client` (the x402 client `x402_fetch` signs with); without it a capped paid call is refused and nothing is paid. `max_per_call_usd=0` with no `daily_limit_usd` turns the ceilings off.",
+      "`max_per_call_usd` (default 5) and the opt-in `daily_limit_usd` apply to every paid call. Passing `x402_client` (the x402 client `x402_fetch` signs with) holds them to the amount signed; without it they hold to the amount the call's 402 quotes, checked before `x402_fetch` runs. `max_per_call_usd=0` with no `daily_limit_usd` turns the ceilings off.",
     ],
     tools: ["weather-current", "render", "hash", "uuid", "dns-lookup"],
     guides: ["agent-hosts", "x402-and-mpp"],
