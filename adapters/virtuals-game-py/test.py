@@ -231,7 +231,7 @@ _mod_r.sum = _slow_sum
 _race_out = []
 def _race_try():
     try:
-        _race._check_spend("cheap", "$0.01")
+        _race._check_spend("cheap", 0.01)
         _race_out.append("ok")
     except _mod_r.SpendingLimitError:
         _race_out.append("refused")
@@ -242,6 +242,125 @@ for _t in _race_threads:
     _t.join()
 del _mod_r.sum
 ok(_race_out.count("ok") == 3 and _race_out.count("refused") == 5, f"parallel spend checks on threads pass 3 of 8 under a $0.03 day ({_race_out.count('ok')} passed)")
+
+# A route that quotes from the request body. Its list price is the floor
+# ($0.001); its 402 asks units x $0.01 in USDC on Base, in the PAYMENT-REQUIRED
+# header (x402 v2), or in the body under v1. The ceilings hold the amount the
+# 402 quotes, read before x402_fetch is used.
+import base64 as _b64_q  # noqa: E402
+_USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+_quote_paid = []
+
+
+class _Quoting(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def _send(self, status, body, headers=None):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(data)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path.startswith("/api/pricing"):
+            return self._send(200, {"endpoints": [
+                {"slug": "metered", "name": "Metered", "method": "POST", "path": "/api/metered", "price": "$0.001", "computePayable": False, "category": "test", "description": "Quoted from the body"},
+            ]})
+        return self._send(404, {"error": "not found"})
+
+    def do_POST(self):
+        req = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or b"{}")
+        if self.headers.get("X-Test-Paid"):
+            _quote_paid.append(req)
+            return self._send(200, {"paid": True})
+        accept = {"scheme": "exact", "network": "eip155:8453", "asset": req.get("asset", _USDC_BASE), "amount": str(int(req.get("units", 1)) * 10000), "payTo": "0x" + "1" * 40}
+        if req.get("v1"):
+            accept["maxAmountRequired"] = accept.pop("amount")
+            return self._send(402, {"x402Version": 1, "accepts": [accept]})
+        offer = {"x402Version": 2, "accepts": [{**accept, "amount": "1000"}, accept]}
+        return self._send(402, {}, {"PAYMENT-REQUIRED": _b64_q.b64encode(json.dumps(offer).encode()).decode()})
+
+
+class _QuotingServer(ThreadingHTTPServer):
+    request_queue_size = 64  # eight parallel callers connect at once
+    daemon_threads = True
+
+
+_quoting = _QuotingServer(("127.0.0.1", 0), _Quoting)
+threading.Thread(target=_quoting.serve_forever, daemon=True).start()
+_QURL = f"http://127.0.0.1:{_quoting.server_address[1]}"
+_signed = []
+
+
+def _signing(method, url, **kw):
+    _signed.append(kw.get("json"))
+    return requests.request(method, url, **{**kw, "headers": {**kw.get("headers", {}), "X-Test-Paid": "1"}})
+
+
+try:
+    _q = _mod_r._Client(_QURL, _signing, 0.05, None)
+    _err = None
+    try:
+        _q.call("metered", {"units": 200})
+    except _mod_r.SpendingLimitError as e:
+        _err = e
+    ok(_err is not None and _err.limit == "max_per_call_usd" and _err.price_usd == 2 and not _signed and not _quote_paid,
+       f"a $0.001-listed route whose 402 quotes $2 is refused under max_per_call_usd 0.05 before x402_fetch runs ({_err})")
+    _fq = {s["name"]: s for s in agent402_function_specs(base_url=_QURL, slugs=[], x402_fetch=_signing, max_per_call_usd=0.05)["specs"]}
+    st, fb, info = _fq["agent402_call"]["executable"](slug="metered", params=json.dumps({"units": 200}))
+    ok(st == "failed" and info.get("limit") == "max_per_call_usd" and not _signed, "agent402_call reports the quoted refusal as a spend limit, with nothing signed")
+    ok(_q.call("metered", {"units": 3}).get("paid") is True and len(_signed) == 1, "control: the same route quoting $0.03 is paid")
+    _err = None
+    try:
+        _q.call("metered", {"units": 200, "v1": True})
+    except _mod_r.SpendingLimitError as e:
+        _err = e
+    ok(_err is not None and _err.price_usd == 2 and len(_signed) == 1, "a v1 quote in the 402 body is read the same way")
+    _err = None
+    try:
+        _q.call("metered", {"units": 1, "asset": "0x" + "b" * 40})
+    except _mod_r.SpendingLimitError as e:
+        _err = e
+    ok(_err is not None and _err.limit == "knownAsset" and len(_signed) == 1, "a 402 offering an option in an unknown asset is refused while a ceiling is set")
+
+    _qd = _mod_r._Client(_QURL, _signing, None, 0.05)
+    _qd.call("metered", {"units": 3})
+    _err = None
+    try:
+        _qd.call("metered", {"units": 3})
+    except _mod_r.SpendingLimitError as e:
+        _err = e
+    ok(_err is not None and _err.limit == "daily_limit_usd" and len(_signed) == 2 and _qd.spending()["dailyUsd"] == 0.03,
+       f"daily_limit_usd counts the quoted $0.03, not the $0.001 list price, and refuses the second call ({_err})")
+
+    # Parallel calls on threads: each reserves the quoted $0.01 under one lock,
+    # so a $0.03 day pays three of eight.
+    _qp = _mod_r._Client(_QURL, _signing, None, 0.03)
+    _before = len(_signed)
+    _qp_out = []
+
+    def _qp_try():
+        try:
+            _qp.call("metered", {"units": 1})
+            _qp_out.append("ok")
+        except _mod_r.SpendingLimitError:
+            _qp_out.append("refused")
+        except Exception as e:  # noqa: BLE001
+            _qp_out.append(f"error: {e}")
+    _qp_threads = [_threading_r.Thread(target=_qp_try) for _ in range(8)]
+    for _t in _qp_threads:
+        _t.start()
+    for _t in _qp_threads:
+        _t.join()
+    ok(_qp_out.count("ok") == 3 and _qp_out.count("refused") == 5 and len(_signed) - _before == 3,
+       f"eight parallel calls quoting $0.01 under a $0.03 day pay three ({_qp_out.count('ok')} paid, {len(_signed) - _before} signed, {_qp_out})")
+finally:
+    _quoting.shutdown()
 
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

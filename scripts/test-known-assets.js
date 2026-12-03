@@ -36,6 +36,14 @@ for (const p of COPIES) {
 }
 
 const { KNOWN_ASSETS, acceptUsd, knownAsset } = await import(join(ROOT, "client/known-assets.js"));
+// The Python adapters price a 402 the same way, from their own copy of the
+// table (each is published on its own); each copy equals this one.
+for (const p of ["adapters/langchain-py/agent402_structured_tools/__init__.py", "adapters/virtuals-game-py/agent402_worker_functions/__init__.py"]) {
+  const m = readFileSync(join(ROOT, p), "utf8").match(/^_KNOWN_ASSETS = _json\.loads\("""([\s\S]*?)"""\)$/m);
+  let table = null;
+  try { table = m && JSON.parse(m[1]); } catch { table = null; }
+  ok(table !== null && JSON.stringify(table) === JSON.stringify(KNOWN_ASSETS), `${p} carries the same known-asset table as client/known-assets.js`);
+}
 const { RAILS } = await import(join(ROOT, "src/rails.js"));
 for (const r of RAILS) {
   const list = KNOWN_ASSETS[r.caip2] || [];

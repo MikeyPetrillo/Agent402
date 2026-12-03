@@ -19,18 +19,21 @@ Pure-CPU tools settle for free via built-in proof-of-work. Wallet-only tools nee
 `x402_fetch=<callable>`: a function with the requests-style signature
 `(method, url, **kwargs) -> requests.Response` that signs the x402 payment.
 
-Spending ceilings: a paid call is refused before `x402_fetch` is used when the
-tool's listed price is above `max_per_call_usd` (5 by default; 0 or "off" turns
-it off) or would bring the rolling 24-hour total above `daily_limit_usd`
-(opt-in). This package cannot see what `x402_fetch` signs, so the ceilings are
-checked against the listed price, and every call sent through it counts its
-list price against the daily total whatever its outcome.
+Spending ceilings: while a ceiling is set, a paid call first reads the unpaid
+402 for the same request, and is refused before `x402_fetch` is used when the
+amount it quotes (the dearest payment option it offers, or the listed price
+when that is higher) is above `max_per_call_usd` (5 by default; 0 or "off"
+turns it off) or would bring the rolling 24-hour total above `daily_limit_usd`
+(opt-in). A 402 offering an option this package cannot price is refused too,
+since `x402_fetch` may sign any of them. Every call sent through `x402_fetch`
+counts that amount against the daily total whatever its outcome.
 
 `agent402_function_specs()` returns the same functions as plain dicts and needs
 no framework package.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json as _json
 import re
@@ -120,6 +123,102 @@ def _optional_ceiling(name: str, value: Any) -> Optional[float]:
 def _listed_usd(price: Any) -> Optional[float]:
     m = re.fullmatch(r"\$(\d+(?:\.\d+)?)", str(price if price is not None else "").strip())
     return float(m.group(1)) if m else None
+
+
+# --- the amount a 402 quotes ------------------------------------------------
+# The stablecoins each network settles on, with their on-chain decimals: the
+# same table as known-assets.js in agent402-client (scripts/test-known-assets.js
+# holds the two equal). An accept is priced from this table and the field its
+# challenge's version signs, never from a decimals value the seller sends.
+_KNOWN_ASSETS = _json.loads("""{
+  "eip155:8453": [{"asset":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913","decimals":6,"symbol":"USDC"}],
+  "eip155:84532": [{"asset":"0x036CbD53842c5426634e7929541eC2318f3dCF7e","decimals":6,"symbol":"USDC"}],
+  "eip155:137": [{"asset":"0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359","decimals":6,"symbol":"USDC"}],
+  "eip155:42161": [{"asset":"0xaf88d065e77c8cC2239327C5EDb3A432268e5831","decimals":6,"symbol":"USDC"}],
+  "eip155:143": [{"asset":"0x754704Bc059F8C67012fEd69BC8A327a5aafb603","decimals":6,"symbol":"USDC"}],
+  "eip155:42220": [{"asset":"0xcebA9300f2b948710d2653dD7B07f33A8B32118C","decimals":6,"symbol":"USDC"}],
+  "eip155:43114": [{"asset":"0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E","decimals":6,"symbol":"USDC"}],
+  "eip155:1329": [{"asset":"0xe15fC38F6D8c56aF07bbCBe3BAf5708A2Bf42392","decimals":6,"symbol":"USDC"}],
+  "eip155:10": [{"asset":"0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85","decimals":6,"symbol":"USDC"}],
+  "eip155:5042": [{"asset":"0x3600000000000000000000000000000000000000","decimals":6,"symbol":"USDC"}],
+  "eip155:57073": [{"asset":"0x2D270e6886d130D724215A266106e6832161EAEd","decimals":6,"symbol":"USDC","name":"USDC","version":"2"}],
+  "eip155:4663": [{"asset":"0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168","decimals":6,"symbol":"USDG"}],
+  "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp": [{"asset":"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v","decimals":6,"symbol":"USDC"}],
+  "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1": [{"asset":"4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU","decimals":6,"symbol":"USDC"}],
+  "stellar:pubnet": [{"asset":"CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75","decimals":7,"symbol":"USDC"}],
+  "algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k": [{"asset":"31566704","decimals":6,"symbol":"USDC"}],
+  "algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8=": [{"asset":"31566704","decimals":6,"symbol":"USDC"}]
+}""")
+_EVM_ADDRESS = re.compile(r"0x[0-9a-fA-F]{40}")
+
+
+def _known_asset(network: Any, asset: Any) -> Optional[dict]:
+    if not isinstance(network, str) or not isinstance(asset, str) or not asset:
+        return None
+    for e in _KNOWN_ASSETS.get(network) or []:
+        a = e["asset"]
+        if (a.lower() == asset.lower()) if (_EVM_ADDRESS.fullmatch(a) and _EVM_ADDRESS.fullmatch(asset)) else a == asset:
+            return e
+    return None
+
+
+def _accept_usd(accept: Any, version: Any = None) -> Optional[float]:
+    """The USD value of one accept: the base-unit amount its version's signer
+    signs (`amount` under v2, `maxAmountRequired` under v1) over the known
+    decimals of its asset. None when any of that cannot be read, or when the
+    two amount fields disagree."""
+    if not isinstance(accept, dict):
+        return None
+    v2, v1 = accept.get("amount"), accept.get("maxAmountRequired")
+    has = lambda x: x is not None and x != ""  # noqa: E731
+    if has(v2) and has(v1) and str(v2) != str(v1):
+        return None
+    if version == 1:
+        raw = v1
+    elif version == 2:
+        raw = v2
+    elif version is None:
+        raw = v2 if has(v2) else v1
+    else:
+        return None
+    if isinstance(raw, bool) or not has(raw) or not re.fullmatch(r"\d+", str(raw)):
+        return None
+    entry = _known_asset(accept.get("network"), accept.get("asset"))
+    if entry is None:
+        return None
+    if "name" in entry or "version" in entry:
+        extra = accept.get("extra") if isinstance(accept.get("extra"), dict) else {}
+        if extra.get("name") != entry.get("name") or extra.get("version") != entry.get("version"):
+            return None
+    return int(str(raw)) / 10 ** entry["decimals"]
+
+
+def _challenge_accepts(r: Any) -> Optional[list]:
+    """The accepts of a 402: from the PAYMENT-REQUIRED header first (x402 v2),
+    then the body (v1). None when neither carries any."""
+    def accepts_of(obj: Any) -> Optional[list]:
+        if not isinstance(obj, dict):
+            return None
+        if isinstance(obj.get("accepts"), list) and obj["accepts"]:
+            return obj["accepts"]
+        for k in ("payment", "x402", "paymentRequired", "payment_required"):
+            n = obj.get(k)
+            if isinstance(n, dict) and isinstance(n.get("accepts"), list) and n["accepts"]:
+                return n["accepts"]
+        return None
+    header = r.headers.get("PAYMENT-REQUIRED") if r.headers is not None else None
+    if header:
+        try:
+            obj = _json.loads(base64.b64decode(header.strip()).decode("utf-8"))
+            if accepts_of(obj):
+                return accepts_of(obj)
+        except (ValueError, TypeError, UnicodeDecodeError):
+            pass
+    try:
+        obj = r.json()
+    except ValueError:
+        return None
+    return accepts_of(obj)
 
 
 def _leading_zero_bits(digest: bytes) -> int:
@@ -215,7 +314,7 @@ class _Client:
         self.x402_fetch = x402_fetch
         self.max_per_call = _per_call_ceiling(max_per_call_usd)
         self.daily = _optional_ceiling("daily_limit_usd", daily_limit_usd)
-        self._paid: list = []  # (monotonic time, list price)
+        self._paid: list = []  # (monotonic time, USD counted)
         # One check-and-record at a time: tools may run on several threads,
         # and two calls must never both pass against the same total.
         self._spend_lock = threading.Lock()
@@ -229,13 +328,33 @@ class _Client:
         return {"dailyUsd": round(sum(p[1] for p in live), 6), "paidCalls": len(live), "freeCalls": self.free_calls,
                 "limits": {"maxPerCallUsd": self.max_per_call, "dailyLimitUsd": self.daily}}
 
-    def _check_spend(self, slug: str, price: Any) -> None:
-        if self.max_per_call is None and self.daily is None:
-            return
-        usd = _listed_usd(price)
-        if usd is None:
-            raise SpendingLimitError(f'refusing to pay for "{slug}": its listed price {price!r} does not read as a USD amount, and a spending ceiling is set',
+    def _capped(self) -> bool:
+        return self.max_per_call is not None or self.daily is not None
+
+    def _quoted_usd(self, slug: str, price: Any, pre: Any) -> float:
+        """The amount this request will be asked to pay, read from its own
+        unpaid 402: the dearest option it offers (x402_fetch may sign any of
+        them), or the listed price when that is higher. A ceiling checked
+        against the catalog's list price is not a ceiling: a route may quote
+        per request from the body, up to its own ceiling."""
+        listed = _listed_usd(price)
+        quoted = None
+        accepts = _challenge_accepts(pre)
+        if accepts:
+            usds = [_accept_usd(a) for a in accepts]
+            unknown = sum(1 for u in usds if u is None)
+            if unknown:
+                raise SpendingLimitError(f'refusing to pay for "{slug}": {unknown} of its {len(usds)} payment options cannot be priced (an asset this package does not know, or an amount it cannot read), and x402_fetch may sign any of them while a spending ceiling is set. Nothing was paid.',
+                                         "knownAsset", slug)
+            quoted = max(usds)
+        if listed is None and quoted is None:
+            raise SpendingLimitError(f'refusing to pay for "{slug}": its listed price {price!r} does not read as a USD amount, its 402 quotes none, and a spending ceiling is set',
                                      "max_per_call_usd" if self.max_per_call is not None else "daily_limit_usd", slug)
+        return max(x for x in (listed, quoted) if x is not None)
+
+    def _check_spend(self, slug: str, usd: float) -> None:
+        if not self._capped():
+            return
         if self.max_per_call is not None and usd > self.max_per_call + 1e-9:
             raise SpendingLimitError(f'refusing to pay ${usd:g} for "{slug}": over max_per_call_usd ${self.max_per_call:g}. Nothing was paid; raise max_per_call_usd (0 or "off" turns it off) to allow it.',
                                      "max_per_call_usd", slug, usd, self.max_per_call)
@@ -275,6 +394,14 @@ class _Client:
         idem = "a402gamepy-" + hashlib.sha256(f"{slug}:{_json.dumps(params, sort_keys=True)}".encode()).hexdigest()[:24]
         url = f"{self.base}{path}"
 
+        def refuse_redirect(r: Any) -> None:
+            if 300 <= r.status_code < 400:
+                loc = r.headers.get("Location")
+                to = urljoin(url, loc) if loc else None
+                raise RuntimeError(f'refusing to follow a redirect on a paid call to "{slug}": {url} answered HTTP {r.status_code}'
+                                   f'{" pointing to " + to if to else ""}; use {urlsplit(to).scheme}://{urlsplit(to).netloc} as base_url if that is the address you meant' if to else
+                                   f'refusing to follow a redirect on a paid call to "{slug}": {url} answered HTTP {r.status_code}')
+
         def send(extra: Optional[dict] = None, fetch: Optional[Callable] = None):
             headers = {"Idempotency-Key": idem, "Accept": "application/json", "User-Agent": _USER_AGENT, **(extra or {})}
             if fetch is not None:
@@ -284,12 +411,7 @@ class _Client:
                     r = fetch("GET", url, params=_flatten(params), headers=headers, timeout=_TIMEOUT, allow_redirects=False)
                 else:
                     r = fetch("POST", url, json=params, headers={**headers, "Content-Type": "application/json"}, timeout=_TIMEOUT, allow_redirects=False)
-                if 300 <= r.status_code < 400:
-                    loc = r.headers.get("Location")
-                    to = urljoin(url, loc) if loc else None
-                    raise RuntimeError(f'refusing to follow a redirect on a paid call to "{slug}": {url} answered HTTP {r.status_code}'
-                                       f'{" pointing to " + to if to else ""}; use {urlsplit(to).scheme}://{urlsplit(to).netloc} as base_url if that is the address you meant' if to else
-                                       f'refusing to follow a redirect on a paid call to "{slug}": {url} answered HTTP {r.status_code}')
+                refuse_redirect(r)
                 return r
             if method == "GET":
                 return requests.get(url, params=_flatten(params), headers=headers, timeout=_TIMEOUT, allow_redirects=False)
@@ -311,7 +433,17 @@ class _Client:
 
         if not entry.get("computePayable"):
             if self.x402_fetch is not None:
-                self._check_spend(slug, entry.get("price"))
+                if not self._capped():
+                    return answer(send(fetch=self.x402_fetch))
+                # Read what THIS request will be asked to pay before anything is
+                # signed, and hold that amount (not the list price) to the
+                # ceilings. The unpaid read carries no payment header, so it can
+                # only draw a 402 (or run, on a free-mode server).
+                pre = send()
+                refuse_redirect(pre)
+                if pre.status_code != 402:
+                    return answer(pre)
+                self._check_spend(slug, self._quoted_usd(slug, entry.get("price"), pre))
                 return answer(send(fetch=self.x402_fetch))
             # No way to pay: an unpaid request answers 402 on a paywalled
             # server (nothing is charged) and runs on a free-mode one.
