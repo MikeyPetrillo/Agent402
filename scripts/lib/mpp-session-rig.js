@@ -69,7 +69,7 @@ export function makeBuyer(chain, { maxDeposit = "1" } = {}) {
  * with a stand-in challenge for another rail, so a suite can see which offers
  * a 402 carries.
  */
-export async function makeApp(sessions, { slowMs = 150, onCharged = () => {}, onCreditRefused = () => {}, preValidate = null, hangup = null, shared = null, probe = null } = {}) {
+export async function makeApp(sessions, { slowMs = 150, onCharged = () => {}, onCreditRefused = () => {}, preValidate = null, hangup = null, hangupAt = "close", shared = null, probe = null } = {}) {
   const app = express();
   app.use(express.json());
   const realm = "localhost";
@@ -81,6 +81,31 @@ export async function makeApp(sessions, { slowMs = 150, onCharged = () => {}, on
   if (appender) app.use(appender);
   const served = [];
   let base = "";
+  const hangups = [];
+  const decide = (req) => {
+    const verdict = hangup(req);
+    if (verdict) hangups.push({ req, decision: sessions.mppSessionHungUp(req, verdict), again: () => sessions.mppSessionHungUp(req, verdict) });
+  };
+  // `hangupAt: "end"`: the recorder as the server mounts it (before every
+  // gate, src/hangup-settlement.js): a close before the first byte is noted,
+  // and the decision is asked for only when the route ends its answer, which
+  // may be long after the close (and after a sweep).
+  if (hangupAt === "end") {
+    app.use((req, res, next) => {
+      let closedEarly = false;
+      res.once("close", () => {
+        if (res.writableFinished || res.headersSent) return;
+        closedEarly = true;
+        req.__a402ClientGoneAt = Date.now();
+      });
+      const realEnd = res.end;
+      res.end = function rigHangupAwareEnd(...args) {
+        if (closedEarly && sessions.mppSessionCallOf(req) && typeof hangup === "function") decide(req);
+        return realEnd.apply(this, args);
+      };
+      next();
+    });
+  }
   const gate = sessions.createMppSessionGate({ realm, secretKey: SECRET, baseUrl: "http://localhost", priceFor, preValidate, onCharged, onCreditRefused, log: () => {}, shared });
   if (gate) app.use(gate);
   // `probe(req, res)` runs after the gate on every request (a suite reads the
@@ -89,16 +114,16 @@ export async function makeApp(sessions, { slowMs = 150, onCharged = () => {}, on
   // The server's hang-up recorder, in small: a session call whose buyer left
   // before the first byte is decided with what `hangup()` answers (a
   // forgiveness ticket's verdict); null leaves it undecided, as a process
-  // that stopped would.
-  const hangups = [];
-  app.use((req, res, next) => {
-    res.on("close", () => {
-      if (res.headersSent || !sessions.mppSessionCallOf(req) || typeof hangup !== "function") return;
-      const verdict = hangup(req);
-      if (verdict) hangups.push({ req, decision: sessions.mppSessionHungUp(req, verdict), again: () => sessions.mppSessionHungUp(req, verdict) });
+  // that stopped would. By default it is asked at the close itself.
+  if (hangupAt !== "end") {
+    app.use((req, res, next) => {
+      res.on("close", () => {
+        if (res.headersSent || !sessions.mppSessionCallOf(req) || typeof hangup !== "function") return;
+        decide(req);
+      });
+      next();
     });
-    next();
-  });
+  }
   app.use((req, res, next) => {
     if (!PRICES[req.path] || req.tempoSettled) return next();
     res.status(402).setHeader("WWW-Authenticate", 'Payment id="other", realm="localhost", method="other", intent="charge", request="e30"');

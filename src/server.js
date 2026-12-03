@@ -389,7 +389,10 @@ function recordHangupDebt(req, res, { reason = null } = {}) {
     // A session call's price is held on its channel before the route runs
     // (src/mpp-sessions.js). Like an x402 channel call it goes back to the
     // channel only on a granted forgiveness ticket recorded as abandoned;
-    // otherwise the charge stays and is booked as owed below.
+    // otherwise the charge stays and is booked as owed below, once the hold
+    // is taken off the books atomically (a sweep that took it first gave the
+    // price back: then nothing is owed). Deferred meanwhile, and booked by
+    // asking again once decided.
     const hung = mppSessionHungUp(req, {
       forgiven: hangupForgiven(req),
       spent: hangupTicketAbandoned(req),
@@ -403,6 +406,10 @@ function recordHangupDebt(req, res, { reason = null } = {}) {
       },
     });
     if (!hung || hung.credited) return hung;
+    if (hung.deferred) {
+      hung.decided.then((d) => { if (d?.row) { try { recordHangupDebt(req, res, { reason }); } catch { /* bookkeeping only */ } } }).catch(() => {});
+      return hung;
+    }
     row = hung.row;
   } else if (lnPaid) {
     // Paid before the run (src/lightning-rail.js): undelivered is owed, on

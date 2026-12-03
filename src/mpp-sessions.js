@@ -32,7 +32,11 @@
 //     `onCreditRefused` and booked as owed.
 //   - A buyer gone before the first byte: server.js recordHangupDebt decides
 //     (mppSessionHungUp): credited back on a granted forgiveness ticket,
-//     booked as owed otherwise, exactly as an x402 channel call.
+//     booked as owed otherwise, exactly as an x402 channel call. Owed only
+//     once the hold is taken off the books by the atomic step a keep uses:
+//     a sweep that took it first already gave the price back, and nothing
+//     is owed. The call's lease runs on after the buyer leaves, until the
+//     recorder decides when the route ends its answer.
 //   - Every hold is written to the store's `holds` list before the route runs
 //     and removed when the call is kept, given back or booked. Each names its
 //     owner (this process) and a lease the serving request renews while the
@@ -44,6 +48,8 @@
 //     credits, and a request keeps its hold only by an atomic step that finds
 //     no such mark, so the two never both decide one call; a 200 that finds
 //     its hold already taken charges the channel again under its own key.
+//     A hold whose record says kept (a 200 whose keep could not take it off
+//     the list) is never given back: the sweep only lists it off.
 //   - The acceptance itself leaves a record: the store update that accepts a
 //     content voucher and raises `spent` writes, in the same atomic step, an
 //     `accepts` row naming the call, its channel and the amount `spent` rose
@@ -750,6 +756,9 @@ export function releaseMppSessionCall(req, httpStatus = 499) {
 const HOLD_OWNER = randomUUID();
 const leaseLive = (h, now) => Number(h?.leaseUntil) > now;
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+// A call whose buyer left before the first byte keeps its lease while its
+// route runs, at most this long (a route that never ends its answer).
+const HANGUP_LEASE_CAP_MS = 30 * 60_000;
 /** Renew a running call's lease on its hold. Resolves "renewed", "taken"
  *  (the sweep reclaimed it, or it is off the list) or "unknown". */
 async function renewHold(call, leaseMs) {
@@ -763,9 +772,11 @@ async function renewHold(call, leaseMs) {
 }
 /** The serving request keeps its hold: removed in one atomic step that finds
  *  no sweep's mark on it. Its acceptance record is marked kept FIRST, so a
- *  record that outlives the hold is never read as a call to give back; it is
- *  then removed. Resolves "mine", "taken" (a sweep reclaimed it, or it is off
- *  the list) or "unknown" (the store did not answer; the hold stays). */
+ *  record that outlives the hold is never read as a call to give back (nor is
+ *  its hold: the sweep reads the mark); it is then removed. Resolves "mine",
+ *  "taken" (a sweep reclaimed it, or it is off the list), "unknown" (marked
+ *  kept, but the store did not answer the take; the hold stays and no sweep
+ *  gives it back) or "unmarked" (the mark did not land; nothing changed). */
 async function keepHold(call) {
   const e = getEngine();
   if (!e) return "unknown";
@@ -791,7 +802,7 @@ async function keepHold(call) {
     return false;
   };
   // The hold leaves the books only once its record says kept.
-  if (!(await markKept())) return "unknown";
+  if (!(await markKept())) return "unmarked";
   const kept = await take();
   if (kept === "mine") { try { await e.store.accepts.remove(call.callId); } catch { noteStoreFault(); } }
   return kept;
@@ -910,10 +921,14 @@ const hungUpDecided = new WeakMap();
  * goes back to the channel only where every other rail would not have taken
  * the charge: a GRANTED forgiveness ticket recorded as abandoned (`spent`, so
  * the budget bounds the credit), no connector that merely stopped waiting
- * (`reason` null) and no lasting effect. Anything else keeps the charge and
- * answers `{ row }` for the caller to book as owed. A credit the channel
- * cannot take is handed to `onCreditRefused(row, how)`. One decision per
- * request.
+ * (`reason` null) and no lasting effect. Anything else keeps the charge:
+ * the answer is `{ deferred: true, decided }`, and `decided` resolves once the
+ * hold is taken atomically, to `{ row }` for the caller to book as owed, or to
+ * `{ credited: true, outcome }` when a sweep took the hold first (its credit
+ * is the outcome; nothing is owed). Asked again after that, the final answer
+ * is returned. A credit the channel cannot take is handed to
+ * `onCreditRefused(row, how)`. One decision per request: exactly one of
+ * credit, owed or keep.
  */
 export function mppSessionHungUp(req, { forgiven = false, spent = false, lastingEffect = false, reason = null, row = {}, onCredited = () => {}, onCreditRefused = () => {} } = {}) {
   const call = mppSessionCallOf(req);
@@ -935,6 +950,9 @@ export function mppSessionHungUp(req, { forgiven = false, spent = false, lasting
   let answer;
   if (forgiven === true && spent === true && lastingEffect !== true && !reason) {
     call.state = "hung-up";
+    // Decided here, so the lease stops: a credit that does not land leaves
+    // the hold to the sweep, which asks under the same key (applied once).
+    call.stopLease?.();
     const outcome = creditMppSessionCall(call).then(async (how) => {
       try { if (how === "credited") onCredited(); else onCreditRefused(owed, how); } catch { /* booking only */ }
       if (how !== "unknown" && how !== "failed") await dropHold(call);
@@ -942,10 +960,36 @@ export function mppSessionHungUp(req, { forgiven = false, spent = false, lasting
     });
     answer = { credited: true, outcome };
   } else {
-    // The charge stands and the caller books it as owed: the hold is done.
+    // The charge stands, but only once this request takes the hold off the
+    // books in the one atomic step a keep uses (its record marked kept first):
+    // a sweep that took it first gave the price back, and that credit is the
+    // one outcome, with no owed row. The lease runs until the take is decided.
     call.state = "hung-up-charged";
-    void dropHold(call);
-    answer = { row: owed };
+    const decided = (async () => {
+      let how = "unmarked";
+      for (let round = 0; round < 10 && (how === "unknown" || how === "unmarked"); round++) {
+        how = await keepHold(call);
+        if (how === "unknown" || how === "unmarked") await pause(2_000);
+      }
+      return how;
+    })().then((how) => {
+      call.stopLease?.();
+      let final;
+      if (how === "mine" || how === "unknown") {
+        // Off the books, or marked kept (no sweep gives a kept hold back): owed.
+        final = { row: owed };
+      } else if (how === "taken") {
+        // The sweep's credit, asked again under the same key: applied once.
+        final = { credited: true, outcome: creditMppSessionCall(call).then(async (c) => { if (c !== "unknown" && c !== "failed") await dropHold(call); return c; }) };
+      } else {
+        // The kept mark never landed: the hold stays listed with its lease
+        // stopped, so the sweep gives it back. That credit is the outcome.
+        final = { credited: true, outcome: Promise.resolve("left-to-sweep") };
+      }
+      hungUpDecided.set(req, final);
+      return final;
+    });
+    answer = { deferred: true, decided };
   }
   hungUpDecided.set(req, answer);
   return answer;
@@ -1294,7 +1338,11 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
       void renewHold(call, leaseMs).then((r) => { if (r === "taken") { call.reclaimed = true; call.stopLease(); } });
     }, Math.max(250, Math.floor(leaseMs / 3)));
     leaseTimer.unref?.();
-    call.stopLease = () => { if (leaseTimer) { clearInterval(leaseTimer); leaseTimer = null; } };
+    let leaseCap = null;
+    call.stopLease = () => {
+      if (leaseTimer) { clearInterval(leaseTimer); leaseTimer = null; }
+      if (leaseCap) { clearTimeout(leaseCap); leaseCap = null; }
+    };
     // The hold given back (the answer did not end 200, or nothing ran).
     call.giveBack = (httpStatus) => {
       if (call.state !== "held") return false;
@@ -1334,13 +1382,26 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
     // One verdict for the hold, whichever ends the answer: "finish", or a
     // "close" after the headers went out (Node emits no "finish" for an
     // answer cut off mid-body, and a buyer who read part of a 200 was served,
-    // as the books read it). A close before the first byte only stops the
-    // lease: the hang-up recorder or the sweep decides that hold.
+    // as the books read it). A close before the first byte leaves the hold
+    // to the hang-up recorder, which runs when the route ends the answer
+    // (src/hangup-settlement.js): the lease runs on until it decides, or
+    // until the answer ends undecided, or a route that never ends reaches
+    // the cap. Stopped at the close, the sweep would give back a hold whose
+    // call the recorder then books as owed: refunded twice.
     res.once("close", () => {
       if (call.state !== "held") return;
       if (res.headersSent && !res.writableFinished) { decideOnEnd(); return; }
-      call.stopLease();
+      if (leaseTimer && !leaseCap) { leaseCap = setTimeout(() => call.stopLease(), HANGUP_LEASE_CAP_MS); leaseCap.unref?.(); }
     });
+    // The answer's end after such a close: a recorder decides inside it; a
+    // hold nobody decided is the sweep's from here, so its lease stops.
+    const origEnd = res.end;
+    res.end = function mppSessionEnd(...args) {
+      const gone = clientGoneBeforeFirstByte(req);
+      const out = origEnd.apply(this, args);
+      if (gone && call.state === "held") call.stopLease();
+      return out;
+    };
     res.once("finish", () => decideOnEnd());
     function decideOnEnd() {
       if (call.state !== "held") return;
@@ -1355,10 +1416,10 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
         void (async () => {
           // A store that does not answer: asked again while the lease is
           // still renewed, so the sweep cannot take a hold whose 200 went out.
-          let kept = "unknown";
-          for (let round = 0; round < 10 && kept === "unknown"; round++) {
+          let kept = "unmarked";
+          for (let round = 0; round < 10 && (kept === "unknown" || kept === "unmarked"); round++) {
             kept = await keepHold(call);
-            if (kept === "unknown") await pause(2_000);
+            if (kept === "unknown" || kept === "unmarked") await pause(2_000);
           }
           return kept;
         })().then(async (kept) => {
@@ -1412,7 +1473,7 @@ export async function runMppSessionSweep({ log = console.warn, onUnrecovered = (
   if (!e) return { ran: false, reason: "off" };
   if (signingHalted()) return { ran: false, reason: "signing-halted" };
   const cfg = mppSessionConfig();
-  let holdsReturned = 0, acceptsReturned = 0;
+  let holdsReturned = 0, holdsKept = 0, acceptsReturned = 0;
   try {
     // Holds no answer ever decided (a process that stopped mid-call): stale
     // AND past their lease (age alone cannot tell a running call from a
@@ -1423,6 +1484,15 @@ export async function runMppSessionSweep({ log = console.warn, onUnrecovered = (
       if (!(now - Number(h.at) > cfg.holdStaleSeconds * 1000) || !/^\d+$/.test(String(h.amount || ""))) continue;
       if (leaseLive(h, now)) continue;
       const call = { channelId: String(h.channel), callId: h.id, amountAtomic: BigInt(h.amount) };
+      // A call whose record says kept was served and charged (its keep could
+      // not take the hold off the list): never given back, only listed off.
+      // A record that cannot be read is asked again next pass.
+      let rec;
+      try { rec = await e.store.accepts.get(h.id); } catch { noteStoreFault(); continue; }
+      if (rec?.kept) {
+        try { await e.store.holds.remove(h.id); holdsKept++; } catch { noteStoreFault(); }
+        continue;
+      }
       if ((await reclaimHold(h.id, now)) !== "reclaimed") continue;
       const how = await creditMppSessionCall(call);
       if (how === "unknown" || how === "failed") continue;
@@ -1495,7 +1565,7 @@ export async function runMppSessionSweep({ log = console.warn, onUnrecovered = (
     } catch { /* an unread balance changes nothing */ }
     if (failed) health.sweepFailures++; else health.sweepFailures = 0;
     if (supervision.complete && !failed) { health.lastSweepOk = now; health.settleFailures = 0; }
-    return { ran: true, supervised: ids.length, open: stillOpen, closed, failed, unrecovered, holdsReturned, acceptsReturned, unsettledUsd: usdOf(unsettled) };
+    return { ran: true, supervised: ids.length, open: stillOpen, closed, failed, unrecovered, holdsReturned, holdsKept, acceptsReturned, unsettledUsd: usdOf(unsettled) };
   } catch (err) {
     health.sweepFailures++;
     try { log(`[mpp-session] sweep failed: ${String(err?.shortMessage || err?.message || err).slice(0, 160)}`); } catch { /* logging only */ }
