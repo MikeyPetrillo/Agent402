@@ -791,3 +791,21 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
 ## Ledger retention
 - `LEDGER_RETENTION`: unset is a daily leased dry run (counts only), `apply` deletes, `off` skips the money records (the 90-day refusal-record prune still runs). `LEDGER_RETENTION_SALES_YEARS` and `LEDGER_RETENTION_REFUND_YEARS` (default 7, never under 7). Only resolved refunds (paid, void) are pruned; an owed, sending or blocked row stays at any age (`scripts/test-ledger-retention-pg.js` on real Postgres). Sanctions events follow `SANCTIONS_EVENTS_RETENTION_YEARS` (payments.md).
 - **Payment refusal record** (`src/payment-refusals.js`, read on `/__operator/refusals.json` with `payer`, `slug`, `reason`, `since`, `limit`): each refused paid attempt (a credential answered 402 by any gate, or a 4xx a gate marked with `markPaymentRefusal`, `src/refusal-mark.js`; the hook is registered before every payment gate, one record per request), one row per UTC day and payer, reason, slug, route class, rail, network and status with a count; the payer only from `verifiedPayerOf`, never the unverified header; at most 2,000 new rows a process a day, the rest in the day's overflow row; written behind (records table, or `PAYMENT_REFUSALS_FILE`); the retention pass always deletes rows past 90 days, the period /privacy prints (`scripts/test-payment-refusals.js`, `scripts/test-payment-refusals-gates.js`, `scripts/test-payment-refusals-pg.js`).
+
+## Rolling back past batch 14
+A build from before batch 14 does not read several records batch 14 writes. Before rolling back:
+- **Child-safety wallet blocks:** a wallet blocked from a reported child-safety event lives only in
+  memory (`src/wallet-blocklist-extra.js`, refilled at boot from the `child-safety-events` store,
+  listed on `/__operator/child-safety-events.json`). An older build never reads that store, so copy
+  every such wallet into the `WALLET_BLOCKLIST` variable first, or those wallets can pay again.
+- **Router people-delivery bars:** a seller barred for delivering person-shaped data
+  (`src/router-people-delivery.js`, read by `src/dispatch-eligibility.js`) is ignored by batch 13,
+  which may buy from it again. Fix forward instead, or accept that exposure for the rollback.
+- **Lightning and sessions:** with the Lightning rail or MPP sessions on, settle and close every
+  open session channel (`settleMppSessionChannel`, then the close sweep) and reconcile every
+  unconsumed Lightning invoice (`/__operator/lightning/held.json`) before the rollback; an older
+  build has no sweep for either, so spend left on a channel or a paid unconsumed invoice is
+  stranded.
+- **Wind-down refunds settled `returned`:** a wind-down refund the operator returned to the credits
+  balance reads as still owed on batch 13, so `refundsOwed` pages. That page is expected after the
+  rollback: do not refund those rows again (the money is already on the balance).
