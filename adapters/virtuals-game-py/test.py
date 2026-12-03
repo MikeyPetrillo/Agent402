@@ -75,7 +75,8 @@ if not BASE:
 # The wallet-only stub. /api/quoted's unpaid 402 names what `quote` holds:
 # x402 accepts in the body, MPP challenges in WWW-Authenticate.
 seen = {"paid": 0, "requests": 0}
-quote = {"accepts": [], "www": ""}
+quote = {"accepts": [], "www": "", "honor": False}
+offer_headers = []  # X-Payment-Offers on each /api/quoted request: (paid, value)
 USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
 TEMPO_USDC_E = "0x20C000000000000000000000b9537d11c60E8b50"
 
@@ -117,6 +118,8 @@ class Stub(BaseHTTPRequestHandler):
         seen["requests"] += 1
         n = int(self.headers.get("content-length") or 0)
         self.rfile.read(n)
+        if self.path == "/api/quoted":
+            offer_headers.append((bool(self.headers.get("X-Test-Paid")), self.headers.get("X-Payment-Offers")))
         if self.headers.get("X-Test-Paid"):
             seen["paid"] += 1
             return self._send(200, {"paid": True})
@@ -124,7 +127,7 @@ class Stub(BaseHTTPRequestHandler):
             data = json.dumps({"x402Version": 2, "accepts": quote["accepts"]} if quote["accepts"] else {"error": "payment required"}).encode()
             self.send_response(402)
             self.send_header("content-type", "application/json")
-            if quote["www"]:
+            if quote["www"] and not (quote["honor"] and str(self.headers.get("X-Payment-Offers") or "").strip().lower() == "x402"):
                 self.send_header("WWW-Authenticate", quote["www"])
             self.send_header("content-length", str(len(data)))
             self.end_headers()
@@ -276,6 +279,22 @@ try:
        f"x402_client mode: a dual-stack call paid with no x402 signing is booked at its $0.5 MPP quote ({g['client'].spending()})")
     st, fb, info = grun(slug="quoted", params="{}")
     ok(st == "failed" and info.get("limit") == "daily_limit_usd" and len(calls) == n + 1, f"x402_client mode: that fetch's next $0.5 MPP challenge is refused before it pays ({fb})")
+    quote.update(accepts=[accept_t(0.01)], www=mpp_t("tempo", 0.5, TEMPO_USDC_E, 4217))
+    g1 = agent402_function_specs(base_url=STUB, slugs=[], x402_fetch=spy_fetch, max_per_call_usd=0.1, x402_client=NoSign())
+    g1run = {s["name"]: s for s in g1["specs"]}["agent402_call"]["executable"]
+    st, fb, info = g1run(slug="quoted", params="{}")
+    ok(st == "failed" and info.get("limit") == "max_per_call_usd" and "x402 offer alone" in fb and len(calls) == n + 1 and g1["client"].spending()["paidCalls"] == 0,
+       f"x402_client mode: a first dual-stack call whose $0.5 MPP challenge is over max_per_call_usd 0.1 is refused unpaid when the server ignores X-Payment-Offers ({fb})")
+    quote.update(honor=True)
+    offer_headers.clear()
+    st, fb, _ = g1run(slug="quoted", params="{}")
+    ok(st == "done" and len(calls) == n + 2 and offer_headers[-1] == (True, "x402") and (False, "x402") in offer_headers,
+       f"x402_client mode: on a server that honors it, the same call is read and paid asking X-Payment-Offers: x402 ({offer_headers})")
+    quote.update(honor=False, www=mpp_t("tempo", 0.01, TEMPO_USDC_E, 4217))
+    offer_headers.clear()
+    st, fb, _ = g1run(slug="quoted", params="{}")
+    ok(st == "done" and offer_headers[-1] == (True, None), f"control: MPP challenges inside the ceiling leave the paid request without X-Payment-Offers ({offer_headers})")
+    n = len(calls) - 1
     quote.update(accepts=[], www=mpp_t("tempo", 0.05, TEMPO_USDC_E, 4217))
     g2 = agent402_function_specs(base_url=STUB, slugs=[], x402_fetch=spy_fetch, max_per_call_usd=0.1, x402_client=NoSign())
     g2run = {s["name"]: s for s in g2["specs"]}["agent402_call"]["executable"]
@@ -295,7 +314,7 @@ try:
     reads = seen["requests"]
     off = {s["name"]: s for s in agent402_function_specs(base_url=STUB, slugs=[], x402_fetch=spy_fetch, max_per_call_usd="off")["specs"]}
     st, fb, _ = off["agent402_call"]["executable"](slug="dear", params="{}")
-    ok(st == "done" and len(calls) == 6 and seen["paid"] == 6 and seen["requests"] == reads + 2,
+    ok(st == "done" and len(calls) == 8 and seen["paid"] == 8 and seen["requests"] == reads + 2,
        'ceilings off (max_per_call_usd="off", no daily ceiling) pay the $6 tool through x402_fetch alone: the pricing read and the paid request, no unpaid read')
     for bad in ({"daily_limit_usd": "lots"}, {"max_per_call_usd": "abc"}):
         try:
