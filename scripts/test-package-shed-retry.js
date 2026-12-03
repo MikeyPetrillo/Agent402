@@ -98,7 +98,9 @@ for (const name of ["ai-sdk", "langchain", "google-adk", "openai-agents"]) {
     const h = stubHost({ "/api/pricing": 1 });
     const paidCalls = [];
     const payFetch = async (url) => { paidCalls.push(String(url)); return shed(0); };
-    const specs = agent402ToolSpecs({ baseUrl: BASE, fetchImpl: h.fetchImpl, fetch: payFetch });
+    // Caps off: with a cap set and no x402Client the call is refused before
+    // the payment fetch (test-meta-adapter-caps.js covers that).
+    const specs = agent402ToolSpecs({ baseUrl: BASE, fetchImpl: h.fetchImpl, fetch: payFetch, maxPerCallUsd: "off" });
     const err = await rejects(byName(specs, "agent402_call").execute({ slug: "paid", params: { a: 1 } }));
     ok(h.counts["/api/pricing"] === 2, `${name}: the catalog read before a call retries a shed 503`);
     ok(err && paidCalls.length === 1, `${name}: a paid call answering 503 is sent once (${paidCalls.length})`);

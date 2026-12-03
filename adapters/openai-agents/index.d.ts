@@ -13,22 +13,22 @@ export interface Agent402ToolOptions {
   /** Plain fetch for unpaid lookups (default: the global fetch). */
   fetchImpl?: FetchLike;
   /**
-   * Ceiling on one paid call in USD (default 5; 0, "off" or null turns it off).
-   * While a cap is set, a paid call first sends the same request unpaid and
-   * the caps are checked, before the payment fetch runs, against the dearest
-   * payment option its 402 asks; a 402 that cannot be priced is refused.
-   * Without `x402Client`, the caps bound that quoted amount; with it, the
-   * amount that is signed.
+   * Ceiling on what one paid call signs, in USD (default 5; 0, "off" or null
+   * turns it off). Every payment the call signs counts toward it. The caps
+   * are enforced on the amount signed, so they need `x402Client`: while a cap
+   * is set, a paid call without it is refused (SpendingLimitError) before the
+   * payment fetch runs. Set this to 0 or "off", with dailyLimitUsd unset, to
+   * turn the caps off.
    */
   maxPerCallUsd?: number | string | null;
-  /** Opt-in rolling 24-hour total for paid calls, in USD: each call counts its quoted amount, or with `x402Client` the amount signed. */
+  /** Opt-in rolling 24-hour total of what paid calls sign, in USD (needs `x402Client`, like maxPerCallUsd). */
   dailyLimitUsd?: number | null;
   /**
    * The @x402/core x402Client the payment fetch wraps. With a cap set, a
    * guard is registered on it once: it drops every payment option it cannot
-   * price or that asks more than the caps leave, aborts before signing when
-   * the selected one does, and records the signed amount against
-   * dailyLimitUsd.
+   * price or that asks more than the caps leave (less what the call already
+   * signed), aborts before signing when the selected one does, checks the
+   * signed payload before it is sent, and records what each call signed.
    */
   x402Client?: X402ClientLike;
 }
@@ -57,9 +57,13 @@ export interface SpendingLimitError extends Error {
   code: "SPENDING_LIMIT";
   limit: "maxPerCallUsd" | "dailyLimitUsd";
   slug: string;
+  /** "x402Client-required" when a cap is set and no x402Client was passed. */
+  reason?: "x402Client-required";
   priceUsd?: number;
   cap?: number;
   spent?: number;
+  /** What the call had already signed when a later payment was refused. */
+  signedUsd?: number;
 }
 
 /** The default per-call ceiling in USD (agent402-client's default). */

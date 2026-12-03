@@ -29,7 +29,7 @@
 // agent402-client ships).
 import { createHash } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { quoteOf, guardSigning } from "./known-assets.js";
+import { quoteOf, acceptUsd, guardSigning } from "./known-assets.js";
 
 const DEFAULT_BASE = "https://agent402.tools";
 // Keep in lockstep with package.json: the User-Agent product token that names
@@ -141,19 +141,23 @@ async function solvePow(pow) {
 // fixed price in the catalog); 0, "off" or null turns it off. dailyLimitUsd
 // is opt-in: a rolling 24-hour total for this set of tools.
 //
-// A catalog price is a floor (a route priced by its request body quotes
-// more), so the caps are never checked against it. While a cap is set, a
-// call that would go through the payment fetch first sends the same request
-// unpaid. A 2xx answer is used as is and nothing is paid. A 402 is priced at
-// the dearest accept the payment fetch may sign (from the known-asset table
-// in known-assets.js, never a decimals hint in the challenge); a 402 that
-// cannot be priced is refused; the caps are checked against that amount
-// before the payment fetch runs, and it counts against dailyLimitUsd whatever
-// the call's outcome. Without the x402Client option, that quote is what the
-// caps bound: the payment fetch signs whatever the paid request's own 402
-// asks. With it (the @x402/core client the payment fetch wraps), a guard on
-// that client holds every accept it may sign to what the caps leave, refuses
-// one it cannot price, and records the amount signed in place of the quote.
+// The caps are enforced on the amount the payment fetch signs, so they need
+// the x402Client option: the @x402/core client the payment fetch wraps. A
+// guard on that client holds every accept it may sign to what the caps leave,
+// refuses one it cannot price (from the known-asset table in known-assets.js,
+// never a decimals hint in the challenge), and records what was signed. While
+// a cap is set and no x402Client was passed, a call that needs the payment
+// fetch is refused before it runs (a SpendingLimitError saying how to fix it),
+// since nothing else can see what the payment fetch signs.
+//
+// While a cap is set, a paid call first sends the same request unpaid. A 2xx
+// answer is used as is and nothing is paid. A 402 that names no accepts, or
+// none that can be priced, or whose cheapest accept is over what the caps
+// leave, is refused before the payment fetch runs; that read records no spend.
+// Within one call, every payment signed counts: a second 402 answered to the
+// paid retry is held to what the first left of the per-call ceiling and of the
+// 24-hour total, and the ledger keeps one entry per call at the running total
+// it signed. A payment counts once the check of its signed amount passed.
 export const DEFAULT_MAX_PER_CALL_USD = 5;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -195,9 +199,9 @@ export function agent402ToolSpecs({ baseUrl = DEFAULT_BASE, fetch: payFetch, fet
   if (typeof fetchImpl !== "function") throw new Error("No fetch available: pass { fetchImpl } on Node < 18");
   // One ledger per set of tools: what its paid calls have committed in the
   // last 24 hours. signCtx tells the signing guard which call is signing.
-  const spend = { maxPerCall: perCallCeilingOf(maxPerCallUsd), daily: dailyLimitOf(dailyLimitUsd), paid: [], signCtx: new AsyncLocalStorage() };
+  const spend = { maxPerCall: perCallCeilingOf(maxPerCallUsd), daily: dailyLimitOf(dailyLimitUsd), paid: [], signCtx: new AsyncLocalStorage(), guarded: false };
   // Registered once per set of tools, and only while a cap is set.
-  if (x402Client != null && capsSet(spend)) guardClient(spend, x402Client);
+  if (x402Client != null && capsSet(spend)) { guardClient(spend, x402Client); spend.guarded = true; }
   const base = String(baseUrl).replace(/\/$/, "");
   const getJSON = async (path) => {
     const r = await discoveryFetch(fetchImpl, `GET ${path}`, `${base}${path}`);
@@ -254,6 +258,8 @@ export function agent402ToolSpecs({ baseUrl = DEFAULT_BASE, fetch: payFetch, fet
         required: ["slug"],
       },
       execute: async ({ slug, params }) => callTool({ base, slug, params: params || {}, payFetch, fetchImpl, spend }),
+      // A copy of the rolling 24-hour ledger (one entry per paid call), for tests.
+      [Symbol.for("agent402.spendLedger")]: () => spend.paid.map((p) => ({ ...p })),
     },
     {
       name: "agent402_about",
@@ -266,76 +272,96 @@ export function agent402ToolSpecs({ baseUrl = DEFAULT_BASE, fetch: payFetch, fet
 }
 
 const capsSet = (spend) => spend.maxPerCall != null || spend.daily != null;
+const usd9 = (n) => Number(n.toFixed(9));
 
-/** What the caps leave for one payment: the per-call ceiling or what is left
- *  of the rolling 24 hours, whichever is smaller (Infinity with no cap), the
- *  limit that sets it, and the 24-hour total. `own` (the entry of the call
- *  being signed) is not counted against itself. */
-function allowanceOf(spend, own = null) {
+/** What the caps leave for the next payment of a call: the per-call ceiling
+ *  less what the call already signed, or what is left of the rolling 24 hours
+ *  (the other calls' entries, less what this call already signed), whichever
+ *  is smaller (Infinity with no cap); the limit that sets it; and the 24-hour
+ *  total. `ctx` is the call being signed (null outside a call). */
+function allowanceOf(spend, ctx = null) {
   const now = Date.now();
+  const own = ctx?.entry || null;
   spend.paid = spend.paid.filter((p) => p === own || now - p.at < DAY_MS);
-  const spent = Number(spend.paid.reduce((a, p) => (p === own ? a : a + p.usd), 0).toFixed(9));
-  const perCall = spend.maxPerCall ?? Infinity;
-  const left = spend.daily != null ? Math.max(0, Number((spend.daily - spent).toFixed(9))) : Infinity;
-  return { cap: Math.min(perCall, left), limit: left < perCall ? "dailyLimitUsd" : "maxPerCallUsd", spent };
+  const others = usd9(spend.paid.reduce((a, p) => (p === own ? a : a + p.usd), 0));
+  const signed = ctx ? ctx.signedUsd : 0;
+  const perCall = spend.maxPerCall != null ? Math.max(0, usd9(spend.maxPerCall - signed)) : Infinity;
+  const left = spend.daily != null ? Math.max(0, usd9(spend.daily - others - signed)) : Infinity;
+  return { cap: Math.min(perCall, left), limit: left < perCall ? "dailyLimitUsd" : "maxPerCallUsd", spent: usd9(others + signed) };
 }
 
-/** Refuse a paid call whose quoted amount the caps do not allow, before the
- *  payment fetch is used; otherwise count the amount against the rolling 24
- *  hours and return its ledger entry. */
-function reserveSpend(spend, slug, usd) {
-  if (usd == null) {
-    throw spendingLimitError(`refusing to pay for "${slug}": the payment its 402 asks cannot be priced from a known asset, and a spending cap is set (maxPerCallUsd${spend.daily != null ? " or dailyLimitUsd" : ""}). Nothing was paid.`, { limit: spend.maxPerCall != null ? "maxPerCallUsd" : "dailyLimitUsd", slug });
+/** The call's one ledger entry, set to what it signed plus what it is signing
+ *  now (so a call running beside it sees that amount as spent); dropped while
+ *  it holds nothing. */
+function setEntry(spend, ctx) {
+  const usd = usd9(ctx.signedUsd + ctx.pendingUsd);
+  if (usd > 0) {
+    if (!ctx.entry) { ctx.entry = { at: Date.now(), usd }; spend.paid.push(ctx.entry); }
+    ctx.entry.usd = usd;
+    ctx.entry.at = Date.now();
+  } else if (ctx.entry) {
+    const drop = ctx.entry;
+    spend.paid = spend.paid.filter((p) => p !== drop);
+    ctx.entry = null;
   }
-  if (spend.maxPerCall != null && usd > spend.maxPerCall + 1e-9) {
-    throw spendingLimitError(`refusing to pay $${usd} for "${slug}": over maxPerCallUsd $${spend.maxPerCall}. Nothing was paid; raise maxPerCallUsd (0 or "off" turns it off) to allow it.`, { limit: "maxPerCallUsd", slug, priceUsd: usd, cap: spend.maxPerCall });
-  }
-  const { spent } = allowanceOf(spend);
-  if (spend.daily != null && spent + usd > spend.daily + 1e-9) {
-    throw spendingLimitError(`refusing to pay $${usd} for "${slug}": would bring 24h spend to $${(spent + usd).toFixed(6)}, over dailyLimitUsd $${spend.daily}. Nothing was paid.`, { limit: "dailyLimitUsd", slug, priceUsd: usd, spent, cap: spend.daily });
-  }
-  const entry = { at: Date.now(), usd };
-  spend.paid.push(entry);
-  return entry;
 }
 
 /** Hold the caps on what the x402Client signs (guardSigning in
  *  known-assets.js): an accept that cannot be priced or asks more than the
- *  caps leave is dropped before selection, and the selected one is checked
- *  again before its payload is built. The amount signed replaces the call's
- *  quoted entry in the ledger; a refused payment leaves no entry. */
+ *  caps leave is dropped before selection, the selected one is checked again
+ *  before its payload is built, and the signed payload is checked before it is
+ *  sent. A payment held before signing counts as pending, and as signed only
+ *  in the hook registered after guardSigning's own check of the signed
+ *  payload, which runs only when that check passed. */
 function guardClient(spend, client) {
   const ctxOf = () => spend.signCtx.getStore() || null;
   guardSigning(client, {
-    allowance: () => allowanceOf(spend, ctxOf()?.reservation).cap,
+    allowance: () => allowanceOf(spend, ctxOf()).cap,
     onSign: (usd) => {
       const ctx = ctxOf();
-      let entry;
-      if (ctx && ctx.reservation && !ctx.signed) entry = ctx.reservation;
-      else { entry = { at: Date.now(), usd }; spend.paid.push(entry); }
-      entry.usd = usd;
-      entry.at = Date.now();
-      if (ctx) { ctx.signed = true; ctx.last = entry; }
+      if (!ctx) return;
+      ctx.pendingUsd = usd;
+      setEntry(spend, ctx);
     },
     onRefuse: (detail) => {
       const ctx = ctxOf();
       if (!ctx) return;
-      const drop = String(detail?.reason || "").startsWith("signed-") ? ctx.last : (ctx.signed ? null : ctx.reservation);
-      ctx.refusal = { ...detail, limit: allowanceOf(spend, ctx.reservation).limit };
-      if (drop) spend.paid = spend.paid.filter((p) => p !== drop);
+      ctx.pendingUsd = 0;
+      setEntry(spend, ctx);
+      ctx.refusal = { ...detail, limit: allowanceOf(spend, ctx).limit, signedUsd: ctx.signedUsd };
     },
+  });
+  client.onAfterPaymentCreation(async ({ paymentRequired, selectedRequirements }) => {
+    const ctx = ctxOf();
+    if (!ctx) {
+      // Signed outside a tool call (the caller's own use of the client).
+      const usd = acceptUsd(selectedRequirements, paymentRequired?.x402Version);
+      if (usd != null) spend.paid.push({ at: Date.now(), usd });
+      return;
+    }
+    ctx.signedUsd = usd9(ctx.signedUsd + ctx.pendingUsd);
+    ctx.pendingUsd = 0;
+    setEntry(spend, ctx);
   });
 }
 
 /** A refusal the signing guard made, as a SpendingLimitError. */
 function signingRefusal(slug, refusal, cause) {
-  const { reason, priceUsd, allowanceUsd, limit, detail } = refusal;
+  const { reason, priceUsd, allowanceUsd, limit, detail, signedUsd } = refusal;
   const why = reason === "over-allowance" && priceUsd != null
     ? `the payment option it would sign asks $${priceUsd}, over the $${allowanceUsd} that ${limit} leaves`
     : reason === "unknown-asset" ? "no payment option it would sign can be priced from a known asset" : (detail || String(reason));
-  const err = spendingLimitError(`refusing to pay for "${slug}" at signing: ${why}. Nothing was paid.`, { limit, slug, ...(priceUsd != null ? { priceUsd } : {}), cap: allowanceUsd });
+  const before = signedUsd > 0 ? ` This call had already signed $${signedUsd}, which counts toward the caps.` : "";
+  const err = spendingLimitError(`refusing to pay for "${slug}" at signing: ${why}. Nothing ${signedUsd > 0 ? "more " : ""}was paid.${before}`, { limit, slug, ...(priceUsd != null ? { priceUsd } : {}), cap: allowanceUsd, signedUsd: signedUsd || 0 });
   if (cause) err.cause = cause;
   return err;
+}
+
+/** A capped paid call with no x402Client: refused before the payment fetch
+ *  runs, with how to fix it. */
+function guardMissingError(spend, slug) {
+  const caps = [spend.maxPerCall != null ? `maxPerCallUsd $${spend.maxPerCall}` : null, spend.daily != null ? `dailyLimitUsd $${spend.daily}` : null].filter(Boolean).join(" and ");
+  return spendingLimitError(`refusing to pay for "${slug}": a spending cap is set (${caps}), and the caps are enforced on the amount the payment fetch signs, which needs the x402Client option. Nothing was paid. To fix it, pass { x402Client } (the @x402/core client your payment fetch wraps) beside { fetch }, or turn the caps off with maxPerCallUsd: 0 or "off" and dailyLimitUsd unset.`, { limit: spend.maxPerCall != null ? "maxPerCallUsd" : "dailyLimitUsd", reason: "x402Client-required", slug });
 }
 
 /** The accepts array, at the top level or under the envelope keys sellers wrap it in. */
@@ -349,11 +375,10 @@ function acceptsOf(obj) {
   return null;
 }
 
-/** The USD a 402 asks, priced as agent402-client prices it: the dearest of
- *  its accepts (the payment fetch picks which one to sign), read from the
- *  PAYMENT-REQUIRED header first, then the body. null when any accept cannot
- *  be priced or the 402 names none. */
-async function quoted402Usd(res) {
+/** The accepts a 402 names and their USD values (quoteOf), read from the
+ *  PAYMENT-REQUIRED header first, then the body. null when the 402 cannot be
+ *  read or names no accepts. */
+async function quoted402(res) {
   let env = null;
   const header = res?.headers?.get?.("payment-required");
   if (typeof header === "string" && header.trim()) {
@@ -365,8 +390,7 @@ async function quoted402Usd(res) {
     env = acceptsOf(body) ? body : null;
   }
   const version = Number(env?.x402Version);
-  const q = quoteOf(acceptsOf(env), version === 1 || version === 2 ? version : undefined);
-  return q && q.unknown === 0 ? q.max : null;
+  return quoteOf(acceptsOf(env), version === 1 || version === 2 ? version : undefined);
 }
 
 // One-shot tool invocation: resolve the slug → call the route, auto-paying via
@@ -417,17 +441,31 @@ async function callTool({ base, slug, params, payFetch, fetchImpl, spend }) {
       if (!r.ok) throw await responseError(`call "${slug}" failed: HTTP ${r.status}`, r);
       return r.json();
     }
-    // A cap is set: price the request's own 402 before anything is signed.
+    // A cap is set: read the request unpaid first. A 2xx is the answer.
     const pre = await send({}, fetchImpl, { unpaid: true });
     if (pre.ok) return pre.json();
     if (pre.status !== 402) throw await responseError(`call "${slug}" failed: HTTP ${pre.status}`, pre);
-    const ctx = { reservation: reserveSpend(spend, slug, await quoted402Usd(pre)), signed: false, last: null, refusal: null };
+    // Only the guard on the x402Client sees what the payment fetch signs.
+    if (!spend.guarded) throw guardMissingError(spend, slug);
+    const q = await quoted402(pre);
+    if (!q || q.min == null) {
+      throw spendingLimitError(`refusing to pay for "${slug}": its 402 ${q ? "names no payment option that can be priced from a known asset" : "names no payment option that can be read"}, and a spending cap is set. Nothing was paid.`, { limit: spend.maxPerCall != null ? "maxPerCallUsd" : "dailyLimitUsd", slug });
+    }
+    const a = allowanceOf(spend);
+    if (q.min > a.cap + 1e-9) {
+      throw spendingLimitError(`refusing to pay for "${slug}": its cheapest payment option asks $${q.min}, over the $${a.cap} that ${a.limit} leaves. Nothing was paid.`, { limit: a.limit, slug, priceUsd: q.min, spent: a.spent, cap: a.cap });
+    }
+    const ctx = { signedUsd: 0, pendingUsd: 0, entry: null, refusal: null };
     let r;
     try {
       r = await spend.signCtx.run(ctx, () => send({}, payFetch));
     } catch (e) {
       if (ctx.refusal) throw signingRefusal(slug, ctx.refusal, e);
       throw e;
+    } finally {
+      // A payment held but never signed (its signer failed) counts for nothing.
+      ctx.pendingUsd = 0;
+      setEntry(spend, ctx);
     }
     if (ctx.refusal && !r.ok) throw signingRefusal(slug, ctx.refusal);
     if (!r.ok) throw await responseError(`call "${slug}" failed: HTTP ${r.status}`, r);
