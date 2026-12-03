@@ -9,7 +9,8 @@ carries its own version on npm.
 ### 2026-12-02 (Signed purchase receipts and clearer quotes)
 Payments:
 - A route-and-execute answer whose person-data check cannot read it to the
-  end is withheld and answered 502, so it is not charged.
+  end is withheld and answered 502, so an x402 buyer is not charged (a Tempo
+  push payment is final before the call and is booked as owed).
 - A wallet this server blocked is refused on MPP sessions, Tempo and
   subscriptions as on x402; a blocked wallet's Tempo push that landed and was
   never served is booked as owed and repaid after on-chain proof.
@@ -67,7 +68,9 @@ Payments:
   and its body are unchanged.
 - On such a server, the offer keys are published as a JWK Set and a did:web
   document, and `POST /api/offers/verify` checks an offer for free;
-  agent402-client and agent402-receipt-verify export `verifyOffer`.
+  agent402-client and agent402-receipt-verify export `verifyOffer`, which
+  refuses an accept whose two price fields disagree (`amount_fields_disagree`)
+  and a 402 that names no resource (`resource_missing`).
 
 ### 2026-12-02 (Lightning payments)
 Payments:
@@ -250,15 +253,14 @@ Packages:
   so tool calls on several threads cannot each pass against the same total;
   both ship type information (py.typed).
 - agent402-structured-tools 0.4.0, agent402-stream-tools 0.4.0,
-  agent402-dev-kit-tools 0.3.0 and agent402-runner-tools 0.3.0 enforce the
-  spend caps on the amount signed, through a new `x402Client` option (the
-  @x402/core client the payment fetch wraps), counting every payment one call
-  signs; while a cap is set, a paid call without it is refused before anything
-  is paid (set `maxPerCallUsd` to 0 or "off" to turn the caps off).
+  agent402-dev-kit-tools 0.3.0 and agent402-runner-tools 0.3.0 hold the spend
+  caps to the amount a call's own 402 quotes (x402 and MPP), read before the
+  payment fetch runs, instead of the catalog price, and take a new
+  `x402Client` option (the @x402/core client the payment fetch wraps) that
+  holds them to the amount signed, counting every payment one call signs.
   agent402-structured-tools 0.2.1 and agent402-worker-functions 0.1.1 for
-  Python do the same through `x402_client`, and drop a payment option that
-  asks to stay valid for more than a day. Upgrading changes behavior for a
-  wallet that pays with a fetch alone and keeps the default cap.
+  Python do the same through `x402_client`, and with it drop a payment option
+  that asks to stay valid for more than a day.
 - agent402-mcp 0.19.0: `--help` prints usage and exits, `--version` prints
   the version and exits, the local search states how many tools matched
   beside the rows it returns, and a call that puts the tool's inputs beside
