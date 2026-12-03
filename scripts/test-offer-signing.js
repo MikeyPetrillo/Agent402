@@ -198,6 +198,16 @@ await test("an accept's payment window: the signed window holds, the ceiling hol
   const gwPr = { ...PR, accepts: [PR.accepts[0], gw] };
   const gwOffer = signOffer(buildOfferRecord({ iss: "i", method: "POST", paymentRequired: gwPr, now: T0 }), signer);
   assert.equal(verifyOffer(gwOffer, { ...at(0), paymentRequired: gwPr, method: "POST" }).valid, true, "control: the server's own gateway accept verifies");
+  // Two accepts that share a digest: each is held to its own position's window, never the longer one.
+  const twin = { ...PR, accepts: [{ ...PR.accepts[0], maxTimeoutSeconds: 60 }, { ...PR.accepts[0], maxTimeoutSeconds: 600 }] };
+  const twinOffer = signOffer(buildOfferRecord({ iss: "i", method: "POST", paymentRequired: twin, now: T0 }), signer);
+  assert.equal(verifyOffer(twinOffer, { ...at(0), paymentRequired: twin }).valid, true, "control: the signed list in order");
+  assert.equal(verifyOffer(twinOffer, { ...at(0), paymentRequired: { ...twin, accepts: [twin.accepts[0], { ...twin.accepts[1], maxTimeoutSeconds: 60 }] } }).valid, true, "control: a shorter window at a position");
+  const swapped = { ...twin, accepts: [{ ...twin.accepts[0], maxTimeoutSeconds: 600 }, { ...twin.accepts[1], maxTimeoutSeconds: 60 }] };
+  assert.equal(verifyOffer(twinOffer, { ...at(0), paymentRequired: swapped }).reason, "timeout_too_long", "a rewritten 402 that moves the longer window");
+  assert.equal(verifyOffer(twinOffer, { ...at(0), accept: twin.accepts[0] }).valid, true, "control: one accept at the shortest window");
+  assert.equal(verifyOffer(twinOffer, { ...at(0), accept: twin.accepts[1] }).reason, "timeout_too_long", "one accept without a position is held to the shortest");
+  assert.equal(verifyOffer(twinOffer, { ...at(0), paymentRequired: { ...twin, accepts: [twin.accepts[1]] } }).reason, "timeout_too_long", "a shortened list is held to the shortest");
   // A signed list that does not line up with the accepts is not a record this server makes.
   assert.equal(verifyOffer(signOffer({ ...record, maxTimeoutSeconds: [300] }, signer), at(0)).reason, "unexpected_record");
   assert.equal(verifyOffer(signOffer({ ...record, maxTimeoutSeconds: [300, "300", 300] }, signer), at(0)).reason, "unexpected_record");
