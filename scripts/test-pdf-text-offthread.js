@@ -9,7 +9,11 @@
 //     runs (seconds of synchronous work) holds this thread under a bound while
 //     it is parsed, and answers a 422 that names the deadline within the
 //     deadline, with its worker slot returned;
-//   - while that document holds one worker, an ordinary PDF is still answered.
+//   - while that document holds one worker, an ordinary PDF is still answered;
+//   - the workers are long-lived: ordinary documents in a row reuse one
+//     worker, and the worker a deadline terminated is replaced by a fresh one;
+//   - text extraction has an admission budget of its own: a burst of 40
+//     ordinary documents is answered in full, none refused.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/guard-dns-offline.js"; // the guard's name lookups answer here, not from the machine's resolver (see the file)
 import zlib from "node:zlib";
@@ -105,23 +109,49 @@ offthread.__setPdfTextTimeoutForTest?.(DEADLINE_MS);
   let settled = false;
   const spin = pdfToText("https://example.com/spin.pdf").then((r) => { answer = r; }, (e) => { err = e; }).finally(() => { settled = true; });
   // Once its parse holds a worker, an ordinary document is sent and answered meanwhile.
-  await waitUntil(() => settled || offthread.pdfPoolState().running === 1, { deadlineMs: 10_000 });
-  const inSlot = !settled && offthread.pdfPoolState().running === 1;
+  const running = () => (offthread.pdfTextPoolState ? offthread.pdfTextPoolState().running : offthread.pdfPoolState().running);
+  await waitUntil(() => settled || running() === 1, { deadlineMs: 10_000 });
+  const inSlot = !settled && running() === 1;
   const beside = await pdfToText("https://example.com/doc.pdf").then((r) => ({ at: performance.now() - t0, r }), (e) => ({ at: performance.now() - t0, e }));
   await spin;
   const took = performance.now() - t0;
   // One more timer turn, so a hold that ended just now is read by the meter.
   await new Promise((r) => setTimeout(r, 20));
   const { worst } = meter.stop();
-  ok(inSlot, `the spinning PDF's parse holds a PDF worker slot while it runs (${inSlot})`);
+  ok(inSlot, `the spinning PDF's parse holds a text worker while it runs (${inSlot})`);
   ok(worst < 150, `the spinning PDF (${SPIN.length} bytes) held this thread at most ${worst.toFixed(1)} ms (bound 150, read as ${OURS_READING})`);
   ok(!answer && err?.statusCode === 422 && /^Could not parse PDF: PDF text extraction timed out \(1\.5 s\)$/.test(err?.message || ""), `it is refused 422 at the deadline (${err ? `${err.statusCode} ${err.message}` : "answered"})`);
   ok(took < DEADLINE_MS + 3000, `the refusal came within the deadline and the worker's start (${Math.round(took)} ms)`);
   ok(beside.r && /Hello from page one/.test(beside.r.text) && beside.at < DEADLINE_MS, `an ordinary PDF sent beside it is answered before the deadline (${Math.round(beside.at)} ms, ${beside.e ? beside.e.message : "200"})`);
-  const state = offthread.pdfPoolState?.();
-  ok(state?.running === 0 && state?.waiting === 0, `the worker slots are returned (${JSON.stringify(state)})`);
+  const state = offthread.pdfTextPoolState?.();
+  ok(state?.running === 0 && state?.waiting === 0 && state?.callers === 0, `the worker slots and places are returned (${JSON.stringify(state)})`);
 }
 offthread.__setPdfTextTimeoutForTest?.(null);
+
+// ---- long-lived workers: reused across calls, replaced after a deadline ------
+{
+  const before = offthread.pdfTextPoolState?.();
+  for (let i = 0; i < 5; i++) await pdfToText("https://example.com/doc.pdf");
+  const after = offthread.pdfTextPoolState?.();
+  ok(before && after && after.spawned - before.spawned <= 1 && after.live >= 1, `five documents in a row start at most one worker (the one the deadline ended): ${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
+  const t0 = performance.now();
+  await pdfToText("https://example.com/doc.pdf");
+  const warm = performance.now() - t0;
+  ok(warm < 40, `a warm worker answers an ordinary document without a worker start (${warm.toFixed(1)} ms)`);
+}
+
+// ---- its own admission budget: a burst is queued, never refused ---------------
+{
+  const N = 40;
+  const out = await Promise.all(Array.from({ length: N }, () => pdfToText("https://example.com/doc.pdf").then((r) => /Hello from page one/.test(r.text), (e) => `${e.statusCode} ${e.message}`)));
+  const refusedAny = out.filter((x) => x !== true);
+  ok(refusedAny.length === 0, `${N} ordinary documents at once are all answered (${refusedAny.length} not: ${refusedAny[0] || "none"})`);
+  const state = offthread.pdfTextPoolState?.();
+  const live = state?.live ?? 0;
+  ok(state && live <= offthread.PDF_TEXT_WORKERS_MAX && state.waiting === 0 && state.callers === 0, `at most ${offthread.PDF_TEXT_WORKERS_MAX} workers, every place returned (${JSON.stringify(state)})`);
+  const transforms = offthread.pdfPoolState();
+  ok(transforms.running === 0 && transforms.waiting === 0, `text extraction takes nothing from the transforms' pool (${JSON.stringify(transforms)})`);
+}
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
