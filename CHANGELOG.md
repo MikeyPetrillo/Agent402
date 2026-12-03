@@ -257,7 +257,7 @@ Packages:
   `--config` starts the gate from it, `TOLLBOOTH_LIST_PATHS` serves
   /.well-known/x402 naming those paths at the gate's price, and the init
   subpath ships type declarations.
-- New: agent402-receipt-verify 0.1.0 checks this server's signed receipts
+- New: agent402-receipt-verify 0.1.1 checks this server's signed receipts
   offline against a pinned key document; earlier keys keep verifying, and a
   changed key is refused on refresh.
 - agent402-action-provider 0.4.0, agent402-stream-tools 0.4.0,
