@@ -30,7 +30,7 @@ import { fileURLToPath } from "node:url";
 import {
   privateAppend, privateAppendAsync, privateWriteAtomic, privateWriteAtomicAsync, privateOpen,
   privateReadText, privateReadFile, privateReadTextAsync, privateWriteStream, ensurePrivateDir,
-  isPrivateFileRefusal,
+  privateCreateExclusive, isPrivateFileRefusal,
 } from "../src/private-file.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -263,11 +263,22 @@ try {
     const g = join(dir, "doc2.json");
     const tmp = `${g}.tmp`;
     symlinkSync(target, tmp);
-    privateWriteAtomic(g, "body", { tmp });
-    ok(readFileSync(target, "utf8") === "untouched\n" && !existsSync(tmp) && readFileSync(g, "utf8") === "body", "a link at the temp path is removed, never written through");
+    let landed = false; try { privateWriteAtomic(g, "body", { tmp }); landed = true; } catch { /* below */ }
+    ok(landed && readFileSync(target, "utf8") === "untouched\n" && !existsSync(tmp) && readFileSync(g, "utf8") === "body", "a link at the temp path is removed, never written through");
     writeFileSync(tmp, "stale"); chmodSync(tmp, 0o644);
-    privateWriteAtomic(g, "fresh", { tmp });
-    ok(readFileSync(g, "utf8") === "fresh" && mode(g) === 0o600, "a stale 0644 temp is replaced, never reused");
+    landed = false; try { privateWriteAtomic(g, "fresh", { tmp }); landed = true; } catch { /* below */ }
+    ok(landed && readFileSync(g, "utf8") === "fresh" && mode(g) === 0o600, "a stale 0644 temp is replaced, never reused");
+
+    // The exclusive create every temp and stream goes through: a path planted
+    // after the clearing (a file or a link) is refused, never opened.
+    const planted = join(dir, "planted.tmp");
+    writeFileSync(planted, "planted");
+    let code = null; try { privateCreateExclusive(planted); } catch (e) { code = e?.code; }
+    ok(code === "EEXIST" && readFileSync(planted, "utf8") === "planted", "an exclusive create refuses an existing file and leaves it as it was");
+    const plantedLink = join(dir, "planted-link.tmp");
+    symlinkSync(join(dir, "nowhere-yet"), plantedLink); // a dangling link: a plain create would make its target
+    code = null; try { privateCreateExclusive(plantedLink); } catch (e) { code = e?.code; }
+    ok(code != null && !existsSync(join(dir, "nowhere-yet")), `an exclusive create refuses a link and never creates its target (${code})`);
 
     const blocked = join(dir, "is-a-dir");
     mkdirSync(join(blocked, "inner"), { recursive: true });
@@ -353,19 +364,22 @@ try {
   }
   {
     const target = join(dir, "sanctions-victim.jsonl");
-    const forged = JSON.stringify({ id: "forged-1", kind: "screen-hit", at: 1 }) + "\n";
+    const forged = JSON.stringify({ id: "forged-1", kind: "screen-hit", report: true, at: 1 }) + "\n";
     writeFileSync(target, forged);
     const link = join(dir, "sanctions-link.jsonl");
     symlinkSync(target, link);
     const out = runChild(`await import(${offline});
       const errs = []; console.error = (...a) => errs.push(a.join(" ")); console.warn = (...a) => errs.push(a.join(" "));
       const m = await import(${modUrl("src/sanctions-events.js")});
+      const view = await m.sanctionsEventsOperatorView();
+      const readForged = view.recent.some((r) => r.id === "forged-1") || view.unfiled.some((r) => r.id === "forged-1");
       await m.recordSanctionsEvent({ kind: "screen-hit", address: "0x00000000000000000000000000000000000000a5" });
       await m.flushSanctionsEvents();
-      console.log(JSON.stringify({ logged: errs.some((e) => e.includes("sanctions-link.jsonl")) }));`,
+      console.log(JSON.stringify({ readForged, logged: errs.some((e) => e.includes("sanctions-link.jsonl")) }));`,
     { SANCTIONS_EVENTS_FILE: link });
+    ok(out?.readForged === false, "a row planted behind a link at the sanctions store's path is never read into the record");
     ok(out?.logged === true, `a link at the sanctions store's path is refused and logged (${JSON.stringify(out)})`);
-    ok(readFileSync(target, "utf8") === forged, "the sanctions store's link target is neither read into the record nor written");
+    ok(readFileSync(target, "utf8") === forged, "the sanctions store's link target is never written");
   }
 } finally {
   console.error = realError;

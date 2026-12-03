@@ -136,7 +136,12 @@ function writeAll(fd, data) {
   const buf = Buffer.isBuffer(data) ? data : Buffer.from(String(data));
   for (let off = 0; off < buf.length;) off += writeSync(fd, buf, off, buf.length - off);
 }
-/** A new private file at `file` (exclusive): the fd, made 0600 whatever the umask. */
+/**
+ * A NEW private file at `file`: the fd, made 0600 whatever the umask. Throws
+ * EEXIST when anything is at the path (a file, or a link: never followed),
+ * so a temp path planted between its clearing and its creation is refused.
+ */
+export function privateCreateExclusive(file) { return createExclusive(file); }
 function createExclusive(file) {
   let fd;
   try { fd = openSync(file, WRITE_NEW, PRIVATE_FILE_MODE); } catch (e) { throw linkRefusal(e, file); }
