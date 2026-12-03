@@ -287,7 +287,7 @@ synthesis; `ipo-report` is fully deterministic (no model at all):
 | `POST /v1/recall-report` | $0.60 | FDA recall report, drug/food/device (`{query}`) |
 | `POST /v1/insider-report` | $0.60 | insider flow report from parsed Form 4 filings (`{ticker}`) |
 | `POST /v1/filing-report` | $0.85 | latest SEC filing read and summarized with the facts that moved (`{ticker}`) |
-| `POST /v1/token-brief` | $0.60 | Solana token on-chain facts from on-chain and market data (`{mint}`), never a verdict, available while its data source answers |
+| `POST /v1/token-brief` | $0.60 | Solana token on-chain facts from on-chain and market data (`{mint}`), never a verdict, available while its data source answers (on a server that sets `RUGCHECK_TOOLS=on`) |
 | `POST /v1/ticker-pack` | $2.00 | one ticker in one report: dossier, insider flow and holders |
 | `POST /v1/linkedin-article` | $1.10 | a publish-ready professional article package from a topic, formatted for posting on LinkedIn (not affiliated with LinkedIn), (`{topic}`): cited research, headline options, the body, a companion post and images at the platform's sizes |
 | `POST /v1/token-risk` · `/v1/token-risk/pro` | $0.60 · $0.85 | token and contract risk report from on-chain evidence (`{address, chain}`) |

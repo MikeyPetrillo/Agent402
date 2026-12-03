@@ -122,6 +122,8 @@ t node scripts/test-stock-provider.js
 t node scripts/test-stock-copy-off.js
 # Static copy (markdown trees, package READMEs, sample reports) names no Kalshi tool while KALSHI_TOOLS is off; the weather-market tools never name Kalshi
 t node scripts/test-kalshi-copy-off.js
+# Static copy names a RugCheck-backed tool or the token brief only on a line that names RUGCHECK_TOOLS
+t node scripts/test-rugcheck-copy-off.js
 t node scripts/test-databento-timeouts.js
 # stock-history reads DBEQ.BASIC alone, bars at least 24 hours old, every answer labeled with its venues and not consolidated; refused on /ref and /aws (offline, stubbed)
 t node scripts/test-stock-history-dbeq.js
