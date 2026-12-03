@@ -62,6 +62,8 @@ ok(/Credits never expire and carry no fees\. <span id="credits-inactive">A balan
 for (const on of [true, false]) {
   const page = creditsPage("https://agent402.tools", on, {});
   ok(/id="credits-inactive">A balance with no activity for three years is paid to North Carolina/.test(page), `/credits (${on ? "on sale" : "not on sale"}) shows the sentence under the trust row`);
+  const said = (page.match(/unclaimed property program/g) || []).length;
+  ok(said === 1 && !/nothing expires/i.test(page), `/credits (${on ? "on sale" : "not on sale"}) says the rule once and nowhere says nothing expires (${said})`);
 }
 ok(/Credits never expire\. A balance with no activity for three years is paid to North Carolina/.test(howToPayPage("https://agent402.tools")), "/how-to-pay carries the sentence after \"Credits never expire\"");
 const rcpt = buildReceiptEmail({ kind: "purchase", amountUsd: 20, balanceUsd: 20, keyId: "abcdefabcdef", at: "2026-12-01T00:00:00Z", paymentIntent: "pi_x", accountUrl: "https://agent402.tools/credits/account", termsUrl: "https://agent402.tools/terms", termsVersion: "2026-12-01" });
