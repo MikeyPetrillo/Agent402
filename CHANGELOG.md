@@ -4,7 +4,212 @@ All notable user-facing changes to the Agent402 server and site. Package
 releases are listed under the server version they shipped with; each package
 carries its own version on npm.
 
-## v2.21.0 - 2026-12-01
+## v2.22.0 - 2026-12-02
+
+### 2026-12-02 (Signed purchase receipts and clearer quotes)
+Payments:
+- While this server signs receipts, the receipt on a route-and-execute call
+  that bought from an outside seller also carries `purchaseReceipt`, a signed
+  record of that purchase (seller URL, price, chain, settlement transaction,
+  request and result digests, and no payer) that `POST /api/receipts/verify`
+  checks.
+- A metered /v1 quote is the request's worst-case model cost plus a fixed part
+  for its one settlement; a request with almost no model work is quoted at the
+  route's listed starting price.
+- An `upto` payment settles the usage plus that same fixed part, never more
+  than the quote the buyer signed.
+- The 402 of a route quoted from the request states what the quote read from
+  the caller's own request (its size, its output cap and the tool's own quote
+  basis, such as a character count or a tier), and no rate or cost.
+- A Tempo payment whose sender rests on an account's original key is accepted
+  only while that key is live and is refused before payment once the account
+  has retired it, and every Tempo challenge carries a nonce bound into the
+  challenge.
+- A request to a retired route answers its 410 without reaching the Tempo
+  relay, and the Algorand accept carries the four exact-scheme fields and no
+  `extra` tag.
+
+### 2026-12-02 (Returning-wallet minimum price)
+Payments:
+- On a server that sets `RETURNING_WALLET_PRICE=on`, a returning wallet's
+  quote never goes under `RETURNING_WALLET_MIN_PRICE_USD`, and a route listed
+  at or under that minimum is quoted at its list price.
+
+### 2026-12-02 (MPP session payments)
+Payments:
+- On a server that sets `TEMPO_SESSION_OPERATOR_KEY` (with a Tempo receiving
+  address, `MPP_SECRET_KEY` and a durable store), a 402 can also offer an MPP
+  session on Tempo: the buyer deposits once into a channel and pays each call
+  with a voucher.
+- On such a server, a call's price is held on its channel before the route
+  runs, kept on a final 200 and credited back on any other answer; caps on
+  unsettled spend per channel, per wallet and in total leave the session offer
+  out of a 402 instead of refusing the call.
+- On such a server, each kept call carries a signed receipt,
+  `/api/mpp/session/<channelId>` states a channel's totals and
+  /guides/mpp-sessions explains the flow; sessions are not offered on
+  identity-bound, metered, long-running or model-backed routes.
+
+### 2026-12-02 (Signed offers)
+Payments:
+- On a server that sets `OFFER_SIGNING_KEY`, every 402 that carries
+  PAYMENT-REQUIRED also carries `Agent402-Offer`, a signed record of the quote
+  (the resource, the method, issue and expiry times, and one digest per accept
+  over its scheme, network, asset, payTo and amount); the 402's other headers
+  and its body are unchanged.
+- On such a server, the offer keys are published as a JWK Set and a did:web
+  document, and `POST /api/offers/verify` checks an offer for free;
+  agent402-client and agent402-receipt-verify export `verifyOffer`.
+
+### 2026-12-02 (Lightning payments)
+Payments:
+- On a server that sets `MPP_LIGHTNING=on` with its wallet service, an MPP
+  challenge on this server's own tools can also offer a Lightning invoice; the
+  invoice is paid before the call runs, a failed call is owed back in sats on
+  the buyer's claim, and Lightning is not offered on identity-bound routes,
+  routes that buy from outside sellers or long-running routes.
+- On a server that sets `X402_LNBTC=on` or `L402=on`, the same invoice also
+  answers the x402 exact scheme on lnbtc (on requests with no body) or an L402
+  challenge; each switch is off by default.
+
+### 2026-12-02 (Weather and climate tools)
+Tools:
+- New: degree-days, weather-anomaly, forecast-skill, seasonal-outlook,
+  solar-forecast, solar-history and wind-power-forecast answer heating,
+  cooling and growing degree days, a past stretch against the 1991-2020
+  normal, how one date's forecast moved across recent runs, weekly and monthly
+  outlooks, solar PV energy ahead and from satellite history, and wind power
+  for a turbine curve you can tune.
+- New: marine-forecast (sea state and safe-to-sail windows; not for
+  navigation), flood-outlook (a river's forecast discharge rated against its
+  own return levels; not an official warning), air-quality-forecast (AQI and
+  pollen), elevation-profile (terrain heights and a path's climb) and
+  forecast-accuracy (the day-ahead forecast at a place against the
+  reanalysis).
+- New: climate-projection answers, for each year from 1950 to 2050, the median
+  and range across seven high-resolution climate models of one measure at a
+  point on land.
+- New: climate-risk-report is a site climate risk report written by code: the
+  12 most recent complete calendar months against the 1991-2020 normal with
+  degree days (its summary names the months), the 30-day river flood outlook
+  and the 2041-2050 projection. Information only, not an engineering,
+  insurance or investment assessment.
+- Every new weather tool is wallet-only, carries its data license and source
+  credit in each answer, and lists its price in /api/pricing.
+Skill packs:
+- New: skill-energy-weather runs degree days, the weekly seasonal outlook, a
+  solar PV forecast and a wind power forecast for one place, and
+  skill-marine-weather runs the marine forecast, the daily weather and sun
+  times for one point at sea; both are wallet-only and priced from their
+  steps.
+Router:
+- /api/find sends frost, wave height, surf and pollen questions to the weather
+  tool that answers them.
+
+### 2026-12-02 (Site climate report and weather watch)
+Reports:
+- On a server that sets `WEATHER_CARD_PRODUCTS=on`, the site climate risk
+  report is sold by card on /reports, and a weather watch monitor on /monitors
+  reads the forecast once a day and mails a report for each new day that meets
+  the place and rule it was set up with.
+
+### 2026-12-02 (Seller reputation detail, people-data checks)
+Router:
+- /api/reputation, /api/index?seller= and the seller card give a verdict and
+  one word per metric (high, medium, low or not-enough-data), with no score,
+  sample size or count.
+Tools:
+- New: seller-reputation (`GET /api/seller-reputation`, wallet-only) answers
+  the measurements behind that summary over a rolling 30-day window: each
+  metric's score, sample and method, paywall latency buckets, each route's
+  price comparison and router outcome, and the day-by-day history; no field
+  counts payments, buyers or settlements.
+Router:
+- An outside listing whose stated outputs hold a person's data is refused
+  whatever other words it carries, a contact list bundled into a company
+  record stays refused, and a vehicle listing that returns its owner's details
+  is refused.
+- Before route-and-execute buys a listing that the personal-data rule passes
+  but that sits near people data, a model judges the listing, and a listing
+  judged likely to return a person's data is skipped.
+- An answer route-and-execute bought is read before it is handed on: one that
+  carries a person's email, name, direct line or profile link is not
+  delivered, the buyer gets the 502 a failed seller gets, and that seller is
+  no longer bought from.
+- /api/find puts the web answer first when the listed tools only touch a
+  question in passing, and maps more task words to the tools that answer them.
+
+### 2026-12-02 (Solana tools read the chain)
+Tools:
+- sol-price computes each price from a pool account on chain, converted
+  through SOL or a dollar stablecoin; `priceChange24hPct` is null, a mint it
+  cannot price is listed under `missing` with `missingWhy`, and a chain lane
+  that answers nothing is a 503.
+- sol-token-pairs, sol-token-search and sol-trending answer ranks, shares,
+  deviations, bands, ratios and flags computed here; the pair index's own
+  price, liquidity, volume, market cap, boost amount and profile text are
+  withdrawn.
+- exchanges measures each venue on its normalized volume where the source
+  gives one and on its reported volume otherwise; the volume inflation column
+  and a list row's centralized flag are withdrawn.
+- coin-price-by-contract waits a minute after a refused coin list read and
+  answers the price with its check unavailable meanwhile.
+
+### 2026-12-02 (Solana token safety from the chain)
+Tools:
+- On a server that sets `RUGCHECK_TOOLS=on`, sol-token-safety reads a mint's
+  decimals, supply, authorities, name and symbol and the ten largest accounts'
+  share from the chain; holderCount, launchpad, devBalancePct and devMints are
+  null with a reason in `nullReasons`, and each answer carries its source
+  credit.
+- On a server that sets `RUGCHECK_TOOLS=on`, token-brief reads the computed
+  Solana pair rows and answers an upstream outage as an outage.
+
+### 2026-12-02 (Federal contractor report)
+Reports:
+- On a server that sets `CONTRACTOR_REPORT=on`, contractor-report writes one
+  cited, model-backed report of a company's US federal awards from public
+  award records: obligations by fiscal year and award type, the awarding
+  agencies, the largest prime awards and sub-awards and the recipient profiles
+  the search matched.
+
+### 2026-12-02 (Tool fixes)
+Tools:
+- transcribe and v1-audio-transcriptions take `format: "srt"` and add a SubRip
+  document cut from the word timings, at the same price; it cannot be combined
+  with a named model.
+- text-chunk bounds its chunk count and total output before it builds any
+  chunk, and the HTML tools refuse a document nested past 512 levels before
+  parsing it.
+- The tools that fetch a caller's URL state their fetch size cap in their
+  descriptions, and domain-availability states its reserved-name caveat.
+- The Treasury yield tools read the rate archives that replaced the published
+  CSV file.
+Gateway:
+- On the nano chat tier, a named model whose input leaves no room for an
+  answer at the tier's price is served by the tier's default model and named
+  in `agent402_model_substituted`; `model_fallback: false` returns the error
+  instead.
+- The /v1 chat routes estimate an image input by its model family's published
+  sizing rule, and a model that reads images in patches gets the image at high
+  detail, sized from the picture.
+- The speech routes read the provider's live voice list and leave out a model
+  or voice it no longer names; with no fresh read, the built-in tables decide.
+
+### 2026-12-02 (Lower prices)
+Pricing:
+- evm-rpc, tx-simulate, perp-funding, perp-funding-screener,
+  edgar-company-facts, edgar-insider-trades, edgar-13f-holdings, image-ocr,
+  sanctions-name, wallet-positions and wallet-pnl take a lower list price.
+- search, search-news, transcribe, v1-audio-transcriptions, x-user-tweets and
+  x-users-lookup take a lower list price, and summarize carries its own list
+  price, lower than before, fitting each call to it on every fallback model.
+- filings-brief and the skill packs built on these tools follow their parts;
+  /api/pricing lists every price.
+Tools:
+- x-search-recent returns up to 10 posts per call with each author's id in
+  `authorId`; the author's name, username and verification are no longer
+  expanded (x-users-lookup resolves the ids).
 
 ### 2026-12-02 (Retired preview route)
 Gateway:
@@ -13,6 +218,146 @@ Gateway:
 Tools:
 - exchange-rates answers per 1 USD by default; a btc base is refused with a
   400 that says to use base=usd.
+
+### 2026-12-02 (Report fixes)
+Reports:
+- Report calls ask a model whose reasoning cannot be turned off for its lowest
+  effort, so such a model no longer refuses a report call.
+- A title the model writes is no longer printed twice, share counts carry
+  thousands separators, and a placeholder written inside a code span is kept
+  as written.
+- The company dossier reads revenue from the concept with the latest period,
+  so a company that moved to a newer concept no longer shows an old year as
+  current.
+- The research citation audit no longer reads a citation marker such as [12]
+  as a number to verify.
+- The insider report reads each insider's holding from the latest trade, names
+  each distinct buyer and seller with their counts, and keeps the prompt's
+  block names out of its prose.
+
+### 2026-12-02 (Spend caps, connector and packages)
+Packages:
+- agent402-mcp 0.19.0 and agent402-client 0.13.0 check and reserve each paid
+  call against the spend caps in one step and hold it until its outcome is
+  booked, and a call whose outcome is unknown (no answer, a redirect, or a 5xx
+  that does not say `charged: false`) counts against the caps; earlier
+  versions could let calls made in parallel each pass against the same
+  remaining budget, so upgrading is recommended.
+- agent402-structured-tools 0.2.1 and agent402-worker-functions 0.1.1 for
+  Python check and record each spend against the daily limit under one lock,
+  so tool calls on several threads cannot each pass against the same total;
+  both ship type information (py.typed).
+- agent402-mcp 0.19.0: `--help` prints usage and exits, the local search
+  states how many tools matched beside the rows it returns, and a call that
+  puts the tool's inputs beside the slug runs with them.
+- agent402-client 0.13.0: every named error extends `Agent402Error` and
+  carries a stable `code`.
+- agent402-tollbooth 0.14.0: `agent402-tollbooth init` writes a config file
+  that boots (fresh secret and admin token, owner-only permissions),
+  `--config` starts the gate from it, `TOLLBOOTH_LIST_PATHS` serves
+  /.well-known/x402 naming those paths at the gate's price, and the init
+  subpath ships type declarations.
+- New: agent402-receipt-verify 0.1.0 checks this server's signed receipts
+  offline against a pinned key document; earlier keys keep verifying, and a
+  changed key is refused on refresh.
+- agent402-action-provider 0.4.0, agent402-stream-tools 0.4.0,
+  agent402-messages-tools 0.4.0, agent402-actions-plugin 0.5.0,
+  agent402-dev-kit-tools 0.3.0, agent402-structured-tools 0.4.0,
+  agent402-function-tools 0.4.0, agent402-runner-tools 0.3.0,
+  agent402-function-calling 0.4.0, agent402-agent-loop-tools 0.4.0,
+  agent402-worker-functions 0.2.0 and agent402-model-provider 0.8.0 require
+  Node 22 or later, as every published package now does, and
+  agent402-function-calling adds `agent402Toolkit` beside `agent402Tools`.
+MCP:
+- The hosted connector's cacheable results under protocol 2026-07-28 carry
+  `ttlMs` and `cacheScope`, an unknown prompt name answers -32602, and a query
+  with no match is echoed as one quoted string.
+
+### 2026-12-02 (Job-done email to the paying balance)
+API:
+- On a server that sets `JOB_NOTIFY=on`, a job-done email goes only to the
+  email on the card-credits balance whose key pays the call; any other
+  address, or a call paid another way, is a 400 before the job runs.
+
+### 2026-12-02 (Credits for EU and UK buyers)
+Credits:
+- On a server that sets `CREDITS_SALES=on`, an EU or UK credits purchase with
+  no confirmed VAT number is issued its credits as a consumer sale, with VAT
+  inside the price; a business whose VAT number is confirmed is treated as one
+  from then on.
+- On a server that sets `CREDITS_SALES=on`, a key's balance and a buyer's
+  daily purchases are capped in code, and a setting can only lower those caps.
+
+### 2026-12-02 (Guides, pages and terms)
+Site:
+- New guides: paying for an API without signing up, verifying signed receipts,
+  x402 seller reliability, charging AI crawlers, a USDC model gateway, x402
+  and MPP compared, x402 facilitators, self-hosting an x402 tool server and
+  weather for agents.
+- New pages: /search lists tools, guides and docs from a form that works
+  without script, /refunds prints the refund clauses of /terms, /support lists
+  where each kind of question is answered, and
+  /sec-filings-and-crypto-stats-for-claude shows how to read SEC filings and
+  computed crypto statistics in Claude through the hosted connector.
+- A tool page runs its published example from the browser: a proof-of-work
+  tool solves its challenge in the page and shows the answer, and any other
+  tool shows the route's 402 quote.
+- The home page and /start open with what the service does for you and a New
+  here? path of three steps beside the button that adds it to your agent, and
+  the Works on phone filter leaves out calls that run too long for the phone
+  connector.
+- Tool pages link the guides that name their route; a tier variant's page and
+  the thin chain and entity pages name their parent page as canonical.
+- /blog.xml is an RSS feed of the blog, every page links a web app manifest,
+  pages whose text this server writes send Last-Modified, the footer links the
+  source tree of the running build, and /api/pricing names its canonical
+  address in a Link header.
+- Pages and package READMEs show the wallet setup command and never put a key
+  on a command line, and the README's reference sections moved to the wiki.
+- /terms sends an unresolved dispute to the state and federal courts in North
+  Carolina or to small claims, and keeps the class waiver as far as the law
+  allows.
+- /trust names which chain nodes receive a wallet address or a transaction id
+  and prints the operator session limits, and /trust and /privacy print one
+  sentence on how a personal data breach is handled.
+Privacy:
+- /privacy says what a payment facilitator receives and that it may use what
+  it settles in its own analytics and data products, that a model call carries
+  a keyed id derived per buyer and no wallet or identity, that the sales
+  ledger keeps each sale's country and first-level region for tax records, and
+  that report and monitor checkouts collect a billing address and a business
+  tax ID.
+Monitors:
+- A monitor's manage link opens the billing portal again and expires after 30
+  days, when it offers to mail a fresh link to the address on file; each
+  subscription gets a yearly email naming the monitor, its price and period,
+  and how to cancel.
+Site:
+- /terms and /privacy are dated 2026-12-02.
+
+### 2026-12-02 (Operations and safety)
+Safety:
+- An image or video request refused for depicting a minor is recorded
+  privately for review, a reported event blocks the paying wallet, and /terms
+  and /privacy say what is kept and what is done.
+Operations:
+- An operator wind-down switch stops new credit and monitor sales while keys
+  already issued keep paying for calls, and a wind-down run refunds each
+  unspent balance and each unused monitor period.
+- The Stripe webhook verifies a delivery with either of two endpoint secrets
+  and applies an event once when two deliveries arrive together, and the
+  pinned Stripe API version moves to the installed SDK's release.
+- Operator views add a VAT report by buyer country and quarter, yearly totals
+  of what each spending wallet paid each recipient, counts of the buyer
+  contact records held, and a route that lifts a people-data delivery bar on a
+  seller.
+- The Stellar facilitator gains `FACILITATOR_RELAY_ONLY` (off by default): it
+  settles only a buyer-signed transfer to the requested payTo, never one from
+  or to its own wallets or a screened address.
+- Operator routes for money, alerts, credits, monitors and the marketplace
+  moved from the server file into their own modules, unchanged.
+
+## v2.21.0 - 2026-12-01
 
 ### 2026-12-01 (Unclaimed refunds)
 Refunds:

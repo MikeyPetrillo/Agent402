@@ -785,7 +785,7 @@ holds it.
 | `MPP_RECONCILE_FILE` | MPP reconcile file path. | `/data/mpp-reconcile.json` | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_FIRST_DELAY_MS` | MPP reconcile first delay, in milliseconds. |  | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_NON_PAYMENT_USD` | MPP reconcile non payment, in USD. |  | `src/mpp-reconcile.js` |
-| `MPP_SECRET_KEY` | Turns on the MPP wire and signs its challenges (a credential, set on the host). |  | `src/connector-pay.js`, `src/discovery-refusals.js`, `src/hangup-forgiveness.js` and 14 more |
+| `MPP_SECRET_KEY` | Turns on the MPP wire and signs its challenges (a credential, set on the host). |  | `src/changelog.js`, `src/connector-pay.js`, `src/discovery-refusals.js` and 15 more |
 | `MPP_SESSION_CHANNEL_MAX_UNSETTLED_USD` | Most spend one MPP session channel may hold accepted and not yet settled, in USD (default 2); a call past it settles first, and when that cannot land its 402 leaves the session offer out. |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_GLOBAL_MAX_UNSETTLED_USD` | Most unsettled spend across every MPP session channel, in USD (default 50); at it no 402 offers a session. |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_HOLD_STALE_SECONDS` | Age at which the sweep gives back an MPP session hold whose call recorded no outcome (a process that stopped mid-call), in seconds (default 600). |  | `src/mpp-sessions.js` |
@@ -838,7 +838,7 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `OFFER_RETIRED_KEYS` | Earlier offer public keys kept published after a rotation: JSON [{kid, x, validFrom, validUntil}], x the raw public key in base64url. |  | `src/offer-signing.js` |
-| `OFFER_SIGNING_KEY` | Turns signed offers on: a PKCS8 Ed25519 private key in PEM, the whole PEM base64-encoded as one line (the receipt key's format, a separate key). Every 402 that carries PAYMENT-REQUIRED then carries an Agent402-Offer header. Unset turns it off. Never printed. |  | `src/offer-signing.js` |
+| `OFFER_SIGNING_KEY` | Turns signed offers on: a PKCS8 Ed25519 private key in PEM, the whole PEM base64-encoded as one line (the receipt key's format, a separate key). Every 402 that carries PAYMENT-REQUIRED then carries an Agent402-Offer header. Unset turns it off. Never printed. |  | `src/changelog.js`, `src/offer-signing.js` |
 | `OFFER_SIGNING_KEY_ID` | Key id the offer signature names (1-32 of A-Z a-z 0-9 . _ -); required with OFFER_SIGNING_KEY. |  | `src/offer-signing.js` |
 | `OFFER_SIGNING_KEY_VALID_FROM` | ISO time from which the current offer key is valid (rotation); unset means always. |  | `src/offer-signing.js` |
 | `OFFER_TTL_SECONDS` | Seconds a signed offer is valid for (60 to 3600; default 300); one is reused for half that, so a served offer always has at least half left. |  | `src/offer-signing.js` |
@@ -1118,7 +1118,7 @@ holds it.
 | `RETURNING_WALLET_DISCOUNT_BPS` | Returning-wallet discount in basis points (default 1000; at most 5000). |  | `src/returning-wallet.js` |
 | `RETURNING_WALLET_MIN_DAY_SPEND_USD` | Dollars a wallet must spend on one UTC day for that day to count toward the returning-wallet bar (default 0.05; 0 counts every paid day; at most 100). |  | `src/changelog.js`, `src/returning-wallet.js` |
 | `RETURNING_WALLET_MIN_PAID_DAYS` | Distinct paid days a wallet needs inside the window for the returning-wallet price (default 3; a day counts only at RETURNING_WALLET_MIN_DAY_SPEND_USD or more). |  | `src/returning-wallet.js` |
-| `RETURNING_WALLET_MIN_PRICE_USD` | Lowest price a returning-wallet discount can quote; a route listed at or under it is never discounted (default 0.001; 0 lifts it; at most 1). |  | `src/returning-wallet.js` |
+| `RETURNING_WALLET_MIN_PRICE_USD` | Lowest price a returning-wallet discount can quote; a route listed at or under it is never discounted (default 0.001; 0 lifts it; at most 1). |  | `src/changelog.js`, `src/returning-wallet.js` |
 | `RETURNING_WALLET_PRICE` | Set to on to quote a qualifying wallet named in the X-Agent402-Wallet header, and proven in X-Agent402-Wallet-Proof, a lower price on eligible routes' x402 EVM exact accepts (off by default; a proof names the host name of BASE_URL). |  | `src/returning-wallet.js` |
 | `RETURNING_WALLET_WINDOW_DAYS` | Window, in days, the returning-wallet price counts paid days over (default 30). |  | `src/returning-wallet.js` |
 
@@ -1509,7 +1509,7 @@ holds it.
 | `TEMPO_RELAY_VALIDATE_ATTEMPTS` | Tempo relay validate attempts. |  | `src/mpp-tempo.js` |
 | `TEMPO_RELAY_VALIDATE_TIMEOUT_MS` | Tempo relay validate timeout, in milliseconds. |  | `src/mpp-tempo.js` |
 | `TEMPO_RPC_URL` | Tempo RPC endpoint URL. | `https://rpc.tempo.xyz` | `src/inflight-cover.js`, `src/mpp-sessions.js`, `src/mpp-subscriptions.js` and 5 more |
-| `TEMPO_SESSION_OPERATOR_KEY` | Turns MPP session payments on: the key (0x-prefixed, 32 bytes, hex) of the operator every session channel names. It signs settlement and close transactions and pays their fees; settled money goes from the escrow to the Tempo receiving address, not to this key. It must not be the receiving address's key. Unset turns sessions off. Never printed. |  | `src/mpp-sessions.js` |
+| `TEMPO_SESSION_OPERATOR_KEY` | Turns MPP session payments on: the key (0x-prefixed, 32 bytes, hex) of the operator every session channel names. It signs settlement and close transactions and pays their fees; settled money goes from the escrow to the Tempo receiving address, not to this key. It must not be the receiving address's key. Unset turns sessions off. Never printed. |  | `src/changelog.js`, `src/mpp-sessions.js` |
 | `TEMPO_SUBSCRIPTION_FEE_PAYER_KEY` | Tempo subscription fee payer key (a credential, set on the host). |  | `src/mpp-subscriptions.js`, `src/tempo-charge-sponsor.js` |
 | `TEMPO_SUBSCRIPTION_FEE_PAYER_LOW_USD` | Tempo subscription fee payer low, in USD. | `0.25` | `src/mpp-subscriptions.js` |
 | `TEMPO_SUBSCRIPTION_RPC_TIMEOUT_MS` | Tempo subscription RPC endpoint timeout, in milliseconds. |  | `src/mpp-subscriptions.js` |
