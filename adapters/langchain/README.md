@@ -109,7 +109,11 @@ the caps leave, aborts before signing when the selected one does, and checks
 the signed payload before it is sent. Every payment one call signs counts: if
 a seller answers the paid retry with another 402, the second payment is held to
 what the first left of `maxPerCallUsd` and of the 24-hour total, and the ledger
-keeps one entry per call at the running total it signed.
+keeps one entry per call at the running total it signed. The guard sees only x402
+payments, so the 402's MPP challenges are priced too: a 402 with MPP
+challenges and no x402 accepts is held to its quote, and a call paid with no
+x402 signing (an MPP challenge) is booked at its dearest MPP challenge, after
+which that fetch's MPP challenges are held to the caps before it pays.
 
 **Without it, the caps hold to the amount the call's 402 quotes.** This is the
 mode for a plain payment `fetch`, or an `mppx` fetch paying over MPP. The quote

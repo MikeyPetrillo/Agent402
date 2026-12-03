@@ -75,7 +75,12 @@ the amount signed; without it they hold to the amount the call's 402 quotes:
   after-creation check is not recovered. A call that signs more than
   once (a seller answering the paid retry with another 402) is held to
   `max_per_call_usd` by its total and counts once in the daily total. Every
-  payment that client signs counts, made through the toolkit or not.
+  payment that client signs counts, made through the toolkit or not. The client signs
+  only x402 payments, so a paid call first reads its 402 unpaid and prices its
+  MPP challenges: a 402 with MPP challenges and no x402 accepts is held to its
+  quote, and a call paid with no x402 signing is booked at its dearest MPP
+  challenge, after which that fetch's MPP challenges are held to the caps
+  before it pays.
 - **Without `x402_client`, the caps hold to the amount the call's 402
   quotes.** A capped paid call first reads its 402 unpaid and is held to the
   dearest payment option it names, x402 accepts and MPP challenges alike
