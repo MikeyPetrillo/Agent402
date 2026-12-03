@@ -29,7 +29,7 @@ function trimTrailingSlashes(s) {
   while (end > 0 && t.charCodeAt(end - 1) === 47) end--;
   return t.slice(0, end);
 }
-import { closeSync, constants as fsConstants, fchmodSync, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, writeSync } from "node:fs";
+import { closeSync, constants as fsConstants, fchmodSync, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, renameSync, unlinkSync, writeSync } from "node:fs";
 
 export const DEFAULT_CONFIG_FILE = "tollbooth.env";
 export const DISCOVERY_PATH = "/.well-known/x402";
@@ -194,10 +194,13 @@ function presentAt(path) {
 }
 
 /** Write the secrets file at `path` as 0600, never through a symbolic link.
- *  A file already there (replaced only with `force`) is made 0600 on its open
- *  descriptor before the new contents go in: a creation mode does not apply
- *  to a file that exists. Throws a usage error naming `label` on a link or on
- *  anything that is not a regular file. */
+ *  A new file is created exclusively. A file already there (replaced only
+ *  with `force`) is never rewritten in place: the new contents go into a
+ *  fresh 0600 file this process creates beside it, which is then renamed
+ *  over it, so the result is owned by whoever ran init and no earlier owner
+ *  or open descriptor of the old file can read the new secrets. Throws a
+ *  usage error naming `label` on a link or on anything that is not a
+ *  regular file. */
 export function writeSecretFile(path, data, { force = false, label = path } = {}) {
   let st = null;
   try { st = lstatSync(path); } catch (e) { if (e?.code !== "ENOENT") throw e; }
@@ -205,25 +208,39 @@ export function writeSecretFile(path, data, { force = false, label = path } = {}
   if (st && !st.isFile()) throw fail(`${label} exists and is not a regular file`);
   if (st && !force) throw fail(`${label} already exists; pass --force to replace it`);
   const noFollow = fsConstants.O_NOFOLLOW || 0;
-  // A new file is created exclusively; an existing one is opened as it is
-  // (no truncation until its mode is 0600). Either open refuses a link put
-  // there after the check above.
-  const flags = fsConstants.O_WRONLY | noFollow | (st ? 0 : fsConstants.O_CREAT | fsConstants.O_EXCL);
-  let fd;
-  try { fd = openSync(path, flags, 0o600); }
-  catch (e) {
-    if (e?.code === "ELOOP" || e?.code === "EMLINK") throw fail(`${label} is a symbolic link; refusing to write the secrets through it (remove it, or pass --out with a plain file path)`);
-    if (e?.code === "EEXIST") throw fail(`${label} already exists; pass --force to replace it`);
-    throw e;
-  }
-  try {
+  const createFlags = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow;
+  const writeAll = (fd) => {
     if (!fstatSync(fd).isFile()) throw fail(`${label} exists and is not a regular file`);
     fchmodSync(fd, 0o600);
     ftruncateSync(fd, 0);
     const buf = Buffer.from(String(data), "utf8");
     let off = 0;
     while (off < buf.length) off += writeSync(fd, buf, off, buf.length - off);
-  } finally { closeSync(fd); }
+  };
+  const linkRefusal = (e) => {
+    if (e?.code === "ELOOP" || e?.code === "EMLINK") return fail(`${label} is a symbolic link; refusing to write the secrets through it (remove it, or pass --out with a plain file path)`);
+    if (e?.code === "EEXIST") return fail(`${label} already exists; pass --force to replace it`);
+    return e;
+  };
+  if (!st) {
+    let fd;
+    try { fd = openSync(path, createFlags, 0o600); } catch (e) { throw linkRefusal(e); }
+    try { writeAll(fd); } finally { closeSync(fd); }
+    return;
+  }
+  // Replace: a fresh file of our own beside the old one, renamed over it.
+  const slash = path.lastIndexOf("/");
+  const tmp = `${slash >= 0 ? path.slice(0, slash + 1) : ""}.${path.slice(slash + 1)}.${randomBytes(6).toString("hex")}.tmp`;
+  let fd;
+  try { fd = openSync(tmp, createFlags, 0o600); } catch (e) { throw linkRefusal(e); }
+  let done = false;
+  try {
+    try { writeAll(fd); } finally { closeSync(fd); }
+    renameSync(tmp, path);
+    done = true;
+  } finally {
+    if (!done) { try { unlinkSync(tmp); } catch { /* already gone */ } }
+  }
 }
 
 /** `init`: write the file. Returns the lines to print. */

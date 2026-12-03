@@ -23,7 +23,7 @@ import "./lib/offline-stores.js";
 import { waitUntil } from "./lib/wait-until.js";
 import { createServer } from "node:http";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, lstatSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, readlinkSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -135,6 +135,24 @@ const dir = mkdtempSync(join(tmpdir(), "a402-tb-init-"));
   const forced = spawnSync(process.execPath, [CLI, "init", "--upstream", UP, "--force", "--out", loose], { encoding: "utf8" });
   const looseText = readFileSync(loose, "utf8");
   ok(forced.status === 0 && (statSync(loose).mode & 0o777) === 0o600 && /^TOLLBOOTH_SECRET=[0-9a-f]{64}$/m.test(looseText) && !/OLD=1/.test(looseText), `--force over a 0644 file leaves it 0600 with fresh secrets (exit ${forced.status}, mode ${(statSync(loose).mode & 0o777).toString(8)}${forced.stderr ? `: ${forced.stderr.trim()}` : ""})`);
+  // --force never rewrites the old file in place: a descriptor someone held
+  // open on it (or its other owner) reads the old bytes, never the new secrets,
+  // and the path now names a new file of this process's own.
+  {
+    const held = join(dir, "held.env");
+    writeFileSync(held, "OLD=held\n");
+    const before = statSync(held).ino;
+    const fd = openSync(held, "r");
+    try {
+      const r = spawnSync(process.execPath, [CLI, "init", "--upstream", UP, "--force", "--out", held], { encoding: "utf8" });
+      const buf = Buffer.alloc(4096);
+      const n = readSync(fd, buf, 0, buf.length, 0);
+      const seenByOld = buf.subarray(0, n).toString("utf8");
+      const now = statSync(held);
+      ok(r.status === 0 && now.ino !== before && !/TOLLBOOTH_SECRET/.test(seenByOld) && /OLD=held/.test(seenByOld) && (now.mode & 0o777) === 0o600 && now.uid === process.getuid(), `--force replaces the file with a new one of its own: a descriptor on the old file reads no secret (exit ${r.status})`);
+      ok(!readdirSync(dir).some((f) => /\.tmp$/.test(f)), "and leaves no temporary file behind");
+    } finally { closeSync(fd); }
+  }
   // A symbolic link at the output path, dangling or naming a file elsewhere.
   const target = join(dir, "elsewhere.txt");
   writeFileSync(target, "KEEP\n");
