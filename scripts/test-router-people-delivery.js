@@ -165,7 +165,16 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   ok(scanPersonData({ query: "acme", owner: { email: "jane.doe@acme.com" } }, sent({ query: "acme" }))?.pattern === "personal_email", "the seller's own person data beside an echo is still a hit");
   ok(scanPersonData({ request: { first_name: "John" }, people: [{ first_name: "Mary", last_name: "Major" }] }, sent({ first_name: "John" }))?.pattern === "person_name_field", "a name the seller added is a hit beside an echoed one");
   ok(scanPersonData({ team: [{ name: "Jane Doe", title: "CEO" }] }, sent({ domain: "acme.com" }))?.pattern === "person_role_record", "a person-and-job record is a hit with params sent");
-  ok(scanPersonData({ team: [{ name: "Jane Doe", title: "CEO" }] }, sent({ q: "Jane Doe" })) === null, "a record whose name the buyer sent is an echo");
+  ok(scanPersonData({ team: [{ name: "Jane Doe", title: "CEO" }] }, sent({ q: "Jane Doe" }))?.pattern === "person_role_record", "a record whose name alone the buyer sent is a hit (its job is the seller's)");
+  ok(scanPersonData({ team: [{ name: "Jane Doe", title: "CEO" }] }, sent({ name: "jane doe ", title: "CEO" })) === null, "a record whose name and job the buyer both sent is an echo");
+  ok(scanPersonData({ person: { full_name: "John Smith", job_title: "Chief Executive Officer", company: "Acme" } }, sent({ q: "John Smith" }))?.pattern === "person_role_record", "a buyer's name query does not unlock that person's job");
+  // A name inside a longer value is not an echo; only an address or profile URL is.
+  const blob = "john smith jane doe robert brown alice jones linkedin.com/in/alice-jones";
+  ok(scanPersonData({ contacts: [{ first_name: "Alice", last_name: "Jones", linkedin: "linkedin.com/in/alice-jones" }] }, sent({ q: blob }))?.pattern === "person_name_field", "names inside a sent list of names are not echoes");
+  ok(scanPersonData({ contact: { first_name: "Ann" } }, sent({ q: "annual report" }))?.pattern === "person_name_field", "a short name inside a sent word is not an echo");
+  ok(scanPersonData({ contact: { first_name: "Ann" } }, sent({ q: " ANN " })) === null, "a name equal to a whole sent value is an echo (case and space ignored)");
+  ok(scanPersonData({ query: "jane.doe@acme.com" }, sent({ q: "jane.doe@acme.com" })) === null && scanPersonData({ query: "John Smith" }, sent({ query: "John Smith" })) === null, "control: a seller echoing the buyer's exact query value is not a hit");
+  ok(scanPersonData({ contact: { first_name: "Ann" } }, { sent: [{ q: "x@y.co annual" }] })?.pattern === "person_name_field", "an identifier-shaped sent value does not make a name inside it an echo");
   // A fragment the buyer sends does not blind the scan.
   ok(scanPersonData({ owner: { email: "jane.doe@acme.com" } }, sent({ a: ".com", b: "acme", c: "jane" }))?.pattern === "personal_email", "sending fragments of an address does not hide it");
   ok(scanPersonData({ contact: { first_name: "Mary" } }, sent({ k: "first_name", v: "\"first_name\"" }))?.pattern === "person_name_field", "sending a field name does not hide the field");

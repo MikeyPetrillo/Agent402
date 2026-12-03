@@ -6455,8 +6455,15 @@ app.post("/__operator/wind-down", express.json({ limit: "4kb" }), async (req, re
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   res.set("Cache-Control", "no-store");
   if (typeof req.body?.on !== "boolean") return res.status(400).json({ error: 'pass {"on": true|false, "note": "why"}' });
-  try { res.json({ ok: true, ...(await setWindDown(req.body.on, { note: typeof req.body.note === "string" ? req.body.note : "" })) }); }
-  catch (e) { res.status(e?.statusCode || 503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
+  try {
+    const was = windDownOn();
+    const st = await setWindDown(req.body.on, { note: typeof req.body.note === "string" ? req.body.note : "" });
+    // A wind-down that ends, or a new one that starts, forgets the stored
+    // start (src/credits-winddown.js), so a later run never prices from it.
+    let startCleared = false;
+    if (!st.on || !was) startCleared = await windDownRun().clearStart().then(() => true, () => false);
+    res.json({ ok: true, ...st, startCleared });
+  } catch (e) { res.status(e?.statusCode || 503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
 });
 // One live pass: {"live": true, "limit": 1..50}. Refused unless winding down.
 app.post("/__operator/wind-down/refunds", express.json({ limit: "4kb" }), async (req, res) => {

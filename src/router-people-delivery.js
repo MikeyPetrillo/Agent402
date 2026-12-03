@@ -12,13 +12,17 @@
 // once answers from BAR_MIN_PAYERS distinct payers held a hit inside
 // BAR_WINDOW_MS, so one buyer cannot bar a seller by itself.
 //
-// Only the seller's own content counts. A match whose person-shaped part
-// (the address, the name value, the profile URL) equals or occurs in what
-// the router sent (the buyer's params, the query string) is an echo, never a
-// hit:
-// a seller that echoes the request is judged on what it added. Nothing is
-// cut out of the answer's own text, so a buyer cannot blind a pattern by
-// sending a fragment of it (".com", "first_name"). A
+// Only the seller's own content counts. A match that echoes what the router
+// sent (the buyer's params, the query string) is never a hit: a seller that
+// echoes the request is judged on what it added. A name or other plain value
+// echoes only when it equals a whole value sent (case-insensitive, trimmed),
+// so a name inside a longer query is not an echo and "Ann" is not one of
+// "annual report". An address or profile URL (holding "@" or "/in/") of
+// ECHO_ID_MIN characters or more also echoes when it occurs inside a value
+// sent. A name-and-job record echoes only when both its name and its job were
+// sent, so sending names never turns the router into a lookup of their jobs.
+// Nothing is cut out of the answer's own text, so a buyer cannot blind a
+// pattern by sending a fragment of it (".com", "first_name"). A
 // LinkedIn profile URL in a results list's url or link field (a search
 // result's address) is a weak signal and never a hit by itself.
 //
@@ -63,6 +67,8 @@ const SENT_LEN_MAX = 1024;
 // Containment checks one scan makes; past it a match is read as the
 // seller's own (a hit), so a hostile answer cannot make the scan slow.
 const ECHO_CHECKS_MAX = 512;
+// An address or profile URL at least this long may echo from inside a value.
+export const ECHO_ID_MIN = 8;
 
 // A role inbox word: an address with one of these in its local part is a
 // business's general inbox, not a person's.
@@ -109,17 +115,20 @@ export function sentStrings(...sent) {
 }
 
 // Whether a matched piece of an answer is an echo of what the router sent:
-// equal to a sent string, or contained in one (case-insensitive; the
+// equal to a whole sent value (case-insensitive, trimmed), or, for an address
+// or profile URL of ECHO_ID_MIN characters or more, contained in one (the
 // containment reads are bounded by ECHO_CHECKS_MAX).
-function echoCheck(sent) {
+const ECHO_ID_RE = /@|\/in\//i;
+export function echoCheck(sent) {
   if (!sent || !sent.length) return () => false;
-  const exact = new Set(sent.map((x) => x.toLowerCase()));
+  const exact = new Set(sent.map((x) => x.trim().toLowerCase()));
   const joined = sent.map((x) => x.toLowerCase()).join("\u0000");
   let checks = 0;
   const echoed = (piece) => {
     const p = String(piece || "").trim().toLowerCase();
     if (p.length < SENT_MIN || p.length > SENT_LEN_MAX) return false;
     if (exact.has(p)) return true;
+    if (p.length < ECHO_ID_MIN || !ECHO_ID_RE.test(p)) return false;
     if (checks++ >= ECHO_CHECKS_MAX) return false;
     return joined.includes(p);
   };
@@ -186,15 +195,17 @@ export function holdsPersonRoleRecord(body, echoed = () => false) {
   while (stack.length && seen++ < ROLE_RECORD_NODES_MAX) {
     const v = stack.pop();
     if (Array.isArray(v)) { for (let i = Math.min(v.length, ROLE_RECORD_NODES_MAX) - 1; i >= 0; i--) if (v[i] && typeof v[i] === "object") stack.push(v[i]); continue; }
-    let named = false, job = false;
+    // The record's person names and jobs: it is an echo only when the
+    // router sent one of its names AND one of its jobs.
+    let named = false, job = false, nameSent = false, jobSent = false;
     for (const k of Object.keys(v)) {
       const x = v[k];
       if (x && typeof x === "object") { stack.push(x); continue; }
       if (typeof x !== "string" || x.length > 80) continue;
-      if (!named && ROLE_NAME_KEY_RE.test(k) && PERSON_NAME_RE.test(x.trim()) && !echoed(x)) named = true;
-      else if (!job && ROLE_JOB_KEY_RE.test(k) && JOB_VALUE_RE.test(x)) job = true;
+      if (ROLE_NAME_KEY_RE.test(k) && PERSON_NAME_RE.test(x.trim())) { named = true; if (!nameSent && echoed(x)) nameSent = true; }
+      else if (ROLE_JOB_KEY_RE.test(k) && JOB_VALUE_RE.test(x)) { job = true; if (!jobSent && echoed(x)) jobSent = true; }
     }
-    if (named && job) return true;
+    if (named && job && !(nameSent && jobSent)) return true;
   }
   return false;
 }

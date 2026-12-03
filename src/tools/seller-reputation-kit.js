@@ -3,8 +3,8 @@
 // reputationSummaryOf); this tool returns what stands behind those words:
 // each metric's score, sample size and method, the paywall latency buckets,
 // the outcome of every route the router bought from or our crawl priced, and
-// the day-by-day history over the window (delivery there is a word per day,
-// never a per-day purchase count).
+// the day-by-day history over the window (delivery there is a word, only on
+// a day with enough calls to score, never a per-day purchase count).
 //
 // Every figure is this server's own measurement (its crawl, its paywall
 // probe, the purchases its router made for buyers). It never carries a
@@ -93,7 +93,7 @@ export function buildSellerReputationTool({ resolveKey, getEntry, getDetail, get
     category: "x402",
     price: "$0.03",
     description:
-      "The measurements behind one x402 seller's reputation summary, as this server took them over a rolling 30-day window: each metric's score, sample size and method (documents up, 402 up, responsiveness, price matches listing, and delivery measured from purchases Agent402's router made for buyers), the paywall latency in buckets with the median and 90th percentile, every route's price comparison and router delivery outcome, and the day-by-day history (crawl and 402 outcomes, and a delivery word per day). The free summary at /api/reputation?seller= gives the verdict and one word per metric. No field counts payments, buyers or settlements. Deterministic and offline: read from the stored record, never a live fetch of the seller.",
+      "The measurements behind one x402 seller's reputation summary, as this server took them over a rolling 30-day window: each metric's score, sample size and method (documents up, 402 up, responsiveness, price matches listing, and delivery measured from purchases Agent402's router made for buyers), the paywall latency in buckets with the median and 90th percentile, every route's price comparison and router delivery outcome, and the day-by-day history (crawl and 402 outcomes, and a delivery word on each day with enough calls to score). The free summary at /api/reputation?seller= gives the verdict and one word per metric. No field counts payments, buyers or settlements. Deterministic and offline: read from the stored record, never a live fetch of the seller.",
     tags: ["x402", "seller", "reputation", "uptime", "latency", "delivery", "history", "due-diligence", "counterparty", "verify",
       "seller reputation detail", "check a seller before paying", "seller uptime history", "seller latency"],
     discovery: {

@@ -35,6 +35,7 @@ export function planLines(p) {
     `card monitors: to refund ${Number(p?.cardMonitors?.toRefund) || 0}, disputed skipped ${Number(p?.cardMonitors?.disputedSkipped) || 0}, refunded ${b(p?.cardMonitors?.refunded)}, needs another method ${Number(p?.cardMonitors?.needsOtherMethod) || 0}`,
     `wallet monitors: to book ${Number(p?.walletMonitors?.toBook) || 0} (${money(p?.walletMonitors?.usd)}), booked owed ${Number(p?.walletMonitors?.booked) || 0}, needs another method ${Number(p?.walletMonitors?.needsOtherMethod) || 0}`,
     `needs another method in all: ${b(p?.needsOtherMethod)}; remaining: ${Number(p?.remaining) || 0}`,
+    `monitor periods priced from: ${p?.pricedFrom?.source === "wind-down-start" ? "the stored wind-down start" : "now (no live pass has stamped a wind-down start)"}`,
   ];
 }
 
