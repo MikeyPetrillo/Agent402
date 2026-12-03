@@ -126,10 +126,10 @@ Tools:
   delivery is one word per day; no field counts payments, buyers or
   settlements.
 Router:
-- Route-and-execute does not buy or deliver an outside answer that holds a
-  person's data: a listing whose outputs hold people data is refused, and an
-  answer carrying a person's contact details is withheld and the call answered
-  502.
+- Route-and-execute screens outside listings and answers for a person's data:
+  a listing whose outputs hold people data is refused, and an answer carrying
+  contact details the request did not supply is withheld and the call
+  answered 502.
 - /api/find puts the web answer first when the listed tools only touch a
   question in passing, and maps more task words to the tools that answer them.
 
@@ -241,9 +241,10 @@ Packages:
   Python check and record each spend against the daily limit under one lock,
   so tool calls on several threads cannot each pass against the same total;
   both ship type information (py.typed).
-- agent402-mcp 0.19.0: `--help` prints usage and exits, the local search
-  states how many tools matched beside the rows it returns, and a call that
-  puts the tool's inputs beside the slug runs with them.
+- agent402-mcp 0.19.0: `--help` prints usage and exits, `--version` prints
+  the version and exits, the local search states how many tools matched
+  beside the rows it returns, and a call that puts the tool's inputs beside
+  the slug runs with them.
 - agent402-client 0.13.0: every named error extends `Agent402Error` and
   carries a stable `code`.
 - agent402-tollbooth 0.14.0: `agent402-tollbooth init` writes a config file

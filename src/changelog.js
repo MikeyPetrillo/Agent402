@@ -143,7 +143,7 @@ const ENTRIES = [
     items: [
       "Router: /api/reputation, /api/index?seller= and the seller card give a verdict and one word per metric (high, medium, low or not-enough-data), with no score, sample size or count.",
       "Tools: New: seller-reputation (`GET /api/seller-reputation`, wallet-only) answers the measurements behind that summary over a rolling 30-day window: each metric's score, sample and method, paywall latency buckets, each route's price comparison and router outcome, and the day-by-day history, where delivery is one word per day; no field counts payments, buyers or settlements.",
-      "Router: Route-and-execute does not buy or deliver an outside answer that holds a person's data: a listing whose outputs hold people data is refused, and an answer carrying a person's contact details is withheld and the call answered 502.",
+      "Router: Route-and-execute screens outside listings and answers for a person's data: a listing whose outputs hold people data is refused, and an answer carrying contact details the request did not supply is withheld and the call answered 502.",
       "Router: /api/find puts the web answer first when the listed tools only touch a question in passing, and maps more task words to the tools that answer them.",
     ],
   },
@@ -222,7 +222,7 @@ const ENTRIES = [
     items: [
       "Packages: agent402-mcp 0.19.0 and agent402-client 0.13.0 check and reserve each paid call against the spend caps in one step and hold it until its outcome is booked, and a call whose outcome is unknown (no answer, a redirect, or a 5xx that does not say `charged: false`) counts against the caps; earlier versions could let calls made in parallel each pass against the same remaining budget, so upgrading is recommended.",
       "Packages: agent402-structured-tools 0.2.1 and agent402-worker-functions 0.1.1 for Python check and record each spend against the daily limit under one lock, so tool calls on several threads cannot each pass against the same total; both ship type information (py.typed).",
-      "Packages: agent402-mcp 0.19.0: `--help` prints usage and exits, the local search states how many tools matched beside the rows it returns, and a call that puts the tool's inputs beside the slug runs with them.",
+      "Packages: agent402-mcp 0.19.0: `--help` prints usage and exits, `--version` prints the version and exits, the local search states how many tools matched beside the rows it returns, and a call that puts the tool's inputs beside the slug runs with them.",
       "Packages: agent402-client 0.13.0: every named error extends `Agent402Error` and carries a stable `code`.",
       "Packages: agent402-tollbooth 0.14.0: `agent402-tollbooth init` writes a config file that boots (fresh secret and admin token, owner-only permissions), `--config` starts the gate from it, `TOLLBOOTH_LIST_PATHS` serves /.well-known/x402 naming those paths at the gate's price, and the init subpath ships type declarations.",
       "Packages: New: agent402-receipt-verify 0.1.1 checks this server's signed receipts offline against a pinned key document; earlier keys keep verifying, and a changed key is refused on refresh.",
