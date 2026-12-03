@@ -89,24 +89,37 @@ callable with the requests-style signature `(method, url, **kwargs) ->
 requests.Response` that signs the x402 payment with that key:
 
 ```python
-worker = agent402_worker_config(x402_fetch=my_signed_fetch, max_per_call_usd=0.05, daily_limit_usd=1)
+worker = agent402_worker_config(x402_fetch=my_signed_fetch, x402_client=my_x402_client,
+                                max_per_call_usd=0.05, daily_limit_usd=1)
 ```
 
 | Option | Default | Meaning |
 |---|---|---|
 | `base_url` | `https://agent402.tools` | self-hosters point this at their own instance |
 | `x402_fetch` | | your signing fetch; pays wallet-only tools over x402 |
-| `max_per_call_usd` | `5` | refuse a call quoted above this (default $5), before `x402_fetch` is used; `0` or `off` turns it off |
-| `daily_limit_usd` | | refuse once the worker's rolling 24-hour total of quoted amounts would pass this |
+| `x402_client` | | the x402 SDK client `x402_fetch` signs with; given, the ceilings bound the amount it signs |
+| `max_per_call_usd` | `5` | the most one payment may be: the amount signed with `x402_client`, else the amount the unpaid 402 quotes for this request; `0` or `off` turns it off |
+| `daily_limit_usd` | | the most the worker's rolling 24-hour total may reach, counted the same way |
 | `slugs` | the flagship tools | catalog tools to expose as their own functions; `[]` for none |
 
-While a ceiling is set, a paid call first reads the unpaid 402 for the same
-request: the amount checked and counted is the dearest payment option it
-offers (or the listed price when that is higher), so a route priced from the
-request body is held to what it actually asks, and a 402 offering an option
-this package cannot price is refused. Every call sent through `x402_fetch`
-counts that amount against the daily total whatever its outcome. A paid request
-never follows a redirect. On Agent402's x402 routes a payment settles only on a
+What the ceilings bound depends on `x402_client`:
+
+- **With `x402_client`, the ceilings bound the amount signed.** The worker
+  registers a policy on that client that drops every payment option it cannot
+  price or that asks more than the ceilings leave, and a hook, run before each
+  payment is created, that refuses the selected option on the same terms and
+  otherwise counts the signed amount against the daily total. Every payment
+  that client signs counts, made through the worker or not.
+- **Without `x402_client`, the ceilings bound the amount the unpaid 402 quotes
+  for this request.** The worker reads that 402 first (the dearest payment
+  option it offers, or the listed price when that is higher) and refuses the
+  call before `x402_fetch` is used when the amount is above a ceiling or the
+  402 offers an option this package cannot price. `x402_fetch` then reads and
+  signs its own 402, which the worker never sees, so pass `x402_client` to
+  bound what is signed. Every call sent through `x402_fetch` counts the quoted
+  amount against the daily total whatever its outcome.
+
+A paid request never follows a redirect. On Agent402's x402 routes a payment settles only on a
 delivered answer. Some calls are paid before they run; a failed one can be retried free with the same payment, or is refunded.
 
 ## Verified against the real SDK

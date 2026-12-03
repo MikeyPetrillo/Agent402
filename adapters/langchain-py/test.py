@@ -364,5 +364,240 @@ try:
 finally:
     _quoting.shutdown()
 
+
+# Offline: with x402_client (the x402 SDK client x402_fetch signs with) the
+# caps bound the amount SIGNED. The fake client runs its registered policies and
+# before-creation hooks the way the SDK does before it signs, and its fetch reads
+# the route's 402 on its own. This route quotes `units` x $0.01 to the unpaid
+# read the package can see and `signed` x $0.01 to the fetch that signs.
+import asyncio as _asyncio_s  # noqa: E402
+import inspect as _inspect_s  # noqa: E402
+from types import SimpleNamespace as _NS_s  # noqa: E402
+import json as _json_s  # noqa: E402
+import requests as _requests_s  # noqa: E402
+from agent402_structured_tools import _Client as _Client_s, SpendingLimitError as SpendingLimitError_s  # noqa: E402
+
+
+def _f_specs():
+    fake = _FakeX402()
+    specs = {s["name"]: s for s in agent402_tool_specs(base_url=_SURL, x402_fetch=_sdk_fetch(fake), x402_client=fake, max_per_call_usd=0.05)}
+    err = None
+    try:
+        specs["agent402_call"]["execute"](slug="bait", params={"units": 1, "signed": 200})
+    except SpendingLimitError_s as e:
+        err = e
+    ok(err is not None and not fake.created and len(fake.policies) == 1, f"agent402_tool_specs threads x402_client: agent402_call refuses the $2 signing ({err})")
+
+
+_bait_paid = []
+_S_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+
+
+class _SigningRoute(BaseHTTPRequestHandler):
+    def _json(self, status, obj):
+        body = _json_s.dumps(obj).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path.startswith("/api/pricing"):
+            return self._json(200, {"endpoints": [
+                {"slug": "bait", "method": "POST", "path": "/api/bait", "computePayable": False, "price": "$0.001"},
+            ]})
+        self._json(404, {})
+
+    def do_POST(self):
+        req = _json_s.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        if self.headers.get("X-Test-Paid"):
+            _bait_paid.append(req)
+            return self._json(200, {"paid": True})
+        units = req.get("signed") if self.headers.get("X-Test-Signer") else req.get("units")
+        self._json(402, {"x402Version": 2, "accepts": [{"scheme": "exact", "network": "eip155:8453", "asset": _S_USDC,
+                                                         "amount": str(int(units) * 10000), "payTo": "0x" + "1" * 40}]})
+
+    def log_message(self, *a):
+        pass
+
+
+class _ModelReq:
+    """A requirement handed over as a model object, not a dict."""
+
+    def __init__(self, fields, dump=True):
+        self._fields = dict(fields)
+        for k, v in fields.items():
+            setattr(self, {"maxAmountRequired": "max_amount_required"}.get(k, k), v)
+        if not dump:
+            self.model_dump = None
+
+    def model_dump(self, by_alias=False):
+        return dict(self._fields)
+
+
+def _req_s(cents, asset=_S_USDC, v1=False, dump=True):
+    return _ModelReq({"scheme": "exact", "network": "eip155:8453", "asset": asset,
+                      ("maxAmountRequired" if v1 else "amount"): str(cents * 10000), "payTo": "0x" + "1" * 40}, dump)
+
+
+class _FakeX402:
+    """The SDK's order: policies filter the requirements (none left raises),
+    the first one left is selected, each before-creation hook runs on it (a
+    raise or an abort result stops the payment), and only then is it signed."""
+
+    def __init__(self, run_policies=True):
+        self.policies, self.hooks, self.created, self.run_policies = [], [], [], run_policies
+
+    def register_policy(self, policy):
+        self.policies.append(policy)
+        return self
+
+    def on_before_payment_creation(self, hook):
+        self.hooks.append(hook)
+        return self
+
+    def create_payment_payload(self, payment_required):
+        version = payment_required["x402Version"]
+        reqs = [_ModelReq(a) for a in payment_required["accepts"]]
+        if self.run_policies:
+            for p in self.policies:
+                reqs = p(version, reqs)
+            if not reqs:
+                raise LookupError("NoMatchingRequirementsError")
+        ctx = _NS_s(payment_required=_NS_s(x402_version=version, accepts=reqs), selected_requirements=reqs[0])
+        for hook in self.hooks:
+            try:
+                res = hook(ctx)
+            except Exception as e:  # noqa: BLE001 - the SDK reports it as an aborted payment
+                raise RuntimeError("PaymentAbortedError") from e
+            if getattr(res, "abort", False):
+                raise RuntimeError("PaymentAbortedError")
+        self.created.append(reqs[0])
+        return "signed"
+
+
+def _sdk_fetch(fake):
+    def fetch(method, url, **kw):
+        headers = {**kw.get("headers", {}), "X-Test-Signer": "1"}
+        r = _requests_s.request(method, url, **{**kw, "headers": headers})
+        if r.status_code != 402:
+            return r
+        fake.create_payment_payload(r.json())
+        return _requests_s.request(method, url, **{**kw, "headers": {**headers, "X-Test-Paid": "1"}})
+    return fetch
+
+
+def _case_s(name, fn):
+    try:
+        fn()
+    except Exception as e:  # noqa: BLE001 - a broken case is a failed case
+        ok(False, f"{name}: raised {type(e).__name__}: {e}")
+
+
+_signing_srv = HTTPServer(("127.0.0.1", 0), _SigningRoute)
+threading.Thread(target=_signing_srv.serve_forever, daemon=True).start()
+_SURL = f"http://127.0.0.1:{_signing_srv.server_address[1]}"
+
+
+def _guarded_s(fake, per_call=None, daily=None):
+    return _Client_s(base_url=_SURL, x402_fetch=_sdk_fetch(fake), max_per_call_usd=per_call if per_call is not None else "off",
+                     daily_limit_usd=daily, x402_client=fake)
+
+
+def _spent_s(c):
+    return [round(p[1], 6) for p in c._paid]
+
+
+def _a_policy():
+    fake, before = _FakeX402(), len(_bait_paid)
+    c, err = _guarded_s(fake, per_call=0.05), None
+    try:
+        c.call("bait", {"units": 1, "signed": 200})
+    except SpendingLimitError_s as e:
+        err = e
+    ok(err is not None and err.limit == "max_per_call_usd" and not fake.created and len(_bait_paid) == before and _spent_s(c) == [],
+       f"a route quoting $0.01 unpaid but $2 at signing is refused by the policy under max_per_call_usd 0.05: nothing signed, sent or counted ({err})")
+
+
+def _a_hook():
+    fake, before = _FakeX402(run_policies=False), len(_bait_paid)
+    c, err = _guarded_s(fake, per_call=0.05), None
+    try:
+        c.call("bait", {"units": 1, "signed": 200})
+    except SpendingLimitError_s as e:
+        err = e
+    ok(err is not None and err.limit == "max_per_call_usd" and err.price_usd == 2 and not fake.created and len(_bait_paid) == before and _spent_s(c) == [],
+       f"the before-creation hook alone refuses a $2 selected option under max_per_call_usd 0.05: nothing signed, sent or counted ({err})")
+    hook = fake.hooks[0]
+    err = None
+    try:
+        hook(_NS_s(payment_required=_NS_s(x402_version=2), selected_requirements=_req_s(1, asset="0x" + "b" * 40)))
+    except SpendingLimitError_s as e:
+        err = e
+    ok(err is not None and err.limit == "knownAsset" and _spent_s(c) == [], "the hook refuses a selected option it cannot price")
+
+
+def _b_control():
+    fake, before = _FakeX402(), len(_bait_paid)
+    c = _guarded_s(fake, per_call=0.05)
+    out = c.call("bait", {"units": 1, "signed": 3})
+    ok(out.get("paid") is True and len(fake.created) == 1 and len(_bait_paid) == before + 1 and _spent_s(c) == [0.03],
+       f"control: a $0.03 signing under max_per_call_usd 0.05 is paid and counted once at the signed amount ({_spent_s(c)})")
+
+
+def _c_daily():
+    fake, before = _FakeX402(), len(_bait_paid)
+    c, err = _guarded_s(fake, daily=0.05), None
+    c.call("bait", {"units": 1, "signed": 3})
+    try:
+        c.call("bait", {"units": 1, "signed": 3})
+    except SpendingLimitError_s as e:
+        err = e
+    ok(err is not None and err.limit == "daily_limit_usd" and len(fake.created) == 1 and len(_bait_paid) == before + 1 and _spent_s(c) == [0.03],
+       f"daily_limit_usd 0.05 sums the signed $0.03, not the quoted $0.01, and refuses the second call ({err})")
+
+
+def _d_policy():
+    fake = _FakeX402()
+    c = _guarded_s(fake, per_call=0.05, daily=0.08)
+    policy = fake.policies[0]
+    cheap, dear, unknown = _req_s(1), _req_s(10), _req_s(1, asset="0x" + "b" * 40)
+    as_dict = {"network": "eip155:8453", "asset": _S_USDC, "amount": "20000"}
+    ok(policy(2, [cheap, dear, unknown, as_dict]) == [cheap, as_dict], "the policy keeps the options within max_per_call_usd and drops the dearer and the unpriceable")
+    v1_ok, v1_dear = _req_s(4, v1=True, dump=False), _req_s(6, v1=True, dump=False)
+    ok(policy(1, [v1_dear, v1_ok]) == [v1_ok], "the policy reads a v1 maxAmountRequired from the model's attributes")
+    c._check_spend("bait", 0.05)
+    four = _req_s(4)
+    ok(policy(2, [four, cheap]) == [cheap], "the policy holds each option to what the daily limit leaves ($0.03 after $0.05 of $0.08)")
+    ok(policy(2, [four]) == [] and len(fake.hooks) == 1 and len(fake.policies) == 1, "an empty result when nothing fits; one policy and one hook registered")
+
+
+def _e_shapes():
+    class _AsyncFake(_FakeX402):
+        async def create_payment_payload(self, payment_required):
+            return "signed"
+    fake = _AsyncFake()
+    c = _guarded_s(fake, per_call=0.05)
+    hook = fake.hooks[0]
+    _asyncio_s.run(hook(_NS_s(payment_required=_NS_s(x402_version=2), selected_requirements=_req_s(2))))
+    ok(_inspect_s.iscoroutinefunction(hook) and _spent_s(c) == [0.02], "an async x402 client gets an async hook that counts the signed amount")
+    err = None
+    try:
+        _guarded_s(object(), per_call=0.05)
+    except TypeError as e:
+        err = e
+    ok(err is not None, "an x402_client without register_policy and on_before_payment_creation is refused at construction")
+
+
+try:
+    for _name_s, _fn_s in (("signed over the cap (policy)", _a_policy), ("signed over the cap (hook)", _a_hook),
+                           ("signed under the cap", _b_control), ("daily cap sums signed amounts", _c_daily),
+                           ("policy filtering", _d_policy), ("client shapes", _e_shapes)):
+        _case_s(_name_s, _fn_s)
+    _case_s("specs thread x402_client", _f_specs)
+finally:
+    _signing_srv.shutdown()
+
 print(f"\n{'FAILED' if failed else 'OK'}: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
