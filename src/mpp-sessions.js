@@ -52,8 +52,9 @@
 //     the hold was listed) is still on the books: the gate answers 503 and
 //     gives it back at once where it can read the record, and the sweep gives
 //     back any record older than a call can run that no hold and no kept
-//     call accounts for. A kept call removes its record, so only a voucher
-//     accepted and never charged for is ever given back.
+//     call accounts for. A kept call marks its record kept before its hold
+//     leaves (a marked record is never given back) and then removes it, so
+//     only a voucher accepted and never charged for is ever given back.
 //
 // OUR EXPOSURE is spend accepted and not yet settled: the escrow guarantees
 // it only while this server settles before a payer's close request matures
@@ -62,8 +63,10 @@
 // channel cap inside the store's atomic step that raises `spent`, the payer
 // and total caps on a reservation added before the hold (a shared counter,
 // or this process's own) and taken off once the hold is in `spent` or did
-// not happen. A cheap pre-flight read still answers the common over-cap call
-// early. A cap that trips never refuses the buyer: the 402 it answers
+// not happen; the wallet's channel count at the atomic step that takes a
+// slot on its payer record (whose list is never cut short, so every channel
+// it holds is summed). A cheap pre-flight read still answers the common
+// over-cap call early. A cap that trips never refuses the buyer: the 402 it answers
 // carries every other rail's offer and only the session offer is left out.
 // The sweep (runMppSessionSweep) answers payer close requests with a payee
 // close, settles open channels on a schedule, and drops channels that ended.
@@ -534,12 +537,27 @@ const payerCache = new Map(); // payer -> { at, byChannel: Map(channelId -> unse
 const PAYER_CACHE_MS = 5_000;
 const PAYER_CACHE_MAX = 5_000;
 const payerKey = (payer) => `payer:${lower(payer)}`;
+// The payer record: `channels`, every channel the wallet holds (never cut
+// short: the count cap bounds it), and `pending`, channel id -> the time a
+// slot reserved for a channel being opened lapses. A slot is taken in the
+// same atomic step that counts the wallet's channels, so parallel opens
+// cannot share one free slot.
+const PAYER_SLOT_TTL_MS = 10 * 60_000;
+const listedOf = (rec) => (Array.isArray(rec?.channels) ? rec.channels.map(lower) : []);
+function pendingOf(rec, now) {
+  const out = {};
+  const p = rec?.pending && typeof rec.pending === "object" ? rec.pending : {};
+  for (const [id, until] of Object.entries(p)) if (Number(until) > now) out[lower(id)] = Number(until);
+  return out;
+}
+// Every id the payer's totals read: listed channels and channels opening.
+const payerIdsOf = (rec, now) => [...new Set([...listedOf(rec), ...Object.keys(pendingOf(rec, now))])];
 async function payerChannels(store, payer, now = Date.now()) {
   const key = lower(payer);
   const hit = payerCache.get(key);
   if (hit && now - hit.at < PAYER_CACHE_MS) return hit;
   const rec = await store.get(payerKey(payer));
-  const ids = Array.isArray(rec?.channels) ? rec.channels : [];
+  const ids = payerIdsOf(rec, now);
   const byChannel = new Map();
   for (const id of ids) {
     const ch = await store.get(id);
@@ -554,7 +572,7 @@ async function payerChannels(store, payer, now = Date.now()) {
 // cache): the figure the per-payer reservation below is decided on.
 async function payerUnsettledNow(store, payer, now = Date.now()) {
   const rec = await store.get(payerKey(payer));
-  const ids = Array.isArray(rec?.channels) ? rec.channels : [];
+  const ids = payerIdsOf(rec, now);
   const chans = await Promise.all(ids.map((id) => store.get(id)));
   const byChannel = new Map();
   let total = 0n;
@@ -563,20 +581,68 @@ async function payerUnsettledNow(store, payer, now = Date.now()) {
   payerCache.set(lower(payer), { at: now, byChannel });
   return total;
 }
+/** Take a slot for a channel the payer's list does not hold yet, decided in
+ *  one atomic step on the payer record: the listed channels (less the ones
+ *  read ended just before) and the live slots are counted, and the slot is
+ *  added only under `maxChannels`. Resolves "listed" (already held, or being
+ *  opened by another call), "reserved" (this call holds the slot: noted or
+ *  released after the broadcast) or "full". */
+async function reservePayerChannel(store, payer, channelId, maxChannels, now = Date.now()) {
+  const id = lower(channelId);
+  const hit = payerCache.get(lower(payer));
+  if (hit && now - hit.at < PAYER_CACHE_MS && hit.byChannel.has(id)) return "listed";
+  const rec = await store.get(payerKey(payer));
+  const ids = listedOf(rec);
+  const chans = await Promise.all(ids.map((c) => store.get(c)));
+  const ended = new Set(ids.filter((c, i) => !chans[i] || chans[i].finalized));
+  if (ids.includes(id) && !ended.has(id)) return "listed";
+  const out = await store.update(payerKey(payer), (cur) => {
+    const listed = listedOf(cur);
+    const channels = listed.filter((c) => !ended.has(c));
+    const pending = pendingOf(cur, now);
+    const pruned = channels.length !== listed.length || Object.keys(pending).length !== Object.keys(cur?.pending || {}).length;
+    const keep = (result) => (pruned ? { op: "set", value: { channels, pending }, result } : { op: "noop", result });
+    if (channels.includes(id) || pending[id]) return keep("listed");
+    if (channels.length + Object.keys(pending).length >= maxChannels) return keep("full");
+    return { op: "set", value: { channels, pending: { ...pending, [id]: now + PAYER_SLOT_TTL_MS } }, result: "reserved" };
+  });
+  payerCache.delete(lower(payer));
+  if (out !== "reserved" && out !== "full" && out !== "listed") throw new Error("mpp session: the payer's channel slot was not decided");
+  return out;
+}
+/** A channel the broadcast opened (or used) joins the payer's list; its slot,
+ *  if any, becomes the listing. Nothing is ever dropped to make room. */
 async function notePayerChannel(store, payer, channelId) {
+  const id = lower(channelId);
   await store.update(payerKey(payer), (cur) => {
-    const channels = Array.isArray(cur?.channels) ? cur.channels : [];
-    if (channels.includes(lower(channelId))) return { op: "noop", result: undefined };
-    return { op: "set", value: { channels: [...channels, lower(channelId)].slice(-64) }, result: undefined };
+    const channels = listedOf(cur);
+    const pending = pendingOf(cur, Date.now());
+    const slot = id in pending;
+    delete pending[id];
+    if (channels.includes(id) && !slot) return { op: "noop", result: undefined };
+    return { op: "set", value: { channels: channels.includes(id) ? channels : [...channels, id], pending }, result: undefined };
+  });
+  payerCache.delete(lower(payer));
+}
+/** A slot whose broadcast did not complete goes back. */
+async function releasePayerChannel(store, payer, channelId) {
+  const id = lower(channelId);
+  await store.update(payerKey(payer), (cur) => {
+    const pending = pendingOf(cur, Date.now());
+    if (!(id in pending)) return { op: "noop", result: undefined };
+    delete pending[id];
+    return { op: "set", value: { channels: listedOf(cur), pending }, result: undefined };
   });
   payerCache.delete(lower(payer));
 }
 async function dropPayerChannel(store, payer, channelId) {
   if (!payer) return;
   await store.update(payerKey(payer), (cur) => {
-    const channels = (Array.isArray(cur?.channels) ? cur.channels : []).filter((c) => c !== lower(channelId));
     if (!cur) return { op: "noop", result: undefined };
-    return channels.length ? { op: "set", value: { channels }, result: undefined } : { op: "delete", result: undefined };
+    const channels = listedOf(cur).filter((c) => c !== lower(channelId));
+    const pending = pendingOf(cur, Date.now());
+    delete pending[lower(channelId)];
+    return channels.length || Object.keys(pending).length ? { op: "set", value: { channels, pending }, result: undefined } : { op: "delete", result: undefined };
   });
   payerCache.delete(lower(payer));
 }
@@ -696,9 +762,10 @@ async function renewHold(call, leaseMs) {
   } catch { noteStoreFault(); return "unknown"; }
 }
 /** The serving request keeps its hold: removed in one atomic step that finds
- *  no sweep's mark on it (its acceptance record leaves beside it, as
- *  dropHold's does). Resolves "mine", "taken" (a sweep reclaimed it, or it is
- *  off the list) or "unknown" (the store did not answer). */
+ *  no sweep's mark on it. Its acceptance record is marked kept FIRST, so a
+ *  record that outlives the hold is never read as a call to give back; it is
+ *  then removed. Resolves "mine", "taken" (a sweep reclaimed it, or it is off
+ *  the list) or "unknown" (the store did not answer; the hold stays). */
 async function keepHold(call) {
   const e = getEngine();
   if (!e) return "unknown";
@@ -712,12 +779,21 @@ async function keepHold(call) {
     }
     return "unknown";
   };
-  const unrecord = async () => {
+  const markKept = async () => {
     for (let attempt = 0; attempt < 3; attempt++) {
-      try { await e.store.accepts.remove(call.callId); return; } catch { noteStoreFault(); await pause(200 * (attempt + 1)); }
+      try {
+        await e.store.accepts.update(call.callId, (cur) => (cur && !cur.kept
+          ? { op: "set", value: { ...cur, kept: Date.now() }, result: true }
+          : { op: "noop", result: true }));
+        return true;
+      } catch { noteStoreFault(); await pause(200 * (attempt + 1)); }
     }
+    return false;
   };
-  const [kept] = await Promise.all([take(), unrecord()]);
+  // The hold leaves the books only once its record says kept.
+  if (!(await markKept())) return "unknown";
+  const kept = await take();
+  if (kept === "mine") { try { await e.store.accepts.remove(call.callId); } catch { noteStoreFault(); } }
   return kept;
 }
 /** A sweep takes a hold whose lease lapsed: marked `reclaimed` in one atomic
@@ -776,7 +852,8 @@ function acceptanceShapeOk(rec, cfg = mppSessionConfig()) {
 /** Give back the call an acceptance record names (a voucher accepted whose
  *  call never ran or was never decided), under the call's own credit key, so
  *  a credit already made for it is not made again. Resolves "credited",
- *  "declined" (booked through `onCreditRefused`), "malformed", "missing" (no
+ *  "declined" (booked through `onCreditRefused`), "kept" (its call was served:
+ *  never given back), "malformed", "missing" (no
  *  record: nothing was accepted, or it is already decided), "unknown" or
  *  "failed". Never throws. */
 export async function reconcileMppSessionAcceptance(callId, { onCreditRefused = () => {}, log = console.warn } = {}) {
@@ -785,6 +862,12 @@ export async function reconcileMppSessionAcceptance(callId, { onCreditRefused = 
   let rec;
   try { rec = await e.store.accepts.get(String(callId)); } catch { noteStoreFault(); return "unknown"; }
   if (!rec) return "missing";
+  // A record its call marked kept: that call was served and charged, so it
+  // is never given back; the leftover record only leaves the books.
+  if (rec.kept) {
+    try { await e.store.accepts.remove(String(callId)); } catch { noteStoreFault(); }
+    return "kept";
+  }
   if (!acceptanceShapeOk(rec)) {
     try { log(`[mpp-session] an acceptance record of an unknown shape was not credited from and was dropped (${String(callId).slice(0, 12)})`); } catch { /* logging only */ }
     try { await e.store.accepts.remove(String(callId)); } catch { noteStoreFault(); }
@@ -1097,6 +1180,27 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
         return sendMppProblem(res, mppProblem("internal-payment-error", `The session could not be checked just now, so no run was started. ${NOT_CHARGED} Retry the same request.`, { status: 503 }));
       }
     }
+    // The wallet's channel count, decided at the atomic step that takes a
+    // slot for a channel its list does not hold yet (the cached count above
+    // only answers the common case early): parallel opens cannot share one
+    // free slot, and a slot whose broadcast fails goes back.
+    let slot = null;
+    const slotPayer = payer;
+    const slotRelease = () => { if (slot === "reserved") { slot = null; void releasePayerChannel(e.store, slotPayer, channelId).catch(() => noteStoreFault()); } };
+    if (payer && (action === "open" || action === "voucher")) {
+      try { slot = await reservePayerChannel(e.store, payer, channelId, cfg.payerMaxChannels); }
+      catch (err) {
+        payerRelease(); unreserve(); freeIdem();
+        noteStoreFault();
+        try { log(`[mpp-session] could not reserve a wallet's channel: ${String(err?.message || err).slice(0, 160)}`); } catch { /* logging only */ }
+        res.setHeader("Retry-After", "5");
+        return sendMppProblem(res, mppProblem("internal-payment-error", `The session could not be checked just now, so no run was started. ${NOT_CHARGED} Retry the same request.`, { status: 503 }));
+      }
+      if (slot === "full") {
+        payerRelease(); unreserve(); freeIdem();
+        return refuse402(req, res, `This wallet already holds the most sessions this server keeps open at once, so this channel was not ${action === "open" ? "opened" : "used"}. ${NOT_CHARGED} Use an open session or another offer in this answer.`, { kind: "payment-required", drop: true, next });
+      }
+    }
     // The terminal step: open or top up on chain, accept the voucher and hold
     // this call's price, or close. One store update holds the price, and for
     // a content call writes the acceptance record with it.
@@ -1107,6 +1211,7 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
       receipt = content ? await acceptance.run({ channelId, callId, channelMax: usdToBaseUnits(cfg.channelMaxUsd, DECIMALS) }, broadcast) : await broadcast();
     } catch (err) {
       payerRelease();
+      slotRelease();
       unreserve();
       freeIdem();
       // Over the channel cap at the atomic step: nothing was accepted or held.
@@ -1124,6 +1229,8 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
     }
     const after = await e.store.get(channelId).catch(() => null);
     payer = lower(after?.payer || payer || "") || null;
+    // A slot taken under a payer the channel does not name goes back.
+    if (slot === "reserved" && payer !== slotPayer) slotRelease();
     if (payer && (action === "open" || action === "voucher")) {
       const settled = [after?.payer, after?.authorizedSigner].filter(Boolean);
       const late = relayPayerScreen(settled, "after session validate");

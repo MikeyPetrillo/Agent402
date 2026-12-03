@@ -883,6 +883,9 @@ await test("a hold whose owner stopped renewing (lease lapsed) is given back onc
   const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" }, app: { slowMs: 2600 } });
   const a = await s.buyer.pay(`${s.app.base}/api/ok`);
   const id = a.payload.channelId;
+  // The first call's keep (its record marked, then its hold off the list)
+  // lands after its answer ends: wait for it before the fault is armed.
+  await waitUntil(async () => (await f.store.holds.list()).length === 0, { deadlineMs: 15_000 });
   // A 200 that ends after the sweep took its hold.
   f.faults.failRenew = true;
   const slow = s.buyer.pay(`${s.app.base}/api/slow`);
@@ -934,6 +937,7 @@ await test("a 200 that ends while a sweep's reclaimed mark is still on its hold 
   const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" }, app: { slowMs: 4500 } });
   const a = await s.buyer.pay(`${s.app.base}/api/ok`);
   const id = a.payload.channelId;
+  await waitUntil(async () => (await f.store.holds.list()).length === 0, { deadlineMs: 15_000 });
   f.faults.failRenew = true;
   const slow = s.buyer.pay(`${s.app.base}/api/slow`);
   await new Promise((r) => setTimeout(r, 1500));
@@ -1164,6 +1168,101 @@ await test("settle-failing fires on three failed settlements and clears: a clean
   await sessions.runMppSessionSweep({ log: () => {} });
   s.chain.failReads(false);
   assert.ok(reasons().includes("settle-failing"), "a pass that could not read the chain leaves it");
+  await s.app.close();
+});
+
+// A second client on the buyer's own wallet, with no memory of its channels:
+// each one opens a channel of its own.
+const twinOf = (s) => {
+  const twin = makeBuyer(s.chain);
+  Object.defineProperty(twin, "account", { value: s.buyer.account });
+  const client = Session.Client.session({ account: s.buyer.account, getClient: async () => clientOn(s.chain)(s.buyer.account), maxDeposit: "1" });
+  const cred = async (url) => client.createCredential({ challenge: twin.sessionChallengeOf(await fetch(url)), context: {} });
+  return { twin, cred };
+};
+
+await test("parallel opens from one wallet never hold more channels than the wallet's channel cap; refused opens never reach the chain", async () => {
+  const s = await scene({ envOver: { MPP_SESSION_PAYER_MAX_CHANNELS: "2", MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  const twins = Array.from({ length: 6 }, () => twinOf(s));
+  const creds = await Promise.all(twins.map((t) => t.cred(`${s.app.base}/api/ok`)));
+  for (const c of creds) assert.equal(Credential.deserialize(c).payload.action, "open");
+  s.chain.setDelay(50);
+  const outs = await Promise.all(creds.map((c, i) => twins[i].twin.send(`${s.app.base}/api/ok`, c)));
+  s.chain.setDelay(0);
+  const ok = outs.filter((r) => r.status === 200);
+  assert.equal(ok.length, 2, `two of six parallel opens are served (${outs.map((r) => r.status)})`);
+  assert.equal(s.chain.sent().filter((t) => t.fn === "open").length, 2, "only the opens under the cap were broadcast");
+  for (const r of outs.filter((x) => x.status !== 200)) {
+    assert.equal(r.status, 402);
+    const offers = Challenge.deserializeList(r.headers.get("www-authenticate") || "");
+    assert.ok(!offers.some((c) => c.intent === "session") && offers.some((c) => c.method === "other"), "a refused open loses only the session offer");
+  }
+  const rec = await s.store.get(`payer:${s.buyer.account.address.toLowerCase()}`);
+  assert.equal(rec.channels.length, 2, "the wallet's list holds the two channels");
+  assert.deepEqual(Object.keys(rec.pending || {}), [], "no slot is left behind");
+  await waitUntil(() => s.charged.length === s.app.served.length);
+  assert.equal(s.charged.length, 2);
+  // Control: a listed channel keeps paying, and a slot frees on close.
+  const again = await twins[outs.indexOf(ok[0])].twin.send(`${s.app.base}/api/ok`, await twins[outs.indexOf(ok[0])].cred(`${s.app.base}/api/ok`));
+  assert.equal(again.status, 200, "a voucher on a channel the wallet holds is served at the cap");
+  await s.app.close();
+});
+
+await test("a wallet with more than 64 channels is still held to its unsettled cap: no channel leaves the sum", async () => {
+  const s = await scene({ envOver: { MPP_SESSION_PAYER_MAX_CHANNELS: "100", MPP_SESSION_PAYER_MAX_UNSETTLED_USD: "0.02", MPP_SESSION_CHANNEL_MAX_UNSETTLED_USD: "1", MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  s.chain.failSends((fn) => (fn === "settle" ? Object.assign(new Error("execution reverted: paused"), { code: 3 }) : null));
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  assert.equal(a.res.status, 200);
+  const first = a.payload.channelId.toLowerCase();
+  const pk = `payer:${s.buyer.account.address.toLowerCase()}`;
+  // 63 more channels the wallet holds, all settled: the list is 64 long and
+  // its oldest entry is the one with unsettled spend.
+  const base = await channelOf(s, first);
+  const ids = [first];
+  for (let i = 0; i < 63; i++) {
+    const id = `0x${(BigInt(first) ^ BigInt(i + 1) << 8n).toString(16).padStart(64, "0")}`;
+    await s.store.put(id, { ...base, channelId: id, spent: base.settledOnChain });
+    ids.push(id);
+  }
+  await s.store.put(pk, { channels: ids });
+  // A new channel: 0.01 here and 0.01 on the first is the cap exactly.
+  const { twin, cred } = twinOf(s);
+  const b = await twin.send(`${s.app.base}/api/ok`, await cred(`${s.app.base}/api/ok`));
+  assert.equal(b.status, 200, "control: a call that reaches the cap exactly is served");
+  sessions.__resetMppSessionsForTests();
+  const c = await twin.send(`${s.app.base}/api/ok`, await cred(`${s.app.base}/api/ok`));
+  assert.equal(c.status, 402, "a call past the cap is refused");
+  assert.equal(twin.sessionChallengeOf(c), null);
+  const rec = await s.store.get(pk);
+  assert.ok(rec.channels.includes(first), "the oldest channel stays on the wallet's list");
+  assert.equal(rec.channels.length, 65);
+  await waitUntil(() => s.charged.length === s.app.served.length);
+  assert.equal(s.charged.length, 2);
+  await s.app.close();
+});
+
+await test("a kept call whose acceptance record cannot be removed is never given back by the sweep", async () => {
+  const st = freshStore();
+  const faults = { failAcceptRemove: false };
+  const store = { ...st, accepts: { ...st.accepts, async remove(id) { if (faults.failAcceptRemove) throw new Error("store unreachable"); return st.accepts.remove(id); } } };
+  const s = await scene({ store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId;
+  await waitUntil(async () => (await acceptsOf(store, id)).length === 0, { deadlineMs: 15_000 });
+  faults.failAcceptRemove = true;
+  const b = await s.buyer.pay(`${s.app.base}/api/ok`);
+  assert.equal(b.res.status, 200);
+  await waitUntil(async () => (await store.holds.list()).every((h) => h.channel !== id.toLowerCase()), { deadlineMs: 15_000 });
+  assert.equal((await channelOf(s, id)).spent, U(0.02));
+  assert.equal(s.charged.length, 2);
+  const pass = await sessions.runMppSessionSweep({ log: () => {}, now: Date.now() + 5_000 });
+  assert.equal(pass.acceptsReturned, 0, "a kept call's record is not returned");
+  assert.equal((await channelOf(s, id)).spent, U(0.02), "the served call stays charged");
+  faults.failAcceptRemove = false;
+  await sessions.runMppSessionSweep({ log: () => {}, now: Date.now() + 5_000 });
+  assert.equal((await channelOf(s, id)).spent, U(0.02), "and stays charged once its leftover record leaves");
+  assert.deepEqual(await acceptsOf(store, id), [], "the leftover record leaves the books");
+  assert.deepEqual(s.refused, []);
   await s.app.close();
 });
 
