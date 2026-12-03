@@ -221,6 +221,33 @@ ok(Object.keys(made).length === nAfter && (await run.plan()).credits.refund.coun
   const once2 = await docBook.putOnce("meta:start", { kind: "meta", at: "2026-12-09T00:00:00.000Z" });
   ok(once1.at === "2026-12-01T00:00:00.000Z" && once2.at === once1.at && (await docBook.get("meta:start")).at === once1.at, "the stored book writes the start once and hands back the first stamp");
   ok(!(await at(t0).needsOtherMethod()).some((x) => x.subId === undefined) && (await at(t0).plan()).cardMonitors.refunded.count === 1, "the stamp is not read as a monitor in the plan or the list");
+
+  // The dry run prices from the same stored start, or from now (labeled) when none is stored.
+  const end6 = t0 + 20 * DAY;
+  const asked = [];
+  const mpp6 = { windDownPeriods: (when) => { asked.push(when); return [{ subId: "ms_6", product: "domain-monitor", payer: "0x" + "ef".repeat(20), tx: "0x" + "12".repeat(32), network: "eip155:4217", priceUsd: 3, fraction: Math.min(1, (end6 - when) / (30 * DAY)) }]; }, endForWindDown: async () => true };
+  const book6 = memoryWindDownBook();
+  const booked6 = [];
+  const at6 = (t) => createWindDownRun({ mppSubs: mpp6, recordOwed: async (row) => { booked6.push(row); return "minted"; }, book: book6, now: () => t, log: () => {} });
+  const dry0 = await at6(t0).plan();
+  ok(dry0.pricedFrom?.source === "now" && dry0.pricedFrom.at === new Date(t0).toISOString() && dry0.walletMonitors.usd === 2, `with no stored start the dry run prices from now and says so (${JSON.stringify(dry0.pricedFrom)}, $${dry0.walletMonitors.usd})`);
+  ok(planLines(dry0).at(-1).includes("now (no live pass"), "the script labels a dry run priced from now");
+  await book6.put("meta:start", { kind: "meta", at: new Date(t0).toISOString() });
+  const dry5 = await at6(t0 + 5 * DAY).plan();
+  ok(dry5.pricedFrom?.source === "wind-down-start" && dry5.pricedFrom.at === new Date(t0).toISOString() && dry5.walletMonitors.usd === 2, `a dry run five days on prices from the stored start, as the live pass does ($${dry5.walletMonitors.usd}, not $1.50)`);
+  ok(planLines(dry5).at(-1).includes("stored wind-down start"), "the script labels a dry run priced from the stored start");
+  await at6(t0 + 5 * DAY).run({ limit: 5 });
+  ok(booked6.length === 1 && booked6[0].priceUsd === 2, `the live pass books the wallet period from the stored start too ($${booked6[0]?.priceUsd})`);
+  ok((await book6.get("meta:start"))?.at === new Date(t0).toISOString(), "the dry run never stamps or moves the start");
+  // Turning the wind-down off (or starting a new one) clears the start.
+  await at6(t0).clearStart();
+  ok((await book6.get("meta:start")) === null && (await at6(t0 + 9 * DAY).plan()).pricedFrom.source === "now", "a cleared start reads none: the dry run prices from now again");
+  await at6(t0 + 9 * DAY).run({ limit: 5 });
+  ok((await book6.get("meta:start"))?.at === new Date(t0 + 9 * DAY).toISOString(), "the next live pass after a clear stamps its own start, never the old one");
+  await docBook.remove("meta:start");
+  ok((await docBook.get("meta:start")) === null && (await docBook.putOnce("meta:start", { kind: "meta", at: "2026-12-20T00:00:00.000Z" })).at === "2026-12-20T00:00:00.000Z", "the stored book forgets a cleared start and takes a new one");
+  const src = await serverSourceText();
+  ok(/const was = windDownOn\(\);[\s\S]{0,400}if \(!st\.on \|\| !was\) startCleared = await windDownRun\(\)\.clearStart\(\)/.test(src), "the switch route clears the start when the wind-down ends or a new one starts");
 }
 
 // ---- 5. the switch ------------------------------------------------------------
@@ -299,7 +326,7 @@ delete process.env.SERVICE_WIND_DOWN;
   ok(await windDownMain({ target: "http://x", token: "t", live: true, fetchImpl: fake(false, []), log: (l) => out.push(l) }) === 3 && calls.every((c) => c.method === "GET"), "a live run is refused while the switch is off");
   calls.length = 0;
   ok(await windDownMain({ target: "http://x", token: "t", live: true, fetchImpl: fake(true, [{ remaining: 3 }, { remaining: 0 }]), log: (l) => out.push(l) }) === 0 && calls.filter((c) => c.method === "POST").length === 2, "a live run passes until nothing is left");
-  ok(!out.some((l) => /[0-9a-f]{12}|sub_|ms_1|@|0x[0-9a-f]{8}/.test(l)) && planLines(plan).length === 4, "the script prints counts and totals only");
+  ok(!out.some((l) => /[0-9a-f]{12}|sub_|ms_1|@|0x[0-9a-f]{8}/.test(l)) && planLines(plan).length === 5, "the script prints counts and totals only");
   const src = readFileSync(new URL("./credits-winddown-refund.js", import.meta.url), "utf8");
   ok(!/list=needs-other-method"?\)/.test(src.replace(/\/\/.*$/gm, "")), "the script never reads the id list");
   const wf = readFileSync(new URL("../.github/workflows/credits-winddown.yml", import.meta.url), "utf8");

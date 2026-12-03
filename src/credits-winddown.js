@@ -17,14 +17,19 @@
 //   - Card monitors: the unused part of the period paid, measured from the
 //     wind-down's start (stamped once in the run's book by the first live
 //     pass, so every pass and replica computes the same amount for the same
-//     idempotency key), is refunded on that invoice's payment (rounded down
+//     idempotency key; cleared when the switch is turned off or a new
+//     wind-down starts, so a later wind-down never reads an old start), is
+//     refunded on that invoice's payment (rounded down
 //     to the cent, never more than paid, one
 //     idempotency key per subscription and invoice, a refund already on the
 //     charge is found and not sent again), then the subscription is canceled.
-//   - Wallet (MPP) monitors: the unused part of the period paid is booked as
+//   - Wallet (MPP) monitors: the unused part of the period paid, measured
+//     from the same start, is booked as
 //     owed in the refund ledger, keyed on the period's own transaction (so a
 //     second pass books nothing), and the existing human-run refund job
 //     repays it; the subscription ends at once.
+//   - The dry run prices from the stored start too, or from now when no live
+//     pass has stamped one (its `pricedFrom` says which).
 //   - One live pass at a time in a process: a second pass while one runs is
 //     refused (409), so two passes never send one refund with two amounts.
 //   - A balance or period disabled for a refund or a dispute is skipped, as
@@ -117,9 +122,9 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
   }
 
   // ---- wallet (MPP) monitors ----------------------------------------------
-  function walletCandidates() {
+  function walletCandidates(at = now()) {
     if (!mppSubs?.windDownPeriods) return [];
-    return mppSubs.windDownPeriods(now()).filter((x) => !x.ended);
+    return mppSubs.windDownPeriods(at).filter((x) => !x.ended);
   }
   async function walletRun(x) {
     const done = await book.get(`mpp:${x.subId}`);
@@ -146,6 +151,7 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
   // ---- the plan (dry run) and one bounded pass ------------------------------
   /** Counts and totals only. Moves nothing. */
   async function plan() {
+    const startMs = await storedStart();
     const keys = credits ? await credits.windDownPlan() : [];
     const by = (cls) => keys.filter((k) => k.cls === cls);
     const bucket = (xs) => ({ count: xs.length, usd: sumUsd(xs.map((x) => usd(x.cents))) });
@@ -153,7 +159,7 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
     const card = cardCandidates();
     const cardDone = booked.filter((b) => b.kind === "card");
     const cardOpen = card.filter((c) => !cardDone.some((b) => b.subId === c.subId && (b.state === "done" || b.state === "needs-other-method" || b.state === "skipped")));
-    const wallet = walletCandidates();
+    const wallet = walletCandidates(startMs ?? now());
     const walletDone = booked.filter((b) => b.kind === "mpp");
     const walletOpen = wallet.filter((w) => !walletDone.some((b) => b.subId === w.subId && (b.state === "done" || b.state === "needs-other-method")));
     const needs = [...by("needs-other-method").map((k) => usd(k.cents)), ...booked.filter((b) => b.state === "needs-other-method").map((b) => usd(b.cents))];
@@ -163,10 +169,21 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
       walletMonitors: { toBook: walletOpen.length, usd: sumUsd(walletOpen.map((w) => Math.floor((Number(w.priceUsd) || 0) * 100 * w.fraction) / 100)), booked: walletDone.filter((b) => b.state === "done").length, needsOtherMethod: walletDone.filter((b) => b.state === "needs-other-method").length },
       needsOtherMethod: { count: needs.length, usd: sumUsd(needs) },
       remaining: by("refund").length + by("pending").length + by("held").length + cardOpen.length + walletOpen.length,
+      // Monitor periods are priced from the stored start, or from now when
+      // no live pass has stamped one yet.
+      pricedFrom: { source: startMs == null ? "now" : "wind-down-start", at: new Date(startMs ?? now()).toISOString() },
     };
   }
   // The wind-down's start: stamped once in the book by the first live pass
   // and read by every later one (a book without putOnce stamps on a miss).
+  // The stored start without stamping one (the dry run), or null.
+  async function storedStart() {
+    const t = Date.parse((await book.get(START_ID))?.at);
+    return Number.isFinite(t) ? t : null;
+  }
+  /** Forget the stored start: the switch was turned off or a new wind-down
+   *  starts, so the next live pass stamps its own. */
+  async function clearStart() { await book.remove(START_ID); }
   async function startedAt() {
     const rec = { kind: "meta", at: new Date(now()).toISOString() };
     const stored = typeof book.putOnce === "function" ? await book.putOnce(START_ID, rec) : ((await book.get(START_ID)) || (await book.put(START_ID, rec), rec));
@@ -222,7 +239,7 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
         else out.cardMonitors.errors++;
       }
     }
-    for (const w of walletCandidates()) {
+    for (const w of walletCandidates(startMs)) {
       if (n >= limit) break;
       n++;
       let st;
@@ -242,7 +259,7 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
     const mons = (await book.all()).filter((b) => b.state === "needs-other-method").map((b) => ({ kind: b.kind === "card" ? "card-monitor" : "wallet-monitor", subId: b.subId, usd: usd(b.cents), why: b.why || null }));
     return [...keys, ...mons];
   }
-  return { plan, run, needsOtherMethod };
+  return { plan, run, needsOtherMethod, clearStart };
 }
 
 /** The run's book in a json-document (src/json-document.js): one body,
@@ -259,11 +276,12 @@ export function windDownBook(doc) {
       if (!r?.ok) throw new Error("the wind-down book could not be written");
       return bodyOf(r.body)[id] || rec;
     },
+    async remove(id) { const r = await doc.update((b) => (bodyOf(b)[id] === undefined ? SKIP_UPDATE : (({ [id]: _drop, ...rest }) => rest)(bodyOf(b))), { fallback: null }); if (!r?.ok) throw new Error("the wind-down book could not be written"); },
     async all() { return Object.values(await read()); },
   };
 }
 /** An in-memory book (tests). */
 export function memoryWindDownBook() {
   const m = new Map();
-  return { async get(id) { return m.get(id) || null; }, async put(id, rec) { m.set(id, rec); }, async putOnce(id, rec) { if (!m.has(id)) m.set(id, rec); return m.get(id); }, async all() { return [...m.values()]; } };
+  return { async get(id) { return m.get(id) || null; }, async put(id, rec) { m.set(id, rec); }, async putOnce(id, rec) { if (!m.has(id)) m.set(id, rec); return m.get(id); }, async remove(id) { m.delete(id); }, async all() { return [...m.values()]; } };
 }
