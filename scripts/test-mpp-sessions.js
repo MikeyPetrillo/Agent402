@@ -24,6 +24,7 @@ import { Challenge, Credential } from "mppx";
 import { Session } from "mppx/tempo";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { sessionEnv, clientOn, makeBuyer, makeApp, createFakeTempo, TREASURY, SECRET } from "./lib/mpp-session-rig.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const SUITE_STORE = String(process.env.MPP_SESSION_SUITE_STORE || "memory");
 const { env, operatorKey } = sessionEnv(SUITE_STORE === "memory" ? { MPP_SESSION_STORE: "memory" } : {});
@@ -851,7 +852,8 @@ await test("a 200 that ends while a sweep's reclaimed mark is still on its hold 
   const [marked] = await f.store.holds.list();
   assert.ok(marked && marked.reclaimed, "the hold is still listed, marked reclaimed");
   assert.equal((await slow).res.status, 200, "the call was still running and ends 200");
-  await new Promise((r) => setTimeout(r, 500));
+  // The re-collection runs after the response ends: wait for it under a deadline.
+  await waitUntil(async () => (await channelOf(s, id)).spent === U(0.02), { deadlineMs: 15_000 });
   assert.equal((await channelOf(s, id)).spent, U(0.02), "the 200 that found the mark is charged again: not served free");
   assert.deepEqual(await f.store.holds.list(), [], "and the hold leaves the list");
   await new Promise((r) => setTimeout(r, 1100));
@@ -867,6 +869,8 @@ await test("a voucher accepted whose acknowledgement was lost: 503, nothing runs
   const a = await s.buyer.pay(`${s.app.base}/api/ok`);
   const id = a.payload.channelId;
   assert.equal(a.res.status, 200);
+  // The record is removed after the response ends: wait for it under a deadline.
+  await waitUntil(async () => (await acceptsOf(f.store, id)).length === 0, { deadlineMs: 15_000 });
   assert.deepEqual(await acceptsOf(f.store, id), [], "a kept call leaves no acceptance record");
   f.faults.loseAck = true;
   const lost = await s.buyer.pay(`${s.app.base}/api/ok`);
