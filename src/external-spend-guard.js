@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { privateReadFile, privateWriteAtomic } from "./private-file.js";
+import { privateReadFile, privateWriteAtomic, privateLockSync } from "./private-file.js";
 import { dirname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { createJsonDocument, documentNameOf } from "./json-document.js";
@@ -446,8 +446,59 @@ function refreshFromFile(now = Date.now()) {
   const body = readChainFile();
   if (body) adoptStoredBody(body, now);
 }
+// The read-decide-write of a chain booking, and every merge into the file,
+// run under one cross-process lock file beside the ledger
+// (src/private-file.js privateLockSync): two processes can neither both pass
+// a ceiling with room for one, nor write over each other's rows. A lock still
+// held by a live process past FILE_LOCK_WAIT_MS refuses the spend (fail
+// closed); a lock left by a dead process, or older than FILE_LOCK_STALE_MS,
+// is taken over. No ledger directory at all: nothing is shared, so the
+// in-memory ledger decides alone, as it always has.
+const FILE_LOCK = `${CHAIN_LEDGER_FILE}.lock`;
+const FILE_LOCK_WAIT_MS = Math.max(50, Number(process.env.WALLET_DAILY_LEDGER_LOCK_WAIT_MS) || 1000);
+const FILE_LOCK_STALE_MS = 10_000;
+let fileLockDepth = 0;
+/** `fn()` under the ledger file's lock: { ok: true, value } or { ok: false, why }. */
+function underFileLock(fn) {
+  if (PG || fileLockDepth > 0) return { ok: true, value: fn() };
+  let release = null;
+  try { release = privateLockSync(FILE_LOCK, { waitMs: FILE_LOCK_WAIT_MS, staleMs: FILE_LOCK_STALE_MS }); }
+  catch (e) {
+    if (e?.code === "ENOENT") return { ok: true, value: fn() };
+    fileWarn(`[spend-guard] could not take ${FILE_LOCK} (${e?.code || e?.message}); chain spends are refused until it can be taken`);
+    return { ok: false, why: e?.code || "error" };
+  }
+  if (!release) {
+    fileWarn(`[spend-guard] ${FILE_LOCK} is held by another process past ${FILE_LOCK_WAIT_MS} ms; this chain spend is refused`);
+    return { ok: false, why: "busy" };
+  }
+  fileLockDepth++;
+  try { return { ok: true, value: fn() }; } finally { fileLockDepth--; release(); }
+}
+/** File mode: a chain spend whose ledger lock could not be taken. */
+function lockedRefusal(ck) {
+  return {
+    ok: false, code: "spend_ledger_unreadable", chain: ck,
+    reason: `the ${ck} spending wallet's daily ledger is held by another process on this server, so its ceiling cannot be checked;` +
+      ` external routing on ${ck} is paused for every buyer until it can.`,
+  };
+}
+/** File mode: decide and book `fn` under the lock when the spend books against a chain. */
+function chainDecision(opts, fn) {
+  const ck = chainKeyOf(opts?.chain);
+  if (PG || !ck) return fn();
+  const r = underFileLock(fn);
+  return r.ok ? r.value : lockedRefusal(ck);
+}
+
 /** File mode: merge this process's rows into the stored file (atomic, private). */
 function writeChainFile(now = Date.now()) {
+  const r = underFileLock(() => writeChainFileLocked(now));
+  // Not written (the lock was held past its wait): the rows count here, and
+  // the next write merges them.
+  if (!r.ok) persistChainLedgerSoon();
+}
+function writeChainFileLocked(now) {
   try {
     // An unreadable file keeps the other processes' rows this process last read.
     const stored = readChainFile()?.chains || Object.fromEntries([...chainLedger.entries()]);
@@ -624,9 +675,11 @@ function unreadableRefusal(opts = {}) {
 export function reserveSpend(payer, usd, opts = {}) {
   if (!PG) {
     if (!SHARED) {
-      foldFileFor(opts);
-      const d = decideSpend(payer, usd, opts);
-      return d.ok ? { ...d, handle: noteSpend(payer, usd, opts) } : d;
+      return chainDecision(opts, () => {
+        foldFileFor(opts);
+        const d = decideSpend(payer, usd, opts);
+        return d.ok ? { ...d, handle: noteSpend(payer, usd, opts) } : d;
+      });
     }
     return (async () => {
       const now = Number.isFinite(opts.now) ? opts.now : Date.now();
@@ -635,11 +688,15 @@ export function reserveSpend(payer, usd, opts = {}) {
       // Reserved: the window holds it, so the payer check below reads only
       // this process's rows. Not reserved (store away): the read-then-book path.
       const o = pre?.reserved ? await withSharedGlobal({ ...opts, now }) : await withSharedExposure(payer, { ...opts, now });
-      // No await from the fold to the booking (which writes the file).
-      foldFileFor(o);
-      const d = decideSpend(payer, usd, o);
-      if (!d.ok) { releasePayerShared(pre); return d; }
-      return { ...d, handle: bookLocal(keyOf(payer), chainKeyOf(opts.chain), Number(usd) || 0, now, pre) };
+      // No await from the fold to the booking (which writes the file), all
+      // under the ledger file's lock.
+      const out = chainDecision(opts, () => {
+        foldFileFor(o);
+        const d = decideSpend(payer, usd, o);
+        return d.ok ? { ...d, handle: bookLocal(keyOf(payer), chainKeyOf(opts.chain), Number(usd) || 0, now, pre) } : d;
+      });
+      if (!out.ok) releasePayerShared(pre);
+      return out;
     })();
   }
   return reserveSpendPg(payer, usd, opts);
