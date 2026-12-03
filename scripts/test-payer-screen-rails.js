@@ -48,10 +48,12 @@ process.env.TEMPO_API_KEY = "test-tempo-key";
 // Every outbound call is stubbed and counted: a relay call is the proof a
 // credential got past the screen.
 const calls = [];
+// When set, the relay confirms a credential (validate answers success).
+let relayConfirms = false;
 globalThis.fetch = async (input) => {
   const url = String(input?.url || input);
   calls.push(url);
-  if (/api\.tempo\.xyz\/v1\/mpp/.test(url)) return new Response(JSON.stringify({ success: false, error: { code: "invalid_request", message: "stub" } }), { status: 200, headers: { "content-type": "application/json" } });
+  if (/api\.tempo\.xyz\/v1\/mpp/.test(url)) return new Response(JSON.stringify(relayConfirms && /\/validate/.test(url) ? { success: true } : { success: false, error: { code: "invalid_request", message: "stub" } }), { status: 200, headers: { "content-type": "application/json" } });
   return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "stub rpc" } }), { status: 200, headers: { "content-type": "application/json" } });
 };
 const relayCalls = () => calls.filter((u) => /api\.tempo\.xyz\/v1\/mpp/.test(u)).length;
@@ -233,7 +235,39 @@ const tempoHeader = (source) => {
   delete process.env.WALLET_BLOCKLIST;
   ok(P.relayPayerScreen([ENV_BLOCKED, BLOCKED], "before validate") === null, "CONTROL: with both lists empty nothing is refused for a block");
   const mpp = readFileSync(new URL("../src/mpp-tempo.js", import.meta.url), "utf8");
-  ok(/const settled = \[validation\?\.details\?\.sender, validation\?\.receipt\?\.from, validation\?\.payer\];\s*const refused = relayPayerScreen\(settled, "after validate"\)/.test(mpp), "validateTempoCredential screens the relay's settled sender in relay mode");
+  ok(/const settled = \[validation\?\.details\?\.sender, validation\?\.receipt\?\.from, validation\?\.payer, pushFrom\];[\s\S]{0,800}const refused = relayPayerScreen\(settled, "after validate"\)/.test(mpp), "validateTempoCredential screens the relay's settled sender (and a push transfer's chain sender) in relay mode");
+
+  // A PUSH (hash) credential through the relay: its `source` is optional and
+  // only the client's claim, so the transfer's sender is read from the chain
+  // once the relay confirms it, and screened before the hash is claimed.
+  const pushHeader = (source) => {
+    const ch = Challenge.from({ secretKey: SECRET, realm: "t.local", method: "tempo", intent: "charge", request: { amount: "1000", currency: PATH_USD, recipient: TREASURY, methodDetails: { chainId: 4217 } }, expires: new Date(Date.now() + 60_000).toISOString() });
+    return Credential.serialize({ challenge: ch, payload: { type: "hash", hash: "0x" + "ab".repeat(32) }, ...(source ? { source: `did:pkh:eip155:4217:${source}` } : {}) });
+  };
+  const chainSays = (addr) => async () => addr;
+  await loadList([LISTED]);
+  relayConfirms = true;
+  W.addBlockedWallet(BLOCKED);
+  for (const [label, src] of [["no source", null], ["a source naming another (unblocked) address", CLEAN]]) {
+    calls.length = 0;
+    const r = await T.validateTempoCredential(pushHeader(src), { pushSender: chainSays(BLOCKED) });
+    ok(r.ok === false && r.cls === "wallet-blocked" && relayCalls() === 1 && r.pushSender === BLOCKED && !String(r.error).includes(BLOCKED), `relay mode, push with ${label}: the blocked wallet the chain shows sent it is refused before the hash is claimed (${r.cls}, ${r.ok})`);
+    calls.length = 0;
+    const c = await T.validateTempoCredential(pushHeader(src), { pushSender: chainSays(CLEAN) });
+    ok(c.ok === true && c.pushSender === CLEAN && relayCalls() === 1, `relay mode, push with ${label}: CONTROL an unblocked chain sender is accepted (${c.cls || "ok"})`);
+  }
+  // The sanctions list too: a listed chain sender behind an unlisted source.
+  const listedPush = await T.validateTempoCredential(pushHeader(CLEAN), { pushSender: chainSays(LISTED) });
+  ok(listedPush.ok === false && listedPush.cls === "screen-rejected", `relay mode, push: a listed chain sender behind an unlisted source is refused (${listedPush.cls})`);
+  // No sender the chain read names: refused, retryable, never served unscreened.
+  for (const [label, src] of [["no source", null], ["a source", CLEAN]]) {
+    const u = await T.validateTempoCredential(pushHeader(src), { pushSender: chainSays(null) });
+    ok(u.ok === false && u.cls === "payer-unreadable", `relay mode, push with ${label} and no readable chain sender: refused (${u.cls})`);
+  }
+  const up = T.tempoRefusalProblem("payer-unreadable", null, { push: true });
+  ok(T.TEMPO_REFUSAL_CLASSES["payer-unreadable"].status === 503 && up.details.transferClaimed === false && !/nothing was charged|not charged/i.test(up.detail) && up.details.charged === undefined, `payer-unreadable is a retryable 503 that says the transfer was not claimed, never "not charged" (${up.detail})`);
+  relayConfirms = false;
+  W.__resetRuntimeBlockedWallets();
 }
 
 // ---- MPP Tempo direct mode: fails closed (documented) ----

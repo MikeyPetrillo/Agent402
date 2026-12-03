@@ -56,7 +56,9 @@
 //     `unproven-refusal` (a record, no report): a refusal on an address no
 //     signature proves, so the attacker-chosen address is never stored; and a
 //     `geo-payment` aggregate (a report) for the proven paid requests from a
-//     sanctioned region past that module's bounds.
+//     sanctioned region past that module's bounds, and for a Lightning
+//     invoice the region block HELD (reason held-invoice: money kept, no
+//     payer named).
 //   - DURABLE BEFORE IT IS WRITTEN. Every change (a new row, an attempt, an
 //     aggregate count) is first kept in the store's journal as a snapshot of
 //     the whole row (src/ledger-mirror.js createDeadLetter: a file beside the

@@ -117,7 +117,7 @@ export function settleFailureFault({ receipt = null, raw = null, network = null 
 // The Tempo gate's refusal classes (src/mpp-tempo.js TEMPO_REFUSAL_CLASSES),
 // by the fault each proves. Any class not named here is "unknown".
 const TEMPO_BUYER = new Set(["insufficient-funds", "transfer-mismatch", "memo-unbound", "expired", "replay", "simulation-failed"]);
-const TEMPO_NOT_BUYER = new Set(["relay-unreachable", "chain-unreachable", "relay-unavailable", "relay-dependency-unavailable", "screen-unavailable", "screen-rejected"]);
+const TEMPO_NOT_BUYER = new Set(["relay-unreachable", "chain-unreachable", "relay-unavailable", "relay-dependency-unavailable", "screen-unavailable", "screen-rejected", "payer-unreadable"]);
 /** The fault a Tempo refusal class proves. Pure. */
 export function tempoRefusalFault(cls) {
   const c = String(cls || "");
