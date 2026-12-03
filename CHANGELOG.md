@@ -200,7 +200,8 @@ Gateway:
 Pricing:
 - evm-rpc, tx-simulate, perp-funding, perp-funding-screener,
   edgar-company-facts, edgar-insider-trades, edgar-13f-holdings, image-ocr,
-  sanctions-name, wallet-positions and wallet-pnl take a lower list price.
+  sanctions-name, wallet-positions, wallet-pnl and meta take a lower list
+  price.
 - search, search-news, transcribe, v1-audio-transcriptions, x-user-tweets and
   x-users-lookup take a lower list price, and summarize carries its own list
   price, lower than before, fitting each call to it on every fallback model.
@@ -213,8 +214,7 @@ Tools:
 
 ### 2026-12-02 (Retired preview route)
 Gateway:
-- The preview chat route v1-chat-ox (v1-chat) is one of the routes that are
-  retired and answer 410 naming that replacement.
+- The preview chat route v1-chat-ox is retired and answers 410 naming v1-chat.
 Tools:
 - exchange-rates answers per 1 USD by default; a btc base is refused with a
   400 that says to use base=usd.

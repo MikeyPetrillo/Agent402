@@ -291,6 +291,7 @@ const wholeWord = (slug) => new RegExp(`(?<![a-z0-9/-])${escRe(slug)}(?![a-z0-9-
 // replacement its 410 carries, or says it names none. The sentence forms read:
 //   "<slug> names <replacement> as the replacement"      "<slug> (<replacement>)"
 //   "<a>, <b> and <c> are retired and answer 410 naming <x>, <y> and <z>."  (in order)
+//   "<a> is retired and answers 410 naming <x>."
 //   "<a> and <b> name none"                              "name none: <a>, <b> and <c>."
 //   "<a>, <b> and <c> are retired and answer 410, and name none"
 // and the counts a sentence states in words ("Fifteen routes are retired", "Two
@@ -311,6 +312,7 @@ const wholeWord = (slug) => new RegExp(`(?<![a-z0-9/-])${escRe(slug)}(?![a-z0-9-
       if (from.length !== to.length) problems.push(`"${m[0].slice(0, 60)}" lists ${from.length} routes and ${to.length} replacements`);
       else from.forEach((slug, k) => pairs.set(slug, to[k]));
     }
+    for (const m of text.matchAll(/([a-z0-9-]+) is retired and answers 410 naming ([a-z0-9-]+)\./g)) pairs.set(m[1], m[2]);
     for (const m of text.matchAll(new RegExp(`(${LIST}) names? none`, "g"))) for (const slug of listOf(m[1])) none.add(slug);
     for (const m of text.matchAll(new RegExp(`names? none: (${LIST})\\.`, "g"))) for (const slug of listOf(m[1])) none.add(slug);
     for (const m of text.matchAll(new RegExp(`(${LIST}) are retired and answer 410,? and name none`, "g"))) for (const slug of listOf(m[1])) none.add(slug);
@@ -329,7 +331,7 @@ const wholeWord = (slug) => new RegExp(`(?<![a-z0-9/-])${escRe(slug)}(?![a-z0-9-
   };
   const { CHANGELOG_ENTRIES } = await import("../src/changelog.js");
   const SINCE = "2026-11-16";
-  const items = CHANGELOG_ENTRIES.filter((entry) => entry.date >= SINCE).flatMap((entry) => entry.items).filter((item) => /\bretired and answer 410\b/.test(item));
+  const items = CHANGELOG_ENTRIES.filter((entry) => entry.date >= SINCE).flatMap((entry) => entry.items).filter((item) => /\bretired and answers? 410\b/.test(item));
   const covered = new Set(), problems = [];
   for (const item of items) { const r = problemsIn(item, RETIRED_TOOLS); r.mentioned.forEach((slug) => covered.add(slug)); problems.push(...r.problems); }
   const due = Object.entries(RETIRED_TOOLS).filter(([, e]) => e.retiredAt >= SINCE);
@@ -342,6 +344,8 @@ const wholeWord = (slug) => new RegExp(`(?<![a-z0-9/-])${escRe(slug)}(?![a-z0-9-
   const REG = { geocode: { replacement: "place-lookup" }, "reverse-geocode": { replacement: null }, "place-search": { replacement: null }, "exa-search": { replacement: "search" }, "exa-answer": { replacement: "answer" } };
   const good = "geocode, reverse-geocode and place-search are retired and answer 410: geocode names place-lookup as the replacement, and reverse-geocode and place-search name none. exa-search and exa-answer are retired and answer 410 naming search and answer.";
   ok(problemsIn(good, REG).problems.length === 0 && problemsIn(good, REG).mentioned.length === 5, "control: sentences that match the registry report nothing");
+  ok(problemsIn("exa-search is retired and answers 410 naming search.", REG).problems.length === 0, "control: one route retired in the singular form reports nothing");
+  ok(problemsIn("exa-search is retired and answers 410 naming answer.", REG).problems.some((x) => /exa-search: the registry names search/.test(x)), "control: the singular form naming the wrong replacement is reported");
   const bad = (text, re, what) => { const p = problemsIn(text, REG).problems; ok(p.length > 0 && p.some((x) => re.test(x)), `control: ${what} is reported (${p.join("; ").slice(0, 110) || "nothing"})`); };
   bad(good.replace("names place-lookup", "names geo-lookup"), /geocode: the registry names place-lookup, the sentence geo-lookup/, "a wrong replacement");
   bad(good.replace("naming search and answer", "naming answer and search"), /exa-search: the registry names search, the sentence answer/, "replacements listed out of order");

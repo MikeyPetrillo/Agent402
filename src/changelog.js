@@ -193,7 +193,7 @@ const ENTRIES = [
     date: "2026-12-02",
     title: "Lower prices",
     items: [
-      "Pricing: evm-rpc, tx-simulate, perp-funding, perp-funding-screener, edgar-company-facts, edgar-insider-trades, edgar-13f-holdings, image-ocr, sanctions-name, wallet-positions and wallet-pnl take a lower list price.",
+      "Pricing: evm-rpc, tx-simulate, perp-funding, perp-funding-screener, edgar-company-facts, edgar-insider-trades, edgar-13f-holdings, image-ocr, sanctions-name, wallet-positions, wallet-pnl and meta take a lower list price.",
       "Pricing: search, search-news, transcribe, v1-audio-transcriptions, x-user-tweets and x-users-lookup take a lower list price, and summarize carries its own list price, lower than before, fitting each call to it on every fallback model.",
       "Pricing: filings-brief and the skill packs built on these tools follow their parts; /api/pricing lists every price.",
       "Tools: x-search-recent returns up to 10 posts per call with each author's id in `authorId`; the author's name, username and verification are no longer expanded (x-users-lookup resolves the ids).",
@@ -203,7 +203,7 @@ const ENTRIES = [
     date: "2026-12-02",
     title: "Retired preview route",
     items: [
-      "Gateway: the preview chat route v1-chat-ox (v1-chat) is one of the routes that are retired and answer 410 naming that replacement.",
+      "Gateway: The preview chat route v1-chat-ox is retired and answers 410 naming v1-chat.",
       "Tools: exchange-rates answers per 1 USD by default; a btc base is refused with a 400 that says to use base=usd.",
     ],
   },
