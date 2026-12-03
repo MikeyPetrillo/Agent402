@@ -209,7 +209,7 @@ const hoursFrom = (day, n) => Array.from({ length: n }, (_, k) => `${isoDay(Date
 {
   for (const t of K.WEATHER_HAZARD_TOOLS) {
     ok(WALLET_ONLY_SLUGS.has(t.slug) && !isComputePayable(t), `${t.slug}: wallet-only (it reads the network)`);
-    ok(Array.isArray(t.upstreamHosts) && t.upstreamHosts.every((h) => /(^|\.)open-meteo\.com$/.test(h)) && t.upstreamHosts.includes("geocoding-api.open-meteo.com") === Boolean(t.discovery.inputSchema.properties.place), `${t.slug}: declares its Open-Meteo hosts, the place lookup when it takes a place`);
+    ok(Array.isArray(t.upstreamHosts) && t.upstreamHosts.every((h) => /(^|\.)open-meteo\.com$/.test(h)) && t.upstreamHosts.some((h) => h === "geocoding-api.open-meteo.com") === Boolean(t.discovery.inputSchema.properties.place), `${t.slug}: declares its Open-Meteo hosts, the place lookup when it takes a place`);
     ok(t.endsAtCeiling === true, `${t.slug}: ends at a run's ceiling`);
     ok(t.description.length <= 500, `${t.slug}: the description fits a listing whole (${t.description.length} characters)`);
     ok(t.description.includes(OPEN_METEO_ATTRIBUTION) && t.description.trim().endsWith("."), `${t.slug}: the description carries the Open-Meteo credit`);

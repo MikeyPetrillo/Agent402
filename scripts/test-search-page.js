@@ -19,6 +19,7 @@
 //   node scripts/test-search-page.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { bootServer } from "./lib/boot-server.js";
+import { stripScripts } from "./lib/html-text.js";
 import { SEARCH_PATH, SEARCH_QUERY_MAX, SEARCH_GROUP_MAX, SEARCH_EXAMPLES, searchQueryOf, searchTerms, searchPages, searchPage } from "../src/search-page.js";
 
 const BASE = "http://127.0.0.1:10402"; // printed, never dialed
@@ -53,7 +54,7 @@ try {
     return { r, html: await r.text() };
   };
   const mainOf = (html) => html.slice(html.indexOf('<div class="sp-wrap">'), html.lastIndexOf("<footer"));
-  const noScript = (html) => mainOf(html).replace(/<script[\s\S]*?<\/script>/g, "");
+  const noScript = (html) => stripScripts(mainOf(html), "");
   const groupOf = (html, label) => (noScript(html).match(new RegExp(`<section class="sp-group" aria-label="${label}">[\\s\\S]*?</section>`)) || [""])[0];
   const robotsOf = (html) => (html.match(/<meta name="robots" content="([^"]*)">/) || [])[1] || "";
   const canonOf = (html) => (html.match(/<link rel="canonical" href="([^"]*)">/) || [])[1] || "";

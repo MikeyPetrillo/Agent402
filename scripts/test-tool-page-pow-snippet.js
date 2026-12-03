@@ -104,7 +104,7 @@ try {
     const m = command.match(/node -e '([\s\S]*)'\s*$/);
     ok(!!m && !m[1].includes("'"), "the command is one single-quoted argument with no quote inside it");
     const PUBLIC = "https://agent402.tools";
-    ok((m?.[1].match(new RegExp(PUBLIC.replace(/\./g, "\\."), "g")) || []).length === 2, "the command names the public site for the challenge and the call");
+    ok((m?.[1] ?? "").split(PUBLIC).length - 1 === 2, "the command names the public site for the challenge and the call");
     const run = spawnSync(process.execPath, ["-e", (m?.[1] || "").split(PUBLIC).join(BASE)], { encoding: "utf8", timeout: 60_000 });
     const out = String(run.stdout || "").trim();
     ok(run.status === 0 && out.startsWith("200 ") && out.includes("b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"), `the quickstart command, run as printed, answers 200 with the sha256 of its input (${out.slice(0, 120)}${run.stderr ? ` / ${String(run.stderr).slice(0, 200)}` : ""})`);

@@ -25,6 +25,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { decodeEntities, stripTags } from "./lib/html-text.js";
 import { fileURLToPath } from "node:url";
 import { AGENT402_MCP_VERSION } from "../mcp/output-schemas.js";
 import { WALLET_SETUP_COMMAND, CLAUDE_CODE_ADD_COMMAND } from "../src/get-a-wallet.js";
@@ -41,7 +42,7 @@ const RULES = [
 ];
 // A source line as a reader of the page meets it: tags and the markdown code
 // fence's backticks dropped, entities for < and > decoded.
-const shown = (line) => line.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").trim();
+const shown = (line) => decodeEntities(stripTags(line, "")).trim();
 const hit = (line) => { const s = shown(line); return RULES.find(([, re]) => re.test(s) || re.test(s.replace(/^`+|`+$/g, "")))?.[0] || null; };
 
 // --- controls -------------------------------------------------------------------

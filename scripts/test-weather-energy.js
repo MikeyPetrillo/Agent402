@@ -71,7 +71,7 @@ const dates = (start, n) => Array.from({ length: n }, (_, k) => day(Date.parse(`
   fetched.length = 0;
   const mixed = await tool("degree-days").handler({ lat: 41.88, lon: -87.63, start: day(now - 3 * DAY), end: day(now + 2 * DAY) });
   const hosts = fetched.map((f) => new URL(f).host);
-  ok(hosts.includes("archive-api.open-meteo.com") && hosts.includes("api.open-meteo.com") && fetched.length === 2, "degree-days: a range across today reads the archive for past days and the forecast from today");
+  ok(hosts.some((h) => h === "archive-api.open-meteo.com") && hosts.some((h) => h === "api.open-meteo.com") && fetched.length === 2, "degree-days: a range across today reads the archive for past days and the forecast from today");
   ok(mixed.totals.pastDays === 3 && mixed.totals.forecastDays === 3 && mixed.days.filter((d) => d.kind === "forecast")[0].date === day(now), "degree-days: each day is labeled past or forecast");
   fetched.length = 0;
   const f = await tool("degree-days").handler({ lat: 41.88, lon: -87.63, start: "2025-01-01", end: "2025-01-01", units: "fahrenheit" });
@@ -226,7 +226,7 @@ const dates = (start, n) => Array.from({ length: n }, (_, k) => day(Date.parse(`
   ok(fetched.length === 0, "a refused input makes no upstream read");
   for (const t of K.WEATHER_ENERGY_TOOLS) {
     ok(WALLET_ONLY_SLUGS.has(t.slug) && !isComputePayable(t), `${t.slug}: wallet-only (it reads the network)`);
-    ok(Array.isArray(t.upstreamHosts) && t.upstreamHosts.every((h) => /(^|\.)open-meteo\.com$/.test(h)) && t.upstreamHosts.includes("geocoding-api.open-meteo.com") === Boolean(t.discovery.inputSchema.properties.place), `${t.slug}: declares its Open-Meteo hosts, the place lookup included when it takes a place`);
+    ok(Array.isArray(t.upstreamHosts) && t.upstreamHosts.every((h) => /(^|\.)open-meteo\.com$/.test(h)) && t.upstreamHosts.some((h) => h === "geocoding-api.open-meteo.com") === Boolean(t.discovery.inputSchema.properties.place), `${t.slug}: declares its Open-Meteo hosts, the place lookup included when it takes a place`);
     ok(t.endsAtCeiling === true, `${t.slug}: ends at a run's ceiling`);
     ok(/Weather data by Open-Meteo\.com/.test(t.description), `${t.slug}: the description carries the Open-Meteo credit`);
   }

@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
 import { rawGet } from "./lib/raw-get.js";
+import { decodeEntities, stripTags } from "./lib/html-text.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const BASE = "https://agent402.tools";
@@ -31,7 +32,7 @@ try {
     for (const t of tools) by.set(t.name, [...(by.get(t.name) || []), t.slug]);
     const shared = [...by].filter(([, slugs]) => slugs.length > 1).map(([n, slugs]) => `${n}: ${slugs.join(", ")}`);
     ok(shared.length === 0, `every tool name is its own${shared.length ? `; shared: ${shared.join("; ")}` : ""}`);
-    const h1 = async (slug) => ((await text(`/tools/${slug}`)).body.match(/<h1[^>]*>([\s\S]*?)<\/h1>/) || [])[1]?.replace(/<[^>]+>/g, "").trim();
+    const h1 = async (slug) => { const h = ((await text(`/tools/${slug}`)).body.match(/<h1[^>]*>([\s\S]*?)<\/h1>/) || [])[1]; return h == null ? undefined : stripTags(h, "").trim(); };
     const [a, b] = [await h1("dns"), await h1("dns-lookup")];
     ok(a && b && a !== b, `/tools/dns and /tools/dns-lookup carry different headings (${a} / ${b})`);
   }
@@ -157,7 +158,7 @@ try {
   //    sends one transaction to the route that answers it. /support links
   //    only pages that answer, and both pages are in the sitemap.
   {
-    const unesc = (t) => t.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, " ").trim();
+    const unesc = (t) => decodeEntities(stripTags(t, "")).replace(/\s+/g, " ").trim();
     const doc = await (await get("/.well-known/agent402-refund-terms.json")).json();
     const { r, body } = await text("/refunds");
     ok(r.status === 200 && /<h1[^>]*>Refunds\.<\/h1>/.test(body), `/refunds answers a page (${r.status})`);
@@ -196,7 +197,7 @@ try {
   //    the way the guide says), the settings both name are in the
   //    configuration reference, and the routes they cite exist.
   {
-    const unesc = (t) => t.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+    const unesc = (t) => decodeEntities(t);
     const config = readFileSync(join(ROOT, "docs", "configuration.md"), "utf8");
     const index = (await text("/guides")).body;
     const sitemap = (await text("/sitemap-guides.xml")).body + (await text("/sitemap.xml")).body;

@@ -37,6 +37,7 @@
 //      node scripts/test-design-tokens.js --self-test (proves it can fail)
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync, readdirSync } from "node:fs";
+import { stripTags } from "./lib/html-text.js";
 
 const ROOT = new URL("../", import.meta.url);
 const TOKEN_FILE = "src/ledger-chrome.js";
@@ -278,7 +279,7 @@ function checkControlsAndFocus() {
 const PSEUDO_LABEL_RE = /<(?:div|p|h[1-6])\b[^>]*>\s*\/\/ [^<\n]{1,80}<\/(?:div|p|h[1-6])>/g;
 function pseudoLabelProblems(rel, text) {
   const out = [];
-  for (const m of text.matchAll(PSEUDO_LABEL_RE)) out.push(`${rel}: a label written as a code comment (${m[0].replace(/<[^>]*>/g, "").trim().slice(0, 60)})`);
+  for (const m of text.matchAll(PSEUDO_LABEL_RE)) out.push(`${rel}: a label written as a code comment (${stripTags(m[0], "").trim().slice(0, 60)})`);
   return out;
 }
 

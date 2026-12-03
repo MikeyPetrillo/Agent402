@@ -102,7 +102,7 @@ const reset = () => { _resetFloodCache(); _resetNormalsCache(); _resetClimateCac
   reply = world;
   const a = await tool.handler({ lat: 50.94, lon: 6.96 });
   const hosts = fetched.map((u) => new URL(u).host);
-  ok(hosts[0] === "archive-api.open-meteo.com" && hosts.includes("flood-api.open-meteo.com") && hosts.filter((h) => h === "climate-api.open-meteo.com").length === 4, `reads the archive, the flood host and four climate spans (${hosts.join(", ")})`);
+  ok(hosts[0] === "archive-api.open-meteo.com" && hosts.some((h) => h === "flood-api.open-meteo.com") && hosts.filter((h) => h === "climate-api.open-meteo.com").length === 4, `reads the archive, the flood host and four climate spans (${hosts.join(", ")})`);
   ok(hosts.indexOf("flood-api.open-meteo.com") < hosts.indexOf("climate-api.open-meteo.com"), "the legs run in order, one at a time");
   ok(a.pastYear.months.length >= 12 && a.pastYear.summary.anomalyC === 2 && a.pastYear.summary.precipitationPercentOfNormal === 200, `the past 12 months read +2 °C and 200% of normal precipitation (${a.pastYear.summary.anomalyC}, ${a.pastYear.summary.precipitationPercentOfNormal})`);
   const spanDays = a.pastYear.months.reduce((n, m) => n + m.days, 0);
@@ -192,7 +192,7 @@ const reset = () => { _resetFloodCache(); _resetNormalsCache(); _resetClimateCac
   ok(priceUsdFor("climate-risk-report") === 0.04 && !Object.hasOwn(REPORT_TIERS, "climate-risk-report") && agentReportPriceRange().min > 0.04, "the agent tier prices the card product without joining the model-written report tiers or their price range");
   ok(!reportIsModelWritten("climate") && !reportIsModelWritten("weather") && reportIsModelWritten("research"), "both reports are labeled code-written, not model-written");
   ok(WALLET_ONLY_SLUGS.has("climate-risk-report") && !isComputePayable(tool) && tool.endsAtCeiling === true && !tool.modelBacked, "the agent tool is wallet-only, ends at a run's ceiling and is not model-backed");
-  ok(tool.upstreamHosts.includes("climate-api.open-meteo.com") && tool.upstreamHosts.includes("flood-api.open-meteo.com") && /Weather data by Open-Meteo\.com/.test(tool.description), "it declares its hosts and carries the Open-Meteo credit");
+  ok(tool.upstreamHosts.some((h) => h === "climate-api.open-meteo.com") && tool.upstreamHosts.some((h) => h === "flood-api.open-meteo.com") && /Weather data by Open-Meteo\.com/.test(tool.description), "it declares its hosts and carries the Open-Meteo credit");
   ok(tool.description.length <= 500, `the description fits a listing whole (${tool.description.length} characters)`);
 }
 

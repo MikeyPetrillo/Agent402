@@ -70,7 +70,7 @@ ok(notShipped.length === 0, `mcp/package.json "files" ships every imported file$
     const body = readFileSync(join(ROOT, df), "utf8");
     const license = JSON.parse(readFileSync(join(ROOT, pkg), "utf8")).license;
     ok(body.includes(`org.opencontainers.image.licenses="${license}"`) && /org\.opencontainers\.image\.vendor="Havok Holdings LLC"/.test(body), `${df} is labeled with ${pkg}'s license (${license}) and the vendor`);
-    const copied = texts.filter((t) => new RegExp(`^COPY [^\\n]*(?<![\\w./-])${t.replace(/[.]/g, "\\.")}(?![\\w.-])`, "m").test(body));
+    const copied = texts.filter((t) => new RegExp(`^COPY [^\\n]*(?<![\\w./-])${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w.-])`, "m").test(body));
     const usable = texts.filter((t) => existsSync(join(ROOT, t)) && !ignored.some((i) => t === i || t.startsWith(`${i}/`)));
     ok(copied.length === texts.length && usable.length === texts.length, `${df} copies its license text from the build context (${texts.join(", ") || "none: the installed package ships it"})`);
   }
