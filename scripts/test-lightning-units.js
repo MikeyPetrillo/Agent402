@@ -262,6 +262,50 @@ const L = await import("../src/lightning-rail.js");
   ok(plan.send.length === 0 && (plan.held[RR.LIGHTNING_HELD_HOLD] || []).length === 1, "the refund run's plan leaves a held payment out, even with a claim on file");
   const control = RR.planRefunds([{ ...rows[0], payer: null, slug: "s", createdAt: t - 3_600_000 }], { senders: { lightning: true }, lightningClaimed: new Set([o.paymentHash]), lightningHeld: new Set(), now: t });
   ok(control.send.length === 1, "CONTROL: the same row, claimed and not held, is planned");
+
+  // The region block's RECORD reads the same hold the 451 does: a held
+  // invoice is money kept for a request from a blocked region, a reportable
+  // geo-payment (the hour's aggregate row, reason held-invoice, rail
+  // lightning, with a report deadline); a proof whose invoice was not held
+  // stays an unproven refusal (CONTROL), and a country blocked by choice is
+  // counted only.
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  process.env.SANCTIONS_EVENTS_FILE = join(mkdtempSync(join(tmpdir(), "ln-geo-events-")), "events.jsonl");
+  const E = await import("../src/sanctions-events.js");
+  const recorded = [];
+  const holds = [];
+  const mwRec = geo.sanctionedRegionsMiddleware({ env: { SANCTIONS_GEO_BLOCK: "on" }, trustedOf: () => true, log: () => {}, lightningHold: (a) => { holds.push(a.paymentHash); return rail.holdProof(a); },
+    // server.js's mapping of an aggregate onto the events store.
+    record: async ({ req, country, region, lightning = false, aggregate = false, kind = null, reason = null }) => { const row = aggregate ? await E.recordSanctionsAggregate({ kind, reason, rail: lightning ? "lightning" : "x402", route: `${req.method} ${req.path}`, country, region }) : null; recorded.push({ kind, reason, lightning, aggregate, row }); } });
+  const callRec = (headers) => new Promise((resolve) => {
+    const res = { statusCode: 200, headers: {}, status(c) { this.statusCode = c; return this; }, setHeader(k, v) { this.headers[k] = v; }, json(b) { resolve({ status: this.statusCode, body: b }); } };
+    mwRec({ path: "/api/tool", method: "GET", headers, ip: "203.0.113.10" }, res, () => resolve({ status: "next" }));
+  });
+  const until = async (n) => { for (let i = 0; i < 200 && recorded.length < n; i++) await new Promise((r) => setTimeout(r, 5)); };
+  const o2 = await mint();
+  const pre2 = wallet.__markPaid(o2.id);
+  const auth2 = `Payment ${Buffer.from(JSON.stringify({ challenge: { method: "lightning" }, payload: { preimage: pre2 } })).toString("base64url")}`;
+  const heldAns = await callRec({ "cf-ipcountry": "IR", authorization: auth2 });
+  await until(1);
+  const heldRec = recorded[0];
+  ok(heldAns.status === 451 && heldAns.body.held === true && holds.filter((h) => h === o2.paymentHash).length === 1, `a held proof: one hold, shared by the 451 and the record (${holds.length} hold calls)`);
+  ok(heldRec?.aggregate === true && heldRec.kind === "geo-payment" && heldRec.reason === "held-invoice" && heldRec.lightning === true, `a held invoice is recorded as a reportable geo-payment, reason held-invoice (${JSON.stringify({ kind: heldRec?.kind, reason: heldRec?.reason })})`);
+  ok(heldRec?.row?.report === "rejected" && heldRec.row.rail === "lightning" && heldRec.row.country === "IR" && heldRec.row.address === null && Date.parse(heldRec.row.dueBy) > Date.now() && heldRec.row.byReason?.["held-invoice"] === 1, `...a row with a report and a deadline, rail lightning, no address (${JSON.stringify({ report: heldRec?.row?.report, dueBy: heldRec?.row?.dueBy, rail: heldRec?.row?.rail })})`);
+  const notHeld = await callRec({ "cf-ipcountry": "IR", authorization: `L402 ${"A".repeat(20)}:${randomBytes(32).toString("hex")}` });
+  await until(2);
+  const notRec = recorded[1];
+  ok(notHeld.status === 451 && notHeld.body.invoiceSpent === false && notRec?.kind === "unproven-refusal" && notRec.reason === "before-verify" && notRec.row?.report === null && notRec.row?.dueBy === null, `CONTROL: a proof whose invoice was not held stays an unproven refusal with no report (${JSON.stringify({ kind: notRec?.kind, report: notRec?.row?.report })})`);
+  const o3 = await mint();
+  const pre3 = wallet.__markPaid(o3.id);
+  const before = recorded.length;
+  const sy = await callRec({ "cf-ipcountry": "SY", authorization: `Payment ${Buffer.from(JSON.stringify({ challenge: { method: "lightning" }, payload: { preimage: pre3 } })).toString("base64url")}` });
+  await new Promise((r) => setTimeout(r, 50));
+  ok(sy.status === 451 && sy.body.held === true && recorded.length === before, "a held invoice from a country blocked by choice is held and counted only, never a reportable row");
+  const { readFileSync } = await import("node:fs");
+  const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  ok(/if \(aggregate\) return recordSanctionsAggregate\(\{ kind, reason, rail: lightning \? "lightning"/.test(srv), "server.js records the region block's aggregate under rail lightning for a Lightning proof");
 }
 
 // ---- The refund run's Lightning family.

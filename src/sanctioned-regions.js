@@ -362,13 +362,17 @@ export function sanctionedRegionsMiddleware({ env = process.env, trustedOf = (re
     },
   });
   let loggedAt = 0;
+  // A refused Lightning proof's hold: ONE promise, read by the 451 (bounded
+  // wait) and by the region block's record (whether the invoice was held).
+  function holdLightning(lnProof, { country, unreadable }) {
+    return typeof lightningHold === "function"
+      ? Promise.resolve().then(() => lightningHold({ paymentHash: lnProof.paymentHash, surface: lnProof.surface, reason: unreadable ? "location-unreadable" : "region", country })).then((held) => held === true, () => false)
+      : Promise.resolve(false);
+  }
   // A refused Lightning proof: hold its invoice (bounded wait), then answer.
-  function answerLightning(res, lnProof, { country, unreadable }) {
+  function answerLightning(res, lnProof, { country, unreadable, holding = holdLightning(lnProof, { country, unreadable }) }) {
     let timer;
     const wait = new Promise((r) => { timer = setTimeout(() => r(false), lightningHoldWaitMs); timer.unref?.(); });
-    const holding = typeof lightningHold === "function"
-      ? Promise.resolve().then(() => lightningHold({ paymentHash: lnProof.paymentHash, surface: lnProof.surface, reason: unreadable ? "location-unreadable" : "region", country })).catch(() => false)
-      : Promise.resolve(false);
     return Promise.race([holding, wait]).then((held) => {
       clearTimeout(timer);
       if (held === true) counts.lightningHeld++; else counts.lightningNotHeld++;
@@ -409,11 +413,26 @@ export function sanctionedRegionsMiddleware({ env = process.env, trustedOf = (re
     counts.byCountry[key] = (counts.byCountry[key] || 0) + 1;
     counts.lastAt = new Date().toISOString();
     const pushHash = withPayment ? pushCredentialHashOf(req) : null;
+    // The hold is started once: the 451 and the record read the same outcome.
+    const lnHolding = lnProof ? holdLightning(lnProof, { country: hit.country, unreadable: false }) : null;
     if (withPayment) {
       counts.refusedWithPayment++;
       if (typeof record === "function") {
         try {
-          Promise.resolve((pushHash ? pushPasses : passes)({ req, country: hit.country, region: hit.region }))
+          // A HELD Lightning invoice is money this server keeps for a request
+          // from a blocked region: a reportable geo-payment (the hour's
+          // aggregate row, reason held-invoice, rail lightning; a proof names
+          // no payer, so no address), recorded once the hold has resolved so
+          // the row says what happened. A proof whose invoice was not held
+          // (not ours, already spent, no answer) moved nothing of ours and
+          // stays an unproven refusal.
+          Promise.resolve(lnHolding || false)
+            .then((held) => {
+              if (held !== true) return (pushHash ? pushPasses : passes)({ req, country: hit.country, region: hit.region });
+              // A country blocked by choice is counted only, as everywhere.
+              if (hit.country && NON_PROGRAM_COUNTRIES.has(hit.country)) { counts.nonProgram++; return null; }
+              return { aggregate: true, kind: "geo-payment", reason: "held-invoice", country: hit.country, region: hit.region };
+            })
             .then((ev) => (ev ? record({ req, ...ev, ...(pushHash ? { pushHash } : {}), ...(lnProof ? { lightning: true } : {}) }) : null))
             .catch(() => {});
         } catch { /* never breaks the answer */ }
@@ -423,7 +442,7 @@ export function sanctionedRegionsMiddleware({ env = process.env, trustedOf = (re
       loggedAt = Date.now();
       log(`[sanctions-geo] refused a request from a blocked region before any payment work (${counts.refused} since start)`);
     }
-    if (lnProof) return void answerLightning(res, lnProof, { country: hit.country, unreadable: false });
+    if (lnProof) return void answerLightning(res, lnProof, { country: hit.country, unreadable: false, holding: lnHolding });
     res.status(451);
     res.setHeader("Cache-Control", "no-store");
     if (pushHash) return res.json({ error: SANCTIONED_REGION_PUSH_TEXT, reason: "unavailable_in_region", transferClaimed: false });
