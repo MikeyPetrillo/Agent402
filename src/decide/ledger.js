@@ -41,6 +41,7 @@
 
 import { dataRoot } from "../data-root.js";
 import Database from "better-sqlite3";
+import { openPrivateDatabase } from "../private-file.js";
 import { existsSync, statSync } from "node:fs";
 import { join, basename } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
@@ -186,7 +187,7 @@ export function openDecideLedger(path = defaultPath()) {
 }
 
 function openFileLedger(path) {
-  const db = new Database(path);
+  const db = openPrivateDatabase(Database, path);
   ensureSqliteSchema(db);
 
   // A run still "running" when this process starts was cut off by a restart:
@@ -423,7 +424,7 @@ function openDatabaseLedger(path) {
   let wtWarned = false;
   const sellerHoldRowid = new Map(); // database hold id -> file rowid
   if (existsSync(path)) {
-    try { const fdb = new Database(path); ensureSqliteSchema(fdb); wt = prepareSqlite(fdb); }
+    try { const fdb = openPrivateDatabase(Database, path); ensureSqliteSchema(fdb); wt = prepareSqlite(fdb); }
     catch (e) { warn(`write-through to ${basename(path)} is off: ${String(e?.message || e).slice(0, 120)}`); }
   }
   // An NDJSON file beside the ledger file (on the volume while it exists),
@@ -468,7 +469,7 @@ function openDatabaseLedger(path) {
   // Open the SQLite file for reading only (the write-through handle is separate).
   function openSource() {
     try { return new Database(path, { readonly: true, fileMustExist: true }); }
-    catch { return new Database(path, { fileMustExist: true }); }
+    catch { return openPrivateDatabase(Database, path, { fileMustExist: true }); }
   }
   // Every row of the file into the tables. `win` = "file": the file's row
   // replaces the table's (roll-forward); otherwise a row already there is

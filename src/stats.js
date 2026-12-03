@@ -20,6 +20,7 @@
 // when the row has landed, and statsFlush() awaits everything queued.
 import { dataRoot } from "./data-root.js";
 import Database from "better-sqlite3";
+import { openPrivateDatabase } from "./private-file.js";
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -164,7 +165,7 @@ function chargedFailureWriter({ bumpCounter, insertChargedFailure, pruneChargedF
 // SQLite backend: the file on the volume, prepared statements, synchronous.
 // ---------------------------------------------------------------------------
 function openSqlite(file) {
-  const db = new Database(file);
+  const db = openPrivateDatabase(Database, file);
   // Retried on SQLITE_BUSY: processes opening one fresh file at once race here.
   enableWal(db);
   db.exec(`

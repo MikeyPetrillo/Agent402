@@ -15,7 +15,9 @@
 //    temp renamed over the file (a link or stale file at the temp path never
 //    written through), a directory made 0700; and the three stores the
 //    review named (outbound ledger, MPP subscriber store, sanctions store)
-//    through their own modules.
+//    through their own modules; and the SQLite files the driver creates (a
+//    database, its -wal and -shm, the sales ledger through its module) 0600
+//    in a 0700 directory, every writable open in src/ through openPrivateDatabase.
 //
 //   node scripts/test-private-file-writes.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -149,6 +151,21 @@ function walk(dir, out = []) {
     }
   }
   ok(stale.length === 0, `the list of writers without state is exact${stale.length ? `: ${stale.join("; ")}` : ""}`);
+
+  // The SQLite driver creates its own files (the database, its -wal and -shm)
+  // at 0666 less the umask. A database that may be written is opened through
+  // openPrivateDatabase (src/private-file.js), which makes them private first;
+  // a raw `new Database(` is allowed only for a read-only open, which creates nothing.
+  const rawDb = [];
+  for (const f of walk(join(ROOT, "src"))) {
+    const rel = relative(ROOT, f).split("\\").join("/");
+    if (rel === "src/private-file.js") continue;
+    const src = stripComments(readFileSync(f, "utf8"));
+    for (const m of src.matchAll(/new\s+Database\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)/g)) {
+      if (!/\breadonly\s*:\s*true\b/.test(m[1])) rawDb.push(`${rel}: new Database(${m[1].slice(0, 60)})`);
+    }
+  }
+  ok(rawDb.length === 0, `every writable SQLite open in src/ goes through openPrivateDatabase${rawDb.length ? `:\n    ${rawDb.join("\n    ")}` : ""}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -394,6 +411,47 @@ try {
     ok(out?.readForged === false, "a row planted behind a link at the sanctions store's path is never read into the record");
     ok(out?.logged === true, `a link at the sanctions store's path is refused and logged (${JSON.stringify(out)})`);
     ok(readFileSync(target, "utf8") === forged, "the sanctions store's link target is never written");
+  }
+  // ---- SQLite files the driver creates ----
+  {
+    const { default: Database } = await import("better-sqlite3");
+    const { openPrivateDatabase } = await import("../src/private-file.js");
+    const d = join(dir, "sqlite", "nested");
+    const f = join(d, "fresh.db");
+    const db = openPrivateDatabase(Database, f);
+    db.pragma("journal_mode = WAL");
+    db.exec("CREATE TABLE t (x INTEGER); INSERT INTO t VALUES (1)");
+    const side = ["-wal", "-shm"].map((x) => `${f}${x}`);
+    ok(side.every((p) => existsSync(p)), "the WAL database has its -wal and -shm while open");
+    ok([f, ...side].every((p) => mode(p) === 0o600), `a new database and its -wal and -shm are 0600 under a 022 umask (${[f, ...side].map((p) => mode(p).toString(8)).join(" ")})`);
+    ok(mode(d) === 0o700 && mode(dirname(d)) === 0o700, "the directory made for it is 0700");
+    db.close();
+    // A database (and side files) left at 0644 by an earlier build is made private on its next open.
+    const g = join(dir, "sqlite", "old.db");
+    const o = new Database(g); o.pragma("journal_mode = WAL"); o.exec("CREATE TABLE t (x INTEGER); INSERT INTO t VALUES (1)");
+    const gSide = ["-wal", "-shm"].map((x) => `${g}${x}`).filter((p) => existsSync(p));
+    for (const p of [g, ...gSide]) chmodSync(p, 0o644);
+    const o2 = openPrivateDatabase(Database, g);
+    o2.prepare("INSERT INTO t VALUES (2)").run();
+    ok(gSide.length === 2 && [g, ...gSide].every((p) => mode(p) === 0o600), `an existing 0644 database and its side files are made 0600 (${[g, ...gSide].map((p) => mode(p).toString(8)).join(" ")})`);
+    o2.close(); o.close();
+    const target = join(dir, "sqlite-victim.db");
+    writeFileSync(target, "");
+    const link = join(dir, "sqlite", "linked.db");
+    symlinkSync(target, link);
+    ok(throwsRefusal(() => openPrivateDatabase(Database, link)), "a link at a database's path is refused, never opened through");
+    // The sales ledger through its own module: a fresh data directory, the file mode.
+    const sf = join(dir, "sales-data", "agent402-sales.db");
+    const out = runChild(`process.umask(0o022); await import(${offline});
+      const m = await import(${modUrl("src/sales-ledger.js")});
+      m.recordSale({ slug: "hash", priceUsd: 0.001, rail: "x402", network: "eip155:8453", payer: "0x00000000000000000000000000000000000000c1", tx: "0x" + "ab".repeat(32) });
+      await m.salesLedgerFlush();
+      const { statSync, existsSync } = await import("node:fs");
+      const f = ${JSON.stringify(sf)};
+      const md = (p) => existsSync(p) ? statSync(p).mode & 0o777 : null;
+      console.log(JSON.stringify({ db: md(f), wal: md(f + "-wal"), shm: md(f + "-shm"), dir: md(${JSON.stringify(dirname(sf))}) }));`,
+    { SALES_LEDGER_DB: sf });
+    ok(out?.db === 0o600 && out?.wal === 0o600 && out?.shm === 0o600 && out?.dir === 0o700, `the sales ledger, its -wal and -shm are 0600 in a 0700 directory (${JSON.stringify(out)})`);
   }
 } finally {
   console.error = realError;

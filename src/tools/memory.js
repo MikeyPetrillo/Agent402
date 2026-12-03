@@ -24,6 +24,7 @@
 //     file-only build serves current memory. Reads stay on Postgres.
 import { dataRoot } from "../data-root.js";
 import Database from "better-sqlite3";
+import { openPrivateDatabase } from "../private-file.js";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -400,7 +401,7 @@ function replayStored(row, fp) {
 // =========================================================================
 /** Open the SQLite file read-write with the tables in place (older files migrated). */
 function openSqlite() {
-  const db = new Database(DB_FILE);
+  const db = openPrivateDatabase(Database, DB_FILE);
   enableWal(db);
   db.exec(SQLITE_DDL);
 

@@ -26,7 +26,8 @@
 import { dataRoot } from "./data-root.js";
 import { join } from "node:path";
 import Database from "better-sqlite3";
-import { existsSync, mkdirSync, statSync } from "node:fs";
+import { openPrivateDatabase } from "./private-file.js";
+import { existsSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { stateDbEnabled, stateDbSchema, stateQuery, withStateTx, importOnce, trackStoreReady, withSchemaLock } from "./state-db.js";
 import { retryingLoad } from "./store-retry.js";
@@ -47,9 +48,7 @@ function open() {
   if (PG) return null; // Postgres mode never opens the SQLite file for serving (the import opens it read-only)
   if (db) return db;
   try {
-    const dir = DB_PATH.replace(/\/[^/]+$/, "");
-    if (dir && !existsSync(dir)) mkdirSync(dir, { recursive: true });
-    db = new Database(DB_PATH);
+    db = openPrivateDatabase(Database, DB_PATH);
     enableWal(db);
     db.exec(`
       CREATE TABLE IF NOT EXISTS status_probes (

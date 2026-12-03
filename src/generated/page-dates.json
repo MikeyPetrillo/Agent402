@@ -176,7 +176,7 @@
     "src/tools/market-computed.js": "2026-12-01",
     "src/tools/mcp-package-kit.js": "2026-12-01",
     "src/tools/media-kit.js": "2026-12-01",
-    "src/tools/memory.js": "2026-12-01",
+    "src/tools/memory.js": "2026-12-03",
     "src/tools/mev-and-l2-kit.js": "2026-11-24",
     "src/tools/moderate-kit.js": "2026-11-21",
     "src/tools/network-kit.js": "2026-12-01",

@@ -21,8 +21,9 @@
 // endpoint (/api/x402-economy) is unchanged and still machine-readable.
 import { dataRoot } from "./data-root.js";
 import Database from "better-sqlite3";
-import { existsSync, mkdirSync, statSync } from "node:fs";
-import { join, dirname, basename } from "node:path";
+import { openPrivateDatabase } from "./private-file.js";
+import { existsSync, statSync } from "node:fs";
+import { join, basename } from "node:path";
 import { ownSqlQuery } from "./tools/cdp-kit.js";
 import { stateDbEnabled, stateDbSchema, stateQuery, importOnce, trackStoreReady, withSchemaLock } from "./state-db.js";
 import { retryingLoad } from "./store-retry.js";
@@ -48,8 +49,7 @@ const PG = stateDbEnabled();
 let hdb = null;
 if (!PG) {
   try {
-    mkdirSync(dirname(HISTORY_DB), { recursive: true });
-    hdb = new Database(HISTORY_DB);
+    hdb = openPrivateDatabase(Database, HISTORY_DB);
     enableWal(hdb);
   } catch (e) {
     console.warn(`x402-economy: history DB unavailable (${String(e?.message || e).slice(0, 120)}) - daily history disabled`);
