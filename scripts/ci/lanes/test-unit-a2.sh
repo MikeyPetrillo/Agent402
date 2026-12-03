@@ -253,6 +253,8 @@ t node scripts/test-lightning-invoices-pg.js
 # The Lightning wallet as a separate service, on a booted paid server and REAL postgres: invoices minted by the service and paid; a paid proof from a blocked region held (451, listed for the operator, never claimed, owed or planned for a refund); the service unreachable drops only the Lightning option and reads unavailable
 t node scripts/test-lightning-wallet-service-pg.js
 t node scripts/test-child-safety-events-pg.js
+# A wallet marked reported on one replica is refused on another within its re-read of the table; a failed boot read is retried (REAL postgres).
+t node scripts/test-child-safety-block-replicas-pg.js
 # A retried settle books what the first one took; another container's sweep leaves a live hold.
 t node scripts/test-credits-failures-pg.js
 # Erasure on request reaches the rows: alert, follow-up and subscription documents, credit keys and the card failure counter; a dry run writes nothing.

@@ -1,8 +1,10 @@
 // Wallets blocked at run time, beside WALLET_BLOCKLIST (src/payments.js
 // blockedPayerFromPayload reads both). Filled by the child-safety events
 // store (src/child-safety-events.js): a wallet on an event the operator
-// marked reported is blocked here at once and again at every boot, so /terms'
-// "we block the wallet" holds without a variable edit. Addresses are kept in
+// marked reported is blocked here at once on the process that took the mark,
+// and on every process at boot and on each re-read of the store (every 30 s
+// with a state database, so other replicas converge), so /terms' "we block the
+// wallet" holds without a variable edit. Addresses are kept in
 // their normalized form (EVM lower case; base58, Stellar and Algorand case
 // exact, src/payer.js normalizePayerAddress).
 import { normalizePayerAddress } from "./payer.js";
