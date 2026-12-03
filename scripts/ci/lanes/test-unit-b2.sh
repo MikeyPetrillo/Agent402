@@ -31,6 +31,7 @@ t node scripts/test-robots-policy.js
 t node scripts/test-crawl-signals.js
 # Search landings for Form 4 insider trades and agent-to-agent payments: 200, title, canonical, source and not-advice lines, catalog prices, sitemap and llms.txt (boots FREE_MODE)
 t node scripts/test-new-guides-2026-11.js
+t node scripts/test-guide-tool-links.js
 # Search landing for crypto history statistics: only routes whose answers are computed here, the source's credit and link, not-advice line, catalog prices, no figure and no series route named (boots FREE_MODE)
 t node scripts/test-crypto-history-stats-page.js
 # Buyer-question pages (no-signup payment, signed receipts, seller reliability, pay-per-crawl, model gateway, x402 vs MPP, SEC filings in Claude): 200, canonical, sitemap, llms.txt, short answer, catalog prices only, switch-true receipt copy, no market-price route (boots FREE_MODE)
