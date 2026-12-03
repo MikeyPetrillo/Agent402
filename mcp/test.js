@@ -76,6 +76,8 @@ await import("./test-init.js");
 await import("./test-help.js");
 // 0-race) parallel paid calls against the spend caps (./test-spend-race.js).
 await import("./test-spend-race.js");
+// 0-sellers) sellers.list screens seller-written names (./test-seller-text.js).
+await import("./test-seller-text.js");
 // 0-registry) mcp/server.json records the tools the connector describes, so
 // a change to them is a new registry version (scripts/mcp-registry-tools.js).
 {
