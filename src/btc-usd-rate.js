@@ -14,6 +14,7 @@
 // No rate is ever typed in code or tests: suites inject their own sources.
 import { upstreamFetch, bodyUnderDeadline } from "./upstream-deadline.js";
 import { cgBase, cgKeyHeaders } from "./tools/coingecko-endpoint.js";
+import { cgTake } from "./tools/coingecko-rate.js";
 import { hlSharedInfo } from "./tools/hyperliquid-shared.js";
 
 export const RATE_REFRESH_MS = 5 * 60_000;
@@ -47,7 +48,13 @@ export function satsToUsd(sats, rate) {
   return (s / SATS_PER_BTC) * r;
 }
 
+// The aggregator read draws from the one CoinGecko budget every kit shares
+// (src/tools/coingecko-rate.js: the minute bucket and COINGECKO_DAILY_MAX).
+// A spent budget is a source that did not answer: the rate is taken from the
+// other source, or left stale, as on an upstream error.
 async function readCoinGecko() {
+  const why = await cgTake(Date.now());
+  if (why) throw new Error(`aggregator budget spent (${why})`);
   const ctx = { label: "BTC rate", step: "aggregator", timeoutMs: READ_MS, budget: null, tag: "[btc-rate]" };
   const res = await upstreamFetch(`${cgBase()}/simple/price?ids=bitcoin&vs_currencies=usd&include_last_updated_at=true`, { headers: { Accept: "application/json", ...cgKeyHeaders() } }, ctx);
   if (!res.ok) throw new Error(`aggregator HTTP ${res.status}`);

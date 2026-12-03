@@ -93,6 +93,43 @@ const L = await import("../src/lightning-rail.js");
   ok(insane.current() === null, "a rate outside the sane band is not used");
 }
 
+// ---- The aggregator read counts against the shared CoinGecko budget.
+{
+  const saved = { key: process.env.COINGECKO_API_KEY, max: process.env.COINGECKO_DAILY_MAX, fetch: globalThis.fetch };
+  process.env.COINGECKO_API_KEY = "suite-placeholder";
+  process.env.COINGECKO_DAILY_MAX = "2";
+  const base = randomInt(20_000, 200_000);
+  let upstream = 0;
+  globalThis.fetch = async (url) => {
+    if (!/coingecko\.com/.test(String(url))) throw new Error(`unexpected read ${url}`);
+    upstream++;
+    return new Response(JSON.stringify({ bitcoin: { usd: base, last_updated_at: Math.floor(Date.now() / 1000) } }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const { cgTakeCounts } = await import("../src/tools/coingecko-rate.js");
+    const aggregator = R.DEFAULT_RATE_SOURCES.find((x) => x.name === "aggregator");
+    const before = cgTakeCounts();
+    const first = await aggregator.read();
+    const after = cgTakeCounts();
+    ok(first.usd === base && upstream === 1 && after.local + after.shared + after.fallback === before.local + before.shared + before.fallback + 1, "the aggregator read takes one token of the shared CoinGecko budget");
+    await aggregator.read();
+    let refused = null;
+    try { await aggregator.read(); } catch (e) { refused = e; }
+    ok(refused && /budget spent \(day\)/.test(refused.message) && upstream === 2, `past COINGECKO_DAILY_MAX the read is refused before any upstream call (${refused?.message}; ${upstream} reads)`);
+    const oracle = { name: "oracle", read: async () => ({ usd: base, at: Date.now() }) };
+    const holder = R.createBtcUsdRate({ sources: [aggregator, oracle], log: () => {} });
+    await holder.refresh();
+    ok(holder.current()?.usd === base && holder.current().sources === 1 && upstream === 2, "a spent budget is a source that did not answer: the rate comes from the other source");
+    const alone = R.createBtcUsdRate({ sources: [aggregator], log: () => {} });
+    await alone.refresh();
+    ok(alone.current() === null && alone.word() === "stale" && /no source answered/.test(alone.lastError()), "with no other source the rate stays stale, as on an upstream error");
+  } finally {
+    globalThis.fetch = saved.fetch;
+    if (saved.key === undefined) delete process.env.COINGECKO_API_KEY; else process.env.COINGECKO_API_KEY = saved.key;
+    if (saved.max === undefined) delete process.env.COINGECKO_DAILY_MAX; else process.env.COINGECKO_DAILY_MAX = saved.max;
+  }
+}
+
 // ---- The switch.
 {
   const WALLET_SECRET = "k".repeat(40);
