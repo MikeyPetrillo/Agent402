@@ -4,14 +4,19 @@
   "description": "Check an Agent402 signed receipt offline: Ed25519 (EdDSA) compact JWS against the published keys, fetched once and pinned. Retired keys keep verifying; a changed key is refused. Zero dependencies.",
   "type": "module",
   "main": "index.js",
+  "types": "index.d.ts",
   "exports": {
-    ".": "./index.js"
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
   },
   "bin": {
     "agent402-receipt-verify": "index.js"
   },
   "files": [
     "index.js",
+    "index.d.ts",
     "README.md",
     "LICENSE"
   ],

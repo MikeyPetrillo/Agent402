@@ -60,6 +60,7 @@ const MISUSE = {
   "adapters/google-adk": `m.agent402ToolSpecs({ fetch: "x" });`,
   "adapters/agentkit": `m.agent402Actions({ payees: "0xabc" });`,
   "adapters/virtuals-game": `m.agent402FunctionSpecs({ slugs: "render" });`,
+  "receipt-verify": `m.verifyReceipt("x", { keys: 42 });`,
 };
 
 /** Names a JS module exports, read from its export statements. */
