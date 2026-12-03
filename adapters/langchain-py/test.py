@@ -83,6 +83,22 @@ from agent402_structured_tools import _Client  # noqa: E402
 
 _elsewhere_hits = []
 _unpaid_reads = []
+# What the quoted routes' unpaid 402 names: x402 accepts in the body, and MPP
+# challenges in WWW-Authenticate.
+_quote = {"accepts": [], "www": ""}
+_USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+_TEMPO_USDC_E = "0x20C000000000000000000000b9537d11c60E8b50"
+
+
+def _accept_t(usd, asset=_USDC_BASE, network="eip155:8453"):
+    return {"scheme": "exact", "network": network, "asset": asset, "amount": str(round(usd * 1e6)), "payTo": "0x" + "1" * 40, "maxTimeoutSeconds": 300}
+
+
+def _mpp_t(method, usd, currency, chain):
+    import base64 as _b64_t
+    req = _b64_t.urlsafe_b64encode(_json_t.dumps({"amount": str(round(usd * 1e6)), "currency": currency, "recipient": "0x" + "1" * 40,
+                                                  "methodDetails": {"chainId": chain}}).encode()).decode().rstrip("=")
+    return f'Payment id="x{method}", realm="stub.test", method="{method}", intent="charge", request="{req}"'
 
 
 class _Elsewhere(BaseHTTPRequestHandler):
@@ -118,6 +134,7 @@ class _Seller(BaseHTTPRequestHandler):
                 {"slug": "dear", "method": "POST", "path": "/api/here", "computePayable": False, "price": "$6"},
                 {"slug": "dollar", "method": "POST", "path": "/api/here", "computePayable": False, "price": "$1"},
                 {"slug": "unpriced", "method": "POST", "path": "/api/here", "computePayable": False, "price": "quoted"},
+                {"slug": "quoted", "method": "POST", "path": "/api/quoted", "computePayable": False, "price": "$0.001"},
                 {"slug": "hard", "method": "POST", "path": "/api/pow-only", "computePayable": True, "price": "$0.001"},
             ]})
         if self.path.startswith("/api/pow/challenge"):
@@ -126,6 +143,19 @@ class _Seller(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if self.path == "/api/quoted":
+            if self.headers.get("X-Test-Paid"):
+                return self._json(200, {"from": "seller"})
+            _unpaid_reads.append(self.path)
+            body = _json_t.dumps({"x402Version": 2, "accepts": _quote["accepts"]} if _quote["accepts"] else {"error": "Payment Required"}).encode()
+            self.send_response(402)
+            self.send_header("Content-Type", "application/json")
+            if _quote["www"]:
+                self.send_header("WWW-Authenticate", _quote["www"])
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path == "/api/here":
             # Unpaid: a 402 that offers no payment option. Paid: the answer.
             if self.headers.get("X-Test-Paid"):
@@ -161,9 +191,10 @@ try:
        f"a redirected paid call is refused, naming where it pointed ({_err})")
     ok(not _elsewhere_hits, f"the other origin got no request ({_elsewhere_hits})")
 
-    # Spending caps fail closed: with a cap set and no x402_client, a paid call
-    # through x402_fetch is refused, nothing is paid, and the refusal says how
-    # to fix it. With the caps off, x402_fetch alone pays (no unpaid read).
+    # Spending caps without x402_client hold to the amount the call's own
+    # unpaid 402 quotes (x402 accepts and MPP challenges alike), checked before
+    # x402_fetch runs; nothing is refused for the missing client. With the caps
+    # off, x402_fetch alone pays (no unpaid read).
     from agent402_structured_tools import SpendingLimitError, DEFAULT_MAX_PER_CALL_USD, MAX_POW_DIFFICULTY  # noqa: E402
     _sent = []
 
@@ -171,30 +202,62 @@ try:
         _sent.append(url)
         return _paying(method, url, **kw)
 
+    def _refusal(c, slug):
+        try:
+            c.call(slug, {})
+        except SpendingLimitError as e:
+            return e
+        return None
+
     _seller_url = f"http://127.0.0.1:{_seller.server_address[1]}"
     _d = _Client(base_url=_seller_url, x402_fetch=_counting)
     ok(_d.max_per_call == DEFAULT_MAX_PER_CALL_USD == 5.0 and _d.daily is None, "the per-call ceiling is on by default at $5; the daily limit is opt-in")
-    for _slug in ("dear", "dollar"):
-        _err = None
-        try:
-            _d.call(_slug, {})
-        except SpendingLimitError as e:
-            _err = e
-        _msg = str(_err or "")
-        ok(_err is not None and _err.limit == "x402_client" and not _sent and "Nothing was paid" in _msg and "x402_client=<the x402 SDK client x402_fetch signs with>" in _msg
-           and 'max_per_call_usd=0 or "off"' in _msg and "daily_limit_usd unset" in _msg,
-           f"fail closed: a capped paid call ({_slug}) with no x402_client is refused before x402_fetch runs, and the message says how to fix it ({_msg})")
-    _day = _Client(base_url=_seller_url, x402_fetch=_counting, max_per_call_usd="off", daily_limit_usd=1.5)
-    _err = None
-    try:
-        _day.call("dollar", {})
-    except SpendingLimitError as e:
-        _err = e
-    ok(_err is not None and _err.limit == "x402_client" and "daily_limit_usd $1.5 is set" in str(_err) and not _sent and _day._paid == [],
-       f"fail closed: daily_limit_usd alone with no x402_client refuses the paid call and records nothing ({_err})")
+    _err = _refusal(_d, "dear")
+    ok(_err is not None and _err.limit == "max_per_call_usd" and not _sent and "names no payment option" in str(_err),
+       f"no x402_client: an accepts-less 402 is refused before x402_fetch runs ({_err})")
+    _quote.update(accepts=[_accept_t(0.002)], www="")
+    ok(_d.call("quoted", {}).get("from") == "seller" and len(_sent) == 1 and [p[1] for p in _d._paid] == [0.002],
+       f"no x402_client: a capped call whose 402 quotes $0.002 is paid, not refused, and counted ({_d._paid})")
+    _quote.update(accepts=[_accept_t(6)])
+    _err = _refusal(_d, "quoted")
+    ok(_err is not None and _err.limit == "max_per_call_usd" and _err.price_usd == 6 and len(_sent) == 1 and len(_d._paid) == 1 and "Nothing was paid" in str(_err),
+       f"no x402_client: a 402 quoting $6 is refused by the default $5 ceiling before x402_fetch runs ({_err})")
+    _quote.update(accepts=[_accept_t(0.01), _accept_t(0.2, "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85", "eip155:10")])
+    _err = _refusal(_Client(base_url=_seller_url, x402_fetch=_counting, max_per_call_usd=0.1), "quoted")
+    ok(_err is not None and _err.price_usd == 0.2 and len(_sent) == 1, f"no x402_client: the dearest option ($0.2) is what the cap is held to, not the cheapest ({_err})")
+    _quote.update(accepts=[_accept_t(0.01), _accept_t(0.01, "0x" + "2" * 40)])
+    _err = _refusal(_d, "quoted")
+    ok(_err is not None and _err.limit == "knownAsset" and len(_sent) == 1, f"no x402_client: a 402 with an option in an unknown asset is refused ({_err})")
+    _day = _Client(base_url=_seller_url, x402_fetch=_counting, max_per_call_usd="off", daily_limit_usd=0.005)
+    _quote.update(accepts=[_accept_t(0.003)])
+    _first = _day.call("quoted", {})
+    _err = _refusal(_day, "quoted")
+    ok(_first.get("from") == "seller" and _err is not None and _err.limit == "daily_limit_usd" and len(_sent) == 2 and [p[1] for p in _day._paid] == [0.003],
+       f"no x402_client: daily_limit_usd 0.005 counts each quote, $0.003 paid then the next $0.003 refused unpaid ({_err})")
+    # An MPP 402 (an mppx-style fetch): challenges priced from method, chain and currency.
+    _quote.update(accepts=[], www=f'{_mpp_t("tempo", 0.002, _TEMPO_USDC_E, 4217)}, {_mpp_t("evm", 0.003, _USDC_BASE, 8453)}')
+    _m = _Client(base_url=_seller_url, x402_fetch=_counting, max_per_call_usd=1)
+    ok(_m.call("quoted", {}).get("from") == "seller" and len(_sent) == 3 and [p[1] for p in _m._paid] == [0.003],
+       f"an MPP 402 (tempo and evm challenges) is priced at its dearest challenge, paid and counted ({_m._paid})")
+    _quote.update(www=_mpp_t("tempo", 2, _TEMPO_USDC_E, 4217))
+    _err = _refusal(_m, "quoted")
+    ok(_err is not None and _err.limit == "max_per_call_usd" and _err.price_usd == 2 and len(_sent) == 3, f"an MPP challenge asking $2 is refused under max_per_call_usd 1 ({_err})")
+    _quote.update(www=_mpp_t("tempo", 0.001, "0x" + "3" * 40, 4217))
+    _err = _refusal(_m, "quoted")
+    ok(_err is not None and _err.limit == "knownAsset" and len(_sent) == 3, f"an MPP challenge in an unknown currency is refused while a cap is set ({_err})")
+    _quote.update(www="")
+    # The notice recommending x402_client is printed once per process.
+    import subprocess as _sp_t  # noqa: E402
+    _code = ("import warnings; warnings.simplefilter('always')\n"
+             "from agent402_structured_tools import _Client\n"
+             "f = lambda *a, **k: None\n"
+             "_Client('http://127.0.0.1:9', f); _Client('http://127.0.0.1:9', f, daily_limit_usd=1); _Client('http://127.0.0.1:9', f, max_per_call_usd='off'); _Client('http://127.0.0.1:9')\n")
+    _out = _sp_t.run([sys.executable, "-c", _code], capture_output=True, text=True, cwd=os.path.dirname(os.path.abspath(__file__)))
+    ok(_out.returncode == 0 and _out.stderr.count("hold to the amount each paid call's 402 quotes") == 1 and "x402_client" in _out.stderr,
+       f"the quote-mode notice is printed once per process ({_out.stderr.strip()[:200]})")
     _reads = len(_unpaid_reads)
     _off = _Client(base_url=_seller_url, x402_fetch=_counting, max_per_call_usd="off")
-    ok(_off.call("dear", {}).get("from") == "seller" and len(_sent) == 1 and len(_unpaid_reads) == _reads and _off._paid == [],
+    ok(_off.call("dear", {}).get("from") == "seller" and len(_sent) == 4 and len(_unpaid_reads) == _reads and _off._paid == [],
        'caps off (max_per_call_usd="off", no daily limit) pays the $6 tool through x402_fetch alone: no unpaid read, nothing recorded')
     try:
         Agent402Toolkit(max_per_call_usd="five")
@@ -620,6 +683,43 @@ def _q_recovery():
        f"control: with a recovery hook on the client a good payment is paid and counted once ({_spent_s(c)}, {err})")
 
 
+def _r_reorder_best_effort():
+    # The failure hook's move to the front of the SDK's private list is best
+    # effort: a client without that list, with one of another type, or whose
+    # attribute raises, is built as before and still pays and counts.
+    class _NoList(_FakeX402):
+        def __init__(self, shape):
+            self._shape, self._hooks_r = shape, []
+            super().__init__()
+
+        def __getattribute__(self, name):
+            if name == "_on_payment_creation_failure_hooks":
+                shape = object.__getattribute__(self, "_shape")
+                if shape == "raises":
+                    raise RuntimeError("private list unavailable")
+                if shape == "tuple":
+                    return tuple(object.__getattribute__(self, "_hooks_r"))
+                if shape == "missing":
+                    raise AttributeError(name)
+            return object.__getattribute__(self, name)
+
+        def __setattr__(self, name, value):
+            if name == "_on_payment_creation_failure_hooks":
+                return
+            object.__setattr__(self, name, value)
+
+        def on_payment_creation_failure(self, hook):
+            self._hooks_r.append(hook)
+            return self
+
+    for shape in ("raises", "tuple", "missing"):
+        fake, before = _NoList(shape), len(_bait_paid)
+        c = _guarded_s(fake, daily=0.05)
+        out, err = _call_s(c, {"units": 1, "signed": 2})
+        ok(err is None and out.get("paid") is True and len(_bait_paid) == before + 1 and _spent_s(c) == [0.02] and len(fake._hooks_r) == 1,
+           f"a client whose private failure-hook list {shape} is built and pays as before, its failure hook registered ({_spent_s(c)}, {err})")
+
+
 def _j_twice():
     fake, before = _FakeX402(), len(_bait_paid)
     c = _guarded_s(fake, per_call=0.05, signings=2)
@@ -761,7 +861,8 @@ try:
                            ("two signings per call", _j_twice), ("one ledger entry per call", _k_ledger),
                            ("after-creation refusal releases", _l_after_refusal), ("creation error releases", _m_create_raises),
                            ("retried creation in one call", _n_retry_in_call), ("parallel calls with holds", _o_parallel),
-                           ("client without the after hook", _p_no_after), ("recovery hook after a refusal", _q_recovery)):
+                           ("client without the after hook", _p_no_after), ("recovery hook after a refusal", _q_recovery),
+                           ("failure-hook reorder is best effort", _r_reorder_best_effort)):
         _case_s(_name_s, _fn_s)
 finally:
     _signing_srv.shutdown()
