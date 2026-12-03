@@ -348,9 +348,13 @@ Loaded when an index, discovery, router or buyer file is read.
   the judge only adds refusals (`scripts/test-router-people-judge.js`). After a purchase the answer
   itself is scanned before it is handed on (`src/router-people-delivery.js`, bounded and linear): a
   first.last@ address, a person's name field, a person's own line or inbox field or a LinkedIn
-  profile URL is not delivered (a 502, so an x402 buyer is never charged), the seller is barred
+  profile URL is not delivered (a 502, so an x402 buyer is never charged). Only the seller's own
+  content counts: a match whose person part equals or occurs in what the router sent (params, the
+  URL's query) is an echo; a profile URL in a results list item's
+  url/link field (an item with no person key) is weak and never a hit alone. The seller is barred
   (`people_data_delivered` in dispatchEligibility, stored in the `router-people-delivery` document)
-  and the event is kept for `/__operator/people-delivery.json` (host, route, chain, pattern; never
+  only once hits came from `BAR_MIN_PAYERS` (2) distinct payer keys (hashed, bounded) inside
+  `BAR_WINDOW_MS` (30 days), so one buyer cannot bar a seller; every hit's event is kept for `/__operator/people-delivery.json` (host, route, chain, pattern; never
   the answer). A role inbox (info@, sales@ ...) passes. The operator lifts a bar with
   `POST /__operator/people-delivery/unbar` `{seller, note}`, recorded with who, when and the note
   (`scripts/test-router-people-delivery.js`).

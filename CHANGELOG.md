@@ -134,8 +134,10 @@ Router:
   judged likely to return a person's data is skipped.
 - An answer route-and-execute bought is read before it is handed on: one that
   carries a person's email, name, direct line or profile link is not
-  delivered, the buyer gets the 502 a failed seller gets, and that seller is
-  no longer bought from.
+  delivered, and the buyer gets the 502 a failed seller gets. What the router
+  sent the seller is not read as the seller's answer, and a profile link in a
+  search result's address field is not enough by itself. A seller is no
+  longer bought from once its answers to two different buyers did this.
 - /api/find puts the web answer first when the listed tools only touch a
   question in passing, and maps more task words to the tools that answer them.
 

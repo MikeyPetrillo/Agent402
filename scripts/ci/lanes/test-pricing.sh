@@ -152,7 +152,7 @@ t node scripts/test-evm-unproven-chains.js
 t node scripts/test-router-people-data.js
 # The people-data judge on the buy path: asked only for a people-adjacent listing the rule passed, adds refusals only, the rule stands when it gives no answer (offline, stubbed)
 t node scripts/test-router-people-judge.js
-# An outside answer holding a person's data is never handed on: 502 (never settled), the seller barred and stored, the event without the answer; general business contacts delivered; 100k hostile answers in linear time; the operator's unbar route (offline, stub payer, one free boot)
+# An outside answer holding a person's data is never handed on: 502 (never settled), echoes of the request never a hit, the seller barred and stored after two distinct payers, the event without the answer; general business contacts delivered; 100k hostile answers in linear time; the operator's unbar route (offline, stub payer, one free boot)
 t node scripts/test-router-people-delivery.js
 # A lead list worded as company data: each listing passes the rule on its words, the judge is asked where its words touch people, and the delivery check withholds every such answer uncharged (offline)
 t node scripts/test-router-people-company-worded.js

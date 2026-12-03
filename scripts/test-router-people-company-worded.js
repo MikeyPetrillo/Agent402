@@ -85,7 +85,8 @@ for (const [i, a] of CONTROLS.entries()) ok(scanPersonData(a) === null, `control
   console.log(`# the judge is asked for ${adjacent.length} of ${CASES.length} company-worded listings; the delivery check covers all ${CASES.length}`);
 }
 
-// 4. On the buy path: the answer is withheld, uncharged, and the seller is not bought from again.
+// 4. On the buy path: the answer is withheld, uncharged, and the seller is not
+// bought from again once two distinct payers' answers held a hit.
 {
   const tier = { slug: "route-execute-max", execPriceUsd: 0.55, underlyingMaxUsd: 0.5 };
   for (const c of CASES) {
@@ -96,12 +97,15 @@ for (const [i, a] of CONTROLS.entries()) ok(scanPersonData(a) === null, `control
       resolveExternal: async () => [c.listing],
       payExternal: async (url) => { paid.push(url); return { result: c.answer, quote: { usd: 0.05, network: "eip155:8453" }, receipt: { transaction: "0xTX", network: "eip155:8453" } }; },
     });
-    const req = {};
-    let threw = null, out = null;
-    try { out = await tool.handler({ task: "company enrichment for acme.example", include: "external" }, req); } catch (e) { threw = e; }
-    ok(out === null && threw?.statusCode === 502 && !/Jane|Doe|jdoe|Roe/.test(String(threw?.message)), `${c.listing.name}: with no judgment at all, the bought answer is withheld with a 502 (never settled) that carries none of it (${threw?.statusCode ?? "delivered"})`);
-    await new Promise((r) => setTimeout(r, 5));
-    ok(req.__routerRun?.peopleDataRefused === "delivery" && peopleDataBarred(c.listing.seller), `${c.listing.name}: the run records the refusal and the seller is not bought from again for people data`);
+    for (const ip of ["198.51.100.1", "198.51.100.2"]) {
+      const req = { ip };
+      let threw = null, out = null;
+      try { out = await tool.handler({ task: "company enrichment for acme.example", include: "external" }, req); } catch (e) { threw = e; }
+      ok(out === null && threw?.statusCode === 502 && !/Jane|Doe|jdoe|Roe/.test(String(threw?.message)), `${c.listing.name}: with no judgment at all, the bought answer is withheld with a 502 (never settled) that carries none of it (${threw?.statusCode ?? "delivered"})`);
+      await new Promise((r) => setTimeout(r, 5));
+      const second = ip.endsWith(".2");
+      ok(req.__routerRun?.peopleDataRefused === "delivery" && peopleDataBarred(c.listing.seller) === second, `${c.listing.name}: the run records the refusal; the seller is ${second ? "not bought from again after a second payer's hit" : "not barred on one payer's hit"}`);
+    }
   }
   // Control: a company answer is delivered.
   __resetPeopleDeliveryForTests();
