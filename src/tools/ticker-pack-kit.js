@@ -42,7 +42,7 @@ import { stepProgress } from "../job-progress.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { stoppedForLength, trimToCompleteBlock, reportChat, costOf, textOf, reportReasoning, stripLeadingTitle } from "../report-synthesis.js";
-import { checkReportGrounding, combineGrounding, sanitizeReportProse, cleanSourceTitle, quotedMaterial, flatName, markdownText, NAME_WITHHELD, NAME_MAX_CHARS, QUOTED_DATA_RULE } from "../report-grounding.js";
+import { checkReportGrounding, combineGrounding, sanitizeReportProse, cleanSourceTitle, quotedMaterial, flatName, markdownText, sourceLine, sourceUrlText, NAME_WITHHELD, NAME_MAX_CHARS, QUOTED_DATA_RULE } from "../report-grounding.js";
 import { resolveCompany, eftsSearch, edgarGetJson, parse13fInformationTable, fetchXmlText, edgarUserAgent } from "./edgar-kit.js";
 import { secPaced } from "./sec-rate.js";
 import { mapLimit } from "./map-limit.js";
@@ -690,7 +690,8 @@ function makeTickerPackHandlerInner(tierSlug, depsIn) {
           "",
           "| Form | Filed | Period | Document |",
           "| --- | --- | --- | --- |",
-          ...filingsRows.map((r) => `| ${r[0]} | ${r[1]} | ${r[2] || ""} | ${r[3] ? `[${r[3]}](${r[4]})` : (r[4] ? `[filing](${r[4]})` : "")} |`),
+          // A document description is the filer's own text: escaped as a link label.
+          ...filingsRows.map((r) => `| ${r[0]} | ${r[1]} | ${r[2] || ""} | ${r[3] && r[4] ? `[${markdownText(r[3])}](${sourceUrlText(r[4], { inLink: true })})` : (r[4] ? `[filing](${sourceUrlText(r[4], { inLink: true })})` : (r[3] ? markdownText(r[3]) : ""))} |`),
         ].join("\n")
       : `Recent EDGAR filing history is unavailable for this run${filingsP.ok ? "" : ` (${filingsP.error})`}.`;
 
@@ -833,7 +834,7 @@ ${factLinesOf(nm).join("\n")}`;
       insiderR.ok ? `insider flow (${insiderDays}d)` : "insider flow UNAVAILABLE",
       holderCount ? `${holderCount} institutional holders (sample)` : "institutional holders UNAVAILABLE",
     ].join(" · ");
-    const sourceList = merged.map((s) => `[${s.n}] ${s.title} - ${s.url}`).join("\n");
+    const sourceList = merged.map((s) => sourceLine(s)).join("\n");
     const report = [
       `# Ticker Pack: ${regName} (${ticker})`,
       "",

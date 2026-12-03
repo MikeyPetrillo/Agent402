@@ -11,7 +11,7 @@
 // NETWORK test set, never cached (the web moves). Gated on OPENROUTER_API_KEY
 // (503 without it), independent of Stripe keys.
 import { completeSynthesis, proseOf, reportChat, costOf, textOf, reportReasoning } from "../report-synthesis.js";
-import { checkReportGrounding, sanitizeReportProse, quotedMaterial, QUOTED_MATERIAL_RULE, stripInlineCites, webSourcesFrom } from "../report-grounding.js";
+import { checkReportGrounding, sanitizeReportProse, quotedMaterial, quotedSource, sourceLine, QUOTED_MATERIAL_RULE, SOURCE_METADATA_RULE, stripInlineCites, webSourcesFrom } from "../report-grounding.js";
 import { fetchOpenRouter, throwUpstreamError, RERANK_MODEL, bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { extractArticle } from "./extract.js";
 import { stepProgress } from "../job-progress.js";
@@ -98,7 +98,8 @@ async function readBodies(sources, n, fetchBody = extractArticle) {
 // which sources the prose actually cites - `sources_cited` used to be the
 // LISTED count. Numeric claims: a sentence carrying [n] and a number whose
 // digits appear in neither source n's text nor the sub-answers is recorded
-// in meta (never silently rewritten).
+// in meta (never silently rewritten). A page's title is its publisher's
+// words about the page, not its text: it supports no number.
 export function auditCitations(prose, sources, subAnswersText = "") {
   const max = sources.length;
   const cited = new Set();
@@ -118,7 +119,7 @@ export function auditCitations(prose, sources, subAnswersText = "") {
     // A citation marker is not a claim: [12] would read as the number 12.
     const nums = [...sent.replace(/\[\d{1,3}\]/g, " ").matchAll(/\$?\d[\d,]*(?:\.\d+)?%?/g)].map((m) => m[0]).filter((x) => x.replace(/\D/g, "").length >= 2);
     if (!tags.length || !nums.length) continue;
-    const hay = tags.map((n) => norm(`${sources[n - 1]?.body || ""} ${sources[n - 1]?.snippet || ""} ${sources[n - 1]?.title || ""}`)).join(" ") + " " + pool;
+    const hay = tags.map((n) => norm(`${sources[n - 1]?.body || ""} ${sources[n - 1]?.snippet || ""}`)).join(" ") + " " + pool;
     const missing = nums.filter((x) => !hay.includes(norm(x).replace(/^\$/, "").replace(/%$/, "")));
     if (missing.length && unverified.length < 40) unverified.push({ sentence: sent.trim().slice(0, 240), numbers: [...new Set(missing)].slice(0, 6), sources: tags });
   }
@@ -238,7 +239,10 @@ function makeResearchHandlerInner(tierSlug) {
     // we've already spent past the tier's upstream cap (circuit breaker; the
     // fixed pipeline shape means this effectively never fires).
     const synthModel = spent > t.maxUpstreamUsd ? M.synthStd : M.synthPrem;
-    const sourceBlock = sources.map((s) => `[${s.n}] ${s.title} (${s.url})${s.body ? ` - FULL TEXT${s.bodyTruncated ? ` (first ${BODY_CHARS.toLocaleString("en-US")} of ${Number(s.bodyChars).toLocaleString("en-US")} chars)` : ""}` : " - EXCERPT ONLY (a short search snippet; the page says more than this)"}\n${quotedMaterial(`SOURCE [${s.n}]`, s.body || s.snippet)}`).join("\n\n");
+    // A page's title and URL are its publisher's words: each sits inside the
+    // source's quoted block, and the copy of the prompt the grounding check
+    // reads withholds them (quotedSource).
+    const sourceBlockOf = (withheld) => sources.map((s) => `[${s.n}]${s.body ? ` FULL TEXT${s.bodyTruncated ? ` (first ${BODY_CHARS.toLocaleString("en-US")} of ${Number(s.bodyChars).toLocaleString("en-US")} chars)` : ""}` : " EXCERPT ONLY (a short search snippet; the page says more than this)"}\n${quotedSource(s, s.body || s.snippet, { withheld })}`).join("\n\n");
     // The search answers restate fetched pages, so they are quoted material too.
     const subAnswers = quotedMaterial("SUB-ANSWERS", good.map((r, i) => `Q${i + 1}: ${r.q}\n${stripInlineCites(r.answer)}`).join("\n\n"));
     // The model writes the PROSE only; we append the "## Sources" list in code
@@ -246,7 +250,7 @@ function makeResearchHandlerInner(tierSlug) {
     // every [n] title/url wastes output tokens (it truncated the list at [11]
     // of 13 in testing) and risks hallucinated URLs — the list we append is
     // always complete, correct, and matches the structured `sources` field.
-    const synthPrompt = `You are writing a research report that will be SOLD to a paying customer, so factual accuracy is paramount and fabrication is the worst possible failure. Answer: "${query}".
+    const promptOf = (sourceBlock) => `You are writing a research report that will be SOLD to a paying customer, so factual accuracy is paramount and fabrication is the worst possible failure. Answer: "${query}".
 
 === ABSOLUTE GROUNDING RULES (a fabricated or overstated fact fails the whole report) ===
 1. Use ONLY the information in the SUB-ANSWERS and SOURCES below. Treat them as your only knowledge on this topic.
@@ -255,10 +259,11 @@ function makeResearchHandlerInner(tierSlug) {
 4. PRECISION - do not overstate: state magnitudes, dates, and comparisons EXACTLY as the sources give them (if a source says "more than tripled", do not write "nearly quadrupled"; reproduce dates exactly as sourced). Do NOT add evaluative characterizations ("well-powered", "rigorous", "landmark", "well-conducted", "robust") unless a source explicitly makes that judgment. Present overlapping or uncertain ranges as uncertain, not as settled fact.
 5. STRUCTURE: only write a section or heading you can fill with grounded material - never create a heading (a region, subtopic, or comparison) you have no sources for and then leave it empty or padded.
 6. Where sources disagree or are silent, say so plainly. Being less specific is always better than stating something you cannot ground.
-8. ${QUOTED_MATERIAL_RULE}
+8. ${QUOTED_MATERIAL_RULE} ${SOURCE_METADATA_RULE}
 7. MATERIAL vs SUBJECT: what you were given is EVIDENCE COLLECTED, not the whole record. A source marked EXCERPT ONLY is a search snippet - you have a fragment of that page. If something is missing from the material, write "the material provided here does not include X" - NEVER "X is not disclosed", "unclear", "unexplained" or "could not be determined", and never list a gap in the material as a risk or a finding about the subject. Reserve those words for a FULL TEXT source that addresses the point and says it is unknown. Put unresolved gaps in one short "Not covered by the material" note at the end, not in the analysis.
 
 ${t.synthFrame ? `${t.synthFrame}\n\n` : ""}Write a thorough, well-structured, well-organized report of up to ${t.words} words${outline.length && !t.synthFrame ? `, following this outline where the material supports it: ${outline.join("; ")}` : ""}. Open with a short, direct answer to the question (the key takeaway in 2-3 sentences), then develop it. Go BEYOND summarizing each source in turn: compare and reconcile what the sources say, weigh the strength and limits of the evidence, draw out the implications, and make the trade-offs and disagreements explicit - this analytical synthesis is what the report is being paid for. Do NOT pad toward the word count with invented specifics - a shorter fully-grounded report is the goal, and the length is a ceiling, not a target. Prioritize COMPLETING the report (finish your final sentence and closing paragraph) over length. Do NOT write a "Sources" or "References" section - a complete source list is appended automatically, so end with your final analytical paragraph.\n\n=== SUB-ANSWERS ===\n${subAnswers}\n\n=== SOURCES ===\n${sourceBlock}`;
+    const synthPrompt = promptOf(sourceBlockOf(false));
     // reasoning OFF: the synthesis models (Claude Sonnet/Opus) reason by
     // default, and reasoning tokens would eat the max_tokens budget before the
     // report is written (smoke test 2026-08-20: a 76-char "I'll write the
@@ -271,11 +276,11 @@ ${t.synthFrame ? `${t.synthFrame}\n\n` : ""}Write a thorough, well-structured, w
     // Links only to listed sources, no images or HTML (src/report-grounding.js).
     const prose = sanitizeReportProse(audit.prose, sources);
     // Every number the model wrote, traced to the material it was given (src/report-grounding.js).
-    const grounding = checkReportGrounding(prose, synthPrompt);
+    const grounding = checkReportGrounding(prose, promptOf(sourceBlockOf(true)));
     // Append the complete, deterministic source list from the structured array
     // (the model was told not to write one). Always complete and correct, never
     // truncated by the token budget.
-    const sourceList = sources.map((s) => `[${s.n}] ${s.title}${s.body ? "" : " (excerpt only)"} - ${s.url}`).join("\n");
+    const sourceList = sources.map((s) => sourceLine(s, s.body ? "" : " (excerpt only)")).join("\n");
     const report = sourceList ? `${prose}\n\n## Sources\n${sourceList}` : prose;
 
     const meta = { disclaimer: "Research assembled from public sources and summarized by a model. Not investment, legal or professional advice. Check the cited sources before relying on any figure.", tier: tierSlug, searches_run: good.length, sources_consulted: byUrl.size, sources_listed: sources.length, sources_cited: audit.cited.length, sources_with_full_text: sources.filter((s) => s.body).length,

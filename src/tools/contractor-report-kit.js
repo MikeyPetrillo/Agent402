@@ -15,7 +15,7 @@
 // does not read; the report says so and never states an exclusion status.
 import { stepProgress } from "../job-progress.js";
 import { completeSynthesis, proseOf, reportChat, costOf, settleWithin, reportReasoning, stripLeadingTitle } from "../report-synthesis.js";
-import { checkReportGrounding, sanitizeReportProse, quotedMaterial, neutralizeQuoteMarkers, flatName, NAME_WITHHELD, QUOTED_MATERIAL_RULE } from "../report-grounding.js";
+import { checkReportGrounding, sanitizeReportProse, quotedMaterial, neutralizeQuoteMarkers, flatName, NAME_WITHHELD, QUOTED_MATERIAL_RULE, sourceLine } from "../report-grounding.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { safeFetch } from "./fetch-guard.js";
 import { ceilingPassed } from "../run-ceiling.js";
@@ -409,7 +409,7 @@ ${material}`;
     // The prompt as the check reads it: every recipient name withheld.
     const grounding = checkReportGrounding(prose, synthPrompt.split(material).join(groundingMaterial));
     const citation = sourceCitation();
-    const sourceList = numbered.map((s) => `[${s.n}] ${s.title} - ${s.url}`).join("\n");
+    const sourceList = numbered.map((s) => sourceLine(s)).join("\n");
     const report = `${header}\n${prose}\n\n## Notes\n${EXCLUSIONS_NOTE} ${NAME_ATTRIBUTION} ${citation} ${NOT_AFFILIATED}\n\n## Sources\n${sourceList}`;
 
     // 4) DATA APPENDIX.
