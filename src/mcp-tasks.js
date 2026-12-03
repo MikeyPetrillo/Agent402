@@ -65,7 +65,8 @@ import { dataRoot } from "./data-root.js";
 import { PUSH_EXCEPTION } from "./tempo-push-debts.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { randomBytes } from "node:crypto";
-import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync, unlinkSync, readdirSync } from "node:fs";
+import { unlinkSync, readdirSync } from "node:fs";
+import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private-file.js";
 import { basename, join, resolve, sep } from "node:path";
 import { stateDbEnabled, stateDbSchema, stateQuery, records, leases, importOnce, trackStoreReady } from "./state-db.js";
 import { retryingLoad } from "./store-retry.js";
@@ -167,13 +168,11 @@ const TERMINAL = new Set(["completed", "failed", "cancelled"]);
 export const isTerminal = (s) => TERMINAL.has(String(s || ""));
 
 function readJson(path) {
-  try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
+  try { return JSON.parse(privateReadFile(path)); } catch { return null; }
 }
 function writeJsonAtomic(path, obj) {
   try {
-    const tmp = `${path}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(obj));
-    renameSync(tmp, path);
+    privateWriteAtomic(path, JSON.stringify(obj)); // private to this user, never through a link (src/private-file.js)
     return true;
   } catch { return false; }
 }
@@ -304,7 +303,7 @@ export function taskRetentionPublic() {
 }
 export function createTaskStore({ dir, now = () => Date.now(), log = console.log, onChargedFailure = null, chargeOf = salesLedgerChargeOf, bootId = BOOT_ID, limits = {}, label = "mcp-tasks", freeMode = process.env.FREE_MODE === "true" } = {}) {
   const root = dir || DEFAULT_DIR();
-  try { mkdirSync(root, { recursive: true }); } catch { /* writes fail loudly below */ }
+  try { ensurePrivateDir(root); } catch { /* writes fail loudly below */ }
 
   // Bounds. TTL is deliberately short: with no auth context the id IS the
   // credential, so the exposure window is part of the security posture.

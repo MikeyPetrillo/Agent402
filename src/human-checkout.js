@@ -53,7 +53,8 @@
 // a rollback to the previous build reads current claims and reports.
 import { dataRoot } from "./data-root.js";
 import Stripe from "stripe";
-import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync, unlinkSync, readdirSync, statSync } from "node:fs";
+import { existsSync, unlinkSync, readdirSync, statSync } from "node:fs";
+import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private-file.js";
 import { createHash } from "node:crypto";
 import { join, basename } from "node:path";
 import { sendReportReadyEmail } from "./email.js";
@@ -298,13 +299,11 @@ const DATA_ROOT = () => dataRoot();
 const DEFAULT_DIR = () => String(process.env.HUMAN_CHECKOUT_DIR || "").trim() || join(DATA_ROOT(), "human-checkout");
 
 function readJson(path) {
-  try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
+  try { return JSON.parse(privateReadFile(path)); } catch { return null; }
 }
 function writeJsonAtomic(path, obj) {
   try {
-    const tmp = `${path}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(obj));
-    renameSync(tmp, path);
+    privateWriteAtomic(path, JSON.stringify(obj)); // private to this user, never through a link (src/private-file.js)
     return true;
   } catch { return false; }
 }
@@ -465,7 +464,7 @@ if (USE_PG) {
  */
 export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSale, signDelivery = null, onDelivered = null, onFailed = null, now = () => Date.now(), log = console.log, owedResolveTimeoutMs = OWED_RESOLVE_TIMEOUT_MS, owedResolveRetryMs = OWED_RESOLVE_RETRY_MS, owedListWaitMs = OWED_LIST_WAIT_MS, owedRetryWaitMs = OWED_RETRY_WAIT_MS, owedRetryAbandonMs = OWED_RETRY_ABANDON_MS, sessionReadWaitMs = SESSION_READ_WAIT_MS, sessionReadAbandonMs = SESSION_READ_ABANDON_MS, readbackCallTimeoutMs = READBACK_CALL_TIMEOUT_MS, indexDelayMs = 60_000 }) {
   const dir = storeDir || DEFAULT_DIR();
-  try { mkdirSync(dir, { recursive: true }); } catch { /* best-effort; writes will fail loudly below */ }
+  try { ensurePrivateDir(dir); } catch { /* best-effort; writes will fail loudly below */ }
   const INFLIGHT = join(dir, "_inflight.json");   // sessionId -> claimedAt (ms)
   const ISSUES = join(dir, "_issues.json");       // sessionId -> { kind, at, ... } (owed refunds etc.)
   const FAILURES = join(dir, "_failures.json");   // sha256(buyer email) prefix -> [failure ms] inside FAIL_WINDOW_MS

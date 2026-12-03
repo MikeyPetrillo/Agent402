@@ -1,0 +1,249 @@
+// Private local files: the one way src/ writes a state file (a ledger, a
+// store, a journal, a book, a cache holding buyer or payment detail).
+//
+// Such a file is private to this process's user whatever the umask and
+// whatever sits at its path beforehand:
+//   - a new file is created with O_CREAT|O_EXCL|O_NOFOLLOW at 0600 (and
+//     fchmod 0600, so the umask never widens or narrows it);
+//   - an existing file is used only when it is a regular file this user owns
+//     (opened with O_NOFOLLOW and O_NONBLOCK, then fstat), and is made 0600;
+//     a link, a FIFO, a directory or a file another user owns is refused with
+//     code EPRIVATEFILE, logged once per path and reason;
+//   - a whole-file rewrite goes through a temp file created the same way in
+//     the same directory (a stale temp, or a link at the temp path, is
+//     removed first, never written through) and renamed over the file, so a
+//     link at the file's own path is replaced, never followed;
+//   - a directory made here is 0700 (an existing one is left as it is).
+// Reads go through the same checked open, so a planted file or link is never
+// read as this process's own record.
+//
+// scripts/test-private-file-writes.js holds src/ to it: a raw fs write
+// outside this module fails unless it is on that guard's list of writers
+// that keep no state (scratch inside a mkdtemp directory, public caches, lock
+// files, /proc).
+import {
+  openSync, closeSync, fstatSync, fchmodSync, writeSync, fsyncSync, readFileSync,
+  renameSync, unlinkSync, mkdirSync, createWriteStream, constants as C,
+} from "node:fs";
+import { open as openAsync, rename as renameAsync, unlink as unlinkAsync, mkdir as mkdirAsync } from "node:fs/promises";
+import { dirname } from "node:path";
+import { randomBytes } from "node:crypto";
+
+const O_NOFOLLOW = C.O_NOFOLLOW || 0;
+const O_NONBLOCK = C.O_NONBLOCK || 0; // a FIFO at the path fails the open instead of blocking
+const WRITE_NEW = C.O_WRONLY | C.O_CREAT | C.O_EXCL | O_NOFOLLOW;
+const APPEND = C.O_WRONLY | C.O_APPEND;
+export const PRIVATE_FILE_MODE = 0o600;
+export const PRIVATE_DIR_MODE = 0o700;
+
+const ownUid = () => (typeof process.getuid === "function" ? process.getuid() : null);
+const warned = new Set();
+
+/** The refusal: code EPRIVATEFILE, the path and the reason in the message. Logged once per path and reason. */
+function refused(file, why) {
+  const e = new Error(`private file ${file} refused: ${why}`);
+  e.code = "EPRIVATEFILE";
+  const k = `${file}\u0000${why}`;
+  if (!warned.has(k)) {
+    if (warned.size > 1000) warned.clear();
+    warned.add(k);
+    try { console.error(`[private-file] ${e.message}`); } catch { /* logging never throws */ }
+  }
+  return e;
+}
+/** True for an error this module raised on a refused path. */
+export const isPrivateFileRefusal = (e) => e?.code === "EPRIVATEFILE";
+
+/** Check an open fd: a regular file this user owns, made 0600. Closes it and throws otherwise. */
+function checkFd(fd, file) {
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) throw refused(file, "not a regular file");
+    const uid = ownUid();
+    if (uid != null && st.uid !== uid) throw refused(file, "owned by another user");
+    if ((st.mode & 0o777) !== PRIVATE_FILE_MODE) fchmodSync(fd, PRIVATE_FILE_MODE);
+    return fd;
+  } catch (e) { closeSync(fd); throw e; }
+}
+/** A link at the path fails O_NOFOLLOW with ELOOP (EMLINK on some BSDs): name it. */
+function linkRefusal(e, file) {
+  if (e?.code === "ELOOP" || e?.code === "EMLINK") return refused(file, "a link");
+  if (e?.code === "ENXIO") return refused(file, "not a regular file"); // a FIFO with no reader under O_NONBLOCK
+  return e;
+}
+
+/** Make `dir` (and its parents) private when absent; an existing directory is left as it is. */
+export function ensurePrivateDir(dir) {
+  mkdirSync(dir, { recursive: true, mode: PRIVATE_DIR_MODE });
+}
+export async function ensurePrivateDirAsync(dir) {
+  await mkdirAsync(dir, { recursive: true, mode: PRIVATE_DIR_MODE });
+}
+
+/**
+ * An fd on an EXISTING file opened with `flags` (default read-only), checked:
+ * no-follow, regular, this user's, made 0600. Throws ENOENT when absent and
+ * EPRIVATEFILE when refused. The caller closes it.
+ */
+export function privateOpen(file, flags = C.O_RDONLY) {
+  let fd;
+  try { fd = openSync(file, flags | O_NOFOLLOW | O_NONBLOCK); } catch (e) { throw linkRefusal(e, file); }
+  return checkFd(fd, file);
+}
+
+/** The file's text (or bytes with `encoding: null`), null when absent; throws when refused. */
+export function privateReadText(file, { encoding = "utf8" } = {}) {
+  let fd;
+  try { fd = privateOpen(file); } catch (e) { if (e?.code === "ENOENT") return null; throw e; }
+  try { return readFileSync(fd, encoding ? { encoding } : undefined); } finally { closeSync(fd); }
+}
+/** privateReadText, off the event loop's file calls. */
+export async function privateReadTextAsync(file, { encoding = "utf8" } = {}) {
+  let fh;
+  try { fh = await openAsync(file, C.O_RDONLY | O_NOFOLLOW | O_NONBLOCK); }
+  catch (e) { if (e?.code === "ENOENT") return null; throw linkRefusal(e, file); }
+  try {
+    await checkHandle(fh, file);
+    return await fh.readFile(encoding ? { encoding } : undefined);
+  } finally { await fh.close().catch(() => {}); }
+}
+/** A drop-in for readFileSync(file, "utf8") on a private file: throws ENOENT when absent, EPRIVATEFILE when refused. */
+export function privateReadFile(file, opts) {
+  const text = privateReadText(file, opts);
+  if (text == null) throw absent(file);
+  return text;
+}
+/** A drop-in for fs/promises readFile(file, "utf8") on a private file. */
+export async function privateReadFileAsync(file, opts) {
+  const text = await privateReadTextAsync(file, opts);
+  if (text == null) throw absent(file);
+  return text;
+}
+function absent(file) {
+  const e = new Error(`ENOENT: no such file or directory, open '${file}'`);
+  e.code = "ENOENT";
+  return e;
+}
+async function checkHandle(fh, file) {
+  const st = await fh.stat();
+  if (!st.isFile()) throw refused(file, "not a regular file");
+  const uid = ownUid();
+  if (uid != null && st.uid !== uid) throw refused(file, "owned by another user");
+  if ((st.mode & 0o777) !== PRIVATE_FILE_MODE) await fh.chmod(PRIVATE_FILE_MODE);
+}
+
+function writeAll(fd, data) {
+  const buf = Buffer.isBuffer(data) ? data : Buffer.from(String(data));
+  for (let off = 0; off < buf.length;) off += writeSync(fd, buf, off, buf.length - off);
+}
+/** A new private file at `file` (exclusive): the fd, made 0600 whatever the umask. */
+function createExclusive(file) {
+  let fd;
+  try { fd = openSync(file, WRITE_NEW, PRIVATE_FILE_MODE); } catch (e) { throw linkRefusal(e, file); }
+  try { fchmodSync(fd, PRIVATE_FILE_MODE); } catch (e) { closeSync(fd); throw e; }
+  return fd;
+}
+/** An fd to append to `file`, created private when absent, an existing one checked. */
+function openAppend(file) {
+  for (let i = 0; i < 3; i++) {
+    try {
+      const fd = openSync(file, APPEND | C.O_CREAT | C.O_EXCL | O_NOFOLLOW, PRIVATE_FILE_MODE);
+      try { fchmodSync(fd, PRIVATE_FILE_MODE); } catch (e) { closeSync(fd); throw e; }
+      return fd;
+    } catch (e) { if (e?.code !== "EEXIST") throw linkRefusal(e, file); }
+    try { return privateOpen(file, APPEND); } catch (e) { if (e?.code !== "ENOENT") throw e; } // removed in between: create again
+  }
+  throw refused(file, "kept changing while it was opened");
+}
+
+/**
+ * Append `data` to `file` (created private when absent). `mkdir`: make the
+ * file's directory (0700) when it is missing.
+ */
+export function privateAppend(file, data, { mkdir = false } = {}) {
+  let fd;
+  try { fd = openAppend(file); }
+  catch (e) {
+    if (!(mkdir && e?.code === "ENOENT")) throw e;
+    ensurePrivateDir(dirname(file));
+    fd = openAppend(file);
+  }
+  try { writeAll(fd, data); } finally { closeSync(fd); }
+}
+/** privateAppend, off the event loop's file calls. */
+export async function privateAppendAsync(file, data, { mkdir = false } = {}) {
+  if (mkdir) await ensurePrivateDirAsync(dirname(file));
+  let fh;
+  for (let i = 0; i < 3 && !fh; i++) {
+    try {
+      fh = await openAsync(file, APPEND | C.O_CREAT | C.O_EXCL | O_NOFOLLOW, PRIVATE_FILE_MODE);
+      try { await fh.chmod(PRIVATE_FILE_MODE); } catch (e) { await fh.close().catch(() => {}); throw e; }
+    } catch (e) {
+      if (e?.code !== "EEXIST") throw linkRefusal(e, file);
+      fh = null;
+      try { fh = await openAsync(file, APPEND | O_NOFOLLOW | O_NONBLOCK); }
+      catch (e2) { if (e2?.code === "ENOENT") continue; throw linkRefusal(e2, file); }
+      try { await checkHandle(fh, file); } catch (e3) { await fh.close().catch(() => {}); throw e3; }
+    }
+  }
+  if (!fh) throw refused(file, "kept changing while it was opened");
+  try { await fh.write(Buffer.isBuffer(data) ? data : String(data)); } finally { await fh.close().catch(() => {}); }
+}
+
+/** Remove whatever sits at a temp path (a stale temp, or a link: removed, never written through). */
+function clearTemp(tmp) {
+  try { unlinkSync(tmp); } catch (e) { if (e?.code !== "ENOENT") throw e; }
+}
+
+/**
+ * Replace `file` with `data` (a string or Buffer) through a private temp file
+ * in the same directory, renamed over it. `tmp`: the temp path (default
+ * `<file>.<pid>.tmp`); `mkdir`: make the directory (0700) first; `fsync`:
+ * flush the temp file before the rename.
+ */
+export function privateWriteAtomic(file, data, { tmp = `${file}.${process.pid}.tmp`, mkdir = false, fsync = false } = {}) {
+  if (mkdir) ensurePrivateDir(dirname(file));
+  clearTemp(tmp);
+  const fd = createExclusive(tmp);
+  try {
+    try { writeAll(fd, data); if (fsync) fsyncSync(fd); } finally { closeSync(fd); }
+    renameSync(tmp, file);
+  } catch (e) {
+    try { unlinkSync(tmp); } catch { /* already gone or renamed */ }
+    throw e;
+  }
+}
+
+let asyncTmpSeq = 0;
+/**
+ * privateWriteAtomic off the event loop's file calls. `data` is a string, a
+ * Buffer, or an iterable (sync or async) of pieces written one at a time.
+ * The temp path is unique per call, so two writes in flight never share one.
+ */
+export async function privateWriteAtomicAsync(file, data, { mkdir = false } = {}) {
+  if (mkdir) await ensurePrivateDirAsync(dirname(file));
+  const tmp = `${file}.${process.pid}.${++asyncTmpSeq}.${randomBytes(4).toString("hex")}.tmp`;
+  let fh;
+  try { fh = await openAsync(tmp, WRITE_NEW, PRIVATE_FILE_MODE); } catch (e) { throw linkRefusal(e, tmp); }
+  try {
+    try {
+      await fh.chmod(PRIVATE_FILE_MODE);
+      if (typeof data === "string" || Buffer.isBuffer(data)) await fh.write(data);
+      else for await (const piece of data) await fh.write(piece);
+    } finally { await fh.close().catch(() => {}); }
+    await renameAsync(tmp, file);
+  } catch (e) {
+    await unlinkAsync(tmp).catch(() => {});
+    throw e;
+  }
+}
+
+/**
+ * A write stream on a NEW private file at `file` (whatever sat at the path is
+ * removed first, never written through): for staging a large private body
+ * (a backup part) piece by piece.
+ */
+export function privateWriteStream(file) {
+  clearTemp(file);
+  return createWriteStream(null, { fd: createExclusive(file) });
+}

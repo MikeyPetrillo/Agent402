@@ -24,8 +24,7 @@
 // written yet are capped at MAX_PENDING (the oldest dropped and counted) and
 // retried with a doubling delay. A lost row only leaves a call out of the
 // report, so the write is best effort and never touches a payment.
-import { appendFile, readFile, rename, writeFile } from "node:fs/promises";
-import { mkdirSync } from "node:fs";
+import { ensurePrivateDir, privateAppendAsync, privateReadFileAsync, privateWriteAtomicAsync } from "./private-file.js";
 import { dirname } from "node:path";
 import { stateDbEnabled, stateDbSchema, stateQuery } from "./state-db.js";
 
@@ -209,8 +208,9 @@ export function createRouterCallStore({ file = null, now = Date.now, log = null,
       await stateQuery(`INSERT INTO ${LINES()} (stream, body) VALUES ${values.join(", ")}`, params);
     } else {
       await inTurn(async () => {
-        try { mkdirSync(dirname(file), { recursive: true }); } catch { /* the append fails below */ }
-        await appendFile(file, batch.map((r) => JSON.stringify(r)).join("\n") + "\n");
+        try { ensurePrivateDir(dirname(file)); } catch { /* the append fails below */ }
+        // Private to this user, never through a link (src/private-file.js).
+        await privateAppendAsync(file, batch.map((r) => JSON.stringify(r)).join("\n") + "\n");
       });
     }
     stats.writes++; stats.rowsWritten += batch.length;
@@ -230,13 +230,11 @@ export function createRouterCallStore({ file = null, now = Date.now, log = null,
       } else if (file) {
         gone = await inTurn(async () => {
           let text = "";
-          try { text = await readFile(file, "utf8"); } catch (e) { if (e?.code === "ENOENT") return 0; throw e; }
+          try { text = await privateReadFileAsync(file); } catch (e) { if (e?.code === "ENOENT") return 0; throw e; }
           const all = parseLines(text);
           const kept = prunedList(all, t);
           if (all.length === kept.length && text.split("\n").filter(Boolean).length === all.length) return 0;
-          const tmp = `${file}.${process.pid}.prune`;
-          await writeFile(tmp, kept.map((r) => JSON.stringify(r)).join("\n") + (kept.length ? "\n" : ""));
-          await rename(tmp, file);
+          await privateWriteAtomicAsync(file, kept.map((r) => JSON.stringify(r)).join("\n") + (kept.length ? "\n" : ""));
           return all.length - kept.length;
         });
       } else {
@@ -319,7 +317,7 @@ export function createRouterCallStore({ file = null, now = Date.now, log = null,
         stored = r.rows.map((x) => x.body);
       } else {
         let text = "";
-        try { text = await readFile(file, "utf8"); } catch (e) { if (e?.code !== "ENOENT") throw e; }
+        try { text = await privateReadFileAsync(file); } catch (e) { if (e?.code !== "ENOENT") throw e; }
         stored = parseLines(text).filter((r) => Number(r.at) >= floorOf(t)).sort((a, b) => a.at - b.at);
       }
     } catch (e) {

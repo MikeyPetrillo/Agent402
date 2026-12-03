@@ -42,7 +42,8 @@
 // to the key's file (best effort, never the verdict), so a rollback to the
 // previous build reads current balances.
 import { dataRoot } from "./data-root.js";
-import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
+import { existsSync, readdirSync, statSync, unlinkSync } from "node:fs";
+import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private-file.js";
 import { join, basename } from "node:path";
 import { createHash, createHmac, randomBytes, createCipheriv, createDecipheriv, timingSafeEqual } from "node:crypto";
 import { sendEmail } from "./email.js";
@@ -169,9 +170,9 @@ export const ROLL_FORWARD_GRACE_MS = 60_000;
 const DATA_ROOT = () => dataRoot();
 // CREDITS_DIR points the key files elsewhere (a test server keeps its own).
 const DEFAULT_DIR = () => String(process.env.CREDITS_DIR || "").trim() || join(DATA_ROOT(), "credits");
-const readJson = (p) => { try { return JSON.parse(readFileSync(p, "utf8")); } catch { return null; } };
+const readJson = (p) => { try { return JSON.parse(privateReadFile(p)); } catch { return null; } };
 function writeJsonAtomic(p, obj) {
-  try { const tmp = `${p}.${process.pid}.tmp`; writeFileSync(tmp, JSON.stringify(obj)); renameSync(tmp, p); return true; } catch { return false; }
+  try { privateWriteAtomic(p, JSON.stringify(obj)); return true; } catch { return false; } // private to this user, never through a link
 }
 export const hashKey = (key) => createHash("sha256").update(String(key)).digest("hex");
 // The disable causes the wind-down refund skips: the payment went back to the
@@ -325,7 +326,7 @@ function servedWithoutRun(req, res) {
 
 export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLowBalance = null, onReceipt = null, onNewKey = null, onSpendLimit = null, onTaxVerified = null, tagSecret = null, now = () => Date.now(), log = console.log }) {
   const dir = storeDir || DEFAULT_DIR();
-  try { mkdirSync(dir, { recursive: true }); } catch { /* writes fail loudly below */ }
+  try { ensurePrivateDir(dir); } catch { /* writes fail loudly below */ }
   const SESSIONS = join(dir, "_sessions.json"); // sessionId -> key hash (claim-once)
   const WARNED = join(dir, "_warned.json"); // paymentIntent -> { at } (a fraud warning before any key)
   const REVEALS = join(dir, "_reveals.json"); // sessionId -> a sealed key for the buying browser's one reveal

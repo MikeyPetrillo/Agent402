@@ -40,7 +40,8 @@
 //   BACKUP_RETRY_BASE_MS default 1000, BACKUP_RETRY_CAP_MS default 30000
 
 import { createHash, createHmac } from "node:crypto";
-import { createReadStream, createWriteStream, statSync, readdirSync, readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { createReadStream, statSync, readdirSync, readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { ensurePrivateDir, privateWriteAtomic, privateWriteStream } from "./private-file.js";
 import { createGzip, gzipSync } from "node:zlib";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { pipeline } from "node:stream/promises";
@@ -492,7 +493,7 @@ export async function runBackup({ log = console.log } = {}) {
       let up = gz, suffix = ".gz";
       if (c.encKey) {
         const enc = gz + ".enc";
-        writeFileSync(enc, encryptBackupBuffer(readFileSync(gz), c.encKey));
+        privateWriteAtomic(enc, encryptBackupBuffer(readFileSync(gz), c.encKey));
         rmSync(gz, { force: true });
         up = enc; suffix = ".gz.enc";
       }
@@ -653,7 +654,7 @@ async function withSnapshot(fn) {
 async function stageOnClient(client, schema, table, gzPath, pageRows) {
   if (!TABLE_RE.test(table)) throw new Error("bad table name");
   const out = createGzip({ level: 6 });
-  const done = pipeline(out, createWriteStream(gzPath));
+  const done = pipeline(out, privateWriteStream(gzPath));
   let n = 0;
   try {
     await client.query(`DECLARE a402_backup_cur NO SCROLL CURSOR FOR SELECT row_to_json(t)::text AS r FROM ${schema}.${table} t`);
@@ -715,7 +716,7 @@ async function captureSchema(client, schema, tables) {
  *  fails to stage is reported in `failed` and the others still stage. Also
  *  writes the schema object (`schemaFile`). */
 export async function stageStateTables(dir, { pageRows = 5000, tables = null } = {}) {
-  mkdirSync(dir, { recursive: true });
+  ensurePrivateDir(dir); // every staged part holds the whole database: private to this user (src/private-file.js)
   const schema = stateDbSchema();
   return withSnapshot(async (client) => {
     const names = (tables || (await client.query("SELECT table_name FROM information_schema.tables WHERE table_schema = $1 AND table_type = 'BASE TABLE' ORDER BY table_name", [schema])).rows.map((x) => String(x.table_name)))
@@ -736,7 +737,7 @@ export async function stageStateTables(dir, { pageRows = 5000, tables = null } =
     }
     const schemaDoc = await captureSchema(client, schema, staged.map((t) => t.table));
     const schemaFile = join(dir, "state-_schema.json.gz");
-    writeFileSync(schemaFile, gzipSync(Buffer.from(JSON.stringify(schemaDoc))));
+    privateWriteAtomic(schemaFile, gzipSync(Buffer.from(JSON.stringify(schemaDoc))));
     return { tables: staged, failed, schemaFile };
   });
 }
@@ -754,7 +755,7 @@ export async function stageStateTable(table, gzPath, { pageRows = 5000 } = {}) {
  *  is skipped, never half-read). Restore: scripts/backup-restore.js. */
 async function stageDir(srcDir, name, gzPath) {
   const out = createGzip({ level: 6 });
-  const done = pipeline(out, createWriteStream(gzPath));
+  const done = pipeline(out, privateWriteStream(gzPath));
   let n = 0;
   for (const f of readdirSync(srcDir)) {
     if (EXCLUDE.some((re) => re.test(f))) continue;
@@ -776,10 +777,10 @@ async function stageCopy(src, name, gzPath, tmp) {
     const raw = join(tmp, name + ".raw");
     const db = new Database(src, { readonly: true });
     try { await db.backup(raw); } finally { db.close(); }
-    await pipeline(createReadStream(raw), createGzip({ level: 6 }), createWriteStream(gzPath));
+    await pipeline(createReadStream(raw), createGzip({ level: 6 }), privateWriteStream(gzPath));
     rmSync(raw, { force: true });
   } else {
-    await pipeline(createReadStream(src), createGzip({ level: 6 }), createWriteStream(gzPath));
+    await pipeline(createReadStream(src), createGzip({ level: 6 }), privateWriteStream(gzPath));
   }
 }
 

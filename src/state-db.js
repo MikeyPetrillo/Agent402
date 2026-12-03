@@ -661,10 +661,14 @@ export async function reconcileLogFile(stream, file, { maxBytes = 64 * 1024 * 10
   if (!file) return 0;
   let text;
   try {
-    const { readFileSync, statSync } = await import("node:fs");
-    const size = statSync(file).size;
-    if (size > maxBytes) return 0; // a file that large is not a rollback window; left for the operator
-    text = readFileSync(file, "utf8");
+    // The log file is private (src/private-file.js): a link, or a file another user owns, is never read as ours.
+    const { fstatSync, readFileSync, closeSync } = await import("node:fs");
+    const { privateOpen } = await import("./private-file.js");
+    const fd = privateOpen(file);
+    try {
+      if (fstatSync(fd).size > maxBytes) return 0; // a file that large is not a rollback window; left for the operator
+      text = readFileSync(fd, "utf8");
+    } finally { closeSync(fd); }
   } catch { return 0; }
   // Count the file's VALID lines against the stream: an unparseable line was
   // never a row, so it must not shift the comparison.

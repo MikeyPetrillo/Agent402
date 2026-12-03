@@ -12,9 +12,9 @@
 // there's no production hard-stop here.
 import { dataRoot } from "./data-root.js";
 import {
-  existsSync, statSync, readFileSync, appendFileSync,
-  openSync, readSync, closeSync, writeFileSync, renameSync,
+  existsSync, readFileSync, fstatSync, readSync, closeSync,
 } from "node:fs";
+import { privateAppend, privateOpen, privateReadFile, privateWriteAtomic } from "./private-file.js";
 import { join } from "node:path";
 import { createHash, createHmac } from "node:crypto";
 import { logSafe } from "./log-safe.js";
@@ -362,7 +362,7 @@ function drainAppends() {
           return false;
         }
         pendingAppends.shift(); lastAppendError = "";
-        try { appendFileSync(WISH_FILE, JSON.stringify(obj) + "\n"); } catch { /* no volume: the row is the record */ }
+        try { privateAppend(WISH_FILE, JSON.stringify(obj) + "\n"); } catch { /* no volume, or a refused path (logged): the row is the record */ }
       }
       return true;
     } finally { appendDraining = null; }
@@ -386,7 +386,7 @@ function appendLine(obj) {
     return;
   }
   try {
-    appendFileSync(WISH_FILE, JSON.stringify(obj) + "\n");
+    privateAppend(WISH_FILE, JSON.stringify(obj) + "\n"); // private to this user, never through a link (src/private-file.js)
     lineCount++;
     if (lineCount >= MAX_LINES) {
       capReached = true;
@@ -398,10 +398,10 @@ function appendLine(obj) {
 }
 
 function readTail(path, maxBytes) {
-  const st = statSync(path);
-  if (st.size <= maxBytes) return { text: readFileSync(path, "utf8"), truncated: false, size: st.size };
-  const fd = openSync(path, "r");
+  const fd = privateOpen(path); // a link, or a file another user owns, is never read as ours
   try {
+    const st = fstatSync(fd);
+    if (st.size <= maxBytes) return { text: readFileSync(fd, "utf8"), truncated: false, size: st.size };
     const buf = Buffer.alloc(maxBytes);
     readSync(fd, buf, 0, maxBytes, st.size - maxBytes);
     return { text: buf.toString("utf8"), truncated: true, size: st.size };
@@ -845,15 +845,13 @@ const rollupRec = (clustersObj, at, cutoff) => ({ type: "rollup", ts: at, before
 function rotateFile(cutoff, at, rollupFrom) {
   if (!existsSync(WISH_FILE)) return { removed: 0 };
   const recs = [];
-  for (const line of readFileSync(WISH_FILE, "utf8").split("\n").filter(Boolean)) { try { recs.push(JSON.parse(line)); } catch { /* an unreadable line is dropped with the old ones */ recs.push(null); } }
+  for (const line of privateReadFile(WISH_FILE).split("\n").filter(Boolean)) { try { recs.push(JSON.parse(line)); } catch { /* an unreadable line is dropped with the old ones */ recs.push(null); } }
   const old = recs.filter((r) => r === null || isOld(r, cutoff));
   if (!rollupFrom && !old.some((r) => r?.type !== "rollup")) return { removed: 0 };
   const keep = recs.filter((r) => r !== null && !isOld(r, cutoff));
   const folded = rollupFrom || foldIntoRollup({}, old);
   const lines = [...(Object.keys(folded).length ? [rollupRec(folded, at, cutoff)] : []), ...keep].map((r) => JSON.stringify(r));
-  const tmp = `${WISH_FILE}.rotate-${process.pid}`;
-  writeFileSync(tmp, lines.length ? lines.join("\n") + "\n" : "");
-  renameSync(tmp, WISH_FILE);
+  privateWriteAtomic(WISH_FILE, lines.length ? lines.join("\n") + "\n" : "", { tmp: `${WISH_FILE}.rotate-${process.pid}` });
   return { removed: old.filter((r) => r?.type !== "rollup").length, kept: keep.length, folded };
 }
 /**

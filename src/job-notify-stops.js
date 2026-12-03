@@ -17,7 +17,7 @@
 // that fails is treated as "stopped" by the sender: no mail goes out on an
 // unread list.
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { mkdir, readFile, writeFile, rename } from "node:fs/promises";
+import { ensurePrivateDirAsync, privateReadFileAsync, privateWriteAtomicAsync } from "./private-file.js";
 import { join } from "node:path";
 import { records, stateDbEnabled } from "./state-db.js";
 import { signingKeyOf } from "./price-webhooks.js";
@@ -67,13 +67,11 @@ export function defaultStopRows(env = process.env) {
     return {
       backend: "file",
       async get(t) {
-        try { await readFile(path(t), "utf8"); return true; } catch (e) { if (e?.code === "ENOENT") return false; throw e; }
+        try { await privateReadFileAsync(path(t)); return true; } catch (e) { if (e?.code === "ENOENT") return false; throw e; }
       },
       async put(t, at) {
-        await mkdir(dir, { recursive: true });
-        const tmp = `${path(t)}.${process.pid}.tmp`;
-        await writeFile(tmp, JSON.stringify({ at }));
-        await rename(tmp, path(t));
+        await ensurePrivateDirAsync(dir);
+        await privateWriteAtomicAsync(path(t), JSON.stringify({ at })); // private to this user, never through a link
         return true;
       },
     };

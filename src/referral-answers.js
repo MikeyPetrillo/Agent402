@@ -13,7 +13,8 @@
 // owed and at most until its `expiresAt` (the gate sets it from the published
 // retention: a short time after the answer was produced, never past the
 // authorization's validBefore plus a grace); `sweep` deletes what is past it.
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { readdirSync, rmSync, existsSync } from "node:fs";
+import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private-file.js";
 import { join } from "node:path";
 
 /** The directory's name: it must match the backup's cache exclusion. */
@@ -25,22 +26,20 @@ export const answerIdOf = (key) => { const id = String(key || "").replace(/^refe
 export function createReferralAnswerStore({ dir = null, now = Date.now } = {}) {
   if (dir) {
     const fileOf = (id) => join(dir, `${id}.json`);
-    const ensure = () => { if (!existsSync(dir)) mkdirSync(dir, { recursive: true }); };
+    const ensure = () => { if (!existsSync(dir)) ensurePrivateDir(dir); };
     return {
       backend: "file",
       async put(key, body) {
         const id = answerIdOf(key);
         if (!id) return false;
         ensure();
-        const tmp = `${fileOf(id)}.${process.pid}.tmp`;
-        writeFileSync(tmp, JSON.stringify(body));
-        renameSync(tmp, fileOf(id));
+        privateWriteAtomic(fileOf(id), JSON.stringify(body)); // a paid answer: private to this user, never through a link
         return true;
       },
       async get(key) {
         const id = answerIdOf(key);
         if (!id) return null;
-        try { const b = JSON.parse(readFileSync(fileOf(id), "utf8")); return b && Number(b.expiresAt) > now() ? b : null; } catch { return null; }
+        try { const b = JSON.parse(privateReadFile(fileOf(id))); return b && Number(b.expiresAt) > now() ? b : null; } catch { return null; }
       },
       async del(key) { const id = answerIdOf(key); if (!id) return false; try { rmSync(fileOf(id), { force: true }); return true; } catch { return false; } },
       async sweep() {
@@ -49,7 +48,7 @@ export function createReferralAnswerStore({ dir = null, now = Date.now } = {}) {
         for (const f of files) {
           if (!/^[0-9a-f]{64}\.json$/.test(f)) continue;
           let b = null;
-          try { b = JSON.parse(readFileSync(join(dir, f), "utf8")); } catch { b = null; }
+          try { b = JSON.parse(privateReadFile(join(dir, f))); } catch { b = null; }
           if (!(Number(b?.expiresAt) > now())) { try { rmSync(join(dir, f), { force: true }); n++; } catch { /* the next pass */ } }
           // One file a turn: a full store (its bound is tens of megabytes) is
           // never parsed in one stretch of the event loop.

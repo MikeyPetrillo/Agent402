@@ -73,9 +73,10 @@ import { createJsonDocument } from "./json-document.js";
 import { leased, leases, leaseStillHeld, stateDbEnabled, trackStoreReady } from "./state-db.js";
 import {
   closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync,
-  renameSync, statSync, unlinkSync, writeFileSync, writeSync,
+  renameSync, statSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { privateReadFile, privateWriteAtomic } from "./private-file.js";
 import { X_TWEETS_URL, missingXCredentials, oauthHeader, xCredentialsFromEnv } from "./x-oauth.js";
 
 export const DEFAULT_CATCHUP_HOURS = 12;
@@ -215,7 +216,7 @@ const freshState = () => ({ records: new Map(), slots: new Map(), fresh: true })
 
 function readState(path) {
   let raw;
-  try { raw = readFileSync(path, "utf8"); }
+  try { raw = privateReadFile(path); } // never read through a link (src/private-file.js)
   catch (e) {
     if (e?.code === "ENOENT") return freshState();
     throw new StoreError("unreadable");
@@ -251,10 +252,8 @@ function writeState(path, st) {
   const body = JSON.stringify(stateBody(st));
   const tmp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   try {
-    mkdirSync(dirname(path), { recursive: true });
-    const fd = openSync(tmp, "w", 0o600);
-    try { writeSync(fd, body); fsyncSync(fd); } finally { closeSync(fd); }
-    renameSync(tmp, path);
+    // Private to this user: an exclusive no-follow temp, flushed, renamed over (src/private-file.js).
+    privateWriteAtomic(path, body, { tmp, mkdir: true, fsync: true });
   } catch {
     try { unlinkSync(tmp); } catch { /* nothing to clean */ }
     throw new StoreError("unwritable");

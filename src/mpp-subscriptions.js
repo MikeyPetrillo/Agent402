@@ -100,7 +100,7 @@
 // Deliberately NOT gated on TEMPO_API_KEY: that key is the relay credential for
 // tempo/charge, and no subscription call ever touches the relay.
 import { dataRoot } from "./data-root.js";
-import { readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
+import { privateReadText, privateWriteAtomic } from "./private-file.js";
 import { shortPayer } from "./verify-failure-log.js";
 import { assertSigningAllowed } from "./signing-halt.js";
 import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
@@ -669,7 +669,9 @@ export function periodMs(periodCount = PERIOD_COUNT, periodUnit = PERIOD_UNIT) {
 const STORE_PATH = () => join(dataRoot(), "mpp-subscriptions.json");
 
 function readFile(path) {
-  try { const v = JSON.parse(readFileSync(path, "utf8")); return v && typeof v === "object" ? v : {}; } catch { return {}; }
+  // Access-key private keys and payer addresses: read and written private to
+  // this user, never through a link (src/private-file.js; a refusal is logged).
+  try { const v = JSON.parse(privateReadText(path) ?? "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
 }
 /** An mppx Store.AtomicStore (get/put/delete/update) over a JSON file.
  *  `update` must be synchronous and side-effect free per mppx's contract; it is. */
@@ -681,9 +683,7 @@ export function createFileStore(path) {
       const disk = readFile(path);
       for (const k of dirty) { if (k in mem) disk[k] = mem[k]; else delete disk[k]; }
       dirty = new Set();
-      const tmp = `${path}.${process.pid}.tmp`;
-      writeFileSync(tmp, JSON.stringify(disk));
-      renameSync(tmp, path);
+      privateWriteAtomic(path, JSON.stringify(disk));
       mem = disk;
     } catch { /* best effort, same posture as the other file stores here */ }
   };
