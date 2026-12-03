@@ -130,7 +130,9 @@ try {
   const refused = await rpc("prompts/get", { name: subPack.slug, arguments: { [subArg.name]: huge } });
   ok(refused.error?.code === -32602 && /characters; a prompt shows the first 2000/.test(refused.error?.message || ""), `prompts/get refuses a 10-million-character argument with InvalidParams (got ${JSON.stringify(refused.error || refused.result?.messages?.length)})`);
   const after = await rpc("prompts/get", { name: subPack.slug, arguments: { [subArg.name]: userValue } });
-  ok((after.result?.messages || []).some((m) => (m.content?.text || "").includes(userValue)), "CONTROL: the next prompts/get with an ordinary argument is answered");
+  // Compared token by token: the value is a whole word of the rendered text.
+  const hasToken = (text) => String(text || "").split(/[\s"'`<>()\[\],;]+/).some((t) => t.replace(/[.:]+$/, "") === userValue);
+  ok((after.result?.messages || []).some((m) => hasToken(m.content?.text)), "CONTROL: the next prompts/get with an ordinary argument is answered");
   const mid = "b\u200b".repeat(40_000);
   const midGet = await rpc("prompts/get", { name: subPack.slug, arguments: { [subArg.name]: mid } });
   const midText = (midGet.result?.messages || []).map((m) => m.content?.text || "").join("\n");
