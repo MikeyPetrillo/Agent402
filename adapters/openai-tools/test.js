@@ -26,6 +26,9 @@ if (!process.env.AGENT402_BASE_URL) {
       POW_DIFFICULTY: "12", PORT: String(PORT), FREE_MODE: "" },
     stdio: "ignore",
   });
+  // The server this test started is stopped by its own PID on every exit,
+  // so a standalone run ends when its checks do.
+  process.on("exit", () => { try { process.kill(proc.pid); } catch { /* already gone */ } });
   for (let i = 0; i < 40; i++) {
     try { if ((await fetch(`${BASE}/api/pow`)).ok) break; } catch {}
     await new Promise((r) => setTimeout(r, 500));
@@ -102,4 +105,4 @@ async function main() {
   console.log(`ok - every README toolkit call passes slugs (${calls.length})`);
 }
 
-main().catch((e) => { console.error("FAIL:", e); process.exit(1); });
+main().then(() => process.exit(0), (e) => { console.error("FAIL:", e); process.exit(1); });
