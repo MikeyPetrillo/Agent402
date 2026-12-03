@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (267 scripts, one process each)
+# @step 1: Offline suites (268 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -137,6 +137,8 @@ t node scripts/test-credits-spend.js
 t node scripts/test-credits-figures.js
 # The wind-down (the /terms "If the service stops" path): a dry run moves nothing, a pass refunds a balance across its packs newest first and never twice, a refused card is listed for another method, disputed and in-flight balances are skipped, monitor periods refunded or booked once, the switch closes every credit and monitor offer (offline, Stripe stub)
 t node scripts/test-credits-winddown.js
+# An unfinished holder refund on a disputed charge: an open dispute is skipped by the wind-down and the holder, a lost share is never refunded again (resend clamped), an undisputed one is resent.
+t node scripts/test-credits-winddown-dispute.js
 # The wind-down switch never stores in the shared temp directory: with no store it is env-only, a fresh boot is not winding down (offline, one FREE_MODE boot)
 t node scripts/test-wind-down-store.js
 # "Credits never expire" carries the unclaimed-property sentence on every surface; the FAQ lists every refund status; the unclaimed-refunds changelog entry and comments carry no legal framing or statute (offline)

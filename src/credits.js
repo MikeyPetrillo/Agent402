@@ -2005,7 +2005,10 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // a one-payment request always had.
   const refundIdemKey = (keyId, rr, part, i = 0) => {
     const failed = Array.isArray(part?.failedIds) ? part.failedIds.length : 0;
-    return `credits-refund-${keyId}-${rr.at}${i ? `-p${i}` : ""}${failed ? `-${failed}` : ""}`;
+    // A part clamped after a lost dispute is a different amount: its own key,
+    // so Stripe never refuses it as a reuse of the earlier amount's key.
+    const clamped = part?.clampedFrom != null ? `-c${Number(part.cents) || 0}` : "";
+    return `credits-refund-${keyId}-${rr.at}${i ? `-p${i}` : ""}${failed ? `-${failed}` : ""}${clamped}`;
   };
   // The whole unspent balance, rounded up to the cent, split over the payments
   // that loaded the key, newest first, never more than a payment has left.
@@ -2028,6 +2031,40 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     }
     return { cents: parts.reduce((a, p) => a + p.cents, 0), parts };
   }
+  // An unfinished request's parts, each clamped to what its payment has left
+  // now: a share a lost dispute returned to the card (lostCents) since the
+  // request was made is never refunded again. A part already at Stripe
+  // (pending with a refund id) or done is left as it is; a part with nothing
+  // left is closed as done with nothing sent. Pure: answers { parts, changed }.
+  function clampedParts(rec) {
+    const pays = paymentsOf(rec);
+    let changed = false;
+    const parts = partsOf(rec).map((part) => {
+      if (part.state === "done" || (part.state === "pending" && part.refundId)) return part;
+      const pay = pays.find((p) => p.pi === part.pi);
+      if (!pay) return part;
+      const cents = Number(part.cents) || 0;
+      const had = Math.max(0, (Number(part.targetCents) || 0) - cents);
+      const allowed = Math.max(0, (Number(pay.cents) || 0) - had - (Number(pay.lostCents) || 0));
+      if (cents <= allowed) return part;
+      changed = true;
+      return { ...part, cents: allowed, targetCents: had + allowed, clampedFrom: part.clampedFrom ?? cents, ...(allowed === 0 ? { state: "done", lostToDispute: true, doneAt: new Date(now()).toISOString() } : {}) };
+    });
+    return { parts, changed };
+  }
+  // What a dispute or a skipped cause decides for a key holding an unfinished
+  // request, before any resend: a charge an open or unresolved dispute holds
+  // is decided by the dispute (a refund on top of a chargeback pays it twice);
+  // the wind-down also skips the causes /terms names and waits on a call in
+  // flight. Null when the request may be sent again.
+  function retryBlocked(rec, windDown) {
+    if ((rec.disabled && rec.disabledReason === "disputed") || disputeHolds(rec)) return windDown ? { status: "skipped", keyId: rec.keyId, reason: "disputed" } : { status: "disputed", keyId: rec.keyId };
+    if (!windDown) return null;
+    if (rec.disabled && WINDDOWN_SKIPPED_CAUSES.has(rec.disabledReason)) return { status: "skipped", keyId: rec.keyId, reason: rec.disabledReason };
+    if (rec.fraudReview?.state === "owed" || rec.fraudReview?.state === "disputed") return { status: "skipped", keyId: rec.keyId, reason: "fraud-review" };
+    if ((Number(rec.heldMicro) || 0) > 0) return { status: "in_flight", keyId: rec.keyId };
+    return null;
+  }
   async function requestRefund(keyString) {
     if (typeof keyString !== "string" || !KEY_RE.test(keyString)) return { status: "malformed" };
     return requestRefundOf(hashKey(keyString));
@@ -2041,7 +2078,18 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       // A wind-down request handed back to the balance (windDownReturn) is
       // closed: a later request starts afresh from the balance.
       if (windDown && rr && rr.state === "returned") return { result: { status: "skipped", keyId: rec.keyId, reason: "returned" } };
-      if (rr && rr.state !== "returned") return { result: { status: "retry", keyId: rec.keyId, rr: { ...rr, parts: partsOf(rec) } } };
+      if (rr && rr.state !== "returned") {
+        const blocked = retryBlocked(rec, windDown);
+        if (blocked) return { result: blocked };
+        const { parts, changed } = clampedParts(rec);
+        if (!changed) return { result: { status: "retry", keyId: rec.keyId, rr: { ...rr, parts } } };
+        rec.refundRequest = { ...withPartsState(rr, parts, now), cents: parts.reduce((a, p) => a + (Number(p.cents) || 0), 0) };
+        if (parts.every((p) => p.state === "done")) {
+          log(`[credits] key ${rec.keyId}: the refund request's unsent share went back to the card through a lost dispute; nothing is sent`);
+          return { rec, result: windDown ? { status: "skipped", keyId: rec.keyId, reason: "dispute-lost" } : { status: "refunded", keyId: rec.keyId, refundedUsd: rec.refundRequest.cents / 100 } };
+        }
+        return { rec, result: { status: "retry", keyId: rec.keyId, rr: { ...rec.refundRequest, parts: parts.map((p) => ({ ...p })) } } };
+      }
       if ((rec.disabled && rec.disabledReason === "disputed") || disputeHolds(rec)) return { result: { status: "disputed", keyId: rec.keyId } };
       if ((Number(rec.heldMicro) || 0) > 0) return { result: { status: "in_flight", keyId: rec.keyId } };
       // The wind-down refund does not apply to a balance disabled for a refund
@@ -2148,7 +2196,15 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (rr?.state === "returned" && rr.cause === "winddown") return { cls: "returned", cents: Math.ceil((Number(rec.balanceMicro) || 0) / 10_000) };
     if (rr && rr.state !== "returned") {
       if (rr.state === "done") return { cls: rr.cause === "winddown" ? "done" : "none", cents: 0 };
-      const parts = partsOf(rec);
+      const { parts } = clampedParts(rec);
+      const open = parts.filter((p) => p.state !== "done").reduce((a, p) => a + (Number(p.cents) || 0), 0);
+      // A request a dispute or a skipped cause holds is skipped, never sent
+      // again by the pass; one whose unsent share a lost dispute returned has
+      // nothing left to send.
+      const blocked = retryBlocked(rec, true);
+      if (blocked?.status === "skipped") return { cls: "skipped", cents: open };
+      if (blocked?.status === "in_flight") return { cls: "held", cents: open };
+      if (!open && parts.some((p) => p.lostToDispute)) return { cls: "skipped", cents: 0 };
       const failed = parts.filter((p) => p.state === "failed");
       if (rr.cause === "winddown" && failed.length) return { cls: "needs-other-method", cents: failed.reduce((a, p) => a + (Number(p.cents) || 0), 0), why: failed[0].why || "refund_failed" };
       return { cls: "pending", cents: parts.filter((p) => p.state !== "done").reduce((a, p) => a + (Number(p.cents) || 0), 0) };
