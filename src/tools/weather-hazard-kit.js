@@ -683,7 +683,7 @@ export const WEATHER_HAZARD_TOOLS = [
 
 // Every handler's upstream wait is a read through the weather kit's helper (a
 // safeFetch with its retry), which ends at a run's ceiling when one is set
-// (src/run-ceiling.js). Open-Meteo's licence asks for links beside its data:
+// (src/run-ceiling.js). Open-Meteo's license asks for links beside its data:
 // every answer carries them (src/data-attribution.js).
 openMeteoLicensed(WEATHER_HAZARD_TOOLS);
 markEndsAtCeiling(WEATHER_HAZARD_TOOLS, WEATHER_HAZARD_TOOLS.map((t) => t.slug));
