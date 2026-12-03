@@ -53,13 +53,13 @@ With the default `freeOnly: true`, a wallet-only slug in `slugs` (such as `extra
 agent402Tools(opts?: {
   baseUrl?: string;       // default "https://agent402.tools"
   fetch?: typeof fetch;   // an @x402/fetch-wrapped fetch; only needed for wallet-only tools
-  x402Client?: x402Client; // the @x402/core client that fetch wraps; the spending caps are checked on what it signs
+  x402Client?: x402Client; // recommended: the @x402/core client that fetch wraps, so the spending caps hold to what it signs
   maxPerCallUsd?: number | "off"; // ceiling on one paid call (default 5; 0 or "off" turns it off)
   dailyLimitUsd?: number; // opt-in rolling 24-hour total for paid calls
 }): Promise<<framework-shape>>   // the tools themselves: an object keyed by name (AI SDK) or an array
 ```
 
-The meta-tool adapters enforce their spending caps on the amount signed, so a paid call needs `x402Client` beside `fetch` while a cap is set (and `maxPerCallUsd` is set by default). Without it, a paid call is refused with `code: "SPENDING_LIMIT"` before the payment fetch runs; pass `x402Client`, or turn the caps off with `maxPerCallUsd: "off"` (or `0`) and no `dailyLimitUsd`, for example with a fetch that has no x402Client, such as an `mppx` fetch.
+The meta-tool adapters hold every paid call to their spending caps (`maxPerCallUsd` is set by default). Passing `x402Client` beside `fetch` (recommended) holds the caps to the amount signed. Without it, as with a plain payment fetch or an `mppx` fetch, they hold to the amount the call's 402 quotes: its dearest payment option, x402 accepts and MPP challenges alike, checked before the payment fetch runs, and a quote over the caps, or one with an option that cannot be priced, is refused with `code: "SPENDING_LIMIT"`. `maxPerCallUsd: "off"` (or `0`) with no `dailyLimitUsd` turns the caps off.
 
 `agent402ToolSpecs(opts)` returns the same four entries as framework-agnostic specs (plain JSON Schema plus an `execute`).
 
@@ -193,7 +193,7 @@ const worker = await agent402Worker({ walletKey: process.env.AGENT402_WALLET_KEY
 const agent = new GameAgent(process.env.GAME_API_KEY, { name: "Researcher", goal: "Answer with live web data", description: "Finds and runs Agent402 tools", workers: [worker] });
 ```
 
-Four catalog functions, `agent402_search`, `agent402_find`, `agent402_call` and `agent402_about`, plus one function per flagship tool the server lists. Free-tier tools run by proof-of-work with no key; wallet-only tools are paid over x402 in USDC from a fresh spending key made for the agent alone and holding a small balance, under a $5 per-call ceiling by default (checked on the payment that is signed) and the optional daily ceiling. Works with the GAME framework; Agent402 is not affiliated with or endorsed by Virtuals Protocol. The Python SDK (`game-sdk`) gets the same functions from the PyPI package: `pip install "agent402-worker-functions[game]"`, then `agent402_worker_config()` in an `Agent`'s `workers`, paying wallet-only tools through an `x402_fetch` you pass in. Its ceilings are enforced on the signed amount and need `x402_client`, the x402 client that `x402_fetch` signs with; without it, a capped paid call is refused and nothing is paid (`max_per_call_usd=0` with no `daily_limit_usd` turns the ceilings off).
+Four catalog functions, `agent402_search`, `agent402_find`, `agent402_call` and `agent402_about`, plus one function per flagship tool the server lists. Free-tier tools run by proof-of-work with no key; wallet-only tools are paid over x402 in USDC from a fresh spending key made for the agent alone and holding a small balance, under a $5 per-call ceiling by default (checked on the payment that is signed) and the optional daily ceiling. Works with the GAME framework; Agent402 is not affiliated with or endorsed by Virtuals Protocol. The Python SDK (`game-sdk`) gets the same functions from the PyPI package: `pip install "agent402-worker-functions[game]"`, then `agent402_worker_config()` in an `Agent`'s `workers`, paying wallet-only tools through an `x402_fetch` you pass in. Its ceilings hold to the signed amount when you pass `x402_client`, the x402 client that `x402_fetch` signs with (recommended), and otherwise to the amount each call's 402 quotes, checked before `x402_fetch` runs (`max_per_call_usd=0` with no `daily_limit_usd` turns the ceilings off).
 
 ## Coinbase AgentKit
 

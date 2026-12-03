@@ -97,13 +97,14 @@ worker = agent402_worker_config(x402_fetch=my_signed_fetch, x402_client=my_x402_
 |---|---|---|
 | `base_url` | `https://agent402.tools` | self-hosters point this at their own instance |
 | `x402_fetch` | | your signing fetch; pays wallet-only tools over x402 |
-| `x402_client` | | the x402 SDK client `x402_fetch` signs with; the ceilings are enforced on the amount it signs, and without it a capped paid call is refused |
+| `x402_client` | | recommended: the x402 SDK client `x402_fetch` signs with, so the ceilings hold to the amount it signs; without it they hold to the amount each call's 402 quotes |
 | `max_per_call_usd` | `5` | the most one call may sign, summed over its payments; `0` or `off` turns it off |
 | `daily_limit_usd` | | the most the worker's rolling 24-hour total may reach, counted the same way |
 | `slugs` | the flagship tools | catalog tools to expose as their own functions; `[]` for none |
 
-The ceilings are enforced on the amount signed, and that needs
-`x402_client`, the x402 SDK client your `x402_fetch` signs with:
+The ceilings hold paid calls with or without `x402_client`, the x402 SDK client
+your `x402_fetch` signs with. Passing it (recommended) holds them to the amount
+signed; without it they hold to the amount the call's 402 quotes:
 
 - **With `x402_client`, the ceilings bound the amount signed.** The worker
   registers a policy on that client that drops every payment option it cannot
@@ -118,17 +119,22 @@ The ceilings are enforced on the amount signed, and that needs
   `on_after_payment_creation` (the x402 SDK has all three from 2.0.0); one
   without them raises `TypeError` when the worker is built. When the client
   takes failure hooks (`on_payment_creation_failure`), the worker registers one
-  that runs before the others and re-raises every creation error, so no
-  failure hook on that client can recover a payment that did not pass the
-  after-creation check. A call that signs more than
+  that re-raises every creation error and, where the SDK keeps those hooks in
+  a list, moves it ahead of the others, so a payment that did not pass the
+  after-creation check is not recovered. A call that signs more than
   once (a seller answering the paid retry with another 402) is held to
   `max_per_call_usd` by its total and counts once in the daily total. Every
   payment that client signs counts, made through the worker or not.
-- **Without `x402_client`, a capped paid call is refused.** It fails with
-  `spend_limit` before `x402_fetch` is used, and nothing is paid. Pass
-  `x402_client`, or turn the ceilings off (`max_per_call_usd=0` or `"off"`, and
-  `daily_limit_usd` unset); with the ceilings off, `x402_fetch` pays what its own
-  402 asks.
+- **Without `x402_client`, the ceilings hold to the amount the call's 402
+  quotes.** A capped paid call first reads its 402 unpaid and is held to the
+  dearest payment option it names, x402 accepts and MPP challenges alike
+  (priced from a table of known assets; a Tempo challenge from Tempo's dollar
+  tokens). A 402 with an option that cannot be priced, or a quote over what
+  the ceilings leave, is refused before `x402_fetch` is used; a quote that fits
+  counts against the ceilings, and an unpaid 2xx answer is used with nothing
+  paid. A notice recommending `x402_client` is printed once per process. With
+  the ceilings off (`max_per_call_usd=0` or `"off"`, and `daily_limit_usd`
+  unset), `x402_fetch` pays what its own 402 asks.
 
 A paid request never follows a redirect. On Agent402's x402 routes a payment settles only on a
 delivered answer. Some calls are paid before they run; a failed one can be retried free with the same payment, or is refunded.
@@ -140,7 +146,7 @@ delivered answer. Some calls are paid before they run; a failed one can be retri
 `Function.execute` with `game-sdk==0.1.5`: find, call by proof-of-work, a
 per-slug function, a malformed argument, about, and the `WorkerConfig`. A
 loopback stub serves wallet-only routes, so the no-wallet refusal, the
-refusal without `x402_client` and both ceilings are checked with nothing sent anywhere else. Under CI a missing
+quote checks without `x402_client` and both ceilings are checked with nothing sent anywhere else. Under CI a missing
 `game-sdk` fails the test.
 
 ## License
