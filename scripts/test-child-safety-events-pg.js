@@ -43,6 +43,30 @@ const left = (await sdb.stateQuery(`SELECT id FROM ${S}.records WHERE collection
 ok(left.length === 1 && left[0] === fresh.id, "a new row is never pruned");
 if (prevList === undefined) delete process.env.WALLET_BLOCKLIST; else process.env.WALLET_BLOCKLIST = prevList;
 
+// A credits key payer on the shared store: a mark taken with one credits
+// instance freezes the key in the credits table, so a second instance (another
+// replica) refuses its next call; the operator view reads it frozen.
+{
+  await import("./lib/credits-loose-checks.js");
+  const { createCredits } = await import("../src/credits.js");
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const sessions = { cs_k: { id: "cs_k", mode: "payment", payment_status: "paid", payment_intent: "pi_k", customer_details: { email: "k@x.com" }, metadata: { credits_pack: "credits-20" } } };
+  const stripe = { checkout: { sessions: { retrieve: async (id) => { if (!sessions[id]) throw new Error("no"); return sessions[id]; } } } };
+  const mkCr = () => createCredits({ stripe, baseUrl: "https://agent402.tools", storeDir: mkdtempSync(join(tmpdir(), "cs-credits-pg-")), log: () => {} });
+  const A = mkCr(), B = mkCr();
+  await A.ready(); await B.ready();
+  const m = await A.claim("cs_k");
+  ok(A.backend === "pg" && m.status === "minted" && (await B.authorize(m.key, 0.001)).ok, "setup: a credits key on the database pays on both instances");
+  const rk = await C.recordChildSafetyEvent({ kind: "provider-refusal-minors", route: "POST /api/image-gen", payer: m.keyId }, { now: t });
+  const mk = await C.markChildSafetyEvent(rk.id, { status: "reported", reportId: "CT-PG-K" }, { now: t, credits: A });
+  ok(mk.enforcement?.kind === "credits-key-frozen" && mk.frozenCreditsKey === m.keyId && mk.blockedWallet === null, "the mark freezes the key and says so");
+  ok((await B.authorize(m.key, 0.001)).reason === "disabled", "the other instance refuses the reported key's next call");
+  const v = (await C.childSafetyOperatorView(t, { credits: B })).block;
+  ok(Array.isArray(v.keysNotFrozen) && v.keysNotFrozen.length === 0 && v.notBlockable.length === 0, `the operator view on the other instance reads the key frozen (${JSON.stringify(v.keysNotFrozen)})`);
+}
+
 try { await sdb.stateQuery(`DROP SCHEMA IF EXISTS ${S} CASCADE`); } catch { /* cleanup */ }
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

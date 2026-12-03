@@ -117,6 +117,54 @@ ok(pruned === 2 && left.length === 1 && left[0] === r3.id, `past the year the de
 }
 if (prevList === undefined) delete process.env.WALLET_BLOCKLIST; else process.env.WALLET_BLOCKLIST = prevList;
 
+// A payer that is a credits key id: the mark freezes that key in the credits
+// store (its next call is refused), and the row, the route's answer and the
+// operator view name exactly what was enforced.
+{
+  await import("./lib/credits-loose-checks.js");
+  const { createCredits } = await import("../src/credits.js");
+  const sessions = {
+    cs_a: { id: "cs_a", mode: "payment", payment_status: "paid", payment_intent: "pi_a", customer_details: { email: "a@x.com" }, metadata: { credits_pack: "credits-20" } },
+    cs_b: { id: "cs_b", mode: "payment", payment_status: "paid", payment_intent: "pi_b", customer_details: { email: "b@x.com" }, metadata: { credits_pack: "credits-20" } },
+  };
+  const stripe = { checkout: { sessions: { create: async () => ({ id: "x", url: "https://checkout.stripe.com/c/x" }), retrieve: async (id) => { if (!sessions[id]) throw new Error("no"); return sessions[id]; } } } };
+  const cr = createCredits({ stripe, baseUrl: "https://agent402.tools", storeDir: join(DIR, "credits"), log: () => {} });
+  const A = await cr.claim("cs_a"), B = await cr.claim("cs_b");
+  ok(A.status === "minted" && B.status === "minted" && cr.authorize(A.key, 0.001).ok && cr.authorize(B.key, 0.001).ok, "setup: two funded credits keys both pay");
+  ok(C.creditsKeyIdOf(A.keyId) === A.keyId && C.creditsKeyIdOf(`credits:${A.keyId}`) === A.keyId && C.creditsKeyIdOf(WALLET) === null && C.creditsKeyIdOf("not-a-key") === null, "a credits key id is read from the bare id or credits:<id>, never from a wallet");
+  const rk = await C.recordChildSafetyEvent({ kind: "provider-refusal-minors", route: "POST /api/image-gen", payer: A.keyId, input: { prompt: "x" } }, { now: t });
+  const mk = await C.markChildSafetyEvent(rk.id, { status: "reported", reportId: "CT-K1" }, { now: t, credits: cr });
+  ok(mk.blockedWallet === null && mk.frozenCreditsKey === A.keyId && mk.enforcement?.kind === "credits-key-frozen", `the mark names the frozen key, not a wallet (${JSON.stringify(mk.enforcement)})`);
+  ok(cr.authorize(A.key, 0.001).reason === "disabled", "the reported key's next call is refused");
+  ok(cr.authorize(B.key, 0.001).ok, "control: another key still pays");
+  ok((await cr.keyDisabledById(A.keyId)).disabled === true && (await cr.keyDisabledById(B.keyId)).disabled === false, "the credits store reads the key as switched off, the other as on");
+  // A key mark with credits off on this server enforces nothing and says so.
+  const rn = await C.recordChildSafetyEvent({ kind: "operator", payer: B.keyId }, { now: t });
+  const mn = await C.markChildSafetyEvent(rn.id, { status: "reported", reportId: "CT-K2" }, { now: t });
+  ok(mn.frozenCreditsKey === null && mn.enforcement?.kind === "none" && /credits are off/.test(mn.enforcement.reason) && cr.authorize(B.key, 0.001).ok, `without the credits module the mark freezes nothing and says why (${mn.enforcement?.reason})`);
+  // A payer that is neither a wallet nor a key: nothing to block, said so.
+  const ru = await C.recordChildSafetyEvent({ kind: "operator", payer: "someone@example.com" }, { now: t });
+  const mu = await C.markChildSafetyEvent(ru.id, { status: "reported", reportId: "CT-K3" }, { now: t, credits: cr });
+  ok(mu.enforcement?.kind === "none" && /neither a wallet nor a credits key/.test(mu.enforcement.reason), "a payer that is neither a wallet nor a key: the row says nothing was enforced");
+  const v = (await C.childSafetyOperatorView(t, { credits: cr })).block;
+  ok(!v.keysNotFrozen.some((k) => k.keyId === A.keyId), "the operator view does not list the frozen key as unenforced");
+  ok(v.keysNotFrozen.some((k) => k.keyId === B.keyId && /not disabled/.test(k.reason)), `the operator view lists the key the mark could not freeze (${JSON.stringify(v.keysNotFrozen)})`);
+  ok(v.notBlockable.some((x) => x.id === ru.id), "the operator view lists the row whose payer names nothing to block");
+  // A key thawed after the mark reads as unenforced again (read live, never from the row).
+  cr.setDisabled(A.keyId, false);
+  ok((await C.childSafetyOperatorView(t, { credits: cr })).block.keysNotFrozen.some((k) => k.keyId === A.keyId), "a key switched back on after the mark reads as not frozen");
+  // Marking again retries the freeze.
+  const again = await C.markChildSafetyEvent(rn.id, { status: "reported", reportId: "CT-K2" }, { now: t, credits: cr });
+  ok(again.enforcement?.kind === "credits-key-frozen" && cr.authorize(B.key, 0.001).reason === "disabled", "marking again with credits on freezes the key");
+  // The wallet path is unchanged.
+  const rw = await C.recordChildSafetyEvent({ kind: "operator", payer: OTHER }, { now: t + 5 });
+  const mw = await C.markChildSafetyEvent(rw.id, { status: "reported", reportId: "CT-W" }, { now: t + 5, credits: cr });
+  ok(mw.blockedWallet === OTHER && mw.enforcement?.kind === "wallet-blocked" && mw.frozenCreditsKey === null, "a wallet payer is still blocked as a wallet, with no key frozen");
+  // The mark route answers what was enforced.
+  const money = readFileSync(new URL("../src/server/operator-money.js", import.meta.url), "utf8");
+  ok(money.includes("{ status, reportId, reason }, { credits: _credits })") && /frozenCreditsKey: row\.frozenCreditsKey \|\| null, enforcement: row\.enforcement/.test(money) && /childSafetyOperatorView\(Date\.now\(\), \{ credits: _credits \}\)/.test(money), "the mark route and the operator view are handed the credits module and answer the enforcement");
+}
+
 // The wiring: the dispatcher records before it answers; the operator routes
 // are on the app; the word is on /api/gateway-status; /terms says it.
 {

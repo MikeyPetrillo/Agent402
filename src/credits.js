@@ -1597,7 +1597,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // no webhook path overrides or lifts: only this switch clears it.
   const operatorSwitch = (r, disabled) => { r.disabled = !!disabled; r.disabledReason = disabled ? "operator" : null; };
   function setDisabled(keyId, disabled) {
-    if (usePg) return allKeys().then((xs) => { const hit = xs.find((x) => x.rec?.keyId === keyId); return hit ? mutatePg(hit.hash, (r) => (r ? { rec: (operatorSwitch(r, disabled), r), result: true } : { result: false })) : false; });
+    if (usePg) return keysByKeyId(keyId).then((xs) => { const hit = xs[0]; return hit ? mutatePg(hit.hash, (r) => (r ? { rec: (operatorSwitch(r, disabled), r), result: true } : { result: false })) : false; });
     for (const { hash, rec: r } of allKeys()) { if (r?.keyId === keyId) { operatorSwitch(r, disabled); save(hash, r); return true; } }
     return false;
   }
@@ -2202,7 +2202,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       const changed = applyRefundOn(rec, { keyId, pi, id, st });
       return changed ? { rec, result: changed === "noted" ? null : keyId } : { result: null };
     };
-    if (usePg) return allKeys().then((xs) => { const hit = xs.find((x) => x.rec?.keyId === keyId); return hit ? mutatePg(hit.hash, step) : null; });
+    if (usePg) return keysByKeyId(keyId).then((xs) => { const hit = xs[0]; return hit ? mutatePg(hit.hash, step) : null; });
     for (const { hash, rec } of allKeys()) { if (rec?.keyId === keyId) return mutateFile(hash, step); }
     return null;
   }
@@ -2886,9 +2886,15 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     try { onNewKey?.({ keyId, email: r.rec.email }); } catch { /* a notice never breaks the move */ }
     return { status: "issued", key, keyId, balanceUsd: microToUsd(r.rec.balanceMicro) };
   }
+  // Whether a key id is switched off (any cause), read from the store by its
+  // index: { found, disabled, reason }. The child-safety operator view reads it.
+  async function keyDisabledById(keyId) {
+    const hit = (await keysByKeyId(keyId))[0];
+    return hit ? { found: true, disabled: hit.rec.disabled === true, reason: hit.rec.disabled ? hit.rec.disabledReason || null : null } : { found: false, disabled: false, reason: null };
+  }
   function balanceById(keyId) {
     const pick = (xs) => { const hit = xs.find((x) => x.rec && x.rec.keyId === keyId); return hit ? microToUsd(hit.rec.balanceMicro) : null; };
     return usePg ? allKeys().then(pick) : pick(allKeys());
   }
-  return { authorizeGrant, grantSpentToday, sessionOwner, emailOfKey, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
+  return { authorizeGrant, grantSpentToday, sessionOwner, emailOfKey, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
 }

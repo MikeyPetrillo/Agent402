@@ -36,6 +36,10 @@
 // wallet to the run-time blocklist (src/wallet-blocklist-extra.js), so the
 // wallet is refused before settlement. The row is written first; the process
 // that took the mark blocks the wallet at once (also when the write fails).
+// A payer that is a credits key id is frozen instead, with the credits
+// module's operator switch (its record in the shared credits store, read on
+// every call). The row's enforcement names what was done: wallet-blocked,
+// credits-key-frozen, or none with the reason (the operator view lists those).
 //
 // THE BLOCK ACROSS REPLICAS. The store is the source of truth: every process
 // reads the reported wallets at boot and again every
@@ -257,7 +261,7 @@ export async function recordChildSafetyEvent({ kind, route = null, slug = null, 
  * { status: "not-reportable", reason }. Reported blocks the payer wallet and
  * keeps the row a year from the report. Answers the row, or null when absent.
  */
-export async function markChildSafetyEvent(id, { status, reportId = null, reason = null } = {}, { now = Date.now() } = {}) {
+export async function markChildSafetyEvent(id, { status, reportId = null, reason = null } = {}, { now = Date.now(), credits = null } = {}) {
   const row = await getRow(String(id || ""));
   if (!row) return null;
   if (status === "reported") {
@@ -265,8 +269,14 @@ export async function markChildSafetyEvent(id, { status, reportId = null, reason
     row.status = "reported"; row.reportId = clip(reportId, 120); row.reportedAt = new Date(now).toISOString();
     row.preserveUntil = new Date(now + CHILD_SAFETY_PRESERVE_MS).toISOString();
     row.blockedWallet = normalizePayerAddress(row.payer);
+    row.frozenCreditsKey = null;
+    if (row.blockedWallet) row.enforcement = { kind: "wallet-blocked", wallet: row.blockedWallet };
+    else row.enforcement = await freezeCreditsPayer(row.payer, credits);
+    if (row.enforcement.kind === "credits-key-frozen") row.frozenCreditsKey = row.enforcement.keyId;
     // The store first (every replica reads it), then this process at once,
-    // also when the write fails, so the mark is never weaker here.
+    // also when the write fails, so the mark is never weaker here. A credits
+    // key is frozen in the credits store itself (every replica reads the key
+    // there on each call), before the row is written.
     try { await putRow(row); } finally { if (row.blockedWallet) addBlockedWallet(row.blockedWallet); }
     wordCache.at = 0;
     return row;
@@ -277,6 +287,27 @@ export async function markChildSafetyEvent(id, { status, reportId = null, reason
   await putRow(row);
   wordCache.at = 0;
   return row;
+}
+
+// A credits key id as a row names it: the bare id the record site writes
+// (req.creditsKeyId), or "credits:<id>" as other payer keys spell it.
+const CREDITS_KEY_ID_RE = /^(?:credits:)?([0-9a-f]{12})$/;
+/** The credits key id a payer string names, else null. */
+export const creditsKeyIdOf = (payer) => (typeof payer === "string" && !normalizePayerAddress(payer) ? CREDITS_KEY_ID_RE.exec(payer)?.[1] ?? null : null);
+// Freeze the credits key a reported row names, through the credits module's
+// operator switch (setDisabled: the key's record in the shared credits store,
+// so every replica refuses it on its next authorize). Answers exactly what was
+// enforced: credits-key-frozen, or none with the reason.
+async function freezeCreditsPayer(payer, credits) {
+  if (!payer) return { kind: "none", reason: "no payer was proven for this event" };
+  const keyId = creditsKeyIdOf(payer);
+  if (!keyId) return { kind: "none", reason: "the payer is neither a wallet nor a credits key" };
+  if (!credits || typeof credits.setDisabled !== "function") return { kind: "none", reason: "credits are off on this server, so the key could not be frozen; mark again once they are on", keyId };
+  try {
+    return (await credits.setDisabled(keyId, true)) ? { kind: "credits-key-frozen", keyId } : { kind: "none", reason: "no credits key with that id", keyId };
+  } catch (e) {
+    return { kind: "none", reason: `the credits store could not be written (${String(e?.message || e).slice(0, 120)}); mark again to retry`, keyId };
+  }
 }
 
 /** clear / pending / due from the rows. */
@@ -306,12 +337,25 @@ export function childSafetyReportStatus(now = Date.now()) {
 }
 
 /** The operator view: every row (new first), the counts and the word. */
-export async function childSafetyOperatorView(now = Date.now()) {
+export async function childSafetyOperatorView(now = Date.now(), { credits = null } = {}) {
   const rows = await allRows();
   const order = { new: 0, reported: 1, "not-reportable": 2 };
   rows.sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3) || String(a.id).localeCompare(String(b.id)));
-  const notEnforced = [...new Set(rows.filter((r) => r.status === "reported").map((r) => normalizePayerAddress(r.payer)).filter((w) => w && !isRuntimeBlockedWallet(w)))];
-  const block = { enforcing: runtimeBlockedWalletCount(), refreshMs: blockRead.refreshMs, lastReadAt: blockRead.at ? new Date(blockRead.at).toISOString() : null, readFailures: blockRead.failures, notEnforced };
+  const reported = rows.filter((r) => r.status === "reported");
+  const notEnforced = [...new Set(reported.map((r) => normalizePayerAddress(r.payer)).filter((w) => w && !isRuntimeBlockedWallet(w)))];
+  // Reported rows that name a credits key: frozen is read from the credits
+  // store now, never taken from the row, so a key thawed since reads as such.
+  const keyIds = [...new Set(reported.map((r) => creditsKeyIdOf(r.payer)).filter(Boolean))];
+  const keysNotFrozen = [];
+  for (const k of keyIds) {
+    let state = null;
+    try { state = credits && typeof credits.keyDisabledById === "function" ? await credits.keyDisabledById(k) : null; } catch { state = null; }
+    if (!state?.found || !state.disabled) keysNotFrozen.push({ keyId: k, reason: !credits ? "credits are off on this server" : state === null ? "the credits store could not be read" : !state.found ? "no credits key with that id" : "the key is not disabled" });
+  }
+  // Reported rows that name neither a wallet nor a credits key: nothing could
+  // be blocked for them.
+  const notBlockable = reported.filter((r) => !normalizePayerAddress(r.payer) && !creditsKeyIdOf(r.payer)).map((r) => ({ id: r.id, reason: r.payer ? "the payer is neither a wallet nor a credits key" : "no payer was proven for this event" }));
+  const block = { enforcing: runtimeBlockedWalletCount(), refreshMs: blockRead.refreshMs, lastReadAt: blockRead.at ? new Date(blockRead.at).toISOString() : null, readFailures: blockRead.failures, notEnforced, keysNotFrozen, notBlockable };
   return { word: wordOf(rows, now), backend: useDb() ? "pg" : "file", counts: { ...counts }, dayCap: CHILD_SAFETY_ROWS_PER_DAY, block, rows };
 }
 
