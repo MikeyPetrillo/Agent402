@@ -136,6 +136,7 @@ try {
     const push = () => {
       const hash = "0x" + randomBytes(32).toString("hex");
       const ch = rig.Challenge.from({ realm: seen.realm, method: "tempo", intent: "charge", expires: new Date(Date.now() + 90_000 + (seq++)), request: { amount: seen.request.amount, currency: seen.request.currency, decimals: 6, recipient: seen.request.recipient, methodDetails: { chainId: 4217 } }, secretKey: rig.secret });
+      rig.pushTransfer(hash, ch, "0x1111111111111111111111111111111111111111");
       return { hash, headers: { Authorization: rig.Credential.serialize({ challenge: ch, payload: { hash, type: "hash" }, source: "did:pkh:eip155:4217:0x1111111111111111111111111111111111111111" }) } };
     };
     const rowOf = async (hash) => fetch(`${rig.url}/api/refunds?tx=${hash}`).then((r) => r.json()).catch(() => null);
