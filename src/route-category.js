@@ -286,9 +286,15 @@ const splitCase = (s) => s.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z
 const asciiWords = (seg) => seg.replace(/[^a-z0-9]+/g, " ").trim();
 const nameWords = (s) => segmentWords(s.slice(0, NAME_MAX).toLowerCase(), asciiWords);
 const flatNameWords = (s) => flatWords(s.slice(0, NAME_MAX).toLowerCase(), asciiWords);
+// An exact gate: every rule below needs an "email" or an "enrich" word, and
+// each reading's words are runs of the lowercased field's own characters.
+const NAMED_GATE = /email|enrich/;
 function namedPersonalData(field) {
   if (typeof field !== "string" || !field) return null;
   const s = field.slice(0, NAME_MAX);
+  return NAMED_GATE.test(s.toLowerCase()) ? namedReadings(s) : null;
+}
+function namedReadings(s) {
   let lead = null;
   for (const n of new Set([nameWords(s), nameWords(splitCase(s)), flatNameWords(s), flatNameWords(splitCase(s))])) {
     if (NAMED_EMAIL_FINDER.test(n)) return "email_lookup";
@@ -327,15 +333,26 @@ const asText = (v) => (typeof v === "string" ? v : typeof v === "number" || type
 // (route "/api/people", name "Search API") still reads as one.
 export function routeTextOf(row, lead = leadOf, sep = " | ") {
   if (!row || typeof row !== "object") return "";
+  const f = routeFields(row);
+  return joinRouteText(f, lead(f.description), sep);
+}
+// The fields routeTextOf joins, read once: personalDataMatch joins them up to
+// four times (two readings, with and without the tags), and the index reads
+// every row of every seller through it, so each field, the identifier split
+// and the description's lead are computed once per row, not once per join
+// (scripts/test-route-category-cost.js counts the work).
+function routeFields(row) {
   let path = asText(row.route) || asText(row.path);
   if (!path && typeof row.url === "string") { try { path = new URL(row.url).pathname; } catch { path = ""; } }
   // A path is words, never segments: "/v1/people/search" is "v1 people search".
   path = path.slice(0, NORM_MAX).replace(/[\u2019']/g, "").replace(/[^\p{L}\p{N}]+/gu, " ");
   const tags = Array.isArray(row.tags) ? row.tags.map(asText).join(" ") : "";
+  const slug = asText(row.slug), name = asText(row.name);
   // An identifier (workEmailLookup, PeopleSearch) reads as its words too.
-  const ids = [path, asText(row.slug), asText(row.name)].map((x) => x.slice(0, NAME_MAX)).map((x) => { const y = splitCase(x); return y === x ? "" : y; }).filter(Boolean).join(sep);
-  return [path, asText(row.slug), asText(row.name), ids, tags, lead(asText(row.description))].join(sep);
+  const ids = [path, slug, name].map((x) => x.slice(0, NAME_MAX)).map((x) => { const y = splitCase(x); return y === x ? "" : y; }).filter(Boolean);
+  return { path, slug, name, ids, tags, description: asText(row.description) };
 }
+const joinRouteText = (f, lead, sep, tags = f.tags) => [f.path, f.slug, f.name, f.ids.join(sep), tags, lead].join(sep);
 
 // ---------------------------------------------------------------------------
 // Person data OUT: what the listing says it returns. A listing whose stated
@@ -447,6 +464,13 @@ const CHANNELS = [
   ["addresses", "addr"], ["address", "addr"], ["profiles", "prof"], ["profile", "prof"],
 ].map(([w, kind]) => [w.split(" "), kind]);
 const CHANNEL_FIRST = new Set(CHANNELS.map(([w]) => w[0]));
+// An exact gate for statesPersonOutput: every mention starts on a
+// CHANNEL_FIRST word, and outClauses only lowercases, drops apostrophes, joins
+// "e mail" (CHANNEL_FIRST holds "mail") and "linked in" and splits, so a text
+// that holds none of these words (or "linked") anywhere, read the same way,
+// has no mention.
+const CHANNEL_GATE = new RegExp([...CHANNEL_FIRST, "linked"].join("|"));
+const mayNameChannel = (text) => CHANNEL_GATE.test(String(text || "").toLowerCase().replace(/[\u2019']/g, ""));
 const wordSet = (s) => new Set(s.split(" "));
 // A verb or a preposition that takes the channel in.
 const INPUT_GOV = wordSet("validate validates validating validation verify verifies verifying verification check checks checking parse parses parsing format formats formatting normalize normalizes normalizing normalise normalises clean cleans cleaning cleanse cleanup dedupe dedupes deduplicate deduplicates send sends sending draft drafts compose composes by from via using given");
@@ -562,6 +586,9 @@ const EMAIL_KIND = /email|mail/;
 const baseOf = (w) => (EMAIL_KIND.test(w) ? "email" : /phone|mobile|cell|dial|line|number|telephone/.test(w) ? "phone" : "contact");
 /** Whether one field's text states a person's data as an output (above). */
 function statesPersonOutput(text) {
+  return mayNameChannel(text) && statedPersonOutput(text);
+}
+function statedPersonOutput(text) {
   for (const tok of outClauses(withoutDenials(text))) {
     const plain = ` ${tok.filter(isWord).join(" ")} `;
     const web = SITE_SOURCE.test(plain);
@@ -690,10 +717,12 @@ export function leadExempt(row) {
 
 // Every pattern id a text matches, in PERSONAL_DATA_PATTERNS order, read on
 // both readings (segments and flat), behind the two gates.
-function patternIds(raw, flatRaw) {
+// `flatOf` makes the flat reading on demand: a text the raw gate refuses
+// (most rows) never builds it.
+function patternIds(raw, flatOf) {
   const ids = [];
   if (!rawGate(raw)) return ids;
-  for (const t of [normalize(raw), normalizeFlat(flatRaw)]) {
+  for (const t of [normalize(raw), normalizeFlat(flatOf())]) {
     if (!PREFILTER.test(t)) continue;
     for (const p of PERSONAL_DATA_PATTERNS) {
       if (ids.includes(p.id) || !p.re.test(t)) continue;
@@ -715,7 +744,7 @@ const TAG_BLIND = new Set(["email_lookup", "contact_finder", "phone_lookup", "pe
 /** The id of the first personal-data rule the route's own text matches, or null. */
 export function personalDataMatch(row) {
   if (typeof row === "string") {
-    const ids = patternIds(row, row);
+    const ids = patternIds(row, () => row);
     const first = ids.find((id) => id !== "lead_enrichment");
     if (first) return first;
     const out = personOutput({ description: row });
@@ -726,11 +755,17 @@ export function personalDataMatch(row) {
   const named = [namedPersonalData(row.slug), namedPersonalData(row.name)];
   const strictNamed = named.find((n) => n && n !== "lead_enrichment");
   if (strictNamed) return strictNamed;
-  const all = patternIds(routeTextOf(row), routeTextOf(row, firstSentenceOf, " "));
+  // The four readings (segments and flat, with and without the tags) share
+  // one read of the row's fields and of each lead.
+  const f = routeFields(row);
+  const lead = leadOf(f.description);
+  let flatLead;
+  const flatOf = (tags) => () => joinRouteText(f, (flatLead ??= firstSentenceOf(f.description)), " ", tags);
+  const all = patternIds(joinRouteText(f, lead, " | "), flatOf(f.tags));
   const strong = all.find((id) => !TAG_BLIND.has(id));
   if (strong) return strong;
-  const untagged = { ...row, tags: [] };
-  const own = patternIds(routeTextOf(untagged), routeTextOf(untagged, firstSentenceOf, " "));
+  // Without the tags: the same text when the row has none.
+  const own = f.tags === "" ? all : patternIds(joinRouteText(f, lead, " | ", ""), flatOf(""));
   const channel = own.find((id) => id !== "lead_enrichment");
   if (channel) return channel;
   const out = personOutput(row);
@@ -747,7 +782,13 @@ export function personalDataMatch(row) {
  */
 /** Both gates, for the test that holds the raw one to be a superset. */
 export const __routeCategoryGatesForTests = Object.freeze({ rawGate, prefilter: (s) => PREFILTER.test(normalize(s)), prefilterSource: PREFILTER.source,
-  outputRegexes: Object.freeze({ PERSON_DATA_OUT, COMPANY_OUTPUT, TEXT_SOURCE, WEB_SOURCE, SITE_SOURCE }) });
+  outputRegexes: Object.freeze({ PERSON_DATA_OUT, COMPANY_OUTPUT, TEXT_SOURCE, WEB_SOURCE, SITE_SOURCE }),
+  // The two cost gates beside the readings they skip, for the test that holds
+  // each gate to pass every text its reading would act on.
+  namedGate: (field) => NAMED_GATE.test(String(field).slice(0, NAME_MAX).toLowerCase()),
+  namedRead: (field) => namedReadings(String(field).slice(0, NAME_MAX)),
+  channelGate: mayNameChannel, channelRead: statedPersonOutput,
+  channelWords: Object.freeze([...CHANNEL_FIRST]) });
 
 export function routeExcludedCategory(row) {
   return personalDataMatch(row) ? "personal_data" : null;
