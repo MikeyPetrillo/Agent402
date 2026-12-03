@@ -6465,8 +6465,10 @@ app.post("/__operator/wind-down/refunds", express.json({ limit: "4kb" }), async 
   if (req.body?.live !== true) return res.status(400).json({ error: 'a pass moves money: pass {"live": true}; GET /__operator/wind-down.json is the dry run' });
   if (!windDownOn()) return res.status(409).json({ error: "the wind-down switch is off: turn it on first (POST /__operator/wind-down) so nothing new is sold while balances are refunded" });
   const limit = Math.max(1, Math.min(50, Number.parseInt(req.body?.limit, 10) || 20));
+  // One pass at a time: run() refuses a second while one is running (409),
+  // for this route and the workflow that drives it alike.
   try { res.json(await windDownRun().run({ limit })); }
-  catch (e) { res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
+  catch (e) { res.status(e?.statusCode === 409 ? 409 : 503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
 });
 // A credits refund the card refused, after the holder agreed another method:
 // {"keyId", "action": "paid-other" | "return-to-balance", "note"}.

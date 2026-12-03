@@ -145,7 +145,7 @@ const ENTRIES = [
       "Tools: New: seller-reputation (`GET /api/seller-reputation`, wallet-only) answers the measurements behind that summary over a rolling 30-day window: each metric's score, sample and method, paywall latency buckets, each route's price comparison and router outcome, and the day-by-day history; no field counts payments, buyers or settlements.",
       "Router: An outside listing whose stated outputs hold a person's data is refused whatever other words it carries, a contact list bundled into a company record stays refused, and a vehicle listing that returns its owner's details is refused.",
       "Router: Before route-and-execute buys a listing that the personal-data rule passes but that sits near people data, a model judges the listing, and a listing judged likely to return a person's data is skipped.",
-      "Router: An answer route-and-execute bought is read before it is handed on: one that carries a person's email, name, direct line or profile link is not delivered, the buyer gets the 502 a failed seller gets, and that seller is no longer bought from.",
+      "Router: An answer route-and-execute bought is read before it is handed on: one that carries a person's email, name, direct line or profile link is not delivered, and the buyer gets the 502 a failed seller gets. What the router sent the seller is not read as the seller's answer, and a profile link in a search result's address field is not enough by itself. A seller is no longer bought from once its answers to two different buyers did this.",
       "Router: /api/find puts the web answer first when the listed tools only touch a question in passing, and maps more task words to the tools that answer them.",
     ],
   },

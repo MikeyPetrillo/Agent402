@@ -14,7 +14,7 @@ import { bootPaidWires } from "./lib/paid-wires-rig.js";
 import {
   OFFER_HEADER, OFFER_JWKS_PATH, OFFER_DID_PATH, OFFER_VERIFY_PATH, OFFER_TYP, OFFER_MAX_BYTES,
   loadOfferKeys, resetOfferKeys, offerSigningEnabled, offerJwks, offerDidDocument, didWebOf, acceptDigest, buildOfferRecord,
-  signOffer, verifyOffer, checkOfferSubmission, signedOfferFor, offerSigningCounts, offerTtlSeconds, OFFER_REASON_TEXT,
+  signOffer, verifyOffer, checkOfferSubmission, signedOfferFor, offerSigningCounts, __offerCacheKeysForTests, offerTtlSeconds, OFFER_REASON_TEXT,
   offerSignerMiddleware, offersServed, OFFER_402_HEADER_BUDGET_BYTES,
 } from "../src/offer-signing.js";
 import { verifyReceipt, signReceipt, loadReceiptKeys } from "../src/receipt-signing.js";
@@ -194,6 +194,13 @@ await test("the cache: one signature per offer, renewed at half life, bounded; a
   assert.equal(signedOfferFor("GET", undefined, { now: T0 }), null);
   for (let i = 0; i < 4500; i++) signedOfferFor("GET", headerOf({ ...PR, resource: { url: `https://example.test/api/hash?n=${i}` } }), { now: T0 });
   assert.ok(offerSigningCounts().cached <= 4000, "the cache is bounded");
+  // The key is a fixed-size digest of (method, header value), never the value.
+  const big = headerOf({ ...PR, resource: { url: `https://example.test/api/big?pad=${"z".repeat(12_000)}` } });
+  const bigOffer = signedOfferFor("GET", big, { now: T0 });
+  const keysNow = __offerCacheKeysForTests();
+  assert.ok(keysNow.length > 0 && keysNow.every((k) => typeof k === "string" && k.length === 44), "every cache key is a 32-byte digest (44 base64 characters)");
+  assert.ok(!keysNow.some((k) => k.includes("zzzz") || k.includes(big.slice(0, 40))), "no key holds the header value");
+  assert.equal(signedOfferFor("GET", big, { now: T0 + 1000 }), bigOffer, "a large header is still served from the cache");
   // Cost. A hit (every unpaid 402 after the first for a route and price):
   for (let i = 0; i < 2000; i++) signedOfferFor("GET", hv, { now: T0 + 151_500 });
   const N = 200_000;

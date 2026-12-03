@@ -5,7 +5,10 @@
 // person's own line or inbox field, a LinkedIn profile URL) is never handed
 // on. The buyer gets the 5xx a failed seller gets (the x402 middleware
 // settles only a response under 400, so nobody is charged), the seller is
-// never bought from again (stored, a verdict word in dispatchEligibility),
+// never bought from again once two distinct payers' answers held a hit
+// (stored, a verdict word in dispatchEligibility; one payer cannot bar it),
+// what the router sent the seller is an echo and never a hit, and a profile
+// URL in a search result's url field is never a hit by itself,
 // and the event names the seller, route, chain and pattern, never the
 // answer. A business's general inbox (info@, sales@ ...) is delivered.
 // Bounded and linear on 100k-character hostile answers. The operator lifts a
@@ -90,7 +93,7 @@ __resetPeopleDeliveryForTests();
   const A = listing(1);
   const secret = "jane.doe@acme.com";
   const { tool, paid } = build([A, listing(2)], { [A.url]: { owner: { email: secret } }, [listing(2).url]: { ok: 1 } });
-  const req = {};
+  const req = { ip: "198.51.100.1" };
   let threw = null, out = null;
   try { out = await tool.handler({ task: "zk proof", include: "external" }, req); } catch (e) { threw = e; }
   // The x402 middleware runs the handler first and settles only a response
@@ -100,10 +103,20 @@ __resetPeopleDeliveryForTests();
   ok(!String(threw?.message).includes(secret), "the refusal does not carry the answer");
   ok(req.__routerRun?.peopleDataRefused === "delivery" && req.__routerRun?.delivered === false, "the run records the refusal by delivery");
   await new Promise((r) => setTimeout(r, 20));
-  ok(peopleDataBarred(A.seller) && peopleDataBarred(A.url) && !peopleDataBarred(listing(2).seller), "the seller is barred, no other");
+  ok(!peopleDataBarred(A.seller) && peopleDeliveryReport().pending.some((p) => p.seller === "seller1.example" && p.payers === 1), "one payer's hit withholds the answer but does not bar the seller");
+  // The same payer again (a second IP-less retry from the same key) still does not bar it.
+  try { await build([A], { [A.url]: { owner: { email: secret } } }).tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.1" }); } catch { /* the 502 */ }
+  await new Promise((r) => setTimeout(r, 20));
+  ok(!peopleDataBarred(A.seller), "the same payer's second hit does not bar the seller");
+  // A second, distinct payer's hit bars it.
+  let threw2 = null;
+  try { await build([A], { [A.url]: { owner: { email: secret } } }).tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.2" }); } catch (e) { threw2 = e; }
+  await new Promise((r) => setTimeout(r, 20));
+  ok(threw2?.statusCode === 502, "the second payer's answer is withheld too");
+  ok(peopleDataBarred(A.seller) && peopleDataBarred(A.url) && !peopleDataBarred(listing(2).seller), "two distinct payers' hits bar the seller, no other");
   const rep = peopleDeliveryReport();
   ok(rep.sellers.some((s) => s.seller === "seller1.example" && s.pattern === "personal_email"), "the operator view lists the barred seller and the pattern");
-  ok(rep.events.length === 1 && rep.events[0].route === "/api/zk" && rep.events[0].pattern === "personal_email" && rep.events[0].chain && !JSON.stringify(rep).includes(secret)
+  ok(rep.events.length === 3 && rep.events[0].route === "/api/zk" && rep.events[0].pattern === "personal_email" && rep.events[0].chain && !JSON.stringify(rep).includes(secret)
     && Object.keys(rep.events[0]).every((k) => ["at", "seller", "route", "pattern", "chain"].includes(k)), "the event holds the seller, route, chain and pattern, never the answer");
   const v = dispatchEligibility({ routable: true, networks: ["eip155:8453"], settled: 500, payers: 50, priceUsd: 0.05, seller: A.seller });
   ok(v.eligible === false && v.reason === "people_data_delivered" && v.chains.base?.reason === "people_data_delivered", `dispatchEligibility reads the verdict word (${v.reason})`);
@@ -115,7 +128,7 @@ __resetPeopleDeliveryForTests();
   __resetPeopleDeliveryForTests();
   ok(!peopleDataBarred(A.seller), "control: cleared memory forgets it");
   await loadPeopleDelivery();
-  ok(peopleDataBarred(A.seller) && peopleDeliveryReport().events.length === 1, "the stored document restores the bar and the event");
+  ok(peopleDataBarred(A.seller) && peopleDeliveryReport().events.length === 3, "the stored document restores the bar and the events");
 }
 {
   // A business's general contacts are delivered, untouched.
@@ -130,16 +143,88 @@ __resetPeopleDeliveryForTests();
   // next candidate is tried.
   const C = listing(4), D = listing(5);
   const { tool, paid } = build([C, D], { [C.url]: () => ({ result: { contact_name: "Jane Doe" } }), [D.url]: { ok: 5 } });
-  const r = await tool.handler({ task: "zk proof", include: "external" }, {});
-  ok(paid.length === 2 && r.receipt.seller === D.seller && peopleDataBarred(C.seller), "an unpaid answer with a person's data is passed over like a failed seller, and the seller is barred");
+  const r = await tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.3" });
+  await new Promise((r) => setTimeout(r, 20));
+  ok(paid.length === 2 && r.receipt.seller === D.seller && !peopleDataBarred(C.seller), "an unpaid answer with a person's data is passed over like a failed seller; one payer does not bar it");
+  await build([C, D], { [C.url]: () => ({ result: { contact_name: "Jane Doe" } }), [D.url]: { ok: 5 } }).tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.4" });
+  await new Promise((r) => setTimeout(r, 20));
+  ok(peopleDataBarred(C.seller), "a second payer's unpaid hit bars it");
 }
 ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no seller host, nothing recorded");
+
+// --- echoes: what the router sent the seller is never a hit; the seller's own
+// person data still is.
+{
+  const sent = (params) => ({ sent: [params] });
+  ok(scanPersonData({ query: "who runs linkedin.com/in/jane-doe", results: [] }, sent({ query: "who runs linkedin.com/in/jane-doe" })) === null, "an echoed query holding a profile URL is not a hit");
+  ok(scanPersonData({ query: "who runs linkedin.com/in/jane-doe", results: [] })?.pattern === "linkedin_profile", "control: the same answer with nothing sent is a hit");
+  ok(scanPersonData({ request: { first_name: "John" }, results: [] }, sent({ first_name: "John" })) === null, "an echoed name field is not a hit");
+  ok(scanPersonData({ input: "john.smith@example.com", valid: true }, sent({ email: "john.smith@example.com" })) === null, "an echoed address is not a hit");
+  ok(scanPersonData({ echo: "find john.smith@example.com now" }, sent({ q: "find john.smith@example.com now" })) === null, "an echoed sentence holding an address is not a hit");
+  ok(scanPersonData({ q: "x" }, { sent: ["https://seller.example/api?q=jane.doe%40acme.com"] }) === null && scanPersonData({ q: "jane.doe@acme.com" }, { sent: ["https://seller.example/api?q=jane.doe%40acme.com"] }) === null, "a query-string value sent to a GET seller is an echo");
+  ok(scanPersonData({ query: "acme", owner: { email: "jane.doe@acme.com" } }, sent({ query: "acme" }))?.pattern === "personal_email", "the seller's own person data beside an echo is still a hit");
+  ok(scanPersonData({ request: { first_name: "John" }, people: [{ first_name: "Mary", last_name: "Major" }] }, sent({ first_name: "John" }))?.pattern === "person_name_field", "a name the seller added is a hit beside an echoed one");
+  ok(scanPersonData({ team: [{ name: "Jane Doe", title: "CEO" }] }, sent({ domain: "acme.com" }))?.pattern === "person_role_record", "a person-and-job record is a hit with params sent");
+  ok(scanPersonData({ team: [{ name: "Jane Doe", title: "CEO" }] }, sent({ q: "Jane Doe" })) === null, "a record whose name the buyer sent is an echo");
+  // A fragment the buyer sends does not blind the scan.
+  ok(scanPersonData({ owner: { email: "jane.doe@acme.com" } }, sent({ a: ".com", b: "acme", c: "jane" }))?.pattern === "personal_email", "sending fragments of an address does not hide it");
+  ok(scanPersonData({ contact: { first_name: "Mary" } }, sent({ k: "first_name", v: "\"first_name\"" }))?.pattern === "person_name_field", "sending a field name does not hide the field");
+  // A search seller's result list: a profile URL in a url/link field alone is not a hit.
+  const search = { query: "acme robotics", results: [{ title: "Jane Doe - Acme", url: "https://www.linkedin.com/in/janedoe", snippet: "Robotics" }, { title: "Acme", link: "https://acme.example" }] };
+  ok(scanPersonData(search, sent({ query: "acme robotics" })) === null, "a profile URL in a search result's url field alone is not a hit");
+  ok(scanPersonData({ results: [{ href: "https://linkedin.com/in/jdoe" }] }) === null, "a profile URL in a result's href alone is not a hit");
+  ok(scanPersonData({ results: [{ url: "https://www.linkedin.com/in/janedoe", seniority: "director" }] })?.pattern === "linkedin_profile", "a profile URL in a person record is a hit");
+  ok(scanPersonData({ results: [{ title: "x", url: "https://acme.example", note: "jane.doe@acme.com" }] })?.pattern === "personal_email", "a result list with the seller's own address is still a hit");
+  ok(scanPersonData({ results: [{ title: "x", snippet: "see linkedin.com/in/janedoe" }] })?.pattern === "linkedin_profile", "a profile URL in a result's text (not its url field) is a hit");
+  // Bounded: a hostile answer of many echo-shaped matches against many sent strings.
+  const many = Array.from({ length: 32 }, (_, i) => `${"q".repeat(1000)}${i}`);
+  const body = Array.from({ length: 5000 }, (_, i) => `linkedin.com/in/user${i}`).join(" ");
+  const t0 = process.hrtime.bigint();
+  const r = scanPersonData(body, { sent: many });
+  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  ok(ms < 100 && r?.pattern === "linkedin_profile", `many matches against many sent strings scan in bounded time (${ms.toFixed(1)} ms)`);
+  // Past the containment budget a match is the seller's own: 600 profile URLs
+  // each contained in one long sent string are echoes up to the budget, then a hit.
+  const ids = Array.from({ length: 600 }, (_, i) => `linkedin.com/in/u${i}`);
+  const groups = (list) => { const out = []; for (let i = 0; i < list.length; i += 40) out.push(`see ${list.slice(i, i + 40).join(" ")}`); return out; };
+  const shuffled = (list) => list.map((x, i) => list[(i * 7) % list.length]);
+  ok(scanPersonData(shuffled(ids.slice(0, 400)).join(" "), { sent: groups(ids.slice(0, 400)) }) === null, "control: 400 profile URLs each inside a sent string are all echoes");
+  ok(scanPersonData(shuffled(ids).join(" "), { sent: groups(ids) })?.pattern === "linkedin_profile", "past the containment budget a match is read as the seller's own");
+}
+
+// --- on the buy path: a seller that echoes the buyer's params is delivered
+// and never counted toward a bar.
+{
+  const G = listing(7);
+  const q = "who runs linkedin.com/in/jane-doe, contact jane.doe@acme.com";
+  const { tool } = build([G], { [G.url]: { query: q, request: { first_name: "Jane" }, results: [] } });
+  let out = null, threw = null;
+  try { out = await tool.handler({ task: "zk proof", include: "external", params: { q, first_name: "Jane" } }, { ip: "198.51.100.7" }); } catch (e) { threw = e; }
+  await new Promise((r) => setTimeout(r, 20));
+  ok(out?.result?.query === q && !threw && !peopleDeliveryReport().pending.some((p) => p.seller === "seller7.example"), `an answer echoing the buyer's params is delivered and counts toward no bar (${threw?.statusCode ?? "delivered"})`);
+}
+
+// --- the bar: distinct payers inside the window, stored, bounded.
+{
+  const H = "https://bar-window.example";
+  const day = 24 * 3600 * 1000;
+  const t = Date.parse("2026-11-01T00:00:00Z");
+  ok((await barSellerForPeopleData({ seller: H, route: "/x", pattern: "personal_email", payer: "p1", now: t }))?.barred === false, "one payer: not barred");
+  ok((await barSellerForPeopleData({ seller: H, route: "/x", pattern: "personal_email", payer: "p1", now: t + day }))?.barred === false, "the same payer again: not barred");
+  ok((await barSellerForPeopleData({ seller: H, route: "/x", pattern: "personal_email", payer: "p2", now: t + 40 * day }))?.barred === false, "a second payer after the window: not barred (the first aged out)");
+  ok((await barSellerForPeopleData({ seller: H, route: "/x", pattern: "personal_email", payer: "p3", now: t + 41 * day }))?.barred === true && peopleDataBarred(H), "a second payer inside the window: barred");
+  ok(!JSON.stringify(peopleDeliveryReport()).includes("p3"), "payer keys are never shown");
+  for (let i = 0; i < 700; i++) await barSellerForPeopleData({ seller: `https://many${i}.example`, route: "/x", pattern: "personal_email", payer: "solo" });
+  ok(peopleDeliveryReport().pending.length <= 500, `pending hosts are bounded (${peopleDeliveryReport().pending.length})`);
+}
 
 // --- the operator lifts a bar: recorded with who, when and the note, stored,
 // and the seller is bought from again.
 {
   const E = listing(6);
-  await barSellerForPeopleData({ seller: E.seller, route: "/api/zk", pattern: "personal_email" });
+  await barSellerForPeopleData({ seller: E.seller, route: "/api/zk", pattern: "personal_email", payer: "0xaaa" });
+  ok(!peopleDataBarred(E.seller), "one payer's hit alone does not bar");
+  await barSellerForPeopleData({ seller: E.seller, route: "/api/zk", pattern: "personal_email", payer: "0xbbb" });
   ok(peopleDataBarred(E.seller), "fixture: the seller is barred");
   const r = await unbarSellerForPeopleData({ seller: E.url, note: "false positive: a sample address in docs", by: "operator-token" });
   ok(r.ok && r.lifted === true && !peopleDataBarred(E.seller), "the lift unbars the seller");

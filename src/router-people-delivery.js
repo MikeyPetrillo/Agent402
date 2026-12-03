@@ -5,11 +5,22 @@
 // before an outside answer reaches the buyer, the answer is scanned for
 // person-shaped data. On a hit the answer is not delivered (the buyer gets
 // the failure a failed seller gets: a 5xx, so an x402 buyer's settlement is
-// cancelled and nobody is charged), the seller is never bought from again for
-// people data (persisted, a verdict word on /api/index?seller= and the
-// operator view), and the event is recorded for the operator: the seller's
-// host, the route path, the chain and which pattern matched, never the
-// answer.
+// cancelled and nobody is charged), and the event is recorded for the
+// operator: the seller's host, the route path, the chain and which pattern
+// matched, never the answer. The seller is never bought from again for people
+// data (persisted, a verdict word on /api/index?seller= and the operator view)
+// once answers from BAR_MIN_PAYERS distinct payers held a hit inside
+// BAR_WINDOW_MS, so one buyer cannot bar a seller by itself.
+//
+// Only the seller's own content counts. A match whose person-shaped part
+// (the address, the name value, the profile URL) equals or occurs in what
+// the router sent (the buyer's params, the query string) is an echo, never a
+// hit:
+// a seller that echoes the request is judged on what it added. Nothing is
+// cut out of the answer's own text, so a buyer cannot blind a pattern by
+// sending a fragment of it (".com", "first_name"). A
+// LinkedIn profile URL in a results list's url or link field (a search
+// result's address) is a weak signal and never a hit by itself.
 //
 // Person-shaped:
 //   personal_email   an address whose local part is two or three name-like
@@ -33,11 +44,25 @@
 // Bounded: the answer is read as text of at most SCAN_MAX characters (an
 // object is walked key by key into that budget, never serialized whole), and
 // every expression is linear in its input (bounded quantifiers only).
+import { createHash } from "node:crypto";
 import { createJsonDocument } from "./json-document.js";
 import { hostOf } from "./router-listed-only.js";
 
 export const SCAN_MAX = 262_144;
 const EVENTS_MAX = 500;
+// The bar: hits from this many distinct payers inside the window.
+export const BAR_MIN_PAYERS = 2;
+export const BAR_WINDOW_MS = 30 * 24 * 3600 * 1000;
+const PENDING_HOSTS_MAX = 500;
+const PENDING_PAYERS_MAX = 8;
+// The request's strings removed from an answer: at most this many, each of
+// at least SENT_MIN characters (shorter ones are too common to remove).
+const SENT_MAX = 32;
+const SENT_MIN = 3;
+const SENT_LEN_MAX = 1024;
+// Containment checks one scan makes; past it a match is read as the
+// seller's own (a hit), so a hostile answer cannot make the scan slow.
+const ECHO_CHECKS_MAX = 512;
 
 // A role inbox word: an address with one of these in its local part is a
 // business's general inbox, not a person's.
@@ -50,9 +75,10 @@ const GENERIC = new Set(("info sales support contact contacts hello hi hey admin
   + "wholesale export import purchasing procurement licensing affiliates affiliate sponsor sponsors social team support").split(" "));
 
 const EMAIL_RE = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,8}/g;
-const NAME_FIELD_RE = /["'](?:first|last|full|given|family|contact|person|sur)[ _-]?name["']\s{0,8}:\s{0,8}"[^"\\]{2,80}"/gi;
+const NAME_FIELD_RE = /["'](?:first|last|full|given|family|contact|person|sur)[ _-]?name["']\s{0,8}:\s{0,8}"([^"\\]{2,80})"/gi;
 const DIRECT_FIELD_RE = /["'](direct[ _-]?(?:phone|dial|line|email)|mobile(?:[ _-]?(?:phone|number))?|cell(?:[ _-]?(?:phone|number))?|personal[ _-]?(?:email|phone)|work[ _-]?email)["']\s{0,8}:\s{0,8}"([^"\\]{3,80})"/gi;
 const LINKEDIN_RE = /linkedin\.com\/in\/[A-Za-z0-9_%-]{2,100}/i;
+const LINKEDIN_ALL_RE = /linkedin\.com\/in\/[A-Za-z0-9_%-]{2,100}/gi;
 
 /** Whether an address's local part reads as a person's name (see above). */
 export function personalLocalPart(local) {
@@ -64,26 +90,80 @@ export function personalLocalPart(local) {
   return words[words.length - 1].length >= 2 && words.some((w) => w.length >= 2);
 }
 
+// The strings the router sent the seller (the buyer's params walked to their
+// leaves, and a URL's query values), longest first, bounded. Iterative.
+export function sentStrings(...sent) {
+  const out = new Set();
+  const stack = [...sent];
+  let seen = 0;
+  while (stack.length && out.size < SENT_MAX && seen++ < 10_000) {
+    const v = stack.pop();
+    if (v == null) continue;
+    if (typeof v === "object") { for (const x of (Array.isArray(v) ? v : Object.values(v))) stack.push(x); continue; }
+    const t = String(v).trim().slice(0, SENT_LEN_MAX);
+    if (t.length < SENT_MIN) continue;
+    out.add(t);
+    if (/^https?:\/\//i.test(t)) { try { for (const q of new URL(t).searchParams.values()) stack.push(q); } catch { /* not a URL */ } }
+  }
+  return [...out].sort((a, b) => b.length - a.length);
+}
+
+// Whether a matched piece of an answer is an echo of what the router sent:
+// equal to a sent string, or contained in one (case-insensitive; the
+// containment reads are bounded by ECHO_CHECKS_MAX).
+function echoCheck(sent) {
+  if (!sent || !sent.length) return () => false;
+  const exact = new Set(sent.map((x) => x.toLowerCase()));
+  const joined = sent.map((x) => x.toLowerCase()).join("\u0000");
+  let checks = 0;
+  const echoed = (piece) => {
+    const p = String(piece || "").trim().toLowerCase();
+    if (p.length < SENT_MIN || p.length > SENT_LEN_MAX) return false;
+    if (exact.has(p)) return true;
+    if (checks++ >= ECHO_CHECKS_MAX) return false;
+    return joined.includes(p);
+  };
+  return echoed;
+}
+
+// A results list's address field: a key naming a URL inside an array element
+// that holds no field about a person (no name, job, seniority or direct line
+// key), the shape of a search result. A list item that does is a person
+// record, and its profile URL is read like any other.
+const LIST_URL_KEY_RE = /^(?:url|link|href|uri|source|source[ _-]?url|page[ _-]?url|display[ _-]?url|canonical[ _-]?url)$/i;
+const PERSON_KEY_RE = /^(?:(?:first|last|full|given|family|contact|person|sur)[ _-]?name|name|person|contact|employee|member|executive|officer|job[ _-]?title|position|role|seniority|designation|job|department|direct[ _-]?(?:phone|dial|line|email)|mobile|cell|phone|email|personal[ _-]?(?:email|phone)|work[ _-]?email)$/i;
+
 // The answer as bounded text: a string as is, anything else walked key by
 // key ("key":"value" pairs, the shape the field patterns read) until SCAN_MAX
-// characters are gathered. Iterative, so a deep answer costs its size.
-export function answerText(body, max = SCAN_MAX) {
+// characters are gathered. Iterative, so a deep answer costs its size. With
+// { weak }, a
+// LinkedIn profile URL in a results list's url/link field is collected there
+// instead of in the text.
+export function answerText(body, max = SCAN_MAX, { weak = null } = {}) {
   if (typeof body === "string") return body.slice(0, max);
   if (body == null || typeof body !== "object") return String(body ?? "").slice(0, max);
   const parts = [];
   let size = 0;
   const push = (s) => { if (size < max) { const t = s.slice(0, max - size); parts.push(t); size += t.length; } };
-  const stack = [[null, body]];
+  // [key, value, the value is an array element, the value's parent is one]
+  const stack = [[null, body, false, false]];
   let seen = 0;
   while (stack.length && size < max && seen++ < 200_000) {
-    const [key, v] = stack.pop();
+    const [key, v, isItem, inItem] = stack.pop();
     const k = key == null ? "" : `"${String(key).slice(0, 80)}":`;
     if (v && typeof v === "object") {
       if (k) push(`${k} `);
-      const entries = Array.isArray(v) ? v.map((x) => [null, x]) : Object.entries(v);
-      for (let i = entries.length - 1; i >= 0; i--) stack.push(entries[i]);
-    } else if (typeof v === "string") push(`${k}"${v.replace(/["\\]/g, " ")}" `);
-    else push(`${k}${String(v)} `);
+      if (Array.isArray(v)) for (let i = v.length - 1; i >= 0; i--) stack.push([null, v[i], true, false]);
+      else {
+        const entries = Object.entries(v);
+        const resultItem = isItem && !entries.some(([ek]) => PERSON_KEY_RE.test(ek));
+        for (let i = entries.length - 1; i >= 0; i--) stack.push([entries[i][0], entries[i][1], false, resultItem]);
+      }
+    } else if (typeof v === "string") {
+      const t = v.length > max ? v.slice(0, max) : v;
+      if (weak && inItem && key != null && LIST_URL_KEY_RE.test(String(key)) && LINKEDIN_RE.test(t)) { if (weak.length < 50) weak.push(t.slice(0, 200)); continue; }
+      push(`${k}"${t.replace(/["\\]/g, " ")}" `);
+    } else push(`${k}${String(v)} `);
   }
   return parts.join("");
 }
@@ -99,7 +179,7 @@ export const ROLE_RECORD_NODES_MAX = 200_000;
 
 /** Whether an answer holds a record naming a person beside that person's job
  *  (see person_role_record above). Iterative and bounded by nodes visited. */
-export function holdsPersonRoleRecord(body) {
+export function holdsPersonRoleRecord(body, echoed = () => false) {
   if (!body || typeof body !== "object") return false;
   const stack = [body];
   let seen = 0;
@@ -111,7 +191,7 @@ export function holdsPersonRoleRecord(body) {
       const x = v[k];
       if (x && typeof x === "object") { stack.push(x); continue; }
       if (typeof x !== "string" || x.length > 80) continue;
-      if (!named && ROLE_NAME_KEY_RE.test(k) && PERSON_NAME_RE.test(x.trim())) named = true;
+      if (!named && ROLE_NAME_KEY_RE.test(k) && PERSON_NAME_RE.test(x.trim()) && !echoed(x)) named = true;
       else if (!job && ROLE_JOB_KEY_RE.test(k) && JOB_VALUE_RE.test(x)) job = true;
     }
     if (named && job) return true;
@@ -119,24 +199,29 @@ export function holdsPersonRoleRecord(body) {
   return false;
 }
 
-/** The first person-shaped pattern an answer holds, or null. Never throws. */
-export function scanPersonData(body) {
-  let text;
-  try { text = answerText(body); } catch { return null; }
+/** The first person-shaped pattern an answer holds, or null. Never throws.
+ *  `sent` is what the router sent the seller (params, the URL): a match
+ *  that echoes it is never a hit (see above). */
+export function scanPersonData(body, { sent = null } = {}) {
+  let text, echoed;
+  const weak = [];
+  try { echoed = echoCheck(sent == null ? null : sentStrings(sent)); text = answerText(body, SCAN_MAX, { weak }); } catch { return null; }
   if (!text) return null;
-  try { if (holdsPersonRoleRecord(body)) return { pattern: "person_role_record" }; } catch { /* the text patterns below still read it */ }
-  if (LINKEDIN_RE.test(text)) return { pattern: "linkedin_profile" };
+  try { if (holdsPersonRoleRecord(body, echoed)) return { pattern: "person_role_record" }; } catch { /* the text patterns below still read it */ }
+  LINKEDIN_ALL_RE.lastIndex = 0;
+  for (let m = LINKEDIN_ALL_RE.exec(text); m; m = LINKEDIN_ALL_RE.exec(text)) if (!echoed(m[0])) return { pattern: "linkedin_profile" };
   NAME_FIELD_RE.lastIndex = 0;
-  if (NAME_FIELD_RE.test(text)) return { pattern: "person_name_field" };
+  for (let m = NAME_FIELD_RE.exec(text); m; m = NAME_FIELD_RE.exec(text)) if (!echoed(m[1])) return { pattern: "person_name_field" };
   DIRECT_FIELD_RE.lastIndex = 0;
   for (let m = DIRECT_FIELD_RE.exec(text); m; m = DIRECT_FIELD_RE.exec(text)) {
     const key = m[1].toLowerCase();
     const v = m[2];
+    if (echoed(v)) continue;
     if (/email/.test(key) ? /@/.test(v) && !GENERIC.has(v.split("@")[0].toLowerCase().split(/[._+-]/)[0]) : (v.match(/[0-9]/g) || []).length >= 7) return { pattern: "direct_contact_field" };
   }
   EMAIL_RE.lastIndex = 0;
   for (let m = EMAIL_RE.exec(text); m; m = EMAIL_RE.exec(text)) {
-    if (personalLocalPart(m[0].split("@")[0])) return { pattern: "personal_email" };
+    if (personalLocalPart(m[0].split("@")[0]) && !echoed(m[0])) return { pattern: "personal_email" };
   }
   return null;
 }
@@ -145,15 +230,51 @@ export function scanPersonData(body) {
 // The sellers never bought from again, and the events, in one state document.
 const doc = createJsonDocument({ name: "router-people-delivery", log: () => {}, importFromFile: false, writeThroughFiles: false });
 const barred = new Map(); // host -> { at, pattern }
+// host -> [{ p, at }]: the payers (hashed) whose answers from the host held a
+// hit, inside the window; the host is barred at BAR_MIN_PAYERS distinct ones.
+const pending = new Map();
 let events = [];
 let loaded = false;
 
 let lifts = [];
+
+// A payer key as stored: a short hash, never the wallet or address itself.
+// No payer key is one anonymous key, so it counts once.
+function payerHash(payer) {
+  return createHash("sha256").update(`people-bar\n${String(payer || "anonymous")}`).digest("hex").slice(0, 16);
+}
+// Two hit lists merged: one entry per payer (its latest), inside the window,
+// the newest PENDING_PAYERS_MAX kept.
+function mergeHits(a, b, now) {
+  const by = new Map();
+  for (const h of [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])]) {
+    if (!h || typeof h.p !== "string") continue;
+    const t = Date.parse(h.at);
+    if (!Number.isFinite(t) || now - t > BAR_WINDOW_MS) continue;
+    const prev = by.get(h.p);
+    if (!prev || Date.parse(prev.at) < t) by.set(h.p, { p: h.p.slice(0, 32), at: String(h.at) });
+  }
+  return [...by.values()].sort((x, y) => String(x.at).localeCompare(String(y.at))).slice(-PENDING_PAYERS_MAX);
+}
+// The newest PENDING_HOSTS_MAX hosts kept (Map or plain object).
+function trimPending(m) {
+  if (m instanceof Map) { while (m.size > PENDING_HOSTS_MAX) m.delete(m.keys().next().value); return m; }
+  const keys = Object.keys(m);
+  if (keys.length <= PENDING_HOSTS_MAX) return m;
+  const newest = (k) => String((m[k] || []).at(-1)?.at || "");
+  const keep = keys.sort((x, y) => newest(x).localeCompare(newest(y))).slice(-PENDING_HOSTS_MAX);
+  return Object.fromEntries(keep.map((k) => [k, m[k]]));
+}
+
 function absorb(body) {
   if (!body || typeof body !== "object") return;
   for (const [host, v] of Object.entries(body.sellers || {})) if (!barred.has(host) && v && typeof v === "object") barred.set(host, { at: String(v.at || ""), pattern: String(v.pattern || "") });
   // A bar the stored document no longer holds was lifted by the operator.
   if (body.sellers && typeof body.sellers === "object") for (const host of [...barred.keys()]) if (!Object.prototype.hasOwnProperty.call(body.sellers, host)) barred.delete(host);
+  if (body.pending && typeof body.pending === "object") {
+    for (const [host, list] of Object.entries(body.pending)) if (Array.isArray(list)) pending.set(host, mergeHits(pending.get(host), list, Date.now()));
+    trimPending(pending);
+  }
   if (Array.isArray(body.lifts)) lifts = body.lifts.slice(-EVENTS_MAX);
   if (Array.isArray(body.events)) {
     const have = new Set(events.map((e) => `${e.at}|${e.seller}|${e.route}`));
@@ -173,27 +294,40 @@ export function peopleDataBarred(ref) {
   return !!host && barred.has(host);
 }
 
-/** Bar the seller and record the event (host, route path, chain, pattern; never the answer). */
-export async function barSellerForPeopleData({ seller, route, pattern, chain = null, now = Date.now() } = {}) {
+/** Record a hit: the event (host, route path, chain, pattern; never the
+ *  answer) and the payer whose answer held it. The seller is barred once
+ *  BAR_MIN_PAYERS distinct payers' answers held a hit inside BAR_WINDOW_MS.
+ *  Resolves { ok, barred }, or false with no seller host. */
+export async function barSellerForPeopleData({ seller, route, pattern, chain = null, payer = null, now = Date.now() } = {}) {
   const host = hostOf(seller);
   if (!host) return false;
   const at = new Date(now).toISOString();
   let path = String(route || "");
   try { path = new URL(path).pathname; } catch { /* a route path already */ }
+  const hit = { p: payerHash(payer), at };
   const event = { at, seller: host, route: path.replace(/^(?:GET|POST|PUT|PATCH|DELETE)\s+/i, "").slice(0, 200), pattern: String(pattern || "").slice(0, 40), ...(chain ? { chain: String(chain).slice(0, 40) } : {}) };
-  if (!barred.has(host)) barred.set(host, { at, pattern: event.pattern });
+  const hits = mergeHits(pending.get(host), [hit], now);
+  pending.delete(host);
+  pending.set(host, hits);
+  trimPending(pending);
+  if (!barred.has(host) && hits.length >= BAR_MIN_PAYERS) barred.set(host, { at, pattern: event.pattern });
   events = [...events, event].slice(-EVENTS_MAX);
   try {
     const r = await doc.update((body) => {
       const b = body && typeof body === "object" ? body : {};
       const sellers = { ...(b.sellers || {}) };
-      if (!sellers[host]) sellers[host] = { at, pattern: event.pattern };
-      return { ...b, v: 1, sellers, events: [...(Array.isArray(b.events) ? b.events : []), event].slice(-EVENTS_MAX) };
+      const stored = { ...(b.pending && typeof b.pending === "object" ? b.pending : {}) };
+      const merged = mergeHits(stored[host], [hit], now);
+      delete stored[host];
+      if (!sellers[host] && merged.length >= BAR_MIN_PAYERS) sellers[host] = { at, pattern: event.pattern };
+      if (!sellers[host]) stored[host] = merged;
+      return { ...b, v: 1, sellers, pending: trimPending(stored), events: [...(Array.isArray(b.events) ? b.events : []), event].slice(-EVENTS_MAX) };
     });
-    return r?.ok !== false;
+    if (r?.ok !== false && r?.body) absorb(r.body);
+    return { ok: r?.ok !== false, barred: barred.has(host) };
   } catch (e) {
     console.warn(`[sor] people-delivery store write failed: ${String(e?.message || e).slice(0, 160)}`);
-    return false;
+    return { ok: false, barred: barred.has(host) };
   }
 }
 
@@ -204,6 +338,7 @@ export async function unbarSellerForPeopleData({ seller, note = "", by = "operat
   const host = hostOf(seller);
   if (!host) return { ok: false, lifted: false, error: "seller must be an origin, URL or host" };
   const was = barred.has(host);
+  pending.delete(host);
   const lift = { at: new Date(now).toISOString(), seller: host, by: String(by).slice(0, 40), note: String(note ?? "").slice(0, 300), wasBarred: was };
   barred.delete(host);
   lifts = [...lifts, lift].slice(-EVENTS_MAX);
@@ -212,7 +347,9 @@ export async function unbarSellerForPeopleData({ seller, note = "", by = "operat
       const b = body && typeof body === "object" ? body : {};
       const sellers = { ...(b.sellers || {}) };
       delete sellers[host];
-      return { ...b, v: 1, sellers, lifts: [...(Array.isArray(b.lifts) ? b.lifts : []), lift].slice(-EVENTS_MAX) };
+      const stored = { ...(b.pending && typeof b.pending === "object" ? b.pending : {}) };
+      delete stored[host];
+      return { ...b, v: 1, sellers, pending: stored, lifts: [...(Array.isArray(b.lifts) ? b.lifts : []), lift].slice(-EVENTS_MAX) };
     });
     return { ok: r?.ok !== false, lifted: was, lift };
   } catch (e) {
@@ -226,9 +363,11 @@ export function peopleDeliveryReport() {
     loaded,
     lifts: [...lifts].reverse(),
     sellers: [...barred.entries()].map(([host, v]) => ({ seller: host, at: v.at, pattern: v.pattern })).sort((a, b) => a.at.localeCompare(b.at)),
+    // Hosts with a hit not yet barred: the distinct payers so far, never who.
+    pending: [...pending.entries()].filter(([host, h]) => !barred.has(host) && h.length).map(([host, h]) => ({ seller: host, payers: h.length, last: h.at(-1).at })),
     events: [...events].reverse(),
   };
 }
 
 /** Tests only: forget the in-memory state. */
-export function __resetPeopleDeliveryForTests() { barred.clear(); events = []; lifts = []; }
+export function __resetPeopleDeliveryForTests() { barred.clear(); pending.clear(); events = []; lifts = []; }

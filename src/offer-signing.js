@@ -243,8 +243,13 @@ export function checkOfferSubmission(b, { keys = offerKeys().keys, now = Date.no
   return { valid: v.valid, reason: v.reason, ...(v.reason ? { detail: OFFER_REASON_TEXT[v.reason] || null } : {}), kid: v.kid ?? null, record: v.record ?? null, checks: v.checks ?? null };
 }
 
-// Signed offers by (method, PAYMENT-REQUIRED value): { jws, renewAt }.
+// Signed offers by (method, PAYMENT-REQUIRED value): { jws, renewAt }. The
+// key is the SHA-256 of the pair (32 bytes), never the header value itself,
+// so a full cache of large 402 headers keeps only its signatures.
 const cache = new Map();
+const cacheKey = (method, headerValue) => createHash("sha256").update(`${method}\n${headerValue}`).digest("base64");
+/** Tests only: the cache's keys. */
+export function __offerCacheKeysForTests() { return [...cache.keys()]; }
 const counts = { hits: 0, signed: 0, skipped: 0, failed: 0, withheld: 0 };
 /** Counts for the operator view and the perf check; never a key. */
 export function offerSigningCounts() { return { ...counts, cached: cache.size }; }
@@ -256,7 +261,7 @@ export function offerSigningCounts() { return { ...counts, cached: cache.size };
  */
 export function signedOfferFor(method, headerValue, { iss = null, now = Date.now(), signer = offerKeys().signer } = {}) {
   if (!signer || typeof headerValue !== "string" || !headerValue) return null;
-  const key = `${method} ${headerValue}`;
+  const key = cacheKey(method, headerValue);
   const hit = cache.get(key);
   if (hit && now < hit.renewAt) { counts.hits++; return hit.jws; }
   try {

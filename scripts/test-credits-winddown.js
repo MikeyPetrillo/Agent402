@@ -13,6 +13,9 @@
 //   - card monitors: the unused part of the paid period is refunded on that
 //     invoice, the subscription canceled, once; a disputed one is not refunded;
 //   - wallet monitors: the unused part is booked owed once, the subscription ended;
+//   - one live pass at a time (a second is refused 409), and a card monitor's
+//     refund is measured from the wind-down start stamped once in the book,
+//     so passes at different times send the same amount;
 //   - the switch stops credit and monitor sales and every offering surface,
 //     while a key already issued keeps its holder surfaces;
 //   - the script prints counts and totals only and moves nothing on a dry run.
@@ -32,10 +35,11 @@ process.env.CREDITS_SALES = "on";
 looseCreditsChecks();
 
 const { createCredits, hashKey, CREDIT_PACKS } = await import("../src/credits.js");
-const { createWindDownRun, memoryWindDownBook } = await import("../src/credits-winddown.js");
+const { createWindDownRun, memoryWindDownBook, windDownBook } = await import("../src/credits-winddown.js");
 const W = await import("../src/wind-down.js");
 const S = await import("../src/credits-sales.js");
 const { windDownMain, planLines } = await import("./credits-winddown-refund.js");
+const serverSourceText = () => readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -179,6 +183,45 @@ ok(other.status === "paid-other" && recOf(K5.key).refundRequest.state === "done"
 const nAfter = Object.keys(made).length;
 await run.run({ limit: 50 });
 ok(Object.keys(made).length === nAfter && (await run.plan()).credits.refund.count === 0, `a pass after both actions sends nothing, and the balance handed back is not refunded again (${JSON.stringify(Object.values(made).slice(nAfter))})`);
+
+// ---- 4b. one pass at a time; amounts from the stamped start ----------------------
+{
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const slow = createWindDownRun({ credits: { windDownPlan: async () => { await gate; return []; } }, book: memoryWindDownBook(), now: () => clock, log: () => {} });
+  const first = slow.run({ limit: 5 });
+  let second = null;
+  try { await Promise.race([slow.run({ limit: 5 }), new Promise((r) => setTimeout(r, 200))]); } catch (e) { second = e; }
+  ok(second?.statusCode === 409 && /already running/.test(second.message), "a second live pass while one runs is refused 409");
+  release();
+  const r = await first;
+  ok(r && r.credits, "the first pass finishes");
+  let third = null;
+  try { third = await slow.run({ limit: 5 }); } catch (e) { third = e; }
+  ok(third && third.credits, "after it ends, a new pass runs");
+  ok(/res\.status\(e\?\.statusCode === 409 \? 409 : 503\)/.test(serverSourceText()), "the operator route answers the refusal 409");
+
+  const book4 = memoryWindDownBook();
+  const store4 = new Map();
+  const t0 = clock;
+  const at = (t) => createWindDownRun({ subs: { _store: store4 }, stripe, book: book4, now: () => t, log: () => {} });
+  await at(t0).run({ limit: 5 });
+  const stamp = (await book4.get("meta:start"))?.at;
+  ok(stamp === new Date(t0).toISOString(), "the first live pass stamps the wind-down start in the book");
+  store4.set("sub_b", { subId: "sub_b", status: "active" });
+  subsStripe.subs.sub_b = { id: "sub_b", status: "active", latest_invoice: "in_b", ...periodFor(t0 - 10 * DAY, 30) };
+  subsStripe.invoices.in_b = { id: "in_b", amount_paid: 300, payment_intent: "pi_sub_b" };
+  charges.pi_sub_b = { amount: 300, amount_refunded: 0 };
+  await at(t0 + 5 * DAY).run({ limit: 5 });
+  ok(refundsOn("pi_sub_b") === Math.floor(300 * (20 / 30)), `a pass five days later refunds from the stamped start, not its own clock (${refundsOn("pi_sub_b")} cents, not ${Math.floor(300 * (15 / 30))})`);
+  ok((await book4.get("meta:start"))?.at === stamp, "a later pass never moves the stamp");
+  const { createJsonDocument } = await import("../src/json-document.js");
+  const docBook = windDownBook(createJsonDocument({ name: "wind-down-book-test", file: join(DIR, "wind-down-book.json"), log: () => {} }));
+  const once1 = await docBook.putOnce("meta:start", { kind: "meta", at: "2026-12-01T00:00:00.000Z" });
+  const once2 = await docBook.putOnce("meta:start", { kind: "meta", at: "2026-12-09T00:00:00.000Z" });
+  ok(once1.at === "2026-12-01T00:00:00.000Z" && once2.at === once1.at && (await docBook.get("meta:start")).at === once1.at, "the stored book writes the start once and hands back the first stamp");
+  ok(!(await at(t0).needsOtherMethod()).some((x) => x.subId === undefined) && (await at(t0).plan()).cardMonitors.refunded.count === 1, "the stamp is not read as a monitor in the plan or the list");
+}
 
 // ---- 5. the switch ------------------------------------------------------------
 ok(W.windDownOn() === false && S.creditsSalesEnabled() === true && W.monitorSalesEnabled() === true, "control: off by default, credits and monitors are on sale");

@@ -1259,19 +1259,25 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           }
           // THE ANSWER IS READ BEFORE IT IS HANDED ON. An answer holding a
           // person's data (src/router-people-delivery.js scanPersonData) is
-          // not delivered: the seller is never bought from again for people
-          // data and the event is recorded (never the answer), and the buyer
-          // gets the failure a failed seller gets, a 502, so an x402 buyer's
-          // settlement is cancelled and nobody is charged. Money that left
-          // for it stays booked as spent; no other seller is tried after a
-          // paid one, and an unpaid one is passed over like a failed one.
+          // not delivered: the event is recorded (never the answer), and the
+          // buyer gets the failure a failed seller gets, a 502, so an x402
+          // buyer's settlement is cancelled and nobody is charged. Only the
+          // seller's own content is read: what the router sent it (the
+          // params, the URL's query) is an echo, never a hit. The seller is
+          // never bought from again for people data once answers to two
+          // distinct payers held a hit, so one buyer cannot bar it. Money
+          // that left for it stays booked as spent; no other seller is tried
+          // after a paid one, and an unpaid one is passed over like a failed
+          // one.
           {
-            const hit = scanPersonData(paid.result);
+            const hit = scanPersonData(paid.result, { sent: [params, extBody, extUrl] });
             if (hit) {
               const unpaidHit = !paid.quote && !paid.receipt;
               const spentUsd = unpaidHit ? 0 : (paid.quote ? paid.quote.usd : extUsd);
-              void barSellerForPeopleData({ seller: ext.seller || ext.url, route: ext.route || ext.url, pattern: hit.pattern, chain: chainCaip2 });
-              console.warn(`[sor] ${chain} seller ${ext.seller} delivered personal data (${hit.pattern}): not delivered, seller barred`);
+              const sellerRef = ext.seller || ext.url;
+              void barSellerForPeopleData({ seller: sellerRef, route: ext.route || ext.url, pattern: hit.pattern, chain: chainCaip2, payer: spendPayer })
+                .then((r) => console.warn(`[sor] ${chain} seller ${ext.seller} delivered personal data (${hit.pattern}): not delivered${r?.barred ? ", seller barred" : ""}`))
+                .catch(() => {});
               traceStep(req, "outcome", { origin: ext.seller, ok: false, peopleData: hit.pattern, servedUnpaid: unpaidHit });
               if (!unpaidHit) recordUnreported(paid.paidTo);
               adjustSpend(spendHandle, spentUsd);
