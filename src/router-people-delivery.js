@@ -166,7 +166,9 @@ const BUSINESS_WORDS = new Set(("company business org organization organisation 
 function keyWords(k) {
   return normKey(k).slice(0, 200).replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/);
 }
-const businessKey = (k) => keyWords(k).some((w) => BUSINESS_WORDS.has(w));
+// One lowercase word or number (most keys): looked up as it is, no split.
+const ONE_WORD_KEY_RE = /^[a-z0-9]{1,40}$/;
+const businessKey = (k) => (ONE_WORD_KEY_RE.test(k) ? BUSINESS_WORDS.has(k) : keyWords(k).some((w) => BUSINESS_WORDS.has(w)));
 const LINKEDIN_RE = /linkedin\.com\/in\/[A-Za-z0-9_%-]{2,100}/i;
 const LINKEDIN_ALL_RE = /linkedin\.com\/in\/[A-Za-z0-9_%-]{2,100}/gi;
 
