@@ -58,4 +58,40 @@ ok(personalDataMatch({ route: "/v1/people-search", name: "People Search" }) === 
 ok(personalDataMatch({ route: "/v1/peo'ple-search", name: "x" }) === "people_search", "an apostrophe inside the word does not slip past the gate");
 ok(personalDataMatch({ route: "/v1/dns", name: "DNS lookup", description: "Resolve A records." }) === null, "an ordinary tool skips at the raw gate");
 
+// The two cost gates (the index reads every row of every seller through the
+// rule, so a row with no channel word, or a name with no "email" or
+// "enrich", skips the readings): each may only skip text its reading would
+// not act on. Checked on the readings' own words rewritten the ways a
+// listing writes them (case, separators, apostrophes, brackets, "e-mail",
+// "linked in", a Kelvin sign), in phrases and in random text.
+{
+  const channel = [...G.channelWords, "e-mail", "E mail", "e mails", "linked in urls", "Linked-In URL"];
+  const named = ["email", "emails", "e-mail", "enrich", "enrichment", "Enriched", "finder", "lookup", "person", "contacts", "leads", "work", "\u212Aelvin"];
+  const outPhrases = (w) => [`returns ${w}`, `employee ${w}`, `${w} of executives`, `work ${w} and phone numbers`, `get ${w} from websites`, `find the ${w}`];
+  const namedPhrases = (w) => [`${w} finder`, `find work ${w}`, `${w} enrichment for leads`, `enrich person ${w}`, `${w} lookup`];
+  const rewrite = (t, i) => {
+    const s = seps[i % seps.length];
+    const cased = i % 3 === 0 ? t.toUpperCase() : i % 3 === 1 ? t.replace(/\b\w/g, (c) => c.toUpperCase()) : t;
+    const apos = i % 5 === 0 ? cased.replace(/(\w{2})(\w)/, "$1'$2") : i % 5 === 1 ? cased.replace(/(\w{2})(\w)/, "$1\u2019$2") : cased;
+    return i % 7 === 0 ? `(${apos.replace(/ /g, s)})` : i % 7 === 1 ? `x [${apos}] y` : apos.replace(/ /g, s);
+  };
+  let acted = 0, skipped = 0;
+  const holds = (gate, read, text, what) => {
+    const r = read(text);
+    if (r) acted++;
+    if (!gate(text)) { skipped++; ok(!r, `the ${what} gate skips only text its reading does not act on: ${JSON.stringify(text)}`); }
+  };
+  for (const [i, w] of channel.entries()) for (const [k, p] of outPhrases(w).entries()) for (let v = 0; v < 6; v++) holds(G.channelGate, G.channelRead, rewrite(p, i + k + v), "channel");
+  for (const [i, w] of named.entries()) for (const [k, p] of namedPhrases(w).entries()) for (let v = 0; v < 6; v++) holds(G.namedGate, G.namedRead, rewrite(p, i + k + v), "name");
+  const noise = ["data", "api", "for", "o'", "x", "\u2019s", "(", ")", "[", "]", "\"", "-", "e", "mail", "linked", "in", "été", "ma", "il"];
+  for (let i = 0; i < 20000; i++) {
+    const parts = [];
+    for (let j = 0; j < 2 + rnd(8); j++) parts.push(rnd(3) ? noise[rnd(noise.length)] : rnd(2) ? channel[rnd(channel.length)] : named[rnd(named.length)]);
+    const text = parts.join(seps[rnd(seps.length)]);
+    holds(G.channelGate, G.channelRead, text, "channel");
+    holds(G.namedGate, G.namedRead, text, "name");
+  }
+  ok(acted > 1000 && skipped > 1000, `the gates were read on texts both readings act on (${acted}) and texts they skip (${skipped})`);
+}
+
 console.log(`test-route-category-gate: ${n} assertions OK`);

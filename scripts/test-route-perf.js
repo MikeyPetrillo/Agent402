@@ -60,10 +60,16 @@ const REBUILD_GAP = bound(150, 9);
 // src/seller-tool-cap.js; this suite lifts the live one).
 const PROD_SELLER_TOOL_CAP = 5000;
 const STORE_TURN = bound(25, 1.5);
+// The first query on the prod-sized fixture: the index build, which runs the
+// personal-data rule and the listing screens on every row. Laptop 2.0 s
+// (148x the baseline) after the rule's readings were shared and gated; a rule
+// that read each row's text twice over measured 4.4 s locally (326x) and
+// 10.0 s on a runner (352x its 28.4 ms baseline).
+const FIRST_QUERY = bound(3000, 240);
 // Registry rows seeded for the large seller, so the seller-context walk in one
 // turn (the pre-fold code) is several times BG_GAP on any machine.
 const REGISTRY_ROWS = 4_000_000;
-console.log(`# route ${ROUTE.note}; memo ${MEMO.note}; background gap ${BG_GAP.note}; rebuild gap ${REBUILD_GAP.note}`);
+console.log(`# route ${ROUTE.note}; memo ${MEMO.note}; background gap ${BG_GAP.note}; rebuild gap ${REBUILD_GAP.note}; first query ${FIRST_QUERY.note}`);
 const cache = _cacheForTests();
 
 // ---------------------------------------------------------------- 3. maintenance (small pool)
@@ -153,6 +159,7 @@ const cache = _cacheForTests();
   console.log(`# fixture: ${cache.size} sellers, ${totalRemoteTools} remote tools, built in ${(performance.now() - t0).toFixed(0)} ms`);
   ok(totalRemoteTools > 100000, `fixture is prod-sized (${totalRemoteTools} rows; prod 2026-09-18 had 108,095)`);
   const tw = performance.now();
+  const twOurs = oursMs();
   // warmRouteIndex() builds the candidate index ahead of the first query (startCrawler
   // schedules it 30 s after the warm start), so the first buyer after a deploy does
   // not pay the ~1 s build; idempotent, and the query afterwards is the fast path.
@@ -160,7 +167,9 @@ const cache = _cacheForTests();
   ok(warmed > 1000, `warmRouteIndex builds the index off the query path (indexed ${warmed} tools)`);
   ok(warmRouteIndex() === warmed, "a second warm is a no-op (nothing pending, nothing stale)");
   routeQuery({ query: "warm up", top: 3, include: "all", ...ctx });
+  const firstOurs = oursMs() - twOurs;
   console.log(`# first query (index build + decoration of every entry): ${(performance.now() - tw).toFixed(0)} ms`);
+  ok(firstOurs < FIRST_QUERY.ms, `the first query, index build and decoration of every row, is ${firstOurs.toFixed(0)} ms (${FIRST_QUERY.note})`);
   const stats = _routeIndexStatsForTest();
   ok(stats.indexedTools === totalRemoteTools && stats.vocabulary > 3000, `index covers every remote row (${stats.indexedTools}) over a ${stats.vocabulary}-token vocabulary`);
 
