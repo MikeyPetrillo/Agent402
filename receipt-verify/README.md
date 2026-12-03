@@ -122,7 +122,10 @@ accept that asks for more than a day (a week and an hour for a Circle Gateway
 batched accept, `extra.name` `GatewayWalletBatched`) is refused as
 `timeout_too_long`; when the offer also signs each accept's window (the
 record's `maxTimeoutSeconds` list), an accept that asks for more than its
-signed window is refused the same way.
+signed window is refused the same way. Where two accepts share a digest, a
+`paymentRequired` that holds the signed list in full and in order is held
+position by position; a single `accept` or a shortened list is held to the
+shortest window signed for that digest.
 
 ## Without the package
 

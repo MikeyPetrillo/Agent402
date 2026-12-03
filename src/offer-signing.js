@@ -142,7 +142,11 @@ const OFFER_MAX_TIMEOUT_SECONDS = 24 * 3600;
 const OFFER_GATEWAY_MAX_TIMEOUT_SECONDS = 7 * 24 * 3600 + 3600;
 const signedTimeoutsReadable = (r) => r.maxTimeoutSeconds === undefined
   || (Array.isArray(r.maxTimeoutSeconds) && r.maxTimeoutSeconds.length === r.accepts.length && r.maxTimeoutSeconds.every((t) => t === null || (Number.isInteger(t) && t >= 0)));
-function offerTimeoutProblem(a, record) {
+// `position` is the accept's index in the signed list when the list checked is
+// that list in full and in order; otherwise (one accept, or a shortened list)
+// the accept is held to the SHORTEST window signed for its digest, so two
+// accepts that share a digest never lend each other the longer window.
+function offerTimeoutProblem(a, record, position = null) {
   const raw = a?.maxTimeoutSeconds;
   if (raw == null) return null;
   const n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN;
@@ -152,7 +156,11 @@ function offerTimeoutProblem(a, record) {
   if (Array.isArray(record.maxTimeoutSeconds)) {
     const d = acceptDigest(a);
     let bound = null;
-    record.accepts.forEach((x, i) => { if (x === d && Number.isInteger(record.maxTimeoutSeconds[i])) bound = Math.max(bound ?? 0, record.maxTimeoutSeconds[i]); });
+    if (position != null && record.accepts[position] === d) {
+      if (Number.isInteger(record.maxTimeoutSeconds[position])) bound = record.maxTimeoutSeconds[position];
+    } else {
+      record.accepts.forEach((x, i) => { if (x === d && Number.isInteger(record.maxTimeoutSeconds[i])) bound = Math.min(bound ?? Infinity, record.maxTimeoutSeconds[i]); });
+    }
     if (bound != null && n > bound) return "timeout_too_long";
   }
   return null;
@@ -258,7 +266,8 @@ export function verifyOffer(jws, { keys = offerKeys().keys, method, resource, ac
     if (list.some(acceptAmountsDisagree)) { checks.accepts = false; return fail("amount_fields_disagree"); }
     checks.accepts = list.length > 0 && list.length <= ACCEPTS_MAX && list.every((a) => listed.has(acceptDigest(a)));
     if (!checks.accepts) return fail("accept_not_in_offer");
-    const late = list.map((a) => offerTimeoutProblem(a, record)).find(Boolean);
+    const inOrder = list.length === record.accepts.length && list.every((a, i) => acceptDigest(a) === record.accepts[i]);
+    const late = list.map((a, i) => offerTimeoutProblem(a, record, inOrder ? i : null)).find(Boolean);
     if (late) { checks.accepts = false; return fail(late); }
   }
   return out(true, null, { kid: head.kid, record, checks });

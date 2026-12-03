@@ -703,7 +703,10 @@ so is an accept whose `amount` and `maxAmountRequired` both appear and differ
 (`binding_unreadable`). The accept digest does not cover `maxTimeoutSeconds`:
 an accept that asks for a longer payment window than `MAX_VALIDITY_SECONDS`
 (a week and an hour for a Circle Gateway batched accept), or than the window
-the offer signed for it, is refused (`timeout_too_long`).
+the offer signed for it, is refused (`timeout_too_long`). Where two accepts
+share a digest, the full signed list in order is held position by position,
+and a single accept or a shortened list to the shortest window signed for
+that digest.
 
 The offer keys are their own key set, published at
 `/.well-known/agent402-offer-jwks.json` (pass `keys` to check offline), under

@@ -84,6 +84,13 @@ ok(code === 0 && /check <receipt>/.test(lines.join("")), "--help prints the usag
     && verifyOffer(offer, { keys: opin, now, accept: { ...acc, maxTimeoutSeconds: 604900, extra: { name: "GatewayWalletBatched" } } }).valid
     && verifyOffer(offer, { keys: opin, now, accept: { ...acc, maxTimeoutSeconds: 608401, extra: { name: "GatewayWalletBatched" } } }).reason === "timeout_too_long"
     && verifyOffer(offer, { keys: opin, now, accept: { ...acc, maxTimeoutSeconds: "soon" } }).reason === "binding_unreadable", "an offer that signs no window holds an accept to a day (a gateway accept to a week and an hour)");
+  const twinA = { ...acc, maxTimeoutSeconds: 60 }, twinB = { ...acc, maxTimeoutSeconds: 600 };
+  const twinOffer = mintOffer(CUR, "cur", orec({ accepts: [acceptDigest(acc), acceptDigest(acc)], maxTimeoutSeconds: [60, 600] }));
+  ok(verifyOffer(twinOffer, { keys: opin, now, paymentRequired: { ...pr, accepts: [twinA, twinB] } }).valid
+    && verifyOffer(twinOffer, { keys: opin, now, accept: twinA }).valid
+    && verifyOffer(twinOffer, { keys: opin, now, paymentRequired: { ...pr, accepts: [twinB, twinA] } }).reason === "timeout_too_long"
+    && verifyOffer(twinOffer, { keys: opin, now, accept: twinB }).reason === "timeout_too_long"
+    && verifyOffer(twinOffer, { keys: opin, now, paymentRequired: { ...pr, accepts: [twinB] } }).reason === "timeout_too_long", "accepts sharing a digest are held to their own position's window, else the shortest");
   ok(verifyOffer(mintOffer(CUR, "cur", orec({ maxTimeoutSeconds: [300, 300] })), { keys: opin, now }).reason === "unexpected_record", "a signed window list that does not line up with the accepts is refused");
   ok(verifyOffer(offer, { keys: opin, now, resource: "https://seller.example/api/x" }).reason === "resource_mismatch" && verifyOffer(offer, { keys: opin, now, method: "GET" }).reason === "method_mismatch", "another resource or method is refused");
   ok(verifyOffer(mintOffer(OTHER, "zzz", orec()), { keys: opin, now }).reason === "unknown_kid", "an offer under an unpinned key id is unknown_kid");

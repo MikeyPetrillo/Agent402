@@ -353,6 +353,13 @@ const advisoryWarnings = [];
     && (await verifyOffer(timedJws, { keys: doc.keys, now: now + 60_000, accept: { ...timedPr.accepts[0], maxTimeoutSeconds: 301 } })).reason === "timeout_too_long"
     && (await verifyOffer(jws, { keys: doc.keys, now: now + 60_000, accept: { ...acc, maxTimeoutSeconds: 86400 } })).valid
     && (await verifyOffer(jws, { keys: doc.keys, now: now + 60_000, accept: { ...acc, maxTimeoutSeconds: 86401 } })).reason === "timeout_too_long", "verifyOffer: the signed window holds, and past MAX_VALIDITY_SECONDS is refused");
+  const twinPr = { ...pr, accepts: [{ ...acc, maxTimeoutSeconds: 60 }, { ...acc, maxTimeoutSeconds: 600 }] };
+  const twinJws = srv.signOffer(srv.buildOfferRecord({ iss: "did:web:x.test", method: "POST", paymentRequired: twinPr, now, ttlSeconds: 300 }), signer);
+  const tv = (o) => verifyOffer(twinJws, { keys: doc.keys, now: now + 60_000, ...o });
+  ok((await tv({ paymentRequired: twinPr })).valid && (await tv({ accept: twinPr.accepts[0] })).valid
+    && (await tv({ paymentRequired: { ...twinPr, accepts: [twinPr.accepts[1], twinPr.accepts[0]] } })).reason === "timeout_too_long"
+    && (await tv({ accept: twinPr.accepts[1] })).reason === "timeout_too_long"
+    && (await tv({ paymentRequired: { ...twinPr, accepts: [twinPr.accepts[1]] } })).reason === "timeout_too_long", "verifyOffer: accepts sharing a digest are held to their own position's window, else the shortest");
   ok(offerAcceptDigest(acc) === srv.acceptDigest(acc) && offerAcceptDigest({ ...acc, amount: undefined, maxAmountRequired: "7" }) === srv.acceptDigest({ ...acc, amount: undefined, maxAmountRequired: "7" }), "verifyOffer: the accept digest is the server's");
   const [h, , s] = jws.split(".");
   const tampered = `${h}.${Buffer.from(JSON.stringify({ ...rec, resource: "https://x.test/api/other" })).toString("base64url")}.${s}`;
