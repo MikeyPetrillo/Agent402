@@ -12,6 +12,7 @@
 //      wallet sentence matches setup (a wallet only with the optional peers).
 //   4. The sidebar links all three, and each page carries the payment-wires
 //      line every wiki page opens with.
+//   5. No wiki page repeats a table data row (a header row may repeat).
 //   node scripts/test-wiki-reference-pages.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync, readdirSync } from "node:fs";
@@ -79,6 +80,25 @@ const codeOf = (dir) => readdirSync(join(ROOT, dir)).filter((f) => f.endsWith(".
     ok(sidebar.includes(link), `the sidebar links ${file}`);
     ok(read(`wiki/${file}.md`).split("\n")[2] === banner, `wiki/${file}.md opens with the payment-wires line`);
   }
+}
+
+// 5. No repeated table rows: a data row (any table line that is not a header,
+// that is, not followed by a separator line) appears once per page.
+{
+  const SEP = /^\|[\s:|-]+\|?$/;
+  const repeatsIn = (text) => {
+    const lines = text.split("\n").map((l) => l.trim());
+    const seen = new Set(), out = [];
+    lines.forEach((l, i) => {
+      if (!l.startsWith("|") || SEP.test(l) || SEP.test(lines[i + 1] || "")) return;
+      if (seen.has(l)) out.push(l.slice(0, 60)); else seen.add(l);
+    });
+    return out;
+  };
+  ok(repeatsIn("| A | B |\n|---|---|\n| 1 | 2 |\n| 1 | 2 |\n").length === 1 && repeatsIn("| A | B |\n|---|---|\n| 1 | 2 |\n\n| A | B |\n|---|---|\n| 3 | 4 |\n").length === 0, "control: a repeated data row is found, a repeated header row is not");
+  const pages = readdirSync(join(ROOT, "wiki")).filter((f) => f.endsWith(".md"));
+  const found = pages.flatMap((f) => repeatsIn(read(`wiki/${f}`)).map((r) => `${f}: ${r}`));
+  ok(pages.length > 20 && found.length === 0, `no wiki page repeats a table row (${pages.length} pages)${found.length ? `: ${found.join("; ")}` : ""}`);
 }
 
 console.log(`\ntest-wiki-reference-pages: ${pass} passed, ${fail} failed`);
