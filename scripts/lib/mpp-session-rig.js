@@ -13,7 +13,7 @@ import { createFakeTempo } from "./fake-tempo-escrow.js";
 
 export const TREASURY = "0x1111111111111111111111111111111111111111";
 export const SECRET = "session-suite-secret";
-export const PRICES = { "/api/ok": 0.01, "/api/fail": 0.01, "/api/slow": 0.01, "/api/echo": 0.01, "/api/cheap": 0.001, "/api/dear": 0.05, "/api/identity": 0.01, "/api/big": 0.01, "/api/stored": 0.01 };
+export const PRICES = { "/api/ok": 0.01, "/api/fail": 0.01, "/api/slow": 0.01, "/api/slowfail": 0.01, "/api/echo": 0.01, "/api/cheap": 0.001, "/api/dear": 0.05, "/api/identity": 0.01, "/api/big": 0.01, "/api/stored": 0.01 };
 
 /** The environment a session suite runs under; `extra` overrides. */
 export function sessionEnv(extra = {}) {
@@ -63,7 +63,7 @@ export function makeBuyer(chain, { maxDeposit = "1" } = {}) {
 
 /**
  * A paid app on the real session gate. Routes: GET /api/ok (200), /api/fail
- * (500), /api/slow (200 after `slowMs`), /api/cheap, /api/dear, POST /api/echo,
+ * (500), /api/slow (200 after `slowMs`), /api/slowfail (500 after `slowMs`), /api/cheap, /api/dear, POST /api/echo,
  * /api/identity (not session eligible). `hangup` stands in for the server's
  * hang-up recorder. An unpaid request is answered 402
  * with a stand-in challenge for another rail, so a suite can see which offers
@@ -116,6 +116,7 @@ export async function makeApp(sessions, { slowMs = 150, onCharged = () => {}, on
   app.post("/api/echo", (req, res) => { served.push(req.path); res.json({ echo: req.body }); });
   app.get("/api/fail", (req, res) => { served.push(req.path); res.status(500).json({ error: "boom" }); });
   app.get("/api/slow", (req, res) => { served.push(req.path); setTimeout(() => res.json({ ok: true }), slowMs); });
+  app.get("/api/slowfail", (req, res) => { served.push(req.path); setTimeout(() => res.status(500).json({ error: "boom" }), slowMs); });
   const server = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
   base = `http://127.0.0.1:${server.address().port}`;
   return { base, served, hangups, mounted: { appender: Boolean(appender), gate: Boolean(gate) }, close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(() => r()); }) };

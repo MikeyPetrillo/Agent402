@@ -786,9 +786,15 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   An answer the idempotency store served again (`X-Idempotent-Replay`) gives its hold back too. A
   session refusal's charge statement is the shared `NOT_CHARGED` sentence, never typed words
   (`scripts/test-copy-absolutes.js`).
-  Every hold is listed in the store (`holds`) from the hold to its outcome; one with no outcome
-  after `MPP_SESSION_HOLD_STALE_SECONDS` (600: a process that stopped mid-call) is given back by
-  the sweep, once. Books: one sale per kept
+  Every hold is listed in the store (`holds`) from the hold to its outcome, naming its owner (the
+  process) and a lease the serving request renews while the route and its answer run (a third of
+  `min(60, MPP_SESSION_HOLD_STALE_SECONDS)` seconds). One older than
+  `MPP_SESSION_HOLD_STALE_SECONDS` (600) AND past its lease (a process that stopped mid-call) is
+  given back by the sweep, once; age alone never gives back a running call. The sweep marks the
+  hold `reclaimed` in one atomic list update (`holds.update`, every backend) before it credits; a
+  200 keeps its hold only by an atomic removal that finds no such mark, and one that finds it
+  charges the channel again under `a402-recharge:<call id>` after the credit (status `unrecovered`
+  when it cannot). Books: one sale per kept
   call at the challenge's price, wire `mpp-session` (`settlementKindOf` offchain), network tempo,
   tx null, payer the channel's payer; the request carries `tempoSettling` and `tempoSettled` so no
   other gate runs, and `mppSessionCallOf(req)` is what tells it from a Tempo charge. Receipt: rail

@@ -34,9 +34,16 @@
 //     (mppSessionHungUp): credited back on a granted forgiveness ticket,
 //     booked as owed otherwise, exactly as an x402 channel call.
 //   - Every hold is written to the store's `holds` list before the route runs
-//     and removed when the call is kept, given back or booked. A hold whose
-//     process stopped mid-call is found there by the sweep and given back, so
-//     a restart never leaves a buyer charged for an answer that was not sent.
+//     and removed when the call is kept, given back or booked. Each names its
+//     owner (this process) and a lease the serving request renews while the
+//     route and its answer are still running. A hold whose lease lapsed (its
+//     process stopped mid-call) is found there by the sweep and given back, so
+//     a restart never leaves a buyer charged for an answer that was not sent;
+//     a hold whose call is still running is never given back on its age. The
+//     sweep marks a hold it takes (`reclaimed`) in one atomic step before it
+//     credits, and a request keeps its hold only by an atomic step that finds
+//     no such mark, so the two never both decide one call; a 200 that finds
+//     its hold already taken charges the channel again under its own key.
 //   - The acceptance itself leaves a record: the store update that accepts a
 //     content voucher and raises `spent` writes, in the same atomic step, an
 //     `accepts` row naming the call, its channel and the amount `spent` rose
@@ -109,6 +116,10 @@ export function mppSessionConfig(env = process.env) {
     sweepSeconds: Math.min(300, num(env, "MPP_SESSION_SWEEP_SECONDS", 120, 15)),
     suggestedDepositUsd: num(env, "MPP_SESSION_SUGGESTED_DEPOSIT_USD", 1, 0.01),
     holdStaleSeconds: num(env, "MPP_SESSION_HOLD_STALE_SECONDS", 600, 1),
+    // A running call's lease on its hold: renewed every third of it, never
+    // longer than the stale age (so a stopped process's hold is reclaimable
+    // as soon as it is stale) and never over a minute.
+    holdLeaseSeconds: Math.min(60, num(env, "MPP_SESSION_HOLD_STALE_SECONDS", 600, 1)),
     operatorLowUsd: num(env, "MPP_SESSION_OPERATOR_LOW_USD", 0.5, 0),
     slugs: String(env.MPP_SESSION_SLUGS || "").split(",").map((s) => s.trim()).filter(Boolean),
   };
@@ -635,6 +646,75 @@ export function releaseMppSessionCall(req, httpStatus = 499) {
   const call = mppSessionCallOf(req);
   return call && typeof call.giveBack === "function" ? call.giveBack(httpStatus) : false;
 }
+// The owner every hold this process writes names, and the hold's lease.
+const HOLD_OWNER = randomUUID();
+const leaseLive = (h, now) => Number(h?.leaseUntil) > now;
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Renew a running call's lease on its hold. Resolves "renewed", "taken"
+ *  (the sweep reclaimed it, or it is off the list) or "unknown". */
+async function renewHold(call, leaseMs) {
+  const e = getEngine();
+  if (!e) return "unknown";
+  try {
+    return await e.store.holds.update(call.callId, (cur) => (cur && !cur.reclaimed
+      ? { op: "set", value: { ...cur, owner: HOLD_OWNER, leaseUntil: Date.now() + leaseMs }, result: "renewed" }
+      : { op: "noop", result: "taken" }));
+  } catch { noteStoreFault(); return "unknown"; }
+}
+/** The serving request keeps its hold: removed in one atomic step that finds
+ *  no sweep's mark on it (its acceptance record leaves beside it, as
+ *  dropHold's does). Resolves "mine", "taken" (a sweep reclaimed it, or it is
+ *  off the list) or "unknown" (the store did not answer). */
+async function keepHold(call) {
+  const e = getEngine();
+  if (!e) return "unknown";
+  const take = async () => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await e.store.holds.update(call.callId, (cur) => (cur && !cur.reclaimed
+          ? { op: "delete", result: "mine" }
+          : { op: "noop", result: "taken" }));
+      } catch { noteStoreFault(); await pause(200 * (attempt + 1)); }
+    }
+    return "unknown";
+  };
+  const unrecord = async () => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try { await e.store.accepts.remove(call.callId); return; } catch { noteStoreFault(); await pause(200 * (attempt + 1)); }
+    }
+  };
+  const [kept] = await Promise.all([take(), unrecord()]);
+  return kept;
+}
+/** A sweep takes a hold whose lease lapsed: marked `reclaimed` in one atomic
+ *  step, so a request that ends after it cannot also keep it. Resolves
+ *  "reclaimed", "live" (the lease is running) or "gone". */
+async function reclaimHold(id, now) {
+  const e = getEngine();
+  return e.store.holds.update(id, (cur) => {
+    if (!cur) return { op: "noop", result: "gone" };
+    if (leaseLive(cur, now)) return { op: "noop", result: "live" };
+    return cur.reclaimed ? { op: "noop", result: "reclaimed" } : { op: "set", value: { ...cur, reclaimed: now }, result: "reclaimed" };
+  });
+}
+/** A 200 whose hold a sweep already gave back: the credit is settled first
+ *  under the call's own key (so it is applied once, whoever asked), then the
+ *  price is charged to the channel again under the call's recharge key, so
+ *  the answer served is collected. Resolves "recharged", or why not. */
+async function rechargeTakenCall(call, log) {
+  const e = getEngine();
+  if (!e) return "failed";
+  const how = await creditMppSessionCall(call);
+  if (how !== "credited") return `credit-${how}`;
+  try {
+    await Session.Server.charge(e.store, call.channelId, call.amountAtomic, { idempotencyKey: `a402-recharge:${call.callId}` });
+    return "recharged";
+  } catch (err) {
+    try { log(`[mpp-session] the recharge of a call served after its hold was given back failed: ${String(err?.shortMessage || err?.message || err).slice(0, 160)}`); } catch { /* logging only */ }
+    return "failed";
+  }
+}
+
 // The call is decided (kept, given back or booked): its acceptance record and
 // its hold leave the books together. Either one left behind by a failed write
 // is given back by the sweep: the buyer's side of the error, never ours.
@@ -725,6 +805,15 @@ export function mppSessionHungUp(req, { forgiven = false, spent = false, lasting
   if (prior) return prior;
   // Already decided by the answer's own end (kept, or given back): nothing more.
   if (call.state !== "held") return call.state === "charged" ? null : { credited: true, outcome: call.creditOutcome || Promise.resolve("credited") };
+  // A sweep already took the hold (its lease lapsed while the call ran): it is
+  // given back under the call's own key, never also booked as owed.
+  if (call.reclaimed) {
+    call.state = "hung-up";
+    call.stopLease?.();
+    const answer = { credited: true, outcome: creditMppSessionCall(call) };
+    hungUpDecided.set(req, answer);
+    return answer;
+  }
   const owed = { ...row, tx: `mpp-session-hangup:${call.callId}`, wire: MPP_SESSION_WIRE };
   let answer;
   if (forgiven === true && spent === true && lastingEffect !== true && !reason) {
@@ -989,9 +1078,11 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
       challengeId: credential.challenge.id, spent: String(receipt?.spent ?? ""), units: Number(receipt?.units) || 0, state: "held",
     };
     // The hold is on the books of the channel; write it down before the route
-    // runs, so a process that stops mid-call leaves it for the sweep to give
-    // back. A hold that cannot be written down is given back now.
-    try { await e.store.holds.add(call.callId, { channel: channelId, amount: challengeAmount.toString(), at: Date.now() }); }
+    // runs, with this process as its owner and a lease this request renews
+    // while it runs, so a process that stops mid-call leaves it for the sweep
+    // to give back. A hold that cannot be written down is given back now.
+    const leaseMs = cfg.holdLeaseSeconds * 1000;
+    try { await e.store.holds.add(call.callId, { channel: channelId, amount: challengeAmount.toString(), at: Date.now(), owner: HOLD_OWNER, leaseUntil: Date.now() + leaseMs }); }
     catch {
       noteStoreFault();
       unreserve();
@@ -1003,10 +1094,21 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
       return sendMppProblem(res, mppProblem("internal-payment-error", `The session could not be recorded just now, so no run was started.${how === "credited" ? ` ${NOT_CHARGED}` : ""} Retry with a fresh voucher.`, { status: 503 }));
     }
     agg = { ...agg, unsettled: agg.unsettled + challengeAmount };
+    // The lease, renewed while the route runs and its answer is written (a
+    // large answer read slowly included), until the call is decided or its
+    // connection ends undecided. A renewal that finds the hold taken marks
+    // the call: the sweep gave it back.
+    let leaseTimer = setInterval(() => {
+      void renewHold(call, leaseMs).then((r) => { if (r === "taken") { call.reclaimed = true; call.stopLease(); } });
+    }, Math.max(250, Math.floor(leaseMs / 3)));
+    leaseTimer.unref?.();
+    call.stopLease = () => { if (leaseTimer) { clearInterval(leaseTimer); leaseTimer = null; } };
+    res.once("close", () => { if (call.state === "held") call.stopLease(); });
     // The hold given back (the answer did not end 200, or nothing ran).
     call.giveBack = (httpStatus) => {
       if (call.state !== "held") return false;
       call.state = "credited";
+      call.stopLease();
       agg = { ...agg, unsettled: agg.unsettled > challengeAmount ? agg.unsettled - challengeAmount : 0n };
       unreserve();
       freeIdem();
@@ -1045,7 +1147,27 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
       if (clientGoneBeforeFirstByte(req)) return;
       if (res.statusCode === 200 && !isStoredAnswer(res)) {
         call.state = "charged";
-        void dropHold(call);
+        // Kept only where no sweep took the hold first; one that did gave the
+        // price back, so it is charged again before the hold leaves the books.
+        // The lease runs until the keep is decided.
+        void (async () => {
+          // A store that does not answer: asked again while the lease is
+          // still renewed, so the sweep cannot take a hold whose 200 went out.
+          let kept = "unknown";
+          for (let round = 0; round < 10 && kept === "unknown"; round++) {
+            kept = await keepHold(call);
+            if (kept === "unknown") await pause(2_000);
+          }
+          return kept;
+        })().then(async (kept) => {
+          if (kept === "taken") {
+            const how = await rechargeTakenCall(call, log);
+            if (how !== "recharged") { health.unrecovered++; health.unrecoveredAt = Date.now(); }
+            try { log(`[mpp-session] a call ended 200 after a sweep gave its hold back: ${how}`); } catch { /* logging only */ }
+          }
+          call.stopLease();
+          if (kept === "taken") await dropHold(call);
+        });
         // The key is served: a replay of it is refused before any hold.
         if (idemKey && idemClaimed) { idemClaimed = false; void idem.flagSet("mpp-session-idem-served", idemKey, Date.now() + IDEM_SERVED_MS).then(() => idem.counterClear("mpp-session-idem", idemKey)).catch(() => {}); }
         try { onCharged(req, call); } catch { /* bookkeeping only */ }
@@ -1090,12 +1212,16 @@ export async function runMppSessionSweep({ log = console.warn, onUnrecovered = (
   const cfg = mppSessionConfig();
   let holdsReturned = 0, acceptsReturned = 0;
   try {
-    // Holds no answer ever decided (a process that stopped mid-call): given
-    // back under the call's own key, so one a live request decides first is
-    // credited once all the same.
+    // Holds no answer ever decided (a process that stopped mid-call): stale
+    // AND past their lease (age alone cannot tell a running call from a
+    // stopped one), taken with one atomic mark so the request cannot keep it
+    // after, and given back under the call's own key, so one a live request
+    // decides first is credited once all the same.
     for (const h of await e.store.holds.list()) {
       if (!(now - Number(h.at) > cfg.holdStaleSeconds * 1000) || !/^\d+$/.test(String(h.amount || ""))) continue;
+      if (leaseLive(h, now)) continue;
       const call = { channelId: String(h.channel), callId: h.id, amountAtomic: BigInt(h.amount) };
+      if ((await reclaimHold(h.id, now)) !== "reclaimed") continue;
       const how = await creditMppSessionCall(call);
       if (how === "unknown" || how === "failed") continue;
       if (how !== "credited") { try { onCreditRefused({ tx: `mpp-session-credit:${h.id}`, wire: MPP_SESSION_WIRE, network: "tempo", payer: null, priceUsd: usdOf(call.amountAtomic) }, how); } catch { /* booking only */ } }

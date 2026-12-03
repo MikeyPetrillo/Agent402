@@ -51,6 +51,23 @@ end
 return 1
 `;
 
+// One row of a list (a hash field) by compare-and-set: the note a list
+// update read is the one it replaces, or the update is tried again.
+const LIST_CAS_SCRIPT = `
+local cur = redis.call('HGET', KEYS[1], ARGV[1])
+if ARGV[2] == '1' then
+  if cur then return 0 end
+elseif cur ~= ARGV[3] then
+  return 0
+end
+if ARGV[4] == 'set' then
+  redis.call('HSET', KEYS[1], ARGV[1], ARGV[5])
+else
+  redis.call('HDEL', KEYS[1], ARGV[1])
+end
+return 1
+`;
+
 // The acceptance record an update may write beside the value it sets, in the
 // same atomic step (src/mpp-sessions.js): `record(previous, next)` answers
 // `{ id, meta }` or null, and is asked only for a "set".
@@ -115,6 +132,28 @@ function pgList(collection) {
     async list({ limit = 5000 } = {}) {
       const r = await stateQuery(`SELECT id, body FROM ${T()} WHERE collection = $1 ORDER BY id LIMIT $2`, [collection, limit]);
       return r.rows.map((x) => ({ ...(x.body || {}), channelId: x.id, id: x.id }));
+    },
+    // One row's note read and changed in one transaction under the row's lock.
+    async update(id, fn) {
+      const key = checkKey(id);
+      const out = await withStateTx(async (c) => {
+        await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`${collection}:${key}`]);
+        const r = await c.query(`SELECT body FROM ${T()} WHERE collection = $1 AND id = $2`, [collection, key]);
+        let change;
+        try { change = fn(r.rows[0] ? { ...(r.rows[0].body || {}) } : null); } catch (e) { return { threw: e }; }
+        if (change?.op === "set") {
+          await c.query(
+            `INSERT INTO ${T()} (collection, id, body) VALUES ($1, $2, $3::jsonb)
+             ON CONFLICT (collection, id) DO UPDATE SET body = EXCLUDED.body, updated_at = now()`,
+            [collection, key, JSON.stringify(change.value || {})],
+          );
+        } else if (change?.op === "delete") {
+          await c.query(`DELETE FROM ${T()} WHERE collection = $1 AND id = $2`, [collection, key]);
+        }
+        return { result: change?.result };
+      });
+      if (out.threw) throw out.threw;
+      return out.result;
     },
   };
 }
@@ -198,6 +237,25 @@ function redisStore({ getClient = getSharedRedisClient, prefix = SESSION_REDIS_P
         return { ...meta, channelId: id, id };
       });
     },
+    // One row's note read and changed by compare-and-set on the field.
+    async update(id, fn) {
+      const field = checkKey(id);
+      const c = await redis();
+      for (let attempt = 0; attempt < CAS_ATTEMPTS; attempt++) {
+        const raw = await c.hGet(name, field);
+        let meta = null;
+        if (raw != null) { try { meta = JSON.parse(raw) || {}; } catch { meta = {}; } }
+        const change = fn(meta);
+        if (!change || change.op === "noop") return change?.result;
+        const applied = await c.eval(LIST_CAS_SCRIPT, {
+          keys: [name],
+          arguments: [field, raw == null ? "1" : "0", raw == null ? "" : raw, change.op === "set" ? "set" : "delete", change.op === "set" ? JSON.stringify(change.value || {}) : ""],
+        });
+        if (Number(applied) === 1) return change.result;
+        await casPause(attempt);
+      }
+      throw new Error(`mpp session store: list update lost ${CAS_ATTEMPTS} races in a row`);
+    },
   });
   async function redis() {
     const c = boundedRedisClient(await getClient());
@@ -244,6 +302,14 @@ function memoryStore() {
       async remove(id) { m.delete(id); },
       async get(id) { return m.has(id) ? { ...m.get(id), channelId: id, id } : null; },
       async list({ limit = 5000 } = {}) { return [...m].slice(0, limit).map(([id, meta]) => ({ ...meta, channelId: id, id })); },
+      // One process: the read and the change happen in one turn.
+      async update(id, fn) {
+        const key = checkKey(id);
+        const change = fn(m.has(key) ? { ...m.get(key) } : null);
+        if (change?.op === "set") m.set(key, { ...(change.value || {}) });
+        else if (change?.op === "delete") m.delete(key);
+        return change?.result;
+      },
     };
   };
   const accepts = memoryList();
@@ -278,7 +344,11 @@ function memoryStore() {
  * still supervises (`add` before a channel's first charge, `remove` once it
  * closed), and `holds`, the calls whose price is held and whose answer has
  * not ended (`add` at the hold, `remove` once the call is kept, given back or
- * booked; one a restart left behind is given back by the sweep). A third,
+ * booked; one a restart left behind is given back by the sweep). Each list
+ * also has `update(id, fn)`: `fn(note | null)` answers `{ op: "set", value,
+ * result }`, `{ op: "delete", result }` or `{ op: "noop", result }`, applied
+ * atomically to that one row across replicas (a hold's lease is renewed,
+ * reclaimed and decided this way). A third,
  * `accepts`, is written only by `update(key, fn, { record })`, in the same
  * atomic step as the value it sets: the per-voucher acceptance record of
  * src/mpp-sessions.js, so a voucher accepted whose acknowledgement never
