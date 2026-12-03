@@ -23,11 +23,12 @@
 // files, /proc).
 import {
   openSync, closeSync, fstatSync, fchmodSync, writeSync, fsyncSync, readFileSync,
-  renameSync, unlinkSync, linkSync, mkdirSync, createWriteStream, constants as C,
+  renameSync, unlinkSync, linkSync, mkdirSync, createWriteStream, lstatSync, readlinkSync, constants as C,
 } from "node:fs";
 import { open as openAsync, rename as renameAsync, unlink as unlinkAsync, mkdir as mkdirAsync } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, basename, resolve as resolvePath } from "node:path";
 import { randomBytes } from "node:crypto";
+import { hostname } from "node:os";
 
 const O_NOFOLLOW = C.O_NOFOLLOW || 0;
 const O_NONBLOCK = C.O_NONBLOCK || 0; // a FIFO at the path fails the open instead of blocking
@@ -65,13 +66,18 @@ function checkFd(fd, file) {
     return fd;
   } catch (e) { closeSync(fd); throw e; }
 }
-/** The path, refused when it climbs out of its directory (a `..` segment) or
- *  carries a NUL: every caller builds its path from a fixed directory and a
- *  checked name, so a climbing path is never ours. */
+/** The path made absolute (against the working directory, as a relative open
+ *  would read it), refused when it carries a NUL or when its own name is `.`
+ *  or `..` (a name that is a directory, never a file). A directory an operator
+ *  names with `..` (AGENT402_DATA_DIR=../data, a relative *_FILE) is resolved
+ *  like any other: every caller builds its file name from a fixed name or a
+ *  checked one, and that name is what is held here. */
 function ownPath(file) {
   const f = String(file);
-  if (f.includes("\u0000") || f.split(/[\\/]/).includes("..")) throw refused(f.replace(/\u0000/g, "\\0"), "a path outside its directory");
-  return f;
+  if (f.includes("\u0000")) throw refused(f.replace(/\u0000/g, "\\0"), "a path with a NUL");
+  const name = basename(f);
+  if (name === "" || name === "." || name === "..") throw refused(f, "a path outside its directory");
+  return resolvePath(f);
 }
 /** A link at the path fails O_NOFOLLOW with ELOOP (EMLINK on some BSDs): name it. */
 function linkRefusal(e, file) {
@@ -217,12 +223,13 @@ function clearTemp(tmp) {
  * flush the temp file before the rename.
  */
 export function privateWriteAtomic(file, data, { tmp = `${file}.${process.pid}.tmp`, mkdir = false, fsync = false } = {}) {
-  if (mkdir) ensurePrivateDir(dirname(file));
+  const own = ownPath(file);
+  if (mkdir) ensurePrivateDir(dirname(own));
   clearTemp(tmp);
   const fd = createExclusive(tmp);
   try {
     try { writeAll(fd, data); if (fsync) fsyncSync(fd); } finally { closeSync(fd); }
-    renameSync(tmp, file);
+    renameSync(tmp, own);
   } catch (e) {
     try { unlinkSync(tmp); } catch { /* already gone or renamed */ }
     throw e;
@@ -266,12 +273,39 @@ export function privateWriteStream(file) {
 // ---- a cross-process lock file -------------------------------------------
 // Serializes a short read-decide-write on a shared private file across the
 // processes on one data directory. The lock is a private file created with
-// O_CREAT|O_EXCL (exactly one creator wins) holding a token, the holder's pid
-// and the time. A lock whose holder's pid is gone, or older than `staleMs`,
-// is taken over by an atomic rename that one contender wins (the moved file
-// is read back: a lock replaced in between is put back and left alone).
-// Waits synchronously, at most `waitMs`, so hold it only around file calls.
+// O_CREAT|O_EXCL (exactly one creator wins) holding a token unique to the
+// take, the holder's pid, its host (below) and the time. A lock whose holder
+// is judged gone, or older than `staleMs`, is taken over by an atomic rename
+// that one contender wins (the moved file is read back: a lock replaced in
+// between is put back and left alone).
+//
+// A pid is judged only on the host that wrote it: the host names the machine
+// and, on Linux, the pid namespace and the kernel boot, so a lock written in
+// another container on a shared volume (its own pid numbers), or before a
+// reboot, is judged by its age alone, never by a pid that means another
+// process here.
+//
+// A takeover can still race (a third process creating the lock in the gap
+// while a wrongly moved live lock is put back), so the lock is not trusted
+// for the whole hold: the release function's `held()` reads the lock back and
+// is true only while it still carries this take's token. A caller checks it
+// right before the write the lock protects and abandons the write (and the
+// decision it carries) when it is false.
+//
+// Waits synchronously, at most `waitMs`, in slices of `stepMs`: the wait
+// blocks the process's event loop, so hold it only around file calls and
+// keep `waitMs` short.
 const LOCK_SLEEP = new Int32Array(new SharedArrayBuffer(4));
+let lockHostId = null;
+/** This process's host for a lock: the machine, the pid namespace and the boot (the last two on Linux). */
+export function privateLockHost() {
+  if (lockHostId != null) return lockHostId;
+  let ns = ""; try { ns = readlinkSync("/proc/self/ns/pid"); } catch { /* not Linux */ }
+  let boot = ""; try { boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim(); } catch { /* not Linux */ }
+  let host = ""; try { host = hostname(); } catch { /* unnamed */ }
+  lockHostId = `${host}|${ns}|${boot}`;
+  return lockHostId;
+}
 function pidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return null; // unknown: judged by age alone
   if (pid === process.pid) return true;
@@ -283,7 +317,9 @@ function lockText(lockPath) {
 function lockStale(lockPath, text, staleMs) {
   let held = null;
   try { held = JSON.parse(text); } catch { held = null; }
-  if (held && pidAlive(Number(held.pid)) === false) return true;
+  // The pid is read only when this host wrote it; a lock with no host (or
+  // another's) is judged by its age.
+  if (held && held.host === privateLockHost() && pidAlive(Number(held.pid)) === false) return true;
   let at = Number(held?.at);
   if (!Number.isFinite(at)) { try { at = fstatAt(lockPath); } catch { return false; } }
   return Date.now() - at >= staleMs;
@@ -295,7 +331,7 @@ function fstatAt(file) {
 function createLock(lockPath, token) {
   let fd;
   try { fd = createExclusive(lockPath); } catch (e) { if (e?.code === "EEXIST") return false; throw e; }
-  try { writeAll(fd, JSON.stringify({ token, pid: process.pid, at: Date.now() })); } finally { closeSync(fd); }
+  try { writeAll(fd, JSON.stringify({ token, pid: process.pid, host: privateLockHost(), at: Date.now() })); } finally { closeSync(fd); }
   return true;
 }
 function tryLock(lockPath, token, staleMs) {
@@ -309,7 +345,9 @@ function tryLock(lockPath, token, staleMs) {
   try { movedText = privateReadText(moved); } catch { movedText = null; }
   if (movedText !== text) {
     // Replaced between the read and the rename: a live lock was moved. Put it
-    // back (the link fails when yet another lock is there) and step aside.
+    // back (the link fails when yet another lock is there: that lock's
+    // holder and the moved one's both believe they hold it, and the moved
+    // one's `held()` reads false from here on) and step aside.
     try { linkSync(moved, lockPath); } catch { /* the path is held again */ }
     try { unlinkSync(moved); } catch { /* gone */ }
     return false;
@@ -317,25 +355,33 @@ function tryLock(lockPath, token, staleMs) {
   try { unlinkSync(moved); } catch { /* gone */ }
   return createLock(lockPath, token);
 }
+/** True while the lock at `lockPath` carries `token`. */
+function lockCarries(lockPath, token) {
+  try { return JSON.parse(lockText(lockPath) || "null")?.token === token; } catch { return false; }
+}
 /**
  * Take the lock at `lockPath`: a release function, or null when it is still
- * held by a live holder after `waitMs`. Throws when the lock file cannot be
- * made (ENOENT for a missing directory, EPRIVATEFILE for a refused path).
+ * held by a live holder after `waitMs`. The release function's `held()` is
+ * true while the lock is still this take's (read it right before the write
+ * the lock protects). Throws when the lock file cannot be made (ENOENT for a
+ * missing directory, EPRIVATEFILE for a refused path).
  */
 export function privateLockSync(lockPath, { waitMs = 2000, staleMs = 10_000, stepMs = 2 } = {}) {
-  const token = randomBytes(8).toString("hex");
+  const token = randomBytes(16).toString("hex");
   const deadline = Date.now() + Math.max(0, Number(waitMs) || 0);
   for (;;) {
     if (tryLock(lockPath, token, staleMs)) {
       let released = false;
-      return () => {
+      const release = () => {
         if (released) return;
         released = true;
-        try { if (JSON.parse(lockText(lockPath) || "null")?.token === token) unlinkSync(lockPath); } catch { /* gone or not ours */ }
+        try { if (lockCarries(lockPath, token)) unlinkSync(lockPath); } catch { /* gone or not ours */ }
       };
+      release.held = () => !released && lockCarries(lockPath, token);
+      return release;
     }
     if (Date.now() >= deadline) return null;
-    Atomics.wait(LOCK_SLEEP, 0, 0, Math.max(1, stepMs));
+    Atomics.wait(LOCK_SLEEP, 0, 0, Math.max(1, Math.min(stepMs, deadline - Date.now())));
   }
 }
 
@@ -348,25 +394,56 @@ export function privateLockSync(lockPath, { waitMs = 2000, staleMs = 10_000, ste
 // creates later the main file's mode, so they are 0600 from then on.
 const SQLITE_SIDE_FILES = ["-wal", "-shm", "-journal"];
 const inMemory = (file) => { const f = String(file ?? ""); return f === "" || f === ":memory:" || f.startsWith("file:"); };
-/** Make the database at `file` and its side files private, as above. `fileMustExist`: never create it. */
+/** The fd's device and inode, then the fd closed. */
+function identityOf(fd) {
+  try { const st = fstatSync(fd); return { dev: st.dev, ino: st.ino }; } finally { closeSync(fd); }
+}
+/**
+ * Make the database at `file` and its side files private, as above.
+ * `fileMustExist`: never create it. Returns the checked file's identity
+ * ({ dev, ino }), or null when nothing was checked (in memory, or absent
+ * under `fileMustExist`).
+ */
 export function preparePrivateDatabase(file, { fileMustExist = false } = {}) {
-  if (inMemory(file)) return;
+  if (inMemory(file)) return null;
   if (!fileMustExist) ensurePrivateDir(dirname(String(file)));
-  for (let i = 0; i < 3; i++) {
-    try { closeSync(privateOpen(file)); break; } catch (e) { if (e?.code !== "ENOENT") throw e; }
-    if (fileMustExist) return; // the driver answers its own "unable to open"
-    try { closeSync(createExclusive(file)); break; } catch (e) { if (e?.code !== "EEXIST") throw e; } // made in between: check it
+  let id = null;
+  for (let i = 0; i < 3 && !id; i++) {
+    try { id = identityOf(privateOpen(file)); break; } catch (e) { if (e?.code !== "ENOENT") throw e; }
+    if (fileMustExist) return null; // the driver answers its own "unable to open"
+    try { id = identityOf(createExclusive(file)); } catch (e) { if (e?.code !== "EEXIST") throw e; } // made in between: check it
   }
   for (const side of SQLITE_SIDE_FILES) {
     try { closeSync(privateOpen(`${file}${side}`)); } catch (e) { if (e?.code !== "ENOENT") throw e; }
   }
+  return id;
 }
 /**
  * `new Database(file, options)` (the better-sqlite3 constructor passed in) on a
  * private file: prepared as above unless it is opened read-only (a read-only
  * open creates nothing) or in memory.
+ *
+ * The driver opens the file again by its name (and would follow a link), so
+ * the path is read again once the driver has it open: still the regular file
+ * that was checked (not a link, the same device and inode), or the database
+ * is closed and the open refused (EPRIVATEFILE). What remains: a writer of the
+ * database's directory who swaps a link in for the driver's open and the
+ * file back before this read is not seen. That needs write access to a
+ * directory this user owns (made 0700 here when absent), so it is a local
+ * attacker who could already replace the file itself.
  */
 export function openPrivateDatabase(Database, file, options = {}) {
-  if (!options?.readonly) preparePrivateDatabase(file, { fileMustExist: options?.fileMustExist === true });
-  return new Database(file, options);
+  const checked = options?.readonly ? null : preparePrivateDatabase(file, { fileMustExist: options?.fileMustExist === true });
+  const db = new Database(file, options);
+  if (!checked) return db;
+  let same = false;
+  try {
+    const st = lstatSync(String(file));
+    same = st.isFile() && st.dev === checked.dev && st.ino === checked.ino;
+  } catch { same = false; }
+  if (!same) {
+    try { db.close?.(); } catch { /* refused either way */ }
+    throw refused(String(file), "changed while the database was opened");
+  }
+  return db;
 }
