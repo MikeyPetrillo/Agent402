@@ -9,6 +9,10 @@
 //      `--config <file>` (PORT 0 from the file) boots: an AI crawler is
 //      answered 402 with a proof-of-work challenge, a browser is proxied to
 //      the upstream free, and a setting in the environment wins over the file.
+//      `--force` over an existing 0644 file leaves it 0600 with the new
+//      secrets; a symbolic link at the output path (dangling, or naming a file
+//      elsewhere) is refused with or without --force and its target is left
+//      untouched.
 //   3. A listed config (payTo, a stub facilitator, --list /articles): the
 //      gate serves /.well-known/x402 free, the index's own paywall probe and
 //      router user-agents are answered 402 with the x402 challenge, a browser
@@ -19,7 +23,7 @@ import "./lib/offline-stores.js";
 import { waitUntil } from "./lib/wait-until.js";
 import { createServer } from "node:http";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -124,6 +128,28 @@ const dir = mkdtempSync(join(tmpdir(), "a402-tb-init-"));
     const human = await fetch(`http://127.0.0.1:${h.port}/page`, { headers: BROWSER });
     ok(human.status === 402, `TOLLBOOTH_MODE=all in the environment wins over the file's bots (${human.status})`);
   } catch (e) { ok(false, `env override boots (${String(e?.message || e).slice(0, 200)})`); } finally { await stop(h); }
+  // --force over a file someone left world-readable: replaced and made 0600.
+  const loose = join(dir, "loose.env");
+  writeFileSync(loose, "OLD=1\n");
+  chmodSync(loose, 0o644);
+  const forced = spawnSync(process.execPath, [CLI, "init", "--upstream", UP, "--force", "--out", loose], { encoding: "utf8" });
+  const looseText = readFileSync(loose, "utf8");
+  ok(forced.status === 0 && (statSync(loose).mode & 0o777) === 0o600 && /^TOLLBOOTH_SECRET=[0-9a-f]{64}$/m.test(looseText) && !/OLD=1/.test(looseText), `--force over a 0644 file leaves it 0600 with fresh secrets (exit ${forced.status}, mode ${(statSync(loose).mode & 0o777).toString(8)}${forced.stderr ? `: ${forced.stderr.trim()}` : ""})`);
+  // A symbolic link at the output path, dangling or naming a file elsewhere.
+  const target = join(dir, "elsewhere.txt");
+  writeFileSync(target, "KEEP\n");
+  chmodSync(target, 0o644);
+  const dangling = join(dir, "dangling.env"), pointing = join(dir, "pointing.env"), gone = join(dir, "not-there.txt");
+  symlinkSync(gone, dangling);
+  symlinkSync(target, pointing);
+  for (const [name, link] of [["a dangling link", dangling], ["a link to a file elsewhere", pointing]]) {
+    for (const force of [false, true]) {
+      const r = spawnSync(process.execPath, [CLI, "init", "--upstream", UP, ...(force ? ["--force"] : []), "--out", link], { encoding: "utf8" });
+      ok(r.status === 2 && /symbolic link/.test(r.stderr) && lstatSync(link).isSymbolicLink(), `${name} at the output path is refused${force ? " with --force" : ""} and stays a link (exit ${r.status}: ${r.stderr.trim()})`);
+    }
+  }
+  ok(!existsSync(gone) && readlinkSync(dangling) === gone, "nothing was created where the dangling link points");
+  ok(readFileSync(target, "utf8") === "KEEP\n" && (statSync(target).mode & 0o777) === 0o644, "the linked file elsewhere is untouched (contents and mode)");
   const missing = spawnSync(process.execPath, [CLI, "--config", join(dir, "nope.env")], { encoding: "utf8", timeout: 20_000 });
   ok(missing.status === 1 && /could not be read/.test(missing.stderr), "a config file that cannot be read refuses to start");
 }

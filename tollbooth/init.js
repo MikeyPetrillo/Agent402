@@ -29,7 +29,7 @@ function trimTrailingSlashes(s) {
   while (end > 0 && t.charCodeAt(end - 1) === 47) end--;
   return t.slice(0, end);
 }
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, constants as fsConstants, fchmodSync, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, writeSync } from "node:fs";
 
 export const DEFAULT_CONFIG_FILE = "tollbooth.env";
 export const DISCOVERY_PATH = "/.well-known/x402";
@@ -186,14 +186,54 @@ export function discoveryDocument({ base, paths, price, network, payTo, asset = 
   };
 }
 
+/** Whether something other than a symbolic link is at `path` (the path
+ *  itself, never what a link names). A link, dangling or not, is left to
+ *  writeSecretFile, which refuses it by name. */
+function presentAt(path) {
+  try { return !lstatSync(path).isSymbolicLink(); } catch (e) { if (e?.code === "ENOENT") return false; throw e; }
+}
+
+/** Write the secrets file at `path` as 0600, never through a symbolic link.
+ *  A file already there (replaced only with `force`) is made 0600 on its open
+ *  descriptor before the new contents go in: a creation mode does not apply
+ *  to a file that exists. Throws a usage error naming `label` on a link or on
+ *  anything that is not a regular file. */
+export function writeSecretFile(path, data, { force = false, label = path } = {}) {
+  let st = null;
+  try { st = lstatSync(path); } catch (e) { if (e?.code !== "ENOENT") throw e; }
+  if (st?.isSymbolicLink()) throw fail(`${label} is a symbolic link; refusing to write the secrets through it (remove it, or pass --out with a plain file path)`);
+  if (st && !st.isFile()) throw fail(`${label} exists and is not a regular file`);
+  if (st && !force) throw fail(`${label} already exists; pass --force to replace it`);
+  const noFollow = fsConstants.O_NOFOLLOW || 0;
+  // A new file is created exclusively; an existing one is opened as it is
+  // (no truncation until its mode is 0600). Either open refuses a link put
+  // there after the check above.
+  const flags = fsConstants.O_WRONLY | noFollow | (st ? 0 : fsConstants.O_CREAT | fsConstants.O_EXCL);
+  let fd;
+  try { fd = openSync(path, flags, 0o600); }
+  catch (e) {
+    if (e?.code === "ELOOP" || e?.code === "EMLINK") throw fail(`${label} is a symbolic link; refusing to write the secrets through it (remove it, or pass --out with a plain file path)`);
+    if (e?.code === "EEXIST") throw fail(`${label} already exists; pass --force to replace it`);
+    throw e;
+  }
+  try {
+    if (!fstatSync(fd).isFile()) throw fail(`${label} exists and is not a regular file`);
+    fchmodSync(fd, 0o600);
+    ftruncateSync(fd, 0);
+    const buf = Buffer.from(String(data), "utf8");
+    let off = 0;
+    while (off < buf.length) off += writeSync(fd, buf, off, buf.length - off);
+  } finally { closeSync(fd); }
+}
+
 /** `init`: write the file. Returns the lines to print. */
-export function runInit(argv, { cwd = process.cwd(), write = writeFileSync, exists = existsSync } = {}) {
+export function runInit(argv, { cwd = process.cwd(), write = writeSecretFile, exists = presentAt } = {}) {
   const opts = parseInitArgs(argv);
   const { entries, listPaths } = buildInitConfig(opts);
   const out = opts.out || DEFAULT_CONFIG_FILE;
   const path = out.startsWith("/") ? out : `${trimTrailingSlashes(cwd)}/${out}`;
   if (exists(path) && !opts.force) throw fail(`${out} already exists; pass --force to replace it`);
-  write(path, renderConfig(entries), { mode: 0o600 });
+  write(path, renderConfig(entries), { mode: 0o600, force: Boolean(opts.force), label: out });
   const publicUrl = entries.find(([k]) => k === "TOLLBOOTH_RESOURCE_BASE")?.[1] || null;
   const lines = [`wrote ${out} (mode 0600; it holds a fresh TOLLBOOTH_SECRET and TOLLBOOTH_ADMIN_TOKEN)`];
   if (opts.payto) lines.push(`charges AI agents ${entries.find(([k]) => k === "TOLLBOOTH_PRICE")[1]} per request over x402 and MPP, settled by ${entries.find(([k]) => k === "TOLLBOOTH_FACILITATOR_URL")[1]}; install the settlement packages once: npm i @x402/express @x402/core @x402/evm`);

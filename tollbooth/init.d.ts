@@ -68,12 +68,16 @@ export declare function discoveryDocument(opts: {
   description?: string;
 }): { x402Version: 2; name: string; origin: string; resources: DiscoveryResource[] };
 
+/** Write a secrets file as 0600 (an existing one is made 0600 on its open
+ *  descriptor; replaced only with `force`), refusing a symbolic link at the path. */
+export declare function writeSecretFile(path: string, data: string, options?: { force?: boolean; label?: string }): void;
+
 /** `init`: write the file. Returns its path, the lines to print and the entries written. */
 export declare function runInit(
   argv: readonly string[],
   deps?: {
     cwd?: string;
-    write?: (path: string, data: string, options: { mode: number }) => void;
+    write?: (path: string, data: string, options: { mode: number; force: boolean; label: string }) => void;
     exists?: (path: string) => boolean;
   },
 ): { path: string; lines: string[]; entries: ConfigEntries };
