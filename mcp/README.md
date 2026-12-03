@@ -74,8 +74,8 @@ Or put the key in the config instead (with or without the `0x` prefix):
 
 Use `SOLANA_AGENT_KEY` instead for USDC on Solana. Each call is capped at $5 by default to protect your wallet (`AGENT402_MAX_PER_CALL`, `0` or `off` turns it off); there is no session budget unless you set `AGENT402_BUDGET`, and no daily or monthly cap unless your config sets `AGENT402_MAX_USD_PER_DAY` or `AGENT402_MAX_USD_PER_MONTH` (these two hold across restarts). No daily budget is written or applied by default, for a new setup or an existing one: the config `setup` and `wallet new` print has no cap, they print one line showing how to set `AGENT402_MAX_USD_PER_DAY`, and a server with no daily cap says so in one line when it starts.
 
-Claude Code with a wallet: run `npx -y agent402-mcp@0.19.0 setup` once, then `claude mcp add agent402 -s user -- npx -y agent402-mcp@0.19.0`. The key stays in the keychain and never appears on a command line, so it is not kept in your shell history
-(use a new wallet holding only a few dollars of USDC; never your main wallet).
+Claude Code with a wallet: run `npx -y agent402-mcp@0.19.0 setup` once, then `claude mcp add agent402 -s user -- npx -y agent402-mcp@0.19.0`. The key stays in the OS keychain (the macOS Keychain, Windows Credential Manager, or the Secret Service on Linux; a file readable only by your user, mode 0600, where none of those is available) and never appears on a command line, so it is not kept in your shell history.
+Use a new wallet holding only a few dollars of USDC, never your main wallet.
 
 Advanced setup (chains, MPP, error codes, the hosted connector) is in [Advanced](#advanced).
 
@@ -85,7 +85,7 @@ Every variable the server reads (all optional):
 
 | env | default | meaning |
 | --- | --- | --- |
-| `AGENT_KEY` | _(unset)_ | Hex private key of an EVM wallet funded with USDC on Base (or another EVM chain the server offers), or USDG on Robinhood Chain: 64 hex characters, with or without the `0x` prefix (surrounding spaces and quotes are ignored). Unset, the key `setup` stored is read from the OS keychain. |
+| `AGENT_KEY` | _(unset)_ | Hex private key of an EVM wallet funded with USDC on Base (or another EVM chain the server offers), or USDG on Robinhood Chain: 64 hex characters, with or without the `0x` prefix (surrounding spaces and quotes are ignored). Unset, the key `setup` stored is read from the OS keychain, or from its 0600 file where no keychain is available. |
 | `AGENT402_KEY_STORE` | `auto` | Where `setup` keeps the key and the server reads it: `auto` (the platform's keychain, else a file), `macos`, `windows`, `secret-tool`, `file`, or `off` (never read a stored key). |
 | `SOLANA_AGENT_KEY` | _(unset)_ | Base58 secret key (or JSON byte array) of a Solana wallet funded with USDC on Solana. |
 | `AGENT402_CREDITS_KEY` | _(unset)_ | A prepaid credits key (`a402_...`; [agent402.tools/credits](https://agent402.tools/credits) says whether packs are on sale). Sent as `Authorization: Bearer` on every catalog call; the server debits the list price only on a successful (200) call and answers `X-Credits-Balance`. Used only when no wallet key is set (a wallet key wins); in credits mode every call - pure-CPU tools included - is debited from the key. Credits pay Agent402's own services only: `router.execute`, `seller-payability`, `decide.execute` and the flight tools buy from outside sellers and need a wallet key, and memory and usage need a wallet identity. |
