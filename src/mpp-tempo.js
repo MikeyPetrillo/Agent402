@@ -476,7 +476,9 @@ export const TEMPO_REFUSAL_CLASSES = Object.freeze({
   },
   // Relay mode, a PUSH credential: the chain read of the transfer's sender
   // (the payer the screen reads) did not answer after the relay confirmed
-  // the transfer. Retryable; the transfer is not claimed.
+  // the transfer. Retryable; the transfer is not claimed, and it is put on
+  // the late-watch record so a transfer no retry claims before its challenge
+  // expires is booked as owed then (unreadPushProblem, sweepLateWatches).
   "payer-unreadable": {
     kind: "internal-payment-error", status: 503, retryAfter: 5,
     detail: "This server reads the sender of a Tempo push transfer from the chain to screen it before accepting the payment, and that read did not answer.",
@@ -571,7 +573,20 @@ export const TEMPO_PUSH_NOT_CHECKED = Object.freeze({
   tail: ", so the transfer this credential names was not checked. It has not been claimed, so once final it still pays for this request.",
   hint: "Retry the same request with the same credential shortly; do not pay again.",
 });
-export function tempoRefusalProblem(cls, fallbackReason, { relayMessage = null, push = false } = {}) {
+/** The 503 for a push whose sender could not be read (payer-unreadable):
+ *  not claimed, still payable by the same credential until its challenge
+ *  expires, and (`watched`: the late-watch record holds it) read again then
+ *  and recorded as owed when nothing claimed it. Never "not charged". */
+export function unreadPushProblem({ watched = false, expires = null } = {}) {
+  const c = TEMPO_REFUSAL_CLASSES["payer-unreadable"];
+  const until = `until the challenge expires${expires ? ` (${expires})` : ""}`;
+  const next = watched
+    ? ` If no request claims it by then, its sender is read from the chain again and the transfer is recorded as owed to the sending wallet and repaid after on-chain proof, unless that wallet is on the OFAC SDN list.`
+    : " It is not yet on record here, so send the same request again with the same credential before then.";
+  return mppProblem(c.kind, `${c.detail} The transfer this credential names has not been claimed; ${until} the same credential still pays for this request.${next}`, { status: c.status, hint: c.hint, details: { reason: "payer-unreadable", transferClaimed: false, ...(watched ? { owedIfUnclaimed: true } : {}) } });
+}
+export function tempoRefusalProblem(cls, fallbackReason, { relayMessage = null, push = false, watched = false, expires = null } = {}) {
+  if (cls === "payer-unreadable" && push) return unreadPushProblem({ watched, expires });
   const c = TEMPO_REFUSAL_CLASSES[cls] || TEMPO_REFUSAL_CLASSES.unknown;
   let detail = c.detail;
   if (cls === "unknown" && fallbackReason) detail = `Payment verification failed: ${String(fallbackReason).slice(0, 160)}`;
@@ -1761,6 +1776,8 @@ export async function validateTempoCredential(authorizationHeader, { pushSender 
  * (src/tempo-late-watches.js) instead of being lost.
  */
 export const LATE_LANDED_CLASS = "landed-after-402";
+/** The late-watch entry kind for a push answered 503 payer-unreadable. */
+export const PUSH_SENDER_UNREAD_KIND = "push-sender-unread";
 function lateConfirmDelays(env = process.env) {
   const raw = String(env.TEMPO_LATE_CONFIRM_DELAYS_MS ?? "").trim();
   if (raw === "off") return [];
@@ -2063,11 +2080,66 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
   }
   const blockedPushProblem = (owed) => mppProblem(TEMPO_REFUSAL_CLASSES["wallet-blocked"].kind, `${WALLET_BLOCKED_DETAIL} The transfer this credential names was not claimed${owed ? " and is recorded as owed to the sender, repaid after on-chain proof." : "."}`, { status: TEMPO_REFUSAL_CLASSES["wallet-blocked"].status, hint: TEMPO_REFUSAL_CLASSES["wallet-blocked"].hint, details: { reason: "wallet-blocked", transferClaimed: false, ...(owed ? { refundOwed: true } : {}) } });
   /** One pass of the durable late-landing sweep (src/tempo-late-watches.js). */
+  // A push answered 503 payer-unreadable (watchUnreadPush): once its
+  // challenge has expired, the hash is done when a ledger row or a sale
+  // already holds it (a retry claimed it); otherwise its sender is read again
+  // (a failed read keeps the entry for the next tick).
+  async function readUnreadPush(auth, trace) {
+    const hash = pushHashOf(auth);
+    if (!hash) return null;
+    if (await lateRowExists(hash)) return { txId: hash, onBooks: true };
+    if (typeof pushSaleOf === "function") {
+      let sale = null;
+      try { sale = await pushSaleOf(hash); } catch { trace.error = "sale unreadable"; return null; }
+      if (sale) return { txId: hash, onBooks: true };
+    }
+    const from = await readPushSenderBounded(pushSender, auth);
+    if (!from) { trace.error = "sender unreadable"; return null; }
+    return { txId: hash, from };
+  }
+  // Book it: the credential's replay claim is taken first (consumed or in
+  // flight: a retry paid or is paying with it, nothing booked), the sender is
+  // screened (on the OFAC SDN list: never booked as owed, the entry is
+  // cleared; a blocked wallet is booked as owed, as bookBlockedPush books
+  // it), and the claim is consumed once a debt stands, released otherwise.
+  async function bookUnreadPush(e, found) {
+    if (found.onBooks) return true;
+    const hash = String(found.txId).toLowerCase();
+    const replayKey = replayGuard ? tempoReplayKey(e.auth) : null;
+    let claimed = false;
+    let owed = false;
+    try {
+      if (replayKey) {
+        const verdict = await replayGuard.begin(replayKey, undefined, { requireShared: true });
+        if (verdict === "consumed") return true;
+        if (verdict !== "ok") return false;
+        claimed = true;
+      }
+      const refused = relayPayerScreen([found.from], "late push sweep");
+      if (refused && refused.cls !== "wallet-blocked") {
+        console.warn(`[mpp-tempo] push transfer whose sender was unread at claim (${e.method} ${e.path} tx=${hash}): sender refused by the payment screen (${refused.cls}), not booked as owed`);
+        return true;
+      }
+      const amountAtomic = String(e.amountAtomic ?? "");
+      const amountUsd = /^\d+$/.test(amountAtomic) ? Number(amountAtomic) / 10 ** envDecimals() : NaN;
+      const stub = { method: e.method, path: e.path, originalUrl: e.path, headers: {}, header: () => undefined, mppTempoLedgerPayer: found.from, __lateWatchSynthetic: !!e.synthetic };
+      try { owed = (await onPushNotClaimed(stub, { hash, payer: found.from, amountAtomic, amountUsd, cls: refused ? "wallet-blocked" : "payer-unreadable" })) === true; } catch { owed = false; }
+      console.warn(`[mpp-tempo] CHARGED-BUT-NOT-SERVED: a push transfer whose sender was unread at claim was not claimed before its challenge expired (${e.method} ${e.path} tx=${hash}) - ${owed ? "recorded as owed in the refund ledger" : "NOT recorded"}`);
+      return owed || await lateRowExists(hash);
+    } catch { return false; } finally {
+      if (claimed) (owed ? replayGuard.settle(replayKey) : replayGuard.release(replayKey)).catch(() => {});
+    }
+  }
   async function sweepLateWatches() {
-    if (!lateLedger || typeof onPushNotClaimed !== "function" || typeof confirmSettlement !== "function") return null;
+    if (!lateLedger || typeof onPushNotClaimed !== "function") return null;
     return lateLedger.sweep({
-      confirm: confirmSettlement,
+      confirm: async (auth, opts, e) => {
+        if (e?.kind === PUSH_SENDER_UNREAD_KIND) return readUnreadPush(auth, opts?.trace || {});
+        if (typeof confirmSettlement !== "function") { if (opts?.trace) opts.trace.error = "no chain reader"; return null; }
+        return confirmSettlement(auth, opts);
+      },
       book: async (e, found) => {
+        if (e?.kind === PUSH_SENDER_UNREAD_KIND) return bookUnreadPush(e, found);
         // The stored request, as the booking reads it: the route (slug), the
         // ledger payer and whether it was our own synthetic traffic.
         const stub = { method: e.method, path: e.path, originalUrl: e.path, headers: {}, header: () => undefined, mppTempoLedgerPayer: e.payer || null, __lateWatchSynthetic: !!e.synthetic };
@@ -2080,6 +2152,23 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
     });
   }
   tempoGate.sweepLateWatches = sweepLateWatches;
+  // A push the relay confirmed whose sender read failed (payer-unreadable):
+  // on record until its challenge expires, so a transfer no retry claims is
+  // booked by the sweep. True when the record holds it.
+  async function watchUnreadPush(req, auth, amountAtomic) {
+    if (!lateLedger || typeof onPushNotClaimed !== "function" || !pushHashOf(auth)) return false;
+    const startedAt = Date.now();
+    const expiresAt = (() => { try { return Date.parse(Credential.deserialize(auth)?.challenge?.expires); } catch { return NaN; } })();
+    let synthetic = false;
+    try { synthetic = !!syntheticOf(req); } catch { synthetic = false; }
+    let stored = false;
+    try {
+      stored = (await lateLedger.record(lateWatchKey(auth), { auth, startedAt, lastDelayMs: Number.isFinite(expiresAt) ? Math.max(0, expiresAt - startedAt) : 0, kind: PUSH_SENDER_UNREAD_KIND, method: req.method, path: req.path, payer: null, amountAtomic: String(amountAtomic), synthetic })) === true;
+    } catch { stored = false; }
+    if (!stored) console.error(`[mpp-tempo] ERROR push transfer whose sender was unread at claim is NOT on the late-watch record (${req.method} ${req.path} tx=${pushHashOf(auth)}); a retry still claims it, else the MPP reconcile finds it`);
+    return stored;
+  }
+  function challengeExpiresOf(auth) { try { return Credential.deserialize(auth)?.challenge?.expires || null; } catch { return null; } }
   return tempoGate;
   function tempoGate(req, res, next) {
     const auth = req.headers.authorization;
@@ -2173,6 +2262,20 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
           if (owed) consumeKey(); else releaseKey();
           logTempoRefusal(req, { cls: "wallet-blocked", amountAtomic: amount, timings: { validate: tValidated - t0, total: Date.now() - tStart }, detail: `before validate: ${binding.reason}; push credential from a blocked wallet, not claimed (${owed ? "booked as owed, credential consumed" : "no transfer read, no debt booked"})`, requestId: v?.requestId });
           markMppProblem(req, res, blockedPushProblem(owed));
+          return next();
+        }
+        if (v?.cls === "payer-unreadable") {
+          // Confirmed by the relay, sender unread: not claimed, on record
+          // until the challenge expires, booked as owed then if no request
+          // on a route that offers Tempo claimed it.
+          releaseKey();
+          const watched = await watchUnreadPush(req, auth, amount);
+          logTempoRefusal(req, { cls: b.cls, amountAtomic: amount, timings: { validate: tValidated - t0, total: Date.now() - tStart }, detail: `before validate: ${binding.reason}; push credential, transfer confirmed, sender unread, not claimed (${watched ? "on the late-watch record" : "NOT on record"})`, requestId: v?.requestId });
+          const expires = challengeExpiresOf(auth);
+          const tail = watched
+            ? ` If no request claims it by then, its sender is read from the chain again and the transfer is recorded as owed to the sending wallet and repaid after on-chain proof, unless that wallet is on the OFAC SDN list.`
+            : "";
+          markMppProblem(req, res, mppProblem(b.kind, `${b.detail} The transfer you sent has not been claimed; until the challenge expires${expires ? ` (${expires})` : ""} the same credential pays for a request on a route that offers Tempo.${tail}`, { hint: b.hint, details: { reason: b.cls, transferClaimed: false, ...(watched ? { owedIfUnclaimed: true } : {}) } }));
           return next();
         }
         if (!v?.ok) { releaseKey(); return plain(`transfer not confirmed by the relay (${v?.cls || "unknown"})`, { validate: tValidated - t0 }, v?.requestId); }
@@ -2318,7 +2421,11 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
           // says that; a bare 402 after a 10-22 s wait said "your payment
           // failed". No demotion: the buyer's Tempo credential was never judged.
           res.setHeader("Retry-After", String(c.retryAfter || 5));
-          return sendMppProblem(res, tempoRefusalProblem(cls, null, { relayMessage: v.relayMessage, push: binding.payloadType === "hash" }));
+          const push = binding.payloadType === "hash";
+          // The relay confirmed a push whose sender could not be read: the
+          // money moved and nothing claimed it, so it goes on record first.
+          const watched = push && cls === "payer-unreadable" ? await watchUnreadPush(req, auth, binding.amountAtomic) : false;
+          return sendMppProblem(res, tempoRefusalProblem(cls, null, { relayMessage: v.relayMessage, push, watched, expires: push ? challengeExpiresOf(auth) : null }));
         }
         // This client's next 402 lists the evm challenge first (see tempoLeads).
         noteTempoRefusal(req);

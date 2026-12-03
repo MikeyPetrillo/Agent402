@@ -19,6 +19,12 @@
 // The stored entry carries the credential (the chain read needs it), the
 // route, the amount, the ledger payer when known and whether the request was
 // our own synthetic traffic; nothing else about the request.
+//
+// The same record holds a PUSH transfer the relay confirmed whose sender the
+// chain read could not name in time (kind PUSH_SENDER_UNREAD_KIND, answered
+// 503 and not claimed). Its last delay is the challenge's expiry: once no
+// retry of the credential can claim it, the sweep reads the sender again and
+// books the transfer as owed (src/mpp-tempo.js sweepLateWatches).
 import { createHash } from "node:crypto";
 import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
 
@@ -83,9 +89,11 @@ export function createLateWatchLedger({
   /**
    * One pass: every stored entry this process does not own, whose last delay
    * plus the grace has passed, read once (oldest first, at most perTick).
-   * `confirm(auth, { trace })` resolves { txId, amountAtomic } when the
+   * `confirm(auth, { trace }, entry)` resolves { txId, amountAtomic } when the
    * transfer landed and null otherwise; a null with trace.error set is a read
    * that failed (src/tempo-confirm.js never throws), so the entry is kept.
+   * The entry rides along so a reader can tell its kinds apart (a push whose
+   * sender could not be read, PUSH_SENDER_UNREAD_KIND in src/mpp-tempo.js).
    */
   async function sweep({ confirm, book, perTick = LATE_WATCH_SWEEP_PER_TICK } = {}) {
     const out = { read: 0, landed: 0, absent: 0, failed: 0, gaveUp: 0, waiting: 0 };
@@ -105,7 +113,7 @@ export function createLateWatchLedger({
       let found = null;
       const trace = {};
       let readFailed = false;
-      try { found = await confirm(e.auth, { attempts: 1, delayMs: 0, trace }); } catch { readFailed = true; }
+      try { found = await confirm(e.auth, { attempts: 1, delayMs: 0, trace }, e); } catch { readFailed = true; }
       if (!found?.txId && trace.error) readFailed = true;
       if (readFailed) {
         out.failed++; counts.sweptFailed++;
