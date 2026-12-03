@@ -27,6 +27,9 @@ const { AWS_MARK_NOTICE, EDGAR_MARK_NOTICE, CLAUDE_MARK_NOTICE, CLAUDE_NAME_NOTI
   for (const s of ["does not mean that any of them sponsors, endorses or is affiliated with Agent402", "Amazon Bedrock AgentCore are trademarks of Amazon.com, Inc. or its affiliates", "Stellar is a trademark of the Stellar Development Foundation", "Arc is a trademark of Circle Internet Group, Inc. and/or its affiliates", "EDGAR is a registered trademark of the U.S. Securities and Exchange Commission", GENERAL]) ok(t.includes(s), `/terms says: ${s.slice(0, 60)}`);
   const { ledgerFooterCompact } = await import("../src/ledger-chrome.js");
   ok(ledgerFooterCompact().includes('href="/terms#trademarks"'), "the site footer links /terms#trademarks");
+  // A charged buyer finds support and refunds from any page's legal row.
+  const legalRow = (ledgerFooterCompact().match(/class="ml-foot-legal">[\s\S]*?<\/div>/) || [""])[0];
+  ok(legalRow.includes('href="/support"') && legalRow.includes('href="/refunds"'), "the footer's legal row links /support and /refunds");
 }
 
 // The repository's own legal text.
