@@ -22,5 +22,22 @@ export function addBlockedWallet(address) {
 export const isRuntimeBlockedWallet = (normalized) => typeof normalized === "string" && blocked.has(normalized);
 /** How many wallets are blocked here (operator view). */
 export const runtimeBlockedWalletCount = () => blocked.size;
+/** The first of `addresses` that is blocked, by WALLET_BLOCKLIST or at run
+ *  time, in normalized form; null when none is. Every rail that names a payer
+ *  reads it: the x402 settle hook (src/payments.js), the Tempo relay and
+ *  session screen (src/payer-screen-rails.js), Tempo direct mode
+ *  (src/mpp-tempo.js) and subscriptions (src/mpp-subscriptions.js). */
+export function blockedWalletAmong(addresses) {
+  const raw = String(process.env.WALLET_BLOCKLIST || "").trim();
+  if (!raw && blocked.size === 0) return null;
+  const listed = new Set(raw ? raw.split(",").map((s) => normalizePayerAddress(s.trim())).filter(Boolean) : []);
+  for (const a of Array.isArray(addresses) ? addresses : []) {
+    const n = normalizePayerAddress(a);
+    if (n && (listed.has(n) || blocked.has(n))) return n;
+  }
+  return null;
+}
+/** The refusal every rail gives a blocked wallet: nothing is charged. */
+export const WALLET_BLOCKED_DETAIL = "This wallet is blocked for terms-of-service violations (see https://agent402.tools/terms). Contact help@agent402.tools.";
 /** Test hook. */
 export function __resetRuntimeBlockedWallets() { blocked.clear(); }

@@ -31,6 +31,7 @@ const { env, operatorKey } = sessionEnv(SUITE_STORE === "memory" ? { MPP_SESSION
 const savedEnv = { ...process.env };
 Object.assign(process.env, env);
 const sessions = await import("../src/mpp-sessions.js");
+const blockedWallets = await import("../src/wallet-blocklist-extra.js");
 const { createSessionStore } = await import("../src/mpp-session-store.js");
 
 let passed = 0;
@@ -700,6 +701,22 @@ await test("a buyer gone before the first byte: credited on a forgiven ticket, o
   // A call that ended 200 and delivered is never re-decided as a hang-up.
   assert.equal(sessions.mppSessionHungUp(s.reqs[0], { forgiven: true, spent: true }), null);
   assert.equal((await channelOf(s, id)).spent, U(0.05));
+  await s.app.close();
+});
+
+await test("a wallet this server blocked cannot open or use a session; nothing is held", async () => {
+  const s = await scene({});
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  assert.equal(a.res.status, 200, "CONTROL: before the block the session serves");
+  const id = a.payload.channelId;
+  blockedWallets.addBlockedWallet(s.buyer.account.address);
+  try {
+    const b = await s.buyer.pay(`${s.app.base}/api/ok`);
+    assert.equal(b.res.status, 403, "a voucher from a blocked wallet is refused");
+    assert.equal(s.charged.length, 1, "and is not charged");
+    assert.equal((await channelOf(s, id)).spent, U(0.01), "nothing more is held on the channel");
+    assert.deepEqual(await s.store.holds.list(), []);
+  } finally { blockedWallets.__resetRuntimeBlockedWallets(); }
   await s.app.close();
 });
 

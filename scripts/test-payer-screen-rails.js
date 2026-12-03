@@ -61,6 +61,7 @@ const K = await import("../src/tools/sanctions-kit.js");
 const P = await import("../src/payer-screen-rails.js");
 const { createX402PayerScreen, __resetX402PayerScreenForTests } = await import("../src/x402-payer-screen.js");
 const T = await import("../src/mpp-tempo.js");
+const W = await import("../src/wallet-blocklist-extra.js");
 const { conformanceRails } = await import("../src/conformance.js");
 
 const loadList = async (addresses) => {
@@ -211,6 +212,26 @@ const tempoHeader = (source) => {
   // The sender the relay settled on is screened after it answers.
   await loadList([LISTED]);
   ok(P.relayPayerScreen([undefined, LISTED, null], "after validate", { log: () => {} })?.cls === "screen-rejected" && P.relayPayerScreen([CLEAN, null], "after validate") === null && P.relayPayerScreen([], "after validate") === null, "the settled sender is screened; nothing readable passes");
+  // A wallet this server blocked (at run time, or by WALLET_BLOCKLIST) is
+  // refused on the Tempo rails as the x402 settle hook refuses it, whether or
+  // not the sanctions list is loaded.
+  const BLOCKED = "0x" + "b0".repeat(20);
+  calls.length = 0;
+  const before = await T.validateTempoCredential(tempoHeader(BLOCKED));
+  ok(before.cls !== "wallet-blocked" && relayCalls() === 1, `CONTROL: before the block the wallet goes on to the relay (${before.cls})`);
+  W.addBlockedWallet(BLOCKED);
+  calls.length = 0;
+  const blockedRelay = await T.validateTempoCredential(tempoHeader(BLOCKED));
+  ok(blockedRelay.ok === false && blockedRelay.cls === "wallet-blocked" && relayCalls() === 0 && !String(blockedRelay.error).includes(BLOCKED), `relay mode: a wallet blocked at run time is refused before any relay call (${blockedRelay.cls})`);
+  ok(P.relayPayerScreen([CLEAN, BLOCKED.toUpperCase().replace("0X", "0x")], "before session validate")?.cls === "wallet-blocked", "the session screen refuses a blocked wallet in any letter case");
+  const problem = T.tempoRefusalProblem("wallet-blocked");
+  ok(T.TEMPO_REFUSAL_CLASSES["wallet-blocked"].status === 403 && problem.details.charged === false && /blocked/.test(problem.detail || ""), "wallet-blocked is a 403 that says nothing was charged");
+  W.__resetRuntimeBlockedWallets();
+  const ENV_BLOCKED = "0x" + "b1".repeat(20);
+  process.env.WALLET_BLOCKLIST = ENV_BLOCKED;
+  ok(P.relayPayerScreen([ENV_BLOCKED], "before validate")?.cls === "wallet-blocked", "WALLET_BLOCKLIST is read on the Tempo rails too");
+  delete process.env.WALLET_BLOCKLIST;
+  ok(P.relayPayerScreen([ENV_BLOCKED, BLOCKED], "before validate") === null, "CONTROL: with both lists empty nothing is refused for a block");
   const mpp = readFileSync(new URL("../src/mpp-tempo.js", import.meta.url), "utf8");
   ok(/const settled = \[validation\?\.details\?\.sender, validation\?\.receipt\?\.from, validation\?\.payer\];\s*const refused = relayPayerScreen\(settled, "after validate"\)/.test(mpp), "validateTempoCredential screens the relay's settled sender in relay mode");
 }

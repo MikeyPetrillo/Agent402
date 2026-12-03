@@ -55,6 +55,7 @@ import { drainSignal } from "./drain-abort.js";
 import { screenAddresses, screenFunding, sanctionsScreenStatus, maskAddress as maskOne, TEMPO_SCREEN_REFUSED_DETAIL, TEMPO_SCREEN_REFUSED_HINT } from "./sanctions-screen.js";
 import { recordSanctionsEvent, recordSanctionsAggregate } from "./sanctions-events.js";
 import { relayPayerScreen } from "./payer-screen-rails.js";
+import { blockedWalletAmong, WALLET_BLOCKED_DETAIL } from "./wallet-blocklist-extra.js";
 import { Secp256k1 } from "ox";
 import { lateWatchKey } from "./tempo-late-watches.js";
 import { SETTLE_FAULT, tempoRefusalFault } from "./settle-fault.js";
@@ -464,6 +465,14 @@ export const TEMPO_REFUSAL_CLASSES = Object.freeze({
     kind: "verification-failed", status: 402,
     detail: TEMPO_SCREEN_REFUSED_DETAIL,
     hint: TEMPO_SCREEN_REFUSED_HINT,
+  },
+  // A wallet this server blocked (WALLET_BLOCKLIST, or at run time for a
+  // reported child-safety event): refused on every rail that names a payer,
+  // as the x402 settle hook refuses it. Nothing is charged.
+  "wallet-blocked": {
+    kind: "verification-failed", status: 403,
+    detail: WALLET_BLOCKED_DETAIL,
+    hint: "This server does not accept payments from this wallet.",
   },
   // Direct mode only: the screen has no list loaded, so no payment address
   // can be checked and none is accepted. Retryable; nothing charged.
@@ -1623,6 +1632,8 @@ export const __recordTempoRefusalForTests = (...a) => recordTempoRefusal(...a);
  *  screen-unavailable). The address in `error` is masked. */
 function screenTempoParties(authorizationHeader, phase, extra = []) {
   const parties = [...tempoPaymentParties(authorizationHeader), ...extra.map(lcAddress).filter(Boolean)];
+  const blockedWallet = blockedWalletAmong(parties);
+  if (blockedWallet) return { ok: false, cls: "wallet-blocked", error: `wallet ${phase}: party ${maskOne(blockedWallet)} is blocked`, reason: "wallet_blocked", requestId: null, relayMessage: null };
   const v = screenAddresses(parties);
   if (v.ok) return null;
   if (v.reason === "listed") {

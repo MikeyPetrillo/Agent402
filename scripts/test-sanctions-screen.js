@@ -84,6 +84,13 @@ function header({ source = CLEAN, signature = "0x76" + "00".repeat(60), type = "
   const v = await T.validateTempoCredential(header());
   ok(v.ok === false && v.cls === "screen-unavailable", `with no list, direct-mode validate refuses fail-closed (${v.cls})`);
   ok(calls.length === 0, `and makes no network call (${calls.length})`);
+  // A wallet this server blocked is refused in direct mode as on every rail,
+  // ahead of the list check.
+  const W = await import("../src/wallet-blocklist-extra.js");
+  W.addBlockedWallet(CLEAN);
+  const blockedDirect = await T.validateTempoCredential(header());
+  ok(blockedDirect.ok === false && blockedDirect.cls === "wallet-blocked" && !String(blockedDirect.error).includes(CLEAN), `direct mode: a blocked wallet is refused (${blockedDirect.cls})`);
+  W.__resetRuntimeBlockedWallets();
   const c = T.TEMPO_REFUSAL_CLASSES["screen-unavailable"];
   ok(c.status === 503 && c.retryAfter > 0 && T.tempoRefusalProblem("screen-unavailable").details.charged === false, "screen-unavailable is a retryable 503 that says nothing was charged");
   const r = T.TEMPO_REFUSAL_CLASSES["screen-rejected"];

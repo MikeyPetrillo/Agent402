@@ -119,6 +119,7 @@ import { redactSecrets } from "./tools/redact.js";
 import { withSponsorCeiling, sponsorCeilingWord } from "./tempo-sponsor-ceiling.js";
 import { chargeSponsorReserveUsd, chargeSponsorshipWord } from "./tempo-charge-sponsor.js";
 import { screenAddresses, screenFunding, maskAddress, TEMPO_SCREEN_REFUSED_DETAIL } from "./sanctions-screen.js";
+import { blockedWalletAmong, WALLET_BLOCKED_DETAIL } from "./wallet-blocklist-extra.js";
 import { recordSanctionsEvent } from "./sanctions-events.js";
 import { TEMPO_PATH_USD_ADDRESS, resolveTempoCurrency } from "./tempo-currencies.js";
 import { noteFundingReading } from "./funding-runway.js";
@@ -1740,6 +1741,10 @@ export function createMppSubscriptions({
    * payment proceeds: counted, logged once a minute.
    */
   async function screenPayer(payer, phase) {
+    if (blockedWalletAmong([payer])) {
+      log(`[mpp-subs] subscription payer ${maskAddress(payer)} is blocked; refused ${phase}, nothing sent`);
+      return { reason: "blocked" };
+    }
     let v;
     try { v = screen.addresses([payer]); } catch { v = { ok: false, reason: "unavailable" }; }
     if (!v.ok && v.reason === "listed") {
@@ -1874,10 +1879,12 @@ export function createMppSubscriptions({
     // The payer screen, before anything is sent. A refused wallet gets the
     // per-call Tempo rail's answer; the offer's key is dropped at once, so the
     // authorization just signed for it can never be used.
-    if (await screenPayer(payer, "before the first payment")) {
+    const screened = await screenPayer(payer, "before the first payment");
+    if (screened) {
       await destroyAccessKey(b.accessKeyAddress);
-      const e = new Error(TEMPO_SCREEN_REFUSED_DETAIL);
-      e.statusCode = 402; e.screenRejected = true; throw e;
+      const blockedPayer = screened.reason === "blocked";
+      const e = new Error(blockedPayer ? WALLET_BLOCKED_DETAIL : TEMPO_SCREEN_REFUSED_DETAIL);
+      e.statusCode = blockedPayer ? 403 : 402; e.screenRejected = true; throw e;
     }
 
     const doActivate = injectedActivate || defaultActivate;
