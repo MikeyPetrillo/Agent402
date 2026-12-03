@@ -510,7 +510,7 @@ Packages: 512. Licenses: MIT 388, Apache-2.0 79, ISC 21, BSD-2-Clause 7, BSD-3-C
   wrap-ansi@6.2.0  MIT
   wrappy@1.0.2  ISC
   write-excel-file@4.1.1  MIT
-  ws@8.21.0  MIT
+  ws@8.23.0  MIT
   xml-name-validator@5.0.0  Apache-2.0
   xml-parse-from-string@1.0.1  MIT
   xml2js@0.5.0  MIT
@@ -705,7 +705,7 @@ Packages: 75. Licenses: MIT 62, Apache-2.0 13.
   ox@0.14.67  MIT
   undici-types@8.14.0  MIT
   viem@2.58.8  MIT
-  ws@8.21.1  MIT
+  ws@8.23.0  MIT
   zod@4.6.7  MIT
 
 Lightning wallet service image (services/lightning-wallet/Dockerfile)
