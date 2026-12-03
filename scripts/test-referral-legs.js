@@ -100,6 +100,49 @@ ok(totalsByRecipient(rows, 2025)[0].units === "999", "another year counts only i
     ok(ev.sanctionsReportStatus() === "clear", `and the word clears once an operator records the review (${JSON.stringify(filed).slice(0, 80)})`);
   } finally { rmSync(dir, { recursive: true, force: true }); delete process.env.SANCTIONS_EVENTS_FILE; }
 }
+{ // Retention: past the sales ledger's period a clear row is neither read nor kept; a finding or an unread row is.
+  const C = "0x" + "c3".repeat(20);
+  const now = Date.UTC(2034, 0, 15);
+  const old = Date.UTC(2026, 5, 1), recent = Date.UTC(2033, 5, 1);
+  const seed = () => {
+    const m = new Map();
+    const mk = (key, at, screened) => { const r = legsRow({ key, split: split(A, "1", C, "2"), at }); if (screened) r.screened = screened; m.set(key, r); };
+    mk("old-clear", old, { at: old, result: "clear", listed: [] });
+    mk("old-listed", old, { at: old, result: "listed", listed: [C] });
+    mk("old-unread", old, { at: old, result: "unscreened", listed: [] });
+    mk("new-clear", recent, { at: recent, result: "clear", listed: [] });
+    return m;
+  };
+  const storeOf = (m, dels) => ({ put: async (c, id, body) => { m.set(id, structuredClone(body)); return true; }, del: async (c, id) => { dels.push(id); return m.delete(id); }, list: async (c, { limit = 1000, after = "" } = {}) => [...m.entries()].filter(([id]) => id > after).sort(([a], [b]) => (a < b ? -1 : 1)).slice(0, limit).map(([id, body]) => ({ id, body: structuredClone(body) })) });
+  let screenedKeys = [];
+  const screen = (a) => { screenedKeys.push(a); return a === C; };
+  const dry = seed(), dryDels = [];
+  const r1 = await createReferralLegs({ db: true, store: storeOf(dry, dryDels), screen, log: { warn() {}, error() {} }, now: () => now, env: {} }).rescreen();
+  ok(r1.rows === 3 && r1.pastRetention === 1 && r1.removed === 0 && dryDels.length === 0 && dry.has("old-clear"), `past the period a clear row is counted and not read; without LEDGER_RETENTION=apply nothing is removed (${JSON.stringify(r1)})`);
+  const applied = seed(), dels = [];
+  const r2 = await createReferralLegs({ db: true, store: storeOf(applied, dels), screen, log: { warn() {}, error() {} }, now: () => now, env: { LEDGER_RETENTION: "apply" } }).rescreen();
+  ok(r2.removed === 1 && dels.join() === "old-clear" && applied.has("old-listed") && applied.has("old-unread") && applied.has("new-clear"), `with LEDGER_RETENTION=apply only the clear row past the period is removed; a finding and an unread row stay at any age (${JSON.stringify(r2)}, removed ${dels})`);
+  ok(applied.get("old-unread").screened.result === "listed", "an unread row past the period is still read");
+  const off = seed(), offDels = [];
+  await createReferralLegs({ db: true, store: storeOf(off, offDels), screen, log: { warn() {}, error() {} }, now: () => now, env: { LEDGER_RETENTION: "off" } }).rescreen();
+  ok(offDels.length === 0, "LEDGER_RETENTION=off removes nothing");
+  const short = seed(), shortDels = [];
+  const r3 = await createReferralLegs({ db: true, store: storeOf(short, shortDels), screen, log: { warn() {}, error() {} }, now: () => Date.UTC(2032, 0, 15), env: { LEDGER_RETENTION: "apply", LEDGER_RETENTION_SALES_YEARS: "3" } }).rescreen();
+  ok(r3.pastRetention === 0 && shortDels.length === 0, `the period never falls under the sales ledger's 7-year floor (${JSON.stringify(r3)})`);
+}
+{ // The rescreen yields to the event loop while it reads a large store.
+  const { YIELD_EVERY } = await import("../src/referral-legs.js");
+  const C = "0x" + "c3".repeat(20);
+  const m = new Map();
+  const total = YIELD_EVERY * 2 + 500;
+  for (let i = 0; i < total; i++) { const id = `y${String(i).padStart(6, "0")}`; m.set(id, legsRow({ key: id, split: split(A, "1", C, "2"), at: at2026 })); }
+  const store = { put: async (c, id, body) => { m.set(id, body); return true; }, list: async (c, { limit = 1000, after = "" } = {}) => [...m.entries()].filter(([id]) => id > after).slice(0, limit).map(([id, body]) => ({ id, body })) };
+  let read = 0, seenAt;
+  const legs = createReferralLegs({ db: true, store, screen: () => { read++; return false; }, log: { warn() {}, error() {} }, now: () => at2026, env: {} });
+  setImmediate(() => { seenAt = read; });
+  const r = await legs.rescreen();
+  ok(r.rows === total && seenAt !== undefined && seenAt > 0 && seenAt < total * 2, `a callback queued on the event loop runs part way through the pass (it saw ${seenAt} of ${total * 2} reads)`);
+}
 { // Wiring: the server hands the gate the recorder and lists it on the operator view.
   const src = serverSource();
   ok(/REFERRAL_LEGS = createReferralLegs\(\{\s*screen: \(address\) => \{ const r = screenAddresses\(\[address\]\); return r\.ok \? false : r\.reason === "listed" \? true : null; \},\s*onListed: \(hit\) => recordSanctionsEvent\(\{ kind: "split-leg-listed", address: hit\.to, rail: "referral"/.test(src) && /setInterval\(again, sanctionsListRefreshMs\(\)\)\.unref\(\)/.test(src) && /app\.post\("\/__operator\/referral-legs\/rescreen"/.test(src), "the server screens each recorded split against the sanctions list, writes a listed leg as a sanctions event, and reads the stored ones again as the list refreshes");
