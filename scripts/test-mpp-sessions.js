@@ -703,6 +703,30 @@ await test("a buyer gone before the first byte: credited on a forgiven ticket, o
   await s.app.close();
 });
 
+await test("a buyer who leaves mid-answer after a 200's headers is charged once, never given back", async () => {
+  const s = await scene({ envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" }, app: { slowMs: 1500, hangup: () => null } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId;
+  const c = await s.buyer.credentialFor(`${s.app.base}/api/partial`);
+  const ac = new AbortController();
+  const r = await s.buyer.send(`${s.app.base}/api/partial`, c.credential, { signal: ac.signal });
+  assert.equal(r.status, 200, "the headers of a 200 went out");
+  const reader = r.body.getReader();
+  await reader.read(); // the first bytes reached the buyer
+  ac.abort();
+  await reader.cancel().catch(() => {});
+  await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 5_000 });
+  assert.equal(s.charged.length, 2, "the cut-off 200 is one kept charge");
+  assert.equal((await channelOf(s, id)).spent, U(0.02));
+  // Past the stale age, a sweep finds nothing to give back.
+  await new Promise((r2) => setTimeout(r2, 1_200));
+  sessions.__resetMppSessionsForTests();
+  const pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.holdsReturned, 0, "no hold is left for the sweep");
+  assert.equal((await channelOf(s, id)).spent, U(0.02), "and nothing is credited back");
+  await s.app.close();
+});
+
 await test("a hold whose process stopped mid-call is given back by the sweep, once", async () => {
   const s = await scene({ envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" }, app: { slowMs: 400, hangup: () => null } });
   const a = await s.buyer.pay(`${s.app.base}/api/ok`);

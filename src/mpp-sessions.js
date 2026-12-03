@@ -1188,7 +1188,6 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
     }, Math.max(250, Math.floor(leaseMs / 3)));
     leaseTimer.unref?.();
     call.stopLease = () => { if (leaseTimer) { clearInterval(leaseTimer); leaseTimer = null; } };
-    res.once("close", () => { if (call.state === "held") call.stopLease(); });
     // The hold given back (the answer did not end 200, or nothing ran).
     call.giveBack = (httpStatus) => {
       if (call.state !== "held") return false;
@@ -1225,7 +1224,18 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
       try { if (res.statusCode === 200 && receiptHeader && !res.headersSent && !isStoredAnswer(res)) res.setHeader("Payment-Receipt", receiptHeader); } catch { /* the answer goes out regardless */ }
       return origWriteHead.apply(this, args);
     };
-    res.once("finish", () => {
+    // One verdict for the hold, whichever ends the answer: "finish", or a
+    // "close" after the headers went out (Node emits no "finish" for an
+    // answer cut off mid-body, and a buyer who read part of a 200 was served,
+    // as the books read it). A close before the first byte only stops the
+    // lease: the hang-up recorder or the sweep decides that hold.
+    res.once("close", () => {
+      if (call.state !== "held") return;
+      if (res.headersSent && !res.writableFinished) { decideOnEnd(); return; }
+      call.stopLease();
+    });
+    res.once("finish", () => decideOnEnd());
+    function decideOnEnd() {
       if (call.state !== "held") return;
       // A buyer gone before the first byte is the hang-up recorder's to
       // decide (mppSessionHungUp); a hold nobody decides is the sweep's.
@@ -1262,7 +1272,7 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
         return;
       }
       call.giveBack(res.statusCode);
-    });
+    }
     return next();
   };
 }
