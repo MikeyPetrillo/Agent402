@@ -30,6 +30,9 @@ process.env.OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || "test-key-not
 const { TOKEN_BRIEF_TOOLS, TOKEN_BRIEF_TIERS, probeTokenBrief, describeTokenChanges, normMint, TOP_HOLDERS_MEASURE, __test } =
   await import("../src/tools/token-brief-kit.js");
 const { TOKEN_FACTS_NOTICE } = await import("../src/token-claims.js");
+// The synthesis model follows the cost table in force (a table with its own
+// row sends the newer model), so the expectation is read the same way.
+const { reportSynthModel } = await import("../src/report-synth-model.js");
 
 const realFetch = globalThis.fetch;
 let pass = 0, fail = 0;
@@ -234,7 +237,7 @@ let happy = null;
   const holdersTable = happy.tables.find((t) => t.name === "holders");
   ok(holdersTable.rows[1][4].startsWith("AMM"), "a labelled pool account is typed as a pool, not a wallet");
   ok(holdersTable.rows[2][5] === "yes", "insider flag carried into the appendix");
-  ok(m.tier === "token-brief" && m.sources_cited === 4 && m.synthesis_model === "anthropic/claude-opus-5", "meta records tier, sources and model");
+  ok(m.tier === "token-brief" && m.sources_cited === 4 && m.synthesis_model === reportSynthModel(), `meta records tier, sources and model (${m.synthesis_model})`);
   ok(/Not investment advice/i.test(m.disclaimer), "meta disclaimer says not investment advice");
   ok(synthBodies.length === 1, `exactly ONE synthesis call (${synthBodies.length})`);
   ok(synthBodies[0].max_tokens === TOKEN_BRIEF_TIERS["token-brief"].synthMaxTokens, "synthesis is capped at the tier's token budget");
