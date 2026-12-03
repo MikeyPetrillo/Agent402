@@ -104,9 +104,8 @@ for (const [i, a] of CONTROLS.entries()) ok(scanPersonData(a) === null, `control
       try { out = await tool.handler({ task: "company enrichment for acme.example", include: "external" }, req); } catch (e) { threw = e; }
       ok(out === null && threw?.statusCode === 502 && !/Jane|Doe|jdoe|Roe/.test(String(threw?.message)), `${c.listing.name}: with no judgment at all, the bought answer is withheld with a 502 (never settled) that carries none of it (${threw?.statusCode ?? "delivered"})`);
       await new Promise((r) => setTimeout(r, 5));
-      // A name beside a job alone is a weak hit: withheld, and it bars the
-      // seller only at BAR_MIN_WEAK_HITS; every other pattern bars it at a
-      // second payer's hit.
+      // A name beside a job alone is a weak hit: withheld, and it never bars
+      // the seller; every other pattern bars it at a second payer's hit.
       const weak = scanPersonData(c.answer)?.weak === true;
       const second = ip.endsWith(".2") && !weak;
       ok(req.__routerRun?.peopleDataRefused === "delivery" && peopleDataBarred(c.listing.seller) === second, `${c.listing.name}: the run records the refusal; the seller is ${second ? "not bought from again after a second payer's hit" : weak ? "withheld but not barred on a weak hit" : "not barred on one payer's hit"}`);
