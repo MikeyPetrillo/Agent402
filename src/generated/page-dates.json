@@ -158,7 +158,7 @@
     "src/tools/lending-rates-kit.js": "2026-11-27",
     "src/tools/linkedin-article-kit.js": "2026-12-02",
     "src/tools/llm-context-kit.js": "2026-11-21",
-    "src/tools/llm-gateway-kit.js": "2026-12-02",
+    "src/tools/llm-gateway-kit.js": "2026-12-03",
     "src/tools/llm-gemini-kit.js": "2026-11-24",
     "src/tools/llm-images-fast-kit.js": "2026-12-01",
     "src/tools/llm-kit.js": "2026-11-26",
@@ -541,7 +541,7 @@
     },
     "/integrations/virtuals-game-python": {
       "published": "2026-11-29",
-      "modified": "2026-11-29"
+      "modified": "2026-12-03"
     },
     "/learn/agent-payments": {
       "published": "2026-09-24",

@@ -241,6 +241,13 @@ Packages:
   Python check and record each spend against the daily limit under one lock,
   so tool calls on several threads cannot each pass against the same total;
   both ship type information (py.typed).
+- agent402-structured-tools 0.4.0, agent402-stream-tools 0.4.0,
+  agent402-dev-kit-tools 0.3.0 and agent402-runner-tools 0.3.0 hold the spend
+  caps to the amount a call's own 402 asks, read unpaid before the payment
+  fetch runs, instead of the catalog price, and take an optional `x402Client`
+  that holds them to the amount signed; agent402-structured-tools 0.2.1 and
+  agent402-worker-functions 0.1.1 for Python take the same option as
+  `x402_client`.
 - agent402-mcp 0.19.0: `--help` prints usage and exits, `--version` prints
   the version and exits, the local search states how many tools matched
   beside the rows it returns, and a call that puts the tool's inputs beside

@@ -599,7 +599,7 @@ worker = agent402_worker_config(x402_fetch=my_signed_fetch, max_per_call_usd=0.0
     payment: [
       "Pure-CPU tools settle with proof-of-work: no wallet, no API key.",
       "Wallet-only tools need `x402_fetch`; without it a call to one fails with `payment_required` before any payment is made, and the free tier keeps working.",
-      "`max_per_call_usd` (default 5) and the opt-in `daily_limit_usd` are checked against the listed price before `x402_fetch` is used.",
+      "`max_per_call_usd` (default 5) and the opt-in `daily_limit_usd` bound the amount signed when `x402_client` (the x402 client `x402_fetch` signs with) is passed; without it, they bound the amount the unpaid 402 quotes for the same request, checked before `x402_fetch` is used.",
     ],
     tools: ["weather-current", "render", "hash", "uuid", "dns-lookup"],
     guides: ["agent-hosts", "x402-and-mpp"],
