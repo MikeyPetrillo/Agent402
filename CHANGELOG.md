@@ -13,9 +13,9 @@ Payments:
   record of that purchase (seller URL, price, chain, settlement transaction,
   request and result digests, and no payer) that `POST /api/receipts/verify`
   checks.
-- A metered /v1 quote is the request's worst-case model cost plus a fixed part
-  for its one settlement; a request with almost no model work is quoted at the
-  route's listed starting price.
+- A metered /v1 quote is the request's worst-case usage at the route's metered
+  price plus a fixed part for its one settlement; a request with almost no
+  model work is quoted at the route's listed starting price.
 - An `upto` payment settles the usage plus that same fixed part, never more
   than the quote the buyer signed.
 - The 402 of a route quoted from the request states what the quote read from
@@ -125,17 +125,10 @@ Tools:
   price comparison and router outcome, and the day-by-day history; no field
   counts payments, buyers or settlements.
 Router:
-- An outside listing whose stated outputs hold a person's data is refused
-  whatever other words it carries, a contact list bundled into a company
-  record stays refused, and a vehicle listing that returns its owner's details
-  is refused.
-- Before route-and-execute buys a listing that the personal-data rule passes
-  but that sits near people data, a model judges the listing, and a listing
-  judged likely to return a person's data is skipped.
-- An answer route-and-execute bought is read before it is handed on: one that
-  carries a person's email, name, direct line or profile link is not
-  delivered, the buyer gets the 502 a failed seller gets, and that seller is
-  no longer bought from.
+- Route-and-execute does not buy or deliver an outside answer that holds a
+  person's data: a listing whose outputs hold people data is refused, and an
+  answer carrying a person's contact details is withheld and the call answered
+  502.
 - /api/find puts the web answer first when the listed tools only touch a
   question in passing, and maps more task words to the tools that answer them.
 
@@ -347,10 +340,7 @@ Operations:
 - The Stripe webhook verifies a delivery with either of two endpoint secrets
   and applies an event once when two deliveries arrive together, and the
   pinned Stripe API version moves to the installed SDK's release.
-- Operator views add a VAT report by buyer country and quarter, yearly totals
-  of what each spending wallet paid each recipient, counts of the buyer
-  contact records held, and a route that lifts a people-data delivery bar on a
-  seller.
+- Operator views add tax and payout records.
 - The Stellar facilitator gains `FACILITATOR_RELAY_ONLY` (off by default): it
   settles only a buyer-signed transfer to the requested payTo, never one from
   or to its own wallets or a screened address.
