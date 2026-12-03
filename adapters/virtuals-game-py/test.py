@@ -353,10 +353,14 @@ try:
         except Exception as e:  # noqa: BLE001
             _qp_out.append(f"error: {e}")
     _qp_threads = [_threading_r.Thread(target=_qp_try) for _ in range(8)]
-    for _t in _qp_threads:
-        _t.start()
-    for _t in _qp_threads:
-        _t.join()
+    _mod_r.sum = _slow_sum  # widen the window between the read and the record
+    try:
+        for _t in _qp_threads:
+            _t.start()
+        for _t in _qp_threads:
+            _t.join()
+    finally:
+        del _mod_r.sum
     ok(_qp_out.count("ok") == 3 and _qp_out.count("refused") == 5 and len(_signed) - _before == 3,
        f"eight parallel calls quoting $0.01 under a $0.03 day pay three ({_qp_out.count('ok')} paid, {len(_signed) - _before} signed, {_qp_out})")
 finally:
