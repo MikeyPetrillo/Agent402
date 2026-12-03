@@ -76,8 +76,9 @@ class McpError extends ProtocolError {
   constructor(code, message, data) { super(code, `MCP error ${code}: ${message}`, data); }
 }
 
-// `npx agent402-mcp --help` (or -h) prints the usage and exits 0; the server
-// below never starts and nothing is fetched.
+// `npx agent402-mcp --help` (or -h) prints the usage and exits 0, and
+// `--version` (or -v) the version; the server below never starts and nothing
+// is fetched.
 const USAGE = `Usage: npx -y agent402-mcp@${AGENT402_MCP_VERSION} [command]
 
 With no command, runs the Agent402 MCP server over stdio for an MCP client.
@@ -87,6 +88,7 @@ Commands:
   setup          store a wallet key and print the client config
   wallet new     make a new wallet key on this computer and store it (wallet --help)
   --help, -h     print this and exit
+  --version, -v  print the version and exit
 
 Environment (all optional):
   AGENT_KEY                 EVM wallet key that pays in USDC over x402
@@ -101,6 +103,11 @@ With no key, proof-of-work tools still run free.
 Docs: https://agent402.tools/llms.txt`;
 if (process.argv[2] === "--help" || process.argv[2] === "-h") {
   process.stdout.write(`${USAGE}\n`);
+  process.exit(0);
+}
+// `--version` (or -v) prints the package version and exits 0, like --help.
+if (process.argv[2] === "--version" || process.argv[2] === "-v") {
+  process.stdout.write(`${AGENT402_MCP_VERSION}\n`);
   process.exit(0);
 }
 // `npx agent402-mcp setup` stores the wallet key and prints the client config

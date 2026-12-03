@@ -1,4 +1,5 @@
-// `agent402-mcp --help` (and -h) prints the usage and exits 0 without
+// `agent402-mcp --help` (and -h) prints the usage, and --version (and -v)
+// the version, and each exits 0 without
 // starting the server: a stub host on port 0 stands in for the service and
 // must see no request. Offline.
 //
@@ -37,7 +38,16 @@ for (const flag of ["--help", "-h"]) {
   ok(/^Usage: npx -y agent402-mcp@\d+\.\d+\.\d+/.test(r.out), `${flag} prints the usage on stdout`);
   for (const word of ["init", "setup", "wallet new", "AGENT_KEY", "AGENT402_MAX_PER_CALL"]) ok(r.out.includes(word), `${flag} usage names ${word}`);
 }
-ok(hits === 0, `--help reaches no service (requests seen: ${hits})`);
+{
+  const { readFileSync } = await import("node:fs");
+  const version = JSON.parse(readFileSync(join(HERE, "package.json"), "utf8")).version;
+  for (const flag of ["--version", "-v"]) {
+    const r = await run([flag]);
+    ok(r.code === 0, `${flag} exits 0 (got ${r.code}; stderr: ${r.err.slice(0, 200)})`);
+    ok(r.out === `${version}\n`, `${flag} prints the package version ${version} and nothing else (got ${JSON.stringify(r.out.slice(0, 80))})`);
+  }
+}
+ok(hits === 0, `--help and --version reach no service (requests seen: ${hits})`);
 // The control: the same start without --help does reach the stub host, so the
 // zero above is the flag's doing and not a host the server never calls.
 {
