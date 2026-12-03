@@ -341,8 +341,10 @@ try { rmSync(DIR, { recursive: true, force: true }); } catch { /* ignore */ }
 }
 // ---- keys cannot be guessed or made up, and guessing is bounded ----
 {
-  const minted = await cr.claim("cs_paid");
-  ok(minted.status === "claimed" || minted.status === "minted", "guard: setup");
+  // The key directory was removed above, its claim index with it: the claim
+  // fails closed (nothing to decide on) and never mints a second key.
+  const minted = await cr.claim("cs_paid").catch((e) => ({ status: "failed_closed", code: e?.code }));
+  ok(minted.status !== "minted", `guard: setup (a claim with the index gone mints nothing: ${minted.status})`);
   // A key in the right format that we never issued is unknown, however it was made.
   const forged = "a402_" + "A".repeat(32);
   ok(KEY_RE.test(forged) && cr.balance(forged) === null, "a well-formed key we never issued holds nothing (keys are checked against stored hashes)");

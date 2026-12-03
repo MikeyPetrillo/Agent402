@@ -53,6 +53,7 @@ const WRITERS_WITHOUT_STATE = {
   "src/private-file.js": { why: "the helper itself", any: true },
   "src/x402-index.js": { why: "the crawled index cache: public seller listings, no buyer or payment detail", writeFileSync: 1, rename: 1, open: 1 },
   "src/tweet-queue.js": { why: "the queue's lock file (a token, a pid, a time: written aside, hard-linked into place, a stale one renamed away) and the directory fsync; the state file goes through the helper", writeFileSync: 2, linkSync: 2, renameSync: 1, openSync: 1 },
+  "src/file-index-lock.js": { why: "an index's lock file (a token, a pid, a time: created exclusive and private through the helper, a stale one renamed away, a live one moved by mistake linked back); the index itself goes through the helper", renameSync: 1, linkSync: 1 },
   "src/crawl-parse-child.js": { why: "/proc/self/oom_score_adj", writeFileSync: 1 },
   "src/tools/media-kit.js": { why: "media scratch input inside a mkdtemp directory (0700), removed after the run", writeFile: 5 },
   "src/tools/answer-cap.js": { why: "a read-only open", open: 1 },
