@@ -67,7 +67,9 @@ export const WALLET_PROOF_HEADER = "X-Agent402-Wallet-Proof";
 export const PROOF_SKEW_SECONDS = 300;
 /** Most proofs whose uses are kept at once; past it a new proof is refused (quoted list) until old ones expire. */
 export const PROOF_SEEN_MAX = 20_000;
-export const RETURNING_WALLET_DEFAULTS = Object.freeze({ discountBps: 1000, minPaidDays: 3, windowDays: 30, minDaySpendUsd: 0.05 });
+export const RETURNING_WALLET_DEFAULTS = Object.freeze({ discountBps: 1000, minPaidDays: 3, windowDays: 30, minDaySpendUsd: 0.05, minPriceUsd: 0.001 });
+/** The largest minimum discounted price a setting can name, in dollars. */
+export const RETURNING_WALLET_MAX_MIN_PRICE_USD = 1;
 /** The largest per-day spend floor a setting can name, in dollars. */
 export const RETURNING_WALLET_MAX_DAY_SPEND_USD = 100;
 /** The largest discount a setting can name (a malformed or larger value reads as the default). */
@@ -101,6 +103,16 @@ const daySpendEnv = (env) => {
   if (raw === "" || !Number.isFinite(n) || n < 0 || n > RETURNING_WALLET_MAX_DAY_SPEND_USD) return RETURNING_WALLET_DEFAULTS.minDaySpendUsd;
   return Math.round(n * 1e6) / 1e6;
 };
+// RETURNING_WALLET_MIN_PRICE_USD: no discounted quote goes under this price,
+// and a route listed at or under it is never discounted (one settlement costs
+// about that much, so a lower price would sell under it). 0 lifts the floor.
+// A malformed, negative or larger value reads as the default.
+const minPriceEnv = (env) => {
+  const raw = String(env.RETURNING_WALLET_MIN_PRICE_USD ?? "").trim();
+  const n = Number(raw);
+  if (raw === "" || !Number.isFinite(n) || n < 0 || n > RETURNING_WALLET_MAX_MIN_PRICE_USD) return RETURNING_WALLET_DEFAULTS.minPriceUsd;
+  return Math.round(n * 1e6) / 1e6;
+};
 /** Call-time config. A malformed value reads as the default, never as a deeper discount or a lower bar. */
 export function returningWalletConfig(env = process.env) {
   return {
@@ -109,6 +121,7 @@ export function returningWalletConfig(env = process.env) {
     minPaidDays: intEnv(env, "RETURNING_WALLET_MIN_PAID_DAYS", RETURNING_WALLET_DEFAULTS.minPaidDays, { min: 1, max: 365 }),
     windowDays: intEnv(env, "RETURNING_WALLET_WINDOW_DAYS", RETURNING_WALLET_DEFAULTS.windowDays, { min: 1, max: 365 }),
     minDaySpendUsd: daySpendEnv(env),
+    minPriceUsd: minPriceEnv(env),
   };
 }
 export function returningWalletEnabled(env = process.env) { return returningWalletConfig(env).enabled; }
@@ -126,7 +139,9 @@ export function returningWalletRouteRefusal(def, env = process.env) {
   if (METERED_SLUGS.has(slug) || def.modelBacked === true) return "an upstream is paid per call";
   if (hasLastingEffect(slug) || def.spendsOwnWallet === true || def.paysThirdPartySeller === true) return "lasting effect";
   if (referralSlugs(env).has(slug)) return "sold on the referral routes";
-  if (listMicroOf(def.price) === null) return "no price";
+  const list = listMicroOf(def.price);
+  if (list === null) return "no price";
+  if (list <= Math.round(minPriceEnv(env) * 1e6)) return "at the minimum price";
   return null;
 }
 
@@ -137,15 +152,17 @@ const listMicroOf = (price) => {
   return micro > 0 ? micro : null;
 };
 /**
- * "$0.001" at 1000 bps -> "$0.0009". Whole micro-dollars, rounded UP, at
- * least one micro-dollar, and never above list. A price this cannot read is
- * returned unchanged.
+ * "$0.02" at 1000 bps -> "$0.018". Whole micro-dollars, rounded UP, at
+ * least one micro-dollar and at least `minPriceUsd`, and never above list. A
+ * price this cannot read is returned unchanged.
  */
-export function discountedPrice(price, bps) {
+export function discountedPrice(price, bps, minPriceUsd = 0) {
   const micro = listMicroOf(price);
   const b = Number(bps);
   if (micro === null || !Number.isInteger(b) || b <= 0 || b > RETURNING_WALLET_MAX_BPS) return price;
-  const off = Math.max(1, Math.min(micro, Math.ceil((micro * (10_000 - b)) / 10_000)));
+  const floor = Number.isFinite(Number(minPriceUsd)) && Number(minPriceUsd) > 0 ? Math.round(Number(minPriceUsd) * 1e6) : 1;
+  const off = Math.max(1, floor, Math.min(micro, Math.ceil((micro * (10_000 - b)) / 10_000)));
+  if (off >= micro) return price;
   return "$" + (off / 1e6).toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
 }
 
@@ -344,7 +361,7 @@ function decide(req, def, now) {
   const qualifies = qualification(hint, { cfg, now, client: clientKeyOf(req) });
   if (qualifies === "held") return { applied: false, wallet: hint, why: "not read" };
   if (qualifies !== "yes") { counters.notQualified++; return { applied: false, wallet: hint, why: "not qualified" }; }
-  const price = discountedPrice(def.price, cfg.discountBps);
+  const price = discountedPrice(def.price, cfg.discountBps, cfg.minPriceUsd);
   if (price === def.price) return { applied: false, wallet: hint, why: "no room" };
   if (signed === null) counters.quotedDiscount++; else counters.paidDiscount++;
   return { applied: true, wallet: hint, bps: cfg.discountBps, price, paid: signed !== null, why: null };
@@ -471,7 +488,7 @@ const usd = (n) => "$" + (Number.isInteger(Math.round(Number(n) * 1e6) / 1e4) ? 
 const barClause = (cfg) => cfg.minDaySpendUsd > 0
   ? `has paid here at least ${usd(cfg.minDaySpendUsd)} on each of ${cfg.minPaidDays} or more UTC days in the last ${cfg.windowDays}`
   : `has paid here on ${cfg.minPaidDays} or more UTC days in the last ${cfg.windowDays}`;
-const quotedClause = (cfg, route) => `quoted ${cfg.discountBps / 100}% under ${route} list price on its x402 exact accepts on EVM chains; a chain's premium and price floor still apply, so a chain at its floor can quote the same amount`;
+const quotedClause = (cfg, route) => `quoted ${cfg.discountBps / 100}% under ${route} list price on its x402 exact accepts on EVM chains; a chain's premium and price floor still apply, so a chain at its floor can quote the same amount${cfg.minPriceUsd > 0 ? `; no quote goes under ${usd(cfg.minPriceUsd)}, and a route listed at that price or less is not discounted` : ""}`;
 const SIGNER_CLAUSE = "a payment of the lower amount from any other wallet is answered 402 at the list price, and nothing is charged";
 /** How a request proves the wallet, in the words every prose surface shares. */
 const proofClause = () => `prove that wallet in the \`${WALLET_PROOF_HEADER}\` header as \`<unix seconds>.<signature>\`: the wallet's EIP-191 (personal_sign) signature over five lines separated by single line feeds (none after the last): \`Agent402 returning-wallet price\`, \`host: <this server's host name>\`, \`route: <METHOD> <path>\`, \`wallet: <the address in lowercase>\` and \`time: <the same seconds>\`, within ${PROOF_SKEW_SECONDS / 60} minutes of the server's clock. One proof serves one request without a payment and one with a payment (the quote and its signed retry); a request without a valid proof is quoted list and its 402 says nothing about the wallet (\`why\`: \`unproven\`)`;

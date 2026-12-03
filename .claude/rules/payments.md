@@ -838,7 +838,7 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   under list (`RETURNING_WALLET_DISCOUNT_BPS`, default 1000, at most 5000) when that wallet has paid
   on `RETURNING_WALLET_MIN_PAID_DAYS` (default 3) distinct days inside
   `RETURNING_WALLET_WINDOW_DAYS` (default 30), a day counting only when the wallet spent at least
-  `RETURNING_WALLET_MIN_DAY_SPEND_USD` (default 0.05, 0 counts every paid day, a value over 100 reads as the default) on it,
+  `RETURNING_WALLET_MIN_DAY_SPEND_USD` (default 0.05, 0 counts every paid day, a value over 100 reads as the default) on it, and `RETURNING_WALLET_MIN_PRICE_USD` (default 0.001, 0 lifts it: no discounted quote goes under it and a route listed at or under it is never discounted),
   read from the sales ledger (cached per wallet for
   ten minutes, then dropped from memory, never stored; fresh reads bounded per minute per client
   address, `LOOKUPS_PER_ADDRESS_PER_MINUTE`, and across all callers, `LOOKUPS_PER_MINUTE`; past a
