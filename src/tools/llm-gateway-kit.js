@@ -25,7 +25,7 @@
 // the stream finishes.) Streamed responses are not idempotency-replayable (the
 // cache hooks res.json only).
 
-import { patchFamilyOf, patchFamilyMost, imagePartsOf, partTokens, DEFAULT_DETAIL } from "./image-input-tokens.js";
+import { patchFamilyOf, patchFamilyMost, imagePartsOf, partTokens, sentDetailOf, DETAILS, DEFAULT_DETAIL } from "./image-input-tokens.js";
 import { markAiVoice } from "../ai-voice.js";
 import { OPENROUTER_ATTRIBUTION } from "../openrouter-attribution.js";
 import { upstreamCosts, upstreamCostsLoaded, rowRateAt, REQUIRED_MODEL_ROWS } from "../upstream-costs.js";
@@ -1826,15 +1826,23 @@ export function imageTokensOfBody(body, imageCount) {
   for (const p of parts) sum += partTokens(family, p);
   return sum + (n - parts.length) * patchFamilyMost(family);
 }
-/** Name the default level on every image part that names none, when the
- *  model is a patch family; any other body is returned as it is. */
+/** Send every image part at exactly the level it is priced at, when the
+ *  model is a patch family: `image_url.detail` is the one level field, so a
+ *  part that names none there (or names null or an unknown value) is sent at
+ *  the default, and a block-level `detail` beside it is dropped, never sent
+ *  (sentDetailOf). Any other body is returned as it is. */
+const needsLevel = (b) => b?.type === "image_url" && b.image_url && typeof b.image_url === "object" && (!DETAILS.has(b.image_url.detail) || Object.hasOwn(b, "detail"));
 export function applyImageDetailDefault(model, messages) {
   if (!patchFamilyOf(model) || !Array.isArray(messages)) return messages;
   let changed = false;
   const out = messages.map((m) => {
-    if (!Array.isArray(m?.content) || !m.content.some((b) => b?.type === "image_url" && b.image_url && typeof b.image_url === "object" && b.image_url.detail === undefined)) return m;
+    if (!Array.isArray(m?.content) || !m.content.some(needsLevel)) return m;
     changed = true;
-    return { ...m, content: m.content.map((b) => (b?.type === "image_url" && b.image_url && typeof b.image_url === "object" && b.image_url.detail === undefined ? { ...b, image_url: { ...b.image_url, detail: DEFAULT_DETAIL } } : b)) };
+    return { ...m, content: m.content.map((b) => {
+      if (!needsLevel(b)) return b;
+      const { detail: _blockLevel, ...rest } = b;
+      return { ...rest, image_url: { ...b.image_url, detail: sentDetailOf(b) || DEFAULT_DETAIL } };
+    }) };
   });
   return changed ? out : messages;
 }
