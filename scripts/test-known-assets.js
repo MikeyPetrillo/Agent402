@@ -173,6 +173,23 @@ ok(knownAsset("eip155:8453", BASE.toLowerCase()) && !knownAsset("stellar:pubnet"
   } finally { rpc.close(); }
 }
 
+// The adapters price an MPP tempo/charge challenge from Tempo's dollar tokens:
+// each copy of that list names exactly the server's own (src/tempo-currencies.js).
+{
+  const { TEMPO_DOLLAR_TOKENS: SERVER_TEMPO } = await import(join(ROOT, "src/tempo-currencies.js"));
+  const want = SERVER_TEMPO.map((t) => t.address.toLowerCase()).sort().join();
+  ok(SERVER_TEMPO.every((t) => t.decimals === 6), "every Tempo dollar token the server names has 6 decimals, the decimals the adapters price it at");
+  for (const a of ["langchain", "ai-sdk", "google-adk", "openai-agents"]) {
+    const mod = await import(join(ROOT, `adapters/${a}/index.js`));
+    ok([...mod.TEMPO_DOLLAR_TOKENS].map((x) => x.toLowerCase()).sort().join() === want, `adapters/${a} prices MPP tempo challenges from the server's Tempo dollar tokens`);
+  }
+  for (const p of ["adapters/langchain-py/agent402_structured_tools/__init__.py", "adapters/virtuals-game-py/agent402_worker_functions/__init__.py"]) {
+    const m = readFileSync(join(ROOT, p), "utf8").match(/^_TEMPO_DOLLAR_TOKENS = \(([^)]*)\)$/m);
+    const got = m ? [...m[1].matchAll(/"(0x[0-9a-fA-F]{40})"/g)].map((x) => x[1].toLowerCase()).sort().join() : null;
+    ok(got === want, `${p} prices MPP tempo challenges from the server's Tempo dollar tokens`);
+  }
+}
+
 // A table change ships only with a version bump: scripts/known-assets-pins.json
 // holds the table's sha256 at the package version it was pinned at (no
 // network: the published tarball is not read). A table that differs from its

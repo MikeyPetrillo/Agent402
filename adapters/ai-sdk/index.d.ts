@@ -14,18 +14,18 @@ export interface Agent402ToolOptions {
   fetchImpl?: FetchLike;
   /**
    * Ceiling on what one paid call signs, in USD (default 5; 0, "off" or null
-   * turns it off). Every payment the call signs counts toward it. The caps
-   * are enforced on the amount signed, so they need `x402Client`: while a cap
-   * is set, a paid call without it is refused (SpendingLimitError) before the
-   * payment fetch runs. Set this to 0 or "off", with dailyLimitUsd unset, to
-   * turn the caps off.
+   * turns it off). With `x402Client` (recommended), the caps hold to the
+   * amount signed, and every payment the call signs counts toward it. Without
+   * it, they hold to the amount the call's 402 quotes: its dearest payment
+   * option, x402 accepts and MPP challenges alike, checked before the payment
+   * fetch runs (a 402 with an option that cannot be priced is refused).
    */
   maxPerCallUsd?: number | string | null;
-  /** Opt-in rolling 24-hour total of what paid calls sign, in USD (needs `x402Client`, like maxPerCallUsd). */
+  /** Opt-in rolling 24-hour total of what paid calls sign (with `x402Client`) or are quoted (without it), in USD. */
   dailyLimitUsd?: number | null;
   /**
-   * The @x402/core x402Client the payment fetch wraps. With a cap set, a
-   * guard is registered on it once: it drops every payment option it cannot
+   * The @x402/core x402Client the payment fetch wraps (recommended). With a
+   * cap set, a guard is registered on it once: it drops every payment option it cannot
    * price or that asks more than the caps leave (less what the call already
    * signed), aborts before signing when the selected one does, checks the
    * signed payload before it is sent, and records what each call signed.
@@ -57,8 +57,6 @@ export interface SpendingLimitError extends Error {
   code: "SPENDING_LIMIT";
   limit: "maxPerCallUsd" | "dailyLimitUsd";
   slug: string;
-  /** "x402Client-required" when a cap is set and no x402Client was passed. */
-  reason?: "x402Client-required";
   priceUsd?: number;
   cap?: number;
   spent?: number;
@@ -66,6 +64,10 @@ export interface SpendingLimitError extends Error {
   signedUsd?: number;
 }
 
+/** Tempo's dollar tokens, the currencies an MPP tempo challenge is priced in. */
+export const TEMPO_DOLLAR_TOKENS: readonly string[];
+/** The USD value of one MPP charge challenge ({ method, intent, request }), or null when it cannot be priced. */
+export function mppChallengeUsd(challenge: { method?: string; intent?: string; request?: string }): number | null;
 /** The default per-call ceiling in USD (agent402-client's default). */
 export const DEFAULT_MAX_PER_CALL_USD: number;
 /** The largest proof-of-work difficulty, in bits, this package solves. */
