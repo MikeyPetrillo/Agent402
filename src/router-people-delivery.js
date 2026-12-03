@@ -47,12 +47,26 @@
 //
 // Bounded: the answer is read as text of at most SCAN_MAX characters (an
 // object is walked key by key into that budget, never serialized whole), and
-// every expression is linear in its input (bounded quantifiers only).
+// every expression is linear in its input (bounded quantifiers only). The
+// budget is twice the largest body a router transport hands on
+// (DELIVERED_BODY_MAX, the buyers' DEFAULT_MAX_BYTES), so a delivered answer
+// is read in full. An answer the scan could not read to its end (past the
+// text budget or the node budget) is never delivered: it is refused like a
+// hit (unscanned_answer), so filler first cannot hide what follows. That
+// refusal does not count toward barring the seller.
 import { createHash } from "node:crypto";
 import { createJsonDocument } from "./json-document.js";
 import { hostOf } from "./router-listed-only.js";
 
-export const SCAN_MAX = 262_144;
+// The largest answer body a router transport delivers (x402-buyer.js and
+// tempo-buyer.js DEFAULT_MAX_BYTES, read as characters).
+export const DELIVERED_BODY_MAX = 512 * 1024;
+export const SCAN_MAX = 2 * DELIVERED_BODY_MAX;
+// Values one walk visits: a JSON body of DELIVERED_BODY_MAX characters holds
+// at most half that many (each value takes a character and a separator).
+export const SCAN_NODES_MAX = SCAN_MAX / 2;
+// The pattern an answer that could not be read in full is refused under.
+export const UNSCANNED = "unscanned_answer";
 const EVENTS_MAX = 500;
 // The bar: hits from this many distinct payers inside the window.
 export const BAR_MIN_PAYERS = 2;
@@ -145,19 +159,26 @@ const PERSON_KEY_RE = /^(?:(?:first|last|full|given|family|contact|person|sur)[ 
 // The answer as bounded text: a string as is, anything else walked key by
 // key ("key":"value" pairs, the shape the field patterns read) until SCAN_MAX
 // characters are gathered. Iterative, so a deep answer costs its size. With
-// { weak }, a
+// { onOverflow }, it is called when the text stops before the answer's end
+// (a value cut, or values left unread). With { weak }, a
 // LinkedIn profile URL in a results list's url/link field is collected there
 // instead of in the text.
-export function answerText(body, max = SCAN_MAX, { weak = null } = {}) {
-  if (typeof body === "string") return body.slice(0, max);
-  if (body == null || typeof body !== "object") return String(body ?? "").slice(0, max);
+export function answerText(body, max = SCAN_MAX, { weak = null, onOverflow = null, nodesMax = SCAN_NODES_MAX } = {}) {
+  let cut = false;
+  const over = () => { if (!cut) { cut = true; if (onOverflow) onOverflow(); } };
+  if (typeof body === "string") { if (body.length > max) over(); return body.slice(0, max); }
+  if (body == null || typeof body !== "object") { const s = String(body ?? ""); if (s.length > max) over(); return s.slice(0, max); }
   const parts = [];
   let size = 0;
-  const push = (s) => { if (size < max) { const t = s.slice(0, max - size); parts.push(t); size += t.length; } };
+  const push = (s) => {
+    if (s.length > max - size) over();
+    if (size < max) { const t = s.slice(0, max - size); parts.push(t); size += t.length; }
+  };
   // [key, value, the value is an array element, the value's parent is one]
   const stack = [[null, body, false, false]];
   let seen = 0;
-  while (stack.length && size < max && seen++ < 200_000) {
+  while (stack.length && size < max && seen < nodesMax) {
+    seen++;
     const [key, v, isItem, inItem] = stack.pop();
     const k = key == null ? "" : `"${String(key).slice(0, 80)}":`;
     if (v && typeof v === "object") {
@@ -174,6 +195,7 @@ export function answerText(body, max = SCAN_MAX, { weak = null } = {}) {
       push(`${k}"${t.replace(/["\\]/g, " ")}" `);
     } else push(`${k}${String(v)} `);
   }
+  if (stack.length) over();
   return parts.join("");
 }
 
@@ -184,17 +206,23 @@ const ROLE_NAME_KEY_RE = /^(?:name|full[ _-]?name|person|contact|employee|member
 const ROLE_JOB_KEY_RE = /^(?:job[ _-]?title|title|position|role|seniority|designation|job)$/i;
 const PERSON_NAME_RE = /^[A-Z][a-z'-]{1,24}(?: [A-Z]\.)?(?: [A-Z][a-z'-]{1,24}){1,2}$/;
 const JOB_VALUE_RE = /(?:^|[^a-z])(?:ceo|cfo|cto|coo|cmo|cio|ciso|cro|chief|founder|cofounder|co-founder|president|vp|svp|evp|vice president|director|head of|manager|engineer|officer|partner|principal|recruiter|analyst|consultant|architect|developer|designer|scientist|counsel|attorney|secretary|treasurer|chairman|chairwoman|chairperson|executive|specialist|coordinator|administrator|supervisor|c-level|c-suite)(?:$|[^a-z])/i;
-export const ROLE_RECORD_NODES_MAX = 200_000;
+export const ROLE_RECORD_NODES_MAX = SCAN_NODES_MAX;
 
 /** Whether an answer holds a record naming a person beside that person's job
- *  (see person_role_record above). Iterative and bounded by nodes visited. */
-export function holdsPersonRoleRecord(body, echoed = () => false) {
+ *  (see person_role_record above). Iterative and bounded by nodes visited;
+ *  `onOverflow` is called when the bound leaves records unread. */
+export function holdsPersonRoleRecord(body, echoed = () => false, { onOverflow = null } = {}) {
   if (!body || typeof body !== "object") return false;
   const stack = [body];
   let seen = 0;
-  while (stack.length && seen++ < ROLE_RECORD_NODES_MAX) {
+  while (stack.length && seen < ROLE_RECORD_NODES_MAX) {
+    seen++;
     const v = stack.pop();
-    if (Array.isArray(v)) { for (let i = Math.min(v.length, ROLE_RECORD_NODES_MAX) - 1; i >= 0; i--) if (v[i] && typeof v[i] === "object") stack.push(v[i]); continue; }
+    if (Array.isArray(v)) {
+      if (v.length > ROLE_RECORD_NODES_MAX && onOverflow) onOverflow();
+      for (let i = Math.min(v.length, ROLE_RECORD_NODES_MAX) - 1; i >= 0; i--) if (v[i] && typeof v[i] === "object") stack.push(v[i]);
+      continue;
+    }
     // The record's person names and jobs: it is an echo only when the
     // router sent one of its names AND one of its jobs.
     let named = false, job = false, nameSent = false, jobSent = false;
@@ -207,18 +235,25 @@ export function holdsPersonRoleRecord(body, echoed = () => false) {
     }
     if (named && job && !(nameSent && jobSent)) return true;
   }
+  if (stack.length && onOverflow) onOverflow();
   return false;
 }
 
 /** The first person-shaped pattern an answer holds, or null. Never throws.
  *  `sent` is what the router sent the seller (params, the URL): a match
- *  that echoes it is never a hit (see above). */
+ *  that echoes it is never a hit (see above). An answer the scan could not
+ *  read to its end is { pattern: UNSCANNED, unscanned: true }: not
+ *  delivered, and never a reason to bar the seller. */
 export function scanPersonData(body, { sent = null } = {}) {
-  let text, echoed;
+  let text, echoed, complete = true;
   const weak = [];
-  try { echoed = echoCheck(sent == null ? null : sentStrings(sent)); text = answerText(body, SCAN_MAX, { weak }); } catch { return null; }
+  const onOverflow = () => { complete = false; };
+  const unscanned = { pattern: UNSCANNED, unscanned: true };
+  try { echoed = echoCheck(sent == null ? null : sentStrings(sent)); text = answerText(body, SCAN_MAX, { weak, onOverflow }); } catch { return unscanned; }
+  if (!complete) return unscanned;
   if (!text) return null;
-  try { if (holdsPersonRoleRecord(body, echoed)) return { pattern: "person_role_record" }; } catch { /* the text patterns below still read it */ }
+  try { if (holdsPersonRoleRecord(body, echoed, { onOverflow })) return { pattern: "person_role_record" }; } catch { return unscanned; }
+  if (!complete) return unscanned;
   LINKEDIN_ALL_RE.lastIndex = 0;
   for (let m = LINKEDIN_ALL_RE.exec(text); m; m = LINKEDIN_ALL_RE.exec(text)) if (!echoed(m[0])) return { pattern: "linkedin_profile" };
   NAME_FIELD_RE.lastIndex = 0;

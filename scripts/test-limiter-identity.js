@@ -97,6 +97,8 @@ const LIMITERS = {
   "credits-sign-in": { identity: "network", driven: "here" }, "credits-sign-in-email": { identity: "pair", driven: "here" },
   "credits-sign-in-mailbox": { identity: "mailbox", driven: "here" }, "credits-sign-in-mailbox-first": { identity: "mailbox", driven: "here" },
   "notify-stop": { identity: "network", driven: "test-job-notify.js" },
+  // proof-of-work challenge issuance (src/pow-challenge-limit.js, wired in server.js)
+  "pow-challenge": { identity: "network", driven: "here" },
   // registration limiters (src/registration-limits.js, keyed on limiterKey(req.ip) by server.js)
   "reg:reputation-recheck": { identity: "network", driven: "test-register-recheck-cooldown.js" }, "reg:x402": { identity: "network", driven: "test-registration-limits-redis.js" }, "reg:mpp": { identity: "network", driven: "test-registration-limits-redis.js" },
   // the connector sign-in's counters (src/mcp-oauth.js)
@@ -129,6 +131,7 @@ const IDENTITIES = new Set(["network", "wide", "mailbox", "pair", "buyer", "serv
     for (const m of s.matchAll(/createRegistrationLimiter\(\{\s*name:\s*["']([^"']+)["']/g)) note(`reg:${m[1]}`, f);
     if (f.endsWith(join("src", "mcp-oauth.js"))) for (const m of s.matchAll(/\b(?:over|add|charge)\(\s*"([a-z0-9-]+)"/g)) note(`mcpo:${m[1]}`, f);
     if (f.endsWith(join("src", "credits-account.js"))) for (const m of s.matchAll(/\bspend\(\s*"([a-z0-9-]+)"/g)) note(`acct:${m[1]}`, f);
+    if (/\bcreatePowChallengeLimit\(/.test(s) && !f.endsWith(join("src", "pow-challenge-limit.js"))) note("pow-challenge", f);
     if (f.endsWith(join("src", "aws-marketplace-gate.js"))) for (const m of s.matchAll(/\bhit\(\s*"([a-z]+)"/g)) note(`aws:${m[1]}`, f);
   }
   // The code-attempt counters live in src/email-code.js and count through the
@@ -206,6 +209,35 @@ await drive({
   name: "createLimiter (IPv4 and its mapped spellings)", bound: 3, rotated: spellingsV4(9), distinct: "192.0.2.45",
   fresh: async () => { const l = createLimiter(`id4-${Math.random()}`, { perMin: 3, perHour: 3 }); return async (id) => !l.check(id).limited; },
 });
+
+// C1b. Proof-of-work challenge issuance: keyed on limiterKey (an IPv6 /64 is
+// one client), and its table holds at most its key ceiling under rotation.
+{
+  const { createPowChallengeLimit, POW_CHALLENGE_MAX_KEYS } = await import("../src/pow-challenge-limit.js");
+  await drive({
+    name: "pow-challenge (network)", bound: 4, rotated: [...spellings64(10), ...spellings64(4, "2001:db8:c:d")], distinct: "2001:db8:c:e::1",
+    fresh: async () => { const l = createPowChallengeLimit({ perMin: 4 }); return async (id) => !l.take(id).limited; },
+  });
+  await drive({
+    name: "pow-challenge (IPv4 and its mapped spellings)", bound: 3, rotated: spellingsV4(9), distinct: "192.0.2.45",
+    fresh: async () => { const l = createPowChallengeLimit({ perMin: 3 }); return async (id) => !l.take(id).limited; },
+  });
+  const l = createPowChallengeLimit({ perMin: 10, maxKeys: 500 });
+  for (let i = 0; i < 5000; i++) l.take(`10.${(i >> 16) & 255}.${(i >> 8) & 255}.${i & 255}`);
+  for (let i = 0; i < 5000; i++) l.take(`2001:db8:${i.toString(16)}::1`);
+  ok(l.size() <= 500, `pow-challenge: 10,000 rotated clients leave at most the key ceiling in the table (${l.size()} of 500)`);
+  ok(!l.take("192.0.2.99").limited, "pow-challenge: CONTROL, a new client is still served at the ceiling");
+  ok(POW_CHALLENGE_MAX_KEYS > 0 && POW_CHALLENGE_MAX_KEYS <= 100_000, `pow-challenge: the default key ceiling is bounded (${POW_CHALLENGE_MAX_KEYS})`);
+  const one = createPowChallengeLimit({ perMin: 2 });
+  one.take("198.51.100.1"); one.take("198.51.100.1");
+  const r = one.take("198.51.100.1");
+  ok(r.limited && r.retryAfterSeconds >= 1 && r.retryAfterSeconds <= 60, `pow-challenge: a limited client is told when to retry (${r.retryAfterSeconds}s)`);
+  const { serverSource } = await import("./lib/server-source.js");
+  const src = serverSource();
+  const at = src.indexOf('app.get("/api/pow/challenge"');
+  const route = at < 0 ? "" : src.slice(at, at + 600);
+  ok(/powChallengeLimit\.take\(req\.ip/.test(route) && /createPowChallengeLimit\(/.test(src) && !/powChallengeHits\s*=\s*new Map/.test(src), "pow-challenge: /api/pow/challenge spends the bounded limiter keyed on the client address (no raw-address table)");
+}
 
 // C2. /aws: the unpaid window keys on the client network through the gate's
 // own default key, and the paid window on the buyer across addresses.

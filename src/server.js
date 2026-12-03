@@ -1149,6 +1149,7 @@ import { withCallerInputErrors, readableAsText } from "./caller-input-errors.js"
 import { withCapRefusalCount, upstreamCapsWord, upstreamCapRefusals } from "./upstream-cap-refusals.js";
 import { issueChallenge, verifySolution, isComputePayable, powInfo, POW_DIFFICULTY, verifyHeartbeatToken, PROBE_POW_SLUG, powReplayFlush } from "./pow.js";
 import { createLimiter as createRateLimiter, LIMITS_LABEL as POW_LIMITS_LABEL, limiterKey, limitedWithRetryAfter, retryAfterSecondsOf, retryAfterFromError, toolErrorRetryAfter } from "./rate-limit.js";
+import { createPowChallengeLimit } from "./pow-challenge-limit.js";
 import { classifyWishes, wishClassifyEnabled } from "./wish-classify.js";
 import { rerankMisses, rerankEnabled } from "./discovery-rerank.js";
 import { JUDGE_TOOLS, judgeEnabled } from "./tools/judge-kit.js";
@@ -8935,7 +8936,7 @@ registerMemoryStore("server.algorandActivity", () => algorandActivityByWallet, {
 registerMemoryStore("server.hostFigures", () => hostFiguresCache, { note: "host figures per chain" });
 registerMemoryStore("server.ogSections", () => ogSectionCache, { note: "rendered share cards" });
 registerMemoryStore("server.toolCards", () => toolCardCache, { note: "rendered tool cards" });
-registerMemoryStore("server.powChallengeHits", () => powChallengeHits, { note: "proof-of-work hits per address" });
+registerMemoryStore("server.powChallengeHits", () => powChallengeLimit.table(), { note: "proof-of-work hits per client" });
 registerMemoryStore("server.fundResolve", () => _fundResolveCache, { note: "funding resolution cache" });
 for (const chainKey of Object.keys(SNAPSHOT_RAIL_LABEL)) {
   app.get(`/${chainKey}`, async (req, res, next) => {
@@ -9606,7 +9607,7 @@ let regGlobalTripped = 0;
 const regLimiter = createRegistrationLimiter({ name: "x402", perIpMax: 5, globalMax: REG_GLOBAL_MAX, windowMs: REG_WINDOW_MS, maxKeys: RL_MAP_MAX_KEYS });
 // F21: evict stale keys from the one-time-IP rate map so distributed input
 // can't grow it without bound (the per-IP prune only fires when the SAME IP
-// returns). Mirrors the powChallengeHits / operatorSessions sweeps; the inline
+// returns). Mirrors the proof-of-work challenge / operatorSessions sweeps; the inline
 // size backstop covers bursts between ticks.
 setInterval(() => { regLimiter.sweep(); }, 60_000).unref?.();
 app.post("/api/index/register", async (req, res) => {
@@ -10619,30 +10620,18 @@ app.get("/tools/:slug/card.png", async (req, res) => {
 });
 // Free proof-of-work endpoints: agents without a wallet pay with CPU instead.
 app.get("/api/pow", (_req, res) => res.json(powInfo(BASE_URL, [...POW_SLUGS].sort())));
-// Light per-IP rate limit on challenge issuance. Issuing is cheap (one HMAC,
-// stateless) but unmetered issuance is needless surface; this keeps a single
-// client from hammering it while staying generous for legitimate solvers.
-const powChallengeHits = new Map(); // ip -> number[] (timestamps, last 60s)
+// Light per-client rate limit on challenge issuance, keyed on the limiter's
+// client key (an IPv6 /64 is one client) in a table of bounded size
+// (src/pow-challenge-limit.js).
 const POW_CHALLENGE_PER_MIN = Math.min(Math.max(parseInt(process.env.POW_CHALLENGE_PER_MIN, 10) || 120, 10), 100000);
-setInterval(() => {
-  const cutoff = Date.now() - 60000;
-  for (const [ip, ts] of powChallengeHits) {
-    while (ts.length && ts[0] < cutoff) ts.shift();
-    if (!ts.length) powChallengeHits.delete(ip);
-  }
-}, 5 * 60 * 1000).unref();
+const powChallengeLimit = createPowChallengeLimit({ perMin: POW_CHALLENGE_PER_MIN });
+setInterval(() => powChallengeLimit.sweep(), 5 * 60 * 1000).unref();
 app.get("/api/pow/challenge", (req, res) => {
-  const ip = req.ip || req.socket.remoteAddress || "?";
-  const now = Date.now();
-  let ts = powChallengeHits.get(ip);
-  if (!ts) powChallengeHits.set(ip, (ts = []));
-  while (ts.length && ts[0] < now - 60000) ts.shift();
-  if (ts.length >= POW_CHALLENGE_PER_MIN) {
-    // The oldest request in the minute leaves the window first.
-    res.set("Retry-After", String(retryAfterSecondsOf((ts[ts.length - POW_CHALLENGE_PER_MIN] + 60000 - now) / 1000)));
+  const rl = powChallengeLimit.take(req.ip || req.socket.remoteAddress || "?");
+  if (rl.limited) {
+    res.set("Retry-After", String(rl.retryAfterSeconds));
     return res.status(429).json({ error: `Too many challenge requests (${POW_CHALLENGE_PER_MIN}/min). Solve the ones you have, or pay via x402.` });
   }
-  ts.push(now);
   const requested = (req.query.slug || req.query.path || "").toString().replace(/^.*\//, "");
   // Challenges are strictly scoped to one known compute-payable tool — no
   // wildcard tokens, so a solved challenge can never be retargeted.

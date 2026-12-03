@@ -116,13 +116,14 @@ for (const [i, a] of CONTROLS.entries()) ok(scanPersonData(a) === null, `control
   ok(out?.result?.company?.name === "Acme Robotics Inc" && !peopleDataBarred(c0.listing.seller), "control: the same listing delivering company data only is delivered, and the seller is not barred");
 }
 
-// 5. Bounded: a large answer of name and title records costs its size.
+// 5. Bounded: a large answer of name and title records (near the delivered
+// body cap) costs its size.
 {
-  const big = { rows: Array.from({ length: 20_000 }, (_, i) => ({ name: `Product ${i}`, title: `Listing ${i}`, position: i })) };
+  const big = { rows: Array.from({ length: 8_000 }, (_, i) => ({ name: `Product ${i}`, title: `Listing ${i}`, position: i })) };
   const t0 = process.hrtime.bigint();
   const r = scanPersonData(big);
   const ms = Number(process.hrtime.bigint() - t0) / 1e6;
-  ok(r === null && ms < 400, `20,000 name and title records that are not people scan in bounded time and pass (${ms.toFixed(1)} ms)`);
+  ok(r === null && ms < 400, `8,000 name and title records that are not people scan in bounded time and pass (${ms.toFixed(1)} ms)`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
