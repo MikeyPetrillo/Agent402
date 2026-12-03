@@ -69,8 +69,10 @@ Payments:
 - On such a server, the offer keys are published as a JWK Set and a did:web
   document, and `POST /api/offers/verify` checks an offer for free;
   agent402-client and agent402-receipt-verify export `verifyOffer`, which
-  refuses an accept whose two price fields disagree (`amount_fields_disagree`)
-  and a 402 that names no resource (`resource_missing`).
+  refuses an accept whose two price fields disagree (`amount_fields_disagree`),
+  a 402 that names no resource (`resource_missing`), input it cannot read
+  (`binding_unreadable`), and an accept asking for a longer payment window than
+  the offer signed (`timeout_too_long`).
 
 ### 2026-12-02 (Lightning payments)
 Payments:
