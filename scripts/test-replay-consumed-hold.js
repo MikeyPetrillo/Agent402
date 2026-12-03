@@ -39,7 +39,11 @@ if (!process.env.REDIS_URL) {
   process.exit(1);
 }
 const { createClient } = await import("redis");
-const { CONSUMED_VALIDITY_MARGIN_MS, MAX_SETTLED_VALIDITY_HOLD_MS, MAX_SETTLED_MARK_HOLD_MS, SETTLED_HOLD_MS } = await import("../src/replay-guard.js");
+const { CONSUMED_VALIDITY_MARGIN_MS, MAX_SETTLED_VALIDITY_HOLD_MS, MAX_SETTLED_MARK_HOLD_MS, SETTLED_HOLD_MS, LEGACY_NONCE_TWIN_ENDS } = await import("../src/replay-guard.js");
+// The booted server reads the wall clock, so the twin is expected only before
+// LEGACY_NONCE_TWIN_ENDS; from that date a settled nonce key writes nothing at
+// its earlier name, and that is asserted instead.
+const TWIN_WRITTEN = Date.now() < Date.parse(LEGACY_NONCE_TWIN_ENDS);
 
 const PAYER = "0x" + "7".repeat(40);
 const TMP = mkdtempSync(join(tmpdir(), "replay-hold-"));
@@ -129,7 +133,8 @@ try {
     // The twin under the earlier key name is written in a second store call
     // after the main key, so it gets the same deadline of its own.
     let twin = -2;
-    for (const t0 = Date.now(); Date.now() - t0 < 5000 && twin <= 0;) { twin = await redis.ttl(legacyKey(nonce)); if (twin <= 0) await sleep(20); }
+    const twinWait = TWIN_WRITTEN ? 5000 : 500;
+    for (const t0 = Date.now(); Date.now() - t0 < twinWait && twin <= 0;) { twin = await redis.ttl(legacyKey(nonce)); if (twin <= 0) await sleep(20); }
     return { nonce, cred, ttl, twin };
   };
   {
@@ -140,7 +145,8 @@ try {
     for (const [label, life] of [["two hours", 2 * 3600], ["seven days", 7 * 24 * 3600]]) {
       const b = await paySettled(`settled, valid ${label}`, Math.floor(Date.now() / 1000) + life);
       ok(b.ttl > life + MARGIN_S - 30 && b.ttl <= life + MARGIN_S + 1, `settled, valid ${label}: the consumed mark lasts until the authorization expires plus the margin (TTL ${b.ttl} s, expiry in ${life} s)`);
-      ok(b.twin > life + MARGIN_S - 30 && b.twin <= life + MARGIN_S + 1, `settled, valid ${label}: and so does its twin under the earlier key name (TTL ${b.twin} s)`);
+      if (TWIN_WRITTEN) ok(b.twin > life + MARGIN_S - 30 && b.twin <= life + MARGIN_S + 1, `settled, valid ${label}: and so does its twin under the earlier key name (TTL ${b.twin} s)`);
+      else ok(b.twin === -2, `settled, valid ${label}: past ${LEGACY_NONCE_TWIN_ENDS} nothing is written under the earlier key name (TTL ${b.twin})`);
       const s0 = settles;
       const again = await fetch(`${B}/api/uuid`, { headers: { "payment-signature": b.cred } });
       // Inside the idempotency window a re-sent payment is answered with
@@ -155,12 +161,14 @@ try {
     for (const [label, life] of [["31 days", 31 * 24 * 3600], ["a year", YEAR_S]]) {
       const m = await paySettled(`settled, valid ${label}`, Math.floor(Date.now() / 1000) + life);
       ok(m.ttl > life + MARGIN_S - 30 && m.ttl <= life + MARGIN_S + 1, `settled, valid ${label}: the consumed mark lasts until the authorization expires plus the margin (TTL ${m.ttl} s, expiry in ${life} s)`);
-      ok(m.twin > BOUND_S - 30 && m.twin <= BOUND_S, `settled, valid ${label}: its twin under the earlier key name ends at the twin's bound (TTL ${m.twin} s, bound ${BOUND_S} s)`);
+      if (TWIN_WRITTEN) ok(m.twin > BOUND_S - 30 && m.twin <= BOUND_S, `settled, valid ${label}: its twin under the earlier key name ends at the twin's bound (TTL ${m.twin} s, bound ${BOUND_S} s)`);
+      else ok(m.twin === -2, `settled, valid ${label}: past ${LEGACY_NONCE_TWIN_ENDS} nothing is written under the earlier key name (TTL ${m.twin})`);
     }
     // d. Valid for centuries: the mark for the hard bound, the twin for its own.
     const c = await paySettled("settled, valid for centuries");
     ok(c.ttl > HARD_S - 30 && c.ttl <= HARD_S, `settled, valid for centuries: the consumed mark is held for the hard bound (TTL ${c.ttl} s, bound ${HARD_S} s)`);
-    ok(c.twin > BOUND_S - 30 && c.twin <= BOUND_S, `settled, valid for centuries: the twin under the earlier key name does not outlive its bound: one long-lived key (twin TTL ${c.twin} s)`);
+    if (TWIN_WRITTEN) ok(c.twin > BOUND_S - 30 && c.twin <= BOUND_S, `settled, valid for centuries: the twin under the earlier key name does not outlive its bound: one long-lived key (twin TTL ${c.twin} s)`);
+    else ok(c.twin === -2, `settled, valid for centuries: past ${LEGACY_NONCE_TWIN_ENDS} nothing is written under the earlier key name: one long-lived key (twin TTL ${c.twin})`);
   }
 
   // 2. A forgiven hang-up: granted, not settled, held past validBefore.
