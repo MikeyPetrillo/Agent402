@@ -1,4 +1,5 @@
 import { RAILS_AMP, RAILS_OS, RAILS, railKey } from "./rails.js";
+import { BEARER_PAGE_PATH } from "./bearer-paths.js";
 import { metaTitle, metaDescription } from "./seo-meta.js";
 import { ogSectionFor } from "./og-cards.js";
 import { REPO_URL, runningSourceUrl } from "./repo-link.js";
@@ -1244,7 +1245,8 @@ function posthogSnippet(baseUrl) {
 // (a paid report, a receipt, a signed alert or manage link) and off the
 // operator pages, so those URLs never reach Google. Consent and
 // internal-traffic tagging live in the loader.
-const GA_BEARER_PATH = /^\/(r|m|reports\/public|answers|alerts|followups|credits\/thanks|monitors\/manage|monitors\/thanks|digest|__operator)(\/|$)/;
+// The bearer-page list is shared with the security headers (src/bearer-paths.js).
+const GA_BEARER_PATH = BEARER_PAGE_PATH;
 export function gaSnippet(canonical) {
   const id = String(process.env.GA_MEASUREMENT_ID || "").trim();
   if (!/^G-[A-Z0-9]{4,16}$/.test(id)) return "";

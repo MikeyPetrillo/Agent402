@@ -35,6 +35,21 @@ for (const p of COPIES) {
   }
 }
 
+// The stdio MCP package screens seller-written names with the hosted
+// connector's own serve-time rule: src/listing-text.js and the three modules it
+// imports ship in mcp/ byte-identical, and each copy imports only the others.
+{
+  const LEAVES = ["listing-text.js", "listing-screen.js", "hidden-chars.js", "seller-text.js"];
+  const pkg = JSON.parse(readFileSync(join(ROOT, "mcp/package.json"), "utf8"));
+  for (const f of LEAVES) {
+    const src = readFileSync(join(ROOT, "src", f), "utf8");
+    ok(readFileSync(join(ROOT, "mcp", f), "utf8") === src, `mcp/${f} is byte-identical to src/${f}`);
+    const deps = [...src.matchAll(/(?:from\s+|import\(\s*)["']([^"']+)["']/g)].map((m) => m[1]);
+    ok(deps.every((d) => LEAVES.includes(d.replace(/^\.\//, "")) && d.startsWith("./")), `src/${f} imports only the other shipped leaves (${deps.join(", ") || "none"})`);
+    ok((pkg.files || []).includes(f), `agent402-mcp ships ${f} in its "files"`);
+  }
+}
+
 const { KNOWN_ASSETS, acceptUsd, knownAsset } = await import(join(ROOT, "client/known-assets.js"));
 // The Python adapters price a 402 the same way, from their own copy of the
 // table (each is published on its own); each copy equals this one.

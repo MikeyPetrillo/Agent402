@@ -32,7 +32,11 @@
     "init.js",
     "stdio-call.js",
     "README.md",
-    "pow-solver.js"
+    "pow-solver.js",
+    "listing-text.js",
+    "listing-screen.js",
+    "hidden-chars.js",
+    "seller-text.js"
   ],
   "engines": {
     "node": ">=22"
