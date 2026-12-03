@@ -51,10 +51,14 @@
 //                    a value that is one (direct_phone, mobile, cell,
 //                    personal_email, work_email);
 //   linkedin_profile  a linkedin.com/in/ profile URL;
-//   person_role_row  a row (a CSV, TSV or delimited line of text, an array
-//                    of values, or a record's values whatever its keys)
-//                    holding a person's name, a job and a phone number or a
-//                    non-role address in three different cells;
+//   person_role_row  a lead record: a person's name, a job and a phone number
+//                    or a non-role address near each other in the answer,
+//                    wherever they sit (one record, a delimited line, an
+//                    array of values, a record keyed by the person's name,
+//                    sibling nodes, first and last columns; see
+//                    personStructure below);
+//   person_contact   a person's name beside an address that carries that
+//                    name (jdoe@, jane.doe@), with or without a job;
 //   person_role_record  (weak) one record holding a person-shaped name (two to four
 //                    capitalized words) beside that person's job (job_title,
 //                    position, role, seniority, designation or title whose
@@ -68,7 +72,10 @@
 // phone, a contact page or a company name passes, and so does a company
 // record beside a role ({ name: "Acme Corp", role: "Partner" }).
 //
-// Bounded: the answer is read as text of at most SCAN_MAX characters (an
+// Bounded twice: every pass is linear in what it reads, and the whole scan
+// is held to SCAN_WORK_MAX work units checked inside every loop; an answer
+// whose scan would pass it is refused as unscanned (below). The answer is
+// read as text of at most SCAN_MAX characters (an
 // object is walked key by key into that budget, never serialized whole), and
 // every expression is linear in its input (bounded quantifiers only). The
 // budget is twice the largest body a router transport hands on
@@ -291,17 +298,32 @@ function roleKey(re, k) {
   return !!m && !BUSINESS_KEY_RE.test(m[1]) && atWordStart(m[1], core.slice(m[1].length));
 }
 const PERSON_NAME_RE = /^[A-Z][a-z'-]{1,24}(?: [A-Z]\.)?(?: [A-Z][a-z'-]{1,24}){1,2}$/;
-const JOB_VALUE_RE = /(?:^|[^a-z])(?:ceo|cfo|cto|coo|cmo|cio|ciso|cro|chief|founder|cofounder|co-founder|president|vp|svp|evp|vice president|director|head of|manager|engineer|officer|partner|principal|recruiter|analyst|consultant|architect|developer|designer|scientist|counsel|attorney|secretary|treasurer|chairman|chairwoman|chairperson|executive|specialist|coordinator|administrator|supervisor|c-level|c-suite)(?:$|[^a-z])/i;
+// "Doe, Jane": a name written last name first in one cell.
+const LAST_FIRST_RE = /^[A-Z][a-z'-]{1,24}, [A-Z][a-z'-]{1,24}$/;
+// One capitalized word: a first or last name in a column of its own.
+const NAME_WORD_RE = /^[A-Z][a-z'-]{1,24}$/;
+// The words a person's job is named by: executive and management titles,
+// the professions, trades and back-office and small-business roles a lead
+// list carries. Every alternative is a plain word or phrase, so the test is
+// linear in the value.
+const JOB_VALUE_RE = /(?:^|[^a-z])(?:ceo|cfo|cto|coo|cmo|cio|ciso|cro|cpo|chief|founder|cofounder|co-founder|owner|co-owner|coowner|proprietor|president|vp|svp|evp|avp|vice president|director|head of|manager|supervisor|foreman|lead|engineer|officer|partner|principal|recruiter|analyst|consultant|architect|developer|programmer|designer|scientist|researcher|counsel|attorney|lawyer|solicitor|paralegal|notary|secretary|treasurer|chairman|chairwoman|chairperson|chair|executive|specialist|coordinator|administrator|accountant|bookkeeper|controller|comptroller|auditor|actuary|broker|agent|realtor|underwriter|banker|trader|advisor|adviser|planner|economist|nurse|doctor|physician|surgeon|dentist|pharmacist|therapist|psychologist|veterinarian|teacher|professor|lecturer|instructor|tutor|dean|editor|writer|journalist|reporter|author|producer|photographer|buyer|merchandiser|technician|electrician|plumber|contractor|mechanic|carpenter|driver|chef|assistant|associate|clerk|receptionist|representative|rep|salesperson|salesman|saleswoman|intern|trainee|apprentice|employee|staff|superintendent|inspector|surveyor|pastor|mayor|senator|governor|councilmember|c-level|c-suite)(?:$|[^a-z])/i;
 const COMPANY_WORD_RE = /(?:^|[^a-z])(?:inc|corp|corporation|llc|ltd|limited|plc|gmbh|company|group|holding|holdings|partners|ventures?|labs?|systems|solutions|technologies|technology|industries|services|consulting|associates|agency|studios?|foundation|institute|university|bank|capital|media|networks?|software|enterprises|international|global|department|dept|team|office|desk|sales|support)(?:$|[^a-z])/i;
-// A row's contact cell: a phone number (seven digits or more) or an address.
-const ROW_PHONE_RE = /\+?\d[\d ().\/-]{5,24}\d/;
-const ROW_EMAIL_RE = /[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,8}/;
-// A finite number's full digit text (an integer past 1e21 too, which
-// String() would write in exponent form); at most 309 digits.
-const numberCell = (x) => (Number.isInteger(x) ? BigInt(x).toString() : String(x));
-// A row's cells: split on tab, comma, semicolon, pipe, or a spaced dash.
-const ROW_SPLIT_RE = /\t|,|;|\||\s[-–—]\s/;
 export const ROLE_RECORD_NODES_MAX = SCAN_NODES_MAX;
+
+// ---------------------------------------------------------------------------
+// The work budget. The scan runs on the request path, so its cost is held
+// to a hard count of work units (about one per character a pass examines),
+// checked inside every loop: an answer whose scan would pass SCAN_WORK_MAX
+// stops there and is refused like any answer the scan could not read in
+// full (unscanned_answer: withheld, uncharged, and counted toward the
+// unscanned hold when the router paid for it). Every pattern is linear in
+// what it reads; the budget bounds the sum whatever the answer's shape.
+export const SCAN_WORK_MAX = 40 * DELIVERED_BODY_MAX;
+class ScanBudgetSpent extends Error {}
+function workBudget(max = SCAN_WORK_MAX) {
+  let used = 0;
+  return { spend(n) { used += n; if (used > max) throw new ScanBudgetSpent("scan work budget spent"); }, get used() { return used; } };
+}
 
 // A value with its invisible format characters dropped and its whitespace
 // collapsed (linear: two global replaces and a trim).
@@ -326,95 +348,239 @@ export function personNameValue(x) {
 // A record's job value: a job word in a value of at most 80 characters once
 // padding is dropped (a page or product title longer than that is not a job).
 const jobValue = (x) => { const core = lettersCore(normValue(x)); return core.length <= 80 && JOB_VALUE_RE.test(core); };
-const contactCell = (c) => {
-  const p = c.match(ROW_PHONE_RE);
-  if (p && (p[0].match(/\d/g) || []).length >= 7) return true;
-  // An address is read around each "@" (a window of one address's length),
-  // so a long cell costs its length, not its length times the pattern's.
-  for (let at = c.indexOf("@"), n = 0; at >= 0 && n < 64; at = c.indexOf("@", at + 1), n++) {
-    const e = c.slice(Math.max(0, at - 64), at + 400).match(ROW_EMAIL_RE);
-    if (e && !GENERIC.has(e[0].split("@")[0].toLowerCase().split(/[._+-]/)[0])) return true;
+
+// A person's contact channel in a piece of text, found by one forward pass
+// with no regular expression: a phone number (a run of digits and phone
+// punctuation holding 7 to 15 digits) or an address that is not a role
+// inbox. Each character is read at most twice (an address's local part is
+// read back from its "@" at most 64 characters, and never past the previous
+// "@"), so the cost is the text's length.
+const isLocalC = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 46 || c === 95 || c === 37 || c === 43 || c === 45;
+const isDomainC = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 45 || c === 46;
+const isPhoneC = (c) => (c >= 48 && c <= 57) || c === 32 || c === 40 || c === 41 || c === 46 || c === 45 || c === 47 || c === 43;
+function contactIn(s) {
+  let digits = 0, runLen = 0;
+  let found = null;
+  for (let i = 0; i <= s.length; i++) {
+    const c = i < s.length ? s.charCodeAt(i) : -1;
+    if (c >= 0 && isPhoneC(c)) { if (c !== 32) runLen++; if (c >= 48 && c <= 57) digits++; }
+    else {
+      if (digits >= 7 && digits <= 15 && runLen <= 40) return { kind: "phone" };
+      digits = 0; runLen = 0;
+    }
+    if (c === 64 && !found) {
+      let a = i - 1;
+      while (a >= 0 && i - a <= 65 && isLocalC(s.charCodeAt(a))) a--;
+      const localStart = a + 1;
+      if (localStart < i && i - localStart <= 64 && !(a >= 0 && isLocalC(s.charCodeAt(a)))) {
+        let b = i + 1, dot = false;
+        while (b < s.length && b - i <= 253 && isDomainC(s.charCodeAt(b))) { if (s.charCodeAt(b) === 46 && b > i + 1 && b + 1 < s.length && isDomainC(s.charCodeAt(b + 1))) dot = true; b++; }
+        const local = s.slice(localStart, i).toLowerCase();
+        if (dot && /^[a-z0-9]/.test(local) && !GENERIC.has(local.split("+")[0].split(/[._-]/)[0])) found = { kind: "email", local: local.split("+")[0], address: s.slice(localStart, b) };
+      }
+    }
   }
-  return false;
-};
-// A row of cells holding a person's name, a job and a contact line or
-// address, three different cells: a lead list's row whatever its shape. An
-// echo only when the router sent both its name and its job.
-function personRow(cells, echoed) {
-  let name = -1, job = -1, contact = -1, nameSent = false, jobSent = false;
-  for (let i = 0; i < cells.length; i++) {
-    const c = cells[i];
-    if (typeof c !== "string" || !c) continue;
-    if (name < 0 && personNameValue(c)) { name = i; nameSent = echoed(normValue(c)); continue; }
-    if (job < 0 && JOB_VALUE_RE.test(c)) { job = i; jobSent = echoed(normValue(c)); continue; }
-    if (contact < 0 && contactCell(c)) contact = i;
-  }
-  return name >= 0 && job >= 0 && contact >= 0 && !(nameSent && jobSent);
+  return found;
 }
-// A text's lines read as rows (CSV, TSV, "name - job - phone" lines).
-function textHoldsPersonRow(text, echoed) {
-  if (text.length < 10 || !/\d|@/.test(text)) return false;
-  let at = 0;
-  while (at < text.length) {
-    let nl = text.indexOf("\n", at);
-    if (nl < 0) nl = text.length;
-    const line = text.slice(at, nl);
-    at = nl + 1;
-    if (line.length < 10) continue;
-    const cells = line.split(ROW_SPLIT_RE);
-    if (cells.length >= 3 && personRow(cells, echoed)) return true;
+// Whether an address's local part is the named person's own: it holds the
+// person's last name (jane.doe@, jdoe@, doe.j@). A first name alone is not
+// enough (a business is often named for a word: sunny@ for Sunny Side).
+function localNamesPerson(local, words) {
+  if (!local || words.length < 2) return false;
+  const last = words[words.length - 1].toLowerCase();
+  return last.length >= 3 && local.includes(last);
+}
+
+// ---------------------------------------------------------------------------
+// A lead record, wherever it sits. A person's data is a person identifier
+// beside a channel to reach that person: a name and a phone or address, with
+// a job, or with an address that is the person's own. Lead lists carry it in
+// many shapes (one record, a CSV line, an array of values, a record keyed by
+// the person's name, a record split over sibling nodes, a name split over
+// first and last columns), and every shape puts the pieces near each other
+// in the answer's own order. So the answer is read as one stream of atoms in
+// document order: every key, every scalar value, and every cell of a value
+// that holds delimited text (lines, tabs, commas, semicolons, pipes, a
+// spaced dash). An atom is classified once as a name (two or three
+// capitalized words with no company, department or job word, or "Last,
+// First", or two single capitalized words at most two atoms apart, a first
+// and a last column), a job (a job word), or a contact (a phone, or an
+// address that is not a role inbox). A key is read only as a name (a list
+// keyed by the person). A value under a business key (office_phone,
+// main_line, company_email) is never a person's contact. When a name, a job
+// and a contact all stand within LEAD_WINDOW atoms of each other, or a name
+// and an address whose local part carries that name do, the answer holds a
+// lead record. An echo: the router sent both the name and the job (or the
+// address). Separately, a record naming a person under a name key beside a
+// job under a job key, with no contact, is the weak person_role_record.
+export const LEAD_WINDOW = 8;
+// The fixed work units one atom costs beside its length.
+const ATOM_UNITS = 48;
+// The fixed work units one node of the walk costs.
+const NODE_UNITS = 24;
+const CELL_SPLIT = new Set([9, 44, 59, 124]);
+// A line break in a value's cells: the cells after it are a group of their own.
+const LINE = Symbol("line");
+// The cells of a value: split on line breaks, tabs, commas, semicolons,
+// pipes, a spaced dash, a sentence's end and a colon, by one pass.
+function cellsOf(s, budget) {
+  budget.spend(s.length + 1);
+  const out = [];
+  let start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c === 10 || c === 13) { if (i > start) out.push(s.slice(start, i)); out.push(LINE); start = i + 1; continue; }
+    let cut = CELL_SPLIT.has(c) ? 1 : 0;
+    if (!cut && c === 32 && i + 2 < s.length && s.charCodeAt(i + 2) === 32) { const d = s.charCodeAt(i + 1); if (d === 45 || d === 8211 || d === 8212) cut = 3; }
+    // A sentence's end (". " after a lowercase letter, so an initial such as
+    // "Q. Doe" stays whole) and a colon before a space part cells too.
+    if (!cut && (c === 46 || c === 58) && i + 1 < s.length && s.charCodeAt(i + 1) === 32 && (c === 58 || (i > 0 && s.charCodeAt(i - 1) >= 97 && s.charCodeAt(i - 1) <= 122))) cut = 2;
+    if (cut) { if (i > start) out.push(s.slice(start, i)); start = i + cut; i += cut - 1; }
   }
-  return false;
+  if (start < s.length) out.push(s.slice(start));
+  return out;
+}
+
+// Whether a value's text is a table rather than prose: tab-separated, or at
+// least two lines that each split into the same number (three or more) of
+// cells. One sentence with commas in it is prose.
+function tabular(v, cells) {
+  if (v.indexOf("\t") >= 0) return true;
+  let lineCells = 0, first = -1, rows = 0;
+  for (const c of cells) {
+    if (c === LINE) {
+      if (lineCells >= 3) { if (first < 0) first = lineCells; if (lineCells === first) rows++; }
+      lineCells = 0; continue;
+    }
+    lineCells++;
+  }
+  if (lineCells >= 3) { if (first < 0) first = lineCells; if (lineCells === first) rows++; }
+  return rows >= 2;
 }
 
 /** What an answer holds of a person read through its structure: `row` when
- *  a row (a delimited line of text, an array of values, or a record's
- *  values) holds a person's name, a job and a contact line or address;
- *  `record` when a record names a person beside that person's job (see
- *  person_role_record above). Iterative and bounded by nodes visited;
- *  `onOverflow` is called when the bound leaves records unread. Every
- *  string value is read whole. */
-export function personStructure(body, echoed = () => false, { onOverflow = null } = {}) {
-  const out = { row: false, record: false };
-  if (typeof body === "string") { out.row = textHoldsPersonRow(body, echoed); return out; }
-  if (!body || typeof body !== "object") return out;
-  const stack = [body];
+ *  a lead record stands anywhere in it (see above), `record` when a record
+ *  names a person beside that person's job (the weak person_role_record).
+ *  Iterative; bounded by nodes visited (`onOverflow` when the bound leaves
+ *  any unread) and by the work budget (throws ScanBudgetSpent). */
+export function personStructure(body, echoed = () => false, { onOverflow = null, budget = workBudget() } = {}) {
+  const out = { row: false, record: false, pattern: null };
+  // The newest atom index of each piece, with what the hit needs of it.
+  // Atoms of one container (a record's keys and values, an array's values,
+  // one line of delimited text) are one group: pieces in the same group are
+  // near however far apart, so padding a row does not part them.
+  let at = -1, group = 0, groups = 0, src = 0, srcs = 0;
+  let name = null, job = null, contact = null, word = null;
+  const near = (x) => x && (at - x.at <= LEAD_WINDOW || x.group === group);
+  // A match whose pieces all came from one piece of running text (a value
+  // that is prose, not a table) is weak: withheld, never a reason to bar.
+  const prose = (...xs) => xs.every((x) => x.src && x.src === xs[0].src);
+  const check = () => {
+    if (!near(name)) return;
+    if (near(contact) && contact.kind === "email" && localNamesPerson(contact.local, name.words) && !(name.sent && contact.sent)) { out.row = true; out.pattern = "person_contact"; out.prose = prose(name, contact); return; }
+    if (near(job) && near(contact) && !(name.sent && job.sent)) { out.row = true; out.pattern = "person_role_row"; out.prose = prose(name, job, contact); }
+  };
+  // A cell's letters core (padding and format characters dropped) read as
+  // a name; `sent` reads whether the router sent it.
+  const nameAtom = (core, sent) => {
+    if (core.length > 80 || core.length < 2) return false;
+    const c0 = core.charCodeAt(0);
+    if (c0 < 65 || c0 > 90) return false;
+    if (PERSON_NAME_RE.test(core) && !COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) { name = { at, group, src, words: core.replace(/ [A-Z]\./, "").split(" "), sent: sent() }; return true; }
+    if (LAST_FIRST_RE.test(core)) { const [l, f] = core.split(", "); if (!COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) { name = { at, group, src, words: [f, l], sent: sent() }; return true; } }
+    if (NAME_WORD_RE.test(core) && !COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) {
+      const w = { at, w: core, src, sent: sent() };
+      const joined = word && at - word.at <= 2;
+      if (joined) name = { at, group, src: word.src === src ? src : 0, words: [word.w, core], sent: word.sent && w.sent };
+      word = w;
+      return joined;
+    }
+    return false;
+  };
+  // One value atom (a cell): name, job or contact. Charged a fixed cost per
+  // atom (its allocations and pattern calls) and its length per pass.
+  const valueAtom = (s, businessKey) => {
+    at++;
+    budget.spend(ATOM_UNITS + s.length * 4);
+    const core = lettersCore(normValue(s));
+    const sentOf = () => echoed(core) || echoed(s);
+    if (nameAtom(core, sentOf)) { check(); return out.row; }
+    if (core.length <= 80 && JOB_VALUE_RE.test(core)) { job = { at, group, src, sent: sentOf() }; check(); return out.row; }
+    if (!businessKey) {
+      const c = contactIn(s);
+      if (c) { contact = { at, group, src, kind: c.kind, local: c.local || null, sent: c.address ? echoed(c.address) : sentOf() }; check(); }
+    }
+    return out.row;
+  };
+  const keyAtom = (k) => {
+    at++;
+    budget.spend(ATOM_UNITS + String(k).length * 2);
+    if (String(k).length > 400) return out.row;
+    const core = lettersCore(normValue(normKey(k)));
+    if (nameAtom(core, () => echoed(core))) check();
+    return out.row;
+  };
+  const scalar = (v, businessKey) => {
+    if (typeof v === "string") {
+      budget.spend(v.length + 1);
+      const cells = cellsOf(v, budget);
+      const outer = group;
+      // Running text, not a table: its pieces share one source id.
+      src = cells.length > 1 && !tabular(v, cells) ? ++srcs : 0;
+      for (const c of cells) {
+        if (c === LINE) { group = ++groups; continue; }
+        if (valueAtom(c, businessKey)) return true;
+      }
+      group = outer;
+      src = 0;
+      if (!cells.length) at++;
+      return false;
+    }
+    // A number is a phone only as a whole number of 7 to 15 digits; any
+    // other scalar is an atom that holds nothing.
+    if (typeof v === "number" && Number.isSafeInteger(v) && Math.abs(v) >= 1e6 && Math.abs(v) < 1e15) return valueAtom(String(Math.abs(v)), businessKey);
+    at++;
+    return false;
+  };
+  if (body == null || typeof body !== "object") { if (typeof body === "string") scalar(body, false); return out; }
+  // [key, value, the key is a business's, the group of the container]
+  const stack = [[null, body, false, 0]];
   let seen = 0;
   while (stack.length && seen < ROLE_RECORD_NODES_MAX) {
     seen++;
-    const v = stack.pop();
-    const vals = Array.isArray(v) ? v : Object.values(v);
-    if (vals.length > ROLE_RECORD_NODES_MAX) { if (onOverflow) onOverflow(); }
-    const n = Math.min(vals.length, ROLE_RECORD_NODES_MAX);
-    // The node's own values as one row's cells (an array of values, or a
-    // record whose keys say nothing), every one of them read: a string as
-    // it is, a finite number as its full digit text (a phone sent as a
-    // number). The walk's node budget bounds the values read.
-    {
-      const cells = [];
-      for (let i = 0; i < n; i++) {
-        const x = vals[i];
-        if (typeof x === "string") cells.push(x);
-        else if (typeof x === "number" && Number.isFinite(x)) cells.push(numberCell(x));
+    // A node's fixed cost here and in the text walk before it.
+    budget.spend(NODE_UNITS);
+    const [key, v, biz, g] = stack.pop();
+    group = g;
+    if (key != null && keyAtom(key)) return out;
+    if (!v || typeof v !== "object") { if (scalar(v, biz)) return out; continue; }
+    if (Array.isArray(v)) {
+      if (v.length > ROLE_RECORD_NODES_MAX && onOverflow) onOverflow();
+      const own = ++groups;
+      for (let i = Math.min(v.length, ROLE_RECORD_NODES_MAX) - 1; i >= 0; i--) stack.push([null, v[i], biz, own]);
+      continue;
+    }
+    const keys = Object.keys(v);
+    budget.spend(keys.length + 1);
+    // The record's person names and jobs under role keys: it is an echo
+    // only when the router sent one of its names AND one of its jobs.
+    if (!out.record) {
+      let named = false, hasJob = false, nameSent = false, jobSent = false;
+      for (const k of keys) {
+        const x = v[k];
+        if (typeof x !== "string") continue;
+        budget.spend(k.length * 3 + x.length * 3 + 8);
+        if (roleKey(ROLE_NAME_KEY_RE, k) && personNameValue(x)) { named = true; if (!nameSent && echoed(normValue(x))) nameSent = true; }
+        else if (roleKey(ROLE_JOB_KEY_RE, k) && jobValue(x)) { hasJob = true; if (!jobSent && echoed(normValue(x))) jobSent = true; }
       }
-      if (cells.length >= 3 && personRow(cells, echoed)) { out.row = true; return out; }
+      if (named && hasJob && !(nameSent && jobSent)) out.record = true;
     }
-    for (let i = n - 1; i >= 0; i--) {
-      const x = vals[i];
-      if (x && typeof x === "object") stack.push(x);
-      else if (typeof x === "string" && textHoldsPersonRow(x, echoed)) { out.row = true; return out; }
+    const own = ++groups;
+    for (let i = keys.length - 1; i >= 0; i--) {
+      const k = keys[i];
+      budget.spend(k.length + 1);
+      stack.push([k, v[k], BUSINESS_KEY_RE.test(keyCore(k).slice(0, 200)), own]);
     }
-    if (Array.isArray(v) || out.record) continue;
-    // The record's person names and jobs: it is an echo only when the
-    // router sent one of its names AND one of its jobs.
-    let named = false, job = false, nameSent = false, jobSent = false;
-    for (const k of Object.keys(v)) {
-      const x = v[k];
-      if (typeof x !== "string") continue;
-      if (roleKey(ROLE_NAME_KEY_RE, k) && personNameValue(x)) { named = true; if (!nameSent && echoed(normValue(x))) nameSent = true; }
-      else if (roleKey(ROLE_JOB_KEY_RE, k) && jobValue(x)) { job = true; if (!jobSent && echoed(normValue(x))) jobSent = true; }
-    }
-    if (named && job && !(nameSent && jobSent)) out.record = true;
   }
   if (stack.length && onOverflow) onOverflow();
   return out;
@@ -429,50 +595,65 @@ export function holdsPersonRoleRecord(body, echoed = () => false, opts = {}) {
  *  that echoes it is never a hit (see above). An answer the scan could not
  *  read to its end is { pattern: UNSCANNED, unscanned: true }: not
  *  delivered, and never a reason to bar the seller. */
-export function scanPersonData(body, { sent = null } = {}) {
+export function scanPersonData(body, { sent = null, workMax = SCAN_WORK_MAX, onWork = null } = {}) {
   let text, echoed, complete = true;
   const weak = [];
   const onOverflow = () => { complete = false; };
   const unscanned = { pattern: UNSCANNED, unscanned: true };
-  try { echoed = echoCheck(sent == null ? null : sentStrings(sent)); text = answerText(body, SCAN_MAX, { weak, onOverflow }); } catch { return unscanned; }
-  if (!complete) return unscanned;
-  if (!text) return null;
+  const budget = workBudget(workMax);
+  const done = (r) => { if (onWork) onWork(budget.used); return r; };
+  try {
+    echoed = echoCheck(sent == null ? null : sentStrings(sent));
+    text = answerText(body, SCAN_MAX, { weak, onOverflow });
+    budget.spend(text.length);
+  } catch (e) { return done(e instanceof ScanBudgetSpent ? { ...unscanned, budget: true } : unscanned); }
+  if (!complete) return done(unscanned);
+  if (!text) return done(null);
   let structure;
-  try { structure = personStructure(body, echoed, { onOverflow }); } catch { return unscanned; }
-  if (!complete) return unscanned;
-  if (structure.row) return { pattern: "person_role_row" };
-  LINKEDIN_ALL_RE.lastIndex = 0;
-  for (let m = LINKEDIN_ALL_RE.exec(text); m; m = LINKEDIN_ALL_RE.exec(text)) if (!echoed(m[0])) return { pattern: "linkedin_profile" };
-  NAME_FIELD_RE.lastIndex = 0;
-  for (let m = NAME_FIELD_RE.exec(text); m; m = NAME_FIELD_RE.exec(text)) {
-    // A contact, person or full name field holding a company or department
-    // ("Sales Team", "Acme Corp") is not a person's name.
-    // Under a business word first (company_contact_name), only a value that
-    // is a person's name counts.
-    const [, lead, key, v] = m;
-    if (/^(?:full|contact|person)/i.test(key) && COMPANY_WORD_RE.test(v)) continue;
-    if (BUSINESS_KEY_RE.test(lead) && !personNameValue(v)) continue;
-    if (!echoed(normValue(v)) && !echoed(v)) return { pattern: "person_name_field" };
-  }
-  DIRECT_FIELD_RE.lastIndex = 0;
-  for (let m = DIRECT_FIELD_RE.exec(text); m; m = DIRECT_FIELD_RE.exec(text)) {
-    // A business's line (office_mobile, company_direct_phone) is not a
-    // person's.
-    if (BUSINESS_KEY_RE.test(m[1])) continue;
-    if (/^(?:mobile|cell)/i.test(m[2]) && !atWordStart(m[1], m[2])) continue;
-    const key = m[2].toLowerCase();
-    const v = m[3];
-    if (echoed(v)) continue;
-    if (/email/.test(key) ? /@/.test(v) && !GENERIC.has(v.split("@")[0].toLowerCase().split(/[._+-]/)[0]) : (v.match(/[0-9]/g) || []).length >= 7) return { pattern: "direct_contact_field" };
-  }
-  EMAIL_RE.lastIndex = 0;
-  for (let m = EMAIL_RE.exec(text); m; m = EMAIL_RE.exec(text)) {
-    if (personalLocalPart(m[0].split("@")[0]) && !echoed(m[0])) return { pattern: "personal_email" };
-  }
+  try { structure = personStructure(body, echoed, { onOverflow, budget }); } catch (e) { return done(e instanceof ScanBudgetSpent ? { ...unscanned, budget: true } : unscanned); }
+  if (!complete) return done(unscanned);
+  // A lead record found inside running text (an article's sentence) is
+  // withheld but weak: it excludes the payer and never bars the seller.
+  if (structure.row) return done({ pattern: structure.pattern || "person_role_row", ...(structure.prose ? { weak: true, prose: true } : {}) });
+  try {
+    // Four linear passes over the text, each charged its length up front
+    // and its matches as they come.
+    budget.spend(text.length * 4);
+    LINKEDIN_ALL_RE.lastIndex = 0;
+    for (let m = LINKEDIN_ALL_RE.exec(text); m; m = LINKEDIN_ALL_RE.exec(text)) { budget.spend(m[0].length * 2 + 8); if (!echoed(m[0])) return done({ pattern: "linkedin_profile" }); }
+    NAME_FIELD_RE.lastIndex = 0;
+    for (let m = NAME_FIELD_RE.exec(text); m; m = NAME_FIELD_RE.exec(text)) {
+      budget.spend(m[0].length * 6 + 8);
+      // A contact, person or full name field holding a company or department
+      // ("Sales Team", "Acme Corp") is not a person's name. Under a business
+      // word first (company_contact_name), only a person's name counts.
+      const [, lead, key, v] = m;
+      if (/^(?:full|contact|person)/i.test(key) && COMPANY_WORD_RE.test(v)) continue;
+      if (BUSINESS_KEY_RE.test(lead) && !personNameValue(v)) continue;
+      if (!echoed(normValue(v)) && !echoed(v)) return done({ pattern: "person_name_field" });
+    }
+    DIRECT_FIELD_RE.lastIndex = 0;
+    for (let m = DIRECT_FIELD_RE.exec(text); m; m = DIRECT_FIELD_RE.exec(text)) {
+      budget.spend(m[0].length * 4 + 8);
+      // A business's line (office_mobile, company_direct_phone) is not a
+      // person's.
+      if (BUSINESS_KEY_RE.test(m[1])) continue;
+      if (/^(?:mobile|cell)/i.test(m[2]) && !atWordStart(m[1], m[2])) continue;
+      const key = m[2].toLowerCase();
+      const v = m[3];
+      if (echoed(v)) continue;
+      if (/email/.test(key) ? /@/.test(v) && !GENERIC.has(v.split("@")[0].toLowerCase().split(/[._+-]/)[0]) : (v.match(/[0-9]/g) || []).length >= 7) return done({ pattern: "direct_contact_field" });
+    }
+    EMAIL_RE.lastIndex = 0;
+    for (let m = EMAIL_RE.exec(text); m; m = EMAIL_RE.exec(text)) {
+      budget.spend(m[0].length * 2 + 8);
+      if (personalLocalPart(m[0].split("@")[0]) && !echoed(m[0])) return done({ pattern: "personal_email" });
+    }
+  } catch (e) { return done(e instanceof ScanBudgetSpent ? { ...unscanned, budget: true } : unscanned); }
   // A name beside a job and nothing else a company record cannot carry: the
   // answer is withheld, and the hit is weak (it never bars a seller).
-  if (structure.record) return { pattern: "person_role_record", weak: true };
-  return null;
+  if (structure.record) return done({ pattern: "person_role_record", weak: true });
+  return done(null);
 }
 
 // ---------------------------------------------------------------------------
