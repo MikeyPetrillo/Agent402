@@ -4,6 +4,23 @@ All notable user-facing changes to the Agent402 server and site. Package
 releases are listed under the server version they shipped with; each package
 carries its own version on npm.
 
+## v2.22.1 - 2026-12-03
+
+### 2026-12-03 (Spend caps across both wires, and private links)
+Payments:
+- A request that sends `X-Payment-Offers: x402` gets a 402 with no MPP
+  challenges.
+- agent402-structured-tools, agent402-stream-tools, agent402-dev-kit-tools and
+  agent402-runner-tools, and the Python agent402-structured-tools and
+  agent402-worker-functions, check every MPP charge a 402 offers against the
+  spend caps before paying; when one is over the cap and an x402 payment fits,
+  they ask this server for x402 only.
+Privacy:
+- Report and answer links send no referrer, and analytics drop their paths.
+Packages:
+- agent402-mcp 0.19.1 cleans, caps and screens seller names in `sellers.list`
+  as the hosted connector does.
+
 ## v2.22.0 - 2026-12-02
 
 ### 2026-12-02 (Signed purchase receipts and clearer quotes)

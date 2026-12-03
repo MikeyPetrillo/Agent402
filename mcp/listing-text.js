@@ -15,7 +15,7 @@ const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g;
 // is kept as text), an HTML comment, an angle-bracket autolink (kept as the
 // bare URL) and an HTML tag that loads or runs something: any tag carrying an
 // attribute written name=value, and an element that embeds, scripts or takes
-// input, open or closed. A bare placeholder ("<source>", "<plain English>",
+// input, open or closed. A bare placeholder ("<source>", "<description>",
 // "Array<string>") stays as written.
 const ACTIVE_ELEMENTS = "script|style|iframe|frame|frameset|object|embed|applet|svg|math|form|img|image|video|audio|template|noscript|textarea|input|button|select|marquee|meta|base|portal";
 const HTML_TAG = new RegExp(`<(?:/?(?:${ACTIVE_ELEMENTS})(?:[\\s/][^<>]*)?|[a-zA-Z][a-zA-Z0-9-]*[\\s/]+[a-zA-Z_:][\\w:.-]*\\s*=[^<>]*)>`, "gi");
