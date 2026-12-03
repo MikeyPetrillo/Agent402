@@ -14,19 +14,25 @@
 //     never sent again here; the operator then records it paid by another
 //     method or hands it back to the balance, where unclaimed it follows the
 //     unclaimed-property path.
-//   - Card monitors: the unused part of the period paid is refunded on that
-//     invoice's payment (rounded down to the cent, never more than paid, one
+//   - Card monitors: the unused part of the period paid, measured from the
+//     wind-down's start (stamped once in the run's book by the first live
+//     pass, so every pass and replica computes the same amount for the same
+//     idempotency key), is refunded on that invoice's payment (rounded down
+//     to the cent, never more than paid, one
 //     idempotency key per subscription and invoice, a refund already on the
 //     charge is found and not sent again), then the subscription is canceled.
 //   - Wallet (MPP) monitors: the unused part of the period paid is booked as
 //     owed in the refund ledger, keyed on the period's own transaction (so a
 //     second pass books nothing), and the existing human-run refund job
 //     repays it; the subscription ends at once.
+//   - One live pass at a time in a process: a second pass while one runs is
+//     refused (409), so two passes never send one refund with two amounts.
 //   - A balance or period disabled for a refund or a dispute is skipped, as
 //     /terms says; a key with a call in flight waits for the next pass.
 //
 // Counts and totals only in anything a log or a workflow prints; key ids and
 // subscription ids only in the operator's needs-other-method view.
+import { SKIP_UPDATE } from "./json-document.js";
 
 const LIVE_REFUND = new Set(["succeeded", "pending", "requires_action"]);
 const MANAGED_CARD = new Set(["active", "trialing", "past_due", "unpaid", "incomplete"]);
@@ -45,6 +51,7 @@ const periodOf = (sub) => {
   const end = Number(item?.current_period_end ?? sub?.current_period_end);
   return Number.isFinite(start) && Number.isFinite(end) && end > start ? { start: start * 1000, end: end * 1000 } : null;
 };
+const START_ID = "meta:start";
 const usd = (cents) => Math.round(Number(cents) || 0) / 100;
 const sumUsd = (xs) => Number(xs.reduce((a, x) => a + (Number(x) || 0), 0).toFixed(2));
 
@@ -69,21 +76,21 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
     }
     return out;
   }
-  async function cardPlanOne(subId) {
+  async function cardPlanOne(subId, startMs) {
     const sub = await stripe.subscriptions.retrieve(subId, { expand: ["latest_invoice"] });
     const inv = sub?.latest_invoice && typeof sub.latest_invoice === "object" ? sub.latest_invoice : (sub?.latest_invoice ? await stripe.invoices.retrieve(idOf(sub.latest_invoice)) : null);
     const period = periodOf(sub);
     const paid = Math.max(0, Number(inv?.amount_paid) || 0);
     const pi = invoicePaymentIntentOf(inv);
-    const t = now();
+    const t = Number.isFinite(startMs) ? startMs : now();
     const fraction = period ? Math.min(1, Math.max(0, (period.end - t) / (period.end - period.start))) : 0;
     const cents = pi && paid > 0 ? Math.min(paid, Math.floor(paid * fraction)) : 0;
     return { sub, invoiceId: inv?.id || null, pi, cents, status: sub?.status || null };
   }
-  async function cardRun(subId, { disputed }) {
+  async function cardRun(subId, { disputed }, startMs) {
     const done = await book.get(`card:${subId}`);
     if (done?.state === "done" || done?.state === "needs-other-method" || done?.state === "skipped") return done.state;
-    const p = await cardPlanOne(subId);
+    const p = await cardPlanOne(subId, startMs);
     let state = "done", refundId = null, why = null;
     if (disputed) state = "skipped";
     else if (p.cents > 0) {
@@ -158,8 +165,24 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
       remaining: by("refund").length + by("pending").length + by("held").length + cardOpen.length + walletOpen.length,
     };
   }
-  /** One pass of at most `limit` items. Answers counts only. */
-  async function run({ limit = 20 } = {}) {
+  // The wind-down's start: stamped once in the book by the first live pass
+  // and read by every later one (a book without putOnce stamps on a miss).
+  async function startedAt() {
+    const rec = { kind: "meta", at: new Date(now()).toISOString() };
+    const stored = typeof book.putOnce === "function" ? await book.putOnce(START_ID, rec) : ((await book.get(START_ID)) || (await book.put(START_ID, rec), rec));
+    const t = Date.parse(stored?.at);
+    return Number.isFinite(t) ? t : Date.parse(rec.at);
+  }
+  /** One pass of at most `limit` items. Answers counts only. Refused (an
+   *  Error with statusCode 409) while another pass runs in this process. */
+  let running = false;
+  async function run(opts = {}) {
+    if (running) throw Object.assign(new Error("a wind-down pass is already running"), { statusCode: 409 });
+    running = true;
+    try { return await runPass(opts); } finally { running = false; }
+  }
+  async function runPass({ limit = 20 } = {}) {
+    const startMs = await startedAt();
     const out = { credits: { refunded: 0, pending: 0, skipped: 0, inFlight: 0, needsOtherMethod: 0, errors: 0, usd: 0 }, cardMonitors: { done: 0, skipped: 0, needsOtherMethod: 0, errors: 0 }, walletMonitors: { booked: 0, needsOtherMethod: 0, errors: 0 } };
     let n = 0;
     const keys = credits ? (await credits.windDownPlan()).filter((k) => k.cls === "refund" || k.cls === "pending") : [];
@@ -192,7 +215,7 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
         if (prior && prior.state !== "error") continue;
         n++;
         let st;
-        try { st = await cardRun(c.subId, c); } catch { st = "error"; }
+        try { st = await cardRun(c.subId, c, startMs); } catch { st = "error"; }
         if (st === "done") out.cardMonitors.done++;
         else if (st === "skipped") out.cardMonitors.skipped++;
         else if (st === "needs-other-method") out.cardMonitors.needsOtherMethod++;
@@ -230,11 +253,17 @@ export function windDownBook(doc) {
   return {
     async get(id) { return (await read())[id] || null; },
     async put(id, rec) { const r = await doc.update((b) => ({ ...bodyOf(b), [id]: rec }), { fallback: null }); if (!r?.ok) throw new Error("the wind-down book could not be written"); },
+    /** Write rec under id only when nothing is stored there; resolves what is stored. */
+    async putOnce(id, rec) {
+      const r = await doc.update((b) => (bodyOf(b)[id] ? SKIP_UPDATE : { ...bodyOf(b), [id]: rec }), { fallback: null });
+      if (!r?.ok) throw new Error("the wind-down book could not be written");
+      return bodyOf(r.body)[id] || rec;
+    },
     async all() { return Object.values(await read()); },
   };
 }
 /** An in-memory book (tests). */
 export function memoryWindDownBook() {
   const m = new Map();
-  return { async get(id) { return m.get(id) || null; }, async put(id, rec) { m.set(id, rec); }, async all() { return [...m.values()]; } };
+  return { async get(id) { return m.get(id) || null; }, async put(id, rec) { m.set(id, rec); }, async putOnce(id, rec) { if (!m.has(id)) m.set(id, rec); return m.get(id); }, async all() { return [...m.values()]; } };
 }
