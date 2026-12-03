@@ -342,7 +342,8 @@ Loaded when an index, discovery, router or buyer file is read.
   corpus (`scripts/test-route-category-corpus.js`) reviews every verdict that differs from main. A listing the rule passes whose words touch people (`peopleAdjacent`) is asked of the
   people-data judge (`judgePeopleData`, `src/tool-judge.js`: the screened listing as one JSON object,
   a noul read back, cached per listing text, the shared daily token ceiling); at or over
-  `ROUTER_PEOPLE_JUDGE_PROBABILITY` (0.8) it is not bought (`peopleDataRefused: "judge"` on the run).
+  `ROUTER_PEOPLE_JUDGE_PROBABILITY` (0.8) it is not bought (`peopleDataRefused: "judge"` on the run);
+  the judgment waits at most `ROUTER_PEOPLE_JUDGE_TIMEOUT_MS` (3000).
   No judgment (FREE_MODE, `ROUTER_PEOPLE_JUDGE=off`, no backend, a timeout) leaves the rule's verdict:
   the judge only adds refusals (`scripts/test-router-people-judge.js`). After a purchase the answer
   itself is scanned before it is handed on (`src/router-people-delivery.js`, bounded and linear): a

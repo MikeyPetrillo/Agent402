@@ -845,7 +845,7 @@ export const WEATHER_ENERGY_TOOLS = [
 
 // Every upstream wait here is a safeFetch through the weather kit's read
 // helper (and a place lookup before it), so each ends at a run's ceiling
-// (src/run-ceiling.js). Open-Meteo's licence asks for links to Open-Meteo and
-// to the licence beside its data: every answer carries them.
+// (src/run-ceiling.js). Open-Meteo's license asks for links to Open-Meteo and
+// to the license beside its data: every answer carries them.
 openMeteoLicensed(WEATHER_ENERGY_TOOLS);
 markEndsAtCeiling(WEATHER_ENERGY_TOOLS, WEATHER_ENERGY_TOOLS.map((t) => t.slug));

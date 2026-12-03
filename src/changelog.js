@@ -193,7 +193,7 @@ const ENTRIES = [
     date: "2026-12-02",
     title: "Lower prices",
     items: [
-      "Pricing: evm-rpc, tx-simulate, perp-funding, perp-funding-screener, edgar-company-facts, edgar-insider-trades, edgar-13f-holdings, image-ocr, sanctions-name, wallet-positions and wallet-pnl take a lower list price.",
+      "Pricing: evm-rpc, tx-simulate, perp-funding, perp-funding-screener, edgar-company-facts, edgar-insider-trades, edgar-13f-holdings, image-ocr, sanctions-name, wallet-positions, wallet-pnl and meta take a lower list price.",
       "Pricing: search, search-news, transcribe, v1-audio-transcriptions, x-user-tweets and x-users-lookup take a lower list price, and summarize carries its own list price, lower than before, fitting each call to it on every fallback model.",
       "Pricing: filings-brief and the skill packs built on these tools follow their parts; /api/pricing lists every price.",
       "Tools: x-search-recent returns up to 10 posts per call with each author's id in `authorId`; the author's name, username and verification are no longer expanded (x-users-lookup resolves the ids).",
@@ -203,7 +203,7 @@ const ENTRIES = [
     date: "2026-12-02",
     title: "Retired preview route",
     items: [
-      "Gateway: the preview chat route v1-chat-ox (v1-chat) is one of the routes that are retired and answer 410 naming that replacement.",
+      "Gateway: The preview chat route v1-chat-ox is retired and answers 410 naming v1-chat.",
       "Tools: exchange-rates answers per 1 USD by default; a btc base is refused with a 400 that says to use base=usd.",
     ],
   },
@@ -281,6 +281,16 @@ const ENTRIES = [
   },
   {
     date: "2026-12-01",
+    title: "Computed market answers",
+    items: [
+      "Tools: Crypto-market, crypto-trending, crypto-global, coin-profile, coin-categories, global-defi, exchanges, exchange-tickers, exchange-rates, coin-search, rwa-markets, rwa-asset and rwa-issuer answer figures computed here (shares, ranks, percentiles, ratios, bands and flags) and state each formula in `method`; the price, market cap, volume, supply and percent-change fields they returned are withdrawn, and each answer names them in `withdrawn`.",
+      "Tools: Crypto-price and price-coingecko keep the price and add `ageSeconds`, `agreement` and `referenceChange24hPct` (a 24h change computed from the second source); their 24h change, volume and market cap fields give way to bands and a turnover ratio. coin-price-by-contract keeps the price with `stale`, `move24h` and, for a token of a coin the second source lists, `divergencePct`.",
+      "Tools: Exchange-rates answers fiat and commodity crosses per 1 USD by default, each fiat row checked against the reference rate; `perBtc`, the crypto rows and the BTC base are withdrawn. coin-profile no longer returns a description, and rwa-markets takes `q` to find an asset by name or symbol and rwa-issuer takes `name`.",
+      "Tools: rwa-list and rwa-issuers are retired and answer 410 naming rwa-markets and rwa-issuer.",
+    ],
+  },
+  {
+    date: "2026-12-01",
     title: "Unclaimed refunds",
     items: [
       "Refunds: An owed refund not repaid within three years is reported and paid to North Carolina's unclaimed property program, where the owner can claim it; /terms says so in its refund section.",
@@ -290,16 +300,6 @@ const ENTRIES = [
       "Operations: An operator report lists the owed refunds presumed abandoned by the unclaimed-property cutoff being prepared or filed, with counts and totals and no payer address (a refund blocked under a sanctions hold is listed apart, labeled as blocked property that is not remitted to the state, and left out of those totals), and the unspent prepaid credit balances with no activity for three years by that cutoff, as counts and totals with each key's id; a refund or a credit balance reported to the state is recorded as remitted with its report reference, and a remitted balance can no longer be spent.",
       "Operations: From July 1 a refund that report lists is held by the refund job until it is recorded as remitted, and the `unclaimedReport` word on /api/gateway-status reads due while a listed refund or credit balance waits, and overdue once the November 1 due date of the earliest report that listed one has passed; the status probe and the heartbeat page on both.",
       "Site: /terms and /privacy are dated 2026-12-01.",
-    ],
-  },
-  {
-    date: "2026-12-01",
-    title: "Computed market answers",
-    items: [
-      "Tools: Crypto-market, crypto-trending, crypto-global, coin-profile, coin-categories, global-defi, exchanges, exchange-tickers, exchange-rates, coin-search, rwa-markets, rwa-asset and rwa-issuer answer figures computed here (shares, ranks, percentiles, ratios, bands and flags) and state each formula in `method`; the price, market cap, volume, supply and percent-change fields they returned are withdrawn, and each answer names them in `withdrawn`.",
-      "Tools: Crypto-price and price-coingecko keep the price and add `ageSeconds`, `agreement` and `referenceChange24hPct` (a 24h change computed from the second source); their 24h change, volume and market cap fields give way to bands and a turnover ratio. coin-price-by-contract keeps the price with `stale`, `move24h` and, for a token of a coin the second source lists, `divergencePct`.",
-      "Tools: Exchange-rates answers fiat and commodity crosses per 1 USD by default, each fiat row checked against the reference rate; `perBtc`, the crypto rows and the BTC base are withdrawn. coin-profile no longer returns a description, and rwa-markets takes `q` to find an asset by name or symbol and rwa-issuer takes `name`.",
-      "Tools: rwa-list and rwa-issuers are retired and answer 410 naming rwa-markets and rwa-issuer.",
     ],
   },
   {

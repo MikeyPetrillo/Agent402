@@ -508,8 +508,9 @@ console.log("\n# X data tools: worst-case reads, expansions included, vs price")
 }
 
 // ---------------------------------------------------------------------------
-// 5d. The cost floor rule (owner decisions 2026-12-02: cut to cost plus a
-//     thin margin; no call may cost more than its price at today's rates).
+// 5d. The floor rule: a repriced route is pinned to the lowest tenth of a
+//     cent at or above its worst case at its caps plus one settlement,
+//     divided by MARGIN.
 //     A route's floor is the lowest tenth of a cent at or above (its
 //     worst-case upstream cost at its own caps plus one facilitator
 //     settlement) / MARGIN, the share the clamp and the duration caps hold.
@@ -519,9 +520,7 @@ console.log("\n# X data tools: worst-case reads, expansions included, vs price")
 //     cut fails here so the price follows it down. Figures stay in the
 //     process: only the route and PASS/FAIL print.
 //
-//     FEE_SHARE_OPEN names the routes the owner keeps under their floor
-//     (2026-12-02: a cheap front door beats a thin margin, never a loss):
-//     each one's worst case plus a settlement sits past MARGIN x the price
+//     FEE_SHARE_OPEN names the routes held under their floor: each one's worst case plus a settlement sits past MARGIN x the price
 //     and stays under the price itself. The set is frozen; a route leaves it
 //     by meeting the share.
 //

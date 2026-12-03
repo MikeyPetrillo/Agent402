@@ -256,6 +256,17 @@ const offerBytes = (o) => Buffer.byteLength(JSON.stringify(o));
   ok(/premium and price floor still apply/.test(R.returningWalletSentence()) && /premium and price floor still apply/.test(R.returningWalletHeaderParams(DEF)[0].description) && !/\bunder list on\b/.test(prose), "and that a chain's premium and price floor still apply");
   ok(!/\u2014/.test(prose), "no em dash in the prose");
   ok(R.returningWalletHeaderParams(DEF).map((p) => p.name).join() === "X-Agent402-Wallet,X-Agent402-Wallet-Proof" && /X-Agent402-Wallet-Proof/.test(R.returningWalletSentence()) && /EIP-191/.test(prose) && /`time: <the same seconds>`/.test(prose) && /within 5 minutes/.test(prose) && /one request without a payment and one with a payment/.test(prose) && /`unproven`/.test(prose), "the prose and the OpenAPI parameters name the proof header, its exact message, the skew and the reuse rule");
+  {
+    // With the minimum price at its default, both prose surfaces state it.
+    const savedMin = process.env.RETURNING_WALLET_MIN_PRICE_USD;
+    delete process.env.RETURNING_WALLET_MIN_PRICE_USD;
+    const ABOVE = { ...DEF, price: "$0.01" };
+    const clause = "no quote goes under $0.001, and a route listed at that price or less is not discounted";
+    const params = R.returningWalletHeaderParams(ABOVE);
+    ok(R.returningWalletSentence().includes(clause), "minimum price unset: the /llms-full.txt sentence states the minimum price and that a route at it is not discounted");
+    ok(params.length === 2 && params[0].description.includes(clause), "minimum price unset: the OpenAPI wallet header states the same for a route listed above it");
+    process.env.RETURNING_WALLET_MIN_PRICE_USD = savedMin;
+  }
   delete process.env.RETURNING_WALLET_PRICE;
   ok(R.returningWalletOffer(DEF) === null && R.returningWalletSentence() === "" && R.returningWalletHeaderParams(DEF).length === 0, "switch off: no offer, no sentence, no header parameter");
 }

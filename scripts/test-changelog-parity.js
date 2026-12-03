@@ -144,5 +144,28 @@ for (const date of [...new Set([...mdBy.keys(), ...jsBy.keys()])].sort().reverse
   ok(!!rel && stranded.length === 0, `the newest release heading (v${rel?.[1]} - ${rel?.[2]}) sits above every group it shipped (${stranded.length} group(s) dated on or before it left under Unreleased)`);
 }
 
+// A dated group sits under the release that shipped it: no group under a
+// "## vX.Y.Z - date" heading dated PARITY_FROM or later is dated later than
+// that release (earlier releases predate this check and are not read).
+{
+  const later = (text) => {
+    let rel = null;
+    const out = [];
+    for (const line of text.split("\n")) {
+      const r = /^## v(\d+\.\d+\.\d+) - (\d{4}-\d{2}-\d{2})\b/.exec(line);
+      if (r) { rel = r[2] >= PARITY_FROM ? { v: r[1], date: r[2] } : null; continue; }
+      if (/^## /.test(line)) { rel = null; continue; }
+      const g = /^### (\d{4}-\d{2}-\d{2})\b(.*)/.exec(line);
+      if (g && rel && g[1] > rel.date) out.push(`"${line.slice(4, 70)}" under v${rel.v} (${rel.date})`);
+    }
+    return out;
+  };
+  ok(later("## v9.1.0 - 2099-01-02\n### 2099-01-03 (a)\n## v9.0.0 - 2099-01-01\n### 2099-01-01 (b)\n").length === 1
+     && later("## Unreleased\n### 2099-01-09 (a)\n## v9.0.0 - 2099-01-01\n### 2099-01-01 (b)\n").length === 0,
+     "control: a group dated after its release is found, an unreleased one is not");
+  const found = later(readFileSync(mdPath, "utf8"));
+  ok(found.length === 0, `no dated group is later than the release it sits under${found.length ? `: ${found.join("; ")}` : ""}`);
+}
+
 console.log(`\ntest-changelog-parity: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -200,7 +200,8 @@ Gateway:
 Pricing:
 - evm-rpc, tx-simulate, perp-funding, perp-funding-screener,
   edgar-company-facts, edgar-insider-trades, edgar-13f-holdings, image-ocr,
-  sanctions-name, wallet-positions and wallet-pnl take a lower list price.
+  sanctions-name, wallet-positions, wallet-pnl and meta take a lower list
+  price.
 - search, search-news, transcribe, v1-audio-transcriptions, x-user-tweets and
   x-users-lookup take a lower list price, and summarize carries its own list
   price, lower than before, fitting each call to it on every fallback model.
@@ -213,8 +214,7 @@ Tools:
 
 ### 2026-12-02 (Retired preview route)
 Gateway:
-- The preview chat route v1-chat-ox (v1-chat) is one of the routes that are
-  retired and answer 410 naming that replacement.
+- The preview chat route v1-chat-ox is retired and answers 410 naming v1-chat.
 Tools:
 - exchange-rates answers per 1 USD by default; a btc base is refused with a
   400 that says to use base=usd.
@@ -357,6 +357,29 @@ Operations:
 - Operator routes for money, alerts, credits, monitors and the marketplace
   moved from the server file into their own modules, unchanged.
 
+### 2026-12-01 (Computed market answers)
+Tools:
+- Crypto-market, crypto-trending, crypto-global, coin-profile,
+  coin-categories, global-defi, exchanges, exchange-tickers, exchange-rates,
+  coin-search, rwa-markets, rwa-asset and rwa-issuer answer figures computed
+  here (shares, ranks, percentiles, ratios, bands and flags) and state each
+  formula in `method`; the price, market cap, volume, supply and
+  percent-change fields they returned are withdrawn, and each answer names
+  them in `withdrawn`.
+- Crypto-price and price-coingecko keep the price and add `ageSeconds`,
+  `agreement` and `referenceChange24hPct` (a 24h change computed from the
+  second source); their 24h change, volume and market cap fields give way to
+  bands and a turnover ratio. coin-price-by-contract keeps the price with
+  `stale`, `move24h` and, for a token of a coin the second source lists,
+  `divergencePct`.
+- Exchange-rates answers fiat and commodity crosses per 1 USD by default, each
+  fiat row checked against the reference rate; `perBtc`, the crypto rows and
+  the BTC base are withdrawn. coin-profile no longer returns a description,
+  and rwa-markets takes `q` to find an asset by name or symbol and rwa-issuer
+  takes `name`.
+- rwa-list and rwa-issuers are retired and answer 410 naming rwa-markets and
+  rwa-issuer.
+
 ## v2.21.0 - 2026-12-01
 
 ### 2026-12-01 (Unclaimed refunds)
@@ -395,29 +418,6 @@ Site:
 - /terms and /privacy are dated 2026-12-01.
 
 ## v2.20.0 - 2026-11-30
-
-### 2026-12-01 (Computed market answers)
-Tools:
-- Crypto-market, crypto-trending, crypto-global, coin-profile,
-  coin-categories, global-defi, exchanges, exchange-tickers, exchange-rates,
-  coin-search, rwa-markets, rwa-asset and rwa-issuer answer figures computed
-  here (shares, ranks, percentiles, ratios, bands and flags) and state each
-  formula in `method`; the price, market cap, volume, supply and
-  percent-change fields they returned are withdrawn, and each answer names
-  them in `withdrawn`.
-- Crypto-price and price-coingecko keep the price and add `ageSeconds`,
-  `agreement` and `referenceChange24hPct` (a 24h change computed from the
-  second source); their 24h change, volume and market cap fields give way to
-  bands and a turnover ratio. coin-price-by-contract keeps the price with
-  `stale`, `move24h` and, for a token of a coin the second source lists,
-  `divergencePct`.
-- Exchange-rates answers fiat and commodity crosses per 1 USD by default, each
-  fiat row checked against the reference rate; `perBtc`, the crypto rows and
-  the BTC base are withdrawn. coin-profile no longer returns a description,
-  and rwa-markets takes `q` to find an asset by name or symbol and rwa-issuer
-  takes `name`.
-- rwa-list and rwa-issuers are retired and answer 410 naming rwa-markets and
-  rwa-issuer.
 
 ### 2026-11-30 (Credits by code)
 Credits:

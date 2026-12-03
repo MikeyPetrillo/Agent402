@@ -164,6 +164,11 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   not subscribed never arrives): `checkout.session.completed`, `payment_intent.payment_failed`,
   `radar.early_fraud_warning.created`, `charge.dispute.created`, `charge.dispute.closed`,
   `charge.refunded`, `refund.updated` and the subscription and invoice events the monitors read.
+  A delivery verifies under `STRIPE_WEBHOOK_SECRET` or `STRIPE_WEBHOOK_SECRET_NEXT` (unset by default;
+  set it to the new endpoint's secret while two endpoints deliver, then move it to the first).
+  `MONITOR_TERMS_NOTICE_DATE` (YYYY-MM-DD, unset by default; `src/monitor-scheduler.js`) mails each
+  monitor subscription that began before that day one notice naming the day and how to cancel, once per
+  day value; unset, not a calendar day, or a day after today: nothing is sent.
 - **Before listing OUSD** (`ousd` in `TEMPO_CURRENCY`): make one real OUSD payment through Tempo's relay
   (testnet 42431, then mainnet) and fund the Tempo refund wallet with OUSD; the suites stub the relay. The
   Visa CLI sentence on /what-is-mpp and /how-to-pay stays gated on OUSD being listed (`visaCliMppSentence`).
@@ -189,6 +194,9 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   (`/__operator/wind-down.json?list=needs-other-method`), never re-sent; `POST /__operator/wind-down/settle`
   records it `paid-other` or `return-to-balance` (the disabled key's balance again, so the unclaimed-property
   path takes it). The script and workflow print counts only (`PUBLIC_LOG` withholds totals).
+  Stores without a state database: the stored switch in `WIND_DOWN_FILE` and the run's book in
+  `WIND_DOWN_BOOK_FILE` (defaults `/data/wind-down.json` and `/data/wind-down-book.json` when a /data
+  volume exists, else none: the operator switch then answers 503 and `SERVICE_WIND_DOWN` is the switch).
 - **Credits keys:** new keys are `a402_ck_` plus 32 random bytes; `KEY_RE` also matches earlier keys.
   A URL carrying a key is refused before any middleware reads it (`src/credits-key-url.js`);
   `redactSecrets` removes a key from log text. `POST /api/credits/revoke` disables any key presented,
@@ -790,7 +798,9 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   the channel cap; `MPP_SESSION_SLUGS` narrows it. Caps on spend accepted and not yet settled:
   `MPP_SESSION_CHANNEL_MAX_UNSETTLED_USD` (2; over it the gate settles in line, bounded),
   `MPP_SESSION_PAYER_MAX_UNSETTLED_USD` (5), `MPP_SESSION_PAYER_MAX_CHANNELS` (4),
-  `MPP_SESSION_GLOBAL_MAX_UNSETTLED_USD` (50). A cap, an ineligible route or a signing halt never
+  `MPP_SESSION_GLOBAL_MAX_UNSETTLED_USD` (50). The challenge suggests a deposit of
+  `MPP_SESSION_SUGGESTED_DEPOSIT_USD` (1, at least 0.01) or ten calls, whichever is more; the health read
+  marks the operator low when its fee balance is under `MPP_SESSION_OPERATOR_LOW_USD` (0.5). A cap, an ineligible route or a signing halt never
   refuses the buyer: the credential is set aside, the request goes on unpaid, and its 402 carries
   every other offer with the session one left out and the reason as problem+json. The sweep
   (`runMppSessionSweep`, one holder by lease, every `MPP_SESSION_SWEEP_SECONDS` 120, at most 300:
@@ -1374,3 +1384,13 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
 - The rail gets a receive-only view (no send); `payInvoice` is reachable only through the operator's refund send (`lightningRefundWallet`). The service holds its own ceilings on sends: `LIGHTNING_WALLET_PAY_MAX_SATS` (5000, fee included) per send and `LIGHTNING_WALLET_PAY_DAY_MAX_SATS` (20000) per rolling 24 hours, in memory.
 - Reachability: a transport failure, timeout, unsigned answer or 5xx marks the wallet down; a signed status read (every 30 s on the server's loop, or lazily at a 402 every 15 s) brings it back. While down the rail gets no wallet, so only the Lightning option leaves the 402 (no 402 waits on it) and the `lightning` word reads `unavailable` (heartbeat pages on it). Suites: `services/lightning-wallet/test.js`, `scripts/test-lightning-wallet-service-pg.js`; image check: `docker-build-check.yml` job `lightning-wallet-build-and-boot` (dispatch).
 - Seed: `cd services/lightning-wallet && npm ci && node gen-seed.js <path> [network]` writes a new mnemonic (the SDK's `SparkWallet.initialize` with no seed) to a new 0600 file and prints only the path and word count.
+- Rail settings (`src/lightning-config.js`; the rail is off unless every required one is set): `MPP_LIGHTNING=on`
+  (the MPP `lightning` method; off by default), `X402_LNBTC=on` (x402 `exact` on `lnbtc`, mainnet only; off by
+  default), `LIGHTNING_NETWORK` (`mainnet`, `signet` or `regtest`; no default, required here and on the wallet
+  service). Clamped knobs: `LIGHTNING_MIN_PRICE_USD` (0.005, 0.001..1000: a route priced under it gets no
+  Lightning offer), `LIGHTNING_INVOICE_EXPIRY_SECONDS` (600, 120..900), `LIGHTNING_MINT_MAX_PER_IP_MIN` (20) and
+  `LIGHTNING_MINT_MAX_PER_MIN` (600) invoices minted, `LIGHTNING_SWEEP_HIGH_USD` (25: at or over it the
+  `lightning` balance word reads `sweep_due`), `LIGHTNING_REFUND_MAX_FEE_SATS` (10, 0..1000: routing fees a
+  refund send may pay, `src/lightning-refunds.js`). Suites only: `LIGHTNING_MEMORY_STORE=on` stands in for the
+  state database with the test wallet outside production, and `LIGHTNING_TEST_RATE_USD` fixes the BTC rate
+  (read only outside production with the test wallet or a regtest or signet wallet; unset by default).
