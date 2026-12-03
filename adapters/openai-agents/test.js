@@ -54,6 +54,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
     { slug: "open", path: "/api/open", method: "POST", price: "$0.001", computePayable: false },
     { slug: "bare", path: "/api/bare", method: "POST", price: "$0.001", computePayable: false },
     { slug: "mpp", path: "/api/mpp", method: "POST", price: "$0.001", computePayable: false },
+    { slug: "dual", path: "/api/dual", method: "POST", price: "$0.001", computePayable: false },
   ] };
   // An MPP 402: WWW-Authenticate Payment challenges and no x402 accepts.
   const b64u = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -69,6 +70,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
     if (u.pathname === "/api/dear") return json(402, challenge(quoteUsd));
     if (u.pathname === "/api/open") return json(200, { free: true });
     if (u.pathname === "/api/bare") return json(402, { x402Version: 2, accepts: [] });
+    if (u.pathname === "/api/dual") return new Response(JSON.stringify(challenge(quoteUsd)), { status: 402, headers: { "content-type": "application/json", "www-authenticate": mppHeader } });
     if (u.pathname === "/api/mpp") return new Response(JSON.stringify({ error: "Payment required" }), { status: 402, headers: { "content-type": "application/json", "www-authenticate": mppHeader } });
     return json(404, {});
   };
@@ -248,6 +250,40 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
     quoteUsd = 0.5;
     const eo = await errOf(dear(callOf({ fetch: plainPay, x402Client: makeClient(), maxPerCallUsd: 0.1 })));
     ok(eo?.code === "SPENDING_LIMIT" && eo.limit === "maxPerCallUsd" && eo.priceUsd === 0.5 && paidCalls === before, `a 402 asking $0.5 on a route listed at $0.001 is refused under maxPerCallUsd 0.1 before the payment fetch runs (${eo?.message})`);
+  }
+  // (f) With an x402Client, a dual-stack 402 (x402 accepts and MPP
+  // challenges): the guard sees only x402 signing, so a call the payment fetch
+  // paid with no x402 signing (an MPP challenge) is booked at the 402's MPP
+  // quote, and that fetch's later calls hold their MPP challenges to the caps.
+  {
+    const TEMPO_USDC_E = "0x20C000000000000000000000b9537d11c60E8b50";
+    const before = paidCalls;
+    quoteUsd = 0.01;
+    mppHeader = mppChallenge("tempo", 0.5, TEMPO_USDC_E, 4217);
+    const viaMpp = callOf({ fetch: plainPay, x402Client: makeClient(), maxPerCallUsd: 1, dailyLimitUsd: 0.6 });
+    const r1 = await viaMpp.execute({ slug: "dual", params: {} });
+    ok(r1?.paid === true && paidCalls === before + 1 && ledgerOf(viaMpp).length === 1 && ledgerOf(viaMpp)[0].usd === 0.5, `x402Client mode: a dual-stack call paid with no x402 signing is booked at its $0.5 MPP quote (${JSON.stringify(ledgerOf(viaMpp))})`);
+    const e2 = await errOf(viaMpp.execute({ slug: "dual", params: {} }));
+    ok(e2?.code === "SPENDING_LIMIT" && e2.limit === "dailyLimitUsd" && e2.priceUsd === 0.5 && paidCalls === before + 1, `x402Client mode: the next $0.5 MPP challenge from that fetch is refused before it pays, over the $0.1 dailyLimitUsd leaves (${e2?.message})`);
+    // An MPP-only 402: the x402Client cannot sign it, so it is held to its quote.
+    mppHeader = mppChallenge("tempo", 0.05, TEMPO_USDC_E, 4217);
+    const mo = callOf({ fetch: plainPay, x402Client: makeClient(), maxPerCallUsd: 0.1 });
+    const r3 = await mo.execute({ slug: "mpp", params: {} });
+    ok(r3?.paid === true && paidCalls === before + 2 && ledgerOf(mo)[0]?.usd === 0.05, `x402Client mode: an MPP-only 402 quoting $0.05 under maxPerCallUsd 0.1 is paid and counted (${JSON.stringify(ledgerOf(mo))})`);
+    mppHeader = mppChallenge("tempo", 0.5, TEMPO_USDC_E, 4217);
+    const e4 = await errOf(mo.execute({ slug: "mpp", params: {} }));
+    ok(e4?.code === "SPENDING_LIMIT" && e4.priceUsd === 0.5 && paidCalls === before + 2, `x402Client mode: an MPP-only 402 quoting $0.5 is refused under maxPerCallUsd 0.1 before the payment fetch runs (${e4?.message})`);
+    // Controls: an x402 payment fetch signing through the guarded client on the
+    // same dual-stack 402 is paid and counted once at what it signed, and an
+    // MPP challenge over the cap does not refuse it.
+    const client = makeClient();
+    const sent = [];
+    const viaX402 = callOf({ fetch: payingWith(client, sent), x402Client: client, maxPerCallUsd: 0.1 });
+    signs = [0.01];
+    const r5 = await viaX402.execute({ slug: "dual", params: {} });
+    const r6 = await viaX402.execute({ slug: "dual", params: {} });
+    ok(r5?.paid === true && r6?.paid === true && sent.join() === "0.01,0.01" && JSON.stringify(ledgerOf(viaX402).map((e) => e.usd)) === "[0.01,0.01]", `control: x402 signing on a dual-stack 402 whose MPP challenge asks $0.5 is paid under maxPerCallUsd 0.1 and booked at what it signed (${JSON.stringify(ledgerOf(viaX402))})`);
+    mppHeader = "";
   }
 }
 

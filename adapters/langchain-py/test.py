@@ -245,6 +245,32 @@ try:
     _quote.update(www=_mpp_t("tempo", 0.001, "0x" + "3" * 40, 4217))
     _err = _refusal(_m, "quoted")
     ok(_err is not None and _err.limit == "knownAsset" and len(_sent) == 3, f"an MPP challenge in an unknown currency is refused while a cap is set ({_err})")
+    # With x402_client, a call x402_fetch pays with no x402 signing (an MPP
+    # challenge on a dual-stack 402) is booked at its MPP quote, and that
+    # fetch's later MPP challenges are held to the caps before it pays.
+    class _NoSign:
+        def register_policy(self, f):
+            return self
+
+        def on_before_payment_creation(self, f):
+            return self
+
+        def on_after_payment_creation(self, f):
+            return self
+    _quote.update(accepts=[_accept_t(0.01)], www=_mpp_t("tempo", 0.5, _TEMPO_USDC_E, 4217))
+    _g = _Client(base_url=_seller_url, x402_fetch=_counting, max_per_call_usd=1, daily_limit_usd=0.6, x402_client=_NoSign())
+    _n = len(_sent)
+    ok(_g.call("quoted", {}).get("from") == "seller" and len(_sent) == _n + 1 and [p[1] for p in _g._paid] == [0.5],
+       f"x402_client mode: a dual-stack call paid with no x402 signing is booked at its $0.5 MPP quote ({_g._paid})")
+    _err = _refusal(_g, "quoted")
+    ok(_err is not None and _err.limit == "daily_limit_usd" and len(_sent) == _n + 1, f"x402_client mode: that fetch's next $0.5 MPP challenge is refused before it pays ({_err})")
+    _quote.update(accepts=[], www=_mpp_t("tempo", 0.05, _TEMPO_USDC_E, 4217))
+    _g2 = _Client(base_url=_seller_url, x402_fetch=_counting, max_per_call_usd=0.1, x402_client=_NoSign())
+    ok(_g2.call("quoted", {}).get("from") == "seller" and len(_sent) == _n + 2 and [p[1] for p in _g2._paid] == [0.05],
+       f"x402_client mode: an MPP-only 402 quoting $0.05 under max_per_call_usd 0.1 is paid and counted ({_g2._paid})")
+    _quote.update(www=_mpp_t("tempo", 0.5, _TEMPO_USDC_E, 4217))
+    _err = _refusal(_g2, "quoted")
+    ok(_err is not None and _err.price_usd == 0.5 and len(_sent) == _n + 2, f"x402_client mode: an MPP-only 402 quoting $0.5 is refused under max_per_call_usd 0.1 before x402_fetch runs ({_err})")
     _quote.update(www="")
     # The notice recommending x402_client is printed once per process.
     import subprocess as _sp_t  # noqa: E402
@@ -257,7 +283,7 @@ try:
        f"the quote-mode notice is printed once per process ({_out.stderr.strip()[:200]})")
     _reads = len(_unpaid_reads)
     _off = _Client(base_url=_seller_url, x402_fetch=_counting, max_per_call_usd="off")
-    ok(_off.call("dear", {}).get("from") == "seller" and len(_sent) == 4 and len(_unpaid_reads) == _reads and _off._paid == [],
+    ok(_off.call("dear", {}).get("from") == "seller" and len(_sent) == 6 and len(_unpaid_reads) == _reads and _off._paid == [],
        'caps off (max_per_call_usd="off", no daily limit) pays the $6 tool through x402_fetch alone: no unpaid read, nothing recorded')
     try:
         Agent402Toolkit(max_per_call_usd="five")
