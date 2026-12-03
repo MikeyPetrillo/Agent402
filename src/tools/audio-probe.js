@@ -12,13 +12,20 @@
 //     lists (fragmented MP4 included). A file past it is not parsed: the probe
 //     answers null, as for a file whose headers declare nothing, and the
 //     caller measures the audio by decoding it (ffmpeg, in a child process).
-//  2. The parse itself runs in a worker thread of its own, under a heap limit
-//     and AUDIO_PROBE_DEADLINE_MS counted from the call (waiting included);
-//     past it the worker is terminated and the probe answers null the same way.
-//     At most AUDIO_PROBE_WORKERS_MAX parse at once and AUDIO_PROBE_WAIT_MAX
-//     wait; a probe that finds the line full answers null at once. A null probe
-//     refuses nobody: the file is measured by the decode pool, which admits
-//     per caller (media-kit.js).
+//  2. The parse itself runs off the serving thread, in a small pool of
+//     long-lived workers (at most AUDIO_PROBE_WORKERS_MAX, started on first
+//     use, music-metadata loaded once each, retired after AUDIO_PROBE_IDLE_MS
+//     idle), each under a heap limit, with the restricted thread environment.
+//     A probe has AUDIO_PROBE_DEADLINE_MS counted from the call, waiting
+//     included: one that waits for a worker waits inside that deadline (no
+//     count refuses it), and one whose parse is still running at the
+//     deadline answers null and its worker is terminated; the next probe
+//     starts a fresh one. A worker that crashes or exits answers its probe
+//     null the same way. The bytes reach the worker as a copy made in slices
+//     of AUDIO_PROBE_COPY_SLICE between event-loop turns and then
+//     transferred, so a 25 MB upload never holds the serving thread for one
+//     long copy. A null probe refuses nobody: the file is measured by the
+//     decode pool, which admits per caller (media-kit.js).
 import { Worker } from "node:worker_threads";
 import { fileURLToPath } from "node:url";
 import { threadEnv } from "./child-env.js";
@@ -27,7 +34,8 @@ const PROBE_WORKER = fileURLToPath(new URL("./audio-probe-worker.js", import.met
 export const CONTAINER_HEADERS_MAX = 65_536;
 export const AUDIO_PROBE_DEADLINE_MS = 5_000;
 export const AUDIO_PROBE_WORKERS_MAX = 2;
-export const AUDIO_PROBE_WAIT_MAX = 16;
+export const AUDIO_PROBE_IDLE_MS = 60_000;
+export const AUDIO_PROBE_COPY_SLICE = 2 * 1024 * 1024;
 const HEAP_MB = 256;
 
 const ascii = (buf, at) => buf.toString("latin1", at, at + 4);
@@ -114,17 +122,90 @@ export function containerHeaderCount(buf, max = CONTAINER_HEADERS_MAX) {
 }
 
 let spawned = 0;
-let running = 0;
+let parsed = 0;
+const slots = [];
 const waiting = [];
 let deadlineMs = AUDIO_PROBE_DEADLINE_MS;
-/** Probe workers started, running and waiting, for tests. */
-export function audioProbeState() { return { spawned, running, waiting: waiting.length }; }
+let nextId = 1;
+/** Probe workers started, alive, parsing and probes waiting, and parses
+ *  answered by a worker, for tests. */
+export function audioProbeState() {
+  return { spawned, live: slots.length, running: slots.filter((s) => s.job).length, waiting: waiting.length, parsed };
+}
 /** Tests: another deadline (null restores the default). */
 export function __setAudioProbeDeadlineForTest(ms) { deadlineMs = ms ?? AUDIO_PROBE_DEADLINE_MS; }
 
-function release() {
-  const next = waiting.shift();
-  if (next) next.go(); else running--;
+function retire(slot) {
+  const i = slots.indexOf(slot);
+  if (i >= 0) slots.splice(i, 1);
+  clearTimeout(slot.idleTimer);
+  slot.worker.terminate().catch(() => {});
+}
+function goIdle(slot) {
+  // unref: an idle probe worker never holds the process open.
+  slot.worker.unref();
+  clearTimeout(slot.idleTimer);
+  slot.idleTimer = setTimeout(() => retire(slot), AUDIO_PROBE_IDLE_MS);
+  slot.idleTimer.unref();
+}
+function finishJob(slot, value) {
+  const job = slot.job;
+  if (!job) return;
+  slot.job = null;
+  job.done(value);
+}
+function spawnSlot() {
+  spawned++;
+  const worker = new Worker(PROBE_WORKER, {
+    env: threadEnv([]),
+    resourceLimits: { maxOldGenerationSizeMb: HEAP_MB, maxYoungGenerationSizeMb: 32 },
+  });
+  const slot = { worker, job: null, idleTimer: null };
+  worker.on("message", (msg) => {
+    if (!slot.job || !msg || msg.id !== slot.job.id) return;
+    parsed++;
+    finishJob(slot, msg.result && typeof msg.result === "object" ? msg.result : null);
+    goIdle(slot);
+    pump();
+  });
+  const die = () => { retire(slot); finishJob(slot, null); pump(); };
+  worker.on("error", die);
+  worker.on("exit", die);
+  worker.unref();
+  slots.push(slot);
+  return slot;
+}
+
+/** A free worker, or a new one while the pool has room; null when every
+ *  worker is parsing. */
+function freeSlot() {
+  const idle = slots.find((s) => !s.job);
+  if (idle) return idle;
+  if (slots.length >= AUDIO_PROBE_WORKERS_MAX) return null;
+  try { return spawnSlot(); } catch { return null; }
+}
+
+function pump() {
+  while (waiting.length) {
+    const slot = freeSlot();
+    if (!slot) return;
+    waiting.shift().start(slot);
+  }
+}
+
+/** A copy of `buf` in an ArrayBuffer of its own, made in slices between
+ *  event-loop turns, ready to transfer; null when `endAt` passes first. */
+async function copyForTransfer(buf, endAt) {
+  const ab = new ArrayBuffer(buf.length);
+  const view = new Uint8Array(ab);
+  for (let at = 0; at < buf.length; at += AUDIO_PROBE_COPY_SLICE) {
+    if (at > 0) {
+      await new Promise((r) => setImmediate(r));
+      if (Date.now() >= endAt) return null;
+    }
+    view.set(buf.subarray(at, Math.min(buf.length, at + AUDIO_PROBE_COPY_SLICE)), at);
+  }
+  return ab;
 }
 
 /** The container's declared facts (see audio-probe-worker.js), or null when
@@ -134,47 +215,46 @@ export async function probeAudioContainer(buf, filename) {
   if (!Buffer.isBuffer(buf) || buf.length === 0) return null;
   if (containerHeaderCount(buf).over) return null;
   const endAt = Date.now() + deadlineMs;
-  if (running >= AUDIO_PROBE_WORKERS_MAX) {
-    if (waiting.length >= AUDIO_PROBE_WAIT_MAX) return null;
-    const turn = await new Promise((resolve) => {
-      const entry = { go: () => { clearTimeout(timer); resolve(true); } };
-      const timer = setTimeout(() => { const i = waiting.indexOf(entry); if (i >= 0) waiting.splice(i, 1); resolve(false); }, Math.max(0, endAt - Date.now()));
-      waiting.push(entry);
-    });
-    if (!turn) return null;
-  } else running++;
-  try {
-    return await runProbe(buf, filename, Math.max(1, endAt - Date.now()));
-  } finally {
-    release();
-  }
-}
-
-function runProbe(buf, filename, ms) {
   return new Promise((resolve) => {
-    let worker;
-    try {
-      spawned++;
-      worker = new Worker(PROBE_WORKER, {
-        env: threadEnv([]),
-        workerData: { buf, filename: String(filename || "") },
-        resourceLimits: { maxOldGenerationSizeMb: HEAP_MB, maxYoungGenerationSizeMb: 32 },
-      });
-    } catch {
-      resolve(null);
-      return;
-    }
-    let done = false;
-    const finish = (v) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      worker.terminate().catch(() => {});
-      resolve(v);
+    let slot = null;
+    let settled = false;
+    const job = { id: nextId++, done: (v) => { if (settled) return; settled = true; clearTimeout(timer); resolve(v); } };
+    // A worker is held while its probe's bytes are copied, so at most
+    // AUDIO_PROBE_WORKERS_MAX copies exist at once whatever waits.
+    const entry = {
+      async start(s) {
+        slot = s;
+        clearTimeout(s.idleTimer);
+        s.worker.ref();
+        s.job = job;
+        let ab = null;
+        try { ab = await copyForTransfer(buf, endAt); } catch { ab = null; }
+        if (s.job !== job) return;
+        if (!ab) { s.job = null; job.done(null); goIdle(s); pump(); return; }
+        try {
+          s.worker.postMessage({ id: job.id, ab, filename: String(filename || "") }, [ab]);
+          job.posted = true;
+        } catch {
+          retire(s);
+          finishJob(s, null);
+          pump();
+        }
+      },
     };
-    const timer = setTimeout(() => finish(null), ms);
-    worker.on("message", (msg) => finish(msg && typeof msg === "object" ? msg.result ?? null : null));
-    worker.on("error", () => finish(null));
-    worker.on("exit", () => finish(null));
+    // Past the deadline: a waiting probe leaves the line; a running parse
+    // ends with its worker, and the next probe gets a fresh one.
+    const timer = setTimeout(() => {
+      const i = waiting.indexOf(entry);
+      if (i >= 0) waiting.splice(i, 1);
+      // A worker still copying for this probe has parsed nothing: it is kept.
+      if (slot && slot.job === job) {
+        slot.job = null;
+        if (job.posted) retire(slot); else goIdle(slot);
+        pump();
+      }
+      job.done(null);
+    }, Math.max(1, endAt - Date.now()));
+    const free = waiting.length ? null : freeSlot();
+    if (free) entry.start(free); else waiting.push(entry);
   });
 }

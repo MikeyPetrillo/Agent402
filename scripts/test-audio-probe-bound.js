@@ -10,6 +10,11 @@
 //     worker ended.
 //   - CONTROL: an ordinary WAV, AIFF, FLAC and MP4 are counted under the bound,
 //     and an ordinary WAV probes to its length.
+//   - The workers are long-lived: a warm probe starts no worker and answers in
+//     a small fraction of a worker's start-up; twenty concurrent probes all
+//     wait inside the deadline for a worker and none answers null; a parse
+//     still running at its deadline answers null, its worker is terminated,
+//     and the next probe is answered by a fresh one.
 //
 //   node scripts/test-audio-probe-bound.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -59,6 +64,7 @@ const {
   containerHeaderCount = () => ({ kind: null, headers: 0, over: false }),
   CONTAINER_HEADERS_MAX = 65_536,
   audioProbeState = () => ({ spawned: 0, running: 0, waiting: 0 }),
+  AUDIO_PROBE_WORKERS_MAX = 2,
   __setAudioProbeDeadlineForTest = () => {},
 } = probeModule;
 // A turn that held the loop is read when the meter's timer next runs.
@@ -117,20 +123,22 @@ const lim = bound(50, 5);
 
 // 3. CONTROL: an ordinary WAV probes to its length, in a worker.
 {
-  const before = audioProbeState().spawned;
+  const before = audioProbeState().parsed;
   const meter = gapMeter(2);
   const d = await probeDurationSeconds(wav(3, 60), "audio.wav");
   await settled();
   const { worst } = meter.stop();
   ok(Math.abs(d - 60) < 0.01, `CONTROL: an ordinary 60 s WAV probes to ${d} s`);
-  ok(audioProbeState().spawned === before + 1, "CONTROL: its headers were read in a probe worker");
+  ok(audioProbeState().parsed === before + 1, "CONTROL: its headers were read in a probe worker");
   ok(worst < lim.ms, `CONTROL: the event loop stays responsive while it is probed (${worst.toFixed(0)} ms)`);
 }
 
 // 4. A probe past its deadline gives way: null, and the worker is ended.
+// An MP3 of 300,000 frames, which the parser scans one by one (hundreds of ms).
+const slowMp3 = () => { const frame = Buffer.alloc(72); frame[0] = 0xff; frame[1] = 0xe3; frame[2] = 0x18; frame[3] = 0xc4; return Buffer.concat(Array.from({ length: 300_000 }, () => frame)); };
 __setAudioProbeDeadlineForTest(1);
 {
-  const d = await probeDurationSeconds(wav(3, 60), "audio.wav");
+  const d = await probeDurationSeconds(slowMp3(), "audio.mp3");
   ok(d === null, `a probe past its deadline answers null (got ${d})`);
   ok(audioProbeState().running === 0 && audioProbeState().waiting === 0, "its worker slot is free again");
 }
@@ -143,6 +151,73 @@ __setAudioProbeDeadlineForTest(null);
 {
   const ds = await Promise.all(Array.from({ length: 6 }, (_, i) => probeDurationSeconds(wav(1, i + 1), "audio.wav")));
   ok(ds.every((d, i) => Math.abs(d - (i + 1)) < 0.01), `six concurrent probes are each answered with their own length (${ds.join(", ")})`);
+}
+
+// 6. Warm probes reuse a worker: none is started, and each answers in a
+//    small fraction of a worker's start-up (about 40-50 ms per probe when every
+//    probe started its own).
+{
+  await probeDurationSeconds(wav(1, 1), "audio.wav");
+  const before = audioProbeState().spawned;
+  const ts = [];
+  for (let i = 0; i < 10; i++) {
+    const t0 = performance.now();
+    const d = await probeDurationSeconds(wav(1, 3), "audio.wav");
+    ts.push(performance.now() - t0);
+    if (Math.abs(d - 3) >= 0.01) ts.push(Infinity);
+  }
+  ts.sort((a, b) => a - b);
+  const median = ts[Math.floor(ts.length / 2)];
+  ok(audioProbeState().spawned === before, `ten warm probes start no worker (${audioProbeState().spawned - before} started)`);
+  ok(median < 15, `a warm probe answers well under a worker's start-up (median ${median.toFixed(1)} ms, bound 15 ms)`);
+}
+
+// 7. Twenty concurrent probes wait inside the deadline for a worker: every one
+//    is answered with its own length, none null, by at most the pool's workers.
+{
+  const t0 = performance.now();
+  const ds = await Promise.all(Array.from({ length: 20 }, (_, i) => probeDurationSeconds(wav(1, i + 1), "audio.wav")));
+  const ms = performance.now() - t0;
+  const nulls = ds.filter((d) => d == null).length;
+  ok(nulls === 0 && ds.every((d, i) => Math.abs(d - (i + 1)) < 0.01), `twenty concurrent probes are all answered (${nulls} null, ${ms.toFixed(0)} ms)`);
+  ok(audioProbeState().live <= AUDIO_PROBE_WORKERS_MAX && audioProbeState().waiting === 0, `the pool held at most ${AUDIO_PROBE_WORKERS_MAX} workers (${audioProbeState().live} alive)`);
+}
+
+// 8. A 25 MB upload reaches the worker without one long copy on this thread.
+{
+  const big = wav(1, 780);
+  await probeDurationSeconds(big, "audio.wav");
+  const meter = gapMeter(2);
+  const d = await probeDurationSeconds(big, "audio.wav");
+  await settled();
+  const { worst } = meter.stop();
+  ok(Math.abs(d - 780) < 0.01 && worst < lim.ms, `a ${(big.length / 1048576).toFixed(0)} MB WAV probes to ${d} s without holding the loop (${worst.toFixed(1)} ms)`);
+}
+
+// 9. A parse still running at its deadline (an MP3 of 300,000 frames the
+//    parser scans one by one, hundreds of milliseconds) answers null near the
+//    deadline, its worker is terminated, and the next probe is answered by a
+//    fresh worker.
+{
+  const slow = slowMp3();
+  await probeDurationSeconds(wav(1, 1), "audio.wav");
+  const liveBefore = audioProbeState().live;
+  __setAudioProbeDeadlineForTest(150);
+  const t0 = performance.now();
+  const d = await probeDurationSeconds(slow, "audio.mp3");
+  const ms = performance.now() - t0;
+  __setAudioProbeDeadlineForTest(null);
+  ok(d === null && ms < 1_000, `a parse past its deadline answers null at the deadline (${ms.toFixed(0)} ms, got ${d})`);
+  const afterKill = audioProbeState();
+  ok(liveBefore >= 1 && afterKill.live === liveBefore - 1 && afterKill.running === 0, `its worker is terminated and leaves the pool (${liveBefore} alive before, ${afterKill.live} after)`);
+  // Two at once take every worker the pool holds, so one is a fresh start.
+  const pair = await Promise.all([probeDurationSeconds(wav(1, 4), "audio.wav"), probeDurationSeconds(wav(1, 5), "audio.wav")]);
+  const refilled = audioProbeState();
+  ok(Math.abs(pair[0] - 4) < 0.01 && Math.abs(pair[1] - 5) < 0.01, `the next probes are answered (${pair.join(", ")} s)`);
+  ok(refilled.spawned > afterKill.spawned && refilled.live <= AUDIO_PROBE_WORKERS_MAX, `a fresh worker replaced the ended one (${refilled.spawned - afterKill.spawned} started, ${refilled.live} alive)`);
+  // CONTROL: with the default deadline the same file is read to its length.
+  const full = await probeDurationSeconds(slow, "audio.mp3");
+  ok(Number.isFinite(full) && full > 0, `CONTROL: with the default deadline the slow MP3 is read (${full} s)`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
