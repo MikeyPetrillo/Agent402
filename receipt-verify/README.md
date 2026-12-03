@@ -6,7 +6,7 @@ rail and chain, and the settlement transaction. You check it against the
 server's published public keys, fetched once and pinned, with no further
 network access and nothing to trust but the signature.
 
-Zero dependencies (Node 18 or later, `node:crypto`).
+Zero dependencies (Node.js 22 or later, `node:crypto`).
 
 ## What a receipt is
 
@@ -17,7 +17,7 @@ whose payload is the receipt record:
 | Field | Meaning |
 |---|---|
 | `method`, `path`, `slug` | The call that was paid for |
-| `requestSha256` | sha256 of `"<METHOD> <path>\n"` then the JSON request body (`-` for none) |
+| `requestSha256` | sha256 of `"<METHOD> <path>[?query]\n"` then the JSON request body (`-` for none) |
 | `responseSha256` | sha256 of the answer bytes |
 | `priceUsd`, `rail`, `network` | What was paid, over which rail, on which chain |
 | `payer`, `settlement` | The paying wallet (when one signed) and the settlement transaction |

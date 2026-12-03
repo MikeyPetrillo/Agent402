@@ -34,7 +34,7 @@ const PACKAGE_NODE_FLOOR = ">=22";
 
 // --- every published package declares a runtime it supports ----------------
 {
-  const dirs = ["mcp", "client", "tollbooth", "openclaw", ...readdirSync(join(root, "adapters"), { withFileTypes: true })
+  const dirs = ["mcp", "client", "tollbooth", "openclaw", "receipt-verify", ...readdirSync(join(root, "adapters"), { withFileTypes: true })
     .filter((d) => d.isDirectory()).map((d) => `adapters/${d.name}`)];
   const missing = [];
   for (const d of dirs) {
