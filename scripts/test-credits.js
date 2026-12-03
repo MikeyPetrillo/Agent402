@@ -264,7 +264,6 @@ nexted = false; res = fakeRes();
 cr.gate(priceFor)({ method: "POST", path: "/v1/dossier", headers: { authorization: `Bearer ${KEY}` } }, res, () => { nexted = true; });
 ok(nexted, "gate: a $19 call on a $19.997 key is authorized (balance >= price)");
 
-try { rmSync(DIR, { recursive: true, force: true }); } catch { /* ignore */ }
 // METERED: the response names actual usage x markup (X-Metered-Usd); the debit
 // is that, the rest of the held quote returns to the balance.
 {
@@ -608,5 +607,7 @@ for (const seam of [true, false]) {
   if (seam) ok(decided && quiet && r.status === 200 && JSON.parse(text).served === true && spent === 1000 && after.heldUsd === before.heldUsd && debits.length === debitsBefore + 1, `with the full-answer seam a conditional GET is a full 200, debited once, and nothing follows the debit (status ${r.status}, spent ${spent} micro, decided ${decided} in ${Date.now() - t0 - 100} ms, quiet ${quiet})`);
   else ok(decided && quiet && r.status === 304 && text === "" && spent === 0 && after.heldUsd === before.heldUsd && debits.length === debitsBefore, `control: without the seam the same request is an empty 304 and the hold is released, with no debit after it (status ${r.status}, spent ${spent} micro, decided ${decided}, quiet ${quiet})`);
 }
+// The store's directory goes last: every key record is read from it again under its lock.
+try { rmSync(DIR, { recursive: true, force: true }); } catch { /* ignore */ }
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

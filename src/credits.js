@@ -58,7 +58,7 @@ import { stateDbEnabled, stateDbSchema, stateQuery, withStateTx, importOnce, imp
 import { getSharedRedisClient } from "./shared-limit.js";
 import { sharedLimitsEnabled } from "./shared-limits.js";
 import { retryingLoad } from "./store-retry.js";
-import { updateJsonIndex } from "./file-index-lock.js";
+import { updateJsonIndex, withFileLockSync } from "./file-index-lock.js";
 import { salePathOf } from "./sale-path.js";
 import { cleanSaleSource } from "./sale-source.js";
 import { creditListedForReport, forgetUnclaimedReportWord } from "./refund-dormancy.js";
@@ -599,9 +599,23 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (out.after) { try { out.after(); } catch { /* accounting never breaks serving */ } }
     return out.result;
   }
+  // The file backend's counterpart of the row lock: the key file is re-read
+  // from disk (never this process's cached copy), decided and rewritten under
+  // its own lock file in one synchronous section, so a hold, debit, release,
+  // top-up or refund in another process sharing the directory is never
+  // written over. A lock that cannot be taken throws (EINDEXLOCK) before
+  // anything moved: an authorize answers the gate's retryable 503, a settle
+  // or release is retried (fileNowOrLater).
+  const recLock = (hash) => `${recPath(hash)}.lock`;
+  function lockedRecord(hash, fn) {
+    return withFileLockSync(recLock(hash), (stillHeld) => fn(readJson(recPath(hash)), (rec) => {
+      stillHeld();
+      privateWriteAtomic(recPath(hash), JSON.stringify(rec));
+      cache.set(hash, rec); idxPut(hash, rec);
+    }, stillHeld));
+  }
   function mutateFile(hash, fn) {
-    const out = fn(load(hash));
-    if (out.rec) save(hash, out.rec);
+    const out = lockedRecord(hash, (rec, write) => { const o = fn(rec); if (o.rec) write(o.rec); return o; });
     if (out.after) { try { out.after(); } catch { /* accounting never breaks serving */ } }
     return out.result;
   }
@@ -912,7 +926,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       if (!rec || rec.customer !== customer || rec.taxIdStatus !== "unverified") continue;
       const st = await taxIdVerification({ customer_details: { tax_ids: rec.taxIds || [] } }, customer);
       if (st !== "verified") continue;
-      const out = await Promise.resolve(mutate(hash, (r) => (r && r.taxIdStatus === "unverified" ? { rec: Object.assign(r, { taxIdStatus: "verified" }), result: true } : { result: false }))).catch(() => false);
+      const out = await Promise.resolve().then(() => mutate(hash, (r) => (r && r.taxIdStatus === "unverified" ? { rec: Object.assign(r, { taxIdStatus: "verified" }), result: true } : { result: false }))).catch(() => false);
       if (out) { n++; try { await onTaxVerified?.({ keyId: rec.keyId, paymentIntents: [...(rec.paymentIntents || [])] }); } catch { /* accounting never breaks the webhook */ } }
     }
     return n;
@@ -1215,7 +1229,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       // The record first (nobody holds its key yet), then the claim, decided
       // on the index as it is now: a claim another request won since `again`
       // was read leaves an orphan record, removed here, and mints nothing.
-      save(hash, rec);
+      lockedRecord(hash, (_cur, write) => write(rec)); // a record that cannot be written throws: nothing is claimed
       const dropRec = () => { cache.delete(hash); idxForget(hash); try { unlinkSync(recPath(hash)); } catch { /* gone */ } };
       let won;
       try { won = await claimSessionFile(sessionId, hash); } catch (e) { dropRec(); throw e; }
@@ -1635,7 +1649,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   const operatorSwitch = (r, disabled) => { r.disabled = !!disabled; r.disabledReason = disabled ? "operator" : null; };
   function setDisabled(keyId, disabled) {
     if (usePg) return keysByKeyId(keyId).then((xs) => { const hit = xs[0]; return hit ? mutatePg(hit.hash, (r) => (r ? { rec: (operatorSwitch(r, disabled), r), result: true } : { result: false })) : false; });
-    for (const { hash, rec: r } of allKeys()) { if (r?.keyId === keyId) { operatorSwitch(r, disabled); save(hash, r); return true; } }
+    for (const { hash, rec: r } of allKeys()) { if (r?.keyId === keyId) return mutateFile(hash, (x) => (x?.keyId === keyId ? { rec: (operatorSwitch(x, disabled), x), result: true } : { result: false })); }
     return false;
   }
 
@@ -1774,7 +1788,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     };
     if (usePg) return allKeys().then((xs) => { const hit = xs.find((x) => paidBy(x.rec, paymentIntent)); return hit ? mutatePg(hit.hash, (r) => (paidBy(r, paymentIntent) ? { rec: r, result: clawback(r) } : { result: null })) : null; });
     for (const { hash, rec: r } of allKeys()) {
-      if (paidBy(r, paymentIntent)) { const id = clawback(r); save(hash, r); return id; }
+      if (paidBy(r, paymentIntent)) return mutateFile(hash, (x) => (paidBy(x, paymentIntent) ? { rec: x, result: clawback(x) } : { result: null }));
     }
     return null;
   }
@@ -2269,6 +2283,22 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     })();
   }
 
+  // On the files a settle or release answers at once; one whose key file
+  // could not be locked moved nothing, so it is retried like a database one
+  // (`persist`: the file backend has no sweep to return a hold). `onRetry`
+  // runs when it is deferred; `onLater` replaces `onDone` for the retry.
+  function fileNowOrLater(label, fn, onDone = null, onRetry = null, onLater = onDone) {
+    let c;
+    try { c = fn(); }
+    catch (e) {
+      log(`[credits] ${label} deferred: ${String(e?.message || e).slice(0, 120)}`);
+      onRetry?.();
+      later(label, fn, onLater, null, { persist: true });
+      return;
+    }
+    onDone?.(c);
+  }
+
   // GUESSING WATCH. A key is 32 random bytes (24 for keys issued before the
   // prefix), so it cannot be guessed, and a key works only when its hash is a
   // stored record, so it cannot be made up. Refusing a client after failed
@@ -2428,11 +2458,11 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       // database they are scheduled (and retried), and the charged amount is
       // recorded when the debit lands.
       const settleHold = (chargeUsd = null) => {
-        if (!usePg) { const c = settle(a.hash, a.heldMicro, slug, chargeUsd, a.holdId ?? null, via, debitId); if (c) req.creditsCharged = c.chargedUsd; return; }
+        if (!usePg) { fileNowOrLater(`debit of key ${a.keyId}`, () => settle(a.hash, a.heldMicro, slug, chargeUsd, a.holdId ?? null, via, debitId), (c) => { if (c) req.creditsCharged = c.chargedUsd; }); return; }
         later(`debit of key ${a.keyId}`, () => settle(a.hash, a.heldMicro, slug, chargeUsd, a.holdId, via, debitId), (c) => { if (c) req.creditsCharged = c.chargedUsd; }, a.holdId, { persist: true });
       };
       const releaseHold = () => {
-        if (!usePg) { release(a.hash, a.heldMicro, a.holdId ?? null); return; }
+        if (!usePg) { fileNowOrLater(`release of key ${a.keyId}`, () => release(a.hash, a.heldMicro, a.holdId ?? null)); return; }
         later(`release of key ${a.keyId}`, () => release(a.hash, a.heldMicro, a.holdId), null, a.holdId);
       };
       let done = false;
@@ -2502,8 +2532,11 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
           settleHold();
           return;
         }
-        const c = settle(a.hash, a.heldMicro, slug, null, a.holdId ?? null, via, debitId);
-        if (c) { req.creditsCharged = c.chargedUsd; req.creditsChargedOnClose = c.chargedUsd; }
+        // A debit whose lock could not be taken now is retried; the hang-up
+        // hook books the hold it takes, as on the database.
+        fileNowOrLater(`debit of key ${a.keyId}`, () => settle(a.hash, a.heldMicro, slug, null, a.holdId ?? null, via, debitId),
+          (c) => { if (c) { req.creditsCharged = c.chargedUsd; req.creditsChargedOnClose = c.chargedUsd; } },
+          () => { req.creditsCharged = microToUsd(a.heldMicro); req.creditsChargedOnClose = microToUsd(a.heldMicro); });
       };
       const priorEnd = res.end;
       let goneAfterHeaders = false;
@@ -2518,7 +2551,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
           const chargeUsd = Number.isFinite(metered) && metered > 0 ? metered : null;
           const landed = (c) => { if (c) { req.creditsCharged = c.chargedUsd; req.creditsDebitId = debitId; } };
           if (!usePg) {
-            try { landed(settle(a.hash, a.heldMicro, slug, chargeUsd, a.holdId ?? null, via, debitId)); } catch (e) { log(`[credits] debit of key ${a.keyId} failed: ${String(e?.message || e).slice(0, 120)}`); }
+            // A debit that cannot land now ends the answer without a receipt and is retried.
+            fileNowOrLater(`debit of key ${a.keyId}`, () => settle(a.hash, a.heldMicro, slug, chargeUsd, a.holdId ?? null, via, debitId), landed, null, (c) => { if (c) req.creditsCharged = c.chargedUsd; });
             return priorEnd.apply(this, args);
           }
           const self = this;
@@ -2587,17 +2621,25 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       });
       return next();
     };
+    // No hold could be placed: nothing is charged and nothing is served.
+    const holdUnavailable = (res) => {
+      res.setHeader("X-Credits-Error", "unavailable");
+      return res.status(503).json({ error: "Prepaid credits are unavailable right now; nothing was charged. Retry shortly.", reason: "unavailable" });
+    };
     const hold = (b) => (b.grant ? authorizeGrant(b.grant.keyId, b.item.priceUsd, { id: b.grant.id, capUsd: b.grant.capUsd }) : authorize(b.key, b.item.priceUsd));
     if (!usePg) {
       return (req, res, next) => {
         const b = begin(req, res);
         if (!b) return next();
         if (b.done) return;
-        if (!b.grant) return arm(req, res, next, authorize(b.key, b.item.priceUsd), b.item);
-        return hold(b).then((a) => arm(req, res, next, a, b.item), () => {
-          res.setHeader("X-Credits-Error", "unavailable");
-          res.status(503).json({ error: "Prepaid credits are unavailable right now; nothing was charged. Retry shortly.", reason: "unavailable" });
-        });
+        if (!b.grant) {
+          let a;
+          // A key file whose lock cannot be taken places no hold: nothing is charged or served.
+          try { a = authorize(b.key, b.item.priceUsd); }
+          catch (e) { log(`[credits] hold failed: ${String(e?.message || e).slice(0, 120)}`); return holdUnavailable(res); }
+          return arm(req, res, next, a, b.item);
+        }
+        return hold(b).then((a) => arm(req, res, next, a, b.item), () => { holdUnavailable(res); });
       };
     }
     return async (req, res, next) => {
@@ -2607,10 +2649,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       let a;
       try { a = await hold(b); }
       catch (e) {
-        // No hold could be placed: nothing is charged and nothing is served.
         log(`[credits] hold failed: ${String(e?.message || e).slice(0, 120)}`);
-        res.setHeader("X-Credits-Error", "unavailable");
-        return res.status(503).json({ error: "Prepaid credits are unavailable right now; nothing was charged. Retry shortly.", reason: "unavailable" });
+        return holdUnavailable(res);
       }
       return arm(req, res, next, a, b.item, failedLookup(a) && !b.grant ? await badKeyHeld(req.ip) : false);
     };
@@ -2909,9 +2949,19 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       });
       if (r.status === "ok") { through(recPath(next), r.rec); try { if (existsSync(recPath(hit.hash))) unlinkSync(recPath(hit.hash)); } catch { /* the row is the record */ } }
     } else {
-      r = move(load(hit.hash));
+      // Decided on the old key's file under its lock: the new file is written
+      // and the old one removed before any other writer can read it again.
+      // A new file that cannot be written throws before the old one is removed.
+      r = lockedRecord(hit.hash, (cur, _write, stillHeld) => {
+        const m = move(cur);
+        if (m.status !== "ok") return m;
+        stillHeld();
+        privateWriteAtomic(recPath(next), JSON.stringify(m.rec));
+        cache.set(next, m.rec); idxPut(next, m.rec);
+        cache.delete(hit.hash); idxForget(hit.hash); try { unlinkSync(recPath(hit.hash)); } catch { /* gone already */ }
+        return m;
+      });
       if (r.status === "ok") {
-        save(next, r.rec); cache.delete(hit.hash); idxForget(hit.hash); try { unlinkSync(recPath(hit.hash)); } catch { /* gone already */ }
         const sids = Array.isArray(r.rec.sessions) ? r.rec.sessions : [];
         await updateJsonIndex(SESSIONS, (idx) => {
           let write = false;

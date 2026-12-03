@@ -210,17 +210,20 @@ ok(newKeys.length === 1 && newKeys[0].email === "k@x.com", "the email on the bal
   paid("cs_idx", "credits-20", "pi_idx", "idx@x.com");
   const KI = await cr.claim("cs_idx");
   ok((await cr.balancesForEmail("IDX@x.com")).map((b) => b.keyId).join() === KI.keyId && (await cr.historyFor(KI.keyId, "idx@x.com"))?.keyId === KI.keyId, "file store: a balance bought after the lookup index was built is found by email and by key id");
-  // Count the store's directory walks and file reads during the lookups.
-  const real = { readdirSync: fs.readdirSync, readFileSync: fs.readFileSync };
+  // Count the store's directory walks and the key files it opens during the
+  // lookups: only this key's own file (read again under its lock by the
+  // top-up switch's write) may be opened.
+  const real = { readdirSync: fs.readdirSync, openSync: fs.openSync };
   let walks = 0, reads = 0;
+  const own = `k_${hashKey(KI.key)}.json`;
   fs.readdirSync = (...a) => { walks++; return real.readdirSync(...a); };
-  fs.readFileSync = (...a) => { reads++; return real.readFileSync(...a); };
+  fs.openSync = (...a) => { const f = String(a[0]); if (/k_[0-9a-f]+\.json$/.test(f) && !f.endsWith(own)) reads++; return real.openSync(...a); };
   syncBuiltinESMExports();
   let found;
   try {
     found = [await cr.balancesForEmail("idx@x.com"), await cr.historyFor(KI.keyId, "idx@x.com"), await cr.setLowNotice(KI.keyId, true), await cr.balancesForEmail("nobody@x.com")];
   } finally { Object.assign(fs, real); syncBuiltinESMExports(); }
-  ok(found[0].length === 1 && found[1] && found[2] === true && found[3].length === 0 && walks === 0 && reads <= 1, `file store: the sign-in, history and top-up lookups walk no directory and read no other key's file (${walks} walks, ${reads} reads)`);
+  ok(found[0].length === 1 && found[1] && found[2] === true && found[3].length === 0 && walks === 0 && reads === 0, `file store: the sign-in, history and top-up lookups walk no directory and read no other key's file (${walks} walks, ${reads} reads)`);
 }
 
 // ---- (6) sign-in, sessions -----------------------------------------------------------

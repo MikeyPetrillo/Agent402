@@ -14,7 +14,7 @@
 // (code EINDEXLOCK): the caller changes nothing and fails closed.
 import { closeSync, writeSync, renameSync, linkSync, unlinkSync, statSync } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { privateCreateExclusive, privateReadText, privateWriteAtomic } from "./private-file.js";
+import { privateCreateExclusive, privateReadText, privateWriteAtomic, privateLockSync } from "./private-file.js";
 
 export const INDEX_LOCK_STALE_MS = 10_000;
 export const INDEX_LOCK_WAIT_MS = 5_000;
@@ -85,4 +85,23 @@ export function updateJsonIndex(file, mutate, opts) {
     if (write) privateWriteAtomic(file, JSON.stringify(idx));
     return result;
   }, opts);
+}
+
+// A per-record lock for a read-decide-write that must stay synchronous (the
+// credits key records on the file backend, whose gate answers in the same
+// turn): src/private-file.js privateLockSync, which waits in short blocking
+// slices, takes over a lock left by a dead process on this host at once and
+// any other lock older than `staleMs`. The section runs inside one event-loop
+// turn, so the lock is held for microseconds and the wait stays short. A lock
+// still held by a live holder after `waitMs`, or lost to a takeover before
+// the write (`stillHeld()` false), throws EINDEXLOCK: the caller changes
+// nothing and fails closed.
+export const RECORD_LOCK_WAIT_MS = 250;
+const lockBusy = (lockPath, why) => Object.assign(new Error(`lock ${lockPath} ${why}`), { code: "EINDEXLOCK" });
+/** Run `fn(stillHeld)` holding the lock at `lockPath`, synchronously; returns its result. */
+export function withFileLockSync(lockPath, fn, { waitMs = RECORD_LOCK_WAIT_MS, staleMs = INDEX_LOCK_STALE_MS } = {}) {
+  const release = privateLockSync(lockPath, { waitMs, staleMs });
+  if (!release) throw lockBusy(lockPath, "wait exceeded");
+  const stillHeld = () => { if (release.held() !== true) throw lockBusy(lockPath, "was taken over"); };
+  try { return fn(stillHeld); } finally { release(); }
 }
