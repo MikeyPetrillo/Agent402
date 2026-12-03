@@ -563,6 +563,22 @@ export function peopleDataExcluded(ref, payer, now = Date.now()) {
   return Number.isFinite(t) && now - t <= PAIR_EXCLUDE_MS;
 }
 
+/** How many sellers this payer is excluded from right now (a count, so the
+ *  router can resolve that many more candidates and still offer as many). */
+export function excludedSellerCount(payer, now = Date.now()) {
+  if (!pairs.size) return 0;
+  const prefix = `${payerHash(payer)}|`;
+  let n = 0;
+  for (const [k, at] of pairs) if (k.startsWith(prefix) && now - Date.parse(at) <= PAIR_EXCLUDE_MS) n++;
+  return n;
+}
+/** How many sellers are held out of dispatch for unscanned answers now. */
+export function unscannedHeldCount(now = Date.now()) {
+  let n = 0;
+  for (const host of unscanned.keys()) if (unscannedHeld(host, now)) n++;
+  return n;
+}
+
 /** True while UNSCANNED_MAX or more paid unscanned refusals at the seller
  *  stand inside UNSCANNED_WINDOW_MS: the router does not dispatch to it. */
 export function unscannedHeld(ref, now = Date.now()) {

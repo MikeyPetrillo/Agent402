@@ -409,6 +409,44 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   ok(peopleDataBarred("https://weak-many.example"), `${people.BAR_MIN_WEAK_HITS} weak hits bar the seller`);
 }
 
+// --- an excluded pair or a held seller is a candidate filter: the buyer is
+// served by the next eligible seller even past the resolver's limit, and is
+// refused uncharged only when no other seller is eligible.
+{
+  const buildLimited = (list, answers) => {
+    const paid = [];
+    const tool = buildRouteExecuteTool({
+      getCatalog: () => ({}), tier, externalEnabled: () => true, judgePeople: async () => null,
+      resolveExternal: async (_t, { limit = 1 } = {}) => list.slice(0, limit),
+      payExternal: async (url) => { paid.push(url); return { result: answers[url] ?? { ok: 1 }, quote: { usd: 0.05, network: "eip155:8453" }, receipt: { transaction: "0xTX", network: "eip155:8453" } }; },
+    });
+    return { tool, paid };
+  };
+  const ip = "198.51.100.80";
+  const ex = [listing(40), listing(41), listing(42)];
+  for (const L of ex) await barSellerForPeopleData({ seller: L.seller, route: "/api/zk", pattern: "personal_email", payer: `ip:${ip}` });
+  const S = listing(43);
+  const b = buildLimited([...ex, S], { [S.url]: { ok: 43 } });
+  const r = await b.tool.handler({ task: "zk proof", include: "external" }, { ip }).catch((e) => e);
+  ok(r?.receipt?.seller === S.seller && b.paid.length === 1 && b.paid[0] === S.url, `a payer excluded from the first sellers the resolver ranks is served by the next eligible one (${r?.receipt?.seller ?? r?.statusCode})`);
+  // Control: another payer is offered the same sellers in the same order.
+  const o = buildLimited([...ex, S], {});
+  const ro = await o.tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.81" }).catch((e) => e);
+  ok(ro?.receipt?.seller === ex[0].seller && o.paid[0] === ex[0].url, "control: a payer with no exclusion is served by the first-ranked seller");
+  // Held for unscanned answers: the same filter.
+  const held = [listing(44), listing(45), listing(46)];
+  for (const L of held) for (let i = 0; i < (people.UNSCANNED_MAX || 3); i++) await people.noteUnscannedAnswer({ seller: L.seller });
+  const T = listing(47);
+  const h = buildLimited([...held, T], { [T.url]: { ok: 47 } });
+  const rh = await h.tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.82" }).catch((e) => e);
+  ok(rh?.receipt?.seller === T.seller && h.paid.length === 1, `sellers held for unscanned answers are passed over for the next eligible one (${rh?.receipt?.seller ?? rh?.statusCode})`);
+  // No other seller: the uncharged no-eligible-seller answer, which names
+  // neither the exclusion nor personal data.
+  const n = buildLimited([ex[0]], {});
+  const rn = await n.tool.handler({ task: "zk proof", include: "external" }, { ip }).catch((e) => e);
+  ok(n.paid.length === 0 && rn?.statusCode === 409 && !rn?.committed && /No external seller is eligible/.test(rn?.message) && !/personal|this payer/i.test(rn?.message), `with no other seller the refusal is the uncharged no-eligible-seller answer (${rn?.statusCode}: ${String(rn?.message).slice(0, 80)})`);
+}
+
 // --- the operator route, on a booted server: token-authed (404 without),
 // 400 without a seller, 200 with the lift in the operator view.
 {
