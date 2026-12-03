@@ -281,6 +281,16 @@ const ENTRIES = [
   },
   {
     date: "2026-12-01",
+    title: "Computed market answers",
+    items: [
+      "Tools: Crypto-market, crypto-trending, crypto-global, coin-profile, coin-categories, global-defi, exchanges, exchange-tickers, exchange-rates, coin-search, rwa-markets, rwa-asset and rwa-issuer answer figures computed here (shares, ranks, percentiles, ratios, bands and flags) and state each formula in `method`; the price, market cap, volume, supply and percent-change fields they returned are withdrawn, and each answer names them in `withdrawn`.",
+      "Tools: Crypto-price and price-coingecko keep the price and add `ageSeconds`, `agreement` and `referenceChange24hPct` (a 24h change computed from the second source); their 24h change, volume and market cap fields give way to bands and a turnover ratio. coin-price-by-contract keeps the price with `stale`, `move24h` and, for a token of a coin the second source lists, `divergencePct`.",
+      "Tools: Exchange-rates answers fiat and commodity crosses per 1 USD by default, each fiat row checked against the reference rate; `perBtc`, the crypto rows and the BTC base are withdrawn. coin-profile no longer returns a description, and rwa-markets takes `q` to find an asset by name or symbol and rwa-issuer takes `name`.",
+      "Tools: rwa-list and rwa-issuers are retired and answer 410 naming rwa-markets and rwa-issuer.",
+    ],
+  },
+  {
+    date: "2026-12-01",
     title: "Unclaimed refunds",
     items: [
       "Refunds: An owed refund not repaid within three years is reported and paid to North Carolina's unclaimed property program, where the owner can claim it; /terms says so in its refund section.",
@@ -290,16 +300,6 @@ const ENTRIES = [
       "Operations: An operator report lists the owed refunds presumed abandoned by the unclaimed-property cutoff being prepared or filed, with counts and totals and no payer address (a refund blocked under a sanctions hold is listed apart, labeled as blocked property that is not remitted to the state, and left out of those totals), and the unspent prepaid credit balances with no activity for three years by that cutoff, as counts and totals with each key's id; a refund or a credit balance reported to the state is recorded as remitted with its report reference, and a remitted balance can no longer be spent.",
       "Operations: From July 1 a refund that report lists is held by the refund job until it is recorded as remitted, and the `unclaimedReport` word on /api/gateway-status reads due while a listed refund or credit balance waits, and overdue once the November 1 due date of the earliest report that listed one has passed; the status probe and the heartbeat page on both.",
       "Site: /terms and /privacy are dated 2026-12-01.",
-    ],
-  },
-  {
-    date: "2026-12-01",
-    title: "Computed market answers",
-    items: [
-      "Tools: Crypto-market, crypto-trending, crypto-global, coin-profile, coin-categories, global-defi, exchanges, exchange-tickers, exchange-rates, coin-search, rwa-markets, rwa-asset and rwa-issuer answer figures computed here (shares, ranks, percentiles, ratios, bands and flags) and state each formula in `method`; the price, market cap, volume, supply and percent-change fields they returned are withdrawn, and each answer names them in `withdrawn`.",
-      "Tools: Crypto-price and price-coingecko keep the price and add `ageSeconds`, `agreement` and `referenceChange24hPct` (a 24h change computed from the second source); their 24h change, volume and market cap fields give way to bands and a turnover ratio. coin-price-by-contract keeps the price with `stale`, `move24h` and, for a token of a coin the second source lists, `divergencePct`.",
-      "Tools: Exchange-rates answers fiat and commodity crosses per 1 USD by default, each fiat row checked against the reference rate; `perBtc`, the crypto rows and the BTC base are withdrawn. coin-profile no longer returns a description, and rwa-markets takes `q` to find an asset by name or symbol and rwa-issuer takes `name`.",
-      "Tools: rwa-list and rwa-issuers are retired and answer 410 naming rwa-markets and rwa-issuer.",
     ],
   },
   {
