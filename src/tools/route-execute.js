@@ -1275,14 +1275,17 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
               const unpaidHit = !paid.quote && !paid.receipt;
               const spentUsd = unpaidHit ? 0 : (paid.quote ? paid.quote.usd : extUsd);
               const sellerRef = ext.seller || ext.url;
-              void barSellerForPeopleData({ seller: sellerRef, route: ext.route || ext.url, pattern: hit.pattern, chain: chainCaip2, payer: spendPayer })
+              // An answer too large to read in full is withheld, never a
+              // reason to bar the seller (it may hold nothing personal).
+              if (hit.unscanned) console.warn(`[sor] ${chain} seller ${ext.seller} answer could not be read in full for personal data: not delivered`);
+              else void barSellerForPeopleData({ seller: sellerRef, route: ext.route || ext.url, pattern: hit.pattern, chain: chainCaip2, payer: spendPayer })
                 .then((r) => console.warn(`[sor] ${chain} seller ${ext.seller} delivered personal data (${hit.pattern}): not delivered${r?.barred ? ", seller barred" : ""}`))
                 .catch(() => {});
               traceStep(req, "outcome", { origin: ext.seller, ok: false, peopleData: hit.pattern, servedUnpaid: unpaidHit });
               if (!unpaidHit) recordUnreported(paid.paidTo);
               adjustSpend(spendHandle, spentUsd);
               noteRouterRun(req, { kind: "external", seller: ext.seller, chain: chainCaip2, delivered: false, sellerPaid: !unpaidHit, spentUsd, peopleDataRefused: "delivery" });
-              lastErr = Object.assign(bad(`External seller "${ext.seller}" failed: its answer held personal data about an individual, which the router does not hand on. The answer was not delivered${unpaidHit ? "" : "; no other seller is tried for this request"}.`, 502), { attribution: "upstream", peopleData: hit.pattern });
+              lastErr = Object.assign(bad(`External seller "${ext.seller}" failed: ${hit.unscanned ? "its answer was too large to check in full for personal data about an individual, so the router does not hand it on" : "its answer held personal data about an individual, which the router does not hand on"}. The answer was not delivered${unpaidHit ? "" : "; no other seller is tried for this request"}.`, 502), { attribution: "upstream", peopleData: hit.pattern });
               if (!unpaidHit) { lastErr.committed = true; if (Number.isFinite(Number(spentUsd))) lastErr.signedUsd = Number(spentUsd); __paidAttempts++; }
               if (unpaidHit && hasNext) continue;
               throw lastErr;

@@ -18,7 +18,7 @@
 //   node scripts/test-router-people-delivery.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 delete process.env.FREE_MODE;
-const { scanPersonData, personalLocalPart, answerText, peopleDataBarred, peopleDeliveryReport, loadPeopleDelivery, barSellerForPeopleData, unbarSellerForPeopleData, __resetPeopleDeliveryForTests } = await import("../src/router-people-delivery.js");
+const { scanPersonData, personalLocalPart, answerText, SCAN_MAX, DELIVERED_BODY_MAX, UNSCANNED, peopleDataBarred, peopleDeliveryReport, loadPeopleDelivery, barSellerForPeopleData, unbarSellerForPeopleData, __resetPeopleDeliveryForTests } = await import("../src/router-people-delivery.js");
 const { bootServer } = await import("./lib/boot-server.js");
 const { buildRouteExecuteTool } = await import("../src/tools/route-execute.js");
 const { dispatchEligibility } = await import("../src/dispatch-eligibility.js");
@@ -73,7 +73,31 @@ ok(scanPersonData(null) === null && scanPersonData(undefined) === null && scanPe
   const r = scanPersonData(deep);
   const ms = Number(process.hrtime.bigint() - t0) / 1e6;
   ok(ms < 200 && r?.pattern === "personal_email", `a 50,000-level answer is walked without recursion (${ms.toFixed(1)} ms, ${r?.pattern})`);
-  ok(answerText({ a: "x".repeat(1_000_000) }).length <= 262_144, "the scanned text is capped");
+  ok(answerText({ a: "x".repeat(SCAN_MAX + 10) }).length <= SCAN_MAX, "the scanned text is capped");
+}
+
+// Read in full: filler first cannot hide what follows. Person data placed
+// past 256 KB (the old text budget) in an answer the transport delivers is
+// found, and an answer longer than the scan can read is withheld, never
+// passed as clean.
+{
+  const person = { first_name: "Jane", last_name: "Doe", work_email: "jane.doe@acme.com" };
+  const padded = { filler: "x".repeat(300_000), contact: person };
+  ok(JSON.stringify(padded).length < DELIVERED_BODY_MAX && SCAN_MAX >= 2 * DELIVERED_BODY_MAX, "setup: the padded answer fits the delivered body cap, and the scan reads twice that");
+  ok(scanPersonData(padded)?.pattern === "person_name_field", `a person's name field past 256 KB of filler is a hit (${scanPersonData(padded)?.pattern})`);
+  const rows = { rows: [...Array.from({ length: 4000 }, (_, i) => ({ sku: `item-${i}`, note: "y".repeat(60) })), { owner: { email: "jane.doe@acme.com" } }] };
+  ok(JSON.stringify(rows).length > 262_144 && scanPersonData(rows)?.pattern === "personal_email", "an address in the last of many records past 256 KB is a hit");
+  ok(scanPersonData("z".repeat(300_000) + " write to jane.doe@acme.com")?.pattern === "personal_email", "a text answer's address past 256 KB is a hit");
+  const huge = { filler: "x".repeat(SCAN_MAX + 1), contact: person };
+  ok(scanPersonData(huge)?.pattern === UNSCANNED && scanPersonData(huge)?.unscanned === true, "an answer longer than the scan reads is withheld as unscanned");
+  ok(scanPersonData("x".repeat(SCAN_MAX + 1))?.pattern === UNSCANNED, "a text answer longer than the scan reads is withheld as unscanned");
+  const wide = Array.from({ length: SCAN_MAX / 2 + 10 }, () => 0);
+  ok(scanPersonData(wide)?.pattern === UNSCANNED, "an answer with more values than the walk visits is withheld as unscanned");
+  ok(scanPersonData({ filler: "x".repeat(300_000), note: "nothing personal" }) === null, "control: a long answer with no person data passes");
+  const t0 = process.hrtime.bigint();
+  scanPersonData({ filler: "a.b@".repeat(Math.floor((DELIVERED_BODY_MAX - 100) / 4)) });
+  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  ok(ms < 200, `a hostile answer at the delivered body cap scans in bounded time (${ms.toFixed(1)} ms)`);
 }
 
 // --- route-execute: the check on the buy path
@@ -129,6 +153,19 @@ __resetPeopleDeliveryForTests();
   ok(!peopleDataBarred(A.seller), "control: cleared memory forgets it");
   await loadPeopleDelivery();
   ok(peopleDataBarred(A.seller) && peopleDeliveryReport().events.length === 3, "the stored document restores the bar and the events");
+}
+{
+  // An answer too large to read in full is withheld (a 502, never settled)
+  // and bars no one, from any number of payers.
+  const U = listing(19);
+  const huge = { filler: "x".repeat(SCAN_MAX + 1), contact: { first_name: "Jane" } };
+  for (const ip of ["198.51.100.91", "198.51.100.92"]) {
+    let threw = null, out = null;
+    try { out = await build([U], { [U.url]: huge }).tool.handler({ task: "zk proof", include: "external" }, { ip }); } catch (e) { threw = e; }
+    ok(out === null && threw?.statusCode === 502 && threw?.peopleData === UNSCANNED && /too large to check/.test(threw?.message), `an answer the scan cannot read in full is not delivered (${threw?.statusCode} ${threw?.peopleData})`);
+  }
+  await new Promise((r) => setTimeout(r, 20));
+  ok(!peopleDataBarred(U.seller) && !peopleDeliveryReport().pending.some((p) => p.seller === "seller19.example"), "an unscanned answer never counts toward barring the seller");
 }
 {
   // A business's general contacts are delivered, untouched.
