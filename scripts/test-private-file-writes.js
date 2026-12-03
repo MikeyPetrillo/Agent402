@@ -24,6 +24,7 @@ import {
   existsSync, rmSync, readdirSync, mkdirSync,
 } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
+import { childJson } from "./lib/child-json.js";
 import { tmpdir } from "node:os";
 import { join, relative, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -237,7 +238,7 @@ try {
         const r = (fn) => { try { fn(); return "ok"; } catch (e) { return e.code; } };
         process.stdout.write(JSON.stringify({ read: r(() => m.privateReadText(${JSON.stringify(fifo)})), append: r(() => m.privateAppend(${JSON.stringify(fifo)}, "x")) }));`;
       const res = spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", timeout: 15_000 });
-      let out = null; try { out = JSON.parse(res.stdout); } catch { /* below */ }
+      let out = null; try { out = childJson(res.stdout); } catch { /* below */ }
       ok(out?.read === "EPRIVATEFILE" && out?.append === "EPRIVATEFILE", `a FIFO is refused without blocking (${res.error ? res.error.code : JSON.stringify(out)})`);
     } else ok(!process.env.CI, "mkfifo is available under CI");
   }
@@ -319,7 +320,7 @@ try {
   // ---- the stores the review named, through their own modules (each in a child: module-level paths) ----
   const runChild = (code, env) => {
     const res = spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", timeout: 30_000, cwd: ROOT, env: { ...process.env, ...env } });
-    try { return JSON.parse(res.stdout.trim().split("\n").pop()); } catch { realError(res.stdout, res.stderr); return null; }
+    try { return childJson(res.stdout); } catch { realError(res.stdout, res.stderr); return null; }
   };
   const modUrl = (p) => JSON.stringify(new URL(`../${p}`, import.meta.url).href);
   const offline = modUrl("scripts/lib/offline-stores.js");
