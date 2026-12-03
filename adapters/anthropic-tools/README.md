@@ -96,7 +96,7 @@ const { tools, execute } = await agent402Tools({
 ## Self-hosted Agent402
 
 ```js
-const { tools, execute } = await agent402Tools({ baseUrl: "https://agent402.example.com" });
+const { tools, execute } = await agent402Tools({ baseUrl: "https://agent402.example.com", slugs: ["hash", "uuid"] });
 ```
 
 ## Trust & `baseUrl`

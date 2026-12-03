@@ -172,7 +172,7 @@ export async function agent402Tools({ baseUrl = DEFAULT_BASE, slugs, freeOnly = 
 export const WHOLE_CATALOG_WARN_AT = 64;
 function warnWholeCatalog(wanted, count) {
   if (wanted || count <= WHOLE_CATALOG_WARN_AT) return;
-  console.warn(`[agent402-messages-tools] agent402Tools() was called without "slugs" and returned ${count} tool definitions. Pass { slugs: [...] } with the tools this agent needs: a model picks better from a short list, and a request carrying this many definitions may be refused.`);
+  console.warn(`[agent402-messages-tools] Called without slugs: returned ${count} tool definitions. Pass { slugs: [...] } with the tools this agent needs: a model picks better from a short list, and a request carrying this many definitions may be refused.`);
 }
 
 function makeExecute(client, slugByName) {

@@ -108,6 +108,13 @@ ok(distinct.length === 1, `every adapter README's OpenAI example names one model
   for (const [name, text] of [["mcp/README.md", readme], ["wiki/MCP-Connector.md", wiki]]) {
     ok(/No daily budget is written or applied by default|no daily budget is written or applied by default/.test(text) && !/suggested daily cap|suggested `20`|set to `20`/.test(text), `${name} says no daily budget is written or applied by default`);
   }
+  // Where the stored key lives: mcp/key-store.js falls back to a 0600 file
+  // where no OS store is available, so a doc that says "keychain" says so too.
+  ok(/else\s+a file \(wallet-key, mode 0600\)/.test(read("mcp/key-store.js")), "control: mcp/key-store.js keeps a 0600 file where no OS store is available");
+  for (const [name, text] of [["mcp/README.md", readme], ["wiki/MCP-Connector.md", wiki]]) {
+    const said = text.split("\n").filter((l) => /\b(stays in|stores it in|read from)\b[^.]*\bkeychain\b/i.test(l));
+    ok(said.length > 0 && said.every((l) => /0600|readable only by your user/.test(l)), `${name}: each line that puts the key in the keychain names the file fallback (${said.length})`);
+  }
   ok(!/AGENT402_MAX_USD_PER_DAY[^.|]{0,80}\bby default\b/.test(readme.replace(/No daily budget is written or applied by default/g, "")), "mcp/README.md never calls a daily cap a default");
   const { SETUP_DAY_CAP_SENTENCE, startPage } = await import("../src/start-page.js");
   ok(/^No daily budget is written or applied by default/.test(SETUP_DAY_CAP_SENTENCE) && /AGENT402_MAX_PER_CALL/.test(SETUP_DAY_CAP_SENTENCE) && startPage("https://agent402.tools", {}).includes("No daily budget is written or applied by default"), `/start says so: "${SETUP_DAY_CAP_SENTENCE}"`);

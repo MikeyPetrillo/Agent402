@@ -162,7 +162,7 @@ OpenCode, in `~/.config/opencode/opencode.json`:
 { "mcp": { "agent402": { "type": "local", "command": ["npx", "-y", "agent402-mcp@0.19.0"], "enabled": true } } }
 ```
 
-**3. Clone and host the whole thing** (all 500+ tools as an HTTP API + MCP, free mode, no payments):
+**3. Clone and host the whole thing** (all 500+ tools as an HTTP API + MCP, free mode, no payments; Node.js 24.15.0 or later, the `engines` field in `package.json`):
 
 ```bash
 git clone https://github.com/MikeyPetrillo/Agent402 && cd Agent402
@@ -284,7 +284,7 @@ The same list is shown at [agent402.tools/company#official](https://agent402.too
 - AI-gateway traffic (`/v1` chat, embeddings, images, speech) is additionally subject to the
   upstream model providers' usage policies. Wallets used for prohibited content are blocked
   before settlement (`WALLET_BLOCKLIST`).
-- The **server code** is AGPL-3.0-licensed and provided as-is; every **published npm package** is MIT with its own LICENSE file in its directory: `agent402-mcp` (`mcp/`), `agent402-client` (`client/`), `agent402-tollbooth` (`tollbooth/`), `agent402-model-provider` (`openclaw/`), `agent402-action-provider` (`adapters/agentkit/`), `agent402-actions-plugin` (`adapters/eliza/`), `agent402-worker-functions` (`adapters/virtuals-game/`) and the facilitator (`facilitator/`). GitHub's repository-level license badge reports the server's AGPL; a package's `license` field and its directory's LICENSE are what apply to that package. Provided as-is, without warranty (see [LICENSE](LICENSE) and [NOTICE](NOTICE)). "Agent402" and the logo are trademarks of Havok Holdings LLC (formerly CardHavok LLC) - the license covers the code, not the name; forks must rename (see [TRADEMARKS.md](TRADEMARKS.md)).
+- The **server code** is AGPL-3.0-licensed and provided as-is; every **published npm package** is MIT with its own LICENSE file in its directory: `agent402-mcp` (`mcp/`), `agent402-client` (`client/`), `agent402-tollbooth` (`tollbooth/`), `agent402-model-provider` (`openclaw/`), `agent402-receipt-verify` (`receipt-verify/`), the framework adapters under `adapters/` (`agent402-function-calling`, `agent402-messages-tools`, `agent402-stream-tools`, `agent402-structured-tools`, `agent402-function-tools`, `agent402-agent-loop-tools`, `agent402-dev-kit-tools`, `agent402-runner-tools`, `agent402-action-provider`, `agent402-actions-plugin`, `agent402-worker-functions`) and the facilitator (`facilitator/`); the Python adapters on PyPI (`adapters/langchain-py/`, `adapters/virtuals-game-py/`) are MIT the same way. GitHub's repository-level license badge reports the server's AGPL; a package's `license` field and its directory's LICENSE are what apply to that package. Provided as-is, without warranty (see [LICENSE](LICENSE) and [NOTICE](NOTICE)). "Agent402" and the logo are trademarks of Havok Holdings LLC (formerly CardHavok LLC) - the license covers the code, not the name; forks must rename (see [TRADEMARKS.md](TRADEMARKS.md)).
   If you self-host, you are the operator: your deployment, your terms, your compliance -
   Havok Holdings LLC operates only the hosted instance and is not responsible for third-party
   deployments.

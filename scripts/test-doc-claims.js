@@ -124,6 +124,7 @@ const PACKAGE_NODE_FLOOR = ">=22";
 // [doc, regex capturing the stated major, package whose engines it describes]
 const CLAIMS = [
   ["wiki/Self-Hosting.md", /Node\.js >= *(\d+)/, "package.json", "the server's own prerequisites"],
+  ["README.md", /Clone and host the whole thing\*\*[^\n]*Node\.js (\d+)[.\d]* or later/, "package.json", "the README's clone-and-host option"],
   ["wiki/Pay-per-crawl-Walkthrough.md", /Node (\d+)\+ runtime/, "tollbooth/package.json", "the tollbooth a reader installs"],
 ];
 // Control first: a doc claiming a lower major than its package must be caught.
