@@ -137,7 +137,7 @@ async function boot(n, env) {
   })));
   const servers = booted.filter((b) => b.status === "fulfilled").map((b) => ({ port: b.value.port, child: b.value.child, url: b.value.url, log: b.value.log }));
   for (const s of servers) children.push(s.child);
-  if (servers.length !== n) { for (const b of booted) if (b.status === "rejected") console.error(String(b.reason?.message || b.reason).slice(-1500)); ok(false, "servers booted"); done(1); }
+  if (servers.length !== n) { for (const b of booted) if (b.status === "rejected") { const m = String(b.reason?.message || b.reason); console.error(m.length > 1800 ? `${m.slice(0, 400)}\n...\n${m.slice(-1400)}` : m); } ok(false, "servers booted"); done(1); }
   if (env.redis) {
     // The store answers before the first request is counted on it.
     const word = async (s) => { if (await waitUntil(async () => (await (await fetch(`${s.url}/api/gateway-status`)).json()).sharedLimits?.status === "on", { stepMs: 250 })) return "on"; const d = await (await fetch(`${s.url}/api/gateway-status`, { headers: { "x-operator-token": OPERATOR_TOKEN } })).json().catch(() => ({})); return `not on inside the 60 s deadline: ${JSON.stringify(d.sharedLimits)} ${s.log().split("\n").filter((l) => /shared-limit/.test(l)).slice(0, 4).join(" | ")}`; };
