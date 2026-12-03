@@ -1567,19 +1567,48 @@ export const withoutClearingMark = (body) => { const s = String(body || ""); con
 // subrequests are counted); a write that fails is tried again next run, and
 // the issue is listed under the current title either way.
 export const ADOPT_WRITES_PER_RUN = 5;
+// The open list is read per author on GitHub's side (`creator`), so issues
+// anyone else opens never push an alarm's issue off the page, and each
+// author's list is followed page by page. At most ISSUE_LIST_MAX_READS reads
+// a run; a list longer than that is an error (the alarms wait a run) rather
+// than a partial view that would file duplicates or never close a recovered
+// alarm. Every read past the first is taken from the run's write budget
+// (`listReads`), so the run's subrequest count does not grow.
+export const ISSUE_LIST_PAGE = 100;
+export const ISSUE_LIST_MAX_READS = 4;
+async function openIssueRows(token, creators) {
+  const rows = [];
+  let reads = 0;
+  for (const creator of creators) {
+    for (let page = 1; ; page++) {
+      if (reads >= ISSUE_LIST_MAX_READS) throw new Error("issue list longer than one run reads");
+      reads++;
+      const r = await gh(`/repos/${ISSUES_REPO}/issues?state=open&creator=${encodeURIComponent(creator)}&per_page=${ISSUE_LIST_PAGE}&page=${page}`, token);
+      if (!r.ok) throw new Error(`issue list failed (${r.status})`);
+      const batch = await r.json();
+      if (!Array.isArray(batch)) throw new Error("issue list unreadable");
+      rows.push(...batch);
+      if (batch.length < ISSUE_LIST_PAGE) break;
+    }
+  }
+  return { rows, reads };
+}
 export async function openIssues(token, env = {}) {
   const self = (await issuesLogin(token, env)).toLowerCase();
-  const r = await gh(`/repos/${ISSUES_REPO}/issues?state=open&per_page=100`, token);
-  if (!r.ok) throw new Error(`issue list failed (${r.status})`);
-  const rows = await r.json();
+  const { rows, reads } = await openIssueRows(token, self === WORKFLOW_BOT_LOGIN ? [self] : [self, WORKFLOW_BOT_LOGIN]);
   const byTitle = new Map();
   byTitle.bodies = new Map(); // title -> issue body, for the closeAfterTwoOk mark
+  byTitle.listReads = reads;
   const ours = [];
-  for (const x of Array.isArray(rows) ? rows : []) {
+  const seen = new Set();
+  for (const x of rows) {
     // Pull requests come back on this endpoint too; they are not alarms.
     if (!x || x.pull_request) continue;
+    // The author is checked here as well: the filter is GitHub's, the rule is ours.
     const author = String(x.user?.login || "").toLowerCase();
     if (author !== self && author !== WORKFLOW_BOT_LOGIN) continue;
+    if (seen.has(x.number)) continue;
+    seen.add(x.number);
     ours.push(x);
     if (!byTitle.has(x.title)) { byTitle.set(x.title, x.number); byTitle.bodies.set(x.title, typeof x.body === "string" ? x.body : ""); }
   }
@@ -1616,7 +1645,9 @@ export async function recentlyClosed(token, env = {}, now = Date.now()) {
   try {
     const self = await issuesLogin(token, env);
     const since = new Date(now - REOPEN_WINDOW_MS).toISOString();
-    const r = await gh(`/repos/${ISSUES_REPO}/issues?state=closed&sort=updated&direction=desc&per_page=100&since=${encodeURIComponent(since)}`, token);
+    // Only this Worker's own closed issues can be reopened (trusted below), so
+    // the read asks GitHub for them alone: other authors' closes never fill the page.
+    const r = await gh(`/repos/${ISSUES_REPO}/issues?state=closed&creator=${encodeURIComponent(self)}&sort=updated&direction=desc&per_page=100&since=${encodeURIComponent(since)}`, token);
     if (!r.ok) return null;
     const rows = await r.json();
     if (!Array.isArray(rows)) return null;
@@ -1709,6 +1740,8 @@ export async function syncAlarms(env, { fetchStatus, sleep = (ms) => new Promise
     }
   }
 
+  // List reads past the first come out of the write budget (see openIssues).
+  if (Number.isInteger(open.listReads) && open.listReads > 1) maxWrites = Math.max(1, maxWrites - (open.listReads - 1));
   const opened = [];
   const closed = [];
   const bad = [];

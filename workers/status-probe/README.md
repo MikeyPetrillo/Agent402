@@ -65,6 +65,10 @@ subrequests per invocation):
   new number (`src/reopen-window.js`, the rule the workflows read through
   `scripts/check-issue.js`). A reopen starts only with room for the create that
   replaces it if it fails, and a failed one is charged both writes.
+- The open-issue list is read per author on GitHub's side (the Worker's own
+  login, then the workflow bot), page by page, at most four reads a run; every
+  read past the first comes out of the write budget, and a list longer than
+  four pages skips the alarms for that run rather than act on a partial view.
 
 ## Deploy
 

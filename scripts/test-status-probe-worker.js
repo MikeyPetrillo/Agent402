@@ -472,9 +472,10 @@ for (const [name, over, detail] of failCases) {
     // writes than one run may make, so the scenario reaches the write cap.
     assert.ok(ALARMS.length > MAX_ISSUE_WRITES, "the scenario must exceed the write cap");
     assert.deepEqual(out.alarms.opened, ["Scheduled check needs review: buyer-wallet"], "the open goes first");
-    // One write's room is the closed-issue read a run takes before it opens (reopen window).
-    assert.equal(out.alarms.closed.length, MAX_ISSUE_WRITES - 2, "closes fill the rest of the cap");
-    assert.equal(out.alarms.deferred.length, ALARMS.length - MAX_ISSUE_WRITES + 1, "the remainder waits for the next run");
+    // One write's room is the closed-issue read a run takes before it opens
+    // (reopen window), one is the second author's open-issue list read.
+    assert.equal(out.alarms.closed.length, MAX_ISSUE_WRITES - 3, "closes fill the rest of the cap");
+    assert.equal(out.alarms.deferred.length, ALARMS.length - MAX_ISSUE_WRITES + 2, "the remainder waits for the next run");
     assert.ok(calls <= 40, `${calls} subrequests`);
   });
   // The README states the figure this scenario measures; a change that moves
@@ -620,6 +621,67 @@ for (const [name, over, detail] of failCases) {
     assert.equal(calls.filter((c) => c.startsWith("PATCH")).length, ADOPT_WRITES_PER_RUN);
     for (const x of many) assert.equal(open.get(TITLE_PREFIX + x.check), x.number, `${x.check} is listed under its current title`);
     assert.ok(!many.some((x) => open.has(x.title)), "no previous title is left in the list");
+  });
+
+  // A GitHub that pages and filters by creator as the issues API does: outside
+  // issues fill page 1 of the unfiltered list and the alarm's issue is on page 2.
+  const pagedGh = (all) => {
+    created = []; closed = []; comments = []; calls = []; patched = [];
+    globalThis.fetch = async (url, init = {}) => {
+      const u = new URL(String(url)); const m = (init.method || "GET").toUpperCase();
+      calls.push(`${m} ${u.pathname}${u.search}`);
+      if (u.pathname === "/user") return Response.json({ login: "probe-bot" });
+      if (m === "GET" && /\/issues$/.test(u.pathname)) {
+        const state = u.searchParams.get("state"); const creator = u.searchParams.get("creator");
+        const per = Number(u.searchParams.get("per_page") || 30); const page = Number(u.searchParams.get("page") || 1);
+        const rows = all.filter((x) => x.state === state && (!creator || x.user.login.toLowerCase() === creator.toLowerCase()));
+        return Response.json(rows.slice((page - 1) * per, page * per));
+      }
+      if (m === "POST" && /\/issues$/.test(u.pathname)) { created.push(JSON.parse(init.body)); return new Response("{}", { status: 201 }); }
+      if (m === "PATCH" && /\/issues\/\d+$/.test(u.pathname)) { closed.push(String(url)); patched.push({ number: Number(u.pathname.split("/").pop()), ...JSON.parse(init.body) }); return new Response("{}", { status: 200 }); }
+      return new Response("{}", { status: 200 });
+    };
+  };
+  const BUYER = "Scheduled check needs review: buyer-wallet";
+  const outside = (n, from = 1000) => Array.from({ length: n }, (_, i) => ({ number: from + i, title: `Question ${i}`, state: "open", user: { login: `visitor-${i}` } }));
+  await acheck("a hundred outside issues on page 1 do not hide the alarm's own issue: no duplicate on a bad read, closed on a good one", async () => {
+    const all = [...outside(100), { number: 7, title: BUYER, state: "open", user: { login: "probe-bot" } }];
+    pagedGh(all);
+    const low = withGateway({ upstreamBuyer: { status: "low", trend: "ok" } });
+    const r = await syncAlarms(ENV, { ...nosleep, fetchStatus: feed(low, low) });
+    assert.deepEqual(r.opened, [], "the open issue is found, no duplicate is filed");
+    assert.equal(created.length, 0, `created: ${JSON.stringify(created)}`);
+    pagedGh(all);
+    const ok = await syncAlarms(ENV, { ...nosleep, fetchStatus: feed(HEALTHY) });
+    assert.deepEqual(ok.closed, [BUYER], "the recovered alarm closes");
+    assert.ok(calls.some((c) => c.includes("creator=probe-bot")), `the list is filtered by author on GitHub's side: ${calls}`);
+  });
+  await acheck("the Worker's own list is followed to page 2 within the read cap", async () => {
+    const { ISSUE_LIST_PAGE } = await import("../workers/status-probe/src/index.js");
+    const mine = Array.from({ length: ISSUE_LIST_PAGE }, (_, i) => ({ number: 2000 + i, title: `Older note ${i}`, state: "open", user: { login: "probe-bot" } }));
+    pagedGh([...mine, { number: 8, title: BUYER, state: "open", user: { login: "probe-bot" } }]);
+    const ok = await syncAlarms(ENV, { ...nosleep, fetchStatus: feed(HEALTHY) });
+    assert.deepEqual(ok.closed, [BUYER]);
+    assert.ok(calls.some((c) => c.includes("creator=probe-bot") && c.includes("page=2")), `calls: ${calls}`);
+  });
+  await acheck("a list longer than the read cap writes nothing (an error, never a partial view)", async () => {
+    const { ISSUE_LIST_PAGE, ISSUE_LIST_MAX_READS } = await import("../workers/status-probe/src/index.js");
+    const mine = Array.from({ length: ISSUE_LIST_PAGE * ISSUE_LIST_MAX_READS }, (_, i) => ({ number: 3000 + i, title: `Older note ${i}`, state: "open", user: { login: "probe-bot" } }));
+    pagedGh([...mine, { number: 9, title: BUYER, state: "open", user: { login: "probe-bot" } }]);
+    const low = withGateway({ upstreamBuyer: { status: "low", trend: "ok" } });
+    const r = await syncAlarms(ENV, { ...nosleep, fetchStatus: feed(low, low) });
+    assert.match(String(r.error), /longer than one run reads/);
+    assert.equal(created.length + patched.length, 0);
+    assert.equal(calls.filter((c) => c.startsWith("GET /repos/")).length, ISSUE_LIST_MAX_READS);
+  });
+  await acheck("the reopen read asks GitHub for the Worker's own closed issues only", async () => {
+    const closedMine = { number: 11, title: BUYER, state: "closed", closed_at: new Date(Date.now() - 3600e3).toISOString(), user: { login: "probe-bot" } };
+    const closedOutside = Array.from({ length: 100 }, (_, i) => ({ number: 4000 + i, title: `Question ${i}`, state: "closed", closed_at: new Date().toISOString(), user: { login: `visitor-${i}` } }));
+    pagedGh([...closedOutside, closedMine]);
+    const low = withGateway({ upstreamBuyer: { status: "low", trend: "ok" } });
+    const r = await syncAlarms(ENV, { ...nosleep, fetchStatus: feed(low, low) });
+    assert.deepEqual(r.reopened, [BUYER], "its own closed issue is reopened, not a new number filed");
+    assert.equal(created.length, 0);
   });
 
   await acheck("an issue another account opened under an alarm title is not an alarm: never closed, never suppresses a page", async () => {
@@ -960,10 +1022,11 @@ for (const [name, over, detail] of failCases) {
     mkGh(allOpen);
     const r1 = await syncAlarms(ENV, { ...nosleep, maxWrites: 4, probe: { paywallObserved: true }, fetchStatus: feed(everythingHealthy, everythingHealthy) });
     assert.deepEqual(r1.opened, ["Scheduled check needs review: buyer-wallet"]);
-    // The closed-issue read the open needs (reopen window) takes one write's room.
-    assert.equal(r1.closed.length, 2);
-    assert.equal(created.length + closed.length, 3, "no more than the cap, the closed-issue read counted");
-    assert.equal(r1.deferred.length, allOpen.length - 2);
+    // The closed-issue read the open needs (reopen window) takes one write's
+    // room, and the second author's open-issue list read another.
+    assert.equal(r1.closed.length, 1);
+    assert.equal(created.length + closed.length, 2, "no more than the cap, the closed-issue and list reads counted");
+    assert.equal(r1.deferred.length, allOpen.length - 1);
     const stillOpen = allOpen.filter((x) => !r1.closed.includes(x.title));
     mkGh([...stillOpen, { number: 999, title: "Scheduled check needs review: buyer-wallet" }]);
     const r2 = await syncAlarms(ENV, { ...nosleep, maxWrites: 100, probe: { paywallObserved: true }, fetchStatus: feed(everythingHealthy, everythingHealthy) });
