@@ -86,9 +86,20 @@ async function main() {
   let whole, picked;
   try { whole = await all402({ baseUrl: BASE }); const before = said.length; picked = await all402({ baseUrl: BASE, slugs: ["hash"] }); if (said.length !== before) said.push("WARNED_WITH_SLUGS"); } finally { console.warn = warn; }
   if (!(whole.tools.length > WHOLE_CATALOG_WARN_AT)) { console.error(`FAIL: control, the free catalog holds more than ${WHOLE_CATALOG_WARN_AT} tools (${whole.tools.length})`); process.exit(1); }
-  if (said.length !== 1 || !said[0].includes(`returned ${whole.tools.length} tool definitions`) || !/slugs/.test(said[0])) { console.error("FAIL: a list built without slugs is named once with its count", said); process.exit(1); }
+  if (said.length !== 1 || !said[0].includes(`returned ${whole.tools.length} tool definitions`) || !/slugs/.test(said[0]) || /agent402Tool(s|kit)\(/.test(said[0])) { console.error("FAIL: a list built without slugs is named once with its count", said); process.exit(1); }
   if (picked.tools.length !== 1) { console.error("FAIL: slugs still narrows the list", picked.tools.length); process.exit(1); }
   console.log(`ok - without slugs the ${whole.tools.length} definitions are returned and named once on stderr; with slugs nothing is said`);
+}
+
+// Every toolkit call the README shows passes slugs, so a reader who copies
+// one does not get the whole-catalog notice on stderr.
+{
+  const { readFileSync } = await import("node:fs");
+  const readme = readFileSync(new URL("./README.md", import.meta.url), "utf8");
+  const calls = [...readme.matchAll(/agent402Tool(?:s|kit)\(\{([^)]*)\}\)/g)].map((m) => m[1]);
+  const bare = calls.filter((c) => !/\bslugs\s*:/.test(c));
+  if (!calls.length || bare.length) { console.error("FAIL: every README toolkit call passes slugs", { calls: calls.length, bare }); process.exit(1); }
+  console.log(`ok - every README toolkit call passes slugs (${calls.length})`);
 }
 
 main().catch((e) => { console.error("FAIL:", e); process.exit(1); });

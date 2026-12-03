@@ -105,7 +105,7 @@ const { tools, execute } = await agent402Toolkit({
 Point at your own instance:
 
 ```js
-const { tools, execute } = await agent402Toolkit({ baseUrl: "https://agent402.example.com" });
+const { tools, execute } = await agent402Toolkit({ baseUrl: "https://agent402.example.com", slugs: ["hash", "uuid"] });
 ```
 
 ## Trust & `baseUrl`
