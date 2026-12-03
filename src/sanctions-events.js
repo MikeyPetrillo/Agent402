@@ -475,12 +475,12 @@ function loadFile() {
 // rewrites the file.
 function appendFileRow(row) {
   const f = fileOf();
-  try { mkdirSync(dirname(f), { recursive: true }); } catch { /* exists */ }
+  try { mkdirSync(dirname(f), { recursive: true, mode: 0o700 }); } catch { /* exists */ }
   appendFileSync(f, JSON.stringify(row) + "\n", { mode: 0o600 });
 }
 function saveFile() {
   const f = fileOf();
-  try { mkdirSync(dirname(f), { recursive: true }); } catch { /* exists */ }
+  try { mkdirSync(dirname(f), { recursive: true, mode: 0o700 }); } catch { /* exists */ }
   const tmp = `${f}.${process.pid}.tmp`;
   writeFileSync(tmp, fileRows.map((r) => JSON.stringify(r)).join("\n") + (fileRows.length ? "\n" : ""), { mode: 0o600 });
   renameSync(tmp, f);
